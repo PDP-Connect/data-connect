@@ -54,7 +54,7 @@ Usage:
   pdpp owner export <stream> [--connector-id <id>] [--rs-url <url>] [--token <token>] [--format jsonl]
   pdpp query streams [--rs-url <url>] [--token <token>] [--format json|table]
   pdpp query records <stream> [--rs-url <url>] [--token <token>] [--format json]
-  pdpp query get <stream> <record-id> [--rs-url <url>] [--token <token>]
+  pdpp query get <stream> <record-id> [--instance-id <handle>] [--rs-url <url>] [--token <token>]
   pdpp run timeline <run-id> [--as-url <url> | --rs-url <url>] [--format json|table]
   pdpp grant start <path-or-> [--as-url <url> | --rs-url <url>] [--format json|table]
   pdpp grant revoke <grant-id> [--as-url <url> | --rs-url <url>]

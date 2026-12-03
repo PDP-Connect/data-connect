@@ -13,6 +13,11 @@ supports four command namespaces:
   stores scoped client credentials in the project-local `.pdpp/` cache without
   asking for an owner bearer token.
 
+- **`pdpp read fetch <provider-url> <stream> <record-id> --instance-id <handle>`** — reads one record
+  by the public per-app instance handle. Only record detail takes a handle today; the list, schema,
+  search and aggregate reads answer 400 "Unsupported query parameter: instance_id", so those commands
+  refuse `--instance-id`. The same holds for `pdpp query get --instance-id`.
+
 - **`pdpp owner-agent <onboard|status|control|connectors|setup|revoke>`** — trusted owner-agent
   onboarding for a local assistant the operator has authorized to act on their behalf.
   This is owner-level local automation, deliberately separate from the default

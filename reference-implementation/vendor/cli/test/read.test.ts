@@ -739,3 +739,88 @@ function jsonResponse(status, body) {
     },
   };
 }
+
+// --instance-id: the public per-app record handle. Only record detail (`read fetch`) accepts it today; the
+// server answers 400 "Unsupported query parameter: instance_id" on list, schema, search and aggregate reads, so the
+// other subcommands refuse the flag here instead of sending it.
+async function runReadWith(argv, check) {
+  const cacheRoot = await makeCredentialCache("fixture-token");
+  const originalFetch = globalThis.fetch;
+  const urls = [];
+  globalThis.fetch = async (input) => {
+    urls.push(new URL(input));
+    return new Response(JSON.stringify({ object: "record", data: { id: "m1" } }), { status: 200 });
+  };
+  try {
+    const captured = captureIo();
+    const code = await runCli([...argv, "--cache-root", cacheRoot], captured.io);
+    check(code, captured, urls);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await rm(cacheRoot, { recursive: true, force: true });
+  }
+}
+
+test("read fetch sends the instance handle as instance_id", async () => {
+  await runReadWith(["read", "fetch", PROVIDER, "messages", "m1", "--instance-id", "inst_v1_abc"], (code, _captured, urls) => {
+    assert.equal(code, 0);
+    assert.equal(urls.length, 1);
+    assert.equal(urls[0].searchParams.get("instance_id"), "inst_v1_abc");
+    assert.equal(urls[0].searchParams.has("connection_id"), false);
+  });
+});
+
+test("read fetch trims a padded handle before sending it", async () => {
+  await runReadWith(["read", "fetch", PROVIDER, "messages", "m1", "--instance-id", "  inst_v1_abc "], (code, _captured, urls) => {
+    assert.equal(code, 0);
+    assert.equal(urls[0].searchParams.get("instance_id"), "inst_v1_abc");
+  });
+});
+
+for (const [label, flags] of [
+  ["an empty handle", ["--instance-id", ""]],
+  ["a handle of spaces", ["--instance-id", "   "]],
+  ["a missing value", ["--instance-id"]],
+  ["a handle and a stored connection id", ["--instance-id", "inst_v1_abc", "--connection-id", "cin_a"]],
+  ["a handle and the stored-id alias", ["--instance-id", "inst_v1_abc", "--connector-instance-id", "cin_a"]],
+  ["a near-miss name (--instance-ids)", ["--instance-ids=inst_v1_abc"]],
+  ["a near-miss name (--instance-id-foo)", ["--instance-id-foo", "inst_v1_abc"]],
+  ["a near-miss name (--instanceid)", ["--instanceid", "inst_v1_abc"]],
+]) {
+  test(`read fetch refuses ${label} without sending anything`, async () => {
+    await runReadWith(["read", "fetch", PROVIDER, "messages", "m1", ...flags], (code, captured, urls) => {
+      assert.equal(code, 2);
+      assert.equal(urls.length, 0);
+      assert.equal(JSON.parse(captured.stderr()).code, "invalid_argument");
+    });
+  });
+}
+
+for (const [command, args] of [
+  ["schema", []],
+  ["streams", []],
+  ["query-records", ["messages"]],
+  ["field-window", ["messages", "m1", "--field", "body"]],
+  ["search", ["hello"]],
+  ["aggregate", ["messages", "--metric", "count"]],
+]) {
+  test(`read ${command} refuses --instance-id: the server does not take a handle there yet`, async () => {
+    await runReadWith(["read", command, PROVIDER, ...args, "--instance-id", "inst_v1_abc"], (code, captured, urls) => {
+      assert.equal(code, 2);
+      assert.equal(urls.length, 0, "nothing is sent, so no 400 comes back");
+      const error = JSON.parse(captured.stderr());
+      assert.equal(error.code, "invalid_argument");
+      assert.equal(error.param, "instance-id");
+      assert.ok(error.message.includes("Unknown flag: --instance-id"));
+    });
+  });
+}
+
+test("read fetch keeps a handle that contains equals signs, in either flag form", async () => {
+  for (const flags of [["--instance-id=a=b=="], ["--instance-id", "a=b=="]]) {
+    await runReadWith(["read", "fetch", PROVIDER, "messages", "m1", ...flags], (code, _captured, urls) => {
+      assert.equal(code, 0);
+      assert.equal(urls[0].searchParams.get("instance_id"), "a=b==");
+    });
+  }
+});

@@ -15,7 +15,7 @@ const COMMAND_FLAGS: Record<string, string[]> = {
   schema: ["connector-id", "stream", "view"],
   streams: ["connector-id", "connector-instance-id"],
   "query-records": ["connector-id", "connector-instance-id", "cursor", "limit", "order", "sort", "count", "changes-since", "fields", "filter", "filter-json"],
-  fetch: ["connector-id", "connector-instance-id", "fields"],
+  fetch: ["connector-id", "connector-instance-id", "fields", "instance-id"],
   "field-window": ["connector-id", "field", "cursor", "offset-chars", "limit-chars", "q", "before-chars", "after-chars"],
   search: ["connector-instance-id", "cursor", "limit", "streams", "mode"],
   aggregate: ["connector-id", "connector-instance-id", "field", "granularity", "limit", "metric", "time-zone", "group-by", "group-by-time"],
@@ -44,7 +44,7 @@ export function readHelp(binName = "pdpp"): string {
   ${binName} read schema <provider-url> [--view compact] [--stream <name>] [--connection-id <cin>] [--cache-root <dir>] [--format json|table]
   ${binName} read streams <provider-url> [--connection-id <cin>] [--cache-root <dir>] [--format json|table]
   ${binName} read query-records <provider-url> <stream> [--connection-id <cin>] [--limit <n>] [--cursor <cursor>] [--fields a,b] [--sort <spec>] [--count none|estimated|exact] [--filter-json <json>] [--format json|jsonl|table]
-  ${binName} read fetch <provider-url> <stream> <record-id> [--connection-id <cin>] [--fields a,b] [--format json|table]
+  ${binName} read fetch <provider-url> <stream> <record-id> [--connection-id <cin> | --instance-id <handle>] [--fields a,b] [--format json|table]
   ${binName} read field-window <provider-url> <stream> <record-id> --field <path> [--connection-id <cin>] [--q <text>] [--offset-chars <n>] [--limit-chars <n>] [--before-chars <n>] [--after-chars <n>] [--format json|table]
   ${binName} read search <provider-url> <query> [--connection-id <cin>] [--streams a,b] [--mode lexical|semantic|hybrid] [--limit <n>] [--format json|jsonl|table]
   ${binName} read aggregate <provider-url> <stream> --metric <metric> [--field <field>] [--connection-id <cin>] [--group-by <field> | --group-by-time <field> --granularity <unit>] [--limit <n>] [--format json|table]`;
@@ -217,6 +217,17 @@ export function buildReadRequest(
       ...pickQuery(flags, [...SOURCE_FLAGS, "connector-instance-id"]),
       ...csvQuery(flags, "fields"),
     };
+    // The public per-app handle. Only record detail takes it (the server answers 400 on every other read), so only
+    // `fetch` lists the flag; it selects the record's instance by itself, never together with a stored id.
+    if (typeof flags["instance-id"] === "string") {
+      const handle = flags["instance-id"].trim();
+      if (["connection-id", "connector-instance-id"].some((name) => Object.hasOwn(flags, name))) {
+        throw new PdppUsageError("Use --instance-id alone: it cannot be combined with --connection-id or --connector-instance-id.", {
+          param: "instance-id",
+        });
+      }
+      query.instance_id = handle;
+    }
     return {
       method: "GET",
       url: buildUrl(origin, `/v1/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(recordId)}`, query),
