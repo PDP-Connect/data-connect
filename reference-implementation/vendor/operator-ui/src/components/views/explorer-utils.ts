@@ -135,9 +135,10 @@ export interface ExplorerPeekData {
    * The semantic/authored timestamp for this record (from `consent_time_field` or
    * `cursor_field`). `null` when the stream declares no semantic field or when the
    * record body could not be read. Always shown alongside `emittedAt`, never as a
-   * replacement — both are honest.
+   * replacement — both are honest. `field` is the canonical source field name and
+   * the only key for access decisions; `label` is display text and may differ.
    */
-  semanticTimestamp: { label: string; value: string } | null;
+  semanticTimestamp: { field: string; label: string; value: string } | null;
   stream: string;
 }
 

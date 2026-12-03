@@ -2700,7 +2700,10 @@ async function buildPeek(
     });
     // Structural check, not value-equality: an authored time can legitimately
     // equal the ingest time, and we must still show it as the authored date.
-    const semanticTimestamp = peekSemantic.isSemantic ? { label: peekSemantic.label, value: peekSemantic.value } : null;
+    const semanticTimestamp =
+      peekSemantic.isSemantic && peekSemantic.field !== null
+        ? { field: peekSemantic.field, label: peekSemantic.label, value: peekSemantic.value }
+        : null;
     return {
       bodyJson: JSON.stringify(data, null, 2),
       connectionDisplayName: connection ? connectorSummaryDisplayName(connection) : null,

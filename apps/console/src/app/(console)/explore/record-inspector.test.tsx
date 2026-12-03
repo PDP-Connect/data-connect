@@ -89,7 +89,7 @@ test("record inspector uses the shared field formatter and keeps both raw times 
       { name: "followers", state: "visible", valueJson: "98000000" },
       { name: "source_updated_at", state: "visible", type: "timestamp", valueJson: '"2026-11-25T18:50:00.000Z"' },
     ],
-    semanticTimestamp: { label: "source_updated_at", value: "2026-11-25T18:50:00.000Z" },
+    semanticTimestamp: { field: "source_updated_at", label: "source_updated_at", value: "2026-11-25T18:50:00.000Z" },
   };
   const markup = renderToStaticMarkup(createElement(RecordInspector, {
       // Spotify `followers` has schema `type: integer` and no declared presentation type.
@@ -205,7 +205,16 @@ test("a withheld field that is not an identifier shows no value anywhere in the 
 test("a withheld source timestamp is not shown in Details", () => {
   const markup = render({ record: {
     ...RECORD,
-    semanticTimestamp: { label: "diagnosed_at", value: "SECRET-timestamp" },
+    semanticTimestamp: { field: "diagnosed_at", label: "diagnosed_at", value: "SECRET-timestamp" },
+    fields: [{ name: "diagnosed_at", state: "withheld", type: "string", valueJson: null }],
+  } });
+  assert.doesNotMatch(markup, /SECRET-timestamp|Source time/);
+});
+
+test("a withheld source timestamp stays hidden when its display label differs from its field name", () => {
+  const markup = render({ record: {
+    ...RECORD,
+    semanticTimestamp: { field: "diagnosed_at", label: "Diagnosed", value: "SECRET-timestamp" },
     fields: [{ name: "diagnosed_at", state: "withheld", type: "string", valueJson: null }],
   } });
   assert.doesNotMatch(markup, /SECRET-timestamp|Source time/);

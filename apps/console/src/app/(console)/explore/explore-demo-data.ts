@@ -159,7 +159,7 @@ export function buildExploreDemoData(state: ExploreDemoState = "results"): Recor
       ],
       readUrl: "/v1/records/chatgpt/messages/msg_demo_001",
       recordId: "msg_demo_001",
-      semanticTimestamp: { label: "created at", value: "2026-07-01T11:58:00.000Z" },
+      semanticTimestamp: { field: "created_at", label: "created at", value: "2026-07-01T11:58:00.000Z" },
       stream: "messages",
     },
     query: "",

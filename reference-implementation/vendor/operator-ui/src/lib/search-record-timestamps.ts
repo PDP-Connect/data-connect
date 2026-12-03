@@ -13,6 +13,12 @@ export interface SearchTimestampMetadata {
 export interface SearchDisplayTimestamp {
   emittedAt: string;
   /**
+   * The canonical source field name behind a semantic `value` (for example
+   * `diagnosed_at`), or `null` on the `emitted_at` fallback. Use this, never
+   * `label`, to decide whether the field may be shown.
+   */
+  field: string | null;
+  /**
    * True when `value` is a declared semantic/authored timestamp (from
    * `consent_time_field` / `cursor_field`); false when it fell back to
    * `emitted_at`. Structural — consumers MUST NOT infer this by comparing
@@ -100,12 +106,13 @@ export function pickSearchDisplayTimestamp({
   if (semantic) {
     return {
       emittedAt,
+      field: semantic.field,
       isSemantic: true,
       label: humanizeFieldName(semantic.field),
       value: semantic.value,
     };
   }
-  return { emittedAt, isSemantic: false, label: "emitted", value: emittedAt };
+  return { emittedAt, field: null, isSemantic: false, label: "emitted", value: emittedAt };
 }
 
 /** The declared event time is more precise than a calendar-only index value. */

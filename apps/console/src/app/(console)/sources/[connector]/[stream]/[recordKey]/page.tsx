@@ -211,7 +211,7 @@ export default async function RecordDetailPage({
     // Honest: the authored date is shown only when a semantic field is declared;
     // the inspector keeps its raw value under Details.
     semanticTimestamp: semanticTs
-      ? { label: semanticTs.field, value: semanticTs.value }
+      ? { field: semanticTs.field, label: semanticTs.field, value: semanticTs.value }
       : null,
     stream: streamName,
   };
