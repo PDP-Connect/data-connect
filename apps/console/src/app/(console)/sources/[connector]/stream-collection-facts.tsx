@@ -77,7 +77,7 @@ export function StreamCollectionFactsLine({
           {pendingDetailGapsLabel ?? "pending gaps"}
           {gapReason ? (
             <span className="block" data-testid="stream-gap-reason">
-              {gapReason}.
+              {gapReason}
             </span>
           ) : null}
         </span>

@@ -52,7 +52,6 @@ import {
   isManualRefreshOnly,
   type OwnerActionSurface,
 } from "./connection-health.ts";
-import { displayMessageFor } from "./display-messages.ts";
 
 // ─── Public verdict types ──────────────────────────────────────────────────
 
@@ -277,9 +276,10 @@ export interface VerdictStreamRow {
   readonly coverage: CoverageAxis;
   readonly disposition: ForwardDisposition;
   /**
-   * Why a resumable stream is missing data: the vetted owner copy for the
-   * reason of its latest pending gap. Present only when that reason has vetted
-   * copy; absent otherwise, so its presence is the flag.
+   * Why a resumable stream is missing data: the reason code recorded on its
+   * latest pending gap, only for a reason DataConnect retries by itself.
+   * Absent otherwise, so its presence is the flag. The owner's words for it
+   * are the console's, not the wire's.
    */
   readonly gap_reason?: string;
   /** Owner-facing per-stream sentence; never claims resumed collection if terminal. */
@@ -2666,7 +2666,7 @@ function buildStreamRows(
       stream.collected !== null && stream.considered !== null
         ? Math.min(stream.collected, stream.considered)
         : stream.collected;
-    const gapReason = disposition === "resumable" ? displayMessageFor(stream.gap_reason ?? null) : null;
+    const gapReason = disposition === "resumable" ? stream.gap_reason : null;
     return {
       action_ref: actionRefFor(stream, disposition, actions),
       collected,

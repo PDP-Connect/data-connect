@@ -8,7 +8,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { buildRecoveryDemoModel } from "./source-detail-demo-data.ts";
 import { StreamCollectionFactsLine } from "./stream-collection-facts.tsx";
 
-const REASON = "We couldn't finish this item yet, so we'll try it again on the next run";
+const REASON = "DataConnect could not finish this yet. The next sync tries again.";
 
 const GAP_REASON_RE = /data-testid="stream-gap-reason"[^>]*>([^<]*)</;
 const PENDING_GAPS_COUNT_RE = /data-testid="stream-pending-gaps"[^>]*>([^<]*)</;
@@ -25,7 +25,7 @@ function textOf(html: string, pattern: RegExp): string | null {
 
 test("a recorded gap reason shows as its own sentence after the pending-gap count", () => {
   const html = renderToStaticMarkup(createElement(StreamCollectionFactsLine, { facts: pendingGapsFacts(), gapReason: REASON }));
-  assert.equal(textOf(html, GAP_REASON_RE), `${REASON}.`);
+  assert.equal(textOf(html, GAP_REASON_RE), REASON);
   const count = textOf(html, PENDING_GAPS_COUNT_RE);
   assert.ok(count && count.length > 0 && !count.includes(REASON), "the count line is not glued to the reason");
 });

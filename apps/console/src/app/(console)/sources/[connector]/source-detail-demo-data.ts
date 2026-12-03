@@ -651,7 +651,7 @@ function applyStatusRow(model: ConnectorPageModel, row: SourceStatusRow, include
               considered: 27,
               coverage: "retryable_gap",
               disposition: "resumable",
-              gap_reason: "The service is limiting how fast we can read from it right now — we'll back off and try later",
+              gap_reason: "rate_limited",
               statement: "The next run is expected to fill the rest.",
               stream_id: "messages",
             },

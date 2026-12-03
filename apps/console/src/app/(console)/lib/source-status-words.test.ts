@@ -949,7 +949,7 @@ test("a retryable rate-limit gap with a recorded reason stays out of Needs you a
           considered: null,
           coverage: "retryable_gap",
           disposition: "resumable",
-          gap_reason: "The service is limiting how fast we can read from it right now — we'll back off and try later",
+          gap_reason: "rate_limited",
           statement: "The next run is expected to fill the rest.",
           stream_id: "mail_stream",
         },

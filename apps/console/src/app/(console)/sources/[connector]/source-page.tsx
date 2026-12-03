@@ -100,6 +100,7 @@ import {
   projectSourceActionability,
   type SourceStreamOwnerActionAvailability,
 } from "../../lib/source-actionability.ts";
+import { gapReasonSentence } from "../../lib/gap-reason-sentence.ts";
 import { DEVICE_STEPS_LABEL, UNMEASURED_CAVEAT, type SourceStatusAction, manifestCredentialKind, sourceStateSentence, sourceStatusWords, sourceNeverConnected } from "../../lib/source-status-words.ts";
 import { connectorInstanceIdForConnection, resolveConnectionForRecordsRoute } from "../connection-route.ts";
 import { findManifestForConnectorId } from "../lib/relationships.ts";
@@ -1174,7 +1175,7 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage 
                 return facts ? (
                   <StreamCollectionFactsLine
                     facts={facts}
-                    gapReason={connectionRenderedVerdict?.streams.find((row) => row.stream_id === stream.name)?.gap_reason}
+                    gapReason={gapReasonSentence(connectionRenderedVerdict?.streams.find((row) => row.stream_id === stream.name)?.gap_reason, displayName)}
                     key={stream.name}
                     ownerActionAvailable={collectionOwnerActionByStream[stream.name] ?? true}
                   />

@@ -447,7 +447,7 @@ test("a source whose only issue is a retryable rate-limit gap with a recorded re
             considered: null,
             coverage: "retryable_gap",
             disposition: "resumable",
-            ...(withReason ? { gap_reason: "The service is limiting how fast we can read from it right now — we'll back off and try later" } : {}),
+            ...(withReason ? { gap_reason: "rate_limited" } : {}),
             statement: "The next run is expected to fill the rest.",
             stream_id: "mail_stream",
           },

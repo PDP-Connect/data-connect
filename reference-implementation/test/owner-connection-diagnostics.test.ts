@@ -40,7 +40,6 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { listSpineEventsPage, type SpineEventRecord } from "../lib/spine.ts";
-import { displayMessageFor } from "../runtime/display-messages.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { startServer } from "../server/index.ts";
 import { getDefaultConnectorDetailGapStore } from "../server/stores/connector-detail-gap-store.ts";
@@ -709,7 +708,7 @@ const RECOVERY_STALL_CADENCE_MS = 6 * 60 * 60 * 1000;
 
 const GAP_REASON_LEAK_RE = /private-record-key|run_gap_reason|gap-reason@example\.com/;
 
-test("owner diagnostics gives a resumable stream the vetted copy for its latest pending gap reason", async () => {
+test("owner diagnostics gives a resumable stream the reason recorded on its latest pending gap", async () => {
   await withServer(async ({ asUrl, rsUrl }) => {
     const manifest = await registerConnector(asUrl, loadReferenceManifest("spotify"));
     const connectorKey = canonicalConnectorKey(manifest.connector_id);
@@ -741,7 +740,7 @@ test("owner diagnostics gives a resumable stream the vetted copy for its latest 
       streams?: { gap_reason?: string; stream_id?: string }[];
     };
     const row = verdict.streams?.find((stream) => stream.stream_id === "tracks");
-    assert.equal(row?.gap_reason, displayMessageFor("temporary_unavailable"));
+    assert.equal(row?.gap_reason, "temporary_unavailable");
     assert.doesNotMatch(JSON.stringify(row), GAP_REASON_LEAK_RE);
   });
 });

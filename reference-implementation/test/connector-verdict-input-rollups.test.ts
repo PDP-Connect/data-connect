@@ -12,7 +12,6 @@ import {
   streamPriority,
   synthesizeConnectorVerdict,
 } from "../runtime/connector-verdict-input.ts";
-import { displayMessageFor } from "../runtime/display-messages.ts";
 
 // Mutation-killing tests for the PURE per-stream rollup projection helpers in
 // `connector-verdict-input.ts`. These map the Collection Report + manifest
@@ -283,13 +282,12 @@ function resumableVerdict(pendingGaps: readonly Record<string, unknown>[]) {
   });
 }
 
-test("a resumable stream carries the vetted sentence for its pending gap reason", () => {
+test("a resumable stream carries the reason code recorded on its latest pending gap", () => {
   const verdict = resumableVerdict([
     { last_attempt_at: "2026-09-29T12:00:00.000Z", reason: "temporary_unavailable", stream: "messages" },
   ]);
   const row = verdict.streams.find((stream) => stream.stream_id === "messages");
-  assert.equal(row?.gap_reason, displayMessageFor("temporary_unavailable"));
-  assert.ok(row?.gap_reason, "the vetted copy exists");
+  assert.equal(row?.gap_reason, "temporary_unavailable");
 });
 
 test("the latest pending gap reason is the latest instant, not the latest string", () => {
@@ -299,10 +297,10 @@ test("the latest pending gap reason is the latest instant, not the latest string
     { last_attempt_at: "2026-09-30T01:00:00.000Z", reason: "temporary_unavailable", stream: "messages" },
   ]);
   const row = verdict.streams.find((stream) => stream.stream_id === "messages");
-  assert.equal(row?.gap_reason, displayMessageFor("rate_limited"));
+  assert.equal(row?.gap_reason, "rate_limited");
 });
 
-test("a gap reason with no vetted copy adds no gap_reason field", () => {
+test("a gap reason outside the retried-by-runtime classes adds no gap_reason field", () => {
   const verdict = resumableVerdict([
     { last_attempt_at: "2026-09-29T12:00:00.000Z", reason: "account_1234567890", stream: "messages" },
   ]);
@@ -351,11 +349,10 @@ test("a reason DataConnect does not retry by itself is not shown as the gap's re
   }
 });
 
-test("every reason DataConnect retries by itself has vetted copy and reaches gap_reason", () => {
+test("every reason DataConnect retries by itself reaches gap_reason as its recorded code", () => {
   for (const reason of ["rate_limited", "upstream_pressure", "run_cap_deferred", "retry_exhausted", "temporary_unavailable"]) {
     const verdict = resumableVerdict([{ last_attempt_at: "2026-09-29T12:00:00.000Z", reason, stream: "messages" }]);
     const row = verdict.streams.find((stream) => stream.stream_id === "messages");
-    assert.equal(row?.gap_reason, displayMessageFor(reason), reason);
-    assert.ok(row?.gap_reason, `${reason} has vetted copy`);
+    assert.equal(row?.gap_reason, reason, reason);
   }
 });
