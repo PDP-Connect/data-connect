@@ -462,6 +462,96 @@ for (const [name, refreshOwnerToken, dispatchLivenessCeilingMs] of [
   });
 }
 
+test("a schedule stopped while its token is being minted starts no run", async () => {
+  const tmpDir = mkdtempSync(join(tmpdir(), "sched-managed-mint-recheck-"));
+  try {
+    const calls: string[] = [];
+    let releaseMint: (token: string) => void = () => undefined;
+    let mintRequested = false;
+    const scheduler = createScheduler({
+      connectors: [
+        {
+          connectorId: "chatgpt",
+          connectorInstanceId: "chatgpt",
+          connectorPath: writeDummyConnector(tmpDir),
+          intervalMs: 60_000,
+          manifest: BACKGROUND_SAFE_MANIFEST,
+          maxRetries: 0,
+          ownerSubjectId: "owner-managed",
+          ownerToken: "stale-owner-token",
+        },
+      ],
+      onInteraction: async () => ({ accepted: true, status: "cancelled" }),
+      refreshOwnerToken: () =>
+        new Promise<string>((resolve) => {
+          mintRequested = true;
+          releaseMint = resolve;
+        }),
+      rsUrl: "http://localhost.invalid",
+      runManagedConnectorViaController: (connectorId) => {
+        calls.push(connectorId);
+        return { run_id: "run-must-not-start", status: "succeeded", trace_id: "trace-must-not-start" };
+      },
+    });
+    try {
+      scheduler.start();
+      await waitFor(() => mintRequested, 5000);
+      scheduler.stop();
+      releaseMint("live-owner-token");
+      // Let the mint's continuation run to its end: the dispatch either starts a run now or has been dropped.
+      for (let turn = 0; turn < 50; turn += 1) {
+        // biome-ignore lint/performance/noAwaitInLoops: each turn yields to the event loop in order
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+    } finally {
+      scheduler.stop();
+    }
+    assert.deepEqual(calls, [], "no run starts once the scheduler stopped during the mint");
+  } finally {
+    rmSync(tmpDir, { force: true, recursive: true });
+  }
+});
+
+test("a managed connector with no routing seam mints no token for the tick it defers", async () => {
+  const tmpDir = mkdtempSync(join(tmpdir(), "sched-managed-no-seam-mint-"));
+  try {
+    const records: RunRecord[] = [];
+    let mints = 0;
+    const scheduler = createScheduler({
+      connectors: [
+        {
+          connectorId: "chatgpt",
+          connectorInstanceId: "chatgpt",
+          connectorPath: writeDummyConnector(tmpDir),
+          intervalMs: 60_000,
+          manifest: BACKGROUND_SAFE_MANIFEST,
+          maxRetries: 0,
+          ownerSubjectId: "owner-managed",
+          ownerToken: "stale-owner-token",
+        },
+      ],
+      isManagedConnector: () => true,
+      onInteraction: async () => ({ accepted: true, status: "cancelled" }),
+      onRunComplete: (record) => records.push(record),
+      refreshOwnerToken: async () => {
+        mints += 1;
+        return "live-owner-token";
+      },
+      rsUrl: "http://localhost.invalid",
+    });
+    try {
+      scheduler.start();
+      await waitFor(() => records.length >= 1, 5000);
+    } finally {
+      scheduler.stop();
+    }
+    assert.equal(records[0]?.status, "skipped", "the tick is deferred");
+    assert.equal(mints, 0, "a deferred tick mints no token");
+  } finally {
+    rmSync(tmpDir, { force: true, recursive: true });
+  }
+});
+
 test("T2c-neg: a connector's own retry claim never starts a managed retry (no runtime verdict)", async () => {
   // Negative control. `connector_error.retryable: true` and a retry_by_runtime
   // known gap are connector claims. Section 5.11 says they never start a retry,

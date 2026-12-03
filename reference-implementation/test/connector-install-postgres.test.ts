@@ -45,7 +45,9 @@ import {
   GMAIL_INSTALL_VERSION,
   gmailInstallService,
   installedGmail,
+  previousGmail,
   seedMigratedGmail as seedGmail,
+  shippedGmail,
 } from "./helpers/connector-install-gmail-fixture.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
@@ -440,12 +442,12 @@ test(
     try {
       await withSmallBulkStatementTimeout(() =>
         withPostgres("large", async () => {
-          // The registry is already at the version being installed, with no
-          // install record: what three failed chatgpt installs left on prod.
+          // The registry holds the manifest an older server left, so the install
+          // changes the fields the index derives from and queues the backfill.
           await seedGmail({
             instances: ["cin_gmail_large"],
             recordsPerStream: LARGE_RECORDS_PER_STREAM,
-            registered: installedGmail,
+            registered: previousGmail,
           });
           await slowSemanticInserts();
           const service = gmailInstallService(dataDir, {
@@ -1065,7 +1067,7 @@ test("derived chunk and its progress cursor roll back together", {
   await withPostgres("gap_chunk_atomic", async () => {
     const instance = "cin_gap_chunk";
     const sibling = "cin_gap_chunk_sibling";
-    await seedGmail({ instances: [instance, sibling], recordsPerStream: 3 });
+    await seedGmail({ instances: [instance, sibling], recordsPerStream: 3, registered: shippedGmail });
     const scope = { connectorId: CONNECTOR_ID, connectorInstanceId: instance, stream: "messages" };
     await postgresQuery("DELETE FROM record_derived_repair_pending WHERE connector_id = $1", [CONNECTOR_ID]);
     await withPostgresTransaction((client) =>
