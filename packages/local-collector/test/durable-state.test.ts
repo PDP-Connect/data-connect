@@ -1463,11 +1463,72 @@ function assertLegacyStillWritable(legacyPath: string): void {
   seedOutbox(legacyPath, SOURCE_A, "legacy-write-after-race");
 }
 
+/**
+ * A canonical queue another process creates that already holds the legacy queue's work for `sourceId`: every outbox row,
+ * receipt and supersession of the source, copied as they are, plus a row of its own. `change` edits it afterwards.
+ */
+function seedWinnerHoldingLegacyWork(
+  canonicalPath: string,
+  legacyPath: string,
+  sourceId: string,
+  change: (db: DatabaseSync) => void = () => undefined
+): void {
+  new LocalDeviceOutbox({ path: canonicalPath }).close();
+  const db = new DatabaseSync(canonicalPath);
+  try {
+    db.exec("PRAGMA busy_timeout = 5000");
+    db.exec(`ATTACH DATABASE '${legacyPath.replaceAll("'", "''")}' AS legacy`);
+    const source = `'${sourceId.replaceAll("'", "''")}'`;
+    db.exec(`
+      INSERT INTO main.local_device_outbox SELECT * FROM legacy.local_device_outbox WHERE source_instance_id = ${source};
+      INSERT INTO main.local_device_terminal_coverage_receipts SELECT * FROM legacy.local_device_terminal_coverage_receipts WHERE source_instance_id = ${source};
+      INSERT INTO main.local_device_terminal_commit_supersessions SELECT * FROM legacy.local_device_terminal_commit_supersessions
+        WHERE retired_terminal_commit_id IN (SELECT id FROM legacy.local_device_outbox WHERE source_instance_id = ${source});
+    `);
+    db.exec("DETACH DATABASE legacy");
+    change(db);
+  } finally {
+    db.close();
+  }
+  seedOutbox(canonicalPath, sourceId, "canonical-own-row");
+}
+
+/** A legacy row for the source that is already delivered: it is queue history, not pending work. */
+function seedDeliveredOutbox(path: string, sourceInstanceId: string, id: string): void {
+  seedOutbox(path, sourceInstanceId, id);
+  const db = new DatabaseSync(path);
+  try {
+    db.prepare("UPDATE local_device_outbox SET status = 'succeeded', acknowledged_at = '2026-01-01T00:00:00.000Z' WHERE id = ?").run(id);
+  } finally {
+    db.close();
+  }
+}
+
+function migrationSnapshots(canonicalPath: string): string[] {
+  return readdirSync(dirname(canonicalPath)).filter((name) => name.includes(".migration-") && name.endsWith(".tmp"));
+}
+
+function ids(path: string): string[] {
+  const outbox = new LocalDeviceOutbox({ path });
+  try {
+    return outbox
+      .list()
+      .map((row) => row.id)
+      .sort();
+  } finally {
+    outbox.close();
+  }
+}
+
+function assertLegacyFenced(legacyPath: string): void {
+  assert.throws(() => assertLegacyStillWritable(legacyPath), /retired/);
+}
+
 for (const [label, hookName] of [
   ["before reconcile", "beforeMigrationReconcile"],
   ["after the retirement fence commits", "afterRetirementFence"],
 ] as const) {
-  test(`a canonical queue that appears mid-migration (${label}) leaves the legacy queue unfenced and writable`, () => {
+  test(`a canonical queue that holds the legacy work and appears mid-migration (${label}) leaves the legacy queue unfenced and writable`, () => {
     withTempRoot("pdpp-durable-state-race-", (root) => {
       const stateRoot = join(root, "user-state");
       const installRoot = join(root, "npx-temp-package");
@@ -1484,7 +1545,7 @@ for (const [label, hookName] of [
         moduleUrl: modulePath(installRoot),
         sourceInstanceId: SOURCE_A,
         stateRoot,
-        [hookName]: () => seedOutbox(canonicalPath, SOURCE_A, "canonical-from-other-process"),
+        [hookName]: () => seedWinnerHoldingLegacyWork(canonicalPath, legacyPath, SOURCE_A),
       };
       const { result: resolved, stderr } = captureStderr(() => resolveCollectorQueuePath(input));
 
@@ -1492,12 +1553,11 @@ for (const [label, hookName] of [
       assert.equal(sourceSummary(legacyPath, SOURCE_A), 1);
       assertLegacyStillWritable(legacyPath);
       assert.equal(sourceSummary(legacyPath, SOURCE_A), 2);
-      assert.equal(sourceSummary(canonicalPath, SOURCE_A), 1);
+      assert.equal(sourceSummary(canonicalPath, SOURCE_A), 2);
       assert.match(stderr, /warning/i);
       assert.ok(stderr.includes(legacyPath), "warning names the legacy path");
       assert.ok(stderr.includes(canonicalPath), "warning names the canonical path");
-      assert.match(stderr, /--queue/);
-      assert.match(stderr, /1 pending/);
+      assert.match(stderr, /holds every pending row, receipt and supersession/);
       assert.equal(
         readdirSync(dirname(canonicalPath)).some((name) => name.endsWith(".tmp")),
         false
@@ -1526,21 +1586,13 @@ test("a canonical queue that appears between the existence check and the publish
         sourceInstanceId: SOURCE_A,
         stateRoot,
         // After installSnapshot saw no canonical file, and before it publishes.
-        beforeSnapshotPublish: () => seedOutbox(canonicalPath, SOURCE_A, "canonical-from-other-process"),
+        beforeSnapshotPublish: () => seedWinnerHoldingLegacyWork(canonicalPath, legacyPath, SOURCE_A),
       })
     );
 
     assert.equal(resolved, canonicalPath);
-    // The other process's queue is still there, with its own row and no legacy row merged in.
-    const canonical = new LocalDeviceOutbox({ path: canonicalPath });
-    try {
-      assert.deepEqual(
-        canonical.list().map((row) => row.id),
-        ["canonical-from-other-process"]
-      );
-    } finally {
-      canonical.close();
-    }
+    // The other process's queue is still there, with its own row and the legacy row it already held; nothing is merged in.
+    assert.deepEqual(ids(canonicalPath), ["canonical-own-row", "legacy-pending"]);
     // The legacy queue is untouched and writable again: the fence was lifted.
     assert.equal(sourceSummary(legacyPath, SOURCE_A), 1);
     assertLegacyStillWritable(legacyPath);
@@ -1816,7 +1868,7 @@ test("once the retirement fence commits, the legacy file refuses every table the
     captureStderr(() =>
       resolveCollectorQueuePath({
         ...base,
-        beforeMigrationReconcile: () => seedOutbox(canonicalPath, SOURCE_A, "canonical-from-other-process"),
+        beforeMigrationReconcile: () => seedWinnerHoldingLegacyWork(canonicalPath, legacyPath, SOURCE_A),
       })
     );
     assert.equal(retireIn(legacyPath, SOURCE_A), 1, "the retire works once the fence is lifted");
@@ -1990,7 +2042,7 @@ test("once the retirement fence commits, the legacy file refuses writes to the o
     );
     assert.throws(() => insert(SOURCE_A), /retired/, "an insert is refused");
     insert(SOURCE_B);
-    captureStderr(() => resolveCollectorQueuePath({ ...base, beforeMigrationReconcile: () => seedOutbox(canonicalPath, SOURCE_A, "canonical-winner") }));
+    captureStderr(() => resolveCollectorQueuePath({ ...base, beforeMigrationReconcile: () => seedWinnerHoldingLegacyWork(canonicalPath, legacyPath, SOURCE_A) }));
     insert(SOURCE_A);
   });
 });
@@ -2001,7 +2053,8 @@ test("an empty canonical queue that wins the race is refused like one found befo
     const installRoot = join(root, "npx-temp-package");
     const legacyPath = packageLegacyPath(installRoot, "collector-runner-queue.sqlite");
     const canonicalPath = canonicalCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot });
-    seedOutbox(legacyPath, SOURCE_A, "legacy-pending");
+    // Nothing pending, so the empty winner holds all the legacy work and the proof passes; the empty check still refuses it.
+    seedDeliveredOutbox(legacyPath, SOURCE_A, "legacy-delivered");
     let expectedLegacyRows = 1;
     for (const hook of ["beforeMigrationReconcile", "beforeSnapshotPublish"] as const) {
       rmSync(canonicalPath, { force: true });
@@ -2025,7 +2078,7 @@ test("an empty canonical queue that wins the race is refused like one found befo
       assert.equal(outcome, "legacy_state_ambiguous", `${hook}: the empty winner is refused`);
       assert.equal(existsSync(canonicalPath), true, "the canonical file stays");
       assert.equal(sourceSummary(legacyPath, SOURCE_A), expectedLegacyRows, "the legacy rows stay");
-      seedOutbox(legacyPath, SOURCE_A, `legacy-writable-after-${hook}`);
+      seedDeliveredOutbox(legacyPath, SOURCE_A, `legacy-writable-after-${hook}`);
       expectedLegacyRows += 1;
     }
   });
@@ -2102,7 +2155,7 @@ test("when the fence cannot be lifted beside an authoritative canonical queue, t
         sourceInstanceId: SOURCE_A,
         stateRoot,
         beforeSnapshotPublish: () => {
-          seedOutbox(canonicalPath, SOURCE_A, "canonical-winner");
+          seedWinnerHoldingLegacyWork(canonicalPath, legacyPath, SOURCE_A);
           // The legacy file can no longer be opened for writing, so the fence cannot be lifted.
           chmodSync(legacyPath, 0o444);
         },
@@ -2121,7 +2174,7 @@ test("a failed fence lift with an empty canonical winner keeps the snapshot, so 
     const installRoot = join(root, "npx-temp-package");
     const legacyPath = packageLegacyPath(installRoot, "collector-runner-queue.sqlite");
     const canonicalPath = canonicalCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot });
-    seedOutbox(legacyPath, SOURCE_A, "legacy-pending");
+    seedDeliveredOutbox(legacyPath, SOURCE_A, "legacy-delivered");
     const base = { connectorId: "claude-code", moduleUrl: modulePath(installRoot), sourceInstanceId: SOURCE_A, stateRoot };
     const snapshots = () => readdirSync(dirname(canonicalPath)).filter((name) => name.includes(".migration-") && name.endsWith(".tmp"));
     try {
@@ -2155,6 +2208,142 @@ test("a failed fence lift with an empty canonical winner keeps the snapshot, so 
     assert.equal(resolveCollectorQueuePath(base), canonicalPath);
     assert.equal(sourceSummary(canonicalPath, SOURCE_A), 1);
     assert.equal(snapshots().length, 0);
+  });
+});
+
+function resolveWithWinner(
+  base: { connectorId: string; moduleUrl: string; sourceInstanceId: string; stateRoot: string },
+  hook: "beforeMigrationReconcile" | "beforeSnapshotPublish",
+  winner: () => void
+): { result: string; stderr: string } {
+  return captureStderr(() => resolveCollectorQueuePath({ ...base, [hook]: winner }));
+}
+
+for (const hook of ["beforeMigrationReconcile", "beforeSnapshotPublish"] as const) {
+  test(`a canonical winner that lacks a legacy pending row is not accepted (${hook}): the snapshot and the fence stay, and a restart recovers`, () => {
+    withTempRoot("pdpp-durable-state-winner-missing-row-", (root) => {
+      const stateRoot = join(root, "user-state");
+      const installRoot = join(root, "npx-temp-package");
+      const legacyPath = packageLegacyPath(installRoot, "collector-runner-queue.sqlite");
+      const canonicalPath = canonicalCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot });
+      seedOutbox(legacyPath, SOURCE_A, "legacy-a");
+      seedOutbox(legacyPath, SOURCE_A, "legacy-b");
+      const base = { connectorId: "claude-code", moduleUrl: modulePath(installRoot), sourceInstanceId: SOURCE_A, stateRoot };
+      const fenced = hook === "beforeSnapshotPublish";
+
+      assert.throws(
+        () =>
+          resolveWithWinner(base, hook, () => {
+            // The other process's queue holds one of the two pending rows and one of its own.
+            seedWinnerHoldingLegacyWork(canonicalPath, legacyPath, SOURCE_A, (db) =>
+              db.exec("DELETE FROM local_device_outbox WHERE id = 'legacy-b'")
+            );
+          }),
+        (error: unknown) =>
+          error instanceof CollectorStateResolutionError &&
+          error.code === "legacy_state_ambiguous" &&
+          error.message.includes("1 pending row(s)") &&
+          error.message.includes(canonicalPath)
+      );
+
+      assert.deepEqual(ids(canonicalPath), ["canonical-own-row", "legacy-a"], "the winner is not touched");
+      assert.equal(sourceSummary(legacyPath, SOURCE_A), 2, "the legacy rows stay");
+      if (fenced) {
+        assertLegacyFenced(legacyPath);
+        assert.equal(migrationSnapshots(canonicalPath).length, 1, "the snapshot the fence names is kept");
+      } else {
+        assertLegacyStillWritable(legacyPath);
+        assert.equal(migrationSnapshots(canonicalPath).length, 0, "no fence names this attempt's snapshot");
+      }
+
+      // The operator removes the winner; the next start migrates the legacy queue, both rows included.
+      for (const suffix of ["", "-wal", "-shm"]) {
+        rmSync(`${canonicalPath}${suffix}`, { force: true });
+      }
+      assert.equal(resolveCollectorQueuePath(base), canonicalPath);
+      assert.deepEqual(ids(canonicalPath), fenced ? ["legacy-a", "legacy-b"] : ["legacy-a", "legacy-b", "legacy-write-after-race"]);
+      assert.equal(migrationSnapshots(canonicalPath).length, 0);
+    });
+  });
+}
+
+for (const table of ["receipt", "supersession"] as const) {
+  test(`a canonical winner whose ${table} differs from the legacy queue's is not accepted: the snapshot and the fence stay`, () => {
+    withTempRoot(`pdpp-durable-state-winner-${table}-`, (root) => {
+      const stateRoot = join(root, "user-state");
+      const installRoot = join(root, "npx-temp-package");
+      const legacyPath = packageLegacyPath(installRoot, "collector-runner-queue.sqlite");
+      const canonicalPath = canonicalCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot });
+      seedTerminalState(legacyPath, SOURCE_A);
+      assert.equal(retireIn(legacyPath, SOURCE_A), 1);
+      seedOutbox(legacyPath, SOURCE_A, "legacy-pending");
+      const base = { connectorId: "claude-code", moduleUrl: modulePath(installRoot), sourceInstanceId: SOURCE_A, stateRoot };
+      const change =
+        table === "receipt"
+          ? "UPDATE local_device_terminal_coverage_receipts SET run_sequence = 2"
+          : "UPDATE local_device_terminal_commit_supersessions SET superseded_at = '2000-01-01T00:00:00.000Z'";
+
+      assert.throws(
+        () =>
+          resolveWithWinner(base, "beforeSnapshotPublish", () =>
+            seedWinnerHoldingLegacyWork(canonicalPath, legacyPath, SOURCE_A, (db) => db.exec(change))
+          ),
+        (error: unknown) =>
+          error instanceof CollectorStateResolutionError &&
+          error.code === "legacy_state_ambiguous" &&
+          error.message.includes(table === "receipt" ? "1 receipt(s)" : "1 supersession(s)") &&
+          error.message.includes("0 pending row(s)")
+      );
+      assertLegacyFenced(legacyPath);
+      assert.equal(migrationSnapshots(canonicalPath).length, 1, "the snapshot the fence names is kept");
+    });
+  });
+}
+
+test("a canonical winner that holds every legacy pending row, receipt and supersession is accepted, whatever delivery state it has reached", () => {
+  withTempRoot("pdpp-durable-state-winner-superset-", (root) => {
+    const stateRoot = join(root, "user-state");
+    const installRoot = join(root, "npx-temp-package");
+    const legacyPath = packageLegacyPath(installRoot, "collector-runner-queue.sqlite");
+    const canonicalPath = canonicalCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot });
+    seedTerminalState(legacyPath, SOURCE_A);
+    assert.equal(retireIn(legacyPath, SOURCE_A), 1);
+    seedOutbox(legacyPath, SOURCE_A, "legacy-pending");
+    const base = { connectorId: "claude-code", moduleUrl: modulePath(installRoot), sourceInstanceId: SOURCE_A, stateRoot };
+
+    const { result, stderr } = resolveWithWinner(base, "beforeSnapshotPublish", () =>
+      seedWinnerHoldingLegacyWork(canonicalPath, legacyPath, SOURCE_A, (db) =>
+        // The winner has already delivered the pending row: the work is done there, not missing.
+        db.exec("UPDATE local_device_outbox SET status = 'succeeded', attempt_count = 3 WHERE id = 'legacy-pending'")
+      )
+    );
+
+    assert.equal(result, canonicalPath);
+    assert.match(stderr, /holds every pending row, receipt and supersession/);
+    assertLegacyStillWritable(legacyPath);
+    assert.equal(migrationSnapshots(canonicalPath).length, 0, "the snapshot is dropped once the fence is lifted");
+    assert.ok(ids(canonicalPath).includes("canonical-own-row"), "the winner's own row stays");
+  });
+});
+
+test("the proof does not accept a winner that has no table for a legacy receipt", () => {
+  withTempRoot("pdpp-durable-state-winner-no-table-", (root) => {
+    const stateRoot = join(root, "user-state");
+    const installRoot = join(root, "npx-temp-package");
+    const legacyPath = packageLegacyPath(installRoot, "collector-runner-queue.sqlite");
+    const canonicalPath = canonicalCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot });
+    seedTerminalState(legacyPath, SOURCE_A);
+    const base = { connectorId: "claude-code", moduleUrl: modulePath(installRoot), sourceInstanceId: SOURCE_A, stateRoot };
+    assert.throws(
+      () =>
+        resolveWithWinner(base, "beforeSnapshotPublish", () => {
+          seedWinnerHoldingLegacyWork(canonicalPath, legacyPath, SOURCE_A);
+          const db = new DatabaseSync(canonicalPath);
+          db.exec("DROP TABLE local_device_terminal_coverage_receipts");
+          db.close();
+        }),
+      (error: unknown) => error instanceof CollectorStateResolutionError && error.message.includes("1 receipt(s)")
+    );
   });
 });
 
@@ -2262,7 +2451,7 @@ test("a fence left by a crashed attempt is lifted when a canonical queue appears
     const { result: resolved, stderr } = captureStderr(() =>
       resolveCollectorQueuePath({
         ...base,
-        beforeMigrationReconcile: () => seedOutbox(canonicalPath, SOURCE_A, "canonical-from-other-process"),
+        beforeMigrationReconcile: () => seedWinnerHoldingLegacyWork(canonicalPath, legacyPath, SOURCE_A),
       })
     );
 

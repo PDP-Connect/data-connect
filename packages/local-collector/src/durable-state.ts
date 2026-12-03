@@ -663,10 +663,10 @@ function migrateLegacyStore(
       reconcileLegacyWrites(legacyPath, temporaryPath, canonicalPath, sourceInstanceId, afterFenceCommit) ===
       "canonical_exists"
     ) {
-      // An earlier crashed attempt may have left this source fenced.
-      // No fence of this attempt exists to name the temporary snapshot, so it is safe to drop either way.
-      liftFenceOrWarn(legacyPath, sourceInstanceId);
-      return abandonMigrationForExistingCanonical(legacyPath, canonicalPath, sourceInstanceId, temporaryPath, lock, true);
+      // No fence of this attempt exists to name the temporary snapshot, so it is safe to drop either way. An earlier
+      // crashed attempt may have left this source fenced: that fence is lifted only once the winner is proven to
+      // hold the legacy work.
+      return abandonMigrationForExistingCanonical(legacyPath, canonicalPath, sourceInstanceId, temporaryPath, lock, false);
     }
     fenced = true;
     // The retirement row now names this attempt's snapshot, so the previous
@@ -678,23 +678,9 @@ function migrateLegacyStore(
     syncFileDurably(temporaryPath);
 
     afterRetirementFence?.();
-    const installed = installSnapshot(
-      temporaryPath,
-      canonicalPath,
-      sourceInstanceId,
-      legacyPath,
-      beforeSnapshotPublish,
-      syncIo
-    );
+    const installed = installSnapshot(temporaryPath, canonicalPath, beforeSnapshotPublish, syncIo);
     if (installed !== "installed") {
-      return abandonMigrationForExistingCanonical(
-        legacyPath,
-        canonicalPath,
-        sourceInstanceId,
-        temporaryPath,
-        lock,
-        installed === "canonical_exists"
-      );
+      return abandonMigrationForExistingCanonical(legacyPath, canonicalPath, sourceInstanceId, temporaryPath, lock, true);
     }
     afterInstall?.();
     releaseMigrationLock(lock);
@@ -727,10 +713,16 @@ function migrateLegacyStore(
 }
 
 /**
- * Another process created the canonical queue while this migration ran. The
- * canonical file is authoritative for the resolver, so this migration must not
- * retire, merge or delete the legacy store: drop the temporary snapshot, free
- * the lock and tell the operator how to deliver the legacy pending rows.
+ * Another process created the canonical queue while this migration ran. A queue that exists is not evidence that it
+ * holds the legacy work, so the migration is abandoned only for a winner proven to hold every pending row, receipt and
+ * supersession of the legacy queue for this source ({@link missingLegacyWork}). For such a winner the legacy store is
+ * not retired, merged or deleted: the fence is lifted, the temporary snapshot dropped, the lock freed, and the
+ * operator told.
+ *
+ * Otherwise nothing is lifted or dropped and the run stops with an error. Where this attempt's fence names the
+ * snapshot (`fenceNamesSnapshot`), the snapshot is the record that nothing was published: dropping it would leave
+ * the next start a row naming nothing, which it reads as "published, then lost" and refuses for good. Keeping it
+ * means the migration can run again once the winner is gone. A snapshot no fence names is dropped either way.
  */
 function abandonMigrationForExistingCanonical(
   legacyPath: string,
@@ -738,12 +730,13 @@ function abandonMigrationForExistingCanonical(
   sourceInstanceId: string,
   temporaryPath: string,
   lock: MigrationLock,
-  fenceLifted: boolean
+  fenceNamesSnapshot: boolean
 ): string {
+  requireWinnerHoldsLegacyWork(legacyPath, canonicalPath, sourceInstanceId, temporaryPath, fenceNamesSnapshot);
   // The snapshot is what a retirement row on the legacy file names. While that row may still be there, the snapshot
-  // is the record that nothing was published: dropping it would leave the next start a row naming nothing, which it
-  // reads as "published, then lost" and refuses for good. Drop it only once the row is confirmed gone.
-  if (fenceLifted) {
+  // is the record that nothing was published. Drop it only once the row is confirmed gone.
+  const fenceLifted = liftFenceOrWarn(legacyPath, sourceInstanceId);
+  if (fenceLifted || !fenceNamesSnapshot) {
     rmSync(temporaryPath, { force: true });
   }
   // The same check as for a canonical file found before the migration started: an empty one is no authority while
@@ -752,13 +745,112 @@ function abandonMigrationForExistingCanonical(
     throw ambiguousLegacyState(canonicalPath, [legacyPath], sourceInstanceId);
   }
   releaseMigrationLock(lock);
-  warnLegacyQueuePending({
-    canonicalPath,
-    legacyPath,
-    situation: `a canonical local collector queue appeared at ${canonicalPath} while migrating the legacy queue ${legacyPath}`,
-    sourceInstanceId,
-  });
+  process.stderr.write(
+    `warning: a canonical local collector queue appeared at ${canonicalPath} while migrating the legacy queue ${legacyPath} for source '${sourceInstanceId}'. It holds every pending row, receipt and supersession of the legacy queue, so it is in use. The legacy queue was left writable and was not merged or deleted.\n`
+  );
   return canonicalPath;
+}
+
+function requireWinnerHoldsLegacyWork(
+  legacyPath: string,
+  canonicalPath: string,
+  sourceInstanceId: string,
+  temporaryPath: string,
+  fenceNamesSnapshot: boolean
+): void {
+  const missing = missingLegacyWork(legacyPath, canonicalPath, sourceInstanceId);
+  if (missing.pending + missing.receipts + missing.supersessions === 0) {
+    return;
+  }
+  const lacks = [
+    `${missing.pending} pending row(s)`,
+    `${missing.receipts} receipt(s)`,
+    `${missing.supersessions} supersession(s)`,
+  ].join(", ");
+  const state = fenceNamesSnapshot
+    ? `The legacy queue stays retired and its snapshot was kept at ${temporaryPath}, so the next start can migrate again once ${canonicalPath} is gone.`
+    : "The legacy queue was left as it was.";
+  throw new CollectorStateResolutionError(
+    "legacy_state_ambiguous",
+    `a canonical local collector queue appeared at ${canonicalPath} while migrating the legacy queue ${legacyPath} for source '${sourceInstanceId}', and it does not hold all of the legacy queue's work: it lacks or differs on ${lacks}. Nothing was merged or deleted. ${state} To keep the work in ${canonicalPath}, run with --queue ${shellQuote(canonicalPath)} until it has been delivered, then remove it and start again.`
+  );
+}
+
+/**
+ * What the legacy queue holds for this source that the canonical queue does not hold in equal form. Equal means:
+ *
+ * - pending rows (`ready` or `leased`): the same id, source, kind, payload and body hash. Delivery state (status,
+ *   attempts, lease, timestamps) is not compared: a canonical queue that has been delivering the row is not missing it.
+ * - receipts and supersessions: every column both files have. The migration copies these verbatim and nothing rewrites
+ *   them on insert, so a difference is a different fact, not a copy.
+ *
+ * A table the canonical queue lacks holds none of the legacy rows; a table the legacy queue lacks has nothing to hold.
+ */
+function missingLegacyWork(
+  legacyPath: string,
+  canonicalPath: string,
+  sourceInstanceId: string
+): { pending: number; receipts: number; supersessions: number } {
+  let db: DatabaseSync | undefined;
+  try {
+    db = new DatabaseSync(canonicalPath, { readOnly: true });
+    db.exec("PRAGMA busy_timeout = 5000");
+    db.exec(`ATTACH DATABASE ${sqlStringLiteral(legacyPath)} AS legacy`);
+    const database = db;
+    const hasTable = (schema: "legacy" | "main", table: string): boolean =>
+      Boolean(database.prepare(`SELECT 1 AS present FROM ${schema}.sqlite_master WHERE type = 'table' AND name = ?`).get(table));
+    const sharedColumns = (table: string): string[] => {
+      const names = (schema: "legacy" | "main"): string[] =>
+        database
+          .prepare(`SELECT name FROM ${schema}.pragma_table_info('${table}')`)
+          .all()
+          .map((row) => String(row.name));
+      const winner = new Set(names("main"));
+      return names("legacy").filter((name) => winner.has(name));
+    };
+    const quote = (name: string): string => `"${name.replaceAll('"', '""')}"`;
+    const count = (sql: string): number => Number(database.prepare(sql).get(sourceInstanceId)?.missing ?? 0);
+    const outbox = "local_device_outbox";
+    const receipts = "local_device_terminal_coverage_receipts";
+    const supersessions = "local_device_terminal_commit_supersessions";
+    const legacyCommits = `SELECT id FROM legacy.${outbox} WHERE source_instance_id = ?`;
+
+    const countMissing = (table: string, legacyRows: string, equalOn?: readonly string[]): number => {
+      if (!hasTable("main", table)) {
+        return count(`SELECT COUNT(*) AS missing FROM legacy.${table} AS l WHERE ${legacyRows}`);
+      }
+      const same = (equalOn ?? sharedColumns(table)).map((name) => `w.${quote(name)} IS l.${quote(name)}`).join(" AND ");
+      return count(
+        `SELECT COUNT(*) AS missing FROM legacy.${table} AS l
+          WHERE ${legacyRows}
+            AND NOT EXISTS (SELECT 1 FROM main.${table} AS w WHERE ${same})`
+      );
+    };
+
+    const result = { pending: 0, receipts: 0, supersessions: 0 };
+    if (hasTable("legacy", outbox)) {
+      result.pending = countMissing(
+        outbox,
+        "l.source_instance_id = ? AND l.status IN ('ready', 'leased')",
+        ["id", "source_instance_id", "kind", "payload_json", "body_hash"]
+      );
+    }
+    if (hasTable("legacy", receipts)) {
+      result.receipts = countMissing(receipts, "l.source_instance_id = ?");
+    }
+    if (hasTable("legacy", supersessions) && hasTable("legacy", outbox)) {
+      result.supersessions = countMissing(supersessions, `l.retired_terminal_commit_id IN (${legacyCommits})`);
+    }
+    return result;
+  } catch (error) {
+    throw new CollectorStateResolutionError(
+      "legacy_state_unreadable",
+      `could not compare the legacy queue ${legacyPath} with the canonical queue ${canonicalPath}`,
+      { cause: error }
+    );
+  } finally {
+    db?.close();
+  }
 }
 
 /**
@@ -1201,16 +1293,12 @@ export function releaseMigrationLock(lock: MigrationLock): void {
 function installSnapshot(
   temporaryPath: string,
   canonicalPath: string,
-  sourceInstanceId: string,
-  legacyPath: string,
   beforeSnapshotPublish?: (() => void) | undefined,
   syncIo?: SyncIo
-): "canonical_exists" | "canonical_exists_fence_held" | "installed" {
+): "canonical_exists" | "installed" {
   if (existsSync(canonicalPath)) {
-    // The canonical file appeared after this migration's fence committed.
-    // Lift the fence so the legacy writer is not stranded behind a snapshot
-    // that is being discarded.
-    return liftFenceOrWarn(legacyPath, sourceInstanceId) ? "canonical_exists" : "canonical_exists_fence_held";
+    // The canonical file appeared after this migration's fence committed. The caller decides what to do with the fence.
+    return "canonical_exists";
   }
   beforeSnapshotPublish?.();
   // Publish without replacing: a rename would silently overwrite a canonical file that another process created
@@ -1221,7 +1309,7 @@ function installSnapshot(
     if (!isAlreadyExistsError(error)) {
       throw error;
     }
-    return liftFenceOrWarn(legacyPath, sourceInstanceId) ? "canonical_exists" : "canonical_exists_fence_held";
+    return "canonical_exists";
   }
   // Make the new name durable before the old one goes: a power loss between the two must not persist the unlink alone.
   syncDirectoryDurably(dirname(canonicalPath), syncIo);
