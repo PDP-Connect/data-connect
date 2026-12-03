@@ -48,6 +48,11 @@ export interface PairwiseReadMap {
 }
 
 /**
+ * Handle invariant: the handle derives from the app's sector, the issuer, the subject, the instance and the
+ * source, not from the grant. It is unlinkable across apps. Two grants from the same app to the same source give
+ * the same handle for the same instance, whatever their scope; the current grant decides only which instances
+ * may be selected.
+ *
  * Validate the complete authenticated client context before resolving a request selector. The grant names the
  * stored instances it authorizes; `pdpp_instance_bindings` must cover exactly those and is the only source of the
  * handle an app sees for each.

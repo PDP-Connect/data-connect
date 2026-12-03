@@ -25,15 +25,26 @@ function hostedFetch(answer: () => Response) {
   return { fetch: createHostedRecordFetch("http://rs.test", async () => token, fetchImpl), seen };
 }
 
-test("a stored selector is translated to the app's handle and the answer keeps its legacy shape", async () => {
+test("a stored selector is translated to the app's handle and the answer is returned pairwise, with no stored id", async () => {
   const { fetch: hosted, seen } = hostedFetch(() =>
-    Response.json({ connector_key: "source-a", id: "rec-1", instance_id: "public-a", links: { self: "x" }, object: "record" })
+    Response.json({
+      connector_key: "source-a",
+      id: "rec-1",
+      instance_id: "public-a",
+      links: { self: "/v1/streams/items/records/rec-1?instance_id=public-a" },
+      object: "record",
+    })
   );
   const response = await hosted(REQUEST, INIT);
   assert.match(seen[0] ?? "", /instance_id=public-a/);
   assert.doesNotMatch(seen[0] ?? "", /connection_id/);
-  const body = (await response.json()) as Record<string, unknown>;
-  assert.equal(body.connection_id, "cin_a");
+  const text = await response.text();
+  assert.doesNotMatch(text, /cin_a/, "the stored id appears nowhere in the response the MCP tool returns");
+  const body = JSON.parse(text) as Record<string, unknown>;
+  assert.equal(body.instance_id, "public-a");
+  assert.equal(body.connection_id, undefined);
+  assert.equal(body.connector_instance_id, undefined);
+  assert.match(String((body.links as { self: string }).self), /instance_id=public-a/);
 });
 
 for (const [label, make] of [

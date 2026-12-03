@@ -1031,6 +1031,8 @@ export interface PairwiseGrantIdentityContext {
 
 /**
  * MCP contract: grant + internal subject ID + trusted AS issuer/sector resolver.
+ * Instance handles are per app (sector), issuer, subject, instance and source: unlinkable across apps, equal across
+ * two grants of one app to one source. They are not per grant.
  * Newly projected grant identifiers use pairwise HMAC v1 handles.
  */
 export async function projectPairwiseGrant<T extends PairwiseGrant>(

@@ -81,3 +81,39 @@ test("record detail errors keep two fixed, caller-actionable messages and hide e
 	assert.equal(other.message, "Record detail request failed");
 	assert.equal(other.code, "api_error");
 });
+
+// The handle is per app, subject, instance and source, not per grant: it is unlinkable across apps, and two
+// grants from one app to one source agree on it.
+function clientToken(instanceIds: string[], bindings: string[]) {
+	return {
+		client_id: "client-a",
+		grant: { source: { id: "source-a" }, streams: [{ instance_ids: instanceIds, name: "items" }] },
+		pdpp_instance_bindings: bindings.map((id) => ({
+			instance_id: `public-${id}`,
+			rs_instance: `cin_${id}`,
+			source_id: "source-a",
+			stream: "items",
+		})),
+		subject_id: "owner-a",
+	};
+}
+
+test("two overlapping grants of one app with different scope give the same handle for the shared instance", () => {
+	const narrow = pairwiseClientReadMap(clientToken(["cin_a"], ["a"]), "source-a", "items");
+	const wide = pairwiseClientReadMap(clientToken(["cin_a", "cin_b"], ["a", "b"]), "source-a", "items");
+	assert.equal(narrow.byInternalId.get("cin_a"), "public-a");
+	assert.equal(wide.byInternalId.get("cin_a"), narrow.byInternalId.get("cin_a"));
+	assert.equal(wide.byInternalId.get("cin_b"), "public-b");
+	assert.equal(narrow.byInternalId.has("cin_b"), false);
+});
+
+test("a handle for an instance the current grant lacks is refused", () => {
+	const narrow = pairwiseClientReadMap(clientToken(["cin_a"], ["a"]), "source-a", "items");
+	assert.throws(() => parsePairwiseReadSelector({ instance_id: "public-b" }, narrow));
+	// The same handle is accepted by the grant that does hold the instance.
+	const wide = pairwiseClientReadMap(clientToken(["cin_a", "cin_b"], ["a", "b"]), "source-a", "items");
+	assert.deepEqual(parsePairwiseReadSelector({ instance_id: "public-b" }, wide), {
+		handle: "public-b",
+		internalId: "cin_b",
+	});
+});
