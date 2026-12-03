@@ -32,6 +32,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/collection-profile-owner-journey.test.ts",
   "test/accepted-provider-native-consent.test.ts",
   "test/acknowledged-loss-store-postgres.test.ts",
+  // Uses PostgreSQL as a fixture for commit-before-spawn of the authority record, not for schema bootstrap.
+  "test/effective-authority-postgres.test.ts",
   "test/active-run-summary-zero-spine.test.ts",
   "test/agent-cli.test.ts",
   "test/agent-connect-absent-only-expiry.test.ts",
@@ -299,6 +301,7 @@ export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
   "test/run-history-device-run-provenance-migration-deadlines.test.ts",
   "test/run-history-duplicate-run-id-identity.test.ts",
   "test/run-history-interrupted-migration-reconciliation.test.ts",
+  "test/run-history-terminal-count-keeps-running-count.test.ts",
   "test/run-history-writer-authority.test.ts",
   // Re-runs the schema bootstrap over a seeded legacy table.
   "test/search-index-null-parked.test.ts",

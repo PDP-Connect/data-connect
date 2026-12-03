@@ -6,7 +6,9 @@ import { test } from "node:test";
 
 import { customModelEntry, MODELS } from "./models.ts";
 import {
+	CONVERSATION_MEMORY_TOKENS,
 	createSettingsStore,
+	defaultConversationMemory,
 	defaultSettings,
 	SETTINGS_KEY,
 } from "./settings.ts";
@@ -114,4 +116,40 @@ test("the chosen model, custom models and verified hashes are remembered", () =>
 	again.markVerified(stock.id, undefined);
 	assert.deepEqual(createSettingsStore(storage).customModels(), []);
 	assert.equal(createSettingsStore(storage).verified(stock.id), undefined);
+});
+
+test("the default conversation memory is Standard on a phone-size touch screen and wherever the device is not known, Long elsewhere", () => {
+	const desktop = { mobile: false, screenShortSidePx: 1080, touch: false };
+	assert.equal(defaultConversationMemory(desktop), "long");
+	assert.equal(defaultConversationMemory({ ...desktop, touch: true }), "long");
+	assert.equal(defaultConversationMemory({ ...desktop, mobile: true }), "standard");
+	assert.equal(
+		defaultConversationMemory({ mobile: false, screenShortSidePx: 390, touch: true }),
+		"standard",
+	);
+	assert.equal(defaultConversationMemory({ ...desktop, screenShortSidePx: 599, touch: true }), "standard");
+	// A small screen without touch is a small window on a desktop, not a phone.
+	assert.equal(defaultConversationMemory({ ...desktop, screenShortSidePx: 500 }), "long");
+	assert.equal(defaultConversationMemory({}), "standard");
+	assert.equal(defaultConversationMemory({ mobile: false }), "standard");
+	assert.equal(defaultConversationMemory({ ...desktop, touch: undefined }), "standard");
+});
+
+test("memory choices are 16k, 32k and 64k, kept only when chosen, and an invalid stored value is ignored", () => {
+	assert.deepEqual(CONVERSATION_MEMORY_TOKENS, { longest: 65_536, long: 32_768, standard: 16_384 });
+	const storage = fakeStorage();
+	const store = createSettingsStore(storage);
+	assert.equal(store.get(stock).conversationMemory, undefined);
+	store.set(stock, { conversationMemory: "longest" });
+	assert.equal(store.get(stock).conversationMemory, "longest");
+	store.set(stock, { conversationMemory: undefined });
+	assert.equal(store.get(stock).conversationMemory, undefined);
+	const bad = createSettingsStore(
+		fakeStorage(JSON.stringify({ models: { [stock.id]: { conversationMemory: "huge" } } })),
+	);
+	assert.equal(bad.get(stock).conversationMemory, undefined);
+});
+
+test("the default answer length leaves room for long thinking and the answer", () => {
+	assert.equal(defaultSettings(stock).maxTokens, 6144);
 });
