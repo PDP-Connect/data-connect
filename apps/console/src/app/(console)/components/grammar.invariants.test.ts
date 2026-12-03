@@ -18,7 +18,8 @@
  */
 
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import test from "node:test";
 import {
@@ -355,6 +356,47 @@ test('no text starts with a typed "!" and no page carries an emoji', () => {
   assert.deepEqual(offenders, []);
 });
 
+/**
+ * The dev scripts draw JSX and CSS outside src. They get the same font-size checks as src (a bracketed
+ * text size, a static inline style, a raw CSS font size), with no exceptions: nothing there needs one.
+ * Found recursively, so a file in a nested folder is covered.
+ */
+function scriptFontOffenders(root: string): string[] {
+	const offenders: string[] = [];
+	for (const name of readdirSync(root, { recursive: true }).map(String)) {
+		const path = `scripts/${name.replaceAll("\\", "/")}`;
+		if (name.endsWith(".tsx")) {
+			const source = readFileSync(join(root, name), "utf8");
+			for (const match of source.matchAll(/\btext-\[[^\]]+\]/g))
+				offenders.push(`${path}: ${match[0]} (use a shared text role)`);
+			for (const style of staticInlineStyleElements(join(root, name), source))
+				offenders.push(`${path}: ${style} (static inline style; scripts have no exceptions)`);
+		} else if (name.endsWith(".css")) {
+			for (const match of rawCssFontSizes(readFileSync(join(root, name), "utf8")))
+				offenders.push(`${path}: ${match} (use a shared text role)`);
+		}
+	}
+	return offenders;
+}
+
+test("the script scan finds a font size in a nested folder, in each of the three forms", () => {
+	const root = mkdtempSync(join(tmpdir(), "script-font-scan-"));
+	try {
+		mkdirSync(join(root, "a", "b"), { recursive: true });
+		writeFileSync(join(root, "a", "b", "page.tsx"), 'export const A = () => <p className="text-[13px]" style={{ fontSize: "12px" }} />;\n');
+		writeFileSync(join(root, "a", "b", "page.css"), ".x { font-size: 13px; }\n");
+		writeFileSync(join(root, "clean.tsx"), 'export const B = () => <p className="text-sm" />;\n');
+		const found = scriptFontOffenders(root);
+		assert.equal(found.length, 3, found.join("\n"));
+		assert.ok(found.every((line) => line.startsWith("scripts/a/b/page.")), found.join("\n"));
+		assert.ok(found.some((line) => line.includes("text-[13px]")));
+		assert.ok(found.some((line) => line.includes("static inline style")));
+		assert.ok(found.some((line) => line.includes("font-size: 13px")));
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
 test("shared styles use text and color tokens; static inline styles have a named exception", () => {
 	const offenders: string[] = [];
 	const fontExceptionCounts = new Map<string, number>();
@@ -397,13 +439,7 @@ test("shared styles use text and color tokens; static inline styles have a named
 				offenders.push(`${path}: ${match} (use a shared text role)`);
 		}
 	}
-	// The dev scripts draw JSX outside src; no bracketed font size there either.
-	const scripts = join(SRC, "..", "scripts");
-	for (const name of readdirSync(scripts, { recursive: true }).map(String)) {
-		if (!name.endsWith(".tsx")) continue;
-		for (const match of readFileSync(join(scripts, name), "utf8").matchAll(/\btext-\[[^\]]+\]/g))
-			offenders.push(`scripts/${name}: ${match[0]} (use a shared text role)`);
-	}
+	offenders.push(...scriptFontOffenders(join(SRC, "..", "scripts")));
 	assert.deepEqual(
 		[...fontExceptionCounts],
 		[["components/ask/answer-markdown.tsx", 1]],
