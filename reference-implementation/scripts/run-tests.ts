@@ -321,7 +321,7 @@ async function allocateTestDb(
   // is missing or unusable rather than silently taking the cold path.
   const useTemplate = !cold && isPostgresTemplateEligibleFilePath(filePath);
   const coldReason = cold ? (label === "restore" ? "restore-database" : "forced-cold") : useTemplate ? undefined : "file-not-template-eligible";
-  const provisionStartedAt = Date.now();
+  const provisionStartedAt = reportRunnerTimings ? Date.now() : undefined;
   const allocation = await createOwnedTestResource({
     registry: activeAllocations,
     create: async (onCreated) => {
@@ -349,20 +349,21 @@ async function allocateTestDb(
       try {
         await provisionTestDatabase(url);
       } finally {
-        process.stdout.write(
-          `PDPP_TEST_DB_PROVISION ${JSON.stringify({
-            database: dbName,
-            file: label ? `${filePath}.${label}` : filePath,
-            ms: Date.now() - provisionStartedAt,
-            path: useTemplate ? "template-clone" : "cold-bootstrap",
-            runId: testTimingRunId,
-            ...(coldReason ? { reason: coldReason } : {}),
-          })}\n`
-        );
+        const event: Record<string, unknown> = {
+          database: dbName,
+          file: label ? `${filePath}.${label}` : filePath,
+          path: useTemplate ? "template-clone" : "cold-bootstrap",
+        };
+        if (reportRunnerTimings) {
+          event.ms = Date.now() - (provisionStartedAt as number);
+          event.runId = testTimingRunId;
+          if (coldReason) event.reason = coldReason;
+        }
+        process.stdout.write(`PDPP_TEST_DB_PROVISION ${JSON.stringify(event)}\n`);
       }
     },
     destroy: async () => {
-      const dropStartedAt = Date.now();
+      const dropStartedAt = reportRunnerTimings ? Date.now() : undefined;
       const client = new pg.Client({ connectionString: adminUrl });
       try {
         await client.connect();
@@ -370,7 +371,7 @@ async function allocateTestDb(
       } finally {
         await client.end().catch(() => undefined);
         if (reportRunnerTimings) {
-          process.stdout.write(`PDPP_TEST_DB_DROP ${JSON.stringify({ database: dbName, file: label ? `${filePath}.${label}` : filePath, ms: Date.now() - dropStartedAt, runId: testTimingRunId })}\n`);
+          process.stdout.write(`PDPP_TEST_DB_DROP ${JSON.stringify({ database: dbName, file: label ? `${filePath}.${label}` : filePath, ms: Date.now() - (dropStartedAt as number), runId: testTimingRunId })}\n`);
         }
       }
     },
@@ -430,16 +431,22 @@ async function runNodeTest(filePath: string, extraArgs: string[]): Promise<NodeT
   if (KILLED_FILE_RAW_TAIL_DIR !== undefined) {
     childEnvBase[NESTED_DIAGNOSTICS_ROOT_ENV] = join(KILLED_FILE_RAW_TAIL_DIR, "nested");
   }
-  childEnvBase.PDPP_TEST_TIMING = "1";
-  childEnvBase.PDPP_TEST_FILE = filePath;
-  childEnvBase.PDPP_TEST_TIMING_RUN_ID = testTimingRunId;
+  if (reportRunnerTimings) {
+    childEnvBase.PDPP_TEST_TIMING = "1";
+    childEnvBase.PDPP_TEST_FILE = filePath;
+    childEnvBase.PDPP_TEST_TIMING_RUN_ID = testTimingRunId;
+  } else {
+    delete childEnvBase.PDPP_TEST_TIMING;
+    delete childEnvBase.PDPP_TEST_FILE;
+    delete childEnvBase.PDPP_TEST_TIMING_RUN_ID;
+  }
   // Turn the preload (appended to effectiveArgs above) live in the child. Left
   // unset when the guard is disabled so the child is byte-identical to a
   // pre-guard run (guard-absent parity).
   const childEnv: ProcessEnvLike = hermeticGuardEnabled ? { ...childEnvBase, PDPP_HERMETIC_GUARD: "1" } : childEnvBase;
 
   return new Promise<NodeTestResult>((resolve) => {
-    const childStartedAt = Date.now();
+    const childStartedAt = reportRunnerTimings ? Date.now() : undefined;
     const child = spawn(process.execPath, ["--test", ...extraArgs, filePath], {
       cwd: repoRoot,
       env: childEnv,
@@ -451,15 +458,17 @@ async function runNodeTest(filePath: string, extraArgs: string[]): Promise<NodeT
     activeChildren.add(child);
     let outputLine = "";
     let firstTestEventMs: number | undefined;
-    child.stdout?.on("data", (chunk: Buffer | string) => {
-      if (firstTestEventMs !== undefined) return;
-      outputLine += chunk.toString();
-      const lines = outputLine.split(/\r?\n/);
-      outputLine = lines.pop() ?? "";
-      if (lines.some((line) => /^PDPP_TEST_ACCOUNTING_EVENT \{"type":"test:(?:running|pass|fail)"/.test(line))) {
-        firstTestEventMs = Date.now() - childStartedAt;
-      }
-    });
+    if (reportRunnerTimings) {
+      child.stdout?.on("data", (chunk: Buffer | string) => {
+        if (firstTestEventMs !== undefined) return;
+        outputLine += chunk.toString();
+        const lines = outputLine.split(/\r?\n/);
+        outputLine = lines.pop() ?? "";
+        if (lines.some((line) => /^PDPP_TEST_ACCOUNTING_EVENT \{"type":"test:(?:running|pass|fail)"/.test(line))) {
+          firstTestEventMs = Date.now() - (childStartedAt as number);
+        }
+      });
+    }
     child.once("close", () => activeChildren.delete(child));
     // A watchdog kill or a signal death is a failed file, not a runner error.
     resolve(
@@ -472,7 +481,7 @@ async function runNodeTest(filePath: string, extraArgs: string[]): Promise<NodeT
         startedAt,
       }).then(async (outcome) => {
         if (reportRunnerTimings) {
-          process.stdout.write(`PDPP_TEST_CHILD_TIMING ${JSON.stringify({ file: filePath, firstTestEventMs: firstTestEventMs ?? null, totalMs: Date.now() - childStartedAt, runId: testTimingRunId })}\n`);
+          process.stdout.write(`PDPP_TEST_CHILD_TIMING ${JSON.stringify({ file: filePath, firstTestEventMs: firstTestEventMs ?? null, totalMs: Date.now() - (childStartedAt as number), runId: testTimingRunId })}\n`);
         }
         // The file's slot is released only when nothing it started is alive,
         // including after a runner signal, where only the SIGTERM went out.
