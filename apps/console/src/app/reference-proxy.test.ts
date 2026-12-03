@@ -30,11 +30,16 @@ function withActiveTunnelProvider(t: { after: (fn: () => void) => void }, provid
 }
 
 test("the console distinguishes reference startup from a failed service", async (t) => {
-  const readyFile = path.join(mkdtempSync(path.join(tmpdir(), "pdpp-reference-proxy-")), "ready");
+  const directory = mkdtempSync(path.join(tmpdir(), "pdpp-reference-proxy-"));
+  const readyFile = path.join(directory, "ready");
+  const startFile = path.join(directory, "start");
   const previousAsUrl = process.env.PDPP_AS_URL;
   const previousReadyFile = process.env.PDPP_REFERENCE_READY_FILE;
+  const previousStartFile = process.env.PDPP_REFERENCE_START_FILE;
   process.env.PDPP_AS_URL = UNREACHABLE_AS;
   process.env.PDPP_REFERENCE_READY_FILE = readyFile;
+  process.env.PDPP_REFERENCE_START_FILE = startFile;
+  writeFileSync(startFile, JSON.stringify({ attempt: "attempt-1", started_at: new Date().toISOString() }));
   t.after(() => {
     if (previousAsUrl === undefined) {
       delete process.env.PDPP_AS_URL;
@@ -45,6 +50,11 @@ test("the console distinguishes reference startup from a failed service", async 
       delete process.env.PDPP_REFERENCE_READY_FILE;
     } else {
       process.env.PDPP_REFERENCE_READY_FILE = previousReadyFile;
+    }
+    if (previousStartFile === undefined) {
+      delete process.env.PDPP_REFERENCE_START_FILE;
+    } else {
+      process.env.PDPP_REFERENCE_START_FILE = previousStartFile;
     }
     try {
       unlinkSync(readyFile);
@@ -61,7 +71,7 @@ test("the console distinguishes reference startup from a failed service", async 
   assert.equal(starting.headers.get("retry-after"), "2");
   assert.match(await starting.text(), STARTUP_RETRY_COPY);
 
-  writeFileSync(readyFile, "ready\n");
+  writeFileSync(readyFile, JSON.stringify({ attempt: "attempt-1" }));
   const failed = await proxyReferenceRequest(browserRequest, "as", ["owner"]);
   assert.equal(failed.status, 502);
   const body = (await failed.json()) as { error?: { code?: unknown; detail?: unknown; message?: unknown } };
