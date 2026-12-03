@@ -154,6 +154,12 @@ export interface ScenePage {
   readonly path: string
   /** Visible text that proves the page shows the scene's state. */
   readonly expect: string
+  /** The page's heading, as a person reads it. */
+  readonly heading?: string
+  /** More visible text the page must show: each is a sentence that would be false if the page had the wrong facts. */
+  readonly also?: readonly string[]
+  /** Text the page must not show: it would be false for this scene's facts. */
+  readonly absent?: readonly string[]
   /** Choose this fictional export before pressing the page button. */
   readonly file?: SceneFile
   /** Fail this reference-server read with HTTP 503 while photographing the page. */

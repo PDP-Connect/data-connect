@@ -36,6 +36,14 @@ export const pageScenes = [
     title: "Home: one source, healthy",
   }),
   defineScene({
+    id: "home-one-source-no-apps",
+    journey: "home",
+    // One source and no app: Home is Today, and the Apps section carries the one call to connect an assistant.
+    pages: [{ absent: ["Set up DataConnect"], also: ["Connect your assistant"], expect: "No app can read your data yet.", heading: "Today", path: "/" }],
+    steps: [steam("a", steamRun(2))],
+    title: "Home: one healthy source and no app can read it yet",
+  }),
+  defineScene({
     id: "home-one-needs-attention",
     journey: "home",
     pages: [{ expect: "Needs you", path: "/" }],
@@ -50,7 +58,7 @@ export const pageScenes = [
   defineScene({
     id: "home-source-failed",
     journey: "home",
-    pages: [{ expect: "Needs you", path: "/" }],
+    pages: [{ absent: ["Set up DataConnect"], expect: "Needs you", heading: "Today", path: "/" }],
     step: 4,
     steps: [steam("a", { messages: [failedDone("upstream_unavailable", "Steam answered 503", 0, true)] })],
     title: "Home: a first sync failed because Steam was not available",
@@ -72,7 +80,7 @@ export const pageScenes = [
   defineScene({
     id: "home-many-sources",
     journey: "home",
-    pages: [{ expect: "Needs you", path: "/" }],
+    pages: [{ absent: ["Set up DataConnect"], expect: "Needs you", heading: "Today", path: "/" }],
     step: 5,
     steps: [
       steam("a", steamRun(2)),

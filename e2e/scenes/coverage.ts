@@ -55,12 +55,13 @@ export const coverage = {
   Home: {
     "nothing connected": ["home-nothing-connected"],
     "one source healthy": ["home-one-healthy"],
+    "one source and no app yet": ["home-one-source-no-apps"],
     "one needs attention": ["home-one-needs-attention", "home-source-failed"],
     "many sources": ["home-many-sources"],
     "source check failed with a pending request": ["home-source-check-failed"],
     "sources grouped by required action": ["sources-reinstall-group"],
     "today with records and amounts": ["home-today-three-sources"],
-    "setup needs attention": ["home-setup-needs-attention"],
+    "needs attention with no app yet": ["home-setup-needs-attention"],
     "setup skipped": ["home-setup-skipped"],
   } satisfies Record<string, Entry>,
   AssistantHandoff: {
