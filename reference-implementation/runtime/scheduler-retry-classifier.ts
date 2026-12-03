@@ -1,12 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ConnectorError, TerminalGrantFailureReason, TerminalReason } from "./scheduler-domain-types.ts";
+import type { ConnectorError, TerminalReason } from "./scheduler-domain-types.ts";
 
-export type {
-  TerminalNonGrantReason,
-  TerminalReason,
-} from "./scheduler-domain-types.ts";
+export type { TerminalReason } from "./scheduler-domain-types.ts";
 
 // ─── Retry classifier ────────────────────────────────────────────────────────
 
@@ -39,10 +36,6 @@ function isRetryableHttpStatus(status: unknown): boolean {
 const NON_RETRYABLE_FAILURE_REASONS: ReadonlySet<string> = new Set([
   "authentication_error",
   "connector_protocol_violation",
-  "grant_consumed",
-  "grant_expired",
-  "grant_invalid",
-  "grant_revoked",
   "permission_error",
   "run_timed_out",
 ]);
@@ -51,10 +44,6 @@ const NON_RETRYABLE_TERMINAL_REASONS: ReadonlySet<TerminalReason> = new Set<Term
   "authentication_error",
   "connector_reported_cancelled",
   "connector_reported_failed",
-  "grant_consumed",
-  "grant_expired",
-  "grant_invalid",
-  "grant_revoked",
   "owner_cancel_forced",
   "owner_cancelled",
   "permission_error",
@@ -148,24 +137,11 @@ function shouldRetryRunFailure(err: RunConnectorError | null | undefined): boole
   return true;
 }
 
-const TERMINAL_GRANT_FAILURE_REASONS: ReadonlySet<string> = new Set([
-  "grant_consumed",
-  "grant_expired",
-  "grant_invalid",
-  "grant_revoked",
-]);
-
-function isTerminalGrantFailure(reason: string | null | undefined): reason is TerminalGrantFailureReason {
-  return reason !== null && reason !== undefined && TERMINAL_GRANT_FAILURE_REASONS.has(reason);
-}
-
 export type { RunConnectorError };
 export {
   isRetryableHttpStatus,
-  isTerminalGrantFailure,
   NON_RETRYABLE_FAILURE_REASONS,
   NON_RETRYABLE_TERMINAL_REASONS,
   runRequiresOwnerAuthRepair,
   shouldRetryRunFailure,
-  TERMINAL_GRANT_FAILURE_REASONS,
 };

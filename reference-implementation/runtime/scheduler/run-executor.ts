@@ -75,7 +75,6 @@ import {
 export interface RunExecutorRuntimeState {
   readonly announcedBackoffClass: Map<string, string>;
   readonly announcedBlockedClass: Map<string, string>;
-  readonly exhaustedGrants: Set<string>;
   readonly history: RunRecord[];
   running: boolean;
 }
@@ -101,7 +100,6 @@ export interface RunExecutorDeps {
    * ticket is valid, which suits a caller with no schedule table.
    */
   dispatchStillValid?: (ticket: DispatchTicket) => Promise<boolean>;
-  handleGrantFailureDisable: (reason: string | null | undefined, connectorInstanceId: string) => void;
   isManagedConnector: IsManagedConnectorHandler;
   /**
    * Base structured logger to bind run identity onto (see
@@ -350,7 +348,6 @@ interface RunConnectorCall {
   onStarted?: (run: { run_id?: string | null; scenario_id?: string | null; trace_id?: string | null }) => void;
   ownerSubjectId: string;
   ownerToken: string;
-  persistState: boolean;
   recoveryOnly?: boolean;
   referenceBaseUrl?: string | null;
   rsUrl: string;
@@ -838,7 +835,6 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     getState,
     runConnectorImpl = invokeRunConnector,
     dispatchStillValid,
-    handleGrantFailureDisable,
     isManagedConnector,
     logger: baseLogger = NOOP_RUN_BASE_LOGGER,
     markNeedsHuman,
@@ -899,23 +895,6 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     return record;
   }
 
-  // Grant-lifecycle side effects of a terminal result: a succeeded
-  // single-use grant is exhausted (never runs again); any non-success
-  // status runs the existing terminal-reason-driven disable check.
-  function applyGrantOutcome(
-    result: RunConnectorResult,
-    record: RunRecord,
-    grantAccessMode: "continuous" | "single_use",
-    connectorInstanceId: string
-  ): void {
-    if (result.status === "succeeded" && grantAccessMode === "single_use") {
-      runtime.exhaustedGrants.add(connectorInstanceId);
-    }
-    if (result.status !== "succeeded") {
-      handleGrantFailureDisable(record.terminalReason, connectorInstanceId);
-    }
-  }
-
   // Emits a one-shot `schedule.back_off.cleared` transition marker iff this
   // success ended an announced back-off (or blocked) streak, and resets both
   // announce-once maps so a future degradation can re-promote (and
@@ -945,12 +924,11 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
 
   async function finalizeSuccessOrFailure(
     schedule: ConnectorSchedule,
-    call: RunConnectorCall,
     result: RunConnectorResult,
     startedAt: string,
     attempt: number
   ): Promise<RunRecord> {
-    const { connectorId, connectorInstanceId = connectorId, grantAccessMode = "continuous" } = schedule;
+    const { connectorId, connectorInstanceId = connectorId } = schedule;
     const record = buildSuccessOrFailureRecord({
       attempt,
       connectorId,
@@ -965,9 +943,8 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     const wasAnnouncedBlocked = runtime.announcedBlockedClass.has(connectorInstanceId);
 
     await persistRunHistory(record, connectorId, connectorInstanceId);
-    applyGrantOutcome(result, record, grantAccessMode, connectorInstanceId);
 
-    if (result.status === "succeeded" && call.persistState && result.state !== undefined) {
+    if (result.status === "succeeded" && result.state !== undefined) {
       await setState(connectorId, result.state, connectorInstanceId);
     }
 
@@ -1309,7 +1286,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
         return { error: describeFailedRunResult(result), kind: "retry" };
       }
 
-      const record = await finalizeSuccessOrFailure(schedule, call, result, startedAt, attempt);
+      const record = await finalizeSuccessOrFailure(schedule, result, startedAt, attempt);
       return { kind: "done", record };
     } catch (err) {
       const error = coerceRunError(err);
@@ -1360,7 +1337,6 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     });
     // persistRunHistory stamps the last-run time, so a store_unreadable give-up is not retried at once.
     await persistRunHistory(failRecord, connectorId, connectorInstanceId);
-    handleGrantFailureDisable(failRecord.terminalReason ?? failRecord.failureReason, connectorInstanceId);
     onRunComplete(failRecord);
     return failRecord;
   }
@@ -1784,9 +1760,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       manifest,
       ownerToken,
       ownerSubjectId,
-      grantAccessMode = "continuous",
     } = schedule;
-    const persistState = grantAccessMode !== "single_use";
 
     try {
       await admitScheduledRunConnection(connectorId, connectorInstanceId, ownerSubjectId);
@@ -1913,7 +1887,6 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       },
       ownerSubjectId,
       ownerToken,
-      persistState,
       recoveryOnly,
       referenceBaseUrl,
       rsUrl,

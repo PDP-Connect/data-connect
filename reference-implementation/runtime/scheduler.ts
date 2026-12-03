@@ -34,7 +34,7 @@ import { createEscalationLedger } from "./scheduler/escalation-ledger.ts";
 import { createPreRunGate, type EndingGateDecision } from "./scheduler/pre-run-gate.ts";
 import { createRunExecutor } from "./scheduler/run-executor.ts";
 import { resolveNonNegativeMsOrInfinity } from "./scheduler-config.ts";
-import { isTerminalGrantFailure, type TerminalReason } from "./scheduler-retry-classifier.ts";
+import type { TerminalReason } from "./scheduler-retry-classifier.ts";
 
 // ─── Shared domain types ────────────────────────────────────────────────────
 //
@@ -53,7 +53,6 @@ import type {
   RunSource,
   SchedulerManifest,
   SchedulerOptions,
-  TerminalGrantFailureReason,
 } from "./scheduler-domain-types.ts";
 
 export type {
@@ -63,7 +62,6 @@ export type {
   GetNonPressureRecoverableCountHandler,
   GetSourcePressureGapsHandler,
   GetStateHandler,
-  GrantAccessMode,
   HasLegacySchedulerEventMarkerHandler,
   HasUnresolvedAttentionHandler,
   HumanRequiredStateEscalationHandler,
@@ -84,7 +82,6 @@ export type {
   SchedulerReadinessChecker,
   SchedulerReadinessResult,
   SetStateHandler,
-  TerminalGrantFailureReason,
   UnresolvedAttentionEvidence,
 } from "./scheduler-domain-types.ts";
 
@@ -248,8 +245,6 @@ interface SchedulerRuntime {
   // cleared on a successful run for the connector so a future
   // degradation can re-promote (and re-announce) blocked status.
   readonly announcedBlockedClass: Map<string, string>;
-  readonly disabledGrantFailures: Map<string, TerminalGrantFailureReason>;
-  readonly exhaustedGrants: Set<string>;
   readonly history: RunRecord[];
   readonly lastRunTime: Map<string, number>;
   // Tracks the durable attention key (from `hasUnresolvedAttention`) for
@@ -265,7 +260,6 @@ interface SchedulerRuntime {
   // emitter; an absent identity (pressure recovered) clears the entry so the
   // next observed cooldown emits a fresh skip.
   readonly notifiedCooldownIdentity: Map<string, string>;
-  readonly notifiedDisabledGrantFailures: Set<string>;
   // Tracks connectors for which we have already emitted one needs-human skip
   // record this cycle. Cleared when the owner clears the needs-human flag via
   // clearNeedsHuman / runNow so the next automatic tick emits a fresh skip.
@@ -280,13 +274,10 @@ function buildRuntime(): SchedulerRuntime {
     activeRuns: new Set(),
     announcedBackoffClass: new Map(),
     announcedBlockedClass: new Map(),
-    disabledGrantFailures: new Map(),
-    exhaustedGrants: new Set(),
     history: [],
     lastRunTime: new Map(),
     notifiedAttentionSkips: new Map(),
     notifiedCooldownIdentity: new Map(),
-    notifiedDisabledGrantFailures: new Set(),
     notifiedNeedsHumanSkips: new Set(),
     notifiedNotReadySkips: new Map(),
     running: false,
@@ -520,14 +511,6 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     );
   }
 
-  function handleGrantFailureDisable(reason: string | null | undefined, connectorInstanceId: string): void {
-    if (!isTerminalGrantFailure(reason)) {
-      return;
-    }
-    runtime.disabledGrantFailures.set(connectorInstanceId, reason);
-    runtime.notifiedDisabledGrantFailures.delete(connectorInstanceId);
-  }
-
   const readSchedule = schedulerStore?.getSchedule
     ? (connectorInstanceId: string) => schedulerStore.getSchedule?.(connectorInstanceId) ?? null
     : undefined;
@@ -584,7 +567,6 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     ...(approvedEnvironmentBindings ? { approvedEnvironmentBindings } : {}),
     ...(approvedProxyConnectorIds ? { approvedProxyConnectorIds } : {}),
     getState,
-    handleGrantFailureDisable,
     isManagedConnector,
     logger: baseLogger,
     markNeedsHuman,
@@ -672,7 +654,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     isManual = false,
     options: { recoveryOnly?: boolean; ticket?: DispatchTicket } = {}
   ): Promise<RunRecord | null> {
-    const { connectorId, connectorInstanceId, manifest, grantAccessMode = "continuous" } = schedule;
+    const { connectorInstanceId, manifest } = schedule;
     if (!connectorInstanceId) {
       throw new Error("scheduler requires an admitted connectorInstanceId before creating a run");
     }
@@ -695,10 +677,6 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
         if (preflight !== "proceed") {
           return preflight;
         }
-      }
-      const grantDecision = preRunGate.gateGrantState(connectorId, connectorInstanceId, grantAccessMode);
-      if (grantDecision.kind !== "proceed") {
-        return await settleGateDecision(grantDecision, options.ticket, isManual);
       }
       // Not deadlined: `launchRun` owns its own much longer connector-attempt
       // watchdog (`maxRunWallClockMs`, hours-scale) once actually launched.
@@ -988,6 +966,4 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
 // 5. What is still NOT in this experiment that a production orchestrator needs?
 //    → Credential management, richer observability (metrics and structured
 //      logging), and connector update management. The experiment now handles
-//      basic deterministic grant lifecycle failures (single_use exhaustion,
-//      grant_revoked, grant_expired, grant_invalid, grant_consumed), plus
 //      per-connector run locking and predictable start/stop semantics.

@@ -89,7 +89,6 @@ function freshRuntime(): RunExecutorRuntimeState {
   return {
     announcedBackoffClass: new Map<string, string>(),
     announcedBlockedClass: new Map<string, string>(),
-    exhaustedGrants: new Set<string>(),
     history: [],
     running: true,
   };
@@ -135,9 +134,6 @@ test(
         ownerSubjectId: ownerSubjectId ?? "owner_test",
       }),
       getState: async () => null,
-      handleGrantFailureDisable: () => {
-        // Out of scope for this oracle.
-      },
       isManagedConnector: () => false,
       logger,
       markNeedsHuman: () => {

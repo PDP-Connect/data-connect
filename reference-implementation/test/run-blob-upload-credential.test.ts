@@ -307,7 +307,6 @@ async function schedulerCredentialFixture(
       connectorId, connectorInstanceId: connectorInstanceId!, ownerSubjectId: ownerSubjectId!,
     }),
     getState: async () => null,
-    handleGrantFailureDisable: () => undefined,
     isManagedConnector: () => false,
     markNeedsHuman: () => undefined,
     maxRunWallClockMs: 0,
@@ -322,7 +321,7 @@ async function schedulerCredentialFixture(
     runManagedConnectorViaController: null,
     runtime: {
       announcedBackoffClass: new Map(), announcedBlockedClass: new Map(),
-      exhaustedGrants: new Set(), history, running: true,
+      history, running: true,
     },
     schedulerStore: {
       appendRunHistory: async (record) => { persisted.push(record); },
