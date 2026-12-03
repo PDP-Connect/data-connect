@@ -464,12 +464,12 @@ test("timing and controls follow disconnected, paused and running states", async
 });
 
 
-test("raw gap evidence stays intact under What went wrong on the technical page", async () => {
+test("raw gap evidence stays intact under Raw report on the technical page", async () => {
   const { default: TechnicalPage } = await import("./technical/page.tsx");
   const page = await TechnicalPage({ params: Promise.resolve({ connector: "cin_demo_claude_code_workstation" }), searchParams: Promise.resolve({ demo: "raw-error" }) });
   const document = new JSDOM(renderToStaticMarkup(page)).window.document;
   const evidence = document.querySelector('[data-testid="raw-source-errors"]');
-  assert.equal(evidence?.querySelector("summary")?.textContent, "What went wrong");
+  assert.equal(evidence?.querySelector("summary")?.textContent, "Raw report");
   assert.match(evidence?.textContent ?? "", /offset=480/);
   assert.match(evidence?.textContent ?? "", /machine_failure_/);
 });

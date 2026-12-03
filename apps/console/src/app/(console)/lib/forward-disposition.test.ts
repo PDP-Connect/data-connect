@@ -31,15 +31,15 @@ const ALL_DISPOSITIONS: RefForwardDisposition[] = [
 // Regexes hoisted to module scope (lint: useTopLevelRegex).
 const HOSTED_SERVICE_COPY = /\bwe['’]?ll\b|\bwe sync\b|\bour service\b|\bnightly\b|sign up/i;
 const CONNECTOR_NAME_COPY = /\bgmail\b|\bchatgpt\b|\bslack\b|\breddit\b|\bchase\b|\bspotify\b/i;
-const NO_OWNER_ACTION_COPY = /no owner action/i;
+const NO_OWNER_ACTION_COPY = /do not need to do anything/i;
 const CLAIMS_COMPLETE_COPY = /complete|nothing owed/i;
-const AGED_NOT_MISSING_COPY = /aged data, not missing data/i;
-const MENTIONS_RUN_COPY = /run/i;
+const AGED_NOT_MISSING_COPY = /out of date.*old, not missing/i;
+const MENTIONS_RUN_COPY = /sync/i;
 const NOT_MEASURED_COPY = /not measured/i;
-const NOT_ACTIVE_CHECKING_COPY = /not an active checking state/i;
+const NOT_ACTIVE_CHECKING_COPY = /cannot tell yet/i;
 const OWNER_ATTENTION_COPY = /owner attention|you act/i;
 const RECORDS_STAY_VALID_COPY = /stay valid/i;
-const UNRECOGNIZED_COPY = /does not recognize/i;
+const UNRECOGNIZED_COPY = /does not know this next step/i;
 
 test("returns null when the reference supplied no disposition", () => {
   assert.equal(formatForwardDisposition(null), null);
