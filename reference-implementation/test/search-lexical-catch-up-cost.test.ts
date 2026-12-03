@@ -25,6 +25,12 @@ defineLexicalCatchUpCostTests({
         )
         .get<{ n: number }>(INSTANCE_ID, ...recordKeys)?.n
     ),
+  indexDump: async () =>
+    getDb()
+      .prepare("SELECT record_key, field, text FROM lexical_search_index WHERE connector_instance_id = ?")
+      .all<{ field: string; record_key: string; text: string }>(INSTANCE_ID)
+      .map((row) => `${row.record_key}|${row.field}|${row.text}`)
+      .sort(),
   indexedFieldCounts: async () =>
     Object.fromEntries(
       getDb()
