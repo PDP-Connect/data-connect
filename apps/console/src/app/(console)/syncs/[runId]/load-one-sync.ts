@@ -54,7 +54,13 @@ export async function loadOneSync(id: string, params: Record<string,string | und
     kindNames: oneSyncKindNames(sources,connection,[...(kinds ?? []).map(row=>row.kind),...Object.keys(currentSource?.currentKinds ?? {})]),
     rawError: status?.failure?.connector_error_message ?? status?.failure?.message ?? null,
     trigger: persisted?.trigger ?? null, total: persisted?.records ?? (kinds ? kinds.reduce((n,k)=>n+k.count,0) : null), kinds,
-    missing: persisted?.missing?.map(gap=>({name:historyKindName(sources,connection,gap.stream),canRetry:gap.retryable})) ?? gaps.filter(gap => gap.stream).map(gap => ({ name: historyKindName(sources,connection,gap.stream ?? null), canRetry: gap.recovery_hint?.retryable === true })), setAside, assistance,
+    // The run's own gap evidence and the persisted list are two readings of the same gaps: show the
+    // union, so a present-but-empty persisted list never hides a gap the run recorded, and a gap
+    // with no stream still shows ("records").
+    missing: [...new Map([
+      ...gaps.map(gap => ({ name: historyKindName(sources,connection,gap.stream ?? null), canRetry: gap.recovery_hint?.retryable === true })),
+      ...(persisted?.missing ?? []).map(gap => ({ name: historyKindName(sources,connection,gap.stream), canRetry: gap.retryable })),
+    ].map(row => [row.name, row])).values()], setAside, assistance,
     retryHref: setup ? setupHref(setup) : connection ? `/sources/${encodeURIComponent(connection)}` : null,
   } };
 }

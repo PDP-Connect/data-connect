@@ -302,7 +302,7 @@ function toRunSummaryForConnection(
   if (!runId) {
     return null;
   }
-  const status = runStatusWithCollectionReportGaps(summary.status, collectionReport);
+  const status = runStatusWithCollectionReportGaps(summary.status, collectionReport, summary.known_gaps);
   return {
     connection_id: connectionId,
     connector_id: connectorId,
@@ -320,6 +320,8 @@ function toRunSummaryForConnection(
   };
 }
 
+/** Exported for the test that gives the last run and the last successful run different ids. */
+export { connectionRecentRuns as connectionRecentRunsForTest };
 function connectionRecentRuns(summary: RefConnectorSummary): RunSummary[] {
   // biome-ignore lint/suspicious/noUnnecessaryConditions: the receiver here is a genuinely optional/nullable type per its declared interface; tsc rejects removing this guard.
   const reportRunId = summary.last_run?.run_id ?? null;

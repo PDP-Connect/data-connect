@@ -479,7 +479,7 @@ export function buildRecentSyncs(input: {
     // read gaps for that run the same way the source page does.
     const status =
       matched && connectorRunSummaryId(matched.last_run?.run_id) === run.run_id
-        ? runStatusWithCollectionReportGaps(run.status, matched.collection_report)
+        ? runStatusWithCollectionReportGaps(run.status, matched.collection_report, matched.last_run?.known_gaps)
         : run.status;
     const outcome = recentSyncOutcome(status);
     entries.push({

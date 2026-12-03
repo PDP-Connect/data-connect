@@ -2268,7 +2268,10 @@ function terminalGapEvidenceFromRows(rows: readonly PendingDetailGapSummary[]): 
       //   - lost for good (`retryable = false`): a proven permanent loss.
       //     Nothing retries it, and no connector claim marks it recovered.
       // Rows written before this rule hold NULL `retryable` and need no
-      // migration: the reason alone decides.
+      // migration: the reason alone decides. A newly quarantined row keeps
+      // its `retryable` (true or NULL), so a later legitimate copy can still
+      // recover it; a row already stored with `retryable = false` stays lost
+      // for good.
       retryExhausted: group.some(row =>
         row.status === "terminal" && typeof row.reason === "string" &&
         TERMINAL_REQUEUE_REASON_ALLOWLIST.has(row.reason) && row.retryable !== false &&

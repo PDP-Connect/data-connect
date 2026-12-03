@@ -756,3 +756,14 @@ test("the set-aside line follows the open rows, not the latest run", async () =>
   model.source.collection_report = [reportEntry("messages", { coverage_condition: "complete" })] as never;
   assert.doesNotMatch(visibleOutsideDetails(await sourcePage(model)), /set it aside/);
 });
+
+test("an older last-successful run reads its own gaps, not the newer run's report", async () => {
+  const model = buildRecoveryDemoModel(16, true);
+  const run = (run_id: string, known_gaps: unknown[]) => ({ run_id, status: "succeeded", failure_reason: null, terminal_reason: null, event_count: 1, started_at: "2026-11-24T10:00:00Z", finished_at: "2026-11-24T10:01:00Z", first_at: "2026-11-24T10:00:00Z", last_at: "2026-11-24T10:01:00Z", known_gaps });
+  model.source.last_run = { ...run("run_new", []), status: "failed", failure_reason: "x" } as never;
+  model.source.last_successful_run = run("run_old", [{ kind: "detail_gap", reason: "quarantined", stream: "messages" }]) as never;
+  model.source.collection_report = [] as never;
+  const { connectionRecentRunsForTest } = await import("./source-page.tsx");
+  const runs = connectionRecentRunsForTest(model.source);
+  assert.equal(runs.find((item) => item.run_id === "run_old")?.status, "succeeded_with_gaps");
+});

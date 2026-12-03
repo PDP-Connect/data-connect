@@ -67,6 +67,11 @@ export function runStatusWithGaps(status: string, hasGaps: boolean): string {
 /** The reason code the runtime records for a set-aside item. */
 export const SET_ASIDE_GAP_REASON = "quarantined";
 
+/** True when a run's own recorded gaps include one that is not informational. */
+export function knownGapsHaveCoverageGaps(raw: unknown): boolean {
+  return classifyKnownGaps(normalizeKnownGaps(raw)).coverageGaps.length > 0;
+}
+
 /** The gaps for items DataConnect set aside after repeated no-progress tries. */
 export function setAsideGaps<T extends { reason?: string | null }>(gaps: readonly T[] | null | undefined): T[] {
   return (gaps ?? []).filter((gap) => gap.reason === SET_ASIDE_GAP_REASON);
