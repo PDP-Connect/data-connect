@@ -1,0 +1,56 @@
+name: Install or warm pgvector
+description: Install pgvector for the runner's PostgreSQL major, or seed its package cache on integration.
+inputs:
+  warm-only:
+    description: Check for the cached package without downloading it and populate the cache on a miss.
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Detect PostgreSQL major version
+      id: postgres
+      shell: bash
+      run: |
+        major=$(ls /usr/lib/postgresql | sort -n | tail -1)
+        test -n "$major"
+        echo "major=${major}" >> "$GITHUB_OUTPUT"
+        echo "TEST_SANDBOX_PG=${major}" >> "$GITHUB_ENV"
+
+    - name: Check pgvector package cache
+      id: pgvector
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/pgvector
+        key: pgvector-v1-ubuntu24.04-${{ runner.arch }}-pg${{ steps.postgres.outputs.major }}
+        lookup-only: ${{ inputs.warm-only }}
+
+    - name: Install PostgreSQL server tools and pgvector
+      if: inputs.warm-only != 'true'
+      shell: bash
+      env:
+        PGVECTOR_CACHE_HIT: ${{ steps.pgvector.outputs.cache-hit }}
+      run: |
+        package="postgresql-${TEST_SANDBOX_PG}-pgvector"
+        if [[ "$PGVECTOR_CACHE_HIT" != true ]] || ! sudo dpkg -i "$RUNNER_TEMP/pgvector/"*.deb; then
+          # The semantic tests need pgvector >= 0.8 (hnsw.iterative_scan).
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -qq "$package"
+        fi
+        dpkg-query -W "postgresql-${TEST_SANDBOX_PG}" "$package"
+
+    - name: Download pgvector for caching
+      id: download
+      if: inputs.warm-only == 'true' && github.ref == 'refs/heads/integration' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && steps.pgvector.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+        mkdir -p "$RUNNER_TEMP/pgvector"
+        cd "$RUNNER_TEMP/pgvector"
+        apt-get download "postgresql-${TEST_SANDBOX_PG}-pgvector"
+
+    - name: Save pgvector package
+      if: steps.download.outcome == 'success'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/pgvector
+        key: ${{ steps.pgvector.outputs.cache-primary-key }}
