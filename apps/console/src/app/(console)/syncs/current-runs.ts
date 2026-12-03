@@ -15,17 +15,18 @@ export async function currentRuns(sources: HistorySource[]) {
   const runs: RunSummary[] = [];
   const seen = new Set<string>();
   let cursor: string | undefined;
-  do {
+  for (;;) {
     if (seen.size >= MAX_RUNNING_PAGES) throw new Error("Running syncs could not be read completely");
     // biome-ignore lint/performance/noAwaitInLoops: Each cursor depends on the preceding page.
     const page = await listRuns({ status: "in_progress", limit: 100, ...(cursor ? { cursor } : {}) });
     runs.push(...page.data);
-    cursor = page.has_more ? page.next_cursor ?? undefined : undefined;
-    if (page.has_more && (cursor === undefined || seen.has(cursor))) {
-      throw new Error("Running syncs could not be read completely");
-    }
-    if (cursor !== undefined) seen.add(cursor);
-  } while (cursor);
+    if (!page.has_more) break;
+    const next = page.next_cursor;
+    // More pages with no usable, unseen cursor cannot be read to the end.
+    if (!next || seen.has(next)) throw new Error("Running syncs could not be read completely");
+    seen.add(next);
+    cursor = next;
+  }
   return runs.filter(isLiveRun).map(run => ({
     id: run.run_id,
     connection: run.connector_instance_id ?? run.connection_id ?? run.source?.connection_id,
