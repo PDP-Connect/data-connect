@@ -153,12 +153,13 @@ function row(id: string, c: number | null | undefined, v = "v1"): Json {
   return c === undefined ? { id, secret: "hidden", v } : { c, id, secret: "hidden", v };
 }
 
-async function grantToken(ctx: Ctx, instanceIds: string[]): Promise<string> {
+async function grantToken(ctx: Ctx, instanceIds: string[], grantVersion?: "0.2.0"): Promise<string> {
   const par = await http(`${ctx.asUrl}/oauth/par`, {
     body: JSON.stringify({
       authorization_details: [
         {
           access_mode: "continuous",
+          ...(grantVersion ? { grant_version: grantVersion } : {}),
           purpose_code: "https://pdpp.dev/purpose/export",
           source: { id: SOURCE_ID, kind: "connector" },
           streams: [{ fields: ["id", "c", "v"], instance_ids: instanceIds, name: STREAM }],
@@ -519,6 +520,25 @@ acceptance("D1/D2/D5/D7 change sessions follow Core order, freeze the horizon an
   const confused = await read(ctx, token, { changes_since: pageCursor });
   assert.equal(confused.status, 400);
   assert.deepEqual(errorOf(confused), { code: "invalid_cursor", type: "invalid_request_error" }, "D7");
+});
+
+// A 0.2.0 grant freezes filter_fields, so the route binds every cursor to the
+// query that produced it. A change session's next_cursor must still resume
+// when it is sent alone, the only continuation Core allows.
+acceptance("D8 a change session under a filtered grant continues from next_cursor alone", async (ctx) => {
+  const [a, b, e] = [await seedInstance("d8a"), await seedInstance("d8b"), await seedInstance("d8e")];
+  await put(a, row("a", 10));
+  await put(b, row("b", 20));
+  const token = await grantToken(ctx, [a, b, e], "0.2.0");
+  const t0 = await baselineToken(ctx, token);
+  await put(a, row("a", 10, "v2"));
+  await put(b, row("b", 20, "v2"));
+  await put(a, row("c", 30));
+  const session = await traverse(ctx, token, { changes_since: t0, limit: 1 });
+  assert.deepEqual(session.ids, [["c"], ["b"], ["a"]], "every changed record exactly once, one per page");
+  assert.equal(typeof session.last.next_changes_since, "string");
+  const resumed = await traverse(ctx, token, { changes_since: session.last.next_changes_since, limit: 1 });
+  assert.deepEqual(resumed.ids, [[]], "the terminal token starts an empty next session");
 });
 
 acceptance("D3/D4 tombstones and missing-cursor changes page by primary key", async (ctx) => {
