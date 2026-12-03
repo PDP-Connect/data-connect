@@ -916,7 +916,7 @@ function SourceLastError({ error }: { error: Record<string, unknown> }) {
           <p className="rr-g-second break-words">{message}</p>
         </TechnicalDisclosure>
       ) : (
-        <p className="pdpp-caption text-muted-foreground">The detailed report is not available on this page.</p>
+        <p className="rr-g-second text-muted-foreground">The detailed report is not available on this page.</p>
       )}
     </>
   );
