@@ -3820,9 +3820,9 @@ export async function abandonBrowserEnrollmentShell(
   })) as { object: "enrollment_abandoned"; connection_id: string; connector_id: string; status: string };
 }
 
-export type { SyncHistory, SyncHistoryInput, SyncDay, SyncEntry, SyncOutcome } from "pdpp-reference-implementation/sync-history";
+export type { SyncHistory, SyncHistoryQuery as SyncHistoryInput, SyncDay, SyncEntry, SyncOutcome } from "pdpp-reference-implementation/sync-history";
 export type { AppHistory, AppHistoryInput, AppReadDay, AppReadEntry, AppLastRead, AccessChange } from "pdpp-reference-implementation/app-history";
-export async function listSyncHistory(input: import("pdpp-reference-implementation/sync-history").SyncHistoryInput): Promise<import("pdpp-reference-implementation/sync-history").SyncHistory> {
+export async function listSyncHistory(input: import("pdpp-reference-implementation/sync-history").SyncHistoryQuery): Promise<import("pdpp-reference-implementation/sync-history").SyncHistory> {
   return await refFetch(`/_ref/sync-history?${historyQuery(input)}`) as import("pdpp-reference-implementation/sync-history").SyncHistory;
 }
 export async function listAppHistory(input: import("pdpp-reference-implementation/app-history").AppHistoryInput): Promise<import("pdpp-reference-implementation/app-history").AppHistory> {

@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import { decodeHistoryPageCursor, HistoryInputError, historyDates, historyBackend, historyBounds, historyDaySql, historyLimit, historyPage, historyRows, type HistoryQuery, type HistoryBackend, type HistoryInput, type HistoryList } from "./history-query.ts";
 export type SyncOutcome = "finished" | "failed" | "stopped" | "interrupted" | "could_not_start" | "syncing";
+/** What a client asks for. */
+export interface SyncHistoryQuery extends HistoryInput { only_problems?: boolean; run_id?: string }
 /** `subject_id` is the person reading: history lists only runs of connections that person owns. */
-export interface SyncHistoryInput extends HistoryInput { only_problems?: boolean; run_id?: string; subject_id: string }
+export interface SyncHistoryInput extends SyncHistoryQuery { subject_id: string }
 export interface SyncEvidence { reason: string | null; error: string | null; connector_error: unknown }
 export interface SyncMissing { stream: string | null; retryable: boolean }
 export interface SyncDay {
