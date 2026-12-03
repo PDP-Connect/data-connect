@@ -1645,6 +1645,7 @@ test("POST /_ref/web-push/test returns 503 when VAPID is unconfigured", async ()
         privateKey: null,
         publicKey: null,
         subject: "mailto:test@example.invalid",
+        unavailableCause: "not_configured",
         unavailableReason: "VAPID public/private keys are not configured",
       },
       webPushSubscriptionStore: createMemoryWebPushSubscriptionStore(),
