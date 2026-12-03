@@ -17,6 +17,7 @@ import { runOwnedHarness } from "../harness.mjs"
 import { personDay } from "../../apps/console/src/app/(console)/history/day-cut.ts"
 import { enrollPracticeCollector } from "./practice-collector.ts"
 import { approvalOrderProblems } from "./approval-order.ts"
+import { decisionVisibleProblems } from "./approval-decision-visible.ts"
 import type { DelayProxy } from "./delay-proxy.ts"
 import { type Finding, outlineCheck, type PageFacts, pageChecks, textChecks, unexpectedConsoleErrors } from "./checks.ts"
 import { claimDirectory } from "./claims.ts"
@@ -353,6 +354,15 @@ async function capture(
               message: `${pageName} (${theme}): ${problems.join("; ")}`,
               scene: scene.id,
             })
+            if (scenePage.approvalOrder.mode !== "review") {
+              const hidden = await decisionVisibleProblems(page)
+              if (hidden.length) failures.push({
+                code: "approval_decision_visible",
+                hint: "The pinned bar's summary and Allow must be whole and uncovered together at every window size, scroll end and focus",
+                message: `${pageName} (${theme}): ${hidden.join("; ")}`,
+                scene: scene.id,
+              })
+            }
           }
           const facts = await checksOf(page, sizeName === "phone")
           const shots = await captureShots(page, viewport, { first: join(shotsDir, `${base}.png`), full: join(shotsDir, `${base}--full.png`) })
