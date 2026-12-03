@@ -121,7 +121,7 @@ const manifest = JSON.parse(
  * entry, or turning one into something else, changes these counts and fails
  * `the reviewed red budget holds` until a reviewer changes the numbers here.
  */
-const RED_BUDGET = { conflict: 0, known_red: 251, needs_decision: 0 };
+const RED_BUDGET = { conflict: 0, known_red: 250, needs_decision: 0 };
 
 /**
  * Entries that hold today. A route moves between these and the red budget only
@@ -132,7 +132,7 @@ const SETTLED_BUDGET = {
 
 	green_guard: 28,
 	not_applicable: 118,
-	refused: 130,
+	refused: 131,
 };
 
 /**
@@ -141,7 +141,7 @@ const SETTLED_BUDGET = {
  * this number; a new route cannot start as pending without a reviewer raising it.
  */
 
-const READ_AUTHORITY_BUDGET = { function: 96, "pending:S2": 88, "pending:S3": 61 };
+const READ_AUTHORITY_BUDGET = { function: 97, "pending:S2": 87, "pending:S3": 61 };
 
 
 let world: PeopleWorld;
@@ -483,6 +483,7 @@ test("a server route that reads a person's data goes through the read authority 
 		"AS DELETE /oauth/register/:clientId",
 		"AS GET /_ref/approvals",
 		"AS GET /_ref/approvals/:approvalId",
+		"AS GET /_ref/approvals/:approvalId/outcome",
 		"AS GET /_ref/cimd-client-documents",
 		"AS GET /_ref/clients/:clientId/tokens",
 		"AS GET /_ref/connections",
