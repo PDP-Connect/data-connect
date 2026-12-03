@@ -32,6 +32,7 @@ import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+import { listedReadableFields } from "./helpers/listed-readable-fields.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REFERENCE_IMPL_DIR = join(__dirname, "..");
@@ -1377,6 +1378,54 @@ test("fields projection on an unknown field is rejected under a full-stream gran
     assert.equal(body.error.code, "unknown_field");
     // biome-ignore lint/performance/useTopLevelRegex: test assertion patterns remain colocated with the assertion they explain.
     assert.match(body.error.message || "", /Unknown field: not_a_real_field/);
+  });
+});
+
+test("a wrong field name gets an error that lists only the fields this caller may read", async () => {
+  await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
+    await materializeSpotifyConnection(spotifyManifest.connector_id);
+    const ownerToken = await issueOwnerToken(asUrl);
+    const approved = await approveGrant(asUrl, "owner_local", {
+      access_mode: "continuous",
+      client_id: "longview",
+      purpose_code: "https://pdpp.dev/purpose/analytics",
+      purpose_description: "wrong field name test",
+      source: { id: spotifyManifest.source.id, kind: "connector" },
+      streams: [{ fields: ["id", "name"], name: "top_artists" }],
+    });
+    assert.ok(approved.token, `expected issued grant token, got ${JSON.stringify(approved)}`);
+    const read = (token: string, fields: string, scope = "") =>
+      fetchJson(`${rsUrl}/v1/streams/top_artists/records?fields=${fields}${scope}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+    const ownerScope = `&connector_id=${encodeURIComponent(spotifyManifest.connector_id)}`;
+    const schemaFields = async (token: string, scope = "") => {
+      const { body } = await fetchJson(`${rsUrl}/v1/streams/top_artists?${scope}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      return Object.keys(body.field_capabilities);
+    };
+
+    // A parameter name used as a field: the grant's two fields, and the same two the schema lists.
+    const unknown = await read(approved.token, "sort%3F,expand%3F");
+    assert.equal(unknown.body.error.code, "unknown_field", JSON.stringify(unknown.body));
+    assert.deepEqual(listedReadableFields(unknown.body.error.message), ["id", "name"]);
+    assert.deepEqual(listedReadableFields(unknown.body.error.message), await schemaFields(approved.token));
+
+    // A real field outside the grant is not offered back.
+    const denied = await read(approved.token, "popularity");
+    assert.equal(denied.body.error.code, "field_not_granted", JSON.stringify(denied.body));
+    assert.deepEqual(listedReadableFields(denied.body.error.message), ["id", "name"]);
+
+    // The owner is offered the declared fields, the same ones the owner's schema lists.
+    const ownerUnknown = await read(ownerToken, "sort%3F", ownerScope);
+    assert.equal(ownerUnknown.body.error.code, "unknown_field", JSON.stringify(ownerUnknown.body));
+    const declared = Object.keys(
+      (spotifyManifest.streams.find((stream: JsonObject) => stream.name === "top_artists") as JsonObject).schema
+        .properties
+    );
+    assert.deepEqual(listedReadableFields(ownerUnknown.body.error.message), declared);
+    assert.deepEqual(listedReadableFields(ownerUnknown.body.error.message), await schemaFields(ownerToken, ownerScope));
   });
 });
 

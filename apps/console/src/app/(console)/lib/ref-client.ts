@@ -15,6 +15,10 @@ import { redirectToOwnerLogin } from "./login-redirect.ts";
 import { getAsInternalUrl, ReferenceServerUnreachableError, withOwnerSessionCookie } from "./owner-token.ts";
 import { isCredentialRefusal, refErrorCode } from "./static-secret-refusal.ts";
 import { verifyDashboardSession } from "./verify-session.ts";
+import type { AppAccess, RemoveAppAccessInput, RemoveAppAccessResult } from "pdpp-reference-implementation/app-access";
+export type {
+  AppAccess, AppAccessSource, AppAccessSourceIdentity, RemoveAppAccessInput, RemoveAppAccessResult,
+} from "pdpp-reference-implementation/app-access";
 
 export interface SourceObject {
   connection_id?: string | null;
@@ -121,6 +125,7 @@ export interface RunStatusEnvelope {
 
 interface TimelinePageOptions {
   cursor?: string | null;
+  limit?: number;
 }
 
 /**
@@ -266,11 +271,11 @@ function normalizeRunStatus(raw: unknown): RunStatusEnvelope {
 }
 
 function withTimelinePage(path: string, options: TimelinePageOptions = {}): string {
-  if (!options.cursor) {
-    return path;
-  }
-  const params = new URLSearchParams({ cursor: options.cursor });
-  return `${path}?${params.toString()}`;
+  const params = new URLSearchParams();
+  if (options.cursor) params.set("cursor", options.cursor);
+  if (options.limit !== undefined) params.set("limit", String(options.limit));
+  const query = params.toString();
+  return query ? `${path}?${query}` : path;
 }
 
 export interface ListResponse<T> {
@@ -358,6 +363,9 @@ export interface RunSummary {
 }
 
 export interface RefConnectorRunSummary {
+  collection_facts?: {streams: readonly {stream:string;collected:number}[]} | null;
+  connector_error?: unknown;
+  terminal_reason?: string | null;
   event_count: number;
   failure_reason: string | null;
   finished_at: string | null;
@@ -440,6 +448,8 @@ export interface RefSchedule {
  * `reference-implementation/server/ref-control.ts`.
  */
 export interface RefLocalDeviceProgress {
+  device_name?: string | null;
+  source_instance_id?: string | null;
   last_heartbeat_at: string | null;
   last_heartbeat_status: string | null;
   last_ingest_at: string | null;
@@ -594,6 +604,8 @@ export interface RefCollectionReportEntry {
     | "scheduled_window"
     | "source_reported_as_of"
     | null;
+  /** Current durable retry state for older items, when measured. */
+  detail_gap_retry?: "pending" | "exhausted";
   /** Count of pending recoverable detail gaps for this stream. */
   pending_detail_gaps: number;
   /** True when the pending-gap count is a floor from a bounded read. */
@@ -659,7 +671,7 @@ export interface RefCoverageHorizon {
 
 export interface RefConnectorImplementation {
   connector_id: string;
-  state: "built_in" | "installed" | "local_source" | "not_installed" | "unknown";
+  state: "built_in" | "installed" | "local_source" | "restoring" | "not_installed" | "not_published" | "catalog_unavailable" | "unknown";
 }
 
 /** See {@link RefConnectorSummary.coverage_as_of}. */
@@ -692,6 +704,9 @@ export interface RefConnectorSummary {
   collection_report?: readonly RefCollectionReportEntry[];
   connection_health: RefConnectionHealthSnapshot;
   connection_id: string;
+  connection_added_at?: string | null;
+  connection_account_identity?: string | null;
+  connection_account_label?: string;
   connector_display_name?: string;
   connector_id: string;
   /**
@@ -720,8 +735,11 @@ export interface RefConnectorSummary {
   coverage_horizons?: readonly RefCoverageHorizon[];
   display_name: string;
   freshness: Record<string, unknown>;
+  last_device_sync_at?: string | null;
+  older_record_kinds?: readonly { readonly stream: string; readonly record_count: number }[];
   last_run: RefConnectorRunSummary | null;
   last_successful_run: RefConnectorRunSummary | null;
+  scheduled_failure_streak?: number | null;
   /**
    * Per-instance durable progress for local-device connectors. Absent on
    * scheduler-managed rows and on local-device rows with no trusted
@@ -853,6 +871,7 @@ export interface RefConnectorSummary {
  */
 export interface RefConnectorIdentitySummary {
   connection_id: string;
+  connection_account_label?: string | undefined;
   connector_display_name: string;
   connector_id: string;
   connector_instance_id: string;
@@ -1395,6 +1414,12 @@ export interface RefConnectionHealthSnapshot {
    */
   forward_disposition?: RefForwardDisposition;
   last_success_at: string | null;
+  /**
+   * Whether the expected sync happened, sized against this source's own
+   * interval. The server sets it on every snapshot (`runtime/connection-health.ts`,
+   * `ConnectionHealthSnapshot.lateness`); absent on older servers.
+   */
+  lateness?: { state: "late" | "on_time" | "overdue" | "unknown" } | null;
   /** Non-secret owner CTA, or null when no attention is required. */
   next_action: RefNextAction | null;
   next_attempt_at: string | null;
@@ -1404,10 +1429,18 @@ export interface RefConnectionHealthSnapshot {
   unknown_reasons: readonly string[];
 }
 
+/** Why the server cannot send notifications (reference-implementation/server/web-push-notifications.ts). */
+export type WebPushServerUnavailableCause =
+  | "incomplete_override"
+  | "no_encryption_key"
+  | "not_configured"
+  | "stored_keys_unreadable";
+
 export interface WebPushConfig {
   enabled: boolean;
   object: "web_push_config";
   public_key: string | null;
+  unavailable_cause?: WebPushServerUnavailableCause | null;
   unavailable_reason: string | null;
 }
 
@@ -1429,6 +1462,7 @@ export interface WebPushSubscriptionSummary {
 }
 
 class RefNotFoundError extends Error {
+  readonly name = "RefNotFoundError";
   readonly status = 404;
 }
 
@@ -1640,11 +1674,11 @@ export async function getTraceTimeline(
 
 export async function getGrantTimeline(
   grantId: string,
-  options?: TimelinePageOptions
+  options?: TimelinePageOptions & { signal?: AbortSignal }
 ): Promise<TimelineEnvelope | null> {
   try {
     return normalizeTimeline(
-      await refFetch(withTimelinePage(`/_ref/grants/${encodeURIComponent(grantId)}/timeline`, options))
+      await refFetch(withTimelinePage(`/_ref/grants/${encodeURIComponent(grantId)}/timeline`, options), undefined, { signal: options?.signal })
     );
   } catch (err) {
     if (err instanceof RefNotFoundError) {
@@ -1705,6 +1739,18 @@ export async function listGrants(opts: ListQuery = {}): Promise<ListResponse<Gra
     "/_ref/grants",
     opts as Record<string, string | number | undefined>
   )) as ListResponse<GrantSummary>;
+}
+
+export async function listAppAccess(signal?: AbortSignal): Promise<ListResponse<AppAccess>> {
+  return (await refFetch("/_ref/app-access", undefined, { signal })) as ListResponse<AppAccess>;
+}
+
+export async function removeAppAccess(input: RemoveAppAccessInput): Promise<RemoveAppAccessResult> {
+  return (await refFetch("/_ref/app-access/remove", undefined, {
+    body: JSON.stringify(input),
+    headers: { "content-type": "application/json" },
+    method: "POST",
+  })) as RemoveAppAccessResult;
 }
 
 export async function listRuns(opts: ListQuery = {}): Promise<ListResponse<RunSummary>> {
@@ -1888,6 +1934,7 @@ export function listConnectorSummaries(options?: {
   limit?: number;
   profile?: undefined;
   sourcesVisibility?: boolean;
+  signal?: AbortSignal;
 }): Promise<RefConnectorSummariesResponse>;
 export async function listConnectorSummaries(
   options: {
@@ -1910,6 +1957,7 @@ export async function listConnectorSummaries(
      * exclusive with `connectorId`/`profile` server-side.
      */
     sourcesVisibility?: boolean;
+    signal?: AbortSignal;
   } = {}
 ): Promise<
   RefConnectorSummariesResponse | RefConnectorIdentitySummariesResponse | RefConnectorRetainedCountSummariesResponse
@@ -1922,7 +1970,7 @@ export async function listConnectorSummaries(
       connection: options.connectionRouteId,
       profile: options.profile,
       sources_visibility: options.sourcesVisibility ? 1 : undefined,
-    })) as RefConnectorSummariesResponse;
+    }, { signal: options.signal })) as RefConnectorSummariesResponse;
   }
   // Unscoped callers always page — the reference's unbounded compat branch
   // (no `limit`/`cursor`) runs a full per-connection fan-out plus a
@@ -2010,10 +2058,12 @@ export async function getConnectorSchedule(
   options: { connectorInstanceId?: string | null } = {}
 ): Promise<RefSchedule | null> {
   try {
-    const path = options.connectorInstanceId
-      ? `/_ref/connections/${encodeURIComponent(options.connectorInstanceId)}/schedule`
-      : `/_ref/connectors/${encodeURIComponent(connectorId)}/schedule`;
-    return (await refFetch(path)) as RefSchedule;
+    // The server answers a schedule read on the connector route only; the connection route has no GET.
+    const path = `/_ref/connectors/${encodeURIComponent(connectorId)}/schedule`;
+    return (await refFetch(
+      path,
+      options.connectorInstanceId ? { connector_instance_id: options.connectorInstanceId } : undefined
+    )) as RefSchedule;
   } catch (err) {
     if (err instanceof RefNotFoundError) {
       return null;
@@ -2184,6 +2234,7 @@ export interface DeploymentDiagnostics {
     total_bytes: number | null;
     mount_label?: string;
   }>;
+  mcp_resource?: string | null;
   environment: ReadonlyArray<{
     name: string;
     value: string | null;
@@ -2276,6 +2327,19 @@ export interface DeploymentDiagnostics {
     index: {
       kind: "sqlite-vec" | "blob-flat" | null;
       state: "built" | "building" | "stale" | null;
+      // Owner-facing reading of `state`; absent on a server that predates it.
+      health?: {
+        behind_sources: readonly string[];
+        cause: "no_backend" | "profile_mismatch" | null;
+        // The fields below are absent on a server that predates them.
+        cause_detail?: string | null;
+        failed_groups?: number;
+        kind: "ok" | "catching_up" | "behind" | "broken";
+        last_reason?: string | null;
+        last_reason_at?: string | null;
+        parked_groups?: number;
+        source_failures?: readonly { connector_id: string; name: string; reason: string | null }[];
+      } | null;
       backfill_progress: {
         active_jobs: number;
         connector_id: string;
@@ -2360,6 +2424,7 @@ export type DeviceSourceInstanceHeartbeatHealth =
   | "unknown";
 
 export interface DeviceSourceInstance {
+  device_display_name?: string | null;
   accepted_record_count?: number;
   connector_id: string;
   connector_instance_id?: string | null;
@@ -2545,6 +2610,22 @@ export async function getStaticSecretSetup(connectorId: string): Promise<StaticS
   return (await refFetch(
     `/_ref/connectors/${encodeURIComponent(connectorId)}/static-secret-setup`
   )) as StaticSecretSetup;
+}
+
+/**
+ * The connector's saved-sign-in setup, or null when the connector has none. A connector that signs in only in a
+ * browser (ChatGPT, for example) is answered with 409 static_secret_credential_unsupported; that is "no setup",
+ * not a failed read, so its sign-in page still opens.
+ */
+export async function getStaticSecretSetupIfAny(connectorId: string): Promise<StaticSecretSetup | null> {
+  try {
+    return await getStaticSecretSetup(connectorId);
+  } catch (error) {
+    if (error instanceof RefRequestError && error.status === 409 && refErrorCode(error.bodyText) === "static_secret_credential_unsupported") {
+      return null;
+    }
+    throw error;
+  }
 }
 
 export async function createStaticSecretDraftConnection(
@@ -2930,12 +3011,13 @@ export async function listDeviceExporterDiagnostics(): Promise<ListResponse<Devi
   return (await refFetch("/_ref/device-exporters/diagnostics")) as ListResponse<DeviceExporter>;
 }
 
-export async function revokeDeviceExporter(deviceId: string): Promise<{
+export async function revokeDeviceExporter(deviceId: string, onlyUnused = false): Promise<{
   device_id: string;
   object: "device_exporter_revocation";
   revoked_at: string;
 }> {
-  return (await refFetch(`/_ref/device-exporters/${encodeURIComponent(deviceId)}/revoke`, undefined, {
+  const path = `/_ref/device-exporters/${encodeURIComponent(deviceId)}/revoke`;
+  return (await refFetch(onlyUnused ? `${path}/unused` : path, undefined, {
     method: "POST",
   })) as {
     device_id: string;
@@ -2960,12 +3042,27 @@ export async function refSearch(query: string): Promise<{
   };
 }
 
+/** Who is asking, as the server projects it: no redirect path or query, ever. */
+export interface PendingApprovalClient {
+  /** The name the app gave, or null when it gave none. */
+  display_name: string | null;
+  /** When the app registered with this server. */
+  registered_at: string | null;
+  /** The host the app sends the owner back to. */
+  return_host: string | null;
+  /** Set only when this server verified the app's domain. */
+  verified_domain: string | null;
+}
+
 export interface PendingConsentApproval {
   approval_id: string;
   /** Batch requests require the hosted per-source review ceremony. */
   batch: boolean;
+  client?: PendingApprovalClient | null;
   client_id?: string | null;
   created_at: string;
+  /** The stored request cannot be read: it can be dismissed, never allowed. */
+  damaged?: boolean;
   grant_preview?: {
     source?: SourceObject | null;
     streams?: Array<{ name?: string } | string>;
@@ -2977,6 +3074,7 @@ export interface PendingConsentApproval {
 
 export interface PendingOwnerDeviceApproval {
   approval_id: string;
+  client?: PendingApprovalClient | null;
   client_id?: string | null;
   created_at: string;
   grant_preview?: null;
@@ -3086,6 +3184,13 @@ export interface ConsentApprovalReview {
   approval_review: ConsentApprovalArtifact;
   approval_review_revision: string;
   batch: boolean;
+  consent_display?: {
+    sourceName: string | null;
+    allStreamsCount?: number | null;
+    fieldCounts?: Readonly<Record<string, number>>;
+    streamLabels: Readonly<Record<string, string | null>>;
+    accounts?: readonly (string | { name: string | null; accountLabel?: string } | null)[];
+  };
   kind: "consent";
   object: "approval_review";
   request_uri: string;
@@ -3130,6 +3235,23 @@ export interface OwnerDeviceApprovalReview {
 
 export type ApprovalReview = ConsentApprovalReview | OwnerDeviceApprovalReview;
 
+export interface ApprovalOutcome {
+  state: "waiting" | "approved" | "refused" | "expired";
+  name: string | null;
+  address: string | null;
+  clientId?: string | null;
+  refusedByOwner?: true;
+}
+
+export async function findApprovalOutcome(approvalId: string): Promise<ApprovalOutcome | null> {
+  try {
+    return (await refFetch(`/_ref/approvals/${encodeURIComponent(approvalId)}/outcome`)) as ApprovalOutcome;
+  } catch (error) {
+    if (error instanceof RefNotFoundError) return null;
+    throw error;
+  }
+}
+
 export async function getPendingApprovalReview(approvalId: string): Promise<ApprovalReview> {
   const detail = (await refFetch(`/_ref/approvals/${encodeURIComponent(approvalId)}`)) as
     | LegacyConsentApprovalReview
@@ -3145,6 +3267,7 @@ export async function getPendingApprovalReview(approvalId: string): Promise<Appr
     approval_review?: unknown;
     approval_review_revision?: unknown;
     batch?: unknown;
+    consent_display?: ConsentApprovalReview["consent_display"];
     request_uri?: unknown;
   };
   if (
@@ -3165,6 +3288,7 @@ export async function getPendingApprovalReview(approvalId: string): Promise<Appr
     approval_review: body.approval_review as ConsentApprovalArtifact,
     approval_review_revision: body.approval_review_revision,
     batch: body.batch === true,
+    ...(body.consent_display ? { consent_display: body.consent_display } : {}),
     kind: "consent",
     object: "approval_review",
     request_uri: body.request_uri,
@@ -3188,7 +3312,11 @@ export interface OwnerIssuedClient {
  *       reference-implementation-architecture/spec.md
  */
 export async function listOwnerIssuedClients(): Promise<ListResponse<OwnerIssuedClient>> {
-  return (await refFetch("/_ref/clients", { owner: "true" })) as ListResponse<OwnerIssuedClient>;
+  const inventory = (await refFetch("/_ref/clients", { owner: "true" })) as ListResponse<OwnerIssuedClient>;
+  if (!inventory || inventory.object !== "list" || inventory.has_more !== false || !Array.isArray(inventory.data)) {
+    throw new Error("Owner-issued client inventory is incomplete or invalid.");
+  }
+  return inventory;
 }
 
 export interface UpdatedOwnerClient {
@@ -3580,9 +3708,9 @@ export async function lookupGrantPackageIdForGrant(grantId: string): Promise<str
   }
 }
 
-export async function getGrantPackage(packageId: string): Promise<GrantPackageDetail | null> {
+export async function getGrantPackage(packageId: string, signal?: AbortSignal): Promise<GrantPackageDetail | null> {
   try {
-    return (await refFetch(`/_ref/grant-packages/${encodeURIComponent(packageId)}`)) as GrantPackageDetail;
+    return (await refFetch(`/_ref/grant-packages/${encodeURIComponent(packageId)}`, undefined, { signal })) as GrantPackageDetail;
   } catch (err) {
     if (err instanceof RefNotFoundError) {
       return null;
@@ -3688,4 +3816,26 @@ export async function abandonBrowserEnrollmentShell(
     headers: { "content-type": "application/json" },
     method: "POST",
   })) as { object: "enrollment_abandoned"; connection_id: string; connector_id: string; status: string };
+}
+
+export type { SyncHistory, SyncHistoryInput, SyncDay, SyncEntry, SyncOutcome } from "pdpp-reference-implementation/sync-history";
+export type { AppHistory, AppHistoryInput, AppReadDay, AppReadEntry, AppLastRead, AccessChange } from "pdpp-reference-implementation/app-history";
+export async function listSyncHistory(input: import("pdpp-reference-implementation/sync-history").SyncHistoryInput): Promise<import("pdpp-reference-implementation/sync-history").SyncHistory> {
+  return await refFetch(`/_ref/sync-history?${historyQuery(input)}`) as import("pdpp-reference-implementation/sync-history").SyncHistory;
+}
+export async function listAppHistory(input: import("pdpp-reference-implementation/app-history").AppHistoryInput): Promise<import("pdpp-reference-implementation/app-history").AppHistory> {
+  return await refFetch(`/_ref/app-history?${historyQuery(input)}`) as import("pdpp-reference-implementation/app-history").AppHistory;
+}
+export async function listAppLastReads(input: import("pdpp-reference-implementation/app-history").AppHistoryInput): Promise<import("pdpp-reference-implementation/app-history").AppLastRead[]> {
+  return await refFetch(`/_ref/app-history/last-read?${historyQuery(input)}`) as import("pdpp-reference-implementation/app-history").AppLastRead[];
+}
+export async function listRecentAppRecords(input: import("pdpp-reference-implementation/app-history").AppReadScope): Promise<import("pdpp-reference-implementation/app-history").RecentAppRecords> {
+  return await refFetch(`/_ref/app-history/records?${historyQuery(input)}`) as import("pdpp-reference-implementation/app-history").RecentAppRecords;
+}
+function historyQuery(input: object): string {
+  const params = new URLSearchParams();
+  for (const [key,value] of Object.entries(input)) {
+    if (value !== undefined) params.set(key, Array.isArray(value) ? value.join(",") : String(value));
+  }
+  return params.toString();
 }

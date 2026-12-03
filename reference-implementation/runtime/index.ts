@@ -1,6 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { interactionDisplayMessage, sanitizeAssistanceTimelineString } from "../lib/assistance-message.ts";
+export { interactionDisplayMessage } from "../lib/assistance-message.ts";
+
 /**
  * PDPP Connector Runtime
  *
@@ -14,6 +17,7 @@ import { isIP } from "node:net";
 import { tmpdir } from "node:os";
 import { join as joinPath } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { stringifyForJsonl } from "@pdpp/connector-protocol";
 import {
   type ConnectorProtocolCapability,
   HOST_BLOB_CAPABILITY,
@@ -82,7 +86,6 @@ import {
   buildKnownGap,
   buildRecoveryGapClosureFacts,
   capCoveredCount,
-  GAP_STRING_MAX,
   isValidRecoveryHintShape,
   normalizeGapScope,
   VIOLATION_LIST_MAX,
@@ -2254,27 +2257,6 @@ function safeAttachmentString(value: unknown, maxLength = 160): string | null {
   return trimmed;
 }
 
-function sanitizeAssistanceTimelineString(value: unknown, maxLength = GAP_STRING_MAX): string | null {
-  const redacted = boundGapString(value);
-  if (!redacted) {
-    return null;
-  }
-  const sanitized = redacted
-    .replace(/\b(?:https?|wss?):\/\/[^\s<>"')]+/gi, "[REDACTED_URL]")
-    .replace(
-      /\b((?:qr[_-]?)?(?:secret|token|password|passwd|cookie|otp|bearer))\b\s*[:=]\s*["']?[^"',\s}]+/gi,
-      "$1=[REDACTED]"
-    )
-    .replace(
-      /\b((?:cdp|playwright|webrtc|neko)[_-]?(?:url|uri|endpoint|token|secret))\b\s*[:=]\s*["']?[^"',\s}]+/gi,
-      "$1=[REDACTED]"
-    );
-  if (sanitized.length <= maxLength) {
-    return sanitized;
-  }
-  return `${sanitized.slice(0, maxLength - 1)}…`;
-}
-
 function sanitizeAssistanceInputSchema(value: unknown, depth = 0): unknown {
   if (depth > 8) {
     return "[REDACTED]";
@@ -2423,7 +2405,7 @@ export function buildAssistanceRequestedDataFromInteraction(
   return {
     assistance_request_id: msg.request_id,
     kind: msg.kind,
-    message: sanitizeAssistanceTimelineString(msg.message) || "Owner assistance requested.",
+    message: interactionDisplayMessage(msg.message),
     owner_action: hasBrowserSurface ? "operate_attachment" : "provide_value",
     progress_posture: "blocked",
     response_contract: "response_required",
@@ -2452,7 +2434,7 @@ function buildAssistanceRequestedDataFromMessage(
 ): Record<string, unknown> {
   return {
     assistance_request_id: msg.assistance_request_id,
-    message: sanitizeAssistanceTimelineString(msg.message) || "Owner assistance requested.",
+    message: interactionDisplayMessage(msg.message),
     owner_action: msg.owner_action,
     progress_posture: msg.progress_posture,
     response_contract: msg.response_contract,
@@ -3513,7 +3495,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     ...(startRecoveryOnly ? { recovery_only: true } : {}),
   };
   reportRuntimeStart(
-    () => writeChildStdin(`${JSON.stringify(startMsg)}\n`, "start"),
+    () => writeChildStdin(stringifyForJsonl(startMsg), "start"),
     onProgress,
     childStdinClosedReason,
     startDetailGapAdmission
@@ -6443,12 +6425,12 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         streams: request.streams ?? startScope.streams.map((stream) => stream.name),
       });
       const accepted = writeChildStdin(
-        `${JSON.stringify({
+        stringifyForJsonl({
           detail_gaps: page.detailGaps,
           reference_only: true,
           request_id: request.requestId,
           type: "DETAIL_GAPS_PAGE_RESPONSE",
-        })}\n`,
+        }),
         "detail_gaps_page_response"
       );
       onProgress({
@@ -6577,7 +6559,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       if (msg.kind === "otp") {
         completedOtpInteractionRequestIds.add(interactionRequestId);
       }
-      if (!writeChildStdin(`${JSON.stringify({ ...response, status: responseStatus })}\n`, "interaction_response")) {
+      if (!writeChildStdin(stringifyForJsonl({ ...response, status: responseStatus }), "interaction_response")) {
         onProgress({ phase: "interaction_response", reason: childStdinClosedReason, type: "connector_stdin_closed" });
       }
       pendingInteractionViolationReject = null;
@@ -6652,7 +6634,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         actor_type: "runtime",
         data: {
           kind: msg.kind,
-          message: msg.message,
+          message: interactionDisplayMessage(msg.message),
           source: runSource,
           stream: interactionStream,
           ...(isNullish(msg.schema) ? {} : { schema: msg.schema }),
@@ -7567,7 +7549,7 @@ export async function defaultInteractionHandler(interaction: ConnectorMessage): 
   const { createInterface } = await import("node:readline");
   const rl = createInterface({ input: process.stdin, output: process.stderr, terminal: true });
 
-  process.stderr.write(`\n[INTERACTION] ${interaction.message}\n`);
+  process.stderr.write(`\n[INTERACTION] ${interactionDisplayMessage(interaction.message)}\n`);
   process.stderr.write(`Kind: ${interaction.kind}\n`);
 
   const schema =

@@ -29,15 +29,25 @@ version. `catalog_connector_id`, `display_name`, `published_at`, `tier`,
 and `setup_modality` are omitted when unavailable. Install accepts only a
 digest that is present in this result.
 
-The server keeps the last verified catalog in memory and serves it from this
-endpoint for `PDPP_CONNECTOR_CATALOG_TTL_MS` (default 5 minutes). If a refresh
-fails, the server keeps serving that copy and logs each failed refresh once.
-Reads try the source again after the next TTL window. A catalog that fails
-signature or shape checks is rejected and does not replace the copy. Install
-and update do not use that copy. Each one starts a catalog fetch, or joins one
-already in flight, and verifies the result before it chooses a digest. A joined
-fetch may have started before the request, so the catalog it uses can predate
-the request.
+The server serves its verified in-memory catalog for `PDPP_CONNECTOR_CATALOG_TTL_MS`
+(default 5 minutes) without contacting the registry. Reads within this window keep
+its original `fresh` and `fetched_at` values. Concurrent refreshes share one fetch.
+
+The response also carries `fresh` (boolean) and, when known, `fetched_at`
+(ISO time). If the registry cannot be reached after the cache window, the server
+serves the last verified catalog kept on this computer with `fresh: false` and
+its original `fetched_at`. With a kept list, a refresh waits at most 12 seconds;
+after a reach failure, reads serve the kept list at once for 60 seconds.
+With no kept list, the route answers 503 `registry_unreachable`.
+
+Verification failures, including signature, shape and rollback failures, are errors.
+They never fall back to a kept or cached list and clear the in-memory copy, even
+when a refresh fails inside the cache window. A reach failure does not clear it.
+A kept list never lowers the rollback high-water mark.
+Install, update and manifest resolution always refresh or join a refresh already
+in flight, and never act on a list with `fresh: false`. The joined fetch may have
+started before the request. Install and update answer 503 `registry_unreachable`
+when the registry cannot be reached.
 
 `GET /v1/owner/connector-install/status` returns:
 
@@ -64,7 +74,15 @@ the request.
 
 `POST /v1/owner/connector-install/install` accepts
 `{ "connector_id": "github", "digest": "sha256:..." }` and returns one status
-record with HTTP 201. `POST /v1/owner/connector-install/update` accepts
+record with HTTP 201. This is the owner API for installing an explicit pinned
+release, including historical releases. The Add page sends the same request to
+`POST /v1/owner/connector-install/install-for-add`. That operation checks the
+fresh verified catalog and accepts the requested digest only if it is the
+current latest supported or preview release. A superseded digest returns HTTP
+409 with `connector_add_release_changed`. A release the Add page cannot offer
+returns HTTP 409 with `connector_add_not_offered`.
+
+`POST /v1/owner/connector-install/update` accepts
 `{ "connector_id": "github" }` and activates the signed catalog row marked
 `latest`.
 

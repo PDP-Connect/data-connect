@@ -226,7 +226,7 @@ test("both recovery exports require a fresh admin proof and reject mixed credent
 	const key = process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY;
 	process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY = "test-recovery-kit-key";
 	const request = (path: string, token: string, password?: string, cookie?: string) => fetch(`${world.rsUrl}${path}`, {
-		body: JSON.stringify(password === undefined ? {} : { currentPassword: password }), method: "POST",
+		body: JSON.stringify(password === undefined ? {} : { password }), method: "POST",
 		headers: { Accept: "application/json", "Content-Type": "application/json", Authorization: `Bearer ${token}`, ...(cookie ? { Cookie: cookie } : {}) },
 		signal: AbortSignal.timeout(5000),
 	});
@@ -240,8 +240,8 @@ test("both recovery exports require a fresh admin proof and reject mixed credent
 			const mixed = await request(route, A().app.accessToken, OWNER_PASSWORD, A().sessionCookie);
 			const mixedOwner = await request(route, A().ownerToken, OWNER_PASSWORD, A().sessionCookie);
 			if (nonadmin.status !== 403) failures.push(`${route}: non-admin got ${nonadmin.status}`);
-			if (noProof.status !== 403) failures.push(`${route}: no proof got ${noProof.status}`);
-			if (wrongProof.status !== 403) failures.push(`${route}: incorrect proof got ${wrongProof.status}`);
+			if (noProof.status !== 401) failures.push(`${route}: no proof got ${noProof.status}`);
+			if (wrongProof.status !== 401) failures.push(`${route}: incorrect proof got ${wrongProof.status}`);
 			if (proven.status !== 200) failures.push(`${route}: valid proof got ${proven.status}`);
 			if (mixed.status !== 403) failures.push(`${route}: mixed app/cookie got ${mixed.status}`);
 			if (mixedOwner.status !== 403) failures.push(`${route}: mixed owner/cookie without CSRF got ${mixedOwner.status}`);
@@ -489,21 +489,21 @@ test("recovery kit export requires an active admin owner bearer", async () => {
 	const b = actAs(world, credentialActor("B", B().subject, "owner_token"));
 	const path = "/v1/owner/recovery-kit/export";
 	try {
-		assert.equal((await a.rs(path, { method: "POST", body: { currentPassword: OWNER_PASSWORD } })).status, 200);
-		assert.equal((await b.rs(path, { method: "POST", body: { currentPassword: OWNER_PASSWORD } })).status, 403);
+		assert.equal((await a.rs(path, { method: "POST", body: { password: OWNER_PASSWORD } })).status, 200);
+		assert.equal((await b.rs(path, { method: "POST", body: { password: OWNER_PASSWORD } })).status, 403);
 		const login = await fetch(`${world.asUrl}/owner/login`, { headers: { Accept: "text/html" } });
 		const csrfCookie = login.headers.getSetCookie().find((cookie) => cookie.startsWith("pdpp_owner_csrf="))?.split(";")[0];
 		const csrf = (await login.text()).match(/name="_csrf" value="([^"]+)"/)?.[1];
 		assert.ok(csrfCookie && csrf, "control: sign-in page supplies a CSRF pair");
 		const sessionExport = (session: string, token: string) => fetch(`${world.rsUrl}${path}`, {
-			body: JSON.stringify({ _csrf: token, currentPassword: OWNER_PASSWORD }), method: "POST",
+			body: JSON.stringify({ _csrf: token, password: OWNER_PASSWORD }), method: "POST",
 			headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: `${session}; ${csrfCookie}` },
 		});
 		assert.equal((await sessionExport(A().sessionCookie, csrf)).status, 200, "active admin session can export");
 		assert.equal((await sessionExport(B().sessionCookie, csrf)).status, 403, "non-admin session cannot export");
 		assert.equal((await sessionExport(A().sessionCookie, "invalid")).status, 403, "session export checks CSRF");
 		await sqlAll("UPDATE people SET removed_at = ? WHERE subject_id = ? RETURNING subject_id", [1, A().subject]);
-		assert.equal((await a.rs(path, { method: "POST", body: { currentPassword: OWNER_PASSWORD } })).status, 401);
+		assert.equal((await a.rs(path, { method: "POST", body: { password: OWNER_PASSWORD } })).status, 401);
 	} finally {
 		await sqlAll("UPDATE people SET removed_at = NULL WHERE subject_id = ? RETURNING subject_id", [A().subject]);
 		if (key === undefined) delete process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY;
@@ -1433,3 +1433,21 @@ peopleTest(
 );
 
 registerCompletenessCheck("people-risks.test.ts");
+
+// Last in the file: it spends the admin's sign-in attempt budget.
+test("repeated wrong passwords on a recovery export end in 429 with Retry-After, not an endless 401", async () => {
+	const attempt = () => fetch(`${world.rsUrl}/v1/owner/recovery-key/export`, {
+		body: JSON.stringify({ password: "not the password" }), method: "POST",
+		headers: { Accept: "application/json", "Content-Type": "application/json", Authorization: `Bearer ${A().ownerToken}` },
+		signal: AbortSignal.timeout(5000),
+	});
+	let limited: Response | null = null;
+	for (let tries = 0; tries < 150 && !limited; tries++) {
+		// biome-ignore lint/performance/noAwaitInLoops: each attempt counts against one shared budget, in order.
+		const reply = await attempt();
+		if (reply.status === 429) limited = reply;
+		else assert.equal(reply.status, 401, "a wrong password is refused until the limit trips");
+	}
+	assert.ok(limited, "the limiter trips");
+	assert.ok(Number(limited.headers.get("retry-after")) > 0, "the answer says when to retry");
+});

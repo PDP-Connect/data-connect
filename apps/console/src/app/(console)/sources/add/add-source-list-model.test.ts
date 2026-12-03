@@ -1,0 +1,509 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from "node:assert/strict";
+import test, { mock } from "node:test";
+import { buildOwnerConnectorCatalog, type ConnectorCatalogEntry } from "../../lib/connection-catalog.ts";
+import { parseConnectorInstallCatalogResponse, type ConnectorInstallCatalogEntry } from "../../lib/connector-install-contract.ts";
+import type { ConnectorInstallLifecycle } from "../../lib/connector-install-presentation.ts";
+import { buildConnectorInstallLifecycleByConnector, connectorLookupKey } from "../../lib/connector-install-presentation.ts";
+import { sourceSetupCardModel } from "../../lib/source-setup-presentation.ts";
+import { buildAddSourceList, isConnectableEntry, noMatchCopy, searchAddSourceList, setupGroup } from "./add-source-list-model.ts";
+import { ALL_ENTRIES, amazon, appleHealth, chase, claudeCode, installed, notInstalled, whoop, ynab } from "./add-flow-fixtures.ts";
+
+const lifecycles: Record<string, ConnectorInstallLifecycle> = {
+  amazon: notInstalled("amazon"),
+  "apple-health": notInstalled("apple-health"),
+  chase: installed("chase"),
+  "claude-code": notInstalled("claude-code"),
+  whoop: notInstalled("whoop"),
+  ynab: notInstalled("ynab"),
+};
+
+function build(existing: Record<string, readonly string[]> = {}, catalog: readonly ConnectorCatalogEntry[] = ALL_ENTRIES) {
+  return buildAddSourceList({
+    catalog,
+    existingAccountsUnavailable: false, catalogTransientlyUnavailable: false,
+    existingConnectionIds: existing,
+    lifecycleFor: (entry) => lifecycles[connectorLookupKey(entry.connectorKey)] ?? { catalog: null, installed: null },
+  });
+}
+
+// Design "Page 1" / "Rows with no way to connect: Not listed".
+test("the list shows only services that can be connected: sign-in, key, file, then another computer, A to Z within each", () => {
+  const model = build();
+  assert.deepEqual(
+    model.rows.map((row) => `${row.group}:${row.displayName}`),
+    ["sign-in:Amazon", "sign-in:Chase", "key:YNAB", "file:Apple Health", "computer:Claude Code"]
+  );
+  assert.equal(model.rows.some((row) => row.connectorKey === whoop.connectorKey), false);
+  assert.deepEqual(model.blocked.map((row) => row.displayName), ["WHOOP"]);
+});
+
+// A member is not offered sources set up on the computer that runs DataConnect (page.tsx drops them before the
+// list is built), so a search for one gives the ordinary no-match line.
+test("a catalog without the computer sources lists none and finds none by name", () => {
+  const model = build({}, ALL_ENTRIES.filter((entry) => setupGroup(entry) !== "computer"));
+  assert.equal(model.rows.some((row) => row.group === "computer"), false);
+  const result = searchAddSourceList(model, "Claude Code");
+  assert.equal(result.kind, "no-match");
+});
+
+test("the picker offers a key only when the registered source declares one pasted key or token", () => {
+  const token = { env: ["SAMPLE_TOKEN"], label: "Access token", name: "secret", secret: true, type: "password" };
+  const password = { env: ["SAMPLE_PASSWORD"], label: "Password", name: "password", secret: true, type: "password" };
+  const username = { env: ["SAMPLE_USERNAME"], label: "Username", name: "username", type: "text" };
+  const template = {
+    connector_id: "ynab",
+    connector_modality: "api_network",
+    registration_status: "registered",
+    setup_plan: {
+      catalog_disposition: "static_secret_connect",
+      deployment_readiness: ynab.deploymentReadiness,
+      next_step_kind: "capture_static_secret",
+      owner_actionable: true,
+      setup_modality: "static_secret",
+      support_state: "supported",
+    },
+  };
+  const cases = [
+    ["personal_access_token", [token], "Enter a key"],
+    ["personal_access_token", [username, token], "Enter your sign-in details"],
+    ["username_password", [username, password], "Enter your sign-in details"],
+    ["password", [password], "Enter your sign-in details"],
+  ] as const;
+  for (const [kind, fields, label] of cases) {
+    const catalog = buildOwnerConnectorCatalog([{
+      connector_id: template.connector_id,
+      setup: { modality: "static_secret", credential_capture: { kind, fields } },
+    }], [template]);
+    const [row] = build({}, catalog).rows;
+    assert.equal(row?.method, label);
+    assert.equal(row?.action?.label, label);
+  }
+});
+
+// Design 6A: an existing service keeps an account action beside its setup verdict.
+test("an added service that cannot take a second account is still a row, and opens its own page", () => {
+  const model = build({ amazon: ["cin_a"], whoop: ["cin_w"] });
+  const whoopRow = model.rows.find((row) => row.connectorKey === "whoop");
+  assert.ok(whoopRow, "WHOOP has an account, so it is listed");
+  assert.equal(whoopRow.accountCount, 1);
+  assert.deepEqual(whoopRow.action, { href: "/sources/whoop?connection_id=cin_w", label: "View accounts" });
+  assert.equal(model.blocked.some((row) => row.displayName === "WHOOP"), false);
+  assert.deepEqual(searchAddSourceList(model, "whoo").kind, "rows");
+});
+
+test("an added service that can take a second account opens the connect page", () => {
+  const amazonRow = build({ amazon: ["cin_a"] }).rows.find((row) => row.connectorKey === "amazon");
+  assert.ok(amazonRow);
+  assert.equal(amazonRow.accountCount, 1);
+  assert.deepEqual(amazonRow.action, { href: "/sources/add/amazon", label: "Add another account" });
+});
+
+// DEC-061: a saved service that left the catalog still gets its own named row.
+test("a saved service that is no longer in the catalog is listed by its saved name", () => {
+  const model = buildAddSourceList({
+    catalog: ALL_ENTRIES,
+    existingAccountsUnavailable: false,
+    catalogTransientlyUnavailable: false,
+    existingConnectionIds: { "retired-service": ["cin_old"], amazon: ["cin_a"] },
+    uncataloguedNames: { "retired-service": "Retired Service Archive" },
+    lifecycleFor: (entry) => lifecycles[connectorLookupKey(entry.connectorKey)] ?? { catalog: null, installed: null },
+  });
+  const retired = model.rows.find((row) => row.connectorKey === "retired-service");
+  assert.ok(retired, "the saved service has its own row");
+  assert.equal(retired.displayName, "Retired Service Archive");
+  assert.equal(retired.accountCount, 1);
+  assert.deepEqual(retired.action, { href: "/sources/retired-service?connection_id=cin_old", label: "View accounts" });
+  assert.equal(model.blocked.some((row) => row.connectorKey === "retired-service"), false);
+  assert.equal(model.accountsNotInCatalog, true);
+  assert.equal(model.rows.find((row) => row.connectorKey === "amazon")?.accountCount, 1);
+  assert.deepEqual(searchAddSourceList(model, "archive").kind, "rows");
+});
+
+// Design 6A: existing service rows show the account count.
+test("the list counts accounts for each service", () => {
+  const model = build({ amazon: ["cin_a"], chase: [] });
+  const counts = Object.fromEntries(model.rows.map((row) => [row.connectorKey, row.accountCount]));
+  assert.equal(counts.amazon, 1);
+  assert.equal(counts.chase, 0);
+  assert.equal(counts.ynab, 0);
+});
+
+// Design "Honest states": a host that cannot run the package is not offered.
+test("a service whose package the host cannot run is not listed", () => {
+  const blocked: ConnectorInstallLifecycle = {
+    catalog: { ...notInstalled("amazon").catalog, bindings: { network: { available: false, reason: "offline" } } } as never,
+    installed: null,
+  };
+  assert.equal(isConnectableEntry(amazon, blocked, false), false);
+  assert.equal(isConnectableEntry(amazon, notInstalled("amazon"), false), true);
+});
+
+// Design "Rows with no way to connect": a service with no package and not registered is not listed.
+test("a service with no package and no registration is not listed", () => {
+  assert.equal(isConnectableEntry({ ...chase, registrationStatus: undefined }, { catalog: null, installed: null }, false), false);
+});
+
+test("a fresh Add page offers published sign-in, key, file and collector setup in that order", () => {
+  const packages: ConnectorInstallCatalogEntry[] = [
+    freshPackage("terminal", { bindings: { filesystem: { required: true } } }),
+    freshPackage("archive", { bindings: { filesystem: { required: true } }, setup_modality: "manual_or_upload" }),
+    freshPackage("key-service", { bindings: { network: { required: true } }, setup_modality: "static_secret" }),
+    freshPackage("sign-in", { tier: "preview" }),
+    freshPackage("browser-unavailable", { bindings: { browser: { available: false, required: true } } }),
+    freshPackage("development", { tier: "development" }),
+    freshPackage("unknown", { tier: undefined }),
+    freshPackage("not-latest", { latest: false }),
+    freshPackage("unrelated", { bindings: { network: { required: true } } }),
+  ];
+  const catalog = buildOwnerConnectorCatalog([], [], packages);
+  const lifecycle = buildConnectorInstallLifecycleByConnector(packages, []);
+  const model = buildAddSourceList({
+    catalog,
+    existingAccountsUnavailable: false,
+    catalogTransientlyUnavailable: false,
+    existingConnectionIds: {},
+    lifecycleFor: (entry) => lifecycle[entry.connectorKey] ?? null,
+  });
+
+  const offered = ["sign-in", "key-service", "archive", "terminal"];
+  assert.deepEqual(model.rows.map((row) => row.connectorKey), offered);
+  for (const entry of catalog) {
+    const state = lifecycle[entry.connectorKey]!;
+    const addable = offered.includes(entry.connectorKey);
+    assert.equal(isConnectableEntry(entry, state, false), addable, entry.connectorKey);
+    const card = sourceSetupCardModel(entry, state, false);
+    assert.equal(card.packageNeedsInstall, addable, entry.connectorKey);
+    assert.equal(card.setupAction, null, entry.connectorKey);
+  }
+  assert.ok(model.blocked.find((row) => row.connectorKey === "browser-unavailable")?.block?.message.includes("can't open the browser"));
+
+  const blockedHost = buildAddSourceList({
+    catalog,
+    existingAccountsUnavailable: false, catalogTransientlyUnavailable: false,
+    existingConnectionIds: {},
+    keyStorage: { state: "needs_config", settings: [] },
+    lifecycleFor: (entry) => {
+      const state = lifecycle[entry.connectorKey];
+      assert.ok(state);
+      return entry.modality === "browser_bound" ? { ...state, browserSetupUnavailable: true } : state;
+    },
+  });
+  assert.deepEqual(blockedHost.rows.map((row) => row.connectorKey), ["archive", "terminal"]);
+  assert.ok(blockedHost.blocked.find((row) => row.connectorKey === "sign-in")?.block?.message.includes("can't open the browser"));
+});
+
+function freshPackage(connectorKey: string, overrides: Partial<ConnectorInstallCatalogEntry> = {}): ConnectorInstallCatalogEntry {
+  return {
+    bindings: { browser: { required: true } },
+    connector_id: connectorKey,
+    connector_key: connectorKey,
+    digest: `sha256:${"1".repeat(64)}`,
+    display_name: connectorKey,
+    latest: true,
+    tier: "supported",
+    version: "1.0.0",
+    ...overrides,
+  };
+}
+
+test("the published catalog parser keeps a deprecated release out of Add", () => {
+  const catalog = parseConnectorInstallCatalogResponse({
+    data: [{ ...freshPackage("retired"), tier: "deprecated" }],
+    object: "connector_install_catalog",
+  });
+  assert.equal(catalog.skipped, 1);
+  assert.deepEqual(buildOwnerConnectorCatalog([], [], catalog.data), []);
+});
+
+test("a fresh signed file source offers import and waits for the installed setup declaration", () => {
+  const archive = {
+    connector_id: "archive",
+    connector_key: "archive",
+    digest: "sha256:13687c6441cede6b6a50169f9d66c28878bdb1212c694c4152896612453f5d68",
+    display_name: "Archive",
+    latest: true,
+    setup_modality: "manual_or_upload",
+    tier: "supported",
+    version: "1.0.0",
+    bindings: { filesystem: { required: true } },
+  } satisfies ConnectorInstallCatalogEntry;
+  const [entry] = buildOwnerConnectorCatalog([], [], [archive]);
+  assert.ok(entry);
+  assert.equal(entry.disposition, "manual_upload_pending");
+  const [lifecycle] = Object.values(buildConnectorInstallLifecycleByConnector([archive], []));
+  assert.ok(lifecycle);
+  const model = buildAddSourceList({
+    catalog: [entry],
+    existingAccountsUnavailable: false,
+    catalogTransientlyUnavailable: false,
+    existingConnectionIds: {},
+    lifecycleFor: () => lifecycle,
+  });
+  assert.deepEqual(model.rows[0]?.action, { href: "/sources/add/archive", label: "Import a file" });
+  const card = sourceSetupCardModel(entry, lifecycle, false);
+  assert.equal(card.packageNeedsInstall, true);
+  assert.equal(card.setupAction, null, "install before opening a form that needs the full declaration");
+  assert.equal(isConnectableEntry({ ...entry, registrationStatus: "registered" }, lifecycle, false), false);
+  assert.equal(isConnectableEntry(entry, { ...lifecycle, catalog: null }, false), false);
+  assert.equal(isConnectableEntry(entry, {
+    ...lifecycle,
+    catalog: { ...archive, bindings: { filesystem: { available: false } } },
+  }, false), false);
+});
+
+test("preview permits install-before-proof, but development and unknown tiers do not", () => {
+  const unregistered = { ...claudeCode, disposition: "local_collector_unproven", registrationStatus: undefined } as ConnectorCatalogEntry;
+  for (const publicTier of ["supported", "preview", "development", "unknown"] as const) {
+    const expected = publicTier === "supported" || publicTier === "preview";
+    assert.equal(isConnectableEntry({ ...unregistered, publicTier }, notInstalled("claude-code"), false), expected);
+    assert.equal(isConnectableEntry({ ...unregistered, publicTier }, notInstalled("claude-code"), true), expected);
+    assert.equal(isConnectableEntry({ ...claudeCode, publicTier }, installed("claude-code"), false), true,
+      "a registered, proven collector keeps its setup path regardless of tier");
+  }
+});
+
+test("every row links to its own connect page, with no install step in the link", () => {
+  for (const row of build().rows) {
+    assert.equal(row.action?.href, `/sources/add/${encodeURIComponent(row.connectorKey)}`);
+  }
+});
+
+// A known service can explain a setup block. An unknown name has no result.
+test("standard search distinguishes a blocked service from an unknown service", () => {
+  const model = build();
+  const blocked = searchAddSourceList(model, "whoo");
+  assert.equal(blocked.kind, "rows");
+  assert.equal(blocked.blocked[0]?.displayName, "WHOOP");
+  assert.ok(blocked.blocked[0]?.block?.message);
+  assert.deepEqual(searchAddSourceList(model, "zzz"), { kind: "no-match", query: "zzz" });
+  const hit = searchAddSourceList(model, "ama");
+  assert.equal(hit.kind, "rows");
+  assert.deepEqual(searchAddSourceList(model, "  ").kind, "rows");
+});
+
+test("search finds the displayed setup method after name matches", () => {
+  const model = build();
+  for (const query of ["CSV", "FILE", "import"]) {
+    const result = searchAddSourceList(model, query);
+    assert.equal(result.kind, "rows");
+    if (result.kind === "rows") assert.ok(result.rows.some((row) => row.method === "Import a file"));
+  }
+  const fileRow = model.rows.find((row) => row.method === "Import a file")!;
+  const result = searchAddSourceList({ ...model, rows: [fileRow, { ...fileRow, displayName: "File Service", connectorKey: "file-service" }] }, "file");
+  assert.equal(result.kind, "rows");
+  if (result.kind === "rows") assert.equal(result.rows[0]?.displayName, "File Service");
+});
+
+test("unmatched searches explain how to find a file import", () => {
+  assert.equal(noMatchCopy("zzz"), "No services match ‘zzz’. Importing a file? Search for the service the file came from.");
+});
+
+test("file keywords match prefixes of at least two letters, not arbitrary substrings", () => {
+  const model = build();
+  const file = model.rows.find((row) => row.group === "file");
+  assert.ok(file);
+  const isolated = { ...model, rows: [{ ...file, displayName: "Zephyr" }], blocked: [] };
+  for (const query of ["file", "fil", "import", "imp", "csv"]) {
+    assert.equal(searchAddSourceList(isolated, query).kind, "rows", query);
+  }
+  for (const query of ["a", "i", "ort", "port", "ile", "zzz"]) {
+    const result = searchAddSourceList(isolated, query);
+    assert.deepEqual(result, { kind: "no-match", query });
+    assert.equal(noMatchCopy(query), `No services match ‘${query}’. Importing a file? Search for the service the file came from.`);
+  }
+  assert.equal(searchAddSourceList(isolated, "eph").kind, "rows", "names still match substrings");
+});
+
+test("Developer mode can search for services that cannot be added", () => {
+  const result = searchAddSourceList(build(), "whoo", true);
+  assert.equal(result.kind, "rows");
+  assert.equal(result.blocked[0]?.displayName, "WHOOP");
+  assert.ok(result.blocked[0]?.block?.message);
+});
+
+test("a saved account for a service that cannot be added remains searchable and links to its data source", () => {
+  const result = searchAddSourceList(build({ whoop: ["cin_w"] }), "whoo");
+  assert.equal(result.kind, "rows");
+  if (result.kind === "rows") {
+    assert.equal(result.rows[0]?.action?.href, "/sources/whoop?connection_id=cin_w");
+  }
+});
+
+test("an addable match remains searchable for a normal owner", () => {
+  const result = searchAddSourceList(build(), "ama");
+  assert.equal(result.kind, "rows");
+  if (result.kind === "rows") {
+    assert.equal(result.rows[0]?.connectorKey, amazon.connectorKey);
+  }
+});
+
+test("fixtures cover each kind of service the design names", () => {
+  assert.deepEqual(
+    [amazon, ynab, appleHealth, claudeCode].map((entry) => entry.disposition),
+    ["browser_collector_manual", "static_secret_connect", "manual_upload_connect", "local_collector_enroll"]
+  );
+});
+
+
+test("an unavailable-first alias does not hide a usable service", () => {
+  const blocked = { ...appleHealth, connectorKey: "apple_health", disposition: "unknown_unsupported" } as ConnectorCatalogEntry;
+  const model = build({}, [blocked, appleHealth]);
+  assert.equal(model.rows.length, 1);
+  assert.equal(model.rows[0]?.connectorKey, "apple-health");
+  assert.deepEqual(model.blocked, []);
+});
+
+test("saved account keys normalize across catalog aliases", () => {
+  const model = build({ apple_health: ["cin_a"] }, [appleHealth]);
+  assert.equal(model.rows[0]?.accountCount, 1);
+});
+
+mock.module("server-only", { namedExports: {} });
+
+test("list and route lookup choose the connectable alias in either input order", async () => {
+  const { findCatalogEntry } = await import("./add-source-catalog-read.ts");
+  const usable = { ...ynab, connectorKey: "my-service" };
+  const blocked = { ...usable, connectorKey: "my_service", publicTier: "preview", disposition: "unknown_unsupported" } as ConnectorCatalogEntry;
+  for (const catalog of [[blocked, usable], [usable, blocked]]) {
+    const read = {
+      catalog,
+      existingAccountsUnavailable: false, catalogTransientlyUnavailable: false,
+      existingConnectionIds: {},
+      lifecycleFor: () => notInstalled("my-service"),
+    };
+    const row = buildAddSourceList(read).rows[0]!;
+    assert.equal(row.connectorKey, usable.connectorKey);
+    assert.equal(findCatalogEntry(read, row.connectorKey), usable);
+  }
+});
+
+test("standard search explains why an unsaved sign-in service is blocked", () => {
+  const blockedChase = { ...chase, readiness: { action: "configure", browserBound: true, connectorKey: "chase", detail: null, reason: "host_requirement_unmet" } } as ConnectorCatalogEntry;
+  const model = build({}, [blockedChase, ynab]);
+  assert.deepEqual(model.rows.map((row) => row.connectorKey), ["ynab"]);
+  for (const experimentalSourcesEnabled of [false, true]) {
+    const result = searchAddSourceList(model, "chase", experimentalSourcesEnabled);
+    assert.equal(result.kind, "rows");
+    assert.equal(result.blocked[0]?.connectorKey, "chase");
+    assert.equal(result.blocked[0]?.block?.message, "This server can't open the browser Chase needs.");
+  }
+});
+
+// The list and the page must agree: a service the console holds as installed, but whose server verdict
+// says that a package is required, is shown in search with an explanation.
+test("search marks an installed service with an unconfirmed package and offers a service still to install", () => {
+  const verdict = { action: "install", browserBound: true, detail: null, reason: "not_installed" };
+  const chaseNoArtifact = { ...chase, readiness: { ...verdict, connectorKey: "chase" } } as ConnectorCatalogEntry;
+  const amazonToInstall = { ...amazon, readiness: { ...verdict, connectorKey: "amazon" } } as ConnectorCatalogEntry;
+  const model = build({}, [chaseNoArtifact, amazonToInstall]);
+  assert.deepEqual(model.rows.map((row) => row.connectorKey), ["amazon"]);
+  const result = searchAddSourceList(model, "chase");
+  assert.equal(result.kind, "rows");
+  assert.equal(result.blocked[0]?.block?.message, "Couldn't check whether Chase can be added.");
+});
+
+const signInBlockedReadiness = { action: "configure", browserBound: true, detail: null, reason: "host_requirement_unmet" } as const;
+
+test("among aliases of one service the one that can really be added wins over a sign-in-blocked one", () => {
+  const blockedAlias = { ...ynab, connectorKey: "my_service", readiness: { ...signInBlockedReadiness, connectorKey: "my_service" } } as ConnectorCatalogEntry;
+  const okAlias = { ...ynab, connectorKey: "my-service" };
+  for (const catalog of [[blockedAlias, okAlias], [okAlias, blockedAlias]]) {
+    const row = build({}, catalog).rows[0]!;
+    assert.equal(row.connectorKey, "my-service");
+    assert.equal(row.block, null);
+  }
+});
+
+test("an account already added in a sign-in-blocked state links to its own page", () => {
+  const blockedChase = { ...chase, readiness: { ...signInBlockedReadiness, connectorKey: "chase" } } as ConnectorCatalogEntry;
+  const row = build({ chase: ["conn_1"] }, [blockedChase]).rows[0]!;
+  assert.equal(row.action?.href, "/sources/chase?connection_id=conn_1");
+});
+
+
+test("unchecked setup stays visible with a retry message", () => {
+  const unchecked = { ...amazon, disposition: "setup_unchecked", supportState: "unchecked", nextStepKind: "unchecked", deploymentReadiness: { blockers: [], guidance: null, state: "unchecked", reason: "settings_read_failed" } } as ConnectorCatalogEntry;
+  const model = build({}, [unchecked, chase]);
+  assert.equal(model.blocked.find((row) => row.connectorKey === "amazon")?.block?.message, "Couldn't check whether Amazon can be added.");
+  assert.ok(model.rows.some((row) => row.connectorKey === "chase"));
+  assert.equal(isConnectableEntry(unchecked, null, false), false);
+});
+
+test("the picker keeps every matching block and names its setup method", () => {
+  const blocked = { ...whoop, displayName: "Test blocked A" };
+  const archive = { ...appleHealth, connectorKey: "archive", displayName: "Test blocked B", disposition: "manual_upload_pending" } as const;
+  const usable = { ...amazon, displayName: "Test ready" };
+  const result = searchAddSourceList(build({}, [blocked, archive, usable]), "test");
+  assert.equal(result.kind, "rows");
+  assert.equal(result.rows[0]?.method, "Sign in");
+  assert.deepEqual(result.blocked.map((row) => [row.displayName, row.method]), [
+    ["Test blocked A", "Sign in"],
+    ["Test blocked B", "Import a file"],
+  ]);
+});
+
+test("the picker counts existing accounts across aliases and labels the add path", () => {
+  const model = build({ "apple-health": ["cin_a"], apple_health: ["cin_a", "cin_b"] }, [appleHealth]);
+  assert.equal(model.rows[0]?.accountCount, 2);
+  assert.deepEqual(model.rows[0]?.action, { href: "/sources/add/apple-health", label: "Add another account" });
+});
+
+test("development tier is absent from ordinary search and named in Developer mode", () => {
+  const model = build({}, [{ ...whoop, publicTier: "development", displayName: "A test service" }]);
+  assert.deepEqual(searchAddSourceList(model, "a test"), { kind: "no-match", query: "a test" });
+  const developer = searchAddSourceList(model, "a test", true);
+  assert.equal(developer.kind, "rows");
+  assert.equal(developer.blocked[0]?.displayName, "A test service");
+});
+
+test("View accounts opens the account list when more than one account is saved", () => {
+  const model = build({ whoop: ["cin_a", "cin_b"] }, [whoop]);
+  assert.equal(model.rows[0]?.accountCount, 2);
+  assert.deepEqual(model.rows[0]?.action, { href: "/sources", label: "View accounts" });
+});
+
+test("known missing key storage blocks a key service before its package downloads", () => {
+  const model = buildAddSourceList({
+    catalog: [ynab],
+    catalogTransientlyUnavailable: false,
+    existingAccountsUnavailable: false,
+    existingConnectionIds: {},
+    keyStorage: { settings: ["PDPP_CREDENTIAL_ENCRYPTION_KEY_FILE"], state: "needs_config" },
+    lifecycleFor: () => notInstalled("ynab"),
+  });
+  assert.equal(model.rows.length, 0);
+  assert.equal(model.blocked[0]?.block?.message, "This server is not set up to store sign-in keys yet.");
+  assert.equal(model.blocked[0]?.block?.links[0]?.label, "Open setup guide");
+});
+
+test("missing secure storage blocks a browser service that requires saved sign-in details", () => {
+  const model = buildAddSourceList({
+    catalog: [{ ...chase, requiresCredentialStorage: true }, amazon],
+    catalogTransientlyUnavailable: false,
+    existingAccountsUnavailable: false,
+    existingConnectionIds: {},
+    keyStorage: { settings: [], state: "needs_config" },
+    lifecycleFor: (entry) => installed(entry.connectorKey),
+  });
+  assert.deepEqual(model.rows.map((row) => row.connectorKey), ["amazon"]);
+  assert.ok(model.blocked[0]?.block?.message.includes("store sign-in details"));
+});
+
+test("saved development sources remain visible when they match search", () => {
+  const model = build({ whoop: ["cin_w"] }, [{ ...whoop, publicTier: "development" }, amazon]);
+  const result = searchAddSourceList(model, "amazon");
+  assert.equal(result.kind, "rows");
+  if (result.kind === "rows") assert.deepEqual(result.rows.map(row => row.displayName), ["Amazon"]);
+  const saved = searchAddSourceList(model, "whoop");
+  assert.equal(saved.kind, "rows");
+  if (saved.kind === "rows") assert.deepEqual(saved.rows.map(row => row.displayName), ["WHOOP"]);
+});
+
+test("catalog package suffixes are hidden on Add", () => {
+  const entries = ["Browser Sign-In", "browser session", "Live Session"].map((suffix, index) => ({ ...amazon, connectorKey: `example-${index}`, displayName: `Example ${index} (${suffix})` }));
+  const names = build({}, entries).rows.map(row => row.displayName);
+  assert.deepEqual(names, ["Example 0", "Example 1", "Example 2"]);
+});

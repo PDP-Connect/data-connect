@@ -135,6 +135,15 @@ test("window and restart requests advance durable request IDs", async () => {
   })
 })
 
+test("Connect origin travels with the password window request", async () => {
+  await withTempDir(async dataDir => {
+    const { requestId } = await requestOwnerPasswordWindow(dataDir, { origin: "connect" })
+    assert.deepEqual(JSON.parse(await readFile(ownerPasswordWindowRequestPath(dataDir, requestId), "utf8")), {
+      requestId, purpose: "initial_setup", origin: "connect",
+    })
+  })
+})
+
 test("OS re-auth requests advance beyond completed request IDs", async () => {
   await withTempDir(async dataDir => {
     await writeFile(

@@ -1,0 +1,624 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * Runs a scene's steps against a running stack, the way the owner would:
+ * sign in, add sources through the setup routes, answer sign-in prompts,
+ * press Sync now, let the scheduler start runs, pause, revoke. The scene
+ * connector supplies each run's messages; the server does the rest.
+ */
+
+import { createHash } from "node:crypto"
+import { existsSync, readFileSync } from "node:fs"
+import { mkdir, readdir, writeFile } from "node:fs/promises"
+import { join } from "node:path"
+import { DatabaseSync } from "node:sqlite"
+import { setTimeout as delay } from "node:timers/promises"
+import type { APIRequestContext, BrowserContext } from "playwright"
+import type { Scene, SceneStep, Script } from "./scene-types.ts"
+import { SceneError, type Stack } from "./stack.ts"
+import { DIAL_APPLIES, parseDial, readDials, withDials, writeDials } from "./world/dials.ts"
+import { mintOwnerToken, type OwnerApi, ownerApi } from "./world/owner-api.ts"
+import { artifactDigest, publish, readShippedManifests, registryKey } from "./world/registry.ts"
+
+export interface Seeded {
+  readonly connections: Record<string, string>
+  readonly runs: Record<string, string>
+  /** Grant ids by the `as` of a grant step. */
+  readonly grants: Record<string, string>
+  /** Request URIs and pending approval ids by the `as` of a request step. */
+  readonly requests: Record<string, string>
+  readonly approvals: Record<string, string>
+  readonly pickerQueries: Record<string, string>
+  readonly approveRequest: (as: string) => Promise<string>
+  readonly readAsApp: (token: string, stream: string) => Promise<void>
+  /** Trace ids of the last run of each connection. */
+  readonly traces: Record<string, string>
+  readonly runStatus: Record<string, string>
+  readonly sceneNow: () => number
+}
+
+const MANIFESTS = "reference-implementation/test/fixtures/shipped-manifests/connectors"
+const TERMINAL = new Set(["succeeded", "failed", "cancelled", "abandoned", "surface_failed", "skipped", "partial"])
+
+function manifestFor(stack: Stack, key: string): Record<string, any> {
+  const file = join(stack.codeRoot, MANIFESTS, key, "manifest.json")
+  if (!existsSync(file))
+    throw new SceneError("scene", `No shipped manifest for "${key}"`, `Pick a key from ${MANIFESTS}/`)
+  return JSON.parse(readFileSync(file, "utf8"))
+}
+
+function parseOffset(text: string): number {
+  const match = /^([+-])(\d+)([mhd])$/.exec(text)
+  if (!match) throw new SceneError("scene", `Bad clock step "${text}"`, 'Use a form like "+2h", "-6d" or "+30m"')
+  const unit = { d: 86_400_000, h: 3_600_000, m: 60_000 }[match[3] as "d" | "h" | "m"]
+  return (match[1] === "-" ? -1 : 1) * Number(match[2]) * unit
+}
+
+export async function signIn(context: BrowserContext, stack: Stack): Promise<void> {
+  if (stack.localRevealProof) {
+    await context.addCookies([{ name: "pdpp_owner_credential_reveal", value: stack.localRevealProof, url: stack.baseUrl, httpOnly: true }])
+  }
+  const page = await context.newPage()
+  await page.goto(`${stack.baseUrl}/owner/login?return_to=%2F`)
+  // Still signed in: the login page sends the owner on.
+  if (new URL(page.url()).pathname.startsWith("/owner/login")) {
+    await page.locator("input[type=password]").fill(stack.password)
+    await Promise.all([page.waitForURL(url => !url.pathname.startsWith("/owner/login")), page.keyboard.press("Enter")])
+  }
+  await page.close()
+}
+
+async function call(request: APIRequestContext, method: string, url: string, data?: unknown) {
+  // The consent routes answer a page unless JSON is asked for; the others ignore it.
+  const response = await request.fetch(url, { data, headers: { Accept: "application/json" }, method })
+  const text = await response.text()
+  let body: any = null
+  try {
+    body = JSON.parse(text)
+  } catch {
+    body = text
+  }
+  return { body, ok: response.ok(), status: response.status() }
+}
+
+function must(result: { body: any; ok: boolean; status: number }, what: string, hint: string) {
+  if (!result.ok)
+    throw new SceneError("scene", `${what} failed (${result.status}): ${JSON.stringify(result.body).slice(0, 400)}`, hint)
+  return result.body
+}
+
+/** A value of the schema's type, for required fields. */
+function sample(schema: any, seed: string): unknown {
+  const type = Array.isArray(schema?.type) ? schema.type.find((t: string) => t !== "null") : schema?.type
+  if (schema?.enum) return schema.enum[0]
+  if (schema?.format === "date-time") return "2026-11-20T12:00:00.000Z"
+  if (schema?.format === "date") return "2026-11-20"
+  if (type === "integer" || type === "number") return 1
+  if (type === "boolean") return false
+  if (type === "array") return []
+  if (type === "object") return {}
+  return `${seed}`
+}
+
+/** One schema-valid record for each of the manifest's first two streams. */
+export function autoScript(manifest: Record<string, any>, as: string): Script {
+  const messages: Script["messages"][number][] = []
+  for (const stream of (manifest.streams ?? []).slice(0, 2)) {
+    const props = stream.schema?.properties ?? {}
+    const data: Record<string, unknown> = {}
+    for (const name of stream.schema?.required ?? []) data[name] = sample(props[name], `${as}-${name}`)
+    const keyFields: string[] = stream.primary_key ?? ["id"]
+    for (const name of keyFields) data[name] ??= sample(props[name], `${as}-${name}`)
+    const key = keyFields.map(name => String(data[name]))
+    messages.push({ data: data as never, key: key.length === 1 ? key[0] : key, stream: stream.name, type: "RECORD" })
+  }
+  messages.push({ records_emitted: messages.length, status: "succeeded", type: "DONE" } as never)
+  return { messages }
+}
+
+export async function seedScene(scene: Scene, stack: Stack, context: BrowserContext): Promise<Seeded> {
+  const request = context.request
+  const connections: Record<string, string> = {}
+  const keys: Record<string, string> = {}
+  const runs: Record<string, string> = {}
+  const runStatus: Record<string, string> = {}
+  const registered = new Set<string>()
+  let offset = 0
+  let queued = 0
+  const db = () => new DatabaseSync(stack.dbPath)
+  // A checkout with world seams runs the real install service against the world's registry.
+  const worldSeams = (existsSync(join(stack.codeRoot, "reference-implementation/test/helpers/world-seams.ts")) || existsSync(join(stack.codeRoot, "reference-implementation/server/world-seams.ts")))
+  let api: OwnerApi | null = null
+  const owner = async () => (api ??= ownerApi(stack.rsUrl, await mintOwnerToken(request, stack.asUrl)))
+  // Live dials describe the world when it is looked at. Its past (the steps) ran with every
+  // dependency answering, unless a `dial` step says otherwise; boot dials hold from the start.
+  const liveDialsAtEnd = readDials(stack.worldDir)
+  writeDials(stack.worldDir, withDials(liveDialsAtEnd, { browser: "ok", catalogue: "ok", provider: "ok" }))
+
+  /** Before a restart: let the server finish indexing what the steps added (at most 20 s), as a person's server would have. */
+  async function settleIndexing() {
+    for (let attempt = 0; attempt < 80; attempt++) {
+      const handle = db()
+      const counts = (() => {
+        try {
+          return handle.prepare("SELECT (SELECT COUNT(*) FROM semantic_search_meta) AS meta, (SELECT COUNT(*) FROM semantic_search_backfill_progress) AS pending, (SELECT COUNT(*) FROM records) AS records").get() as { meta: number; pending: number; records: number }
+        } catch {
+          return { meta: 0, pending: 0, records: 0 }
+        } finally {
+          handle.close()
+        }
+      })()
+      if (counts.records === 0 || (counts.meta > 0 && counts.pending === 0)) return
+      await delay(250)
+    }
+  }
+
+  /** Publish the versions, then install each connector's `installed` version through the owner install route. */
+  async function installCatalog(entries: Extract<SceneStep, { catalog: unknown }>["catalog"]) {
+    const manifests = readShippedManifests(stack.codeRoot)
+    const unknown = entries.filter(entry => !manifests.has(entry.connector))
+    if (unknown.length) throw new SceneError("scene", `No shipped manifest for ${unknown.map(entry => entry.connector).join(", ")}`, `Pick keys from ${MANIFESTS}/`)
+    publish(
+      stack.worldDir,
+      Object.fromEntries(entries.map(entry => [entry.connector, { versions: [...new Set([entry.installed, entry.available])] }]))
+    )
+    for (const entry of entries) {
+      const key = registryKey(manifests.get(entry.connector)!)
+      // An install is the admin's own write: their session and the CSRF pair, never the owner bearer.
+      await request.get(`${stack.asUrl}/owner/login`)
+      const csrf = (await context.cookies()).find(cookie => cookie.name === "pdpp_owner_csrf")?.value ?? ""
+      const response = await request.post(`${stack.rsUrl}/v1/owner/connector-install/install`, {
+        data: { connector_id: key, digest: artifactDigest(key, entry.installed) },
+        headers: { "x-pdpp-csrf": csrf },
+      })
+      const result = { body: await response.json().catch(() => null), status: response.status() }
+      if (result.status !== 201)
+        throw new SceneError("scene", `Installing ${entry.connector}@${entry.installed} failed (${result.status}): ${JSON.stringify(result.body).slice(0, 400)}`, "Check the world's catalogue dial and the server log")
+    }
+  }
+  // Scenes name connectors by their manifest directory ("anthropic_live"); the server and its routes
+  // use the manifest's connector_key ("anthropic-live").
+  const opKey = (name: string) => String(manifestFor(stack, name).connector_key ?? name)
+  const queueDir = (key: string) => join(stack.dataDir, "scene-queue", opKey(key))
+
+  async function register(key: string) {
+    if (registered.has(key)) return
+    const manifest = manifestFor(stack, key)
+    const response = await fetch(`${stack.asUrl}/connectors`, {
+      body: JSON.stringify(manifest),
+      headers: { "Content-Type": "application/json" },
+      method: "POST",
+    })
+    if (![200, 201, 409].includes(response.status))
+      throw new SceneError("scene", `Registering ${key} failed (${response.status}): ${await response.text()}`, "Check the manifest key")
+    registered.add(key)
+  }
+
+  async function enqueue(key: string, script: Script) {
+    await mkdir(queueDir(key), { recursive: true })
+    queued++
+    await writeFile(join(queueDir(key), `${String(queued).padStart(4, "0")}.json`), JSON.stringify(script))
+  }
+
+  /** Answer prompts and wait until the run ends, holds, or waits for the person. */
+  async function drive(key: string, runId: string, script: Script): Promise<string> {
+    const answered = new Set<string>()
+    const leave = Object.entries(script.answers ?? {}).filter(([, how]) => how === "leave").map(([id]) => id)
+    const holds = script.messages.some(message => message.type === "_hold")
+    for (let attempt = 0; attempt < 300; attempt++) {
+      const status = must(await call(request, "GET", `${stack.asUrl}/_ref/runs/${encodeURIComponent(runId)}`), "Reading the run", "Check the server log")
+      if (TERMINAL.has(status.status)) return status.status
+      if (holds && existsSync(join(queueDir(key), "held"))) return "held"
+      const timeline = JSON.stringify(
+        must(await call(request, "GET", `${stack.asUrl}/_ref/runs/${encodeURIComponent(runId)}/timeline`), "Reading the run timeline", "Check the server log")
+      )
+      const ended = /"event_type":"run\.(completed|failed|cancelled|abandoned)"/.exec(timeline)
+      if (ended) {
+        const final = must(await call(request, "GET", `${stack.asUrl}/_ref/runs/${encodeURIComponent(runId)}`), "Reading the run", "")
+        const reason = final.terminal_reason ?? final.failure?.reason
+        return `${final.status ?? ended[1]}${reason ? `:${reason}` : ""}`
+      }
+      for (const message of script.messages) {
+        if (message.type !== "INTERACTION") continue
+        const id = String((message as { request_id?: string }).request_id)
+        if (answered.has(id) || !timeline.includes(id) || !timeline.includes("run.assistance_requested")) continue
+        if (leave.includes(id)) return "waiting_for_owner"
+        const how = script.answers?.[id] ?? "success"
+        must(
+          await call(request, "POST", `${stack.asUrl}/_ref/runs/${encodeURIComponent(runId)}/interaction`, { interaction_id: id, status: how }),
+          `Answering ${id}`,
+          "Check the INTERACTION kind is declared in the manifest's human_interaction"
+        )
+        answered.add(id)
+      }
+      await delay(200)
+    }
+    const last = must(await call(request, "GET", `${stack.asUrl}/_ref/runs/${encodeURIComponent(runId)}/timeline`), "Reading the run timeline", "")
+    const events = JSON.stringify(last).match(/"event_type":"[^"]+"/g)?.join(" ") ?? JSON.stringify(last).slice(0, 600)
+    throw new SceneError("scene", `Run ${runId} did not finish; events: ${events}`, "End the script with DONE, or add {type:'_hold'} for a run that is still going")
+  }
+
+  async function draft(step: Extract<SceneStep, { draft: string }>) {
+    await register(step.draft)
+    const body = must(
+      await call(request, "POST", `${stack.asUrl}/_ref/connectors/${opKey(step.draft)}/draft-connection`, {
+        setup_fields: step.fields ?? {},
+        ...(step.displayName ? { display_name: step.displayName } : {}),
+      }),
+      `Adding ${step.draft}`,
+      "Only static-secret connectors have a draft step"
+    )
+    connections[step.as] = body.connection_id
+    keys[step.as] = step.draft
+  }
+
+  async function connect(step: Extract<SceneStep, { connect: string }>) {
+    const key = step.connect
+    await register(key)
+    const manifest = manifestFor(stack, key)
+    const first = step.first === "auto" ? autoScript(manifest, step.as) : step.first
+    await enqueue(key, first)
+    let runId: string
+    let connectionId: string
+    if (manifest.setup?.modality === "static_secret") {
+      const capture = manifest.setup.credential_capture
+      const fields = capture.fields ?? []
+      const setupFields = Object.fromEntries(
+        fields.filter((f: any) => !f.secret && (step.fields?.[f.name] || f.required)).map((f: any) => [f.name, step.fields?.[f.name] ?? `scene-${step.as}`])
+      )
+      const draft = must(
+        await call(request, "POST", `${stack.asUrl}/_ref/connectors/${opKey(key)}/draft-connection`, {
+          setup_fields: setupFields,
+          ...(step.displayName ? { display_name: step.displayName } : {}),
+        }),
+        `Adding ${key}`,
+        "Give every required non-secret field in `fields`"
+      )
+      connectionId = draft.connection_id
+      const secretFields = fields.filter((f: any) => f.secret)
+      // One secret field is sent as its bare value; several as one JSON object.
+      const typed = (name: string) =>
+        (typeof step.secret === "object" ? step.secret[name] : undefined) ?? step.fields?.[name] ?? "scene-secret-value-0000000000"
+      const secret =
+        typeof step.secret === "string"
+          ? step.secret
+          : secretFields.length === 1
+            ? typed(secretFields[0].name)
+            : JSON.stringify(Object.fromEntries(secretFields.map((f: any) => [f.name, typed(f.name)])))
+      const captured = must(
+        await call(request, "POST", `${stack.asUrl}/_ref/connections/${connectionId}/static-secret-credential`, {
+          credential_kind: capture.kind,
+          secret,
+          ...(Object.keys(setupFields).length ? { setup_fields: setupFields } : {}),
+        }),
+        `Saving the sign-in for ${key}`,
+        "Check `secret` matches the manifest's credential fields"
+      )
+      runId = captured.auto_resume?.confirming_run?.run_id
+      if (!runId) throw new SceneError("scene", `Saving the sign-in for ${key} started no first sync`, "Check the connector's setup")
+    } else {
+      const started = must(await call(request, "POST", `${stack.asUrl}/_ref/connectors/${opKey(key)}/run`, {}), `Starting ${key}`, "Check the connector key")
+      runId = started.run_id
+      const row = db().prepare("SELECT connector_instance_id FROM run_history WHERE run_id = ?").get(runId) as { connector_instance_id?: string } | undefined
+      connectionId =
+        row?.connector_instance_id ??
+        (db().prepare("SELECT connector_instance_id FROM connector_instances WHERE connector_id = ? ORDER BY rowid DESC").get(opKey(key)) as any)?.connector_instance_id
+    }
+    connections[step.as] = connectionId
+    keys[step.as] = key
+    runs[step.as] = runId
+    runStatus[step.as] = await drive(key, runId, first)
+    if (step.displayName && manifest.setup?.modality !== "static_secret")
+      must(await call(request, "PATCH", `${stack.asUrl}/_ref/connections/${connectionId}`, { display_name: step.displayName }), "Renaming", "")
+  }
+
+  async function run(step: Extract<SceneStep, { run: string }>) {
+    const connectionId = connections[step.run]
+    const key = keys[step.run]
+    if (!connectionId) throw new SceneError("scene", `Unknown connection "${step.run}"`, "Add it with a connect step first")
+    await enqueue(key, step.script)
+    let runId: string
+    if (step.via === "owner") {
+      runId = must(await call(request, "POST", `${stack.asUrl}/_ref/connections/${connectionId}/run`, {}), "Sync now", "Is the connection paused or revoked?").run_id
+    } else {
+      const manifest = manifestFor(stack, key)
+      const interval = Math.max(manifest.capabilities?.refresh_policy?.minimum_interval_seconds ?? 3600, 300)
+      const before = new Set(
+        (db().prepare("SELECT run_id FROM run_history WHERE connector_instance_id = ?").all(connectionId) as { run_id: string }[]).map(row => row.run_id)
+      )
+      await setOffset(offset + (interval + 120) * 1000)
+      must(
+        await call(request, "PUT", `${stack.asUrl}/_ref/connections/${connectionId}/schedule`, { enabled: true, interval_seconds: interval }),
+        "Turning on the schedule",
+        "Only background-safe connectors can be scheduled (refresh_policy.interaction_posture none)"
+      )
+      runId = ""
+      for (let attempt = 0; attempt < 400 && !runId; attempt++) {
+        const rows = db().prepare("SELECT run_id FROM run_history WHERE connector_instance_id = ? AND scheduler_managed = 1").all(connectionId) as { run_id: string }[]
+        runId = rows.map(row => row.run_id).find(id => !before.has(id)) ?? ""
+        if (!runId) await delay(250)
+      }
+      if (!runId) throw new SceneError("scene", "The scheduler did not start a run", "Check the connector's refresh policy allows background runs")
+    }
+    runs[step.run] = runId
+    runStatus[step.run] = await drive(key, runId, step.script)
+  }
+
+  async function form(step: Extract<SceneStep, { form: unknown }>["form"]) {
+    await register(step.connector)
+    await enqueue(step.connector, step.first)
+    const page = await context.newPage()
+    try {
+      await page.goto(`${stack.baseUrl}${step.path}`, { waitUntil: "networkidle" })
+      for (const [label, value] of Object.entries(step.fill)) await page.getByLabel(label, { exact: false }).first().fill(value)
+      if (step.file) {
+        const { name, mimeType, text } = step.file
+        await page.locator('input[type="file"]').setInputFiles({ buffer: Buffer.from(text), mimeType, name })
+      }
+      await Promise.all([
+        page.waitForURL(url => !url.pathname.startsWith(step.path.split("?")[0]!), { timeout: 30_000 }),
+        page.getByRole("button", { name: step.button }).click(),
+      ])
+      await page.waitForLoadState("networkidle").catch(() => null)
+      const onStatus = /\/connect\/status\/([^/?]+)/.exec(page.url())
+      const onRun = /\/syncs\/([^/?]+)/.exec(page.url())
+      if (!(onStatus || onRun)) throw new SceneError("scene", `After the form the page was ${page.url()}, not a first-sync or sign-in page`, "Check the button label and that every required field is in `fill`")
+      let connectionId = onStatus ? decodeURIComponent(onStatus[1]!) : ""
+      let runId = onRun ? decodeURIComponent(onRun[1]!) : ""
+      for (let attempt = 0; attempt < 100 && !(connectionId && runId); attempt++) {
+        const row = (runId
+          ? db().prepare("SELECT run_id, connector_instance_id FROM run_history WHERE run_id = ?").get(runId)
+          : db().prepare("SELECT run_id, connector_instance_id FROM run_history WHERE connector_instance_id = ? ORDER BY rowid DESC").get(connectionId)) as { run_id?: string; connector_instance_id?: string } | undefined
+        runId = row?.run_id ?? runId
+        connectionId = row?.connector_instance_id ?? connectionId
+        if (!(connectionId && runId)) await delay(250)
+      }
+      if (!runId) throw new SceneError("scene", "The form started no first sync", "Check the connector's setup")
+      connections[step.as] = connectionId
+      keys[step.as] = step.connector
+      runs[step.as] = runId
+      runStatus[step.as] = await drive(step.connector, runId, step.first)
+    } finally {
+      await page.close()
+    }
+  }
+
+  async function approve(requestUri: string) {
+    const origin = stack.baseUrl
+    const review = must(
+      await call(request, "POST", `${origin}/consent/review`, { request_uri: requestUri }),
+      "The owner's review of the request",
+      "Is the owner signed in?"
+    )
+    const approved = must(
+      await call(request, "POST", `${origin}/consent/approve`, { approval_review_revision: review.approval_review_revision, confirm_reviewed_decision: "1", request_uri: requestUri }),
+      "The owner's approval",
+      "The review revision must match"
+    )
+    return approved
+  }
+
+  async function readAsApp(token: string, stream: string) {
+    const url = `/v1/streams/${encodeURIComponent(stream)}/records`
+    const response = await fetch(`${stack.rsUrl}${url}`, { headers: { Authorization: `Bearer ${token}` } })
+    if (!response.ok) throw new SceneError("scene", `App read answered ${response.status}`, "Check the scene app's grant and stream")
+    const body = await response.json() as { data?: unknown[] }
+    if (!body.data?.length) throw new SceneError("scene", "App read returned no records", "Give the scene's app a stream with records")
+  }
+
+  const grants: Record<string, string> = {}
+  const clients: Record<string, string> = {}
+  async function grant(step: Extract<SceneStep, { grant: unknown }>["grant"]) {
+    await register(step.source)
+    const sourceId = manifestFor(stack, step.source).source?.id
+    if (!sourceId) throw new SceneError("scene", `The manifest for ${step.source} has no source id`, "Use a shipped manifest with a `source`")
+    const origin = stack.baseUrl
+    const client = must(
+      await call(request, "POST", `${origin}/oauth/register`, { client_name: step.client, grant_types: ["authorization_code"], redirect_uris: ["http://127.0.0.1:9/callback"], token_endpoint_auth_method: "none" }),
+      `Registering the app ${step.client}`,
+      "The scripted client uses dynamic registration"
+    )
+    const instanceIds = step.allConnections
+      ? Object.entries(connections).filter(([name]) => keys[name] === step.source).map(([, id]) => id)
+      : undefined
+    const pushed = must(
+      await call(request, "POST", `${origin}/oauth/par`, {
+        authorization_details: [{ access_mode: "continuous", purpose_code: "https://pdpp.dev/purpose/personalization", source: { id: sourceId, kind: "connector" }, streams: step.streams.map(name => ({ name, instance_ids: instanceIds })), type: "https://pdpp.dev/data-access" }],
+        client_id: client.client_id,
+      }),
+      `The app's request for ${step.source}`,
+      "The source id is the manifest's `source.id`; the streams must exist in the manifest"
+    )
+    const approved = await approve(String(pushed.request_uri))
+    grants[step.as] = String(approved.grant?.grant_id ?? "")
+    clients[step.as] = String(client.client_id)
+    if (!grants[step.as]) throw new SceneError("scene", "The approval returned no grant", "Check the consent response")
+    if (step.readStream) await readAsApp(String(approved.token), step.readStream)
+  }
+
+  const requests: Record<string, string> = {}
+  const approvals: Record<string, string> = {}
+  const pickerQueries: Record<string, string> = {}
+  async function registerApprovalApp(clientName: string) {
+    return must(
+      await call(request, "POST", `${stack.baseUrl}/oauth/register`, { client_name: clientName, grant_types: ["authorization_code"], redirect_uris: ["http://127.0.0.1:9/callback"], token_endpoint_auth_method: "none" }),
+      `Registering the app ${clientName}`,
+      "The scripted client uses dynamic registration"
+    )
+  }
+
+  async function pendingRequest(step: Extract<SceneStep, { request: unknown }>["request"]) {
+    const client = await registerApprovalApp(step.client)
+    const details = []
+    for (const entry of step.extra ? [step, step.extra] : [step]) {
+      await register(entry.source)
+      const sourceId = manifestFor(stack, entry.source).source?.id
+      details.push({
+        access_mode: "continuous",
+        purpose_code: "https://pdpp.dev/purpose/personalization",
+        source: { id: sourceId, kind: "connector" },
+        streams: entry.streams.map(name => {
+          const instances = entry.accounts?.map(as => connections[as])
+          const time_range = entry.since ? { since: entry.since } : undefined
+          return { name, instance_ids: instances, time_range }
+        }),
+        type: "https://pdpp.dev/data-access",
+      })
+    }
+    const pushed = must(
+      await call(request, "POST", `${stack.baseUrl}/oauth/par`, {
+        authorization_details: details,
+        client_id: client.client_id,
+      }),
+      `The app's request for ${step.source}`,
+      "The source id is the manifest's `source.id`; the streams must exist in the manifest"
+    )
+    requests[step.as] = String(pushed.request_uri)
+    if (step.review) {
+      must(await call(request, "POST", `${stack.baseUrl}/consent/review`, {
+        ...(step.extra ? { approved_source_indexes: details.map((_, index) => index) } : {}),
+        request_uri: pushed.request_uri,
+      }), "Reviewing the staged request", "The same frozen request is kept for each picture")
+    }
+    const pending = must(await call(request, "GET", `${stack.asUrl}/_ref/approvals`), "Reading pending approvals", "")
+    const list: any[] = pending?.data ?? pending?.approvals ?? []
+    const mine = list.find(item => JSON.stringify(item).includes(String(client.client_id))) ?? list[list.length - 1]
+    if (mine?.approval_id) approvals[step.as] = String(mine.approval_id)
+  }
+
+  async function pendingPicker(step: Extract<SceneStep, { picker: unknown }>["picker"]) {
+    const client = await registerApprovalApp(step.client)
+    pickerQueries[step.as] = new URLSearchParams({
+      client_id: String(client.client_id),
+      code_challenge: createHash("sha256").update("scene-picker-verifier".repeat(3)).digest("base64url"),
+      code_challenge_method: "S256",
+      redirect_uri: "http://127.0.0.1:9/callback",
+      response_type: "code",
+      scope: "mcp",
+    }).toString()
+  }
+
+  async function revokeGrant(name: string) {
+    const clientId = clients[name]
+    if (!clientId) throw new SceneError("scene", `Unknown grant "${name}"`, "Add it with a grant step first")
+    must(await call(request, "POST", `${stack.asUrl}/_ref/app-access/remove`, { client_ids: [clientId] }), "Removing the app's access", "")
+  }
+
+  async function setOffset(next: number) {
+    offset = next
+    await writeFile(stack.clockFile, JSON.stringify({ offsetMs: offset }))
+    await delay(250)
+  }
+
+  for (const step of scene.steps) {
+    if ("connect" in step) await connect(step)
+    else if ("draft" in step) await draft(step)
+    else if ("register" in step) for (const key of step.register) await register(key)
+    else if ("uninstall" in step) {
+      const key = keys[step.uninstall]
+      if (!key) throw new SceneError("scene", `Unknown connection "${step.uninstall}"`, "Add it with a connect step first")
+      await mkdir(queueDir(key), { recursive: true })
+      await writeFile(join(queueDir(key), "uninstalled"), "")
+    }
+    else if ("damageInstalledFiles" in step) {
+      const { connector, version } = step.damageInstalledFiles
+      const key = registryKey(manifestFor(stack, connector))
+      const entrypoint = join(stack.dataDir, "connectors", key, artifactDigest(key, version), "dist", "collection-profile.mjs")
+      await writeFile(entrypoint, "// Damaged scene entrypoint\n", { flag: "r+" })
+    }
+    else if ("form" in step) await form(step.form)
+    else if ("grant" in step) await grant(step.grant)
+    else if ("enableDeveloperMode" in step) {
+      const page = await context.newPage()
+      try {
+        await page.goto(`${stack.baseUrl}/settings`, { waitUntil: "networkidle" })
+        await page.getByRole("checkbox", { name: /Experimental data sources/ }).check()
+      } finally {
+        await page.close()
+      }
+    }
+    else if ("skipSetup" in step) {
+      const page = await context.newPage()
+      try {
+        await page.goto(`${stack.baseUrl}/`, { waitUntil: "networkidle" })
+        await page.getByRole("button", { name: "Skip setup", exact: true }).click()
+        await page.getByRole("heading", { name: "Today", exact: true }).waitFor()
+      } finally {
+        await page.close()
+      }
+    }
+    else if ("request" in step) await pendingRequest(step.request)
+    else if ("picker" in step) await pendingPicker(step.picker)
+    else if ("providerApp" in step)
+      must(
+        await call(request, "POST", `${stack.asUrl}/_ref/provider-app-config`, { identity_group: step.providerApp.group, values: step.providerApp.values }),
+        `Saving the sign-in app ${step.providerApp.group}`,
+        "A connector that declares this provider_identity_group must be registered first"
+      )
+    else if ("revokeGrant" in step) await revokeGrant(step.revokeGrant)
+    else if ("run" in step) await run(step)
+    else if ("cancelRun" in step) {
+      const runId = runs[step.cancelRun]
+      if (!runId) throw new SceneError("scene", "No run to stop", "Start a run before stopping it")
+      must(await call(request, "POST", `${stack.asUrl}/_ref/runs/${encodeURIComponent(runId)}/cancel`, {}), "Stopping the run", "")
+      runStatus[step.cancelRun] = await drive(keys[step.cancelRun], runId, { messages: [] })
+    }
+    else if ("catalog" in step) {
+      if (worldSeams) await installCatalog(step.catalog)
+      else await writeFile(join(stack.dataDir, "scene-catalog.json"), JSON.stringify(step.catalog))
+    } else if ("dial" in step) {
+      const [name, value] = parseDial(step.dial)
+      const next = withDials(readDials(stack.worldDir), { [name]: value })
+      if (DIAL_APPLIES[name] === "boot") {
+        if (!stack.restart) throw new SceneError("scene", `Dial ${name} needs a server restart, which this stack cannot do`, "Set it with --dial when the world starts")
+        await settleIndexing()
+        await stack.restart(next)
+      } else writeDials(stack.worldDir, next)
+    }
+    else if ("clock" in step) await setOffset(offset + parseOffset(step.clock))
+    else if ("owner" in step) {
+      const id = connections[step.on]
+      if (!id) throw new SceneError("scene", `Unknown connection "${step.on}"`, "Add it with a connect step first")
+      if (step.owner === "rename")
+        must(await call(request, "PATCH", `${stack.asUrl}/_ref/connections/${id}`, { display_name: step.name }), "Renaming", "")
+      else must(await call(request, "POST", `${stack.asUrl}/_ref/connections/${id}/${step.owner}`, {}), `Owner ${step.owner}`, "")
+    } else if ("store" in step) {
+      const handle = db()
+      for (const sql of step.sql) {
+        const bound = sql.replace(/\{conn:([\w-]+)\}/g, (_, as) => connections[as] ?? "").replace(/\{run:([\w-]+)\}/g, (_, as) => runs[as] ?? "")
+        handle.exec(bound)
+      }
+      handle.close()
+    }
+  }
+  // The world as it is looked at: the scene's live dials, over any `dial` steps.
+  const now = readDials(stack.worldDir)
+  writeDials(stack.worldDir, withDials(now, Object.fromEntries((["browser", "catalogue", "provider"] as const).filter(name => liveDialsAtEnd[name] !== "ok").map(name => [name, liveDialsAtEnd[name]]))))
+  // Trace ids: of each connection's last run, and of each grant (the app's activity trace).
+  const traces: Record<string, string> = {}
+  for (const [as, runId] of Object.entries(runs)) {
+    const row = db().prepare("SELECT trace_id FROM run_history WHERE run_id = ?").get(runId) as { trace_id?: string } | undefined
+    if (row?.trace_id) traces[as] = row.trace_id
+  }
+  for (const [as, grantId] of Object.entries(grants)) {
+    const row = db().prepare("SELECT trace_id FROM grants WHERE grant_id = ?").get(grantId) as { trace_id?: string } | undefined
+    if (row?.trace_id) traces[as] = row.trace_id
+  }
+  async function approveRequest(as: string) {
+    const requestUri = requests[as]
+    if (!requestUri) throw new SceneError("scene", `Unknown app request "${as}"`, "Add a request step")
+    const result = await approve(requestUri)
+    return String(result.token)
+  }
+  return { approvals, approveRequest, readAsApp, connections, grants, pickerQueries, requests, runStatus, runs, sceneNow: () => Date.now() + offset, traces }
+}
+
+/** Let held runs finish so shutdown does not leave a connector waiting. */
+export async function releaseHolds(stack: Stack) {
+  const root = join(stack.dataDir, "scene-queue")
+  if (!existsSync(root)) return
+  for (const name of await readdir(root)) {
+    if (existsSync(join(root, name, "held"))) await writeFile(join(root, name, "release"), "")
+  }
+}

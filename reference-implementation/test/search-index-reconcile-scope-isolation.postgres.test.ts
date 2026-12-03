@@ -40,8 +40,9 @@ import {
 import { createPostgresConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 const OPERATOR_MIGRATION_FAILURE = /forced operator classification migration failure/;
 const OPERATOR_OWNER_PASSWORD = "scope-isolation-owner-password";
 
@@ -185,7 +186,7 @@ if (POSTGRES_URL) {
     closeDb();
   });
 
-  test("Postgres bootstrap classifies legacy dirty scopes only with the column add and rolls back a failed add", async () => {
+  test("Postgres bootstrap classifies legacy dirty scopes with the column add and rolls back a failed add", async () => {
     const autoInstance = "cin_pg_retry_migration_auto";
     const unknownInstance = "cin_pg_retry_migration_unknown";
     await postgresQuery("DELETE FROM search_index_dirty WHERE connector_instance_id = ANY($1::text[])", [
@@ -231,35 +232,20 @@ if (POSTGRES_URL) {
     );
     assert.deepEqual(migrated.rows, [
       { connector_instance_id: autoInstance, operator_parked: 0 },
-      { connector_instance_id: unknownInstance, operator_parked: null },
+      { connector_instance_id: unknownInstance, operator_parked: 0 },
     ]);
-
-    await postgresQuery(
-      "UPDATE search_index_dirty SET operator_parked = NULL, next_attempt_at = NULL WHERE connector_instance_id = $1",
-      [unknownInstance]
-    );
-    await bootstrapPostgresSchema();
-    const restarted = await postgresQuery<{ operator_parked: number | null }>(
-      "SELECT operator_parked FROM search_index_dirty WHERE connector_instance_id = $1",
-      [unknownInstance]
-    );
-    assert.equal(restarted.rows[0]?.operator_parked, null, "a later bootstrap does not reinterpret unknown intent");
+    // An old delay was an automatic backoff (nothing could park a scope yet): it is retried, not stranded.
     assert.ok(
-      !(await listDirtySearchIndexScopes(100)).some((scope) => scope.connectorInstanceId === unknownInstance),
-      "unknown intent remains ineligible until an explicit operator rearm"
+      (await listDirtySearchIndexScopes(100)).some((scope) => scope.connectorInstanceId === unknownInstance),
+      "a pre-column delay is eligible for automatic repair after the migration"
     );
-    const unknownKey = {
-      connectorInstanceId: unknownInstance,
-      stream: "items",
-    };
-    assert.equal(await recordSearchIndexDirtyFailure(unknownKey, 10, "unknown failure"), false);
-    assert.equal(await clearSearchIndexDirty(unknownKey, 10, new Date().toISOString()), false);
+
     await postgresQuery("DELETE FROM search_index_dirty WHERE connector_instance_id = ANY($1::text[])", [
       [autoInstance, unknownInstance],
     ]);
   });
 
-  test("Postgres changed ingest clears only automatic backoff; no-op, park, and unknown state remain fenced", async () => {
+  test("Postgres changed ingest clears only automatic backoff; no-op and park remain fenced", async () => {
     configureSemanticBackend(null);
     const connectorId = "scope-iso-retry-control";
     const instance = "cin_scope_iso_retry_control";
@@ -336,30 +322,10 @@ if (POSTGRES_URL) {
     });
     assert.ok(!(await listDirtySearchIndexScopes(100)).some((scope) => scope.connectorInstanceId === instance));
 
-    await postgresQuery(
-      "UPDATE search_index_dirty SET attempts = 7, next_attempt_at = NULL, operator_parked = NULL WHERE connector_instance_id = $1 AND stream = $2",
-      [instance, "alpha"]
-    );
-    const unknownRevision = await revisionOf(instance);
-    await ingestRecord(target(connectorId, instance), rec("alpha", "a1", "unknown survives ingest"), {
-      deferIndexes: true,
-    });
-    const unknown = await postgresQuery<{
-      attempts: number;
-      operator_parked: number | null;
-      revision: string;
-    }>(
-      "SELECT attempts, operator_parked, revision::text AS revision FROM search_index_dirty WHERE connector_instance_id = $1 AND stream = $2",
-      [instance, "alpha"]
-    );
-    assert.deepEqual(unknown.rows[0], {
-      attempts: 7,
-      operator_parked: null,
-      revision: String(unknownRevision + 1),
-    });
-    assert.ok(!(await listDirtySearchIndexScopes(100)).some((scope) => scope.connectorInstanceId === instance));
-    const latestRevision = Number(unknown.rows[0]?.revision);
-    assert.equal(await recordSearchIndexDirtyFailure(key, latestRevision, "unknown failure"), false);
+    // Nothing writes a NULL flag any more: an old delay is reclassified at boot and the column
+    // refuses NULL (see search-index-null-parked.test.ts), so the parked row is the fenced state.
+    const latestRevision = Number(parkedAfterIngest.rows[0]?.revision);
+    assert.equal(await recordSearchIndexDirtyFailure(key, latestRevision, "parked failure"), false);
     assert.equal(await clearSearchIndexDirty(key, latestRevision, new Date().toISOString()), false);
     assert.equal(await rearmSearchIndexDirtyScope(key), true);
     const rearmed = await postgresQuery<{

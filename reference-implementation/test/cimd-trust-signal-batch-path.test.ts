@@ -29,11 +29,12 @@ import { basicIntrospectionAuthorization } from "../server/introspection-http.ts
 import { closePostgresStorage, postgresQuery } from "../server/postgres-storage.ts"
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts"
 import { TEST_RS_INTROSPECTION_CREDENTIALS } from "./helpers/introspection-test-credentials.ts"
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const AS_PUBLIC_URL = "https://as.cimd-batch.test"
 const SUBJECT_ID = "owner_local"
 const INTROSPECTION_AUTHORIZATION = basicIntrospectionAuthorization(TEST_RS_INTROSPECTION_CREDENTIALS)
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL
+const POSTGRES_URL = configuredPostgresTestUrl
 
 const REFERENCE_IMPL_DIR = join(dirname(fileURLToPath(import.meta.url)), "..")
 
@@ -238,6 +239,11 @@ async function assertBatchChildGrantRetainsTrustSignal(backend: "postgres" | "sq
     assert.equal(approved.status, 200, `batch consent approve: ${JSON.stringify(approved.body)}`)
     const grant = approved.body.grant as { child_grants?: { grant_id: string }[] } | undefined
     assert.equal(grant?.child_grants?.length, 2, "the batch issues one child grant per approved source")
+
+    const names = backend === "postgres"
+      ? (await postgresQuery<{ name: string }>("SELECT grant_json#>>'{client,client_display,name}' AS name FROM grants WHERE client_id=$1", [cimdClientId])).rows
+      : getDb().prepare("SELECT json_extract(grant_json, '$.client.client_display.name') AS name FROM grants WHERE client_id=?").all(cimdClientId) as { name: string }[]
+    assert.deepEqual(names.map(row => row.name), ["CIMD Batch Client", "CIMD Batch Client"])
 
     const tokenIds = await childTokenIds(approved.body.package_id as string, backend)
     assert.equal(tokenIds.length, 2, "each child grant carries its own token")

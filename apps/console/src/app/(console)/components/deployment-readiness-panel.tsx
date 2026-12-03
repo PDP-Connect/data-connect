@@ -3,9 +3,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { buttonClass } from "./button.tsx";
 import { Section, StatusBadge } from "@pdpp/operator-ui/components/primitives";
 import type { StatusVocabulary } from "@pdpp/operator-ui/components/status-vocabularies";
-import { buttonVariants } from "@pdpp/brand-react";
 import { useEffect, useState } from "react";
 import {
   embeddingCacheRow,
@@ -143,13 +143,13 @@ function verdictPresentation(verdict: Verdict): { label: string; body: string; t
       return {
         body: "Owner gate, origin, storage, embeddings, and refresh-token metadata all check out.",
         label: "Ready to share with Claude / ChatGPT",
-        toneClass: "border-[color:var(--success)]/30 bg-[color:var(--success-wash)] text-[color:var(--success)]",
+        toneClass: "border-[color:var(--success)]/30 bg-[color:var(--success-wash)] text-success",
       };
     case "attention":
       return {
         body: "Some rows are usable but suboptimal. Read the hints below.",
         label: "Attention needed before sharing",
-        toneClass: "border-[color:var(--warning)]/30 bg-[color:var(--warning-wash)] text-[color:var(--warning)]",
+        toneClass: "border-[color:var(--warning)]/30 bg-[color:var(--warning-wash)] text-warning",
       };
     case "blocked":
       return {
@@ -181,9 +181,9 @@ function ReadinessRowItem({ row }: { row: ReadinessRow }) {
         <StatusChip status={row.status} />
       </div>
       <p className="pdpp-body text-muted-foreground">{row.detail}</p>
-      {row.hint ? <p className="pdpp-caption text-muted-foreground/80">Hint: {row.hint}</p> : null}
+      {row.hint ? <p className="pdpp-caption text-muted-foreground">Hint: {row.hint}</p> : null}
       {row.action ? (
-        <button className={buttonVariants({ size: "sm", variant: "default" })} onClick={row.action.onClick} type="button">
+        <button className={buttonClass({ tone: "filled" })} onClick={row.action.onClick} type="button">
           {row.action.label}
         </button>
       ) : null}

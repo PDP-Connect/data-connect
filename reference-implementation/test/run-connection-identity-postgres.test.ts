@@ -11,8 +11,9 @@ import {
   listSpineEventsPage,
 } from "../lib/spine.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 const EVENT_ID = "evt_run_connection_identity_postgres";
 const HISTORICAL_EVENT_ID = "evt_run_connection_identity_historical_postgres";
 const CONNECTOR_INSTANCE_ID = "cin_run_connection_identity_postgres";

@@ -184,6 +184,11 @@ import {
   withConnectorLifecycleLock,
   withConnectorLifecycleLockSync,
 } from "../connector-lifecycle-lock.ts";
+import {
+  type ManualImportSetForSourceDeletion,
+  manualImportSetsForSourceDeletionSql,
+  removeManualImportSetDirectories,
+} from "../manual-import-set-deletion.ts";
 import type { PostgresTransactionClient } from "../postgres-storage.ts";
 import { postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
 import {
@@ -384,26 +389,10 @@ const GROUPED_FRAGMENT_EXCLUSION_SQLITE = `
       )
   )`;
 
-// A revoked retired-setup-shell row (`RETIRED_SETUP_SHELL_BINDING_KINDS`) is
-// excluded everywhere by the shared owner-visible predicate above, because a
-// SUCCESSFUL run promotes the connection to its own `active` row elsewhere —
-// the shell is then a spent artifact of setup mechanics, not a connection the
-// owner needs to see. But when every run against that shell failed (or none
-// ran at all past enrollment), no other row exists to represent the attempt:
-// the shell IS the owner's only record of trying, and the shared predicate's
-// blanket exclusion makes a repeatedly-attempted, never-connected source
-// invisible on the one surface — Sources — where the owner would look for it.
-// This ORs a `NOT EXISTS (successful run)` escape onto the shared exclusion,
-// Sources-page-only, replacing the retired-setup-shell predicate's exact
-// text so it cannot drift from `RETIRED_SETUP_SHELL_BINDING_KINDS` above.
-const NEVER_SUCCEEDED_SETUP_SHELL_ESCAPE_SQLITE =
-  "AND (status <> 'revoked' OR COALESCE(json_extract(source_binding_json, '$.kind'), '') NOT IN ('browser_enrollment_shell', 'static_secret_draft', 'manual_upload_draft') OR NOT EXISTS (\n    SELECT 1 FROM run_history\n    WHERE run_history.connector_instance_id = connector_instances.connector_instance_id\n      AND run_history.status = 'succeeded'\n  ))";
-
 export const SQLITE_SOURCES_VISIBLE_IDENTITY_PAGE_UNFILTERED_SQL =
   SQLITE_OWNER_VISIBLE_IDENTITY_PAGE_UNFILTERED_SQL.replace(
-    "AND (status <> 'revoked' OR COALESCE(json_extract(source_binding_json, '$.kind'), '') NOT IN ('browser_enrollment_shell', 'static_secret_draft', 'manual_upload_draft'))",
-    NEVER_SUCCEEDED_SETUP_SHELL_ESCAPE_SQLITE
-  ).replace("\n  AND (\n    ? IS NULL", `${GROUPED_FRAGMENT_EXCLUSION_SQLITE}\n  AND (\n    ? IS NULL`);
+    "\n  AND (\n    ? IS NULL", `${GROUPED_FRAGMENT_EXCLUSION_SQLITE}\n  AND (\n    ? IS NULL`
+  );
 
 export const SQLITE_OWNER_VISIBLE_IDENTITY_PAGE_FILTERED_SQL = `
 SELECT connector_instance_id, owner_subject_id, connector_id, display_name, status,
@@ -438,7 +427,7 @@ LIMIT ?`;
 // `idx_connector_instances_owner_identity_page` on both
 // `owner_subject_id`/`connector_id`, rather than falling back to an
 // owner-only scan the way the old `OR`-shaped predicate did.
-export const SQLITE_OWNER_VISIBLE_IDENTITY_PAGE_SET_SQL = `
+const SQLITE_OWNER_VISIBLE_IDENTITY_SET = `
 SELECT connector_instance_id, owner_subject_id, connector_id, display_name, status,
        source_kind, source_binding_key, source_binding_json, created_at, updated_at, revoked_at
 FROM connector_instances
@@ -451,7 +440,9 @@ WHERE owner_subject_id = ?
   AND connector_id NOT LIKE '%pg_canonical_%'
   AND connector_id NOT LIKE '%pg_expand_%'
   AND connector_id NOT LIKE '%pg_lexical_backfill_%'
-  AND (status <> 'revoked' OR COALESCE(json_extract(source_binding_json, '$.kind'), '') NOT IN ('browser_enrollment_shell', 'static_secret_draft', 'manual_upload_draft'))
+  AND (status <> 'revoked' OR COALESCE(json_extract(source_binding_json, '$.kind'), '') NOT IN ('browser_enrollment_shell', 'static_secret_draft', 'manual_upload_draft'))`;
+
+export const SQLITE_OWNER_VISIBLE_IDENTITY_PAGE_SET_SQL = `${SQLITE_OWNER_VISIBLE_IDENTITY_SET}
   AND (
     ? IS NULL
     OR connector_id > ?
@@ -1380,10 +1371,12 @@ export function createSqliteConnectorInstanceStore() {
         ownerSubjectId,
         now,
         purge,
+        importBaseDir,
       }: {
         ownerSubjectId: string;
         now?: string;
         purge: ConnectorInstanceDeletePurge;
+        importBaseDir?: string;
       }
     ) {
       const instanceLookup = this.get(connectorInstanceId);
@@ -1408,7 +1401,16 @@ export function createSqliteConnectorInstanceStore() {
       const { streams } = await purge.enumerateStreams(storageTarget);
 
       const stamp = now ?? new Date().toISOString();
-      const { deletedRecordCount, scheduleDeleted, deviceRefsCleared } = writeTransaction(() => {
+      const { deletedRecordCount, scheduleDeleted, deviceRefsCleared, sets } = writeTransaction(() => {
+        // Check the reservation inside the write transaction. A manual run
+        // binds the claim before it can acquire the controller's active lease.
+        const sets = Array.from(iterateDynamicSqlAcknowledged(
+          manualImportSetsForSourceDeletionSql("?"), [connectorInstanceId]
+        )) as unknown as ManualImportSetForSourceDeletion[];
+        const activeImport = sets.find(set => set.in_flight === 1);
+        if (activeImport) {
+          assertDeletableConnection(instance, { activeRunId: activeImport.run_id, connectorInstanceId, hasActiveRun: true, ownerSubjectId });
+        }
         // Record-family + blob + attention purge runs INSIDE this transaction
         // (no inner transaction of its own), so it is atomic with the schedule /
         // device / row deletes below.
@@ -1460,12 +1462,14 @@ export function createSqliteConnectorInstanceStore() {
         exec(referenceQueries.connectorInstancesDeleteById, [connectorInstanceId]);
         return {
           deletedRecordCount: recordCount,
+          sets,
           // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
           deviceRefsCleared: device?.changes ?? 0,
           // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
           scheduleDeleted: (schedule?.changes ?? 0) > 0,
         };
       });
+      await removeManualImportSetDirectories(importBaseDir, sets);
 
       // Post-commit, rebuildable projection teardown. A failure here leaves
       // orphaned (but unreachable — the records are gone) index rows; it does
@@ -1744,6 +1748,16 @@ export function createSqliteConnectorInstanceStore() {
       const hasMore = rows.length > limit;
       const groups = loadOwnerConnectorInstanceGroupsSqlite(ownerSubjectId);
       return { hasMore, rows: rows.slice(0, limit).map((row) => mapInstanceWithGroups(row, groups)) };
+    },
+
+    // Account labels need every visible sibling of the page's services, but
+    // use neither cursor ordering nor the connection groups.
+    listOwnerVisibleAccountBindings(ownerSubjectId: string, serviceIds: readonly string[]): ConnectorInstance[] {
+      if (serviceIds.length === 0) return [];
+      assertConnectorIdentityPageLimit(serviceIds.length);
+      return Array.from(iterateDynamicSqlAcknowledged<ConnectorInstanceRow>(
+        SQLITE_OWNER_VISIBLE_IDENTITY_SET, [ownerSubjectId, JSON.stringify(serviceIds)]
+      )).map(mapInstance);
     },
 
     // Sources-page identity page. A pure recovered historical fragment is NO
@@ -2185,19 +2199,10 @@ const GROUPED_FRAGMENT_EXCLUSION_POSTGRES = `
       )
   )`;
 
-// Postgres mirror of `NEVER_SUCCEEDED_SETUP_SHELL_ESCAPE_SQLITE` — same
-// never-succeeded escape, Sources-page-only, for the same reason: a revoked
-// setup shell with no successful run is the owner's only record of the
-// attempt, and must not be as invisible on Sources as a promoted shell
-// correctly is everywhere else.
-const NEVER_SUCCEEDED_SETUP_SHELL_ESCAPE_POSTGRES =
-  "AND (status <> 'revoked' OR COALESCE(source_binding_json->>'kind', '') NOT IN ('browser_enrollment_shell', 'static_secret_draft', 'manual_upload_draft') OR NOT EXISTS (\n    SELECT 1 FROM run_history\n    WHERE run_history.connector_instance_id = connector_instances.connector_instance_id\n      AND run_history.status = 'succeeded'\n  ))";
-
 export const POSTGRES_SOURCES_VISIBLE_IDENTITY_PAGE_UNFILTERED_SQL =
   POSTGRES_OWNER_VISIBLE_IDENTITY_PAGE_UNFILTERED_SQL.replace(
-    "AND (status <> 'revoked' OR COALESCE(source_binding_json->>'kind', '') NOT IN ('browser_enrollment_shell', 'static_secret_draft', 'manual_upload_draft'))",
-    NEVER_SUCCEEDED_SETUP_SHELL_ESCAPE_POSTGRES
-  ).replace("\n  AND (\n    $2::text IS NULL", `${GROUPED_FRAGMENT_EXCLUSION_POSTGRES}\n  AND (\n    $2::text IS NULL`);
+    "\n  AND (\n    $2::text IS NULL", `${GROUPED_FRAGMENT_EXCLUSION_POSTGRES}\n  AND (\n    $2::text IS NULL`
+  );
 
 export const POSTGRES_OWNER_VISIBLE_IDENTITY_PAGE_FILTERED_SQL = `
 SELECT connector_instance_id, owner_subject_id, connector_id, display_name, status,
@@ -2226,7 +2231,7 @@ LIMIT $10`;
 // pattern: a bound `text[]` array, never interpolated SQL, joining into a
 // plain sargable `connector_id = page_connector_ids.connector_id` equality
 // the composite index can seek on.
-export const POSTGRES_OWNER_VISIBLE_IDENTITY_PAGE_SET_SQL = `
+const POSTGRES_OWNER_VISIBLE_IDENTITY_SET = `
 SELECT ci.connector_instance_id, ci.owner_subject_id, ci.connector_id, ci.display_name, ci.status,
        ci.source_kind, ci.source_binding_key, ci.source_binding_json, ci.created_at, ci.updated_at, ci.revoked_at
 FROM connector_instances AS ci
@@ -2240,7 +2245,9 @@ WHERE ci.owner_subject_id = $1
   AND ci.connector_id NOT LIKE '%pg_canonical_%'
   AND ci.connector_id NOT LIKE '%pg_expand_%'
   AND ci.connector_id NOT LIKE '%pg_lexical_backfill_%'
-  AND (ci.status <> 'revoked' OR COALESCE(ci.source_binding_json->>'kind', '') NOT IN ('browser_enrollment_shell', 'static_secret_draft', 'manual_upload_draft'))
+  AND (ci.status <> 'revoked' OR COALESCE(ci.source_binding_json->>'kind', '') NOT IN ('browser_enrollment_shell', 'static_secret_draft', 'manual_upload_draft'))`;
+
+export const POSTGRES_OWNER_VISIBLE_IDENTITY_PAGE_SET_SQL = `${POSTGRES_OWNER_VISIBLE_IDENTITY_SET}
   AND (
     $3::text IS NULL
     OR ci.connector_id > $4
@@ -2322,10 +2329,12 @@ export function createPostgresConnectorInstanceStore() {
         ownerSubjectId,
         now,
         purge,
+        importBaseDir,
       }: {
         ownerSubjectId: string;
         now?: string;
         purge: ConnectorInstanceDeletePurge;
+        importBaseDir?: string;
       }
     ) {
       const instanceLookup = await this.get(connectorInstanceId);
@@ -2352,8 +2361,22 @@ export function createPostgresConnectorInstanceStore() {
       const { streams } = await purge.enumerateStreams(storageTarget);
 
       const stamp = now ?? new Date().toISOString();
-      const { deletedRecordCount, scheduleDeleted, deviceRefsCleared } = await withPostgresTransaction(
+      const { deletedRecordCount, scheduleDeleted, deviceRefsCleared, sets } = await withPostgresTransaction(
         async (client: PostgresTransactionClient) => {
+          // Order table and source locks before inspecting claims. The source
+          // lock fences a publisher attaching a previously unbound claim.
+          await client.query("LOCK TABLE manual_import_sets IN ROW EXCLUSIVE MODE");
+          await client.query("SELECT 1 FROM connector_instances WHERE connector_instance_id = $1 FOR UPDATE", [connectorInstanceId]);
+          // Get row locks in a separate statement so the next read sees any
+          // reservation that committed while those locks were being acquired.
+          await client.query("SELECT set_id FROM manual_import_sets WHERE COALESCE(connection_id, requested_connection_id) = $1 FOR UPDATE", [connectorInstanceId]);
+          const { rows: sets } = await client.query<ManualImportSetForSourceDeletion>(
+            manualImportSetsForSourceDeletionSql("$1"), [connectorInstanceId]
+          );
+          const activeImport = sets.find(set => set.in_flight === 1);
+          if (activeImport) {
+            assertDeletableConnection(instance, { activeRunId: activeImport.run_id, connectorInstanceId, hasActiveRun: true, ownerSubjectId });
+          }
           // Record-family + blob + attention purge runs against the SAME client,
           // so it is atomic with the schedule / device / row deletes below.
           const recordCount = await purge.deleteRecordRowsPostgres(client, connectorInstanceId);
@@ -2412,12 +2435,14 @@ export function createPostgresConnectorInstanceStore() {
           await client.query("DELETE FROM connector_instances WHERE connector_instance_id = $1", [connectorInstanceId]);
           return {
             deletedRecordCount: recordCount,
+            sets,
             deviceRefsCleared: device.rowCount,
             scheduleDeleted: Number(schedule.rowCount ?? 0) > 0,
           };
         },
         { lockConnectorInstanceId: connectorInstanceId }
       );
+      await removeManualImportSetDirectories(importBaseDir, sets);
 
       // Post-commit, rebuildable projection teardown (see SQLite arm).
       await purge.teardownProjection({
@@ -2706,6 +2731,13 @@ export function createPostgresConnectorInstanceStore() {
       const hasMore = rows.length > limit;
       const groups = await loadOwnerConnectorInstanceGroupsPostgres(ownerSubjectId);
       return { hasMore, rows: rows.slice(0, limit).map((row) => mapInstanceWithGroups(row, groups)) };
+    },
+
+    async listOwnerVisibleAccountBindings(ownerSubjectId: string, serviceIds: readonly string[]): Promise<ConnectorInstance[]> {
+      if (serviceIds.length === 0) return [];
+      assertConnectorIdentityPageLimit(serviceIds.length);
+      const result = await postgresQuery(POSTGRES_OWNER_VISIBLE_IDENTITY_SET, [ownerSubjectId, serviceIds]);
+      return (result.rows as ConnectorInstanceRow[]).map(mapInstance);
     },
 
     // Postgres mirror of the SQLite `listSourcesVisibleIdentityPage` arm

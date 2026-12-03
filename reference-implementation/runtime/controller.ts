@@ -41,6 +41,7 @@ import {
   introspect,
   OWNER_TOKEN_TTL_MS,
 } from "../server/auth.ts";
+import { currentConnectorInstallId } from "../server/connector-id-rename-migration.ts";
 import { canonicalConnectorKey, canonicalConnectorKeyFromManifest } from "../server/connector-key.ts";
 import { describeRunConfigFailure, RunConfigBlockedError } from "../server/connector-run-config.ts";
 import {
@@ -97,6 +98,8 @@ import {
 import type { ConnectorEnvironmentBinding } from "./connector-child-environment.ts";
 import { runConnector } from "./index.ts";
 import {
+  connectorCatalogInstallTarget,
+  type ConnectorCatalogView,
   type ConnectorInstallStore,
   createConnectorInstallStore,
   inspectActiveConnector,
@@ -294,6 +297,8 @@ export interface RunNowOptions {
    * `deriveCollectionState`.
    */
   fullRefresh?: boolean;
+  /** Read the submitted export independently of the source’s last checkpoint. */
+  manualImport?: boolean;
   /** Atomically clear owner sync state with admission of this full-refresh run. */
   resetState?: boolean;
   manifest?: ConnectorManifest;
@@ -493,9 +498,11 @@ export interface BrowserSurfaceRunProjection extends BrowserSurfaceProjection {
  * if they no longer match). `built_in` means the path resolver supplies code
  * without an install (the reference fixture seed, or an injected resolver).
  * `not_installed` is the state in which `runNow` refuses with
- * `connector_not_installed`.
+ * `connector_not_installed`. `restoring` means the install service has
+ * admitted an automatic restore for the missing connector.
  */
-export type ConnectorImplementationState = "built_in" | "installed" | "local_source" | "not_installed";
+export type ConnectorImplementationState =
+  | "built_in" | "installed" | "local_source" | "restoring" | "not_installed" | "not_published" | "catalog_unavailable";
 
 export type ConnectorPathResolver = (
   connectorId: string,
@@ -556,6 +563,8 @@ export interface ControllerOptions {
   /** Operator-authorized connector IDs that may receive ambient proxy aliases. */
   approvedProxyConnectorIds?: readonly string[];
   asPublicUrl?: string;
+  isConnectorRestorePending?: (connectorId: string) => boolean;
+  peekVerifiedConnectorCatalog?: () => ConnectorCatalogView | null;
   /** Binds a host-provided browser lease to the run before the host is asked to allocate it. */
   beforeBrowserSurfaceLeaseEnsure?: (args: {
     readonly connectionId: string | null;
@@ -798,6 +807,7 @@ export type StaticSecretRunEnvResolver = (args: {
   readonly connectorId: string;
   readonly connectorInstanceId: string;
   readonly ownerSubjectId: string;
+  readonly runId?: string;
 }) => Promise<Record<string, string> | null> | Record<string, string> | null;
 
 export type MarkStaticSecretCredentialRejected = (args: {
@@ -1480,6 +1490,14 @@ export function resolveDefaultConnectorPath(connectorId: string, manifest?: Conn
 // bypassed.
 const activeConnectorInstallStore = createConnectorInstallStore();
 const localConnectorSourceStore = createFileLocalConnectorSourceStore();
+async function inspectConnectionInstall(store: ConnectorInstallStore, connectorId: string) {
+  const exact = await inspectActiveConnector(store, connectorId);
+  const currentId = currentConnectorInstallId(connectorId);
+  return exact.status === "none" && currentId !== connectorId
+    ? inspectActiveConnector(store, currentId)
+    : exact;
+}
+
 export async function resolveActiveInstallFirstConnectorPath(
   connectorId: string,
   manifest?: ConnectorManifest,
@@ -1494,7 +1512,7 @@ export async function resolveActiveInstallFirstConnectorPath(
   if (local.status === "active") {
     return local.path;
   }
-  const active = await inspectActiveConnector(installStore, connectorId);
+  const active = await inspectConnectionInstall(installStore, connectorId);
   if (active.status === "invalid") {
     throw new Error(`Active connector install is invalid for ${connectorId}: ${active.reason}`);
   }
@@ -4194,11 +4212,26 @@ export function createController(opts: ControllerOptions = {}): Controller {
       }
       if (hasLocalSources && (await localSourceStore.getSelectedForConnector(connectorId))) {
         states.set(connectorId, "local_source");
-      } else if (installed.has(connectorId)) {
+      } else if (installed.has(connectorId) || installed.has(currentConnectorInstallId(connectorId))) {
         states.set(connectorId, "installed");
       } else {
         const path = await Promise.resolve(fallbackResolver(connectorId, manifest));
         states.set(connectorId, path ? "built_in" : "not_installed");
+      }
+    }
+    if ([...states.values()].includes("not_installed")) {
+      const view = opts.peekVerifiedConnectorCatalog?.();
+      for (const [connectorId, state] of states) {
+        if (state !== "not_installed") {
+          continue;
+        }
+        if (opts.isConnectorRestorePending?.(connectorId)) {
+          states.set(connectorId, "restoring");
+        } else if (opts.peekVerifiedConnectorCatalog && !view?.fresh) {
+          states.set(connectorId, "catalog_unavailable");
+        } else if (view?.fresh && !connectorCatalogInstallTarget(view.entries, currentConnectorInstallId(connectorId))) {
+          states.set(connectorId, "not_published");
+        }
       }
     }
     return states;
@@ -4219,7 +4252,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
       );
     }
     const activeInstall =
-      activeLocalSource.status === "none" ? await inspectActiveConnector(activeConnectorInstallStore, connectorId) : null;
+      activeLocalSource.status === "none" ? await inspectConnectionInstall(activeConnectorInstallStore, connectorId) : null;
     if (activeInstall?.status === "invalid") {
       throw new ControllerError(
         `Active connector install is invalid for ${connectorId}: ${activeInstall.reason}`,
@@ -4459,6 +4492,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
           connectorId: admittedConnectorId,
           connectorInstanceId,
           ownerSubjectId: runOwnerSubjectId,
+          ...(options.runId ? { runId } : {}),
         })
       : null;
     // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
@@ -4481,7 +4515,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
             connector_id: admittedConnectorId,
             connector_instance_id: connectorInstanceId,
           })) as { state?: unknown } | null),
-      options.fullRefresh === true
+      options.fullRefresh === true || options.manualImport === true
     );
     const ownerToken = options.ownerToken || (await issueRuntimeOwnerToken(runOwnerSubjectId));
 
@@ -4653,6 +4687,9 @@ export function createController(opts: ControllerOptions = {}): Controller {
           browserSurfaceEnv,
           cancelSignal: cancellation.signal,
           collectionMode,
+          // Use the owner's declared scope, but neither send nor replace the
+          // connector checkpoint when reading a separately submitted export.
+          ...(options.manualImport ? { persistState: false } : {}),
           onInteraction: interactionHandler,
           onInteractionTerminal: createInteractionTimeoutTerminalHandler(opts.beforeInteractionTerminal, runId),
           onProgress: handleAssistanceProgress,

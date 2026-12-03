@@ -4,12 +4,14 @@
 // biome-ignore-all lint/suspicious/useAwait: async helper wrappers preserve the existing test API and call-site behavior.
 
 import assert from "node:assert/strict";
+import { approvalDurationChoiceLabels, HOSTED_SINGLE_USE_TTL_MS } from "@pdpp/display";
+import "./helpers/configured-console-origin.ts";
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import Database from "./helpers/sqlite-driver.ts";
 import {
@@ -26,7 +28,9 @@ import { scopeFieldsInputName, scopeSinceInputName, scopeUntilInputName } from "
 import { computeHostedMcpDecisionDigest } from "../server/routes/as-consent-ui-helpers.ts";
 import { startServer } from "../server/index.ts";
 import { basicIntrospectionAuthorization } from "../server/introspection-http.ts";
+import { closePostgresStorage, getStorageBackendKind, postgresQuery } from "../server/postgres-storage.ts";
 import { ingestRecord, queryRecordsAcrossBindings, resolveReadRequestBindings } from "../server/records.ts";
+import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { bindHostedMcpConsentChallenge } from "./helpers/hosted-mcp-consent-challenge.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
@@ -34,6 +38,8 @@ import {
   TEST_INTROSPECTION_SERVER_OPTS,
   TEST_RS_INTROSPECTION_CREDENTIALS,
 } from "./helpers/introspection-test-credentials.ts";
+import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REFERENCE_IMPL_DIR = join(__dirname, "..");
@@ -308,7 +314,7 @@ function defaultHostedInstanceId(connectorId: string): string {
 async function seedDefaultHostedInstance(manifest: ConnectorManifest): Promise<string> {
   const connectorInstanceId = defaultHostedInstanceId(manifest.connector_id);
   const now = new Date().toISOString();
-  await createSqliteConnectorInstanceStore().upsert({
+  await createRequestConnectorInstanceStore().upsert({
     connectorId: manifest.connector_id,
     connectorInstanceId,
     createdAt: now,
@@ -467,11 +473,13 @@ async function prepareOauthCodeFlow({
   accessMode = "continuous",
   client,
   manifest,
+  mcpResource,
 }: {
   asUrl: string;
   accessMode?: "continuous" | "single_use";
   client: RegisteredClient;
   manifest: ConnectorManifest;
+  mcpResource?: string | undefined;
 }): Promise<{ code: string; verifier: string }> {
   const verifier = randomBytes(32).toString("base64url");
   const clientMetadata = client.metadata as { redirect_uris?: unknown } | undefined;
@@ -486,6 +494,9 @@ async function prepareOauthCodeFlow({
   authorizeUrl.searchParams.set("state", "state-123");
   authorizeUrl.searchParams.set("code_challenge", pkceChallenge(verifier));
   authorizeUrl.searchParams.set("code_challenge_method", "S256");
+  if (mcpResource) {
+    authorizeUrl.searchParams.set("resource", mcpResource);
+  }
   authorizeUrl.searchParams.set(
     "authorization_details",
     JSON.stringify(hostedMcpAuthorizationDetails(manifest, accessMode))
@@ -524,18 +535,20 @@ async function completeOauthCodeFlow({
   accessMode = "continuous",
   client,
   manifest,
+  mcpResource,
 }: {
   asUrl: string;
   accessMode?: "continuous" | "single_use";
   client: RegisteredClient;
   manifest: ConnectorManifest;
+  mcpResource?: string | undefined;
 }): Promise<OauthCodeFlowResult> {
   const clientMetadata = client.metadata as { redirect_uris?: unknown } | undefined;
   const redirectUri =
     Array.isArray(clientMetadata?.redirect_uris) && typeof clientMetadata.redirect_uris[0] === "string"
       ? clientMetadata.redirect_uris[0]
       : "https://client.example/callback";
-  const { code, verifier } = await prepareOauthCodeFlow({ accessMode, asUrl, client, manifest });
+  const { code, verifier } = await prepareOauthCodeFlow({ accessMode, asUrl, client, manifest, mcpResource });
 
   const { status, body } = await fetchJson(`${asUrl}/oauth/token`, {
     body: new URLSearchParams({
@@ -632,10 +645,16 @@ async function completeMultiSourcePackageFlow({
   asUrl,
   client,
   connectorIds,
+  selectedFields,
+  resource,
+  submittedResource,
 }: {
   asUrl: string;
   client: RegisteredClient;
   connectorIds: string[];
+  selectedFields?: (source: PickerConsentSource) => string[];
+  resource?: string;
+  submittedResource?: string;
 }): Promise<MultiSourcePackageFlowResult> {
   const verifier = randomBytes(32).toString("base64url");
   const state = "pkg-state-456";
@@ -648,6 +667,7 @@ async function completeMultiSourcePackageFlow({
     clientId: client.client_id,
     codeChallenge,
     state,
+    ...(resource ? { resource } : {}),
   });
   const model = await fetchPickerConsentModel(asUrl, challenge);
 
@@ -681,11 +701,17 @@ async function completeMultiSourcePackageFlow({
   // for every eligible source; tests for narrowing build their own decision
   // instead of going through this helper.
   const chosen = everyPickerConsentSource(model);
+  const streamFields = selectedFields && Object.fromEntries(
+    chosen.flatMap(({ source, streams }) => streams.map((stream) => [stream.id, selectedFields(source)]))
+  );
   const approve = await postPickerConsentChallenge(
     asUrl,
     challenge,
     "accept",
-    pickerConsentAcceptBody({ chosen, clientId: client.client_id, model })
+    {
+      ...pickerConsentAcceptBody({ chosen, clientId: client.client_id, model, ...(streamFields ? { streamFields } : {}) }),
+      ...(submittedResource ? { resource: submittedResource } : {}),
+    }
   );
   if (approve.status !== 200) {
     assert.fail(`expected approval, got ${approve.status}: ${JSON.stringify(approve.body)}`);
@@ -784,13 +810,14 @@ async function postMcpWithHostHeader({
   });
 }
 
-function startOpenTestServer(): Promise<CloseableTestServer> {
+function startOpenTestServer(postgresUrl?: string): Promise<CloseableTestServer> {
   return startServer({
     asPort: 0,
     dbPath: ":memory:",
     ownerAuthPassword: "",
     quiet: true,
     rsPort: 0,
+    ...(postgresUrl ? { databaseUrl: postgresUrl, reconcilePolyfillManifests: false, storageBackend: "postgres" } : {}),
     ...TEST_INTROSPECTION_SERVER_OPTS,
   });
 }
@@ -821,12 +848,14 @@ async function startPickerConsentChallenge({
   redirectUri = "https://client.example/callback",
   state,
   codeChallenge,
+  resource,
 }: {
   asUrl: string;
   clientId: string;
   redirectUri?: string;
   state: string;
   codeChallenge?: string;
+  resource?: string;
 }): Promise<string> {
   const authorizeUrl = new URL(`${asUrl}/oauth/authorize`);
   authorizeUrl.searchParams.set("client_id", clientId);
@@ -838,6 +867,9 @@ async function startPickerConsentChallenge({
     codeChallenge ?? pkceChallenge(randomBytes(32).toString("base64url"))
   );
   authorizeUrl.searchParams.set("code_challenge_method", "S256");
+  if (resource) {
+    authorizeUrl.searchParams.set("resource", resource);
+  }
 
   const resp = await fetch(authorizeUrl, { redirect: "manual" });
   assert.equal(resp.status, 302, "the picker branch hands the decision to the console");
@@ -846,6 +878,7 @@ async function startPickerConsentChallenge({
 }
 
 interface PickerConsentStream extends Record<string, unknown> {
+  fields: ConsentChallengeModelStream["fields"];
   fieldsTotal: number;
   id: string;
   label: string;
@@ -922,29 +955,37 @@ function pickerConsentAcceptBody({
   clientId,
   chosen,
   accessMode = "continuous",
+  grantExpiry = model.grantExpiry.defaultId,
   reviewDigest,
+  streamFields,
 }: {
   model: PickerConsentModel;
   clientId: string;
   chosen: Array<{ source: PickerConsentSource; streams: PickerConsentStream[] }>;
   accessMode?: string;
+  grantExpiry?: string;
   reviewDigest?: string;
+  streamFields?: Record<string, string[]>;
 }): Record<string, unknown> {
   return {
     access_mode: accessMode,
     decision_digest: computeHostedMcpDecisionDigest({
       accessMode,
       clientId,
-      grantExpiry: model.grantExpiry.defaultId,
+      grantExpiry,
       sources: chosen.map(({ source, streams }) => ({
         sourceKey: source.id,
-        streamNames: streams.map((stream) => stream.name).sort(),
+        streams: streams.map((stream) => ({
+          fields: digestFieldsForSubmittedSelection(stream, streamFields?.[stream.id]),
+          name: stream.name,
+        })),
       })),
     }),
-    grant_expiry: model.grantExpiry.defaultId,
+    grant_expiry: grantExpiry,
     review_digest: reviewDigest ?? model.reviewDigest,
     source_id: chosen.map(({ source }) => source.id),
     stream: chosen.flatMap(({ streams }) => streams.map((stream) => stream.id)),
+    ...(streamFields ? { stream_fields: streamFields } : {}),
   };
 }
 
@@ -1902,6 +1943,7 @@ test("grant-scoped MCP device authorization issues a client token usable at /mcp
     assert.equal(introspected.body.pdpp_token_kind, "client");
     assert.equal(introspected.body.client_id, client.client_id);
     assert.equal(introspected.body.grant_id, token.body.grant_id);
+    assert.equal((introspected.body.pdpp as Record<string, unknown> | undefined)?.grant_version, "0.2.0");
     assert.equal(Object.hasOwn(introspected.body, "exp"), false, "introspection omits an absent expiry");
 
     const tools = await postMcpJson(rsUrl, tokenAccessToken, {
@@ -1923,7 +1965,7 @@ test("grant-scoped MCP device authorization issues a client token usable at /mcp
 
 test("/mcp rejects missing and owner bearers", async () => {
   const server = await startOpenTestServer();
-  const asUrl = `http://localhost:${server.asPort}`;
+  const asUrl = `http://127.0.0.1:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
 
   try {
@@ -2085,7 +2127,15 @@ test("/mcp challenges expired grants as invalid tokens", async () => {
 // unproxied client (a raw MCP client, no `x-forwarded-host`) gets the live
 // port back on every unauthenticated/failed-auth 401 challenge — not just
 // after some warm-up request.
-test("/mcp 401 challenge uses the live request port when no origin is configured (composed mode)", async () => {
+test("/mcp 401 challenge uses the live request port when no origin is configured (composed mode)", async (t) => {
+  // The console origin the desktop launcher sets is itself a configured
+  // address, so this test must run without the one the import above supplies.
+  const consoleUrl = process.env.CONSOLE_PUBLIC_URL;
+  delete process.env.CONSOLE_PUBLIC_URL;
+  t.after(() => {
+    if (consoleUrl === undefined) delete process.env.CONSOLE_PUBLIC_URL;
+    else process.env.CONSOLE_PUBLIC_URL = consoleUrl;
+  });
   const server = await startServer({
     asPort: 0,
     dbPath: ":memory:",
@@ -2416,6 +2466,305 @@ test("CIMD native loopback redirect matching ignores only runtime port", async (
 // under multi-source approval, child-grant revocation, and full package
 // revocation. The unit suite in `package-rs-client.test.js` covers the
 // adapter routing in isolation; this suite proves the live wiring.
+
+async function testApprovedPurchases(t: TestContext, postgresUrl?: string) {
+  const server = await startOpenTestServer(postgresUrl);
+  const asUrl = `http://127.0.0.1:${server.asPort}`;
+  const rsUrl = `http://127.0.0.1:${server.rsPort}`;
+  const money = { currency: "EUR", scope: "item", unit: "minor" };
+  async function registerShop(connectorId: string, currency = "EUR", version = "1.0.0") {
+    const manifest = withFixtureSourceDeclaration({
+      capabilities: { human_interaction: [] },
+      connector_id: connectorId,
+      display_name: connectorId,
+      protocol_version: "0.1.0",
+      streams: [
+        {
+          consent_time_field: "bought_on",
+          cursor_field: "bought_on",
+          name: "purchases",
+          primary_key: ["id"],
+          query: {
+            aggregations: { count: true, sum: ["price_cents"] },
+            range_filters: { bought_on: ["gte", "lt"] },
+            search: { lexical_fields: ["title"] },
+          },
+          schema: {
+            properties: {
+              bought_on: { format: "date-time", type: "string" },
+              charged: { type: "number", x_pdpp_money: { currency_field: "charged_currency", unit: "major" } },
+              charged_currency: { type: "string" },
+              id: { type: "string" },
+              price_cents: { type: ["integer", "null"], x_pdpp_money: { ...money, currency }, x_pdpp_role: "money" },
+              wholesale: { type: "integer", x_pdpp_money: money },
+              title: { type: "string" },
+            },
+            required: ["id", "title", "bought_on"],
+            type: "object",
+          },
+          selection: { fields: true, resources: true },
+          semantics: "mutable_state",
+        },
+      ],
+      version,
+    });
+    const registration = await fetchJson(`${asUrl}/connectors`, {
+      body: JSON.stringify(manifest),
+      headers: { "Content-Type": "application/json" },
+      method: "POST",
+    });
+    assert.equal(registration.status, 201, JSON.stringify(registration.body));
+    return manifest;
+  }
+  try {
+    assert.equal(getStorageBackendKind(), postgresUrl ? "postgres" : "sqlite");
+    if (postgresUrl) {
+      const db = await postgresQuery<{ database: string }>("SELECT current_database() AS database");
+      assert.equal(db.rows[0]?.database, new URL(postgresUrl).pathname.slice(1));
+      t.diagnostic("Picker grant test uses the isolated PostgreSQL database.");
+    }
+    const manifest = await registerShop("practice-shop-a");
+    for (const shop of [manifest, await registerShop("practice-shop-b")]) {
+      const connectorId = shop.connector_id;
+      const connectionId = await seedDefaultHostedInstance(shop);
+      await ingestRecord(
+        { connector_id: connectorId, connector_instance_id: connectionId },
+        {
+          data: {
+            bought_on: "2026-11-02T00:00:00Z",
+            charged: 39,
+            charged_currency: "EUR",
+            id: "headphones",
+            price_cents: 3900,
+            title: "Headphones",
+            wholesale: 100,
+          },
+          key: "headphones",
+          stream: "purchases",
+        }
+      );
+      if (connectorId === "practice-shop-a") {
+        await ingestRecord(
+          { connector_id: connectorId, connector_instance_id: connectionId },
+          {
+            data: { bought_on: "2026-11-03T00:00:00Z", id: "spare", title: "Spare headphones" },
+            key: "spare",
+            stream: "purchases",
+          }
+        );
+      }
+    }
+    const client = await registerAuthCodeClient(asUrl);
+    const legacy = await completeOauthCodeFlow({ asUrl, client, manifest });
+    const metadata = await fetchProtectedResourceMetadata(`${rsUrl}/.well-known/oauth-protected-resource/mcp`);
+    const advertisedResource = stringField(metadata, "resource");
+    const { accessToken, packageId } = await completeMultiSourcePackageFlow({
+      asUrl,
+      client,
+      connectorIds: ["practice-shop-a", "practice-shop-b"],
+      resource: advertisedResource,
+      selectedFields: (source) => source.selectionValue === encodeHostedMcpSelection({
+        connectionId: defaultHostedInstanceId("practice-shop-a"), connectorId: "practice-shop-a"
+      }) ? ["charged", "price_cents"] : ["charged", "charged_currency", "price_cents"],
+    });
+    const connectionId = defaultHostedInstanceId("practice-shop-a");
+    await t.test("picker requests without the local MCP resource stay on v0.1", async () => {
+      for (const request of [{}, { resource: "https://unrelated.example/mcp" }]) {
+        const ordinary = await completeMultiSourcePackageFlow({
+          ...request,
+          asUrl,
+          client,
+          connectorIds: ["practice-shop-a", "practice-shop-b"],
+          submittedResource: advertisedResource,
+        });
+        const pkg = await getGrantPackageAccess(ordinary.packageId) as GrantPackageAccess | null;
+        assert.ok(pkg);
+        const member = mustExist(pkg.members.find((entry) => entry.connection_id === connectionId), "shop A member");
+        assert.equal(member.grant.version, "0.1.0");
+        const info = await introspectAccessToken(asUrl, member.token);
+        const [{ streams }] = info.authorization_details as [{ streams: Array<Record<string, unknown>> }];
+        assert.equal(streams[0]?.filter_fields, undefined);
+        const filtered = await fetchJson(`${rsUrl}/v1/streams/purchases/records?filter%5Btitle%5D=Headphones`, {
+          headers: { Authorization: `Bearer ${member.token}` },
+        });
+        assert.equal(filtered.status, 400);
+        assert.match(JSON.stringify(filtered.body), /not supported for client-token reads in PDPP v0\.1/);
+      }
+    });
+    async function call(name: string, args: Record<string, unknown>) {
+      const response = await postMcpJson(rsUrl, accessToken, {
+        id: 1,
+        jsonrpc: "2.0",
+        method: "tools/call",
+        params: { arguments: args, name },
+      });
+      assert.equal(response.status, 200);
+      return resultOf(response);
+    }
+
+    await t.test("picker approval freezes grant-scoped filters and accepts exact and range predicates", async () => {
+      const pkg = await getGrantPackageAccess(packageId) as GrantPackageAccess | null;
+      assert.ok(pkg);
+      const member = mustExist(pkg.members.find((entry) => entry.connection_id === connectionId), "shop A member");
+      const info = await introspectAccessToken(asUrl, member.token);
+      assert.equal((info.pdpp as Record<string, unknown> | undefined)?.grant_version, "0.2.0");
+      const [{ streams }] = info.authorization_details as [{ streams: Array<Record<string, unknown>> }];
+      assert.deepEqual(streams[0]?.filter_fields, {
+        bought_on: { range: ["gte", "lt"], type: "date-time" },
+        charged: { range: [], type: "number" },
+        id: { range: [], type: "string" },
+        price_cents: { range: [], type: "integer" },
+        title: { range: [], type: "string" },
+      });
+      const source = { connection_id: connectionId, stream: "purchases" };
+      const filtered = await call("query_records", { ...source, filter: { title: "Headphones" } });
+      assert.equal(filtered.isError, undefined, JSON.stringify(filtered));
+      assert.deepEqual((structuredContentData(filtered).data as Array<{ id: string }>).map(({ id }) => id), ["headphones"]);
+
+      const november2 = {
+        ...source,
+        filter: { bought_on: { gte: "2026-11-02T00:00:00Z", lt: "2026-11-03T00:00:00Z" } },
+      };
+      const aggregate = await call("aggregate", { ...november2, metric: "count" });
+      assert.equal(aggregate.isError, undefined, JSON.stringify(aggregate));
+      assert.match(JSON.stringify(aggregate.content), /count.*= 1\./);
+      const sum = await call("aggregate", { ...november2, field: "price_cents", metric: "sum" });
+      assert.equal(sum.isError, undefined, JSON.stringify(sum));
+      assert.match(JSON.stringify(sum.content), /sum.*= 3900\./);
+
+      const denied = await call("query_records", { ...source, filter: { wholesale: 100 } });
+      assert.equal(denied.isError, true);
+      assert.match(JSON.stringify(denied.content), /Fields are not in this grant/);
+
+      const old = await fetchJson(`${rsUrl}/v1/streams/purchases/records?filter%5Btitle%5D=Headphones`, {
+        headers: { Authorization: `Bearer ${legacy.accessToken}` },
+      });
+      assert.equal(old.status, 400);
+      assert.match(JSON.stringify(old.body), /filter\[\.\.\.\] is not supported for client-token reads in PDPP v0\.1/);
+
+      const ownerAccess = await fetchJson(`${asUrl}/_ref/app-access`);
+      assert.equal(ownerAccess.status, 200);
+      const apps = ownerAccess.body.data as Array<{ client_id: string; sources: Array<{ active_grant_ids: string[] }> }>;
+      const app = mustExist(apps.find(({ client_id }) => client_id === client.client_id), "owner can see approved app");
+      assert.ok(app.sources.some(({ active_grant_ids }) => active_grant_ids.includes(member.grant_id)));
+    });
+
+    await t.test("a source-specific MCP OAuth request negotiates filters before the approval review", async () => {
+      const hosted = await completeOauthCodeFlow({ asUrl, client, manifest, mcpResource: advertisedResource });
+      const info = await introspectAccessToken(asUrl, hosted.accessToken);
+      assert.equal((info.pdpp as Record<string, unknown> | undefined)?.grant_version, "0.2.0");
+      const legacyInfo = await introspectAccessToken(asUrl, legacy.accessToken);
+      assert.equal((legacyInfo.pdpp as Record<string, unknown> | undefined)?.grant_version, undefined);
+      const foreign = await completeOauthCodeFlow({ asUrl, client, manifest, mcpResource: "https://unrelated.example/mcp" });
+      const foreignInfo = await introspectAccessToken(asUrl, foreign.accessToken);
+      assert.equal((foreignInfo.pdpp as Record<string, unknown> | undefined)?.grant_version, undefined);
+    });
+
+    await t.test("package counts describe matches across both sources", async () => {
+      const result = await call("search", { q: "headphones" });
+      assert.equal(result.isError, undefined, JSON.stringify(result));
+      const data = structuredContentData(result);
+      assert.equal(data.result_count, 3);
+      const meta = data.meta as { count: number; count_accuracy: string; recall: { sources_searched_count: number } };
+      assert.equal(meta.count, 3);
+      assert.equal(meta.count_accuracy, "exact");
+      assert.equal(meta.recall.sources_searched_count, 2);
+
+      const limited = structuredContentData(await call("search", { limit: 1, q: "headphones" }));
+      assert.equal(limited.result_count, 1);
+      assert.equal(limited.has_more, true);
+      assert.equal((limited.meta as typeof meta).count, 2);
+      assert.equal((limited.meta as typeof meta).count_accuracy, "lower_bound");
+    });
+
+    await t.test("granted schema and record previews retain the declared money meaning", async () => {
+      const source = { connection_id: connectionId, stream: "purchases" };
+      const full = await call("schema", { ...source, detail: "full" });
+      const [stream] = schemaStreamRows(structuredContentData(full));
+      const schema = stream?.schema as { properties: Record<string, unknown> };
+      assert.deepEqual(schema.properties.price_cents, { x_pdpp_money: money, x_pdpp_role: "money" });
+      assert.deepEqual(schema.properties.charged, { x_pdpp_money: { unit: "major" }, x_pdpp_role: "money" });
+      assert.equal(Object.hasOwn(schema.properties, "wholesale"), false);
+      assert.equal(Object.hasOwn(schema.properties, "charged_currency"), false);
+
+      const compact = await call("schema", source);
+      const [compactStream] = schemaStreamRows(structuredContentData(compact));
+      const capabilities = compactStream?.field_capabilities as Record<string, string>;
+      assert.match(capabilities.price_cents ?? "", /unit=minor,currency=EUR/);
+      assert.match(capabilities.bought_on ?? "", /r=gte\|lt/);
+
+      const query = await call("query_records", source);
+      assert.match(JSON.stringify(query.content), /price_cents: 3900 \(EUR, minor units\)/);
+      assert.match(JSON.stringify(query.content), /charged: 39 \(currency unspecified, major units\)/);
+      assert.doesNotMatch(JSON.stringify(query.structuredContent), /wholesale|charged_currency/);
+      const withCurrency = await call("query_records", {
+        ...source, connection_id: defaultHostedInstanceId("practice-shop-b"),
+      });
+      assert.match(JSON.stringify(withCurrency.content), /charged: 39 \(EUR, major units\)/);
+      const fetch = await call("fetch", { fields: ["price_cents"], id: `${connectionId}/purchases:headphones` });
+      assert.match(JSON.stringify(fetch.content), /price_cents: 3900 \(EUR, minor units\)/);
+      assert.deepEqual(JSON.parse(stringField(fetch.structuredContent as Record<string, unknown>, "text")), {
+        price_cents: 3900,
+      });
+
+      await registerShop("practice-shop-a", "USD", "2.0.0");
+      const after = await call("schema", { ...source, detail: "full" });
+      const [afterStream] = schemaStreamRows(structuredContentData(after));
+      assert.deepEqual(afterStream?.schema, stream?.schema);
+    });
+  } finally {
+    await closeServer(server);
+    if (postgresUrl) {
+      await closePostgresStorage();
+    }
+  }
+}
+
+test("approved purchases expose filters, currency and cross-source search counts through MCP", (t) =>
+  testApprovedPurchases(t)
+);
+
+test("approved purchases use PostgreSQL for the MCP grant and read flow", {
+  skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset",
+}, (t) => testApprovedPurchases(t, configuredPostgresTestUrl));
+
+test("picker approval uses the MCP resource advertised at the configured public address", async () => {
+  const published = "https://rs.example.test";
+  const server = await startServer({
+    asPort: 0,
+    dbPath: ":memory:",
+    ignoreAmbientPublicUrls: true,
+    ownerAuthPassword: "",
+    quiet: true,
+    rsPort: 0,
+    rsPublicUrl: published,
+    ...TEST_INTROSPECTION_SERVER_OPTS,
+  });
+  const asUrl = `http://localhost:${server.asPort}`;
+  const rsUrl = `http://localhost:${server.rsPort}`;
+  try {
+    const spotify = await registerAuthorizedSpotify(asUrl);
+    const github = await registerAuthorizedGithub(asUrl);
+    const client = await registerAuthCodeClient(asUrl);
+    const discovery = await fetchJson(`${rsUrl}/.well-known/oauth-protected-resource/mcp`, {
+      headers: { Host: new URL(published).host },
+    });
+    assert.equal(discovery.status, 200, JSON.stringify(discovery.body));
+    const resource = stringField(discovery.body, "resource");
+    assert.equal(resource, `${published}/mcp`);
+    const { packageId } = await completeMultiSourcePackageFlow({
+      asUrl,
+      client,
+      connectorIds: [spotify.connector_id, github.connector_id],
+      resource,
+    });
+    const pkg = await getGrantPackageAccess(packageId) as GrantPackageAccess | null;
+    assert.ok(pkg);
+    assert.deepEqual(pkg.members.map(({ grant }) => grant.version), ["0.2.0", "0.2.0"]);
+  } finally {
+    await closeServer(server);
+  }
+});
 
 test("multi-source hosted MCP picker issues a package token usable at /mcp with source-tagged reads", async () => {
   const server = await startOpenTestServer();
@@ -2791,7 +3140,37 @@ test("revoking one child grant silently removes that source from the package /mc
   }
 });
 
-test("revoking a package's last child challenges its token as invalid", async () => {
+test("revoking every package member refuses record reads and makes introspection inactive", async () => {
+  const server = await startOpenTestServer();
+  const asUrl = `http://localhost:${server.asPort}`;
+  const rsUrl = `http://localhost:${server.rsPort}`;
+  try {
+    const spotify = await registerAuthorizedSpotify(asUrl);
+    const client = await registerAuthCodeClient(asUrl);
+    const { accessToken, packageId } = await completeMultiSourcePackageFlow({
+      asUrl,
+      client,
+      connectorIds: [spotify.connector_id],
+    });
+    const members = await getGrantPackageAccess(packageId);
+    assert.ok(members);
+    const grantId = (members.members as Array<{ grant_id: string }>)[0]?.grant_id;
+    assert.ok(grantId);
+    await revokeGrant(grantId, { request_id: "package-record-read-revocation-test" });
+    const read = await postMcpJson(rsUrl, accessToken, {
+      id: 1,
+      jsonrpc: "2.0",
+      method: "tools/call",
+      params: { arguments: { limit: 1, stream: "tracks" }, name: "query_records" },
+    });
+    assert.equal(read.status, 401, "record reads must be refused");
+    assert.equal((await introspectAccessToken(asUrl, accessToken)).active, false);
+  } finally {
+    await closeServer(server);
+  }
+});
+
+test("revoking a package's last child makes its token introspect as inactive", async () => {
   const server = await startOpenTestServer();
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
@@ -2813,7 +3192,7 @@ test("revoking a package's last child challenges its token as invalid", async ()
     await revokeGrant(packageMember.grant_id, {
       request_id: "mcp-package-last-child-revoked-test",
     });
-    assert.equal((await introspectAccessToken(asUrl, accessToken)).active, true);
+    assert.equal((await introspectAccessToken(asUrl, accessToken)).active, false);
     const emptyPackageAccess = await getGrantPackageAccess(packageId);
     assert.equal((emptyPackageAccess?.members as unknown[] | undefined)?.length, 0);
 
@@ -3125,12 +3504,16 @@ function buildHostedMcpPickerForm({
   challenge,
   sourceSelections,
   accessMode,
+  grantDuration,
+  grantExpiry,
 }: {
   client: RegisteredClient;
   state: string;
   challenge: string;
   sourceSelections: SourceSelection[];
   accessMode?: string;
+  grantDuration?: { digestTerms: { accessMode: string; grantExpiry: string }; value: string };
+  grantExpiry?: string;
 }): URLSearchParams {
   const params = new URLSearchParams();
   params.append("client_id", client.client_id);
@@ -3141,6 +3524,12 @@ function buildHostedMcpPickerForm({
   params.append("code_challenge_method", "S256");
   if (typeof accessMode === "string") {
     params.append("access_mode", accessMode);
+  }
+  if (typeof grantExpiry === "string") {
+    params.append("grant_expiry", grantExpiry);
+  }
+  if (grantDuration) {
+    params.append("grant_duration", grantDuration.value);
   }
   for (const { connectorId, connectionId = null, streamNames } of sourceSelections) {
     params.append("selection", encodeHostedMcpSelection({ connectionId, connectorId }));
@@ -3156,9 +3545,9 @@ function buildHostedMcpPickerForm({
   params.append(
     "decision_digest",
     computeHostedMcpDecisionDigest({
-      accessMode: accessMode ?? "continuous",
+      accessMode: grantDuration?.digestTerms.accessMode ?? accessMode ?? "continuous",
       clientId: client.client_id,
-      grantExpiry: "",
+      grantExpiry: grantDuration?.digestTerms.grantExpiry ?? grantExpiry ?? "",
       sources: sourceSelections.map(({ connectorId, connectionId = null, streamNames }) => ({
         sourceKey: hostedMcpSourceKey({ connectionId, connectorId }),
         streamNames: [...streamNames].sort(),
@@ -3551,7 +3940,7 @@ test("POST /oauth/authorize/mcp-package renders picker error when a selected sou
     assert.equal(resp.status, 400);
     assert.match(resp.headers.get("content-type") || "", /text\/html/);
     const html = await resp.text();
-    assert.match(html, /Hosted MCP test client wants to read your data/);
+    assert.match(html, /Hosted MCP test client<\/bdi> wants to read/);
     assert.match(html, /Choose data from/i);
     assert.match(html, /data-hosted-mcp-picker-error/);
     assert.match(html, /class="hosted-ui-error hosted-ui-picker-error"/);
@@ -3774,9 +4163,9 @@ test("POST /oauth/authorize/mcp-package renders picker error when streams are su
     assert.match(resp.headers.get("content-type") || "", /text\/html/);
     const html = await resp.text();
 
-    assert.match(html, /Hosted MCP test client wants to read your data/);
+    assert.match(html, /Hosted MCP test client<\/bdi> wants to read/);
     assert.match(html, /data-hosted-mcp-picker-error/);
-    assert.match(html, /Choose at least one data type to continue/);
+    assert.match(html, /Tick at least one data source\./);
     assert.equal(
       html.includes('{"error"'),
       false,
@@ -3998,7 +4387,9 @@ test("POST /oauth/authorize/mcp-package narrows every child grant to single_use 
       state,
     });
 
+    const approvedAfter = Date.now();
     const approveResp = await exchangePackageCode({ asUrl, client, params });
+    const approvedBefore = Date.now();
     assert.equal(approveResp.status, 302);
     const code = mustExist(
       new URL(mustExist(approveResp.headers.get("location"), "redirect must carry a Location header")).searchParams.get(
@@ -4030,6 +4421,9 @@ test("POST /oauth/authorize/mcp-package narrows every child grant to single_use 
     ) as GrantPackageAccess;
     assert.equal(access.members.length, 2);
     for (const member of access.members) {
+      const expiresAt = Date.parse(stringField(member.grant, "expires_at"));
+      assert.ok(expiresAt >= approvedAfter + HOSTED_SINGLE_USE_TTL_MS);
+      assert.ok(expiresAt <= approvedBefore + HOSTED_SINGLE_USE_TTL_MS);
       assert.equal(
         member.grant.access_mode,
         "single_use",
@@ -4132,6 +4526,297 @@ test("POST /oauth/authorize/mcp-package rejects an unsupported access_mode value
     await closeServer(server);
   }
 });
+
+// ── "For how long": one posted field, the same grant as the two it replaced ──
+//
+// The server-drawn approval page used to post `access_mode` and `grant_expiry`
+// from two radio groups; it now posts one `grant_duration`. Each choice must
+// issue exactly the grant the equivalent old selection issued. The table is
+// written out by hand (not read from the server) so it is an independent check.
+const DAY_MS = 24 * 60 * 60 * 1000;
+const DURATION_CHOICES = [
+  // The old page posted the (hidden, default-checked) 90-day expiry with single use; it was ignored.
+  { id: "24h", old: { access_mode: "single_use", grant_expiry: "90d" }, digest: { accessMode: "single_use", grantExpiry: "" }, expiresInMs: HOSTED_SINGLE_USE_TTL_MS, mode: "single_use" },
+  { id: "90d", old: { access_mode: "continuous", grant_expiry: "90d" }, digest: { accessMode: "continuous", grantExpiry: "90d" }, expiresInMs: 90 * DAY_MS, mode: "continuous" },
+  { id: "1y", old: { access_mode: "continuous", grant_expiry: "1y" }, digest: { accessMode: "continuous", grantExpiry: "1y" }, expiresInMs: 365 * DAY_MS, mode: "continuous" },
+  { id: "never", old: { access_mode: "continuous", grant_expiry: "never" }, digest: { accessMode: "continuous", grantExpiry: "never" }, expiresInMs: null, mode: "continuous" },
+] as const;
+
+async function grantsFromCode(asUrl: string, client: RegisteredClient, verifier: string, location: string | null) {
+  const code = mustExist(new URL(mustExist(location, "redirect must carry a Location header")).searchParams.get("code"), "redirect must carry an authorization code");
+  const { status, body } = await fetchJson(`${asUrl}/oauth/token`, {
+    body: new URLSearchParams({ client_id: client.client_id, code, code_verifier: verifier, grant_type: "authorization_code", redirect_uri: "https://client.example/callback" }).toString(),
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    method: "POST",
+  });
+  assert.equal(status, 200);
+  const access = mustExist(await getGrantPackageAccess(body.grant_package_id), "package access must exist") as GrantPackageAccess;
+  return access.members.map((member) => member.grant);
+}
+
+// What a grant is, minus the things that differ between any two approvals.
+function grantShape(grant: Record<string, unknown>, approvedAt: number) {
+  const { expires_at: expiresAt, ...rest } = grant;
+  const volatile = /(^|_)(id|ids|at|nonce|digest|hash|token|package_id)$/;
+  const stable = Object.fromEntries(Object.entries(rest).filter(([key]) => !volatile.test(key)));
+  return { expiresIn: typeof expiresAt === "string" ? Math.round((Date.parse(expiresAt) - approvedAt) / 60_000) * 60_000 : null, stable };
+}
+
+async function approveDirect(asUrl: string, client: RegisteredClient, spotify: ConnectorManifest, tag: string, fields: Partial<Parameters<typeof buildHostedMcpPickerForm>[0]>) {
+  const verifier = randomBytes(32).toString("base64url");
+  const params = buildHostedMcpPickerForm({
+    challenge: pkceChallenge(verifier),
+    client,
+    sourceSelections: [{ connectorId: spotify.connector_id, streamNames: spotify.streams.map((s) => s.name) }],
+    state: tag,
+    ...fields,
+  });
+  const approvedAt = Date.now();
+  const response = await exchangePackageCode({ asUrl, client, params });
+  assert.equal(response.status, 302, await response.clone().text());
+  return (await grantsFromCode(asUrl, client, verifier, response.headers.get("location"))).map((grant) => grantShape(grant, approvedAt));
+}
+
+async function approveReviewed(asUrl: string, client: RegisteredClient, spotify: ConnectorManifest, tag: string, fields: Partial<Parameters<typeof buildHostedMcpPickerForm>[0]>) {
+  const verifier = randomBytes(32).toString("base64url");
+  const params = buildHostedMcpPickerForm({
+    challenge: pkceChallenge(verifier),
+    client,
+    sourceSelections: [{ connectorId: spotify.connector_id, streamNames: spotify.streams.map((s) => s.name) }],
+    state: tag,
+    ...fields,
+  });
+  await bindHostedMcpConsentChallenge(asUrl, params);
+  const challenge = mustExist(params.get("consent_challenge"), "challenge");
+  const model = await fetchPickerConsentModel(asUrl, challenge);
+  assert.equal((await fetch(`${asUrl}/oauth/authorize/mcp-package?consent_challenge=${encodeURIComponent(challenge)}&native=1`)).status, 200);
+  // The two-step page has no script, so it carries no decision digest.
+  params.delete("decision_digest");
+  params.set("decision", "allow");
+  params.set("review_digest", model.reviewDigest);
+  const approvedAt = Date.now();
+  const review = await fetch(`${asUrl}/oauth/authorize/mcp-package`, { body: params.toString(), headers: { "Content-Type": "application/x-www-form-urlencoded" }, method: "POST", redirect: "manual" });
+  assert.equal(review.status, 200, "the first step shows the decision and issues nothing");
+  const page = await review.text();
+  const nonce = mustExist(/name="confirmation_nonce" value="([^"]+)"/.exec(page)?.[1] ?? /value="([^"]+)" name="confirmation_nonce"/.exec(page)?.[1], "a confirmation reference");
+  const confirmed = await fetch(`${asUrl}/oauth/authorize/mcp-package/confirm`, {
+    body: new URLSearchParams({ confirmation_nonce: nonce, consent_challenge: challenge }).toString(),
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    method: "POST",
+    redirect: "manual",
+  });
+  assert.equal(confirmed.status, 302);
+  return { grants: (await grantsFromCode(asUrl, client, verifier, confirmed.headers.get("location"))).map((grant) => grantShape(grant, approvedAt)), page };
+}
+
+async function testDurationChoices(t: TestContext, postgresUrl?: string) {
+  const server = await startOpenTestServer(postgresUrl);
+  const asUrl = `http://localhost:${server.asPort}`;
+  try {
+    const spotify = await registerAuthorizedSpotify(asUrl);
+    const client = await registerAuthCodeClient(asUrl);
+    for (const choice of DURATION_CHOICES) {
+      await t.test(`${choice.id}: one field issues what the two old fields issued, on the picker and the two-step path`, async () => {
+        const oldFields = { accessMode: choice.old.access_mode, grantExpiry: choice.old.grant_expiry };
+        const newFields = { grantDuration: { digestTerms: choice.digest, value: choice.id } };
+        const before = await approveDirect(asUrl, client, spotify, `old-${choice.id}`, oldFields);
+        const after = await approveDirect(asUrl, client, spotify, `new-${choice.id}`, newFields);
+        assert.deepEqual(after, before, "picker: the same grant as the old two fields");
+        assert.equal(after[0]?.stable.access_mode, choice.mode);
+        assert.equal(after[0]?.expiresIn, choice.expiresInMs === null ? null : Math.round(choice.expiresInMs / 60_000) * 60_000);
+
+        const reviewedBefore = await approveReviewed(asUrl, client, spotify, `rold-${choice.id}`, oldFields);
+        const reviewedAfter = await approveReviewed(asUrl, client, spotify, `rnew-${choice.id}`, newFields);
+        assert.deepEqual(reviewedAfter.grants, reviewedBefore.grants, "two-step: the same grant as the old two fields");
+        assert.deepEqual(reviewedAfter.grants, after, "both paths issue the same grant");
+        const text = reviewedAfter.page.replace(/<[^>]+>/g, " ");
+        assert.equal(text.includes(approvalDurationChoiceLabels["24h"]) || choice.id !== "24h", true, "the review states the 24-hour length");
+      });
+    }
+
+    await t.test("a value outside the four is refused, and nothing is issued", async () => {
+      for (const bad of ["", "7d", "custom", "2030-01-01", "ONCE", "single_use", "24h,never"]) {
+        const verifier = randomBytes(32).toString("base64url");
+        const params = buildHostedMcpPickerForm({
+          challenge: pkceChallenge(verifier),
+          client,
+          grantDuration: { digestTerms: { accessMode: "continuous", grantExpiry: "" }, value: bad },
+          sourceSelections: [{ connectorId: spotify.connector_id, streamNames: spotify.streams.map((s) => s.name) }],
+          state: `bad-${bad}`,
+        });
+        const response = await exchangePackageCode({ asUrl, client, params });
+        assert.equal(response.status, 400, `"${bad}" must be refused`);
+        assert.equal(response.headers.get("location"), null);
+      }
+    });
+
+    await t.test("the new field together with either old field is refused, never merged into a longer grant", async () => {
+      for (const mix of [
+        { accessMode: "continuous" },
+        { accessMode: "single_use" },
+        { grantExpiry: "never" },
+        { grantExpiry: "90d" },
+        { accessMode: "continuous", grantExpiry: "never" },
+      ]) {
+        for (const choice of DURATION_CHOICES) {
+          const verifier = randomBytes(32).toString("base64url");
+          const params = buildHostedMcpPickerForm({
+            challenge: pkceChallenge(verifier),
+            client,
+            grantDuration: { digestTerms: choice.digest, value: choice.id },
+            ...mix,
+            sourceSelections: [{ connectorId: spotify.connector_id, streamNames: spotify.streams.map((s) => s.name) }],
+            state: `mix-${choice.id}`,
+          });
+          const response = await exchangePackageCode({ asUrl, client, params });
+          assert.equal(response.status, 400, `${JSON.stringify(mix)} with ${choice.id} must be refused`);
+          assert.equal(response.headers.get("location"), null);
+        }
+      }
+    });
+
+    await t.test("a changed length between the two steps cannot ride on the first approval", async () => {
+      const verifier = randomBytes(32).toString("base64url");
+      const params = buildHostedMcpPickerForm({
+        challenge: pkceChallenge(verifier),
+        client,
+        grantDuration: { digestTerms: { accessMode: "continuous", grantExpiry: "90d" }, value: "90d" },
+        sourceSelections: [{ connectorId: spotify.connector_id, streamNames: spotify.streams.map((s) => s.name) }],
+        state: "digest-covers-length",
+      });
+      // The page's own digest was computed for 90 days; posting "never" with it is stale.
+      params.set("grant_duration", "never");
+      const response = await exchangePackageCode({ asUrl, client, params });
+      assert.equal(response.status, 400);
+      assert.equal(response.headers.get("location"), null);
+    });
+
+    // Every route that reads the length must see the new field. The console's
+    // accept route builds its body from named fields, so it has to carry
+    // `grant_duration` through to the same expansion the form route uses.
+    async function acceptOnChallenge(tag: string, shape: (model: PickerConsentModel, base: Record<string, unknown>) => Record<string, unknown>) {
+      const verifier = randomBytes(32).toString("base64url");
+      const challenge = await startPickerConsentChallenge({ asUrl, clientId: client.client_id, codeChallenge: pkceChallenge(verifier), state: tag });
+      const model = await fetchPickerConsentModel(asUrl, challenge);
+      const chosen = everyPickerConsentSource(model);
+      const base = pickerConsentAcceptBody({ chosen, clientId: client.client_id, model });
+      const approvedAt = Date.now();
+      const response = await postPickerConsentChallenge(asUrl, challenge, "accept", shape(model, { ...base, chosen }));
+      return { approvedAt, response, verifier };
+    }
+    const acceptBody = (model: PickerConsentModel, base: Record<string, unknown>, fields: { accessMode?: string; grantExpiry?: string; digestTerms: { accessMode: string; grantExpiry: string }; duration?: string }) => {
+      const chosen = base.chosen as ReturnType<typeof everyPickerConsentSource>;
+      const built = pickerConsentAcceptBody({ chosen, clientId: client.client_id, model, accessMode: fields.digestTerms.accessMode, grantExpiry: fields.digestTerms.grantExpiry });
+      delete built.access_mode;
+      delete built.grant_expiry;
+      if (fields.accessMode !== undefined) built.access_mode = fields.accessMode;
+      if (fields.grantExpiry !== undefined) built.grant_expiry = fields.grantExpiry;
+      if (fields.duration !== undefined) built.grant_duration = fields.duration;
+      return built;
+    };
+
+    await t.test("the console's accept route refuses the new field beside either old field, and stores nothing", async () => {
+      for (const choice of DURATION_CHOICES) {
+        for (const old of [
+          { accessMode: choice.old.access_mode, grantExpiry: choice.old.grant_expiry },
+          { accessMode: "continuous", grantExpiry: "never" },
+          { accessMode: "continuous" },
+          { grantExpiry: "never" },
+        ]) {
+          const before = await countGrantPackagesForOwner("owner_local");
+          // The digest matches the OLD fields, as a client that sent both would compute it.
+          const { response } = await acceptOnChallenge(`mix-${choice.id}`, (model, base) =>
+            acceptBody(model, base, {
+              ...old,
+              digestTerms: { accessMode: old.accessMode ?? "continuous", grantExpiry: old.grantExpiry ?? "" },
+              duration: choice.id,
+            })
+          );
+          assert.equal(response.status, 400, `${choice.id} with ${JSON.stringify(old)}: ${JSON.stringify(response.body)}`);
+          assert.match(String(response.body.error_description), /out of date/);
+          assert.equal(await countGrantPackagesForOwner("owner_local"), before, "nothing is stored");
+        }
+      }
+    });
+
+    for (const choice of DURATION_CHOICES) {
+      await t.test(`${choice.id}: the console's accept route issues with the one field what it issues with the two old fields`, async () => {
+        const run = async (fields: Parameters<typeof acceptBody>[2]) => {
+          const { approvedAt, response, verifier } = await acceptOnChallenge(`acc-${choice.id}`, (model, base) => acceptBody(model, base, fields));
+          assert.equal(response.status, 200, `${JSON.stringify(fields)} ${JSON.stringify(response.body)}`);
+          return (await grantsFromCode(asUrl, client, verifier, stringField(response.body, "redirect_url"))).map((grant) => grantShape(grant, approvedAt));
+        };
+        const before = await run({ accessMode: choice.old.access_mode, grantExpiry: choice.old.grant_expiry, digestTerms: { accessMode: choice.old.access_mode, grantExpiry: choice.old.grant_expiry } });
+        const after = await run({ duration: choice.id, digestTerms: choice.digest });
+        assert.deepEqual(after, before);
+        assert.equal(after[0]?.stable.access_mode, choice.mode);
+      });
+    }
+
+    await t.test("the console's accept route refuses an unknown length", async () => {
+      for (const bad of ["7d", "", "once", 24]) {
+        const before = await countGrantPackagesForOwner("owner_local");
+        const { response } = await acceptOnChallenge("bad-accept", (model, base) => acceptBody(model, base, { duration: bad as string, digestTerms: { accessMode: "continuous", grantExpiry: "90d" } }));
+        assert.equal(response.status, 400, JSON.stringify(bad));
+        assert.equal(await countGrantPackagesForOwner("owner_local"), before);
+      }
+    });
+
+    await t.test("the two-step confirm refuses the new field and issues nothing, then still honours the saved choice", async () => {
+      const verifier = randomBytes(32).toString("base64url");
+      const params = buildHostedMcpPickerForm({
+        challenge: pkceChallenge(verifier),
+        client,
+        grantDuration: { digestTerms: { accessMode: "continuous", grantExpiry: "1y" }, value: "1y" },
+        sourceSelections: [{ connectorId: spotify.connector_id, streamNames: spotify.streams.map((s) => s.name) }],
+        state: "confirm-field",
+      });
+      await bindHostedMcpConsentChallenge(asUrl, params);
+      const challenge = mustExist(params.get("consent_challenge"), "challenge");
+      const model = await fetchPickerConsentModel(asUrl, challenge);
+      assert.equal((await fetch(`${asUrl}/oauth/authorize/mcp-package?consent_challenge=${encodeURIComponent(challenge)}&native=1`)).status, 200);
+      params.delete("decision_digest");
+      params.set("decision", "allow");
+      params.set("review_digest", model.reviewDigest);
+      const review = await fetch(`${asUrl}/oauth/authorize/mcp-package`, { body: params.toString(), headers: { "Content-Type": "application/x-www-form-urlencoded" }, method: "POST", redirect: "manual" });
+      const page = await review.text();
+      const nonce = mustExist(/name="confirmation_nonce" value="([^"]+)"/.exec(page)?.[1] ?? /value="([^"]+)" name="confirmation_nonce"/.exec(page)?.[1], "a confirmation reference");
+      const before = await countGrantPackagesForOwner("owner_local");
+      const confirm = (extra: Array<[string, string]>) => fetch(`${asUrl}/oauth/authorize/mcp-package/confirm`, {
+        body: new URLSearchParams([["confirmation_nonce", nonce], ["consent_challenge", challenge], ...extra]).toString(),
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        method: "POST",
+        redirect: "manual",
+      });
+      for (const extra of [[["grant_duration", "never"]], [["grant_duration", "1y"]], [["grant_duration", ""]]] as Array<Array<[string, string]>>) {
+        assert.equal((await confirm(extra)).status, 400, JSON.stringify(extra));
+      }
+      assert.equal(await countGrantPackagesForOwner("owner_local"), before, "a refused confirm issues nothing");
+      const approvedAt = Date.now();
+      const confirmed = await confirm([]);
+      assert.equal(confirmed.status, 302, "the refusal did not spend the saved decision");
+      const [grant] = await grantsFromCode(asUrl, client, verifier, confirmed.headers.get("location"));
+      assert.equal(grantShape(mustExist(grant, "a grant"), approvedAt).expiresIn, Math.round(365 * DAY_MS / 60_000) * 60_000, "it is the saved 1 year");
+    });
+  } finally {
+    await closeServer(server);
+    if (postgresUrl) {
+      await closePostgresStorage();
+    }
+  }
+}
+
+test("the server-drawn page's four lengths issue the grants the old two groups issued (SQLite)", (t) => testDurationChoices(t));
+
+test("the server-drawn page's four lengths issue the grants the old two groups issued (PostgreSQL)", {
+  skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset",
+}, async (t) => {
+  // Its own database: the purchases test above leaves records in the file's shared one, and the test guard refuses a database that already holds rows.
+  const databaseName = `pdpp_test_duration_choices_${randomBytes(4).toString("hex")}_1`;
+  await withTemporaryPostgresDatabase({ connectionString: mustExist(configuredPostgresTestUrl, "a PostgreSQL test address"), databaseName }, (databaseUrl) =>
+    testDurationChoices(t, databaseUrl));
+});
+
 
 test("hosted MCP child-grant grant.issued spine event records access_mode, stream_names, and the server-generated retention bound", async () => {
   const server = await startOpenTestServer();

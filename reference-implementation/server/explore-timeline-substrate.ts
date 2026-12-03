@@ -148,6 +148,25 @@ async function postgresLoadCursorBlob(handle: string): Promise<string | null> {
   return row?.blob ?? null;
 }
 
+// A device can still upload a retired kind for compatibility. Only kinds in
+// its active declaration belong in the owner's timeline and counts.
+function ownerTimelineKindPredicate(declaredKinds: string): string {
+  return `NOT EXISTS (
+    SELECT 1 FROM connector_instances AS source
+    JOIN connectors AS registered ON registered.connector_id = source.connector_id
+    WHERE source.connector_instance_id = records.connector_instance_id
+      AND source.source_kind = 'local_device'
+      AND NOT EXISTS (${declaredKinds})
+  )`;
+}
+
+const SQLITE_OWNER_TIMELINE_KIND = ownerTimelineKindPredicate(
+  "SELECT 1 FROM json_each(registered.manifest, '$.streams') AS kind WHERE json_extract(kind.value, '$.name') = records.stream"
+);
+const POSTGRES_OWNER_TIMELINE_KIND = ownerTimelineKindPredicate(
+  "SELECT 1 FROM jsonb_array_elements(registered.manifest->'streams') AS kind WHERE kind->>'name' = records.stream"
+);
+
 // ---------------------------------------------------------------------------
 // SQLite substrate
 // ---------------------------------------------------------------------------
@@ -279,9 +298,13 @@ function sqliteListPartitions(scope?: ExploreTimelineScope, subjectId?: string):
   appendExploreOwner(whereParts, binds, subjectId, false);
   appendSqliteScope(whereParts, binds, scope);
   const sql = `
-    SELECT DISTINCT connector_instance_id AS connectorId, connector_id AS connectorType, stream
-    FROM records
-    WHERE ${whereParts.join(" AND ")}
+    SELECT connector_instance_id AS connectorId, connector_id AS connectorType, stream
+    FROM (
+      SELECT DISTINCT connector_instance_id, connector_id, stream
+      FROM records
+      WHERE ${whereParts.join(" AND ")}
+    ) AS records
+    WHERE ${SQLITE_OWNER_TIMELINE_KIND}
   `;
   const results: ExploreTimelinePartition[] = [];
   for (const row of iterateDynamicSqlAcknowledged<{ connectorId: string; connectorType: string; stream: string }>(
@@ -367,7 +390,7 @@ function sqlitePartitionPageQuery(input: PartitionPageInput): {
   const direction = partitionPageDirection(input);
   const directionSql = PARTITION_PAGE_DIRECTION_SQL[direction];
   const semanticExpression = "COALESCE(NULLIF(semantic_time, ''), emitted_at)";
-  const whereParts: string[] = ["connector_instance_id = ?", "stream = ?", "deleted = 0", "id <= ?"];
+  const whereParts: string[] = ["connector_instance_id = ?", "stream = ?", "deleted = 0", "id <= ?", SQLITE_OWNER_TIMELINE_KIND];
   const binds: (string | number)[] = [connectorId, stream, snapshotSeq];
   appendSqlitePartitionPageNowCeiling(whereParts, binds, semanticExpression, input.nowCeiling);
   appendSqlitePartitionPageCursor(whereParts, binds, semanticExpression, direction, input.afterPosition);
@@ -447,7 +470,7 @@ function sqliteCountNewSinceSnapshot(input: CountNewSinceSnapshotInput, subjectI
   // REVIEWED-DYNAMIC: aggregate query, value is parameterized.
   // Uses id > snapshotSeq (ingest sequence) not emitted_at, so backfilled records
   // with old emitted_at are correctly counted as "new since snapshot".
-  const whereParts = ["deleted = 0", "id > ?"];
+  const whereParts = ["deleted = 0", "id > ?", SQLITE_OWNER_TIMELINE_KIND];
   const binds: (string | number)[] = [input.snapshotSeq];
   appendExploreOwner(whereParts, binds, subjectId, false);
   appendSqliteScope(whereParts, binds, input);
@@ -519,7 +542,7 @@ function sqliteUpcomingQuery(
   after: UpcomingPartitionPosition | null
 ): SqliteUpcomingQuery {
   const binds: (string | number)[] = [partition.connectorId, partition.stream, input.snapshotSeq, input.nowCeiling];
-  let where = `connector_instance_id = ? AND stream = ? AND deleted = 0 AND id <= ? AND ${semanticExpression} > ?`;
+  let where = `connector_instance_id = ? AND stream = ? AND deleted = 0 AND id <= ? AND ${semanticExpression} > ? AND ${SQLITE_OWNER_TIMELINE_KIND}`;
   if (after && after.lastSemanticTime !== null && after.lastRecordKey !== null) {
     where += ` AND (${semanticExpression} > ? OR (${semanticExpression} = ? AND record_key > ?))`;
     binds.push(after.lastSemanticTime, after.lastSemanticTime, after.lastRecordKey);
@@ -824,8 +847,8 @@ async function postgresListPartitions(scope?: ExploreTimelineScope, subjectId?: 
        WHERE t.connector_instance_id IS NOT NULL
      )
      SELECT connector_instance_id AS "connectorId", connector_id AS "connectorType", stream
-     FROM t
-     WHERE connector_instance_id IS NOT NULL`,
+     FROM t AS records
+     WHERE connector_instance_id IS NOT NULL AND ${POSTGRES_OWNER_TIMELINE_KIND}`,
     params
   );
   return result.rows.map((r: { connectorId: string; connectorType: string; stream: string }) => ({
@@ -916,6 +939,7 @@ async function postgresFetchPartitionPage(input: PartitionPageInput): Promise<Pa
        AND stream = $2
        AND deleted = FALSE
        AND id <= $3
+       AND ${POSTGRES_OWNER_TIMELINE_KIND}
        ${nowClause}
        ${cursorClause}
      ORDER BY ${semExpr} ${orderDir}, record_key ${orderDir}
@@ -951,7 +975,7 @@ async function postgresFetchPartitionPage(input: PartitionPageInput): Promise<Pa
 async function postgresCountNewSinceSnapshot(input: CountNewSinceSnapshotInput, subjectId?: string): Promise<number> {
   // Uses id > snapshotSeq (ingest sequence) not emitted_at, so backfilled records
   // with old emitted_at are correctly counted as "new since snapshot".
-  const whereParts = ["deleted = FALSE", "id > $1"];
+  const whereParts = ["deleted = FALSE", "id > $1", POSTGRES_OWNER_TIMELINE_KIND];
   const params: (string | number | readonly string[])[] = [input.snapshotSeq];
   appendExploreOwner(whereParts, params, subjectId, true);
   appendPostgresScope(whereParts, params, input);
@@ -1026,7 +1050,7 @@ function postgresUpcomingQuery(
   partition: ExploreTimelinePartition,
   after: UpcomingPartitionPosition | null
 ): PostgresUpcomingQuery {
-  let where = `connector_instance_id = $1 AND stream = $2 AND deleted = FALSE AND id <= $3 AND ${semanticExpression} > $4`;
+  let where = `connector_instance_id = $1 AND stream = $2 AND deleted = FALSE AND id <= $3 AND ${semanticExpression} > $4 AND ${POSTGRES_OWNER_TIMELINE_KIND}`;
   const params: (string | number)[] = [partition.connectorId, partition.stream, input.snapshotSeq, input.nowCeiling];
   if (after && after.lastSemanticTime !== null && after.lastRecordKey !== null) {
     where += ` AND (${semanticExpression} > $5 OR (${semanticExpression} = $5 AND record_key > $6))`;
@@ -1168,8 +1192,22 @@ function sqliteGranularityExpression(input: ExploreRecordBucketQueryInput): stri
 
 function sqliteFetchExploreBucketRows(input: ExploreRecordBucketQueryInput, subjectId?: string): readonly ExploreRecordBucketSparseRow[] {
   const semExpr = EXPLORE_SEMANTIC_TIME_SQL;
-  const whereParts = ["deleted = 0", `${semExpr} IS NOT NULL`, `${semExpr} <= ?`];
-  const binds: (string | number)[] = [input.until];
+  const scopedPairs = Boolean(input.connectionIds?.length && input.streams?.length);
+  const hiddenPairs = scopedPairs ? `hidden_pairs AS MATERIALIZED (
+    SELECT source.connector_instance_id, candidate.value AS stream
+    FROM connector_instances AS source
+    JOIN connectors AS registered ON registered.connector_id = source.connector_id
+    CROSS JOIN json_each(?) AS candidate
+    WHERE source.connector_instance_id IN (SELECT value FROM json_each(?))
+      AND source.source_kind = 'local_device'
+      AND NOT EXISTS (SELECT 1 FROM json_each(registered.manifest, '$.streams') AS kind
+        WHERE json_extract(kind.value, '$.name') = candidate.value)
+  ),` : "";
+  const visibility = scopedPairs
+    ? "(connector_instance_id, stream) NOT IN (SELECT connector_instance_id, stream FROM hidden_pairs)"
+    : SQLITE_OWNER_TIMELINE_KIND;
+  const whereParts = ["deleted = 0", `${semExpr} IS NOT NULL`, `${semExpr} <= ?`, visibility];
+  const binds: (string | number)[] = scopedPairs ? [JSON.stringify(input.streams), JSON.stringify(input.connectionIds), input.until] : [input.until];
   if (input.since) {
     whereParts.push(`${semExpr} >= ?`);
     binds.push(input.since);
@@ -1179,7 +1217,7 @@ function sqliteFetchExploreBucketRows(input: ExploreRecordBucketQueryInput, subj
 
   const bucketExpr = sqliteBucketStartExpression("resolved.granularity", "scoped.semantic_time");
   const sql = `
-    WITH scoped AS (
+    WITH ${hiddenPairs} scoped AS (
       SELECT ${semExpr} AS semantic_time
       FROM records
       WHERE ${whereParts.join(" AND ")}
@@ -1260,8 +1298,25 @@ async function postgresFetchExploreBucketRows(
 ): Promise<readonly ExploreRecordBucketSparseRow[]> {
   const semText = EXPLORE_SEMANTIC_TIME_SQL;
   const semTs = `(${semText})::timestamptz`;
-  const whereParts = ["deleted = FALSE", `${semText} IS NOT NULL`];
+  const scopedPairs = Boolean(input.connectionIds?.length && input.streams?.length);
   const params: (string | number | readonly string[])[] = [];
+  let hiddenPairs = "";
+  let visibility = POSTGRES_OWNER_TIMELINE_KIND;
+  if (scopedPairs && input.connectionIds && input.streams) {
+    params.push(input.connectionIds, input.streams);
+    hiddenPairs = `hidden_pairs AS MATERIALIZED (
+      SELECT source.connector_instance_id, candidate.stream
+      FROM connector_instances AS source
+      JOIN connectors AS registered ON registered.connector_id = source.connector_id
+      CROSS JOIN unnest($2::text[]) AS candidate(stream)
+      WHERE source.connector_instance_id = ANY($1::text[])
+        AND source.source_kind = 'local_device'
+        AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(registered.manifest->'streams') AS kind
+          WHERE kind->>'name' = candidate.stream)
+    ),`;
+    visibility = "(connector_instance_id, stream) NOT IN (SELECT connector_instance_id, stream FROM hidden_pairs)";
+  }
+  const whereParts = ["deleted = FALSE", `${semText} IS NOT NULL`, visibility];
   params.push(input.until);
   whereParts.push(`${semText} <= $${params.length}`);
   if (input.since) {
@@ -1273,7 +1328,7 @@ async function postgresFetchExploreBucketRows(
   const granularityExpr = postgresGranularityExpression(input, params);
   const bucketExpr = postgresBucketStartExpression("resolved.granularity", "scoped.semantic_ts");
   const sql = `
-    WITH scoped AS (
+    WITH ${hiddenPairs} scoped AS (
       SELECT ${semText} AS semantic_time, ${semTs} AS semantic_ts
       FROM records
       WHERE ${whereParts.join(" AND ")}

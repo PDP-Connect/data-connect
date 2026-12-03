@@ -16,11 +16,16 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { mintReadAuthority } from "./helpers/people/read-authority.ts";
 import { startServer } from "../server/index.ts";
+import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { getRetainedSizeGlobal } from "../server/retained-size-read-model.ts";
 import {
+  __resetRetainedSizeAutoReconcileThrottleForTest,
+  __setRetainedSizeAutoReconcileNowForTest,
   type MountRefDatasetContext,
   mountRefDatasetSummary,
   type RefDatasetReads,
 } from "../server/routes/ref-dataset.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 // `startServer` lives in the untyped `server/index.js`. It is not migrated
 // to `.ts` yet, but it is a plain `export async function`, so TS can infer
@@ -36,6 +41,7 @@ type StartedServer = Awaited<ReturnType<typeof startServer>>;
 interface DatasetSummaryEnvelope {
   object: "dataset_summary";
   projection: {
+    computed_at?: string | null;
     state: string;
     last_error: string | null;
   };
@@ -166,7 +172,7 @@ function captureDatasetSummaryHandler(
 // shared type without per-field casts.
 interface RetainedGlobal {
   blob_bytes: number;
-  computed_at: string;
+  computed_at: string | null;
   current_record_json_bytes: number;
   dirty: boolean;
   metadata: {
@@ -371,6 +377,109 @@ test("GET /_ref/dataset/summary reconciles each person's projection after anothe
   assert.equal(failing.state.reconcileCalls, 1);
   assert.equal(succeeding.state.reconcileCalls, 1);
   assert.deepEqual(summaries.map((summary) => summary.projection.state), ["stale", "fresh"]);
+});
+
+for (const [rebuildStatus, expectedState] of [
+  ["idle", "stale"],
+  ["running", "rebuilding"],
+] as const) {
+  test(`GET /_ref/dataset/summary never reports a never-computed projection as fresh (rebuild ${rebuildStatus})`, async () => {
+    __resetRetainedSizeAutoReconcileThrottleForTest();
+    const { ctx, dataset, state } = retainedSizeRouteContext();
+    state.global = {
+      ...state.global,
+      computed_at: null,
+      current_record_json_bytes: 0,
+      dirty: false,
+      metadata: { ...state.global.metadata, rebuild_status: rebuildStatus, state: "fresh" },
+      record_count: 0,
+      record_history_json_bytes: 0,
+    };
+    // biome-ignore lint/suspicious/useAwait: mock preserves the production Promise contract and rejection timing
+    dataset.reconcileDirtyRetainedSize = async () => {
+      throw new Error("simulated reconcile failure");
+    };
+    const handler = captureDatasetSummaryHandler(ctx);
+    const captured: { body: DatasetSummaryEnvelope | null } = { body: null };
+
+    await handler(
+      {},
+      {
+        json(value: unknown) {
+          captured.body = value as DatasetSummaryEnvelope;
+        },
+      }
+    );
+
+    const { body } = captured;
+    assert.ok(body);
+    assert.equal(body.projection.computed_at, null);
+    assert.equal(body.projection.state, expectedState);
+    assert.equal(body.record_count, 0);
+  });
+}
+
+// Same rule as the stubbed tests above, against a real retained_size_global
+// row in PostgreSQL: a stored "fresh" with a NULL computed_at is not fresh.
+const POSTGRES_URL = configuredPostgresTestUrl;
+if (POSTGRES_URL) {
+  test("GET /_ref/dataset/summary on a real never-computed PostgreSQL row is not fresh", async () => {
+    __resetRetainedSizeAutoReconcileThrottleForTest();
+    await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
+    try {
+      await postgresQuery("DELETE FROM retained_size_global WHERE projection_key = 'global'");
+      await postgresQuery(
+        `INSERT INTO retained_size_global(projection_key, dirty, computed_at, metadata_json)
+         VALUES('global', 0, NULL, $1::jsonb)`,
+        [JSON.stringify({ last_error: null, rebuild_status: "idle", stale_since: null, state: "fresh" })]
+      );
+      const { ctx } = retainedSizeRouteContext({
+        getRetainedSizeGlobal: getRetainedSizeGlobal as unknown as RefDatasetReads["getRetainedSizeGlobal"],
+        // biome-ignore lint/suspicious/useAwait: mock preserves the production Promise contract and rejection timing
+        reconcileDirtyRetainedSize: async () => {
+          throw new Error("simulated reconcile failure");
+        },
+      });
+      const handler = captureDatasetSummaryHandler(ctx);
+      const captured: { body: DatasetSummaryEnvelope | null } = { body: null };
+      await handler(
+        {},
+        {
+          json(value: unknown) {
+            captured.body = value as DatasetSummaryEnvelope;
+          },
+        }
+      );
+      const { body } = captured;
+      assert.ok(body);
+      assert.equal(body.projection.computed_at, null);
+      assert.equal(body.projection.state, "stale");
+      assert.equal(body.record_count, 0);
+    } finally {
+      await postgresQuery("DELETE FROM retained_size_global WHERE projection_key = 'global'");
+      await closePostgresStorage();
+    }
+  });
+}
+
+test("GET /_ref/dataset/summary throttles repeated retained-size auto-reconcile failures", async () => {
+  __resetRetainedSizeAutoReconcileThrottleForTest();
+  __setRetainedSizeAutoReconcileNowForTest(() => 1000);
+  const { ctx, dataset, state } = retainedSizeRouteContext();
+  // biome-ignore lint/suspicious/useAwait: mock preserves the production Promise contract and rejection timing
+  dataset.reconcileDirtyRetainedSize = async () => {
+    state.reconcileCalls += 1;
+    throw new Error("simulated reconcile failure");
+  };
+  const handler = captureDatasetSummaryHandler(ctx);
+
+  // biome-ignore lint/suspicious/noEmptyBlockStatements: skipped test callback is intentionally empty
+  await handler({}, { json() {} });
+  // biome-ignore lint/suspicious/noEmptyBlockStatements: skipped test callback is intentionally empty
+  await handler({}, { json() {} });
+
+  assert.equal(state.reconcileCalls, 1);
+  __resetRetainedSizeAutoReconcileThrottleForTest();
 });
 
 test("GET /_ref/dataset/summary/streams returns dataset_summary_streams envelope", async () => {

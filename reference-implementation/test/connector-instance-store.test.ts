@@ -30,6 +30,7 @@ import {
   deleteSqliteRecordRejectionsForConnectionWithinTransaction,
   insertOrReplaySqliteRecordRejection,
 } from "../server/stores/record-rejection-store.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const TOP_REGEX_0 = /injected record-purge failure/;
 const TOP_REGEX_1 = /injected post-purge cleanup failure/;
@@ -38,7 +39,7 @@ const noopDeleteRows = (_id: string) => undefined;
 const noopDeleteRejections = (_id: string, _ownerSubjectId: string) => undefined;
 
 function configuredPostgresUrl(): string {
-  const databaseUrl = process.env.PDPP_TEST_POSTGRES_URL;
+  const databaseUrl = configuredPostgresTestUrl;
   assert.ok(databaseUrl, "PDPP_TEST_POSTGRES_URL is required for this test");
   return databaseUrl;
 }
@@ -1949,7 +1950,7 @@ async function cleanConformanceFixtures() {
 }
 
 test("Postgres ConnectorInstanceStore conforms when PDPP_TEST_POSTGRES_URL is set", {
-  skip: !process.env.PDPP_TEST_POSTGRES_URL,
+  skip: !configuredPostgresTestUrl,
 }, async () => {
   await initPostgresStorage({ backend: "postgres", databaseUrl: configuredPostgresUrl() });
   try {
@@ -1968,7 +1969,7 @@ test("Postgres ConnectorInstanceStore conforms when PDPP_TEST_POSTGRES_URL is se
 });
 
 test("Postgres startup migration does not resurrect deleted or revoked local-device connections (skipped: PDPP_TEST_POSTGRES_URL unset)", {
-  skip: !process.env.PDPP_TEST_POSTGRES_URL,
+  skip: !configuredPostgresTestUrl,
 }, async () => {
   // Postgres counterpart of the SQLite startup-migration restart regression
   // above. bootstrapPostgresSchema (called by every initPostgresStorage)
@@ -2299,7 +2300,7 @@ test("SQLite updateStatus without sourceBindingPatch leaves source_binding_json 
 });
 
 test("Postgres updateStatus merges sourceBindingPatch into source_binding_json via jsonb ||, preserving existing keys", {
-  skip: !process.env.PDPP_TEST_POSTGRES_URL,
+  skip: !configuredPostgresTestUrl,
 }, async () => {
   const ownerSubjectId = "owner_pg_ttl_patch_test";
   await initPostgresStorage({ backend: "postgres", databaseUrl: configuredPostgresUrl() });

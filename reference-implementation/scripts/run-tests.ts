@@ -541,13 +541,18 @@ try {
     process.stdout.write(
       `PDPP_TEST_DB_TEMPLATE ${JSON.stringify({ database: deriveDedicatedPostgresTemplateName(templateRunnerId) })}\n`
     );
+    let createdOid: string | undefined;
     const template = await createOwnedTestResource({
       registry: activeTemplates,
-      create: (onCreated) => ensurePostgresTestTemplate(dedicatedBasePostgresTestUrl, templateRunnerId, onCreated),
+      create: (onCreated) => ensurePostgresTestTemplate(dedicatedBasePostgresTestUrl, templateRunnerId, (oid) => {
+        createdOid = oid;
+        onCreated();
+      }),
       destroy: async () => {
         await dropPostgresTestTemplate(
           dedicatedBasePostgresTestUrl,
-          deriveDedicatedPostgresTemplateName(templateRunnerId)
+          deriveDedicatedPostgresTemplateName(templateRunnerId),
+          createdOid
         );
       },
     });
@@ -693,6 +698,52 @@ if (runnerErrors.length > 0 && failed) {
 if (accountingAuthority) {
   process.stdout.write(
     `${accountingResultLine({ counts, files: selectedFiles, nonce: accountingAuthority.nonce, profile: accountingAuthority.profile, run_id: accountingAuthority.run_id, suite: "ri-default" })}\n`
+  );
+}
+
+const failedResults = results.flatMap((result, index) =>
+  result.exitCode !== 0 || failedOtherwise.has(result) ? [{ index, result }] : []
+);
+function failureReasonFor(result: NodeTestResult, index: number): string {
+  switch (result.failureReason?.kind) {
+    case "hard-timeout":
+      return `hard deadline exceeded after ${result.failureReason.afterMs} ms`;
+    case "idle-timeout":
+      return "idle timeout";
+    case "terminated":
+      return `signal ${result.failureReason.termination}`;
+    default: {
+      const summary = summaries[index];
+      if (summary && summary.failed > 0) {
+        return `test failures: ${summary.failed}`;
+      }
+      const accountingError = accountingErrors.find((entry) => entry.filePath === result.filePath);
+      if (accountingError) {
+        const kind = accountingError.error instanceof StructuredSummaryError
+          ? accountingError.error.kind
+          : "malformed-events";
+        return `test accounting error: ${kind}`;
+      }
+      return `exit code ${result.exitCode}`;
+    }
+  }
+}
+function escapeAnnotationValue(value: string): string {
+  return value.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A");
+}
+if (failedResults.length > 0 || runnerErrors.length > 0 || signalExitCode !== undefined) {
+  const entries = failedResults.map(({ index, result }) => ({
+    filePath: result.filePath,
+    reason: failureReasonFor(result, index),
+  }));
+  process.stderr.write(
+    `[run-tests] failure summary\nFailed test files (${counts.failed_files}):\n` +
+      entries.map(({ filePath, reason }) => `- ${filePath}: ${reason}`).join("\n") +
+      `\nTotal failed files: ${counts.failed_files}\n` +
+      entries
+        .map(({ filePath, reason }) => `::error file=${escapeAnnotationValue(filePath)}::${escapeAnnotationValue(reason)}`)
+        .join("\n") +
+      "\n"
   );
 }
 

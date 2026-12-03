@@ -21,6 +21,7 @@
  * triggers cannot see manifests.
  */
 
+import { SNAPSHOT_TTL_MS, snapshotQueryDigest, snapshotQueryMatches } from "./search-snapshot-digest.ts";
 import { randomBytes } from "node:crypto";
 import { setImmediate as yieldImmediate } from "node:timers/promises";
 import {
@@ -406,33 +407,38 @@ async function withLexicalBackfillWrite(
   postgresWrite: (client: PostgresTransactionClient) => Promise<unknown>
 ): Promise<void> {
   const manifest = { connector_id: connectorId, streams: [expected] };
-  await withConnectorInstanceWrite(connectorInstanceId, async () => {
-    if (isPostgresStorageBackend()) {
-      await withPostgresBulkTransaction(
-        async (client) => {
-          if ("absentStream" in expected) {
-            await assertConnectorManifestStreamAbsentWithClient(client, connectorId, expected.absentStream);
-          } else {
-            await assertConnectorManifestStreamSubsetWithClient(client, connectorId, manifest);
-          }
-          await maybeLexicalBackfillPhaseForTest("before-derived-dml", { connectorId, connectorInstanceId });
+  await withConnectorInstanceWrite(
+    connectorInstanceId,
+    async () => {
+      if (isPostgresStorageBackend()) {
+        await withPostgresBulkTransaction(
+          async (client) => {
+            if ("absentStream" in expected) {
+              await assertConnectorManifestStreamAbsentWithClient(client, connectorId, expected.absentStream);
+            } else {
+              await assertConnectorManifestStreamSubsetWithClient(client, connectorId, manifest);
+            }
+            await maybeLexicalBackfillPhaseForTest("before-derived-dml", { connectorId, connectorInstanceId });
+            assertCurrentStorageGeneration(generation);
+            await postgresWrite(client);
+          },
+          { lockConnectorInstanceId: connectorInstanceId }
+        );
+      } else {
+        transaction(() => {
           assertCurrentStorageGeneration(generation);
-          await postgresWrite(client);
-        },
-        { lockConnectorInstanceId: connectorInstanceId }
-      );
-    } else {
-      transaction(() => {
-        assertCurrentStorageGeneration(generation);
-        if ("absentStream" in expected) {
-          assertConnectorManifestStreamAbsentSync(connectorId, expected.absentStream);
-        } else {
-          assertConnectorManifestStreamSubsetSync(connectorId, manifest);
-        }
-        sqliteWrite();
-      });
-    }
-  });
+          if ("absentStream" in expected) {
+            assertConnectorManifestStreamAbsentSync(connectorId, expected.absentStream);
+          } else {
+            assertConnectorManifestStreamSubsetSync(connectorId, manifest);
+          }
+          sqliteWrite();
+        });
+      }
+    },
+    undefined,
+    { phase: "lexical-backfill" }
+  );
 }
 
 const lexicalBackfillJobs = new Map<string, LexicalBackfillJob>();
@@ -550,7 +556,7 @@ const postgresSearchIndexStore: LexicalSearchStore = {
   async loadSnapshotRow(snapshotId: string): Promise<LexicalSnapshotRow | null> {
     const { rows } = await postgresQuery(
       `
-      SELECT snapshot_id, query, plan_hash, results_json::text AS results_json, created_at
+      SELECT snapshot_id, query_digest AS query, plan_hash, results_json::text AS results_json, created_at
       FROM lexical_search_snapshots
       WHERE snapshot_id = $1
       `,
@@ -589,10 +595,10 @@ const postgresSearchIndexStore: LexicalSearchStore = {
   }): Promise<void> {
     await postgresQuery(
       `
-      INSERT INTO lexical_search_snapshots(snapshot_id, query, plan_hash, results_json)
+      INSERT INTO lexical_search_snapshots(snapshot_id, query_digest, plan_hash, results_json)
       VALUES ($1, $2, $3, $4::jsonb)
       ON CONFLICT(snapshot_id) DO UPDATE SET
-        query = excluded.query,
+        query_digest = excluded.query_digest,
         plan_hash = excluded.plan_hash,
         results_json = excluded.results_json,
         created_at = (now() AT TIME ZONE 'utc')::text
@@ -2079,7 +2085,7 @@ function createLexicalSearchNativeDependencies({
       });
     },
     listOwnerVisibleConnectorIds: () => resolveOwnerVisibleConnectorIds(),
-    loadSnapshot: (snapshotId) => loadSnapshot(snapshotId),
+    loadSnapshot: (snapshotId, query, authority) => loadSnapshot(snapshotId, query, authority),
     persistSnapshot: (snapshot) => persistSnapshot(snapshot),
     resolveClientBindings: async (clientActor, { connectionId }) => {
       const grantResolved = await resolveGrantManifest(tokenInfo);
@@ -3351,8 +3357,6 @@ function roundRobinMerge(perConnectorHits: LexicalHit[][]): LexicalHit[] {
 // `rs.search.lexical` operation; only adapter-bound snapshot storage stays
 // here.
 
-const SNAPSHOT_TTL_MS = 5 * 60 * 1000; // 5 minutes
-
 function generateSnapshotId(): string {
   return `snap_${randomBytes(8).toString("hex")}`;
 }
@@ -3434,15 +3438,19 @@ async function persistSnapshot(snapshot: SearchLexicalSnapshot): Promise<void> {
   const resultsJson = serializeSnapshotResultsJson(snapshot);
   await getSearchIndexStore().persistSnapshot({
     planHash: String(snapshot.plan_hash),
-    query: snapshot.query,
+    query: snapshotQueryDigest(snapshot.authority_key ?? "", snapshot.query),
     resultsJson,
     snapshotId: snapshot.snapshot_id,
   });
 }
 
-async function loadSnapshot(snapshotId: string): Promise<SearchLexicalSnapshot | null> {
+async function loadSnapshot(snapshotId: string, query: string, authority: string): Promise<SearchLexicalSnapshot | null> {
   const row = await getSearchIndexStore().loadSnapshotRow(snapshotId);
-  return materializeSnapshot(row);
+  const snapshot = materializeSnapshot(row);
+  // A snapshot is only ever returned to the authority and query that created it.
+  if (!snapshot || !snapshotQueryMatches(snapshot.query, authority, query)) return null;
+  snapshot.query = query;
+  return snapshot;
 }
 
 function materializeSnapshot(row: LexicalSnapshotRow | null): SearchLexicalSnapshot | null {

@@ -361,7 +361,9 @@ export interface SearchLexicalDependencies {
    * Load a previously-persisted snapshot by id. Returns `null` if the
    * snapshot has expired or never existed.
    */
-  loadSnapshot: (snapshotId: string) => Promise<SearchLexicalSnapshot | null> | SearchLexicalSnapshot | null;
+  loadSnapshot: (
+    snapshotId: string, query: string, authorityKey: string
+  ) => Promise<SearchLexicalSnapshot | null> | SearchLexicalSnapshot | null;
   /**
    * Persist a freshly-built snapshot for cursor reuse.
    */
@@ -1140,7 +1142,7 @@ export async function executeSearchLexical(
     if (!decoded) {
       throw new SearchLexicalRequestError("invalid_cursor", "Cursor is malformed");
     }
-    const loaded = await dependencies.loadSnapshot(decoded.snap);
+    const loaded = await dependencies.loadSnapshot(decoded.snap, params.q, authorityKey);
     if (!loaded) {
       throw new SearchLexicalRequestError("invalid_cursor", "Cursor refers to an expired or unknown snapshot");
     }

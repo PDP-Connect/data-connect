@@ -91,10 +91,10 @@ const recorder: ConnectorInstallService = {
 	addLocalSource: async () => { calls.push("local-add"); return localSource; },
 	catalog: async () => [],
 	inspectSelected: async () => { throw new Error("unused"); },
-	install: async (connectorId, digest, options) => {
+	install: async (connectorId, digest, mode, options) => {
 		calls.push("install");
 		installOptions.push(options);
-		return real.install(connectorId, digest, options);
+		return real.install(connectorId, digest, mode, options);
 	},
 	listLocalSources: async () => { calls.push("local-list"); return []; },
 	reloadLocalSource: async () => { calls.push("local-reload"); return localSource; },

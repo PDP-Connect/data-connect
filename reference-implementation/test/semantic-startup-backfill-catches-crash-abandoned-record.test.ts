@@ -41,6 +41,7 @@ import {
 } from "../server/search-semantic.ts";
 import { listDirtySearchIndexScopes } from "../server/stores/search-index-dirty-store.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 function target(connectorInstanceId: string) {
   return {
@@ -113,10 +114,11 @@ async function reintroduceStreamFromFreshPostgresProcess({
     import { registerConnector } from "./server/auth.ts";
     import { closePostgresStorage, initPostgresStorage, postgresQuery } from "./server/postgres-storage.ts";
     import { ingestRecord } from "./server/records.ts";
+    import { configuredPostgresTestUrl } from "./test/helpers/postgres-test-urls.ts";
     const manifest = JSON.parse(process.env.PDPP_R6_MANIFEST);
     const connectorInstanceId = process.env.PDPP_R6_INSTANCE;
     await initPostgresStorage(
-      { backend: "postgres", databaseUrl: process.env.PDPP_TEST_POSTGRES_URL },
+      { backend: "postgres", databaseUrl: configuredPostgresTestUrl },
       { testOnlyAlreadyAdmittedChildAttachment: process.env.PDPP_R6_CHILD_ATTACHMENT }
     );
     try {
@@ -366,7 +368,7 @@ function required<T>(value: T | undefined): T {
 // transactions, crashes, identity corruption and barriers use the actual repo.
 for (const kind of ["blob-flat", "sqlite-vec", "postgres"] as const) {
   test(`semantic identity convergence (${kind})`, {
-    skip: kind === "postgres" && !process.env.PDPP_TEST_POSTGRES_URL ? "PDPP_TEST_POSTGRES_URL unset" : false,
+    skip: kind === "postgres" && !configuredPostgresTestUrl ? "PDPP_TEST_POSTGRES_URL unset" : false,
   }, async (t) => {
     let sequence = 0;
     const runId = randomUUID().slice(0, 8);
@@ -395,7 +397,7 @@ for (const kind of ["blob-flat", "sqlite-vec", "postgres"] as const) {
       if (kind === "postgres")
         await initPostgresStorage({
           backend: "postgres",
-          databaseUrl: process.env.PDPP_TEST_POSTGRES_URL as string,
+          databaseUrl: configuredPostgresTestUrl as string,
         });
       const instance = `cin_identity_${kind.replaceAll("-", "_")}_${runId}_${++sequence}`;
       const connector = `identity-${kind}-${runId}-${sequence}`;
@@ -424,7 +426,7 @@ for (const kind of ["blob-flat", "sqlite-vec", "postgres"] as const) {
       await registerConnector(manifest, { backfillRetrievalIndexes: false });
       const childAttachment =
         kind === "postgres"
-          ? await createAlreadyAdmittedTestDatabaseChildAttachment(process.env.PDPP_TEST_POSTGRES_URL as string)
+          ? await createAlreadyAdmittedTestDatabaseChildAttachment(configuredPostgresTestUrl as string)
           : undefined;
       const table = kind === "sqlite-vec" ? "semantic_search_rowid" : "semantic_search_blob";
       async function sql(query: string, args: unknown[] = []): Promise<ContractSqlRow[]> {
@@ -971,7 +973,7 @@ for (const kind of ["blob-flat", "sqlite-vec", "postgres"] as const) {
             const repair = reconcileSearchIndexDirtyScope(scope);
             await atPrune;
             const pool = new pg.Pool({
-              connectionString: process.env.PDPP_TEST_POSTGRES_URL,
+              connectionString: configuredPostgresTestUrl,
             });
             const peer = await pool.connect();
             try {
@@ -1858,7 +1860,7 @@ for (const kind of ["blob-flat", "sqlite-vec", "postgres"] as const) {
           await closePostgresStorage();
           await initPostgresStorage({
             backend: "postgres",
-            databaseUrl: process.env.PDPP_TEST_POSTGRES_URL as string,
+            databaseUrl: configuredPostgresTestUrl as string,
           });
           assert.equal(required((await f.rows())[0]).input_identity, null);
           await f.ingest("k1", "A");

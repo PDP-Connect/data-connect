@@ -27,10 +27,10 @@ Validate new behavior without overengineering; run the smallest test set that pr
 5. If unrelated failures show up in a full suite, report and stop; do not fix unless asked.
 6. Before commit, re-run the scoped tests and ensure green.
 
-## Commands (Vitest)
+## Commands
 
-- Single file: `npx vitest run src/pages/runs/index.test.tsx`
-- Folder: `npx vitest run src/pages/runs`
+- Root test file: `npm run test:unit -- src/lib/platform/registry.test.ts`
+- Console test file: `npm run test:files --workspace=apps/console -- "**/settings/provider-setup.behavior.test.ts"`
 - Test name: `npx vitest run -t "hides tabs when browser is not ready"`
 
 ## Testing style

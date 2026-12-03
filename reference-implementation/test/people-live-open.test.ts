@@ -14,9 +14,10 @@ import { createPeopleStore, sqlAll } from "../server/stores/people-store.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { peopleTest, registerCompletenessCheck } from "./helpers/people/known-red.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 peopleTest("open-install-live-token-stops-when-a-second-person-joins", async () => {
-	const postgresUrl = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+	const postgresUrl = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 	const dataDir = await mkdtemp(join(tmpdir(), "people-live-open-"));
 	const previousDataDir = process.env.PDPP_DATA_DIR;
 	process.env.PDPP_DATA_DIR = dataDir;

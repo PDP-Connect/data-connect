@@ -267,13 +267,13 @@ test("security: hosted consent renders the three authorship classes distinctly",
         // Protocol facts (access mode is server-enforced) live in the protocol
         // block, not the client block.
         assert.ok(
-          protocolBlock.toLowerCase().includes("continuous"),
+          protocolBlock.includes("Until you remove it."),
           "the enforced access mode SHALL be rendered as a protocol fact"
         );
 
         // Manifest-authored stream names live in the manifest block.
         assert.ok(
-          manifestBlock.includes('<span class="hosted-ui-stream-name">top_artists</span>'),
+          manifestBlock.includes("<bdi>Your most-listened artists</bdi>"),
           "the requested stream name SHALL be rendered in the manifest authorship block"
         );
       });

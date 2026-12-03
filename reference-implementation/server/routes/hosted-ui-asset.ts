@@ -25,10 +25,11 @@
 // static stylesheet with no user data. This adapter owns Express plumbing only.
 
 import { HOSTED_UI_CSS, HOSTED_UI_CSS_PATH } from "../hosted-ui.ts";
+import { HOSTED_UI_FONTS } from "../hosted-ui-fonts.ts";
 import type { RouteArg } from "./_route-contract.ts";
 
 interface RouteResponse {
-  send: (body: string) => unknown;
+  send: (body: string | Buffer) => unknown;
   setHeader: (name: string, value: string) => unknown;
 }
 
@@ -43,8 +44,17 @@ interface AppLike {
 export function mountHostedUiCss(app: AppLike): void {
   const handler: RouteHandler = (_req, res) => {
     res.setHeader("Content-Type", "text/css; charset=utf-8");
+    res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Cache-Control", "public, max-age=300");
     res.send(HOSTED_UI_CSS);
   };
   app.get(HOSTED_UI_CSS_PATH, handler);
+  for (const { url, bytes } of HOSTED_UI_FONTS) {
+    app.get(url, (_req: unknown, res: RouteResponse) => {
+      res.setHeader("Content-Type", "font/ttf");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+      res.send(bytes);
+    });
+  }
 }

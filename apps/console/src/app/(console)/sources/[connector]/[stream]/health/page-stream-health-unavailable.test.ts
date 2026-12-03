@@ -53,6 +53,10 @@ const DETECTS_HTTP_404_410 =
   /err\s+instanceof\s+ResourceServerHttpError\s*&&\s*\(err\.status\s*===\s*404\s*\|\|\s*err\.status\s*===\s*410\)/;
 const BOUNDED_STATE_COPY = /not\s+available/i;
 const RETHROWS_UNKNOWN = /throw\s+err;/;
+const HUMAN_KIND_RE = /humanizeFieldLabel\(streamName\)/;
+const SOURCE_LABEL_BREADCRUMB_RE = /label: sourceLabel/;
+const SHARED_CONNECTION_NAME_RE = /connectionDisplayName\(\s*connection\.display_name,\s*connection\.connector_display_name,\s*connection\.connector_id\s*\)/;
+const HEALTH_TITLE_RE = /what arrived/;
 
 test("stream health page imports the typed ResourceServerHttpError so it can branch on status", async () => {
   const src = await readFile(PAGE_FILE, "utf8");
@@ -73,4 +77,23 @@ test("stream health page detects a 404 or 410 from the resource server and rende
 test("stream health page still rethrows unknown errors so the segment error boundary catches them", async () => {
   const src = await readFile(PAGE_FILE, "utf8");
   assert.match(src, RETHROWS_UNKNOWN);
+});
+
+test("the health page uses human names for the kind and source", async () => {
+  const src = await readFile(PAGE_FILE, "utf8");
+  // DIRECTION.md, "Kind health page": use the human kind name.
+  assert.match(src, HUMAN_KIND_RE);
+  // data-pages.md, decision 1: use the data source label in the breadcrumb.
+  assert.match(src, SOURCE_LABEL_BREADCRUMB_RE);
+  // Round 3 item 2: all console surfaces use the shared connection-name rule.
+  assert.match(src, SHARED_CONNECTION_NAME_RE);
+  assert.match(src, HEALTH_TITLE_RE);
+});
+
+test("a field absent from the sample is reported separately and cannot count as present in every record", async () => {
+  const src = await readFile(PAGE_FILE, "utf8");
+  assert.match(src, /const absent = fields.filter\(\(field\) => field.declared && !field.present\)/);
+  assert.match(src, /const present = fields.filter\(\(field\) => field.present && field.nullCount === 0\)/);
+  assert.match(src, /absent.length > 0.*Missing from every record/);
+  assert.match(src, /missing.length \|\| absent.length/);
 });

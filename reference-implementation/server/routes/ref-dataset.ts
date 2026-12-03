@@ -102,6 +102,21 @@ interface DatasetRecordsAggregate {
   readonly stream_count: number;
 }
 
+const RETAINED_SIZE_AUTO_RECONCILE_FAILURE_COOLDOWN_MS = 30_000;
+
+// One cooldown per person: another person's failed reconcile must not hold this person's back.
+const retainedSizeAutoReconcileRetryAfterMs = new Map<string, number>();
+let retainedSizeAutoReconcileNow = () => Date.now();
+
+export function __resetRetainedSizeAutoReconcileThrottleForTest(): void {
+  retainedSizeAutoReconcileRetryAfterMs.clear();
+  retainedSizeAutoReconcileNow = () => Date.now();
+}
+
+export function __setRetainedSizeAutoReconcileNowForTest(now: () => number): void {
+  retainedSizeAutoReconcileNow = now;
+}
+
 export interface RefDatasetReads {
   // record-version-stats.js
   buildRecordVersionStatsEnvelope: (
@@ -223,6 +238,26 @@ function buildDatasetSummaryDeps(
   return deps;
 }
 
+// The one place the retained-size global row becomes projection metadata. A
+// row that was never computed (`computed_at` null) holds no count, so it is
+// never "fresh": it is "rebuilding" while a rebuild is running, else "stale".
+// A stored "failed" or "rebuilding" state is left as it is.
+function retainedGlobalProjectionMetadata(global: RetainedSizeGlobalRow): RefDatasetSummaryProjectionMetadata {
+  const rebuildStatus = (global.metadata?.rebuild_status ?? "idle") as RefDatasetSummaryRebuildStatus;
+  let state = (global.metadata?.state || (global.dirty ? "stale" : "fresh")) as RefDatasetSummaryProjectionState;
+  if (state === "fresh" && !global.computed_at) {
+    state = rebuildStatus === "running" ? "rebuilding" : "stale";
+  }
+  return {
+    computed_at: global.computed_at ?? null,
+    last_error: global.metadata?.last_error ?? null,
+    rebuild_status: rebuildStatus,
+    source_high_watermark: global.metadata?.source_high_watermark ?? null,
+    stale_since: global.metadata?.stale_since ?? null,
+    state,
+  };
+}
+
 // Moved from the `buildAsApp` closure in `server/index.js`. Builds the
 // Postgres-backed retained-size projection that `executeRefDatasetSummary`
 // consumes when `isPostgresStorageBackend()` is true. All substrate reads
@@ -233,14 +268,7 @@ async function buildRetainedSizeProjection(ctx: RefDatasetReads): Promise<RefDat
     ctx.listRetainedSizeConnections({}),
     ctx.listRetainedSizeStreams({}),
   ]);
-  const metadata: RefDatasetSummaryProjectionMetadata = {
-    computed_at: global.computed_at,
-    last_error: global.metadata?.last_error ?? null,
-    rebuild_status: (global.metadata?.rebuild_status ?? "idle") as RefDatasetSummaryRebuildStatus,
-    source_high_watermark: global.metadata?.source_high_watermark ?? null,
-    stale_since: global.metadata?.stale_since ?? null,
-    state: (global.metadata?.state || (global.dirty ? "stale" : "fresh")) as RefDatasetSummaryProjectionState,
-  };
+  const metadata = retainedGlobalProjectionMetadata(global);
   return {
     counts: {
       connector_count: connections.length,
@@ -293,17 +321,26 @@ function retainedProjectionNeedsReconcile(projection: RefDatasetSummaryProjectio
 }
 
 async function buildAutoReconciledRetainedSizeProjection(
-  ctx: RefDatasetReads
+  ctx: RefDatasetReads,
+  subjectId: string
 ): Promise<RefDatasetSummaryProjection> {
   const before = await buildRetainedSizeProjection(ctx);
-  if (!retainedProjectionNeedsReconcile(before)) {
+  if (
+    !retainedProjectionNeedsReconcile(before) ||
+    retainedSizeAutoReconcileNow() < (retainedSizeAutoReconcileRetryAfterMs.get(subjectId) ?? 0)
+  ) {
     return before;
   }
 
   try {
     await ctx.reconcileDirtyRetainedSize();
+    retainedSizeAutoReconcileRetryAfterMs.delete(subjectId);
     return await buildRetainedSizeProjection(ctx);
   } catch {
+    retainedSizeAutoReconcileRetryAfterMs.set(
+      subjectId,
+      retainedSizeAutoReconcileNow() + RETAINED_SIZE_AUTO_RECONCILE_FAILURE_COOLDOWN_MS
+    );
     return before;
   }
 }
@@ -316,14 +353,7 @@ function buildDatasetSummaryStreamsDeps(ctx: RefDatasetReads): RefDatasetSummary
     getProjectionMetadata: async () => {
       if (ctx.isPostgresStorageBackend()) {
         const global = await ctx.getRetainedSizeGlobal();
-        return {
-          computed_at: global.computed_at ?? null,
-          last_error: global.metadata?.last_error ?? null,
-          rebuild_status: (global.metadata?.rebuild_status ?? "idle") as RefDatasetSummaryRebuildStatus,
-          source_high_watermark: global.metadata?.source_high_watermark ?? null,
-          stale_since: global.metadata?.stale_since ?? null,
-          state: (global.metadata?.state || (global.dirty ? "stale" : "fresh")) as RefDatasetSummaryProjectionState,
-        };
+        return retainedGlobalProjectionMetadata(global);
       }
       return (await ctx.getDatasetSummaryProjection()).metadata;
     },
@@ -362,7 +392,8 @@ export function mountRefDatasetSummary(app: AppLike, ctx: MountRefDatasetContext
     ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
-        const dataset = ctx.forPerson(ownDataOwner(req));
+        const subjectId = ownDataOwner(req);
+        const dataset = ctx.forPerson(subjectId);
         // Cache the records aggregate so `record_count` and `*_ingested_at`
         // come from the same SQL snapshot — the operation calls `getCounts`
         // and `getIngestedTimeBounds` independently, but the previous native
@@ -377,7 +408,7 @@ export function mountRefDatasetSummary(app: AppLike, ctx: MountRefDatasetContext
         const summary = await executeRefDatasetSummary(
           buildDatasetSummaryDeps(dataset, aggregate, {
             projection: dataset.isPostgresStorageBackend()
-              ? () => buildAutoReconciledRetainedSizeProjection(dataset)
+              ? () => buildAutoReconciledRetainedSizeProjection(dataset, subjectId)
               : () => buildAutoHealedDatasetSummaryProjection(dataset, aggregate),
           })
         );
