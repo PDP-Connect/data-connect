@@ -71,13 +71,28 @@ export async function approvalOrderProblems(page: Page, expected: NonNullable<Sc
     if (!before(duration, keep)) problems.push("Put the keep sentence after the duration")
     if (expected.mode === "picker" || expected.mode === "pinned-review") {
       if (!before(keep, sources[0])) problems.push("Put the duration and keep sentence above the first source")
-      if (!pinnedAncestor(allow) || !pinnedAncestor(deny)) problems.push("Keep both picker decision buttons pinned")
-      // The whole pinned region: from the top of the bar (or the scroller's end) to the bottom of the window.
-      const bar = allow.closest(".rr-g-page__submit[data-sticky]")
-      if (bar) {
-        const scroller = document.querySelector(".rr-g-page__scroll")
-        const top = Math.min(bar.getBoundingClientRect().top, scroller ? scroller.getBoundingClientRect().bottom : Infinity)
-        const height = Math.round(innerHeight - top)
+      // The pin is measured where it really is: the nearest ancestor Allow and Don't allow share that is fixed,
+      // sticky or the grammar's decision bar. A pin of any kind gets the same size and contents checks.
+      const pin = pinnedAncestor(allow)
+      if (!pin || pin !== pinnedAncestor(deny)) problems.push("Keep both picker decision buttons pinned")
+      else {
+        const box = pin.getBoundingClientRect()
+        const inside = (element: Element) => {
+          const inner = element.getBoundingClientRect()
+          return inner.left >= box.left - 1 && inner.right <= box.right + 1 && inner.top >= box.top - 1 && inner.bottom <= box.bottom + 1
+        }
+        const summary = [...pin.querySelectorAll("p")].find(element => visible(element) && element.getAttribute("role") !== "alert")
+        if (!summary || !read(summary)) problems.push("Put the duration summary inside the pinned bar")
+        else if (!inside(summary)) problems.push(`The summary "${read(summary)}" is outside the pinned bar`)
+        if (!inside(allow) || !inside(deny)) problems.push("Allow and Don't allow are outside the pinned bar")
+        if (box.top < 0 || box.bottom > innerHeight + 1) problems.push("The pinned bar is not inside the window")
+        // The whole pinned region: from the top of the bar (or the scroller's end) to the window's bottom, less
+        // what the page itself leaves under it (the device's bottom inset).
+        const scroller = pin.matches(".rr-g-page__submit[data-sticky]") ? document.querySelector(".rr-g-page__scroll") : null
+        const top = Math.min(box.top, scroller ? scroller.getBoundingClientRect().bottom : Infinity)
+        let below = 0
+        for (let parent = pin.parentElement; parent; parent = parent.parentElement) below += parseFloat(getComputedStyle(parent).paddingBottom) || 0
+        const height = Math.round(innerHeight - top - below)
         if (height > pinnedMax) problems.push(`Keep the pinned region to ${pinnedMax}px; it is ${height}px`)
       }
       for (const fact of [duration, keep]) {
