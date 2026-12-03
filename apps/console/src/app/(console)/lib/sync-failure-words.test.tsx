@@ -128,6 +128,23 @@ test("the connector's own error text stays out of the sentence for a failure it 
   assert.match(signIn.words, /sign-in/);
 });
 
+test("a run with no recorded trigger promises no retry, and keeps Sync again", () => {
+  for (const [code, status] of [["ingest_endpoint_saturated", "failed"], ["ingest_response_invalid", "failed"], ["controller_terminated_before_run_finished", "abandoned"]] as const) {
+    const answer = page({ code, status, accepted: 7 });
+    assert.doesNotMatch(answer.words, new RegExp(ON_ITS_OWN), code);
+    assert.doesNotMatch(answer.words, /try again/i, code);
+    assert.equal(answer.action?.label, "Sync again to copy the rest.", code);
+  }
+});
+
+test("a stored count that is not a non-negative safe integer says nothing about what was copied", () => {
+  for (const accepted of [-3, 2.5, Number.NaN, Number.MAX_SAFE_INTEGER + 1]) {
+    const answer = page({ code: "ingest_response_invalid", status: "failed", trigger: "manual", accepted });
+    assert.doesNotMatch(answer.words, /Copied/, String(accepted));
+    assert.equal(answer.action?.label, "Sync again", String(accepted));
+  }
+});
+
 test("Stop: the run's owner reads 'You stopped this sync.' with what was kept, and Sync again, never Try again", () => {
   for (const code of ["owner_cancelled", "owner_cancel_forced"]) {
     const some = page({ code, status: "cancelled", trigger: "manual", accepted: 1200 });
@@ -199,12 +216,13 @@ const entry = (code: string, outcome: SyncEntry["outcome"], trigger: string): Sy
   cause: code,
   evidence: { connector_error: null, error: null, reason: code },
   history_id: `run-${trigger}`,
-  id: `run-${trigger}`,
+  id: NEWEST_RUN,
   outcome,
   records: 12,
   trigger,
 });
-const historySource = (retryArmed: boolean): HistorySource => ({ connector: "gmail", id: "cin_words", name: "Northwind", retryArmed });
+const NEWEST_RUN = "run-newest";
+const historySource = (retryArmed: boolean): HistorySource => ({ connector: "gmail", id: "cin_words", lastRunId: NEWEST_RUN, name: "Northwind", retryArmed });
 const listHtml = (row: SyncEntry, retryArmed = true) =>
   renderToStaticMarkup(createElement(HistoryRuns, { offset: 0, rows: [row], sources: [historySource(retryArmed)] }));
 

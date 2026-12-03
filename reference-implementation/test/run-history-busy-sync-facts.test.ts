@@ -79,6 +79,18 @@ test("a stopped run keeps its trigger and the records the server saved, apart fr
   }
 });
 
+test("a stored records_accepted that is not a non-negative safe integer is not projected", () => {
+  for (const bad of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1, "12"]) {
+    try {
+      const { summary } = stoppedRun({ records_accepted: bad, trigger_kind: "scheduled" });
+      assert.equal("records_accepted" in (summary ?? {}), false, String(bad));
+      assert.equal(summary?.trigger_kind, "scheduled");
+    } finally {
+      closeDb();
+    }
+  }
+});
+
 test("a run recorded without them projects without them", () => {
   try {
     const { summary } = stoppedRun({});

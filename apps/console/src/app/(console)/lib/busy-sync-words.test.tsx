@@ -13,7 +13,7 @@ import type { HistorySource } from "../history/source-names.ts";
 import { buildSourcesDemoSummaries } from "../sources/sources-demo-data.ts";
 import type { RefConnectorSummary, SyncDay, SyncEntry } from "./ref-client.ts";
 import { sourceStatusWords } from "./source-status-words.ts";
-import { resolveSyncCause } from "./sync-cause.ts";
+import { keptSentence, recordCount, resolveSyncCause, retryPendingForRun } from "./sync-cause.ts";
 
 // The brand icon in a row needs React in scope, as in the other rendered history tests.
 (globalThis as typeof globalThis & { React: typeof React }).React = React;
@@ -104,7 +104,7 @@ test("the busy words name no update, no code and no other person", () => {
 });
 
 test("the recent-syncs list says Paused for a retry that is armed and Stopped otherwise, never the code", () => {
-  const entry = (trigger: string, id: string): SyncEntry => ({
+  const entry = (trigger: string | null, id: string): SyncEntry => ({
     at: "2026-06-12T08:00:00Z",
     started_at: "2026-06-12T08:00:00Z",
     completed_at: "2026-06-12T08:01:00Z",
@@ -118,17 +118,23 @@ test("the recent-syncs list says Paused for a retry that is armed and Stopped ot
     records: 12,
     trigger,
   });
-  const armed: HistorySource = { connector: "gmail", id: "cin_busy", name: "Northwind", retryArmed: true };
+  // Every row below is the source's newest run unless a test says otherwise.
+  const armed: HistorySource = { connector: "gmail", id: "cin_busy", lastRunId: "run_a", name: "Northwind", retryArmed: true };
   const html = (rows: SyncEntry[], sources: HistorySource[]) =>
     renderToStaticMarkup(createElement(HistoryRuns, { offset: 0, rows, sources }));
   const scheduled = html([entry("scheduled", "run_a")], [armed]);
   assert.match(scheduled, /Paused: DataConnect was busy\./);
-  assert.match(html([entry("manual", "run_b")], [armed]), /Stopped: DataConnect was busy\./);
+  const byPerson = html([entry("manual", "run_a")], [armed]);
+  assert.match(byPerson, /Stopped: DataConnect was busy\./);
   assert.match(
-    html([entry("scheduled", "run_c")], [{ ...armed, retryArmed: false }]),
+    html([entry("scheduled", "run_a")], [{ ...armed, retryArmed: false }]),
     /Stopped: DataConnect was busy\./
   );
-  for (const markup of [scheduled, html([entry("manual", "run_b")], [armed])])
+  // A run with no recorded trigger promises nothing, even on an armed source.
+  assert.match(html([entry(null, "run_a")], [armed]), /Stopped: DataConnect was busy\./);
+  // An older run never promises a retry because a schedule is armed today: only the source's newest run can.
+  assert.match(html([entry("scheduled", "run_old")], [armed]), /Stopped: DataConnect was busy\./);
+  for (const markup of [scheduled, byPerson])
     assert.doesNotMatch(markup, /ingest_endpoint_saturated|storage/);
   const busy = resolveSyncCause({ reason: BUSY }, "Northwind").stop!;
   assert.equal(busy.list(true), "Paused: DataConnect was busy.");
@@ -154,9 +160,34 @@ test("a day row says Paused or Stopped from the newest sync's trigger", () => {
     records: 0,
     stopped: 0,
   });
+  // The caller says whether this day's newest run has a retry pending (`retryPendingForRun`).
   assert.equal(syncDaySentence(day("scheduled"), "Northwind", [], true), "Paused: DataConnect was busy.");
-  assert.equal(syncDaySentence(day("manual"), "Northwind", [], true), "Stopped: DataConnect was busy.");
   assert.equal(syncDaySentence(day("scheduled"), "Northwind", [], false), "Stopped: DataConnect was busy.");
+});
+
+test("a row promises a retry only when it is the source's newest run, the schedule started it, and the schedule is armed", () => {
+  const source = { lastRunId: "run_new", retryArmed: true };
+  assert.equal(retryPendingForRun(source, "run_new", "scheduled"), true);
+  assert.equal(retryPendingForRun(source, "run_new", "retry"), true);
+  assert.equal(retryPendingForRun(source, "run_new", "manual"), false);
+  assert.equal(retryPendingForRun(source, "run_new", "webhook"), false);
+  assert.equal(retryPendingForRun(source, "run_new", null), false);
+  assert.equal(retryPendingForRun(source, "run_new", undefined), false);
+  assert.equal(retryPendingForRun(source, "run_old", "scheduled"), false);
+  assert.equal(retryPendingForRun(source, null, "scheduled"), false);
+  assert.equal(retryPendingForRun({ ...source, retryArmed: false }, "run_new", "scheduled"), false);
+  assert.equal(retryPendingForRun({ retryArmed: true }, "run_new", "scheduled"), false);
+  assert.equal(retryPendingForRun(undefined, "run_new", "scheduled"), false);
+});
+
+test("a stored record count is a non-negative safe integer or nothing", () => {
+  for (const good of [0, 1, 1200, Number.MAX_SAFE_INTEGER]) assert.equal(recordCount(good), good);
+  for (const bad of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1, "12", null, undefined, {}]) {
+    assert.equal(recordCount(bad), null, String(bad));
+  }
+  assert.equal(keptSentence(-5), null);
+  assert.equal(keptSentence(2.5), null);
+  assert.equal(keptSentence(3), "Copied at least 3 records.");
 });
 
 // Failure codes the runtime and the scheduler can write. Every one needs an entry in the sync-cause table, so a

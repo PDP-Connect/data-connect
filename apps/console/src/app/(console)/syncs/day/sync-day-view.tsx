@@ -12,7 +12,7 @@ import { SyncHistoryDays } from "../daily-syncs-view.tsx";
 import { historyKindName, historySourceDetailHref, type HistorySource } from "../../history/source-names.ts";
 import type { SyncDay, SyncEntry } from "../../lib/ref-client.ts";
 import { clockLabel, sentenceDayLabel, historyHref } from "../../history/day-cut.ts";
-import { resolveSyncCause, startedByPerson, stopSentence } from "../../lib/sync-cause.ts";
+import { resolveSyncCause, retryPendingForRun, stopSentence } from "../../lib/sync-cause.ts";
 import { runCountPhrase } from "../[runId]/one-sync-model.ts";
 function syncEntryResult(row:SyncEntry): string {
   return row.outcome === "finished" || row.records > 0 ? ` · ${runCountPhrase(row.outcome,row.records)}` : "";
@@ -31,7 +31,7 @@ export function SyncDayRows({name,day,offset,rows,demo,fixture,sources=[]}:{name
     const resolved=row.outcome === "failed" || row.outcome === "stopped" || row.outcome === "interrupted" || row.outcome === "could_not_start" ? resolveSyncCause(row.evidence ?? {reason:row.cause},source?.serviceName ?? name,{viewerIsRunOwner:source?.viewerIsRunOwner ?? true}) : null;
     // A cause with its own words says whether the sync comes back by itself; it is not always a failure.
     const stop=resolved?.stop;
-    const retryByItself=source?.retryArmed === true && !startedByPerson(row.trigger);
+    const retryByItself=retryPendingForRun(source,row.id,row.trigger);
     const cause=stop ? stopSentence(stop,source?.serviceName ?? name,{copied:null,retryByItself}) : row.outcome === "failed" && resolved ? resolved.sentence : null;
     const more=[
       row.outcome === "could_not_start" && !stop ? "DataConnect could not start this sync." : null,
