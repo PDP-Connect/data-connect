@@ -10,8 +10,9 @@ import { createRoot, type Root } from "react-dom/client";
 
 (globalThis as Record<string, unknown>).React = React;
 let refresh: () => undefined;
+let replace: (href: string) => void = () => undefined;
 mock.module("next/navigation", {
-	namedExports: { useRouter: () => ({ refresh: () => refresh() }) },
+	namedExports: { useRouter: () => ({ refresh: () => refresh(), replace: (href: string) => replace(href) }), usePathname: () => "/sources/add", useSearchParams: () => new URLSearchParams() },
 });
 
 function deferred<T>() {
@@ -32,8 +33,8 @@ function deferred<T>() {
 let currentRoot: Root;
 let renderRefreshResult: (result: () => string) => void;
 
-async function mount(autoCheck = false) {
-	const dom = new JSDOM("<!doctype html><div id=root></div>");
+async function mount(autoCheck = false, retryCatalog = false) {
+	const dom = new JSDOM("<!doctype html><div id=root></div>", { url: "https://example.test/sources/add?source_q=books" });
 	const globals = globalThis as Record<string, unknown>;
 	globals.window = dom.window;
 	globals.document = dom.window.document;
@@ -44,7 +45,7 @@ async function mount(autoCheck = false) {
 	currentRoot = createRoot(container);
 	function Page({ result }: { result: string | (() => string) }) {
 		const plan = typeof result === "string" ? result : result();
-		if (plan === "unchecked") return createElement("div", { role: "status" }, "Couldn't check this source's setup.", createElement(RetrySourceSetup, { autoCheck }));
+		if (plan === "unchecked") { return createElement("div", { role: "status" }, "Couldn't check this source's setup.", createElement(RetrySourceSetup, { autoCheck, retryCatalog })); }
 		return createElement("p", null, plan === "ready" ? "Sign in to this source" : "Set up this source");
 	}
 	await act(async () => currentRoot.render(createElement(Suspense, { fallback: null }, createElement(Page, { result: "unchecked" }))));
@@ -117,4 +118,38 @@ test("an unavailable refreshed plan returns to the enabled retry state", async (
 	assert.equal(button()?.disabled, false);
 	await act(async () => root.unmount());
 	dom.window.close();
+});
+
+test("Try again starts a new catalog check without dropping the search", async () => {
+  let target = "";
+  replace = href => { target = href; };
+  const { container, dom, root } = await mount(false, true);
+  try {
+    act(() => container.querySelector("button")?.click());
+    const url = new URL(target, "https://example.test");
+    assert.equal(url.pathname, "/sources/add");
+    assert.equal(url.searchParams.get("source_q"), "books");
+    assert.ok(url.searchParams.get("catalog_retry"));
+  } finally { await act(async () => root.unmount()); dom.window.close(); }
+});
+
+test("a consumed catalog retry token is removed without dropping the search", async () => {
+  const dom = new JSDOM("<!doctype html><div id=root></div>", { url: "https://example.test/sources/add?source_q=books&catalog_retry=one" });
+  const globals = globalThis as Record<string, unknown>;
+  globals.window = dom.window; globals.document = dom.window.document; globals.IS_REACT_ACT_ENVIRONMENT = true;
+  const { AddSourceList, AddSourceLoadFailed } = await import("./add-source-list.tsx");
+  const { buildAddSourceList } = await import("./add-source-list-model.ts");
+  const model = buildAddSourceList({ catalog: [], existingAccountsUnavailable: false, catalogTransientlyUnavailable: false, existingConnectionIds: {}, lifecycleFor: () => null });
+  const container = dom.window.document.getElementById("root");
+  assert.ok(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(createElement(AddSourceList, { model, query: "books", retryToken: "one" })));
+    assert.equal(new URL(dom.window.location.href).searchParams.get("catalog_retry"), null);
+    assert.equal(new URL(dom.window.location.href).searchParams.get("source_q"), "books");
+    dom.window.history.replaceState(null, "", "/sources/add?source_q=books&catalog_retry=two");
+    await act(async () => root.render(createElement(AddSourceLoadFailed, { retryToken: "two", onRetry: () => undefined })));
+    assert.equal(new URL(dom.window.location.href).searchParams.get("catalog_retry"), null);
+    assert.equal(new URL(dom.window.location.href).searchParams.get("source_q"), "books");
+  } finally { await act(async () => root.unmount()); dom.window.close(); }
 });
