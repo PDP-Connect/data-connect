@@ -20,6 +20,7 @@
 import type { SchedulerStore } from "../server/stores/scheduler-store.ts";
 import type { DispatchTicket } from "./scheduler/admission.ts";
 import type { ConnectorEnvironmentBinding } from "./connector-child-environment.ts";
+import type { LaunchAuthority } from "./index.ts";
 import type { RunBaseLogger } from "./run-logger.ts";
 import type { PendingPressureGap } from "./scheduler-source-pressure-cooldown.ts";
 
@@ -420,6 +421,23 @@ interface ManagedConnectorRun {
   readonly trace_id: string;
 }
 
+/**
+ * What a launch that does not go through `controller.runNow` starts: the
+ * implementation installed at admission, and the guard that holds the connector
+ * lifecycle lock across the spawn (`signal` is the attempt's cancellation).
+ * Throws when nothing is runnable. The schedule it is asked about carries the
+ * implementation captured when the schedule was built, which may be stale.
+ */
+export interface SchedulerLaunchAdmission {
+  readonly connectorPath: string;
+  readonly manifest: SchedulerManifest;
+  readonly withLaunchAuthority: (signal?: AbortSignal) => LaunchAuthority;
+}
+
+export type AdmitSchedulerLaunch = (
+  schedule: Pick<ConnectorSchedule, "connectorId" | "connectorInstanceId" | "connectorPath" | "manifest">
+) => Promise<SchedulerLaunchAdmission>;
+
 export type RunManagedConnectorViaController = (
   connectorId: string,
   opts: {
@@ -526,6 +544,13 @@ export interface SchedulerOptions {
   registerRunCancellation?: RegisterRunCancellationHandler;
   resolveStaticSecretRunEnv?: ResolveStaticSecretRunEnv | null;
   rsUrl?: string;
+  /**
+   * Admits each attempt that `runConnector` launches directly: the scheduler
+   * starts the implementation installed at that moment, under the lifecycle
+   * lock, never a path captured when the schedule was built. Absent: the
+   * runtime refuses the launch, since it requires a launch authority.
+   */
+  admitLaunch?: AdmitSchedulerLaunch | null;
   /**
    * When provided, managed-connector scheduled runs are routed through
    * `controller.runNow` (which acquires the neko browser-surface lease with

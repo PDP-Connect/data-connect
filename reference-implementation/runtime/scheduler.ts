@@ -45,6 +45,7 @@ import { isTerminalGrantFailure, type TerminalReason } from "./scheduler-retry-c
 // type surface (e.g. `controller.ts` imports `RunRecord` from here).
 
 import type {
+  AdmitSchedulerLaunch,
   ConnectorError,
   ConnectorSchedule,
   HasLegacySchedulerEventMarkerHandler,
@@ -382,6 +383,18 @@ import { defaultReadinessChecker } from "./scheduler-readiness.ts";
 // ─── createScheduler ────────────────────────────────────────────────────────
 
 /**
+ * `createScheduler` for the server: `admitLaunch` is required, so a server
+ * cannot build a scheduler whose direct launches skip the install check.
+ * `SchedulerOptions` keeps it optional for tests that run scripts from temp
+ * directories; without it the runtime refuses the launch.
+ */
+export function createProductionScheduler(
+  opts: SchedulerOptions & { readonly admitLaunch: AdmitSchedulerLaunch }
+): Scheduler {
+  return createScheduler(opts);
+}
+
+/**
  * Create a scheduler that manages periodic connector runs.
  */
 export function createScheduler(opts: SchedulerOptions): Scheduler {
@@ -421,6 +434,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     registerRunCancellation,
     resolveStaticSecretRunEnv = null,
     runManagedConnectorViaController = null,
+    admitLaunch = null,
     blobUploadCredentialHooks = null,
   } = opts;
 
@@ -564,6 +578,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
   });
 
   const runExecutor = createRunExecutor({
+    admitLaunch,
     admitRunConnection,
     blobUploadCredentialHooks,
     ...(approvedEnvironmentBindings ? { approvedEnvironmentBindings } : {}),

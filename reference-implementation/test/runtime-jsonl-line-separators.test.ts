@@ -12,8 +12,8 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { runConnector } from "../runtime/index.ts";
 import { closeDb, initDb } from "../server/db.ts";
+import { runConnector } from "./helpers/run-bundled-connector.ts";
 import { makeTemporaryDbPath } from "./helpers/temp-dir.ts";
 
 // Placement writes the run's effective-authority record before spawn, so this

@@ -44,6 +44,7 @@ import type {
   RunRecord,
 } from "../runtime/scheduler-domain-types.ts";
 import { closeDb, initDb } from "../server/db.ts";
+import { bundledLaunchAdmission } from "./helpers/bundled-launch-admission.ts";
 
 const CONNECTOR_ID = "https://registry.pdpp.dev/connectors/backoff-cleared-marker";
 const CONNECTOR_INSTANCE_ID = "cin_backoff_cleared_marker";
@@ -124,6 +125,7 @@ function makeHarness(runtime: RunExecutorRuntimeState, options: HarnessOptions =
     options.onRunComplete?.(record);
   };
   const deps: RunExecutorDeps = {
+    admitLaunch: bundledLaunchAdmission,
     // The runtime fails closed without an admitted run connection; admit the
     // claimed identity verbatim so the run reaches finalizeSuccessOrFailure.
     admitRunConnection: async ({ connectorId, connectorInstanceId, ownerSubjectId }) => ({
