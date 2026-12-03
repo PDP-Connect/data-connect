@@ -24,6 +24,42 @@ import { dirname, isAbsolute, join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+/** The operating-system calls a durable sync makes, so a test can stand in another platform. */
+export interface SyncIo {
+  close(fd: number): void;
+  fsync(fd: number): void;
+  open(path: string, flags: string): number;
+  platform: NodeJS.Platform;
+}
+
+const REAL_SYNC_IO: SyncIo = { close: closeSync, fsync: fsyncSync, open: openSync, platform: process.platform };
+
+/**
+ * Flush a file to disk. Windows refuses to flush a handle opened read-only, so the file is opened for update: "r+"
+ * changes nothing in the file.
+ */
+export function syncFileDurably(path: string, io: SyncIo = REAL_SYNC_IO): void {
+  const fd = io.open(path, "r+");
+  try {
+    io.fsync(fd);
+  } finally {
+    io.close(fd);
+  }
+}
+
+/** Flush a directory entry. Windows cannot open a directory like a file, and its file system journals the entry itself. */
+export function syncDirectoryDurably(path: string, io: SyncIo = REAL_SYNC_IO): void {
+  if (io.platform === "win32") {
+    return;
+  }
+  const fd = io.open(path, "r");
+  try {
+    io.fsync(fd);
+  } finally {
+    io.close(fd);
+  }
+}
+
 const SQLITE_HEADER = "SQLite format 3\u0000";
 const MAX_LEGACY_ENTRIES_PER_ROOT = 64;
 const LEGACY_SQLITE_FILE_PATTERN = /(?:\.sqlite|\.db|\.json)$/;
@@ -624,7 +660,7 @@ function migrateLegacyStore(
       "canonical_exists"
     ) {
       // An earlier crashed attempt may have left this source fenced.
-      liftRetirementFence(legacyPath, sourceInstanceId);
+      liftFenceOrWarn(legacyPath, sourceInstanceId);
       return abandonMigrationForExistingCanonical(legacyPath, canonicalPath, sourceInstanceId, temporaryPath, lock);
     }
     fenced = true;
@@ -634,12 +670,7 @@ function migrateLegacyStore(
       rmSync(priorSnapshot, { force: true });
     }
 
-    const snapshotFd = openSync(temporaryPath, "r");
-    try {
-      fsyncSync(snapshotFd);
-    } finally {
-      closeSync(snapshotFd);
-    }
+    syncFileDurably(temporaryPath);
 
     afterRetirementFence?.();
     if (installSnapshot(temporaryPath, canonicalPath, sourceInstanceId, legacyPath, beforeSnapshotPublish) === "canonical_exists") {
@@ -689,6 +720,11 @@ function abandonMigrationForExistingCanonical(
   lock: MigrationLock
 ): string {
   rmSync(temporaryPath, { force: true });
+  // The same check as for a canonical file found before the migration started: an empty one is no authority while
+  // the legacy file still holds this source's rows.
+  if (!containsSourceRows(canonicalPath, sourceInstanceId)) {
+    throw ambiguousLegacyState(canonicalPath, [legacyPath], sourceInstanceId);
+  }
   releaseMigrationLock(lock);
   warnLegacyQueuePending({
     canonicalPath,
@@ -793,6 +829,9 @@ function reconcileLegacyWrites(
       DROP TRIGGER IF EXISTS migrated.pdpp_retire_supersession_insert;
       DROP TRIGGER IF EXISTS migrated.pdpp_retire_supersession_update;
       DROP TRIGGER IF EXISTS migrated.pdpp_retire_supersession_delete;
+      DROP TRIGGER IF EXISTS migrated.pdpp_retire_observed_insert;
+      DROP TRIGGER IF EXISTS migrated.pdpp_retire_observed_update;
+      DROP TRIGGER IF EXISTS migrated.pdpp_retire_observed_delete;
       DROP TABLE IF EXISTS migrated.pdpp_legacy_retirements;
     `);
     // The snapshot was taken before this write lock. A row the legacy worker
@@ -824,6 +863,7 @@ function reconcileLegacyWrites(
         acknowledged_at = excluded.acknowledged_at, created_at = excluded.created_at,
         updated_at = excluded.updated_at;
     `);
+    requireCarriedTablesInSnapshot(source);
     const hasObservedStreamTable = source
       .prepare(
         "SELECT 1 AS present FROM migrated.sqlite_master WHERE type = 'table' AND name = 'local_device_observed_stream'"
@@ -853,6 +893,26 @@ function reconcileLegacyWrites(
     throw error;
   } finally {
     source?.close();
+  }
+}
+
+/**
+ * The fence covers every carried table the locked legacy file has, so each of them must also exist in the snapshot, or
+ * its rows would be fenced and never carried. A collector that predates the snapshot can create a table after it. Stop
+ * before the fence commits: the snapshot is discarded, the legacy file stays writable, and the next start takes a
+ * new snapshot.
+ */
+function requireCarriedTablesInSnapshot(source: DatabaseSync): void {
+  const present = (schema: "main" | "migrated", table: string): boolean =>
+    Boolean(source.prepare(`SELECT 1 AS present FROM ${schema}.sqlite_master WHERE type = 'table' AND name = ?`).get(table));
+  for (const table of [
+    "local_device_observed_stream",
+    "local_device_terminal_coverage_receipts",
+    "local_device_terminal_commit_supersessions",
+  ]) {
+    if (present("main", table) && !present("migrated", table)) {
+      throw new Error(`the legacy queue gained table ${table} after the snapshot was taken`);
+    }
   }
 }
 
@@ -893,7 +953,12 @@ function carryPerSourceTables(source: DatabaseSync, sourceLiteral: string): void
   const supersessions = "local_device_terminal_commit_supersessions";
   const supersessionColumns = shared(supersessions);
   if (supersessionColumns) {
+    // The legacy file is the authority: drop what the snapshot holds for this source's commits, as for receipts.
     source.exec(`
+      DELETE FROM migrated.${supersessions}
+       WHERE retired_terminal_commit_id IN (
+         SELECT id FROM migrated.local_device_outbox WHERE source_instance_id = ${sourceLiteral}
+       );
       INSERT OR IGNORE INTO migrated.${supersessions} (${supersessionColumns})
       SELECT ${supersessionColumns} FROM main.${supersessions}
        WHERE retired_terminal_commit_id IN (
@@ -1118,7 +1183,7 @@ function installSnapshot(
     // The canonical file appeared after this migration's fence committed.
     // Lift the fence so the legacy writer is not stranded behind a snapshot
     // that is being discarded.
-    liftRetirementFence(legacyPath, sourceInstanceId);
+    liftFenceOrWarn(legacyPath, sourceInstanceId);
     return "canonical_exists";
   }
   beforeSnapshotPublish?.();
@@ -1130,26 +1195,31 @@ function installSnapshot(
     if (!isAlreadyExistsError(error)) {
       throw error;
     }
-    liftRetirementFence(legacyPath, sourceInstanceId);
+    liftFenceOrWarn(legacyPath, sourceInstanceId);
     return "canonical_exists";
   }
   unlinkSync(temporaryPath);
   if (process.platform !== "win32") {
     chmodSync(canonicalPath, 0o600);
   }
-  const canonicalFd = openSync(canonicalPath, "r");
-  try {
-    fsyncSync(canonicalFd);
-  } finally {
-    closeSync(canonicalFd);
-  }
-  const directoryFd = openSync(dirname(canonicalPath), "r");
-  try {
-    fsyncSync(directoryFd);
-  } finally {
-    closeSync(directoryFd);
-  }
+  syncFileDurably(canonicalPath);
+  syncDirectoryDurably(dirname(canonicalPath));
   return "installed";
+}
+
+/**
+ * An authoritative canonical queue exists, so a fence that cannot be lifted must not stop the run: the canonical queue
+ * works, and only the legacy file stays refused. Say so, and say where the fence is.
+ */
+function liftFenceOrWarn(legacyPath: string, sourceInstanceId: string): void {
+  try {
+    liftRetirementFence(legacyPath, sourceInstanceId);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    process.stderr.write(
+      `warning: could not lift the retirement fence on ${legacyPath} for source '${sourceInstanceId}' (${reason}). The canonical queue is in use; the legacy queue stays refused until the fence is lifted.\n`
+    );
+  }
 }
 
 /** Remove this source's retirement row; drop the triggers only when no other source remains retired. */
@@ -1179,6 +1249,9 @@ function liftRetirementFence(legacyPath: string, sourceInstanceId: string): void
           DROP TRIGGER IF EXISTS pdpp_retire_supersession_insert;
           DROP TRIGGER IF EXISTS pdpp_retire_supersession_update;
           DROP TRIGGER IF EXISTS pdpp_retire_supersession_delete;
+          DROP TRIGGER IF EXISTS pdpp_retire_observed_insert;
+          DROP TRIGGER IF EXISTS pdpp_retire_observed_update;
+          DROP TRIGGER IF EXISTS pdpp_retire_observed_delete;
         `);
       }
       db.exec("COMMIT");
@@ -1247,7 +1320,7 @@ const FENCE_REFUSAL = "legacy collector state retired; use canonical path";
  * Every table the reconcile carries to the canonical queue also refuses writes once the fence commits, or the carry
  * and the fence would disagree about which file is authoritative. A table the legacy file lacks has nothing to fence.
  *
- * - Receipts are keyed by source.
+ * - Receipts and the observed-stream index are keyed by source.
  * - Supersessions carry no source column: the source is that of the outbox row they retire. A retire of a commit this
  *   file no longer holds names no source and is not refused; it has nothing to carry either.
  */
@@ -1268,6 +1341,14 @@ function fenceCarriedTables(source: DatabaseSync): void {
       ${trigger("pdpp_retire_receipt_insert", "INSERT", table, retiredSource("NEW.source_instance_id"))}
       ${trigger("pdpp_retire_receipt_update", "UPDATE", table, `${retiredSource("OLD.source_instance_id")} UNION ALL ${retiredSource("NEW.source_instance_id")}`)}
       ${trigger("pdpp_retire_receipt_delete", "DELETE", table, retiredSource("OLD.source_instance_id"))}
+    `);
+  }
+  if (hasTable("local_device_observed_stream")) {
+    const table = "local_device_observed_stream";
+    source.exec(`
+      ${trigger("pdpp_retire_observed_insert", "INSERT", table, retiredSource("NEW.source_instance_id"))}
+      ${trigger("pdpp_retire_observed_update", "UPDATE", table, `${retiredSource("OLD.source_instance_id")} UNION ALL ${retiredSource("NEW.source_instance_id")}`)}
+      ${trigger("pdpp_retire_observed_delete", "DELETE", table, retiredSource("OLD.source_instance_id"))}
     `);
   }
   if (hasTable("local_device_terminal_commit_supersessions")) {

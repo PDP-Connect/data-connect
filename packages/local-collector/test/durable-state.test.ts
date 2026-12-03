@@ -34,6 +34,8 @@ import {
   MigrationLockHeldError,
   releaseMigrationLock,
   resolveCollectorQueuePath,
+  syncDirectoryDurably,
+  syncFileDurably,
 } from "../src/durable-state.ts";
 import { LocalDeviceOutbox } from "../src/runner.ts";
 
@@ -1907,6 +1909,206 @@ test("a failure before the fence commits still removes the snapshot", () => {
       "no row names the snapshot, so it is removed"
     );
     seedOutbox(legacyPath, SOURCE_A, "legacy-still-writable");
+  });
+});
+
+function fakeSyncIo(platform: NodeJS.Platform) {
+  const calls: string[] = [];
+  return {
+    calls,
+    io: {
+      close: (fd: number) => calls.push(`close ${fd}`),
+      fsync: (fd: number) => calls.push(`fsync ${fd}`),
+      open: (path: string, flags: string) => {
+        calls.push(`open ${path} ${flags}`);
+        return 7;
+      },
+      platform,
+    },
+  };
+}
+
+test("a file is synced through a writable handle, and a directory only where the platform allows it", () => {
+  // Windows refuses to flush a handle opened read-only and cannot open a directory like a file.
+  const win = fakeSyncIo("win32");
+  syncFileDurably("C:\\state\\queue.sqlite", win.io);
+  syncDirectoryDurably("C:\\state", win.io);
+  assert.deepEqual(win.calls, ["open C:\\state\\queue.sqlite r+", "fsync 7", "close 7"]);
+
+  const posix = fakeSyncIo("linux");
+  syncFileDurably("/state/queue.sqlite", posix.io);
+  syncDirectoryDurably("/state", posix.io);
+  assert.deepEqual(posix.calls, [
+    "open /state/queue.sqlite r+",
+    "fsync 7",
+    "close 7",
+    "open /state r",
+    "fsync 7",
+    "close 7",
+  ]);
+
+  // The handle is closed when the sync fails.
+  const failing = fakeSyncIo("linux");
+  failing.io.fsync = () => {
+    throw new Error("EIO");
+  };
+  assert.throws(() => syncFileDurably("/state/queue.sqlite", failing.io), /EIO/);
+  assert.equal(failing.calls.at(-1), "close 7");
+});
+
+function dropTerminalTables(path: string): void {
+  const db = new DatabaseSync(path);
+  db.exec("DROP TABLE local_device_terminal_coverage_receipts; DROP TABLE local_device_terminal_commit_supersessions;");
+  db.close();
+}
+
+test("once the retirement fence commits, the legacy file refuses writes to the observed-stream index for that source", () => {
+  withTempRoot("pdpp-durable-state-fence-observed-", (root) => {
+    const stateRoot = join(root, "user-state");
+    const installRoot = join(root, "npx-temp-package");
+    const legacyPath = packageLegacyPath(installRoot, "collector-runner-queue.sqlite");
+    const canonicalPath = canonicalCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot });
+    seedOutbox(legacyPath, SOURCE_A, "legacy-a");
+    seedOutbox(legacyPath, SOURCE_B, "legacy-b");
+    const base = { connectorId: "claude-code", moduleUrl: modulePath(installRoot), sourceInstanceId: SOURCE_A, stateRoot };
+    const write = (sql: string, ...values: string[]) => {
+      const db = new DatabaseSync(legacyPath);
+      try {
+        db.exec("PRAGMA busy_timeout = 5000");
+        db.prepare(sql).run(...values);
+      } finally {
+        db.close();
+      }
+    };
+    const insert = (source: string) =>
+      write("INSERT OR REPLACE INTO local_device_observed_stream (outbox_id, source_instance_id, stream) VALUES ('x', ?, 's')", source);
+    assert.throws(() =>
+      resolveCollectorQueuePath({ ...base, afterRetirementFence: () => { throw new Error("simulated crash after durable retirement"); } })
+    );
+    assert.throws(() => insert(SOURCE_A), /retired/, "an insert is refused");
+    insert(SOURCE_B);
+    captureStderr(() => resolveCollectorQueuePath({ ...base, beforeMigrationReconcile: () => seedOutbox(canonicalPath, SOURCE_A, "canonical-winner") }));
+    insert(SOURCE_A);
+  });
+});
+
+test("an empty canonical queue that wins the race is refused like one found before the check, and both files stay", () => {
+  withTempRoot("pdpp-durable-state-empty-winner-", (root) => {
+    const stateRoot = join(root, "user-state");
+    const installRoot = join(root, "npx-temp-package");
+    const legacyPath = packageLegacyPath(installRoot, "collector-runner-queue.sqlite");
+    const canonicalPath = canonicalCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot });
+    seedOutbox(legacyPath, SOURCE_A, "legacy-pending");
+    let expectedLegacyRows = 1;
+    for (const hook of ["beforeMigrationReconcile", "beforeSnapshotPublish"] as const) {
+      rmSync(canonicalPath, { force: true });
+      const outcome = (() => {
+        try {
+          captureStderr(() =>
+            resolveCollectorQueuePath({
+              connectorId: "claude-code",
+              moduleUrl: modulePath(installRoot),
+              sourceInstanceId: SOURCE_A,
+              stateRoot,
+              // Another process creates an initialised but empty queue.
+              [hook]: () => new LocalDeviceOutbox({ path: canonicalPath }).close(),
+            })
+          );
+          return "accepted";
+        } catch (error) {
+          return error instanceof CollectorStateResolutionError ? error.code : "other";
+        }
+      })();
+      assert.equal(outcome, "legacy_state_ambiguous", `${hook}: the empty winner is refused`);
+      assert.equal(existsSync(canonicalPath), true, "the canonical file stays");
+      assert.equal(sourceSummary(legacyPath, SOURCE_A), expectedLegacyRows, "the legacy rows stay");
+      seedOutbox(legacyPath, SOURCE_A, `legacy-writable-after-${hook}`);
+      expectedLegacyRows += 1;
+    }
+  });
+});
+
+test("a carried table that the live legacy file has and the snapshot lacks stops the migration before it retires anything", () => {
+  withTempRoot("pdpp-durable-state-new-table-", (root) => {
+    const stateRoot = join(root, "user-state");
+    const installRoot = join(root, "npx-temp-package");
+    const legacyPath = packageLegacyPath(installRoot, "collector-runner-queue.sqlite");
+    const canonicalPath = canonicalCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot });
+    seedOutbox(legacyPath, SOURCE_A, "legacy-pending");
+    dropTerminalTables(legacyPath);
+    const base = { connectorId: "claude-code", moduleUrl: modulePath(installRoot), sourceInstanceId: SOURCE_A, stateRoot };
+    // Between the snapshot and the lock, an older collector opens the file and creates the tables.
+    assert.throws(
+      () => resolveCollectorQueuePath({ ...base, beforeMigrationReconcile: () => seedOutbox(legacyPath, SOURCE_A, "opened-by-older-collector") }),
+      (error: unknown) =>
+        error instanceof CollectorStateResolutionError &&
+        /gained table local_device_terminal_coverage_receipts/.test(String((error.cause as Error | undefined)?.message))
+    );
+    assert.equal(existsSync(canonicalPath), false);
+    seedOutbox(legacyPath, SOURCE_A, "still-writable");
+    assert.equal(
+      readdirSync(dirname(canonicalPath)).some((name) => name.endsWith(".tmp")),
+      false,
+      "no retirement row names the snapshot, so it is removed"
+    );
+    // The next start takes a new snapshot that has the tables, and finishes.
+    assert.equal(resolveCollectorQueuePath(base), canonicalPath);
+    assert.equal(sourceSummary(canonicalPath, SOURCE_A), 3);
+  });
+});
+
+test("a supersession the legacy collector removed after the snapshot is not resurrected in the canonical queue", () => {
+  withTempRoot("pdpp-durable-state-supersession-prune-", (root) => {
+    const stateRoot = join(root, "user-state");
+    const installRoot = join(root, "npx-temp-package");
+    const legacyPath = packageLegacyPath(installRoot, "collector-runner-queue.sqlite");
+    const canonicalPath = canonicalCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot });
+    seedTerminalState(legacyPath, SOURCE_A);
+    assert.equal(retireIn(legacyPath, SOURCE_A), 1);
+    resolveCollectorQueuePath({
+      connectorId: "claude-code",
+      moduleUrl: modulePath(installRoot),
+      sourceInstanceId: SOURCE_A,
+      stateRoot,
+      beforeMigrationReconcile: () => {
+        const db = new DatabaseSync(legacyPath);
+        db.exec("DELETE FROM local_device_terminal_commit_supersessions");
+        db.close();
+      },
+    });
+    const canonical = new LocalDeviceOutbox({ path: canonicalPath });
+    try {
+      assert.equal(canonical.isTerminalCommitSuperseded(`${SOURCE_A}-rejected`), false);
+    } finally {
+      canonical.close();
+    }
+  });
+});
+
+test("when the fence cannot be lifted beside an authoritative canonical queue, the run warns and continues", { skip: process.platform === "win32" || process.getuid?.() === 0 }, () => {
+  withTempRoot("pdpp-durable-state-lift-fails-", (root) => {
+    const stateRoot = join(root, "user-state");
+    const installRoot = join(root, "npx-temp-package");
+    const legacyPath = packageLegacyPath(installRoot, "collector-runner-queue.sqlite");
+    const canonicalPath = canonicalCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot });
+    seedOutbox(legacyPath, SOURCE_A, "legacy-pending");
+    const { result: resolved, stderr } = captureStderr(() =>
+      resolveCollectorQueuePath({
+        connectorId: "claude-code",
+        moduleUrl: modulePath(installRoot),
+        sourceInstanceId: SOURCE_A,
+        stateRoot,
+        beforeSnapshotPublish: () => {
+          seedOutbox(canonicalPath, SOURCE_A, "canonical-winner");
+          // The legacy file can no longer be opened for writing, so the fence cannot be lifted.
+          chmodSync(legacyPath, 0o444);
+        },
+      })
+    );
+    chmodSync(legacyPath, 0o644);
+    assert.equal(resolved, canonicalPath);
+    assert.match(stderr, /could not lift the retirement fence/);
+    assert.ok(stderr.includes(legacyPath));
   });
 });
 
