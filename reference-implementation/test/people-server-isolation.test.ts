@@ -304,6 +304,8 @@ const publicRsRoutes: Record<string, string> = {
   "RS GET /": "public landing and discovery",
   "RS GET /.well-known/oauth-protected-resource": "public OAuth discovery",
   "RS GET /.well-known/oauth-protected-resource/mcp": "public OAuth discovery",
+  "RS GET /__pdpp/fonts/InterVariable-Italic.d6f1f6a172d9e588.ttf": "public static font",
+  "RS GET /__pdpp/fonts/InterVariable.4989b125924991b9.ttf": "public static font",
   "RS GET /__pdpp/hosted-ui.css": "public landing stylesheet",
   "RS POST /_ref/source-webhooks/:sourceId": "webhooks authenticate with a signature, not a bearer",
 };

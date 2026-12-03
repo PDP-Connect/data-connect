@@ -5674,7 +5674,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
     getOwnerSubjectId,
     getPendingApprovalDetail: (approvalId: string, subjectId: string) =>
       getPendingApprovalDetail(approvalId, subjectId, "single-person"),
-    getConsentRequestOutcome: (approvalId: string) => getConsentRequestOutcome(approvalId),
+    getConsentRequestOutcome: (approvalId: string, subjectId: string) =>
+      getConsentRequestOutcome(approvalId, subjectId, "single-person"),
     handleError,
     listActiveTokensForOwnerClient: (clientId: string, subjectId: string) =>
       listActiveTokensForOwnerClient(clientId, subjectId),

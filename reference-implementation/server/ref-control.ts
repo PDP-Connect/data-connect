@@ -115,7 +115,6 @@ import {
   getPersonalPendingConsent,
   getConnectorManifest,
   getPendingConsent,
-  getPendingConsentRowByApprovalId,
   getRegisteredClient,
   readPendingConsentRequest,
 } from "./auth.ts";
@@ -10023,14 +10022,14 @@ export async function getPendingApprovalDetail(approvalId: string, subjectId: st
   return buildOwnerDeviceApprovalDetail(await getPersonalOwnerDeviceAuthorization({ approvalId }, subjectId));
 }
 
-export async function getConsentRequestOutcome(approvalId: string): Promise<{
+export async function getConsentRequestOutcome(approvalId: string, subjectId: string, allowUnbound: boolean | "single-person"): Promise<{
   state: "waiting" | "approved" | "refused" | "expired";
   name: string | null;
   address: string | null;
   clientId: string | null;
   refusedByOwner?: true;
 } | null> {
-  const row = await getPendingConsentRowByApprovalId(approvalId);
+  const row = await getPersonalPendingConsent({ approvalId }, subjectId, { allowUnbound });
   if (!row) return null;
   const request = readPendingConsentRequest(row.params_json) as ConsentRequestEnvelope | null;
   const clientId = request?.client?.client_id;

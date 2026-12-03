@@ -77,11 +77,14 @@ export interface IsolationRow {
 
 /** A family owns fixture selection, not a copy of the manifest's route list. */
 const FAMILIES = [
+  "/_ref/app-access",
+  "/_ref/app-history",
   "/_ref/cimd-client-documents",
   "/_ref/clients",
   "/_ref/approvals",
   "/_ref/connections",
   "/_ref/connector-instances",
+  "/_ref/connector-manifests",
   "/_ref/connectors",
   "/_ref/dataset",
   "/_ref/device-exporters",
@@ -99,6 +102,7 @@ const FAMILIES = [
   "/_ref/runs",
   "/_ref/schedules",
   "/_ref/search",
+  "/_ref/sync-history",
   "/_ref/traces",
   "/_ref/web-push",
   "/_ref/collection-profile",
@@ -570,6 +574,13 @@ async function proveOwnControl(
     if ((count(mine) ?? 0) > 0 && count(absent) === 0) {
       return "counted-own-records";
     }
+  }
+  if (
+    key === "AS GET /_ref/approvals/:approvalId/outcome" &&
+    absent?.status === 404 &&
+    ownRequest.selectors.includes(own.ids.approvalId ?? "")
+  ) {
+    return "bodyless-selected-id";
   }
   if (mine.text.length > 0 || absent === null || absent.status === mine.status) {
     return null;

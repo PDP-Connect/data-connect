@@ -156,11 +156,10 @@
 		},
 		"AS GET /_ref/approvals/:approvalId/outcome": {
 			"class": "person",
-			"evidence": "read",
-			"note": "getConsentRequestOutcome(approvalId) takes no subject, so any signed-in person can read another's outcome by id (cause 2).",
-			"result": "known_red",
-			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"evidence": "isolation",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
 		},
 		"AS GET /_ref/cimd-client-documents": {
 			"class": "person",

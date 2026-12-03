@@ -6,6 +6,7 @@ import { closeDb, getDb, initDb } from "../server/db.ts";
 import { getConsentRequestOutcome } from "../server/ref-control.ts";
 import { mountRefApprovals } from "../server/routes/ref-admin.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
+import { mintReadAuthority } from "./helpers/people/read-authority.ts";
 
 test("outcome reads each persisted state and exposes only its allowlist", async () => {
   initDb(":memory:");
@@ -19,10 +20,10 @@ test("outcome reads each persisted state and exposes only its allowlist", async 
       ["expired", "expired", "2099-01-01T00:00:00.000Z", "expired"],
     ] as const) {
       insert.run(`device-${id}`, `user-${id}`, "{}", status, "2026-01-01T00:00:00.000Z", expiry, id);
-      const result = await getConsentRequestOutcome(id);
+      const result = await getConsentRequestOutcome(id, "owner_local", true);
       assert.deepEqual(result, { state: expected, name: null, address: null, clientId: null });
     }
-    assert.equal(await getConsentRequestOutcome("unknown"), null);
+    assert.equal(await getConsentRequestOutcome("unknown", "owner_local", true), null);
   } finally { closeDb(); }
 });
 
@@ -30,14 +31,14 @@ test("outcome route enforces its owner middleware and uses one not-found respons
   const routes = new Map<string, unknown[]>();
   const app = { get: (path: string, ...args: unknown[]) => { routes.set(path, args); return app; } };
   const owner = (req: { owner?: boolean }, res: { status: number }, next: () => void) => { if (req.owner) next(); else res.status = 401; };
-  const ctx = { requireOwnerSession: owner, getConsentRequestOutcome: async () => null, pdppError: (res: { status: number; body: unknown }, status: number, code: string, message: string) => { res.status = status; res.body = { code, message }; } };
+  const ctx = { requireOwnerSession: owner, requireReadAuthority: owner, getConsentRequestOutcome: async () => null, pdppError: (res: { status: number; body: unknown }, status: number, code: string, message: string) => { res.status = status; res.body = { code, message }; } };
   mountRefApprovals(app as never, ctx as never);
-  const [middleware, handler] = routes.get("/_ref/approvals/:approvalId/outcome") as [(...args: any[]) => void, (...args: any[]) => Promise<void>];
+  const [middleware, , handler] = routes.get("/_ref/approvals/:approvalId/outcome") as [(...args: any[]) => void, unknown, (...args: any[]) => Promise<void>];
   const denied = { status: 200, body: null }; let called = false;
   middleware({}, denied, () => { called = true; });
   assert.equal(denied.status, 401); assert.equal(called, false);
   const missing = { status: 200, body: null };
-  await handler({ params: { approvalId: "unknown" } }, missing);
+  await handler({ params: { approvalId: "unknown" }, readAuthority: await mintReadAuthority("person_session", "owner_local") }, missing);
   assert.deepEqual(missing, { status: 404, body: { code: "not_found", message: "Request not found" } });
 });
 
