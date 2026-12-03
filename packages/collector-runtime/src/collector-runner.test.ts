@@ -6,6 +6,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { after as afterTest, test } from "node:test";
 
 import { buildAgentVersion } from "./collector-build-info.ts";
@@ -4586,7 +4587,7 @@ function fileWalkRun(input: {
     deviceId: "device-1",
     deviceToken: "device-token",
     executionRoot: TEST_EXECUTION_ROOT,
-    outboxPolicy: { maxEnqueuedBatchesPerRun: 2 },
+    outboxPolicy: { maxEnqueuedBatchesPerRun: 2, retryBackoffMs: 0 },
     queuePath: input.queuePath,
     runId: input.runId,
     sourceInstanceId: "src-file-walk",
@@ -4599,6 +4600,8 @@ function ingestedKeys(harness: CollectorHarness): string[] {
   );
 }
 
+const WALK_DIGEST = `sha256:${"a".repeat(64)}`;
+
 test("a scan larger than the per-run budget resumes from its last cursor and publishes only when it finishes", async () => {
   // Five files, two records each, a budget of two batches (one file per batch):
   // three syncs. The cursors a stopped sync saw stay private to the collector;
@@ -4608,12 +4611,12 @@ test("a scan larger than the per-run budget resumes from its last cursor and pub
     const queuePath = await tempQueuePath();
     const fixture = await writeFileWalkingConnector(5);
 
-    const first = await fileWalkRun({ baseUrl: harness.url, fixture, queuePath, runId: "walk-1" });
+    const first = await fileWalkRun({ artifactDigest: WALK_DIGEST, baseUrl: harness.url, fixture, queuePath, runId: "walk-1" });
     assert.equal(first.scanBudgetExceeded, true);
     assert.equal(first.flushedState, null);
     assert.deepEqual(ingestedKeys(harness), ["f0-0", "f0-1", "f1-0", "f1-1"]);
 
-    const second = await fileWalkRun({ baseUrl: harness.url, fixture, queuePath, runId: "walk-2" });
+    const second = await fileWalkRun({ artifactDigest: WALK_DIGEST, baseUrl: harness.url, fixture, queuePath, runId: "walk-2" });
     assert.equal(second.skippedScanForBacklog, false, "the stopped scan is resumed, not skipped");
     assert.equal(second.scanBudgetExceeded, true);
     assert.equal(second.flushedState, null);
@@ -4624,7 +4627,7 @@ test("a scan larger than the per-run budget resumes from its last cursor and pub
       "a half-finished scan publishes no state"
     );
 
-    const third = await fileWalkRun({ baseUrl: harness.url, fixture, queuePath, runId: "walk-3" });
+    const third = await fileWalkRun({ artifactDigest: WALK_DIGEST, baseUrl: harness.url, fixture, queuePath, runId: "walk-3" });
     assert.equal(third.scanBudgetExceeded, false);
     assert.equal(third.done?.status, "succeeded");
     // The last sync published the cursors of the earlier ones with its own: the
@@ -4640,7 +4643,7 @@ test("a scan larger than the per-run budget resumes from its last cursor and pub
 
     // The finished scan cleared its saved position: the next sync starts from the
     // published cursor, not from a stale private one.
-    const fourth = await fileWalkRun({ baseUrl: harness.url, fixture, queuePath, runId: "walk-4" });
+    const fourth = await fileWalkRun({ artifactDigest: WALK_DIGEST, baseUrl: harness.url, fixture, queuePath, runId: "walk-4" });
     assert.equal(fourth.recordsQueued, 0);
     assert.equal(fourth.done?.status, "succeeded");
   } finally {
@@ -4654,99 +4657,33 @@ test("a saved scan position is dropped when the connector the next sync runs is 
     const queuePath = await tempQueuePath();
     const fixture = await writeFileWalkingConnector(5);
 
-    await fileWalkRun({ baseUrl: harness.url, fixture, queuePath, runId: "walk-a" });
+    await fileWalkRun({ artifactDigest: WALK_DIGEST, baseUrl: harness.url, fixture, queuePath, runId: "walk-a" });
     assert.deepEqual(ingestedKeys(harness), ["f0-0", "f0-1", "f1-0", "f1-1"]);
 
     // A different command line stands for an updated connector: its cursors may
     // mean something else, so it starts over rather than from the old position.
-    await fileWalkRun({ args: [fixture, "--updated"], baseUrl: harness.url, fixture, queuePath, runId: "walk-b" });
+    await fileWalkRun({ args: [fixture, "--updated"], artifactDigest: WALK_DIGEST, baseUrl: harness.url, fixture, queuePath, runId: "walk-b" });
     assert.deepEqual(ingestedKeys(harness).slice(4), ["f0-0", "f0-1", "f1-0", "f1-1"]);
   } finally {
     await harness.close();
   }
 });
 
-/** Rewrite a connector script in place, as an update to a local connector does. */
-async function updateFixtureInPlace(fixture: string): Promise<void> {
-  await writeFile(fixture, `${await readFile(fixture, "utf8")}// updated\n`);
-}
-
-test("a connector script changed in place between syncs starts the scan over instead of resuming", async () => {
+test("a local script with no release digest never resumes, and the run says why", async () => {
   const harness = await startCollectorHarness({ priorState: {} });
   try {
     const queuePath = await tempQueuePath();
     const fixture = await writeFileWalkingConnector(5);
 
-    await fileWalkRun({ baseUrl: harness.url, fixture, queuePath, runId: "walk-a" });
-    assert.deepEqual(ingestedKeys(harness), ["f0-0", "f0-1", "f1-0", "f1-1"]);
-
-    // Same command line, no artifact digest, same state: only the file changed.
-    await updateFixtureInPlace(fixture);
-    const second = await fileWalkRun({ baseUrl: harness.url, fixture, queuePath, runId: "walk-b" });
-    assert.equal(second.flushedState, null);
-    assert.deepEqual(
-      ingestedKeys(harness).slice(4),
-      ["f0-0", "f0-1", "f1-0", "f1-1"],
-      "the updated script scans from the start; the old position is not applied to it"
-    );
-  } finally {
-    await harness.close();
-  }
-});
-
-test("an unchanged connector script with no artifact digest resumes, and a matching digest resumes across an in-place change", async () => {
-  const harness = await startCollectorHarness({ priorState: {} });
-  try {
-    const queuePath = await tempQueuePath();
-    const fixture = await writeFileWalkingConnector(5);
-    await fileWalkRun({ baseUrl: harness.url, fixture, queuePath, runId: "walk-a" });
-    await fileWalkRun({ baseUrl: harness.url, fixture, queuePath, runId: "walk-b" });
-    assert.deepEqual(ingestedKeys(harness).slice(4), ["f2-0", "f2-1", "f3-0", "f3-1"], "same file: resumed");
-
-    const digestQueue = await tempQueuePath();
-    const digestFixture = await writeFileWalkingConnector(5);
-    const artifactDigest = `sha256:${"a".repeat(64)}`;
-    const before = ingestedKeys(harness).length;
-    await fileWalkRun({
-      artifactDigest,
-      baseUrl: harness.url,
-      fixture: digestFixture,
-      queuePath: digestQueue,
-      runId: "d-a",
-    });
-    await updateFixtureInPlace(digestFixture);
-    await fileWalkRun({
-      artifactDigest,
-      baseUrl: harness.url,
-      fixture: digestFixture,
-      queuePath: digestQueue,
-      runId: "d-b",
-    });
-    assert.deepEqual(
-      ingestedKeys(harness).slice(before + 4),
-      ["f2-0", "f2-1", "f3-0", "f3-1"],
-      "the release identity is the digest, so the same digest resumes"
-    );
-  } finally {
-    await harness.close();
-  }
-});
-
-test("a connector with no file to identify never resumes, and the run says why", async () => {
-  const harness = await startCollectorHarness({ priorState: {} });
-  try {
-    const queuePath = await tempQueuePath();
-    const fixture = await writeFileWalkingConnector(5);
-    // The code is on the command line: nothing on disk can say which version ran.
-    const args = ["-e", await readFile(fixture, "utf8")];
-
-    const first = await fileWalkRun({ args, baseUrl: harness.url, fixture, queuePath, runId: "walk-a" });
+    const first = await fileWalkRun({ baseUrl: harness.url, fixture, queuePath, runId: "walk-a" });
     assert.equal(first.scanBudgetExceeded, true);
-    await fileWalkRun({ args, baseUrl: harness.url, fixture, queuePath, runId: "walk-b" });
+    // Unchanged script, same command line, same state. Nothing on disk can show that
+    // the modules it imports are unchanged too, so the position is not reused.
+    await fileWalkRun({ baseUrl: harness.url, fixture, queuePath, runId: "walk-b" });
     assert.deepEqual(
       ingestedKeys(harness).slice(4),
       ["f0-0", "f0-1", "f1-0", "f1-1"],
-      "an unidentified connector starts the scan over"
+      "a connector with no digest starts the scan over"
     );
 
     const gaps = new LocalDeviceOutbox({ path: queuePath }).listByKind({
@@ -4757,6 +4694,66 @@ test("a connector with no file to identify never resumes, and the run says why",
       gaps.some((gap) => JSON.stringify(gap.payload).includes("starts the scan over")),
       "the budget gap says the next sync starts over"
     );
+  } finally {
+    await harness.close();
+  }
+});
+
+test("a saved scan position is reused only under the digest it was saved under", async () => {
+  const harness = await startCollectorHarness({ priorState: {} });
+  try {
+    const queuePath = await tempQueuePath();
+    const fixture = await writeFileWalkingConnector(5);
+
+    await fileWalkRun({ artifactDigest: WALK_DIGEST, baseUrl: harness.url, fixture, queuePath, runId: "d-a" });
+    await fileWalkRun({ artifactDigest: WALK_DIGEST, baseUrl: harness.url, fixture, queuePath, runId: "d-b" });
+    assert.deepEqual(ingestedKeys(harness).slice(4), ["f2-0", "f2-1", "f3-0", "f3-1"], "the same digest resumes");
+
+    const before = ingestedKeys(harness).length;
+    await fileWalkRun({
+      artifactDigest: `sha256:${"b".repeat(64)}`,
+      baseUrl: harness.url,
+      fixture,
+      queuePath,
+      runId: "d-c",
+    });
+    assert.deepEqual(
+      ingestedKeys(harness).slice(before),
+      ["f0-0", "f0-1", "f1-0", "f1-1"],
+      "another release starts the scan over"
+    );
+  } finally {
+    await harness.close();
+  }
+});
+
+test("a finished scan whose checkpoint could not be published leaves no position for the next sync", async () => {
+  // The state write fails, as it does when the process dies between a finished
+  // scan and its published checkpoint. The server state is then unchanged, so a
+  // position left behind would still match it and a later sync would resume from
+  // the tail of a scan that already finished.
+  const harness = await startCollectorHarness({ priorState: {}, stateWriteStatus: 500 });
+  try {
+    const queuePath = await tempQueuePath();
+    const fixture = await writeFileWalkingConnector(5);
+    const run = (runId: string) =>
+      fileWalkRun({ artifactDigest: WALK_DIGEST, baseUrl: harness.url, fixture, queuePath, runId });
+    const savedPositions = () => {
+      const db = new DatabaseSync(queuePath);
+      try {
+        return Number((db.prepare("SELECT COUNT(*) AS n FROM local_device_scan_resume").get() as { n: number }).n);
+      } finally {
+        db.close();
+      }
+    };
+
+    await run("walk-1");
+    await run("walk-2");
+    assert.equal(savedPositions(), 1, "a stopped scan saves its position");
+    const third = await run("walk-3");
+    assert.equal(third.done?.status, "succeeded", "the scan finished");
+    assert.equal(third.flushedState, null, "its checkpoint was not published");
+    assert.equal(savedPositions(), 0, "the finished scan's position is gone although its checkpoint is not published");
   } finally {
     await harness.close();
   }

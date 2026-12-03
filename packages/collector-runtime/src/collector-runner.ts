@@ -38,7 +38,6 @@ import {
   validateStreamEvidenceCounts,
 } from "@pdpp/connector-protocol";
 import { buildAgentVersion } from "./collector-build-info.ts";
-import { connectorImplementationIdentity } from "./connector-implementation-identity.ts";
 import { type BlobUploadPayload, isBlobUploadPayload, isOptionalBlobJsonPointer } from "./local-device-blob-capture.ts";
 import { type LocalDeviceBlobSpool, LocalDeviceBlobSpoolMissingError } from "./local-device-blob-spool.ts";
 import {
@@ -987,26 +986,23 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
     };
     // Cursors a budget-stopped scan left on this device. They are the scan's own
     // position, never published: the connector starts from them, and the server
-    // learns of them only from the run that finishes. They apply only to the
-    // state, scope and connector implementation they were saved against, and are
-    // neither saved nor read when that implementation cannot be identified.
-    const implementationIdentity = connectorImplementationIdentity({
-      args: config.connector.args,
-      artifactDigest: config.connector.artifactDigest,
-      executionRoot: config.executionRoot,
-    });
-    const scanResumeBasis =
-      implementationIdentity === null
-        ? null
-        : hashCanonicalJson({
-            args: config.connector.args,
-            command: config.connector.command,
-            connector_id: config.connector.connector_id,
-            implementation: implementationIdentity,
-            scope: collectorScopeFingerprint(declaredScope),
-            state: priorState,
-            streams: config.connector.streams,
-          });
+    // learns of them only from the run that finishes. A position means what the
+    // connector version that emitted it says, so it is saved and read only under
+    // a release artifact digest, which names immutable code, and only with the
+    // state, scope and command it was saved against. A connector with no digest
+    // (a local script, which can change under the same command line, including
+    // in modules it imports) neither saves nor reads one, and starts over.
+    const scanResumeBasis = config.connector.artifactDigest
+      ? hashCanonicalJson({
+          args: config.connector.args,
+          artifact_digest: config.connector.artifactDigest,
+          command: config.connector.command,
+          connector_id: config.connector.connector_id,
+          scope: collectorScopeFingerprint(declaredScope),
+          state: priorState,
+          streams: config.connector.streams,
+        })
+      : null;
     const resumeCursors =
       scanResumeBasis === null
         ? {}
@@ -1088,6 +1084,13 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
       // plain state checkpoint.
       terminalEvidence = { facts: [], version: 2 };
     }
+    if (done?.status === "succeeded") {
+      // The finished scan has used its saved position. It goes before the
+      // checkpoint is published, so a crash or a failed publish between the two
+      // costs a rescan from the published state and never leaves a position
+      // that a later sync with an unchanged state would resume from.
+      outbox.clearScanResume(config.sourceInstanceId);
+    }
     const checkpointResult = await maybeCommitCheckpoint({
       afterRecordsSummary,
       bufferedState: checkpointState,
@@ -1101,10 +1104,6 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
       terminalRunBoundary: collectorScopeFingerprint(declaredScope),
       terminalRunConnectorInstanceId: priorStateProjection.connectorInstanceId,
     });
-
-    if (done?.status === "succeeded" && durableAdmission && checkpointResult.flushedState !== null) {
-      outbox.clearScanResume(config.sourceInstanceId);
-    }
 
     // A local failure barrier is recovered only by a complete successful run
     // whose typed coverage committed. A scoped success, a corrective heartbeat,
@@ -2048,7 +2047,7 @@ function maybeRecordScanBudgetGap(input: {
     details: `enqueued ${input.enqueuedBatches} batches >= run batch limit ${input.input.policy.maxEnqueuedBatchesPerRun}; ${
       input.input.scanResumable
         ? "the next sync resumes from the saved position"
-        : "the connector version cannot be identified, so the next sync starts the scan over"
+        : "this connector has no release digest, so the next sync starts the scan over"
     }`,
     outbox: input.input.outbox,
     reason: "policy_budget",
