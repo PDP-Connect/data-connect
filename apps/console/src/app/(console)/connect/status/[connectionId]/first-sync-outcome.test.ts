@@ -314,6 +314,10 @@ test("a confirmed stop shows only records storage accepted, and remains distinct
     // biome-ignore lint/performance/noAwaitInLoops: Check each stop reason against the same rendered contract.
     assert.match(visibleText(await markup(outcome)), /1,204 records/);
   }
+  // A cancel DataConnect requested itself is a stop, but not the viewer's.
+  const bySystem = firstSyncOutcome(failed, "Amazon", { ...withOrders, failureReason: "system_cancelled" });
+  assert.equal(bySystem.title, "This sync was stopped.");
+  assert.equal(bySystem.secondary?.label, "Open records");
   const unrelated = firstSyncOutcome(failed, "Amazon", { ...noCounts, runStatus: "cancelled", failureReason: "connector_reported_cancelled" });
   assert.equal(unrelated.title, "Nothing was copied from Amazon.");
   assert.equal(unrelated.secondary, undefined);

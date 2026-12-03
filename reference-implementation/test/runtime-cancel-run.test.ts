@@ -257,7 +257,7 @@ async function runCancelScenario(
   const controller = new AbortController();
   // Abort as soon as the RS has received the flushed record: the run is past
   // START and actively collecting, exactly the motivating mid-run case.
-  ingested.then(() => controller.abort());
+  ingested.then(() => controller.abort("owner_cancelled"));
 
   let outcome: RuntimeRunConnectorResult | null = null;
   let outcomeError: unknown = null;
@@ -394,10 +394,10 @@ test("runtime owner-cancel: a raced successful DONE still returns the cancelled 
 // INTERACTION_RESPONSE. Cancellation and the scheduler timeout must settle that
 // wait instead of holding the run for the interaction's own timeout.
 for (const { abortReason, expectedStatus, expectedTerminalEvent } of [
-  { abortReason: undefined, expectedStatus: "cancelled", expectedTerminalEvent: "run.cancelled" },
+  { abortReason: "owner_cancelled", expectedStatus: "cancelled", expectedTerminalEvent: "run.cancelled" },
   { abortReason: "run_timed_out", expectedStatus: "failed", expectedTerminalEvent: "run.failed" },
 ]) {
-  test(`runtime ${abortReason ?? "owner-cancel"}: a run blocked on an INTERACTION ends without an answer`, { timeout: 10_000 }, async (t) => {
+  test(`runtime ${abortReason === "owner_cancelled" ? "owner-cancel" : abortReason}: a run blocked on an INTERACTION ends without an answer`, { timeout: 10_000 }, async (t) => {
     const controller = new AbortController();
     let releaseHandler: () => void = () => undefined;
     let outcome: Promise<unknown> | undefined;
@@ -444,7 +444,7 @@ setInterval(() => {}, 1000);
 `,
       "utf8"
     );
-    const runId = `run_cancel_blocked_interaction_${abortReason ?? "owner"}`;
+    const runId = `run_cancel_blocked_interaction_${abortReason === "owner_cancelled" ? "owner" : abortReason}`;
     // The cancellation budget is measured from the observed interaction, not
     // from server setup: freshDb, the stub write and the child spawn cannot
     // eat into it. No timer (the real-wait ratchet counts one): the elapsed

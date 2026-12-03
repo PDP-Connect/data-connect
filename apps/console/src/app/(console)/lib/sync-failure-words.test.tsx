@@ -166,6 +166,24 @@ test("Stop: the run's owner reads 'You stopped this sync.' with what was kept, a
   }
 });
 
+test("a cancel DataConnect requested never reads 'You stopped this sync.', for the run's owner or anyone else", () => {
+  for (const viewerIsRunOwner of [true, false]) {
+    const some = page({ code: "system_cancelled", status: "cancelled", trigger: "manual", accepted: 1200 }, { viewerIsRunOwner });
+    assert.equal(some.words, `${WAS_STOPPED} Copied at least 1,200 records.`);
+    assert.equal(some.action?.label, "Sync again to copy the rest.");
+    const none = page({ code: "system_cancelled", status: "cancelled", trigger: "scheduled", accepted: 0 }, { viewerIsRunOwner });
+    assert.equal(none.words, WAS_STOPPED);
+    assert.equal(none.action?.label, "Sync again");
+    for (const answer of [some, none]) {
+      assert.doesNotMatch(answer.words, /you stopped|try again|system_cancelled/i);
+      assert.notEqual(answer.action?.label, "Try again");
+    }
+  }
+  assert.equal(resolveSyncCause({ reason: "system_cancelled" }, "Northwind").sentence, WAS_STOPPED);
+  assert.equal(resolveSyncCause({ reason: "owner_cancelled" }, "Northwind", { viewerIsRunOwner: true }).sentence, YOU_STOPPED);
+  assert.equal(resolveSyncCause({ reason: "owner_cancelled" }, "Northwind").sentence, WAS_STOPPED, "no viewer context reads neutral");
+});
+
 test("Stop: anyone but the run's owner reads 'This sync was stopped.', with the same kept words and button", () => {
   for (const code of ["owner_cancelled", "owner_cancel_forced"]) {
     const other = page({ code, status: "cancelled", trigger: "manual", accepted: 1200 }, { viewerIsRunOwner: false });
@@ -239,6 +257,8 @@ const LIST_LINES: Array<[string, SyncEntry["outcome"], string]> = [
   ["connector_reported_failed", "failed", DOESNT_KNOW_WHY],
   ["owner_cancelled", "stopped", "Stopped by you."],
   ["owner_cancel_forced", "stopped", "Stopped by you."],
+  // DataConnect cancelled the run itself: the viewer did not stop it, whoever they are.
+  ["system_cancelled", "stopped", "Stopped."],
 ];
 
 test("the recent-syncs list gives each worded code its one line, never the code", () => {
@@ -277,6 +297,7 @@ test("the day line and the day's sync rows say the same things", () => {
   assert.equal(syncDaySentence(day("owner_cancelled", "stopped"), "Northwind", [], false, true), "Stopped by you.");
   assert.equal(syncDaySentence(day("owner_cancelled", "stopped"), "Northwind"), "Stopped.", "no viewer context reads neutral");
   assert.equal(syncDaySentence(day("owner_cancelled", "stopped"), "Northwind", [], false, false), "Stopped.");
+  assert.equal(syncDaySentence(day("system_cancelled", "stopped"), "Northwind"), "Stopped.");
   const rows = (code: string, outcome: SyncEntry["outcome"]) =>
     renderToStaticMarkup(
       createElement(SyncDayRows, { day: "2026-06-12", name: "Northwind", offset: 0, rows: [entry(code, outcome, "scheduled")], sources: [historySource(true)] })

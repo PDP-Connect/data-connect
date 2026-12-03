@@ -4656,10 +4656,11 @@ test("restore failure cancels the run instead of resuming against the mutated pr
         timeline.data.some((event) => event.event_type === "run.cancel_requested"),
         true
       );
-      assert.equal(
-        timeline.data.some((event) => event.event_type === "run.cancelled"),
-        true
-      );
+      // DataConnect cancelled the run itself: it is not the owner's Stop, so it must never read "You stopped this sync".
+      const cancelled = timeline.data.find((event) => event.event_type === "run.cancelled");
+      assert.ok(cancelled);
+      assert.equal(cancelled.data?.reason, "system_cancelled");
+      assert.equal(cancelled.actor_type, "runtime");
       assert.equal(
         timeline.data.some((event) => event.event_type === "run.completed"),
         false
@@ -4867,10 +4868,11 @@ test("restore failure after bearer expiry cancels instead of resuming on present
         timeline.data.some((event) => event.event_type === "run.cancel_requested"),
         true
       );
-      assert.equal(
-        timeline.data.some((event) => event.event_type === "run.cancelled"),
-        true
-      );
+      // DataConnect cancelled the run itself: it is not the owner's Stop, so it must never read "You stopped this sync".
+      const cancelled = timeline.data.find((event) => event.event_type === "run.cancelled");
+      assert.ok(cancelled);
+      assert.equal(cancelled.data?.reason, "system_cancelled");
+      assert.equal(cancelled.actor_type, "runtime");
       assert.equal(
         timeline.data.some((event) => event.event_type === "run.completed"),
         false
@@ -4902,6 +4904,12 @@ test("POST cancel waits for presentation restore after the bearer session expire
       }
       const acknowledged = await cancellation;
       assert.equal(acknowledged.status, 202);
+      // The owner pressed Stop: this one is the owner's, so the system reason is not used for it.
+      const timeline = await waitForRunTerminal(asUrl, started.run_id);
+      const cancelled = timeline.data.find((event) => event.event_type === "run.cancelled");
+      assert.ok(cancelled);
+      assert.equal(cancelled.data?.reason, "owner_cancelled");
+      assert.equal(cancelled.actor_type, "owner");
       abort.abort();
     }
   );

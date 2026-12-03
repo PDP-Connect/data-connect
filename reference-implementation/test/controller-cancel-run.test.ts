@@ -179,6 +179,7 @@ test("cancelRun aborts only the targeted run; sibling run is untouched", async (
 
   // run_a's fake observed the abort; run_b's did not.
   assert.equal(runA.aborted, true, "targeted run observed the cancel signal");
+  assert.equal(runA.signal?.reason, "owner_cancelled", "the owner's Stop names itself, as a system cancel and a timeout do");
   assert.equal(runB.aborted, false, "sibling run did NOT observe a cancel signal");
 
   // run_a settles and its active-run lock clears; run_b stays active.

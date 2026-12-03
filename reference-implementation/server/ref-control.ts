@@ -2836,7 +2836,12 @@ function hasPendingDetailGap(gaps: readonly PendingDetailGapSummary[] = []): boo
   return gaps.length > 0;
 }
 
-const OWNER_CANCEL_TERMINAL_REASONS: ReadonlySet<string> = new Set(["owner_cancel_forced", "owner_cancelled"]);
+// A cancelled run says nothing about the source, whoever stopped it: the owner's Stop, or a cancel DataConnect requested itself.
+const OWNER_CANCEL_TERMINAL_REASONS: ReadonlySet<string> = new Set([
+  "owner_cancel_forced",
+  "owner_cancelled",
+  "system_cancelled",
+]);
 
 function isOwnerCancelledRun(run: ConnectorRunSummary | null): boolean {
   const reason = run?.terminal_reason ?? run?.failure_reason ?? "";

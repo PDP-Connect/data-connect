@@ -1345,7 +1345,7 @@ test("runtime cancellation after a committed rejection response preserves the re
       assert.equal(receiptBeforeCancellation.receipt_id, responseBody.rejections[0]?.receipt_id);
       assert.equal(receiptBeforeCancellation.payload.toString("utf8"), rejectedPayloadLine);
 
-      cancellation.abort();
+      cancellation.abort("owner_cancelled");
       releaseResponse();
       const result = await runPromise;
 
@@ -1395,13 +1395,13 @@ test("runtime cancellation after a committed rejection response preserves the re
       assertOmitsPrivatePayload("cancelled spine timeline", spineEvidence, forbiddenPayloadNeedles);
     } finally {
       globalThis.fetch = nativeFetch;
-      cancellation.abort();
+      cancellation.abort("owner_cancelled");
       releaseResponse();
       cleanup();
     }
   } finally {
     globalThis.fetch = nativeFetch;
-    cancellation.abort();
+    cancellation.abort("owner_cancelled");
     releaseResponse();
     if (server) {
       await closeServer(server);

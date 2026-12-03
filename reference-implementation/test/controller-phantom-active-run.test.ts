@@ -368,6 +368,47 @@ test("watchdog emits a typed run_timed_out terminal spine event for hung run", a
   await controller.drainActiveRuns(500);
 });
 
+// The watchdog aborts the run's signal with the timeout reason, so the runtime records a timeout, not an owner cancel
+// (an untagged abort is read as the owner's cancel and records an owner-attributed `run.cancel_requested`).
+test("watchdog tags its abort as run_timed_out and records no owner cancellation", async (t) => {
+  freshDb(t);
+
+  let seenSignal: AbortSignal | undefined;
+  const hang = makeHangingImpl();
+  const controller = createController({
+    admitRunConnection: fakeAdmitRunConnection(),
+    connectorPathResolver: () => "/tmp/connector.js",
+    logger: { error: () => undefined, warn: () => undefined },
+    maxRunWallClockMs: 20,
+    runConnectorImpl: (options) => {
+      seenSignal = (options as { cancelSignal?: AbortSignal }).cancelSignal;
+      return hang.impl();
+    },
+    schedulerStore: createSchedulerStore(),
+  });
+
+  await controller.runNow(CONNECTOR_ID, {
+    connectorInstanceId: "cin_tagged_abort",
+    manifest: MANIFEST,
+    ownerToken: "owner-token",
+    runId: "run_tagged_abort",
+  });
+  await new Promise((resolve) => setTimeout(resolve, 300).unref());
+
+  assert.equal(seenSignal?.aborted, true, "the watchdog aborts the run's signal");
+  assert.equal(seenSignal?.reason, "run_timed_out", "the abort names the timeout, as the scheduler's own timeout does");
+  const events = listSpineEventsPage("run", "run_tagged_abort", { limit: 100 }).events;
+  assert.equal(
+    events.some((event) => event.actor_type === "owner" || event.event_type === "run.cancel_requested"),
+    false,
+    "no owner-attributed or cancel-requested event is recorded for a watchdog timeout"
+  );
+  assert.equal(countTerminalEvents("run_tagged_abort"), 1);
+
+  hang.release();
+  await controller.drainActiveRuns(500);
+});
+
 // ─── (e) Watchdog does NOT fire for runs that complete within budget ──────────
 
 test("watchdog does not fire for a run that completes within budget", async (t) => {

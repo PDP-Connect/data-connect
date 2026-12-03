@@ -271,7 +271,7 @@ async function runGroupReapScenario(t: TestContext, { ignoreSigterm }: { ignoreS
 
   const controller = new AbortController();
   // Abort once the run is actively collecting (record reached the RS).
-  ingested.then(() => controller.abort());
+  ingested.then(() => controller.abort("owner_cancelled"));
 
   let grandchildPid: number | null = null;
   let outcome: RuntimeRunConnectorResult | null = null;
