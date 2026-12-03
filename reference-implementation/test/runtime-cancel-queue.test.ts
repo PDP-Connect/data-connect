@@ -74,7 +74,7 @@ setInterval(() => {}, 1000);
 
 async function runCancelQueueScenario(
   t: TestContext,
-  { abortReason, ignoreSigterm, runId }: { abortReason?: string; ignoreSigterm: boolean; runId: string }
+  { abortReason = "owner_cancelled", ignoreSigterm, runId }: { abortReason?: string | null; ignoreSigterm: boolean; runId: string }
 ): Promise<{ ingestCount: number; requestCountAtCancel: number | null; result: unknown }> {
   if (!ignoreSigterm) {
     // The runtime escalates to SIGKILL on its own 250 ms timer if the child has
@@ -160,7 +160,7 @@ async function runCancelQueueScenario(
   cancellation.signal.addEventListener("abort", () => {
     requestCountAtCancel = ingestCount;
   });
-  firstIngest.then(() => cancellation.abort(abortReason));
+  firstIngest.then(() => cancellation.abort(abortReason ?? undefined));
   const result = await runConnector({
     admitRunConnection: async ({ connectorId, ownerSubjectId }) => ({
       connectorId,
@@ -224,6 +224,22 @@ for (const ignoreSigterm of [false, true]) {
       runId: `run_cancel_queue_system_${ignoreSigterm ? "forced" : "graceful"}`,
     });
     assert.equal((result as { status: string }).status, "cancelled");
+    assert.equal((result as { terminal_reason: string }).terminal_reason, "system_cancelled");
+  });
+}
+
+// Owner attribution needs the owner's explicit tag. An abort with no reason, or one the runtime does not know, stops the
+// run but must not be recorded as the owner's Stop; the terminal is the neutral, non-owner one.
+for (const [label, abortReason] of [["no reason", null], ["an unknown reason", "something_else"]] as const) {
+  test(`an abort with ${label} stops the run without reading as the owner's Stop`, async (t) => {
+    const { result } = await runCancelQueueScenario(t, {
+      abortReason,
+      ignoreSigterm: false,
+      runId: `run_cancel_queue_untagged_${abortReason ?? "none"}`,
+    });
+    assert.equal((result as { status: string }).status, "cancelled");
+    assert.notEqual((result as { terminal_reason: string }).terminal_reason, "owner_cancelled");
+    assert.notEqual((result as { terminal_reason: string }).terminal_reason, "owner_cancel_forced");
     assert.equal((result as { terminal_reason: string }).terminal_reason, "system_cancelled");
   });
 }

@@ -5243,7 +5243,10 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       }
       if (!runTimedOut) {
         ownerCancelRequested = true;
-        cancelledBySystem = cancelSignal?.reason === "system_cancelled";
+        // Owner attribution needs the owner's own tag (`owner_cancelled`, sent by the controller's cancelRun). A
+        // system cancel, a signal with no reason and one with an unknown reason all stop the run without claiming that
+        // the owner did: the audit event is the runtime's and the terminal is not an owner stop.
+        cancelledBySystem = cancelSignal?.reason !== "owner_cancelled";
         // Emit the audit marker without blocking the terminate path; the terminal
         // `run.cancelled` event is emitted later by the close handler.
         emitRunSpineEvent({
