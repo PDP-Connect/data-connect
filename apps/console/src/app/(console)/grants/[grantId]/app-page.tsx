@@ -148,7 +148,7 @@ export function AppPage({
                   <Menu.Root>
                     <Menu.Trigger aria-label={`More actions for ${name}`} className="rr-s-menu-trigger" type="button">…</Menu.Trigger>
                     <Menu.Portal><Menu.Positioner className="rr-s-menu-positioner" sideOffset={6}><Menu.Popup className="rr-s-menu">
-                      <Menu.Item aria-label={`Remove ${name}`} className="rr-s-menu__item" onClick={() => removal.setQuestion(key)}>Remove</Menu.Item>
+                      <Menu.Item aria-label={`Stop reading ${name}`} className="rr-s-menu__item" onClick={() => removal.setQuestion(key)}>Stop reading this source</Menu.Item>
                     </Menu.Popup></Menu.Positioner></Menu.Portal>
                   </Menu.Root>
                 ) : undefined}

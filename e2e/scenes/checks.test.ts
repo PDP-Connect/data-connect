@@ -151,6 +151,7 @@ const broken: [string, string][] = [
   ["line-heights-differ", `<div style="display:flex;gap:8px;align-items:center"><input aria-label="Search" style="height:44px"/><button style="border:1px solid #666;background:#fff;padding:0 12px;height:30px">Go</button></div>`],
   ["control-text-wraps", `<button style="border:1px solid #666;background:#fff;padding:0 12px;width:70px;min-height:44px">Copy details for support</button>`],
   ["row-height-family", `<ul style="list-style:none;padding:0"><li style="height:56px">A</li><li style="height:56px">B</li><li style="height:56px">C</li><li style="height:30px">D</li></ul>`],
+  ["row-height-family", `<div><div class="rr-g-row" style="height:56px">A</div><div class="rr-g-row" style="height:56px">B</div><div class="rr-g-row" style="height:56px">C</div><div class="rr-g-row" style="height:30px">D</div></div>`],
   ["button-alone-on-line", `<ul style="list-style:none;padding:0"><li><p>Steam: every day at 9:00</p><button style="border:1px solid #666;background:#fff;padding:0 12px;height:44px">Pause</button></li></ul>`],
   ["page-margin", `<main class="rr-content"><div class="rr-g-page" style="margin-left:24px"><h1>Settings</h1><p>x</p></div></main>`],
   ["fold-outside-technical", `<details><summary>What will be shared</summary><p>Your Venmo transactions</p></details>`],
@@ -180,6 +181,7 @@ const GRAMMAR_PASSING = [
   ["rows made taller by a wrapped second line", `<ul style="list-style:none;padding:0"><li style="min-height:56px">A</li><li style="min-height:56px">B</li><li style="min-height:56px">C<br/>second line<br/>third</li></ul>`],
   ["a row whose button is at the end of its line", `<ul style="list-style:none;padding:0"><li style="display:flex;justify-content:space-between;align-items:center"><span>Steam</span><button style="border:1px solid #666;background:#fff;padding:0 12px;height:44px">Pause</button></li></ul>`],
   ["a control whose key hint sits beside its words", `<button style="border:1px solid #666;background:#fff;padding:0 12px;height:44px;display:inline-flex;align-items:center;gap:8px;width:220px">Search or jump to… <kbd style="font-size:11px;padding:2px 4px;border:1px solid #999">Ctrl K</kbd></button>`],
+  ["a block holding one row among paragraphs", `<div><div class="rr-g-row" style="height:77px">Scene Assistant</div><p style="height:27px;margin:0">Registered just now</p><p style="height:75px;margin:0">Could not confirm</p><p style="height:54px;margin:0">Purpose</p></div>`],
   ["a search field and its button of one height", `<div style="display:flex;gap:8px"><input aria-label="Search" style="height:44px;box-sizing:border-box"/><button style="border:1px solid #666;background:#fff;padding:0 12px;height:44px">Go</button></div>`],
 ]
 for (const [name, body] of GRAMMAR_PASSING)

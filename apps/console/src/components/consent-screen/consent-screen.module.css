@@ -708,6 +708,5 @@
 .sourceRow[data-review-row] > .sourceHead:not(:has(.expandButton)) .sourceLabel { min-height: 0; }
 .sourceRow[data-review-row] > .streamList { margin-top: var(--scale-16); padding-bottom: var(--scale-4); gap: 0; }
 .sourceRow[data-review-row] .streamRow { min-height: 0; }
-/* In the console shell the page is inset by the shell's own margin; the decision bar aligns with the text above it. */
-.page[data-review] :global(.rr-g-page__submit[data-sticky]) { padding-inline: 0; max-width: var(--page-width-task); }
-.page[data-review] .decision { margin-inline: 0; }
+/* The fieldset's own gap already separates its sections; the grammar's margin between two adjacent groups would double it. */
+.page .controls > :global(.rr-g-group) + :global(.rr-g-group) { margin-top: 0; }

@@ -214,18 +214,19 @@ function ClientMark({ client }: { client: ConsentScreenModel["client"] }) {
 /** Who is asking (GRAMMAR.md 7): the app, where it sends you back, and whether DataConnect could confirm who runs it. */
 function WhoIsAsking({ client, purpose, note }: { client: ConsentScreenModel["client"]; note?: string; purpose?: string }) {
   const verified = client.trust === "domain" || client.trust === "verified";
-  const registeredTrust = client.trust === "verified" ? "Verified by this server" : approvalLabels.unverified;
-  const trustLabel = client.trust === "domain" ? "Verified domain" : registeredTrust;
-  // The warning below already says DataConnect could not confirm the app, so an unverified app with
-  // something to say about itself shows only that ("Registered just now"), not "not verified" twice.
-  const standing = verified || !note ? `${trustLabel}${note ? ` · ${note}` : ""}` : note.replace(/^./u, letter => letter.toUpperCase());
+  const trustLabel = client.trust === "verified" ? "Verified by this server" : client.trust === "domain" ? "Verified domain" : null;
+  // An unverified app already has the orange sentence below, so its grey line never says "not verified" a
+  // second time: only its website (so a name that does not match it stands out) and when it registered.
+  const standing = [
+    client.trust !== "verified" && client.domain ? <bdi key="domain">{client.domain}</bdi> : null,
+    trustLabel ? `${trustLabel}${note ? ` · ${note}` : ""}` : note ? note.replace(/^./u, letter => letter.toUpperCase()) : null,
+  ].filter(Boolean);
   return (
     <RowGroup label={approvalLabels.identity}>
       <div className={styles.identity}>
         <Row name={client.name} second={client.returnTo ? <bdi>{approvalReturnTo(client.returnTo)}</bdi> : undefined} />
         {client.nameNotice ? <p className="rr-g-second"><bdi>{client.nameNotice}</bdi></p> : null}
-        {/* An unverified app still shows its domain, so a name that does not match its website stands out. */}
-        <p className="rr-g-second">{client.trust !== "verified" && client.domain ? <><bdi>{client.domain}</bdi> · </> : null}{standing}</p>
+        {standing.length ? <p className="rr-g-second">{standing.flatMap((part, index) => (index ? [" · ", part] : [part]))}</p> : null}
         {verified ? null : <p><StateMark tone="attention" className="rr-g-state--sentence">{unverifiedAppWarning}</StateMark></p>}
         {purpose ? <p className="rr-g-second"><bdi>{purpose}</bdi></p> : null}
       </div>
@@ -694,14 +695,14 @@ type ConsentScreenProps = {
   | { acceptAction?: undefined; rejectAction?: undefined; review: ConsentReviewProps }
 );
 
-/** The app's stated purpose, kept apart from what DataConnect itself states: an app's words are its claim. */
+/**
+ * What the app said the request is for, worded as its claim ("{App} says this is for: …"). Only a purpose the
+ * app declared shows: a request that declared none (the hosted picker assigns its own default) shows nothing.
+ */
 function purposeLine(model: ConsentScreenModel): string | undefined {
   const { purpose } = model;
-  if (purpose.authorship === "server" && purpose.statement) {
-    return purpose.statement;
-  }
-  if (purpose.statement) {
-    return purpose.statement;
+  if (!purpose.declared) {
+    return undefined;
   }
   return approvalPurpose(model.client.name, plainCopy(purpose.description), purpose.code) || undefined;
 }
