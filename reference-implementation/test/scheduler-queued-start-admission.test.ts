@@ -17,7 +17,7 @@
 
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
-import Database from "better-sqlite3";
+import Database from "./helpers/sqlite-driver.ts";
 import {
   type BrowserSurface,
   type BrowserSurfaceAllocator,
