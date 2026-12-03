@@ -21,30 +21,43 @@ export function getConnectorRunEvidenceConnectorId(storageBinding: unknown): str
   return typeof connectorId === "string" && connectorId ? connectorId : null;
 }
 
+async function latestRunSummary(filters: {
+  readonly connectorId: string;
+  readonly status: string | null;
+  readonly connectorInstanceId?: string;
+}): Promise<{ last_at: string; status: string } | null> {
+  const { summaries } = await listSpineCorrelations("run", {
+    limit: 1,
+    sourceId: filters.connectorId,
+    sourceKind: "connector",
+    ...(filters.status ? { status: filters.status } : {}),
+    ...(filters.connectorInstanceId ? { connectorInstanceId: filters.connectorInstanceId } : {}),
+  });
+  const summary = summaries[0] || null;
+  return summary ? { last_at: summary.last_at, status: summary.status } : null;
+}
+
+/** Latest run of one connection. A missing id means no evidence, never another connection's run. */
 export async function getLatestConnectorRunSummary(
   connectorId: string | null | undefined,
-  status: string | null = null,
-  connectorInstanceId: string | null | undefined = null
+  status: string | null,
+  connectorInstanceId: string | null | undefined
+): Promise<{ last_at: string; status: string } | null> {
+  if (!connectorId || !connectorInstanceId) {
+    return null;
+  }
+  return latestRunSummary({ connectorId, connectorInstanceId, status });
+}
+
+/** Latest run of any connection of a connector, for callers that have no connection in scope. */
+export async function getLatestRunSummaryAcrossConnections(
+  connectorId: string | null | undefined,
+  status: string | null = null
 ): Promise<{ last_at: string; status: string } | null> {
   if (!connectorId) {
     return null;
   }
-  const filters = {
-    limit: 1,
-    sourceId: connectorId,
-    sourceKind: "connector",
-    ...(status ? { status } : {}),
-    ...(connectorInstanceId ? { connectorInstanceId } : {}),
-  };
-  const { summaries } = await listSpineCorrelations("run", filters);
-  const summary = summaries[0] || null;
-  if (!summary) {
-    return null;
-  }
-  return {
-    last_at: summary.last_at,
-    status: summary.status,
-  };
+  return latestRunSummary({ connectorId, status });
 }
 
 export function getManifestRefreshPolicy(manifest: Record<string, unknown> | null | undefined) {

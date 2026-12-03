@@ -17,6 +17,7 @@ import { listGrantedConnectionsForStream } from "./connection-identity.ts";
 import { grantFieldNames } from "./readable-fields.ts";
 import {
   getLatestConnectorRunSummary,
+  getLatestRunSummaryAcrossConnections,
   getManifestRefreshPolicy,
   getMaximumStalenessSeconds,
 } from "./connector-run-evidence.ts";
@@ -68,10 +69,12 @@ export async function getConnectorFreshnessEvidence({
 }) {
   const connectorId = storageBinding.connector_id ?? null;
   const refreshPolicy = getManifestRefreshPolicy(manifest);
-  const [lastRun, lastSuccessfulRun] = await Promise.all([
-    getLatestConnectorRunSummary(connectorId),
-    getLatestConnectorRunSummary(connectorId, "succeeded"),
-  ]);
+  const connectorInstanceId = storageBinding.connector_instance_id ?? null;
+  const latest = (status: string | null) =>
+    connectorInstanceId
+      ? getLatestConnectorRunSummary(connectorId, status, connectorInstanceId)
+      : getLatestRunSummaryAcrossConnections(connectorId, status);
+  const [lastRun, lastSuccessfulRun] = await Promise.all([latest(null), latest("succeeded")]);
   return {
     lastRun,
     lastSuccessfulRun,

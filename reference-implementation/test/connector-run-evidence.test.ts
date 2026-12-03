@@ -19,6 +19,7 @@ import { emitSpineEvent } from "../lib/spine.ts";
 import {
   getConnectorRunEvidenceConnectorId,
   getLatestConnectorRunSummary,
+  getLatestRunSummaryAcrossConnections,
   getManifestRefreshPolicy,
   getMaximumStalenessSeconds,
 } from "../server/connector-run-evidence.ts";
@@ -96,5 +97,38 @@ test("getLatestConnectorRunSummary scopes success evidence to the connector inst
 
     const summary = await getLatestConnectorRunSummaryForTest("amazon", "succeeded", "cin_amazon_a");
     assert.equal(summary?.last_at, "2026-08-01T00:00:00.000Z");
+  });
+});
+
+test("getLatestConnectorRunSummary shows a connection its own run, not a sibling's newer one", async () => {
+  await withSpine(async () => {
+    await emitSpineEvent({
+      data: { connector_instance_id: "cin_amazon_a" },
+      event_type: "run.completed",
+      object_id: "run_a_new",
+      object_type: "run",
+      occurred_at: "2026-08-03T00:00:00.000Z",
+      run_id: "run_a_new",
+      source_id: "amazon",
+      source_kind: "connector",
+      status: "succeeded",
+    });
+    await emitSpineEvent({
+      data: { connector_instance_id: "cin_amazon_b" },
+      event_type: "run.failed",
+      object_id: "run_b_old",
+      object_type: "run",
+      occurred_at: "2026-08-01T00:00:00.000Z",
+      run_id: "run_b_old",
+      source_id: "amazon",
+      source_kind: "connector",
+      status: "failed",
+    });
+
+    const b = await getLatestConnectorRunSummary("amazon", null, "cin_amazon_b");
+    assert.deepEqual(b, { last_at: "2026-08-01T00:00:00.000Z", status: "failed" });
+    assert.equal(await getLatestConnectorRunSummary("amazon", null, null), null);
+    const any = await getLatestRunSummaryAcrossConnections("amazon");
+    assert.equal(any?.last_at, "2026-08-03T00:00:00.000Z");
   });
 });
