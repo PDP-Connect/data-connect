@@ -41,7 +41,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { type RuntimeRunConnectorOptions, runConnector } from "../runtime/index.ts";
+import type { RuntimeRunConnectorOptions } from "../runtime/index.ts";
+import { runConnector } from "./helpers/run-bundled-connector.ts";
 import { getConnectorManifest } from "../server/auth.ts";
 import { buildConnectionSetupPlan, type ConnectorManifestLike } from "../server/connection-setup-plan.ts";
 import { canonicalConnectorKey, canonicalConnectorKeyFromManifest } from "../server/connector-key.ts";

@@ -1147,6 +1147,8 @@ export interface RefVerdictStreamRow {
   considered: number | null;
   coverage: RefCoverageAxis;
   disposition: RefForwardDisposition;
+  /** The reason code recorded on the stream's latest pending gap, only for a reason DataConnect retries itself. */
+  gap_reason?: string;
   statement: string;
   stream_id: string;
 }

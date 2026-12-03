@@ -719,7 +719,12 @@ function backoffSentence(source: RefConnectorSummary, options: SourceStatusOptio
   const backoff = source.schedule?.scheduler_backoff;
   const coming = backoff?.next_run_at && Date.parse(backoff.next_run_at) > options.now.getTime()+45_000 ? ` ${formatRelative(new Date(backoff.next_run_at), options.now.getTime())}` : "";
   if (cause) return `${cause} ${tryAgainOnItsOwn(coming)}`;
-  return backoff?.reason_class === "source_pressure" || backoff?.consecutive_failures === 0 ? `${name} asked DataConnect to slow down. It will try again on its own${coming}.` : `The last sync did not finish. ${tryAgainOnItsOwn(coming)}`;
+  return backoff?.reason_class === "source_pressure" || backoff?.consecutive_failures === 0 ? slowDownSentence(name, coming) : `The last sync did not finish. ${tryAgainOnItsOwn(coming)}`;
+}
+
+/** The one sentence for a source that asked DataConnect to slow down. `when` is an optional " in 5 minutes". */
+export function slowDownSentence(name: string, when = ""): string {
+  return `${name} asked DataConnect to slow down. It will try again on its own${when}.`;
 }
 export interface SourceStateSentenceOptions extends SourceStatusOptions {
   name: string;
