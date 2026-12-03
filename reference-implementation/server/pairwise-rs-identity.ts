@@ -425,8 +425,8 @@ export function projectPairwiseDetailRecord(
 	for (const key of INTERNAL_SELECTOR_KEYS) delete projected[key];
 	// The record's own protocol-owned parts are rebuilt from the public handle; `data` and every other field the
 	// application owns pass through as they are.
-	if (Object.hasOwn(record, "links")) projected.links = publicProtocolLinks(record.links, handle);
-	if (Object.hasOwn(record, "meta")) projected.meta = withoutStoredSelectors(record.meta);
+	if (record.links !== undefined) projected.links = publicProtocolLinks(record.links, handle);
+	if (record.meta !== undefined) projected.meta = withoutStoredSelectors(record.meta);
 	if (
 		record.expanded &&
 		typeof record.expanded === "object" &&
