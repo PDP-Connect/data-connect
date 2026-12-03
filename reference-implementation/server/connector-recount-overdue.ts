@@ -157,7 +157,9 @@ export function createRecountOverdueReporter(options: {
 	const reported = new Map<string, string>();
 	let cursor: OverdueRecount | null = null;
 	// Ids of the overdue rows read so far in this walk. Kept from page to page (so the wrap can tell which reported
-	// rows are no longer overdue) and cleared at the wrap, so it holds at most the overdue population.
+	// rows are no longer overdue) and cleared at the wrap. A walk ends at its first short page, so this assumes the overdue
+	// list is not growing faster than a page a tick; under that load a walk may not wrap and the set grows with the ids
+	// it has seen. That is accepted: a list that long is already the fault the log exists to show.
 	const seenThisWalk = new Set<string>();
 	return {
 		async run(nowMs) {
@@ -173,7 +175,13 @@ export function createRecountOverdueReporter(options: {
 				} catch (err) {
 					// The sink failing for one row must not pin the cursor: the walk goes on past it. The row is not
 					// remembered as reported, so the next walk tries it again.
-					options.onReportError?.(entry, err);
+					// The observer is isolated too: in the server both callbacks use the same logger, which may be the
+					// thing that is failing, so the cursor must still advance when both throw.
+					try {
+						options.onReportError?.(entry, err);
+					} catch {
+						// nothing else can be told; the row stays unreported and the next walk tries it again
+					}
 				}
 			}
 			const last = page.at(-1);

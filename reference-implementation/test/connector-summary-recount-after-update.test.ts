@@ -715,3 +715,35 @@ test("the overdue read can continue after a given row, in the same order", () =>
 		assert.deepEqual(next.map((entry) => entry.connectorInstanceId), ["cin_after_b"]);
 		assert.deepEqual(await readOverdueRecounts(now, RECOUNT_OVERDUE_AFTER_MS, 1, next[0]), [], "nothing after the last");
 	}));
+
+test("a sink and its failure observer that both throw on the first page cannot stall the later pages", () =>
+	withTempDb(async () => {
+		const ids = ["a", "b", "c", "d", "e"];
+		const rows = ids.map((id, index) => ({
+			connectorId: CONNECTOR_ID,
+			connectorInstanceId: id,
+			markedAt: `2026-12-03T09:00:0${index}.000Z`,
+		}));
+		const read = async (_now: number, limit: number, after: { connectorInstanceId: string } | null) => {
+			const start = after ? ids.indexOf(after.connectorInstanceId) + 1 : 0;
+			return rows.slice(start, start + limit);
+		};
+		const reported: string[] = [];
+		const reporter = createRecountOverdueReporter({
+			limit: 2,
+			onReportError: () => {
+				throw new Error("the observer fails too (the same logger)");
+			},
+			read,
+			report: (entry) => {
+				if (entry.connectorInstanceId === "a") {
+					throw new Error("sink refuses this row");
+				}
+				reported.push(entry.connectorInstanceId);
+			},
+		});
+		for (let tick = 0; tick < 3; tick++) {
+			await reporter.run(tick * 60_000);
+		}
+		assert.deepEqual(reported, ["b", "c", "d", "e"], "every row after the failing one is still reported");
+	}));
