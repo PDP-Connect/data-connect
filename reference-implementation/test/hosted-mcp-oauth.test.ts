@@ -38,6 +38,7 @@ import {
   TEST_INTROSPECTION_SERVER_OPTS,
   TEST_RS_INTROSPECTION_CREDENTIALS,
 } from "./helpers/introspection-test-credentials.ts";
+import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -4809,7 +4810,12 @@ test("the server-drawn page's four lengths issue the grants the old two groups i
 
 test("the server-drawn page's four lengths issue the grants the old two groups issued (PostgreSQL)", {
   skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset",
-}, (t) => testDurationChoices(t, configuredPostgresTestUrl));
+}, async (t) => {
+  // Its own database: the purchases test above leaves records in the file's shared one, and the test guard refuses a database that already holds rows.
+  const databaseName = `pdpp_test_duration_choices_${randomBytes(4).toString("hex")}_1`;
+  await withTemporaryPostgresDatabase({ connectionString: mustExist(configuredPostgresTestUrl, "a PostgreSQL test address"), databaseName }, (databaseUrl) =>
+    testDurationChoices(t, databaseUrl));
+});
 
 
 test("hosted MCP child-grant grant.issued spine event records access_mode, stream_names, and the server-generated retention bound", async () => {

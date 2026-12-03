@@ -3946,10 +3946,11 @@ export async function getPersonalPendingConsent(
     : "json_extract(pending.approval_review_json, '$.subject.id')";
   const sqliteReadableParams = "(CASE WHEN json_valid(pending.params_json) AND json_type(pending.params_json) = 'object' THEN pending.params_json ELSE '{}' END)";
   const explicitConnections = postgres
+    // A damaged request can hold a scalar where a list belongs; jsonb_array_elements fails on a scalar, so each list is read only when it is one.
     ? `SELECT connection_id
-         FROM jsonb_array_elements(COALESCE(pending.params_json->'entries', jsonb_build_array(pending.params_json))) entry
-         CROSS JOIN LATERAL jsonb_array_elements(COALESCE(entry->'selection'->'streams', '[]'::jsonb)) stream
-         CROSS JOIN LATERAL jsonb_array_elements_text(COALESCE(stream->'instance_ids', '[]'::jsonb)) connection_id`
+         FROM jsonb_array_elements(CASE WHEN jsonb_typeof(pending.params_json->'entries') = 'array' THEN pending.params_json->'entries' ELSE jsonb_build_array(pending.params_json) END) entry
+         CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(entry->'selection'->'streams') = 'array' THEN entry->'selection'->'streams' ELSE '[]'::jsonb END) stream
+         CROSS JOIN LATERAL jsonb_array_elements_text(CASE WHEN jsonb_typeof(stream->'instance_ids') = 'array' THEN stream->'instance_ids' ELSE '[]'::jsonb END) connection_id`
     // A damaged request keeps unreadable JSON in params_json; json_valid keeps it from failing the whole read.
     : `SELECT instance.value AS connection_id
          FROM json_each(COALESCE(json_extract(${sqliteReadableParams}, '$.entries'), json_array(json(${sqliteReadableParams})))) entry

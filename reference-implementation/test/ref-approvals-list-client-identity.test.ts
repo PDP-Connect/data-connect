@@ -101,9 +101,10 @@ test(
     const databaseName = `pdpp_test_approval_identity_${randomBytes(4).toString("hex")}_1`;
     await withTemporaryPostgresDatabase({ connectionString: TEST_POSTGRES_URL, databaseName }, async (databaseUrl) => {
       initDb(":memory:");
-      await createPeopleStore().adoptInstallOwner("owner_local");
       try {
         await initPostgresStorage({ backend: "postgres", databaseUrl });
+        // The people list lives in the database the tests run against, so the install owner is adopted after the switch.
+        await createPeopleStore().adoptInstallOwner("owner_local");
         await assertQueueSaysWhoIsAsking();
       } finally {
         await closePostgresStorage();
@@ -344,9 +345,10 @@ function inSqliteAndPostgres(
     const databaseName = `pdpp_test_approval_damaged_${randomBytes(4).toString("hex")}_1`;
     await withTemporaryPostgresDatabase({ connectionString: TEST_POSTGRES_URL, databaseName }, async (databaseUrl) => {
       initDb(":memory:");
-      await createPeopleStore().adoptInstallOwner("owner_local");
       try {
         await initPostgresStorage({ backend: "postgres", databaseUrl });
+        // The people list lives in the database the tests run against, so the install owner is adopted after the switch.
+        await createPeopleStore().adoptInstallOwner("owner_local");
         await run(damagedOnPostgres);
       } finally {
         await closePostgresStorage();

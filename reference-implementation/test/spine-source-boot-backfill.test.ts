@@ -620,6 +620,7 @@ if (POSTGRES_URL) {
   test("status-only run page keeps the original page and uses bounded recent discovery", async () => {
     await withTempDb(async (url) => {
       await initPostgresStorage({ backend: "postgres", databaseUrl: url });
+      await createPeopleStore().adoptInstallOwner("owner_local");
       const pool = getPostgresPool();
       await pool.query(`INSERT INTO spine_events
         (event_id, event_type, occurred_at, recorded_at, scenario_id, trace_id, actor_type, actor_id,
@@ -640,6 +641,12 @@ if (POSTGRES_URL) {
           ('failed', 'run.failed', '2026-06-02T00:00:00Z', 'failed', 'two'),
           ('partial', 'run.progress', '2026-06-01T00:00:00Z', 'in_progress', 'two')
         ) AS events(id, type, at, status, source)`);
+      // A run is live for a person only while its lease's connection is theirs.
+      await pool.query(`INSERT INTO connectors(connector_id, manifest, created_at) VALUES ('one', '{}'::jsonb, '2026-01-01T00:00:00Z')`);
+      await pool.query(`INSERT INTO connector_instances
+        (connector_instance_id, owner_subject_id, connector_id, display_name, status, source_kind, source_binding_key,
+         source_binding_json, created_at, updated_at)
+        VALUES ('instance', 'owner_local', 'one', 'One', 'active', 'account', 'one', '{}'::jsonb, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`);
       await pool.query(`INSERT INTO controller_active_runs
         (connector_instance_id, connector_id, run_id, trace_id, scenario_id, started_at)
         VALUES ('instance', 'one', 'live', 'trace', 'scn', '2026-06-05T00:00:00Z')`);
@@ -676,7 +683,7 @@ if (POSTGRES_URL) {
         const nullExpected = await postgresListSpineCorrelations("run", { limit: 2, sourceKind: "connector", status: "in_progress", subjectId: "owner_local" });
         sql.length = 0;
         assert.deepEqual(await postgresListSpineCorrelations("run", { limit: 2, status: "in_progress", subjectId: "owner_local" }), nullExpected);
-        assert.ok(sql.some((query) => query.includes("GROUP BY run_id") && !query.includes(" IN (")), "null sequence falls back to the original aggregate");
+        assert.ok(sql.some((query) => query.includes("GROUP BY run_id") && !query.includes("run_id IN (")), "null sequence falls back to the original aggregate");
       } finally {
         pool.query = original as typeof pool.query;
       }
