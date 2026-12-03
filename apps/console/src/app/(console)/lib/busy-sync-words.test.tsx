@@ -69,6 +69,20 @@ test("a scheduled sync with no armed schedule stops and offers to sync again, as
   assert.equal(stopped.action?.label, "Sync again to copy the rest.");
 });
 
+test("a schedule with no next run ahead of it promises no retry and keeps the button", () => {
+  const source = busySource("scheduled", 40);
+  const withNext = (next_due_at: string | null | undefined) => ({
+    ...source,
+    schedule: { ...source.schedule!, next_due_at: next_due_at as string, scheduler_backoff: null },
+  });
+  assert.match(words(withNext("2026-06-14T08:00:00Z")).words, new RegExp(ON_ITS_OWN));
+  for (const next of [undefined, null, "2026-06-12T08:00:00Z", "not a time"]) {
+    const answer = words(withNext(next));
+    assert.equal(answer.words, `${STOPPED} Copied at least 40 records.`, String(next));
+    assert.equal(answer.action?.label, "Sync again to copy the rest.", String(next));
+  }
+});
+
 test("a scheduled sync that has backed off after three failures still reads as paused while a check is armed", () => {
   const source = busySource("scheduled", 0);
   const backedOff = {

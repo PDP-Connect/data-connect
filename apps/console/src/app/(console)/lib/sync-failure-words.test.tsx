@@ -363,6 +363,16 @@ test("a grant reason the server may still name reads as the unknown-stop sentenc
   }
 });
 
+test("authentication_error and permission_error are DataConnect's only as the typed reason, never from a connector's own text", () => {
+  for (const code of ["authentication_error", "permission_error"]) {
+    // The source's own reply names the code. That is a sign-in problem at the source, not a fault in DataConnect.
+    const fromSource = resolveSyncCause({ reason: "connector_reported_failed", error: `upstream said ${code}`, connector_error: { code, message: `${code}: token refused` } }, "Northwind");
+    assert.doesNotMatch(fromSource.sentence, /fault in DataConnect/, code);
+    // The runtime's own record of it, as the typed reason, is.
+    assert.match(resolveSyncCause({ reason: code }, "Northwind").sentence, /fault in DataConnect, not in Northwind/, code);
+  }
+});
+
 test("both sides give the same list line, and the connector's message never reaches it", () => {
   for (const code of [VERSION_CODE, FAULTY_CODE]) {
     const row = { ...entry(code, "failed", "scheduled"), evidence: { connector_error: null, error: "Connector manifest secret-rule-5521", reason: code } };

@@ -91,6 +91,11 @@ const STOPS = {
 
 /** Failure codes with their own entry. The two the connector reports itself are matched last: its own error may name a cause the table words better. */
 const CONNECTOR_REPORTED_CODES = ["connector_reported_failed", "connector_reported_cancelled"];
+/**
+ * Codes a source's own message can also contain ("authentication_error" in an upstream API's reply). They are DataConnect's
+ * only when the runtime recorded them as the typed reason, never when they appear in the connector's text.
+ */
+const TYPED_ONLY_CODES = ["authentication_error", "permission_error"];
 const STOP_CODES: Record<string, WordedStop> = {
   ingest_endpoint_saturated: STOPS.busy,
   controller_terminated_before_run_finished: STOPS.closed,
@@ -170,7 +175,8 @@ export function resolveSyncCause(evidence: SyncCauseEvidence, name: string, { vi
   if (/\b(?:rate_limited|upstream_pressure)\b/.test(text)) return { sentence: `${name} asked DataConnect to slow down.`, action: null, known: true, needsPerson: false, slowDown: true };
   if (/\bstatic_secret_credential_unavailable\b/.test(text)) return { sentence: `DataConnect could not find the saved sign-in details for ${name}.`, action: "Sign in again", known: true, needsPerson: true };
   if (/\b(?:surface_start_failed|headed_browser_unavailable)\b|browsertype\.launch/.test(text)) return { sentence: "DataConnect could not start its browser.", action: null, known: true, needsPerson: false };
-  for (const [code, stop] of Object.entries(STOP_CODES)) if (!CONNECTOR_REPORTED_CODES.includes(code) && new RegExp(`\\b${code}\\b`).test(text)) return stopCause(stop === STOPS.stoppedByYou && !viewerIsRunOwner ? STOPS.stopped : stop, name);
+  const typedReason = (evidence.reason ?? "").toLowerCase();
+  for (const [code, stop] of Object.entries(STOP_CODES)) if (!CONNECTOR_REPORTED_CODES.includes(code) && new RegExp(`\\b${code}\\b`).test(TYPED_ONLY_CODES.includes(code) ? typedReason : text)) return stopCause(stop === STOPS.stoppedByYou && !viewerIsRunOwner ? STOPS.stopped : stop, name);
   if (/\bingest_http_error\b/.test(text)) return { sentence: "DataConnect could not save the copies because its storage refused them.", action: null, known: true, needsPerson: false };
   if (/\bconnector_protocol_violation\b/.test(text)) return { sentence: `DataConnect could not use the copy from ${name}.`, action: null, known: true, needsPerson: false };
   if (/\b(?:econnrefused|econnreset|enotfound|eai_again|etimedout)\b/.test(text)) return { sentence: `DataConnect could not reach everything it needed to sync ${name}.`, action: null, known: true, needsPerson: false };
