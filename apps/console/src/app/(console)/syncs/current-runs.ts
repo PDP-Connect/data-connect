@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { unstable_rethrow } from "next/navigation";
 import { listRuns, type RunSummary } from "../lib/ref-client.ts";
 import type { HistorySource } from "../history/source-names.ts";
 
@@ -26,4 +27,18 @@ export async function currentRuns(sources: HistorySource[]) {
     needs: run.needs_input,
     at: run.first_at,
   }));
+}
+
+/**
+ * The running-now list sits on top of the history, so a failed read must not take
+ * the history down with it. Returns null when the runs could not be read; the
+ * page then says so in one line. Logs the error class and message only.
+ */
+export async function currentRunsOrUnread(sources: HistorySource[]) {
+  try { return await currentRuns(sources); }
+  catch (error) {
+    unstable_rethrow(error);
+    console.warn(`sync history: running syncs not read: ${error instanceof Error ? `${error.name}: ${error.message}` : "non-Error value thrown"}`);
+    return null;
+  }
 }
