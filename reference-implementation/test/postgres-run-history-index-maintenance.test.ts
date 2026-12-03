@@ -14,8 +14,11 @@ import pg from "pg";
 import {
   closePostgresStorage,
   initPostgresStorage,
+  __setRunHistoryIndexCancelHookForTest,
+  getPostgresLockPool,
   RUN_HISTORY_INSTANCE_INDEXES,
   runPostgresRunHistoryIndexMaintenance,
+  stopRunHistoryIndexBuilds,
 } from "../server/postgres-storage.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
@@ -49,6 +52,31 @@ async function indexStates(pool: InstanceType<typeof Pool>): Promise<Record<stri
   );
   const byName = new Map(result.rows.map((row) => [row.relname, row.indisvalid]));
   return Object.fromEntries(INDEX_NAMES.map((name) => [name, byName.get(name) ?? null]));
+}
+
+/** Start a build that waits behind an open writer transaction; resolves once it is waiting. */
+async function startWaitingBuild(pool: InstanceType<typeof Pool>) {
+  for (const name of INDEX_NAMES) {
+    await pool.query(`DROP INDEX IF EXISTS ${name}`);
+  }
+  const holder = await pool.connect();
+  await holder.query("BEGIN");
+  await holder.query(INSERT_RUN, ["held-1", "cin_a"]);
+  const build = runPostgresRunHistoryIndexMaintenance();
+  const deadline = Date.now() + 15_000;
+  let waiting = false;
+  while (!waiting && Date.now() < deadline) {
+    // biome-ignore lint/performance/noAwaitInLoops: polling for the build to reach its wait.
+    const activity = await pool.query(
+      `SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND query ILIKE 'CREATE INDEX%run_history%' AND wait_event_type IS NOT NULL`
+    );
+    waiting = (activity.rowCount ?? 0) > 0;
+    if (!waiting) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  }
+  assert.equal(waiting, true, "the build is waiting behind the open writer transaction");
+  return { build, holder };
 }
 
 if (POSTGRES_URL) {
@@ -203,6 +231,76 @@ if (POSTGRES_URL) {
           await holder.query("ROLLBACK").catch(() => undefined);
         }
         holder.release();
+        await pool.end();
+        await closePostgresStorage();
+      }
+    });
+  });
+
+  test("a delayed cancel after the build finished cannot hit another session, and the build never holds the lock pool", async () => {
+    await withTempDatabase(async (url) => {
+      await initPostgresStorage({ backend: "postgres", databaseUrl: url });
+      const pool = new Pool({ connectionString: url, max: 4 });
+      let releaseCancel = () => undefined as void;
+      const gate = new Promise<void>((resolve) => {
+        releaseCancel = resolve;
+      });
+      __setRunHistoryIndexCancelHookForTest(async (cancel) => {
+        await gate;
+        await cancel();
+      });
+      let holder: Awaited<ReturnType<typeof startWaitingBuild>>["holder"] | null = null;
+      try {
+        const started = await startWaitingBuild(pool);
+        holder = started.holder;
+        // The build waits for an hour if need be; it must not occupy the single lock-pool slot.
+        const lockPid = await getPostgresLockPool().query("SELECT pg_backend_pid() AS pid");
+        assert.ok(lockPid.rows[0]?.pid, "a lock-pool statement runs while the build waits");
+
+        const stopping = stopRunHistoryIndexBuilds();
+        await holder.query("COMMIT");
+        holder.release();
+        holder = null;
+        await started.build; // the build has finished and its session is gone
+        // A lock-pool statement now runs while the delayed cancel is still queued.
+        const other = getPostgresLockPool().query("SELECT pg_sleep(1.2), 'finished' AS state");
+        releaseCancel();
+        await stopping;
+        const result = await other;
+        assert.equal(result.rows[0]?.state, "finished", "the unrelated lock-pool statement was not cancelled");
+      } finally {
+        __setRunHistoryIndexCancelHookForTest(null);
+        releaseCancel();
+        if (holder) {
+          await holder.query("ROLLBACK").catch(() => undefined);
+          holder.release();
+        }
+        await pool.end();
+        await closePostgresStorage();
+      }
+    });
+  });
+
+  test("a stalled cancel still lets close finish within its bound", async () => {
+    await withTempDatabase(async (url) => {
+      await initPostgresStorage({ backend: "postgres", databaseUrl: url });
+      const pool = new Pool({ connectionString: url, max: 4 });
+      __setRunHistoryIndexCancelHookForTest(() => new Promise<void>(() => undefined));
+      let holder: Awaited<ReturnType<typeof startWaitingBuild>>["holder"] | null = null;
+      try {
+        const started = await startWaitingBuild(pool);
+        holder = started.holder;
+        const closeStartedAt = Date.now();
+        await closePostgresStorage();
+        const closeMs = Date.now() - closeStartedAt;
+        assert.ok(closeMs < 8000, `close finished in ${closeMs} ms with the cancel stalled`);
+        await started.build;
+      } finally {
+        __setRunHistoryIndexCancelHookForTest(null);
+        if (holder) {
+          await holder.query("ROLLBACK").catch(() => undefined);
+          holder.release();
+        }
         await pool.end();
         await closePostgresStorage();
       }
