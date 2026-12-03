@@ -43,6 +43,7 @@ import { createRunLogger, NOOP_RUN_BASE_LOGGER, type RunBaseLogger } from "../ru
 import type { DispatchTicket } from "./admission.ts";
 import type {
   AdmitSchedulerLaunch,
+  RefreshOwnerToken,
   ConnectorSchedule,
   GetStateHandler,
   InteractionHandler,
@@ -63,6 +64,7 @@ import { endsFailureStreak } from "../scheduler-backoff.ts";
 import {
   type RunConnectorError,
   runRequiresOwnerAuthRepair,
+  isRunTokenRefused,
   shouldRetryRunFailure,
 } from "../scheduler-retry-classifier.ts";
 
@@ -75,7 +77,6 @@ import {
 export interface RunExecutorRuntimeState {
   readonly announcedBackoffClass: Map<string, string>;
   readonly announcedBlockedClass: Map<string, string>;
-  readonly exhaustedGrants: Set<string>;
   readonly history: RunRecord[];
   running: boolean;
 }
@@ -83,6 +84,14 @@ export interface RunExecutorRuntimeState {
 export interface RunExecutorDeps {
   /** See `SchedulerOptions.admitLaunch`. */
   admitLaunch?: AdmitSchedulerLaunch | null;
+  /** See `SchedulerOptions.refreshOwnerToken`. */
+  refreshOwnerToken?: RefreshOwnerToken | null;
+  /**
+   * The dispatch deadline (`SchedulerOptions.dispatchLivenessCeilingMs`, resolved). A token renewal runs before the
+   * attempt's lease and watchdog exist, so this bounds it: a renewal that has not settled by then counts as no token.
+   * Absent, 0 or infinite: unbounded, as for the pre-launch gate.
+   */
+  dispatchLivenessCeilingMs?: number;
   admitRunConnection:
     | ((input: {
         connectorId: string;
@@ -101,7 +110,6 @@ export interface RunExecutorDeps {
    * ticket is valid, which suits a caller with no schedule table.
    */
   dispatchStillValid?: (ticket: DispatchTicket) => Promise<boolean>;
-  handleGrantFailureDisable: (reason: string | null | undefined, connectorInstanceId: string) => void;
   isManagedConnector: IsManagedConnectorHandler;
   /**
    * Base structured logger to bind run identity onto (see
@@ -350,7 +358,6 @@ interface RunConnectorCall {
   onStarted?: (run: { run_id?: string | null; scenario_id?: string | null; trace_id?: string | null }) => void;
   ownerSubjectId: string;
   ownerToken: string;
-  persistState: boolean;
   recoveryOnly?: boolean;
   referenceBaseUrl?: string | null;
   rsUrl: string;
@@ -831,6 +838,8 @@ const MANAGED_DISPATCH_DROPPED = Symbol("managed-dispatch-dropped");
 export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
   const {
     admitLaunch,
+    refreshOwnerToken = null,
+    dispatchLivenessCeilingMs = Number.POSITIVE_INFINITY,
     admitRunConnection,
     approvedEnvironmentBindings,
     approvedProxyConnectorIds,
@@ -838,7 +847,6 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     getState,
     runConnectorImpl = invokeRunConnector,
     dispatchStillValid,
-    handleGrantFailureDisable,
     isManagedConnector,
     logger: baseLogger = NOOP_RUN_BASE_LOGGER,
     markNeedsHuman,
@@ -899,23 +907,6 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     return record;
   }
 
-  // Grant-lifecycle side effects of a terminal result: a succeeded
-  // single-use grant is exhausted (never runs again); any non-success
-  // status runs the existing terminal-reason-driven disable check.
-  function applyGrantOutcome(
-    result: RunConnectorResult,
-    record: RunRecord,
-    grantAccessMode: "continuous" | "single_use",
-    connectorInstanceId: string
-  ): void {
-    if (result.status === "succeeded" && grantAccessMode === "single_use") {
-      runtime.exhaustedGrants.add(connectorInstanceId);
-    }
-    if (result.status !== "succeeded") {
-      handleGrantFailureDisable(record.terminalReason, connectorInstanceId);
-    }
-  }
-
   // Emits a one-shot `schedule.back_off.cleared` transition marker iff this
   // success ended an announced back-off (or blocked) streak, and resets both
   // announce-once maps so a future degradation can re-promote (and
@@ -945,12 +936,11 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
 
   async function finalizeSuccessOrFailure(
     schedule: ConnectorSchedule,
-    call: RunConnectorCall,
     result: RunConnectorResult,
     startedAt: string,
     attempt: number
   ): Promise<RunRecord> {
-    const { connectorId, connectorInstanceId = connectorId, grantAccessMode = "continuous" } = schedule;
+    const { connectorId, connectorInstanceId = connectorId } = schedule;
     const record = buildSuccessOrFailureRecord({
       attempt,
       connectorId,
@@ -965,9 +955,8 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     const wasAnnouncedBlocked = runtime.announcedBlockedClass.has(connectorInstanceId);
 
     await persistRunHistory(record, connectorId, connectorInstanceId);
-    applyGrantOutcome(result, record, grantAccessMode, connectorInstanceId);
 
-    if (result.status === "succeeded" && call.persistState && result.state !== undefined) {
+    if (result.status === "succeeded" && result.state !== undefined) {
       await setState(connectorId, result.state, connectorInstanceId);
     }
 
@@ -1249,6 +1238,46 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     return { reservation, call: leasedCall, clear, watchdog };
   }
 
+  // A failure the scheduler retries. A refused run token is retried only when a
+  // new token can be had: the same one would be refused again.
+  function mayRetryRunFailure(err: RunConnectorError | null | undefined): boolean {
+    return shouldRetryRunFailure(err) && (!isRunTokenRefused(err) || refreshOwnerToken !== null);
+  }
+
+  // The token a scheduled run starts with: a live one for the owner. If none can be had the schedule's own
+  // token is sent, and a refusal of it is then handled like any refused run token.
+  async function ownerTokenForRun(ownerSubjectId: string, scheduled: string): Promise<string> {
+    return (await ownerTokenForRetry(ownerSubjectId, scheduled)) ?? scheduled;
+  }
+
+  // The token to send on the next attempt: a new one after the server refused the last. Null when none could be had,
+  // which ends the retries: the renewal failed, came back empty, came back as the token just refused, or did not
+  // settle within the dispatch deadline (it runs before the attempt's lease and watchdog, so nothing else bounds it).
+  async function ownerTokenForRetry(ownerSubjectId: string | undefined, current: string): Promise<string | null> {
+    if (!refreshOwnerToken || ownerSubjectId === undefined) {
+      return null;
+    }
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const renewal = Promise.resolve(refreshOwnerToken(ownerSubjectId));
+      const next =
+        Number.isFinite(dispatchLivenessCeilingMs) && dispatchLivenessCeilingMs > 0
+          ? await Promise.race([
+              renewal,
+              new Promise<null>((resolve) => {
+                timer = setTimeout(() => resolve(null), dispatchLivenessCeilingMs);
+                timer.unref?.();
+              }),
+            ])
+          : await renewal;
+      return next && next !== current ? next : null;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function runSingleAttempt(
     schedule: ConnectorSchedule,
     call: RunConnectorCall,
@@ -1305,15 +1334,15 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
         terminal_reason: result.terminal_reason || null,
       };
 
-      if (result.status !== "succeeded" && attempt <= maxRetries && shouldRetryRunFailure(candidateError)) {
+      if (result.status !== "succeeded" && attempt <= maxRetries && mayRetryRunFailure(candidateError)) {
         return { error: describeFailedRunResult(result), kind: "retry" };
       }
 
-      const record = await finalizeSuccessOrFailure(schedule, call, result, startedAt, attempt);
+      const record = await finalizeSuccessOrFailure(schedule, result, startedAt, attempt);
       return { kind: "done", record };
     } catch (err) {
       const error = coerceRunError(err);
-      if (attempt <= maxRetries && shouldRetryRunFailure(error)) {
+      if (attempt <= maxRetries && mayRetryRunFailure(error)) {
         return { error, kind: "retry" };
       }
       return { error, kind: "give-up" };
@@ -1360,7 +1389,6 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     });
     // persistRunHistory stamps the last-run time, so a store_unreadable give-up is not retried at once.
     await persistRunHistory(failRecord, connectorId, connectorInstanceId);
-    handleGrantFailureDisable(failRecord.terminalReason ?? failRecord.failureReason, connectorInstanceId);
     onRunComplete(failRecord);
     return failRecord;
   }
@@ -1378,6 +1406,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     const { maxRetries = 2 } = schedule;
     let attempt = 0;
     let lastError: RunConnectorError | null = null;
+    let attemptCall = call;
 
     while (attempt <= maxRetries) {
       // biome-ignore lint/performance/noAwaitInLoops: Work is intentionally sequential to preserve ordering and state transitions.
@@ -1390,7 +1419,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       // biome-ignore lint/performance/noAwaitInLoops: Work is intentionally sequential to preserve ordering and state transitions.
       const outcome = await runSingleAttempt(
         schedule,
-        buildAttemptCall(schedule, call, attempt),
+        buildAttemptCall(schedule, attemptCall, attempt),
         attempt,
         admission.stillAdmitted
       );
@@ -1404,6 +1433,14 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       lastError = outcome.error;
       if (outcome.kind === "give-up") {
         break;
+      }
+      if (isRunTokenRefused(lastError)) {
+        // biome-ignore lint/performance/noAwaitInLoops: The new token must be in hand before the next attempt starts.
+        const nextOwnerToken = await ownerTokenForRetry(schedule.ownerSubjectId, attemptCall.ownerToken);
+        if (nextOwnerToken === null) {
+          break;
+        }
+        attemptCall = { ...attemptCall, ownerToken: nextOwnerToken };
       }
       await sleep(backoffDelayMs(attempt));
     }
@@ -1501,6 +1538,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
         ? Math.max(0, Math.trunc(options.maxRetries))
         : 2;
     let attempt = 0;
+    let attemptOwnerToken = ownerToken;
 
     while (attempt <= maxRetries) {
       // biome-ignore lint/style/noIncrementDecrement: The explicit counter update preserves this loop’s evaluation order.
@@ -1516,7 +1554,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
             runStarted = true;
           },
           ownerSubjectId,
-          ownerToken,
+          ownerToken: attemptOwnerToken,
           priorityClass: "background",
           recoveryOnly: options.recoveryOnly === true,
           referenceBaseUrl,
@@ -1582,7 +1620,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       if (
         runNowResult.status !== "succeeded" &&
         attempt <= maxRetries &&
-        shouldRetryRunFailure({
+        mayRetryRunFailure({
           connector_error: runNowResult.connector_error || null,
           failure_reason: runNowResult.failure_reason || null,
           known_gaps: runNowResult.known_gaps || null,
@@ -1590,12 +1628,20 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
           terminal_reason: runNowResult.terminal_reason || null,
         })
       ) {
+        // A refused token is replaced before the retry; with none to be had the
+        // attempt is recorded as it ended.
+        const nextOwnerToken = isRunTokenRefused(runNowResult)
+          ? await ownerTokenForRetry(ownerSubjectId, attemptOwnerToken)
+          : attemptOwnerToken;
         // A stopped scheduler, or a schedule disabled or stopped meanwhile, must
         // not start another run: record the attempt that already ran instead of
         // retrying. The controller admits the retry again at its own start.
-        await sleep(backoffDelayMs(attempt));
-        if (await options.stillAdmitted()) {
-          continue;
+        if (nextOwnerToken !== null) {
+          await sleep(backoffDelayMs(attempt));
+          if (await options.stillAdmitted()) {
+            attemptOwnerToken = nextOwnerToken;
+            continue;
+          }
         }
       }
 
@@ -1782,11 +1828,8 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       connectorInstanceId = connectorId,
       connectorPath,
       manifest,
-      ownerToken,
       ownerSubjectId,
-      grantAccessMode = "continuous",
     } = schedule;
-    const persistState = grantAccessMode !== "single_use";
 
     try {
       await admitScheduledRunConnection(connectorId, connectorInstanceId, ownerSubjectId);
@@ -1818,7 +1861,6 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     if (!(await stillAdmitted())) {
       return null;
     }
-
     // ── Restart-race guard: managed connector with no routing seam → DEFER ────
     //
     // A managed (browser-surface-leased) connector MUST run through
@@ -1841,6 +1883,15 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       return recordAndNotify(
         buildBrowserSurfaceUnavailableSkip(connectorId, "surface_routing_unavailable", connectorInstanceId)
       );
+    }
+
+    // The schedule's own token was minted when the schedule was built and may have expired or been
+    // revoked since; each run asks for a live one, as a run started by the owner does. This comes after the
+    // deferral above, so a tick that will not run mints nothing, and the mint is one more await in which the
+    // scheduler may have been stopped or the schedule disabled.
+    const ownerToken = await ownerTokenForRun(ownerSubjectId, schedule.ownerToken);
+    if (!(await stillAdmitted())) {
+      return null;
     }
 
     // ── Managed-connector scheduled run: route through controller.runNow ──────
@@ -1913,7 +1964,6 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       },
       ownerSubjectId,
       ownerToken,
-      persistState,
       recoveryOnly,
       referenceBaseUrl,
       rsUrl,
