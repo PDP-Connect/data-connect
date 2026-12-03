@@ -60,6 +60,24 @@ test("a stale release offers retry without installing the new release automatica
   assert.equal(request.mock.callCount(), 1);
 });
 
+test("an update refused over the source's identity returns its own reason, matched by code", async (t) => {
+  const request = t.mock.method(globalThis, "fetch", async () => Response.json(
+    { error: { code: "connector_source_identity_refused", message: "wording that must not matter" } },
+    { status: 409 }
+  ));
+  const { updateConnectorAction } = await actions;
+  const result = await updateConnectorAction("chatgpt");
+  assert.deepEqual(result, { message: "wording that must not matter", ok: false, reason: "source_identity" });
+  assert.equal(request.mock.callCount(), 1);
+  // The same words under another code are not this refusal.
+  request.mock.restore();
+  t.mock.method(globalThis, "fetch", async () => Response.json(
+    { error: { code: "invalid_request", message: "already bound to source" } },
+    { status: 400 }
+  ));
+  assert.equal((await updateConnectorAction("chatgpt") as { reason: string }).reason, "unknown");
+});
+
 test("the action returns an install failure when the server cannot register the manifest", async (t) => {
   t.mock.method(globalThis, "fetch", async () => Response.json(
     { error: { code: "server_error", message: "Could not register the manifest" } },

@@ -8,6 +8,7 @@ import {
   addConnectorLocalSource,
   ConnectorAddReleaseChangedError,
   ConnectorDownloadError,
+  ConnectorUpdateSourceIdentityError,
   installConnectorForAdd,
   reloadConnectorLocalSource,
   removeConnectorLocalSource,
@@ -75,6 +76,9 @@ export async function updateConnectorAction(connectorId: string): Promise<Connec
     revalidatePath("/sources/add");
     return { ok: true, version: installed.version };
   } catch (err) {
+    if (err instanceof ConnectorUpdateSourceIdentityError) {
+      return { message: actionMessage(err), ok: false, reason: "source_identity" };
+    }
     return { message: actionMessage(err), ok: false, reason: connectorUpdateFailure(err) };
   }
 }

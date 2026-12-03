@@ -10,6 +10,7 @@
  */
 
 import { ADD_RELEASE_CHANGED } from "../../../../../../reference-implementation/server/connector-install/add-install-policy.ts";
+import { SOURCE_IDENTITY_REFUSED } from "../../../../../../reference-implementation/server/connector-install/source-identity-refusal.ts";
 import {
   ConnectorInstallContractError,
   type ConnectorInstallCatalogEntry,
@@ -43,7 +44,10 @@ import { refErrorCode } from "./static-secret-refusal.ts";
 
 export class ConnectorDownloadError extends ResourceServerHttpError {}
 export class ConnectorAddReleaseChangedError extends ResourceServerHttpError {}
+/** The server refused the update because the source already holds another identity. A retry gets the same answer. */
+export class ConnectorUpdateSourceIdentityError extends ResourceServerHttpError {}
 const ADD_INSTALL_PATH = "/v1/owner/connector-install/install-for-add";
+const UPDATE_PATH = "/v1/owner/connector-install/update";
 
 async function connectorInstallFetch(path: string, init: RequestInit = {}): Promise<unknown> {
   await verifyDashboardSession();
@@ -76,6 +80,9 @@ async function connectorInstallFetch(path: string, init: RequestInit = {}): Prom
       if (response.status === 409 && code === ADD_RELEASE_CHANGED) {
         throw new ConnectorAddReleaseChangedError(path, response.status, message);
       }
+    }
+    if (path === UPDATE_PATH && response.status === 409 && refErrorCode(body) === SOURCE_IDENTITY_REFUSED) {
+      throw new ConnectorUpdateSourceIdentityError(path, response.status, message);
     }
     throw new ResourceServerHttpError(path, response.status, message);
   }
@@ -240,7 +247,7 @@ export async function installConnectorForAdd(input: InstallConnectorInput): Prom
 }
 
 export async function updateConnector(connectorId: string): Promise<ConnectorInstallStatus> {
-  const payload = await connectorInstallFetch("/v1/owner/connector-install/update", {
+  const payload = await connectorInstallFetch(UPDATE_PATH, {
     body: JSON.stringify({ connector_id: connectorId }),
     method: "POST",
   });

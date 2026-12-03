@@ -19,7 +19,7 @@
 
 export type ConnectorInstallTier = "supported" | "preview" | "development";
 
-export type ConnectorUpdateFailure = "registry" | "server" | "busy" | "verification" | "no_target" | "unknown";
+export type ConnectorUpdateFailure = "registry" | "server" | "busy" | "verification" | "no_target" | "source_identity" | "unknown";
 
 export type ConnectorUpdateResult =
   | { ok: true; version: string }

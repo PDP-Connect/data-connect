@@ -13,7 +13,7 @@
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -24,6 +24,7 @@ import {
   createFileConnectorInstallStore,
 } from "../server/connector-install/index.ts";
 import { completeConnectorActivation, getConnectorActivation, listRunnableConnectorActivations } from "../server/connector-install/activation-authority.ts";
+import { SOURCE_IDENTITY_REFUSED } from "../server/connector-install/source-identity-refusal.ts";
 import { installedConnectorManifestRegistration } from "../server/connector-install/manifest-registration.ts";
 import { validateConnectorManifest } from "../server/connector-manifest-validation.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
@@ -47,9 +48,9 @@ const OTHER_SOURCE = "https://sources.example/other/identity-move";
 const UNRELATED_SOURCE = "https://registry.pdpp.dev/connectors/github";
 const LEGACY_PUBLISHER = "https://pdpp.dev/reference-implementation";
 const CONFIG_DIGEST = `sha256:${"e".repeat(64)}`;
-const ALREADY_BOUND = /already bound to source/;
-const SHARED = /also retains/;
-const HANDLE_TAKEN = /pairwise handle is already issued/;
+const ALREADY_BOUND = { code: SOURCE_IDENTITY_REFUSED, message: /already bound to source/ };
+const SHARED = { code: SOURCE_IDENTITY_REFUSED, message: /also retains/ };
+const HANDLE_TAKEN = { code: SOURCE_IDENTITY_REFUSED, message: /pairwise handle is already issued/ };
 const PROFILE_KEY_MISMATCH = /Connector profile identity does not match the catalog target/;
 
 test("connector manifests no longer advertise the retired legacy source identity field", () => {
@@ -739,6 +740,24 @@ const SCENARIOS: Array<{ name: string; run: (backend: Backend) => Promise<void> 
         await assert.rejects(() => service.install(KEY, declared.entry.digest), SHARED);
         assert.deepEqual(await retained(), { id: LEGACY_SOURCE, publisher: LEGACY_PUBLISHER });
         assert.deepEqual(await readReferences(backend), UNMOVED);
+      }),
+  },
+  {
+    name: "a refused update returns the identity-refusal code and leaves the installed version active",
+    run: (backend) =>
+      withDataDir(async (dataDir) => {
+        await seedHistoricalProjection(backend);
+        const installed = versionWith("0.9.0", LEGACY_SOURCE);
+        const next = versionWith("1.0.0", DECLARED_SOURCE);
+        const { service, store } = serviceFor(dataDir, [installed, { ...next, entry: { ...next.entry, latest: true } }]);
+        await service.install(KEY, installed.entry.digest);
+        assert.equal((await store.getActive(KEY))?.digest, installed.entry.digest);
+        // The installed declaration came from a verified install, so it is no longer a synthetic projection.
+        await assert.rejects(() => service.update(KEY), { code: SOURCE_IDENTITY_REFUSED, message: /already bound to source/ });
+        assert.equal((await store.getActive(KEY))?.digest, installed.entry.digest);
+        assert.equal((await retained()).id, LEGACY_SOURCE);
+        assert.deepEqual(await readReferences(backend), UNMOVED);
+        assert.equal(existsSync(join(dataDir, "connectors", KEY, next.entry.digest)), false);
       }),
   },
   {

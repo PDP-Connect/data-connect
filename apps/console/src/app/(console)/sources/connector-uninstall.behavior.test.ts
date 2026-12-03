@@ -83,6 +83,7 @@ const components = (async () => {
         updateCalls += 1;
         attempts.push(connectorId);
         if (connectorId === "mail" && failMail) return { ok: false, reason: "registry", message: "raw details" };
+        if (connectorId === "chatgpt") return { ok: false, reason: "source_identity", message: "raw details" };
         return { ok: true, version: "2.1.0" };
       },
     },
@@ -210,5 +211,24 @@ test("Update all retains success and retries only the failed service", async () 
     assert.deepEqual(attempts, ["github", "mail", "mail"]);
     assert.match(github?.textContent ?? "", /Updated GitHub\./);
     assert.match(mailRow.textContent ?? "", /2\.1\.0.*Updated Mail\./);
+  });
+});
+
+test("an update the source's identity refuses says nothing changed and offers no retry", async () => {
+  const { PackageTable } = await components;
+  attempts.length = 0;
+  const chatgpt = { ...row, canUninstall: false, canUpdate: true, connectorId: "chatgpt", connectorKey: "chatgpt", displayName: "ChatGPT", updateTo: "0.3.21", version: "0.3.1" };
+  await mounted(createElement(PackageTable, { rows: [chatgpt] }), async (container) => {
+    await act(async () => button(container, "Update").click());
+    const chatgptRow = container.querySelector<HTMLElement>('[data-testid="package-row-chatgpt"]');
+    assert.ok(chatgptRow);
+    assert.deepEqual(attempts, ["chatgpt"]);
+    assert.match(
+      chatgptRow.textContent ?? "",
+      /Couldn't update ChatGPT\. It was set up in an older way that this update can't replace yet\. Nothing changed: your data and syncs are as they were\./
+    );
+    assert.ok(chatgptRow.querySelector('a[href="/deployment"]'));
+    assert.equal([...chatgptRow.querySelectorAll("button")].some((item) => /Retry update|^Update$/.test(item.textContent?.trim() ?? "")), false);
+    assert.doesNotMatch(chatgptRow.textContent ?? "", /raw details|couldn't determine/);
   });
 });
