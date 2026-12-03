@@ -36,6 +36,7 @@ import {
   TEST_INTROSPECTION_SERVER_OPTS,
   TEST_RS_INTROSPECTION_CREDENTIALS,
 } from "./helpers/introspection-test-credentials.ts";
+import { closeTestServer } from "./helpers/close-test-server.ts";
 import Database from "./helpers/sqlite-driver.ts";
 
 const NATIVE_POINTER = "https://declarations.example.test/northstar/current.json";
@@ -44,19 +45,7 @@ const CLIENT_ID = "provenance_oracle_client";
 const UNKNOWN_SOURCE_RE = /Unknown source/;
 const INTROSPECTION_AUTHORIZATION = basicIntrospectionAuthorization(TEST_RS_INTROSPECTION_CREDENTIALS);
 
-// `startServer`'s inferred server type resolves to an http2-shaped overload, but
-// at runtime these are plain node:http servers, so `closeAllConnections` and the
-// single-argument `close` callback exist.
-type TestServer = Awaited<ReturnType<typeof startServer>> & {
-  asServer: {
-    close: (cb: (err?: Error) => void) => void;
-    closeAllConnections: () => void;
-  };
-  rsServer: {
-    close: (cb: (err?: Error) => void) => void;
-    closeAllConnections: () => void;
-  };
-};
+type TestServer = Awaited<ReturnType<typeof startServer>>;
 
 interface JsonResult {
   body: Record<string, unknown>;
@@ -70,15 +59,6 @@ interface ValidatedTestDeclaration extends Record<string, unknown> {
 
 interface IntrospectedDetail {
   source?: { id?: string; kind?: string };
-}
-
-async function closeServer(server: TestServer): Promise<void> {
-  server.asServer.closeAllConnections();
-  server.rsServer.closeAllConnections();
-  await Promise.allSettled([
-    new Promise<void>((r) => server.asServer.close(() => r())),
-    new Promise<void>((r) => server.rsServer.close(() => r())),
-  ]);
 }
 
 async function jsonPost(url: string, body: unknown, headers: Record<string, string> = {}): Promise<JsonResult> {
@@ -226,7 +206,7 @@ test("provenance oracle: a provider-native grant carries derived provenance from
     assert.equal(details?.[0]?.source?.kind, "provider_native", "authorization_details carries the derived provenance");
     assert.equal(details?.[0]?.source?.id, sourceId, "authorization_details carries the requested source id");
   } finally {
-    await closeServer(server);
+    await closeTestServer(server);
     revisionDatabase.close();
   }
 });
@@ -255,6 +235,6 @@ test("provenance oracle: an unresolvable source id is refused rather than defaul
     const error = par.body.error as { message?: string } | undefined;
     assert.match(String(error?.message ?? ""), UNKNOWN_SOURCE_RE, "the refusal names the unresolvable source");
   } finally {
-    await closeServer(server);
+    await closeTestServer(server);
   }
 });
