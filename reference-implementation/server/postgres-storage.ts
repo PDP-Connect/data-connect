@@ -5201,7 +5201,7 @@ function indexDefinitionTail(definition: string): string {
  * Run it on a connection that is closed afterwards (the transaction is rolled back, but the connection is not reused).
  */
 async function probeReadPathIndexDefinitions(client: Pick<Client, "query">): Promise<Map<string, string>> {
-  await readPathIndexProbeHook?.();
+  await readPathIndexProbeHook?.(client);
   const expected = new Map<string, string>();
   await client.query("BEGIN");
   try {
@@ -5230,59 +5230,132 @@ async function probeReadPathIndexDefinitions(client: Pick<Client, "query">): Pro
 }
 
 /** Test seam: runs first in every definition probe, so a test can make the probe slow or never finish. */
-let readPathIndexProbeHook: (() => Promise<void>) | null = null;
+let readPathIndexProbeHook: ((client: Pick<Client, "query">) => Promise<void>) | null = null;
 export function __setReadPathIndexProbeHookForTest(hook: typeof readPathIndexProbeHook): void {
   readPathIndexProbeHook = hook;
 }
 
 /** The definitions once a probe has finished (the definitions are fixed for a process). */
 let knownReadPathIndexDefinitions: Map<string, string> | null = null;
+let readPathIndexProbeInFlight: Promise<Map<string, string>> | null = null;
+let readPathIndexProbeFailedAt = 0;
+const READ_PATH_INDEX_PROBE_RETRY_MS = 30_000;
+/** A probe gives up on a lock or a slow server quickly; it reads only the table's definition. */
+const READ_PATH_INDEX_PROBE_LOCK_TIMEOUT_MS = 2000;
+const READ_PATH_INDEX_PROBE_STATEMENT_TIMEOUT_MS = 5000;
+const READ_PATH_INDEX_PROBE_CONNECT_TIMEOUT_MS = 5000;
+/** The server-side limits do not help when a reply never arrives, so the client also gives up after this long. */
+let readPathIndexProbeDeadlineMs = 15_000;
+const READ_PATH_INDEX_PROBE_APPLICATION_NAME = "pdpp_read_index_probe";
+
 /** Forget the known definitions (tests that need a probe to run again). */
 export function __forgetReadPathIndexDefinitionsForTest(): void {
   knownReadPathIndexDefinitions = null;
   readPathIndexProbeInFlight = null;
   readPathIndexProbeFailedAt = 0;
 }
+/** Test seam: shorten the client-side deadline. */
+export function __setReadPathIndexProbeDeadlineMsForTest(ms: number | null): void {
+  readPathIndexProbeDeadlineMs = ms ?? 15_000;
+}
+/** Test seam: whether a probe is in flight, and the application name its connection carries. */
+export function __readPathIndexProbeStateForTest(): { applicationName: string; inFlight: boolean; known: boolean } {
+  return { applicationName: READ_PATH_INDEX_PROBE_APPLICATION_NAME, inFlight: readPathIndexProbeInFlight !== null, known: knownReadPathIndexDefinitions !== null };
+}
 
-let readPathIndexProbeInFlight: Promise<void> | null = null;
-let readPathIndexProbeFailedAt = 0;
-const READ_PATH_INDEX_PROBE_RETRY_MS = 30_000;
-/** A read's probe gives up on a lock or a slow server quickly; the background builder has no such limit. */
-const READ_PATH_INDEX_PROBE_LOCK_TIMEOUT_MS = 2000;
-const READ_PATH_INDEX_PROBE_STATEMENT_TIMEOUT_MS = 5000;
-const READ_PATH_INDEX_PROBE_CONNECT_TIMEOUT_MS = 5000;
+/** Destroy the socket of a connection that must not be waited for, and ask it to end without waiting. */
+function tearDownClient(client: Client): void {
+  try {
+    (client as unknown as { connection?: { stream?: { destroy: () => void } } }).connection?.stream?.destroy();
+  } catch {
+    // Nothing more to do for a socket that is already gone.
+  }
+  client.end().catch(() => undefined);
+}
 
 /**
- * Start the definition probe without waiting for it, on its own connection outside every pool, so that a Home read
- * (which uses the pools) never queues behind it. A read never waits on the probe: until it has finished, the read uses
- * its older statement. One probe runs at a time (single flight); it sets short lock and statement time limits (it
- * reads only the table's definition); a failure is retried no sooner than every 30 s; the connection is closed when
- * the probe ends, so nothing it set or left open is reused.
+ * One probe on its own connection, outside every pool, with the lock and statement limits in force from the first
+ * statement (connection options, not SETs) and a client-side deadline: if a reply never arrives, the connection is
+ * torn down and the probe fails, so nothing waits on it forever. The connection is closed when the probe ends, so
+ * nothing it set or left open is reused.
  */
-function startReadPathIndexProbeInBackground(): void {
-  const databaseUrl = activeDatabaseUrl;
-  if (!databaseUrl || readPathIndexProbeInFlight || Date.now() - readPathIndexProbeFailedAt < READ_PATH_INDEX_PROBE_RETRY_MS) {
-    return;
-  }
-  const run = async (): Promise<void> => {
-    const client = new Client({ connectionString: databaseUrl, connectionTimeoutMillis: READ_PATH_INDEX_PROBE_CONNECT_TIMEOUT_MS });
-    client.on("error", () => undefined);
-    try {
+async function runReadPathIndexProbe(databaseUrl: string): Promise<Map<string, string>> {
+  const client = new Client({
+    application_name: READ_PATH_INDEX_PROBE_APPLICATION_NAME,
+    connectionString: databaseUrl,
+    connectionTimeoutMillis: READ_PATH_INDEX_PROBE_CONNECT_TIMEOUT_MS,
+    lock_timeout: READ_PATH_INDEX_PROBE_LOCK_TIMEOUT_MS,
+    statement_timeout: READ_PATH_INDEX_PROBE_STATEMENT_TIMEOUT_MS,
+  });
+  client.on("error", () => undefined);
+  let timer: NodeJS.Timeout | undefined;
+  let timedOut = false;
+  try {
+    const work = (async () => {
       await client.connect();
-      await client.query(`SET lock_timeout = ${READ_PATH_INDEX_PROBE_LOCK_TIMEOUT_MS}`);
-      await client.query(`SET statement_timeout = ${READ_PATH_INDEX_PROBE_STATEMENT_TIMEOUT_MS}`);
-      knownReadPathIndexDefinitions ??= await probeReadPathIndexDefinitions(client);
-    } finally {
+      return await probeReadPathIndexDefinitions(client);
+    })();
+    work.catch(() => undefined);
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        timedOut = true;
+        tearDownClient(client);
+        reject(new Error(`read index definition probe: no answer within ${readPathIndexProbeDeadlineMs} ms`));
+      }, readPathIndexProbeDeadlineMs);
+    });
+    return await Promise.race([work, deadline]);
+  } finally {
+    if (timer) {
+      clearTimeout(timer);
+    }
+    if (!timedOut) {
       await withDeadline(client.end(), RUN_HISTORY_INDEX_CANCEL_DEADLINE_MS);
     }
-  };
-  readPathIndexProbeInFlight = run()
-    .catch(() => {
-      readPathIndexProbeFailedAt = Date.now();
-    })
+  }
+}
+
+/**
+ * The one place a definition probe starts: whoever asks while one is in flight gets that one (a read and the
+ * background builder never probe at the same time). `force` skips the 30 s wait after a failure, for the builder, which
+ * is background work that wants an answer. A read starts it with `startReadPathIndexProbeInBackground` and never awaits.
+ */
+function readPathIndexDefinitions(force: boolean): Promise<Map<string, string>> {
+  if (knownReadPathIndexDefinitions) {
+    return Promise.resolve(knownReadPathIndexDefinitions);
+  }
+  if (readPathIndexProbeInFlight) {
+    return readPathIndexProbeInFlight;
+  }
+  const databaseUrl = activeDatabaseUrl;
+  if (!databaseUrl) {
+    return Promise.reject(new Error("Postgres storage has not been initialized."));
+  }
+  if (!force && Date.now() - readPathIndexProbeFailedAt < READ_PATH_INDEX_PROBE_RETRY_MS) {
+    return Promise.reject(new Error("read index definition probe failed recently"));
+  }
+  const flight: Promise<Map<string, string>> = runReadPathIndexProbe(databaseUrl)
+    .then(
+      (definitions) => {
+        knownReadPathIndexDefinitions = definitions;
+        return definitions;
+      },
+      (error) => {
+        readPathIndexProbeFailedAt = Date.now();
+        throw error;
+      }
+    )
     .finally(() => {
-      readPathIndexProbeInFlight = null;
+      if (readPathIndexProbeInFlight === flight) {
+        readPathIndexProbeInFlight = null;
+      }
     });
+  readPathIndexProbeInFlight = flight;
+  return flight;
+}
+
+/** A read's way to learn the definitions: start (or join) the probe and do not wait for it. */
+function startReadPathIndexProbeInBackground(): void {
+  readPathIndexDefinitions(false).catch(() => undefined);
 }
 
 /**
@@ -5361,9 +5434,8 @@ async function ensureRunHistoryIndex(
   stop: RunHistoryIndexBuildHandle
 ): Promise<void> {
   let lastError: unknown = null;
-  // The builder is background work on its own connection: it may wait for the probe, and what it finds is shared.
-  knownReadPathIndexDefinitions ??= await probeReadPathIndexDefinitions(client);
-  const expected = knownReadPathIndexDefinitions;
+  // The builder is background work: it may wait for the probe, and it joins one a read already started.
+  const expected = await readPathIndexDefinitions(true);
   for (let attempt = 0; attempt < 2; attempt += 1) {
     if (stop.requested) {
       throw new Error("read index build stopped for shutdown");

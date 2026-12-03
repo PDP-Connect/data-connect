@@ -23,6 +23,8 @@ import {
 } from "../lib/postgres-spine.ts";
 import {
   __forgetReadPathIndexDefinitionsForTest,
+  __readPathIndexProbeStateForTest,
+  __setReadPathIndexProbeDeadlineMsForTest,
   __setReadPathIndexProbeHookForTest,
   closePostgresStorage,
   forgetPostgresReadIndexValidity,
@@ -472,12 +474,12 @@ if (configuredPostgresTestUrl) {
           const access = await postgresListAppAccess("owner", NOW);
           assert.ok(access.length > 0, "the access read also returned");
 
-          // Once the probe finishes, the next read (after the 30 s answer cache is forgotten) uses the index.
+          // Once the probe finishes, the next read uses the index. The answer cache is not cleared while waiting, so an
+          // answer remembered from the time the definitions were unknown would keep the reads on the older statements.
           release();
           const deadline = Date.now() + 20_000;
           let valid = false;
           while (!valid && Date.now() < deadline) {
-            forgetPostgresReadIndexValidity();
             // biome-ignore lint/performance/noAwaitInLoops: poll until the background probe has finished.
             valid = await isPostgresReadIndexValid(SERVED_COMBINATION_INDEX_NAME);
             if (!valid) {
@@ -495,6 +497,103 @@ if (configuredPostgresTestUrl) {
           release();
           __setReadPathIndexProbeHookForTest(null);
         }
+      }
+    );
+  });
+
+  test("a read and the background build that start cold share one definition probe", async () => {
+    await withTemporaryPostgresDatabase(
+      {
+        closeConnections: closePostgresStorage,
+        connectionString: configuredPostgresTestUrl as string,
+        databaseName: `dc_home_idx_${randomUUID().replaceAll("-", "")}`,
+      },
+      async (databaseUrl) => {
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+        await postgresQuery(SEED);
+        await runPostgresRunHistoryIndexMaintenance();
+        __forgetReadPathIndexDefinitionsForTest();
+        forgetPostgresReadIndexValidity();
+        let probes = 0;
+        __setReadPathIndexProbeHookForTest(async () => {
+          probes += 1;
+          await new Promise((resolve) => setTimeout(resolve, 500));
+        });
+        try {
+          // The read starts the probe and gets the older statements; the build starts while it is in flight.
+          assert.equal(await isPostgresReadIndexValid(SERVED_COMBINATION_INDEX_NAME), false);
+          assert.equal(__readPathIndexProbeStateForTest().inFlight, true, "the read started a probe");
+          await runPostgresRunHistoryIndexMaintenance();
+          assert.equal(probes, 1, "the build joined the probe the read started");
+          assert.equal(__readPathIndexProbeStateForTest().known, true);
+          assert.equal(await isPostgresReadIndexValid(SERVED_COMBINATION_INDEX_NAME), true);
+
+          // And the other way round: the build starts cold, a read arrives while it probes.
+          __forgetReadPathIndexDefinitionsForTest();
+          forgetPostgresReadIndexValidity();
+          probes = 0;
+          const build = runPostgresRunHistoryIndexMaintenance();
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          assert.equal(await isPostgresReadIndexValid(SERVED_COMBINATION_INDEX_NAME), false);
+          await build;
+          assert.equal(probes, 1, "the read joined the probe the build started");
+        } finally {
+          __setReadPathIndexProbeHookForTest(null);
+        }
+      }
+    );
+  });
+
+  test("a probe whose reply never arrives is torn down by the client-side deadline, and a later probe can run", async () => {
+    await withTemporaryPostgresDatabase(
+      {
+        closeConnections: closePostgresStorage,
+        connectionString: configuredPostgresTestUrl as string,
+        databaseName: `dc_home_idx_${randomUUID().replaceAll("-", "")}`,
+      },
+      async (databaseUrl) => {
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+        await postgresQuery(SEED);
+        await runPostgresRunHistoryIndexMaintenance();
+        __forgetReadPathIndexDefinitionsForTest();
+        forgetPostgresReadIndexValidity();
+        // The probe's own statement limit is 5 s; the client gives up after 300 ms, long before it.
+        __setReadPathIndexProbeDeadlineMsForTest(300);
+        __setReadPathIndexProbeHookForTest((client) => client.query("SELECT pg_sleep(60)").then(() => undefined));
+        const { applicationName } = __readPathIndexProbeStateForTest();
+        const sessions = async () =>
+          Number(
+            (
+              await postgresQuery<{ n: number }>("SELECT count(*)::int AS n FROM pg_stat_activity WHERE application_name = $1", [
+                applicationName,
+              ])
+            ).rows[0]?.n
+          );
+        try {
+          const started = Date.now();
+          assert.equal(await isPostgresReadIndexValid(SERVED_COMBINATION_INDEX_NAME), false, "the read does not wait");
+          assert.equal(__readPathIndexProbeStateForTest().inFlight, true);
+          while (__readPathIndexProbeStateForTest().inFlight && Date.now() - started < 4000) {
+            // biome-ignore lint/performance/noAwaitInLoops: poll until the deadline has cleared the in-flight probe.
+            await new Promise((resolve) => setTimeout(resolve, 20));
+          }
+          assert.equal(__readPathIndexProbeStateForTest().inFlight, false, "the deadline cleared the in-flight probe");
+          assert.ok(Date.now() - started < 4000, "the client deadline, not the 5 s statement limit, ended it");
+          assert.equal(__readPathIndexProbeStateForTest().known, false);
+          // The server notices the closed connection and ends the session (its pg_sleep is cancelled at the statement limit).
+          const gone = Date.now() + 12_000;
+          // biome-ignore lint/performance/noAwaitInLoops: poll until the server has dropped the probe's session.
+          while ((await sessions()) > 0 && Date.now() < gone) {
+            await new Promise((resolve) => setTimeout(resolve, 200));
+          }
+          assert.equal(await sessions(), 0, "the probe's connection is gone");
+        } finally {
+          __setReadPathIndexProbeDeadlineMsForTest(null);
+          __setReadPathIndexProbeHookForTest(null);
+        }
+        // A failed probe does not wedge the next one: the build starts its own at once.
+        await runPostgresRunHistoryIndexMaintenance();
+        assert.equal(__readPathIndexProbeStateForTest().known, true);
       }
     );
   });
