@@ -713,6 +713,15 @@ export class LocalDeviceOutbox {
     return isRecord(cursors) ? cursors : null;
   }
 
+  /** Whether a budget-stopped scan left a position for this source, whatever it was saved against. */
+  hasScanResume(sourceInstanceId: string): boolean {
+    return (
+      this.#db
+        .prepare("SELECT 1 AS present FROM local_device_scan_resume WHERE source_instance_id = ?")
+        .get(sourceInstanceId) !== undefined
+    );
+  }
+
   saveScanResume(input: { basis: string; cursors: Readonly<Record<string, unknown>>; sourceInstanceId: string }): void {
     this.#db
       .prepare(
