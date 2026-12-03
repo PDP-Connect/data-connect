@@ -10,6 +10,9 @@ import type { ProcessEnvLike } from "./test-env.ts";
 /** Seconds a test file took on a recorded CI run, keyed by its path in the runner's file list. */
 export type ShardTimings = Readonly<Record<string, number>>;
 
+/** Recent per-file observations stored in the shard timings file. */
+export type ShardTimingHistory = Readonly<Record<string, readonly number[]>>;
+
 // A file's weight never reaches zero, so a shard that holds a file always
 // outweighs an empty one and no shard is left empty while files remain.
 const MIN_WEIGHT_SECONDS = 0.001;
@@ -21,7 +24,9 @@ export function medianOf(values: readonly number[]): number {
   }
   const sorted = [...values].sort((a, b) => a - b);
   const middle = Math.floor(sorted.length / 2);
-  return sorted.length % 2 === 1 ? (sorted[middle] as number) : ((sorted[middle - 1] as number) + (sorted[middle] as number)) / 2;
+  return sorted.length % 2 === 1
+    ? (sorted[middle] as number)
+    : ((sorted[middle - 1] as number) + (sorted[middle] as number)) / 2;
 }
 
 /**
@@ -55,7 +60,7 @@ export function selectTestShard(
   const selected: string[] = [];
   for (const { file, weight } of weighted) {
     let lightest = 0;
-    for (let shard = 1; shard < count; shard++) {
+    for (let shard = 1; shard < count; shard += 1) {
       if ((totals[shard] as number) < (totals[lightest] as number)) {
         lightest = shard;
       }
@@ -71,18 +76,35 @@ export function selectTestShard(
   return selected;
 }
 
-/** Read a timings file: a JSON object of file path to seconds. */
-export function parseShardTimings(text: string): ShardTimings {
+function parseShardTimingData(text: string): { history: ShardTimingHistory; timings: ShardTimings } {
   const parsed: unknown = JSON.parse(text);
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    throw new Error("shard timings must be a JSON object of file path to seconds");
+    throw new Error("shard timings must be a JSON object of file path to seconds or observations");
   }
-  for (const [file, seconds] of Object.entries(parsed)) {
-    if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds < 0) {
-      throw new Error(`shard timings: ${file} must be a non-negative number of seconds`);
+  const history: Record<string, readonly number[]> = {};
+  const timings: Record<string, number> = {};
+  for (const [file, value] of Object.entries(parsed)) {
+    const observations = Array.isArray(value) ? value : [value];
+    if (
+      observations.length === 0 ||
+      !observations.every((seconds) => typeof seconds === "number" && Number.isFinite(seconds) && seconds >= 0)
+    ) {
+      throw new Error(`shard timings: ${file} must be a non-negative number or a non-empty list of seconds`);
     }
+    history[file] = observations as number[];
+    timings[file] = Array.isArray(value) ? Math.round(medianOf(observations as number[]) * 10) / 10 : (value as number);
   }
-  return parsed as ShardTimings;
+  return { history, timings };
+}
+
+/** Read a timings file's recent observations, accepting the previous numeric format. */
+export function parseShardTimingHistory(text: string): ShardTimingHistory {
+  return parseShardTimingData(text).history;
+}
+
+/** Read a timings file as the per-file median of its observations. */
+export function parseShardTimings(text: string): ShardTimings {
+  return parseShardTimingData(text).timings;
 }
 
 /** Where the recorded timings for a storage profile live. */
@@ -110,9 +132,11 @@ export function readShardTimings(profile: string): ShardTimings {
 
 /** A test file may start a nested runner; it must select its own files. */
 export function withoutShardEnvironment(env: ProcessEnvLike): ProcessEnvLike {
-  const childEnv = { ...env };
-  delete childEnv.PDPP_TEST_SHARD_INDEX;
-  delete childEnv.PDPP_TEST_SHARD_COUNT;
-  delete childEnv.PDPP_TEST_SHARD_RECEIPT;
+  const {
+    PDPP_TEST_SHARD_COUNT: _shardCount,
+    PDPP_TEST_SHARD_INDEX: _shardIndex,
+    PDPP_TEST_SHARD_RECEIPT: _shardReceipt,
+    ...childEnv
+  } = env;
   return childEnv;
 }

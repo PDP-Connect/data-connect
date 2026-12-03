@@ -5,25 +5,37 @@
 //
 //   node scripts/update-shard-timings.ts RUN_ID [RUN_ID ...] [--repo OWNER/NAME]
 //
-// Pass the run of each lane to refresh (the PostgreSQL lane and the default
+// Pass the runs of each lane to refresh (the PostgreSQL lane and the default
 // lane are separate workflow runs). Each run's shard jobs must all have passed.
-// The runner prints one `PDPP_TEST_FILE_TIMING` line per file; the files'
-// seconds replace the profile's recorded timings, and the next run splits on
-// them (scripts/run-tests-shard.ts). Needs an authenticated `gh`.
+// The runner prints one `PDPP_TEST_FILE_TIMING` line per file. Recent seconds
+// are kept per file and the runner splits on their median. Runs from before the
+// timing line are skipped. Needs an authenticated `gh`.
 
 import { execFile } from "node:child_process";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { medianOf, selectTestShard, shardTimingsPath, type ShardTimings } from "./run-tests-shard.ts";
+import {
+  medianOf,
+  parseShardTimingHistory,
+  type ShardTimingHistory,
+  type ShardTimings,
+  selectTestShard,
+  shardTimingsPath,
+} from "./run-tests-shard.ts";
 import { compareStrings } from "./test-accounting/inventory.ts";
 
 const execFileAsync = promisify(execFile);
 const DEFAULT_REPO = "PDP-Connect/data-connect";
+const TIMING_HISTORY_LIMIT = 5;
 const TIMING_LINE = /PDPP_TEST_FILE_TIMING (\{.*\})\s*$/;
 const HEADER_LINE = /(?:^|Z )==> (\S+)\s*$/;
 const WORKERS_LINE = /PDPP_TEST_FILE_WORKERS (\{.*\})\s*$/;
+// biome-ignore lint/suspicious/noControlCharactersInRegex: CI logs encode ANSI colors with ESC sequences.
+const ANSI_ESCAPE = /\u001B\[[0-?]*[ -/]*[@-~]/g;
+const SHARD_NAME = /shard (\d+)$/;
+const RUN_ID = /^\d+$/;
 
 export interface ShardJobTimings {
   /** Seconds per file, for the files that have both a header and a timing line. */
@@ -42,7 +54,7 @@ export function parseShardJobLog(log: string): ShardJobTimings {
   const headers = new Set<string>();
   const milliseconds = new Map<string, number>();
   let workers: number | undefined;
-  for (const line of log.split("\n")) {
+  for (const line of log.replace(ANSI_ESCAPE, "").split("\n")) {
     const timing = TIMING_LINE.exec(line);
     if (timing) {
       const parsed: unknown = JSON.parse(timing[1] as string);
@@ -72,25 +84,50 @@ export function parseShardJobLog(log: string): ShardJobTimings {
   return { seconds, workers };
 }
 
-/** Median of a file's seconds over the runs given; one run gives its own value. */
-export function mergeRunTimings(runs: readonly ReadonlyMap<string, number>[]): ShardTimings {
+/** Keep the last five measurements for each currently observed file. */
+export function mergeRunTimings(
+  runs: readonly ReadonlyMap<string, number>[],
+  previous: ShardTimingHistory = {}
+): ShardTimingHistory {
   const byFile = new Map<string, number[]>();
   for (const run of runs) {
     for (const [file, seconds] of run) {
       byFile.set(file, [...(byFile.get(file) ?? []), seconds]);
     }
   }
-  const merged: Record<string, number> = {};
+  if (byFile.size === 0) {
+    return previous;
+  }
+
+  const merged: Record<string, number[]> = {};
   for (const [file, values] of byFile) {
-    merged[file] = Math.round(medianOf(values) * 10) / 10;
+    merged[file] = [...(previous[file] ?? []), ...values]
+      .map((seconds) => Math.round(seconds * 10) / 10)
+      .slice(-TIMING_HISTORY_LIMIT);
   }
   return merged;
 }
 
-/** The file's text: keys in code-point order and one entry per line, so a refresh diffs cleanly. */
-export function formatShardTimings(timings: ShardTimings): string {
-  const sorted = Object.fromEntries(Object.entries(timings).sort(([a], [b]) => compareStrings(a, b)));
-  return `${JSON.stringify(sorted, null, 2)}\n`;
+/** The file's text: keys in code-point order, with each file's recent observations. */
+export function formatShardTimings(history: ShardTimingHistory): string {
+  const entries = Object.entries(history).sort(([a], [b]) => compareStrings(a, b));
+  if (entries.length === 0) {
+    return "{}\n";
+  }
+  return `{
+${entries.map(([file, observations]) => `  ${JSON.stringify(file)}: ${JSON.stringify(observations)}`).join(",\n")}
+}\n`;
+}
+
+async function readExistingHistory(profile: string): Promise<ShardTimingHistory> {
+  try {
+    return parseShardTimingHistory(await readFile(shardTimingsPath(profile), "utf8"));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return {};
+    }
+    throw error;
+  }
 }
 
 /**
@@ -106,7 +143,7 @@ export function predictShardSeconds(timings: ShardTimings, count: number, worker
 }
 
 async function gh(args: string[]): Promise<string> {
-  const { stdout } = await execFileAsync("gh", args, { maxBuffer: 256 * 1024 * 1024 });
+  const { stdout } = await execFileAsync("gh", [...args, "--allow-escape-sequences"], { maxBuffer: 256 * 1024 * 1024 });
   return stdout;
 }
 
@@ -132,7 +169,7 @@ async function shardJobs(repo: string, runId: string): Promise<ShardJob[]> {
     }
     jobs.push({
       id: Number(id),
-      index: Number(/shard (\d+)$/.exec(name)?.[1]),
+      index: Number(SHARD_NAME.exec(name)?.[1]),
       profile: name.includes("(postgres)") ? "postgres" : "memory-default",
     });
   }
@@ -147,14 +184,15 @@ async function shardJobs(repo: string, runId: string): Promise<ShardJob[]> {
   return jobs;
 }
 
-async function main(argv: string[]): Promise<void> {
+function parseArguments(argv: string[]): { runIds: string[]; repo: string } {
   const runIds: string[] = [];
   let repo = DEFAULT_REPO;
-  for (let position = 0; position < argv.length; position++) {
+  for (let position = 0; position < argv.length; position += 1) {
     const argument = argv[position] as string;
     if (argument === "--repo") {
-      repo = argv[++position] ?? "";
-    } else if (/^\d+$/.test(argument)) {
+      position += 1;
+      repo = argv[position] ?? "";
+    } else if (RUN_ID.test(argument)) {
       runIds.push(argument);
     } else {
       throw new Error("usage: update-shard-timings.ts RUN_ID [RUN_ID ...] [--repo OWNER/NAME]");
@@ -163,38 +201,89 @@ async function main(argv: string[]): Promise<void> {
   if (runIds.length === 0 || !repo) {
     throw new Error("usage: update-shard-timings.ts RUN_ID [RUN_ID ...] [--repo OWNER/NAME]");
   }
+  return { repo, runIds };
+}
 
-  const runsByProfile = new Map<ShardJob["profile"], { runs: Map<string, number>[]; shards: number; workers: number }>();
-  for (const runId of runIds) {
-    const jobs = await shardJobs(repo, runId);
-    const profile = (jobs[0] as ShardJob).profile;
-    const merged = new Map<string, number>();
-    let workers = 0;
-    for (const job of jobs) {
-      const log = await gh(["api", `repos/${repo}/actions/jobs/${job.id}/logs`]);
-      const parsed = parseShardJobLog(log);
-      if (parsed.seconds.size === 0) {
-        throw new Error(`run ${runId} shard ${job.index}: no PDPP_TEST_FILE_TIMING lines; the run predates the timing line`);
-      }
-      for (const [file, seconds] of parsed.seconds) {
-        merged.set(file, seconds);
-      }
-      workers = parsed.workers ?? workers;
+interface ProfileTimingRuns {
+  runs: Map<string, number>[];
+  shards: number;
+  workers: number;
+}
+
+interface RunTimingObservation {
+  profile: ShardJob["profile"];
+  shards: number;
+  timings: Map<string, number>;
+  workers: number;
+}
+
+async function readRunTimings(repo: string, runId: string): Promise<RunTimingObservation | undefined> {
+  const jobs = await shardJobs(repo, runId);
+  const firstJob = jobs[0] as ShardJob;
+  const { profile } = firstJob;
+  const timings = new Map<string, number>();
+  const shardsWithoutTimings: number[] = [];
+  let workers = 0;
+  const observedJobs = await Promise.all(
+    jobs.map(async (job) => ({
+      job,
+      parsed: parseShardJobLog(await gh(["api", `repos/${repo}/actions/jobs/${job.id}/logs`])),
+    }))
+  );
+  for (const { job, parsed } of observedJobs) {
+    if (parsed.seconds.size === 0) {
+      shardsWithoutTimings.push(job.index);
+      continue;
     }
-    const entry = runsByProfile.get(profile) ?? { runs: [], shards: jobs.length, workers };
-    entry.runs.push(merged);
-    runsByProfile.set(profile, entry);
+    for (const [file, seconds] of parsed.seconds) {
+      timings.set(file, seconds);
+    }
+    workers = parsed.workers ?? workers;
   }
+  if (shardsWithoutTimings.length === jobs.length) {
+    process.stderr.write(`run ${runId}: no per-file timing lines; skipping this pre-instrumentation run\n`);
+    return undefined;
+  }
+  if (shardsWithoutTimings.length > 0) {
+    throw new Error(`run ${runId}: shards ${shardsWithoutTimings.join(",")} have no PDPP_TEST_FILE_TIMING lines`);
+  }
+  return { profile, shards: jobs.length, timings, workers };
+}
 
-  for (const [profile, { runs, shards, workers }] of runsByProfile) {
-    const timings = mergeRunTimings(runs);
-    await writeFile(shardTimingsPath(profile), formatShardTimings(timings));
-    const predicted = predictShardSeconds(timings, shards, Math.max(1, workers));
-    const total = Object.values(timings).reduce((sum, seconds) => sum + seconds, 0);
-    process.stdout.write(
-      `${profile}: ${Object.keys(timings).length} files, ${Math.round(total)} s total; predicted shard seconds on ${workers} workers: ${predicted.map((seconds) => Math.round(seconds)).join(" ")}\n`
-    );
+async function writeProfileTimings(profile: string, runs: ProfileTimingRuns): Promise<void> {
+  const history = mergeRunTimings(runs.runs, await readExistingHistory(profile));
+  const timings = Object.fromEntries(
+    Object.entries(history).map(([file, observations]) => [file, Math.round(medianOf(observations) * 10) / 10])
+  );
+  if (Object.keys(timings).length === 0) {
+    throw new Error(`${profile}: no timing history is available to write`);
   }
+  await writeFile(shardTimingsPath(profile), formatShardTimings(history));
+  const predicted = predictShardSeconds(timings, runs.shards, Math.max(1, runs.workers));
+  const total = Object.values(timings).reduce((sum, seconds) => sum + seconds, 0);
+  process.stdout.write(
+    `${profile}: ${Object.keys(timings).length} files, ${Math.round(total)} s total; predicted shard seconds on ${runs.workers} workers: ${predicted.map((seconds) => Math.round(seconds)).join(" ")}\n`
+  );
+}
+
+async function main(argv: string[]): Promise<void> {
+  const { runIds, repo } = parseArguments(argv);
+  const runsByProfile = new Map<ShardJob["profile"], ProfileTimingRuns>();
+  const observations = await Promise.all(runIds.map((runId) => readRunTimings(repo, runId)));
+  for (const observation of observations) {
+    if (!observation) {
+      continue;
+    }
+    const entry = runsByProfile.get(observation.profile) ?? {
+      runs: [],
+      shards: observation.shards,
+      workers: observation.workers,
+    };
+    entry.runs.push(observation.timings);
+    entry.workers = observation.workers;
+    runsByProfile.set(observation.profile, entry);
+  }
+  await Promise.all([...runsByProfile].map(([profile, runs]) => writeProfileTimings(profile, runs)));
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
