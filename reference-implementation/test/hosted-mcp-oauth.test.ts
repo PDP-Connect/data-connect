@@ -32,6 +32,7 @@ import { closePostgresStorage, getStorageBackendKind, postgresQuery } from "../s
 import { ingestRecord, queryRecordsAcrossBindings, resolveReadRequestBindings } from "../server/records.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
+import { closeTestServer } from "./helpers/close-test-server.ts";
 import { bindHostedMcpConsentChallenge } from "./helpers/hosted-mcp-consent-challenge.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import {
@@ -8569,5 +8570,164 @@ test("live authorization code rejects bad bindings without burning the honest re
     assert.equal(replay.body.error, "invalid_grant");
   } finally {
     await closeServer(server);
+  }
+});
+
+// ─── One token check per assistant request ──────────────────────────────────
+
+/** A server whose RS counts every introspection it sends to the AS, keyed by the token it asked about. */
+async function startIntrospectionCountingServer() {
+  const calls: string[] = [];
+  const server = await startServer({
+    asPort: 0,
+    dbPath: ":memory:",
+    introspectionFetch: (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      calls.push(new URLSearchParams(String(init?.body)).get("token") ?? "");
+      return fetch(input, init);
+    },
+    ownerAuthPassword: "",
+    quiet: true,
+    rsPort: 0,
+    ...TEST_INTROSPECTION_SERVER_OPTS,
+  });
+  const countsByToken = () => {
+    const counts = new Map<string, number>();
+    for (const token of calls) {
+      counts.set(token, (counts.get(token) ?? 0) + 1);
+    }
+    return counts;
+  };
+  return { calls, countsByToken, server };
+}
+
+/** A source whose `orders` stream can expand its `order_lines`, so one read makes a schema check and a record read. */
+async function registerOrdersSource(asUrl: string): Promise<ConnectorManifest> {
+  const manifest = withFixtureSourceDeclaration({
+    capabilities: { human_interaction: [] },
+    connector_id: "practice-orders",
+    display_name: "practice-orders",
+    protocol_version: "0.1.0",
+    streams: [
+      {
+        name: "orders",
+        primary_key: ["id"],
+        query: { expand: [{ default_limit: 10, max_limit: 20, name: "order_lines" }] },
+        relationships: [{ cardinality: "has_many", foreign_key: "order_id", name: "order_lines", stream: "order_lines" }],
+        schema: { properties: { id: { type: "string" } }, required: ["id"], type: "object" },
+        selection: { fields: true, resources: true },
+        semantics: "mutable_state",
+      },
+      {
+        name: "order_lines",
+        primary_key: ["id"],
+        schema: { properties: { id: { type: "string" }, order_id: { type: "string" } }, required: ["id", "order_id"], type: "object" },
+        selection: { fields: true, resources: true },
+        semantics: "mutable_state",
+      },
+    ],
+    version: "1.0.0",
+  }) as ConnectorManifest;
+  const registration = await fetchJson(`${asUrl}/connectors`, {
+    body: JSON.stringify(manifest),
+    headers: { "Content-Type": "application/json" },
+    method: "POST",
+  });
+  assert.equal(registration.status, 201, JSON.stringify(registration.body));
+  await seedDefaultHostedInstance(manifest);
+  return manifest;
+}
+
+/** Reads whose adapter makes more than one request to the data API (a schema check, then the read). */
+const ORDERS_CLIENT_READS = [
+  { arguments: {}, name: "schema" },
+  { arguments: { limit: 1, stream: "orders" }, name: "query_records" },
+  { arguments: { expand: ["order_lines"], limit: 1, stream: "orders" }, name: "query_records" },
+] as const;
+/** A full-detail schema read through a package asks every member, then asks the matching member again. */
+const ORDERS_PACKAGE_READS = [
+  { arguments: { limit: 1, stream: "orders" }, name: "query_records" },
+  { arguments: { detail: "full", stream: "orders" }, name: "schema" },
+] as const;
+
+test("an assistant read with a client token checks that token once", async () => {
+  const { calls, countsByToken, server } = await startIntrospectionCountingServer();
+  const asUrl = `http://localhost:${server.asPort}`;
+  const rsUrl = `http://localhost:${server.rsPort}`;
+  try {
+    const manifest = await registerOrdersSource(asUrl);
+    const client = await registerAuthCodeClient(asUrl);
+    const { accessToken } = await completeOauthCodeFlow({ asUrl, client, manifest });
+    for (const read of ORDERS_CLIENT_READS) {
+      calls.length = 0;
+      // biome-ignore lint/performance/noAwaitInLoops: each read is counted on its own.
+      const response = await postMcpJson(rsUrl, accessToken, {
+        id: 1,
+        jsonrpc: "2.0",
+        method: "tools/call",
+        params: read,
+      });
+      assert.equal(response.status, 200);
+      assert.deepEqual([...countsByToken()], [[accessToken, 1]], `${read.name} ${JSON.stringify(read.arguments)}`);
+    }
+  } finally {
+    await closeTestServer(server);
+  }
+});
+
+test("an assistant read with a package token checks the package token and each member token once", async () => {
+  const { calls, countsByToken, server } = await startIntrospectionCountingServer();
+  const asUrl = `http://localhost:${server.asPort}`;
+  const rsUrl = `http://localhost:${server.rsPort}`;
+  try {
+    const manifest = await registerOrdersSource(asUrl);
+    const client = await registerAuthCodeClient(asUrl);
+    const metadata = await fetchProtectedResourceMetadata(`${rsUrl}/.well-known/oauth-protected-resource/mcp`);
+    const { accessToken, packageId } = await completeMultiSourcePackageFlow({
+      asUrl,
+      client,
+      connectorIds: [manifest.connector_id],
+      resource: stringField(metadata, "resource"),
+    });
+    const access = (await getGrantPackageAccess(packageId)) as { members: Array<{ token: string }> };
+    const memberToken = mustExist(access.members[0]?.token, "package member token");
+    for (const read of ORDERS_PACKAGE_READS) {
+      calls.length = 0;
+      // biome-ignore lint/performance/noAwaitInLoops: each read is counted on its own.
+      const response = await postMcpJson(rsUrl, accessToken, {
+        id: 1,
+        jsonrpc: "2.0",
+        method: "tools/call",
+        params: read,
+      });
+      assert.equal(response.status, 200);
+      assert.deepEqual(
+        [...countsByToken()].sort(),
+        [[accessToken, 1], [memberToken, 1]].sort(),
+        `${read.name} ${JSON.stringify(read.arguments)}`
+      );
+    }
+  } finally {
+    await closeTestServer(server);
+  }
+});
+
+test("separate network requests with one token each check it", async () => {
+  const { countsByToken, server } = await startIntrospectionCountingServer();
+  const asUrl = `http://localhost:${server.asPort}`;
+  const rsUrl = `http://localhost:${server.rsPort}`;
+  try {
+    const manifest = await registerOrdersSource(asUrl);
+    const client = await registerAuthCodeClient(asUrl);
+    const { accessToken } = await completeOauthCodeFlow({ asUrl, client, manifest });
+    for (let request = 0; request < 2; request += 1) {
+      // biome-ignore lint/performance/noAwaitInLoops: the requests are sequential by design.
+      const response = await fetch(`${rsUrl}/v1/streams/orders/records`, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      assert.equal(response.status, 200);
+    }
+    assert.deepEqual([...countsByToken()], [[accessToken, 2]]);
+  } finally {
+    await closeTestServer(server);
   }
 });
