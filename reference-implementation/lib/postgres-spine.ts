@@ -1624,6 +1624,13 @@ async function decorateCorrelationSummaries(kind: CorrelationKind, summaries: Su
   return decorated;
 }
 
+let runListHydrationHook: (() => Promise<void>) | null = null;
+
+/** Test seam: runs between the run-id read and event hydration of a correlation list. */
+export function __testOnlySetRunListHydrationHook(hook: (() => Promise<void>) | null): void {
+  runListHydrationHook = hook;
+}
+
 export async function postgresListSpineCorrelations(
   kind: string,
   filters: SpineCorrelationFilters = {}
@@ -1635,8 +1642,13 @@ export async function postgresListSpineCorrelations(
   }
   const limit = Math.max(1, Math.min(Number(filters.limit) || 50, 500));
 
-  // `status=in_progress` on runs is exact: the query itself keeps only in-progress
-  // runs, so `has_more` and the cursor need no further filtering.
+  // `status=in_progress` on runs: the id query keeps only leased runs without an end
+  // event, so `has_more` and the cursor come from that query and the window is one
+  // page plus a lookahead. Ids and events are separate reads, though, so a run can end
+  // between them. Every row is therefore re-checked against its projected status
+  // after hydration and a run that is no longer running is dropped. The page can then
+  // be short; `has_more` and the cursor still describe the id window, so a caller
+  // continues from the last run examined.
   //
   // Any other status is projected from the run's events, so it is filtered after
   // summarizing, inside a window of `limit * 4` runs. A window that ends before the
@@ -1644,10 +1656,11 @@ export async function postgresListSpineCorrelations(
   // when it found no match, so a caller can always continue and is never told
   // "nothing more" about runs it did not examine.
   const exact = isExactInProgressRunList(column, filters);
-  const wanted = filters.status && !exact ? String(filters.status) : null;
-  const scanLimit = wanted ? limit * 4 : limit;
+  const wanted = filters.status ? String(filters.status) : null;
+  const scanLimit = exact ? limit : wanted ? limit * 4 : limit;
   const resultRows = await loadCorrelationAggregates(column, filters, scanLimit);
   const scannedRows = resultRows.slice(0, scanLimit);
+  await runListHydrationHook?.();
   const eventsById = await fetchRowsForSummaries(
     key,
     column,

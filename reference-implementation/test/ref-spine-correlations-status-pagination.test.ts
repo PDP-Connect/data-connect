@@ -26,6 +26,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { __testOnlySetRunListHydrationHook } from "../lib/postgres-spine.ts";
 import { emitSpineEvent, listSpineCorrelations } from "../lib/spine.ts";
 import { executeRefSpineCorrelationsList } from "../operations/ref-spine-correlations-list/index.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
@@ -365,3 +366,86 @@ for (const backend of BACKENDS) {
     assert.equal(second.data.length, 10);
   });
 }
+
+// The PostgreSQL reader reads run ids, then awaits their events. A run that ends in
+// between must not come back in the running list with its end status. SQLite reads
+// both in one synchronous pass, so this gap exists on PostgreSQL only.
+const postgresBackend = BACKENDS.find((backend) => backend.name === "postgres") as Backend;
+const postgresSkip = POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL is required for PostgreSQL";
+
+const racedEnd: readonly { readonly name: string; readonly end: (runId: string) => Promise<void> }[] = [
+  {
+    end: async (runId) => {
+      await emitSpineEvent({
+        data: {},
+        event_type: "run.completed",
+        object_id: runId,
+        object_type: "run",
+        occurred_at: stamp(0),
+        run_id: runId,
+        source_id: SOURCE,
+        source_kind: "connector",
+        status: "succeeded",
+      });
+      await postgresQuery("DELETE FROM controller_active_runs WHERE run_id = $1", [runId]);
+    },
+    name: "completes",
+  },
+  {
+    end: async (runId) => {
+      await postgresQuery("DELETE FROM controller_active_runs WHERE run_id = $1", [runId]);
+    },
+    name: "loses its lease",
+  },
+];
+
+for (const race of racedEnd) {
+  test(`postgres: a run that ${race.name} between the id read and hydration is not listed as running`, {
+    skip: postgresSkip,
+  }, async () => {
+    await postgresBackend.open();
+    try {
+      const ids = await seedRuns(postgresBackend, ["live", "manual"]);
+      const [first, second] = ids as [string, string];
+      __testOnlySetRunListHydrationHook(async () => {
+        __testOnlySetRunListHydrationHook(null);
+        await race.end(first);
+      });
+      const envelope = await listRuns({ limit: 5, status: "in_progress" });
+      assert.deepEqual(runIds(envelope), [second]);
+      assert.ok(
+        envelope.data.every((entry) => entry.status === "in_progress"),
+        "every listed run is running"
+      );
+      assert.equal(envelope.has_more, false);
+      assert.equal(envelope.next_cursor, undefined);
+    } finally {
+      __testOnlySetRunListHydrationHook(null);
+      await postgresBackend.close();
+    }
+  });
+}
+
+test("postgres: a run dropped after hydration leaves has_more and the cursor on the id window", {
+  skip: postgresSkip,
+}, async () => {
+  await postgresBackend.open();
+  try {
+    // limit 2: three leased runs, so the id window holds two and a lookahead. The first ends mid-read.
+    const ids = await seedRuns(postgresBackend, ["live", "manual", "webhook"]);
+    __testOnlySetRunListHydrationHook(async () => {
+      __testOnlySetRunListHydrationHook(null);
+      await racedEnd[0]?.end(ids[0] as string);
+    });
+    const firstPage = await listRuns({ limit: 2, status: "in_progress" });
+    assert.deepEqual(runIds(firstPage), [ids[1]], "the ended run is dropped; the page is short");
+    assert.equal(firstPage.has_more, true);
+    assert.equal(typeof firstPage.next_cursor, "string");
+    const secondPage = await listRuns({ cursor: firstPage.next_cursor, limit: 2, status: "in_progress" });
+    assert.deepEqual(runIds(secondPage), [ids[2]], "the next page continues after the last run examined");
+    assert.equal(secondPage.has_more, false);
+  } finally {
+    __testOnlySetRunListHydrationHook(null);
+    await postgresBackend.close();
+  }
+});
