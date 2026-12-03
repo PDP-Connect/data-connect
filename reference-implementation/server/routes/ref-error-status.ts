@@ -116,6 +116,12 @@ export const codeToStatus: Readonly<Record<string, number>> = {
   connection_not_found: 404,
   connection_run_active: 409,
   connector_in_use: 409,
+  // A registration or install update that the connector's held source identity refuses: the
+  // connector still retains its older synthetic source identity (`refused`), or the identity
+  // conflicts with a current one or a verified move cannot be made safely (`collision`). The change rolls back;
+  // retrying returns the same refusal. Previously reported as 400 invalid_request.
+  connector_source_identity_collision: 409,
+  connector_source_identity_refused: 409,
   connector_run_active: 409,
   connection_tombstoned: 409,
   connector_instance_busy: 503,
