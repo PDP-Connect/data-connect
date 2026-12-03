@@ -479,7 +479,7 @@ export default async function TraceDetailPage({
       {/* ─── CLI reference ─── */}
       <ProtocolSurface className="mb-6">
         <Eyebrow as="h2" className="mb-3">
-          Reference CLI
+          Command line
         </Eyebrow>
         <Sheet>
           <SheetBody>
@@ -489,14 +489,14 @@ export default async function TraceDetailPage({
           </SheetBody>
         </Sheet>
         <Caption className="mt-2 text-muted-foreground">
-          Requires{" "}
+          Needs{" "}
           <OpenExternalLink
             href="https://www.npmjs.com/package/@pdpp/cli"
             className="underline underline-offset-2"
           >
             @pdpp/cli
           </OpenExternalLink>{" "}
-          on PATH. Set <Typed as="code">PDPP_OWNER_SESSION_COOKIE</Typed> when owner auth is enabled.
+          installed. If sign-in is on, set <Typed as="code">PDPP_OWNER_SESSION_COOKIE</Typed>.
         </Caption>
         <Caption className="mt-1 break-all text-muted-foreground">
           raw: <Typed as="code">{rsUrl}</Typed>
