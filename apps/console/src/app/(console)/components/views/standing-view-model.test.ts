@@ -419,6 +419,82 @@ test("a damaged request still counts as a need and links to its page, which can 
   assert.doesNotMatch(row.detail ?? "", /Asks to read/);
 });
 
+// A recorded gap reason is DataConnect's own retry: Home and the Data sources list must not move the source into Needs you.
+test("a source whose only issue is a retryable rate-limit gap with a recorded reason is not in Needs you, on Home or the list", () => {
+  const gapSource = (withReason: boolean): RefConnectorSummary => {
+    const { schedule: _none, ...healthy } = statusSource(19, "Library");
+    return {
+      ...healthy,
+      collection_report: [
+        {
+          checkpoint: "committed",
+          collected: 2,
+          considered: "unknown",
+          coverage_condition: "retryable_gap",
+          detail_gap_retry: "pending",
+          forward_disposition: "resumable",
+          pending_detail_gaps: 1,
+          skipped: null,
+          stream: "mail_stream",
+        },
+      ] as never,
+      owner_state: { ...HEALTHY_STATE, resolver: "system_degraded" },
+      rendered_verdict: {
+        ...verdict("Missing data", [requiredAction({ audience: "none", kind: "wait", surface: { kind: "none" }, satisfied_when: { kind: "none" } })]),
+        streams: [
+          {
+            action_ref: null,
+            collected: 2,
+            considered: null,
+            coverage: "retryable_gap",
+            disposition: "resumable",
+            ...(withReason ? { gap_reason: "rate_limited" } : {}),
+            statement: "The next run is expected to fill the rest.",
+            stream_id: "mail_stream",
+          },
+        ],
+      },
+      schedule: {
+        active_run_id: null,
+        automation_mode: "unattended",
+        automation_summary: "Automatic",
+        connector_id: "library",
+        created_at: SUCCESS,
+        effective_mode: "automatic",
+        enabled: true,
+        human_attention_needed: false,
+        ineligibility_reason: null,
+        interval_seconds: 3600,
+        jitter_seconds: 0,
+        last_error_code: null,
+        last_finished_at: SUCCESS,
+        last_started_at: SUCCESS,
+        last_successful_at: SUCCESS,
+        minimum_interval_warning: null,
+        next_due_at: "2026-11-24T12:10:00.000Z",
+        notification_posture: "none",
+        object: "schedule",
+        recommended_policy: null,
+        scheduler_backoff: null,
+        trigger_kind: "scheduled",
+        updated_at: SUCCESS,
+      },
+    } as RefConnectorSummary;
+  };
+  const homeFor = (source: RefConnectorSummary) =>
+    buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources: [source] } }));
+
+  const reasoned = gapSource(true);
+  const [listed] = toSourcesView([reasoned], { now: NOW });
+  assert.equal(listed?.statusWords.needsYou, false, "the Data sources list does not mark it as needing you");
+  const home = homeFor(reasoned);
+  assert.deepEqual(home.needs, [], "Home's Needs you is empty");
+  const without = homeFor(gapSource(false));
+  assert.equal(home.title, without.title, "the reason changes no Home title");
+  assert.equal(home.subtitle, without.subtitle);
+  assert.deepEqual(home.needs, without.needs);
+});
+
 test("the title answers first run, one or many needs, sync, current data, and a neutral state", () => {
   // DIRECTION.md, Home § First run: no configured data sources gets its own title.
   assert.equal(buildHomeViewModel(base()).title, ADD_SOURCE_INTRO);

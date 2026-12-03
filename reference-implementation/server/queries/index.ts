@@ -322,6 +322,7 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly connectorInstancesUpdateStatus: MutationQuery;
   readonly connectorInstancesUpdateStatusWithBindingPatch: MutationQuery;
   readonly connectorSummaryEvidenceMarkDirtyByConnectorInstance: MutationQuery;
+  readonly controllerBumpScheduleGeneration: MutationQuery;
   readonly controllerDeleteActiveRun: MutationQuery;
   readonly controllerDeleteSchedule: MutationQuery;
   readonly controllerFinalizeRunHistory: MutationQuery;
@@ -960,6 +961,7 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     "controllerInsertSchedule",
     "controllerUpdateSchedule",
     "controllerUpdateScheduleEnabled",
+    "controllerBumpScheduleGeneration",
     "controllerDeleteSchedule",
     "controllerInsertRunHistory",
     "controllerListRunHistory",
