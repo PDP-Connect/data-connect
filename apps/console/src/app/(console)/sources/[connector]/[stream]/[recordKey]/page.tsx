@@ -20,7 +20,7 @@ import { readPersonOffset } from "../../../../history/server-day.ts";
 import { Field } from "../../../../components/field.tsx";
 import { Row, RowGroup } from "../../../../components/row.tsx";
 import { ThingPage, TechnicalPage } from "../../../../components/page-kinds.tsx";
-import { buildPeekFields } from "@pdpp/operator-ui/components/views/explorer-utils";
+import { buildPeekFields, omitWithheldFields } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { pickSearchDisplayTimestamp, recordEventTime } from "@pdpp/operator-ui/lib/search-record-timestamps";
 import { declaredRolesFromCapabilities } from "@pdpp/operator-ui/explore/explore-data-assembler";
 import { exploreRecordCalendarDate, exploreRecordSecond } from "../../../../explore/explore-presentation.ts";
@@ -189,22 +189,24 @@ export default async function RecordDetailPage({
         cursor_field: typeof recordMetadata.cursor_field === "string" ? recordMetadata.cursor_field : null,
       }
     : null;
-  const semanticTs = pickSemanticTimestamp(tsMetadata, record.data);
+  // Withheld fields never leave the server: every value below, and the props sent to the client inspector, derive from this.
+  const recordData = omitWithheldFields(record.data, fieldCapabilities);
+  const semanticTs = pickSemanticTimestamp(tsMetadata, recordData);
   const initialOffset = await readPersonOffset();
   const now = Date.now();
   const declaredRoles = declaredRolesFromCapabilities(fieldCapabilities);
-  const display = pickSearchDisplayTimestamp({ data: record.data, emittedAt: record.emitted_at, metadata: tsMetadata });
+  const display = pickSearchDisplayTimestamp({ data: recordData, emittedAt: record.emitted_at, metadata: tsMetadata });
   const displayAt = exploreRecordCalendarDate(display.value) ? display.value : record.emitted_at;
-  const sourceUpdatedAt = recordEventTime(displayAt, record.data, declaredRoles);
+  const sourceUpdatedAt = recordEventTime(displayAt, recordData, declaredRoles);
   const updatedAt = <RecordDate initialOffset={initialOffset} value={sourceUpdatedAt} />;
   const inspectorRecord = {
-    bodyJson: JSON.stringify(record.data, null, 2),
+    bodyJson: JSON.stringify(recordData, null, 2),
     connectionDisplayName: sourceLabel,
     connectionId,
     connectorId,
     emittedAt: record.emitted_at,
     error: null,
-    fields: buildPeekFields(record.data, fieldCapabilities),
+    fields: buildPeekFields(recordData, fieldCapabilities),
     readUrl: recordReadUrl,
     recordId: record.id,
     recordSizeBytes: typeof record.record_json_bytes === "number" ? record.record_json_bytes : null,
@@ -222,9 +224,9 @@ export default async function RecordDetailPage({
   // title when present, else the first honest generic field, else the record key rendered
   // quiet/derived — never a raw uuid styled as an authored title.
   const declaredTypes = deriveDeclaredFieldTypes({ field_capabilities: recordMetadata?.field_capabilities });
-  const detailKind = classifyRecordKind(streamName, record.data, declaredTypes, undefined, declaredRoles).kind;
+  const detailKind = classifyRecordKind(streamName, recordData, declaredTypes, undefined, declaredRoles).kind;
   const detailPreview = recordTitlePreview(
-    buildRecordPreview(detailKind, record.data, declaredTypes, declaredRoles),
+    buildRecordPreview(detailKind, recordData, declaredTypes, declaredRoles),
     detailKind,
     streamName,
     recordLabel
@@ -254,8 +256,8 @@ export default async function RecordDetailPage({
   // Child → parent back-links from two sources:
   //   1. Parent streams' expand_capabilities (server metadata, covers parent-declared has_many/has_one)
   //   2. Child's own manifest has_one relationships (covers child-declared has_one like Chase transactions→account)
-  const parentBackLinkFromMeta = findParentBackLink(streamName, record.data, parentRelations, { connectionId });
-  const childHasOneLinks = childHasOneBackLinksFromManifest(childManifestStream, record.data, { connectionId });
+  const parentBackLinkFromMeta = findParentBackLink(streamName, recordData, parentRelations, { connectionId });
+  const childHasOneLinks = childHasOneBackLinksFromManifest(childManifestStream, recordData, { connectionId });
   // Merge the two manifest sources, preferring the metadata-derived link, and
   // deduplicate by (parentStream, child parent-key field) — NOT parentStream
   // alone. Two declared has_one edges to the same parent stream via different
@@ -294,11 +296,11 @@ export default async function RecordDetailPage({
         {parts.filter(part => part.texts.length).map(part => <RowGroup key={part.relation ?? part.stream} label={textPartCount > 1 ? humanizeFieldLabel(part.stream) : undefined}>{part.texts.map(text => <p key={text} className="rr-g-record-text">{text}</p>)}</RowGroup>)}
         {textPartCount ? <p className="rr-g-page__intro">{exploreRecordSecond({stream: streamName, preview: detailPreview, recordLabel: detailRecordLabel, connectionDisplayName: sourceLabel}, {account: sourceLabel})} · {updatedAt}</p> : null}
         <RowGroup>
-          {recordFieldEntries(record.data, fieldCapabilities, (childManifestStream as { schema?: { properties?: Record<string, unknown> } } | undefined)?.schema?.properties, detailPreview.title, semanticTs?.field, streamName === "threads").map(([name, value]) => {
+          {recordFieldEntries(recordData, fieldCapabilities, (childManifestStream as { schema?: { properties?: Record<string, unknown> } } | undefined)?.schema?.properties, detailPreview.title, semanticTs?.field, streamName === "threads").map(([name, value]) => {
             const date = recordDateText(value, recordMetadata?.field_capabilities?.[name]?.schema ?? (childManifestStream as {schema?: {properties?: Record<string, unknown>}} | undefined)?.schema?.properties?.[name], fieldCapabilities.find(field => field.name === name)?.role, now, initialOffset);
             return (
               <Field key={name} label={manifestFieldLabels(childManifestStream as Parameters<typeof manifestFieldLabels>[0])[name] ?? humanizeFieldLabel(name)}>
-                <p className="rr-g-record-text">{date && typeof value === "string" ? <RecordDate initialOffset={initialOffset} now={now} value={value} /> : formatRecordFieldValue(value, name, declaredTypes[name], deriveFieldSchemaTypes(recordMetadata)[name], record.data)?.text ?? (typeof value === "object" ? JSON.stringify(value, null, 2) : String(value))}</p>
+                <p className="rr-g-record-text">{date && typeof value === "string" ? <RecordDate initialOffset={initialOffset} now={now} value={value} /> : formatRecordFieldValue(value, name, declaredTypes[name], deriveFieldSchemaTypes(recordMetadata)[name], recordData)?.text ?? (typeof value === "object" ? JSON.stringify(value, null, 2) : String(value))}</p>
               </Field>
             );
           })}

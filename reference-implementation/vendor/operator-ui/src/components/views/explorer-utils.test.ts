@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildBlobAffordance, buildPeekFields, exactWindowSummaryText, feedCountLabel } from "./explorer-utils.ts";
+import { buildBlobAffordance, buildPeekFields, exactWindowSummaryText, feedCountLabel, omitWithheldFields } from "./explorer-utils.ts";
 
 test("buildPeekFields represents ungranted metadata fields as withheld", () => {
   const fields = buildPeekFields({ id: "rec_1", summary: "sensitive note", title: "Visible title" }, [
@@ -68,5 +68,28 @@ test("exactWindowSummaryText is explicit about exact loaded-stream scope", () =>
       total: 12,
     }),
     "exact for loaded streams: 12 records from 2026-01-01 to 2026-03-01"
+  );
+});
+
+test("omitWithheldFields drops ungranted fields by canonical name and keeps the rest", () => {
+  const data = { diagnosed_at: "SECRET-time", subject: "Re: lunch" };
+  const capabilities = [
+    { granted: false, name: "diagnosed_at", type: "timestamp" },
+    { granted: true, name: "subject", type: "text" },
+  ];
+  assert.deepEqual(omitWithheldFields(data, capabilities), { subject: "Re: lunch" });
+  assert.equal(data.diagnosed_at, "SECRET-time", "the input is not mutated");
+});
+
+test("omitWithheldFields leaves an already-redacted body alone and the field still reads as withheld", () => {
+  const redacted = { subject: "Re: lunch" };
+  const capabilities = [
+    { granted: false, name: "diagnosed_at", type: "timestamp" },
+    { granted: true, name: "subject", type: "text" },
+  ];
+  assert.deepEqual(omitWithheldFields(redacted, capabilities), redacted);
+  assert.deepEqual(
+    buildPeekFields(omitWithheldFields(redacted, capabilities), capabilities).map((f) => [f.name, f.state]),
+    [["diagnosed_at", "withheld"], ["subject", "visible"]]
   );
 });

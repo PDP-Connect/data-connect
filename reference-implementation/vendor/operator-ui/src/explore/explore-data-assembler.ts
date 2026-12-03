@@ -44,6 +44,7 @@ import {
   parseExplorerPeekParam,
   type RecordsExplorerData,
 } from "../components/views/records-explorer-view.tsx";
+import { omitWithheldFields } from "../components/views/explorer-utils.ts";
 import type { DashboardDataSource } from "../lib/data-source.ts";
 import type { ExploreTimelinePage, RefConnectorIdentitySummary } from "../lib/ref-client.ts";
 import type { RecordsWindowMeta, SearchRecallMeta, SearchResultPage, StreamMetadata } from "../lib/rs-client.ts";
@@ -2648,7 +2649,7 @@ function resolvePeekConnection(
   return matches.length === 1 ? (matches[0] ?? null) : null;
 }
 
-async function buildPeek(
+export async function buildPeek(
   raw: string | undefined,
   byConnectionId: ReadonlyMap<string, RefConnectorIdentitySummary>,
   dataSource: DashboardDataSource,
@@ -2674,7 +2675,7 @@ async function buildPeek(
     const record = await dataSource.getRecord(parsed.connectorId, parsed.stream, parsed.recordId, {
       connectorInstanceId,
     });
-    const data = recordData(record.data);
+    const rawData = recordData(record.data);
     let fieldCapabilities: ExplorerFieldCapability[] = [];
     let peekStreamMetadata: { consent_time_field?: string | null; cursor_field?: string | null } | null = null;
     try {
@@ -2693,6 +2694,8 @@ async function buildPeek(
     } catch {
       fieldCapabilities = [];
     }
+    // Drop withheld fields before deriving anything from the body or serializing it to the client.
+    const data = omitWithheldFields(rawData, fieldCapabilities);
     const peekSemantic = pickSearchDisplayTimestamp({
       data,
       emittedAt: record.emitted_at,

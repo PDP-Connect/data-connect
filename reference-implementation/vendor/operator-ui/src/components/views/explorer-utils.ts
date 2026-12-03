@@ -717,6 +717,22 @@ export function buildBlobAffordance(
   };
 }
 
+/**
+ * The record body without any field the capabilities mark as not granted. Run this on the server before deriving
+ * any UI value (dates, titles, links) or serializing the body to a client component: a render-time mask does not
+ * keep a value out of the browser. Capabilities are keyed by canonical field name, never by display label.
+ */
+export function omitWithheldFields(
+  data: Record<string, unknown>,
+  capabilities: readonly ExplorerFieldCapability[]
+): Record<string, unknown> {
+  const withheld = new Set(capabilities.filter((cap) => !cap.granted).map((cap) => cap.name));
+  if (withheld.size === 0) {
+    return data;
+  }
+  return Object.fromEntries(Object.entries(data).filter(([name]) => !withheld.has(name)));
+}
+
 export function buildPeekFields(
   data: Record<string, unknown>,
   capabilities: readonly ExplorerFieldCapability[]
