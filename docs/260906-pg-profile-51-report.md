@@ -168,7 +168,7 @@ tail:
 
 The completed profile receipt recorded 1,034 files; that historical receipt
 is unchanged. The template equivalence registry is a different measure:
-183 eligible plus 48 cold-required files, for **231** total. The
+183 eligible plus 49 cold-required files, for **232** total. The
 handle-generation, issuance-cutover, opaque-cursor and search-index repair
 tests remain registered. These counts are recomputed from the merged registry arrays;
 the retired local coverage parser test is no longer listed.
