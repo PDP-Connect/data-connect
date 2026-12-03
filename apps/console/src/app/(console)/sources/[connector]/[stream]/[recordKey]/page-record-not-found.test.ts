@@ -118,7 +118,7 @@ test("the record page humanizes the kind breadcrumb and uses the kind name when 
 });
 
 const RECORD_DATA_USES_RE = /record\.data/g;
-const WITHHELD_FILTER_RE = /const recordData = omitWithheldFields\(record\.data, fieldCapabilities\);/;
+const WITHHELD_FILTER_RE = /const filteredRecordData = omitWithheldFields\(record\.data, hasFieldCapabilities\(recordMetadata\) \? fieldCapabilities : null\);\s*if \(filteredRecordData === null\) \{[^}]*throw new Error\(/;
 
 test("record detail page derives every value and client prop from the body with withheld fields removed", async () => {
   const src = await readFile(PAGE_FILE, "utf8");

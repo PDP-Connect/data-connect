@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildBlobAffordance, buildPeekFields, exactWindowSummaryText, feedCountLabel, omitWithheldFields } from "./explorer-utils.ts";
+import { buildBlobAffordance, buildPeekFields, exactWindowSummaryText, feedCountLabel, hasFieldCapabilities, isFieldGranted, omitWithheldFields } from "./explorer-utils.ts";
 
 test("buildPeekFields represents ungranted metadata fields as withheld", () => {
   const fields = buildPeekFields({ id: "rec_1", summary: "sensitive note", title: "Visible title" }, [
@@ -92,4 +92,22 @@ test("omitWithheldFields leaves an already-redacted body alone and the field sti
     buildPeekFields(omitWithheldFields(redacted, capabilities), capabilities).map((f) => [f.name, f.state]),
     [["diagnosed_at", "withheld"], ["subject", "visible"]]
   );
+});
+
+test("omitWithheldFields returns null, never the raw body, when the capabilities are unknown", () => {
+  assert.equal(omitWithheldFields({ diagnosed_at: "SECRET-time" }, null), null);
+});
+
+test("isFieldGranted reads only `granted`; `usable` is not an access signal", () => {
+  assert.equal(isFieldGranted({ granted: true }), true);
+  assert.equal(isFieldGranted({ granted: false }), false);
+  assert.equal(isFieldGranted({ granted: true, usable: false } as { granted: boolean }), true);
+});
+
+test("hasFieldCapabilities is true only for a field_capabilities object", () => {
+  assert.equal(hasFieldCapabilities({ field_capabilities: { a: {} } }), true);
+  assert.equal(hasFieldCapabilities({ field_capabilities: {} }), true);
+  assert.equal(hasFieldCapabilities({}), false);
+  assert.equal(hasFieldCapabilities(null), false);
+  assert.equal(hasFieldCapabilities({ field_capabilities: [] }), false);
 });

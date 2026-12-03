@@ -718,14 +718,36 @@ export function buildBlobAffordance(
 }
 
 /**
- * The record body without any field the capabilities mark as not granted. Run this on the server before deriving
- * any UI value (dates, titles, links) or serializing the body to a client component: a render-time mask does not
- * keep a value out of the browser. Capabilities are keyed by canonical field name, never by display label.
+ * The one answer to "may this app read this field?". The server sets `granted` on every `field_capabilities`
+ * entry (reference-implementation/server/schema-capabilities.ts, `granted` in the entry built by
+ * `buildFieldCapabilities`). Nothing else decides access: `usable` only exists on the per-feature flags
+ * (`exact_filter`, `lexical_search`, ...) and on relations, where it means "declared and granted", and a
+ * feature that is merely not declared reads `usable: false` too.
+ */
+export function isFieldGranted(capability: { granted?: unknown } | null | undefined): boolean {
+  return capability?.granted !== false;
+}
+
+/** True when stream metadata carries a `field_capabilities` object, the only source of field access. */
+export function hasFieldCapabilities(metadata: { field_capabilities?: unknown } | null | undefined): boolean {
+  const raw = metadata?.field_capabilities;
+  return Boolean(raw) && typeof raw === "object" && !Array.isArray(raw);
+}
+
+/**
+ * The record body without any field the capabilities mark as not granted, or `null` when the capabilities are
+ * unknown (`null`). Unknown policy never falls back to the raw body: callers show a no-body view instead. Run this
+ * on the server before deriving any UI value (dates, titles, links) or serializing the body to a client
+ * component, because a render-time mask does not keep a value out of the browser. Capabilities are keyed by
+ * canonical field name, never by display label.
  */
 export function omitWithheldFields(
   data: Record<string, unknown>,
-  capabilities: readonly ExplorerFieldCapability[]
-): Record<string, unknown> {
+  capabilities: readonly ExplorerFieldCapability[] | null
+): Record<string, unknown> | null {
+  if (capabilities === null) {
+    return null;
+  }
   const withheld = new Set(capabilities.filter((cap) => !cap.granted).map((cap) => cap.name));
   if (withheld.size === 0) {
     return data;
