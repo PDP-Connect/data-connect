@@ -1453,12 +1453,19 @@ peopleTest("home-reads-answer-for-the-person-signed-in", async () => {
 		const a = await homeReads(asPerson("A") as never);
 		const b = await homeReads(asPerson("B") as never);
 		const c = await homeReads((fn) => consoleHarness.asCookie(coraCookie, fn));
-		assert.ok(a.apps.includes(A().app.grantId) && a.appRows > 0 && a.sourceRows > 0, "control: A's Home has A's own app and sources");
-		assert.ok(b.apps.includes(B().app.grantId) && b.appRows > 0 && b.sourceRows > 0, "control: B's Home has B's own app and sources");
+		assert.ok(a.apps.includes(A().app.grantId), "control: A's Home includes A's app grant");
+		assert.ok(a.sources.includes(A().connectionId), "control: A's Home includes A's connection");
+		assert.ok(b.apps.includes(B().app.grantId), "control: B's Home includes B's app grant");
+		assert.ok(b.sources.includes(B().connectionId), "control: B's Home includes B's connection");
 		const leaks = [
-			...leakedFromA(`${b.apps} ${b.sources}`).map((needle) => `B's Home read ${needle}`),
 			...(b.apps.includes(A().app.grantId) ? ["B's Home read A's app grant"] : []),
-			...leakedFromA(`${c.apps} ${c.sources}`).map((needle) => `a new person's Home read ${needle}`),
+			...(b.sources.includes(A().connectionId) ? ["B's Home read A's connection"] : []),
+			...(a.apps.includes(B().app.grantId) ? ["A's Home read B's app grant"] : []),
+			...(a.sources.includes(B().connectionId) ? ["A's Home read B's connection"] : []),
+			...(c.apps.includes(A().app.grantId) ? ["a new person's Home read A's app grant"] : []),
+			...(c.sources.includes(A().connectionId) ? ["a new person's Home read A's connection"] : []),
+			...(c.apps.includes(B().app.grantId) ? ["a new person's Home read B's app grant"] : []),
+			...(c.sources.includes(B().connectionId) ? ["a new person's Home read B's connection"] : []),
 		];
 		assert.deepEqual(leaks, [], `a person's Home read another person's apps or sources: ${leaks.join("; ")}`);
 		assert.deepEqual([c.appRows, c.sourceRows], [0, 0], "a person with nothing connected sees no apps and no sources, so their setup step is theirs alone");
