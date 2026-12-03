@@ -1400,6 +1400,20 @@ function upsertSqlitePendingGap(input: UpsertGapInput): DetailGap | null {
   );
 }
 
+/**
+ * Per stream, the reason recorded on its latest pending retryable gap. Used by
+ * the owner-facing "why is this stream missing data" sentence. It reads ONLY
+ * this fact: no eligibility clock (a gap cooling down is still the latest one),
+ * no fairness ordering and no limit. "Latest" is the gap's last attempt, else
+ * its last update, compared as an instant (never as a string), with the gap id
+ * as the tie rule. A latest gap with no recorded reason yields `reason: null`,
+ * so an older gap's reason never stands in for it.
+ */
+export interface LatestPendingGapReason {
+  readonly reason: string | null;
+  readonly stream: string;
+}
+
 export function createSqliteConnectorDetailGapStore() {
   return {
     // Leasing is not an attempt. Every claimed gap moves pending → in_progress
@@ -1618,6 +1632,33 @@ export function createSqliteConnectorDetailGapStore() {
         ),
       ];
       return rows.map((row) => rowToGap(row) as DetailGap);
+    },
+
+    // biome-ignore lint/suspicious/useAwait: The async signature is part of this caller-facing contract.
+    async latestPendingGapReasonsByStream(
+      connectorId: string,
+      { connectorInstanceId = null }: { connectorInstanceId?: string | null } = {}
+    ): Promise<LatestPendingGapReason[]> {
+      const scopedInstance = nonEmptyString(connectorInstanceId);
+      // REVIEWED-DYNAMIC: one row per stream, selected over the store-owned table.
+      return [
+        ...iterateDynamicSqlAcknowledged<LatestPendingGapReason>(
+          `
+        SELECT stream, reason FROM (
+          SELECT stream, reason, ROW_NUMBER() OVER (
+            PARTITION BY stream
+            ORDER BY julianday(COALESCE(last_attempt_at, updated_at)) DESC, gap_id DESC
+          ) AS latest_rank
+          FROM connector_detail_gaps
+          WHERE connector_id = ?
+            AND (? IS NULL OR connector_instance_id = ?)
+            AND status = 'pending'
+            AND (retryable IS NULL OR retryable <> 0)
+        ) WHERE latest_rank = 1
+      `,
+          [connectorId, scopedInstance, scopedInstance]
+        ),
+      ];
     },
 
     // Page-scoped summary evidence. Each map is keyed only by the durable
@@ -2365,6 +2406,29 @@ export function createPostgresConnectorDetailGapStore() {
         ]
       );
       return (result.rows as DetailGapRow[]).map((row) => rowToGap(row) as DetailGap);
+    },
+
+    async latestPendingGapReasonsByStream(
+      connectorId: string,
+      { connectorInstanceId = null }: { connectorInstanceId?: string | null } = {}
+    ): Promise<LatestPendingGapReason[]> {
+      const result = await postgresQuery<LatestPendingGapReason>(
+        `
+        SELECT stream, reason FROM (
+          SELECT stream, reason, ROW_NUMBER() OVER (
+            PARTITION BY stream
+            ORDER BY COALESCE(last_attempt_at, updated_at)::timestamptz DESC, gap_id DESC
+          ) AS latest_rank
+          FROM connector_detail_gaps
+          WHERE connector_id = $1
+            AND ($2::text IS NULL OR connector_instance_id = $2)
+            AND status = 'pending'
+            AND (retryable IS NULL OR retryable <> 0)
+        ) AS ranked WHERE latest_rank = 1
+      `,
+        [connectorId, nonEmptyString(connectorInstanceId)]
+      );
+      return result.rows as LatestPendingGapReason[];
     },
 
     async listPendingGapsByConnectorInstanceIds(

@@ -73,18 +73,10 @@ export interface CollectionReportEntryLike {
   readonly stream: string;
 }
 
-/** The subset of a durable pending gap the rollup reads to say why a stream is missing data. */
-export interface PendingGapReasonLike {
-  readonly last_attempt_at?: unknown;
-  readonly reason?: unknown;
-  readonly retryable?: unknown;
-  readonly stream?: unknown;
-  readonly updated_at?: unknown;
-}
-
-function instantMs(gap: PendingGapReasonLike): number {
-  const at = gap.last_attempt_at ?? gap.updated_at;
-  return typeof at === "string" ? Date.parse(at) : Number.NaN;
+/** One stream's latest pending retryable gap: the reason recorded on it, or `null` when it has none. */
+export interface LatestGapReasonLike {
+  readonly reason: string | null;
+  readonly stream: string;
 }
 
 /**
@@ -101,26 +93,14 @@ const RETRIED_BY_RUNTIME_CLASSES: ReadonlySet<RecoveryClass> = new Set<RecoveryC
 ]);
 
 /**
- * Per stream, the reason RECORDED on its latest pending retryable gap, ordered
- * by instant (never by string). Nothing is inferred: a latest gap with no
+ * Per stream, the reason to show for its latest pending retryable gap. The
+ * store picks the latest gap; this only applies the gate. A latest gap with no
  * recorded reason, or one outside {@link RETRIED_BY_RUNTIME_CLASSES}, yields no
  * entry, and an older gap's reason never stands in for it.
  */
-function latestGapReasonByStream(gaps: readonly PendingGapReasonLike[]): ReadonlyMap<string, string> {
-  const latest = new Map<string, { at: number; reason: string | null }>();
-  for (const gap of gaps) {
-    if (typeof gap.stream !== "string" || gap.retryable === false) {
-      continue;
-    }
-    const at = instantMs(gap);
-    const prior = latest.get(gap.stream);
-    // An unreadable instant (NaN) loses to any readable one and never replaces a prior gap.
-    if (!prior || (Number.isFinite(at) && (!Number.isFinite(prior.at) || at >= prior.at))) {
-      latest.set(gap.stream, { at, reason: typeof gap.reason === "string" ? gap.reason : null });
-    }
-  }
+function shownGapReasonByStream(latest: readonly LatestGapReasonLike[]): ReadonlyMap<string, string> {
   const shown = new Map<string, string>();
-  for (const [stream, { reason }] of latest) {
+  for (const { reason, stream } of latest) {
     if (reason !== null && RETRIED_BY_RUNTIME_CLASSES.has(classifyRecoveryReason(reason))) {
       shown.set(stream, reason);
     }
@@ -191,10 +171,10 @@ export function buildStreamRollups(
   report: readonly CollectionReportEntryLike[],
   manifestStreams: readonly ManifestStreamLike[],
   snapshot: ConnectionHealthSnapshot,
-  pendingGaps: readonly PendingGapReasonLike[] = []
+  latestGapReasons: readonly LatestGapReasonLike[] = []
 ): StreamRollup[] {
   const streamByName = new Map(manifestStreams.map((s) => [s.name, s]));
-  const gapReasonByStream = latestGapReasonByStream(pendingGaps);
+  const gapReasonByStream = shownGapReasonByStream(latestGapReasons);
   const attentionOpen = snapshot.axes.attention !== "none";
   return report.map((entry) => {
     const manifestStream = streamByName.get(entry.stream);
@@ -339,15 +319,15 @@ export function synthesizeConnectorVerdict(input: {
   readonly snapshot: ConnectionHealthSnapshot;
   readonly report: readonly CollectionReportEntryLike[];
   readonly manifestStreams: readonly ManifestStreamLike[];
-  /** Durable pending gap rows; the rollup reads only each stream's latest reason. */
-  readonly pendingGaps?: readonly PendingGapReasonLike[];
+  /** Each stream's latest pending retryable gap, as the store reports it. */
+  readonly latestGapReasons?: readonly LatestGapReasonLike[];
   readonly refresh: ConnectionRefreshEvidence | null;
   readonly progress: ProgressEvidence | null;
   readonly runtimeOk?: boolean;
   /** Optional instance-schedule evidence for `reattach_schedule` (Wave 10a). */
   readonly scheduleEvidence?: ScheduleEvidence | null;
 }): RenderedVerdict {
-  const streams = buildStreamRollups(input.report, input.manifestStreams, input.snapshot, input.pendingGaps);
+  const streams = buildStreamRollups(input.report, input.manifestStreams, input.snapshot, input.latestGapReasons);
   return synthesizeRenderedVerdict(
     input.snapshot,
     streams,

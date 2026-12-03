@@ -3639,9 +3639,100 @@ test(
   })
 );
 
+// The owner-facing "why is this stream missing data" sentence promises the
+// LATEST pending retryable gap per stream. These cases pin that promise on both
+// engines: a gap cooling down still counts, order is by instant (not string),
+// ties go to the higher gap id, and only pending retryable gaps compete.
+type LatestReasonStore = ReturnType<typeof createSqliteConnectorDetailGapStore>;
+
+async function seedLatestReasonGaps(
+  store: LatestReasonStore,
+  connectorId: string,
+  instance: string,
+  otherInstance: string,
+  setUpdatedAt: (gapId: string, at: string) => Promise<void>
+): Promise<void> {
+  const base = { connectorId, connectorInstanceId: instance };
+  // Older gap is due; newer gap is cooling down, so the recovery list leaves it out.
+  await store.upsertPendingGap({ ...base, now: "2026-09-29T12:00:00.000Z", reason: "temporary_unavailable", recordKey: "due", stream: "cooling" });
+  await store.upsertPendingGap({ ...base, nextAttemptAfter: "2999-01-01T00:00:00.000Z", now: "2026-09-29T13:00:00.000Z", reason: "rate_limited", recordKey: "cooling", stream: "cooling" });
+  // "2026-09-29T23:30:00-05:00" is 04:30Z on the 30th: later in time, earlier as text.
+  await store.upsertPendingGap({ ...base, now: "2026-09-29T12:00:00.000Z", reason: "rate_limited", recordKey: "offset-a", stream: "offset", gapId: "gap_offset_a" });
+  await store.upsertPendingGap({ ...base, now: "2026-09-29T12:00:00.000Z", reason: "temporary_unavailable", recordKey: "offset-b", stream: "offset", gapId: "gap_offset_b" });
+  await setUpdatedAt("gap_offset_a", "2026-09-29T23:30:00-05:00");
+  await setUpdatedAt("gap_offset_b", "2026-09-30T01:00:00.000Z");
+  // Same instant: the higher gap id wins, on every read.
+  await store.upsertPendingGap({ ...base, gapId: "gap_tie_a", now: "2026-09-29T12:00:00.000Z", reason: "retry_exhausted", recordKey: "tie-a", stream: "tie" });
+  await store.upsertPendingGap({ ...base, gapId: "gap_tie_b", now: "2026-09-29T12:00:00.000Z", reason: "run_cap_deferred", recordKey: "tie-b", stream: "tie" });
+  // A newer gap with no reason is the latest; the older reason must not stand in.
+  await store.upsertPendingGap({ ...base, now: "2026-09-29T12:00:00.000Z", reason: "rate_limited", recordKey: "old-reason", stream: "reasonless" });
+  await store.upsertPendingGap({ ...base, now: "2026-09-29T13:00:00.000Z", recordKey: "new-none", stream: "reasonless" });
+  // A newer permanent gap is not a retryable gap and does not compete.
+  await store.upsertPendingGap({ ...base, now: "2026-09-29T12:00:00.000Z", reason: "rate_limited", recordKey: "retryable", stream: "permanent" });
+  await store.upsertPendingGap({ ...base, now: "2026-09-29T13:00:00.000Z", reason: "gone", recordKey: "lost", retryable: false, stream: "permanent" });
+  // A newer gap that is leased (in progress) is not pending and does not compete.
+  await store.upsertPendingGap({ ...base, now: "2026-09-29T12:00:00.000Z", reason: "rate_limited", recordKey: "waiting", stream: "leased" });
+  const leased = await store.upsertPendingGap({ ...base, now: "2026-09-29T13:00:00.000Z", reason: "temporary_unavailable", recordKey: "leased", stream: "leased" });
+  assert.ok(leased, "leased gap is present");
+  await store.claimPendingGaps([leased.gap_id], { leaseExpiresAt: "2999-01-01T00:00:00.000Z", leaseId: "lease_latest", runId: "run_latest" });
+  // Another connection of the same connector.
+  await store.upsertPendingGap({ connectorId, connectorInstanceId: otherInstance, now: "2026-09-29T12:00:00.000Z", reason: "retry_exhausted", recordKey: "elsewhere", stream: "elsewhere" });
+}
+
+async function assertLatestReasons(store: LatestReasonStore, connectorId: string, instance: string): Promise<void> {
+  const reasons = async (connectorInstanceId: string | null = null) =>
+    new Map((await store.latestPendingGapReasonsByStream(connectorId, { connectorInstanceId })).map((row) => [row.stream, row.reason]));
+  const scoped = await reasons(instance);
+  assert.deepEqual(
+    [...scoped].sort(([a], [b]) => a.localeCompare(b)),
+    [
+      ["cooling", "rate_limited"],
+      ["leased", "rate_limited"],
+      ["offset", "rate_limited"],
+      ["permanent", "rate_limited"],
+      ["reasonless", null],
+      ["tie", "run_cap_deferred"],
+    ]
+  );
+  assert.equal((await reasons()).get("elsewhere"), "retry_exhausted", "connector-wide reads every connection");
+  assert.equal(scoped.has("elsewhere"), false, "a connection-scoped read stays in its connection");
+}
+
+test(
+  "latestPendingGapReasonsByStream names each stream's newest pending retryable gap (SQLite)",
+  withTempDb(async () => {
+    const store = createSqliteConnectorDetailGapStore();
+    await seedLatestReasonGaps(store, "latest_reason", "cin_latest_reason", "cin_latest_reason_other", (gapId, at) => {
+      getDb().prepare("UPDATE connector_detail_gaps SET updated_at = ? WHERE gap_id = ?").run(at, gapId);
+      return Promise.resolve();
+    });
+    await assertLatestReasons(store, "latest_reason", "cin_latest_reason");
+  })
+);
+
 const POSTGRES_URL = configuredPostgresTestUrl;
 
 if (POSTGRES_URL) {
+  test("Postgres latestPendingGapReasonsByStream names each stream's newest pending retryable gap", async () => {
+    const suffix = `${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
+    const connectorId = `latest_reason_pg_${suffix}`;
+    const instance = `cin_latest_reason_pg_${suffix}`;
+    const other = `cin_latest_reason_pg_other_${suffix}`;
+    initDb(":memory:");
+    await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
+    try {
+      const store = createPostgresConnectorDetailGapStore() as unknown as LatestReasonStore;
+      await seedLatestReasonGaps(store, connectorId, instance, other, async (gapId, at) => {
+        await postgresQuery("UPDATE connector_detail_gaps SET updated_at = $1 WHERE gap_id = $2", [at, gapId]);
+      });
+      await assertLatestReasons(store, connectorId, instance);
+    } finally {
+      await postgresQuery("DELETE FROM connector_detail_gaps WHERE connector_id = $1", [connectorId]);
+      await closePostgresStorage();
+      closeDb();
+    }
+  });
+
   test("Postgres store refuses to requeue too_large even when --reason=too_large is named explicitly", async () => {
     const suffix = `${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
     const connectorId = `gap_pg_too_large_refusal_${suffix}`;
