@@ -4707,9 +4707,21 @@ test("an unchanged connector script with no artifact digest resumes, and a match
     const digestFixture = await writeFileWalkingConnector(5);
     const artifactDigest = `sha256:${"a".repeat(64)}`;
     const before = ingestedKeys(harness).length;
-    await fileWalkRun({ artifactDigest, baseUrl: harness.url, fixture: digestFixture, queuePath: digestQueue, runId: "d-a" });
+    await fileWalkRun({
+      artifactDigest,
+      baseUrl: harness.url,
+      fixture: digestFixture,
+      queuePath: digestQueue,
+      runId: "d-a",
+    });
     await updateFixtureInPlace(digestFixture);
-    await fileWalkRun({ artifactDigest, baseUrl: harness.url, fixture: digestFixture, queuePath: digestQueue, runId: "d-b" });
+    await fileWalkRun({
+      artifactDigest,
+      baseUrl: harness.url,
+      fixture: digestFixture,
+      queuePath: digestQueue,
+      runId: "d-b",
+    });
     assert.deepEqual(
       ingestedKeys(harness).slice(before + 4),
       ["f2-0", "f2-1", "f3-0", "f3-1"],
