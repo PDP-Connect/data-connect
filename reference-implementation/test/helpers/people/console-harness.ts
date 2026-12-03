@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Runs the console's real server modules (`owner-token.ts`,
- * `operator-bootstrap.ts`) outside Next.js, as one browser request at a time.
+ * Runs console server modules outside Next.js, as one browser request at a time.
  *
  * Only the framework boundary is replaced: `next/headers` reads the cookie of
  * the request being simulated, `next/navigation`'s `redirect` throws, and
@@ -44,6 +43,7 @@ const SHIM_SOURCES: Record<string, string> = {
   `,
 	"next/navigation": `
     export function redirect(to) { const e = new Error("NEXT_REDIRECT:" + to); e.digest = "NEXT_REDIRECT"; throw e; }
+    export function unstable_rethrow(error) { if (error?.digest === "NEXT_REDIRECT") throw error; }
   `,
 	react: `export function cache(fn) { return fn; }`,
 	"server-only": "",

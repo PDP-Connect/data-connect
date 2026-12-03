@@ -1745,18 +1745,20 @@
 		"RS GET /v1/owner/app-config": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Server-wide setting or status for this host; nothing person-specific. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"note": "Server-wide setting or status for this host. Behind requireInstallAdminBearer (read-authority purpose server_page_by_bearer): a member's owner bearer gets 403 not_admin. Replayed by people-admin-gate.test.ts.",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "bearer"
 		},
 		"RS GET /v1/owner/autostart": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Server-wide setting or status for this host; nothing person-specific. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"note": "Server-wide setting or status for this host. Behind requireInstallAdminBearer (read-authority purpose server_page_by_bearer): a member's owner bearer gets 403 not_admin. Replayed by people-admin-gate.test.ts.",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "bearer"
 		},
 		"RS GET /v1/owner/connections": {
 			"class": "person",
@@ -1787,12 +1789,10 @@
 			"status": 404
 		},
 		"RS GET /v1/owner/connector-install/catalog": {
-			"class": "admin",
 			"evidence": "read",
-			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"reason": "Server-wide status with nothing about who uses it. Every signed-in person reads it by design: people install connectors from the verified catalog and their pages refresh from the live revisions (people-admin-gate.test.ts replays a member's read). Install, update and the folder changes stay with their own gates.",
+			"result": "not_applicable",
+			"status": 200
 		},
 		"RS GET /v1/owner/connector-install/local-sources": {
 			"class": "admin",
@@ -1800,23 +1800,20 @@
 			"note": "Names server folders and artifact paths, so it needs an admin's own session (requireInstallAdmin in server/index.ts; the caller sends the CSRF pair, as for a write): a person's session answers 403 and an owner token alone is refused (test/people-connector-install-person.test.ts, 'the local sources listing is for an admin's session only').",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "pending:S3"
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS GET /v1/owner/connector-install/readiness": {
-			"class": "admin",
 			"evidence": "read",
-			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"reason": "Server-wide status with nothing about who uses it. Every signed-in person reads it by design: people install connectors from the verified catalog and their pages refresh from the live revisions (people-admin-gate.test.ts replays a member's read). Install, update and the folder changes stay with their own gates.",
+			"result": "not_applicable",
+			"status": 200
 		},
 		"RS GET /v1/owner/connector-install/status": {
-			"class": "admin",
 			"evidence": "read",
-			"note": "Data source updates: server-wide install state (which kinds are installed); nothing about who uses them. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"reason": "Server-wide status with nothing about who uses it. Every signed-in person reads it by design: people install connectors from the verified catalog and their pages refresh from the live revisions (people-admin-gate.test.ts replays a member's read). Install, update and the folder changes stay with their own gates.",
+			"result": "not_applicable",
+			"status": 200
 		},
 		"RS GET /v1/owner/connector-templates": {
 			"class": "person",
@@ -1844,111 +1841,121 @@
 			"reason": "Once a second person exists the route answers 404 to everyone, the admin included (isEligibleForReveal in index.ts counts people). On a one-person install with an environment password it keeps today's behaviour behind the desktop reveal proof. Pinned by owner-credential-reveal-server.test.ts: one person gets the password, two people both get 404 with no password in the body.",
 			"result": "refused",
 			"status": 404,
-			"readAuthority": "pending:S2"
+			"readAuthority": "function"
 		},
 		"RS GET /v1/owner/live/revisions": {
-			"class": "admin",
 			"evidence": "read",
-			"note": "Server-wide setting or status for this host; nothing person-specific. Not replayed: state on the host. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"reason": "Server-wide status with nothing about who uses it. Every signed-in person reads it by design: people install connectors from the verified catalog and their pages refresh from the live revisions (people-admin-gate.test.ts replays a member's read). Install, update and the folder changes stay with their own gates.",
+			"result": "not_applicable",
+			"status": 200
 		},
 		"RS GET /v1/owner/reachability/catalog": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"note": "Server-wide setting or status for this host. Behind requireInstallAdminBearer (read-authority purpose server_page_by_bearer): a member's owner bearer gets 403 not_admin. Replayed by people-admin-gate.test.ts.",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "bearer"
 		},
 		"RS GET /v1/owner/reachability/drafts/:id": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"note": "Server-wide setting or status for this host. Behind requireInstallAdminBearer (read-authority purpose server_page_by_bearer): a member's owner bearer gets 403 not_admin. Replayed by people-admin-gate.test.ts.",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "bearer"
 		},
 		"RS GET /v1/owner/reachability/events": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"note": "Server-wide setting or status for this host. Behind requireInstallAdminBearer (read-authority purpose server_page_by_bearer): a member's owner bearer gets 403 not_admin. Replayed by people-admin-gate.test.ts.",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "bearer"
 		},
 		"RS GET /v1/owner/reachability/host-capabilities": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"note": "Server-wide setting or status for this host. Behind requireInstallAdminBearer (read-authority purpose server_page_by_bearer): a member's owner bearer gets 403 not_admin. Replayed by people-admin-gate.test.ts.",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "bearer"
 		},
 		"RS GET /v1/owner/reachability/host-settings": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"note": "Server-wide setting or status for this host. Behind requireInstallAdminBearer (read-authority purpose server_page_by_bearer): a member's owner bearer gets 403 not_admin. Replayed by people-admin-gate.test.ts.",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "bearer"
 		},
 		"RS GET /v1/owner/reachability/operations/:id": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"note": "Server-wide setting or status for this host. Behind requireInstallAdminBearer (read-authority purpose server_page_by_bearer): a member's owner bearer gets 403 not_admin. Replayed by people-admin-gate.test.ts.",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "bearer"
 		},
 		"RS GET /v1/owner/reachability/setup-operations/:id": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"note": "Server-wide setting or status for this host. Behind requireInstallAdminBearer (read-authority purpose server_page_by_bearer): a member's owner bearer gets 403 not_admin. Replayed by people-admin-gate.test.ts.",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "bearer"
 		},
 		"RS GET /v1/owner/reachability/state": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"note": "Server-wide setting or status for this host. Behind requireInstallAdminBearer (read-authority purpose server_page_by_bearer): a member's owner bearer gets 403 not_admin. Replayed by people-admin-gate.test.ts.",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "bearer"
 		},
 		"RS GET /v1/owner/reachability/state-paths": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"note": "Server-wide setting or status for this host. Behind requireInstallAdminBearer (read-authority purpose server_page_by_bearer): a member's owner bearer gets 403 not_admin. Replayed by people-admin-gate.test.ts.",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "bearer"
 		},
 		"RS GET /v1/owner/remote-access/config": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Server-wide setting or status for this host; nothing person-specific. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"note": "Server-wide setting or status for this host. Behind requireInstallAdminBearer (read-authority purpose server_page_by_bearer): a member's owner bearer gets 403 not_admin. Replayed by people-admin-gate.test.ts.",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "bearer"
 		},
 		"RS GET /v1/owner/remote-access/inspect": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Server-wide setting or status for this host; nothing person-specific. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"note": "Server-wide setting or status for this host. Behind requireInstallAdminBearer (read-authority purpose server_page_by_bearer): a member's owner bearer gets 403 not_admin. Replayed by people-admin-gate.test.ts.",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "bearer"
 		},
 		"RS GET /v1/owner/remote-access/inspect/:providerId": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Server-wide setting or status for this host; nothing person-specific. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"note": "Server-wide setting or status for this host. Behind requireInstallAdminBearer (read-authority purpose server_page_by_bearer): a member's owner bearer gets 403 not_admin. Replayed by people-admin-gate.test.ts.",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "bearer"
 		},
 		"RS GET /v1/owner/show-on-today": {
 			"class": "person",
@@ -2078,18 +2085,20 @@
 		"RS POST /v1/owner/app-config": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Server-wide setting or status for this host; nothing person-specific. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/autostart": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Server-wide setting or status for this host; nothing person-specific. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/connections/:connectionId/config/revisions": {
 			"class": "person",
@@ -2167,61 +2176,66 @@
 			"evidence": "read",
 			"reason": "Any signed-in person may use it: it installs a connector from the signed catalog only (server/connector-install/index.ts), and a person who is not an admin only the catalog's current version (an admin may pick an older one), adds or refreshes an option for the whole install, and touches no person's data. Guarded by the caller's own session and CSRF pair (requireInstallPerson, server/index.ts); an unsigned caller is refused (test/people-connector-install-person.test.ts).",
 			"result": "not_applicable",
-			"readAuthority": "pending:S3"
+			"readAuthority": "function"
 		},
 		"RS POST /v1/owner/connector-install/install-for-add": {
 			"class": "person",
 			"evidence": "read",
 			"reason": "Any signed-in person may use it: it installs a connector from the signed catalog only (server/connector-install/index.ts), and a person who is not an admin only the catalog's current version (an admin may pick an older one), adds or refreshes an option for the whole install, and touches no person's data. Guarded by the caller's own session and CSRF pair (requireInstallPerson, server/index.ts); an unsigned caller is refused (test/people-connector-install-person.test.ts).",
 			"result": "not_applicable",
-			"readAuthority": "pending:S3"
+			"readAuthority": "function"
 		},
 		"RS POST /v1/owner/connector-install/local-sources/add": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/connector-install/local-sources/reload": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/connector-install/local-sources/remove": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/connector-install/local-sources/select": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/connector-install/uninstall": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/connector-install/update": {
 			"class": "person",
 			"evidence": "read",
 			"reason": "Any signed-in person may use it: it updates a connector from the signed catalog only (server/connector-install/index.ts), adds or refreshes an option for the whole install, and touches no person's data. Guarded by the caller's own session and CSRF pair (requireInstallPerson, server/index.ts); an unsigned caller is refused (test/people-connector-install-person.test.ts).",
 			"result": "not_applicable",
-			"readAuthority": "pending:S3"
+			"readAuthority": "function"
 		},
 		"RS POST /v1/owner/connectors/:connectorId/pause": {
 			"class": "person",
@@ -2270,186 +2284,209 @@
 		"RS POST /v1/owner/reachability/drafts": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/reachability/drafts/:id/actions/:actionId": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/reachability/drafts/:id/clear/:actionId": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/reachability/drafts/:id/commit": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/reachability/drafts/:id/discard": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/reachability/drafts/:id/discard-if-stale": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/reachability/drafts/:id/review": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/reachability/host-settings": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/reachability/operations": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/reachability/operations/:id/reconcile": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/reachability/providers/:providerId/earlier-drafts/:draftId/discard": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/reachability/recovery/check": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/reachability/routes/:id/approve": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/reachability/routes/:id/check": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/reachability/routes/:id/review": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/reachability/routes/:id/stop": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/reachability/setup-operations/:id": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/reachability/setup-operations/:id/cancel": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/reachability/setup-operations/:id/handoff": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/reachability/setups": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/reachability/setups/adopt": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/reachability/setups/adopt-draft": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/reachability/state-paths/fix": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"note": "Server-wide setting or change for this host. Behind requireInstallAdmin (read-authority purpose server_page): a member's sign-in gets 403 not_admin, and a bearer alone is refused. Replayed by people-admin-gate.test.ts.",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/recovery-key/export": {
 			"class": "admin",
@@ -2470,18 +2507,20 @@
 		"RS POST /v1/owner/remote-access/config": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Server-wide setting or status for this host; nothing person-specific. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"note": "Server-wide setting or status for this host. Behind requireInstallAdminBearer (read-authority purpose server_page_by_bearer): a member's owner bearer gets 403 not_admin. Replayed by people-admin-gate.test.ts.",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "bearer"
 		},
 		"RS POST /v1/owner/remote-access/console-port": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Server-wide setting or status for this host; nothing person-specific. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"note": "Server-wide setting or status for this host. Behind requireInstallAdminBearer (read-authority purpose server_page_by_bearer): a member's owner bearer gets 403 not_admin. Replayed by people-admin-gate.test.ts.",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "bearer"
 		},
 		"RS POST /v1/owner/show-on-today": {
 			"class": "person",
@@ -4141,10 +4180,10 @@
 		},
 		"console route GET /api/reachability/*path": {
 			"class": "admin",
-			"evidence": "read: import graph",
-			"note": "Forwards any path under /v1/owner/reachability with the process-wide cached owner bearer after checking only that a session exists (apps/console reachability-forward.ts), so any signed-in person acts with the owner's authority.",
-			"result": "known_red",
-			"slice": "S3",
+			"evidence": "test/people-console-reachability.test.ts",
+			"note": "Forwards the signed-in person's bearer. The resource server refuses a member's bearer on these routes.",
+			"result": "refused",
+			"status": 403,
 			"upstream": "RS /v1/owner/reachability"
 		},
 		"console route GET /api/reachability/console-proof": {
@@ -4274,10 +4313,10 @@
 		},
 		"console route POST /api/reachability/*path": {
 			"class": "admin",
-			"evidence": "read: import graph",
-			"note": "Forwards any path under /v1/owner/reachability with the process-wide cached owner bearer after checking only that a session exists (apps/console reachability-forward.ts), so any signed-in person acts with the owner's authority.",
-			"result": "known_red",
-			"slice": "S3",
+			"evidence": "test/people-console-reachability.test.ts",
+			"note": "Forwards the signed-in person's session and CSRF proof. The resource server refuses a member's session on these routes.",
+			"result": "refused",
+			"status": 403,
 			"upstream": "RS /v1/owner/reachability"
 		},
 		"console route POST /api/stream-debug": {

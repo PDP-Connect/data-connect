@@ -294,7 +294,7 @@ import { unresolvedOwnerActionEvidenceFromSummary } from "./owner-action-gate.ts
 import { createOwnerAuthPlaceholder, OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
 
 import { personalDatasetReads } from "./personal-dataset.ts";
-import { type ReadAuthority, type ReadAuthorityDeps, type ReadAuthorityRequest, installAdminRefusalMessage, openInstanceSession, ownDataOwner, readAuthorityMiddleware } from "./read-authority.ts";
+import { READS_THROUGH_READ_AUTHORITY, type ReadAuthority, type ReadAuthorityDeps, type ReadAuthorityRequest, installAdminRefusalMessage, openInstanceSession, ownDataOwner, readAuthorityMiddleware } from "./read-authority.ts";
 import { purgeExpiredPeople } from "./people-purge.ts";
 import { createPeopleStore, isPersonDisabled } from "./stores/people-store.ts";
 import { resolvePushRecipients } from "./push-recipients.ts";
@@ -8423,7 +8423,7 @@ function buildRsApp(opts: ServerOpts = {}) {
   // requests). `server_page` then also needs the person to be an admin;
   // `person_data` accepts any signed-in, active person.
   const requireSignedInSession = (purpose: "person_data" | "server_page") =>
-    (req: ReqLike, res: ResLike, next: () => void) => {
+    Object.assign((req: ReqLike, res: ResLike, next: () => void) => {
       const auth = opts.recoveryOwnerAuth;
       if (!auth) return pdppError(res, 401, "no_credential", installAdminRefusalMessage("no_credential", ""));
       const check = readAuthorityMiddleware<ReadAuthorityRequest & { readAuthority?: ReadAuthority }, ResLike>(
@@ -8455,8 +8455,15 @@ function buildRsApp(opts: ServerOpts = {}) {
         res as unknown as Parameters<typeof auth.requireCookieMutationCsrf>[1],
         () => { req.body = originalBody; void Promise.resolve(check(req as ReadAuthorityRequest, res, next)).catch((err) => handleError(res, err as ApiError)); },
       );
-    };
+    }, { [READS_THROUGH_READ_AUTHORITY]: true as const });
   const requireInstallAdmin = requireSignedInSession("server_page");
+  // The same admin check for the resource-server routes the console reads with the admin's owner bearer (no
+  // cookie is sent there). Runs after `requireToken` and `requireOwner`; a member's bearer gets 403 `not_admin`.
+  // A cookie is never consulted, so a request carrying both a session and a bearer is judged by the bearer alone.
+  const requireInstallAdminBearer = readAuthorityMiddleware<ReadAuthorityRequest & { readAuthority?: ReadAuthority }, ResLike>(
+    { people: createPeopleStore(), readSession: async () => null },
+    { purpose: "server_page_by_bearer", refuse: (res, refusal) => pdppError(res, refusal.status, refusal.code, refusal.message) },
+  );
   // Install and update take only verified catalog artifacts (server/connector-install/index.ts
   // install: digest must be in the verified catalog; update: the catalog's latest), so any
   // signed-in person may use them. Uninstall and local sources stay with requireInstallAdmin.
@@ -8503,11 +8510,11 @@ function buildRsApp(opts: ServerOpts = {}) {
     operations: opts.reachabilityOperations ?? new ReachabilityOperations(path.join(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data"), "reachability-operations"), !!opts.reachability?.service),
     setups: new ReachabilitySetups(path.join(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data"), "reachability-setups")),
     usage: opts.reachability?.usage ?? (() => { throw Object.assign(new Error("unsupported"), { code: "unsupported" }); }),
-    requireToken, requireOwner, requireAdmin: requireInstallAdmin,
+    requireToken, requireOwner, requireAdmin: requireInstallAdmin, requireAdminBearer: requireInstallAdminBearer,
   } as unknown as Parameters<typeof mountOwnerReachability>[1]);
   mountOwnerRemoteAccess(app, {
     service: opts.reachability?.service ?? null,
-    requireToken, requireOwner, requireCsrf: requireReachabilityMutationCsrf,
+    requireToken, requireOwner, requireAdminBearer: requireInstallAdminBearer, requireCsrf: requireReachabilityMutationCsrf,
   } as unknown as Parameters<typeof mountOwnerRemoteAccess>[1]);
 
   // Owner-authenticated HTTP routes for the generic desktop app-config blob
@@ -8518,6 +8525,7 @@ function buildRsApp(opts: ServerOpts = {}) {
   mountOwnerAppConfig(app, {
     handleError,
     requireAdmin: requireInstallAdmin,
+    requireAdminBearer: requireInstallAdminBearer,
     pdppError,
     requireOwner,
     requireToken,
@@ -8540,6 +8548,7 @@ function buildRsApp(opts: ServerOpts = {}) {
   mountOwnerAutostart(app, {
     handleError,
     requireAdmin: requireInstallAdmin,
+    requireAdminBearer: requireInstallAdminBearer,
     pdppError,
     requireOwner,
     requireToken,
