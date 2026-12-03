@@ -3006,19 +3006,35 @@ rl.on('line', (line) => {
   }
 }
 
-test("scheduler renews a refused run token and the retry succeeds", async () => {
+test("scheduler starts each scheduled run with a live owner token, not the one minted when the schedule was built", async () => {
   const { attempts, completedRuns, refreshedFor, tokensSeen } = await runWithRefusedRunToken({
-    acceptedToken: "fresh_owner_token",
+    acceptedToken: "live_owner_token",
     maxRetries: 2,
-    refreshOwnerToken: async () => "fresh_owner_token",
+    refreshOwnerToken: async () => "live_owner_token",
+  });
+  const [record] = completedRuns;
+  assert.ok(record, "expected a completed run record");
+  assert.equal(record.status, "succeeded");
+  assert.equal(record.attempt, 1, "the schedule's stale token is never sent, so there is nothing to retry");
+  assert.equal(attempts, 1);
+  assert.deepEqual(tokensSeen, ["live_owner_token"]);
+  assert.deepEqual(refreshedFor, ["owner_local"], "one token request for the one run, for the schedule's owner");
+});
+
+test("scheduler renews a refused run token and the retry succeeds", async () => {
+  const tokens = ["first_owner_token", "second_owner_token"];
+  const { attempts, completedRuns, refreshedFor, tokensSeen } = await runWithRefusedRunToken({
+    acceptedToken: "second_owner_token",
+    maxRetries: 2,
+    refreshOwnerToken: async () => tokens.shift() ?? "second_owner_token",
   });
   const [record] = completedRuns;
   assert.ok(record, "expected a completed run record");
   assert.equal(record.status, "succeeded");
   assert.equal(record.attempt, 2);
   assert.equal(attempts, 2, "the refused attempt is retried once");
-  assert.deepEqual(tokensSeen, ["stale_owner_token", "fresh_owner_token"], "the retry sends the renewed token");
-  assert.deepEqual(refreshedFor, ["owner_local"], "the token is renewed for the schedule's owner");
+  assert.deepEqual(tokensSeen, ["first_owner_token", "second_owner_token"], "the retry sends the renewed token");
+  assert.deepEqual(refreshedFor, ["owner_local", "owner_local"], "a token for the run, then a new one for the retry");
 });
 
 test("scheduler stops after its retry bound when the run token stays refused", async () => {
@@ -3034,11 +3050,11 @@ test("scheduler stops after its retry bound when the run token stays refused", a
   assert.equal(record.terminalReason, "authentication_error");
   assert.equal(record.attempt, 2, "one attempt and one retry, then stop");
   assert.equal(attempts, 2, "no attempt beyond maxRetries");
-  assert.deepEqual(refreshedFor, ["owner_local"], "the token is renewed before the one retry only");
+  assert.equal(refreshedFor.length, 2, "a token for the run and one for the single retry, no more");
 });
 
 test("scheduler stops at once when the run token cannot be renewed", async () => {
-  const { attempts, completedRuns } = await runWithRefusedRunToken({
+  const { attempts, completedRuns, tokensSeen } = await runWithRefusedRunToken({
     acceptedToken: "fresh_owner_token",
     maxRetries: 2,
     refreshOwnerToken: async () => {
@@ -3050,6 +3066,7 @@ test("scheduler stops at once when the run token cannot be renewed", async () =>
   assert.equal(record.status, "failed");
   assert.equal(record.terminalReason, "authentication_error");
   assert.equal(attempts, 1, "no retry without a new token");
+  assert.deepEqual(tokensSeen, ["stale_owner_token"], "with no live token to be had, the schedule's own is sent");
 });
 
 test("scheduler does not retry runtime permission failures from state persistence", async () => {

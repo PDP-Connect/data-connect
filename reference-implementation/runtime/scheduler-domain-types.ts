@@ -555,10 +555,12 @@ export interface SchedulerOptions {
   admitLaunch?: AdmitSchedulerLaunch | null;
   /**
    * Returns a live owner token for a schedule's owner. A schedule's own
-   * `ownerToken` is minted once, when the schedule is built, so a run whose
-   * token the server refused (401 `authentication_error`) is retried only after
-   * this supplies a new one. Absent: that failure is not retried, since the same
-   * refused token would be sent again.
+   * `ownerToken` is minted once, when the schedule is built, so it can expire or
+   * be revoked while the schedule lives. Each scheduled run asks for a live token
+   * here before it starts, and a run whose token the server refused (401
+   * `authentication_error`) is retried only after this supplies a new one.
+   * Absent: the schedule's token is sent, and that refusal is not retried, since
+   * the same refused token would be sent again.
    */
   refreshOwnerToken?: RefreshOwnerToken | null;
   /**

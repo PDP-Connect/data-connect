@@ -366,18 +366,33 @@ async function runManagedWithRefusedToken(options: {
   }
 }
 
-test("managed scheduled run: a refused run token is renewed and the retry succeeds", async () => {
+test("managed scheduled run: each run starts with a live owner token, not the one minted when the schedule was built", async () => {
   const { completedRuns, refreshedFor, tokensSent } = await runManagedWithRefusedToken({
-    acceptedToken: "fresh-owner-token",
+    acceptedToken: "live-owner-token",
     maxRetries: 2,
-    refreshOwnerToken: async () => "fresh-owner-token",
+    refreshOwnerToken: async () => "live-owner-token",
+  });
+  const [record] = completedRuns;
+  assert.ok(record, "a completed run record was captured");
+  assert.equal(record.status, "succeeded");
+  assert.equal(record.attempt, 1);
+  assert.deepEqual(tokensSent, ["live-owner-token"]);
+  assert.deepEqual(refreshedFor, ["owner-managed"]);
+});
+
+test("managed scheduled run: a refused run token is renewed and the retry succeeds", async () => {
+  const tokens = ["first-owner-token", "second-owner-token"];
+  const { completedRuns, refreshedFor, tokensSent } = await runManagedWithRefusedToken({
+    acceptedToken: "second-owner-token",
+    maxRetries: 2,
+    refreshOwnerToken: async () => tokens.shift() ?? "second-owner-token",
   });
   const [record] = completedRuns;
   assert.ok(record, "a completed run record was captured");
   assert.equal(record.status, "succeeded");
   assert.equal(record.attempt, 2);
-  assert.deepEqual(tokensSent, ["stale-owner-token", "fresh-owner-token"], "the retry sends the renewed token");
-  assert.deepEqual(refreshedFor, ["owner-managed"]);
+  assert.deepEqual(tokensSent, ["first-owner-token", "second-owner-token"], "the retry sends the renewed token");
+  assert.deepEqual(refreshedFor, ["owner-managed", "owner-managed"]);
 });
 
 test("managed scheduled run: stops after the retry bound when the token stays refused", async () => {
@@ -392,7 +407,7 @@ test("managed scheduled run: stops after the retry bound when the token stays re
   assert.equal(record.terminalReason, "authentication_error");
   assert.equal(record.attempt, 2);
   assert.equal(tokensSent.length, 2, "one attempt and one retry, then stop");
-  assert.deepEqual(refreshedFor, ["owner-managed"]);
+  assert.equal(refreshedFor.length, 2, "a token for the run and one for the single retry");
 });
 
 test("managed scheduled run: a refused run token with no way to renew it is not retried", async () => {
@@ -405,7 +420,7 @@ test("managed scheduled run: a refused run token with no way to renew it is not 
   assert.ok(record, "a completed run record was captured");
   assert.equal(record.status, "failed");
   assert.equal(record.terminalReason, "authentication_error");
-  assert.equal(tokensSent.length, 1);
+  assert.deepEqual(tokensSent, ["stale-owner-token"]);
 });
 
 test("managed scheduled run: stops at once when the run token cannot be renewed", async () => {
@@ -419,7 +434,7 @@ test("managed scheduled run: stops at once when the run token cannot be renewed"
   const [record] = completedRuns;
   assert.ok(record);
   assert.equal(record.status, "failed");
-  assert.equal(tokensSent.length, 1);
+  assert.deepEqual(tokensSent, ["stale-owner-token"], "with no live token to be had, the schedule's own is sent");
 });
 
 test("T2c-neg: a connector's own retry claim never starts a managed retry (no runtime verdict)", async () => {

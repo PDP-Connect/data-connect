@@ -1260,6 +1260,12 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     return shouldRetryRunFailure(err) && (!isRunTokenRefused(err) || refreshOwnerToken !== null);
   }
 
+  // The token a scheduled run starts with: a live one for the owner. If none can be had the schedule's own
+  // token is sent, and a refusal of it is then handled like any refused run token.
+  async function ownerTokenForRun(ownerSubjectId: string, scheduled: string): Promise<string> {
+    return (await ownerTokenForRetry(ownerSubjectId, scheduled)) ?? scheduled;
+  }
+
   // The token to send on the next attempt: a new one after the server refused
   // the last. Null when none could be had, which ends the retries.
   async function ownerTokenForRetry(ownerSubjectId: string | undefined, current: string): Promise<string | null> {
@@ -1824,7 +1830,6 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       connectorInstanceId = connectorId,
       connectorPath,
       manifest,
-      ownerToken,
       ownerSubjectId,
       grantAccessMode = "continuous",
     } = schedule;
@@ -1860,6 +1865,9 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     if (!(await stillAdmitted())) {
       return null;
     }
+    // The schedule's own token was minted when the schedule was built and may have expired or been
+    // revoked since; each run asks for a live one, as a run started by the owner does.
+    const ownerToken = await ownerTokenForRun(ownerSubjectId, schedule.ownerToken);
 
     // ── Restart-race guard: managed connector with no routing seam → DEFER ────
     //
