@@ -181,3 +181,79 @@ test("a withheld identifier field shows no value in the inspector", () => {
   assert.doesNotMatch(markup, /acct-SECRET-77/);
   assert.match(markup, /Withheld fields: account_id/);
 });
+
+const render = (props: Parameters<typeof RecordInspector>[0]) => {
+  Object.assign(globalThis, { React: { createElement } });
+  return renderToStaticMarkup(createElement(RecordInspector, props));
+};
+
+test("a withheld field that is not an identifier shows no value anywhere in the inspector", () => {
+  const markup = render({
+    record: {
+      ...RECORD,
+      bodyJson: JSON.stringify({ diagnosis: "SECRET-diagnosis", subject: "Re: lunch" }),
+      fields: [
+        { name: "subject", state: "visible", type: "string", valueJson: '"Re: lunch"' },
+        { name: "diagnosis", state: "withheld", type: "string", valueJson: null },
+      ],
+    },
+  });
+  assert.doesNotMatch(markup, /SECRET-diagnosis/);
+  assert.match(markup, /Re: lunch/);
+});
+
+test("a hidden field inside an array, a nested object or unreadable JSON appears nowhere, Raw JSON included", () => {
+  const cases: Array<[string, string]> = [
+    ["an array body", JSON.stringify([{ account_id: "acct-SECRET-arr", subject: "Re: lunch" }])],
+    ["a nested object", JSON.stringify({ meta: { account_id: "acct-SECRET-nest" }, subject: "Re: lunch" })],
+    ["an array inside an object", JSON.stringify({ rows: [{ account_id: "acct-SECRET-deep" }], subject: "Re: lunch" })],
+    ["unreadable JSON", '{"account_id":"acct-SECRET-bad", "subject": '],
+  ];
+  for (const [label, bodyJson] of cases) {
+    const markup = render({
+      hiddenBodyFields: ["account_id"],
+      record: { ...RECORD, bodyJson, fields: [{ name: "subject", state: "visible", type: "string", valueJson: '"Re: lunch"' }] },
+    });
+    assert.doesNotMatch(markup, /acct-SECRET/, `${label}: no hidden value in the markup`);
+  }
+});
+
+test("with nothing hidden, Raw JSON still shows the record text as it came", () => {
+  const markup = render({ record: RECORD });
+  assert.ok(markup.includes("Raw JSON"));
+  assert.ok(markup.includes("conversation-42"));
+});
+
+test("a hidden or withheld Blob field offers no link or preview", () => {
+  const blob = (name: string, state: "visible" | "withheld") => ({
+    blobAffordance: { fieldName: name, href: "/blob/SECRET-blob-link", sizeBytes: 10, state: "available" as const },
+    name,
+    state,
+    type: "blob",
+    valueJson: null,
+  });
+  const base = { ...RECORD, bodyJson: JSON.stringify({ subject: "Re: lunch" }) };
+  const subject = { name: "subject", state: "visible" as const, type: "string", valueJson: '"Re: lunch"' };
+  const hidden = render({ hiddenBodyFields: ["photo"], record: { ...base, fields: [subject, blob("photo", "visible")] } });
+  assert.doesNotMatch(hidden, /SECRET-blob-link|Open file/, "hidden by the page");
+  const withheld = render({ record: { ...base, fields: [subject, blob("photo", "withheld")] } });
+  assert.doesNotMatch(withheld, /SECRET-blob-link|Open file/, "withheld from this view");
+  const shown = render({ record: { ...base, fields: [subject, blob("photo", "visible")] } });
+  assert.match(shown, /SECRET-blob-link/, "a shown Blob still offers its link");
+});
+
+test("a shown Blob is chosen even when an earlier Blob field is hidden", () => {
+  const field = (name: string, href: string) => ({
+    blobAffordance: { fieldName: name, href, state: "available" as const },
+    name,
+    state: "visible" as const,
+    type: "blob",
+    valueJson: null,
+  });
+  const markup = render({
+    hiddenBodyFields: ["photo"],
+    record: { ...RECORD, bodyJson: "{}", fields: [field("photo", "/blob/SECRET-photo"), field("scan", "/blob/ok-scan")] },
+  });
+  assert.doesNotMatch(markup, /SECRET-photo/);
+  assert.match(markup, /ok-scan/);
+});

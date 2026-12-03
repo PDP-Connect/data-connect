@@ -89,7 +89,7 @@ export function Row(props: RowProps) {
   const linkDisabled = Boolean(disabled && href);
   const pressable = Boolean((href && !linkDisabled) || onClick || submit);
   const independentTrail = pressable && !add && !time ? action ?? control : null;
-  const trail = add || independentTrail ? null : time ? <span className="rr-g-row__time">{time}</span> : action ?? control ?? (external ? outward : pressable && showChevron ? chevron : null);
+  const trail = add || independentTrail ? null : time ? <span className="rr-g-row__time">{time}</span> : action ?? control ?? (external && !linkDisabled ? outward : pressable && showChevron ? chevron : null);
   const common = {
     className: add ? "rr-g-row rr-g-row--add" : "rr-g-row",
     "data-mark": mark ? "" : undefined,
@@ -121,6 +121,13 @@ export function Row(props: RowProps) {
       <button {...common} aria-expanded={expanded} disabled={disabled} id={id} onClick={onClick} type={submit ? "submit" : "button"}>
         {inner}
       </button>
+    );
+  } else if (linkDisabled) {
+    // Unavailable: a plain row, never a link and never the switch's label.
+    row = (
+      <div {...common} id={id}>
+        {inner}
+      </div>
     );
   } else if (htmlFor) {
     row = (

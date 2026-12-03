@@ -57,6 +57,39 @@ function parseRecordBody(record: ExplorerPeekData): Record<string, unknown> {
   }
 }
 
+/** The value with every hidden or withheld name dropped at every depth, through objects and arrays. */
+function omitHiddenNames(value: unknown, isShown: (name: string) => boolean): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item) => omitHiddenNames(item, isShown));
+  }
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>)
+        .filter(([name]) => isShown(name))
+        .map(([name, item]) => [name, omitHiddenNames(item, isShown)])
+    );
+  }
+  return value;
+}
+
+/**
+ * The text for Raw JSON. Untouched when nothing is hidden or withheld; otherwise the parsed record with those names
+ * dropped at every depth, or nothing at all when the text cannot be parsed (it could carry a hidden value).
+ */
+function shownRawJson(bodyJson: string | null | undefined, anyHidden: boolean, isShown: (name: string) => boolean): string | null {
+  if (!bodyJson) {
+    return null;
+  }
+  if (!anyHidden) {
+    return bodyJson;
+  }
+  try {
+    return JSON.stringify(omitHiddenNames(JSON.parse(bodyJson), isShown));
+  } catch {
+    return null;
+  }
+}
+
 function isIdentifierField(name: string): boolean {
   return IDENTIFIER_FIELD_RE.test(name) || CAMEL_CASE_IDENTIFIER_FIELD_RE.test(name);
 }
@@ -104,9 +137,9 @@ function IdentifierDetails({
   );
 }
 
-function blobAffordance(record: ExplorerPeekData): ExplorerBlobAffordance | null {
+function blobAffordance(record: ExplorerPeekData, isShown: (name: string) => boolean): ExplorerBlobAffordance | null {
   for (const field of record.fields) {
-    if (field.blobAffordance) {
+    if (field.blobAffordance && isShown(field.name) && isShown(field.blobAffordance.fieldName)) {
       return field.blobAffordance;
     }
   }
@@ -172,11 +205,9 @@ export function RecordInspector({ fieldLabels = {}, streamLabel = null, fieldSch
     ...Object.keys(body),
     ...record.fields.map((field) => field.name),
   ].filter((name) => isIdentifierField(name) && isShown(name)))];
-  const shownBody = Object.fromEntries(Object.entries(body).filter(([name]) => isShown(name)));
-  const rawJson = record.bodyJson && Object.keys(shownBody).length !== Object.keys(body).length ? JSON.stringify(shownBody) : record.bodyJson;
-  const visibleBody = Object.fromEntries(
-    Object.entries(body).filter(([name]) => !isIdentifierField(name) && !hiddenBodyFieldNames.has(name))
-  );
+  const shownBody = omitHiddenNames(body, isShown) as Record<string, unknown>;
+  const rawJson = shownRawJson(record.bodyJson, hiddenBodyFieldNames.size > 0 || withheldFieldNames.size > 0, isShown);
+  const visibleBody = Object.fromEntries(Object.entries(shownBody).filter(([name]) => !isIdentifierField(name)));
   const declaredTypes: Record<string, string> = {};
   for (const field of record.fields) {
     if (field.type) {
@@ -191,8 +222,8 @@ export function RecordInspector({ fieldLabels = {}, streamLabel = null, fieldSch
   );
   const withheld = record.fields.filter((field) => field.state === "withheld");
   const visibleFieldCount = record.fields.filter((field) => field.state === "visible").length;
-  const blob = blobAffordance(record);
-  const blobMime = blob ? declaredBlobMime(body, blob.fieldName) : undefined;
+  const blob = blobAffordance(record, isShown);
+  const blobMime = blob ? declaredBlobMime(shownBody, blob.fieldName) : undefined;
   const relationGroups = [
     ...(relationships?.parentBackLinks ?? []).map((item) => ({ href: item.href, label: `${humanizeFieldLabel(item.parentStream)} · ${humanizeFieldLabel(item.childParentKeyField)}` })),
     ...(relationships?.relatedLinks ?? []).filter((item) => item.navigable && item.href).map((item) => ({ href: item.href as string, label: humanizeFieldLabel(item.relation) })),
