@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { CONSOLE_OWNER_CLIENT_ID, LEGACY_POLYFILL_OWNER_CLIENT_ID } from "../server/reference-local-defaults.ts";
 import { jsonObject, type AppAccess } from "./app-access.ts";
+import { postgresQueryWithoutJit } from "../server/postgres-storage.ts";
 import { decodeHistoryPageCursor, HistoryInputError, historyBackend, historyBounds, historyDaySql, historyLimit, historyPage, historyRows, type HistoryQuery, type HistoryBackend, type HistoryInput, type HistoryList } from "./history-query.ts";
 export interface AppHistoryInput extends HistoryInput { client_ids?: string[] }
 export interface AppReadSource { last_at?: string | null; source_id: string; source_kind: string | null; connection_id: string | null; reads: number; records: number | null }
@@ -182,6 +183,10 @@ export async function readAppHistory(subjectId: string, input: AppHistoryInput, 
 
 /** Latest disclosed read per app, with source timestamps for the Apps page. */
 export async function readAppReadingProjection(subjectId: string, input: AppHistoryInput, backend: HistoryBackend = historyBackend(), query?: HistoryQuery): Promise<{apps: AppLastRead[]; grants: {grant_id:string; connector_instance_id:string|null; last_read_at:string}[]}> {
+  // Both statements below group every served event ever written. On a large history the planner puts their cost above
+  // `jit_above_cost`, so each run first compiled its plan (a few hundred ms) to save nothing: they read an index and
+  // aggregate, which compilation does not speed up. A caller-supplied `query` is left as it is.
+  const heavy: HistoryQuery | undefined = query ?? (backend === "postgres" ? postgresQueryWithoutJit : undefined);
   const {client,source,sourceKind,connection,shape,values,where,from} = appHistorySql(input,backend,subjectId);
   const eligible = `e.event_type='disclosure.served' AND coalesce(${shape},'') NOT IN (${DISCOVERY_SHAPES.map(value=>`'${value}'`).join(",")})`;
   // The direct-client branch can seek the partial (client_id, occurred_at)
@@ -196,7 +201,7 @@ export async function readAppReadingProjection(subjectId: string, input: AppHist
     AND e.client_id=c.client_id AND e.client_id IS NOT NULL ORDER BY e.occurred_at DESC LIMIT 1) AS direct_at,
     fallback.last_at AS fallback_at FROM clients c LEFT JOIN fallback ON fallback.client_id=c.client_id
     WHERE c.client_id<>? AND c.client_id<>?`,
-    [subjectId,...values,...values,CONSOLE_OWNER_CLIENT_ID,LEGACY_POLYFILL_OWNER_CLIENT_ID],backend,query);
+    [subjectId,...values,...values,CONSOLE_OWNER_CLIENT_ID,LEGACY_POLYFILL_OWNER_CLIENT_ID],backend,heavy);
   const [first,end] = historyBounds(input);
   let appScope = `${client} IS NOT NULL AND ${client}<>? AND ${client}<>?`;
   const sourceValues: unknown[] = [CONSOLE_OWNER_CLIENT_ID,LEGACY_POLYFILL_OWNER_CLIENT_ID];
@@ -210,7 +215,7 @@ export async function readAppReadingProjection(subjectId: string, input: AppHist
   const sourceParams=[...sourceValues,first,end,subjectId,subjectId];
   const rows = await historyRows<{client_id:string|null;source_id:string|null;source_kind:string|null;connection_id:string|null;grant_id:string|null;event_connection:string|null;grant_subject:string|null;last_at:string|null;grant_at:string}>(
     backend === "sqlite" ? `${sourceSql("e.client_id IS NOT NULL")} UNION ALL ${sourceSql("e.client_id IS NULL AND e.grant_id IS NOT NULL")}` : sourceSql("1=1"),
-    backend === "sqlite" ? [...sourceParams,...sourceParams] : sourceParams,backend,query);
+    backend === "sqlite" ? [...sourceParams,...sourceParams] : sourceParams,backend,heavy);
   const apps = new Map(latest.map(row=>({client_id:row.client_id,last_at:[row.direct_at,row.fallback_at].filter((at): at is string=>Boolean(at)).sort().at(-1) ?? null,sources:[]} as AppLastRead)).filter(row=>row.last_at).map(row=>[row.client_id,row]));
   const grants = new Map<string,{grant_id:string;connector_instance_id:string|null;last_read_at:string}>();
   for (const row of rows) {
