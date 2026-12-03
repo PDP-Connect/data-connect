@@ -651,9 +651,29 @@ describe("release workflow", () => {
     expect(cacheAction).toContain(
       `connector-release-archives-v2-\${{ runner.os }}-\${{ hashFiles('connectors/lock.json') }}`
     )
-    expect(cacheAction).toContain(
-      "github.event_name == 'push' && inputs.save == 'true'"
+    // Every cache save in the shared action must carry its own push guard;
+    // one guarded step must not mask an unguarded one.
+    const cacheActionSteps = (
+      load(cacheAction) as {
+        runs: { steps: Array<{ name?: string; uses?: string; if?: string }> }
+      }
+    ).runs.steps
+    const cacheSaveSteps = cacheActionSteps.filter((step) =>
+      step.uses?.startsWith("actions/cache/save@")
     )
+    expect(cacheSaveSteps.map((step) => step.name)).toEqual([
+      "Save npm downloads",
+      "Save connector release archives",
+    ])
+    for (const step of cacheSaveSteps) {
+      expect(step.if, step.name).toMatch(
+        /^github\.event_name == 'push' && inputs\.save == 'true' && /
+      )
+    }
+    // actions/cache (restore + post-job save) would write on pull requests.
+    expect(
+      cacheActionSteps.filter((step) => step.uses?.startsWith("actions/cache@"))
+    ).toEqual([])
     expect(rustCache).toContain(
       `save-if: \${{ github.event_name == 'push' }}`
     )
