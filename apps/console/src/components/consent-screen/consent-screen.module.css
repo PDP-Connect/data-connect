@@ -550,13 +550,8 @@
 .page:has(:global(.rr-g-page__submit[data-sticky])) { height: 100dvh; padding-bottom: env(safe-area-inset-bottom); }
 .page:has(:global(.rr-g-page__submit[data-sticky])) :global(.rr-g-page) { flex: 1; gap: 0; }
 .page :global(.rr-g-page__scroll) { gap: var(--scale-8); }
-.page :global(.rr-g-page__submit[data-sticky]) { width: 100%; max-width: none; padding: var(--scale-12) var(--scale-16); }
-.page:has(:global(.rr-g-page__submit[data-sticky])) :global(.rr-g-page__foot) {
-  min-width: 0;
-  max-block-size: 35dvh;
-  overflow: auto;
-  margin-top: 0;
-}
+/* The pinned bar is the page's column: its text starts where the page's text starts, on both request types. */
+.page :global(.rr-g-page__submit[data-sticky]) { width: 100%; max-width: var(--page-width-task); padding: var(--scale-12) 0; }
 .page :global(.rr-g-page__head) { gap: var(--scale-8); }
 .page :global(.rr-g-page__title) { -webkit-line-clamp: none; }
 /* Keep approval type roles above the primitive sheet when Next loads it later. */
@@ -572,8 +567,8 @@
 .decision > p { font-size: var(--text-body); margin: 0; }
 .decision :global(.rr-g-buttons) { display: flex; gap: var(--scale-8); }
 .decision form { display: contents; }
-.reviewCheck { width: var(--scale-20); height: var(--scale-20); flex: none; margin-top: 9px; color: var(--primary); }
-.reviewKind { margin: 0; min-width: 0; padding-block: var(--scale-8) 0; }
+.reviewCheck { width: var(--scale-20); height: var(--scale-20); flex: none; margin-top: var(--scale-3); color: var(--primary); }
+.reviewKind { margin: 0; min-width: 0; }
 .decision :global(button) { min-height: var(--scale-44); padding-block: var(--scale-10); }
 .duration { display: flex; flex-direction: column; gap: var(--scale-4); }
 .grantExpiryRow { display: flex; flex-wrap: wrap; gap: var(--scale-8); }
@@ -605,7 +600,7 @@
 .streamRange label { display: block; font-size: var(--text-body) !important; margin-bottom: var(--scale-4); }
 .dateInput:global(.pdpp-input) { width: 100%; min-width: 0; }
 .fieldPanelLegend { width: 100%; font-size: var(--text-body) !important; }
-.fieldBulkActions { display: flex; align-items: center; gap: var(--scale-8); }
+.fieldBulkActions { display: flex; align-items: center; gap: var(--scale-8); margin-left: auto; }
 .fieldBulkAction { min-height: var(--scale-44); font-size: var(--text-body); }
 .fieldOption { min-height: var(--scale-44); align-items: center; }
 .fieldOption :global(.pdpp-caption) { font-size: var(--text-body); }
@@ -622,6 +617,10 @@
 .page :global(.rr-g-page) { gap: var(--scale-8); }
 .page :global(.rr-g-page__body) { margin-top: 0; }
 .page[data-review] { padding: 0; }
+/* A review inside the console shell: the shell's scroller holds the page, so the page takes the height the
+   shell leaves (not the whole window, which would push the pinned decision bar below the fold). */
+:global(.rr-content):has(> .page[data-review]) { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0; }
+.page[data-review]:has(:global(.rr-g-page__submit[data-sticky])) { flex: 1; height: auto; min-height: 0; }
 .sourceRow { padding-block: var(--scale-4); }
 .sourceRow[open] { padding-bottom: 0; }
 .fieldList { gap: 0; }
@@ -693,7 +692,7 @@
 .heldDataList { list-style: disc; padding-left: var(--scale-20); display: flex; flex-direction: column; gap: var(--gap-form); }
 .heldDataList[hidden] { display: none; }
 
-.page .decision { width: 100%; max-width: 688px; margin-inline: auto; }
+.page .decision { width: 100%; max-width: 688px; margin-inline: 0; }
 .page .chip { border-radius: var(--scale-24); }
 .page .chip[aria-pressed=true] { border-color: var(--primary); background: var(--accent); color: var(--primary); }
 .bulkLimits { display: flex; align-items: center; gap: var(--scale-4); min-height: var(--scale-44); font-size: var(--approval-meta-size); }
@@ -702,3 +701,12 @@
 
 .limitActions { display: flex; align-items: center; gap: var(--scale-8); flex-wrap: wrap; }
 .limitActions > button { display: inline-flex; align-items: center; text-align: left; white-space: nowrap; }
+
+/* A review has nothing to press in a row, so its rows are as tall as their text: about 20px from one line of
+   text to the next, as in the editable request. A row that folds keeps its 44px button. */
+.sourceRow[data-review-row] > .sourceHead:not(:has(.expandButton)),
+.sourceRow[data-review-row] > .sourceHead:not(:has(.expandButton)) .sourceLabel { min-height: 0; }
+.sourceRow[data-review-row] > .streamList { margin-top: var(--scale-16); padding-bottom: var(--scale-4); gap: 0; }
+.sourceRow[data-review-row] .streamRow { min-height: 0; }
+/* The fieldset's own gap already separates its sections; the grammar's margin between two adjacent groups would double it. */
+.page .controls > :global(.rr-g-group) + :global(.rr-g-group) { margin-top: 0; }

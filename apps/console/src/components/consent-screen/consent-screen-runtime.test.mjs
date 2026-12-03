@@ -141,8 +141,10 @@ test("not verified state names the website without a trust chip", () => {
       rejectAction: async () => ({ ok: true, redirectUrl: "" }),
     })
   );
-  // The domain stays visible next to "not verified", as on the hosted consent page.
-  assert.ok(view.getByText((_, node) => node?.tagName === "P" && node.textContent === `spotify.example · ${approvalLabels.unverified}`));
+  // The domain stays visible so a name that does not match it stands out. "not verified" is not said twice:
+  // the orange sentence below already says DataConnect could not confirm the app.
+  assert.ok(view.getByText((_, node) => node?.tagName === "P" && node.textContent === "spotify.example"));
+  assert.doesNotMatch(view.container.textContent ?? "", new RegExp(approvalLabels.unverified, "i"));
   assert.doesNotMatch(view.container.textContent ?? "", /Verified domain/);
   assert.ok(view.getByText(unverifiedAppWarning));
   assertPlainCopy(view.container);
@@ -1155,8 +1157,8 @@ test("an unknown client trust value stays unverified", () => {
     acceptAction: async () => ({ ok: true, redirectUrl: "" }),
     rejectAction: async () => ({ ok: true, redirectUrl: "" }),
   }));
-  assert.ok(view.getByText((_, node) => node?.tagName === "P" && (node.textContent ?? "").endsWith(approvalLabels.unverified)));
   assert.ok(view.getByText(unverifiedAppWarning));
+  assert.doesNotMatch(view.container.textContent ?? "", new RegExp(approvalLabels.unverified, "i"));
   assert.match(view.container.textContent ?? "", /could not confirm/);
   assert.doesNotMatch(view.container.textContent ?? "", /Verified by this server|Verified domain/);
 });
@@ -1260,9 +1262,12 @@ test("N1 verified domain never describes a different return host",()=>{
  assert.ok(v.getByText("Sends you back to return.example"));
  assert.equal(v.queryByText(/return.example · Verified domain/),null);
 });
-test("N2 hosted purpose is shown even without a requester declaration",()=>{
- const m=buildConsentDemoModel("one");m.purpose={code:"personal-assistant",description:"Read your data to answer your questions."};
+test("N2 a purpose shows only when the requester declared it",()=>{
+ const m=buildConsentDemoModel("one");m.purpose={code:"personal-assistant",declared:true,description:"Read your data to answer your questions."};
  const v=pickerRegressionView(m);assert.ok(v.getByText("ChatGPT says this is for: Read your data to answer your questions."));
+ cleanup();
+ m.purpose={code:"personal-assistant",description:"Read your data to answer your questions."};
+ assert.equal(pickerRegressionView(m).queryByText(/says this is for/),null);
 });
 test("N3 server-built held-data disclosure is complete on the console",()=>{
  assert.ok(model.afterGrant);
@@ -1436,4 +1441,114 @@ test("picker shows the facts it states before Allow even when the selected data 
   for (const fact of [fixture.client.name, source.name, approvalHostedSingleUseDetail, "may keep what it has already read"]) {
     assert.ok(visible.includes(fact), `Missing before Allow: ${fact}`);
   }
+});
+
+// ─── A review of a request that cannot be changed ──────────────────────────
+const { buildConsentDemoReviewFacts } = await import("./consent-screen-demo.ts");
+
+function renderReview(state, edit = (reviewModel) => reviewModel) {
+  const reviewModel = edit(structuredClone(buildConsentDemoModel(state)));
+  const form = async () => {};
+  return render(
+    createElement(ConsentScreen, {
+      model: reviewModel,
+      review: { approveAction: form, denyAction: form, facts: buildConsentDemoReviewFacts(reviewModel), technical: null },
+    })
+  );
+}
+
+test("a review pins the same decision bar as the picker, with the duration in its one-line summary", () => {
+  const view = renderReview("review");
+  const bar = view.container.querySelector(".rr-g-page__submit[data-sticky]");
+  assert.ok(bar, "the bar is pinned");
+  assert.ok(within(bar).getByRole("button", { name: /^Allow/ }));
+  assert.ok(within(bar).getByRole("button", { name: "Don't allow" }));
+  const picker = render(
+    createElement(ConsentScreen, {
+      acceptAction: async () => ({ ok: true, redirectUrl: "" }),
+      model: buildConsentDemoModel("some"),
+      rejectAction: async () => ({ ok: true, redirectUrl: "" }),
+    })
+  );
+  const pickerBar = picker.container.querySelector(".rr-g-page__submit[data-sticky]");
+  assert.ok(pickerBar);
+  // Both bars say how long, in the words of the "For how long" sentence.
+  assert.match(bar.textContent ?? "", /1 data source · .+/);
+  assert.match(pickerBar.textContent ?? "", /· /);
+});
+
+test("a review puts the terms above the sources, so a pinned Allow never comes before them", () => {
+  const view = renderReview("review");
+  const headings = [...view.container.querySelectorAll("h2")].map((heading) => heading.textContent);
+  assert.ok(headings.indexOf(approvalLabels.duration) !== -1);
+  assert.ok(headings.indexOf(approvalLabels.duration) < headings.indexOf(approvalLabels.read));
+  assert.ok(headings.indexOf(approvalLabels.after) !== -1);
+  assert.ok(headings.indexOf(approvalLabels.after) < headings.indexOf(approvalLabels.read));
+});
+
+test("an unverified app's grey line says when it registered, not 'not verified' beside the warning", () => {
+  const view = renderReview("review-unverified");
+  const grey = [...view.container.querySelectorAll("p.rr-g-second")].map((node) => node.textContent);
+  assert.ok(grey.some((line) => /Registered 2 days ago$/.test(line ?? "")), grey.join(" | "));
+  assert.ok(!grey.some((line) => /not verified/i.test(line ?? "")));
+  assert.ok(view.getByText(unverifiedAppWarning));
+});
+
+test("a review of one data source with one kind shows no kind count", () => {
+  const view = renderReview("review", (reviewModel) => {
+    reviewModel.sources[0].streams = reviewModel.sources[0].streams.slice(0, 1);
+    return reviewModel;
+  });
+  assert.doesNotMatch(view.container.textContent ?? "", /\b1 kind\b/);
+  const two = renderReview("review");
+  assert.match(two.container.textContent ?? "", /2 kinds/);
+});
+
+test("one service with two data sources says '2 data sources' once", () => {
+  const view = renderReview("review", (reviewModel) => {
+    const second = { ...structuredClone(reviewModel.sources[0]), id: "demo:second", selectionValue: "demo:second", account: "Spotify - sam@example.com" };
+    reviewModel.sources.push(second);
+    return reviewModel;
+  });
+  const matches = (view.container.textContent ?? "").match(/2 data sources/g) ?? [];
+  // The service head names the count; the bar's summary is the only other place.
+  const outsideBar = view.container.cloneNode(true);
+  outsideBar.querySelector(".rr-g-page__submit")?.remove();
+  assert.equal((outsideBar.textContent.match(/2 data sources/g) ?? []).length, 1, `${matches.length} in all`);
+});
+
+test("the editable and the fixed request draw the same who-is-asking block, with no 'not verified' line", () => {
+  const picker = render(createElement(ConsentScreen, {
+    acceptAction: async () => ({ ok: true, redirectUrl: "" }),
+    model: buildConsentDemoModel("not-verified"),
+    rejectAction: async () => ({ ok: true, redirectUrl: "" }),
+  }));
+  const review = renderReview("review-unverified");
+  for (const view of [picker, review]) {
+    const block = within(view.container).getByText("Who is asking").closest("section");
+    assert.ok(block, "the block");
+    assert.doesNotMatch(block.textContent ?? "", /not verified/i);
+    assert.match(block.textContent ?? "", /could not confirm who runs this app/);
+  }
+});
+
+test("a purpose shows only when the app declared it, worded as the app's claim", () => {
+  const shown = (view) => {
+    const root = view.container.cloneNode(true);
+    for (const details of root.querySelectorAll("details")) details.remove();
+    return root.textContent ?? "";
+  };
+  const declared = renderReview("review");
+  assert.match(shown(declared), /says this is for: /);
+  assert.doesNotMatch(shown(declared), /Used for:/);
+  cleanup();
+  const assigned = render(createElement(ConsentScreen, {
+    acceptAction: async () => ({ ok: true, redirectUrl: "" }),
+    model: {
+      ...structuredClone(model),
+      purpose: { authorship: "server", code: "x", description: "use the data you select as context for your AI assistant", statement: "Used for: use the data you select as context for your AI assistant." },
+    },
+    rejectAction: async () => ({ ok: true, redirectUrl: "" }),
+  }));
+  assert.doesNotMatch(shown(assigned), /Used for:|says this is for|context for your AI assistant/);
 });

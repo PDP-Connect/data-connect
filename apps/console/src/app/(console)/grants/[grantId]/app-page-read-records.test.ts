@@ -130,6 +130,21 @@ test("an unverified app says so once in plain text, with no warning mark", async
   assert.doesNotMatch(html, /rr-g-statemark[^>]*attention/);
 });
 
+test("an unverified app puts Remove access right under the sentence that asks for it, and nowhere else", async () => {
+  const app = buildAppPractice("several").apps.find(item => item.state === "reading");
+  assert.ok(app);
+  const html = await renderApp({ app: { ...app, verified: false } });
+  const sentence = html.indexOf("remove its access.");
+  const action = html.indexOf("Remove access</button>");
+  assert.ok(sentence >= 0 && action > sentence, "the action follows the sentence");
+  assert.ok(action < html.indexOf("What it can read"), "the action comes before the list of sources");
+  assert.equal(html.match(/>Remove access</g)?.length, 1, "one Remove access, not a second one at the foot");
+  assert.doesNotMatch(html, />Remove<\/h2>/);
+  const verified = await renderApp({ app: { ...app, verified: true } });
+  assert.equal(verified.match(/>Remove access</g)?.length, 1, "a verified app keeps its one action at the foot");
+  assert.ok(verified.indexOf("Remove access") > verified.indexOf("What it can read"));
+});
+
 test("a removed app no longer asks the owner to remove its access", async () => {
   const app = buildAppPractice("app-removed").apps.find(item => item.state === "stopped");
   assert.ok(app);

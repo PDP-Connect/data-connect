@@ -252,6 +252,7 @@ export const largeAccount = defineScene({
       "UPDATE tokens SET revoked = 1 WHERE grant_id IS NOT NULL AND rowid <> (SELECT MIN(rowid) FROM tokens WHERE grant_id IS NOT NULL)",
     ] },
     { run: "games", via: "owner", script: { messages: [hold] } },
+    { request: { as: "pics", review: true, client: "Scene Assistant", source: "steam", streams: ["owned_games"], accounts: ["games", "reading-room"] } },
   ],
   pages: [
     { path: "/", name: "home", expect: "Shelves are ready for pickup" },
@@ -260,5 +261,7 @@ export const largeAccount = defineScene({
     { path: "/audit", name: "activity", expect: "Notebook Assistant read" },
     { path: "/grants/{grant:app-0}", name: "app-many-sources", expect: "Notebook Assistant" },
     { path: "/explore", name: "explore", expect: "Explore" },
+    { path: "/grants/approvals/{approval:pics}", name: "approval-pending-unchangeable", expect: "Scene Assistant", approvalOrder: { mode: "pinned-review", sources: 2 } },
+    { path: "/chat", name: "chat", expect: "Chat", ask: ["What did I search for about Proxmox?", "Thanks. Anything else?"] },
   ],
 })

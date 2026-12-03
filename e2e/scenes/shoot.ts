@@ -304,6 +304,16 @@ async function capture(
               await page.getByRole(action.role, { name: action.name, exact: action.role === "button" }).first().click({ timeout: 8_000 })
               await page.waitForLoadState(waitUntil)
             }
+            if (scenePage.ask && process.env.SCENES_ASK_E2E === "1") {
+              for (const question of scenePage.ask) {
+                const box = page.getByPlaceholder("Message")
+                await box.waitFor({ timeout: 15_000 })
+                const answered = await page.locator("summary", { hasText: "Details" }).count()
+                await box.fill(question)
+                await box.press("Enter")
+                await page.locator("summary", { hasText: "Details" }).nth(answered).waitFor({ timeout: 30_000 })
+              }
+            }
             if (scenePage.enrollCollector) {
               const entry = scenePage.enrollCollector
               seeded.connections[entry.as] = await enrollPracticeCollector(page, stack, entry.records, seeded.sceneNow(), entry.waitForSyncTime)
