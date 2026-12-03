@@ -9,7 +9,7 @@ import {
   admitOwnerRunConnection,
   createSqliteConnectorInstanceStore,
 } from "../reference-implementation/server/stores/connector-instance-store.ts"
-import { runConnector } from "../reference-implementation/runtime/index.ts"
+import { launchBundledFixture, runConnector } from "../reference-implementation/runtime/index.ts"
 
 const repo = dirname(dirname(fileURLToPath(import.meta.url)))
 const name = process.argv[2]
@@ -76,6 +76,8 @@ const result = await runConnector({
   ownerToken,
   rsUrl,
   state: null,
+  // The seed fixtures ship in this repository and have no install record to go stale.
+  withLaunchAuthority: launchBundledFixture,
 })
 if (result.status !== "succeeded" || (result.records_emitted ?? 0) < 1) {
   throw new Error(

@@ -55,8 +55,8 @@ import {
   type ConnectorConnectionEnvironment,
   composeConnectorChildEnvironment,
 } from "../runtime/connector-child-environment.ts";
-import { runConnector } from "../runtime/index.ts";
-import { createScheduler } from "../runtime/scheduler.ts";
+import { runConnector } from "./helpers/run-bundled-connector.ts";
+import { createScheduler } from "./helpers/bundled-launch-admission.ts";
 import type { RunRecord } from "../runtime/scheduler-domain-types.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
