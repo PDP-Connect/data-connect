@@ -425,8 +425,8 @@ export function projectPairwiseDetailRecord(
 	for (const key of INTERNAL_SELECTOR_KEYS) delete projected[key];
 	// The record's own protocol-owned parts are rebuilt from the public handle; `data` and every other field the
 	// application owns pass through as they are.
-	if (record.links !== undefined) projected.links = publicProtocolLinks(record.links, handle);
-	if (record.meta !== undefined) projected.meta = withoutStoredSelectors(record.meta);
+	if (record.links !== undefined) projected.links = publicProtocolLinks(record.links, handle, internalId);
+	if (record.meta !== undefined) projected.meta = publicProtocolMeta(record.meta, internalId);
 	if (
 		record.expanded &&
 		typeof record.expanded === "object" &&
@@ -466,8 +466,12 @@ export function projectPairwiseDetailRecord(
 	return projected;
 }
 
-/** A protocol link set rebuilt from the public handle: only string links survive, with the stored selectors replaced. */
-function publicProtocolLinks(links: unknown, handle: string): Record<string, string> | undefined {
+/**
+ * A protocol link set rebuilt from the public handle. A link is kept only if it parses, and it is rebuilt from its
+ * path and query: the stored selectors are replaced by the handle, and the link is dropped if the stored id still
+ * appears anywhere else in it (a path segment, another query key or value).
+ */
+function publicProtocolLinks(links: unknown, handle: string, internalId: string): Record<string, string> | undefined {
 	if (!links || typeof links !== "object" || Array.isArray(links)) return undefined;
 	const rebuilt: Record<string, string> = {};
 	for (const [name, link] of Object.entries(links as Record<string, unknown>)) {
@@ -476,6 +480,10 @@ function publicProtocolLinks(links: unknown, handle: string): Record<string, str
 			const url = new URL(link, "http://link.invalid");
 			for (const key of INTERNAL_SELECTOR_KEYS) url.searchParams.delete(key);
 			url.searchParams.delete("instance_id");
+			const safe = !holdsStoredId(decodeURIComponent(url.pathname), internalId)
+				&& !holdsStoredId(url.hash, internalId)
+				&& [...url.searchParams].every(([key, value]) => !holdsStoredId(key, internalId) && !holdsStoredId(value, internalId));
+			if (!safe) continue;
 			url.searchParams.set("instance_id", handle);
 			rebuilt[name] = link.startsWith("/") ? `${url.pathname}${url.search}` : url.toString();
 		} catch {
@@ -485,17 +493,23 @@ function publicProtocolLinks(links: unknown, handle: string): Record<string, str
 	return rebuilt;
 }
 
-/** Protocol-owned metadata with the stored selector keys removed at every depth. */
-function withoutStoredSelectors(value: unknown): unknown {
-	if (Array.isArray(value)) return value.map(withoutStoredSelectors);
+/** Protocol-owned metadata with the stored selector keys removed, and any value that carries the stored id dropped. */
+function publicProtocolMeta(value: unknown, internalId: string): unknown {
+	if (typeof value === "string") return holdsStoredId(value, internalId) ? undefined : value;
+	if (Array.isArray(value)) return value.map((item) => publicProtocolMeta(item, internalId)).filter((item) => item !== undefined);
 	if (value && typeof value === "object") {
 		return Object.fromEntries(
 			Object.entries(value as Record<string, unknown>)
-				.filter(([key]) => !(INTERNAL_SELECTOR_KEYS as readonly string[]).includes(key))
-				.map(([key, item]) => [key, withoutStoredSelectors(item)]),
+				.filter(([key]) => !(INTERNAL_SELECTOR_KEYS as readonly string[]).includes(key) && !holdsStoredId(key, internalId))
+				.map(([key, item]) => [key, publicProtocolMeta(item, internalId)])
+				.filter(([, item]) => item !== undefined),
 		);
 	}
 	return value;
+}
+
+function holdsStoredId(text: string, internalId: string): boolean {
+	return text.includes(internalId);
 }
 
 export function clientGrantForPairwiseDetail(

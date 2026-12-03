@@ -190,3 +190,34 @@ test("a record with nested relationships carries no stored id in any protocol-ow
 	);
 	assert.match(String(((comments?.data[0]?.links as Record<string, string>) ?? {}).self), /instance_id=public-a/);
 });
+
+// A stored id can sit where no selector key names it: in a link's path or another query value, or in a metadata
+// value. Protocol-owned parts are validated by value, so none of those survives; the application's data does.
+test("a stored id outside the named selector keys, in a protocol-owned part, does not reach the answer", () => {
+	const readMap = pairwiseOwnerReadMap({ pdpp_instance_bindings: ownerBindings });
+	const record = {
+		connection_id: "cin_a",
+		data: { text: "cin_a stays in application data" },
+		id: "p-1",
+		links: {
+			in_path: "/v1/streams/p/records/p-1/instances/cin_a",
+			in_query: "/v1/streams/p/records?cursor=after-cin_a&k=1",
+			in_other_key: "/v1/streams/p/records?scope_cin_a=1",
+			in_encoded_path: "/v1/streams/p/records/cin%5Fa",
+			kept: "/v1/streams/p/records/p-1?k=1",
+		},
+		meta: {
+			count: { kind: "none" },
+			note: "owned by cin_a",
+			origin: { label: "cin_a/main", ok: true },
+			warnings: ["fine", "see cin_a"],
+		},
+		object: "record",
+	};
+	const projected = projectPairwiseDetailRecord(record, readMap) as Record<string, unknown>;
+	assert.doesNotMatch(JSON.stringify({ links: projected.links, meta: projected.meta }), /cin_a|cin%5Fa/);
+	assert.deepEqual(Object.keys(projected.links as object), ["kept"]);
+	assert.match((projected.links as Record<string, string>).kept ?? "", /k=1&instance_id=public-a$/);
+	assert.deepEqual(projected.meta, { count: { kind: "none" }, origin: { ok: true }, warnings: ["fine"] });
+	assert.equal((projected.data as Record<string, unknown>).text, "cin_a stays in application data");
+});
