@@ -197,6 +197,7 @@ async function runScopeBackfills(
     orphanStreamCleanup: false,
     signal,
     verifyContent: !removedStream,
+    needsFullCheck: scope.needsFullCheck,
   } as unknown as LexicalBackfillOptions);
   assertStorageGenerationCurrent(generation);
 
