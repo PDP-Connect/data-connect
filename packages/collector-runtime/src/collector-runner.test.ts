@@ -4611,12 +4611,24 @@ test("a scan larger than the per-run budget resumes from its last cursor and pub
     const queuePath = await tempQueuePath();
     const fixture = await writeFileWalkingConnector(5);
 
-    const first = await fileWalkRun({ artifactDigest: WALK_DIGEST, baseUrl: harness.url, fixture, queuePath, runId: "walk-1" });
+    const first = await fileWalkRun({
+      artifactDigest: WALK_DIGEST,
+      baseUrl: harness.url,
+      fixture,
+      queuePath,
+      runId: "walk-1",
+    });
     assert.equal(first.scanBudgetExceeded, true);
     assert.equal(first.flushedState, null);
     assert.deepEqual(ingestedKeys(harness), ["f0-0", "f0-1", "f1-0", "f1-1"]);
 
-    const second = await fileWalkRun({ artifactDigest: WALK_DIGEST, baseUrl: harness.url, fixture, queuePath, runId: "walk-2" });
+    const second = await fileWalkRun({
+      artifactDigest: WALK_DIGEST,
+      baseUrl: harness.url,
+      fixture,
+      queuePath,
+      runId: "walk-2",
+    });
     assert.equal(second.skippedScanForBacklog, false, "the stopped scan is resumed, not skipped");
     assert.equal(second.scanBudgetExceeded, true);
     assert.equal(second.flushedState, null);
@@ -4627,7 +4639,13 @@ test("a scan larger than the per-run budget resumes from its last cursor and pub
       "a half-finished scan publishes no state"
     );
 
-    const third = await fileWalkRun({ artifactDigest: WALK_DIGEST, baseUrl: harness.url, fixture, queuePath, runId: "walk-3" });
+    const third = await fileWalkRun({
+      artifactDigest: WALK_DIGEST,
+      baseUrl: harness.url,
+      fixture,
+      queuePath,
+      runId: "walk-3",
+    });
     assert.equal(third.scanBudgetExceeded, false);
     assert.equal(third.done?.status, "succeeded");
     // The last sync published the cursors of the earlier ones with its own: the
@@ -4643,7 +4661,13 @@ test("a scan larger than the per-run budget resumes from its last cursor and pub
 
     // The finished scan cleared its saved position: the next sync starts from the
     // published cursor, not from a stale private one.
-    const fourth = await fileWalkRun({ artifactDigest: WALK_DIGEST, baseUrl: harness.url, fixture, queuePath, runId: "walk-4" });
+    const fourth = await fileWalkRun({
+      artifactDigest: WALK_DIGEST,
+      baseUrl: harness.url,
+      fixture,
+      queuePath,
+      runId: "walk-4",
+    });
     assert.equal(fourth.recordsQueued, 0);
     assert.equal(fourth.done?.status, "succeeded");
   } finally {
@@ -4662,7 +4686,14 @@ test("a saved scan position is dropped when the connector the next sync runs is 
 
     // A different command line stands for an updated connector: its cursors may
     // mean something else, so it starts over rather than from the old position.
-    await fileWalkRun({ args: [fixture, "--updated"], artifactDigest: WALK_DIGEST, baseUrl: harness.url, fixture, queuePath, runId: "walk-b" });
+    await fileWalkRun({
+      args: [fixture, "--updated"],
+      artifactDigest: WALK_DIGEST,
+      baseUrl: harness.url,
+      fixture,
+      queuePath,
+      runId: "walk-b",
+    });
     assert.deepEqual(ingestedKeys(harness).slice(4), ["f0-0", "f0-1", "f1-0", "f1-1"]);
   } finally {
     await harness.close();
