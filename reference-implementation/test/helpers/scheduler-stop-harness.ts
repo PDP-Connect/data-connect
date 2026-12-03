@@ -10,9 +10,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
 
-import { createScheduler } from "../../runtime/scheduler.ts";
 import type { RunRecord } from "../../runtime/scheduler-domain-types.ts";
 import type { SchedulerRunHistoryRecord } from "../../server/stores/scheduler-store.ts";
+import { createScheduler } from "./bundled-launch-admission.ts";
 
 /**
  * Per-test timeout for tests that await a deferred the code under test must
