@@ -5183,10 +5183,80 @@ export async function isPostgresSemanticGlobalHnswUsable(): Promise<boolean> {
 const READ_PATH_INDEX_VALIDITY_TTL_MS = 30_000;
 const readPathIndexValidity = new Map<string, { valid: boolean; checkedAt: number }>();
 
+/** `(columns) [INCLUDE (...)] [WHERE ...]`: the part of the index's definition that follows its name and table. */
+function readPathIndexBody(index: ReadPathIndex): string {
+  return `(${index.columns})${index.include ? ` INCLUDE (${index.include})` : ""}${index.where ? ` WHERE ${index.where}` : ""}`;
+}
+
+/** The definition from `USING` on: the name and the table are left out, as they differ between an index and its probe. */
+function indexDefinitionTail(definition: string): string {
+  const at = definition.indexOf(" USING ");
+  return at < 0 ? definition : definition.slice(at);
+}
+
 /**
- * Whether a read-path index exists and is valid, so a read that needs it can fall back to its older statement until
- * the background build finishes. Remembered for 30 s (an answer either way); a failed look-up counts as "not valid",
- * which only ever means the older, slower statement runs.
+ * What PostgreSQL reports (`pg_get_indexdef`) for each read-path index once it is built as written, found by building
+ * each on an empty temporary copy of its table inside a transaction that is rolled back. The server normalizes the
+ * expressions, so the text of an index in the database can only be compared with one the server itself produced.
+ */
+async function probeReadPathIndexDefinitions(client: Pick<Client, "query">): Promise<Map<string, string>> {
+  const expected = new Map<string, string>();
+  await client.query("BEGIN");
+  try {
+    const copied = new Set<string>();
+    for (const [position, index] of READ_PATH_INDEXES.entries()) {
+      const copy = `pdpp_index_probe_${index.table}`;
+      if (!copied.has(index.table)) {
+        copied.add(index.table);
+        // biome-ignore lint/performance/noAwaitInLoops: a handful of statements in one transaction.
+        await client.query(`CREATE TEMP TABLE ${copy} (LIKE ${index.table}) ON COMMIT DROP`);
+      }
+      const probeName = `pdpp_index_probe_${position}`;
+      await client.query(`CREATE INDEX ${probeName} ON ${copy}${readPathIndexBody(index)}`);
+      const row = await client.query<{ definition: string }>("SELECT pg_get_indexdef(to_regclass($1)) AS definition", [`pg_temp.${probeName}`]);
+      const definition = row.rows[0]?.definition;
+      if (!definition) {
+        throw new Error(`could not read the definition of probe index ${probeName}`);
+      }
+      expected.set(index.name, indexDefinitionTail(definition));
+    }
+  } finally {
+    await client.query("ROLLBACK").catch(() => undefined);
+  }
+  return expected;
+}
+
+let expectedReadPathIndexDefinitions: Promise<Map<string, string>> | null = null;
+
+/** Computed once per process (the definitions are fixed); a failed attempt is not remembered. */
+function expectedDefinitionsFor(client: Pick<Client, "query">): Promise<Map<string, string>> {
+  if (!expectedReadPathIndexDefinitions) {
+    expectedReadPathIndexDefinitions = probeReadPathIndexDefinitions(client).catch((error) => {
+      expectedReadPathIndexDefinitions = null;
+      throw error;
+    });
+  }
+  return expectedReadPathIndexDefinitions;
+}
+
+async function expectedDefinitionsFromPool(): Promise<Map<string, string>> {
+  if (expectedReadPathIndexDefinitions) {
+    return expectedReadPathIndexDefinitions;
+  }
+  const client = await getPostgresPool().connect();
+  try {
+    return await expectedDefinitionsFor(client);
+  } finally {
+    client.release();
+  }
+}
+
+/**
+ * Whether a read-path index exists, is valid and has the definition this code builds, so a read that needs it can fall
+ * back to its older statement until the background build finishes. An index of the same name with other columns or
+ * another predicate (made by hand, left by an older release, or built before a key changed) would send the skip scan
+ * through the table, so it does not count. Remembered for 30 s (an answer either way); a failed look-up counts as "not
+ * valid", which only ever means the older, slower statement runs.
  */
 export async function isPostgresReadIndexValid(name: string): Promise<boolean> {
   const known = readPathIndexValidity.get(name);
@@ -5195,11 +5265,18 @@ export async function isPostgresReadIndexValid(name: string): Promise<boolean> {
   }
   let valid = false;
   try {
-    const result = await postgresQuery<{ indisvalid: boolean; indisready: boolean }>(
-      "SELECT indisvalid, indisready FROM pg_index WHERE indexrelid = to_regclass($1)",
-      [name]
-    );
-    valid = result.rows[0]?.indisvalid === true && result.rows[0]?.indisready === true;
+    const index = READ_PATH_INDEXES.find((candidate) => candidate.name === name);
+    if (index) {
+      const result = await postgresQuery<{ indisvalid: boolean; indisready: boolean; on_table: boolean; definition: string }>(
+        `SELECT i.indisvalid, i.indisready, i.indrelid = to_regclass($2) AS on_table, pg_get_indexdef(i.indexrelid) AS definition
+           FROM pg_index i WHERE i.indexrelid = to_regclass($1)`,
+        [name, index.table]
+      );
+      const [row] = result.rows;
+      if (row?.indisvalid === true && row.indisready === true && row.on_table === true) {
+        valid = indexDefinitionTail(row.definition) === (await expectedDefinitionsFromPool()).get(name);
+      }
+    }
   } catch {
     valid = false;
   }
@@ -5212,16 +5289,24 @@ export function forgetPostgresReadIndexValidity(): void {
   readPathIndexValidity.clear();
 }
 
-async function runHistoryIndexState(client: Client, name: string): Promise<"absent" | "valid" | "invalid"> {
-  const result = await client.query<{ indisvalid: boolean }>(
-    "SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass($1)",
-    [name]
+async function runHistoryIndexState(
+  client: Client,
+  index: ReadPathIndex,
+  expected: Map<string, string>
+): Promise<"absent" | "valid" | "invalid" | "different"> {
+  const result = await client.query<{ indisvalid: boolean; on_table: boolean; definition: string }>(
+    `SELECT indisvalid, indrelid = to_regclass($2) AS on_table, pg_get_indexdef(indexrelid) AS definition
+       FROM pg_index WHERE indexrelid = to_regclass($1)`,
+    [index.name, index.table]
   );
   const row = result.rows[0];
   if (!row) {
     return "absent";
   }
-  return row.indisvalid ? "valid" : "invalid";
+  if (!row.indisvalid) {
+    return "invalid";
+  }
+  return row.on_table && indexDefinitionTail(row.definition) === expected.get(index.name) ? "valid" : "different";
 }
 
 /**
@@ -5236,22 +5321,25 @@ async function ensureRunHistoryIndex(
   stop: RunHistoryIndexBuildHandle
 ): Promise<void> {
   let lastError: unknown = null;
+  const expected = await expectedDefinitionsFor(client);
   for (let attempt = 0; attempt < 2; attempt += 1) {
     if (stop.requested) {
       throw new Error("read index build stopped for shutdown");
     }
-    const state = await runHistoryIndexState(client, index.name);
+    const state = await runHistoryIndexState(client, index, expected);
     if (state === "valid") {
       return;
     }
-    if (state === "invalid") {
-      log(`[PDPP] read index maintenance: dropping invalid index ${index.name}`);
+    if (state === "invalid" || state === "different") {
+      // A different definition under the name (made by hand, or left by an older release) would be kept by IF NOT EXISTS.
+      log(`[PDPP] read index maintenance: dropping ${state === "invalid" ? "invalid" : "differently defined"} index ${index.name}`);
       await client.query(`DROP INDEX CONCURRENTLY IF EXISTS ${sqlIdentifier(index.name)}`);
+      readPathIndexValidity.delete(index.name);
     }
     try {
       const startedAt = Date.now();
       await client.query(
-        `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${sqlIdentifier(index.name)} ON ${index.table}(${index.columns})${index.include ? ` INCLUDE (${index.include})` : ""}${index.where ? ` WHERE ${index.where}` : ""}`
+        `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${sqlIdentifier(index.name)} ON ${index.table}${readPathIndexBody(index)}`
       );
       readPathIndexValidity.delete(index.name);
       log(`[PDPP] read index maintenance: built ${index.name} in ${Date.now() - startedAt}ms`);
@@ -5263,7 +5351,7 @@ async function ensureRunHistoryIndex(
       lastError = error;
     }
   }
-  if ((await runHistoryIndexState(client, index.name)) === "valid") {
+  if ((await runHistoryIndexState(client, index, expected)) === "valid") {
     return;
   }
   throw lastError ?? new Error(`read index ${index.name} is not valid after rebuild`);

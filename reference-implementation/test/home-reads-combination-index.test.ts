@@ -379,4 +379,54 @@ if (configuredPostgresTestUrl) {
       }
     );
   });
+
+  test("a read index under the right name with another definition is not used, and the next build replaces it", async () => {
+    await withTemporaryPostgresDatabase(
+      {
+        closeConnections: closePostgresStorage,
+        connectionString: configuredPostgresTestUrl as string,
+        databaseName: `dc_home_idx_${randomUUID().replaceAll("-", "")}`,
+      },
+      async (databaseUrl) => {
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+        await postgresQuery(SEED);
+        // What an earlier release (or a person) may have left: the combination index as the first version of the key built it
+        // (an empty string for NULL), and the time index without its predicate.
+        await postgresQuery(
+          `CREATE INDEX ${SERVED_COMBINATION_INDEX_NAME} ON spine_events (
+             (coalesce(grant_id, '')), (coalesce(client_id, '')), (coalesce(connector_instance_id, '')), (coalesce(source_id, '')),
+             (coalesce(source_kind, '')), (coalesce(subject_id, '')), (coalesce(data_json->>'requested_connection_id', '')),
+             (coalesce(data_json->>'query_shape', '')), occurred_at DESC) WHERE event_type = 'disclosure.served'`
+        );
+        await postgresQuery(`CREATE INDEX ${SERVED_TIME_INDEX_NAME} ON spine_events (occurred_at)`);
+        forgetPostgresReadIndexValidity();
+        for (const name of [SERVED_COMBINATION_INDEX_NAME, SERVED_TIME_INDEX_NAME]) {
+          // biome-ignore lint/performance/noAwaitInLoops: two look-ups, in order.
+          assert.equal(await isPostgresReadIndexValid(name), false, `${name}: valid, but not the index this code builds`);
+        }
+        const during = await readBothWays("owner", ALL_TIME);
+        assert.ok(!during.sql.some((sql) => sql.includes("combos")), "reads stay on the older statements until it is replaced");
+
+        const lines: string[] = [];
+        await runPostgresRunHistoryIndexMaintenance({ log: (line: string) => lines.push(line) });
+        forgetPostgresReadIndexValidity();
+        for (const name of [SERVED_COMBINATION_INDEX_NAME, SERVED_TIME_INDEX_NAME]) {
+          assert.ok(
+            lines.some((line) => line.includes(name) && line.includes("differently defined")),
+            `${name}: the build says it replaces it`
+          );
+          // biome-ignore lint/performance/noAwaitInLoops: two look-ups, in order.
+          assert.equal(await isPostgresReadIndexValid(name), true, `${name} is replaced by the right index`);
+        }
+        const after = await readBothWays("owner", ALL_TIME);
+        assert.match(after.sql[0] ?? "", SKIP_SCAN, "the reads now use the skip scan");
+        assert.deepEqual({ apps: after.apps, grants: after.grants }, { apps: during.apps, grants: during.grants });
+
+        // Built as written, an index is left alone: a second build neither drops nor rebuilds anything.
+        const again: string[] = [];
+        await runPostgresRunHistoryIndexMaintenance({ log: (line: string) => again.push(line) });
+        assert.ok(!again.some((line) => line.includes("dropping") || line.includes("built ")), "nothing is rebuilt");
+      }
+    );
+  });
 }
