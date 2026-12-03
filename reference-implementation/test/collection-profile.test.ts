@@ -28,12 +28,8 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { RECOVERY_ACTIONS } from "../runtime/connector-gap-bounding.ts";
 import { cursorAuditFact } from "../runtime/cursor-audit-fact.ts";
-import {
-  loadSyncState,
-  type RuntimeRunConnectorOptions,
-  type RuntimeRunConnectorResult,
-  runConnector,
-} from "../runtime/index.ts";
+import { loadSyncState, type RuntimeRunConnectorOptions, type RuntimeRunConnectorResult } from "../runtime/index.ts";
+import { runConnector } from "./helpers/run-bundled-connector.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { startServer } from "../server/index.ts";
 import { buildStoredCollectionScope, COLLECTION_SCOPE_STATE_KEY } from "../server/local-collection-scope.ts";

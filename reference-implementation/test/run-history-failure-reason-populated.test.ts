@@ -39,6 +39,7 @@ import {
 import type { ConnectorSchedule, RunRecord } from "../runtime/scheduler-domain-types.ts";
 import { RunConfigBlockedError } from "../server/connector-run-config.ts";
 import { closeDb, initDb } from "../server/db.ts";
+import { bundledLaunchAdmission } from "./helpers/bundled-launch-admission.ts";
 
 const CONNECTOR_ID = "https://registry.pdpp.org/connectors/failure-reason-populated";
 const CONNECTOR_INSTANCE_ID = "cin_failure_reason_populated";
@@ -88,6 +89,7 @@ function makeHarness(runtime: RunExecutorRuntimeState, runConnectorImpl?: RunExe
   launchRun: ReturnType<typeof createRunExecutor>["launchRun"];
 } {
   const deps: RunExecutorDeps = {
+    admitLaunch: bundledLaunchAdmission,
     admitRunConnection: async ({ connectorId, connectorInstanceId, ownerSubjectId }) => ({
       connectorId,
       connectorInstanceId: connectorInstanceId ?? CONNECTOR_INSTANCE_ID,
