@@ -28,7 +28,7 @@ import {
   authorOciProfile,
   checkInstalledLock,
   createReleaseAssetRetryFetch,
-  forceLocalArchivePathsForGnuTar,
+  preferWindowsSystemTar,
   createRetryingReleaseFetch,
   urlForLog,
   installConnectorsAtomically,
@@ -1837,36 +1837,38 @@ describe("connector publication recovery", () => {
   }
 })
 
-describe("forceLocalArchivePathsForGnuTar", () => {
-  const gnu = () => "tar (GNU tar) 1.35\n"
-  const bsd = () => "bsdtar 3.7.4 - libarchive 3.7.4\n"
+describe("preferWindowsSystemTar", () => {
+  const present = path => path === "C:\\Windows\\System32\\tar.exe"
+  const windowsEnv = () => ({ SystemRoot: "C:\\Windows", Path: "C:\\Program Files\\Git\\usr\\bin;C:\\Windows\\System32;C:\\tools" })
 
-  it("adds --force-local on Windows when the tar in use is GNU tar", () => {
-    const env = {}
-    expect(forceLocalArchivePathsForGnuTar({ platform: "win32", env, tarVersion: gnu })).toBe(true)
-    expect(env.TAR_OPTIONS).toBe("--force-local")
+  it("puts the system tar's directory first on Windows, keeping the rest of PATH in order", () => {
+    const env = windowsEnv()
+    expect(preferWindowsSystemTar({ platform: "win32", env, exists: present })).toBe(true)
+    expect(env.Path).toBe("C:\\Windows\\System32;C:\\Program Files\\Git\\usr\\bin;C:\\tools")
   })
 
-  it("keeps the caller's own TAR_OPTIONS and does not add the option twice", () => {
-    const env = { TAR_OPTIONS: "--no-same-owner" }
-    forceLocalArchivePathsForGnuTar({ platform: "win32", env, tarVersion: gnu })
-    expect(env.TAR_OPTIONS).toBe("--no-same-owner --force-local")
-    expect(forceLocalArchivePathsForGnuTar({ platform: "win32", env, tarVersion: gnu })).toBe(false)
-    expect(env.TAR_OPTIONS).toBe("--no-same-owner --force-local")
+  it("does nothing when it is already first, so a second call changes nothing", () => {
+    const env = windowsEnv()
+    preferWindowsSystemTar({ platform: "win32", env, exists: present })
+    const once = env.Path
+    expect(preferWindowsSystemTar({ platform: "win32", env, exists: present })).toBe(false)
+    expect(env.Path).toBe(once)
   })
 
-  it("leaves bsdtar alone, because bsdtar rejects the option", () => {
-    const env = {}
-    expect(forceLocalArchivePathsForGnuTar({ platform: "win32", env, tarVersion: bsd })).toBe(false)
-    expect(env.TAR_OPTIONS).toBeUndefined()
+  it("finds PATH whatever its case, and does not create a second one", () => {
+    const env = { SYSTEMROOT: "C:\\Windows", PATH: "C:\\Git\\usr\\bin" }
+    preferWindowsSystemTar({ platform: "win32", env, exists: present })
+    expect(env.PATH).toBe("C:\\Windows\\System32;C:\\Git\\usr\\bin")
+    expect(env.Path).toBeUndefined()
   })
 
-  it("does nothing off Windows, or when tar cannot be run", () => {
-    const env = {}
-    expect(forceLocalArchivePathsForGnuTar({ platform: "linux", env, tarVersion: gnu })).toBe(false)
-    expect(
-      forceLocalArchivePathsForGnuTar({ platform: "win32", env, tarVersion: () => { throw new Error("ENOENT") } })
-    ).toBe(false)
-    expect(env.TAR_OPTIONS).toBeUndefined()
+  it("does nothing off Windows, with no system root, or when the system tar is missing", () => {
+    const linux = windowsEnv()
+    expect(preferWindowsSystemTar({ platform: "linux", env: linux, exists: present })).toBe(false)
+    const noRoot = { Path: "C:\\Git" }
+    expect(preferWindowsSystemTar({ platform: "win32", env: noRoot, exists: present })).toBe(false)
+    const missing = windowsEnv()
+    expect(preferWindowsSystemTar({ platform: "win32", env: missing, exists: () => false })).toBe(false)
+    expect(missing.Path).toBe(windowsEnv().Path)
   })
 })
