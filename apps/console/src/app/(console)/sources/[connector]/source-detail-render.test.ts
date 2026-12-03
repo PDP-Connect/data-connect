@@ -196,6 +196,27 @@ test("record kinds use human names, known counts, and dates", async () => {
   assert.match(row?.textContent ?? "", /newest/);
 });
 
+test("connected sources show What is here only when there is a record detail or action", async () => {
+  const { ConnectorPageView } = await import("./source-page.tsx");
+  for (const row of [8, 16] as const) {
+    const base = buildRecoveryDemoModel(row, false);
+    const model: ReturnType<typeof buildRecoveryDemoModel> = {
+      ...base,
+      manualUploadHref: null,
+      source: { ...base.source, stream_records: [], total_records: 0, total_records_state: "known_zero" as const },
+      streams: [],
+    };
+    const render = (view: typeof model) => new JSDOM(renderToStaticMarkup(
+      createElement(ConnectorPageView, { model: view, now: NOW.toISOString(), updateDemo: null }),
+    )).window.document;
+    const headings = (document: Document) => [...document.querySelectorAll("h2")].map((heading) => heading.textContent);
+    assert.ok(!headings(render(model)).includes("What is here"), `row ${row}: the heading has no rows or actions`);
+    const upload = render({ ...model, manualUploadHref: "/connect/manual-upload/fixture" });
+    assert.ok(headings(upload).includes("What is here"));
+    assert.ok(upload.querySelector('a[href="/connect/manual-upload/fixture"]'));
+  }
+});
+
 test("technical page keeps the two acknowledgement journeys and original evidence", async () => {
   const { SourceTechnicalDetails } = await import("./source-page.tsx");
   const dom = new JSDOM(renderToStaticMarkup(createElement(SourceTechnicalDetails, { model: buildRecoveryDemoModel(16, true), now: NOW.toISOString() })));

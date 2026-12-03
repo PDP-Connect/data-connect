@@ -927,13 +927,12 @@ export function ConnectorPageView({
       <Suspense fallback={null}>
         <SourceUpdateSlot demoModel={updateDemo} displayName={serviceName} updates={updates} version={null} />
       </Suspense>
-      {!neverConnected ? <RowGroup action={browseRecords} label="What is here">
-        <SourceRecords model={model} />
+      {!neverConnected ? <SourceRecords action={browseRecords} model={model}>
         {manualUploadHref ? <div className="rr-g-buttons">
           <Link className={buttonClass({ tone: "outlined" })} href={manualUploadHref}>{source.acquisition_coverage?.latest_batch || source.last_successful_run ? "Add another export" : "Add an export"}</Link>
           {!restoring ? <SyncNowButton connectionId={connectorInstanceId ?? connectionId} connectorId={connectorId} displayName={displayName} installPromptShown={installPromptShown} idleLabel="Read the files again" initialRunning={running} runningLabel="Reading the files" title="Reads the files already uploaded for this data source again." variant="outline" /> : null}
         </div> : null}
-      </RowGroup> : null}
+      </SourceRecords> : null}
       {!neverConnected && (model.newestRecordsFailed || model.newestRecords !== undefined) ? <RowGroup label="Newest records">{model.newestRecordsFailed ? <p role="alert"><StateMark tone="attention">Could not load the newest records. Reload this page to try again.</StateMark></p> : model.newestRecords?.length ? model.newestRecords.map(entry => <RecordRow key={`${entry.stream}/${entry.recordId}`} entry={entry} now={renderedAt.getTime()} />) : <p>No records yet.</p>}</RowGroup> : null}
       {!neverConnected ? apps : null}
 
@@ -1016,7 +1015,7 @@ function SourceManage({ neverConnected, children }: { neverConnected: boolean; c
   return neverConnected ? children : <RowGroup label="Manage">{children}</RowGroup>;
 }
 
-function SourceRecords({ model }: { model: ConnectorPageModel }) {
+function SourceRecords({ action, children, model }: { action?: ReactNode; children?: ReactNode; model: ConnectorPageModel }) {
   const { connectionId, source, manifest } = model;
   const uniqueStreams = model.streams.filter((stream,index,all) => all.findIndex(candidate=>candidate.name===stream.name)===index);
   const declarations = manifest.streams as FeedStream[];
@@ -1034,11 +1033,13 @@ function SourceRecords({ model }: { model: ConnectorPageModel }) {
   const emptyLine = emptyKindsLine(lines.filter(isEmpty).map(({ stream }) => label(stream.name)));
   const own = rows(uniqueStreams.filter(stream => !account(stream.name)));
   const aboutAccount = rows(uniqueStreams.filter(stream => account(stream.name)));
-  return <>
+  if (!(own.length || aboutAccount.length || emptyLine || action || children)) return null;
+  return <RowGroup action={action} label="What is here">
     {own}
     {aboutAccount.length ? <RowGroup label="About this account">{aboutAccount}</RowGroup> : null}
     {emptyLine ? <p className="rr-g-second" data-testid="empty-kinds">{emptyLine}</p> : null}
-  </>;
+    {children}
+  </RowGroup>;
 }
 
 function recordDateLabel(value: string | null): string | null {
