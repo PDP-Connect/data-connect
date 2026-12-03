@@ -68,7 +68,9 @@ function parseTimingEntry(payload: string): { file: string; milliseconds: number
  * Read one shard job's log. A test file may itself start a runner whose lines
  * land in the outer file's output, so only a file that also has a `==>` header
  * counts, and when a file has several timing lines the last wins: the outer
- * runner prints its line after the file's whole output.
+ * runner prints its line after the file's whole output. A file with more than
+ * one `==>` header ran more than once in this shard, which a timing run must
+ * not hide, so it fails.
  */
 export function parseShardJobLog(log: string): ShardJobTimings {
   const headers = new Set<string>();
@@ -83,7 +85,11 @@ export function parseShardJobLog(log: string): ShardJobTimings {
     }
     const header = HEADER_LINE.exec(line);
     if (header) {
-      headers.add(header[1] as string);
+      const file = header[1] as string;
+      if (headers.has(file)) {
+        throw new Error(`shard log runs test file ${JSON.stringify(file)} more than once`);
+      }
+      headers.add(file);
       continue;
     }
     const workerLine = WORKERS_LINE.exec(line);

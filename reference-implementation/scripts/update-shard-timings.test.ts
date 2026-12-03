@@ -73,6 +73,33 @@ test("run timings fail when a file is observed in more than one shard", () => {
   );
 });
 
+test("a shard log fails when it runs the same file twice", () => {
+  const log = [
+    `${stamp} ==> test/a.test.ts`,
+    `${stamp} PDPP_TEST_FILE_TIMING {"file":"test/a.test.ts","ms":10}`,
+    `${stamp} ==> test/a.test.ts`,
+    `${stamp} PDPP_TEST_FILE_TIMING {"file":"test/a.test.ts","ms":20}`,
+  ].join("\n");
+  assert.throws(() => parseShardJobLog(log), /shard log runs test file "test\/a\.test\.ts" more than once/);
+});
+
+test("run timings fail on a file the runner did not discover", () => {
+  assert.throws(
+    () =>
+      validateRunFileTimings(
+        ["a.test.ts"],
+        [
+          new Map([
+            ["a.test.ts", 1],
+            ["gone.test.ts", 2],
+          ]),
+        ],
+        "unexpected"
+      ),
+    /run unexpected: unexpected timing for test file "gone\.test\.ts"/
+  );
+});
+
 test("run timings fail when a duration is NaN", () => {
   assert.throws(
     () => validateRunFileTimings(["a.test.ts"], [new Map([["a.test.ts", Number.NaN]])], "nan"),
