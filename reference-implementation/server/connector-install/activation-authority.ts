@@ -13,6 +13,7 @@ import {
   retainedSourceIdentityChange,
   retainedStorageContext,
 } from "../auth.ts";
+import { MARK_RECOUNT_PENDING_POSTGRES, MARK_RECOUNT_PENDING_SQLITE } from "../connector-recount-overdue.ts";
 import { getDb } from "../db.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
 import type { ConnectorInstallRecord } from "./index.ts";
@@ -162,13 +163,11 @@ export async function publishConnectorActivation(record: ConnectorInstallRecord)
         [id, derived.canonicalManifestJson]
       );
       if (changed.rowCount) {
+        // Mark before advancing: the mark keeps an earlier pending recount's time only while the row is still behind.
+        await client.query(MARK_RECOUNT_PENDING_POSTGRES, [id, new Date().toISOString()]);
         await client.query(
           "UPDATE connector_instances SET manifest_generation = manifest_generation + 1 WHERE connector_id = $1",
           [id]
-        );
-        await client.query(
-          "UPDATE connector_summary_evidence SET dirty = 1, state = 'stale', recount_marked_at = $2 WHERE connector_id = $1",
-          [id, new Date().toISOString()]
         );
       }
       await client.query(
@@ -214,14 +213,13 @@ export async function publishConnectorActivation(record: ConnectorInstallRecord)
           db.prepare(
             "INSERT INTO connectors(connector_id,manifest) VALUES(?,?) ON CONFLICT(connector_id) DO UPDATE SET manifest=excluded.manifest"
           ).run(id, derived.canonicalManifestJson);
+          // The same stamp the PostgreSQL branch writes: without it the pending recount's age would count from the
+          // old count's computed time, and a source activated just now could read as overdue. Marked before the
+          // generation advances: the mark keeps an earlier pending recount's time only while the row is still behind.
+          db.prepare(MARK_RECOUNT_PENDING_SQLITE).run(new Date().toISOString(), id);
           db.prepare(
             "UPDATE connector_instances SET manifest_generation=manifest_generation+1 WHERE connector_id=?"
           ).run(id);
-          // The same stamp the PostgreSQL branch writes: without it the pending recount's age would count from the
-          // old count's computed time, and a source activated just now could read as overdue.
-          db.prepare(
-            "UPDATE connector_summary_evidence SET dirty=1,state='stale',recount_marked_at=? WHERE connector_id=?"
-          ).run(new Date().toISOString(), id);
         }
         db.prepare(`INSERT INTO connector_activations(connector_id,state,record_json,canonical_manifest_json,manifest_revision,activation_id,attempt_id,repair_reason,updated_at)
         VALUES(?,'repair_required',?,?,?,?,?,'Derived manifest repair pending',datetime('now')) ON CONFLICT(connector_id) DO UPDATE SET

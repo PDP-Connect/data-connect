@@ -8,12 +8,38 @@
  * being refreshed.
  *
  * "Pending" is the same fact the summary read uses (`recountPendingSince` in `connector-summary-read-model.ts`): the
- * row's `manifest_generation` is behind the connection's. The mark time (`recount_marked_at`) only gives the age.
- * No new words reach the person; this is for the operator's log.
+ * row's `manifest_generation` is behind the connection's. The mark time (`recount_marked_at`) only gives the age;
+ * a row with no mark and no computed time is aged from the connection's own `updated_at`, so it never hides. A
+ * connection with no evidence row at all counts as pending too: the sweep writes that row within a few ticks, and
+ * one still missing after the threshold is the same fault. No new words reach the person; this is for the
+ * operator's log.
  */
 
 import { getDb } from "./db.ts";
 import { isPostgresStorageBackend, postgresQuery } from "./postgres-storage.ts";
+
+/**
+ * The statement a manifest publication runs, before it advances the connection's generation, to mark the
+ * connection's evidence stale. It keeps the earliest mark while the recount is already pending (the row's generation
+ * is still behind the connection's), so a connector that republishes more often than the sweep recounts cannot keep
+ * resetting the overdue clock. A row that is level, or has no mark yet, gets the new mark. The mark is not cleared
+ * when the recount lands: "pending" is the generation gap, and the next publication stamps afresh.
+ *
+ * SQLite parameters: (markedAt, connectorId). PostgreSQL parameters: (connectorId, markedAt).
+ */
+const KEEP_EARLIEST_PENDING_MARK = `CASE
+            WHEN recount_marked_at IS NOT NULL
+             AND manifest_generation < (
+               SELECT instance.manifest_generation FROM connector_instances AS instance
+                WHERE instance.connector_instance_id = connector_summary_evidence.connector_instance_id)
+            THEN recount_marked_at
+            ELSE`;
+export const MARK_RECOUNT_PENDING_SQLITE = `UPDATE connector_summary_evidence
+          SET dirty = 1, state = 'stale', recount_marked_at = ${KEEP_EARLIEST_PENDING_MARK} ? END
+        WHERE connector_id = ?`;
+export const MARK_RECOUNT_PENDING_POSTGRES = `UPDATE connector_summary_evidence
+          SET dirty = 1, state = 'stale', recount_marked_at = ${KEEP_EARLIEST_PENDING_MARK} $2 END
+        WHERE connector_id = $1`;
 
 /** How long a recount may stay pending before it counts as a fault. */
 export const RECOUNT_OVERDUE_AFTER_MS = 30 * 60_000;
@@ -48,14 +74,14 @@ export async function readOverdueRecounts(
 	if (isPostgresStorageBackend()) {
 		rows = (
 			await postgresQuery<OverdueRow>(
-				`SELECT evidence.connector_id, evidence.connector_instance_id,
-                COALESCE(evidence.recount_marked_at, evidence.computed_at) AS marked_at
-           FROM connector_summary_evidence AS evidence
-           JOIN connector_instances AS instance
-             ON instance.connector_instance_id = evidence.connector_instance_id
-          WHERE evidence.manifest_generation < instance.manifest_generation
-            AND COALESCE(evidence.recount_marked_at, evidence.computed_at) < $1
-          ORDER BY marked_at ASC, evidence.connector_instance_id ASC
+				`SELECT instance.connector_id, instance.connector_instance_id,
+                COALESCE(evidence.recount_marked_at, evidence.computed_at, instance.updated_at) AS marked_at
+           FROM connector_instances AS instance
+           LEFT JOIN connector_summary_evidence AS evidence
+             ON evidence.connector_instance_id = instance.connector_instance_id
+          WHERE (evidence.connector_instance_id IS NULL OR evidence.manifest_generation < instance.manifest_generation)
+            AND COALESCE(evidence.recount_marked_at, evidence.computed_at, instance.updated_at) < $1
+          ORDER BY marked_at ASC, instance.connector_instance_id ASC
           LIMIT $2`,
 				[cutoff, limit],
 			)
@@ -63,14 +89,14 @@ export async function readOverdueRecounts(
 	} else {
 		rows = getDb()
 			.prepare(
-				`SELECT evidence.connector_id, evidence.connector_instance_id,
-                COALESCE(evidence.recount_marked_at, evidence.computed_at) AS marked_at
-           FROM connector_summary_evidence AS evidence
-           JOIN connector_instances AS instance
-             ON instance.connector_instance_id = evidence.connector_instance_id
-          WHERE evidence.manifest_generation < instance.manifest_generation
-            AND COALESCE(evidence.recount_marked_at, evidence.computed_at) < ?
-          ORDER BY marked_at ASC, evidence.connector_instance_id ASC
+				`SELECT instance.connector_id, instance.connector_instance_id,
+                COALESCE(evidence.recount_marked_at, evidence.computed_at, instance.updated_at) AS marked_at
+           FROM connector_instances AS instance
+           LEFT JOIN connector_summary_evidence AS evidence
+             ON evidence.connector_instance_id = instance.connector_instance_id
+          WHERE (evidence.connector_instance_id IS NULL OR evidence.manifest_generation < instance.manifest_generation)
+            AND COALESCE(evidence.recount_marked_at, evidence.computed_at, instance.updated_at) < ?
+          ORDER BY marked_at ASC, instance.connector_instance_id ASC
           LIMIT ?`,
 			)
 			.all<OverdueRow>(cutoff, limit);

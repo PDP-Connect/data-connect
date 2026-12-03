@@ -416,7 +416,7 @@ test("an installer activation on SQLite stamps the recount time, so a count comp
 		);
 	}));
 
-test("a second activation replaces an older recount mark", () =>
+test("a second activation keeps the first mark while the recount is still pending, and a new one starts after it lands", () =>
 	withTempDb(async () => {
 		await seedCountedConnection(3);
 		await publishConnectorActivation(installRecord(manifest("2.0.0", "at")));
@@ -424,10 +424,85 @@ test("a second activation replaces an older recount mark", () =>
 			.prepare("UPDATE connector_summary_evidence SET recount_marked_at = ? WHERE connector_instance_id = ?")
 			.run(OLD_COMPUTED_AT, INSTANCE_ID);
 		await publishConnectorActivation(installRecord(manifest("3.0.0")));
-		const mark = getDb()
-			.prepare("SELECT recount_marked_at AS marked FROM connector_summary_evidence WHERE connector_instance_id = ?")
-			.get<{ marked: string }>(INSTANCE_ID)?.marked;
-		assert.ok(Date.parse(String(mark)) > Date.parse(OLD_COMPUTED_AT), "a prior marker is not reused");
+		const markOf = () =>
+			getDb()
+				.prepare("SELECT recount_marked_at AS marked FROM connector_summary_evidence WHERE connector_instance_id = ?")
+				.get<{ marked: string }>(INSTANCE_ID)?.marked;
+		assert.equal(markOf(), OLD_COMPUTED_AT, "a recount still pending keeps its earliest mark, so its age keeps growing");
+
+		await reconcileConnectorSummaryEvidence(null);
+		await publishConnectorActivation(installRecord(manifest("4.0.0", "at")));
+		assert.ok(
+			Date.parse(String(markOf())) > Date.parse(OLD_COMPUTED_AT),
+			"once the recount landed, the next update is a new recount with a new mark"
+		);
+	}));
+
+test("a publication keeps the first mark while the recount is pending, so a connector that republishes still goes overdue", () =>
+	withTempDb(async () => {
+		await seedCountedConnection(3);
+		await registerConnector(manifest("2.0.0", "at"), { backfillRetrievalIndexes: false });
+		getDb()
+			.prepare("UPDATE connector_summary_evidence SET recount_marked_at = ? WHERE connector_instance_id = ?")
+			.run(OLD_COMPUTED_AT, INSTANCE_ID);
+		await registerConnector(manifest("3.0.0"), { backfillRetrievalIndexes: false });
+		assert.equal((await summary()).recount_pending_since, OLD_COMPUTED_AT, "the page shows the first mark");
+		assert.deepEqual(
+			(await readOverdueRecounts(Date.parse(OLD_COMPUTED_AT) + RECOUNT_OVERDUE_AFTER_MS + 1_000)).map(
+				(entry) => entry.connectorInstanceId
+			),
+			[INSTANCE_ID],
+			"a republish every few minutes does not reset the overdue clock"
+		);
+
+		await reconcileConnectorSummaryEvidence(null);
+		await registerConnector(manifest("4.0.0", "at"), { backfillRetrievalIndexes: false });
+		assert.notEqual((await summary()).recount_pending_since, OLD_COMPUTED_AT, "a recount after the landed one is marked afresh");
+	}));
+
+test("a pending recount whose row has no mark and no computed time still shows and still goes overdue", () =>
+	withTempDb(async () => {
+		await seedCountedConnection(3);
+		await registerConnector(manifest("2.0.0", "at"), { backfillRetrievalIndexes: false });
+		getDb()
+			.prepare(
+				"UPDATE connector_summary_evidence SET recount_marked_at = NULL, computed_at = NULL WHERE connector_instance_id = ?"
+			)
+			.run(INSTANCE_ID);
+		const basis = getDb()
+			.prepare("SELECT updated_at FROM connector_instances WHERE connector_instance_id = ?")
+			.get<{ updated_at: string }>(INSTANCE_ID)?.updated_at;
+		assert.ok(basis);
+		assert.equal((await summary()).recount_pending_since, basis, "the line shows, aged from the connection's own time");
+		const overdue = await readOverdueRecounts(Date.parse(basis) + RECOUNT_OVERDUE_AFTER_MS + 1_000);
+		assert.deepEqual(
+			overdue.map((entry) => [entry.connectorInstanceId, entry.markedAt]),
+			[[INSTANCE_ID, basis]]
+		);
+	}));
+
+test("a connection with no evidence row at all goes overdue, aged from the connection's own time", () =>
+	withTempDb(async () => {
+		await seedCountedConnection(3);
+		getDb().prepare("DELETE FROM connector_summary_evidence WHERE connector_instance_id = ?").run(INSTANCE_ID);
+		const basis = getDb()
+			.prepare("SELECT updated_at FROM connector_instances WHERE connector_instance_id = ?")
+			.get<{ updated_at: string }>(INSTANCE_ID)?.updated_at;
+		assert.ok(basis);
+		assert.deepEqual(await readOverdueRecounts(Date.parse(basis) + RECOUNT_OVERDUE_AFTER_MS - 1_000), [], "not yet");
+		assert.deepEqual(
+			(await readOverdueRecounts(Date.parse(basis) + RECOUNT_OVERDUE_AFTER_MS + 1_000)).map((entry) => [
+				entry.connectorInstanceId,
+				entry.markedAt,
+			]),
+			[[INSTANCE_ID, basis]]
+		);
+		await reconcileConnectorSummaryEvidence(null);
+		assert.deepEqual(
+			await readOverdueRecounts(Date.parse(basis) + RECOUNT_OVERDUE_AFTER_MS + 1_000),
+			[],
+			"the sweep wrote the row: no longer a fault"
+		);
 	}));
 
 function addInstance(instanceId: string): void {

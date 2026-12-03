@@ -251,7 +251,8 @@ export function normalizeSourceEventSeq(sourceEventSeq: unknown): number | null 
 function withCanonicalSourceKind(query: string): string {
   return `SELECT evidence.*, instance.connector_instance_id AS canonical_connector_instance_id,
                  instance.source_kind AS canonical_source_kind,
-                 instance.manifest_generation AS instance_manifest_generation
+                 instance.manifest_generation AS instance_manifest_generation,
+                 instance.updated_at AS instance_updated_at
             FROM (${query}) AS evidence
             LEFT JOIN connector_instances AS instance
               ON instance.connector_instance_id = evidence.connector_instance_id
@@ -864,7 +865,8 @@ function shapeSourceRevision(row: Row): {
  * When this connection's counts were marked for a recount that has not finished, else null. A manifest
  * publication advances the connection's generation and marks the row; the row is recounting until a repair
  * writes it at the connection's generation. The old counts stay served meanwhile. A mark from before the time
- * was recorded reads as the last count's time.
+ * was recorded reads as the last count's time; a row with neither is aged from the connection's own `updated_at`,
+ * so a recount that is pending is never hidden.
  */
 function recountPendingSince(row: Row): string | null {
   const instanceGeneration = row.instance_manifest_generation;
@@ -874,7 +876,7 @@ function recountPendingSince(row: Row): string | null {
   if (Number(row.manifest_generation ?? 0) >= Number(instanceGeneration)) {
     return null;
   }
-  const markedAt = row.recount_marked_at || row.computed_at;
+  const markedAt = row.recount_marked_at || row.computed_at || row.instance_updated_at;
   return typeof markedAt === "string" ? markedAt : null;
 }
 

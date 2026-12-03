@@ -227,3 +227,93 @@ test("PostgreSQL: an installer activation stamps the recount time and a count co
 		assert.equal((await readOverdueRecounts(Date.now() + 60_000, RECOUNT_OVERDUE_AFTER_MS, 1)).length, 0);
 	});
 });
+
+async function seedCounted(): Promise<void> {
+	await registerConnector(manifest("1.0.0"), { backfillRetrievalIndexes: false });
+	const now = new Date().toISOString();
+	await postgresQuery(
+		`INSERT INTO connector_instances(
+         connector_instance_id, owner_subject_id, connector_id, display_name, status,
+         source_kind, source_binding_key, source_binding_json, created_at, updated_at, revoked_at
+       ) VALUES ($1, 'owner_local', $2, 'Recount probe', 'active', 'account', $1, '{}'::jsonb, $3, $3, NULL)`,
+		[INSTANCE_ID, CONNECTOR_ID, now],
+	);
+	await addRecords(0, 3);
+	await reconcileConnectorSummaryEvidence(null);
+}
+
+const markOf = async () =>
+	(
+		await postgresQuery<{ marked: string | null }>(
+			"SELECT recount_marked_at AS marked FROM connector_summary_evidence WHERE connector_instance_id = $1",
+			[INSTANCE_ID],
+		)
+	).rows[0]?.marked;
+
+test("PostgreSQL: a republish and a second activation keep the first mark while the recount is pending, and a new one starts after it lands", {
+	skip: POSTGRES_SKIP,
+}, async () => {
+	await withPostgres(async () => {
+		await seedCounted();
+		const OLD = "2026-01-01T00:00:00.000Z";
+		await registerConnector(manifest("2.0.0", "at"), { backfillRetrievalIndexes: false });
+		await postgresQuery("UPDATE connector_summary_evidence SET recount_marked_at = $2 WHERE connector_instance_id = $1", [
+			INSTANCE_ID,
+			OLD,
+		]);
+		await registerConnector(manifest("3.0.0"), { backfillRetrievalIndexes: false });
+		assert.equal(await markOf(), OLD, "a republish keeps the earliest mark");
+		assert.equal((await summary()).recount_pending_since, OLD);
+		assert.deepEqual(
+			(await readOverdueRecounts(Date.parse(OLD) + RECOUNT_OVERDUE_AFTER_MS + 1_000)).map(
+				(entry) => entry.connectorInstanceId,
+			),
+			[INSTANCE_ID],
+			"the overdue clock is not reset",
+		);
+		await publishConnectorActivation(installRecord(manifest("4.0.0", "at")));
+		assert.equal(await markOf(), OLD, "an activation keeps it too");
+
+		await reconcileConnectorSummaryEvidence(null);
+		await registerConnector(manifest("5.0.0"), { backfillRetrievalIndexes: false });
+		assert.ok(Date.parse(String(await markOf())) > Date.parse(OLD), "after the recount landed, a new mark");
+	});
+});
+
+test("PostgreSQL: a pending recount with no mark and no computed time, and a connection with no evidence row, still go overdue", {
+	skip: POSTGRES_SKIP,
+}, async () => {
+	await withPostgres(async () => {
+		await seedCounted();
+		await registerConnector(manifest("2.0.0", "at"), { backfillRetrievalIndexes: false });
+		await postgresQuery(
+			"UPDATE connector_summary_evidence SET recount_marked_at = NULL, computed_at = NULL WHERE connector_instance_id = $1",
+			[INSTANCE_ID],
+		);
+		const basis = (
+			await postgresQuery<{ updated_at: string }>(
+				"SELECT updated_at FROM connector_instances WHERE connector_instance_id = $1",
+				[INSTANCE_ID],
+			)
+		).rows[0]?.updated_at;
+		assert.ok(basis);
+		assert.equal((await summary()).recount_pending_since, basis, "the line shows, aged from the connection's own time");
+		assert.deepEqual(
+			(await readOverdueRecounts(Date.parse(basis) + RECOUNT_OVERDUE_AFTER_MS + 1_000)).map((entry) => [
+				entry.connectorInstanceId,
+				entry.markedAt,
+			]),
+			[[INSTANCE_ID, basis]],
+		);
+
+		await postgresQuery("DELETE FROM connector_summary_evidence WHERE connector_instance_id = $1", [INSTANCE_ID]);
+		assert.deepEqual(await readOverdueRecounts(Date.parse(basis) + RECOUNT_OVERDUE_AFTER_MS - 1_000), [], "not yet");
+		assert.deepEqual(
+			(await readOverdueRecounts(Date.parse(basis) + RECOUNT_OVERDUE_AFTER_MS + 1_000)).map((entry) => entry.connectorInstanceId),
+			[INSTANCE_ID],
+			"no row at all is a fault after the threshold",
+		);
+		await reconcileConnectorSummaryEvidence(null);
+		assert.deepEqual(await readOverdueRecounts(Date.parse(basis) + RECOUNT_OVERDUE_AFTER_MS + 1_000), []);
+	});
+});
