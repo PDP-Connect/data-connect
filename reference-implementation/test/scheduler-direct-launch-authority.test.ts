@@ -102,7 +102,6 @@ function makeHarness(
   const runtime: RunExecutorRuntimeState = {
     announcedBackoffClass: new Map(),
     announcedBlockedClass: new Map(),
-    exhaustedGrants: new Set(),
     history: [],
     running: true,
   };
@@ -125,7 +124,6 @@ function makeHarness(
       };
     },
     getState: async () => null,
-    handleGrantFailureDisable: () => undefined,
     isManagedConnector: () => false,
     markNeedsHuman: () => undefined,
     maxRunWallClockMs: 0,

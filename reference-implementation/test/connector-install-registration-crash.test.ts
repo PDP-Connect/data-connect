@@ -47,7 +47,11 @@ import { installedConnectorManifestRegistration } from "../server/connector-inst
 import { closeDb, initDb } from "../server/db.ts";
 import { reconcilePolyfillManifests } from "../server/polyfill-manifest-reconcile.ts";
 import { listPendingRecordDerivedRepairs, runRecordDerivedRepairRound } from "../server/record-derived-repair.ts";
-import { GMAIL_INSTALL_DIGEST, installedGmail } from "./helpers/connector-install-gmail-fixture.ts";
+import {
+  GMAIL_INSTALL_DIGEST,
+  gmailUpdateChangingDerivedInput,
+  installedGmail,
+} from "./helpers/connector-install-gmail-fixture.ts";
 import { killChildAt, runCrashChild } from "./helpers/crash-harness.ts";
 
 const CHILD = join(import.meta.dirname, "fixtures/crash/connector-install-registration-child.ts");
@@ -128,7 +132,7 @@ function installService(
   });
 }
 
-const updatedGmail = { ...installedGmail, version: UPDATE_VERSION };
+const updatedGmail = gmailUpdateChangingDerivedInput(UPDATE_VERSION);
 /** The registry rejects this manifest before it writes anything. */
 const unregistrableGmail = {
   ...updatedGmail,
