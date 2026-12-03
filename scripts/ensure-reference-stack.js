@@ -605,6 +605,12 @@ function nodeAbi(nodeBinary) {
   return output.trim()
 }
 
+// How the app loads server code. launch.mjs passes these to the server's
+// node, and the vendored-import check passes the same ones, so a package
+// that loads in the check loads in the app. tsx strips types under
+// node_modules, which plain Node refuses.
+const SERVER_LOADER_ARGS = ["--import", "tsx"]
+
 export function launchScript() {
   return `#!/usr/bin/env node
 import { mkdirSync } from "node:fs"
@@ -620,8 +626,7 @@ mkdirSync(dataDir, { recursive: true })
 const serverArgs = [
   "--import",
   new URL("./parent-lifeline.mjs", import.meta.url).href,
-  "--import",
-  "tsx",
+  ...${JSON.stringify(SERVER_LOADER_ARGS)},
   "reference-implementation/server/index.ts",
 ]
 const serverEnv = {
@@ -796,7 +801,12 @@ function verifyVendoredPackages(stageRoot, nodeBinary, importTimeoutMs) {
 
       const result = spawnSync(
         resolve(nodeBinary),
-        ["--input-type=module", "-e", `await import(${JSON.stringify(name)})`],
+        [
+          ...SERVER_LOADER_ARGS,
+          "--input-type=module",
+          "-e",
+          `await import(${JSON.stringify(name)})`,
+        ],
         {
           cwd: isolatedStage,
           encoding: "utf8",
