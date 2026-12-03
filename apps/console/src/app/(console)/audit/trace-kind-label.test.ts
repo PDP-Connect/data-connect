@@ -31,15 +31,8 @@ test("empty or missing kinds are Unclassified, never guessed", () => {
   assert.equal(traceKindLabel([""]), "Unclassified");
 });
 
-test("an unmapped kind surfaces the raw kind string, not a blank Unclassified", () => {
-  assert.equal(traceKindLabel(["some_kind_the_console_has_never_seen"]), "some_kind_the_console_has_never_seen");
-});
-
-test("a pathologically long unmapped kind is truncated, not left to blow out the column", () => {
-  const longKind = `custom.${"x".repeat(80)}`;
-  const label = traceKindLabel([longKind]);
-  assert.ok(label.length <= 40);
-  assert.ok(label.endsWith("…"));
+test("an unmapped kind reads Unclassified; the page prints the code beside it", () => {
+  assert.equal(traceKindLabel(["some_kind_the_console_has_never_seen"]), "Unclassified");
 });
 
 test("live mutation kinds are labeled, not left Unclassified (regression: 28% of /audit page 1 was groupme mutation traffic)", () => {

@@ -40,6 +40,7 @@ import {
 import { traceEndorseStatus } from "./trace-endorse-status.ts";
 import { traceAppName, traceEntryReadFacts, traceEntryTitle } from "./trace-entry-title.ts";
 import { traceKindLabel } from "./trace-kind-label.ts";
+import { enumLabel } from "../lib/enum-labels.ts";
 import { buttonClass } from "../components/button.tsx";
 
 export const dynamic = "force-dynamic";
@@ -162,7 +163,7 @@ function ActiveFilterChips({ params }: { params: Params }) {
       <ul aria-label="Active filters" className="mt-2 grid gap-1">
       {params.status ? (
         <li>
-          Status: <Tag>{params.status}</Tag>
+          Status: <Tag>{enumLabel(params.status) ?? params.status}</Tag>
         </li>
       ) : null}
       {params.q ? (
@@ -250,8 +251,8 @@ function TracesDesktopTable({ traces, params }: { traces: TraceSummary[]; params
               <TableCell>
                 <details>
                   <summary className="cursor-pointer">Technical event data</summary>
-                  <TypedSm>{trace.status} · {traceKindLabel(trace.kinds)} · {trace.event_count} events</TypedSm>
-                  {kinds ? <TypedSm>{kinds}</TypedSm> : null}
+                  <TypedSm>{enumLabel(trace.status) ?? trace.status} · {traceKindLabel(trace.kinds)} · {trace.event_count} events</TypedSm>
+                  {kinds ? <TypedSm>Code: {kinds}</TypedSm> : null}
                   <code>{trace.trace_id}</code>
                 </details>
                 <Link className="hidden xl:inline-block" href={peekHref} scroll={false}>Peek</Link>
@@ -315,8 +316,8 @@ function TraceMobileCard({
       </Link>
       <details className="pdpp-caption mt-1">
         <summary className="cursor-pointer">Technical event data</summary>
-        <code>{trace.trace_id}</code> · <Endorse label={trace.status} status={traceEndorseStatus(trace.status)} /> · <Tag>{traceKindLabel(trace.kinds)}</Tag>
-        {kinds ? <TypedSm>{kinds}</TypedSm> : null}<TypedSm>{trace.event_count} events</TypedSm>
+        <code>{trace.trace_id}</code> · <Endorse label={enumLabel(trace.status) ?? trace.status} status={traceEndorseStatus(trace.status)} /> · <Tag>{traceKindLabel(trace.kinds)}</Tag>
+        {kinds ? <TypedSm>Code: {kinds}</TypedSm> : null}<TypedSm>{trace.event_count} events</TypedSm>
       </details>
     </li>
   );

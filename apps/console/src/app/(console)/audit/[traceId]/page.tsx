@@ -50,6 +50,8 @@ import { ServerUnreachableView } from "../../components/server-unreachable-view.
 import { getProductIdentity } from "../../lib/product-identity.ts";
 import { getTraceTimeline, refSearch, type SpineEvent, type TimelineEnvelope, type TraceSummary } from "../../lib/ref-client.ts";
 import { eventEndorseStatus, traceOverall } from "../trace-timeline-status.ts";
+import { enumLabel } from "../../lib/enum-labels.ts";
+import { traceKindLabel } from "../trace-kind-label.ts";
 import { traceAppName, traceEntryReadFacts, traceEntryTitle } from "../trace-entry-title.ts";
 
 export const dynamic = "force-dynamic";
@@ -169,17 +171,18 @@ function EventTableRow({ event, index }: { event: SpineEvent; index: number }) {
         <TypedSm className="text-muted-foreground">{padIndex(index)}</TypedSm>
       </TableCell>
       <TableCell>
+        {traceKindLabel([event.event_type])} · Code:{" "}
         <Typed as="code" id={event.event_id}>
           {event.event_type}
         </Typed>
         <br />
         <TypedSm className="text-muted-foreground">
-          {event.actor_type}/{event.actor_id}
+          {enumLabel(event.actor_type) ?? event.actor_type} · {event.actor_id}
           {event.stream_id ? ` · ${event.stream_id}` : ""}
         </TypedSm>
       </TableCell>
       <TableCell>
-        <Endorse label={event.status ?? "—"} status={endorseStatus} />
+        <Endorse label={enumLabel(event.status) ?? event.status ?? "—"} status={endorseStatus} />
       </TableCell>
       <TableCell>
         <TypedSm className="text-muted-foreground">
@@ -222,7 +225,7 @@ function ProgressGroupTableRow({ events, startIndex }: { events: SpineEvent[]; s
         </TypedSm>
       </TableCell>
       <TableCell>
-        <Typed as="code">run.progress_reported</Typed>
+        Progress reports · Code: <Typed as="code">run.progress_reported</Typed>
         <br />
         <TypedSm className="text-muted-foreground">
           {events.length.toLocaleString()} reports · {typeof last.data?.message === "string" ? last.data.message : "—"}
@@ -296,7 +299,7 @@ export default async function TraceDetailPage({
 
   const { events } = envelope;
   const first = events[0] ?? null;
-  const actorLabel = first ? `${first.actor_type}/${first.actor_id}` : null;
+  const actorLabel = first ? `${enumLabel(first.actor_type) ?? first.actor_type} · ${first.actor_id}` : null;
 
   // Unique grant and run pivots from the event set
   const grantIds = collectPivotIds(envelope, "grant_id");
