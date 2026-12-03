@@ -181,6 +181,12 @@ export interface ScenePage {
   }
   readonly approvalOrder?: { readonly mode: "picker" | "review"; readonly sources: number }
   /**
+   * Chat questions to type, one after another, waiting for each answer. Runs only when `SCENES_ASK_E2E=1`
+   * is set and the console was built with `NEXT_PUBLIC_ASK_E2E=1`: the answers then come from the scripted
+   * test model, never a real one. Without both, the page is photographed as it opens.
+   */
+  readonly ask?: readonly string[]
+  /**
    * Console messages this page prints on purpose in this scene, with why. A message that
    * matches (and whose `requireText`, if any, is on the page) is not a finding.
    */
