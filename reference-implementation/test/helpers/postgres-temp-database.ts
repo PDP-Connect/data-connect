@@ -46,6 +46,14 @@ async function waitForDatabaseConnectionsToClose(
   await waitForDatabaseConnectionsToClose(admin, databaseName, deadlineMs);
 }
 
+/** A database with its own collation or encoding cannot be a clone of the template, so it is always built cold. */
+function defaultTemplateName(databaseOptions: string | undefined): string | null | undefined {
+  if (databaseOptions) {
+    return null;
+  }
+  return currentTestFileIsPostgresTemplateEligible() ? process.env.PDPP_TEST_POSTGRES_TEMPLATE : null;
+}
+
 /**
  * Run a callback against a disposable database on a shared Postgres cluster.
  *
@@ -58,7 +66,8 @@ export async function withTemporaryPostgresDatabase(
     connectionString,
     databaseName: requestedName,
     closeConnections,
-    templateName = currentTestFileIsPostgresTemplateEligible() ? process.env.PDPP_TEST_POSTGRES_TEMPLATE : null,
+    databaseOptions,
+    templateName = defaultTemplateName(databaseOptions),
     templateIdentity = templateName && templateName === process.env.PDPP_TEST_POSTGRES_TEMPLATE
       ? process.env.PDPP_TEST_POSTGRES_TEMPLATE_IDENTITY
       : undefined,
@@ -67,6 +76,12 @@ export async function withTemporaryPostgresDatabase(
     /** An exact dedicated name or a fixture label mapped to one. */
     databaseName: string;
     closeConnections?: () => Promise<void>;
+    /**
+     * Extra `CREATE DATABASE` options, for a database that needs a different collation or encoding than the
+     * cluster's default (for example `TEMPLATE template0 LOCALE_PROVIDER icu ICU_LOCALE 'en-US' ...`). The database is
+     * then always created cold: a template database's collation cannot be changed by a clone.
+     */
+    databaseOptions?: string;
     /**
      * Identity token the run that built `templateName` handed this process
      * (PDPP_TEST_POSTGRES_TEMPLATE_IDENTITY, set by scripts/run-tests.ts
@@ -133,7 +148,7 @@ export async function withTemporaryPostgresDatabase(
     await admin.query(
       templateName
         ? `CREATE DATABASE ${database} TEMPLATE ${quotedIdentifier(templateName)}`
-        : `CREATE DATABASE ${database}`
+        : `CREATE DATABASE ${database}${databaseOptions ? ` ${databaseOptions}` : ""}`
     );
     created = true;
     const createdUrl = databaseUrl(connectionString, databaseName);

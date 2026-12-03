@@ -39,6 +39,7 @@ import {
 import {
   __acquirePostgresBootstrapLockForTest,
   closePostgresStorage,
+  getPostgresPool,
   getStorageBackendKind,
   initPostgresStorage,
   postgresQuery,
@@ -79,6 +80,7 @@ import {
 import { createConnectorStateStore } from "../server/stores/connector-state-store.ts";
 import { createSchedulerStore } from "../server/stores/scheduler-store.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 type ManifestLike = Record<string, unknown>;
@@ -2456,6 +2458,130 @@ if (POSTGRES_URL) {
     } finally {
       await postgresQuery("DELETE FROM spine_events WHERE scenario_id = $1", [scenario]);
       await closePostgresStorage();
+      closeDb();
+    }
+  });
+
+  test("the trace list orders tied ids as the database does, under collations that disagree with each other", async () => {
+    // The test above can pass when the cluster's own collation happens to agree with JavaScript's. Here the same ids are
+    // paged in databases created with two collations that order them differently (byte order, and an ICU locale), and in
+    // each the pages must follow that database's own SQL order.
+    const ids = ["Zeta", "alpha", "Bravo", "élan", "zulu", "Ärger", "_under", "Alpha", "ZETA"];
+    const collations = [
+      ["byte order", "TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER libc LC_COLLATE 'C' LC_CTYPE 'C'"],
+      ["an ICU locale", "TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER icu ICU_LOCALE 'en-US' LC_COLLATE 'C' LC_CTYPE 'C'"],
+    ] as const;
+    const orders: Record<string, string[]> = {};
+    for (const [name, databaseOptions] of collations) {
+      initDb(":memory:");
+      try {
+        // biome-ignore lint/performance/noAwaitInLoops: one database at a time.
+        await withTemporaryPostgresDatabase(
+          {
+            closeConnections: closePostgresStorage,
+            connectionString: POSTGRES_URL as string,
+            databaseName: `pdpp_test_trace_collation_${name === "byte order" ? "c" : "icu"}`,
+            databaseOptions,
+          },
+          async (databaseUrl) => {
+            await initPostgresStorage({ backend: "postgres", databaseUrl });
+            await postgresQuery(
+              `INSERT INTO spine_events (event_id, event_type, occurred_at, recorded_at, scenario_id, trace_id, actor_type, actor_id,
+                 object_type, object_id, status, data_json, version)
+               SELECT 'tie_' || id || '_' || e, 'run.progress_reported', '2999-06-01T00:00:00.000Z', '2999-06-01T00:00:00.000Z', 's', id,
+                 'runtime', 'rt', 'run', 'o', 'in_progress', '{}'::jsonb, 'reference.spine.v1'
+               FROM unnest($1::text[]) id CROSS JOIN generate_series(1, 2) e`,
+              [ids]
+            );
+            const oracle = (
+              await postgresQuery<{ id: string }>(
+                "SELECT trace_id AS id FROM spine_events GROUP BY trace_id ORDER BY MAX(occurred_at) DESC, trace_id ASC"
+              )
+            ).rows.map((row) => row.id);
+            orders[name] = oracle;
+            const paged: string[] = [];
+            let cursor: string | null = null;
+            for (let page = 0; page < ids.length + 2; page += 1) {
+              // biome-ignore lint/performance/noAwaitInLoops: each page needs the previous page's cursor.
+              const result: Awaited<ReturnType<typeof listSpineCorrelations>> = await listSpineCorrelations(
+                "trace",
+                cursor ? { cursor, limit: 1 } : { limit: 1 }
+              );
+              paged.push(...result.summaries.map((summary) => String(summary.id ?? summary.trace_id)));
+              if (!(result.hasMore && result.nextCursor)) {
+                break;
+              }
+              cursor = result.nextCursor;
+            }
+            assert.deepEqual(paged, oracle, `${name}: limit 1 pages follow the database's order, each id once`);
+            for (const limit of [1, 3, 5]) {
+              // biome-ignore lint/performance/noAwaitInLoops: three first pages.
+              const first = await listSpineCorrelations("trace", { limit });
+              assert.deepEqual(
+                first.summaries.map((summary) => String(summary.id ?? summary.trace_id)),
+                oracle.slice(0, limit),
+                `${name}: first page, limit ${limit}`
+              );
+            }
+          }
+        );
+      } finally {
+        closeDb();
+      }
+    }
+    assert.notDeepEqual(orders["byte order"], orders["an ICU locale"], "the two collations order these ids differently, so the check can tell them apart");
+  });
+
+  test("a sparse head with fewer ids than the limit is answered by the full scan, which returns every id", async () => {
+    // Three traces and 300 events: with a first tier of 2 rows the tiers (2, 20, 200 rows) never reach a (limit + 1)th id,
+    // so only the last tier, which reads every row, can decide. It must run and return all three, with full totals.
+    initDb(":memory:");
+    try {
+      await withTemporaryPostgresDatabase(
+        {
+          closeConnections: closePostgresStorage,
+          connectionString: POSTGRES_URL as string,
+          databaseName: "pdpp_test_trace_sparse_head",
+        },
+        async (databaseUrl) => {
+          await initPostgresStorage({ backend: "postgres", databaseUrl });
+          await postgresQuery(
+            `INSERT INTO spine_events (event_id, event_type, occurred_at, recorded_at, scenario_id, trace_id, actor_type, actor_id,
+               object_type, object_id, status, data_json, version)
+             SELECT 'sparse_' || t || '_' || e, 'run.progress_reported',
+               to_char(timestamp '2026-06-01 00:00:00' + (t * 1000 + e) * interval '1 second', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+               '2026-06-01T00:00:00.000Z', 's', 'sparse_' || t, 'runtime', 'rt', 'run', 'o', 'in_progress', '{}'::jsonb, 'reference.spine.v1'
+             FROM generate_series(1, 3) t CROSS JOIN generate_series(1, 100) e`
+          );
+          const { listRecentCorrelationAggregates } = await import("../lib/postgres-spine.ts");
+          const pool = getPostgresPool();
+          const widths: unknown[] = [];
+          const original = pool.query.bind(pool);
+          (pool as unknown as { query: unknown }).query = (...args: unknown[]) => {
+            if (typeof args[0] === "string" && args[0].startsWith("WITH batch AS")) {
+              widths.push((args[1] as unknown[])[0]);
+            }
+            return (original as (...a: unknown[]) => unknown)(...args);
+          };
+          let rows: Awaited<ReturnType<typeof listRecentCorrelationAggregates>>;
+          try {
+            rows = await listRecentCorrelationAggregates("trace_id", 10, 2);
+          } finally {
+            (pool as unknown as { query: unknown }).query = original;
+          }
+          assert.deepEqual(widths, [2, 20, 200, null], "every tier ran, the last reading every row");
+          assert.deepEqual(
+            rows.map((row) => [row.id, row.event_count]),
+            [
+              ["sparse_3", 100],
+              ["sparse_2", 100],
+              ["sparse_1", 100],
+            ],
+            "all three traces, newest first, each with every one of its events"
+          );
+        }
+      );
+    } finally {
       closeDb();
     }
   });
