@@ -2566,6 +2566,7 @@ test("collection reports distinguish a queued retry, exhausted retries and perma
     batchGapStore({
       gapsByConnectorInstanceId: new Map([[connection, [
         { stream: "parked", status: "terminal", reason: "quarantined", retryable: true, attempt_count: 8 },
+        { stream: "setaside", status: "terminal", reason: "quarantined", attempt_count: 8 },
         { stream: "exhausted", status: "terminal", reason: "retry_exhausted", retryable: true },
         { stream: "gone", status: "terminal", reason: "not_found", retryable: false },
       ]]]),
@@ -2584,12 +2585,15 @@ test("collection reports distinguish a queued retry, exhausted retries and perma
     ],
     refreshPolicy: SCHEDULABLE_REFRESH,
     schedule: { enabled: true },
-    terminalDetailGapsByStream: new Map([["parked", 1], ["exhausted", 1], ["gone", 1]]),
+    terminalDetailGapsByStream: new Map([["parked", 1], ["setaside", 1], ["exhausted", 1], ["gone", 1]]),
     terminalGapEvidence: terminalGapEvidence?.get(connection) ?? null,
   });
 
   assert.equal(entryFor(entries, "queued").detail_gap_retry, "pending");
-  assert.equal(entryFor(entries, "parked").detail_gap_retry, "exhausted");
+  // A set-aside (quarantined) item is never offered a retry, whether its row
+  // holds NULL (rows written before this rule) or an explicit true.
+  assert.equal(entryFor(entries, "parked").detail_gap_retry, undefined);
+  assert.equal(entryFor(entries, "setaside").detail_gap_retry, undefined);
   assert.equal(entryFor(entries, "exhausted").detail_gap_retry, "exhausted");
   assert.equal(entryFor(entries, "gone").detail_gap_retry, undefined);
   assert.equal(entryFor(entries, "legacy").detail_gap_retry, "pending");

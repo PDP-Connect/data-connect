@@ -33,6 +33,7 @@ import type { ForwardDispositionSummary } from "./connection-evidence.ts";
 import { formatForwardDisposition, withCoverageAsOf } from "./connection-evidence.ts";
 import { dispositionForInstallState } from "./connector-implementation.ts";
 import type { RefCollectionReportEntry, RefCoverageAsOf } from "./ref-client.ts";
+import { runStatusWithGaps } from "./run-gaps.ts";
 
 export interface StreamCollectionFacts {
   /**
@@ -160,13 +161,11 @@ export function collectionReportHasOpenGaps(report: readonly RefCollectionReport
   });
 }
 
-const SUCCESS_RUN_STATUSES = new Set(["succeeded", "success", "completed"]);
-
 export function runStatusWithCollectionReportGaps(
   status: string,
   report: readonly RefCollectionReportEntry[] | null | undefined
 ): string {
-  return SUCCESS_RUN_STATUSES.has(status) && collectionReportHasOpenGaps(report) ? "succeeded_with_gaps" : status;
+  return runStatusWithGaps(status, collectionReportHasOpenGaps(report));
 }
 
 /**

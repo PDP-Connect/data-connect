@@ -13,6 +13,7 @@ import { historyKindName, historySourceDetailHref, type HistorySource } from "..
 import type { SyncDay, SyncEntry } from "../../lib/ref-client.ts";
 import { clockLabel, sentenceDayLabel, historyHref } from "../../history/day-cut.ts";
 import { resolveSyncCause } from "../../lib/sync-cause.ts";
+import { runStatusWithGaps } from "../../lib/run-gaps.ts";
 import { runCountPhrase } from "../[runId]/one-sync-model.ts";
 function syncEntryResult(row:SyncEntry): string {
   return row.outcome === "finished" || row.records > 0 ? ` · ${runCountPhrase(row.outcome,row.records)}` : "";
@@ -39,7 +40,7 @@ export function SyncDayRows({name,day,offset,rows,demo,fixture,sources=[]}:{name
       href={row.id ? historyHref(`/syncs/${encodeURIComponent(row.id)}`,{}, { day, connection_id: row.connection_id, ...(demo ? { demo: "history-sync",fixture } : {}) }) : undefined}
       key={row.history_id}
       label="sync"
-      name={`${labels[row.outcome]}${syncEntryResult(row)}`}
+      name={`${runStatusWithGaps(row.outcome, Boolean(row.missing?.length)) === "succeeded_with_gaps" ? "Finished with gaps" : labels[row.outcome]}${syncEntryResult(row)}`}
       second={cause ? <StateMark tone="attention">{cause}</StateMark> : undefined}
       time={clockLabel(row.at,offset)}
     >

@@ -100,7 +100,8 @@ import {
   projectSourceActionability,
   type SourceStreamOwnerActionAvailability,
 } from "../../lib/source-actionability.ts";
-import { gapReasonSentence } from "../../lib/gap-reason-sentence.ts";
+import { gapReasonSentence, setAsideItemsSentence } from "../../lib/gap-reason-sentence.ts";
+import { setAsideGaps } from "../../lib/run-gaps.ts";
 import { DEVICE_STEPS_LABEL, UNMEASURED_CAVEAT, type SourceStatusAction, manifestCredentialKind, sourceStateSentence, sourceStatusWords, sourceNeverConnected } from "../../lib/source-status-words.ts";
 import { connectorInstanceIdForConnection, resolveConnectionForRecordsRoute } from "../connection-route.ts";
 import { findManifestForConnectorId } from "../lib/relationships.ts";
@@ -872,6 +873,10 @@ export function ConnectorPageView({
   const statusOptions = { now: renderedAt, offset, scheduleConfirmed: model.scheduleError === null, signInRepairAvailable, streams: manifest.streams as StreamManifestEntry[], credentialKind: manifestCredentialKind(manifest) };
   const sourceStatus = sourceStatusWords(answerSource, statusOptions);
   const stateSentence = sourceStateSentence(answerSource, { ...statusOptions, name: serviceName });
+  const setAsideLine = setAsideItemsSentence(
+    setAsideGaps(model.latestKnownGaps as readonly { reason?: string; stream?: string | null }[] | null | undefined)
+      .map((gap) => (gap.stream ? statusOptions.streams.find((entry) => entry.name === gap.stream)?.display?.label ?? null : null))
+  );
   const pageStatusAction = sourceStatus.action;
   const hasDeviceLocalRemediation = !archived && sourceStatus.action?.label === DEVICE_STEPS_LABEL;
   const deviceStepsAvailable = hasDeviceLocalRemediation;
@@ -912,6 +917,7 @@ export function ConnectorPageView({
           <>
             {listKindForDisplayName(displayName, serviceName) ? <p>{serviceName}</p> : null}
             <SourceStateSentenceText connectionId={connectionId} sentence={stateSentence} status={sourceStatus} />
+            {setAsideLine ? <p data-testid="set-aside-items">{setAsideLine}</p> : null}
             {headerActions || (running && runningRunId) ? <div className="rr-g-buttons rr-source-recovery" data-testid="source-actions">{recoveryAction ? headerActions : null}{running && runningRunId ? <StopCopying name={serviceName} preview={Boolean(practiceState)} runId={runningRunId} /> : null}</div> : null}
           </>
         }
@@ -1097,11 +1103,15 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage 
   const running = overview.isRunning;
   const installPromptShown = connectorNotInstalled && !isRevokedConnection(overview) && !model.setupFailed;
   const autoPausedBanner = deriveAutoPausedBanner(schedule);
+  // A set-aside item is not a failure: its JSON never sits under "What went wrong".
+  // With other gaps present, that fold holds only those; the set-aside entries stay on the run's technical page.
+  const setAside = setAsideGaps(latestKnownGaps as readonly { reason?: string }[] | null | undefined);
+  const otherKnownGaps = (latestKnownGaps ?? []).filter((gap) => !setAside.includes(gap as { reason?: string }));
   return <>
     <OlderSourceRecords kinds={model.source.older_record_kinds} />
-    {latestKnownGaps?.length ? <details className="mb-4 min-w-0 max-w-full" data-testid="raw-source-errors">
-      <summary className="cursor-pointer text-sm text-muted-foreground">What went wrong</summary>
-      <pre className="mt-2 overflow-x-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(latestKnownGaps, null, 2)}</pre>
+    {otherKnownGaps.length || setAside.length ? <details className="mb-4 min-w-0 max-w-full" data-testid="raw-source-errors">
+      <summary className="cursor-pointer text-sm text-muted-foreground">{otherKnownGaps.length ? "What went wrong" : "Items set aside"}</summary>
+      <pre className="mt-2 overflow-x-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(otherKnownGaps.length ? otherKnownGaps : setAside, null, 2)}</pre>
     </details> : null}
     {autoPausedBanner ? <div data-testid="auto-paused-banner"><AutoPausedBannerRow banner={autoPausedBanner} connectorId={connectorId} /></div> : null}
             <div className="pt-4">

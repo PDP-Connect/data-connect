@@ -52,6 +52,26 @@ export function classifyKnownGaps(gaps: readonly KnownGap[]): GapClassification 
   };
 }
 
+const COMPLETED_RUN_STATUSES: ReadonlySet<string> = new Set(["succeeded", "success", "completed", "finished"]);
+
+/**
+ * The one place that says a run which finished but left something behind is
+ * "succeeded with gaps". The run page, sync history and the source page all
+ * call it; nothing stores the result. `hasGaps` is the caller's own reading of
+ * "at least one gap that is not informational".
+ */
+export function runStatusWithGaps(status: string, hasGaps: boolean): string {
+  return hasGaps && COMPLETED_RUN_STATUSES.has(status) ? "succeeded_with_gaps" : status;
+}
+
+/** The reason code the runtime records for a set-aside item. */
+export const SET_ASIDE_GAP_REASON = "quarantined";
+
+/** The gaps for items DataConnect set aside after repeated no-progress tries. */
+export function setAsideGaps<T extends { reason?: string | null }>(gaps: readonly T[] | null | undefined): T[] {
+  return (gaps ?? []).filter((gap) => gap.reason === SET_ASIDE_GAP_REASON);
+}
+
 export function connectorHasPartialCoverageHint({
   lastRunKnownGaps,
   totalRecords,

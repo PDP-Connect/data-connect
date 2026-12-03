@@ -28,9 +28,9 @@
 
 import { formatConnectorNameForDisplay, isFallbackConnectionLabel } from "@pdpp/display";
 import { connectionDisplayName } from "../lib/connection-display-name.ts";
-import { indexCollectionReportByStream } from "../lib/collection-report.ts";
+import { indexCollectionReportByStream, runStatusWithCollectionReportGaps } from "../lib/collection-report.ts";
 import type { FailureSummary } from "../lib/connection-evidence.ts";
-import { isActiveConnectorRunSummaryStatus } from "../lib/connector-run-summary-status.ts";
+import { connectorRunSummaryId, isActiveConnectorRunSummaryStatus } from "../lib/connector-run-summary-status.ts";
 import type { RefCollectionReportEntry, RefConnectorSummary, RefSchedule, RunSummary } from "../lib/ref-client.ts";
 import {
   EMPTY_SOURCE_WORK_GROUPS,
@@ -475,7 +475,13 @@ export function buildRecentSyncs(input: {
       .find((connector): connector is RefConnectorSummary => connector !== undefined);
     const connectorId = runConnectorKey(run);
     const nameConnectorId = matched?.connector_id ?? connectorId;
-    const outcome = recentSyncOutcome(run.status);
+    // The connector's latest run is the one its collection report speaks for;
+    // read gaps for that run the same way the source page does.
+    const status =
+      matched && connectorRunSummaryId(matched.last_run?.run_id) === run.run_id
+        ? runStatusWithCollectionReportGaps(run.status, matched.collection_report)
+        : run.status;
+    const outcome = recentSyncOutcome(status);
     entries.push({
       at: run.last_at,
       connectionId: matched?.connection_id ?? run.connection_id ?? null,
@@ -490,7 +496,7 @@ export function buildRecentSyncs(input: {
       live: !isTerminalRunStatus(run.status),
       outcome,
       runId: run.run_id,
-      status: run.status,
+      status,
     });
   }
 

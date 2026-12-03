@@ -695,3 +695,24 @@ test("kept older kinds are disclosed only in the source's technical details", as
   const main = renderToStaticMarkup(createElement(ConnectorPageView, { model, now: NOW.toISOString(), updateDemo: null }));
   assert.doesNotMatch(main, /previous_messages|older records of kinds/);
 });
+
+test("a set-aside item is one plain sentence on the source page, not raw JSON under What went wrong", async () => {
+  const { ConnectorPageView, SourceTechnicalDetails } = await import("./source-page.tsx");
+  const setAside = { kind: "detail_gap", message: "Repeated no-progress on this item.", reason: "quarantined", recovery_hint: { action: "not_retriable", retryable: false }, stream: "messages" };
+  const other = { kind: "skip_result", reason: "rate_limited", stream: "photos" };
+  const model = buildRecoveryDemoModel(16, true);
+  model.latestKnownGaps = [setAside];
+  const main = new JSDOM(renderToStaticMarkup(createElement(ConnectorPageView, { model, now: NOW.toISOString(), updateDemo: null }))).window.document;
+  assert.match(visibleOutsideDetails({ window: { document: main } } as unknown as JSDOM), /1 item could not be copied after several tries, so DataConnect set it aside\. The rest keeps syncing\./);
+  assert.doesNotMatch(main.body.textContent ?? "", /quarantined|not_retriable/);
+  const alone = new JSDOM(renderToStaticMarkup(createElement(SourceTechnicalDetails, { model, now: NOW.toISOString() }))).window.document;
+  const aloneFold = alone.querySelector('[data-testid="raw-source-errors"]');
+  assert.equal(aloneFold?.querySelector("summary")?.textContent, "Items set aside", "not 'What went wrong' for a set-aside item alone");
+  assert.match(aloneFold?.textContent ?? "", /quarantined/);
+  model.latestKnownGaps = [setAside, other];
+  const both = new JSDOM(renderToStaticMarkup(createElement(SourceTechnicalDetails, { model, now: NOW.toISOString() }))).window.document;
+  const wrong = both.querySelector('[data-testid="raw-source-errors"]')?.textContent ?? "";
+  assert.match(wrong, /What went wrong/);
+  assert.match(wrong, /rate_limited/);
+  assert.doesNotMatch(wrong, /quarantined/);
+});

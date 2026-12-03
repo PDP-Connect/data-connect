@@ -221,6 +221,7 @@ import { getDefaultProviderInvalidationProofStore } from "./stores/provider-inva
 import {
   getDefaultConnectorDetailGapStore,
   type LatestPendingGapReason,
+  QUARANTINED_GAP_REASON,
   TERMINAL_REQUEUE_REASON_ALLOWLIST,
 } from "./stores/connector-detail-gap-store.ts";
 import {
@@ -2254,7 +2255,13 @@ function terminalGapEvidenceFromRows(rows: readonly PendingDetailGapSummary[]): 
       unfillableAccounted: isStreamFullyUnfillableAccounted(group),
       retryExhausted: group.some(row =>
         row.status === "terminal" && typeof row.reason === "string" &&
-        TERMINAL_REQUEUE_REASON_ALLOWLIST.has(row.reason) && row.retryable !== false
+        TERMINAL_REQUEUE_REASON_ALLOWLIST.has(row.reason) && row.retryable !== false &&
+        // A quarantined item made no progress over repeated tries; another try
+        // cannot help it, so it never counts as "retries ran out, try again".
+        // Read here, not written into `retryable`: `retryable = false` means
+        // permanent source loss and would also stop an operator requeue after a
+        // connector fix.
+        row.reason !== QUARANTINED_GAP_REASON
       ),
     });
   }
