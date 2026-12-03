@@ -50,7 +50,8 @@ import { ServerUnreachableView } from "../../components/server-unreachable-view.
 import { getProductIdentity } from "../../lib/product-identity.ts";
 import { getTraceTimeline, refSearch, type SpineEvent, type TimelineEnvelope, type TraceSummary } from "../../lib/ref-client.ts";
 import { eventEndorseStatus, traceOverall } from "../trace-timeline-status.ts";
-import { enumLabel } from "../../lib/enum-labels.ts";
+import { enumReading } from "../../lib/enum-labels.ts";
+import { UnknownValueCode } from "../enum-value.tsx";
 import { traceKindLabel } from "../trace-kind-label.ts";
 import { traceAppName, traceEntryReadFacts, traceEntryTitle } from "../trace-entry-title.ts";
 
@@ -177,12 +178,13 @@ function EventTableRow({ event, index }: { event: SpineEvent; index: number }) {
         </Typed>
         <br />
         <TypedSm className="text-muted-foreground">
-          {enumLabel(event.actor_type) ?? event.actor_type} · {event.actor_id}
+          {enumReading(event.actor_type).text}<UnknownValueCode value={event.actor_type} /> · {event.actor_id}
           {event.stream_id ? ` · ${event.stream_id}` : ""}
         </TypedSm>
       </TableCell>
       <TableCell>
-        <Endorse label={enumLabel(event.status) ?? event.status ?? "—"} status={endorseStatus} />
+        <Endorse label={enumReading(event.status).text} status={endorseStatus} />
+        <UnknownValueCode value={event.status} />
       </TableCell>
       <TableCell>
         <TypedSm className="text-muted-foreground">
@@ -192,7 +194,7 @@ function EventTableRow({ event, index }: { event: SpineEvent; index: number }) {
       <TableCell>
         <details>
           <summary className="pdpp-caption cursor-pointer text-muted-foreground">
-            Event data
+            Raw report
           </summary>
           {/* Capped to the screen so a long payload scrolls inside its own box at 390px. */}
           <pre
@@ -299,7 +301,8 @@ export default async function TraceDetailPage({
 
   const { events } = envelope;
   const first = events[0] ?? null;
-  const actorLabel = first ? `${enumLabel(first.actor_type) ?? first.actor_type} · ${first.actor_id}` : null;
+  const actorReading = first ? enumReading(first.actor_type) : null;
+  const actorLabel = first && actorReading ? `${actorReading.text}${actorReading.code ? ` Code: ${actorReading.code}` : ""} · ${first.actor_id}` : null;
 
   // Unique grant and run pivots from the event set
   const grantIds = collectPivotIds(envelope, "grant_id");

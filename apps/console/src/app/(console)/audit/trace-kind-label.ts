@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { UNKNOWN_VALUE_SENTENCE } from "../lib/enum-labels.ts";
+
 /**
  * Trace kind → human "Type" label.
  *
@@ -11,9 +13,10 @@
  * human label, same spirit as `traceEndorseStatus` turning a raw status into
  * an `Endorse` chip.
  *
- * A kind with no entry below has no human label yet. It reads "Unclassified"
- * and the page prints the kind beside it as a labelled code, so an unmapped
- * kind stays visible as a coverage gap and no label is guessed.
+ * A kind with no entry below has no human label yet. It reads with the shared
+ * unknown sentence and the page prints the kind beside it as a labelled code,
+ * so an unmapped kind stays visible as a coverage gap and no label is guessed.
+ * A trace with no kind at all reads "Unclassified".
  */
 const TRACE_KIND_LABELS: Record<string, string> = {
   "cimd.transport_failure": "Transport error",
@@ -45,9 +48,12 @@ function firstKindOf(kinds: string[] | null | undefined): string | undefined {
   return (kinds ?? []).map((k) => (typeof k === "string" ? k.trim() : "")).find(Boolean);
 }
 
-/** The label for the first kind. A kind with no entry reads "Unclassified"; the page prints the kind beside it as a labelled code. */
+/** The label for the first kind. A kind with no entry reads the shared unknown sentence; the page prints the kind beside it as a labelled code. */
 export function traceKindLabel(kinds: string[] | null | undefined): string {
   const firstKind = firstKindOf(kinds);
-  return (firstKind && Object.hasOwn(TRACE_KIND_LABELS, firstKind) ? TRACE_KIND_LABELS[firstKind] : undefined) ?? "Unclassified";
+  if (!firstKind) {
+    return "Unclassified";
+  }
+  return (Object.hasOwn(TRACE_KIND_LABELS, firstKind) ? TRACE_KIND_LABELS[firstKind] : undefined) ?? UNKNOWN_VALUE_SENTENCE;
 }
 
