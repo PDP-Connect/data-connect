@@ -935,6 +935,34 @@ test("an older gap with a scheduled retry stays out of Needs you", () => {
   assert.notEqual(sourceAnswer(value, { now: NOW, scheduleConfirmed: false }).words, answer.words);
 });
 
+// A recorded gap reason is DataConnect's own retry: it explains a pending gap, it never asks the person for anything.
+test("a retryable rate-limit gap with a recorded reason stays out of Needs you and changes nothing else about the source", () => {
+  const plain = sourceWithOlderGap("pending");
+  const withReason: RefConnectorSummary = {
+    ...plain,
+    rendered_verdict: {
+      ...(plain.rendered_verdict as RefRenderedVerdict),
+      streams: [
+        {
+          action_ref: null,
+          collected: 2,
+          considered: null,
+          coverage: "retryable_gap",
+          disposition: "resumable",
+          gap_reason: "rate_limited",
+          statement: "The next run is expected to fill the rest.",
+          stream_id: "mail_stream",
+        },
+      ],
+    },
+  };
+  const answer = sourceAnswer(withReason, { now: NOW });
+  assert.equal(answer.needsYou, false);
+  assert.equal(answer.action, null);
+  assert.equal(answer.tone, "plain");
+  assert.deepEqual(answer, sourceAnswer(plain, { now: NOW }));
+});
+
 test("an older quarantined gap offers Try again and needs the person", () => {
   const streams = [{ name: "mail_stream", display: { label: "Messages" } }];
   const answer = sourceAnswer(sourceWithOlderGap("exhausted"), { now: NOW, streams });
