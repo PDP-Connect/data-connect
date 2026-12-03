@@ -116,7 +116,14 @@ for (const [signal, expectedCode] of [["SIGTERM", 143], ["SIGINT", 130]] as cons
     const markerAt = result.output.indexOf(marker);
     assert.notEqual(markerAt, -1, `runner must provision a file database before ${signal}`);
     assert.equal(result.code, expectedCode);
-    assert.doesNotMatch(result.output.slice(markerAt + marker.length), /^==> /m);
+    // SIGTERM can arrive just after the runner starts its one authorized file.
+    const startedFilesAfterSignal = [...result.output.slice(markerAt + marker.length).matchAll(/^==> (.+)$/gm)]
+      .map(([, file]) => file);
+    assert.ok(
+      startedFilesAfterSignal.length <= 1 &&
+        startedFilesAfterSignal.every((file) => file === "test/accepted-provider-native-consent.test.ts"),
+      `only the selected file may already be running when ${signal} arrives: ${startedFilesAfterSignal.join(", ")}`
+    );
     const after = await listDatabases();
     const owned = runnerOwnedDatabases(result.output);
     assert.ok(owned.length > 0, "runner must report at least one database it created");
