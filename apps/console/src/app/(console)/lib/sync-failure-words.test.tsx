@@ -352,6 +352,17 @@ test("the side comes from the typed reason, never from the message text; an unkn
   assert.equal(missing.words, VERSION);
 });
 
+test("a grant reason the server may still name reads as the unknown-stop sentence, never as the raw code", () => {
+  // The scheduler no longer writes these four (#1057), but a server refusal that names one can still be recorded.
+  for (const code of ["grant_consumed", "grant_expired", "grant_invalid", "grant_revoked"]) {
+    const cause = resolveSyncCause({ reason: code }, "Northwind");
+    assert.equal(cause.known, false, code);
+    assert.doesNotMatch(cause.sentence, /grant/i, code);
+    const shown = page({ code, status: "failed", trigger: "manual" });
+    assert.doesNotMatch(shown.words, /grant/i, code);
+  }
+});
+
 test("both sides give the same list line, and the connector's message never reaches it", () => {
   for (const code of [VERSION_CODE, FAULTY_CODE]) {
     const row = { ...entry(code, "failed", "scheduled"), evidence: { connector_error: null, error: "Connector manifest secret-rule-5521", reason: code } };
