@@ -758,18 +758,28 @@
 			"result": "not_applicable"
 		},
 		"AS GET /oauth/authorize": {
-			"evidence": "test",
-			"note": "Authorize adapter falls back to the default owner (P3 test).",
-			"result": "known_red",
-			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"class": "person",
+			"evidence": "isolation",
+			"reason": "Each signed-in person opens a consent request. The member’s picker offers their own connection.",
+			"result": "green_guard",
+			"status": 302,
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "P3-authorize-picker-offers-only-the-signed-in-persons-connections"
+			}
 		},
 		"AS GET /oauth/authorize/consent-challenges/:challenge": {
-			"evidence": "test",
-			"note": "Challenge is bound to the default owner (P3 test). Read, not probed.",
-			"result": "known_red",
-			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"class": "person",
+			"evidence": "isolation",
+			"reason": "Both signed-in people can read their own requests. The other person’s request is refused and stays pending.",
+			"result": "green_guard",
+			"status": 200,
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "P3-authorize-picker-offers-only-the-signed-in-persons-connections"
+			}
 		},
 		"AS GET /oauth/authorize/mcp-package": {
 			"class": "person",
@@ -1455,11 +1465,16 @@
 			"readAuthority": "pending:S2"
 		},
 		"AS POST /oauth/authorize/consent-challenges/:challenge/accept": {
-			"evidence": "read",
-			"note": "Challenge is bound to the default owner (P3 test). Read, not probed.",
-			"result": "known_red",
-			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"class": "person",
+			"evidence": "isolation",
+			"reason": "A member can approve their own request and redeem an authorization code for a grant covering their connections. The other person’s request is refused.",
+			"result": "green_guard",
+			"status": 200,
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "P3-authorize-picker-offers-only-the-signed-in-persons-connections"
+			}
 		},
 		"AS POST /oauth/authorize/consent-challenges/:challenge/reject": {
 			"class": "person",

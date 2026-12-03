@@ -270,7 +270,7 @@ test("one household browser switches from A to B without retaining A's data or a
     body: JSON.stringify({ password: PASSWORD_A }),
   })
   const adminCookie = cookie(login.response, "pdpp_owner_session")
-  let form = await csrf(AS, "/owner/people", adminCookie)
+  let form = await csrf(AS, "/owner/login", adminCookie)
   let result = await postJson(
     AS,
     "/owner/people/first-invite",
@@ -285,7 +285,7 @@ test("one household browser switches from A to B without retaining A's data or a
     body: JSON.stringify({ signInName: "ada", password: PASSWORD_A }),
   })
   const namedAdminCookie = cookie(login.response, "pdpp_owner_session")
-  form = await csrf(AS, "/owner/people", namedAdminCookie)
+  form = await csrf(AS, "/owner/login", namedAdminCookie)
   result = await postJson(
     AS,
     "/owner/people/invites",

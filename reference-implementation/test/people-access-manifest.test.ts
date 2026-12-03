@@ -30,6 +30,7 @@ import {
 	serverRouteKeys,
 } from "./helpers/people/inventory.ts";
 import { closeDb } from "../server/db.ts";
+import { loadPeopleTestManifest, type PeopleTestEntry } from "./helpers/people/known-red.ts";
 import {
 	type PeopleWorld,
 	startPeopleWorld,
@@ -132,7 +133,7 @@ const CONSOLE_SESSION_ISOLATION_TESTS = [
 ];
 const PEOPLE_TEST_START = ["people", "Test"].join("");
 
-const RED_BUDGET = { conflict: 0, known_red: 20, needs_decision: 0 };
+const RED_BUDGET = { conflict: 0, known_red: 17, needs_decision: 0 };
 
 /**
  * Entries that hold today. A route moves between these and the red budget only
@@ -141,7 +142,7 @@ const RED_BUDGET = { conflict: 0, known_red: 20, needs_decision: 0 };
 const SETTLED_BUDGET = {
 	claimed_not_tested: 14,
 
-	green_guard: 246,
+	green_guard: 249,
 	not_applicable: 126,
 	refused: 180,
 };
@@ -649,8 +650,12 @@ test("a server route that reads a person's data goes through the read authority 
 	);
 });
 
+function isRegisteredGreenTest(file: string, entry: PeopleTestEntry | undefined): boolean {
+	return entry?.status === "green_guard" && file === `test/${entry.file}`;
+}
+
 /** Find an asserted request to this route inside the named registered test. */
-function citesRoute(source: string, name: string, route: string): boolean {
+function citesRoute(source: string, name: string, route: string, allowPeopleTest = false): boolean {
 	const file = ts.createSourceFile("evidence.ts", source, ts.ScriptTarget.Latest, true);
 	const [, method, path] = route.split(" ");
 	if (!path) return false;
@@ -683,7 +688,12 @@ function citesRoute(source: string, name: string, route: string): boolean {
 		return found;
 	}
 	function visit(node: ts.Node): void {
-		if (ts.isCallExpression(node) && node.expression.getText(file) === "test" && node.arguments.length === 2 &&
+		if (!ts.isCallExpression(node)) {
+			ts.forEachChild(node, visit);
+			return;
+		}
+		const callee = node.expression.getText(file);
+		if ((callee === "test" || (allowPeopleTest && callee === PEOPLE_TEST_START)) && node.arguments.length === 2 &&
 			node.arguments[0] && ts.isStringLiteral(node.arguments[0]) && node.arguments[0].text === name) {
 			const callback = node.arguments.find((arg) => ts.isArrowFunction(arg) || ts.isFunctionExpression(arg));
 			if (!callback) return;
@@ -725,11 +735,25 @@ test("route citations require an assertion on the named test's request", () => {
 	assert.equal(citesRoute(`test("covers", { skip: true }, async () => { assert.equal((await fetch("/owner/sessions")).status, 200); });`, "covers", "AS GET /owner/sessions"), false);
 });
 
+test("only a green People test registered to the cited file can supply route evidence", () => {
+	const source = `${PEOPLE_TEST_START}("covers", async () => { const reply = await fetch("/owner/sessions"); assert.equal(reply.status, 200); });`;
+	const route = "AS GET /owner/sessions";
+	const file = "test/example.test.ts";
+	const green: PeopleTestEntry = { file: "example.test.ts", reason: "Person-scoped evidence", slice: "S2", status: "green_guard" };
+	const red: PeopleTestEntry = { ...green, status: "known_red", failsWith: "wrong person" };
+	assert.equal(citesRoute(source, "covers", route, isRegisteredGreenTest(file, green)), true);
+	assert.equal(citesRoute(source, "covers", route, isRegisteredGreenTest(file, red)), false);
+	assert.equal(citesRoute(source, "covers", route, isRegisteredGreenTest(file, undefined)), false);
+	assert.equal(citesRoute(source, "covers", route, isRegisteredGreenTest("test/other.test.ts", green)), false);
+	assert.equal(citesRoute(source, "covers", "AS POST /owner/sessions", isRegisteredGreenTest(file, green)), false);
+});
+
 test("a green entry names a test that asserts a request to its route", () => {
 	const isolationGreen = JSON.parse(
 		readFileSync(new URL("./fixtures/people/server-expected-green.json", import.meta.url), "utf8"),
 	) as Record<string, { key: string }[]>;
 	const isolationKeys = new Set(Object.values(isolationGreen).flat().map((row) => row.key));
+	const peopleTests = loadPeopleTestManifest();
 	const problems: string[] = [];
 	for (const [key, entry] of Object.entries(manifest.entries)) {
 		if (entry.result !== "green_guard") continue;
@@ -755,15 +779,16 @@ test("a green entry names a test that asserts a request to its route", () => {
 			continue;
 		}
 		// A console entry names a two-person console-state test: a console module is not a route, so there is no request path to find.
+		const registeredGreen = isRegisteredGreenTest(named.file, peopleTests[named.name]);
 		if (
 			key.startsWith("console ") &&
 			named.file === "test/people-risks.test.ts" &&
 			CONSOLE_SESSION_ISOLATION_TESTS.includes(named.name) &&
-			(text.includes(`test("${named.name}"`) || new RegExp(`${PEOPLE_TEST_START}\\(\\s*"${named.name}"`).test(text))
+			(text.includes(`test("${named.name}"`) || (registeredGreen && new RegExp(`${PEOPLE_TEST_START}\\(\\s*"${named.name}"`).test(text)))
 		) {
 			continue;
 		}
-		if (!citesRoute(text, named.name, key))
+		if (!citesRoute(text, named.name, key, registeredGreen))
 			problems.push(`${key}: ${named.file} does not assert a request to this route in test "${named.name}"`);
 	}
 	assert.deepEqual(problems, []);

@@ -1054,6 +1054,7 @@ peopleTest(
 		});
 		const asA = actAs(world, personActor(world, "A"));
 		const aAuthorize = await asA.as(`/oauth/authorize?${query}`);
+		assert.equal(aAuthorize.status, 302, "control: authorize sends A to consent");
 		const aChallenge = new URL(aAuthorize.headers.get("location") ?? "", world.asUrl).searchParams.get("challenge");
 		assert.ok(aChallenge, "control: A starts an approval challenge");
 		const aModel = await asA.as(`/oauth/authorize/consent-challenges/${aChallenge}`);
@@ -1145,6 +1146,7 @@ peopleTest(
 		assert.equal(legacyRead.status, 200, "control: legacy token reaches MCP");
 		for (const value of leakedFromA(await legacyRead.text())) extraViolations.push(`legacy token read A's ${value}`);
 		const authorize = await asB().as(`/oauth/authorize?${query}`);
+		assert.equal(authorize.status, 302, "control: authorize sends B to consent");
 		const location = authorize.headers.get("location") ?? "";
 		const challengeId = new URL(location, world.asUrl).searchParams.get(
 			"challenge",
