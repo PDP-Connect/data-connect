@@ -57,24 +57,18 @@ function parseRecordBody(record: ExplorerPeekData): Record<string, unknown> {
   }
 }
 
-/** The value with every hidden or withheld name dropped at every depth, through objects and arrays. */
-function omitHiddenNames(value: unknown, isShown: (name: string) => boolean): unknown {
-  if (Array.isArray(value)) {
-    return value.map((item) => omitHiddenNames(item, isShown));
-  }
-  if (value && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .filter(([name]) => isShown(name))
-        .map(([name, item]) => [name, omitHiddenNames(item, isShown)])
-    );
-  }
-  return value;
+/**
+ * The record with each hidden or withheld field dropped. A field is named by the schema at the top of the record, so
+ * only top-level keys match: a nested key of the same name inside a visible compound field is a different field.
+ */
+function omitHiddenFields(record: Record<string, unknown>, isShown: (name: string) => boolean): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(record).filter(([name]) => isShown(name)));
 }
 
 /**
- * The text for Raw JSON. Untouched when nothing is hidden or withheld; otherwise the parsed record with those names
- * dropped at every depth, or nothing at all when the text cannot be parsed (it could carry a hidden value).
+ * The text for Raw JSON. Untouched when nothing is hidden or withheld. Otherwise the parsed record with those top-level
+ * fields dropped, which is a normalized re-serialization (see `RAW_JSON_NORMALIZED_LABEL`); or nothing at all when the
+ * text is not a JSON object, because it could carry a hidden value.
  */
 function shownRawJson(bodyJson: string | null | undefined, anyHidden: boolean, isShown: (name: string) => boolean): string | null {
   if (!bodyJson) {
@@ -84,11 +78,19 @@ function shownRawJson(bodyJson: string | null | undefined, anyHidden: boolean, i
     return bodyJson;
   }
   try {
-    return JSON.stringify(omitHiddenNames(JSON.parse(bodyJson), isShown));
+    const parsed = JSON.parse(bodyJson) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return null;
+    }
+    return JSON.stringify(omitHiddenFields(parsed as Record<string, unknown>, isShown));
   } catch {
     return null;
   }
 }
+
+/** With fields hidden, Raw JSON is parsed and written again: large integers lose precision and a repeated key keeps its last value. */
+const RAW_JSON_LABEL = "Raw JSON";
+const RAW_JSON_NORMALIZED_LABEL = "Raw JSON (normalized, hidden fields removed)";
 
 function isIdentifierField(name: string): boolean {
   return IDENTIFIER_FIELD_RE.test(name) || CAMEL_CASE_IDENTIFIER_FIELD_RE.test(name);
@@ -205,8 +207,9 @@ export function RecordInspector({ fieldLabels = {}, streamLabel = null, fieldSch
     ...Object.keys(body),
     ...record.fields.map((field) => field.name),
   ].filter((name) => isIdentifierField(name) && isShown(name)))];
-  const shownBody = omitHiddenNames(body, isShown) as Record<string, unknown>;
-  const rawJson = shownRawJson(record.bodyJson, hiddenBodyFieldNames.size > 0 || withheldFieldNames.size > 0, isShown);
+  const shownBody = omitHiddenFields(body, isShown);
+  const anyHidden = hiddenBodyFieldNames.size > 0 || withheldFieldNames.size > 0;
+  const rawJson = shownRawJson(record.bodyJson, anyHidden, isShown);
   const visibleBody = Object.fromEntries(Object.entries(shownBody).filter(([name]) => !isIdentifierField(name)));
   const declaredTypes: Record<string, string> = {};
   for (const field of record.fields) {
@@ -297,7 +300,7 @@ export function RecordInspector({ fieldLabels = {}, streamLabel = null, fieldSch
             <p>Record size: {recordSizeLabel(record.recordSizeBytes)}</p>
             {rawJson ? (
               <details>
-                <summary>Raw JSON</summary>
+                <summary>{anyHidden ? RAW_JSON_NORMALIZED_LABEL : RAW_JSON_LABEL}</summary>
                 <pre>{rawJson}</pre>
               </details>
             ) : null}

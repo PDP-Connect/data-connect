@@ -202,11 +202,37 @@ test("a withheld field that is not an identifier shows no value anywhere in the 
   assert.match(markup, /Re: lunch/);
 });
 
-test("a hidden field inside an array, a nested object or unreadable JSON appears nowhere, Raw JSON included", () => {
+test("a hidden field is matched by its top-level path: a same-named nested key in a visible compound field stays readable", () => {
+  const bodyJson = JSON.stringify({
+    account_id: "acct-SECRET-top",
+    meta: { account_id: "acct-nested-visible" },
+    rows: [{ account_id: "acct-array-visible" }],
+    subject: "Re: lunch",
+  });
+  const markup = render({
+    hiddenBodyFields: ["account_id"],
+    record: {
+      ...RECORD,
+      bodyJson,
+      fields: [
+        { name: "subject", state: "visible", type: "string", valueJson: '"Re: lunch"' },
+        { name: "meta", state: "visible", type: "object", valueJson: null },
+        { name: "rows", state: "visible", type: "array", valueJson: null },
+      ],
+    },
+  });
+  assert.doesNotMatch(markup, /acct-SECRET-top/, "the hidden top-level value appears nowhere");
+  assert.match(markup, /acct-nested-visible/, "the nested key in a visible compound field is shown");
+  assert.match(markup, /acct-array-visible/, "the key inside a visible array of records is shown");
+  // Raw JSON follows the same rule.
+  const raw = /<pre>([\s\S]*?)<\/pre>/.exec(markup)?.[1] ?? "";
+  assert.match(raw, /acct-nested-visible/);
+  assert.doesNotMatch(raw, /acct-SECRET-top/);
+});
+
+test("an array body or unreadable JSON shows no Raw JSON while a field is hidden, so no hidden value can leak", () => {
   const cases: Array<[string, string]> = [
     ["an array body", JSON.stringify([{ account_id: "acct-SECRET-arr", subject: "Re: lunch" }])],
-    ["a nested object", JSON.stringify({ meta: { account_id: "acct-SECRET-nest" }, subject: "Re: lunch" })],
-    ["an array inside an object", JSON.stringify({ rows: [{ account_id: "acct-SECRET-deep" }], subject: "Re: lunch" })],
     ["unreadable JSON", '{"account_id":"acct-SECRET-bad", "subject": '],
   ];
   for (const [label, bodyJson] of cases) {
@@ -216,6 +242,13 @@ test("a hidden field inside an array, a nested object or unreadable JSON appears
     });
     assert.doesNotMatch(markup, /acct-SECRET/, `${label}: no hidden value in the markup`);
   }
+});
+
+test("Raw JSON is labelled as normalized only when fields are hidden", () => {
+  const hidden = render({ hiddenBodyFields: ["account_id"], record: HIDDEN_RECORD });
+  assert.match(hidden, /Raw JSON \(normalized, hidden fields removed\)/);
+  const shown = render({ record: HIDDEN_RECORD });
+  assert.doesNotMatch(shown, /normalized/);
 });
 
 test("with nothing hidden, Raw JSON still shows the record text as it came", () => {
