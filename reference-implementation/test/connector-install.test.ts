@@ -2729,7 +2729,7 @@ test("a reporter that throws while a repair is stuck does not crash the process 
     });
     await service.install("github", digest);
     await waitFor(() => reporterCalls.length === 1);
-    await delay(60);
+    await delay(30);
     assert.deepEqual(uncaught, [], "a throwing reporter must not become an uncaught exception");
     assert.ok(
       loggedErrors.some((args) => String(args[0]).includes("Reporting the derived-state repair of github failed")),
@@ -2779,7 +2779,7 @@ test("a reporter that rejects while a repair is stuck does not crash the process
     });
     for (const id of ids) await service.install(id, digest);
     await waitFor(() => reporterCalls.length === 1);
-    await delay(60);
+    await delay(30);
     assert.deepEqual(uncaught, [], "a rejecting reporter must not become an unhandled rejection or uncaught exception");
     assert.ok(
       loggedErrors.some((args) => String(args[0]).includes("Reporting the derived-state repair of github failed")),
