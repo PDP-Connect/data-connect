@@ -1998,16 +1998,25 @@ export async function listConnectorSummaries(
 }
 
 /**
- * `refFetch` returns data only for a request the console admitted as the instance owner, so every row it returns was
- * read by the owner. Each row is marked with whether that reader owns the run it describes (`viewerOwnsRun`); the words
- * layer reads the mark, and a row without it reads the neutral words.
+ * `refFetch` returns data only for a request the console admitted as the instance owner. A row that already says whether
+ * the reader owns its run (`viewer_is_run_owner`, true or false) keeps what the server said: an explicit false is never
+ * overwritten. A row that says nothing gets the single-person fallback: the owner session owns the run, which is right only
+ * while one person starts and stops runs on the instance. The server does not yet send a per-run answer; deriving it from
+ * the signed-in viewer and the run's recorded actor belongs with the People work, before more than one person can contribute
+ * runs. The words layer reads the mark, and a row without it reads the neutral words.
  */
 function withViewerOwnership<T extends { data?: readonly object[] }>(page: T): T {
   if (!Array.isArray(page.data)) {
     return page;
   }
   const viewer = { isInstanceOwner: true };
-  return { ...page, data: page.data.map((row) => ({ ...row, viewer_is_run_owner: viewerOwnsRun(viewer) })) };
+  return {
+    ...page,
+    data: page.data.map((row) => {
+      const said = (row as { viewer_is_run_owner?: unknown }).viewer_is_run_owner;
+      return { ...row, viewer_is_run_owner: typeof said === "boolean" ? said : viewerOwnsRun(viewer) };
+    }),
+  };
 }
 
 /**

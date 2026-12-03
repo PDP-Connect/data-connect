@@ -88,6 +88,29 @@ test("listConnectorSummaries scopes a known route id without pagination paramete
   assert.deepEqual(result, { data: [{ id: "connection-a", viewer_is_run_owner: true }] });
 });
 
+test("listConnectorSummaries keeps a server's explicit viewer_is_run_owner, and marks only rows that say nothing", async (t) => {
+  const client = await loadRefClient();
+  const rows = [
+    { id: "says-false", viewer_is_run_owner: false },
+    { id: "says-true", viewer_is_run_owner: true },
+    { id: "says-nothing" },
+    { id: "says-junk", viewer_is_run_owner: "no" },
+  ];
+  t.mock.method(globalThis, "fetch", async () => Response.json({ data: rows }));
+
+  for (const result of [
+    await client.listConnectorSummaries({ connectionRouteId: "route-id" }),
+    await client.listConnectorSummaries({ limit: 10 }),
+  ]) {
+    const byId = new Map((result.data as unknown as { id: string; viewer_is_run_owner?: unknown }[]).map((row) => [row.id, row.viewer_is_run_owner]));
+    assert.equal(byId.get("says-false"), false, "an explicit false is not overwritten");
+    assert.equal(byId.get("says-true"), true);
+    // Single-person fallback: the owner session owns a run the server did not attribute.
+    assert.equal(byId.get("says-nothing"), true);
+    assert.equal(byId.get("says-junk"), true, "only a boolean counts as the server's answer");
+  }
+});
+
 test("listConnectionsByConnector binds the full connector-scoped response", async (t) => {
   const client = await loadRefClient();
   const rows = [{ connector_id: "fitbit", connector_instance_id: "instance-a" }];
