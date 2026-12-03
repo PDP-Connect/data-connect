@@ -3836,7 +3836,7 @@ async function persistManifestAndAdvanceGenerations(
             semanticBehind: semanticStreamsBehindBackend(meta.rows),
           });
           for (const stream of plan.searchStreams) {
-            await markSearchIndexDirtyPostgres(client, { connectorId, connectorInstanceId, stream }, markedAt);
+            await markSearchIndexDirtyPostgres(client, { connectorId, connectorInstanceId, stream }, markedAt, true);
           }
           for (const stream of plan.columnStreams) {
             await markRecordDerivedRepairPendingPostgres(client, { connectorId, connectorInstanceId, stream }, markedAt);
@@ -3919,7 +3919,7 @@ async function persistManifestAndAdvanceGenerations(
           semanticBehind: semanticStreamsBehindBackend(meta),
         });
         for (const stream of plan.searchStreams) {
-          markSearchIndexDirtySqlite({ connectorId, connectorInstanceId, stream }, markedAt);
+          markSearchIndexDirtySqlite({ connectorId, connectorInstanceId, stream }, markedAt, true);
         }
         for (const stream of plan.columnStreams) {
           markRecordDerivedRepairPendingSqlite({ connectorId, connectorInstanceId, stream }, markedAt);

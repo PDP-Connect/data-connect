@@ -224,7 +224,9 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/search-index-blocked-connectors.test.ts",
   // Reads progress and dirty rows it seeds itself, not schema bootstrap.
   "test/search-index-health-readout.test.ts",
+  "test/search-index-dirty-parked-list.postgres.test.ts",
   "test/search-index-lexical-resume.postgres.test.ts",
+  "test/search-lexical-catch-up-cost.postgres.test.ts",
   "test/search-index-reconcile-scope-isolation.postgres.test.ts",
   "test/search-index-repair-correctness.postgres.test.ts",
   // Lexical cleanup debt over seeded rows; does not observe schema bootstrap.
@@ -255,6 +257,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
  * inventory test for the fail-closed check.
  */
 export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
+  // Verifies dirty-mark behavior on a cold scratch database for both backend call paths.
+  "test/search-index-dirty-mark-behavior.postgres.test.ts",
   "test/absent-only-grant-expiry-postgres.test.ts",
   "test/backup-table-inventory-postgres.test.ts",
   "test/browser-surface-lease-store.test.ts",

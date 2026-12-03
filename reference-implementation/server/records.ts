@@ -2455,7 +2455,7 @@ async function ingestSqliteRecord(
     // has no independent future re-trigger if the scope receives no further
     // writes -- so the mark must be atomic with the write, not best-effort
     // after it. See server/stores/search-index-dirty-store.ts.
-    markSearchIndexDirtySqlite({ connectorId, connectorInstanceId, stream }, nowIso());
+    markSearchIndexDirtySqlite({ connectorId, connectorInstanceId, stream }, nowIso(), false);
     crashPoint("ingest:after-dirty-mark");
 
     const insertedChangeJsonBytes = byteLength(op === "delete" ? current?.record_json : recordJson);

@@ -3555,8 +3555,10 @@ async function bootstrapPostgresSchemaOnce({
         stream TEXT NOT NULL,
         fields_fingerprint TEXT NOT NULL,
         updated_at TEXT NOT NULL,
+        indexed_through_version BIGINT,
         PRIMARY KEY(connector_instance_id, stream)
       );
+      ALTER TABLE lexical_search_meta ADD COLUMN IF NOT EXISTS indexed_through_version BIGINT;
 
       CREATE TABLE IF NOT EXISTS semantic_search_blob (
         connector_id TEXT NOT NULL,
@@ -3836,6 +3838,7 @@ async function bootstrapPostgresSchemaOnce({
         connector_id TEXT NOT NULL,
         stream TEXT NOT NULL,
         dirty INTEGER NOT NULL DEFAULT 1,
+        needs_full_check INTEGER NOT NULL DEFAULT 0,
         marked_at TEXT NOT NULL,
         revision BIGINT NOT NULL DEFAULT 0,
         reconciled_at TEXT,
@@ -3868,6 +3871,12 @@ async function bootstrapPostgresSchemaOnce({
       ALTER TABLE search_index_dirty ADD COLUMN IF NOT EXISTS attempts INTEGER NOT NULL DEFAULT 0;
       ALTER TABLE search_index_dirty ADD COLUMN IF NOT EXISTS next_attempt_at TEXT;
       ALTER TABLE search_index_dirty ADD COLUMN IF NOT EXISTS revision BIGINT NOT NULL DEFAULT 0;
+      DO $$ BEGIN
+        IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'search_index_dirty' AND column_name = 'needs_full_check') THEN
+          ALTER TABLE search_index_dirty ADD COLUMN needs_full_check INTEGER NOT NULL DEFAULT 0;
+          UPDATE search_index_dirty SET needs_full_check = 1 WHERE dirty <> 0;
+        END IF;
+      END $$;
       -- Before the operator-park flag existed nothing could park a scope on
       -- purpose, so every delay from before it is an automatic failure backoff.
       -- Every eligibility query reads operator_parked = 0, so a row left NULL
@@ -7557,17 +7566,18 @@ async function enqueuePostgresLocalDeviceProjectionRepair(
     // `stores/search-index-dirty-store.ts`: that module imports THIS one, and
     // `postgres-storage.ts` is a leaf on purpose so schema bootstrap cannot
     // be made to depend on store initialization order. The statement is a
-    // verbatim copy of `markSearchIndexDirtyPostgres`, including the
-    // in-statement `revision` increment that the reconcile clear CAS's on;
+    // equivalent to `markSearchIndexDirtyPostgres` with a full check,
+    // including the in-statement `revision` increment the reconcile clear CAS's on;
     // `postgres-boot-migration-resume.test.ts` asserts the two stay
     // equivalent, so a drift in either shows up as a test failure rather
     // than a silently un-reconciled scope.
     await client.query(
-      `INSERT INTO search_index_dirty(connector_instance_id, connector_id, stream, dirty, marked_at, revision, operator_parked)
-       VALUES ($1, $2, $3, 1, $4, 1, 0)
+      `INSERT INTO search_index_dirty(connector_instance_id, connector_id, stream, dirty, marked_at, revision, operator_parked, needs_full_check)
+       VALUES ($1, $2, $3, 1, $4, 1, 0, 1)
        ON CONFLICT(connector_instance_id, stream) DO UPDATE SET
          connector_id = excluded.connector_id,
          dirty = 1,
+         needs_full_check = 1,
          marked_at = excluded.marked_at,
          attempts = CASE WHEN search_index_dirty.operator_parked = 0 THEN 0 ELSE search_index_dirty.attempts END,
          next_attempt_at = CASE WHEN search_index_dirty.operator_parked = 0 THEN NULL ELSE search_index_dirty.next_attempt_at END,
