@@ -128,11 +128,11 @@ const RED_BUDGET = { conflict: 0, known_red: 242, needs_decision: 0 };
  * with a reviewer's change to both numbers.
  */
 const SETTLED_BUDGET = {
-	claimed_not_tested: 28,
+	claimed_not_tested: 14,
 
-	green_guard: 63,
+	green_guard: 79,
 	not_applicable: 119,
-	refused: 134,
+	refused: 132,
 };
 
 /**
@@ -141,7 +141,7 @@ const SETTLED_BUDGET = {
  * this number; a new route cannot start as pending without a reviewer raising it.
  */
 
-const READ_AUTHORITY_BUDGET = { function: 101, "pending:S2": 86, "pending:S3": 58 };
+const READ_AUTHORITY_BUDGET = { function: 101, "pending:S2": 88, "pending:S3": 58 };
 
 
 let world: PeopleWorld;

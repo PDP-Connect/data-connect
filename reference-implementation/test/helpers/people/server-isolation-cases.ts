@@ -21,6 +21,7 @@ import { createPeopleStore } from "../../../server/stores/people-store.ts";
 import { getDefaultConnectorObservationStore } from "../../../server/stores/connector-observation-store.ts";
 import { createConsentChallengeStore } from "../../../server/stores/consent-challenge-store.ts";
 import { createOwnerShowOnTodayStore } from "../../../server/stores/owner-show-on-today-store.ts";
+import { createSchedulerStore } from "../../../server/stores/scheduler-store.ts";
 import { type ActorRequest, type ActorResponse, actAs, credentialActor, personActor, sendActorRequest } from "./actors.ts";
 import { containsTarget, normalizeReply, sameRefusal, unknownTarget } from "./server-isolation.ts";
 import {
@@ -158,6 +159,7 @@ async function targets(world: PeopleWorld, personId: PersonId, template: string,
   const p = world.people[personId];
   const client = actAs(world, personActor(world, personId));
   const ids: Record<string, string> = {
+    appClientId: p.app.clientId,
     connectionId: p.connectionId,
     connectorId: p.connectorId,
     connectorInstanceId: p.connectionId,
@@ -220,6 +222,31 @@ async function targets(world: PeopleWorld, personId: PersonId, template: string,
     const bearer = actAs(world, credentialActor(personId, p.subject, "owner_token"));
     const paused = await bearer.rs(`/v1/owner/connectors/${encodeURIComponent(p.connectorId)}/pause`, { method: "POST" });
     assert.equal(paused.status, 200, "resume control must start with this person's connection paused");
+  }
+  if (template === "/v1/owner/connectors/:connectorId/schedule/resume" && personId === "B") {
+    await createSchedulerStore().setScheduleEnabled(p.connectionId, false, new Date().toISOString());
+  }
+  if (template.startsWith("/_ref/app-history")) {
+    const historyFixtureKey = template.replace(/[^A-Za-z0-9]/g, "_");
+    await emitSpineEvent({
+      actor_type: "client",
+      client_id: p.app.clientId,
+      data: {
+        query_shape: "search",
+        record_count: 1,
+        records_sample: [{ connection_id: p.connectionId, record_id: `history-record-${personId}`, stream: "messages" }],
+        requested_connection_id: p.connectionId,
+      },
+      event_id: `people-isolation-app-history-${historyFixtureKey}-${personId}`,
+      event_type: "disclosure.served",
+      grant_id: p.app.grantId,
+      occurred_at: "2026-12-03T00:00:00.000Z",
+      source_id: p.connectionId,
+      source_kind: "connector",
+      subject_id: p.subject,
+      stream_id: "messages",
+      trace_id: `people-isolation-app-history-trace-${historyFixtureKey}-${personId}`,
+    });
   }
   if (template === "/device" || template.startsWith("/device/")) {
     const pending = await client.as("/oauth/device_authorization", {
@@ -453,6 +480,13 @@ function request(
   if (template === "/_ref/dataset/size") {
     query.set("grain", "connection");
   }
+  if (template === "/_ref/app-history" || template === "/_ref/app-history/last-read") {
+    query.set("first", "2020-01-01");
+    query.set("last", "2099-01-01");
+  }
+  if (template === "/_ref/app-history/records") {
+    query.set("grant_ids", value("grantId"));
+  }
   if (template === "/_ref/connectors") {
     query.set("limit", "10");
   }
@@ -478,6 +512,20 @@ function request(
   }
   if (template.includes("/state") && method === "PUT") {
     body = { state: { cursor: "isolation" } };
+  }
+  if (template === "/_ref/app-access/remove") {
+    body = {
+      client_ids: [ids.appClientId],
+      source: {
+        kind: "connector",
+        id: p.connectorId,
+        connector_id: p.connectorId,
+        connection_id: select(p.connectionId),
+      },
+    };
+  }
+  if (template === "/oauth/owner_bearer") {
+    body = { client_id: "dataconnect-console" };
   }
   // This backend registers a synthetic target without launching a browser.
   if (template === "/_ref/dev/playground/session") {
@@ -753,6 +801,16 @@ async function proveOwnerConnectorActionIsScoped(
   );
 }
 
+async function proveOwnerScheduleActionIsScoped(template: string, world: PeopleWorld): Promise<void> {
+  if (template !== "/v1/owner/connectors/:connectorId/schedule/pause" &&
+      template !== "/v1/owner/connectors/:connectorId/schedule/resume") return;
+  const store = createSchedulerStore();
+  const owner = await store.getSchedule(world.people.A.connectionId);
+  const caller = await store.getSchedule(world.people.B.connectionId);
+  assert.equal(owner?.enabled, true, `${template}: B's action must leave A's schedule enabled`);
+  assert.equal(caller?.enabled, template.endsWith("/resume"), `${template}: action must change only B's schedule`);
+}
+
 export async function runIsolationRow(
   world: PeopleWorld,
   key: string,
@@ -833,6 +891,10 @@ export async function runIsolationRow(
   // For requests without a selector, scan one response for B's seeded data.
   const absent = absentRequest ? await send(absentRequest) : null;
   const foreign = await send(foreignRequest);
+  if (process.env.PEOPLE_ISOLATION_DEBUG && key === "RS POST /v1/owner/connectors/:connectorId/run") {
+    console.log("GROUP6_RUN_RESPONSE", JSON.stringify(foreign.body));
+  }
+  await proveOwnerScheduleActionIsScoped(template, world);
   if (key === "RS POST /v1/owner/show-on-today") {
     const preferences = createOwnerShowOnTodayStore();
     const ownerPreferences = await preferences.listHidden(world.people.A.subject);

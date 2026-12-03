@@ -47,8 +47,11 @@ const serverKeys = Object.keys(manifest.entries)
   .sort();
 const ownerBearerPersonRoutes = new Set(
   Object.entries(manifest.entries)
-    .filter(([key, entry]) => key.startsWith("RS ") && (entry as { class?: string; result?: string }).class === "person" &&
-      (entry as { class?: string; result?: string }).result === "claimed_not_tested")
+    .filter(([key, entry]) => {
+      const route = entry as { class?: string; evidence?: string; result?: string };
+      return key.startsWith("RS ") && route.class === "person" &&
+        (route.result === "claimed_not_tested" || (route.result === "green_guard" && route.evidence === "isolation"));
+    })
     .map(([key]) => key),
 );
 interface ExpectedFinding {
@@ -350,7 +353,7 @@ test("every server manifest entry has a person-isolation outcome and red can onl
   assert.ok(Object.values(allowedUnproven).every((reason) => reason.trim()), "every unproven control needs a reason");
   const findings = [...expectedRows, ...expectedGreenRows];
   assert.ok(findings.every(({ evidence, kind }) => evidence.trim() && (kind === "content" || kind === "existence")));
-  assert.equal(findings.length, 65, "keep every reviewed finding for this backend");
+  assert.equal(findings.length, 80, "keep every reviewed finding for this backend");
   assert.equal(new Set(findings.map(({ key }) => key)).size, findings.length, "no duplicate findings");
   const rows: IsolationRow[] = [];
   for (const key of serverKeys) {

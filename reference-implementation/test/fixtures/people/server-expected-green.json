@@ -11,9 +11,34 @@
       "evidence": "A receives an ownership refusal for B's client and a missing-client reply for an unknown client."
     },
     {
+      "key": "AS DELETE /_ref/web-push/subscriptions",
+      "kind": "existence",
+      "evidence": "A's delete of an endpoint that only B registered removes nothing of B's."
+    },
+    {
       "key": "AS DELETE /oauth/register/:clientId",
       "kind": "existence",
       "evidence": "Deleting B's registered client and deleting an unknown client receive distinguishable replies."
+    },
+    {
+      "key": "AS GET /_ref/app-access",
+      "kind": "content",
+      "evidence": "A's list holds none of B's seeded apps."
+    },
+    {
+      "key": "AS GET /_ref/app-history",
+      "kind": "content",
+      "evidence": "A sees its own seeded app data; B’s exact grant or source identifiers are absent from A’s response."
+    },
+    {
+      "key": "AS GET /_ref/app-history/last-read",
+      "kind": "content",
+      "evidence": "A sees its own seeded app data; B’s exact grant or source identifiers are absent from A’s response."
+    },
+    {
+      "key": "AS GET /_ref/app-history/records",
+      "kind": "content",
+      "evidence": "A sees its own seeded app data; B’s exact grant or source identifiers are absent from A’s response."
     },
     {
       "key": "AS GET /_ref/approvals",
@@ -31,14 +56,34 @@
       "evidence": "The client metadata document list includes the document seeded for B."
     },
     {
+      "key": "AS GET /_ref/clients",
+      "kind": "content",
+      "evidence": "A's list holds none of B's seeded clients."
+    },
+    {
       "key": "AS GET /_ref/clients/:clientId/tokens",
       "kind": "existence",
       "evidence": "A receives 403 for B's client and 404 for an unknown client. A's seeded issued token appears in A's control."
     },
     {
+      "key": "AS GET /_ref/connections",
+      "kind": "content",
+      "evidence": "A's list holds none of B's connections."
+    },
+    {
       "key": "AS GET /_ref/connections/:connectorInstanceId/setup-status",
       "kind": "existence",
       "evidence": "A receives an owner-mismatch response for B's connection and not-found for an unknown connection."
+    },
+    {
+      "key": "AS GET /_ref/connector-instances",
+      "kind": "content",
+      "evidence": "A's list holds none of B's connections."
+    },
+    {
+      "key": "AS GET /_ref/connectors",
+      "kind": "content",
+      "evidence": "A's list holds none of B's connections."
     },
     {
       "key": "AS GET /_ref/dataset/size",
@@ -69,6 +114,11 @@
       "key": "AS GET /_ref/explore/records/buckets",
       "kind": "existence",
       "evidence": "B's connection yields one record in the seeded time bucket. The unknown connection yields none."
+    },
+    {
+      "key": "AS GET /_ref/fleet-health",
+      "kind": "content",
+      "evidence": "A's verdict names none of B's sources."
     },
     {
       "key": "AS GET /_ref/grant-packages",
@@ -136,6 +186,11 @@
       "evidence": "A can read B's trace and its seeded events."
     },
     {
+      "key": "AS GET /_ref/web-push/subscriptions",
+      "kind": "content",
+      "evidence": "A's list holds none of B's seeded subscriptions."
+    },
+    {
       "key": "AS GET /consent",
       "kind": "content",
       "evidence": "The owner mismatch names B's connection. An unknown request URI only renders an expired request."
@@ -154,6 +209,11 @@
       "key": "AS PATCH /oauth/register/:clientId",
       "kind": "existence",
       "evidence": "A receives 403 for B's client and 404 for an unknown client when submitting the same valid rename."
+    },
+    {
+      "key": "AS POST /_ref/app-access/remove",
+      "kind": "content",
+      "evidence": "A sees its own seeded app data; B’s exact grant or source identifiers are absent from A’s response."
     },
     {
       "key": "AS POST /_ref/connections/:connectorInstanceId/acknowledge-loss",
@@ -319,6 +379,21 @@
       "key": "RS POST /v1/owner/show-on-today",
       "kind": "content",
       "evidence": "The caller's owner bearer returns their seeded data and omits the other person's private markers."
+    },
+    {
+      "key": "RS POST /v1/owner/connectors/:connectorId/schedule/pause",
+      "kind": "content",
+      "evidence": "B's bearer pauses B's schedule while A's schedule remains enabled."
+    },
+    {
+      "key": "RS POST /v1/owner/connectors/:connectorId/schedule/resume",
+      "kind": "content",
+      "evidence": "B's bearer resumes B's schedule while A's schedule remains enabled."
+    },
+    {
+      "key": "AS POST /oauth/owner_bearer",
+      "kind": "content",
+      "evidence": "A sees its own seeded app data; B’s exact grant or source identifiers are absent from A’s response."
     }
   ],
   "sqlite": [

@@ -49,9 +49,13 @@
 		"AS DELETE /_ref/web-push/subscriptions": {
 			"class": "person",
 			"evidence": "replayed",
-			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "claimed_not_tested",
+			"reason": "Acts for the signed-in person only. The isolation suite proves it with seeded data for both people: A's request returns A's data and none of B's, on SQLite and PostgreSQL. Red-proof: giving the handler B's subject turns the row red.",
+			"result": "green_guard",
 			"status": 200,
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			},
 			"readAuthority": "pending:S2"
 		},
 		"AS DELETE /admin/runs/:runId/interactions/:interactionId/streaming-target": {
@@ -111,30 +115,46 @@
 		"AS GET /_ref/app-access": {
 			"class": "person",
 			"evidence": "read",
-			"reason": "Lists only the caller's own apps: the route reads listAppAccess(getOwnerSubjectId(req)) (index.ts mountRefAppAccess).",
-			"result": "claimed_not_tested",
+			"reason": "Acts for the signed-in person only. The isolation suite proves it with seeded data for both people: A's request returns A's data and none of B's, on SQLite and PostgreSQL. Red-proof: giving the handler B's subject turns the row red.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			},
 			"readAuthority": "pending:S2"
 		},
 		"AS GET /_ref/app-history": {
 			"class": "person",
-			"evidence": "read",
-			"reason": "Reads the caller's own history: the route keys on getOwnerSubjectId (test/ref-app-history.test.ts, 'recent app reads use the signed-in subject').",
-			"result": "claimed_not_tested",
-			"readAuthority": "pending:S2"
+			"evidence": "isolation",
+			"reason": "The isolation fixture seeds A and B with distinct app history and grants. A sees its own seeded data, while B’s data and unknown selectors remain absent.",
+			"result": "green_guard",
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			}
 		},
 		"AS GET /_ref/app-history/last-read": {
 			"class": "person",
-			"evidence": "read",
-			"reason": "Reads the caller's own history: the route keys on getOwnerSubjectId (test/ref-app-history.test.ts, 'recent app reads use the signed-in subject').",
-			"result": "claimed_not_tested",
-			"readAuthority": "pending:S2"
+			"evidence": "isolation",
+			"reason": "The isolation fixture seeds A and B with distinct app history and grants. A sees its own seeded data, while B’s data and unknown selectors remain absent.",
+			"result": "green_guard",
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			}
 		},
 		"AS GET /_ref/app-history/records": {
 			"class": "person",
-			"evidence": "read",
-			"reason": "Reads the caller's own history: the route keys on getOwnerSubjectId (test/ref-app-history.test.ts, 'recent app reads use the signed-in subject').",
-			"result": "claimed_not_tested",
-			"readAuthority": "pending:S2"
+			"evidence": "isolation",
+			"reason": "The isolation fixture seeds A and B with distinct app history and grants. A sees its own seeded data, while B’s data and unknown selectors remain absent.",
+			"result": "green_guard",
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			}
 		},
 		"AS GET /_ref/approvals": {
 			"class": "person",
@@ -175,8 +195,12 @@
 		"AS GET /_ref/clients": {
 			"class": "person",
 			"evidence": "read",
-			"reason": "Lists owner-issued clients for the caller's subject (listOwnerIssuedClients(subjectId), ref-admin.ts:433-438). The world has none for A, so it is read, not replayed.",
-			"result": "claimed_not_tested",
+			"reason": "Acts for the signed-in person only. The isolation suite proves it with seeded data for both people: A's request returns A's data and none of B's, on SQLite and PostgreSQL. Red-proof: giving the handler B's subject turns the row red.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			},
 			"readAuthority": "pending:S2"
 		},
 		"AS GET /_ref/clients/:clientId/tokens": {
@@ -194,8 +218,12 @@
 		"AS GET /_ref/connections": {
 			"class": "person",
 			"evidence": "replayed",
-			"reason": "The list test shows each person's own connections and no other person's connection id, but does not request a foreign connection and assert refusal.",
-			"result": "claimed_not_tested",
+			"reason": "Acts for the signed-in person only. The isolation suite proves it with seeded data for both people: A's request returns A's data and none of B's, on SQLite and PostgreSQL. Red-proof: giving the handler B's subject turns the row red.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			},
 			"readAuthority": "function"
 		},
 		"AS GET /_ref/connections/:connectorInstanceId": {
@@ -228,8 +256,12 @@
 		"AS GET /_ref/connector-instances": {
 			"class": "person",
 			"evidence": "replayed",
-			"reason": "The list test shows each person's own connections and no other person's connection id, but does not request a foreign connection and assert refusal.",
-			"result": "claimed_not_tested",
+			"reason": "Acts for the signed-in person only. The isolation suite proves it with seeded data for both people: A's request returns A's data and none of B's, on SQLite and PostgreSQL. Red-proof: giving the handler B's subject turns the row red.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			},
 			"readAuthority": "function"
 		},
 		"AS GET /_ref/connector-instances/:connectorInstanceId": {
@@ -249,8 +281,12 @@
 		"AS GET /_ref/connectors": {
 			"class": "person",
 			"evidence": "replayed",
-			"reason": "The list test shows each person's own connectors and no other person's connection id, but does not request a foreign connection and assert refusal.",
-			"result": "claimed_not_tested",
+			"reason": "Acts for the signed-in person only. The isolation suite proves it with seeded data for both people: A's request returns A's data and none of B's, on SQLite and PostgreSQL. Red-proof: giving the handler B's subject turns the row red.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			},
 			"readAuthority": "function"
 		},
 		"AS GET /_ref/connectors/:connectorId": {
@@ -415,9 +451,13 @@
 		"AS GET /_ref/fleet-health": {
 			"class": "person",
 			"evidence": "replayed",
-			"reason": "The verdict is built from the caller's own sources and answers B with none of A's (probed). The one server-wide input is the runtime state, which names no source and gives no count.",
-			"result": "claimed_not_tested",
+			"reason": "Acts for the signed-in person only. The isolation suite proves it with seeded data for both people: A's request returns A's data and none of B's, on SQLite and PostgreSQL. Red-proof: giving the handler B's subject turns the row red.",
+			"result": "green_guard",
 			"status": 200,
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			},
 			"readAuthority": "function"
 		},
 		"AS GET /_ref/grant-packages": {
@@ -659,9 +699,13 @@
 		"AS GET /_ref/web-push/subscriptions": {
 			"class": "person",
 			"evidence": "replayed",
-			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "claimed_not_tested",
+			"reason": "Acts for the signed-in person only. The isolation suite proves it with seeded data for both people: A's request returns A's data and none of B's, on SQLite and PostgreSQL. Red-proof: giving the handler B's subject turns the row red.",
+			"result": "green_guard",
 			"status": 200,
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			},
 			"readAuthority": "pending:S2"
 		},
 		"AS GET /connectors/:connectorId": {
@@ -850,10 +894,14 @@
 		},
 		"AS POST /_ref/app-access/remove": {
 			"class": "person",
-			"evidence": "read",
-			"reason": "Removes an app's access under the caller's own subject (getOwnerSubjectId), so it never reaches another person's grants.",
-			"result": "claimed_not_tested",
-			"readAuthority": "pending:S2"
+			"evidence": "isolation",
+			"reason": "The isolation fixture seeds A and B with distinct app history and grants. A sees its own seeded data, while B’s data and unknown selectors remain absent.",
+			"result": "green_guard",
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			}
 		},
 		"AS POST /_ref/cimd-client-documents": {
 			"class": "person",
@@ -1444,10 +1492,14 @@
 		},
 		"AS POST /oauth/owner_bearer": {
 			"class": "person",
-			"evidence": "read",
-			"reason": "Mints a bearer for the signed-in person only: the subject comes from ownDataOwner(req) behind requireReadAuthority (as-device-ui.ts).",
-			"result": "claimed_not_tested",
-			"readAuthority": "function"
+			"evidence": "isolation",
+			"reason": "The isolation fixture seeds A and B with distinct app history and grants. A sees its own seeded data, while B’s data and unknown selectors remain absent.",
+			"result": "green_guard",
+			"readAuthority": "function",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			}
 		},
 		"AS POST /oauth/par": {
 			"evidence": "read",
@@ -1570,9 +1622,13 @@
 		},
 		"AS POST /owner/people/leave": {
 			"class": "person",
-			"evidence": "test",
-			"result": "claimed_not_tested",
-			"reason": "Deletes the current signed-in person. Concurrent self-deletion and the last-admin refusal are tested in people-lifecycle.test.ts.",
+			"evidence": "isolation",
+			"reason": "Removes the signed-in person only: a member's leave signs out that member, leaves the admin and another member signed in, and the only admin is refused (409).",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-claimed-routes.test.ts",
+				"name": "a member leaving removes only that member: the admin and another member stay signed in, and the only admin is refused"
+			},
 			"readAuthority": "pending:S3"
 		},
 		"AS POST /owner/recover": {
@@ -2360,17 +2416,31 @@
 		"RS POST /v1/owner/connectors/:connectorId/run": {
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 404
+			"status": 409
 		},
 		"RS POST /v1/owner/connectors/:connectorId/schedule/pause": {
-			"evidence": "replayed",
-			"result": "refused",
-			"status": 404
+			"class": "person",
+			"evidence": "isolation",
+			"reason": "The bearer-scoped connector selector changes only the signed-in person's schedule; the test checks A's schedule stays enabled while B's changes.",
+			"result": "green_guard",
+			"status": 200,
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			}
 		},
 		"RS POST /v1/owner/connectors/:connectorId/schedule/resume": {
-			"evidence": "replayed",
-			"result": "refused",
-			"status": 404
+			"class": "person",
+			"evidence": "isolation",
+			"reason": "The bearer-scoped connector selector changes only the signed-in person's schedule; the test checks A's schedule stays enabled while B's changes.",
+			"result": "green_guard",
+			"status": 200,
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			}
 		},
 		"RS POST /v1/owner/reachability/drafts": {
 			"class": "admin",
