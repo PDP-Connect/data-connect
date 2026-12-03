@@ -372,11 +372,15 @@ export interface RefConnectorRunSummary {
   first_at: string;
   known_gaps?: unknown[];
   last_at: string;
+  /** Records the server saved before the run ended; a floor for a run that stopped. */
+  records_accepted?: number;
   records_emitted?: number | null;
   reported_records_emitted?: number | null;
   run_id: string;
   started_at: string;
   status: string;
+  /** What started the run: manual, scheduled, retry or webhook. */
+  trigger_kind?: string;
   yield_counts_present?: boolean;
 }
 

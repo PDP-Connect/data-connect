@@ -1736,20 +1736,11 @@ function RecentRunsSection({ recentRuns }: { recentRuns: RunSummary[] }) {
           key={r.run_id}
           label="sync"
           name={syncOutcome(r)}
-          second={syncOutcome(r) === "Failed" ? syncFailureSentence(r.failure_reason) ?? undefined : undefined}
           time={sourceTimeLabel(r.first_at) ?? "Time unavailable"}
         />
       ))}
     </RowGroup>
   );
-}
-
-function syncFailureSentence(reason: string | null): string | null {
-  if (reason === "assistance_timed_out") return "The sign-in was not finished. Start again when you are ready.";
-  if (reason === "local collector outbox has dead-lettered rows") return "The computer that holds this data could not send some records.";
-  if (reason === "provider_unavailable") return "The service could not be reached.";
-  if (reason === "credential_invalid" || reason === "credentials_invalid") return "Sign in again to keep syncing.";
-  return null;
 }
 
 function isRunningSync(sync: RunSummary): boolean {

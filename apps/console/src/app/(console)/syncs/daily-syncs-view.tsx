@@ -9,7 +9,7 @@ import { ListPage } from "../components/page-kinds.tsx";
 import { EmptyRows, Row, RowGroup } from "../components/row.tsx";
 import { StateMark } from "../components/state-mark.tsx";
 import Link from "next/link";
-import { resolveSyncCause } from "../lib/sync-cause.ts";
+import { busySyncListLine, resolveSyncCause, startedByPerson } from "../lib/sync-cause.ts";
 import { AppendHistory, type HistoryPageChunk } from "../history/append-history.tsx";
 import { HistoryFilters } from "../history/history-filters.tsx";
 import { personDay } from "../history/day-cut.ts";
@@ -23,13 +23,18 @@ export function syncCause(cause: string | null, name: string): string | null {
   const result = resolveSyncCause({reason:cause},name);
   return result.known ? result.sentence : null;
 }
-export function syncDaySentence(row: CurrentSyncDay, name: string, missingNames: string[] = []): string {
+export function syncDaySentence(row: CurrentSyncDay, name: string, missingNames: string[] = [], retryArmed = false): string {
   const currentPart = row.currentState ? ` · ${row.currentState}` : "";
   const knownMissing=[...new Set(missingNames.filter(candidate=>candidate!=="records"))];
   const missing = row.missing?.length ? ` · ${knownMissing.length ? knownMissing.join(", ") : "Some records"} didn't come` : "";
   if (!row.ran) { return `Not checked · could not start ${row.could_not_start.toLocaleString("en-US")} time${row.could_not_start===1?"":"s"}${currentPart}`; }
   if (row.last_outcome === "failed") {
     const resolved = resolveSyncCause(row.evidence ?? {reason:row.cause},name);
+    if (resolved.busy) {
+      // The current line would repeat the busy words, so only another kind of current state is added.
+      const busyCurrent = row.currentState && !row.currentState.startsWith("Now: This sync ") ? currentPart : "";
+      return `${busySyncListLine(retryArmed && !startedByPerson(row.last_trigger))}${row.could_not_start ? ` · ${row.could_not_start.toLocaleString("en-US")} could not start` : ""}${missing}${busyCurrent}`;
+    }
     const cause = resolved.sentence;
     // "Now" must not repeat the cause, nor send a step that is the person's to the maintainers.
     // When "Now" starts with the same words as the cause, the line says them once.
@@ -75,7 +80,7 @@ export function SyncHistoryDays({rows,sources,offset,demo,onlyProblems=false,exp
       {collapsed ? <p className="rr-g-second">{fine.length.toLocaleString("en-US")} data source{fine.length===1?"":"s"} checked, no problems</p> : null}
       {shown.map(row=>{
         const source=sources.find(candidate=>candidate.id===row.connection_id);
-        const sentence=syncDaySentence(row,source?.serviceName ?? name(row),row.missing?.map(item=>historyKindName(sources,row.connection_id,item.stream)));
+        const sentence=syncDaySentence(row,source?.serviceName ?? name(row),row.missing?.map(item=>historyKindName(sources,row.connection_id,item.stream)),source?.retryArmed===true);
         const action=currentActionShown(row) && source?.currentAnswer?.action ? <Link className={buttonClass({ tone: "outlined" })} href={`/sources/${encodeURIComponent(row.connection_id)}`}>{historyActionLabel(source?.currentAnswer?.action?.label ?? "")}</Link> : null;
         return <Row
           href={historyHref("/syncs/day",{}, {connection_id:row.connection_id,day,...(demo?{demo:"history-day",fixture:demo}:{})})}

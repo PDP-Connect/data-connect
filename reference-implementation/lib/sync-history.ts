@@ -9,7 +9,7 @@ export interface SyncDay {
   day: string; connection_id: string; connector_id: string;
   ran: number; finished: number; failed: number; stopped: number; interrupted: number;
   could_not_start: number; records: number; last_at: string | null;
-  last_outcome: SyncOutcome | null; manual: number; cause: string | null;
+  last_outcome: SyncOutcome | null; last_trigger?: string | null; manual: number; cause: string | null;
   evidence?: SyncEvidence; missing?: SyncMissing[];
 }
 export interface SyncEntry {
@@ -87,6 +87,7 @@ export async function readSyncHistory(input: SyncHistoryInput, backend: HistoryB
     SUM(CASE WHEN ${ran} THEN records_emitted ELSE 0 END) AS records,
     MAX(CASE WHEN latest=1 THEN ${time} END) AS last_at,
     MAX(CASE WHEN latest=1 THEN ${outcome} END) AS last_outcome,
+    MAX(CASE WHEN latest=1 THEN trigger_kind END) AS last_trigger,
     SUM(CASE WHEN ${ran} AND trigger_kind='manual' THEN 1 ELSE 0 END) AS manual,
     MAX(CASE WHEN latest=1 AND status='failed' THEN coalesce(failure_reason,terminal_reason,error) END) AS cause,
     MAX(CASE WHEN latest=1 THEN error END) AS raw_error,

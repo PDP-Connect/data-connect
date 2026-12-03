@@ -23,7 +23,6 @@ test("same failed-sync evidence gives every current surface the history cause an
     ["session_expired","Northwind asked for a new sign-in.","Sign in again"],
     ["auth_failed","Northwind didn't accept the sign-in.","Sign in again"],
     ["assistance_timed_out","The sign-in wasn't finished.","Try again"],
-    ["ingest_endpoint_saturated","DataConnect could not save the copies because its storage was busy.",null],
     ["surface_start_failed","DataConnect could not start its browser.",null],
     ["rate_limited","Northwind asked DataConnect to slow down.",null],
     ["auth_blocked","Northwind didn't let DataConnect sign in.","Sign in again"],

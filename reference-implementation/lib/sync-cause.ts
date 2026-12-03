@@ -7,7 +7,39 @@ export const RETRY_AFTER_FAILURE_LABEL = "Try again";
 const REJECTED_SIGN_IN = /\b(auth_failed|invalid_credentials|authentication_failed|login_failed|credential_rejected|credential_invalid|credentials_invalid|stored_credential_rejected)\b/;
 
 export interface SyncCauseEvidence { reason?: string | null; error?: string | null; connector_error?: unknown }
-export interface SyncCause { sentence: string; action: "Sign in again" | "Try again" | null; known: boolean; needsPerson: boolean; /** The service itself did not answer (retryable). Not a fault in DataConnect's program. */ unavailable?: boolean; /** The service refused the saved credential. */ credentialRejected?: boolean; /** The service asked DataConnect to slow down: waiting is the remedy, not another try now. */ slowDown?: boolean }
+export interface SyncCause { /** The sync stopped because the server was busy saving other data. Its words depend on who started it and what was copied: see busySyncSentence. */ busy?: true; sentence: string; action: "Sign in again" | "Try again" | null; known: boolean; needsPerson: boolean; /** The service itself did not answer (retryable). Not a fault in DataConnect's program. */ unavailable?: boolean; /** The service refused the saved credential. */ credentialRejected?: boolean; /** The service asked DataConnect to slow down: waiting is the remedy, not another try now. */ slowDown?: boolean }
+/** Said after a failure when the next scheduled check will run the sync again. One wording for every page. */
+export const TRY_AGAIN_AT_NEXT_CHECK = "DataConnect will try again at the next check.";
+
+export interface BusySyncFacts {
+  /** Records the server saved before the sync stopped, when known. */
+  copied: number | null;
+  /** A scheduled check will run again by itself. A sync the person started does not. */
+  retryByItself: boolean;
+}
+
+/** A sync that stopped because DataConnect was busy saving other data. It names no update, no other person and no other person's source. */
+export function busySyncSentence({ copied, retryByItself }: BusySyncFacts): string {
+  const head = `This sync ${retryByItself ? "paused" : "stopped"} because DataConnect was busy saving other data.`;
+  const saved = copied !== null && copied > 0 ? `Copied at least ${copied.toLocaleString("en-US")} record${copied === 1 ? "" : "s"}.` : null;
+  return [head, saved, retryByItself ? TRY_AGAIN_AT_NEXT_CHECK : null].filter((part) => part !== null).join(" ");
+}
+
+/** The button after a busy sync the person started. */
+export function busySyncAgainLabel(copied: number | null): string {
+  return copied !== null && copied > 0 ? "Sync again to copy the rest." : "Sync again";
+}
+
+/** The one-line form for a list of syncs. */
+export function busySyncListLine(retryByItself: boolean): string {
+  return `${retryByItself ? "Paused" : "Stopped"}: DataConnect was busy.`;
+}
+
+/** A sync the person pressed. Every other trigger, and an unknown one, is the schedule's. */
+export function startedByPerson(trigger: string | null | undefined): boolean {
+  return trigger === "manual";
+}
+
 export function unknownSyncStop(_name: string): string {
   return "The last sync stopped and DataConnect doesn’t know why. Your records are kept.";
 }
@@ -33,7 +65,7 @@ export function resolveSyncCause(evidence: SyncCauseEvidence, name: string): Syn
   if (/\b(?:rate_limited|upstream_pressure)\b/.test(text)) return { sentence: `${name} asked DataConnect to slow down.`, action: null, known: true, needsPerson: false, slowDown: true };
   if (/\bstatic_secret_credential_unavailable\b/.test(text)) return { sentence: `DataConnect could not find the saved sign-in details for ${name}.`, action: "Sign in again", known: true, needsPerson: true };
   if (/\b(?:surface_start_failed|headed_browser_unavailable)\b|browsertype\.launch/.test(text)) return { sentence: "DataConnect could not start its browser.", action: null, known: true, needsPerson: false };
-  if (/\bingest_endpoint_saturated\b/.test(text)) return { sentence: "DataConnect could not save the copies because its storage was busy.", action: null, known: true, needsPerson: false };
+  if (/\bingest_endpoint_saturated\b/.test(text)) return { busy: true, sentence: busySyncSentence({ copied: null, retryByItself: false }), action: null, known: true, needsPerson: false };
   if (/\bingest_http_error\b/.test(text)) return { sentence: "DataConnect could not save the copies because its storage refused them.", action: null, known: true, needsPerson: false };
   if (/\bconnector_protocol_violation\b/.test(text)) return { sentence: `DataConnect could not use the copy from ${name}.`, action: null, known: true, needsPerson: false };
   if (/\b(?:econnrefused|econnreset|enotfound|eai_again|etimedout)\b/.test(text)) return { sentence: `DataConnect could not reach everything it needed to sync ${name}.`, action: null, known: true, needsPerson: false };

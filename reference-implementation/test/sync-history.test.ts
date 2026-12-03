@@ -15,7 +15,7 @@ async function fixture(write: Write) {
     VALUES ('now','other_account','mail','{}','running','2026-11-25T03:00:00.000Z')`,[]);
   for (const [id, status, time, trigger, records] of [
     ["one", "succeeded", "2026-11-24T23:30:00.000Z", "manual", 14],
-    ["two", "failed", "2026-11-25T01:00:00.000Z", null, 2],
+    ["two", "failed", "2026-11-25T01:00:00.000Z", "scheduled", 2],
     ["three", "skipped", "2026-11-25T02:00:00.000Z", null, 0],
     ["four", "surface_failed", "2026-11-25T02:30:00.000Z", null, 0],
     ["five", "cancelled", "2026-11-23T23:00:00.000Z", null, 3],
@@ -40,7 +40,7 @@ async function check(backend: "sqlite" | "postgres") {
     evidence: undefined, missing: undefined,
     day: "2026-11-25", connection_id: "mail_account", connector_id: "mail", ran: 2,
     finished: 1, failed: 1, stopped: 0, interrupted: 0, could_not_start: 2, records: 16,
-    last_at: "2026-11-25T01:00:00.000Z", last_outcome: "failed", manual: 1, cause: "auth_failed",
+    last_at: "2026-11-25T01:00:00.000Z", last_outcome: "failed", last_trigger: "scheduled", manual: 1, cause: "auth_failed",
   });
   assert.deepEqual(east.data[0]?.missing, [{stream:"messages",retryable:true}]);
   assert.equal((east.data[0]?.evidence?.connector_error as {code?:string} | undefined)?.code, "session_expired");

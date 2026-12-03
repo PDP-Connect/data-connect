@@ -4,12 +4,12 @@
 import { recordCountLabel } from "./record-count-label.ts";
 import { substituteCommandTemplate } from "../../../lib/pdpp-cli-command.ts";
 import { keptSecretWord, savedSecretNoun, savedSecretUpdateLabel } from "./saved-secret-words.ts";
-import { EMPTY_FIRST_SYNC_CHECK, RETRY_AFTER_FAILURE_LABEL, resolveSyncCause, unknownSyncStop, type SyncCause } from "./sync-cause.ts";
+import { busySyncAgainLabel, busySyncSentence, EMPTY_FIRST_SYNC_CHECK, RETRY_AFTER_FAILURE_LABEL, resolveSyncCause, startedByPerson, TRY_AGAIN_AT_NEXT_CHECK, unknownSyncStop, type SyncCause } from "./sync-cause.ts";
 import { formatSourceRowSchedule, isScheduled, lastSuccessfulSync, sourceHasSynced } from "./schedule-words.ts";
 import { personDay } from "../history/day-cut.ts";
 import { formatLocalTime } from "../settings/plain-text.ts";
 import { formatConnectorKeyForDisplay, formatRelative, stripConnectorPackageSuffix } from "@pdpp/display";
-import type { RefConnectorSummary, RefRequiredAction } from "./ref-client.ts";
+import type { RefConnectorRunSummary, RefConnectorSummary, RefRequiredAction } from "./ref-client.ts";
 import type { StreamManifestEntry } from "@pdpp/display";
 import { sourceRecordLabel, sourceRecordLabelInSentence } from "./source-record-label.ts";
 import { summarizeOutboxStallRemediation } from "./connection-evidence.ts";
@@ -414,6 +414,24 @@ function retryingStatus(source: RefConnectorSummary, options: SourceStatusOption
   return { row: 12, words, tone: "plain", action: null, sentence: { text: sentence, slot: null }, problem: true };
 }
 
+/** A schedule that will run the source again by itself: on, automatic, and not waiting on the person. */
+export function scheduleArmed(source: RefConnectorSummary): boolean {
+  const { schedule } = source;
+  return schedule?.enabled === true && schedule.effective_mode === "automatic" && !schedule.human_attention_needed && !schedule.ineligibility_reason;
+}
+
+/**
+ * The last sync stopped because DataConnect was busy saving other data. What the person can expect depends on
+ * who started it: a scheduled check runs again by itself, a sync the person pressed does not.
+ */
+function busyRunAnswer(source: RefConnectorSummary, run: RefConnectorRunSummary): MatchedStatus {
+  const copied = run.records_accepted ?? null;
+  const retryByItself = scheduleArmed(source) && !startedByPerson(run.trigger_kind);
+  const sentence = busySyncSentence({ copied, retryByItself });
+  const syncAgain = retryByItself || !canStartSync(source) ? null : action("sync_now", busySyncAgainLabel(copied), false);
+  return { row: retryByItself ? 12 : 16, words: sentence, tone: "plain", action: syncAgain, sentence: { text: sentence, slot: null }, problem: true };
+}
+
 function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptions, name: string, any = false): MatchedStatus | null {
   const run = source.last_run;
   if (!run) {
@@ -428,6 +446,9 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
   const cause = failed
     ? resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, name)
     : resolveSyncCause({ connector_error: gaps }, name);
+  if (failed && cause.busy) {
+    return busyRunAnswer(source, run);
+  }
   if (failed && !cause.known) {
     const schedule = source.schedule;
     const next = schedule?.scheduler_backoff?.next_run_at ?? schedule?.next_due_at;
@@ -435,7 +456,7 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
     const needsOwner = source.source_work === "needs_owner";
     // The third failed scheduled check: the schedule is still armed, so the row says what happened
     // instead of promising another check. With no successful sync there is no time to name.
-    const armed = schedule?.enabled === true && schedule.effective_mode === "automatic" && !schedule.human_attention_needed && !schedule.ineligibility_reason;
+    const armed = scheduleArmed(source);
     const thirdFailure = armed && (source.scheduled_failure_streak ?? 0) >= 3;
     const lastSynced = lastSuccessfulSync(source);
     const synced = lastSynced !== null && !Number.isNaN(Date.parse(lastSynced));
@@ -443,7 +464,7 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
       ? `${name} has not synced since ${formatLocalTime(lastSynced, { now: options.now.getTime() })}. The last 3 checks did not finish.`
       : thirdFailure
         ? `${name} has not synced yet. The last 3 checks did not finish.`
-        : `${cause.sentence}${scheduled ? " DataConnect will try again at the next check." : ""}`;
+        : `${cause.sentence}${scheduled ? ` ${TRY_AGAIN_AT_NEXT_CHECK}` : ""}`;
     return { needsOwner, row: 16, words: sentence, tone: "plain", action: canStartSync(source) ? action("sync_now", RETRY_AFTER_FAILURE_LABEL, needsOwner) : null, sentence: { text: sentence, slot: null }, problem: true };
   }
   if (!(failed && any || cause.needsPerson || cause.unavailable)) {

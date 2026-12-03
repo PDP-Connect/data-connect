@@ -11,11 +11,19 @@ import {
 } from "../history/day-cut.ts"
 import { sourceName, type HistorySource } from "../history/source-names.ts"
 import type { SyncEntry } from "../lib/ref-client.ts"
-import { copiedRecords, resolveSyncCause } from "../lib/sync-cause.ts"
+import { busySyncListLine, copiedRecords, resolveSyncCause, startedByPerson } from "../lib/sync-cause.ts"
 type FoldedSyncs = {
   first: SyncEntry
   checked: number
   couldNotStart: number
+}
+
+/** What a failed sync's row says. A sync stopped by a busy server says so in one line, and whether it comes back by itself. */
+function failedRunLine(row: SyncEntry, source: HistorySource | undefined, name: string): string {
+  const cause = resolveSyncCause(row.evidence ?? { reason: row.cause }, source?.serviceName ?? name)
+  return cause.busy
+    ? busySyncListLine(source?.retryArmed === true && !startedByPerson(row.trigger))
+    : cause.sentence
 }
 
 export function HistoryRuns({
@@ -59,10 +67,7 @@ export function HistoryRuns({
       row.outcome === "finished"
         ? copiedRecords(row.records).replace(/^c/, "C")
         : row.outcome === "failed"
-          ? resolveSyncCause(
-              row.evidence ?? { reason: row.cause },
-              source?.serviceName ?? name
-            ).sentence
+          ? failedRunLine(row, source, name)
           : {
               stopped: "Stopped",
               interrupted: "Interrupted",

@@ -12,7 +12,7 @@ import { SyncHistoryDays } from "../daily-syncs-view.tsx";
 import { historyKindName, historySourceDetailHref, type HistorySource } from "../../history/source-names.ts";
 import type { SyncDay, SyncEntry } from "../../lib/ref-client.ts";
 import { clockLabel, sentenceDayLabel, historyHref } from "../../history/day-cut.ts";
-import { resolveSyncCause } from "../../lib/sync-cause.ts";
+import { busySyncSentence, resolveSyncCause, startedByPerson } from "../../lib/sync-cause.ts";
 import { runCountPhrase } from "../[runId]/one-sync-model.ts";
 function syncEntryResult(row:SyncEntry): string {
   return row.outcome === "finished" || row.records > 0 ? ` · ${runCountPhrase(row.outcome,row.records)}` : "";
@@ -28,7 +28,10 @@ export function SyncDayRows({name,day,offset,rows,demo,fixture,sources=[]}:{name
     const source=sources.find(candidate=>candidate.id===row.connection_id);
     const now=source?.currentState && !nowShown.has(`${row.connection_id}:${source.currentState}`) ? source.currentState : null;
     if(now) { nowShown.add(`${row.connection_id}:${now}`); }
-    const cause=row.outcome === "failed" ? resolveSyncCause(row.evidence ?? {reason:row.cause},source?.serviceName ?? name).sentence : null;
+    const resolved=row.outcome === "failed" ? resolveSyncCause(row.evidence ?? {reason:row.cause},source?.serviceName ?? name) : null;
+    // A sync stopped by a busy server says whether it comes back by itself; it did not fail on its own account.
+    const paused=Boolean(resolved?.busy) && source?.retryArmed === true && !startedByPerson(row.trigger);
+    const cause=resolved ? (resolved.busy ? busySyncSentence({copied:null,retryByItself:paused}) : resolved.sentence) : null;
     const more=[
       row.outcome === "could_not_start" ? "DataConnect could not start this sync." : null,
       now,
@@ -39,7 +42,7 @@ export function SyncDayRows({name,day,offset,rows,demo,fixture,sources=[]}:{name
       href={row.id ? historyHref(`/syncs/${encodeURIComponent(row.id)}`,{}, { day, connection_id: row.connection_id, ...(demo ? { demo: "history-sync",fixture } : {}) }) : undefined}
       key={row.history_id}
       label="sync"
-      name={`${labels[row.outcome]}${syncEntryResult(row)}`}
+      name={`${resolved?.busy ? (paused ? "Paused" : "Stopped") : labels[row.outcome]}${syncEntryResult(row)}`}
       second={cause ? <StateMark tone="attention">{cause}</StateMark> : undefined}
       time={clockLabel(row.at,offset)}
     >

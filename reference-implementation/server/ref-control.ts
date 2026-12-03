@@ -633,6 +633,14 @@ export interface ConnectorRunSummary {
     readonly collectionScope: unknown;
     readonly streams: unknown;
   } | null;
+  /**
+   * Records the server saved (committed) before the run ended: the terminal
+   * event's `records_accepted`. Unlike `records_emitted`, which counts records
+   * the connector handed over (some may still sit unsent in the runtime when a
+   * run fails), this is a floor of what a person's data now holds. Absent for a
+   * run whose terminal event carried no such count.
+   */
+  readonly records_accepted?: number;
   readonly records_emitted?: number | null;
   /**
    * Whether this run was dispatched `recovery_only` (drains pending detail
@@ -667,6 +675,8 @@ export interface ConnectorRunSummary {
   readonly started_at: string;
   readonly status: string;
   readonly terminal_reason: string | null;
+  /** What started the run (`manual`, `scheduled`, `retry`, `webhook`), from the terminal event. Absent for runs recorded before it was kept. */
+  readonly trigger_kind?: string;
   readonly yield_counts_present?: boolean;
 }
 
@@ -1617,7 +1627,7 @@ function projectConnectorRunError(value: Record<string, unknown> | null | undefi
  *                                  active lease)
  *   terminal row                -> stored status, unchanged
  */
-function productRunHistoryToConnectorRunSummary(
+export function productRunHistoryToConnectorRunSummary(
   history: ProductRunHistoryRecord | null,
   activeRun: ActiveRunRecord | null
 ): ConnectorRunSummary | null {
@@ -1652,6 +1662,9 @@ function productRunHistoryToConnectorRunSummary(
     first_at: history.startedAt,
     known_gaps: terminalKnownGaps.length > 0 ? terminalKnownGaps : [...history.knownGaps],
     last_at: isActiveRunSummaryStatus(status) ? history.startedAt : history.completedAt,
+    ...(typeof facts?.records_accepted === "number" && Number.isFinite(facts.records_accepted)
+      ? { records_accepted: facts.records_accepted }
+      : {}),
     records_emitted: yieldCounts.recordsEmitted,
     recovery_only: facts?.recovery_only === true,
     reported_records_emitted: yieldCounts.reportedRecordsEmitted,
@@ -1660,6 +1673,7 @@ function productRunHistoryToConnectorRunSummary(
     started_at: history.startedAt,
     status,
     terminal_reason: orphaned ? "orphaned_started_run" : history.terminalReason ?? null,
+    ...(typeof facts?.trigger_kind === "string" ? { trigger_kind: facts.trigger_kind } : {}),
     yield_counts_present: yieldCounts.present,
   };
 }
