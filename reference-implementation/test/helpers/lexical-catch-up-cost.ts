@@ -77,6 +77,11 @@ export async function ingestOne(key: string, subject: string, op: "delete" | "up
   );
 }
 
+/** The index the fixture records must produce: one `subject` row per record `k{index}`, built independently of the index. */
+export function expectedIndexDump(keys: Iterable<number>): string[] {
+  return [...keys].map((index) => `k${index}|subject|subject ${index}`).sort();
+}
+
 export async function dirtyScope() {
   const scope = (await listDirtySearchIndexScopes(10)).find(
     (candidate) => candidate.connectorInstanceId === INSTANCE_ID && candidate.stream === "items"
@@ -145,6 +150,8 @@ export interface LexicalCatchUpBackend {
   hitsFor(recordKeys: readonly string[]): Promise<number>;
   indexedRows(): Promise<number>;
   markFullCheck(): Promise<void>;
+  /** Every index row of the fixture instance as "record_key|field|text", sorted: the whole index, not a count. */
+  indexDump(): Promise<string[]>;
   /** Index text stored for one record key (all fields). */
   indexedText(recordKey: string): Promise<string[]>;
   /** Distinct indexed fields of the fixture instance with their row counts. */
@@ -164,7 +171,7 @@ export interface LexicalCatchUpBackend {
 }
 
 export function defineLexicalCatchUpCostTests(backend: LexicalCatchUpBackend): void {
-  const { hitsFor, indexedFieldCounts, indexedRows, indexedText, markFullCheck, removeRecordsWithoutTombstone, renameIndexedKey, savedPosition, setSavedPosition, tieVersions, withStorage } = backend;
+  const { hitsFor, indexDump, indexedFieldCounts, indexedRows, indexedText, markFullCheck, removeRecordsWithoutTombstone, renameIndexedKey, savedPosition, setSavedPosition, tieVersions, withStorage } = backend;
 
   test("a full check repairs old drift even when new records arrive", { concurrency: false, timeout: 120_000 }, async () => {
     await withStorage(async () => {
@@ -342,6 +349,11 @@ export function defineLexicalCatchUpCostTests(backend: LexicalCatchUpBackend): v
       await tieVersions(0, 7);
       assert.equal((await reconcileCounting()).outcome, "converged");
       assert.equal(await indexedRows(), total, "every row of the tied group is indexed, not only the first page");
+      assert.deepEqual(
+        await indexDump(),
+        expectedIndexDump(Array.from({ length: total }, (_, index) => index)),
+        "every record has exactly its own key, field and text, not just the right count"
+      );
     });
   });
 
@@ -368,7 +380,51 @@ export function defineLexicalCatchUpCostTests(backend: LexicalCatchUpBackend): v
       const rerun = await reconcileCounting(undefined, scope);
       assert.equal(rerun.outcome, "converged");
       assert.equal(await indexedRows(), 10 + added, "the rerun reads the rest of the group");
+      assert.deepEqual(
+        await indexDump(),
+        expectedIndexDump(Array.from({ length: 10 + added }, (_, index) => index)),
+        "the whole index equals the one built independently from the records"
+      );
       assert.equal(await savedPosition(), 5000);
+    });
+  });
+
+  // A page that is exactly PAGE rows ends a pass only once the next read proves nothing is left. Until then the saved
+  // position stays one version below it (the last version may continue on the next page); the proof must save it, or
+  // the next pass replays the tail for nothing and the saved position disagrees with a finished index.
+  test("a catch-up whose last page is exactly one page of rows sharing one version saves the position at that version", {
+    concurrency: false,
+    timeout: 120_000,
+  }, async () => {
+    await withStorage(async () => {
+      await ingest(0, 10);
+      assert.equal((await lexicalPass()).pages, 1);
+      const positionBefore = (await savedPosition()) ?? 0;
+      await ingest(10, 10 + PAGE);
+      await tieVersions(positionBefore, 5000);
+      const first = await lexicalPass();
+      assert.equal(first.pages, 1, "one full page, then an empty read that proves the end");
+      assert.equal(await savedPosition(), 5000, "the proven end of the tied group is saved");
+      const second = await lexicalPass();
+      assert.equal(second.pages, 0, "the next pass has nothing to read");
+      assert.deepEqual(await indexDump(), expectedIndexDump(Array.from({ length: 10 + PAGE }, (_, index) => index)));
+    });
+  });
+
+  test("a catch-up whose last page is exactly one page of distinct versions saves the position at its last version", {
+    concurrency: false,
+    timeout: 120_000,
+  }, async () => {
+    await withStorage(async () => {
+      await ingest(0, 10);
+      await lexicalPass();
+      await ingest(10, 10 + PAGE);
+      const first = await lexicalPass();
+      assert.equal(first.pages, 1);
+      const newest = 10 + PAGE;
+      assert.equal(await savedPosition(), newest, "no version is left unread, so none is left unsaved");
+      assert.equal((await lexicalPass()).pages, 0, "the next pass does not replay the last row");
+      assert.deepEqual(await indexDump(), expectedIndexDump(Array.from({ length: newest }, (_, index) => index)));
     });
   });
 
