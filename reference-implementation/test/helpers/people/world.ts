@@ -57,6 +57,7 @@ import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "../../fixtures/demo-clients.
 import { closeTestServer, type TestServer } from "../close-test-server.ts";
 import { dedicatedPostgresTestUrl } from "../dedicated-postgres-test-url.ts";
 import { readShippedManifests } from "../shipped-manifests.ts";
+import { configuredPostgresTestUrl } from "../postgres-test-urls.ts";
 
 export type PersonId = "A" | "B";
 
@@ -545,6 +546,8 @@ async function seedPerson(
 }
 
 export interface PeopleWorldOptions {
+	/** A private database for this world; defaults to the admitted PostgreSQL test database, if any. */
+	readonly databaseUrl?: string;
 	readonly autostartStore?: NonNullable<Parameters<typeof startServer>[0]>["autostartStore"];
 	readonly appConfigStore?: NonNullable<Parameters<typeof startServer>[0]>["appConfigStore"];
 	readonly reachability?: NonNullable<Parameters<typeof startServer>[0]>["reachability"];
@@ -626,8 +629,8 @@ export async function startPeopleWorld(
 export async function startPeopleWorld(
 	options: PeopleWorldOptions = {},
 ): Promise<PeopleWorld | SoloOwnerWorld> {
-	const postgresUrl = dedicatedPostgresTestUrl(
-		process.env.PDPP_TEST_POSTGRES_URL,
+	const postgresUrl = options.databaseUrl ?? dedicatedPostgresTestUrl(
+		configuredPostgresTestUrl,
 	);
 	if (postgresUrl) {
 		await initPostgresStorage({
@@ -653,6 +656,11 @@ export async function startPeopleWorld(
 		await setOwnerPassword(createOwnerPasswordVerifierStore(), OWNER_PASSWORD);
 		if (!postgresUrl) closeDb();
 	}
+	// With no console origin the authorize route renders the server's own picker
+	// and starts no hand-off. A world has a console, so a person's approval
+	// starts the challenge the console would read.
+	const referenceOrigin = process.env.PDPP_REFERENCE_ORIGIN;
+	process.env.PDPP_REFERENCE_ORIGIN = "http://console.people.invalid";
 	const credentialKey = process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY;
 	if (options.credentialCaptureTest) {
 		process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY = "throwaway-people-capture-fixture";
@@ -692,6 +700,8 @@ export async function startPeopleWorld(
 	const rsUrl = `http://localhost:${server.rsPort}`;
 	const close = async () => {
 		await closeTestServer(server);
+		if (referenceOrigin === undefined) delete process.env.PDPP_REFERENCE_ORIGIN;
+		else process.env.PDPP_REFERENCE_ORIGIN = referenceOrigin;
 		if (options.credentialCaptureTest) {
 			if (credentialKey === undefined) {
 				delete process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY;

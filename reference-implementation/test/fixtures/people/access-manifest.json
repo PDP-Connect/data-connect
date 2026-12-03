@@ -91,10 +91,50 @@
 			"reason": "Public or protocol endpoint: the caller proves itself with a protocol credential or nothing, not a person's session.",
 			"result": "not_applicable"
 		},
+		"AS GET /__pdpp/fonts/InterVariable-Italic.d6f1f6a172d9e588.ttf": {
+			"class": "public",
+			"evidence": "read",
+			"reason": "A static font file; it holds no person's data.",
+			"result": "not_applicable"
+		},
+		"AS GET /__pdpp/fonts/InterVariable.4989b125924991b9.ttf": {
+			"class": "public",
+			"evidence": "read",
+			"reason": "A static font file; it holds no person's data.",
+			"result": "not_applicable"
+		},
 		"AS GET /__pdpp/hosted-ui.css": {
 			"evidence": "read",
 			"reason": "Public or protocol endpoint: the caller proves itself with a protocol credential or nothing, not a person's session.",
 			"result": "not_applicable"
+		},
+		"AS GET /_ref/app-access": {
+			"class": "person",
+			"evidence": "read",
+			"reason": "Lists only the caller's own apps: the route reads listAppAccess(getOwnerSubjectId(req)) (index.ts mountRefAppAccess).",
+			"result": "claimed_not_tested",
+			"readAuthority": "pending:S2"
+		},
+		"AS GET /_ref/app-history": {
+			"class": "person",
+			"evidence": "read",
+			"reason": "Reads the caller's own history: the route keys on getOwnerSubjectId (test/ref-app-history.test.ts, 'recent app reads use the signed-in subject').",
+			"result": "claimed_not_tested",
+			"readAuthority": "pending:S2"
+		},
+		"AS GET /_ref/app-history/last-read": {
+			"class": "person",
+			"evidence": "read",
+			"reason": "Reads the caller's own history: the route keys on getOwnerSubjectId (test/ref-app-history.test.ts, 'recent app reads use the signed-in subject').",
+			"result": "claimed_not_tested",
+			"readAuthority": "pending:S2"
+		},
+		"AS GET /_ref/app-history/records": {
+			"class": "person",
+			"evidence": "read",
+			"reason": "Reads the caller's own history: the route keys on getOwnerSubjectId (test/ref-app-history.test.ts, 'recent app reads use the signed-in subject').",
+			"result": "claimed_not_tested",
+			"readAuthority": "pending:S2"
 		},
 		"AS GET /_ref/approvals": {
 			"class": "person",
@@ -113,6 +153,14 @@
 			"result": "refused",
 			"status": 404,
 			"readAuthority": "function"
+		},
+		"AS GET /_ref/approvals/:approvalId/outcome": {
+			"class": "person",
+			"evidence": "read",
+			"note": "getConsentRequestOutcome(approvalId) takes no subject, so any signed-in person can read another's outcome by id (cause 2).",
+			"result": "known_red",
+			"slice": "S2",
+			"readAuthority": "pending:S2"
 		},
 		"AS GET /_ref/cimd-client-documents": {
 			"class": "person",
@@ -191,6 +239,13 @@
 			"status": 404,
 			"class": "person",
 			"readAuthority": "function"
+		},
+		"AS GET /_ref/connector-manifests": {
+			"class": "person",
+			"evidence": "read",
+			"reason": "Returns the registered connector manifests: install-wide registry content, no person's data.",
+			"result": "not_applicable",
+			"readAuthority": "pending:S2"
 		},
 		"AS GET /_ref/connectors": {
 			"class": "person",
@@ -414,7 +469,10 @@
 			"reason": "The caller can access only a run owned by their person; foreign and unknown runs are refused.",
 			"result": "green_guard",
 			"readAuthority": "function",
-			"test": { "file": "test/people-risks.test.ts", "name": "pending run interactions are available only to their owner" }
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "pending run interactions are available only to their owner"
+			}
 		},
 		"AS GET /_ref/inbox/:runId.json": {
 			"class": "person",
@@ -422,7 +480,10 @@
 			"reason": "The caller can access only a run owned by their person; foreign and unknown runs are refused.",
 			"result": "green_guard",
 			"readAuthority": "function",
-			"test": { "file": "test/people-risks.test.ts", "name": "pending run interactions are available only to their owner" }
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "pending run interactions are available only to their owner"
+			}
 		},
 		"AS GET /_ref/manual-upload/artifacts/:artifactId": {
 			"class": "person",
@@ -553,6 +614,14 @@
 			},
 			"readAuthority": "function"
 		},
+		"AS GET /_ref/sync-history": {
+			"class": "person",
+			"evidence": "read",
+			"note": "Sync history is filtered by nobody: mountRefSyncHistory takes no subject (cause 1 in the routes report).",
+			"result": "known_red",
+			"slice": "S2",
+			"readAuthority": "pending:S2"
+		},
 		"AS GET /_ref/traces": {
 			"class": "person",
 			"evidence": "isolation",
@@ -638,6 +707,13 @@
 			"slice": "S2",
 			"readAuthority": "pending:S2"
 		},
+		"AS GET /oauth/authorize/mcp-package": {
+			"evidence": "read",
+			"note": "Reads req.ownerAuth with a default-owner fallback (as-authorize.ts). Read, not probed.",
+			"result": "known_red",
+			"slice": "S2",
+			"readAuthority": "pending:S2"
+		},
 		"AS GET /oauth/client-metadata/:id": {
 			"class": "person",
 			"evidence": "isolation",
@@ -704,6 +780,12 @@
 			"status": 200,
 			"readAuthority": "pending:S2"
 		},
+		"AS GET /setup": {
+			"class": "public",
+			"evidence": "read",
+			"reason": "Claims an unclaimed server with the one-time setup token printed to the host's log; mounted only while no password exists (server/owner-setup.ts:52).",
+			"result": "not_applicable"
+		},
 		"AS OPTIONS /neko": {
 			"evidence": "read",
 			"reason": "Capability URL or host-browser channel: authority is the unguessable token its maker holds (actor: credential maker), not a person's session.",
@@ -741,6 +823,13 @@
 			"result": "refused",
 			"status": 404,
 			"readAuthority": "function"
+		},
+		"AS POST /_ref/app-access/remove": {
+			"class": "person",
+			"evidence": "read",
+			"reason": "Removes an app's access under the caller's own subject (getOwnerSubjectId), so it never reaches another person's grants.",
+			"result": "claimed_not_tested",
+			"readAuthority": "pending:S2"
 		},
 		"AS POST /_ref/cimd-client-documents": {
 			"class": "person",
@@ -874,6 +963,13 @@
 			"result": "claimed_not_tested",
 			"readAuthority": "pending:S2"
 		},
+		"AS POST /_ref/connectors/:connectorId/manual-upload-set": {
+			"class": "person",
+			"evidence": "read",
+			"reason": "Acts under the caller's own subject: it creates or starts B's own thing, never A's (handler keys on getOwnerSubjectId).",
+			"result": "claimed_not_tested",
+			"readAuthority": "pending:S2"
+		},
 		"AS POST /_ref/connectors/:connectorId/manual-upload-staged-artifact": {
 			"class": "person",
 			"evidence": "read",
@@ -986,6 +1082,14 @@
 			"result": "refused",
 			"status": 404
 		},
+		"AS POST /_ref/device-exporters/:deviceId/revoke/unused": {
+			"class": "person",
+			"evidence": "read",
+			"note": "Same handler as revoke: B gets 404 for A's device (ref-device-exporters.ts revoke(true) compares owner).",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "pending:S2"
+		},
 		"AS POST /_ref/device-exporters/:deviceId/self-revoke": {
 			"evidence": "replayed",
 			"result": "refused",
@@ -1051,7 +1155,10 @@
 			"reason": "The caller can access only a run owned by their person; foreign and unknown runs are refused.",
 			"result": "green_guard",
 			"readAuthority": "function",
-			"test": { "file": "test/people-risks.test.ts", "name": "pending run interactions are available only to their owner" }
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "pending run interactions are available only to their owner"
+			}
 		},
 		"AS POST /_ref/inbox/:runId/respond": {
 			"class": "person",
@@ -1059,7 +1166,10 @@
 			"reason": "The caller can access only a run owned by their person; foreign and unknown runs are refused.",
 			"result": "green_guard",
 			"readAuthority": "function",
-			"test": { "file": "test/people-risks.test.ts", "name": "pending run interactions are available only to their owner" }
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "pending run interactions are available only to their owner"
+			}
 		},
 		"AS POST /_ref/owner-live/sessions": {
 			"class": "person",
@@ -1105,7 +1215,10 @@
 			"reason": "The caller can access only a run owned by their person; foreign and unknown runs are refused.",
 			"result": "green_guard",
 			"readAuthority": "function",
-			"test": { "file": "test/people-risks.test.ts", "name": "pending run interactions are available only to their owner" }
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "pending run interactions are available only to their owner"
+			}
 		},
 		"AS POST /_ref/runs/:runId/run-interaction-stream": {
 			"class": "person",
@@ -1121,7 +1234,10 @@
 			"reason": "The caller can access only a run owned by their person; foreign and unknown runs are refused.",
 			"result": "green_guard",
 			"readAuthority": "function",
-			"test": { "file": "test/people-risks.test.ts", "name": "pending run interactions are available only to their owner" }
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "pending run interactions are available only to their owner"
+			}
 		},
 		"AS POST /_ref/web-push/subscriptions": {
 			"class": "person",
@@ -1270,10 +1386,24 @@
 			"slice": "S2",
 			"readAuthority": "pending:S2"
 		},
+		"AS POST /oauth/authorize/mcp-package/confirm": {
+			"evidence": "read",
+			"note": "Reads req.ownerAuth with a default-owner fallback (as-authorize.ts). Read, not probed.",
+			"result": "known_red",
+			"slice": "S2",
+			"readAuthority": "pending:S2"
+		},
 		"AS POST /oauth/device_authorization": {
 			"evidence": "read",
 			"reason": "Public or protocol endpoint: the caller proves itself with a protocol credential or nothing, not a person's session.",
 			"result": "not_applicable"
+		},
+		"AS POST /oauth/owner_bearer": {
+			"class": "person",
+			"evidence": "read",
+			"reason": "Mints a bearer for the signed-in person only: the subject comes from ownDataOwner(req) behind requireReadAuthority (as-device-ui.ts).",
+			"result": "claimed_not_tested",
+			"readAuthority": "function"
 		},
 		"AS POST /oauth/par": {
 			"evidence": "read",
@@ -1423,6 +1553,12 @@
 			"result": "claimed_not_tested",
 			"readAuthority": "pending:S2"
 		},
+		"AS POST /setup": {
+			"class": "public",
+			"evidence": "read",
+			"reason": "Claims an unclaimed server with the one-time setup token printed to the host's log; mounted only while no password exists (server/owner-setup.ts:52).",
+			"result": "not_applicable"
+		},
 		"AS PUT /_ref/connections/:connectorInstanceId/schedule": {
 			"evidence": "replayed",
 			"result": "refused",
@@ -1526,6 +1662,18 @@
 		"RS GET /.well-known/oauth-protected-resource/mcp": {
 			"evidence": "read",
 			"reason": "Public or protocol endpoint: the caller proves itself with a protocol credential or nothing, not a person's session.",
+			"result": "not_applicable"
+		},
+		"RS GET /__pdpp/fonts/InterVariable-Italic.d6f1f6a172d9e588.ttf": {
+			"class": "public",
+			"evidence": "read",
+			"reason": "A static font file; it holds no person's data.",
+			"result": "not_applicable"
+		},
+		"RS GET /__pdpp/fonts/InterVariable.4989b125924991b9.ttf": {
+			"class": "public",
+			"evidence": "read",
+			"reason": "A static font file; it holds no person's data.",
 			"result": "not_applicable"
 		},
 		"RS GET /__pdpp/hosted-ui.css": {
@@ -1775,6 +1923,13 @@
 			"slice": "S3",
 			"readAuthority": "pending:S3"
 		},
+		"RS GET /v1/owner/show-on-today": {
+			"class": "person",
+			"evidence": "read",
+			"reason": "Reads the caller's own Home choices: the table is keyed by owner_subject_id, taken from the caller's token.",
+			"result": "claimed_not_tested",
+			"readAuthority": "pending:S2"
+		},
 		"RS GET /v1/schema": {
 			"class": "person",
 			"evidence": "replayed",
@@ -1981,6 +2136,13 @@
 			"readAuthority": "pending:S2"
 		},
 		"RS POST /v1/owner/connector-install/install": {
+			"class": "person",
+			"evidence": "read",
+			"reason": "Any signed-in person may use it: it installs a connector from the signed catalog only (server/connector-install/index.ts), and a person who is not an admin only the catalog's current version (an admin may pick an older one), adds or refreshes an option for the whole install, and touches no person's data. Guarded by the caller's own session and CSRF pair (requireInstallPerson, server/index.ts); an unsigned caller is refused (test/people-connector-install-person.test.ts).",
+			"result": "not_applicable",
+			"readAuthority": "pending:S3"
+		},
+		"RS POST /v1/owner/connector-install/install-for-add": {
 			"class": "person",
 			"evidence": "read",
 			"reason": "Any signed-in person may use it: it installs a connector from the signed catalog only (server/connector-install/index.ts), and a person who is not an admin only the catalog's current version (an admin may pick an older one), adds or refreshes an option for the whole install, and touches no person's data. Guarded by the caller's own session and CSRF pair (requireInstallPerson, server/index.ts); an unsigned caller is refused (test/people-connector-install-person.test.ts).",
@@ -2294,6 +2456,13 @@
 			"slice": "S3",
 			"readAuthority": "pending:S3"
 		},
+		"RS POST /v1/owner/show-on-today": {
+			"class": "person",
+			"evidence": "read",
+			"reason": "Writes the caller's own Home choice: the table is keyed by owner_subject_id, taken from the caller's token.",
+			"result": "claimed_not_tested",
+			"readAuthority": "pending:S2"
+		},
 		"RS PUT /v1/owner/connections/:connectionId/collection-scope": {
 			"class": "person",
 			"evidence": "replayed",
@@ -2306,6 +2475,18 @@
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403
+		},
+		"console action (console)/audit/day/load-more-reads.tsx#loadMoreReads": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/audit/load-earlier-activity.tsx#loadEarlierActivity": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
 		},
 		"console action (console)/connect/actions.ts#createCimdClientIdentityAction": {
 			"result": "known_red",
@@ -2331,6 +2512,12 @@
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
 			"evidence": "read: import graph"
 		},
+		"console action (console)/connect/status/[connectionId]/page.tsx#retryAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
 		"console action (console)/deployment/actions.ts#rebuildDatasetSummaryAction": {
 			"result": "known_red",
 			"slice": "S2",
@@ -2341,30 +2528,6 @@
 			"result": "known_red",
 			"slice": "S2",
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
-		},
-		"console action (console)/deployment/tokens/actions.ts#approveOwnerTokenFlowAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Token-reveal flow store is a process-wide map with no owner check (P7 test); also reads through the shared owner bearer (P1 test).",
-			"evidence": "read: import graph"
-		},
-		"console action (console)/deployment/tokens/actions.ts#denyOwnerTokenFlowAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Token-reveal flow store is a process-wide map with no owner check (P7 test); also reads through the shared owner bearer (P1 test).",
-			"evidence": "read: import graph"
-		},
-		"console action (console)/deployment/tokens/actions.ts#exchangeOwnerTokenFlowAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Token-reveal flow store is a process-wide map with no owner check (P7 test); also reads through the shared owner bearer (P1 test).",
-			"evidence": "read: import graph"
-		},
-		"console action (console)/deployment/tokens/actions.ts#introspectOwnerTokenFlowAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Token-reveal flow store is a process-wide map with no owner check (P7 test); also reads through the shared owner bearer (P1 test).",
 			"evidence": "read: import graph"
 		},
 		"console action (console)/deployment/tokens/actions.ts#issueOwnerTokenAction": {
@@ -2391,12 +2554,6 @@
 			"note": "Token-reveal flow store is a process-wide map with no owner check (P7 test); also reads through the shared owner bearer (P1 test).",
 			"evidence": "read: import graph"
 		},
-		"console action (console)/deployment/tokens/actions.ts#startOwnerTokenFlowAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Token-reveal flow store is a process-wide map with no owner check (P7 test); also reads through the shared owner bearer (P1 test).",
-			"evidence": "read: import graph"
-		},
 		"console action (console)/device-exporters/actions.ts#createEnrollmentCodeAction": {
 			"result": "known_red",
 			"slice": "S2",
@@ -2409,7 +2566,7 @@
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
 			"evidence": "read: import graph"
 		},
-		"console action (console)/event-subscriptions/[subscriptionId]/disable-action.ts#disableSubscriptionDetailAction": {
+		"console action (console)/device-exporters/actions.ts#revokeUnusedDeviceExportersAction": {
 			"result": "known_red",
 			"slice": "S2",
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
@@ -2427,7 +2584,25 @@
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
 			"evidence": "read: import graph"
 		},
+		"console action (console)/grants/[grantId]/revoke-action.ts#revokeGrantAccessAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/grants/deny-pending-group-action.ts#denyPendingGroupAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
 		"console action (console)/grants/packages/[packageId]/revoke-action.ts#revokePackageAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/grants/page.tsx#denyPracticeAction": {
 			"result": "known_red",
 			"slice": "S2",
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
@@ -2440,6 +2615,12 @@
 			"evidence": "read: import graph"
 		},
 		"console action (console)/grants/pending-actions.ts#denyPendingApprovalAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/grants/remove-app-action.ts#removeAppAction": {
 			"result": "known_red",
 			"slice": "S2",
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
@@ -2571,6 +2752,12 @@
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
 			"evidence": "read: import graph"
 		},
+		"console action (console)/settings/owner-password-first-setup-actions.ts#canOpenOwnerPasswordWindowAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
 		"console action (console)/settings/owner-password-first-setup-actions.ts#requestOwnerPasswordWindowAction": {
 			"result": "known_red",
 			"slice": "S2",
@@ -2607,7 +2794,18 @@
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
 			"evidence": "read: import graph"
 		},
+		"console action (console)/settings/quit-desktop-actions.ts#readRunningSyncs": {
+			"result": "not_applicable",
+			"reason": "Makes no call to the server: no person's data to reach.",
+			"evidence": "read: import graph"
+		},
 		"console action (console)/settings/recovery-key-actions.ts#exportRecoveryKitAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/sources/[connector]/[stream]/today-preference-action.ts#saveTodayKindVisibility": {
 			"result": "known_red",
 			"slice": "S2",
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
@@ -2644,6 +2842,12 @@
 			"evidence": "read: import graph"
 		},
 		"console action (console)/sources/[connector]/actions.ts#reactivateConnectionAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/sources/[connector]/actions.ts#removeConnectionInPlaceAction": {
 			"result": "known_red",
 			"slice": "S2",
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
@@ -2775,6 +2979,24 @@
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
 			"evidence": "read: import graph"
 		},
+		"console action (console)/sources/add/program-actions.ts#createProgramCommandAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/sources/add/program-actions.ts#readProgramProgressAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/sources/add/service-ready-actions.ts#serviceReadinessAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
 		"console action (console)/syncs/[runId]/actions.ts#cancelRunAction": {
 			"result": "known_red",
 			"slice": "S2",
@@ -2799,6 +3021,18 @@
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
 			"evidence": "read: import graph"
 		},
+		"console action (console)/syncs/day/load-more-syncs.tsx#loadMoreSyncs": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/syncs/load-earlier-sync-days.tsx#loadEarlierSyncDays": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
 		"console action consent/actions.ts#acceptConsentChallenge": {
 			"class": "person",
 			"evidence": "read: import graph",
@@ -2813,6 +3047,38 @@
 			"result": "known_red",
 			"slice": "S2"
 		},
+		"console action consent/page.tsx#acceptAction": {
+			"class": "person",
+			"evidence": "read: import graph",
+			"note": "Calls acceptConsentChallenge for the challenge on the page and returns the client redirect URL. It sends the caller's own session cookie, but the AS consent-challenge routes it calls are known_red S2 (a challenge is bound to the default owner, P3, so a second person can read or decide the first person's challenge); this entry stays red until those routes are fixed.",
+			"result": "known_red",
+			"slice": "S2"
+		},
+		"console action consent/page.tsx#acceptDemoAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action consent/page.tsx#demoForm": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action consent/page.tsx#rejectAction": {
+			"class": "person",
+			"evidence": "read: import graph",
+			"note": "Calls rejectConsentChallenge for the challenge on the page and returns the client redirect URL. It sends the caller's own session cookie, but the AS consent-challenge routes it calls are known_red S2 (a challenge is bound to the default owner, P3, so a second person can read or decide the first person's challenge); this entry stays red until those routes are fixed.",
+			"result": "known_red",
+			"slice": "S2"
+		},
+		"console action consent/page.tsx#rejectDemoAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
 		"console page /": {
 			"result": "known_red",
 			"slice": "S2",
@@ -2826,6 +3092,24 @@
 			"evidence": "read: import graph"
 		},
 		"console page /audit/:traceId": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /audit/day": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /audit/technical": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /chat": {
 			"result": "known_red",
 			"slice": "S2",
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
@@ -2878,6 +3162,12 @@
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
 			"evidence": "read: import graph"
 		},
+		"console page /connect/technical": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
 		"console page /consent": {
 			"class": "person",
 			"evidence": "read: import graph",
@@ -2897,10 +3187,22 @@
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
 			"evidence": "read: import graph"
 		},
+		"console page /deployment/technical": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
 		"console page /deployment/tokens": {
 			"result": "known_red",
 			"slice": "S2",
 			"note": "Token-reveal flow store is a process-wide map with no owner check (P7 test); also reads through the shared owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /deployment/tokens/technical": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
 			"evidence": "read: import graph"
 		},
 		"console page /design-system": {
@@ -2944,6 +3246,12 @@
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
 			"evidence": "read: import graph"
 		},
+		"console page /grants/:grantId/technical": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
 		"console page /grants/approvals/:approvalId": {
 			"result": "known_red",
 			"slice": "S2",
@@ -2973,7 +3281,19 @@
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
 			"evidence": "read: import graph"
 		},
+		"console page /grants/technical": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
 		"console page /notifications": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /privacy": {
 			"result": "known_red",
 			"slice": "S2",
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
@@ -2992,6 +3312,36 @@
 			"evidence": "read: import graph"
 		},
 		"console page /settings": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /settings/developers": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /settings/packages": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /settings/remote-access": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /settings/sign-in": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /settings/technical": {
 			"result": "known_red",
 			"slice": "S2",
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
@@ -3027,7 +3377,19 @@
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
 			"evidence": "read: import graph"
 		},
+		"console page /sources/:connector/technical": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
 		"console page /sources/add": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /sources/add/:connector": {
 			"result": "known_red",
 			"slice": "S2",
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
@@ -3046,6 +3408,12 @@
 		"console page /sources/stream-playground": {
 			"result": "not_applicable",
 			"reason": "Makes no call to the server: no person's data to reach.",
+			"evidence": "read: import graph"
+		},
+		"console page /sources/technical/history": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
 			"evidence": "read: import graph"
 		},
 		"console page /stream-playground": {
@@ -3072,12 +3440,68 @@
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
 			"evidence": "read: import graph"
 		},
+		"console page /syncs/:runId/technical": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /syncs/day": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console route DELETE /api/chat/mcp": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
 		"console route DELETE /mcp": {
 			"result": "not_applicable",
 			"reason": "Pass-through: forwards the caller's own request to RS /mcp and adds no credential (reference-proxy.ts, route file calls proxyReferenceRequest); returns the RS MCP answer for the caller's own token (an owner token gets 403). Isolation is that of the upstream route, which has its own entry.",
 			"evidence": "read: import graph",
 			"upstream": "RS /mcp",
 			"class": "person"
+		},
+		"console route DELETE /oauth/*path": {
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Person-scoped end to end: it forwards the caller's own request and headers to the server and adds no credential (apps/console/src/app/reference-proxy.ts:83). Its upstream is every AS /oauth/ route; each has its own entry, so isolation is that of the route reached.",
+			"result": "not_applicable",
+			"upstream": "AS /oauth/"
+		},
+		"console route DELETE /v1/*path": {
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Person-scoped end to end: it forwards the caller's own request and headers to the server and adds no credential (apps/console/src/app/reference-proxy.ts:83). Its upstream is every RS /v1/ route; each has its own entry, so isolation is that of the route reached.",
+			"result": "not_applicable",
+			"upstream": "RS /v1/"
+		},
+		"console route GET /api/chat/mcp": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console route GET /api/connect-outcome": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console route GET /api/connect-read": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console route GET /api/connect-status": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
 		},
 		"console route GET /api/origin-proof": {
 			"result": "not_applicable",
@@ -3196,6 +3620,19 @@
 			"reason": "Makes no call to the server, so it reaches no person's data.",
 			"result": "not_applicable"
 		},
+		"console route PATCH /v1/*path": {
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Person-scoped end to end: it forwards the caller's own request and headers to the server and adds no credential (apps/console/src/app/reference-proxy.ts:83). Its upstream is every RS /v1/ route; each has its own entry, so isolation is that of the route reached.",
+			"result": "not_applicable",
+			"upstream": "RS /v1/"
+		},
+		"console route POST /api/chat/mcp": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
 		"console route POST /api/reachability/*path": {
 			"class": "admin",
 			"evidence": "read: import graph",
@@ -3227,6 +3664,27 @@
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
 			"evidence": "read: import graph"
 		},
+		"console route POST /consent/*path": {
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Person-scoped end to end: it forwards the caller's own request and headers to the server and adds no credential (apps/console/src/app/reference-proxy.ts:83). Its upstream is every AS /consent route; each has its own entry, so isolation is that of the route reached.",
+			"result": "not_applicable",
+			"upstream": "AS /consent"
+		},
+		"console route POST /device": {
+			"class": "public",
+			"evidence": "read: import graph",
+			"note": "Forwards to AS POST /device, which has no route in the server's route table, so every caller gets 404 and no person's data is reached (AS has only /device/approve and /device/deny). Not replayed.",
+			"result": "refused",
+			"status": 404
+		},
+		"console route POST /device/*path": {
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Person-scoped end to end: it forwards the caller's own request and headers to the server and adds no credential (apps/console/src/app/reference-proxy.ts:83). Its upstream is every AS /device route; each has its own entry, so isolation is that of the route reached.",
+			"result": "not_applicable",
+			"upstream": "AS /device"
+		},
 		"console route POST /introspect": {
 			"result": "not_applicable",
 			"reason": "Pass-through: forwards the caller's own request to AS /introspect and adds no credential (reference-proxy.ts, route file calls proxyReferenceRequest); returns the AS token-introspection answer for the token the caller sends. Isolation is that of the upstream route, which has its own entry.",
@@ -3241,12 +3699,54 @@
 			"upstream": "RS /mcp",
 			"class": "person"
 		},
+		"console route POST /oauth/*path": {
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Person-scoped end to end: it forwards the caller's own request and headers to the server and adds no credential (apps/console/src/app/reference-proxy.ts:83). Its upstream is every AS /oauth/ route; each has its own entry, so isolation is that of the route reached.",
+			"result": "not_applicable",
+			"upstream": "AS /oauth/"
+		},
+		"console route POST /owner": {
+			"class": "public",
+			"evidence": "read: import graph",
+			"note": "Forwards to AS POST /owner, which has no route in the server's route table, so every caller gets 404 and no person's data is reached (same). Not replayed.",
+			"result": "refused",
+			"status": 404
+		},
+		"console route POST /owner/*path": {
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Person-scoped end to end: it forwards the caller's own request and headers to the server and adds no credential (apps/console/src/app/reference-proxy.ts:83). Its upstream is every AS /owner/ route; each has its own entry, so isolation is that of the route reached.",
+			"result": "not_applicable",
+			"upstream": "AS /owner/"
+		},
 		"console route POST /revoke": {
 			"class": "public",
 			"evidence": "read: import graph",
 			"note": "Forwards to AS POST /revoke, which has no route in the server's route table, so every caller gets 404 and no person's data is reached (AS has no /revoke route; token revoke is under other paths). Not replayed.",
 			"result": "refused",
 			"status": 404
+		},
+		"console route POST /setup": {
+			"result": "not_applicable",
+			"reason": "Pass-through: forwards the caller's own request to AS /setup and adds no credential (reference-proxy.ts, route file calls proxyReferenceRequest); returns the AS answer to claiming an unclaimed server with the setup token. Isolation is that of the upstream route, which has its own entry.",
+			"evidence": "read: import graph",
+			"upstream": "AS /setup",
+			"class": "public"
+		},
+		"console route POST /v1/*path": {
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Person-scoped end to end: it forwards the caller's own request and headers to the server and adds no credential (apps/console/src/app/reference-proxy.ts:83). Its upstream is every RS /v1/ route; each has its own entry, so isolation is that of the route reached.",
+			"result": "not_applicable",
+			"upstream": "RS /v1/"
+		},
+		"console route PUT /v1/*path": {
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Person-scoped end to end: it forwards the caller's own request and headers to the server and adds no credential (apps/console/src/app/reference-proxy.ts:83). Its upstream is every RS /v1/ route; each has its own entry, so isolation is that of the route reached.",
+			"result": "not_applicable",
+			"upstream": "RS /v1/"
 		},
 		"job handle abortStartupBackfill": {
 			"result": "not_applicable",
@@ -3277,6 +3777,12 @@
 		"job handle startupBackfillDone": {
 			"result": "not_applicable",
 			"reason": "Backfills derived history from stored rows; no subject chosen.",
+			"kind": "install_maintenance",
+			"evidence": "read"
+		},
+		"job handle startupConnectorInstallReconciliationDone": {
+			"result": "not_applicable",
+			"reason": "Reconciles installed connector packages for the install; no person's data.",
 			"kind": "install_maintenance",
 			"evidence": "read"
 		},
@@ -3342,6 +3848,12 @@
 			"result": "not_applicable",
 			"reason": "Rebuilds derived summaries keyed by connection; no subject chosen.",
 			"kind": "search_index",
+			"evidence": "read"
+		},
+		"job interval server/index.ts#manualImportCleanup": {
+			"result": "not_applicable",
+			"reason": "Deletes expired staged import files; it selects by expiry, not by person, and reads no content.",
+			"kind": "install_maintenance",
 			"evidence": "read"
 		},
 		"job interval server/live-revisions.ts#timer": {
@@ -3431,116 +3943,6 @@
 			"reason": "Database maintenance window; no person's data.",
 			"kind": "install_maintenance",
 			"evidence": "read"
-		},
-		"console route POST /v1/*path": {
-			"class": "person",
-			"evidence": "read: import graph",
-			"reason": "Person-scoped end to end: it forwards the caller's own request and headers to the server and adds no credential (apps/console/src/app/reference-proxy.ts:83). Its upstream is every RS /v1/ route; each has its own entry, so isolation is that of the route reached.",
-			"result": "not_applicable",
-			"upstream": "RS /v1/"
-		},
-		"console route PUT /v1/*path": {
-			"class": "person",
-			"evidence": "read: import graph",
-			"reason": "Person-scoped end to end: it forwards the caller's own request and headers to the server and adds no credential (apps/console/src/app/reference-proxy.ts:83). Its upstream is every RS /v1/ route; each has its own entry, so isolation is that of the route reached.",
-			"result": "not_applicable",
-			"upstream": "RS /v1/"
-		},
-		"console route PATCH /v1/*path": {
-			"class": "person",
-			"evidence": "read: import graph",
-			"reason": "Person-scoped end to end: it forwards the caller's own request and headers to the server and adds no credential (apps/console/src/app/reference-proxy.ts:83). Its upstream is every RS /v1/ route; each has its own entry, so isolation is that of the route reached.",
-			"result": "not_applicable",
-			"upstream": "RS /v1/"
-		},
-		"console route DELETE /v1/*path": {
-			"class": "person",
-			"evidence": "read: import graph",
-			"reason": "Person-scoped end to end: it forwards the caller's own request and headers to the server and adds no credential (apps/console/src/app/reference-proxy.ts:83). Its upstream is every RS /v1/ route; each has its own entry, so isolation is that of the route reached.",
-			"result": "not_applicable",
-			"upstream": "RS /v1/"
-		},
-		"console route POST /oauth/*path": {
-			"class": "person",
-			"evidence": "read: import graph",
-			"reason": "Person-scoped end to end: it forwards the caller's own request and headers to the server and adds no credential (apps/console/src/app/reference-proxy.ts:83). Its upstream is every AS /oauth/ route; each has its own entry, so isolation is that of the route reached.",
-			"result": "not_applicable",
-			"upstream": "AS /oauth/"
-		},
-		"console route DELETE /oauth/*path": {
-			"class": "person",
-			"evidence": "read: import graph",
-			"reason": "Person-scoped end to end: it forwards the caller's own request and headers to the server and adds no credential (apps/console/src/app/reference-proxy.ts:83). Its upstream is every AS /oauth/ route; each has its own entry, so isolation is that of the route reached.",
-			"result": "not_applicable",
-			"upstream": "AS /oauth/"
-		},
-		"console route POST /owner/*path": {
-			"class": "person",
-			"evidence": "read: import graph",
-			"reason": "Person-scoped end to end: it forwards the caller's own request and headers to the server and adds no credential (apps/console/src/app/reference-proxy.ts:83). Its upstream is every AS /owner/ route; each has its own entry, so isolation is that of the route reached.",
-			"result": "not_applicable",
-			"upstream": "AS /owner/"
-		},
-		"console route POST /consent/*path": {
-			"class": "person",
-			"evidence": "read: import graph",
-			"reason": "Person-scoped end to end: it forwards the caller's own request and headers to the server and adds no credential (apps/console/src/app/reference-proxy.ts:83). Its upstream is every AS /consent route; each has its own entry, so isolation is that of the route reached.",
-			"result": "not_applicable",
-			"upstream": "AS /consent"
-		},
-		"console route POST /device/*path": {
-			"class": "person",
-			"evidence": "read: import graph",
-			"reason": "Person-scoped end to end: it forwards the caller's own request and headers to the server and adds no credential (apps/console/src/app/reference-proxy.ts:83). Its upstream is every AS /device route; each has its own entry, so isolation is that of the route reached.",
-			"result": "not_applicable",
-			"upstream": "AS /device"
-		},
-		"console route POST /device": {
-			"class": "public",
-			"evidence": "read: import graph",
-			"note": "Forwards to AS POST /device, which has no route in the server's route table, so every caller gets 404 and no person's data is reached (AS has only /device/approve and /device/deny). Not replayed.",
-			"result": "refused",
-			"status": 404
-		},
-		"console route POST /owner": {
-			"class": "public",
-			"evidence": "read: import graph",
-			"note": "Forwards to AS POST /owner, which has no route in the server's route table, so every caller gets 404 and no person's data is reached (same). Not replayed.",
-			"result": "refused",
-			"status": 404
-		},
-		"console route POST /setup": {
-			"result": "not_applicable",
-			"reason": "Pass-through: forwards the caller's own request to AS /setup and adds no credential (reference-proxy.ts, route file calls proxyReferenceRequest); returns the AS answer to claiming an unclaimed server with the setup token. Isolation is that of the upstream route, which has its own entry.",
-			"evidence": "read: import graph",
-			"upstream": "AS /setup",
-			"class": "public"
-		},
-		"console action consent/page.tsx#acceptAction": {
-			"class": "person",
-			"evidence": "read: import graph",
-			"note": "Calls acceptConsentChallenge for the challenge on the page and returns the client redirect URL. It sends the caller's own session cookie, but the AS consent-challenge routes it calls are known_red S2 (a challenge is bound to the default owner, P3, so a second person can read or decide the first person's challenge); this entry stays red until those routes are fixed.",
-			"result": "known_red",
-			"slice": "S2"
-		},
-		"console action consent/page.tsx#rejectAction": {
-			"class": "person",
-			"evidence": "read: import graph",
-			"note": "Calls rejectConsentChallenge for the challenge on the page and returns the client redirect URL. It sends the caller's own session cookie, but the AS consent-challenge routes it calls are known_red S2 (a challenge is bound to the default owner, P3, so a second person can read or decide the first person's challenge); this entry stays red until those routes are fixed.",
-			"result": "known_red",
-			"slice": "S2"
-		},
-		"AS GET /setup": {
-			"class": "public",
-			"evidence": "read",
-			"reason": "Claims an unclaimed server with the one-time setup token printed to the host's log; mounted only while no password exists (server/owner-setup.ts:52).",
-			"result": "not_applicable"
-		},
-		"AS POST /setup": {
-			"class": "public",
-			"evidence": "read",
-			"reason": "Claims an unclaimed server with the one-time setup token printed to the host's log; mounted only while no password exists (server/owner-setup.ts:52).",
-			"result": "not_applicable"
 		}
 	}
 }

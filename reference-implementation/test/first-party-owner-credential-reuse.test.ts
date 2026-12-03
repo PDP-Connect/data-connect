@@ -508,7 +508,7 @@ test(
 
 /** What the owner sees in Home and Approvals as waiting for a decision. */
 async function pendingRequestClientIds(): Promise<string[]> {
-  return (await listPendingApprovals()).map((approval) => approval.client_id ?? "");
+  return (await listPendingApprovals("owner_local", true)).map((approval) => approval.client_id ?? "");
 }
 
 const forcedFault = (stage: string) => () => {

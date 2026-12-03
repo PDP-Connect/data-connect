@@ -538,12 +538,28 @@ test("SQLite in-progress filter preserves live and partial runs", async () => {
         source_id: index % 2 ? "two" : "one", source_kind: "connector", status,
       });
     }
+    // A live run counts for a person only through a connection that person owns.
+    getDb().prepare("INSERT INTO connectors(connector_id, manifest, created_at) VALUES (?, ?, ?)").run(
+      "one", "{}", "2026-06-05T00:00:00Z"
+    );
+    await createRequestConnectorInstanceStore().upsert({
+      connectorId: "one",
+      connectorInstanceId: "instance",
+      createdAt: "2026-06-05T00:00:00Z",
+      displayName: "Live run test connection",
+      ownerSubjectId: "owner_local",
+      sourceBinding: {},
+      sourceBindingKey: "default",
+      sourceKind: "account",
+      status: "active",
+      updatedAt: "2026-06-05T00:00:00Z",
+    });
     getDb().prepare(`INSERT INTO controller_active_runs
       (connector_instance_id, connector_id, run_id, trace_id, scenario_id, started_at)
       VALUES (?, ?, ?, ?, ?, ?)`)
       .run("instance", "one", "live", "trace", "scn", "2026-06-05T00:00:00Z");
-    const all = await listSpineCorrelations("run", { limit: 20 });
-    const filtered = await listSpineCorrelations("run", { limit: 4, status: "in_progress" });
+    const all = await listSpineCorrelations("run", { limit: 20, subjectId: "owner_local" });
+    const filtered = await listSpineCorrelations("run", { limit: 4, status: "in_progress", subjectId: "owner_local" });
     assert.deepEqual(filtered.summaries, all.summaries.filter((summary) => summary.status === "in_progress"));
     assert.deepEqual(filtered.summaries.map((summary) => summary.id), ["live", "partial"]);
     assert.equal(filtered.hasMore, false);

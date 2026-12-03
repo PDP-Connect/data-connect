@@ -706,7 +706,7 @@ if (POSTGRES_URL) {
       client,
       connectorIds: [spotify.connector_id, github.connector_id],
     });
-    const before = grantPackageDetail(await getGrantPackageForOwner(packageId));
+    const before = grantPackageDetail(await getGrantPackageForOwner(packageId, "owner_local"));
     assert.equal(before.children.length, 2);
     const [brokenChild, healthyChild] = before.children;
     assert.ok(brokenChild && healthyChild);
@@ -743,7 +743,7 @@ if (POSTGRES_URL) {
       const failure = requireObject(failures[0], "failed child");
       assert.equal(failure.grant_id, brokenChild.grant_id);
       assert.equal(requireObject(failure.error, "child failure error").code, "P0001");
-      const after = grantPackageDetail(await getGrantPackageForOwner(packageId));
+      const after = grantPackageDetail(await getGrantPackageForOwner(packageId, "owner_local"));
       assert.equal(after.status, "active");
       const children = new Map(after.children.map((child) => [child.grant_id, child]));
       assert.equal(children.get(brokenChild.grant_id)?.grant_status, "active");

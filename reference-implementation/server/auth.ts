@@ -3944,15 +3944,17 @@ export async function getPersonalPendingConsent(
   const reviewOwner = postgres
     ? "pending.approval_review_json #>> '{subject,id}'"
     : "json_extract(pending.approval_review_json, '$.subject.id')";
+  const sqliteReadableParams = "(CASE WHEN json_valid(pending.params_json) AND json_type(pending.params_json) = 'object' THEN pending.params_json ELSE '{}' END)";
   const explicitConnections = postgres
     ? `SELECT connection_id
          FROM jsonb_array_elements(COALESCE(pending.params_json->'entries', jsonb_build_array(pending.params_json))) entry
          CROSS JOIN LATERAL jsonb_array_elements(COALESCE(entry->'selection'->'streams', '[]'::jsonb)) stream
          CROSS JOIN LATERAL jsonb_array_elements_text(COALESCE(stream->'instance_ids', '[]'::jsonb)) connection_id`
+    // A damaged request keeps unreadable JSON in params_json; json_valid keeps it from failing the whole read.
     : `SELECT instance.value AS connection_id
-         FROM json_each(COALESCE(json_extract(pending.params_json, '$.entries'), json_array(json(pending.params_json)))) entry
-         JOIN json_each(entry.value, '$.selection.streams') stream
-         JOIN json_each(stream.value, '$.instance_ids') instance`;
+         FROM json_each(COALESCE(json_extract(${sqliteReadableParams}, '$.entries'), json_array(json(${sqliteReadableParams})))) entry
+         JOIN json_each(CASE WHEN entry.type = 'object' THEN entry.value ELSE '{}' END, '$.selection.streams') stream
+         JOIN json_each(CASE WHEN stream.type = 'object' THEN stream.value ELSE '{}' END, '$.instance_ids') instance`;
   const sql = `SELECT pending.* FROM pending_consents pending
     WHERE pending.${column} = ${key} AND (
       COALESCE(pending.subject_id, ${reviewOwner}) = ${owner}

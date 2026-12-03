@@ -1383,9 +1383,9 @@ test("fields projection on an unknown field is rejected under a full-stream gran
 
 test("a wrong field name gets an error that lists only the fields this caller may read", async () => {
   await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-    await materializeSpotifyConnection(spotifyManifest.connector_id, "wrong_field_owner");
+    await materializeSpotifyConnection(spotifyManifest.connector_id);
     const ownerToken = await issueOwnerToken(asUrl);
-    const approved = await approveGrant(asUrl, "wrong_field_owner", {
+    const approved = await approveGrant(asUrl, "owner_local", {
       access_mode: "continuous",
       client_id: "longview",
       purpose_code: "https://pdpp.dev/purpose/analytics",

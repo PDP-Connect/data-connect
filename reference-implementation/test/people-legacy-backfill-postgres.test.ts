@@ -13,8 +13,9 @@ import { makeDefaultAccountConnectorInstanceId } from "../server/stores/connecto
 import { createPostgresConnectorStateStore } from "../server/stores/connector-state-store.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const url = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const url = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 
 for (const multiplePeople of [false, true]) {
   test(`Postgres legacy state backfill with ${multiplePeople ? "two people" : "one person"}`, {

@@ -12,6 +12,8 @@
 			"fn resolveOwnerManifestFromScope | ownerSubjectId : ( ownerScope . owner_subject_id as string | undefined ) || OWNER_AUTH_DEFAULT_SUBJECT_ID @ namespace = await resolveOwnerConnectorInstanceNamespace ( { allowDefaultAccount :": 1,
 			"fn getVisibleStreamFreshness | ownerSubjectId = ownerSubjectIdForBindings ( tokenInfo )": 1,
 			"fn buildAsApp > fn getOwnerSubjectId | function getOwnerSubjectId ( req : ReqLike ) : string {…}": 1,
+			"fn buildAsApp | ownerSubjectId : getOwnerSubjectId @ mountRefAppHistory ( app , { requireOwnerSession : ownerAuth": 1,
+			"fn buildAsApp | ownerSubjectId : getOwnerSubjectId @ mountRefAppAccess ( app , { requireOwnerSession : ownerAuth": 1,
 			"fn buildAsApp | getOwnerSubjectId @ refWebPushContext = { fanoutTestWebPush , getOwnerSubjectId , handleError": 1,
 			"fn buildAsApp > fn collectDeploymentReport > fn getRuntimeCapabilityPosture | subjectId = getOwnerSubjectId ( req as ReqLike )": 1,
 			"fn buildAsApp | getOwnerSubjectId @ refAdminContext = { collectDeploymentReport : ( req :": 1,
@@ -20,8 +22,10 @@
 			"fn buildAsApp | getOwnerSubjectId @ mountRefStaticSecretDraftConnection ( app , { canonicalConnectorKey , createRequestConnectorInstanceStore": 1,
 			"fn buildAsApp | getOwnerSubjectId @ mountRefManualUploadDraftConnection ( app , { canonicalConnectorKey , createRequestAcquisitionBatchStore": 1,
 			"fn buildAsApp | getOwnerSubjectId @ mountRefBrowserEnrollmentShell ( app , { canonicalConnectorKey , createRequestConnectorInstanceStore": 1,
+			"fn buildAsApp | getOwnerSubjectId @ mountRefStaticSecretSetupStatus ( app , { canonicalConnectorKey , createRequestAcquisitionBatchStore": 1,
 			"fn buildAsApp | getOwnerSubjectId @ providerAuthCtx = { canonicalConnectorKey , configuredProviderAuthConnectorKeys : opts": 1,
 			"fn buildAsApp | getOwnerSubjectId @ refDeviceExportersContext = { acceptedCollectorProtocolVersions , canonicalConnectorKey , createRequestConnectorInstanceStore": 1,
+			"fn buildAsApp | resolveSourceName : createConsentSourceNameLookup ( { ... consentPickerCaps , getConnectorManifest } as unknown as ConsentPickerCapabilities , ownerAuth . subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID ) @ mountAsConsent ( app , { agentConnectAttemptStore , buildPendingConsentRequestUri": 2,
 			"fn buildRsApp | rsOwnerSubjectId = rsOwnerAuthConfig . subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID": 1,
 			"fn buildRsApp | getOwnerTokenSubjectId @ rsMutationContext = { activateDraftConnection : ( connectorInstanceId :": 1,
 			"fn buildRsApp | getOwnerTokenSubjectId @ rsReadContext = { AmbiguousConnectionError , aggregateRecordsAcrossBindings , buildClientSourceDescriptor": 1,
@@ -40,11 +44,12 @@
 			"fn buildRsApp | getOwnerTokenSubjectId @ mountOwnerConnectionDiagnostics ( app , { AmbiguousConnectionError , canonicalConnectorKey": 1,
 			"fn buildRsApp | getOwnerTokenSubjectId @ mountOwnerConnectionIntent ( app , { canonicalConnectorKey , createTraceContext": 1,
 			"fn buildRsApp | getOwnerTokenSubjectId @ mountOwnerConnectorTemplates ( app , { canonicalConnectorKey , configuredProviderAuthConnectorKeys": 1,
+			"fn buildRsApp | ownerSubjectId : getOwnerTokenSubjectId @ mountOwnerShowOnToday ( app , { handleError , ownerSubjectId": 1,
 			"fn startServer | installOwnerSubjectId = earlyOwnerAuthConfig . subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID": 1,
 			"fn startServer | subjectId : earlyOwnerAuthConfig . subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID @ await applyRecoveryOwnerSessionReset ( { dataDir : runtimeDataDir ,": 1,
 			"fn startServer | ownerAuthSubjectId = resolvedOwnerAuthConfig . subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID": 1,
 			"fn startServer > fn onDeviceSilenceOpened | ownerSubjectId : OWNER_AUTH_DEFAULT_SUBJECT_ID @ await notifyDeviceSilenceOpened ( result , { config :": 1,
-			"fn createReferenceSchedulerManager | { connectionScopedRunEnvResolver = buildConnectionScopedRunEnvResolver (  ) , controller , connectorEnvironmentPolicy , logger , runtimeContext , schedulerStore = getDefaultSchedulerStore (  ) , connectorPathResolver = resolveActiveInstallFirstConnectorPath , ownerSubjectId = OWNER_AUTH_DEFAULT_SUBJECT_ID , webPushConfig = resolveWebPushConfig (  ) , webPushSubscriptionStore = createWebPushSubscriptionStore (  ) } : { connectionScopedRunEnvResolver ? : ServerOpts [ \"connectionScopedRunEnvResolver\" ] ; controller : Controller ; connectorEnvironmentPolicy ? : ConnectorEnvironmentPolicy ; logger : LoggerLike ; runtimeContext : { rsUrl : string | null ; referenceBaseUrl : string | null ; selfCallRsUrl : string | null ; selfCallReferenceBaseUrl : string | null ; } ; schedulerStore ? : SchedulerStore ; connectorPathResolver ? : ( connectorId : string , manifest ? : ConnectorManifest , opts ? : Record < string , unknown > ) => string | null | Promise < string | null > ; ownerSubjectId ? : string ; webPushConfig ? : WebPushConfig ; webPushSubscriptionStore ? : WebPushSubscriptionStore ; } @ function createReferenceSchedulerManager ( { connectionScopedRunEnvResolver = buildConnectionScopedRunEnvResolver (": 1
+			"fn createReferenceSchedulerManager | { connectionScopedRunEnvResolver = buildConnectionScopedRunEnvResolver ( DB_PATH ) , controller , connectorEnvironmentPolicy , logger , runtimeContext , schedulerStore = getDefaultSchedulerStore (  ) , connectorPathResolver = resolveActiveInstallFirstConnectorPath , ownerSubjectId = OWNER_AUTH_DEFAULT_SUBJECT_ID , webPushConfig = resolveWebPushConfig (  ) , webPushSubscriptionStore = createWebPushSubscriptionStore (  ) } : { connectionScopedRunEnvResolver ? : ServerOpts [ \"connectionScopedRunEnvResolver\" ] ; controller : Controller ; connectorEnvironmentPolicy ? : ConnectorEnvironmentPolicy ; logger : LoggerLike ; runtimeContext : { rsUrl : string | null ; referenceBaseUrl : string | null ; selfCallRsUrl : string | null ; selfCallReferenceBaseUrl : string | null ; } ; schedulerStore ? : SchedulerStore ; connectorPathResolver ? : ( connectorId : string , manifest ? : ConnectorManifest , opts ? : Record < string , unknown > ) => string | null | Promise < string | null > ; ownerSubjectId ? : string ; webPushConfig ? : WebPushConfig ; webPushSubscriptionStore ? : WebPushSubscriptionStore ; } @ function createReferenceSchedulerManager ( { connectionScopedRunEnvResolver = buildConnectionScopedRunEnvResolver (": 1
 		},
 		"server/manifest-resolution.ts": {
 			"<top level> | import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"./owner-auth.ts\"": 1,
@@ -162,13 +167,14 @@
 			"fn mountRefDeviceExportersList > app.get(\"/_ref/device-exporters\") > fn <arg 3 of app.get> | data : await buildDeviceExporterDiagnostics ( ctx , ctx . getOwnerSubjectId ( req ) ) @ res . json ( { data : await": 1,
 			"fn mountRefDeviceExporterSourceInstances > app.get(\"/_ref/device-exporters/source-instances\") > fn <arg 3 of app.get> | diagnostics = await buildDeviceExporterDiagnostics ( ctx , ctx . getOwnerSubjectId ( req ) )": 1,
 			"fn mountRefDeviceExporterDiagnostics > app.get(\"/_ref/device-exporters/diagnostics\") > fn <arg 3 of app.get> | data : await buildDeviceExporterDiagnostics ( ctx , ctx . getOwnerSubjectId ( req ) ) @ res . json ( { data : await": 1,
-			"fn mountRefDeviceExporterRevoke > app.post(\"/_ref/device-exporters/:deviceId/revoke\") > fn <arg 3 of app.post> | if ( ! device || device . ownerSubjectId !== ctx . getOwnerSubjectId ( req ) ) {…}": 1
+			"fn mountRefDeviceExporterRevoke > fn revoke > fn <anonymous> | if ( ! device || device . ownerSubjectId !== ctx . getOwnerSubjectId ( req ) ) {…}": 1
 		},
 		"server/routes/ref-manual-upload-draft-connection.ts": {
 			"<top level> | getOwnerSubjectId": 1,
 			"fn mountPostValidationPreview > app.post(\"/_ref/connectors/:connectorId/manual-upload-validation-preview\") > fn <arg 3 of app.post> | ownerSubjectId = ctx . getOwnerSubjectId ( req )": 1,
 			"fn mountGetStagedArtifact > app.get(\"/_ref/manual-upload/artifacts/:artifactId\") > fn <arg 2 of app.get> | ownerSubjectId = ctx . getOwnerSubjectId ( req )": 1,
 			"fn mountPostStagedArtifact > app.post(\"/_ref/connectors/:connectorId/manual-upload-staged-artifact\") > fn <arg 3 of app.post> | ownerSubjectId = ctx . getOwnerSubjectId ( req )": 1,
+			"fn mountPostManualImportSet > app.post(\"/_ref/connectors/:connectorId/manual-upload-set\") > fn <arg 2 of app.post> | ownerSubjectId = ctx . getOwnerSubjectId ( req )": 1,
 			"fn mountPostDraftConnection > app.post(\"/_ref/connectors/:connectorId/manual-upload-draft-connection\") > fn <arg 3 of app.post> | ownerSubjectId = ctx . getOwnerSubjectId ( req )": 1
 		},
 		"server/routes/ref-provider-auth.ts": {
@@ -186,6 +192,9 @@
 		"server/routes/ref-static-secret-draft-connection.ts": {
 			"<top level> | getOwnerSubjectId": 1,
 			"fn mountRefStaticSecretDraftConnection > app.post(\"/_ref/connectors/:connectorId/draft-connection\") > fn <arg 2 of app.post> | ownerSubjectId = ctx . getOwnerSubjectId ( req )": 1
+		},
+		"server/routes/ref-static-secret-setup-status.ts": {
+			"<top level> | getOwnerSubjectId": 1
 		},
 		"server/routes/rs-mutation.ts": {
 			"<top level> | getOwnerTokenSubjectId": 1,

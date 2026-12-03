@@ -5,11 +5,13 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { buildAsApp } from "../server/index.ts";
+import { createOwnerPasswordVerifier } from "../server/owner-password-verifier.ts";
 import { createOwnerSessionController } from "../server/owner-session.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { mountRefAppHistory } from "../server/routes/ref-app-history.ts";
 import type { HistoryHandler } from "../server/routes/ref-sync-history.ts";
 import { getOwnerSessionStore } from "../server/stores/owner-session-store.ts";
+import { createPeopleStore } from "../server/stores/people-store.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
@@ -88,6 +90,10 @@ async function checkRecentReads(write: Write, request: HistoryRequest) {
 
 test("SQLite recent app reads use the signed-in subject and ignore another owner's new reads", async () => {
   initDb();
+  // Both subjects sign in, so both are people of the install.
+  const people = createPeopleStore();
+  await people.adoptInstallOwner("owner-one");
+  await people.createPerson({ isAdmin: false, name: "Two", signInName: "two", subjectId: "owner-two", verifier: await createOwnerPasswordVerifier("history-fixture-password-two") });
   const password = "history-fixture-password";
   const app = buildAsApp({ ownerAuthPassword: password, ownerAuthSubjectId: "owner-one", ...TEST_INTROSPECTION_SERVER_OPTS });
   try {

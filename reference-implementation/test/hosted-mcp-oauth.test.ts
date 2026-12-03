@@ -4722,7 +4722,7 @@ async function testDurationChoices(t: TestContext, postgresUrl?: string) {
           { accessMode: "continuous" },
           { grantExpiry: "never" },
         ]) {
-          const before = await countGrantPackagesForOwner();
+          const before = await countGrantPackagesForOwner("owner_local");
           // The digest matches the OLD fields, as a client that sent both would compute it.
           const { response } = await acceptOnChallenge(`mix-${choice.id}`, (model, base) =>
             acceptBody(model, base, {
@@ -4733,7 +4733,7 @@ async function testDurationChoices(t: TestContext, postgresUrl?: string) {
           );
           assert.equal(response.status, 400, `${choice.id} with ${JSON.stringify(old)}: ${JSON.stringify(response.body)}`);
           assert.match(String(response.body.error_description), /out of date/);
-          assert.equal(await countGrantPackagesForOwner(), before, "nothing is stored");
+          assert.equal(await countGrantPackagesForOwner("owner_local"), before, "nothing is stored");
         }
       }
     });
@@ -4754,10 +4754,10 @@ async function testDurationChoices(t: TestContext, postgresUrl?: string) {
 
     await t.test("the console's accept route refuses an unknown length", async () => {
       for (const bad of ["7d", "", "once", 24]) {
-        const before = await countGrantPackagesForOwner();
+        const before = await countGrantPackagesForOwner("owner_local");
         const { response } = await acceptOnChallenge("bad-accept", (model, base) => acceptBody(model, base, { duration: bad as string, digestTerms: { accessMode: "continuous", grantExpiry: "90d" } }));
         assert.equal(response.status, 400, JSON.stringify(bad));
-        assert.equal(await countGrantPackagesForOwner(), before);
+        assert.equal(await countGrantPackagesForOwner("owner_local"), before);
       }
     });
 
@@ -4780,7 +4780,7 @@ async function testDurationChoices(t: TestContext, postgresUrl?: string) {
       const review = await fetch(`${asUrl}/oauth/authorize/mcp-package`, { body: params.toString(), headers: { "Content-Type": "application/x-www-form-urlencoded" }, method: "POST", redirect: "manual" });
       const page = await review.text();
       const nonce = mustExist(/name="confirmation_nonce" value="([^"]+)"/.exec(page)?.[1] ?? /value="([^"]+)" name="confirmation_nonce"/.exec(page)?.[1], "a confirmation reference");
-      const before = await countGrantPackagesForOwner();
+      const before = await countGrantPackagesForOwner("owner_local");
       const confirm = (extra: Array<[string, string]>) => fetch(`${asUrl}/oauth/authorize/mcp-package/confirm`, {
         body: new URLSearchParams([["confirmation_nonce", nonce], ["consent_challenge", challenge], ...extra]).toString(),
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -4790,7 +4790,7 @@ async function testDurationChoices(t: TestContext, postgresUrl?: string) {
       for (const extra of [[["grant_duration", "never"]], [["grant_duration", "1y"]], [["grant_duration", ""]]] as Array<Array<[string, string]>>) {
         assert.equal((await confirm(extra)).status, 400, JSON.stringify(extra));
       }
-      assert.equal(await countGrantPackagesForOwner(), before, "a refused confirm issues nothing");
+      assert.equal(await countGrantPackagesForOwner("owner_local"), before, "a refused confirm issues nothing");
       const approvedAt = Date.now();
       const confirmed = await confirm([]);
       assert.equal(confirmed.status, 302, "the refusal did not spend the saved decision");

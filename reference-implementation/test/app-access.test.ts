@@ -301,7 +301,7 @@ test("app access reads permission state, not the successful read outcome", async
       apps.find((entry) => entry.client_id === "expired_app")?.sources[0]?.stopped_reason,
       "expired",
     );
-    const old = await spine.listSpineCorrelations("grant", { limit: 50 });
+    const old = await spine.listSpineCorrelations("grant", { limit: 50, subjectId: "owner_local" });
     assert.notEqual(
       old.summaries.find((g) => g.id === "in_force")?.status,
       "active",

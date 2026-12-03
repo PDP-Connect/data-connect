@@ -20,9 +20,10 @@ import {
 } from "../../../server/postgres-storage.ts";
 import { dedicatedPostgresTestUrl } from "../dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "../postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "../postgres-test-urls.ts";
 
 const POSTGRES_URL = dedicatedPostgresTestUrl(
-	process.env.PDPP_TEST_POSTGRES_URL,
+	configuredPostgresTestUrl,
 );
 
 export function eachBackend(name: string, body: () => Promise<void>): void {

@@ -643,7 +643,7 @@ if (POSTGRES_URL) {
       await pool.query(`INSERT INTO controller_active_runs
         (connector_instance_id, connector_id, run_id, trace_id, scenario_id, started_at)
         VALUES ('instance', 'one', 'live', 'trace', 'scn', '2026-06-05T00:00:00Z')`);
-      const expected = await postgresListSpineCorrelations("run", { limit: 4, sourceKind: "connector", status: "in_progress" });
+      const expected = await postgresListSpineCorrelations("run", { limit: 4, sourceKind: "connector", status: "in_progress", subjectId: "owner_local" });
       await pool.query("ANALYZE spine_events");
       if (process.env.PDPP_EXPLAIN_LIVE_RUNS) {
         for (const query of [
@@ -663,19 +663,19 @@ if (POSTGRES_URL) {
         return (original as (...params: unknown[]) => unknown)(query, ...args);
       }) as typeof pool.query;
       try {
-        const actual = await postgresListSpineCorrelations("run", { limit: 4, status: "in_progress" });
+        const actual = await postgresListSpineCorrelations("run", { limit: 4, status: "in_progress", subjectId: "owner_local" });
         assert.deepEqual(actual, expected);
         assert.deepEqual(actual.summaries.map((summary) => summary.id), ["live"]);
         assert.equal(actual.hasMore, true);
         assert.ok(sql.some((query) => query.includes("ORDER BY occurred_at DESC, event_seq DESC")), "must use recent event discovery");
         await pool.query(`UPDATE spine_events SET occurred_at = '2026-06-05T00:00:00Z' WHERE run_id IN ('live', 'orphan', 'abandoned', 'failed', 'partial')`);
-        const tiedExpected = await postgresListSpineCorrelations("run", { limit: 2, sourceKind: "connector", status: "in_progress" });
-        assert.deepEqual(await postgresListSpineCorrelations("run", { limit: 2, status: "in_progress" }), tiedExpected);
+        const tiedExpected = await postgresListSpineCorrelations("run", { limit: 2, sourceKind: "connector", status: "in_progress", subjectId: "owner_local" });
+        assert.deepEqual(await postgresListSpineCorrelations("run", { limit: 2, status: "in_progress", subjectId: "owner_local" }), tiedExpected);
         await pool.query('ALTER TABLE spine_events ALTER COLUMN event_seq DROP NOT NULL');
         await pool.query(`UPDATE spine_events SET event_seq = NULL WHERE run_id = 'live'`);
-        const nullExpected = await postgresListSpineCorrelations("run", { limit: 2, sourceKind: "connector", status: "in_progress" });
+        const nullExpected = await postgresListSpineCorrelations("run", { limit: 2, sourceKind: "connector", status: "in_progress", subjectId: "owner_local" });
         sql.length = 0;
-        assert.deepEqual(await postgresListSpineCorrelations("run", { limit: 2, status: "in_progress" }), nullExpected);
+        assert.deepEqual(await postgresListSpineCorrelations("run", { limit: 2, status: "in_progress", subjectId: "owner_local" }), nullExpected);
         assert.ok(sql.some((query) => query.includes("GROUP BY run_id") && !query.includes(" IN (")), "null sequence falls back to the original aggregate");
       } finally {
         pool.query = original as typeof pool.query;

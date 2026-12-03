@@ -35,6 +35,7 @@ import {
 } from "./helpers/people/server-isolation-cases.ts";
 import { type PeopleWorld, type PeopleWorldOptions, startPeopleWorld } from "./helpers/people/world.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const manifest = JSON.parse(
   readFileSync(new URL("./fixtures/people/access-manifest.json", import.meta.url), "utf8")
@@ -61,16 +62,18 @@ const expectedGreen = JSON.parse(
 const unprovenControls = JSON.parse(
   readFileSync(new URL("./fixtures/people/server-unproven-controls.json", import.meta.url), "utf8")
 ) as BackendExpectations<Record<string, string>>;
-const postgresUrl = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const postgresUrl = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const backend: Backend = postgresUrl ? "postgres" : "sqlite";
 const expectedRows = [...expectedRed.both, ...expectedRed[backend]];
 const expectedGreenRows = [...expectedGreen.both, ...expectedGreen[backend]];
 const expected = expectedRows.map(({ key }) => key);
 const allowedUnproven = { ...unprovenControls.both, ...unprovenControls[backend] };
 
+let databaseUrl: string | undefined;
+
 async function freshWorld(body: (world: PeopleWorld) => Promise<void>, options?: PeopleWorldOptions): Promise<void> {
   async function run() {
-    const world = await startPeopleWorld(options);
+    const world = await startPeopleWorld(databaseUrl ? { ...options, databaseUrl } : options);
     try {
       await body(world);
     } finally {
@@ -83,11 +86,11 @@ async function freshWorld(body: (world: PeopleWorld) => Promise<void>, options?:
   await withTemporaryPostgresDatabase(
     { connectionString: postgresUrl, databaseName: `pdpp_test_isolation_${randomBytes(4).toString("hex")}_1` },
     async (url) => {
-      process.env.PDPP_TEST_POSTGRES_URL = url;
+      databaseUrl = url;
       try {
         await run();
       } finally {
-        process.env.PDPP_TEST_POSTGRES_URL = postgresUrl;
+        databaseUrl = undefined;
       }
     }
   );

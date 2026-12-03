@@ -1298,9 +1298,9 @@ test("Postgres WebPushSubscriptionStore conforms when PDPP_TEST_POSTGRES_URL is 
 });
 
 test("Postgres upgrades endpoint-only subscriptions without losing history", {
-  skip: !process.env.PDPP_TEST_POSTGRES_URL,
+  skip: !configuredPostgresTestUrl,
 }, async () => {
-  const connectionString = process.env.PDPP_TEST_POSTGRES_URL;
+  const connectionString = configuredPostgresTestUrl;
   assert.ok(connectionString);
   await withTemporaryPostgresDatabase({
     connectionString,

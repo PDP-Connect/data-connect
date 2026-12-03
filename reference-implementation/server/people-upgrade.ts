@@ -99,6 +99,9 @@ export const ROOTS: readonly Root[] = [
 	{ live: "status = 'pending'", noun: "collector enrollments", subject: "owner_subject_id", table: "device_enrollment_codes" },
 	{ noun: "webhooks", subject: "subject_id", table: "client_event_subscriptions" },
 	{ live: "revoked_at IS NULL", noun: "alerts", subject: "owner_subject_id", table: "web_push_subscriptions" },
+	// A person's imports and their own Home choices are theirs; an admin gets no view of either.
+	{ noun: "imports", subject: "owner_subject_id", table: "manual_import_sets" },
+	{ noun: "Home choices", subject: "owner_subject_id", table: "owner_show_on_today_preferences" },
 ] as const;
 
 /** Subject-bearing tables that are not authority roots, each with the reason. */

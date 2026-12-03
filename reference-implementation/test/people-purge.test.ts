@@ -13,6 +13,7 @@ import { startServer, sweepExpiredPeople } from "../server/index.ts";
 import { createPeopleStore, PERSON_REMOVAL_RETENTION_SECONDS, sqlAll } from "../server/stores/people-store.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
 import { B_PASSWORD, SIGN_IN_NAMES, type PeopleWorld, signInAs, startPeopleWorld } from "./helpers/people/world.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 let world: PeopleWorld;
 const purgeBrowserProfile = createBrowserProfilePurger({
@@ -128,7 +129,7 @@ test("the server restarts with the second admin after the original account is pu
   const restarted = await startServer({
     asPort: 0,
     autoEnrollEligibleSchedules: false,
-    ...(process.env.PDPP_TEST_POSTGRES_URL ? { databaseUrl: process.env.PDPP_TEST_POSTGRES_URL } : {}),
+    ...(configuredPostgresTestUrl ? { databaseUrl: configuredPostgresTestUrl } : {}),
     dbPath: world.dbPath,
     quiet: true,
     rsPort: 0,

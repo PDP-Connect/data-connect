@@ -35,9 +35,10 @@ import {
 } from "./helpers/close-test-server.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { gmailManifest } from "./helpers/people/world.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const postgresUrl = dedicatedPostgresTestUrl(
-	process.env.PDPP_TEST_POSTGRES_URL,
+	configuredPostgresTestUrl,
 );
 const FIRST = "owner_local";
 const SECOND = "owner_second";

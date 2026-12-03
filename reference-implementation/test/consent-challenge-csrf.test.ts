@@ -170,7 +170,7 @@ test("password-enabled consent challenges enforce CSRF for browser form media ty
         });
         assert.equal(response.status, 400);
         assert.match(await response.text(), /This request changed since you reviewed it/);
-        assert.equal(await countGrantPackagesForOwner(), initialCount);
+        assert.equal(await countGrantPackagesForOwner("owner_local"), initialCount);
         assert.equal(getDb().prepare("SELECT status FROM consent_challenges WHERE id = ?").get<{ status: string }>(challenge)?.status, "pending");
       }
     });
@@ -195,7 +195,7 @@ test("password-enabled consent challenges enforce CSRF for browser form media ty
         const error = await response.json() as { error: string; error_description: string };
         assert.equal(error.error, "invalid_request");
         assert.equal(error.error_description, "access_mode must be 'single_use' or 'continuous'");
-        assert.equal(await countGrantPackagesForOwner(), initialCount);
+        assert.equal(await countGrantPackagesForOwner("owner_local"), initialCount);
         assert.equal(
           getDb().prepare("SELECT status FROM consent_challenges WHERE id = ?").get<{ status: string }>(challenge)?.status,
           "pending",
