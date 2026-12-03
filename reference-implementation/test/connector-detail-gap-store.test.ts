@@ -3710,6 +3710,121 @@ test(
   })
 );
 
+// Equivalence with the ranked read this store used before it was indexed: the
+// whole-table `ROW_NUMBER()` over every matching row. Random gap sets (mixed
+// instants and offsets, null reasons, ties, every status, retryable null/0/1,
+// several streams and connections) must give the same stream -> reason map.
+const PRE_INDEX_LATEST_REASON_SQLITE = `
+  SELECT stream, reason FROM (
+    SELECT stream, reason, ROW_NUMBER() OVER (
+      PARTITION BY stream
+      ORDER BY julianday(COALESCE(last_attempt_at, updated_at)) DESC, gap_id DESC
+    ) AS latest_rank
+    FROM connector_detail_gaps
+    WHERE connector_id = ?
+      AND (? IS NULL OR connector_instance_id = ?)
+      AND status = 'pending'
+      AND (retryable IS NULL OR retryable <> 0)
+  ) WHERE latest_rank = 1`;
+const PRE_INDEX_LATEST_REASON_POSTGRES = `
+  SELECT stream, reason FROM (
+    SELECT stream, reason, ROW_NUMBER() OVER (
+      PARTITION BY stream
+      ORDER BY COALESCE(last_attempt_at, updated_at)::timestamptz DESC, gap_id DESC
+    ) AS latest_rank
+    FROM connector_detail_gaps
+    WHERE connector_id = $1
+      AND ($2::text IS NULL OR connector_instance_id = $2)
+      AND status = 'pending'
+      AND (retryable IS NULL OR retryable <> 0)
+  ) AS ranked WHERE latest_rank = 1`;
+
+type RandomGapRow = {
+  gapId: string;
+  instance: string;
+  lastAttemptAt: string | null;
+  reason: string | null;
+  retryable: number | null;
+  status: string;
+  stream: string;
+  updatedAt: string;
+};
+
+function randomLatestReasonRows(round: number, instances: readonly string[]): RandomGapRow[] {
+  let state = (round + 1) * 2654435761;
+  const next = (n: number) => {
+    state = (Math.imul(state ^ (state >>> 15), 2246822519) + 0x9e3779b9) >>> 0;
+    return state % n;
+  };
+  const instants = [
+    "2026-09-29T12:00:00.000Z",
+    "2026-09-29T13:00:00.000Z",
+    "2026-09-29T23:30:00-05:00",
+    "2026-09-30T01:00:00.000Z",
+    "2026-09-30T04:30:00.000Z",
+    "2026-09-29T09:00:00+02:00",
+  ];
+  const reasons = [null, "rate_limited", "temporary_unavailable", "retry_exhausted", "run_cap_deferred"];
+  const statuses = ["pending", "pending", "pending", "in_progress", "terminal", "recovered"];
+  return Array.from({ length: 12 + next(30) }, (_, index) => ({
+    gapId: `gap_eq_${round}_${index.toString().padStart(3, "0")}_${next(3)}`,
+    instance: instances[next(instances.length)] as string,
+    lastAttemptAt: next(2) ? (instants[next(instants.length)] as string) : null,
+    reason: reasons[next(reasons.length)] as string | null,
+    retryable: [null, 0, 1, 1][next(4)] as number | null,
+    status: statuses[next(statuses.length)] as string,
+    stream: `stream_${next(4)}`,
+    updatedAt: instants[next(instants.length)] as string,
+  }));
+}
+
+const sortedReasonRows = (rows: readonly { stream: string; reason: string | null }[]) =>
+  rows.map((row) => `${row.stream}=${row.reason}`).sort();
+
+test(
+  "latestPendingGapReasonsByStream matches the pre-index ranked read on random gap sets (SQLite)",
+  withTempDb(async () => {
+    const store = createSqliteConnectorDetailGapStore();
+    const instances = ["cin_eq_a", "cin_eq_b", "cin_eq_c"];
+    const insert = getDb().prepare(
+      `INSERT INTO connector_detail_gaps (gap_id, connector_id, connector_instance_id, source_json, stream, record_key, reason, status, last_attempt_at, retryable, created_at, updated_at)
+       VALUES (?, 'eq_connector', ?, '{}', ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    for (let round = 0; round < 60; round++) {
+      getDb().prepare("DELETE FROM connector_detail_gaps").run();
+      for (const row of randomLatestReasonRows(round, instances)) {
+        insert.run(row.gapId, row.instance, row.stream, row.gapId, row.reason, row.status, row.lastAttemptAt, row.retryable, row.updatedAt, row.updatedAt);
+      }
+      for (const scope of [null, ...instances]) {
+        const expected = getDb().prepare(PRE_INDEX_LATEST_REASON_SQLITE).all("eq_connector", scope, scope) as { stream: string; reason: string | null }[];
+        const actual = await store.latestPendingGapReasonsByStream("eq_connector", { connectorInstanceId: scope });
+        assert.deepEqual(sortedReasonRows(actual), sortedReasonRows(expected), `round ${round}, scope ${scope}`);
+      }
+    }
+  })
+);
+
+test(
+  "latestPendingGapReasonsByStream reads one index entry per stream, not the backlog (SQLite)",
+  withTempDb(async () => {
+    const db = getDb();
+    db.exec(`
+      WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5000)
+      INSERT INTO connector_detail_gaps (gap_id, connector_id, connector_instance_id, source_json, stream, record_key, reason, status, retryable, created_at, updated_at)
+      SELECT 'big_' || i, 'big_connector', 'cin_big', '{}', 'one_stream', 'k' || i, 'rate_limited', 'pending', 1, '2026-09-29T12:00:00.000Z', '2026-09-29T12:00:00.000Z' FROM n;
+    `);
+    const reasons = await createSqliteConnectorDetailGapStore().latestPendingGapReasonsByStream("big_connector");
+    assert.deepEqual(reasons, [{ reason: "rate_limited", stream: "one_stream" }]);
+    const latestPlan = (
+      db.prepare("EXPLAIN QUERY PLAN SELECT gap_id FROM connector_detail_gaps WHERE connector_id = ? AND connector_instance_id = ? AND stream = ? AND status = 'pending' AND (retryable IS NULL OR retryable <> 0) ORDER BY julianday(COALESCE(last_attempt_at, updated_at)) DESC, gap_id DESC LIMIT 1").all("big_connector", "cin_big", "one_stream") as { detail: string }[]
+    )
+      .map((row) => row.detail)
+      .join("\n");
+    assert.match(latestPlan, /idx_connector_detail_gaps_latest_pending/);
+    assert.doesNotMatch(latestPlan, /TEMP B-TREE/, "the winner comes straight off the index, with no sort");
+  })
+);
+
 const POSTGRES_URL = configuredPostgresTestUrl;
 
 if (POSTGRES_URL) {
@@ -3726,6 +3841,36 @@ if (POSTGRES_URL) {
         await postgresQuery("UPDATE connector_detail_gaps SET updated_at = $1 WHERE gap_id = $2", [at, gapId]);
       });
       await assertLatestReasons(store, connectorId, instance);
+    } finally {
+      await postgresQuery("DELETE FROM connector_detail_gaps WHERE connector_id = $1", [connectorId]);
+      await closePostgresStorage();
+      closeDb();
+    }
+  });
+
+  test("Postgres latestPendingGapReasonsByStream matches the pre-index ranked read on random gap sets", async () => {
+    const suffix = `${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
+    const connectorId = `latest_reason_eq_pg_${suffix}`;
+    const instances = ["a", "b", "c"].map((name) => `cin_eq_${name}_${suffix}`);
+    initDb(":memory:");
+    await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
+    try {
+      const store = createPostgresConnectorDetailGapStore();
+      for (let round = 0; round < 40; round++) {
+        await postgresQuery("DELETE FROM connector_detail_gaps WHERE connector_id = $1", [connectorId]);
+        for (const row of randomLatestReasonRows(round, instances)) {
+          await postgresQuery(
+            `INSERT INTO connector_detail_gaps (gap_id, connector_id, connector_instance_id, source_json, stream, record_key, reason, status, last_attempt_at, retryable, created_at, updated_at)
+             VALUES ($1, $2, $3, '{}'::jsonb, $4, $1, $5, $6, $7, $8, $9, $9)`,
+            [`${row.gapId}_${suffix}`, connectorId, row.instance, row.stream, row.reason, row.status, row.lastAttemptAt, row.retryable, row.updatedAt]
+          );
+        }
+        for (const scope of [null, ...instances]) {
+          const expected = await postgresQuery<{ stream: string; reason: string | null }>(PRE_INDEX_LATEST_REASON_POSTGRES, [connectorId, scope]);
+          const actual = await store.latestPendingGapReasonsByStream(connectorId, { connectorInstanceId: scope });
+          assert.deepEqual(sortedReasonRows(actual), sortedReasonRows(expected.rows), `round ${round}, scope ${scope}`);
+        }
+      }
     } finally {
       await postgresQuery("DELETE FROM connector_detail_gaps WHERE connector_id = $1", [connectorId]);
       await closePostgresStorage();

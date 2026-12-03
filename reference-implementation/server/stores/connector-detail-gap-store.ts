@@ -577,6 +577,112 @@ function optionalSqlPlaceholders(values: readonly unknown[] | null | undefined):
 const SQLITE_BATCH_INSTANCE_ID_CHUNK_SIZE = 900;
 const SQLITE_BATCH_REASON_CHUNK_SIZE = 98;
 
+// Newest pending retryable gap per stream, for the owner-facing "why is this
+// stream missing data" sentence. The page-time read must not grow with the
+// backlog, so each (connection, stream) pair is found by skipping from one
+// stream to the next, and only the newest row of each pair is read, from the
+// partial index `idx_*_connector_detail_gaps_latest_pending` whose order is
+// the winner order (instant, then gap id). Only that winner is compared across
+// connections, so a newer gap with no reason never exposes an older reason.
+// The `status`/`retryable` predicate repeats the index predicate on purpose:
+// both engines use the partial index only when the query implies it.
+const SQLITE_LATEST_PENDING_REASON_INSTANCES_ALL = `
+  instances(inst) AS (
+    SELECT (SELECT g.connector_instance_id FROM connector_detail_gaps g
+      WHERE g.connector_id = :C AND g.status = 'pending' AND (g.retryable IS NULL OR g.retryable <> 0)
+      ORDER BY g.connector_instance_id LIMIT 1)
+    UNION ALL
+    SELECT (SELECT g.connector_instance_id FROM connector_detail_gaps g
+      WHERE g.connector_id = :C AND g.status = 'pending' AND (g.retryable IS NULL OR g.retryable <> 0)
+        AND g.connector_instance_id > i.inst
+      ORDER BY g.connector_instance_id LIMIT 1)
+    FROM instances i WHERE i.inst IS NOT NULL
+  )`;
+const SQLITE_LATEST_PENDING_REASON_INSTANCES_ONE = "instances(inst) AS (SELECT :I)";
+const sqliteLatestPendingReasonSql = (instances: string) => `
+WITH RECURSIVE ${instances}, pairs(inst, stream) AS (
+  SELECT i.inst, (SELECT g.stream FROM connector_detail_gaps g
+    WHERE g.connector_id = :C AND g.connector_instance_id = i.inst
+      AND g.status = 'pending' AND (g.retryable IS NULL OR g.retryable <> 0)
+    ORDER BY g.stream LIMIT 1)
+  FROM instances i WHERE i.inst IS NOT NULL
+  UNION ALL
+  SELECT p.inst, (SELECT g.stream FROM connector_detail_gaps g
+    WHERE g.connector_id = :C AND g.connector_instance_id = p.inst AND g.stream > p.stream
+      AND g.status = 'pending' AND (g.retryable IS NULL OR g.retryable <> 0)
+    ORDER BY g.stream LIMIT 1)
+  FROM pairs p WHERE p.stream IS NOT NULL
+)
+SELECT stream, reason FROM (
+  SELECT g.stream, g.reason, ROW_NUMBER() OVER (
+    PARTITION BY g.stream
+    ORDER BY julianday(COALESCE(g.last_attempt_at, g.updated_at)) DESC, g.gap_id DESC
+  ) AS latest_rank
+  FROM (
+    SELECT (SELECT l.gap_id FROM connector_detail_gaps l
+      WHERE l.connector_id = :C AND l.connector_instance_id = p.inst AND l.stream = p.stream
+        AND l.status = 'pending' AND (l.retryable IS NULL OR l.retryable <> 0)
+      ORDER BY julianday(COALESCE(l.last_attempt_at, l.updated_at)) DESC, l.gap_id DESC LIMIT 1) AS gap_id
+    FROM pairs p WHERE p.stream IS NOT NULL
+  ) latest JOIN connector_detail_gaps g ON g.gap_id = latest.gap_id
+) WHERE latest_rank = 1`;
+// The driver binds each `?` on its own, so `:C` (connector id) and `:I`
+// (connection id) become `?` with the values repeated in order of appearance.
+function compileSqliteLatestPendingReason(instances: string) {
+  const template = sqliteLatestPendingReasonSql(instances);
+  const order = [...template.matchAll(/:([CI])\b/g)].map((match) => match[1]);
+  return {
+    bind: (connectorId: string, instanceId: string | null) =>
+      order.map((slot) => (slot === "C" ? connectorId : instanceId)),
+    sql: template.replace(/:[CI]\b/g, "?"),
+  };
+}
+const SQLITE_LATEST_PENDING_REASON = compileSqliteLatestPendingReason(SQLITE_LATEST_PENDING_REASON_INSTANCES_ALL);
+const SQLITE_LATEST_PENDING_REASON_SCOPED = compileSqliteLatestPendingReason(
+  SQLITE_LATEST_PENDING_REASON_INSTANCES_ONE
+);
+
+const POSTGRES_LATEST_PENDING_REASON_INSTANCES_ALL = `
+  instances(inst) AS (
+    (SELECT g.connector_instance_id FROM connector_detail_gaps g
+      WHERE g.connector_id = $1 AND g.status = 'pending' AND (g.retryable IS NULL OR g.retryable <> 0)
+      ORDER BY g.connector_instance_id LIMIT 1)
+    UNION ALL
+    SELECT n.inst FROM instances i, LATERAL (
+      SELECT g.connector_instance_id AS inst FROM connector_detail_gaps g
+      WHERE g.connector_id = $1 AND g.status = 'pending' AND (g.retryable IS NULL OR g.retryable <> 0)
+        AND g.connector_instance_id > i.inst
+      ORDER BY g.connector_instance_id LIMIT 1) n
+  )`;
+const POSTGRES_LATEST_PENDING_REASON_INSTANCES_ONE = "instances(inst) AS (SELECT $2::text)";
+const postgresLatestPendingReasonSql = (instances: string) => `
+WITH RECURSIVE ${instances}, pairs(inst, stream) AS (
+  SELECT i.inst, f.stream FROM instances i, LATERAL (
+    SELECT g.stream FROM connector_detail_gaps g
+    WHERE g.connector_id = $1 AND g.connector_instance_id = i.inst
+      AND g.status = 'pending' AND (g.retryable IS NULL OR g.retryable <> 0)
+    ORDER BY g.stream LIMIT 1) f
+  UNION ALL
+  SELECT p.inst, n.stream FROM pairs p, LATERAL (
+    SELECT g.stream FROM connector_detail_gaps g
+    WHERE g.connector_id = $1 AND g.connector_instance_id = p.inst AND g.stream > p.stream
+      AND g.status = 'pending' AND (g.retryable IS NULL OR g.retryable <> 0)
+    ORDER BY g.stream LIMIT 1) n
+)
+SELECT DISTINCT ON (p.stream) p.stream, latest.reason
+FROM pairs p, LATERAL (
+  SELECT l.reason, pdpp_gap_instant(COALESCE(l.last_attempt_at, l.updated_at)) AS at, l.gap_id
+  FROM connector_detail_gaps l
+  WHERE l.connector_id = $1 AND l.connector_instance_id = p.inst AND l.stream = p.stream
+    AND l.status = 'pending' AND (l.retryable IS NULL OR l.retryable <> 0)
+  ORDER BY pdpp_gap_instant(COALESCE(l.last_attempt_at, l.updated_at)) DESC, l.gap_id DESC
+  LIMIT 1) latest
+ORDER BY p.stream, latest.at DESC, latest.gap_id DESC`;
+const POSTGRES_LATEST_PENDING_REASON_SQL = postgresLatestPendingReasonSql(POSTGRES_LATEST_PENDING_REASON_INSTANCES_ALL);
+const POSTGRES_LATEST_PENDING_REASON_SCOPED_SQL = postgresLatestPendingReasonSql(
+  POSTGRES_LATEST_PENDING_REASON_INSTANCES_ONE
+);
+
 function exactConnectorInstanceIds(values: readonly (string | null | undefined)[]): string[] {
   return [...new Set(values.map(nonEmptyString).filter((value): value is string => value !== null))];
 }
@@ -1640,25 +1746,9 @@ export function createSqliteConnectorDetailGapStore() {
       { connectorInstanceId = null }: { connectorInstanceId?: string | null } = {}
     ): Promise<LatestPendingGapReason[]> {
       const scopedInstance = nonEmptyString(connectorInstanceId);
+      const query = scopedInstance ? SQLITE_LATEST_PENDING_REASON_SCOPED : SQLITE_LATEST_PENDING_REASON;
       // REVIEWED-DYNAMIC: one row per stream, selected over the store-owned table.
-      return [
-        ...iterateDynamicSqlAcknowledged<LatestPendingGapReason>(
-          `
-        SELECT stream, reason FROM (
-          SELECT stream, reason, ROW_NUMBER() OVER (
-            PARTITION BY stream
-            ORDER BY julianday(COALESCE(last_attempt_at, updated_at)) DESC, gap_id DESC
-          ) AS latest_rank
-          FROM connector_detail_gaps
-          WHERE connector_id = ?
-            AND (? IS NULL OR connector_instance_id = ?)
-            AND status = 'pending'
-            AND (retryable IS NULL OR retryable <> 0)
-        ) WHERE latest_rank = 1
-      `,
-          [connectorId, scopedInstance, scopedInstance]
-        ),
-      ];
+      return [...iterateDynamicSqlAcknowledged<LatestPendingGapReason>(query.sql, query.bind(connectorId, scopedInstance))];
     },
 
     // Page-scoped summary evidence. Each map is keyed only by the durable
@@ -2412,21 +2502,10 @@ export function createPostgresConnectorDetailGapStore() {
       connectorId: string,
       { connectorInstanceId = null }: { connectorInstanceId?: string | null } = {}
     ): Promise<LatestPendingGapReason[]> {
+      const scopedInstance = nonEmptyString(connectorInstanceId);
       const result = await postgresQuery<LatestPendingGapReason>(
-        `
-        SELECT stream, reason FROM (
-          SELECT stream, reason, ROW_NUMBER() OVER (
-            PARTITION BY stream
-            ORDER BY COALESCE(last_attempt_at, updated_at)::timestamptz DESC, gap_id DESC
-          ) AS latest_rank
-          FROM connector_detail_gaps
-          WHERE connector_id = $1
-            AND ($2::text IS NULL OR connector_instance_id = $2)
-            AND status = 'pending'
-            AND (retryable IS NULL OR retryable <> 0)
-        ) AS ranked WHERE latest_rank = 1
-      `,
-        [connectorId, nonEmptyString(connectorInstanceId)]
+        scopedInstance ? POSTGRES_LATEST_PENDING_REASON_SCOPED_SQL : POSTGRES_LATEST_PENDING_REASON_SQL,
+        scopedInstance ? [connectorId, scopedInstance] : [connectorId]
       );
       return result.rows as LatestPendingGapReason[];
     },
