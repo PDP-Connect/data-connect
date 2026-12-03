@@ -4903,7 +4903,8 @@ CREATE TABLE connector_schedules (
   jitter_seconds    INTEGER NOT NULL DEFAULT 0,
   enabled           INTEGER NOT NULL DEFAULT 1,
   created_at        TEXT NOT NULL,
-  updated_at        TEXT NOT NULL
+  updated_at        TEXT NOT NULL,
+  generation        TEXT NOT NULL DEFAULT ''
 );
 
 DROP TABLE controller_active_runs;

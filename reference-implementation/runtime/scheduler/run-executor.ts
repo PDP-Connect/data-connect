@@ -1741,12 +1741,13 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
   // Admission of an AUTOMATIC launch, run immediately before the run is created
   // or the controller is called: the ticket must still be valid (scheduler
   // running, schedule enabled under the same generation). Manual runs are never
-  // gated: the owner asked for them now.
+  // gated: the owner asked for them now. A launch with no ticket was not
+  // dispatched by a scheduler tick and has no generation to compare.
   function scheduledLaunchAdmitted(isManual: boolean, ticket: DispatchTicket | undefined): Promise<boolean> {
-    if (isManual) {
+    if (isManual || !ticket) {
       return Promise.resolve(true);
     }
-    return ticket ? (dispatchStillValid?.(ticket) ?? Promise.resolve(true)) : Promise.resolve(false);
+    return dispatchStillValid?.(ticket) ?? Promise.resolve(true);
   }
 
   async function launchRunWithValidatedOwner(
