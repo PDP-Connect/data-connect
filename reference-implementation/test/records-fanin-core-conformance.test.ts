@@ -916,6 +916,35 @@ fanInCase("D5 a record rewritten after the horizon keeps its sort key for number
   }
 });
 
+fanInCase("D5 a deletion is emitted once when the record returns between pages of a change session", async (backend) => {
+  for (const order of ["asc", "desc"] as const) {
+    const f = await fixture(backend, ["a", "b"]);
+    const a = f.instance("a");
+    await f.ingest(a, EVENTS, { id: "gone", occurred_at: iso(1), title: "v1" });
+    await f.ingest(a, EVENTS, { id: "later", occurred_at: iso(10), title: "v1" });
+    const since = (await syncSession(f, EVENTS, "beginning", 5)).next;
+    // `gone` is deleted and `later` changes after the sync token: both are in
+    // the next session's window. A tombstone keeps the cursor value it had, so
+    // it sorts ahead of `later` in ASC while it is still the current row.
+    await f.ingest(a, EVENTS, { id: "gone" }, { op: "delete" });
+    await f.ingest(a, EVENTS, { id: "later", occurred_at: iso(10), title: "v2" });
+    const pages = await traverse((p) => changes(f, EVENTS, p), { changes_since: since, limit: 1, order }, {
+      between: async (pageIndex) => {
+        if (pageIndex === 0) {
+          // The record returns after the session horizon: its deletion is now
+          // read from history, which must place it where the live row did.
+          await f.ingest(a, EVENTS, { id: "gone", occurred_at: iso(50), title: "back" });
+        }
+      },
+    });
+    const emitted = pages.flatMap((page) => page.data);
+    assertNoDuplicates(ids(pages), `${order}: each change exactly once in one session`);
+    assert.deepEqual(ids(pages).toSorted(), ["gone", "later"], `${order}: every change is delivered`);
+    const tombstone = emitted.find((record) => String(record.id) === "gone");
+    assert.equal(tombstone?.deleted, true, `${order}: the record is reported as deleted at the session horizon`);
+  }
+});
+
 fanInCase("D5 null and empty cursor values are one missing bucket ordered by primary key", async (backend) => {
   if (backend.name !== "sqlite") {
     return; // PostgreSQL stores '' as a present value; only SQLite folds it into the missing bucket.

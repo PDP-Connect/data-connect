@@ -2916,7 +2916,10 @@ function postgresJsonScalarText(expr: string): string {
  * read from `records` (its derived cursor_value/primary_key_text columns); one
  * written since is read from its latest record_changes row at or below the
  * horizon, deriving the same text. Tombstones have a null cursor (or their
- * emitted_at when the stream orders by it) and their record key.
+ * emitted_at when the stream orders by it) and their record key, in both arms:
+ * a deleted `records` row keeps its old cursor_value and primary_key_text, so
+ * the arm must not use them, or a deletion would sort differently once the
+ * record is written again after the horizon and moves to the history arm.
  */
 function buildPostgresChangeCandidatesSql(
   connectorInstanceId: string,
@@ -2960,7 +2963,8 @@ function buildPostgresChangeCandidatesSql(
   const sql = `
     SELECT t.record_key, t.state_version, t.deleted, t.deleted_at, t.emitted_at, t.cv, t.pk FROM (
       SELECT record_key, version AS state_version, deleted, deleted_at, emitted_at,
-             ${cursorField ? "cursor_value" : "emitted_at"} AS cv, primary_key_text AS pk
+             ${cursorField ? "CASE WHEN deleted THEN NULL ELSE cursor_value END" : "emitted_at"} AS cv,
+             CASE WHEN deleted THEN record_key ELSE primary_key_text END AS pk
         FROM records
        WHERE connector_instance_id = $1 AND stream = $2 AND version > $3 AND version <= $4
       UNION ALL
