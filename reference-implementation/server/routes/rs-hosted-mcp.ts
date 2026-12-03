@@ -30,6 +30,7 @@ import {
   isAllowedMcpOrigin,
   type ReachabilityContract,
 } from "../reachability-contract.ts";
+import { runInIntrospectionScope } from "../request-introspection-scope.ts";
 import { RESOURCE_UNCONFIGURED_CODE, RESOURCE_UNCONFIGURED_MESSAGE, trustedMcpResource } from "../trusted-resource.ts";
 
 const PROTECTED_RESOURCE_METADATA_URL_LOCAL = "protectedResourceMetadataUrl";
@@ -79,6 +80,19 @@ interface McpServerIcon {
   readonly src: string;
 }
 
+interface InProcessRequest {
+  readonly headers: Record<string, string>;
+  readonly method: string;
+  readonly payload?: Buffer;
+  readonly url: string;
+}
+
+interface InProcessResponse {
+  readonly headers: Record<string, string | string[] | number | undefined>;
+  readonly rawPayload: Buffer;
+  readonly statusCode: number;
+}
+
 interface McpServerOptions {
   readonly accessToken?: string;
   readonly fetch: typeof globalThis.fetch;
@@ -101,9 +115,8 @@ export interface MountRsHostedMcpContext {
   }) => unknown;
   /**
    * `createRsClient` from `./package-rs-client.js` — builds one single-bearer
-   * RsClient against a chosen fetch base. Injected for the same JS-only reason.
-   * Used for the standalone (`client`-token) path so its self-calls can use the
-   * internal RS base too (parity with the package path's child clients).
+   * RsClient. Injected for the same JS-only reason; used for the standalone
+   * (`client`-token) path.
    */
   createRsClient: (options: { providerUrl: string; accessToken: string; fetch: typeof globalThis.fetch }) => unknown;
   /**
@@ -120,21 +133,11 @@ export interface MountRsHostedMcpContext {
    */
   handleStreamableHttpRequest: (request: Request, options: McpServerOptions) => Promise<Response>;
   /**
-   * Trusted INTERNAL resource-server base URL for the adapter's own
-   * server-internal self-calls (the child `RsClient` fetch base). Sourced
-   * EXPLICITLY from `opts.rsInternalUrl` or the operator's `PDPP_RS_URL`
-   * (see `startServer`) — a loopback/cluster address, NOT request-derived from
-   * `Host`/`X-Forwarded-*`. NOTE: it is intentionally NOT the bare
-   * `referenceTopology.rsInternalUrl` default (`http://127.0.0.1:7663`): that
-   * default is skipped so ephemeral-port test harnesses and deployments that
-   * do not set `PDPP_RS_URL` resolve this to null and fall back to the public
-   * resource (current behavior preserved). Used as the child fetch base only;
-   * the advertised `resource`, discovery metadata, and
-   * `mcpServerOptions.providerUrl` always stay the public origin.
-   *
-   * Spec: openspec/changes/route-hosted-mcp-adapter-self-calls-internally/
+   * `app.inject` from `server/transport.ts`: dispatches a request through this
+   * server's own routes without a socket. The adapter's data reads go through
+   * it, carrying the caller's real bearer.
    */
-  readonly internalResource?: string | null;
+  readonly inject: (options: InProcessRequest) => Promise<InProcessResponse>;
   /** Standard error helper. */
   pdppError: (res: RouteResponse, status: number, code: string, message: string) => unknown;
   /** Reference server revision string for MCP server identification. */
@@ -207,6 +210,38 @@ function extractInboundMcpToken(req: RouteRequest): string {
   return authValue.slice(7);
 }
 
+const NULL_BODY_STATUSES = new Set([204, 205, 304]);
+
+/**
+ * A `fetch` that runs the request through this server's own routes. The
+ * method, path, query, headers (including the caller's real Authorization) and
+ * body are kept, so the data API sees an ordinary request and applies its own
+ * token, grant and audit checks.
+ */
+function createInProcessFetch(inject: MountRsHostedMcpContext["inject"]): typeof globalThis.fetch {
+  return async (input, init) => {
+    const request = new Request(input, init);
+    const response = await inject({
+      headers: Object.fromEntries(request.headers),
+      method: request.method,
+      ...(request.body === null ? {} : { payload: Buffer.from(await request.arrayBuffer()) }),
+      url: request.url,
+    });
+    const headers = new Headers();
+    for (const [name, value] of Object.entries(response.headers)) {
+      for (const item of Array.isArray(value) ? value : [value]) {
+        if (item !== undefined) {
+          headers.append(name, String(item));
+        }
+      }
+    }
+    return new Response(NULL_BODY_STATUSES.has(response.statusCode) ? null : response.rawPayload, {
+      headers,
+      status: response.statusCode,
+    });
+  };
+}
+
 interface SendWebResponseOptions {
   readonly iconLink?: string;
 }
@@ -233,13 +268,8 @@ async function sendWebResponse(
 }
 
 export function mountRsHostedMcp(app: AppLike, ctx: MountRsHostedMcpContext): void {
-  const {
-    resolveTrustedResourceBase,
-    internalResource,
-    reachabilityContract,
-    trustedMetadataHosts,
-    referenceRevision,
-  } = ctx;
+  const { resolveTrustedResourceBase, reachabilityContract, trustedMetadataHosts, referenceRevision } = ctx;
+  const inProcessFetch = createInProcessFetch(ctx.inject);
 
   function requireTrustedHostedMcpResource(req: RouteRequest, res: RouteResponse, next: () => void): void {
     if (reachabilityContract && !isAllowedMcpOrigin(req, reachabilityContract)) {
@@ -277,8 +307,7 @@ export function mountRsHostedMcp(app: AppLike, ctx: MountRsHostedMcpContext): vo
   async function buildPackageMcpServerOptions(
     req: RouteRequest,
     res: RouteResponse,
-    resource: string,
-    internalBase: string
+    resource: string
   ): Promise<McpServerOptions | null> {
     const access = await ctx.getGrantPackageAccess(req.tokenInfo?.grant_package_id as string);
     if (!access || access.members.length === 0) {
@@ -293,13 +322,12 @@ export function mountRsHostedMcp(app: AppLike, ctx: MountRsHostedMcpContext): vo
       return null;
     }
     const rsClient = ctx.createPackageRsClient({
-      fetch: globalThis.fetch,
+      fetch: inProcessFetch,
       members: access.members,
-      // Child self-calls use the internal base, not the public edge.
-      providerUrl: internalBase,
+      providerUrl: resource,
     });
     const mcpServerOptions = {
-      fetch: globalThis.fetch,
+      fetch: inProcessFetch,
       providerUrl: resource,
       rsClient,
       serverIcons: productServerIcons(resource),
@@ -311,25 +339,10 @@ export function mountRsHostedMcp(app: AppLike, ctx: MountRsHostedMcpContext): vo
     return mcpServerOptions;
   }
 
-  function buildStandaloneMcpServerOptions(
-    resource: string,
-    internalBase: string,
-    accessToken: string
-  ): McpServerOptions {
-    // Standalone (`client`-token) path: build the single-bearer RsClient
-    // against the internal base so its self-calls avoid the public-edge
-    // hairpin too — parity with the package path's child clients. The
-    // advertised `providerUrl`
-    // stays the public `resource` (display/provenance only; all fetches go
-    // through the injected rsClient). When no internal base is configured,
-    // internalBase === resource, so this is a no-op vs prior behavior.
-    const rsClient = ctx.createRsClient({
-      accessToken,
-      fetch: globalThis.fetch,
-      providerUrl: internalBase,
-    });
+  function buildStandaloneMcpServerOptions(resource: string, accessToken: string): McpServerOptions {
+    const rsClient = ctx.createRsClient({ accessToken, fetch: inProcessFetch, providerUrl: resource });
     return {
-      fetch: globalThis.fetch,
+      fetch: inProcessFetch,
       providerUrl: resource,
       rsClient,
       serverIcons: productServerIcons(resource),
@@ -343,31 +356,23 @@ export function mountRsHostedMcp(app: AppLike, ctx: MountRsHostedMcpContext): vo
     req: RouteRequest,
     res: RouteResponse,
     resource: string,
-    internalBase: string,
     inboundToken: string
   ): Promise<McpServerOptions | null> {
     if (req.tokenInfo?.pdpp_token_kind === "mcp_package") {
-      return buildPackageMcpServerOptions(req, res, resource, internalBase);
+      return buildPackageMcpServerOptions(req, res, resource);
     }
-    return buildStandaloneMcpServerOptions(resource, internalBase, inboundToken);
+    return buildStandaloneMcpServerOptions(resource, inboundToken);
   }
 
   async function handleHostedMcp(req: RouteRequest, res: RouteResponse): Promise<void> {
-    // Advertised identity (what clients discover and call) — always public.
     const resource = resolveTrustedResourceBase();
     if (!resource) {
       ctx.pdppError(res, 503, RESOURCE_UNCONFIGURED_CODE, RESOURCE_UNCONFIGURED_MESSAGE);
       return;
     }
-    // Server-internal fetch base for the adapter's own child-grant self-calls.
-    // Prefer the operator-configured internal RS base; fall back to the
-    // advertised public resource when none is configured (current behavior).
-    // The internal base is fetch-only: it is never advertised, never written
-    // into discovery metadata, and never carried in issued-token audiences.
-    const internalBase = internalResource ?? resource;
     const inboundToken = extractInboundMcpToken(req);
 
-    const mcpServerOptions = await buildHostedMcpServerOptions(req, res, resource, internalBase, inboundToken);
+    const mcpServerOptions = await buildHostedMcpServerOptions(req, res, resource, inboundToken);
     if (!mcpServerOptions) {
       return;
     }
@@ -377,12 +382,28 @@ export function mountRsHostedMcp(app: AppLike, ctx: MountRsHostedMcpContext): vo
     await sendWebResponse(res, response, { iconLink: productIconLinkHeader(resource) });
   }
 
+  // Resolves true when `middleware` called `next`, false when it answered the request itself.
+  function proceeds(middleware: Middleware, req: RouteRequest, res: RouteResponse): Promise<boolean> {
+    return new Promise<boolean>((resolve, reject) => {
+      Promise.resolve(middleware(req, res, () => resolve(true))).then(() => resolve(false), reject);
+    });
+  }
+
+  // The token check and the MCP handling share one introspection scope, so the
+  // data reads made on the assistant's behalf reuse the check made here.
+  function handleHostedMcpRequest(req: RouteRequest, res: RouteResponse): Promise<void> {
+    return runInIntrospectionScope(async () => {
+      if (!(await proceeds(ctx.requireToken, req, res)) || !(await proceeds(ctx.requireClientOrMcpPackage, req, res))) {
+        return;
+      }
+      await handleHostedMcp(req, res);
+    });
+  }
+
   const middlewareChain = [
     requireTrustedHostedMcpResource as Middleware,
     setHostedMcpProtectedResourceMetadata as Middleware,
-    ctx.requireToken,
-    ctx.requireClientOrMcpPackage,
-    handleHostedMcp as Handler,
+    handleHostedMcpRequest as Handler,
   ] as const;
 
   app.get("/mcp", ...middlewareChain);
