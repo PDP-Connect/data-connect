@@ -619,6 +619,23 @@ peopleTest("P1-console-bearer-belongs-to-the-asking-person", async () => {
 	);
 });
 
+// P1, alternating. Requests from two people interleave: each must carry only its own person's bearer, every time.
+test("the console hands each person's request their own bearer when two people alternate", async () => {
+	consoleHarness.ownerToken.clearOwnerToken();
+	const people = [["A", A()], ["B", B()]] as const;
+	for (const [round, [who, person], [otherWho, other]] of [
+		[1, people[0], people[1]], [2, people[1], people[0]], [3, people[0], people[1]], [4, people[1], people[0]],
+	] as const) {
+		// biome-ignore lint/performance/noAwaitInLoops: the requests must interleave in order.
+		const bearer = await consoleHarness.asRequest(who, () => consoleHarness.ownerToken.getOwnerToken());
+		const reply = await fetch(`${world.rsUrl}/v1/owner/connections`, { headers: { Accept: "application/json", Authorization: `Bearer ${bearer}` } });
+		const text = await reply.text();
+		assert.equal(reply.status, 200, `control: round ${round}, ${who}'s bearer reads connections`);
+		assert.ok(text.includes(person.connectionId), `round ${round}: ${who}'s request must carry ${who}'s bearer, which reads ${who}'s connection`);
+		assert.ok(!text.includes(other.connectionId), `round ${round}: ${who}'s request carried ${otherWho}'s bearer and read ${otherWho}'s connection`);
+	}
+});
+
 // Exercise each console transport with a real cached token. The downstream response
 // is stubbed so unavailable search backends do not hide which bearer was sent;
 // the reference server's real token store resolves that bearer to its person.

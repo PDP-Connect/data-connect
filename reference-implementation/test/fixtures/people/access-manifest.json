@@ -2504,58 +2504,94 @@
 			"status": 403
 		},
 		"console action (console)/audit/day/load-more-reads.tsx#loadMoreReads": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/audit/load-earlier-activity.tsx#loadEarlierActivity": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/connect/actions.ts#createCimdClientIdentityAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/connect/actions.ts#deleteCimdClientIdentityAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/connect/static-secret/[connectorId]/actions.ts#createStaticSecretConnectionAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/connect/static-secret/[connectorId]/actions.ts#replaceStaticSecretCredentialAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/connect/status/[connectionId]/page.tsx#retryAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/deployment/actions.ts#rebuildDatasetSummaryAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/deployment/provider-apps/actions.ts#setProviderAppConfigAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/deployment/tokens/actions.ts#issueOwnerTokenAction": {
 			"result": "known_red",
@@ -2582,244 +2618,404 @@
 			"evidence": "read: import graph"
 		},
 		"console action (console)/device-exporters/actions.ts#createEnrollmentCodeAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/device-exporters/actions.ts#revokeDeviceExporterAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/device-exporters/actions.ts#revokeUnusedDeviceExportersAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/event-subscriptions/disable-action.ts#disableSubscriptionAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/explore/actions.ts#loadExploreBuckets": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/grants/[grantId]/revoke-action.ts#revokeGrantAccessAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/grants/deny-pending-group-action.ts#denyPendingGroupAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/grants/packages/[packageId]/revoke-action.ts#revokePackageAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/grants/page.tsx#denyPracticeAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/grants/pending-actions.ts#approveReviewedPendingApprovalAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/grants/pending-actions.ts#denyPendingApprovalAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/grants/remove-app-action.ts#removeAppAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/grants/request/actions.ts#approveGrantRequestAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/grants/request/actions.ts#denyGrantRequestAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/grants/request/actions.ts#registerGrantRequestClientAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/grants/request/actions.ts#saveGrantRequestDraftAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/grants/request/actions.ts#stageGrantRequestAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/lib/live-channel-actions.ts#mintLiveChannelAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/schedules/actions.ts#deleteScheduleAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/schedules/actions.ts#pauseScheduleAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/schedules/actions.ts#resumeScheduleAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/schedules/actions.ts#upsertScheduleAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/settings/desktop-pairing-actions.ts#createDesktopPairingAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/settings/desktop-settings-actions.ts#loadAppConfigAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/settings/desktop-settings-actions.ts#loadAutostartAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/settings/desktop-settings-actions.ts#saveAppConfigAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/settings/desktop-settings-actions.ts#saveAppConfigFieldAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/settings/desktop-settings-actions.ts#setAutostartAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/settings/owner-credential-actions.ts#revealOwnerCredentialAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/settings/owner-password-actions.ts#changeOwnerPasswordAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/settings/owner-password-actions.ts#requestDesktopOwnerPasswordChangeAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/settings/owner-password-actions.ts#requestReauthenticatedOwnerPasswordWindowAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/settings/owner-password-actions.ts#requireOwnerOsReauthAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/settings/owner-password-first-setup-actions.ts#canOpenOwnerPasswordWindowAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/settings/owner-password-first-setup-actions.ts#requestOwnerPasswordWindowAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/settings/owner-password-first-setup-actions.ts#restartAfterOwnerPasswordSetAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/settings/owner-sessions-actions.ts#revokeAllOwnerSessionsAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/settings/owner-sessions-actions.ts#revokeOtherOwnerSessionsAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/settings/owner-sessions-actions.ts#revokeOwnerBearerAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/settings/owner-sessions-actions.ts#revokeOwnerSessionAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/settings/quit-desktop-actions.ts#readRunningSyncs": {
 			"result": "not_applicable",
@@ -2827,238 +3023,394 @@
 			"evidence": "read: import graph"
 		},
 		"console action (console)/settings/recovery-key-actions.ts#exportRecoveryKitAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/sources/[connector]/[stream]/today-preference-action.ts#saveTodayKindVisibility": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/sources/[connector]/actions.ts#deleteConnectionAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/sources/[connector]/actions.ts#deleteConnectorScheduleAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/sources/[connector]/actions.ts#pauseConnectionAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/sources/[connector]/actions.ts#pauseConnectorScheduleAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/sources/[connector]/actions.ts#purgeBrowserProfileAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/sources/[connector]/actions.ts#reactivateConnectionAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/sources/[connector]/actions.ts#removeConnectionInPlaceAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/sources/[connector]/actions.ts#renameConnectionAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/sources/[connector]/actions.ts#resetAndSyncConnectionAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/sources/[connector]/actions.ts#resumeConnectionAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/sources/[connector]/actions.ts#resumeConnectorScheduleAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/sources/[connector]/actions.ts#resumeSetupConnectionAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/sources/[connector]/actions.ts#revokeConnectionAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/sources/[connector]/actions.ts#runConnectorNowAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/sources/[connector]/actions.ts#saveConnectorScheduleAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/sources/[connector]/config-actions.ts#confirmConfigAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/sources/[connector]/config-actions.ts#proposeConfigAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/sources/[connector]/confirmation-actions.ts#acknowledgeConnectionLossAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/sources/[connector]/confirmation-actions.ts#confirmCoverageHorizonAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/sources/[connector]/install-connector-action.ts#installConnectorForSourceAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/sources/actions.ts#runConnectorNowAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/sources/add/connector-install-actions.ts#addConnectorLocalSourceAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/sources/add/connector-install-actions.ts#installConnectorAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/sources/add/connector-install-actions.ts#reloadConnectorLocalSourceAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/sources/add/connector-install-actions.ts#removeConnectorLocalSourceAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/sources/add/connector-install-actions.ts#selectConnectorLocalSourceAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/sources/add/connector-install-actions.ts#uninstallConnectorAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/sources/add/connector-install-actions.ts#updateConnectorAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/sources/add/program-actions.ts#createProgramCommandAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/sources/add/program-actions.ts#readProgramProgressAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/sources/add/service-ready-actions.ts#serviceReadinessAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/syncs/[runId]/actions.ts#cancelRunAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/syncs/[runId]/actions.ts#submitRunInteractionAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/syncs/[runId]/stream/actions.ts#mintStreamSessionAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/syncs/[runId]/stream/actions.ts#reportStreamReachFailureAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/syncs/day/load-more-syncs.tsx#loadMoreSyncs": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action (console)/syncs/load-earlier-sync-days.tsx#loadEarlierSyncDays": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action consent/actions.ts#acceptConsentChallenge": {
 			"class": "person",
@@ -3082,16 +3434,24 @@
 			"slice": "S2"
 		},
 		"console action consent/page.tsx#acceptDemoAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action consent/page.tsx#demoForm": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console action consent/page.tsx#rejectAction": {
 			"class": "person",
@@ -3101,82 +3461,134 @@
 			"slice": "S2"
 		},
 		"console action consent/page.tsx#rejectDemoAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /audit": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /audit/:traceId": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /audit/day": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /audit/technical": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /chat": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /connect": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /connect/browser-session/:connectorId": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /connect/browser-session/:connectorId/launch": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /connect/manual-upload/:connectorId": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /connect/provider-auth/:connectorId": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /connect/static-secret/:connectorId": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /connect/static-secret/:connectorId/status/:connectionId": {
 			"result": "not_applicable",
@@ -3184,16 +3596,24 @@
 			"evidence": "read: import graph"
 		},
 		"console page /connect/status/:connectionId": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /connect/technical": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /consent": {
 			"class": "person",
@@ -3203,22 +3623,34 @@
 			"slice": "S2"
 		},
 		"console page /deployment": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /deployment/provider-apps": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /deployment/technical": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /deployment/tokens": {
 			"result": "known_red",
@@ -3227,10 +3659,14 @@
 			"evidence": "read: import graph"
 		},
 		"console page /deployment/tokens/technical": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /design-system": {
 			"result": "not_applicable",
@@ -3238,52 +3674,84 @@
 			"evidence": "read: import graph"
 		},
 		"console page /device-exporters": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /event-subscriptions": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /event-subscriptions/:subscriptionId": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /explore": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /grants": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /grants/:grantId": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /grants/:grantId/technical": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /grants/approvals/:approvalId": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /grants/bootstrap": {
 			"result": "not_applicable",
@@ -3291,136 +3759,224 @@
 			"evidence": "read: import graph"
 		},
 		"console page /grants/packages": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /grants/packages/:packageId": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /grants/request": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /grants/technical": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /notifications": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /privacy": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /schedules": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /search": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /settings": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /settings/developers": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /settings/packages": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /settings/remote-access": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /settings/sign-in": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /settings/technical": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /sources": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /sources/:connector": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /sources/:connector/:stream": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /sources/:connector/:stream/:recordKey": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /sources/:connector/:stream/health": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /sources/:connector/technical": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /sources/add": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /sources/add/:connector": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /sources/deployment": {
 			"result": "not_applicable",
@@ -3438,52 +3994,84 @@
 			"evidence": "read: import graph"
 		},
 		"console page /sources/technical/history": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /stream-playground": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /syncs": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /syncs/:runId": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /syncs/:runId/stream": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /syncs/:runId/technical": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console page /syncs/day": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console route DELETE /api/chat/mcp": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console route DELETE /mcp": {
 			"result": "not_applicable",
@@ -3507,28 +4095,44 @@
 			"upstream": "RS /v1/"
 		},
 		"console route GET /api/chat/mcp": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console route GET /api/connect-outcome": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console route GET /api/connect-read": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console route GET /api/connect-status": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console route GET /api/origin-proof": {
 			"result": "not_applicable",
@@ -3549,10 +4153,14 @@
 			"evidence": "read: import graph"
 		},
 		"console route GET /connect/browser-session/:connectorId/launch/recover": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console route GET /consent/*path": {
 			"class": "person",
@@ -3655,10 +4263,14 @@
 			"upstream": "RS /v1/"
 		},
 		"console route POST /api/chat/mcp": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console route POST /api/reachability/*path": {
 			"class": "admin",
@@ -3674,22 +4286,34 @@
 			"evidence": "read: import graph"
 		},
 		"console route POST /connect/browser-session/:connectorId/launch/start": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console route POST /connect/browser-session/:connectorId/start": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console route POST /connect/provider-auth/:connectorId/start": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Calls the resource server with the bearer minted for the caller's own session: the console cache is per session, so another person's request never carries it.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the console hands each person's request their own bearer when two people alternate"
+			}
 		},
 		"console route POST /consent/*path": {
 			"class": "person",

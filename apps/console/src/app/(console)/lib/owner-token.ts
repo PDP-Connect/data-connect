@@ -16,6 +16,7 @@
  * out the owner bearer (see `admitCurrentOwnerRequest`).
  */
 import "server-only";
+import { createHash } from "node:crypto";
 import { unstable_rethrow } from "next/navigation";
 
 import { cookies, headers } from "next/headers";
@@ -31,8 +32,31 @@ import { redirectToOwnerLogin } from "./login-redirect.ts";
 
 const CLIENT_ID = "dataconnect-console";
 
-let cachedToken: string | null = null;
-let inFlight: Promise<string> | null = null;
+/**
+ * One bearer per signed-in session, never one per process. The AS binds a bearer to the session that asked for it, and
+ * the RS reads only the bearer, so a bearer cached for one person's session must never answer another person's
+ * request. Keys are a hash of the session cookie; a request with no cookie (the open local posture) shares the "" key,
+ * which only ever holds the open install's own bearer. The map is bounded so a long-lived process does not keep every
+ * session it ever saw.
+ */
+const MAX_CACHED_SESSIONS = 256;
+const cachedTokens = new Map<string, string>();
+const inFlightMints = new Map<string, Promise<string>>();
+
+async function sessionCacheKey(): Promise<string> {
+  const cookieHeader = await getOwnerSessionCookieHeader();
+  return cookieHeader ? createHash("sha256").update(cookieHeader).digest("hex") : "";
+}
+
+function rememberToken(key: string, token: string): void {
+  cachedTokens.delete(key);
+  cachedTokens.set(key, token);
+  while (cachedTokens.size > MAX_CACHED_SESSIONS) {
+    const oldest = cachedTokens.keys().next().value;
+    if (oldest === undefined) break;
+    cachedTokens.delete(oldest);
+  }
+}
 
 function ensureLeadingSlash(value: string): string {
   return value.startsWith("/") ? value : `/${value}`;
@@ -278,8 +302,9 @@ async function mintOwnerToken(): Promise<string> {
  * the request is not the owner's.
  *
  * `getOwnerToken()` runs this before it returns ANY bearer: cached, in flight,
- * or newly minted. The bearer cache is process-wide and the RS checks only the
- * bearer, so the cache is never evidence that this request is authenticated.
+ * or newly minted. The RS checks only the bearer, so the cache is never
+ * evidence that this request is authenticated (and it is keyed by session, so
+ * it never carries a bearer from one person's session to another's).
  *
  * The console asks the AS about this request's cookie (`GET /owner/session`).
  * The AS checks the server-side session record and admits the open local-dev
@@ -300,23 +325,32 @@ export async function getOwnerToken(force = false): Promise<string> {
   // mint, so an anonymous request can never receive a bearer that another
   // request's session produced.
   await admitCurrentOwnerRequest();
-  if (!force && cachedToken) {
-    return cachedToken;
+  // The cache and the in-flight mints are per session: this request sees only the bearer its own session minted.
+  const key = await sessionCacheKey();
+  if (!force) {
+    const cached = cachedTokens.get(key);
+    if (cached) {
+      return cached;
+    }
+    const pending = inFlightMints.get(key);
+    if (pending) {
+      return pending;
+    }
   }
-  if (!force && inFlight) {
-    return inFlight;
-  }
-  inFlight = mintOwnerToken()
+  const minting: Promise<string> = mintOwnerToken()
     .then((t) => {
-      cachedToken = t;
+      rememberToken(key, t);
       return t;
     })
     .finally(() => {
-      inFlight = null;
+      if (inFlightMints.get(key) === minting) {
+        inFlightMints.delete(key);
+      }
     });
-  return inFlight;
+  inFlightMints.set(key, minting);
+  return minting;
 }
 
 export function clearOwnerToken(): void {
-  cachedToken = null;
+  cachedTokens.clear();
 }

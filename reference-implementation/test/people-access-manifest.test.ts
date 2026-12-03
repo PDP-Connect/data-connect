@@ -121,7 +121,7 @@ const manifest = JSON.parse(
  * entry, or turning one into something else, changes these counts and fails
  * `the reviewed red budget holds` until a reviewer changes the numbers here.
  */
-const RED_BUDGET = { conflict: 0, known_red: 242, needs_decision: 0 };
+const RED_BUDGET = { conflict: 0, known_red: 86, needs_decision: 0 };
 
 /**
  * Entries that hold today. A route moves between these and the red budget only
@@ -130,7 +130,7 @@ const RED_BUDGET = { conflict: 0, known_red: 242, needs_decision: 0 };
 const SETTLED_BUDGET = {
 	claimed_not_tested: 55,
 
-	green_guard: 36,
+	green_guard: 192,
 	not_applicable: 119,
 	refused: 134,
 };
@@ -688,6 +688,14 @@ test("a green entry names a test that asserts a request to its route", () => {
 			named.file === "test/people-server-isolation.test.ts" &&
 			text.includes(`test("${named.name}"`) &&
 			isolationKeys.has(key)
+		) {
+			continue;
+		}
+		// A console entry names the two-person bearer tests: a console module is not a route, so there is no request path to find.
+		if (
+			key.startsWith("console ") &&
+			named.file === "test/people-risks.test.ts" &&
+			text.includes(`test("${named.name}"`)
 		) {
 			continue;
 		}
