@@ -8,7 +8,7 @@ import { JSDOM } from "jsdom";
 
 // One window for the file, installed before the dialog library loads: it reads
 // the browser globals when it is first imported.
-const dom = new JSDOM("<!doctype html><body></body>", { pretendToBeVisual: true });
+const dom = new JSDOM("<!doctype html><body></body>", { pretendToBeVisual: true, url: "http://localhost/" });
 const globals: Record<string, unknown> = { React, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true };
 for (const name of Object.getOwnPropertyNames(dom.window)) {
   if (!(name in globalThis) && !(name in globals)) globals[name] = (dom.window as unknown as Record<string, unknown>)[name];
