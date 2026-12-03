@@ -180,7 +180,8 @@ test("a cancel DataConnect requested never reads 'You stopped this sync.', for t
     }
   }
   assert.equal(resolveSyncCause({ reason: "system_cancelled" }, "Northwind").sentence, WAS_STOPPED);
-  assert.equal(resolveSyncCause({ reason: "owner_cancelled" }, "Northwind").sentence, YOU_STOPPED);
+  assert.equal(resolveSyncCause({ reason: "owner_cancelled" }, "Northwind", { viewerIsRunOwner: true }).sentence, YOU_STOPPED);
+  assert.equal(resolveSyncCause({ reason: "owner_cancelled" }, "Northwind").sentence, WAS_STOPPED, "no viewer context reads neutral");
 });
 
 test("Stop: anyone but the run's owner reads 'This sync was stopped.', with the same kept words and button", () => {
