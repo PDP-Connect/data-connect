@@ -205,6 +205,8 @@ function combinationReadingSql(input: AppHistoryInput, subjectId: string): { sql
   const keyOf = (alias: string) => SERVED_COMBINATION_KEY_COLUMNS.map(column => column.replace(/\b(grant_id|client_id|connector_instance_id|source_id|source_kind|subject_id|data_json)\b/g, `${alias}.$1`));
   const tuple = (alias: string) => keyOf(alias).join(", ");
   const columns = SERVED_COMBINATION_KEY_COLUMNS.map((_, index) => `k${index + 1}`);
+  // A key column holds `v` + the value, or `n` for NULL, so an empty string stays a value (as it was when grouped by the column itself).
+  const val = (index: number) => `CASE WHEN left(c.k${index}, 1) = 'v' THEN substr(c.k${index}, 2) END`;
   const sameKey = keyOf("e").map((expression, index) => `${expression} = c.${columns[index]}`).join(" AND ");
   let scope = `client_id IS NOT NULL AND client_id NOT IN ($4, $5) AND shape NOT IN (${DISCOVERY_SHAPES.map(value => `'${value}'`).join(",")})`;
   if (input.client_ids?.length) {
@@ -230,16 +232,16 @@ function combinationReadingSql(input: AppHistoryInput, subjectId: string): { sql
   SELECT client_id, source_id, source_kind, connection_id, grant_id, event_connection, grant_subject,
     MAX(CASE WHEN ${scope} THEN at END) AS last_at, MAX(at) AS grant_at
   FROM (
-    SELECT coalesce(NULLIF(c.k2, ''), g.client_id) AS client_id,
-      coalesce(NULLIF(c.k3, ''), NULLIF(c.k7, ''), NULLIF(c.k4, '')) AS source_id,
-      CASE WHEN coalesce(NULLIF(c.k3, ''), NULLIF(c.k7, '')) IS NOT NULL THEN 'connector' ELSE NULLIF(c.k5, '') END AS source_kind,
-      coalesce(NULLIF(c.k3, ''), NULLIF(c.k7, '')) AS connection_id, NULLIF(c.k1, '') AS grant_id,
-      NULLIF(c.k3, '') AS event_connection, g.subject_id AS grant_subject, c.k8 AS shape, head.at
-    FROM combos c LEFT JOIN grants g ON g.grant_id = NULLIF(c.k1, '')
+    SELECT coalesce(${val(2)}, g.client_id) AS client_id,
+      coalesce(${val(3)}, ${val(7)}, ${val(4)}) AS source_id,
+      CASE WHEN coalesce(${val(3)}, ${val(7)}) IS NOT NULL THEN 'connector' ELSE ${val(5)} END AS source_kind,
+      coalesce(${val(3)}, ${val(7)}) AS connection_id, ${val(1)} AS grant_id,
+      ${val(3)} AS event_connection, g.subject_id AS grant_subject, coalesce(${val(8)}, '') AS shape, head.at
+    FROM combos c LEFT JOIN grants g ON g.grant_id = ${val(1)}
     CROSS JOIN LATERAL (SELECT CASE WHEN c.newest >= $2 AND c.newest < $3 THEN c.newest ELSE (
         SELECT e.occurred_at FROM spine_events e WHERE e.event_type = 'disclosure.served' AND ${sameKey}
           AND e.occurred_at >= $2 AND e.occurred_at < $3 ORDER BY e.occurred_at DESC LIMIT 1) END AS at OFFSET 0) head
-    WHERE head.at IS NOT NULL AND (NULLIF(c.k6, '') = $1 OR g.subject_id = $1)
+    WHERE head.at IS NOT NULL AND (${val(6)} = $1 OR g.subject_id = $1)
   ) s GROUP BY client_id, source_id, source_kind, connection_id, grant_id, event_connection, grant_subject`;
   return { sql, params };
 }
@@ -299,7 +301,8 @@ function projectReading(rows: ReadingRow[], subjectId: string, deriveApps: boole
   const apps = given ?? new Map<string,AppLastRead>();
   if (deriveApps) {
     for (const row of rows) {
-      if (!row.client_id || !row.last_at) continue;
+      // An empty client id is an app of its own here, as in the older app list (only a missing one is skipped).
+      if (row.client_id === null || !row.last_at) continue;
       const app = apps.get(row.client_id);
       if (!app) apps.set(row.client_id, {client_id:row.client_id,last_at:row.last_at,sources:[]});
       else if (row.last_at > (app.last_at ?? "")) app.last_at = row.last_at;

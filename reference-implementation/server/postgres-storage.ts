@@ -422,15 +422,16 @@ export const RUN_HISTORY_INSTANCE_INDEXES = [
  * expressions (`SERVED_COMBINATION_KEY`), so the index and the statement cannot drift apart.
  */
 export const SERVED_COMBINATION_INDEX_NAME = "idx_pg_spine_events_served_combination";
+/** Each column is `v` + the value, or `n` for NULL: an empty string and a missing value are different keys. */
 export const SERVED_COMBINATION_KEY_COLUMNS = [
-  "coalesce(grant_id, '')",
-  "coalesce(client_id, '')",
-  "coalesce(connector_instance_id, '')",
-  "coalesce(source_id, '')",
-  "coalesce(source_kind, '')",
-  "coalesce(subject_id, '')",
-  "coalesce(data_json->>'requested_connection_id', '')",
-  "coalesce(data_json->>'query_shape', '')",
+  "coalesce('v' || grant_id, 'n')",
+  "coalesce('v' || client_id, 'n')",
+  "coalesce('v' || connector_instance_id, 'n')",
+  "coalesce('v' || source_id, 'n')",
+  "coalesce('v' || source_kind, 'n')",
+  "coalesce('v' || subject_id, 'n')",
+  "coalesce('v' || (data_json->>'requested_connection_id'), 'n')",
+  "coalesce('v' || (data_json->>'query_shape'), 'n')",
 ] as const;
 export const SERVED_TIME_INDEX_NAME = "idx_pg_spine_events_served_time";
 export const REVOKED_GRANT_INDEX_NAME = "idx_pg_spine_events_revoked_grant";
@@ -5403,8 +5404,20 @@ async function buildRunHistoryIndexes(handle: RunHistoryIndexBuildHandle, log: S
       return;
     }
     for (const index of READ_PATH_INDEXES) {
-      // biome-ignore lint/performance/noAwaitInLoops: indexes build one at a time to bound I/O.
-      await ensureRunHistoryIndex(client, index, log, handle);
+      if (handle.requested) {
+        break;
+      }
+      try {
+        // biome-ignore lint/performance/noAwaitInLoops: indexes build one at a time to bound I/O.
+        await ensureRunHistoryIndex(client, index, log, handle);
+      } catch (error) {
+        if ((error as { code?: string }).code === "57014" || handle.requested) {
+          // Cancelled for shutdown or a schema bootstrap: step aside, as ensureRunHistoryIndex does.
+          throw error;
+        }
+        // One index failing must not leave the others unbuilt; each is retried on the next start.
+        log(`[PDPP] read index maintenance: ${index.name} failed (retryable): ${postgresMaintenanceErrorMessage(error)}`);
+      }
     }
   } catch (error) {
     log(`[PDPP] read index maintenance failed (retryable): ${postgresMaintenanceErrorMessage(error)}`);

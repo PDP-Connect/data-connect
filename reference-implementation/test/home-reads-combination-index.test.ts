@@ -103,6 +103,16 @@ INSERT INTO spine_events (event_id, event_type, occurred_at, recorded_at, scenar
 SELECT 'future_' || n, 'disclosure.served', '2027-01-0' || (1 + n % 9) || 'T00:00:00.000Z', '2027-01-01T00:00:00.000Z', 's', 'fu' || n, 'client', 'x',
     'query', 'q', 'succeeded', 'g_o' || (1 + n % 6), 'app_a', 'owner', NULL, 'mail', 'connector', '{"query_shape":"record_list"}'::jsonb, '1'
 FROM generate_series(1, 20) AS n;
+-- Empty strings are values, not missing: an older statement kept them as they were, so these must come out the same.
+INSERT INTO spine_events (event_id, event_type, occurred_at, recorded_at, scenario_id, trace_id, actor_type, actor_id,
+    object_type, object_id, status, grant_id, client_id, subject_id, connector_instance_id, source_id, source_kind, data_json, version) VALUES
+  ('empty_1', 'disclosure.served', '2026-11-25T01:00:00.000Z', '2026-11-25T01:00:00.000Z', 's', 'em1', 'client', 'x', 'query', 'q', 'succeeded', NULL, '', 'owner', NULL, 'mail', 'connector', '{"query_shape":"record_list"}', '1'),
+  ('empty_2', 'disclosure.served', '2026-11-25T02:00:00.000Z', '2026-11-25T02:00:00.000Z', 's', 'em2', 'client', 'x', 'query', 'q', 'succeeded', NULL, 'app_a', 'owner', NULL, '', '', '{"query_shape":"record_list"}', '1'),
+  ('empty_3', 'disclosure.served', '2026-11-25T03:00:00.000Z', '2026-11-25T03:00:00.000Z', 's', 'em3', 'client', 'x', 'query', 'q', 'succeeded', NULL, 'app_b', 'owner', NULL, 'files', 'provider_native', '{"query_shape":"record_list","requested_connection_id":""}', '1'),
+  ('empty_4', 'disclosure.served', '2026-11-25T04:00:00.000Z', '2026-11-25T04:00:00.000Z', 's', 'em4', 'client', 'x', 'query', 'q', 'succeeded', NULL, 'app_a', 'owner', '', 'notes', 'provider_native', '{"query_shape":"record_list"}', '1'),
+  ('empty_5', 'disclosure.served', '2026-11-25T05:00:00.000Z', '2026-11-25T05:00:00.000Z', 's', 'em5', 'client', 'x', 'query', 'q', 'succeeded', '', 'app_c', 'owner', NULL, 'mail', 'connector', '{"query_shape":"record_list"}', '1'),
+  ('empty_6', 'disclosure.served', '2026-11-25T06:00:00.000Z', '2026-11-25T06:00:00.000Z', 's', 'em6', 'client', 'x', 'query', 'q', 'succeeded', 'g_o1', '', 'owner', NULL, 'calendar', 'connector', '{"query_shape":"record_list"}', '1'),
+  ('empty_7', 'disclosure.served', '2026-11-25T07:00:00.000Z', '2026-11-25T07:00:00.000Z', 's', 'em7', 'client', 'x', 'query', 'q', 'succeeded', 'g_o3', 'app_b', 'owner', NULL, 'mail', 'connector', '{"requested_connection_id":"","query_shape":""}', '1');
 ANALYZE spine_events;
 `;
 
@@ -111,19 +121,22 @@ interface Rows {
 }
 const statements = () => {
   const log: string[] = [];
+  const params: unknown[][] = [];
   const query = (sql: string, values: unknown[]): Promise<Rows> => {
     log.push(sql);
+    params.push(values);
     return postgresQuery(sql, values);
   };
-  return { log, query };
+  return { log, params, query };
 };
 const byJson = (rows: unknown[]) => rows.map((row) => JSON.stringify(row)).sort();
 
 /** Both read results in a shape that does not depend on the order the database returned rows in. */
 async function readBothWays(subject: string, input: AppHistoryInput) {
-  const { log, query } = statements();
+  const { log, params, query } = statements();
   const reading = await readAppReadingProjection(subject, input, "postgres", query);
   return {
+    params,
     apps: byJson(reading.apps.map((app) => ({ ...app, sources: byJson(app.sources) }))),
     grants: byJson(reading.grants),
     sql: log,
@@ -211,6 +224,14 @@ if (configuredPostgresTestUrl) {
           const was = before.get(name);
           assert.deepEqual(read.apps, was?.apps, `${name}: same apps and sources`);
           assert.deepEqual(read.grants, was?.grants, `${name}: same grants`);
+          if (name === "all time") {
+            // The key's expressions must be the index's, or the walk would scan the table instead of stepping through it.
+            const plan = await postgresQuery<{ "QUERY PLAN": string }>(`EXPLAIN ${read.sql[0]}`, read.params[0]);
+            assert.ok(
+              plan.rows.some((row) => row["QUERY PLAN"].includes(SERVED_COMBINATION_INDEX_NAME)),
+              "the skip scan reads the combination index"
+            );
+          }
         }
         const { log, query } = statements();
         const accessAfter = await postgresListAppAccess("owner", NOW, query as typeof postgresQuery);
@@ -326,6 +347,35 @@ if (configuredPostgresTestUrl) {
           "while the reading rows still use the skip scan"
         );
         assert.equal(await isPostgresReadIndexValid(SERVED_TIME_INDEX_NAME), true);
+      }
+    );
+  });
+
+  test("one read index failing to build does not stop the others, and each failure is logged", async () => {
+    await withTemporaryPostgresDatabase(
+      {
+        closeConnections: closePostgresStorage,
+        connectionString: configuredPostgresTestUrl as string,
+        databaseName: `dc_home_idx_${randomUUID().replaceAll("-", "")}`,
+      },
+      async (databaseUrl) => {
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+        await postgresQuery(SEED);
+        // The two run-history indexes come first in the build order; both read this column, so both fail to build.
+        await postgresQuery("ALTER TABLE run_history RENAME COLUMN connector_instance_id TO connector_instance_id_moved");
+        const lines: string[] = [];
+        await runPostgresRunHistoryIndexMaintenance({ log: (line: string) => lines.push(line) });
+        forgetPostgresReadIndexValidity();
+        for (const name of ["idx_pg_run_history_instance_latest", "idx_pg_run_history_instance_completed"]) {
+          assert.ok(
+            lines.some((line) => line.includes(name) && line.includes("failed (retryable)")),
+            `${name}: the failure is logged by name`
+          );
+        }
+        for (const name of SPINE_INDEXES) {
+          // biome-ignore lint/performance/noAwaitInLoops: three look-ups, in order.
+          assert.equal(await isPostgresReadIndexValid(name), true, `${name} is built although earlier indexes failed`);
+        }
       }
     );
   });
