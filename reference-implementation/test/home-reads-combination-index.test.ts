@@ -22,6 +22,8 @@ import {
   postgresListAppAccess,
 } from "../lib/postgres-spine.ts";
 import {
+  __forgetReadPathIndexDefinitionsForTest,
+  __setReadPathIndexProbeHookForTest,
   closePostgresStorage,
   forgetPostgresReadIndexValidity,
   initPostgresStorage,
@@ -426,6 +428,66 @@ if (configuredPostgresTestUrl) {
         const again: string[] = [];
         await runPostgresRunHistoryIndexMaintenance({ log: (line: string) => again.push(line) });
         assert.ok(!again.some((line) => line.includes("dropping") || line.includes("built ")), "nothing is rebuilt");
+      }
+    );
+  });
+
+  test("a Home read does not wait for the index definition probe, however slow it is", async () => {
+    await withTemporaryPostgresDatabase(
+      {
+        closeConnections: closePostgresStorage,
+        connectionString: configuredPostgresTestUrl as string,
+        databaseName: `dc_home_idx_${randomUUID().replaceAll("-", "")}`,
+      },
+      async (databaseUrl) => {
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+        await postgresQuery(SEED);
+        await runPostgresRunHistoryIndexMaintenance();
+        // A new process: the indexes are built and valid, but the definitions they must have are not known yet, and finding
+        // them is made to stall (a lock, a slow server).
+        __forgetReadPathIndexDefinitionsForTest();
+        forgetPostgresReadIndexValidity();
+        let release: () => void = () => undefined;
+        let probeStarted = false;
+        __setReadPathIndexProbeHookForTest(async () => {
+          probeStarted = true;
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+        });
+        try {
+          const stalled = new Promise<never>((_, reject) => {
+            setTimeout(() => reject(new Error("the read waited for the stalled probe")), 5000).unref();
+          });
+          const during = await Promise.race([readBothWays("owner", ALL_TIME), stalled]);
+          assert.ok(
+            !during.sql.some((sql) => sql.includes("combos")),
+            "the read used the older statements: the definitions are not known"
+          );
+          assert.equal(probeStarted, true, "the read started the probe in the background");
+          const access = await postgresListAppAccess("owner", NOW);
+          assert.ok(access.length > 0, "the access read also returned");
+
+          // Once the probe finishes, the next read (after the 30 s answer cache is forgotten) uses the index.
+          release();
+          const deadline = Date.now() + 20_000;
+          let valid = false;
+          while (!valid && Date.now() < deadline) {
+            forgetPostgresReadIndexValidity();
+            // biome-ignore lint/performance/noAwaitInLoops: poll until the background probe has finished.
+            valid = await isPostgresReadIndexValid(SERVED_COMBINATION_INDEX_NAME);
+            if (!valid) {
+              await new Promise((resolve) => setTimeout(resolve, 50));
+            }
+          }
+          assert.equal(valid, true, "the index is used once its definition is known");
+          const after = await readBothWays("owner", ALL_TIME);
+          assert.match(after.sql[0] ?? "", SKIP_SCAN);
+          assert.deepEqual({ apps: after.apps, grants: after.grants }, { apps: during.apps, grants: during.grants });
+        } finally {
+          release();
+          __setReadPathIndexProbeHookForTest(null);
+        }
       }
     );
   });
