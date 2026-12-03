@@ -53,7 +53,7 @@ export function QuitDesktop({ quit = quitDataConnect, readRunning, readUploads =
         <DialogPortal>
           <DialogBackdrop />
           <DialogPopup finalFocus={quitButton} initialFocus={keepRunning}>
-            <DialogTitle>Quit while a sync is running?</DialogTitle>
+            <DialogTitle>{question?.syncs?.length === 0 ? "Quit while a file is uploading?" : "Quit while a sync is running?"}</DialogTitle>
             {sentences.map(text => <DialogDescription key={text}>{text}</DialogDescription>)}
             <div className="rr-g-stack">
               <Button onClick={quit} tone="danger" type="button">Quit</Button>

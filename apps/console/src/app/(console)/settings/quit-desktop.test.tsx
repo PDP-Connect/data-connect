@@ -114,3 +114,16 @@ test("running syncs and uploads are both named in one question", async () => {
     assert.ok(text.includes(UPLOADING("b.zip")));
   } finally { await view.cleanup(); }
 });
+
+test("the title names what is running: a file when only an upload is, a sync when one is", async () => {
+  const uploadOnly = await mountQuit({ names: [], uploads: ["export.zip"] });
+  try {
+    await uploadOnly.click("Quit DataConnect");
+    assert.equal(doc.querySelector('[data-slot="dialog-title"]')?.textContent, "Quit while a file is uploading?");
+  } finally { await uploadOnly.cleanup(); }
+  const both = await mountQuit({ names: ["Northwind"], uploads: ["export.zip"] });
+  try {
+    await both.click("Quit DataConnect");
+    assert.equal(doc.querySelector('[data-slot="dialog-title"]')?.textContent, "Quit while a sync is running?");
+  } finally { await both.cleanup(); }
+});
