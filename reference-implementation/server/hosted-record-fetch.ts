@@ -8,9 +8,12 @@ const RECORD_DETAIL = /^\/v1\/streams\/([^/]+)\/records\/[^/]+$/;
 type Introspection = PairwiseReadToken & { active: boolean; pdpp_token_kind?: unknown };
 
 /**
- * Translate a stored selector in a legacy hosted tool's record request into the app's handle before the RS read.
- * Only the request is translated: the response is the RS's public, pairwise answer and is never rewritten back to
- * the stored id, so no public MCP path returns one.
+ * Translate the stored ids emitted by the legacy hosted tools before the RS read.
+ *
+ * Scope of the legacy shape: only a request that itself names a stored id (`connection_id=<stored id>`, as a saved
+ * legacy handle replays) gets that same id echoed back in the answer, because those clients match saved results on
+ * it. A request that carries a handle (`instance_id`), or names nothing, is passed through and answered with the
+ * pairwise envelope, so a caller never receives a stored id it did not present.
  */
 export function createHostedRecordFetch(
   resource: string,
@@ -43,7 +46,46 @@ export function createHostedRecordFetch(
     if (!handle) return fetchImpl(input, init);
     url.searchParams.delete("connection_id");
     url.searchParams.set("instance_id", handle);
-    // The answer is returned as the RS wrote it: pairwise, with no stored id. Only the request is translated.
-    return fetchImpl(url, init);
+    return projectHostedRecord(await fetchImpl(url, init), url, handle, storedId);
   };
+}
+
+async function projectHostedRecord(response: Response, url: URL, handle: string, storedId: string): Promise<Response> {
+  if (!response.ok) return response;
+  // A proxy can answer a success with an empty or non-JSON body: the caller's own response handling deals with it.
+  let parsed: unknown;
+  try {
+    parsed = await response.clone().json();
+  } catch {
+    return response;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return response;
+  const record = parsed as Record<string, unknown>;
+  if (record.object !== "record" || record.instance_id !== handle) return response;
+
+  // These legacy MCP clients match saved results using the same identity
+  // they originally received from hosted search. The RS response remains
+  // in its public shape when read directly.
+  const self = new URL(url.pathname, url.origin);
+  self.searchParams.set("connection_id", storedId);
+  const { connector_key, ...fields } = record;
+  const legacy: Record<string, unknown> = { connector_key, connection_id: storedId };
+  for (const [key, value] of Object.entries(fields)) {
+    if (key === "instance_id") {
+      legacy.connector_instance_id = storedId;
+      legacy.instance_id = storedId;
+    } else if (key === "links") {
+      legacy.links = { ...record.links as object, self: `${self.pathname}${self.search}` };
+    } else {
+      legacy[key] = value;
+    }
+  }
+  return legacyHostedResponse(response, legacy);
+}
+
+function legacyHostedResponse(response: Response, body: Record<string, unknown>): Response {
+  const headers = new Headers(response.headers);
+  headers.delete("content-length");
+  headers.delete("content-encoding");
+  return Response.json(body, { headers, status: response.status });
 }

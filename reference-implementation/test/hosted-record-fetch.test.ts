@@ -25,7 +25,20 @@ function hostedFetch(answer: () => Response) {
   return { fetch: createHostedRecordFetch("http://rs.test", async () => token, fetchImpl), seen };
 }
 
-test("a stored selector is translated to the app's handle and the answer is returned pairwise, with no stored id", async () => {
+test("a stored selector is translated to the app's handle and the answer keeps its legacy shape", async () => {
+  const { fetch: hosted, seen } = hostedFetch(() =>
+    Response.json({ connector_key: "source-a", id: "rec-1", instance_id: "public-a", links: { self: "x" }, object: "record" })
+  );
+  const response = await hosted(REQUEST, INIT);
+  assert.match(seen[0] ?? "", /instance_id=public-a/);
+  assert.doesNotMatch(seen[0] ?? "", /connection_id/);
+  const body = (await response.json()) as Record<string, unknown>;
+  assert.equal(body.connection_id, "cin_a");
+});
+
+// The legacy shape is returned only to a caller that presented the stored id; every other request is answered
+// pairwise, with no stored id anywhere in the response.
+test("a request that carries the app's handle is answered pairwise, with no stored id", async () => {
   const { fetch: hosted, seen } = hostedFetch(() =>
     Response.json({
       connector_key: "source-a",
@@ -35,16 +48,18 @@ test("a stored selector is translated to the app's handle and the answer is retu
       object: "record",
     })
   );
-  const response = await hosted(REQUEST, INIT);
-  assert.match(seen[0] ?? "", /instance_id=public-a/);
-  assert.doesNotMatch(seen[0] ?? "", /connection_id/);
+  const response = await hosted("http://rs.test/v1/streams/items/records/rec-1?instance_id=public-a", INIT);
+  assert.equal(seen[0], "http://rs.test/v1/streams/items/records/rec-1?instance_id=public-a");
   const text = await response.text();
-  assert.doesNotMatch(text, /cin_a/, "the stored id appears nowhere in the response the MCP tool returns");
-  const body = JSON.parse(text) as Record<string, unknown>;
-  assert.equal(body.instance_id, "public-a");
-  assert.equal(body.connection_id, undefined);
-  assert.equal(body.connector_instance_id, undefined);
-  assert.match(String((body.links as { self: string }).self), /instance_id=public-a/);
+  assert.doesNotMatch(text, /cin_a/);
+  assert.equal((JSON.parse(text) as Record<string, unknown>).instance_id, "public-a");
+});
+
+test("a stored selector for an instance the caller's grant lacks is not translated and gets no stored id back", async () => {
+  const { fetch: hosted, seen } = hostedFetch(() => Response.json({ error: { code: "not_found" } }, { status: 404 }));
+  const response = await hosted("http://rs.test/v1/streams/items/records/rec-1?connection_id=cin_other", INIT);
+  assert.match(seen[0] ?? "", /connection_id=cin_other/);
+  assert.equal(response.status, 404);
 });
 
 for (const [label, make] of [
