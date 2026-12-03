@@ -22,6 +22,7 @@ import {
   approvalBreadth,
   approvalConfirmation,
   approvalCopies,
+  approvalDurationChoiceSummary,
   humanizeFieldLabel,
   approvalDuration,
   approvalDurationWords,
@@ -36,6 +37,7 @@ import {
   approvalReviewNote,
   approvalSelectionLimits,
   approvalSummaryLine,
+  approvalSummaryWords,
   approvalTypeLabel,
   recordIdentifierDisclosure,
   unverifiedAppWarning,
@@ -942,7 +944,9 @@ export async function buildHostedMcpConsentChallengeModel(
         label: option.label,
       })),
     },
-    purpose: { code: HOSTED_MCP_PICKER_PURPOSE_CODE, description: HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION, statement: buildHostedMcpPurposeSentence(), authorship: "server" },
+    // The picker assigns this purpose; the app declared none. `declared: false` keeps the console from
+    // showing it as the app's own words.
+    purpose: { code: HOSTED_MCP_PICKER_PURPOSE_CODE, declared: false, description: HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION },
     recordIdentifiers: recordIdentifierDisclosure,
     retention: buildHostedMcpRetentionSentence(clientName),
     afterGrant: buildHostedMcpHeldDataDisclosure(clientName),
@@ -1411,9 +1415,15 @@ function renderConsentIntro(client: ConsentClientDisplay, title: string, ui: Con
   return `<div class="hosted-ui-consent-head">${mark}${renderConsentPageIntro(title, ui, client.displayName)}</div>`;
 }
 
-/** Each distinct stated purpose, worded as the console words it: the description, else the purpose code. */
-function renderPurposeLines(app: string, requests: ReadonlyArray<{ purpose_description?: string | null; purpose_code?: string | null }>, ui: ConsentUiRenderer): string {
-  const lines = new Set(requests.map(request => approvalPurpose(app, request.purpose_description, request.purpose_code)).filter(Boolean));
+/**
+ * Each distinct purpose the app declared, worded as the console words it (`approvalPurpose`): the
+ * description, else the purpose code. The hosted picker assigns its own purpose to the grants it issues; the
+ * app said nothing, so that default is never shown.
+ */
+export function renderPurposeLines(app: string, requests: ReadonlyArray<{ purpose_description?: string | null; purpose_code?: string | null }>, ui: ConsentUiRenderer): string {
+  const declared = requests.filter(request =>
+    !(request.purpose_code === HOSTED_MCP_PICKER_PURPOSE_CODE && request.purpose_description === HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION));
+  const lines = new Set(declared.map(request => approvalPurpose(app, request.purpose_description, request.purpose_code)).filter(Boolean));
   return [...lines].map(line => `<p class="pdpp-caption"><bdi>${ui.escapeHtml(line)}</bdi></p>`).join("");
 }
 
@@ -3339,50 +3349,6 @@ function renderHostedMcpClientIdentityBlock(
   });
 }
 
-/**
- * Renders the picker's purpose statement. The hosted-MCP authorize shortcut
- * never receives `authorization_details` from the client (source-selection
- * requests carry no purpose_code) — this picker mints
- * `HOSTED_MCP_PICKER_PURPOSE_CODE`/`_DESCRIPTION` itself and assigns it to
- * every grant it issues. That is a server assignment, not a claim the client
- * made about itself, so this renders in the CLIENT-adjacent "server assigned"
- * framing rather than `renderAuthorshipBlock("client", ...)`'s "they claim"
- * eyebrow, which would misattribute authorship to an app that declared
- * nothing (spec-core.md:706-730 semantic classes).
- */
-function buildHostedMcpPurposeSentence(): string {
-  return "Used for: use the data you select as context for your AI assistant.";
-}
-
-function renderHostedMcpTermsBlock(ui: ConsentUiRenderer): string {
-  // One eyebrow, because this is one register. Purpose and retention are both
-  // things THIS SERVER says — the owner was reading "Your server describes"
-  // twice in a row, heading two facts of a single category.
-  //
-  // spec-core.md:716 requires the three authorship classes stay DISTINCT. It
-  // does not require a printed banner above every group: typography,
-  // placement, and one attribution carry a distinction perfectly well, and
-  // repeating the label per block is what turned the trust model into the
-  // visual noise that made this page read as a debug dump.
-  return renderAuthorshipBlock(
-    "manifest",
-    "What this server sets and what the app said",
-    ui.renderKeyValueList([
-      {
-        label: "Purpose",
-        // One sentence, said once, with its origin named inside it.
-        // This was three rows — a `Purpose` row saying the server assigned
-        // it, a `Purpose description` row saying what it was, and a
-        // `Purpose code` row printing `https://pdpp.dev/purpose/agent_context`
-        // — for one idea. The registry code is a protocol identifier, not
-        // owner-facing copy; it stays in the grant and the audit record.
-        value: buildHostedMcpPurposeSentence(),
-      },
-    ]),
-    ui
-  );
-}
-
 const RETENTION_ON_EXPIRY_COPY: Record<string, string> = {
   anonymize: "anonymizes",
   delete: "deletes",
@@ -3505,13 +3471,6 @@ export async function renderHostedMcpSourceSelection(
   const clientName = clientDisplay?.displayName ?? "This app";
   const sourceServices = [...new Map(rows.map(row => [row.connectorId, row.connectorTypeLabel])).values()];
   const pickerTitle = approvalHeadline(clientName, sourceServices);
-  // Purpose and retention are one register and now one block — see
-  // `renderHostedMcpTermsBlock`. Rendered only when there is something to
-  // grant: on an empty picker the terms of a grant that cannot be made are
-  // noise in front of the one thing that page needs to do, which is let the
-  // owner leave.
-  const termsBlock = rows.length ? renderHostedMcpTermsBlock(ui) : "";
-
   // Stale-review-revision rejection (AS-conformance #15): bind exactly what
   // this render offered as choosable into a digest the POST must reproduce
   // fresh before minting — see `resolveHostedMcpPickerSnapshotDigest`.
@@ -3770,7 +3729,7 @@ export async function renderHostedMcpSourceSelection(
       ? `<span class="hosted-ui-access-mode-meta">${ui.escapeHtml(approvalHostedSingleUseDetail)}</span>`
       : "";
     return `<label class="hosted-ui-access-mode-option">
-            <input type="radio" name="grant_duration" value="${ui.escapeHtml(choice.id)}" data-access-mode="${ui.escapeHtml(choice.accessMode)}" data-grant-expiry="${ui.escapeHtml(choice.expiryId)}"${checked} />
+            <input type="radio" name="grant_duration" value="${ui.escapeHtml(choice.id)}" data-access-mode="${ui.escapeHtml(choice.accessMode)}" data-grant-expiry="${ui.escapeHtml(choice.expiryId)}" data-summary="${ui.escapeHtml(approvalDurationChoiceSummary[choice.id])}"${checked} />
             <span class="hosted-ui-access-mode-body">
               <span class="hosted-ui-access-mode-label"><bdi>${ui.escapeHtml(choice.label)}</bdi></span>
               ${detail}
@@ -3827,14 +3786,20 @@ export async function renderHostedMcpSourceSelection(
   padding-block: 0;
   border: 0;
 }
+.hosted-ui-picker-duration .hosted-ui-access-mode {
+  gap: 0;
+}
 .hosted-ui-picker-duration .hosted-ui-access-mode-option {
   align-items: center;
+  padding-block: 0;
 }
 .hosted-ui-picker-duration .hosted-ui-access-mode-option input {
   margin: 0;
 }
-[data-hosted-mcp-review]:not(:has([data-hosted-mcp-review-scope] > *)),
-[data-hosted-mcp-picker-form]:has([data-hosted-mcp-stream-checkbox]:checked) [data-hosted-mcp-picker-selection-note] {
+.hosted-ui-picker-scroll .hosted-ui-approval-copies > p:first-child {
+  margin-top: 0;
+}
+[data-hosted-mcp-review]:not(:has([data-hosted-mcp-review-scope] > *)) {
   display: none;
 }
 [data-hosted-mcp-picker-form]:not(:has([data-hosted-mcp-stream-checkbox]:checked)) [value="allow"] {
@@ -4052,6 +4017,9 @@ export async function renderHostedMcpSourceSelection(
   const decisionField = form.querySelector("[data-hosted-mcp-decision-digest]");
   const reviewScope = form.querySelector("[data-hosted-mcp-review-scope]");
   const allow = form.querySelector('button[name="decision"][value="allow"]');
+  const summary = form.querySelector("[data-hosted-mcp-picker-selection-note]");
+  const needsSource = ${JSON.stringify(approvalPickerNeedsSource)};
+  const words = ${JSON.stringify(approvalSummaryWords)};
   const formatDate = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC", year: "numeric" });
   const displayDate = value => formatDate.format(new Date(value));
   const addRow = (container, text, className) => {
@@ -4150,6 +4118,14 @@ export async function renderHostedMcpSourceSelection(
     const total = decision.sources.reduce((sum, source) => sum + source.streams.length, 0);
     const hasSelection = total > 0;
     if (allow) allow.disabled = !hasSelection;
+    // The bar says how long beside the count, so Allow is never in reach without it.
+    if (summary) {
+      const length = form.querySelector('input[name="grant_duration"]:checked')?.dataset.summary;
+      const count = decision.sources.length;
+      summary.textContent = hasSelection && length
+        ? count + " " + (count === 1 ? words.source.one : words.source.other) + words.separator + length
+        : needsSource;
+    }
     if (reviewScope) {
       reviewScope.replaceChildren();
       for (const selected of decision.sources) {
@@ -4285,7 +4261,6 @@ export async function renderHostedMcpSourceSelection(
   const clientDetails = clientDisplay ? renderHostedMcpClientIdentityBlock(clientDisplay, ui, false) : "";
   const detailContent = [
     clientDetails,
-    termsBlock,
     rows.length ? fieldsAndTimeRangeSummary : "",
     riskCopy,
   ]
@@ -4305,6 +4280,9 @@ export async function renderHostedMcpSourceSelection(
     ),
   ].join("\n");
 
+  // With sources to choose from, the page scrolls above a pinned decision bar, so what follows the
+  // list scrolls with it; nothing sits under the bar to take screen from the terms above it.
+  const policyLinks = renderConsentPolicyLinks(clientDisplay, ui);
   return ui.renderHostedDocument({
     body: [
       rows.length ? "" : introduction,
@@ -4327,11 +4305,10 @@ export async function renderHostedMcpSourceSelection(
               </section>
               ${reviewPanel}
               ${rows.length ? renderHostedMcpHeldDataDisclosure(clientName, ui) : ""}
-              ${rows.length ? "</div>" : ""}
+              ${rows.length ? `${requestDetails}${policyLinks}</div>` : ""}
               ${submit}
             </form>
-            ${requestDetails}
-            ${renderConsentPolicyLinks(clientDisplay, ui)}
+            ${rows.length ? "" : `${requestDetails}${policyLinks}`}
             ${pickerBehaviorScript}
           `,
         surface: "human",

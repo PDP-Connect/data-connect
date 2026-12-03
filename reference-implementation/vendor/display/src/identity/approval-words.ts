@@ -238,19 +238,40 @@ export function approvalDuration(mode: unknown, expiresAt?: string | null): stri
   return approvalDurationWords.unknown;
 }
 
+/** The words the Allow bar's summary line is built from, so a page that updates it as the owner ticks can say the same. */
+export const approvalSummaryWords = {
+  separator: " · ",
+  source: { one: "data source", other: "data sources" },
+} as const;
+
+/** The end of a summary line: an approvalDuration sentence ("Until 27 Feb 2027.") as "until 27 Feb 2027". */
+function approvalSummaryEnd(duration: string): string {
+  if (duration === approvalHostedSingleUseDetail) return `up to ${approvalHostedSingleUseLabel}`;
+  return duration.replace(/\.$/u, "").replace(/^./u, letter => letter.toLowerCase());
+}
+
+/**
+ * What the Allow bar says for each length on the "For how long" list ("2 data sources · for 90 days").
+ * The server-drawn page asks for a length, not a date, so it says the length.
+ */
+export const approvalDurationChoiceSummary: Record<keyof typeof approvalDurationChoiceLabels, string> = {
+  "24h": approvalSummaryEnd(approvalHostedSingleUseDetail),
+  "90d": `for ${approvalDurationChoiceLabels["90d"]}`,
+  "1y": `for ${approvalDurationChoiceLabels["1y"]}`,
+  never: approvalSummaryEnd(approvalDurationWords.ongoing),
+};
+
 /**
  * The Allow bar's one summary line: "2 data sources · until 27 Feb 2027".
  * `duration` is an approvalDuration sentence ("Until 27 Feb 2027.").
  */
 export function approvalSummaryLine(count: number, duration: string): string {
-  const sources = `${count} data source${count === 1 ? "" : "s"}`;
-  if (duration === approvalHostedSingleUseDetail) return `${sources} · up to ${approvalHostedSingleUseLabel}`;
+  const sources = `${count} ${count === 1 ? approvalSummaryWords.source.one : approvalSummaryWords.source.other}`;
   // An end that is not known yet is said under "For how long", not squeezed into this line.
   if (duration === approvalDurationWords.pending || duration === approvalDurationWords.unknown) {
     return sources;
   }
-  const until = duration.replace(/\.$/u, "").replace(/^./u, letter => letter.toLowerCase());
-  return `${sources} · ${until}`;
+  return `${sources}${approvalSummaryWords.separator}${approvalSummaryEnd(duration)}`;
 }
 
 export function approvalCopies(app: string): string {

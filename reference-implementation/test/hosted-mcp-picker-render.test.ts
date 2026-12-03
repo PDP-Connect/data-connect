@@ -53,9 +53,12 @@ import {
   type ConsentPickerCapabilities,
   type ConsentUiRenderer,
   createConsentSourceNameLookup,
+  HOSTED_MCP_PICKER_PURPOSE_CODE,
+  HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION,
   listHostedMcpPickerRows,
   resolvePendingSourceNames,
   renderHostedMcpSourceSelection,
+  renderPurposeLines,
   renderPendingGrantConsentHtml,
 } from "../server/routes/as-consent-ui-helpers.ts";
 
@@ -678,43 +681,49 @@ test("empty connector set renders a calm owner message with no form controls", a
   assert.equal(html.includes("data-hosted-mcp-select-sources"), false, "no bulk toolbar in empty state");
 });
 
-// ── FIX 2: purpose is server-assigned, not a client claim ────────────────────
+// ── FIX 2: the picker's own purpose is never shown ───────────────────────────
 // The hosted-MCP authorize shortcut never receives `authorization_details`
-// from the client — this picker mints its own fixed purpose and assigns it
-// to every grant it issues. The old "They claim — not verified by your
-// server" framing misattributed authorship to an app that declared nothing.
+// from the client — this picker assigns its own fixed purpose to every grant it
+// issues. The app declared nothing, so the page shows no purpose at all: a purpose
+// shows only when the app declared it, worded "{App} says this is for: …" (as the
+// console words it). Neither the server's default sentence, its description, nor its
+// registry code may reach the owner.
 
-test("picker states the purpose once, naming its origin, with no purpose-code URI on the owner surface", async () => {
+test("picker never shows its own default purpose, as a server sentence or as the app's claim", async () => {
   const html = await renderPicker(makeCaps(), { client: CIMD_CLIENT_SELF_DESCRIBED });
-  // One sentence carrying both facts — who assigned it and what it is —
-  // replacing three rows (`Purpose`, `Purpose description`, `Purpose code`)
-  // that said one idea three times, one of them as a URI.
-  assert.match(
-    html,
-    /Used for: use the data you select as context for your AI assistant\./,
-    "purpose is one sentence that names its own origin"
-  );
+  const seen = html
+    .replace(/<(?:style|script)\b[\s\S]*?<\/(?:style|script)>/gi, " ")
+    .replace(/<[^>]+>/g, " ");
+  for (const text of [
+    "Used for",
+    "context for your AI assistant",
+    HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION,
+    "says this is for",
+    "Purpose description",
+    "They claim — not verified by your server",
+  ]) {
+    assert.equal(seen.includes(text), false, `the default purpose reaches the owner as "${text}"`);
+  }
   assert.equal(
-    html.includes("https://pdpp.dev/purpose/agent_context"),
+    html.includes(HOSTED_MCP_PICKER_PURPOSE_CODE),
     false,
     "the registry purpose code is a protocol identifier, not owner-facing copy — it stays in the grant and audit record"
   );
-  assert.equal(html.includes("Purpose description"), false, "no label-plus-sentence redundancy");
+  assert.equal(html.includes("What this server sets and what the app said"), false, "no block exists to hold a default purpose");
+});
+
+test("a purpose the app declared is shown as the app's claim, and the picker's default beside it is not", () => {
+  const lines = renderPurposeLines("ChatGPT", [
+    { purpose_code: HOSTED_MCP_PICKER_PURPOSE_CODE, purpose_description: HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION },
+    { purpose_code: "assist.search", purpose_description: "Help me plan meals." },
+  ], ui);
+  assert.match(lines, /ChatGPT says this is for: Help me plan meals\./);
+  assert.equal(lines.includes("Provide selected personal data"), false);
   assert.equal(
-    html.includes("They claim — not verified by your server"),
-    false,
-    "the purpose block must not carry the 'they claim' eyebrow — no purpose arrived in this request to attribute to the app"
+    renderPurposeLines("ChatGPT", [{ purpose_code: HOSTED_MCP_PICKER_PURPOSE_CODE, purpose_description: HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION }], ui),
+    "",
+    "a request that declared nothing shows nothing"
   );
-  // Purpose and retention share one block now — both are things this server
-  // says, and heading each with its own "Your server describes" eyebrow made
-  // the page say that phrase twice in a row. What must not change is the
-  // authorship class: this is server-generated text, never a client claim.
-  assert.match(
-    html,
-    /class="hosted-ui-authorship" data-authorship="manifest"[^>]*aria-label="What this server sets and what the app said"/,
-    "the purpose block renders as server-generated text (manifest authorship), not a client claim"
-  );
-  assert.match(html, /Used for:/, "purpose stays visible without an authorship preamble");
 });
 
 // ── FIX 1: retention is a structured policy declaration, not enforcement ─────
@@ -764,19 +773,6 @@ test("picker never states a retention the client did not declare", async () => {
     html,
     /ChatGPT may keep what it has already read\.[\s\S]*ChatGPT did not say how long it keeps the data it receives\.[\s\S]*aria-label="Data sources"/
   );
-  // Shares the server-authored block with purpose (see above). The class is
-  // what carries the spec obligation, not the heading.
-  assert.match(
-    html,
-    /class="hosted-ui-authorship" data-authorship="manifest"[^>]*aria-label="What this server sets and what the app said"/,
-    "retention is a structured policy declaration (spec-core.md:706-730), not a protocol-enforced constraint"
-  );
-  // The terms block does not repeat the retention statement.
-  const termsBlock = /data-authorship="manifest"[^>]*aria-label="What this server sets and what the app said">([\s\S]*?)<\/div>/.exec(
-    html
-  );
-  assert.ok(termsBlock, "the server-authored terms block renders");
-  assert.equal((termsBlock[1] ?? "").includes("did not say how long"), false, "the terms block does not restate retention");
   assert.equal(
     /aria-label="Data retention"[^>]*>[\s\S]{0,120}Your server enforces/.test(html),
     false,
@@ -915,7 +911,8 @@ test("the approval surface follows the console wording and order", async () => {
   assert.ok(titleIndex >= 0 && titleIndex < trustIndex, "title comes before trust");
   assert.ok(trustIndex < sourceIndex, "trust comes before the source choices");
   assert.ok(sourceIndex < allowIndex && allowIndex < refuseIndex, "source choices come before Allow and Don't allow");
-  assert.ok(refuseIndex < privacyIndex && privacyIndex < termsIndex, "policy links sit below the decision buttons");
+  // The decision buttons are pinned under the scrolling page, so the app's links end the page above them.
+  assert.ok(sourceIndex < privacyIndex && privacyIndex < termsIndex, "policy links follow the source choices");
   const decisionText = html.slice(0, allowIndex).replace(/<details\b[^>]*>[\s\S]*?<\/details>/gi, " ").replace(/<[^>]+>/g, " ");
   for (const fact of [approvalLabels.identity, approvalLabels.types, approvalLabels.duration, approvalCopies("ChatGPT")]) {
     assert.ok(decisionText.includes(fact), fact);
@@ -1047,9 +1044,7 @@ test("the server-authored register announces itself once, not once per fact", as
     assert.equal(n, 1, `"${label}" must head its register once, not ${n} times`);
   }
 
-  // Both facts still render, and still in the server's voice — collapsing the
-  // eyebrow must not collapse the distinction it carries.
-  assert.match(html, /Used for: use the data you select as context for your AI assistant/, "purpose survives");
+  // Retention still renders; the picker's default purpose does not (see FIX 2).
   assert.match(html, /ChatGPT did not say how long it keeps the data it receives/, "retention survives");
 });
 

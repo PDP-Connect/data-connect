@@ -1247,11 +1247,8 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
 .hosted-ui-picker-scroll > * {
   flex-shrink: 0;
 }
-.hosted-ui-surface:has(.hosted-ui-picker-scroll) > .hosted-ui-details {
-  max-block-size: 35dvh;
-  overflow: auto;
-}
 .hosted-ui-picker-scroll + .hosted-ui-consent-pair {
+  margin-block-start: 0;
   padding-block: var(--pad-block) var(--pad-sticky-end);
   background: var(--background);
   border-top: var(--hairline) solid var(--border);
