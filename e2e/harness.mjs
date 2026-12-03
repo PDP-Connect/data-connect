@@ -354,6 +354,8 @@ async function startStack({ root, launch, signal }, args) {
       output: true,
       extraEnv: {
         E2E_BASE_URL: origin,
+        E2E_AS_URL: shared.PDPP_AS_URL,
+        E2E_RS_URL: shared.PDPP_RS_URL,
         E2E_DATA_DIR: data,
         E2E_OWNER_PASSWORD: password,
         E2E_HARNESS_ROOT: root,

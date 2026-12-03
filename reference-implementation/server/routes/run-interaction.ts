@@ -143,10 +143,11 @@ export interface MountRefDevPlaygroundSessionContext {
   pdppError: PdppErrorFn;
   playground: PlaygroundLike;
   requireOwnerSession: MiddlewareHandler;
+  requireServerAdmin: MiddlewareHandler;
 }
 
 export function mountRefDevPlaygroundSession(app: AppLike, ctx: MountRefDevPlaygroundSessionContext): void {
-  app.post("/_ref/dev/playground/session", ctx.requireOwnerSession, async (req: RouteRequest, res: RouteResponse) => {
+  async function createSession(req: RouteRequest, res: RouteResponse) {
     try {
       const body = req.body !== null && typeof req.body === "object" ? (req.body as Record<string, unknown>) : null;
       let backend: string | undefined;
@@ -200,5 +201,6 @@ export function mountRefDevPlaygroundSession(app: AppLike, ctx: MountRefDevPlayg
       ctx.logger?.warn?.({ err: message }, "stream_playground_session_failed");
       return ctx.pdppError(res, 500, "playground_failed", message);
     }
-  });
+  }
+  app.post("/_ref/dev/playground/session", ctx.requireOwnerSession, ctx.requireServerAdmin, createSession);
 }

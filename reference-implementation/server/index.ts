@@ -6058,14 +6058,11 @@ export function buildAsApp(opts: ServerOpts = {}) {
   //
   // Gated on NODE_ENV !== 'production' unless explicitly enabled. The Docker
   // n.eko SLVP overlay sets PDPP_ENABLE_STREAM_PLAYGROUND=1; hardened
-  // production deployments leave it disabled. Owner session is still required
-  // when owner-auth is enabled — the playground is for the deploying operator,
-  // not unauth'd visitors.
+  // production deployments leave it disabled. The same server-admin
+  // authority used for Deployment admits the deploying operator.
   //
   // Route extracted to `server/routes/run-interaction.ts` per OpenSpec change
-  // `split-reference-server-by-route-family` (§5.1). Behaviour-preserving:
-  // same gate condition, same owner-session posture, same response envelope,
-  // same error mapping.
+  // `split-reference-server-by-route-family` (§5.1).
   const streamPlaygroundEnabled =
     process.env.NODE_ENV !== "production" || process.env.PDPP_ENABLE_STREAM_PLAYGROUND === "1";
   if (streamPlaygroundEnabled && controller) {
@@ -6095,6 +6092,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
       pdppError,
       playground,
       requireOwnerSession: ownerAuth.requireOwnerSession,
+      requireServerAdmin,
     } as unknown as Parameters<typeof mountRefDevPlaygroundSession>[1]);
   }
 

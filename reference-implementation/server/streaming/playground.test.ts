@@ -9,12 +9,9 @@ import type { RunTargetRegistry } from "./run-target-registry.ts";
 
 function makePlayground(env: Record<string, string | undefined> = {}) {
   const registrations: Parameters<RunTargetRegistry["register"]>[0][] = [];
+  const controller = { getPendingInteraction: (_runId: string): unknown => null };
   const playground = createPlayground({
-    controller: {
-      getPendingInteraction() {
-        return null;
-      },
-    },
+    controller,
     env,
     runTargetRegistry: {
       register(target) {
@@ -28,8 +25,25 @@ function makePlayground(env: Record<string, string | undefined> = {}) {
       },
     },
   });
-  return { playground, registrations };
+  return { controller, playground, registrations };
 }
+
+test("each server resolves its own synthetic playground sessions", async () => {
+  const first = makePlayground();
+  const second = makePlayground();
+  const [firstSession, secondSession] = await Promise.all([
+    first.playground.getOrCreatePlaygroundSession({ backend: "neko" }),
+    second.playground.getOrCreatePlaygroundSession({ backend: "neko" }),
+  ]);
+
+  assert.notEqual(firstSession.runId, secondSession.runId);
+  assert.equal(first.registrations[0]?.runId, firstSession.runId);
+  assert.equal(second.registrations[0]?.runId, secondSession.runId);
+  assert.ok(first.controller.getPendingInteraction(firstSession.runId));
+  assert.ok(second.controller.getPendingInteraction(secondSession.runId));
+  assert.equal(first.controller.getPendingInteraction(secondSession.runId), null);
+  assert.equal(second.controller.getPendingInteraction(firstSession.runId), null);
+});
 
 test("n.eko stream playground uses its own Docker base URL instead of dynamic runtime base URL", async () => {
   const { playground, registrations } = makePlayground({

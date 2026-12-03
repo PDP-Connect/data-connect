@@ -1131,13 +1131,12 @@
 			"readAuthority": "function"
 		},
 		"AS POST /_ref/dev/playground/session": {
-			"class": "person",
+			"class": "admin",
 			"evidence": "read",
-			"note": "Opens or reuses one playground session for the whole install and passes no person (run-interaction.ts:145, getOrCreatePlaygroundSession).",
-			"question": "person or admin (developer surface); best guess: known_red S2, one shared playground session.",
+			"note": "The developer entry requires an admin session. The playground's synthetic browser state belongs to this server instance, but is not yet bound to each admin.",
 			"result": "known_red",
 			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"readAuthority": "function"
 		},
 		"AS POST /_ref/device-exporters/:deviceId/heartbeat": {
 			"evidence": "replayed",

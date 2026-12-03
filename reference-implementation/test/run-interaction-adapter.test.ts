@@ -335,9 +335,24 @@ function makePlaygroundCtx(
     requireOwnerSession: () => {
       // no-op
     },
+    requireServerAdmin: () => undefined,
     ...overrides,
   };
 }
+
+test("playground adapter registers the admin check after session admission", () => {
+  const ctx = makePlaygroundCtx();
+  const app = makeApp();
+  let middlewares: unknown[] = [];
+  app.post = (_path, ...stack) => {
+    middlewares = stack.slice(0, -1);
+    return app;
+  };
+
+  mountRefDevPlaygroundSession(app, ctx);
+
+  assert.deepEqual(middlewares, [ctx.requireOwnerSession, ctx.requireServerAdmin]);
+});
 
 test("playground adapter: success with backend from query → 200 session envelope", async () => {
   const app = makeApp();

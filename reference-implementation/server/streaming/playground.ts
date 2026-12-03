@@ -562,35 +562,8 @@ function buildDecoyPageUrl() {
   )}`;
 }
 
-/**
- * Module-level singleton state. The first caller wins the launch race; all
- * concurrent callers await the same in-flight promise. Subsequent calls
- * return the cached CDP session unchanged. CDP owns a Patchright page, so
- * reuse avoids relaunching a browser. n.eko sessions are different: they are
- * lightweight synthetic stream targets pointed at the same n.eko browser, so a
- * fresh page load should get a fresh run/interaction pair instead of reusing a
- * possibly wedged WebRTC client session.
- *
- * The patchright `release` callback is held in `cleanupBrowser` so the
- * `process.on('exit')` shutdown hook can tear it down. We don't await the
- * close on exit — Node's exit handlers are synchronous.
- */
-const inFlights = new Map<PlaygroundBackend, Promise<PlaygroundSession>>();
-// cachedSessions: keyed by backend name, holds the session to REUSE on the
-// next call. `neko` deliberately never appears here — see
-// getOrCreatePlaygroundSession for the rationale.
-const cachedSessions = new Map<PlaygroundBackend, PlaygroundSession>();
-// activeSessions: every minted session lives here, keyed by runId, so the
-// controller shim can resolve `getPendingInteraction(runId)` for ANY
-// playground session regardless of whether its backend caches for reuse.
-// This is the source of truth for "does this runId belong to a playground
-// session?" — separated from cachedSessions so the cache-reuse policy is
-// orthogonal to the runId-resolution policy.
-const activeSessions = new Map<string, PlaygroundSession>();
-const remoteTelemetryRunIdsByPage = new WeakMap<PlaygroundPage, Set<string>>();
-let cleanupBrowser: (() => Promise<void>) | null = null;
-let exitHookRegistered = false;
-let controllerShimInstalled = false;
+// Keep synthetic run IDs distinct even when two servers start in one process.
+let makeIdsCounter = 0;
 
 /**
  * Build the playground accessor bound to the caller-supplied dependencies.
@@ -623,6 +596,19 @@ export function createPlayground(options?: PlaygroundFactoryOptions) {
   }
   const playgroundRunTargetRegistry = runTargetRegistry;
   const playgroundController = controller;
+
+  // Each server owns one playground. Concurrent callers for a backend share
+  // its in-flight launch and reuse its CDP page. n.eko uses a fresh run ID on
+  // every call so a reload cannot return a wedged WebRTC session.
+  const inFlights = new Map<PlaygroundBackend, Promise<PlaygroundSession>>();
+  const cachedSessions = new Map<PlaygroundBackend, PlaygroundSession>();
+  // Track all runs for this controller, including ones not cached for reuse.
+  const activeSessions = new Map<string, PlaygroundSession>();
+  const remoteTelemetryRunIdsByPage = new WeakMap<PlaygroundPage, Set<string>>();
+  // Node's exit hook is synchronous; it can start release without awaiting it.
+  let cleanupBrowser: (() => Promise<void>) | null = null;
+  let exitHookRegistered = false;
+  let controllerShimInstalled = false;
 
   async function emitBrowserSurfaceAssistance(session: PlaygroundSession): Promise<void> {
     if (!(session.assistance === true && typeof emitTimelineEvent === "function")) {
@@ -729,7 +715,6 @@ export function createPlayground(options?: PlaygroundFactoryOptions) {
   // collided in activeSessions and the run-target registry, producing
   // assertions that compared two structurally-equal-but-not-identical
   // objects (notStrictEqual on the same runId string).
-  let makeIdsCounter = 0;
   function makeIds(backend: PlaygroundBackend | "neko_remote_cdp"): Pick<PlaygroundSession, "runId" | "interactionId"> {
     const ts = Date.now();
     // biome-ignore lint/style/noIncrementDecrement: The explicit counter update preserves this loop’s evaluation order.
@@ -857,7 +842,7 @@ export function createPlayground(options?: PlaygroundFactoryOptions) {
    * manual_action. For any non-playground runId we delegate to the
    * original function — the shim is purely additive and idempotent.
    *
-   * Installed once per process. Re-entrant calls (same shim installed twice)
+   * Installed once per playground. Re-entrant calls (same shim installed twice)
    * would create an infinite delegation loop; the `controllerShimInstalled`
    * flag prevents that.
    */

@@ -152,7 +152,7 @@ const SETTLED_BUDGET = {
  * this number; a new route cannot start as pending without a reviewer raising it.
  */
 
-const READ_AUTHORITY_BUDGET = { function: 152, "pending:S2": 87, "pending:S3": 4 };
+const READ_AUTHORITY_BUDGET = { function: 153, "pending:S2": 86, "pending:S3": 4 };
 
 
 let world: PeopleWorld;
@@ -564,6 +564,7 @@ test("a server route that reads a person's data goes through the read authority 
 		"AS POST /_ref/dataset/size/reconcile",
 		"AS POST /_ref/dataset/summary/rebuild",
 		"AS POST /_ref/dataset/summary/reconcile",
+		"AS POST /_ref/dev/playground/session",
 		"AS POST /_ref/event-subscriptions/:subscription_id/disable",
 		"AS POST /_ref/grant-packages/:id/revoke",
 		"AS POST /_ref/inbox/:runId/dismiss",
