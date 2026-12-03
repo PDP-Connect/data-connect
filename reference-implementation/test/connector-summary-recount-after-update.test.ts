@@ -747,3 +747,50 @@ test("a sink and its failure observer that both throw on the first page cannot s
 		}
 		assert.deepEqual(reported, ["b", "c", "d", "e"], "every row after the failing one is still reported");
 	}));
+
+test("an async sink that rejects does not mark its row reported, and the walk goes on", () =>
+	withTempDb(async () => {
+		const ids = ["a", "b", "c"];
+		const rows = ids.map((id, index) => ({
+			connectorId: CONNECTOR_ID,
+			connectorInstanceId: id,
+			markedAt: `2026-12-03T09:00:0${index}.000Z`,
+		}));
+		const read = async (_now: number, limit: number, after: { connectorInstanceId: string } | null) => {
+			const start = after ? ids.indexOf(after.connectorInstanceId) + 1 : 0;
+			return rows.slice(start, start + limit);
+		};
+		const reported: string[] = [];
+		const failed: string[] = [];
+		let rejectA = true;
+		const reporter = createRecountOverdueReporter({
+			limit: 2,
+			onReportError: (entry) => {
+				failed.push(entry.connectorInstanceId);
+			},
+			read,
+			// An async function is assignable to the `void` slot; that is the case the reporter must handle.
+			report: (entry) => {
+				if (entry.connectorInstanceId === "a" && rejectA) {
+					return Promise.reject(new Error("async sink down")) as unknown as void;
+				}
+				reported.push(entry.connectorInstanceId);
+			},
+		});
+		const unhandled: unknown[] = [];
+		const onUnhandled = (err: unknown) => unhandled.push(err);
+		process.on("unhandledRejection", onUnhandled);
+		try {
+			await reporter.run(0);
+			await reporter.run(60_000);
+			await new Promise((resolve) => setImmediate(resolve));
+			assert.deepEqual(failed, ["a"], "the async rejection is handled as a failed report");
+			assert.deepEqual(reported, ["b", "c"], "later rows are still reported");
+			rejectA = false;
+			await reporter.run(120_000);
+			assert.deepEqual(reported, ["b", "c", "a"], "the failed row is tried again on the next walk");
+			assert.deepEqual(unhandled, [], "no unhandled rejection escapes");
+		} finally {
+			process.off("unhandledRejection", onUnhandled);
+		}
+	}));

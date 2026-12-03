@@ -128,6 +128,15 @@ export async function readOverdueRecounts(
 	}));
 }
 
+/** The sink and observer are synchronous. A promise would be dropped unawaited, so a rejection could not fail the row. */
+function rejectThenable(result: unknown, name: string): void {
+	if (result && typeof (result as { then?: unknown }).then === "function") {
+		// Silence the dropped promise so its own rejection is not reported as unhandled.
+		void Promise.resolve(result).catch(() => undefined);
+		throw new TypeError(`${name} must be synchronous: it returned a promise`);
+	}
+}
+
 /**
  * Walks the overdue recounts a page a tick and logs each once, so a population larger than one page is reported in
  * full: a page that never finishes cannot hide the rows behind it. The walk is a cursor over the read's own order
@@ -145,6 +154,7 @@ export function createRecountOverdueReporter(options: {
 		limit: number,
 		after: OverdueRecount | null,
 	) => Promise<readonly OverdueRecount[]>;
+	/** Synchronous: a returned promise is rejected at run time (the row counts as a failed report), never awaited. */
 	readonly report: (overdue: OverdueRecount) => void;
 	/** Told when `report` throws for a row; the walk goes on past it. Defaults to dropping the error. */
 	readonly onReportError?: (overdue: OverdueRecount, err: unknown) => void;
@@ -170,7 +180,7 @@ export function createRecountOverdueReporter(options: {
 					continue;
 				}
 				try {
-					options.report(entry);
+					rejectThenable(options.report(entry), "report");
 					reported.set(entry.connectorInstanceId, entry.markedAt);
 				} catch (err) {
 					// The sink failing for one row must not pin the cursor: the walk goes on past it. The row is not
@@ -178,7 +188,10 @@ export function createRecountOverdueReporter(options: {
 					// The observer is isolated too: in the server both callbacks use the same logger, which may be the
 					// thing that is failing, so the cursor must still advance when both throw.
 					try {
-						options.onReportError?.(entry, err);
+						rejectThenable(
+							options.onReportError?.(entry, err),
+							"onReportError",
+						);
 					} catch {
 						// nothing else can be told; the row stays unreported and the next walk tries it again
 					}
