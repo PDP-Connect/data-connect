@@ -21,24 +21,41 @@ type Step = "top" | "bottom" | "focus"
 const STEPS: readonly Step[] = ["top", "bottom", "focus"]
 
 type Measured = { problems: string[]; bodyDuration: string; summary: string; allowEnabled: boolean; barState: string; regionHeight: number; viewportHeight: number }
+type RestoreState = {
+  scrollX: number
+  scrollY: number
+  active: HTMLElement | null
+  elements: Array<{ element: Element; left: number; top: number }>
+}
+type RestoreWindow = Window & { __approvalDecisionRestore?: RestoreState }
 
 /**
  * The decision bar's rules, checked in every window above, at the top and the bottom of the longest
  * review, and with keyboard focus on Allow:
  *  - a bar pinned to the window (a fixed or sticky box, or the grammar's decision bar) has its summary line
- *    and both buttons whole, uncovered and in the window together, at every scroll end and on focus;
- *  - a bar in the page flow ("flow": no pin) has each of them whole and uncovered once scrolled to, and its
- *    summary sits beside Allow;
+ *    and both buttons whole and in the window together, at every scroll end and on focus;
+ *  - a bar in the page flow ("flow": no pin) has its summary and focused Allow whole in the same viewport,
+ *    and both buttons can be reached by scrolling;
  *  - the duration the bar shows is the one "For how long" says, and a duration is shown at all;
  *  - no error alert sits inside the bar, and one in the page's state line is whole once scrolled to.
- * The case it exists to catch is a summary that is cut off, covered or wrong next to an Allow button that
- * can be pressed. It leaves the page as it found it.
+ * The case it exists to catch is a summary that is cut off, sampled as occluded or wrong next to an Allow button that
+ * can be pressed. Five hit samples check for pointer occlusion; they do not prove that every pixel is clear.
+ * The sweep restores the page's viewport, scroll positions and focus.
  */
 export async function decisionVisibleProblems(page: Page, checkPinRule = true): Promise<string[]> {
   const original = page.viewportSize()
   if (!original) return ["The page has no viewport to test"]
   const problems: string[] = []
   const cdp = await page.context().newCDPSession(page)
+  await page.evaluate(() => {
+    const scrollWindow = window as RestoreWindow
+    scrollWindow.__approvalDecisionRestore = {
+      scrollX: window.scrollX,
+      scrollY: window.scrollY,
+      active: document.activeElement instanceof HTMLElement ? document.activeElement : null,
+      elements: [...document.querySelectorAll("*")].map(element => ({ element, left: element.scrollLeft, top: element.scrollTop })),
+    }
+  })
   const args = (step: Step) => ({ allow: approvalLabels.allow, deny: approvalLabels.deny, duration: approvalLabels.duration, step })
   try {
     for (const view of VIEWS) {
@@ -69,9 +86,20 @@ export async function decisionVisibleProblems(page: Page, checkPinRule = true): 
   } finally {
     await page.setViewportSize(original)
     await cdp.send("Emulation.setSafeAreaInsetsOverride" as never, { insets: { top: 0, left: 0, bottom: 0, right: 0 } } as never)
+    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+    await page.evaluate(() => {
+      const scrollWindow = window as RestoreWindow
+      const saved = scrollWindow.__approvalDecisionRestore
+      if (!saved) return
+      saved.active?.focus({ preventScroll: true })
+      for (const entry of saved.elements) {
+        entry.element.scrollLeft = entry.left
+        entry.element.scrollTop = entry.top
+      }
+      window.scrollTo(saved.scrollX, saved.scrollY)
+      delete scrollWindow.__approvalDecisionRestore
+    })
     await cdp.detach()
-    await page.evaluate(measure, args("top"))
-    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
   }
   return problems
 }
@@ -102,14 +130,11 @@ async function measure({ allow: allowLabel, deny: denyLabel, duration: durationL
     for (let parent: Element | null = allow; parent; parent = parent.parentElement) if (pinnedBox(parent)) return parent
     return null
   }
-  const bar = allow.closest(".rr-g-page__submit") ?? pinOf()
+  const bar = allow.closest(".rr-g-page__submit, [data-bar], [data-approval-bar]") ?? pinOf()
   if (!bar) return { ...none, problems: ["Allow is not in a decision bar"] }
   await settle(bar)
   const pin = pinOf()
-  let below = 0
-  for (let parent = bar.parentElement; parent; parent = parent.parentElement)
-    below += Number.parseFloat(getComputedStyle(parent).paddingBottom) || 0
-  const regionHeight = bar.getBoundingClientRect().height + below
+  const regionHeight = bar.getBoundingClientRect().height
   const barState = bar.getAttribute("data-bar") ?? bar.getAttribute("data-approval-bar") ?? (pin ? "pinned" : "flow")
 
   // Move every scroller the review has: the window and each element that scrolls vertically.
@@ -148,7 +173,7 @@ async function measure({ allow: allowLabel, deny: denyLabel, duration: durationL
       if (px < 0 || py < 0 || px >= innerWidth || py >= innerHeight) continue
       const top = document.elementFromPoint(px, py)
       if (!top || !(element === top || element.contains(top))) {
-        problems.push(`${name} is covered by ${top?.tagName.toLowerCase() ?? "nothing"}`)
+        problems.push(`${name} is occluded at one of five sampled points by ${top?.tagName.toLowerCase() ?? "nothing"}`)
         break
       }
     }
@@ -163,7 +188,7 @@ async function measure({ allow: allowLabel, deny: denyLabel, duration: durationL
   for (const alert of [...document.querySelectorAll('[role="alert"]')].filter(visible)) {
     if (bar.contains(alert)) problems.push(`The error "${read(alert)}" is inside the decision bar`)
     else if (step === "top" && alert.closest(".rr-g-page__state")) {
-      // The page moves focus to its error, which scrolls it into view; the error must then be whole and uncovered.
+      // The page moves focus to its error, which scrolls it into view; the error must then be whole.
       alert.scrollIntoView({ block: "center" })
       await frame()
       whole(alert, `The error "${read(alert)}"`)
@@ -178,16 +203,18 @@ async function measure({ allow: allowLabel, deny: denyLabel, duration: durationL
     if (summary && read(summary)) whole(summary, `The summary "${read(summary)}"`, true)
     whole(allow, "Allow")
     whole(deny, "Don't allow")
-  } else if (step === "bottom") {
-    // In the page flow: each part is reachable by scrolling.
-    for (const [element, name, truncatable] of [[summary, `The summary "${summary ? read(summary) : ""}"`, true], [allow, "Allow", false], [deny, "Don't allow", false]] as const) {
-      if (!element) continue
-      element.scrollIntoView({ block: "nearest" })
-      await frame()
-      whole(element, name, truncatable)
-    }
-  } else if (step === "focus") {
+  } else {
+    // In the page flow, focus Allow after scrolling to it. The summary and focused button must share a viewport.
+    allow.scrollIntoView({ block: "nearest" })
+    allow.focus()
+    await frame()
+    if (summary && read(summary)) whole(summary, `The summary "${read(summary)}"`, true)
     whole(allow, "Allow")
+    if (step === "bottom") {
+      deny.scrollIntoView({ block: "nearest" })
+      await frame()
+      whole(deny, "Don't allow")
+    }
   }
   if (step === "focus" && document.activeElement !== allow) problems.push("Allow did not take keyboard focus")
   if (!isPinned && summary) {

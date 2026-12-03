@@ -363,7 +363,7 @@ async function capture(
               const hidden = await decisionVisibleProblems(page)
               if (hidden.length) failures.push({
                 code: "approval_decision_visible",
-                hint: "The pinned bar's summary and Allow must be whole and uncovered together at every window size, scroll end and focus",
+                hint: "Pinned: the summary and both buttons fit together. Flow: the summary and focused Allow fit together. Five hit points check sampled pointer occlusion.",
                 message: `${pageName} (${theme}): ${hidden.join("; ")}`,
                 scene: scene.id,
               })

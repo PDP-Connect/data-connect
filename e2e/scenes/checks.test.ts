@@ -113,6 +113,25 @@ test("approval order measures a pin that does not use the grammar's class", asyn
   }
 })
 
+test("approval order does not subtract ordinary container padding from the pinned region", async () => {
+  const page = await browser.newPage({ viewport: { height: 600, width: 390 } })
+  try {
+    await page.setContent(`
+      <style>body{margin:0}.wrapper{padding-bottom:60px}#pin{position:fixed;left:0;right:0;bottom:0;height:140px;background:#fff}</style>
+      <div class="wrapper">
+        <div data-account-head>Steam</div>
+        <h2>For how long</h2>
+        <p>Removing access stops new reads. Notebook Assistant may keep what it has already read.</p>
+      </div>
+      <div id="pin"><p>1 data source</p><button>Allow</button><button>Don't allow</button></div>`)
+    await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
+    const expected = { mode: "pinned-review", sources: 1 } as const
+    assert.ok((await approvalOrderProblems(page, expected)).some(problem => /pinned region to 132px; it is 140px/.test(problem)))
+  } finally {
+    await page.close()
+  }
+})
+
 type BarOptions = {
   /** `third` pins the bar while it is at most a third of the window and lets it flow after that; `always` and `never` do one or the other. */
   rule?: "third" | "always" | "never"
@@ -164,9 +183,7 @@ const decisionPage = (options: BarOptions = {}) => {
     const approvalBarPinned = ${approvalBarPinned.toString()}
     const bar = document.querySelector(".rr-g-page__submit")
     const apply = () => {
-      let below = 0
-      for (let p = bar.parentElement; p; p = p.parentElement) below += parseFloat(getComputedStyle(p).paddingBottom) || 0
-      const region = bar.getBoundingClientRect().height + below
+      const region = bar.getBoundingClientRect().height
       const pinned = rule === "always" ? true : rule === "never" ? false : approvalBarPinned(region, innerHeight)
       bar.dataset.bar = pinned ? "pinned" : "flow"
       bar.toggleAttribute("data-sticky", pinned)
@@ -218,7 +235,24 @@ test("decision bar finds a clipped summary next to an Allow that can be pressed"
 
 test("decision bar finds a summary covered by another element", async () => {
   const problems = await decisionProblemsFor({ cover: true })
-  assert.ok(problems.some(problem => /The summary .* is covered by div/.test(problem)), problems.join("\n"))
+  assert.ok(problems.some(problem => /The summary .* is occluded at one of five sampled points by div/.test(problem)), problems.join("\n"))
+})
+
+test("decision bar sweep restores its original scroll position and focus", async () => {
+  const page = await browser.newPage({ viewport: { height: 844, width: 390 } })
+  try {
+    await page.setContent(decisionPage())
+    await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
+    const scroller = page.locator(".rr-g-page__scroll")
+    await scroller.evaluate(element => { element.scrollTop = 120 })
+    await page.getByRole("button", { name: "Don't allow" }).focus()
+    const before = await scroller.evaluate(element => element.scrollTop)
+    await decisionVisibleProblems(page)
+    assert.equal(await scroller.evaluate(element => element.scrollTop), before)
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), "Don't allow")
+  } finally {
+    await page.close()
+  }
 })
 
 test("decision bar finds a swapped duration, an absent duration, and a body with no duration", async () => {

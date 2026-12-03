@@ -64,7 +64,7 @@ export async function approvalOrderProblems(page: Page, expected: NonNullable<Sc
     }
     const checkOverlap = (element: Element) => {
       if (overlays.some(overlay => overlap(element, overlay))) {
-        problems.push(`A fixed or sticky element covers "${read(element)}"`)
+        problems.push(`A fixed or sticky element is above "${read(element)}" at the sampled center point`)
       }
     }
 
@@ -86,13 +86,15 @@ export async function approvalOrderProblems(page: Page, expected: NonNullable<Sc
         else if (!inside(summary)) problems.push(`The summary "${read(summary)}" is outside the pinned bar`)
         if (!inside(allow) || !inside(deny)) problems.push("Allow and Don't allow are outside the pinned bar")
         if (box.top < 0 || box.bottom > innerHeight + 1) problems.push("The pinned bar is not inside the window")
-        // The whole pinned region: from the top of the bar (or the scroller's end) to the window's bottom, less
-        // what the page itself leaves under it (the device's bottom inset).
+        // Measure to the bottom of the viewport, less only the device's explicit safe-area inset.
         const scroller = pin.matches(".rr-g-page__submit[data-sticky]") ? document.querySelector(".rr-g-page__scroll") : null
         const top = Math.min(box.top, scroller ? scroller.getBoundingClientRect().bottom : Infinity)
-        let below = 0
-        for (let parent = pin.parentElement; parent; parent = parent.parentElement) below += parseFloat(getComputedStyle(parent).paddingBottom) || 0
-        const height = Math.round(innerHeight - top - below)
+        const insetProbe = document.createElement("div")
+        insetProbe.style.cssText = "position:fixed;visibility:hidden;padding-bottom:env(safe-area-inset-bottom)"
+        document.body.append(insetProbe)
+        const deviceInset = Number.parseFloat(getComputedStyle(insetProbe).paddingBottom) || 0
+        insetProbe.remove()
+        const height = Math.round(innerHeight - top - deviceInset)
         if (height > pinnedMax) problems.push(`Keep the pinned region to ${pinnedMax}px; it is ${height}px`)
       }
       for (const fact of [duration, keep]) {
