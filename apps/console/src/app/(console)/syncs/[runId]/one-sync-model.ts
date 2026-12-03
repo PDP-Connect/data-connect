@@ -4,6 +4,7 @@ import { humanizeFieldLabel } from "@pdpp/display";
 import type { SyncEntry } from "../../lib/ref-client.ts";
 import { historyKindName, type HistorySource } from "../../history/source-names.ts";
 import type { CurrentRunAssistance } from "../../lib/run-assistance.ts";
+import { copiedRecords } from "../../lib/sync-cause.ts";
 export interface OneSyncModel {
   id: string; name: string; connector: string; connection: string | null;
   at: string | null; started: string | null; completed: string | null;
@@ -41,4 +42,15 @@ const SAYS_SYNCING_OR_SYNCED = /^(?:Now: )?(?:Syncing|Synced)\b/;
 export function currentStateAddsToFailure(outcome: OneSyncModel["outcome"], causeSentence: string, currentState: string): boolean {
   if ((outcome === "syncing" || outcome === "finished") && SAYS_SYNCING_OR_SYNCED.test(currentState)) return false;
   return !(outcome === "failed" && currentState.includes(causeSentence));
+}
+
+/** What a run copied, as a clause. A cut-off run's count is only what was reported before the cut, so it is a floor. */
+export function runCountPhrase(outcome: OneSyncModel["outcome"], count: number): string {
+  if (outcome !== "interrupted" || count === 0) return copiedRecords(count);
+  return `copied at least ${count.toLocaleString("en-US")} record${count === 1 ? "" : "s"}`;
+}
+/** Null when there is nothing true to say: a cut-off run that reported no count did not find "nothing to copy". */
+export function runCountSentence(outcome: OneSyncModel["outcome"], count: number): string | null {
+  if (count === 0) return outcome === "interrupted" ? null : "Nothing to copy.";
+  return `${runCountPhrase(outcome, count).replace(/^c/, "C")}.`;
 }
