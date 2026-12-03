@@ -549,9 +549,9 @@ const fileConcurrency = resolveFileConcurrency({
   requestedConcurrency,
   selectedFileCount: testFiles.length,
 });
-process.stdout.write(
-  `PDPP_TEST_FILE_WORKERS ${JSON.stringify({ availableCpus, workers: fileConcurrency, selectedFiles: testFiles.length, runId: testTimingRunId })}\n`
-);
+const fileWorkersEvent: Record<string, unknown> = { availableCpus, workers: fileConcurrency, selectedFiles: testFiles.length };
+if (reportRunnerTimings) fileWorkersEvent.runId = testTimingRunId;
+process.stdout.write(`PDPP_TEST_FILE_WORKERS ${JSON.stringify(fileWorkersEvent)}\n`);
 
 const queue = [...testFiles];
 const results: NodeTestResult[] = [];
@@ -612,7 +612,9 @@ try {
         results.push(result);
         process.stdout.write(result.output);
         // Read by scripts/update-shard-timings.ts to keep the shard split balanced.
-        process.stdout.write(`PDPP_TEST_FILE_TIMING ${JSON.stringify({ file: result.filePath, ms: result.durationMs, runId: testTimingRunId })}\n`);
+        const fileTimingEvent: Record<string, unknown> = { file: result.filePath, ms: result.durationMs };
+        if (reportRunnerTimings) fileTimingEvent.runId = testTimingRunId;
+        process.stdout.write(`PDPP_TEST_FILE_TIMING ${JSON.stringify(fileTimingEvent)}\n`);
       },
       queue,
       runFile: (file) => runNodeTest(file, effectiveArgs),
