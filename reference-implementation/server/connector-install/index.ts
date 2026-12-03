@@ -1386,26 +1386,27 @@ export function createConnectorInstallService(options: {
       });
   };
   const installTimeoutMs = options.installTimeoutMs ?? connectorInstallTimeoutMs();
-  const derivedRepairs = new Map<string, Promise<void>>();
+  // One repair at a time across all connectors, in the order installs finished
+  // (so a newer install of a connector also queues behind its older one). Each
+  // repair reads the connector's whole record set. "Update all" finishes its
+  // installs back to back; letting their repairs overlap would put up to one
+  // repair per connector on the shared write slots next to the owner's syncs.
+  let derivedRepairTail: Promise<void> = Promise.resolve();
   const scheduleDerivedRepair = (record: ConnectorInstallRecord): void => {
     const repair = options.repairManifestDerivedState;
     if (!repair) {
       return;
     }
-    // One repair per connector at a time; a newer install queues behind the older one.
-    const previous = derivedRepairs.get(record.connectorId) ?? Promise.resolve();
-    const next = previous
+    derivedRepairTail = derivedRepairTail
       .then(() => repair(record.manifest))
       .then(
         () => undefined,
         (error: unknown) => {
           (options.onDerivedRepairError ?? reportDerivedRepairError)(record.connectorId, error);
         }
-      );
-    derivedRepairs.set(record.connectorId, next);
-    void next.finally(() => {
-      if (derivedRepairs.get(record.connectorId) === next) derivedRepairs.delete(record.connectorId);
-    });
+      )
+      // A reporter that throws must not end the chain: later repairs still run.
+      .catch(() => undefined);
   };
   function installEntry(
     connectorId: string, target: ConnectorCatalogEntry | { addDigest: string }

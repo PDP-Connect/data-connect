@@ -2497,6 +2497,98 @@ test("derived-state repair runs after the install returns and its locks are rele
   }
 });
 
+test("repairs after installs of different connectors run one at a time, in install order", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+  const ids = ["github", "notion", "spotify"];
+  const catalog = ids.map((id) => ({ ...entry, connector_id: id, connector_key: id }));
+  const started: string[] = [];
+  const releases = new Map<string, () => void>();
+  let running = 0;
+  let mostRunning = 0;
+  try {
+    const service = fixtureService(dataDir, {
+      catalogLoader: async () => catalog,
+      installArtifact: (root, target) => {
+        const id = target.connector_id;
+        mkdirSync(join(root, "profile"), { recursive: true });
+        mkdirSync(join(root, "dist"), { recursive: true });
+        writeFileSync(join(root, "profile", "collection-profile.json"), JSON.stringify({ connector_id: id, version: "1.0.0" }));
+        writeFileSync(join(root, "dist", "collection-profile.mjs"), "export {};\n");
+        writeFileSync(join(root, "provenance.json"), "{}\n");
+      },
+      repairManifestDerivedState: async (manifest) => {
+        const id = String(manifest.connector_id);
+        started.push(id);
+        running += 1;
+        mostRunning = Math.max(mostRunning, running);
+        const release = deferred();
+        releases.set(id, release.resolve);
+        await release.promise;
+        running -= 1;
+      },
+    });
+    // The installs return before their repairs, as in "Update all".
+    for (const id of ids) {
+      await service.install(id, digest);
+    }
+    await waitFor(() => started.length === 1);
+    await delay(50);
+    assert.deepEqual(started, ["github"], "the second repair waits for the first");
+
+    releases.get("github")?.();
+    await waitFor(() => started.length === 2);
+    await delay(50);
+    assert.deepEqual(started, ["github", "notion"]);
+
+    releases.get("notion")?.();
+    await waitFor(() => started.length === 3);
+    releases.get("spotify")?.();
+    await waitFor(() => running === 0);
+    assert.deepEqual(started, ids);
+    assert.equal(mostRunning, 1);
+  } finally {
+    for (const release of releases.values()) release();
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
+test("a repair that fails does not stop the next connector's repair", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+  const ids = ["github", "notion"];
+  const catalog = ids.map((id) => ({ ...entry, connector_id: id, connector_key: id }));
+  const ran: string[] = [];
+  const reported: string[] = [];
+  try {
+    const service = fixtureService(dataDir, {
+      catalogLoader: async () => catalog,
+      installArtifact: (root, target) => {
+        const id = target.connector_id;
+        mkdirSync(join(root, "profile"), { recursive: true });
+        mkdirSync(join(root, "dist"), { recursive: true });
+        writeFileSync(join(root, "profile", "collection-profile.json"), JSON.stringify({ connector_id: id, version: "1.0.0" }));
+        writeFileSync(join(root, "dist", "collection-profile.mjs"), "export {};\n");
+        writeFileSync(join(root, "provenance.json"), "{}\n");
+      },
+      onDerivedRepairError: (connectorId) => {
+        reported.push(connectorId);
+        throw new Error("the reporter itself failed");
+      },
+      repairManifestDerivedState: async (manifest) => {
+        ran.push(String(manifest.connector_id));
+        throw new Error("derived repair failed");
+      },
+    });
+    for (const id of ids) {
+      await service.install(id, digest);
+    }
+    await waitFor(() => ran.length === 2);
+    assert.deepEqual(ran, ids);
+    assert.deepEqual(reported, ids);
+  } finally {
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
 test("owner connector-install routes register both guards and reject missing install fields", async () => {
   type RegisteredHandler = (
     req: { body?: Record<string, unknown> },
