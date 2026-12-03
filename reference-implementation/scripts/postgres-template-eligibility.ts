@@ -39,6 +39,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/app-access.test.ts",
   "test/app-history.test.ts",
   "test/history-date-bounds.test.ts",
+  // The OAuth picker and consent flows use PostgreSQL as an ordinary fixture, not as the subject under test.
+  "test/hosted-mcp-oauth.test.ts",
   "test/ref-app-history.test.ts",
   "test/sync-history.test.ts",
   "test/web-push-key-config-postgres.test.ts",
