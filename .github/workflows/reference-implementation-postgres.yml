@@ -5,9 +5,10 @@ name: reference-implementation postgres
 # is the one CI lane that exercises the PostgreSQL storage paths, pgvector, and
 # the pg_dump/psql backup tests. It is a scheduled backstop rather than a
 # per-PR check because it takes far longer than the PR gate. It also runs on
-# every PR into a design/set1-on-integration-* branch (a PostgreSQL-only break
-# is caught on the PR) and on PRs that change the lane itself. It is not a
-# required check. A run fails if any test skipped because the PostgreSQL
+# every PR into `integration` or a design/set1-on-integration-* branch (a
+# PostgreSQL-only break is caught on the PR), on every push to `integration`
+# (a merge that breaks it is seen on the merge commit), and on PRs that change
+# the lane itself. It is not a required check yet. A run fails if any test skipped because the PostgreSQL
 # address was missing or rejected (scripts/ci/postgres-skip-gate.sh).
 #
 # `npm run test:postgres` starts a disposable cluster through test-sandbox
@@ -27,6 +28,8 @@ on:
   schedule:
     - cron: "17 6 * * *"
   workflow_dispatch: {}
+  push:
+    branches: [integration]
   pull_request:
     # PRs into the test-engineering integration branch are gated by a local
     # oracle and review; full CI runs once on the batch PR into main.
@@ -42,8 +45,9 @@ permissions:
   contents: read
 
 jobs:
-  # Schedule and manual runs always run the lane. A PR runs it when its base is
-  # a design/set1-on-integration-* branch, or when it changes the lane's files.
+  # Schedule, manual and push runs always run the lane. A PR runs it when its base
+  # is `integration` or a design/set1-on-integration-* branch, or when it changes
+  # the lane's files.
   gate:
     name: decide whether the postgres lane runs
     runs-on: ubuntu-24.04
@@ -65,7 +69,7 @@ jobs:
         run: |
           set -euo pipefail
           run=false
-          if [[ "${EVENT}" != "pull_request" || "${BASE_REF}" == design/set1-on-integration-* ]]; then
+          if [[ "${EVENT}" != "pull_request" || "${BASE_REF}" == integration || "${BASE_REF}" == design/set1-on-integration-* ]]; then
             run=true
           else
             changes="$(git diff --name-only HEAD^1 HEAD)"
