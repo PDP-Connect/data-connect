@@ -221,7 +221,7 @@ export function AppsPending({ appsHref }: { appsHref: string }) {
   return (
     <div aria-busy="true" className="rr-home-apps__pending">
       <RowGroup label="Apps that can read your data" action={<span className="rr-g-buttons"><Link href={appsHref}>Connect an app</Link></span>}>
-        <p className={`${SECOND_LINE} py-3`}>Checking app access…</p>
+        <p className="rr-g-group__note">Checking app access…</p>
       </RowGroup>
     </div>
   );
