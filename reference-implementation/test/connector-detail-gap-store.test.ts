@@ -10,7 +10,7 @@ import { join } from "node:path";
 import test from "node:test";
 import Database from "./helpers/sqlite-driver.ts";
 import type { RuntimeRunConnectorOptions, RuntimeRunConnectorResult } from "../runtime/index.ts";
-import { runConnector } from "../runtime/index.ts";
+import { runConnector } from "./helpers/run-bundled-connector.ts";
 import { DEFAULT_QUARANTINE_POLICY } from "../runtime/recovery-quarantine.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";

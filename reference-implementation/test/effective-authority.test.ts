@@ -7,7 +7,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { listSpineEventsPage } from "../lib/spine.ts";
 import type { RuntimeRunConnectorOptions } from "../runtime/index.ts";
-import { runConnector } from "../runtime/index.ts";
+import { runConnector } from "./helpers/run-bundled-connector.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { makeTemporaryDbPath, makeTemporaryDir } from "./helpers/temp-dir.ts";
 
