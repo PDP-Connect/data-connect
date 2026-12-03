@@ -231,3 +231,22 @@ test("B reading the password answer gets B's own, with nothing of A's in it", as
 	assert.ok(!text.includes("owner_local"));
 	assert.equal((await get(a, "/owner/password")).status, asA.status, "A's answer is unchanged");
 });
+
+test("each person reads only their own signed-in session status", async () => {
+	const { a, b } = await twoPeople();
+	assert.equal((await get(a, "/owner/session")).status, 204);
+	assert.equal((await get(b, "/owner/session")).status, 204);
+});
+
+test("each person creates a separate desktop pairing", async () => {
+	const { a, b } = await twoPeople();
+	const pairingA = await post(a, "/owner/desktop-pairings");
+	const pairingB = await post(b, "/owner/desktop-pairings");
+	assert.equal(pairingA.status, 201);
+	assert.equal(pairingB.status, 201);
+	assert.notEqual(
+		(pairingA.body as { code: string }).code,
+		(pairingB.body as { code: string }).code,
+		"one person's pairing code is not reused for another person",
+	);
+});

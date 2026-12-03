@@ -125,7 +125,6 @@ const KNOWN_RED_BASELINE = [
 	"console-hybrid-search-bearer-belongs-to-caller",
 
 	"sign-out-removes-this-browsers-push-registration",
-	"review-10-live-token-belongs-to-its-active-maker",
 	"review-12-saved-explore-views-do-not-survive-sign-out",
 	"review-8-uninstall-does-not-disclose-foreign-run",
 	"review-8-uninstall-does-not-disclose-source-count",
@@ -146,6 +145,7 @@ const GREEN_GUARD_BASELINE = [
 	"console-credential-reveal-requires-admin",
 	"console-reachability-requires-admin",
 	"P12-resource-server-webhooks-belong-to-the-person-who-made-them",
+	"review-10-live-token-belongs-to-its-active-maker",
 	"P2-consent-approval-is-by-the-person-signed-in",
 	"P4-activity-and-audit-reads-show-only-the-signed-in-persons",
 	"P8-webhook-list-shows-only-the-signed-in-persons-subscriptions",

@@ -1787,6 +1787,18 @@ test("the activity trail, which prints the actor, names another person's app or 
 	assert.deepEqual(leaks, []);
 });
 
+test("A's live session token cannot open a stream for B", async () => {
+	const minted = await actAs(world, personActor(world, "A")).as("/_ref/owner-live/sessions", { method: "POST" });
+	assert.equal(minted.status, 201);
+	const path = (minted.body as { events_path: string }).events_path;
+	const response = await fetch(`${world.asUrl}${path}`, {
+		headers: { Accept: "text/event-stream", Cookie: B().sessionCookie },
+		signal: AbortSignal.timeout(5000),
+	});
+	await response.body?.cancel();
+	assert.notEqual(response.status, 200, "B cannot attach A's live token");
+});
+
 registerCompletenessCheck("people-risks.test.ts");
 
 // Last in the file: it spends the admin's sign-in attempt budget.

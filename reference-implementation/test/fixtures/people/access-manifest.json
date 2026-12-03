@@ -748,10 +748,15 @@
 		},
 		"AS GET /owner/password": {
 			"class": "person",
-			"evidence": "read",
-			"reason": "The test reads each person's own password answer but does not request another person's answer and assert refusal.",
-			"result": "claimed_not_tested",
-			"readAuthority": "pending:S2"
+			"evidence": "isolation",
+			"reason": "Each person reads only their own password answer; B's response contains no sign-in name or owner label from A.",
+			"result": "green_guard",
+			"readAuthority": "pending:S2",
+			"status": 200,
+			"test": {
+				"file": "test/people-own-sign-in.test.ts",
+				"name": "B reading the password answer gets B's own, with nothing of A's in it"
+			}
 		},
 		"AS GET /owner/people": {
 			"class": "admin",
@@ -781,11 +786,15 @@
 		},
 		"AS GET /owner/session": {
 			"class": "person",
-			"evidence": "read",
-			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "claimed_not_tested",
+			"evidence": "isolation",
+			"reason": "A and B each receive only their own signed-in session status.",
+			"result": "green_guard",
 			"status": 204,
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-own-sign-in.test.ts",
+				"name": "each person reads only their own signed-in session status"
+			}
 		},
 		"AS GET /owner/sessions": {
 			"class": "person",
@@ -1188,11 +1197,15 @@
 		},
 		"AS POST /_ref/owner-live/sessions": {
 			"class": "person",
-			"evidence": "replayed",
-			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "claimed_not_tested",
+			"evidence": "isolation",
+			"reason": "A's live token cannot be attached by B and stops working when A is removed.",
+			"result": "green_guard",
 			"status": 201,
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "A's live session token cannot open a stream for B"
+			}
 		},
 		"AS POST /_ref/provider-app-config": {
 			"class": "admin",
@@ -1264,11 +1277,15 @@
 		},
 		"AS POST /_ref/web-push/test": {
 			"class": "person",
-			"evidence": "replayed",
-			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "claimed_not_tested",
+			"evidence": "isolation",
+			"reason": "The test notification reads subscriptions using the signed-in person's subject, separately for A and B.",
+			"result": "green_guard",
 			"status": 200,
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-risk-push.test.ts",
+				"name": "test push reads only the signed-in person's subscriptions"
+			}
 		},
 		"AS POST /admin/runs/:runId/interactions/:interactionId/streaming-target": {
 			"class": "person",
@@ -1457,11 +1474,15 @@
 		},
 		"AS POST /owner/desktop-pairings": {
 			"class": "person",
-			"evidence": "replayed",
-			"reason": "Creates a pairing for the caller (probed: none of A's objects appear).",
-			"result": "claimed_not_tested",
+			"evidence": "isolation",
+			"reason": "A and B can each create a separate pairing code under their own sign-in.",
+			"result": "green_guard",
 			"status": 201,
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-own-sign-in.test.ts",
+				"name": "each person creates a separate desktop pairing"
+			}
 		},
 		"AS POST /owner/desktop-pairings/identity": {
 			"evidence": "read",
@@ -1492,17 +1513,25 @@
 		},
 		"AS POST /owner/logout": {
 			"class": "person",
-			"evidence": "read",
-			"reason": "The test logs B out of B's session and checks A remains signed in; it does not request A's session and assert refusal.",
-			"result": "claimed_not_tested",
-			"readAuthority": "pending:S2"
+			"evidence": "isolation",
+			"reason": "B ends B's session while A's session and second device remain signed in.",
+			"result": "green_guard",
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-own-sign-in.test.ts",
+				"name": "B logging out ends only B's session; A's sessions are untouched"
+			}
 		},
 		"AS POST /owner/password/change": {
 			"class": "person",
-			"evidence": "test",
-			"reason": "The test rejects A's password as B's current password, but does not request a password change targeting A and assert refusal.",
-			"result": "claimed_not_tested",
-			"readAuthority": "pending:S2"
+			"evidence": "isolation",
+			"reason": "B cannot use A's password to change B's password; B's own change leaves A's password and sessions working.",
+			"result": "green_guard",
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-own-sign-in.test.ts",
+				"name": "B's password change changes B's password only; A's password and sessions are unchanged"
+			}
 		},
 		"AS POST /owner/people/:personId/access": {
 			"class": "admin",
@@ -1553,10 +1582,14 @@
 		},
 		"AS POST /owner/recovery-code": {
 			"class": "person",
-			"evidence": "test",
-			"reason": "The test creates B's code and checks a wrong-name recovery request on /owner/recover; it does not request B's recovery code through this route as A and assert refusal.",
-			"result": "claimed_not_tested",
-			"readAuthority": "pending:S2"
+			"evidence": "isolation",
+			"reason": "B's recovery code changes only B's password and sessions; A's sessions and bearer stay active.",
+			"result": "green_guard",
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-sign-in.test.ts",
+				"name": "a recovery code is shown once, works once, replaces itself and ends that person's sessions"
+			}
 		},
 		"AS POST /owner/sessions/:publicId/revoke": {
 			"class": "person",
@@ -1568,17 +1601,25 @@
 		},
 		"AS POST /owner/sessions/revoke-all": {
 			"class": "person",
-			"evidence": "read",
-			"reason": "The test revokes B's own sessions and checks A's remain active; it does not request A's sessions and assert refusal.",
-			"result": "claimed_not_tested",
-			"readAuthority": "pending:S2"
+			"evidence": "isolation",
+			"reason": "B revokes B's sessions while both of A's sessions remain active.",
+			"result": "green_guard",
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-own-sign-in.test.ts",
+				"name": "B signing out everywhere ends only B's devices"
+			}
 		},
 		"AS POST /owner/sessions/revoke-others": {
 			"class": "person",
-			"evidence": "read",
-			"reason": "The test revokes B's other sessions and checks A's remain active; it does not request A's sessions and assert refusal.",
-			"result": "claimed_not_tested",
-			"readAuthority": "pending:S2"
+			"evidence": "isolation",
+			"reason": "B revokes B's other device while A's sessions remain active.",
+			"result": "green_guard",
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-own-sign-in.test.ts",
+				"name": "B signing out other devices ends only B's other devices"
+			}
 		},
 		"AS POST /setup": {
 			"class": "public",

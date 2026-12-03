@@ -41,6 +41,7 @@ interface RawResponse {
 
 interface RouteRequest {
   headers: { cookie?: string }
+  ownerSession?: { sub?: string | null } | null
   params?: Record<string, string>
   raw?: { on: (event: "close", listener: () => void) => void }
 }
@@ -75,19 +76,18 @@ export interface MountOwnerLiveAsContext {
 export function mountOwnerLiveAs(app: AppLike, ctx: MountOwnerLiveAsContext): void {
   const now = ctx.now ?? Date.now
   const pingIntervalMs = ctx.pingIntervalMs ?? LIVE_PING_INTERVAL_MS
-  // token -> expiry. A token may attach more than once before it expires,
-  // so EventSource's own quick retry works; after expiry the console mints
-  // a new one.
-  const tokens = new Map<string, number>()
+  // A token may attach more than once before it expires, but only for the
+  // person whose signed-in session minted it.
+  const tokens = new Map<string, { expiresAt: number; ownerSubjectId: string | null }>()
 
-  app.post("/_ref/owner-live/sessions", ctx.requireOwnerSession, ctx.requireReadAuthority, (_req: RouteRequest, res: RouteResponse) => {
+  app.post("/_ref/owner-live/sessions", ctx.requireOwnerSession, ctx.requireReadAuthority, (req: RouteRequest, res: RouteResponse) => {
     const issuedAt = now()
-    for (const [token, expiresAt] of tokens) {
-      if (expiresAt <= issuedAt) tokens.delete(token)
+    for (const [token, liveToken] of tokens) {
+      if (liveToken.expiresAt <= issuedAt) tokens.delete(token)
     }
     const token = randomBytes(32).toString("base64url")
     const expiresAt = issuedAt + LIVE_TOKEN_TTL_MS
-    tokens.set(token, expiresAt)
+    tokens.set(token, { expiresAt, ownerSubjectId: req.ownerSession?.sub ?? null })
     return res.status(201).json({
       events_path: `/_ref/owner-live/${token}/events`,
       expires_at: new Date(expiresAt).toISOString(),
@@ -100,10 +100,14 @@ export function mountOwnerLiveAs(app: AppLike, ctx: MountOwnerLiveAsContext): vo
     ctx.requireOwnerSession,
     async (req: RouteRequest, res: RouteResponse) => {
       const token = req.params?.token ?? ""
-      const expiresAt = tokens.get(token)
-      if (expiresAt === undefined || expiresAt <= now()) {
+      const liveToken = tokens.get(token)
+      if (liveToken === undefined || liveToken.expiresAt <= now()) {
         tokens.delete(token)
         ctx.pdppError(res, 401, "invalid_token", "Live channel token is unknown or expired")
+        return
+      }
+      if (liveToken.ownerSubjectId !== (req.ownerSession?.sub ?? null)) {
+        ctx.pdppError(res, 401, "invalid_token", "Live channel token belongs to another person")
         return
       }
       if (!(res.hijack && res.raw && req.raw)) {
