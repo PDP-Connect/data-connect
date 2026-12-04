@@ -294,6 +294,12 @@ import {
 } from "./metadata.ts";
 import { unresolvedOwnerActionEvidenceFromSummary } from "./owner-action-gate.ts";
 import { createOwnerAuthPlaceholder, OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
+import {
+  type PersonScope,
+  personScopeFromBearer,
+  personScopeFromOwnerSession,
+  personScopeFromOwnerToken,
+} from "./person-scope.ts";
 import { mountOwnerSetupRoutes } from "./owner-setup.ts";
 import { resolveOwnerExposurePosture } from "./owner-exposure-posture.ts";
 import {
@@ -2539,7 +2545,7 @@ function resolveSingleConnectorIdQueryValue(rawConnectorId: unknown) {
 }
 
 function getOwnerTokenSubjectId(req: { tokenInfo?: Pick<TokenInfo, "subject_id"> }) {
-  return req.tokenInfo?.subject_id || OWNER_AUTH_DEFAULT_SUBJECT_ID;
+  return personScopeFromOwnerToken(req).personId;
 }
 
 // The desktop host may still hold an old per-connector profile; the purger
@@ -3661,16 +3667,6 @@ function resolveGrantStorageBinding(tokenInfo: TokenInfo | null | undefined) {
   return null;
 }
 
-function ownerSubjectIdForBindings(tokenInfo: TokenInfo | null | undefined) {
-  const grant = tokenInfo?.grant as Record<string, unknown> | null | undefined;
-  return (
-    // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
-    ((grant?.subject as Record<string, unknown>)?.id as string | undefined) ||
-    tokenInfo?.subject_id ||
-    OWNER_AUTH_DEFAULT_SUBJECT_ID
-  );
-}
-
 function buildClientSourceDescriptor(tokenInfo: TokenInfo | null | undefined) {
   const grant = tokenInfo?.grant as Record<string, unknown> | null | undefined;
   return buildSourceDescriptor((grant?.source as { kind?: string; id?: string } | null) ?? null);
@@ -4395,7 +4391,7 @@ async function getVisibleStreamFreshness({
         }
       : null,
     manifest,
-    ownerSubjectId: ownerSubjectIdForBindings(tokenInfo),
+    person: personScopeFromBearer(tokenInfo),
     source,
     storageBinding,
   });
@@ -4403,7 +4399,7 @@ async function getVisibleStreamFreshness({
   const freshnessFor = await getStreamFreshnessEvidenceByStream({
     grant: grant ? { ...grant, streams: grantStreams.filter((entry) => entry.name === stream) } : null,
     manifest,
-    ownerSubjectId: ownerSubjectIdForBindings(tokenInfo),
+    person: personScopeFromBearer(tokenInfo),
     storageBinding,
   });
   return buildConnectorAwareFreshness(freshnessFor(stream), (summary?.last_updated as string | null | undefined) || null);
@@ -4721,12 +4717,12 @@ export function buildAsApp(opts: ServerOpts = {}) {
     });
   }
 
+  function ownerPersonScope(req: ReqLike): PersonScope {
+    return personScopeFromOwnerSession(req, ownerAuth.subjectId);
+  }
+
   function getOwnerSubjectId(req: ReqLike): string {
-    return (
-      (req.ownerSession as { sub?: string } | null | undefined)?.sub ||
-      ownerAuth.subjectId ||
-      OWNER_AUTH_DEFAULT_SUBJECT_ID
-    );
+    return ownerPersonScope(req).personId;
   }
 
   // `resolveRefConnectorNamespace`, `resolveRefConnectionNamespace`,
@@ -5511,6 +5507,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
       (deleteCimdDocument as (d: string, o: unknown) => unknown)(documentId, options),
     getCimdDocument: (documentId: string) => getCimdDocument(documentId),
     getOwnerSubjectId,
+    ownerPersonScope,
     getPendingApprovalDetail: (approvalId: string) => getPendingApprovalDetail(approvalId),
     getConsentRequestOutcome: (approvalId: string) => getConsentRequestOutcome(approvalId),
     handleError,
@@ -7652,7 +7649,6 @@ function buildRsApp(opts: ServerOpts = {}) {
     listRegisteredConnectorIds,
     listStreamsAcrossBindings,
     opts,
-    ownerSubjectIdForBindings,
     projectBindingForWire,
     queryRecordsAcrossBindings,
     rejectQuery,
