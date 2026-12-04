@@ -5,6 +5,7 @@ import { readFile, readdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { discoverSelectedTestFiles } from "./run-tests-discovery.ts";
+import type { PostgresTestSelectionMode, SkippedBackendIndependentFile } from "./postgres-test-selection.ts";
 import {
   readShardTimings,
   selectTestShard,
@@ -22,8 +23,17 @@ import {
 export interface ShardReceipt {
   index: number;
   count: number;
+  profile: "memory-default" | "postgres";
+  selectionMode: "all" | PostgresTestSelectionMode;
   files: string[];
+  skippedBackendIndependent: SkippedBackendIndependentFile[];
   consumedMappingIdentities: string[];
+}
+
+export interface ExpectedShardSelection {
+  profile: "memory-default" | "postgres";
+  mode: "all" | PostgresTestSelectionMode;
+  skippedBackendIndependent: readonly SkippedBackendIndependentFile[];
 }
 
 /** Reassemble the same complete-suite accounting check after every shard succeeds. */
@@ -33,7 +43,12 @@ export function verifyShardReceipts(
   expectedCount: number,
   configuredMappings: readonly string[],
   timings: ShardTimings = {},
-  setup: ShardSetup = { secondsByShard: [], requiredShardByFile: {} }
+  setup: ShardSetup = { secondsByShard: [], requiredShardByFile: {} },
+  expectedSelection: ExpectedShardSelection = {
+    profile: "memory-default",
+    mode: "all",
+    skippedBackendIndependent: [],
+  }
 ): void {
   if (receipts.length !== expectedCount) {
     throw new Error(`missing shard receipt: expected ${expectedCount}, got ${receipts.length}`);
@@ -50,6 +65,14 @@ export function verifyShardReceipts(
       throw new Error("invalid or duplicate shard receipt");
     }
     seen.add(receipt.index);
+    if (
+      receipt.profile !== expectedSelection.profile ||
+      receipt.selectionMode !== expectedSelection.mode ||
+      JSON.stringify(receipt.skippedBackendIndependent) !==
+        JSON.stringify(expectedSelection.skippedBackendIndependent)
+    ) {
+      throw new Error(`shard ${receipt.index} selection receipt differs from the selected lane`);
+    }
     // A receipt lists its files in sorted order; the shard's run order is longest first.
     const expectedFiles = selectTestShard(
       fullFiles,
@@ -75,19 +98,45 @@ export function verifyShardReceipts(
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const [receiptDir, countArgument, profile = "memory-default", ...extraArguments] = process.argv.slice(2);
+  const [receiptDir, countArgument, profile = "memory-default", requestedMode, ...extraArguments] = process.argv.slice(2);
   const count = Number(countArgument);
   if (!receiptDir || !Number.isSafeInteger(count) || count < 1 || extraArguments.length > 0) {
-    throw new Error("usage: verify-test-shards.ts RECEIPT_DIR SHARD_COUNT [memory-default|postgres]");
+    throw new Error(
+      "usage: verify-test-shards.ts RECEIPT_DIR SHARD_COUNT [memory-default|postgres] [all|postgres-sensitive-only|full]"
+    );
   }
   if (profile !== "memory-default" && profile !== "postgres") {
     throw new Error("unsupported shard receipt profile");
   }
+  const mode = requestedMode ?? (profile === "postgres" ? "postgres-sensitive-only" : "all");
+  if (
+    (profile === "memory-default" && mode !== "all") ||
+    (profile === "postgres" && mode !== "postgres-sensitive-only" && mode !== "full")
+  ) {
+    throw new Error("unsupported shard receipt selection mode");
+  }
   const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
-  const fullFiles = repositoryPaths(
-    "reference-implementation",
-    await discoverSelectedTestFiles(repoRoot, join(repoRoot, "test"), undefined)
-  );
+  const discoveredFiles = await discoverSelectedTestFiles(repoRoot, join(repoRoot, "test"), undefined);
+  let expectedSelection: ExpectedShardSelection = {
+    profile: "memory-default",
+    mode: "all",
+    skippedBackendIndependent: [],
+  };
+  let selectedFiles = discoveredFiles;
+  if (profile === "postgres") {
+    const { selectPostgresTestFiles } = await import("./postgres-test-selection.ts");
+    const selection = await selectPostgresTestFiles(repoRoot, discoveredFiles, mode === "full");
+    selectedFiles = selection.files;
+    expectedSelection = {
+      profile: "postgres",
+      mode: selection.mode,
+      skippedBackendIndependent: selection.skippedBackendIndependent.map(({ file, reason }) => ({
+        file: `reference-implementation/${file}`,
+        reason,
+      })),
+    };
+  }
+  const fullFiles = repositoryPaths("reference-implementation", selectedFiles);
   const receiptNames = (await readdir(receiptDir)).filter((name) => name.endsWith(".json"));
   const receipts = await Promise.all(
     receiptNames.map(async (name) => JSON.parse(await readFile(join(receiptDir, name), "utf8")) as ShardReceipt)
@@ -102,7 +151,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     count,
     riConfiguredNamedSkipMappingIdentities(profile),
     timings,
-    shardSetupForProfile(profile, count)
+    shardSetupForProfile(profile, count),
+    expectedSelection
   );
-  process.stdout.write(`Verified ${count} shards cover ${fullFiles.length} files and all named skip mappings.\n`);
+  process.stdout.write(
+    `Verified ${count} shards cover ${fullFiles.length} files, skipped ${expectedSelection.skippedBackendIndependent.length} backend-independent files, and consumed all named skip mappings.\n`
+  );
 }

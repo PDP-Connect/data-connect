@@ -14,9 +14,10 @@ import { repositoryPaths, riConfiguredNamedSkipMappingIdentities } from "./test-
 import { verifyShardReceipts, type ShardReceipt } from "./verify-test-shards.ts";
 
 const files = ["a", "b", "c", "d"];
+const memorySelection = { profile: "memory-default" as const, selectionMode: "all" as const, skippedBackendIndependent: [] };
 const receipts: ShardReceipt[] = [
-  { index: 0, count: 2, files: ["a", "c"], consumedMappingIdentities: ["skip-a"] },
-  { index: 1, count: 2, files: ["b", "d"], consumedMappingIdentities: ["skip-b"] },
+  { ...memorySelection, index: 0, count: 2, files: ["a", "c"], consumedMappingIdentities: ["skip-a"] },
+  { ...memorySelection, index: 1, count: 2, files: ["b", "d"], consumedMappingIdentities: ["skip-b"] },
 ];
 
 test("aggregate verifies the complete file partition and whole-suite skip mapping", () => {
@@ -33,8 +34,8 @@ test("aggregate checks each receipt against the split the recorded timings give"
   const timings = { a: 100, b: 1, c: 1, d: 1 };
   // Longest first: a fills shard 0 alone; b, c and d share shard 1.
   const timed: ShardReceipt[] = [
-    { index: 0, count: 2, files: ["a"], consumedMappingIdentities: ["skip-a"] },
-    { index: 1, count: 2, files: ["b", "c", "d"], consumedMappingIdentities: ["skip-b"] },
+    { ...memorySelection, index: 0, count: 2, files: ["a"], consumedMappingIdentities: ["skip-a"] },
+    { ...memorySelection, index: 1, count: 2, files: ["b", "c", "d"], consumedMappingIdentities: ["skip-b"] },
   ];
   assert.doesNotThrow(() => verifyShardReceipts(files, timed, 2, ["skip-a", "skip-b"], timings));
   assert.throws(() => verifyShardReceipts(files, receipts, 2, ["skip-a", "skip-b"], timings), /file selection/);
@@ -54,6 +55,7 @@ test("aggregate uses the same setup-aware partition as the reference runner", ()
   const timings = Object.fromEntries(files.map((file) => [file, 1]));
   const setup = shardSetupForProfile("memory-default", 5);
   const setupReceipts: ShardReceipt[] = Array.from({ length: 5 }, (_, index) => ({
+    ...memorySelection,
     index,
     count: 5,
     files: selectTestShard(files, index, 5, timings, setup).sort(),
@@ -76,10 +78,29 @@ test("the CLI verifies real memory and PostgreSQL profiles and rejects swapped P
       const setup = shardSetupForProfile(profile, count);
       const timings = readShardTimings(profile);
       const mappings = riConfiguredNamedSkipMappingIdentities(profile);
+      let selectionMode: ShardReceipt["selectionMode"] = "all";
+      let skippedBackendIndependent: ShardReceipt["skippedBackendIndependent"] = [];
+      let selectedSuite = suite;
+      if (profile === "postgres") {
+        const { selectPostgresTestFiles } = await import("./postgres-test-selection.ts");
+        const selection = await selectPostgresTestFiles(riRoot, suite, false);
+        selectionMode = selection.mode;
+        selectedSuite = selection.files;
+        skippedBackendIndependent = selection.skippedBackendIndependent.map(({ file, reason }) => ({
+          file: `reference-implementation/${file}`,
+          reason,
+        }));
+      }
+      const expectedSelection = {
+        profile,
+        selectionMode,
+        skippedBackendIndependent,
+      } as const;
       const planned: ShardReceipt[] = Array.from({ length: count }, (_, index) => ({
+        ...expectedSelection,
         index,
         count,
-        files: repositoryPaths("reference-implementation", selectTestShard(suite, index, count, timings, setup)),
+        files: repositoryPaths("reference-implementation", selectTestShard(selectedSuite, index, count, timings, setup)),
         consumedMappingIdentities: mappings.filter((_identity, position) => position % count === index),
       }));
       for (const [file, shard] of Object.entries(setup.requiredShardByFile)) {
@@ -98,6 +119,25 @@ test("the CLI verifies real memory and PostgreSQL profiles and rejects swapped P
         assert.equal(defaultProfile.status, 0, defaultProfile.stderr);
         return;
       }
+
+      const { selectPostgresTestFiles } = await import("./postgres-test-selection.ts");
+      const fullSelection = await selectPostgresTestFiles(riRoot, suite, true);
+      const fullReceipts: ShardReceipt[] = Array.from({ length: count }, (_, index) => ({
+        profile: "postgres",
+        selectionMode: "full",
+        skippedBackendIndependent: [],
+        index,
+        count,
+        files: repositoryPaths(
+          "reference-implementation",
+          selectTestShard(fullSelection.files, index, count, timings, setup)
+        ),
+        consumedMappingIdentities: mappings.filter((_identity, position) => position % count === index),
+      }));
+      await Promise.all(fullReceipts.map(write));
+      const full = verify("postgres", "full");
+      assert.equal(full.status, 0, full.stderr);
+      await Promise.all(planned.map(write));
 
       const wrongProfile = verify("memory-default");
       assert.notEqual(wrongProfile.status, 0);
