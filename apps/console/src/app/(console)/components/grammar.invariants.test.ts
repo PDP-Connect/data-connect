@@ -88,12 +88,12 @@ const INLINE_STYLE_EXCEPTIONS: Record<string, readonly string[]> = {
 		'5029:canvas|"absolute inset-0 m-auto block max-h-full max-w-full select-none"|height,width',
 	],
 	"app/(console)/activity/[traceId]/page.tsx": [
-		'202:pre|"pdpp-caption mt-1 max-w-[calc(100vw-3rem)] overflow-x-auto font-mono"|background,border,padding',
-		'249:ol|"mt-2"|listStyle,padding',
-		'401:div|"mb-6"|display,flexWrap,gap',
-		'407:a|"pdpp-caption border border-border text-foreground"|alignItems,display,padding',
-		'425:a|"pdpp-caption border border-border text-foreground"|alignItems,display,padding',
-		'471:div|"pdpp-caption mt-4"|display,justifyContent',
+		'178:pre|"pdpp-caption mt-1 max-w-[calc(100vw-3rem)] overflow-x-auto font-mono"|background,border,padding',
+		'225:ol|"mt-2"|listStyle,padding',
+		'377:div|"mb-6"|display,flexWrap,gap',
+		'383:a|"pdpp-caption border border-border text-foreground"|alignItems,display,padding',
+		'401:a|"pdpp-caption border border-border text-foreground"|alignItems,display,padding',
+		'447:div|"pdpp-caption mt-4"|display,justifyContent',
 	],
 	"app/(console)/activity/technical-page.tsx": [
 		'282:ul|"rr-traces-cards sm:hidden"|listStyle,margin,padding',
