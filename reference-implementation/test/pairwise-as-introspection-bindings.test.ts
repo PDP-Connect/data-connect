@@ -23,6 +23,7 @@ import { configureNativeManifest, registerConnector } from "../server/auth.ts";
 import { closeDb, getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { closePostgresStorage, isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
+import { readPairwiseAsInstanceAuthority, recordPairwiseAsInstanceAuthority } from "../server/pairwise-as-context.ts";
 import { pairwiseClientReadMap, pairwiseOwnerReadMap } from "../server/pairwise-rs-identity.ts";
 import { ingestRecord } from "../server/records.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
@@ -396,3 +397,30 @@ test(
   },
   () => realAsBindings(POSTGRES_URL)
 );
+
+// An instance whose authority row for the declared version already carries accepted legacy source aliases: an
+// active grant must still get its bindings, and the row must keep its aliases.
+test("an instance with a retained alias authority still gets bindings, and keeps its aliases, on SQLite", () =>
+  scenario(undefined, async (ctx) => {
+    const server = await ctx.boot();
+    try {
+      await seed(ctx);
+      await recordPairwiseAsInstanceAuthority({
+        acceptedLegacySourceAliases: ["https://legacy.example/old-source"],
+        canonicalSourceId: ctx.sourceId,
+        declarationVersion: "pairwise-as-bindings-v1",
+        internalInstanceId: ctx.instanceId,
+        subjectId: OWNER_ID,
+      });
+      const { token } = await approveClientGrant(server.asUrl, ctx.sourceId);
+      const info = await introspect(server.asUrl, token);
+      assert.equal(info.body.active, true, info.text);
+      const [binding, ...extra] = bindingsOf(info);
+      assert.equal(extra.length, 0);
+      assert.equal(binding?.rs_instance, ctx.instanceId);
+      const kept = await readPairwiseAsInstanceAuthority(ctx.instanceId, OWNER_ID, "pairwise-as-bindings-v1");
+      assert.deepEqual(kept?.acceptedLegacySourceAliases, ["https://legacy.example/old-source"]);
+    } finally {
+      await server.stop();
+    }
+  }));
