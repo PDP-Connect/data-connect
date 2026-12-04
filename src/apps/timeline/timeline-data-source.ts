@@ -37,6 +37,7 @@ export type TimelineStreamRead = {
 
 export type TimelineRead = {
   streams: readonly TimelineStreamRead[]
+  hasMoreStreams?: boolean
 }
 
 export type TimelineReadOptions = {
@@ -151,7 +152,10 @@ export function createProductionTimelineDataSource({
           signal,
           read: readLocalTimeline,
         })
-        return { kind: "ready", read: { streams: reads } }
+        return {
+          kind: "ready",
+          read: { streams: reads, hasMoreStreams: streams.data.length > selected.length },
+        }
       } catch (error) {
         if (error instanceof PdppTimelineRequestError) {
           if (
@@ -197,7 +201,7 @@ export function createProductionTimelineDataSource({
           signal,
           read: readLocalTimeline,
         })
-        return { kind: "ready", read: { streams } }
+        return { kind: "ready", read: { ...read, streams } }
       } catch (error) {
         if (error instanceof PdppTimelineRequestError) {
           if (
