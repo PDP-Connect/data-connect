@@ -83,6 +83,29 @@ test("skips report the reason the connector recorded, and count records not stre
   assert.match(src, /record\$\{skipped\.count === 1 \? "" : "s"\}/, "the skip count must be stated in records");
 });
 
+test("informational gaps keep their recorded meaning", async () => {
+  const src = await readPageWithoutComments();
+  assert.match(
+    src,
+    /informationalGaps\.map\(\(gap\) => \([\s\S]*?gapSentence\(gap\.reason, sourceName, "informational"\)/,
+    "informational reasons must use their informational sentence, not the unknown-failure fallback"
+  );
+});
+
+test("skip copy distinguishes missing-source entries from missing reasons", async () => {
+  const src = await readPageWithoutComments();
+  assert.match(src, /No missing-source entry was reported for this sync\./);
+  assert.doesNotMatch(src, /were skipped, with no reason recorded/);
+  assert.match(src, /skipped\.unexplainedCount > 0 \? \(/);
+});
+
+test("automatic retry wording comes from current state, not an old gap hint", async () => {
+  const src = await readPageWithoutComments();
+  assert.doesNotMatch(src, /recoveryHintRetry/);
+  assert.match(src, /assistance\?\.progressPosture === "waiting_retry"/);
+  assert.match(src, /Trying again on its own/);
+});
+
 test("the unknown-outcome claim is scoped to skips that genuinely recorded no reason", async () => {
   const src = await readFile(PAGE_FILE, "utf8");
   assert.match(

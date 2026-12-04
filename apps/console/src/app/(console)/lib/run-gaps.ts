@@ -253,15 +253,6 @@ export function formatRecoveryHint(gap: KnownGap): string {
   return gap.recovery_hint?.action || "unknown";
 }
 
-/** Whether DataConnect tries the hint again on its own, in words; null when the hint does not say. */
-export function recoveryHintRetry(gap: KnownGap): string | null {
-  const retryable = gap.recovery_hint?.retryable;
-  if (typeof retryable !== "boolean") {
-    return null;
-  }
-  return retryable ? "Tries again on its own" : "Does not try again on its own";
-}
-
 /**
  * The connector sends the recovery hint on these gap kinds (`SKIP_RESULT`
  * and a failed `DONE`). The runtime writes the hint on every other kind.

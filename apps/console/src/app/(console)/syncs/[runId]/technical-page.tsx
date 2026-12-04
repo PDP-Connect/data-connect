@@ -43,7 +43,6 @@ import {
   type KnownGap,
   type KnownGapSummary,
   recoveryHintLabel,
-  recoveryHintRetry,
   type SkippedStreamSummary,
   summarizeSkippedStreams,
 } from "../../lib/run-gaps.ts";
@@ -681,7 +680,7 @@ function KnownGapsSection({
             {informationalGaps.map((gap) => (
               <li className="rounded-md border border-border/70 bg-background/70 px-3 py-2" key={knownGapKey(gap)}>
                 <div className="pdpp-caption flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                  <span className="font-medium text-foreground">{gapSentence(gap.reason, sourceName)}</span>
+                  <span className="font-medium text-foreground">{gapSentence(gap.reason, sourceName, "informational")}</span>
                   <span className="text-muted-foreground">Code:</span>
                   <code>{gap.reason}</code>
                   <span className="text-muted-foreground">Kind:</span>
@@ -709,19 +708,17 @@ function KnownGapsSection({
           {protocolViolationCount === 1 ? "is" : "are"} not listed here. See Failure diagnosis.
         </p>
       ) : null}
-      {/* Skips with no gap record are the ONLY thing this section has to say
-          when coverageGaps is empty — so say it plainly instead of footnoting
-          it under a denial. Report the reason the connector recorded; claim
-          nothing was recorded only for the skips that genuinely carry none. */}
-      {skipped.count > 0 && coverageGaps.length === 0 ? <SkippedWithoutGapRecord skipped={skipped} sourceName={sourceName} /> : null}
+      {/* With no missing-source entries, keep that fact separate from reasons
+          the connector may still have recorded on its skipped-item events. */}
+      {skipped.count > 0 && coverageGaps.length === 0 ? <SkippedWithoutCoverageGap skipped={skipped} sourceName={sourceName} /> : null}
     </section>
   );
 }
 
 /**
- * Only claim "nothing missing" when nothing else in this section contradicts
- * it. With skips that produced no gap record the honest answer is "unknown",
- * which the skip line below states instead.
+ * Only claim "nothing missing" when there were no skipped items. With skips
+ * and no missing-source entry, the summary below states that separate fact;
+ * recorded skip reasons still appear there.
  */
 function NoMissingSourcesClaim({ skipped, sourceName }: { skipped: SkippedStreamSummary; sourceName: string }) {
   if (skipped.count === 0) {
@@ -735,12 +732,11 @@ function NoMissingSourcesClaim({ skipped, sourceName }: { skipped: SkippedStream
 }
 
 /**
- * Skips that produced no entry in the terminal `known_gaps` list. Previously
- * this rendered "{n} streams were skipped without saying why", which was wrong
- * twice: the connector records its reason on each skip event, and the count is
- * of skipped items, not streams. Say the reason, and count in the right unit.
+ * Skips when the run reported no missing-source coverage entries. Skip events
+ * can still carry their own reasons, shown below; only unexplainedCount means
+ * those events carried no reason.
  */
-function SkippedWithoutGapRecord({ skipped, sourceName }: { skipped: SkippedStreamSummary; sourceName: string }) {
+function SkippedWithoutCoverageGap({ skipped, sourceName }: { skipped: SkippedStreamSummary; sourceName: string }) {
   const items = `${skipped.count} record${skipped.count === 1 ? "" : "s"}`;
   const where =
     skipped.streams.length > 0
@@ -750,7 +746,7 @@ function SkippedWithoutGapRecord({ skipped, sourceName }: { skipped: SkippedStre
     <div className="mt-3">
       <p className="pdpp-caption text-muted-foreground">
         {items}
-        {where} {skipped.count === 1 ? "was" : "were"} skipped, with no reason recorded.
+        {where} {skipped.count === 1 ? "was" : "were"} skipped. No missing-source entry was reported for this sync.
       </p>
       {skipped.reasons.length > 0 ? (
         <ul className="mt-1.5 space-y-1">
@@ -820,7 +816,7 @@ function GapRecoveryLine({ gap }: { gap: KnownGap }) {
     <div className="pdpp-caption mt-1 text-muted-foreground">
       {label ? (
         <>
-          {label}: Action: <code className="text-foreground">{formatRecoveryHint(gap)}</code>{recoveryHintRetry(gap) ? ` · ${recoveryHintRetry(gap)}` : ""}
+          {label}: Action: <code className="text-foreground">{formatRecoveryHint(gap)}</code>
         </>
       ) : null}
       {gap.message ? `${label ? " · " : ""}${gap.message}` : ""}
