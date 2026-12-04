@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -64,6 +66,45 @@ test("the workflow builds the same target the test would build itself", async ()
     workflow.includes(command),
     `the workflow must run ${command}, the exact build composed-origin.test.ts falls back to`
   );
+});
+
+test("the stacked People PRs run the PostgreSQL shards", async (t) => {
+  const workflow = await readFile(join(__dirname, "../../.github/workflows/reference-implementation-postgres.yml"), "utf8");
+  const decision = workflow.match(/      - name: Decide\n[\s\S]*?^        run: \|\n((?: {10}[^\n]*\n)+)/m)?.[1];
+  assert.ok(decision, "expected the PostgreSQL lane decision step");
+
+  const directory = await mkdtemp(join(tmpdir(), "pdpp-ci-postgres-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const output = join(directory, "output");
+  for (const [base, expected] of [
+    ["people/session-isolation-group4-1203", "run=true"],
+    ["feat/people", "run=true"],
+    ["feature/unrelated", "run=false"],
+  ]) {
+    await writeFile(output, "");
+    execFileSync("bash", ["-c", "git() { printf '%s\\n' reference-implementation/server/owner-auth.ts; }\n" + decision], {
+      env: { ...process.env, EVENT: "pull_request", BASE_REF: base, GITHUB_OUTPUT: output },
+    });
+    assert.equal((await readFile(output, "utf8")).trim(), expected, base);
+  }
+});
+
+test("the reference workflow keeps the existing shard-0 Console build for a People browser check", async () => {
+  const workflow = await readFile(WORKFLOW_PATH, "utf8");
+  const buildIndex = workflow.indexOf("npm --prefix apps/console run build");
+  const step = workflow.match(/      - name: Upload built People Console\n([\s\S]*?)(?=^      - name:)/m);
+  assert.ok(step && step.index !== undefined && buildIndex >= 0 && buildIndex < step.index);
+  assert.match(step[1], /matrix\.shard == 0/);
+  assert.match(step[1], /github\.event_name == 'pull_request'/);
+  assert.match(step[1], /github\.base_ref == 'feat\/people'/);
+  assert.match(step[1], /startsWith\(github\.base_ref, 'people\/'\)/);
+  assert.match(step[1], /actions\/upload-artifact@/);
+  assert.match(step[1], /name: reference-console-next-\$\{\{ github\.run_id \}\}/);
+  assert.match(step[1], /apps\/console\/\.next\/\*\*/);
+  assert.match(step[1], /overwrite: true/);
+  assert.match(step[1], /include-hidden-files: true/);
+  assert.match(step[1], /if-no-files-found: error/);
+  assert.match(step[1], /retention-days: 3/);
 });
 
 test("the mutation job builds the console before Stryker's dry run", async () => {
