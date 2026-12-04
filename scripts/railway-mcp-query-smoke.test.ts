@@ -189,6 +189,10 @@ test("parseArgs: --no-seed sets noSeed; absent leaves it falsy", () => {
   assert.equal(parseArgs(["node", "script", "--origin", "x"]).noSeed, undefined);
 });
 
+test.each([[], [""], [" \t "], ["--no-seed"], ["-h"]])("parseArgs: rejects malformed --subject %j", (...values) => {
+  assert.throws(() => parseArgs(["node", "script", "--subject", ...values]), /--subject requires an owner subject ID/);
+});
+
 test("seed constants are wired to the spotify fixture connector", () => {
   assert.equal(SEED_CONNECTOR_ID, "https://registry.pdpp.dev/connectors/spotify");
   assert.equal(SEED_STREAM, "top_artists");

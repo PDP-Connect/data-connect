@@ -782,7 +782,11 @@ export function parseArgs(argv: string[]): ParsedArgs {
       out.ownerPassword = args[i];
     } else if (arg === "--subject") {
       i += 1;
-      out.subjectId = args[i];
+      const subjectId = args[i];
+      if (!subjectId?.trim() || subjectId.trimStart().startsWith("-")) {
+        throw new SmokeError("--subject requires an owner subject ID");
+      }
+      out.subjectId = subjectId;
     } else if (arg === "--help" || arg === "-h") {
       out.help = true;
     }
@@ -811,7 +815,15 @@ endpoint refuses anonymous access and returns those records for a scoped grant.`
 const TRAILING_SLASH_PATTERN = /\/$/;
 
 async function main(argv: string[]): Promise<void> {
-  const opts = parseArgs(argv);
+  let opts: ParsedArgs;
+  try {
+    opts = parseArgs(argv);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    process.stderr.write(`${message}\n\n${USAGE}\n`);
+    process.exitCode = 2;
+    return;
+  }
   if (opts.help) {
     process.stdout.write(`${USAGE}\n`);
     process.exit(0);
