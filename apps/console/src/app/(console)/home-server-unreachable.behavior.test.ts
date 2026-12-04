@@ -35,7 +35,7 @@ mock.module(new URL("./components/recordroom-shell-with-palette.tsx", import.met
 
 const page = import("./page.tsx");
 
-async function standing(result: any) {
+async function standing(result: Awaited<ReturnType<Awaited<typeof page>["default"]>>) {
   const home = result.props.children.props.children;
   const fragment = await home.type(home.props);
   return fragment.props.children[1];

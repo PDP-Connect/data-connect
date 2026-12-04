@@ -78,7 +78,7 @@ function gateApps() {
   return release;
 }
 // Resolve Home's server boundary and return its overview or setup page.
-async function standing(result: any) {
+async function standing(result: Awaited<ReturnType<Awaited<typeof page>["default"]>>) {
   const suspense = result.props.children;
   const home = suspense.props.children;
   const fragment = await home.type(home.props);

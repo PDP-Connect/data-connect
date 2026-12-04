@@ -42,7 +42,7 @@ mock.module("@pdpp/operator-ui/explore/explore-data-assembler", { exports: {
 mock.module(new URL("./components/views/standing-overview.tsx", import.meta.url).href, { exports: { StandingOverview: ({ records = [], recordsFailed, recordsSlot }: { records?: unknown[]; recordsFailed: boolean; recordsSlot?: React.ReactNode }) => React.createElement("div", { "data-records": records.length, "data-failed": recordsFailed }, recordsSlot) } });
 mock.module(new URL("./components/views/home-setup.tsx", import.meta.url).href, { exports: { HomeSetup: () => React.createElement("p", null, "Setup") } });
 mock.module(new URL("./components/recordroom-shell-with-palette.tsx", import.meta.url).href, { exports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) } });
-async function homeOverview(result: any) {
+async function homeOverview(result: Awaited<ReturnType<Awaited<typeof page>["default"]>>) {
   const home = result.props.children.props.children;
   const fragment = await home.type(home.props);
   return fragment.props.children[1];

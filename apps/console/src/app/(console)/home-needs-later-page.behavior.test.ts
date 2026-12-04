@@ -40,7 +40,7 @@ const model = import("./components/views/standing-view-model.ts");
 const page = import("./page.tsx");
 const HREFS = { addSource: "/sources/add", approval: (id: string) => `/a/${id}`, connect: "/connect", deployment: "/d", deploymentTokens: "/d/t", grant: (id: string) => `/apps/${id}`, grants: "/apps", source: (id: string) => `/sources/${id}`, sources: "/sources" };
 
-async function standing(result: any) {
+async function standing(result: Awaited<ReturnType<Awaited<typeof page>["default"]>>) {
   const home = result.props.children.props.children;
   const fragment = await home.type(home.props);
   return fragment.props.children[1];
