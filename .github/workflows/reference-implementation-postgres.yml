@@ -91,7 +91,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
+          fetch-depth: 1
           persist-credentials: false
 
       - name: Check the skip gate
@@ -107,6 +107,7 @@ jobs:
         uses: ./.github/actions/pgvector-cache
 
       - name: Install reference dependencies
+        id: reference-dependencies
         uses: ./.github/actions/reference-dependencies
 
       # The browser tests launch Patchright's bundled Chromium, as the app does.
@@ -114,13 +115,29 @@ jobs:
         run: npx --no-install patchright install chromium
 
       - name: Build workspace packages
+        if: steps.reference-dependencies.outputs.cache-hit == 'true'
+        # npm ci runs workspace prepare scripts on a cache miss. The installed
+        # tree cache does not store those outputs, so rebuild only after a hit.
         run: |
           npm --prefix packages/connector-protocol run build
           npm --prefix packages/collector-runtime run build
+          npm --prefix reference-implementation/vendor/read-core run build
           npm --prefix reference-implementation/vendor/mcp-server run build
 
       - name: Remove stale console build output
         run: rm -rf apps/console/.next
+
+      - name: Restore Console build cache
+        id: console-cache
+        if: matrix.shard == 0 || matrix.shard == 4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          # Only Next's incremental compiler cache is portable. The .next
+          # build output is always recreated by the dependent shard.
+          path: apps/console/.next/cache
+          key: next-build-cache-v1-${{ runner.os }}-node24.22.1-workers1-ask-e2e-empty-${{ hashFiles('package-lock.json') }}-${{ hashFiles('apps/console/**/*', '!apps/console/node_modules/**', '!apps/console/.next/**', 'packages/**/*', '!packages/**/node_modules/**', '!packages/**/dist/**', 'reference-implementation/**/*', '!reference-implementation/**/node_modules/**', '!reference-implementation/**/dist/**', '!reference-implementation/**/coverage/**', 'src/lib/open-resource.ts', 'public/**/*', 'docs/agent-skills/**/*.md', 'scripts/dev-origins.ts', 'package.json', '.npmrc', 'tsconfig*.json') }}
+          restore-keys: |
+            next-build-cache-v1-${{ runner.os }}-node24.22.1-workers1-ask-e2e-empty-${{ hashFiles('package-lock.json') }}-
 
       # Only shards 0 and 4 contain tests that start the console's standalone
       # server. Their assignment is checked against test timings and setup cost.
@@ -129,7 +146,16 @@ jobs:
         if: matrix.shard == 0 || matrix.shard == 4
         env:
           NEXT_TELEMETRY_DISABLED: "1"
+          PDPP_WEB_BUILD_WORKERS: "1"
+          NEXT_PUBLIC_ASK_E2E: ""
         run: npm --prefix apps/console run build
+
+      - name: Save Console build cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/integration' && matrix.shard == 4 && steps.build-console.outcome == 'success' && steps.console-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/console/.next/cache
+          key: ${{ steps.console-cache.outputs.cache-primary-key }}
 
       - name: Publish retained console build for People browser run
         if: matrix.shard == 0 && steps.build-console.outcome == 'success'
@@ -217,16 +243,30 @@ jobs:
           package-manager-cache: false
 
       - name: Install reference dependencies
+        id: reference-dependencies
         uses: ./.github/actions/reference-dependencies
 
       - name: Build workspace packages
+        if: steps.reference-dependencies.outputs.cache-hit == 'true'
+        # npm ci runs workspace prepare scripts on a cache miss. The installed
+        # tree cache does not store those outputs, so rebuild only after a hit.
         run: |
           npm --prefix packages/connector-protocol run build
           npm --prefix packages/collector-runtime run build
+          npm --prefix reference-implementation/vendor/read-core run build
           npm --prefix reference-implementation/vendor/mcp-server run build
 
       - name: Remove stale console build output
         run: rm -rf apps/console/.next
+
+      - name: Restore Console build cache
+        id: console-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/console/.next/cache
+          key: next-build-cache-v1-${{ runner.os }}-node24.22.1-workers1-ask-e2e-empty-${{ hashFiles('package-lock.json') }}-${{ hashFiles('apps/console/**/*', '!apps/console/node_modules/**', '!apps/console/.next/**', 'packages/**/*', '!packages/**/node_modules/**', '!packages/**/dist/**', 'reference-implementation/**/*', '!reference-implementation/**/node_modules/**', '!reference-implementation/**/dist/**', '!reference-implementation/**/coverage/**', 'src/lib/open-resource.ts', 'public/**/*', 'docs/agent-skills/**/*.md', 'scripts/dev-origins.ts', 'package.json', '.npmrc', 'tsconfig*.json') }}
+          restore-keys: |
+            next-build-cache-v1-${{ runner.os }}-node24.22.1-workers1-ask-e2e-empty-${{ hashFiles('package-lock.json') }}-
 
       - name: Build default Console output for comparison
         env:

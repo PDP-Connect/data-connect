@@ -18,6 +18,7 @@ const REPO_ROOT = join(REFERENCE_IMPL_DIR, "..");
 const WORKFLOW_PATH = join(REPO_ROOT, ".github/workflows/reference-implementation.yml");
 const POSTGRES_WORKFLOW_PATH = join(REPO_ROOT, ".github/workflows/reference-implementation-postgres.yml");
 const MUTATION_WORKFLOW_PATH = join(REPO_ROOT, ".github/workflows/mutation.yml");
+const REFERENCE_DEPENDENCY_ACTION_PATH = join(REPO_ROOT, ".github/actions/reference-dependencies/action.yml");
 const CONSOLE_BUILD_HELPER = "test/helpers/console-build.ts";
 const CONSOLE_BUILD_STRUCTURE_TEST = "scripts/ci-console-prebuild.test.ts";
 const CONSOLE_BUILD_SEGMENT = "." + "next";
@@ -30,6 +31,7 @@ const CONSOLE_BUILD_PATH_MARKERS = [
   `'${CONSOLE_BUILD_SEGMENT}'`,
   `\`${CONSOLE_BUILD_SEGMENT}\``,
 ];
+const CONSOLE_CACHE_PATH = ["apps/console", CONSOLE_BUILD_SEGMENT, "cache"].join("/");
 
 const CONSOLE_OUTPUT_READERS = [
   "test/composed-origin.test.ts",
@@ -66,6 +68,13 @@ const REFERENCE_LANES: ReferenceLane[] = [
     consoleShards: [0, 4],
     preservedSteps: ["Check the skip gate", "Install PostgreSQL server tools and pgvector"],
   },
+];
+
+const WORKSPACE_BUILD_COMMANDS = [
+  "npm --prefix packages/connector-protocol run build",
+  "npm --prefix packages/collector-runtime run build",
+  "npm --prefix reference-implementation/vendor/read-core run build",
+  "npm --prefix reference-implementation/vendor/mcp-server run build",
 ];
 
 test("missing console build output explains how to build it locally", async () => {
@@ -179,19 +188,62 @@ test("console build paths have one helper and every reader uses it", async () =>
 });
 
 test("each reference lane builds only in shards that read console output and clears stale output first", async () => {
+  const workflows: string[] = [];
+  const consoleCacheKeys: string[] = [];
+  const consoleCacheRestoreKeys: string[] = [];
   for (const lane of REFERENCE_LANES) {
     const workflow = await readFile(lane.workflowPath, "utf8");
+    workflows.push(workflow);
     const shard = workflowJob(workflow, lane.shardJob);
+    const checkout = workflowStep(shard, "Checkout");
+    const dependencyInstall = workflowStep(shard, "Install reference dependencies");
+    const workspaceBuild = workflowStep(shard, "Build workspace packages");
     const clear = workflowStep(shard, "Remove stale console build output");
+    const restoreCache = workflowStep(shard, "Restore Console build cache");
     const build = workflowStep(shard, "Build console for dependent tests");
     const testIndex = shard.indexOf(`- name: ${lane.testStep}`);
 
     assert.ok(shard.includes(`shard: [${Array.from({ length: lane.shardCount }, (_, index) => index).join(", ")}]`));
+    assert.match(checkout, /fetch-depth: 1/);
+    assert.match(dependencyInstall, /id: reference-dependencies/);
+    assert.match(workspaceBuild, /if: steps\.reference-dependencies\.outputs\.cache-hit == 'true'/);
     assert.match(clear, /run: rm -rf apps\/console\/\.next/);
+    assert.equal(restoreCache.match(/^ {8}if:.*$/m)?.[0]?.trim(), `if: matrix.shard == ${lane.consoleShards.join(" || matrix.shard == ")}`);
+    assert.match(restoreCache, /uses: actions\/cache\/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9/);
+    assert.deepEqual(
+      [...restoreCache.matchAll(/^ {10}path: (.+)$/gm)].map((match) => match[1]),
+      [CONSOLE_CACHE_PATH],
+      "restore only Next's incremental cache, never the test-read build output"
+    );
+    assert.match(restoreCache, /key: next-build-cache-v1-/);
+    consoleCacheKeys.push(restoreCache.match(/^ {10}key: (.+)$/m)?.[1] ?? "");
+    assert.match(restoreCache, /hashFiles\('package-lock\.json'\)/);
+    assert.match(restoreCache, /apps\/console\/\*\*/);
+    assert.match(restoreCache, /!apps\/console\/node_modules\/\*\*/);
+    assert.match(restoreCache, /!apps\/console\/\.next\/\*\*/);
+    assert.match(restoreCache, /packages\/\*\*/);
+    assert.match(restoreCache, /!packages\/\*\*\/dist\/\*\*/);
+    assert.match(restoreCache, /reference-implementation\/\*\*/);
+    assert.match(restoreCache, /!reference-implementation\/\*\*\/dist\/\*\*/);
+    assert.match(restoreCache, /src\/lib\/open-resource\.ts/);
+    assert.match(restoreCache, /public\/\*\*/);
+    assert.match(restoreCache, /docs\/agent-skills/);
+    assert.match(restoreCache, /scripts\/dev-origins\.ts/);
+    assert.match(restoreCache, /\.npmrc/);
+    assert.match(restoreCache, /node24\.22\.1-workers1-ask-e2e-empty/);
+    assert.match(restoreCache, /restore-keys:/);
+    const restoreKeys = restoreCache.split("restore-keys:")[1] ?? "";
+    consoleCacheRestoreKeys.push(restoreKeys.match(/^\s*(next-build-cache-v1-[^\n]+)/m)?.[1] ?? "");
+    assert.match(restoreKeys, /next-build-cache-v1-/);
+    assert.match(restoreKeys, /hashFiles\('package-lock\.json'\)/);
     assert.match(build, /run: npm --prefix apps\/console run build/);
     assert.match(build, /NEXT_TELEMETRY_DISABLED: "1"/);
+    assert.match(build, /PDPP_WEB_BUILD_WORKERS: "1"/);
+    assert.match(build, /NEXT_PUBLIC_ASK_E2E: ""/);
     const expectedBuildCondition = `if: matrix.shard == ${lane.consoleShards.join(" || matrix.shard == ")}`;
     assert.equal(build.match(/^ {8}if:.*$/m)?.[0]?.trim(), expectedBuildCondition);
+    assert.ok(shard.indexOf(clear) < shard.indexOf(restoreCache), "stale output must be removed before cache restore");
+    assert.ok(shard.indexOf(restoreCache) < shard.indexOf(build), "Next cache restore must precede the scoped build");
     assert.ok(shard.indexOf(clear) < shard.indexOf(build), "stale output must be removed before the scoped build");
     assert.ok(shard.indexOf(build) < testIndex, "the selected shard must build before its tests start");
     assert.equal(
@@ -205,7 +257,9 @@ test("each reference lane builds only in shards that read console output and cle
       /name: reference-console-\$\{\{ github\.run_id \}\}/,
       "the removed shared console artifact must not return"
     );
-    assert.doesNotMatch(workflow, /actions\/(?:cache|download-artifact)[^\n]*\n(?:[^\n]*\n){0,12}[^\n]*apps\/console\/\.next/);
+    for (const command of WORKSPACE_BUILD_COMMANDS) {
+      assert.ok(shard.includes(command), `${lane.profile} shard must build ${command}`);
+    }
     for (const stepName of lane.preservedSteps ?? []) {
       assert.ok(shard.includes(`- name: ${stepName}\n`), `${stepName} must remain in ${lane.shardJob}`);
     }
@@ -222,6 +276,79 @@ test("each reference lane builds only in shards that read console output and cle
       assert.ok(shard.indexOf(pgvector) < testIndex);
     }
   }
+
+  const postgresWorkflow = workflows[1] ?? "";
+  const postgresShard = workflowJob(postgresWorkflow, "test-postgres-shard");
+  const proofJob = workflowJob(postgresWorkflow, "verify-console-distdir");
+  const proofCache = workflowStep(proofJob, "Restore Console build cache");
+  assert.deepEqual(
+    [...proofCache.matchAll(/^ {10}path: (.+)$/gm)].map((match) => match[1]),
+    [CONSOLE_CACHE_PATH]
+  );
+  assert.match(proofCache, /key: next-build-cache-v1-/);
+  consoleCacheKeys.push(proofCache.match(/^ {10}key: (.+)$/m)?.[1] ?? "");
+  const proofRestoreKeys = proofCache.split("restore-keys:")[1] ?? "";
+  consoleCacheRestoreKeys.push(proofRestoreKeys.match(/^\s*(next-build-cache-v1-[^\n]+)/m)?.[1] ?? "");
+  assert.notEqual(consoleCacheKeys[0], "");
+  assert.equal(consoleCacheKeys[0], consoleCacheKeys[1]);
+  assert.equal(consoleCacheKeys[0], consoleCacheKeys[2], "all Console builds must share the same Next cache");
+  assert.equal(consoleCacheRestoreKeys[0], consoleCacheRestoreKeys[1]);
+  assert.equal(consoleCacheRestoreKeys[0], consoleCacheRestoreKeys[2]);
+
+  const cacheSave = workflowStep(postgresShard, "Save Console build cache");
+  assert.match(cacheSave, /uses: actions\/cache\/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9/);
+  assert.match(cacheSave, /if: github\.event_name == 'push' && github\.ref == 'refs\/heads\/integration' && matrix\.shard == 4/);
+  assert.match(cacheSave, /steps\.build-console\.outcome == 'success'/);
+  assert.match(cacheSave, /steps\.console-cache\.outputs\.cache-hit != 'true'/);
+  assert.match(cacheSave, /path: apps\/console\/\.next\/cache/);
+  assert.match(cacheSave, /key: \$\{\{ steps\.console-cache\.outputs\.cache-primary-key \}\}/);
+  assert.doesNotMatch(cacheSave, /pull_request/);
+  assert.ok(postgresShard.indexOf(cacheSave) > postgresShard.indexOf(workflowStep(postgresShard, "Build console for dependent tests")));
+  assert.ok(postgresShard.indexOf(cacheSave) < postgresShard.indexOf("- name: Test reference implementation (postgres)"));
+  assert.equal((workflows.join("\n").match(/- name: Save Console build cache/g) ?? []).length, 1);
+  assert.doesNotMatch(workflows[0] ?? "", /- name: Save Console build cache/);
+});
+
+test("the installed-tree cache includes verified connector outputs and avoids duplicate workspace builds", async () => {
+  const action = await readFile(REFERENCE_DEPENDENCY_ACTION_PATH, "utf8");
+  const restoredLifecycle = action.match(/- name: Run install lifecycle scripts on a restored tree[\s\S]*?(?=\n    - name:|$)/)?.[0] ?? "";
+  const prepareSave = action.match(/- name: Install Patchright Chromium before saving[\s\S]*?(?=\n    - name:|$)/)?.[0] ?? "";
+  const prepareSaveCondition = prepareSave.match(/^ {6}if:.*$/m)?.[0]?.trim() ?? "";
+
+  assert.match(action, /node-modules-v6-/);
+  assert.match(action, /outputs:\n  cache-hit:[\s\S]*?value: \$\{\{ steps\.installed\.outputs\.cache-hit \}\}/);
+  assert.match(action, /connectors\/lock\.json/);
+  assert.match(action, /readFileSync\("connectors\/lock\.json"/);
+  assert.match(action, /artifactKind === "pdpp-collection-profile"/);
+  assert.match(action, /sourceFiles\?\.metadata/);
+  assert.match(action, /connectors\/collection-profiles/);
+  assert.match(action, /paths\.add\(`connectors\/\$\{company\}`\)/);
+  assert.match(restoredLifecycle, /run: npm run postinstall/);
+  for (const command of WORKSPACE_BUILD_COMMANDS) {
+    assert.ok(!restoredLifecycle.includes(command), `restored lifecycle must not repeat ${command}`);
+  }
+  assert.equal(
+    prepareSaveCondition,
+    "if: inputs.save == 'true' && steps.installed.outputs.cache-hit != 'true' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/integration' && inputs.warm-only == 'true'))"
+  );
+  assert.doesNotMatch(prepareSave, /pull_request/);
+
+  const workspacePackages = [
+    "packages/connector-protocol/package.json",
+    "packages/collector-runtime/package.json",
+    "reference-implementation/vendor/read-core/package.json",
+    "reference-implementation/vendor/mcp-server/package.json",
+  ];
+  for (const path of workspacePackages) {
+    const packageJson = JSON.parse(await readFile(join(REPO_ROOT, path), "utf8")) as {
+      scripts?: Record<string, string>;
+    };
+    assert.match(packageJson.scripts?.prepare ?? "", /run build/, `${path} must build during npm ci`);
+  }
+  const mcpServerPackage = JSON.parse(
+    await readFile(join(REPO_ROOT, "reference-implementation/vendor/mcp-server/package.json"), "utf8")
+  ) as { scripts?: Record<string, string> };
+  assert.match(mcpServerPackage.scripts?.build ?? "", /npm --prefix \.\.\/cli run build/);
 });
 
 test("typecheck runs beside default shards and remains required by the aggregate gate", async () => {
@@ -232,6 +359,15 @@ test("typecheck runs beside default shards and remains required by the aggregate
   const shardNeeds = shard.match(/^ {4}needs:.*$/m)?.[0] ?? "";
 
   assert.equal(shardNeeds, "    needs: [classify]");
+  assert.match(workflowStep(typecheck, "Install reference dependencies"), /id: reference-dependencies/);
+  assert.match(
+    workflowStep(typecheck, "Build workspace packages"),
+    /if: steps\.reference-dependencies\.outputs\.cache-hit == 'true'/
+  );
+  assert.match(
+    workflowStep(shard, "Build workspace packages"),
+    /if: steps\.reference-dependencies\.outputs\.cache-hit == 'true'/
+  );
   assert.ok(typecheck.includes("- name: Typecheck reference implementation"));
   assert.ok(gate.includes("typecheck-reference"), "the aggregate gate must depend on typecheck");
   assert.ok(gate.includes('TYPECHECK_RESULT="${{ needs.typecheck-reference.result }}"'));
@@ -243,12 +379,7 @@ test("typecheck runs beside default shards and remains required by the aggregate
   assert.ok(!typecheck.includes("actions/upload-artifact@"), "typecheck must not export build outputs to shards");
   assert.ok(!shard.includes("actions/download-artifact@"), "shards must not consume typecheck artifacts");
 
-  const packageBuildCommands = [
-    "npm --prefix packages/connector-protocol run build",
-    "npm --prefix packages/collector-runtime run build",
-    "npm --prefix reference-implementation/vendor/mcp-server run build",
-  ];
-  for (const command of packageBuildCommands) {
+  for (const command of WORKSPACE_BUILD_COMMANDS) {
     assert.ok(typecheck.includes(command), `typecheck must build its own ${command}`);
     assert.ok(shard.includes(command), `each shard must build its own ${command}`);
   }
@@ -278,6 +409,9 @@ test("PostgreSQL shard 0 publishes the retained console build and the parallel p
   const shard = workflowJob(workflow, "test-postgres-shard");
   const build = workflowStep(shard, "Build console for dependent tests");
   const proofJob = workflowJob(workflow, "verify-console-distdir");
+  const proofInstall = workflowStep(proofJob, "Install reference dependencies");
+  const proofWorkspaceBuild = workflowStep(proofJob, "Build workspace packages");
+  const proofCache = workflowStep(proofJob, "Restore Console build cache");
   const baselineBuild = workflowStep(proofJob, "Build default Console output for comparison");
   const proof = workflowStep(proofJob, "Verify custom Console distDir at runtime");
   const failureEvidence = workflowStep(proofJob, "Upload custom Console distDir failure evidence");
@@ -293,6 +427,12 @@ test("PostgreSQL shard 0 publishes the retained console build and the parallel p
   assert.match(baselineBuild, /run: npm --prefix apps\/console run build/);
   assert.match(proof, /PDPP_TEST_NEXT_DIST_DIR: \.next-test-ci-\$\{\{ github\.run_id \}\}/);
   assert.match(proof, /run: node scripts\/console-custom-distdir-proof\.mjs/);
+  assert.match(proofInstall, /id: reference-dependencies/);
+  assert.match(proofWorkspaceBuild, /if: steps\.reference-dependencies\.outputs\.cache-hit == 'true'/);
+  assert.ok(proofJob.indexOf(proofCache) < proofJob.indexOf(baselineBuild));
+  for (const command of WORKSPACE_BUILD_COMMANDS) {
+    assert.ok(proofWorkspaceBuild.includes(command), `custom distDir proof must build ${command} after a cache hit`);
+  }
   assert.match(failureEvidence, /if: failure\(\)/);
   assert.match(failureEvidence, /name: reference-console-distdir-proof-\$\{\{ github\.run_id \}\}/);
   assert.ok(proofJob.indexOf(baselineBuild) < proofJob.indexOf(proof));
