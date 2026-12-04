@@ -1206,6 +1206,16 @@ test("a finished sync with a known timeout gap says what was not copied and name
   }
 });
 
+test("a finished sync whose gap carries a stop code (busy, restart) still names no stop", () => {
+  for (const reason of ["ingest_endpoint_saturated", "controller_restarted", "connector_exit_without_done"]) {
+    const gap = { kind: "skip_result", stream: "friends", reason, message: reason };
+    const base = timeoutGapSource("succeeded_with_gaps");
+    const answer = sourceAnswer({ ...base, last_run: { ...base.last_run!, known_gaps: [gap] } }, { now: NOW });
+    assert.match(answer.sentence.text, /^Not copied: friends\./, reason);
+    assert.doesNotMatch(answer.sentence.text, /stop|busy|restart|before the sync finished|did not finish/i, reason);
+  }
+});
+
 test("a failed sync with the same timeout gap still says it stopped", () => {
   const answer = sourceAnswer(timeoutGapSource("failed"), { now: NOW });
   assert.match(answer.sentence.text, /stopped/);
