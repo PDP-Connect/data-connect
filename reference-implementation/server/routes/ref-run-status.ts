@@ -155,7 +155,12 @@ export interface RunStatusBody {
   readonly record_outcomes: RunStatusRecordOutcomes;
   readonly run_id: string;
   readonly started_at: string | null;
-  readonly status: "active" | "completed" | "failed" | "cancelled" | "abandoned" | BrowserSurfaceRunStatus;
+  /**
+   * `unknown`: a terminal event exists for the run id but names no connection and has no unique
+   * trace link to this connection's start, so it is not this run's to claim and the run is not
+   * reported as finished or as still going.
+   */
+  readonly status: "active" | "completed" | "failed" | "cancelled" | "abandoned" | "unknown" | BrowserSurfaceRunStatus;
   readonly terminal_reason: string | null;
   readonly trace_id: string | null;
 }
@@ -357,6 +362,28 @@ function buildStartedOnlyRunStatusBody(
   };
 }
 
+function buildUnknownRunStatusBody(
+  runId: string,
+  started: RunStatusLifecycleEvent | null,
+  unclaimedTerminal: RunStatusLifecycleEvent,
+  recordOutcomes: RunStatusRecordOutcomes
+): RunStatusBody {
+  return {
+    completed_at: null,
+    connector_id: readConnectorId(started) ?? readConnectorId(unclaimedTerminal),
+    connector_instance_id: null,
+    failure: null,
+    links: timelineLink(runId),
+    object: "run_status",
+    record_outcomes: recordOutcomes,
+    run_id: runId,
+    started_at: started?.occurred_at ?? null,
+    status: "unknown",
+    terminal_reason: null,
+    trace_id: started?.trace_id ?? null,
+  };
+}
+
 function buildBrowserSurfaceRunStatusBody(runId: string, event: RunStatusLifecycleEvent): RunStatusBody | null {
   if (!event.event_type.startsWith("run.browser_surface_")) {
     return null;
@@ -437,6 +464,18 @@ export function mountRefRunStatus(app: AppLike, ctx: MountRefRunStatusContext): 
         const started = await ctx.getRunStartedEvent(runId, connectionId);
         const recordOutcomes = await loadRecordOutcomes(ctx, runId, connectionId, terminal);
         return res.json(buildTerminalRunStatusBody(runId, terminal, started, recordOutcomes));
+      }
+
+      // A terminal event exists for this run id that the pair cannot claim: it names no
+      // connection and has no unique trace link to this connection's start (older runs).
+      // The run is neither finished nor known to be running, so say that. Never borrow it.
+      if (connectionId) {
+        const unclaimed = await ctx.getRunTerminalEvent(runId, null);
+        if (unclaimed) {
+          const started = await ctx.getRunStartedEvent(runId, connectionId);
+          const recordOutcomes = await loadRecordOutcomes(ctx, runId, connectionId, null);
+          return res.json(buildUnknownRunStatusBody(runId, started, unclaimed, recordOutcomes));
+        }
       }
 
       if (active) {

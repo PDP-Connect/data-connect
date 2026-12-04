@@ -714,7 +714,10 @@ const RUN_TERMINAL_EVENT_TYPES = new Set(["run.completed", "run.failed", "run.ca
 const RUN_TERMINAL_EVENT_TYPE_LIST = [...RUN_TERMINAL_EVENT_TYPES];
 // The connection an event belongs to: its column, else the same id in its data
 // (older rows have a NULL column). Mirrors the SQLite run-lifecycle queries.
-const RUN_EVENT_OWNER_SQL = `COALESCE(connector_instance_id, data_json->>'connector_instance_id', data_json->>'connection_id')`;
+function runEventOwnerSql(alias = ""): string {
+  const column = (name: string) => (alias ? `${alias}.${name}` : name);
+  return `COALESCE(${column("connector_instance_id")}, ${column("data_json")}->>'connector_instance_id', ${column("data_json")}->>'connection_id')`;
+}
 const SUMMARY_EVENT_HEAD_LIMIT = 5000;
 const SUMMARY_EVENT_TAIL_LIMIT = 200;
 const RECENT_CORRELATION_SCAN_CHUNK = 1000;
@@ -745,10 +748,41 @@ export async function postgresGetRunTerminalEvent(
     `SELECT event_type, status, data_json::text AS data_json, occurred_at, trace_id, actor_id
      FROM spine_events
      WHERE run_id = $1 AND event_type = ANY($2::text[])
-       AND ($3::text IS NULL OR ${RUN_EVENT_OWNER_SQL} = $3)
+       AND ($3::text IS NULL
+            OR ${runEventOwnerSql()} = $3
+            OR (${runEventOwnerSql()} IS NULL
+                AND trace_id IS NOT NULL
+                AND trace_id IN (
+                  SELECT s.trace_id FROM spine_events s
+                  WHERE s.run_id = spine_events.run_id AND s.event_type = 'run.started' AND s.trace_id IS NOT NULL
+                    AND ${runEventOwnerSql("s")} = $3
+                    AND (SELECT COUNT(*) FROM spine_events o
+                         WHERE o.run_id = spine_events.run_id AND o.event_type = 'run.started'
+                           AND o.trace_id = s.trace_id) = 1)))
      ORDER BY event_seq DESC
      LIMIT 1`,
     [runId, RUN_TERMINAL_EVENT_TYPE_LIST, connectionId]
+  );
+  return result.rows[0] ?? null;
+}
+
+// Postgres mirror of `queries/spine/get-latest-run-event.sql`: the newest event
+// of a run, filtered to one connection in the query so the filter applies
+// before the row is chosen.
+export async function postgresGetLatestRunEvent(
+  runId: string | null,
+  connectionId: string | null = null
+): Promise<LifecycleEventRow | null> {
+  if (!runId) {
+    return null;
+  }
+  const result = await postgresQuery<LifecycleEventRow>(
+    `SELECT event_type, status, data_json::text AS data_json, occurred_at, trace_id, actor_id
+     FROM spine_events
+     WHERE run_id = $1 AND ($2::text IS NULL OR ${runEventOwnerSql()} = $2)
+     ORDER BY event_seq DESC
+     LIMIT 1`,
+    [runId, connectionId]
   );
   return result.rows[0] ?? null;
 }
@@ -768,7 +802,7 @@ export async function postgresGetRunStartedEvent(
     `SELECT event_type, status, data_json::text AS data_json, occurred_at, trace_id, actor_id
      FROM spine_events
      WHERE run_id = $1 AND event_type = 'run.started'
-       AND ($2::text IS NULL OR ${RUN_EVENT_OWNER_SQL} = $2)
+       AND ($2::text IS NULL OR ${runEventOwnerSql()} = $2)
      ORDER BY event_seq ASC
      LIMIT 1`,
     [runId, connectionId]
@@ -782,7 +816,7 @@ export async function postgresGetRunLifecycleConnections(runId: string): Promise
   const result = await postgresQuery<{ connection_ids_json: string }>(
     `SELECT COALESCE(jsonb_agg(DISTINCT owner_id), '[]'::jsonb)::text AS connection_ids_json
      FROM (
-       SELECT ${RUN_EVENT_OWNER_SQL} AS owner_id
+       SELECT ${runEventOwnerSql()} AS owner_id
        FROM spine_events
        WHERE run_id = $1
          AND event_type IN ('run.started', 'run.completed', 'run.failed', 'run.browser_surface_failed',

@@ -33,6 +33,7 @@ import {
   normalizeDeviceAuditFields,
   postgresEmitSpineEvent,
   postgresGetRunRecordOutcomes,
+  postgresGetLatestRunEvent,
   postgresGetRunLifecycleConnections,
   postgresGetRunStartedEvent,
   postgresGetRunTerminalEvent,
@@ -913,7 +914,12 @@ async function fetchRunTerminalEventRow(
   }
   const row = isPostgresStorageBackend()
     ? ((await postgresGetRunTerminalEvent(runId, connectionId)) as RunLifecycleEventRow | null | undefined)
-    : getOne<RunLifecycleEventRow>(referenceQueries.spineGetRunTerminalEvent, [runId, connectionId, connectionId]);
+    : getOne<RunLifecycleEventRow>(referenceQueries.spineGetRunTerminalEvent, [
+        runId,
+        connectionId,
+        connectionId,
+        connectionId,
+      ]);
   return row ?? null;
 }
 
@@ -972,6 +978,24 @@ export async function getRunStartedEvent(
   const row = isPostgresStorageBackend()
     ? ((await postgresGetRunStartedEvent(runId, connectionId)) as RunLifecycleEventRow | null | undefined)
     : getOne<RunLifecycleEventRow>(referenceQueries.spineGetRunStartedEvent, [runId, connectionId, connectionId]);
+  return summarizeRunLifecycleRow(row);
+}
+
+/**
+ * The newest event of any type for a run, read for one connection (`null` for
+ * an unscoped read). The connection filter is part of the query, so another
+ * connection's newer events under the same run id cannot hide this one.
+ */
+export async function getLatestRunEvent(
+  runId: string,
+  connectionId: string | null = null
+): Promise<RunLifecycleEventSummary | null> {
+  if (!runId) {
+    return null;
+  }
+  const row = isPostgresStorageBackend()
+    ? ((await postgresGetLatestRunEvent(runId, connectionId)) as RunLifecycleEventRow | null | undefined)
+    : getOne<RunLifecycleEventRow>(referenceQueries.spineGetLatestRunEvent, [runId, connectionId, connectionId]);
   return summarizeRunLifecycleRow(row);
 }
 

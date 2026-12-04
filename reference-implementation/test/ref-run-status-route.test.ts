@@ -30,8 +30,8 @@ const TOP_LEVEL_REGEX_2 = /spine exploded/;
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  connectionIdFromEventData,
   emitSpineEvent,
+  getLatestRunEvent,
   getRunRecordOutcomes,
   getRunStartedEvent,
   getRunTerminalEvent,
@@ -139,27 +139,7 @@ function makeCtx(overrides: Partial<MountRefRunStatusContext> = {}): MountRefRun
 // Real-spine ctx: terminal + started lookups hit the SQLite fixture db.
 function makeSpineCtx(overrides: Partial<MountRefRunStatusContext> = {}): MountRefRunStatusContext {
   return makeCtx({
-    getLatestRunEvent: async (runId, connectionId) => {
-      const page = await listSpineEventsPage("run", runId, { limit: 20 });
-      const event = page.events
-        .filter((candidate) => connectionId === null || connectionIdFromEventData(candidate) === connectionId)
-        .at(-1);
-      if (!event) {
-        return null;
-      }
-      const data =
-        event.data && typeof event.data === "object" && !Array.isArray(event.data)
-          ? (event.data as Readonly<Record<string, unknown>>)
-          : null;
-      return {
-        actor_id: event.actor_id ?? null,
-        data,
-        event_type: event.event_type,
-        occurred_at: event.occurred_at ?? null,
-        status: event.status ?? null,
-        trace_id: event.trace_id ?? null,
-      };
-    },
+    getLatestRunEvent: (runId, connectionId) => getLatestRunEvent(runId, connectionId),
     getRunRecordOutcomes: (key) => getRunRecordOutcomes(key),
     getRunStartedEvent: (runId, connectionId) => getRunStartedEvent(runId, connectionId),
     getRunTerminalEvent: (runId, connectionId) => getRunTerminalEvent(runId, connectionId),
@@ -649,6 +629,52 @@ test("run-status route: a run id the controller owns for one connection and the 
 
   assert.equal(res._status, 409);
   assert.equal(res._body.error.code, "run_ambiguous");
+});
+
+async function emitUnattributedCompleted(runId: string, traceId: string): Promise<void> {
+  // An older terminal event: no connection anywhere in it.
+  await emitSpineEvent({
+    actor_id: CONNECTOR_ID,
+    actor_type: "runtime",
+    data: { records_emitted: 12, source: { id: CONNECTOR_ID, kind: "connector" } },
+    event_type: "run.completed",
+    object_id: runId,
+    object_type: "run",
+    occurred_at: "2026-06-10T19:06:00.000Z",
+    run_id: runId,
+    status: "succeeded",
+    trace_id: traceId,
+  });
+}
+
+test("run-status route: an older terminal event with no connection but the start's own trace reads as finished", async (t) => {
+  freshDb(t);
+  await emitStarted("run_old_linked", { traceId: "trace_old_linked" });
+  await emitBatch("run_old_linked", "orders", 3);
+  await emitUnattributedCompleted("run_old_linked", "trace_old_linked");
+
+  const res = await fetchRunStatus("run_old_linked");
+
+  assert.equal(res._status, 200);
+  assert.equal(res._body.status, "completed");
+  assert.equal(res._body.completed_at, "2026-06-10T19:06:00.000Z");
+  assert.equal(res._body.record_outcomes.permanently_rejected, 3);
+});
+
+test("run-status route: an older terminal event with no connection and no trace link reads as unknown, never borrowed", async (t) => {
+  freshDb(t);
+  await emitStarted("run_old_unlinked", { traceId: "trace_old_start" });
+  await emitBatch("run_old_unlinked", "orders", 3);
+  await emitUnattributedCompleted("run_old_unlinked", "trace_somewhere_else");
+
+  const res = await fetchRunStatus("run_old_unlinked");
+
+  assert.equal(res._status, 200);
+  assert.equal(res._body.status, "unknown");
+  assert.equal(res._body.completed_at, null);
+  assert.equal(res._body.terminal_reason, null);
+  assert.equal(res._body.started_at, "2026-06-10T19:05:40.278Z");
+  assert.equal(res._body.record_outcomes.permanently_rejected, 3);
 });
 
 test("run-status route: a batch event naming no connection makes the rejected total absent; unattributed evidence is left out", async (t) => {

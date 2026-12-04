@@ -19,6 +19,7 @@ import test from "node:test";
 
 import {
 	emitSpineEvent,
+	getLatestRunEvent,
 	getRunRecordOutcomes,
 	getRunStartedEvent,
 	getRunTerminalEvent,
@@ -322,5 +323,42 @@ for (const backend of BACKENDS) {
 
 		assert.deepEqual(await listRunLifecycleConnectionIds(RUN), []);
 		assert.equal((await getRunTerminalEvent(RUN))?.status, "completed");
+	});
+
+	withBackend("an older terminal event with no connection is read only through a unique trace link to the start", async () => {
+		await lifecycle(RUN, "run.started", MINE, "trace_linked", 1);
+		await lifecycle(RUN, "run.completed", null, "trace_linked", 2);
+
+		assert.equal((await getRunTerminalEvent(RUN, MINE))?.status, "completed");
+		assert.equal(await getRunTerminalEvent(RUN, "cin_scoping_nobody"), null);
+	});
+
+	withBackend("an older terminal event with no connection and no trace link is not claimed", async () => {
+		await lifecycle(RUN, "run.started", MINE, "trace_start", 1);
+		await lifecycle(RUN, "run.completed", null, "trace_elsewhere", 2);
+
+		assert.equal(await getRunTerminalEvent(RUN, MINE), null);
+		assert.equal((await getRunTerminalEvent(RUN))?.status, "completed", "an unscoped read still sees it");
+	});
+
+	withBackend("a trace shared by two starts of one run id links to neither", async () => {
+		await lifecycle(RUN, "run.started", MINE, "trace_shared", 1);
+		await lifecycle(RUN, "run.started", OTHER, "trace_shared", 2);
+		await lifecycle(RUN, "run.completed", null, "trace_shared", 3);
+
+		assert.equal(await getRunTerminalEvent(RUN, MINE), null);
+		assert.equal(await getRunTerminalEvent(RUN, OTHER), null);
+	});
+
+	withBackend("the latest event of a connection is chosen before any limit, whatever another connection wrote after it", async () => {
+		await batch(RUN, MINE, 1);
+		await evidence(RUN, MINE, "orders", 2);
+		for (let i = 0; i < 40; i += 1) {
+			await batch(RUN, OTHER, 1);
+		}
+
+		assert.equal((await getLatestRunEvent(RUN, MINE))?.event_type, "run.stream_evidence_declared");
+		assert.equal((await getLatestRunEvent(RUN))?.event_type, "run.batch_ingested", "an unscoped read sees the newest event");
+		assert.equal(await getLatestRunEvent(RUN, "cin_scoping_nobody"), null);
 	});
 }

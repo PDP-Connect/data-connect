@@ -41,10 +41,10 @@ import { emitControllerBootedAndStashEpoch, reconcileOrphanedRunsAtBoot } from "
 import { exec, getOne, referenceQueries, transaction } from "../lib/db.ts";
 import { checkOrphanedRecordsAtBoot } from "../lib/orphaned-record-check.ts";
 import {
-  connectionIdFromEventData,
   createTraceContext,
   emitSpineEvent,
   generateSpineId,
+  getLatestRunEvent,
   getRunRecordOutcomes,
   getRunStartedEvent,
   getRunTerminalEvent,
@@ -5571,17 +5571,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // See openspec/changes/surface-run-handle-resolvability.
   mountRefRunStatus(app, {
     controller,
-    getLatestRunEvent: async (runId: string, connectionId: string | null) => {
-      const page = await listSpineEventsPage("run", runId, { limit: 20 });
-      const ownEvents = connectionId
-        ? page.events.filter((event) => connectionIdFromEventData(event) === connectionId)
-        : page.events;
-      return (ownEvents.at(-1) ?? null) as unknown as Parameters<
-        typeof mountRefRunStatus
-      >[1]["getLatestRunEvent"] extends (id: string, connectionId: string | null) => Promise<infer R>
-        ? R
-        : never;
-    },
+    getLatestRunEvent: (runId: string, connectionId: string | null) => getLatestRunEvent(runId, connectionId),
     getRunRecordOutcomes: (key: RunKey) => getRunRecordOutcomes(key),
     getRunStartedEvent: (runId: string, connectionId: string | null) => getRunStartedEvent(runId, connectionId),
     getRunTerminalEvent: (runId: string, connectionId: string | null) => getRunTerminalEvent(runId, connectionId),

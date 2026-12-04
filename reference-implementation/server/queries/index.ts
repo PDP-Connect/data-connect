@@ -565,6 +565,7 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   // Spine — declaration retained when the grant was issued.
   readonly spineGetIssuedGrantDeclaration: ReadOneQuery;
   // Spine — run-handle status lookups (bounded LIMIT 1 lifecycle reads).
+  readonly spineGetLatestRunEvent: ReadOneQuery;
   readonly spineGetRunLifecycleConnections: ReadOneQuery;
   readonly spineGetRunRecordOutcomes: ReadOneQuery;
   readonly spineGetRunStartedEvent: ReadOneQuery;
@@ -817,6 +818,7 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     "spineListEventsByGrantId",
     "spineListEventsByRunId",
     "spineGetIssuedGrantDeclaration",
+    "spineGetLatestRunEvent",
     "spineGetRunLifecycleConnections",
     "spineGetRunRecordOutcomes",
     "spineGetRunStartedEvent",
