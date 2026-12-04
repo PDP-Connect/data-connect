@@ -1196,7 +1196,7 @@ test("formatCollectionRateReadout surfaces current rate, ceiling, and last back-
   assert.match(readout.currentLabel, /120\/min/);
   assert.match(readout.currentLabel, /500ms/);
   assert.match(readout.ceilingLabel, /240\/min/);
-  assert.equal(readout.backoffLabel, "DataConnect slowed down its requests to this source after it pushed back. Code: throttle");
+  assert.equal(readout.backoffLabel, "DataConnect slowed down its requests to this source after it pushed back. Code: throttle. Interval at slowdown: 1,000ms.");
 });
 
 test("formatCollectionRateReadout omits the back-off line when none has fired", () => {

@@ -135,8 +135,6 @@ const BACKGROUND_DRAIN_PANEL = /function BackgroundLocalDeviceDrainPanel/;
 const BACKGROUND_DRAIN_TESTID = /data-testid="diagnostics-background-drain"/;
 const BACKGROUND_DRAIN_SCALE_TESTID = /data-testid="diagnostics-background-drain-scale"/;
 const BACKGROUND_DRAIN_PROGRESS_TESTID = /data-testid="diagnostics-background-drain-progress"/;
-const BACKGROUND_DRAIN_HOST_COPY = /DataConnect on \{hostPhrase\} is sending saved records in the background/;
-const BACKGROUND_DRAIN_NO_ACTION_COPY = /You do not need to do anything while[\s\S]{0,80}count goes down/;
 const BACKGROUND_DRAIN_PENDING = /const pending = localDeviceProgress\.records_pending \?\? counts\?\.pending \?\? 0/;
 const BACKGROUND_DRAIN_DEADLETTER_GUARD = /\(counts\?\.dead_letter \?\? 0\) > 0/;
 const BACKGROUND_DRAIN_STALE_LEASE_GUARD = /\(counts\?\.stale_leases \?\? 0\) > 0/;
@@ -411,7 +409,7 @@ test("device-local recovery opens Diagnostics so commands are immediately visibl
   assert.match(src, DIAGNOSTICS_OPENS_FOR_DEVICE_LOCAL_RECOVERY);
 });
 
-test("active local-device drain renders calm background upload progress, not recovery commands", async () => {
+test("saved local-device records render progress only when no remediation applies", async () => {
   const src = await readFile(DIAG_FILE, "utf8");
   const page = await readFile(PAGE_FILE, "utf8");
   assert.match(src, BACKGROUND_DRAIN_SUMMARY_HELPER);
@@ -419,8 +417,6 @@ test("active local-device drain renders calm background upload progress, not rec
   assert.match(src, BACKGROUND_DRAIN_TESTID);
   assert.match(src, BACKGROUND_DRAIN_SCALE_TESTID);
   assert.match(src, BACKGROUND_DRAIN_PROGRESS_TESTID);
-  assert.match(src, BACKGROUND_DRAIN_HOST_COPY);
-  assert.match(src, BACKGROUND_DRAIN_NO_ACTION_COPY);
   assert.match(src, BACKGROUND_DRAIN_PENDING);
   assert.match(src, BACKGROUND_DRAIN_REMEDIATION_GUARD);
   assert.match(src, BACKGROUND_DRAIN_DEADLETTER_GUARD);

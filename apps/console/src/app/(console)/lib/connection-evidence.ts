@@ -1168,7 +1168,10 @@ export function formatCollectionRateReadout(
     typeof backoff.at_interval_ms === "number" &&
     Number.isFinite(backoff.at_interval_ms) &&
     typeof backoff.reason === "string"
-      ? `DataConnect slowed down its requests to this source after it pushed back. Code: ${backoff.reason}`
+      ? [
+          `DataConnect slowed down its requests to this source after it pushed back. Code: ${backoff.reason}.`,
+          `Interval at slowdown: ${backoff.at_interval_ms.toLocaleString()}ms.`,
+        ].join(" ")
       : null;
   return {
     backoffLabel,

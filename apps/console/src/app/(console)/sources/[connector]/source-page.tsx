@@ -1104,8 +1104,16 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage 
     {latestKnownGaps?.length ? <div className="mb-4 min-w-0 max-w-full" data-testid="raw-source-errors">
       <ul className="flex flex-col gap-1 text-sm text-muted-foreground">
         {latestKnownGaps.map((gap, index) => {
-          const reason = typeof (gap as { reason?: unknown })?.reason === "string" ? (gap as { reason: string }).reason : undefined;
-          return <li key={index}>{gapSentence(reason, displayName)}{reason ? <> Code: <code className="break-words font-mono text-xs">{reason}</code></> : null}</li>;
+          const record =
+            gap && typeof gap === "object" && !Array.isArray(gap) ? (gap as Record<string, unknown>) : null;
+          const reason = typeof record?.reason === "string" ? record.reason : undefined;
+          const severity = record?.severity === "informational" ? "informational" : undefined;
+          return (
+            <li key={index}>
+              {gapSentence(reason, displayName, severity)}
+              {reason ? <> Code: <code className="break-words font-mono text-xs">{reason}</code></> : null}
+            </li>
+          );
         })}
       </ul>
       <details>

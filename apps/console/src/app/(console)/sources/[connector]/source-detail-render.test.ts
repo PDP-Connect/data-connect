@@ -7,6 +7,7 @@ import { mock, test } from "node:test";
 import type * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { hasPrimaryOwnerLocalDeviceRemediation } from "../../lib/source-actionability.ts";
 import { sourceStateSentence, sourceStatusWords, type SourceStatusRow } from "../../lib/source-status-words.ts";
 import { AGREEMENT_STATES, agreementPractice } from "./agreement-practice.ts";
 import { buildRecoveryDemoModel } from "./source-detail-demo-data.ts";
@@ -316,22 +317,26 @@ test("the main device steps keep exactly the technical page's resolved commands"
   assert.equal(main.querySelector("details"), null);
 });
 
-test("saved upload progress claims activity only when the server confirms an active outbox", async () => {
+test("saved upload progress never claims that waiting records are currently being sent", async () => {
   const { ConnectionRecoverySummary } = await import("./connection-diagnostics.tsx");
   const model = buildRecoveryDemoModel(16, true);
   const health = model.connectionHealth;
   const progress = model.overview.localDeviceProgress;
   if (!health || !progress) throw new Error("recovery demo is missing local-device evidence");
 
-  const pendingProgress = (heartbeatAt: string | null, ingestAt: string | null) => ({
+  const pendingProgress = (heartbeatAt: string | null, ingestAt: string | null, heartbeatStatus: string | null) => ({
     ...progress,
     last_heartbeat_at: heartbeatAt,
-    last_heartbeat_status: heartbeatAt ? "healthy" : null,
+    last_heartbeat_status: heartbeatStatus,
     last_ingest_at: ingestAt,
     outbox_counts: { dead_letter: 0, pending: 5, stale_leases: 0, total: 5 },
     records_pending: 5,
   });
-  const render = (outbox: "active" | "unknown" | "stalled", localDeviceProgress: typeof progress) => {
+  const render = (
+    outbox: "active" | "unknown" | "stalled",
+    localDeviceProgress: NonNullable<typeof progress>,
+    renderedVerdict: typeof model.connectionRenderedVerdict = null,
+  ) => {
     const connectionHealth = {
       ...health,
       axes: { ...health.axes, outbox },
@@ -341,31 +346,73 @@ test("saved upload progress claims activity only when the server confirms an act
       connectionHealth,
       localDeviceProgress,
       now: NOW.toISOString(),
-      renderedVerdict: null,
+      renderedVerdict,
       sourceInstances: model.sourceInstances,
     }))).window.document;
   };
 
-  const active = render("active", pendingProgress(NOW.toISOString(), NOW.toISOString()));
-  const activeCopy = active.body.textContent ?? "";
-  assert.match(activeCopy, /Uploading from the computer that holds this data/);
-  assert.match(activeCopy, /is sending saved records in the background/);
-  assert.match(activeCopy, /Waiting to upload: 5/);
-  assert.doesNotMatch(activeCopy, /activity is unconfirmed/);
-
   const yesterday = new Date(NOW.getTime() - 24 * 60 * 60 * 1000).toISOString();
-  const unconfirmed = [
-    render("unknown", pendingProgress(null, null)),
-    render("stalled", pendingProgress(yesterday, yesterday)),
+  const cases = [
+    render("active", pendingProgress(NOW.toISOString(), yesterday, "retrying")),
+    render("unknown", pendingProgress(null, null, null)),
+    render("stalled", pendingProgress(yesterday, yesterday, "healthy")),
   ];
-  for (const document of unconfirmed) {
+  for (const document of cases) {
     const copy = document.body.textContent ?? "";
     assert.match(copy, /Saved records on the computer that holds this data/);
-    assert.match(copy, /Recent upload activity is unconfirmed/);
+    assert.match(copy, /has saved records waiting to upload/);
     assert.match(copy, /Waiting to upload: 5/);
     assert.doesNotMatch(copy, /is sending saved records in the background/);
     assert.doesNotMatch(copy, /do not need to do anything while this count goes down/);
   }
+
+  const actionable = render("active", pendingProgress(NOW.toISOString(), yesterday, "retrying"), model.connectionRenderedVerdict);
+  assert.equal(hasPrimaryOwnerLocalDeviceRemediation(model.connectionRenderedVerdict), true);
+  assert.equal(actionable.querySelector('[data-testid="diagnostics-background-drain"]'), null);
+});
+
+test("a recovery retry floor does not promise an automatic dispatch", async () => {
+  const { ConnectionRecoverySummary } = await import("./connection-diagnostics.tsx");
+  const model = buildRecoveryDemoModel(16, true);
+  const health = model.connectionHealth;
+  if (!health?.detail_gap_backlog) throw new Error("recovery demo is missing backlog evidence");
+  const retryAt = new Date(Date.now() + 5 * 60 * 1000).toISOString();
+  const connectionHealth = {
+    ...health,
+    next_attempt_at: null,
+    detail_gap_backlog: { ...health.detail_gap_backlog, next_attempt_at: retryAt },
+  };
+  const document = new JSDOM(renderToStaticMarkup(createElement(ConnectionRecoverySummary, {
+    connectionHealth,
+    localDeviceProgress: null,
+    now: new Date().toISOString(),
+    renderedVerdict: null,
+    sourceInstances: model.sourceInstances,
+  }))).window.document;
+  const retryLine = document.querySelector('[data-testid="diagnostics-recovery-next-attempt"]')?.textContent ?? "";
+  assert.match(retryLine, /Retry allowed/);
+  assert.doesNotMatch(retryLine, /Tries again/);
+});
+
+test("an informational known gap is not described as an unexplained copy failure", async () => {
+  const { SourceTechnicalDetails } = await import("./source-page.tsx");
+  const model = buildRecoveryDemoModel(16, true);
+  const latestKnownGaps = [
+    { reason: "out_of_scope", severity: "informational", stream: "messages" },
+    { reason: "user_disabled", severity: "informational", stream: "messages" },
+  ];
+  const html = renderToStaticMarkup(createElement(SourceTechnicalDetails, {
+    model: { ...model, latestKnownGaps },
+    now: NOW.toISOString(),
+  }));
+  const document = new JSDOM(html).window.document;
+  const lines = [...(document.querySelector('[data-testid="raw-source-errors"]')?.querySelectorAll("li") ?? [])]
+    .map((line) => line.textContent ?? "");
+  assert.match(lines[0] ?? "", /outside what you've chosen to collect/);
+  assert.match(lines[0] ?? "", /Code: out_of_scope/);
+  assert.match(lines[1] ?? "", /turned off in your collection settings/);
+  assert.match(lines[1] ?? "", /Code: user_disabled/);
+  assert.doesNotMatch(lines.join(" "), /Some records could not be copied/);
 });
 
 test("technical details explain when none of the recovery commands can be shown", async () => {
@@ -577,6 +624,34 @@ test("a computer's report remains collapsed and preserves the bounded original m
   assert.equal(report?.hasAttribute("open"), false);
   assert.equal(report?.querySelector("summary")?.textContent, "Raw report");
   assert.equal(report?.querySelector("p")?.textContent, `${message.slice(0, 159)}…`);
+});
+
+test("a dead-letter heartbeat report renders its bounded production error classes", async () => {
+  const { SourceTechnicalDetails } = await import("./source-page.tsx");
+  const model = buildRecoveryDemoModel(16, true);
+  const [device] = model.sourceInstances;
+  assert.ok(device);
+  const sourceInstances = [{
+    ...device,
+    last_error: {
+      kind: "dead_letter_backlog",
+      top_dead_letter_classes: [{ count: 3, error_class: "local device request failed: 400 invalid_request" }],
+    },
+  }];
+  const html = renderToStaticMarkup(createElement(SourceTechnicalDetails, {
+    model: { ...model, sourceInstances },
+    now: NOW.toISOString(),
+  }));
+  const document = new JSDOM(html).window.document;
+  const reading = document.querySelector('[data-testid="diagnostics-source-error"]');
+  assert.match(reading?.textContent ?? "", /Code: dead_letter_backlog/);
+  const report = reading?.nextElementSibling as HTMLDetailsElement | null;
+  assert.equal(report?.querySelector("summary")?.textContent, "Raw report");
+  assert.equal(report?.hasAttribute("open"), false);
+  assert.match(report?.querySelector('[data-testid="diagnostics-source-error-kind"]')?.textContent ?? "", /dead_letter_backlog/);
+  const classes = report?.querySelector('[data-testid="diagnostics-source-dead-letter-classes"]')?.textContent ?? "";
+  assert.match(classes, /local device request failed: 400 invalid_request/);
+  assert.match(classes, /3/);
 });
 
 test("a structured computer error without a recognized message says details are unavailable", async () => {

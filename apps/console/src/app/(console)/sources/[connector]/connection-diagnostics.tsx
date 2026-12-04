@@ -196,7 +196,6 @@ export function ConnectionRecoverySummary(props: ConnectionRecoverySummaryProps)
   const { connectionHealth, localDeviceProgress, now, renderedVerdict, sourceInstances } = props;
   const hasDeviceLocalRemediation = hasPrimaryOwnerLocalDeviceRemediation(renderedVerdict);
   const backgroundDrain = summarizeBackgroundLocalDeviceDrain({
-    connectionHealth,
     hasDeviceLocalRemediation,
     localDeviceProgress,
     sourceInstances,
@@ -257,7 +256,6 @@ function recoveryTimeLabel(value: string | null): string | null {
 }
 
 interface BackgroundLocalDeviceDrain {
-  activityConfirmed: boolean;
   heartbeatAt: string | null;
   hostLabels: readonly string[];
   ingestAt: string | null;
@@ -266,12 +264,10 @@ interface BackgroundLocalDeviceDrain {
 }
 
 function summarizeBackgroundLocalDeviceDrain({
-  connectionHealth,
   hasDeviceLocalRemediation,
   localDeviceProgress,
   sourceInstances,
 }: {
-  connectionHealth: RefConnectionHealthSnapshot | null;
   hasDeviceLocalRemediation: boolean;
   localDeviceProgress: RefLocalDeviceProgress | null;
   sourceInstances: readonly DeviceSourceInstance[];
@@ -290,7 +286,6 @@ function summarizeBackgroundLocalDeviceDrain({
     return null;
   }
   return {
-    activityConfirmed: connectionHealth?.axes.outbox === "active",
     heartbeatAt: localDeviceProgress.last_heartbeat_at,
     hostLabels: boundHostLabels(sourceInstances),
     ingestAt: localDeviceProgress.last_ingest_at,
@@ -306,22 +301,9 @@ function BackgroundLocalDeviceDrainPanel({ summary }: { summary: BackgroundLocal
       : `the computer${summary.hostLabels.length === 1 ? "" : "s"} that hold${summary.hostLabels.length === 1 ? "s" : ""} this data (${summary.hostLabels.join(", ")})`;
   return (
     <div className="mb-3 flex flex-col gap-1.5 border-y border-border py-2" data-testid="diagnostics-background-drain">
-      <p className="pdpp-caption font-medium text-foreground">
-        {summary.activityConfirmed
-          ? "Uploading from the computer that holds this data"
-          : "Saved records on the computer that holds this data"}
-      </p>
+      <p className="pdpp-caption font-medium text-foreground">Saved records on the computer that holds this data</p>
       <p className="pdpp-caption text-muted-foreground">
-        {summary.activityConfirmed ? (
-          <>
-            DataConnect on {hostPhrase} is sending saved records in the background. You do not need to do anything
-            while this count goes down.
-          </>
-        ) : (
-          <>
-            DataConnect on {hostPhrase} has saved records waiting to upload. Recent upload activity is unconfirmed.
-          </>
-        )}
+        DataConnect on {hostPhrase} has saved records waiting to upload.
       </p>
       <p className="pdpp-caption text-muted-foreground tabular-nums" data-testid="diagnostics-background-drain-scale">
         Waiting to upload: {summary.pending.toLocaleString()}
@@ -340,9 +322,9 @@ function BackgroundLocalDeviceDrainPanel({ summary }: { summary: BackgroundLocal
 
 /**
  * Source-detail recovery panel. Renders the typed recovery step, one product
- * sentence, progress floor counts, the next eligible attempt, the blocker (why
- * work is not running now), and recent non-secret evidence. A `stalled` or
- * `system_issue` step reads as a system condition — never as a retry prompt.
+ * sentence, progress floor counts, the retry-eligibility time, the blocker (why
+ * work is not running now), and recent non-secret evidence. A stalled or
+ * system-issue step reads as a system condition, never as an automatic retry promise.
  */
 function RecoveryPanel({ model }: { model: RecoveryPanelViewModel }) {
   return (
@@ -359,10 +341,10 @@ function RecoveryPanel({ model }: { model: RecoveryPanelViewModel }) {
         <p className="pdpp-caption text-muted-foreground tabular-nums" data-testid="diagnostics-recovery-next-attempt">
           {recoveryTimeLabel(model.nextEligibleAt) ? (
             <>
-              Tries again {recoveryTimeLabel(model.nextEligibleAt)} · <IcTimestamp mode="absolute" value={model.nextEligibleAt} />
+              Retry allowed {recoveryTimeLabel(model.nextEligibleAt)} · <IcTimestamp mode="absolute" value={model.nextEligibleAt} />
             </>
           ) : (
-            "Tries again: time not known"
+            "Retry timing is not known"
           )}
         </p>
       ) : null}
@@ -914,6 +896,24 @@ function SourceInstanceDiagnostics({ source }: { source: DeviceSourceInstance })
   );
 }
 
+function deadLetterErrorClasses(error: Record<string, unknown>): { count: number; errorClass: string }[] {
+  if (error.kind !== "dead_letter_backlog" || !Array.isArray(error.top_dead_letter_classes)) {
+    return [];
+  }
+  return error.top_dead_letter_classes.slice(0, 5).flatMap((value) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      return [];
+    }
+    const record = value as Record<string, unknown>;
+    const count = record.count;
+    const errorClass = typeof record.error_class === "string" ? record.error_class.trim() : "";
+    if (!errorClass || typeof count !== "number" || !Number.isSafeInteger(count) || count <= 0) {
+      return [];
+    }
+    return [{ count, errorClass: errorClass.slice(0, 160) }];
+  });
+}
+
 function SourceLastError({ error }: { error: Record<string, unknown> }) {
   const pick = (key: string): string | null => {
     const value = error[key];
@@ -921,16 +921,38 @@ function SourceLastError({ error }: { error: Record<string, unknown> }) {
     return text.length > 160 ? `${text.slice(0, 159)}…` : text || null;
   };
   const message = pick("message") ?? pick("reason") ?? pick("error") ?? pick("detail");
-  const code = pick("code") ?? pick("type");
+  const kind = pick("kind");
+  const code = pick("code") ?? pick("type") ?? kind;
+  const deadLetterClasses = deadLetterErrorClasses(error);
+  const hasDeadLetterReport = error.kind === "dead_letter_backlog";
   return (
     <>
       <span className="pdpp-caption text-destructive" data-testid="diagnostics-source-error">
         {code ? enumReading(code).text : "This computer reported an error."}
         {code ? <> Code: <code className="break-words font-mono">{code}</code></> : null}
       </span>
-      {message ? (
+      {message || hasDeadLetterReport ? (
         <TechnicalDisclosure label="Raw report">
-          <p className="rr-g-second break-words">{message}</p>
+          {hasDeadLetterReport ? (
+            <>
+              <p className="rr-g-second" data-testid="diagnostics-source-error-kind">
+                <code>kind</code>: <code>dead_letter_backlog</code>
+              </p>
+              <p className="rr-g-second"><code>top_dead_letter_classes</code>:</p>
+              {deadLetterClasses.length > 0 ? (
+                <ul className="rr-g-second" data-testid="diagnostics-source-dead-letter-classes">
+                  {deadLetterClasses.map(({ count, errorClass }, index) => (
+                    <li key={index}>
+                      <code>{errorClass}</code> ({count})
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="rr-g-second">No error classes were reported.</p>
+              )}
+            </>
+          ) : null}
+          {message ? <p className="rr-g-second break-words">{message}</p> : null}
         </TechnicalDisclosure>
       ) : (
         <p className="rr-g-second text-muted-foreground">The detailed report is not available on this page.</p>
