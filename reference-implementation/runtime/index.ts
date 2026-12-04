@@ -534,6 +534,11 @@ export type LaunchAuthority = <T>(launch: () => T) => Promise<T>;
 export const launchBundledFixture: LaunchAuthority = async (launch) => launch();
 
 export interface RuntimeRunConnectorOptions {
+  /** Timer seam for interaction deadlines; production uses the global timer functions. */
+  interactionTimeoutTimers?: {
+    clearTimeout: (timer: unknown) => void;
+    setTimeout: (callback: () => void, delayMs: number) => unknown;
+  };
   /**
    * Trusted run-creation admission. It must validate or materialize one exact
    * owner-owned configured instance before this runtime emits `run.started`.
@@ -6557,7 +6562,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       violation: Promise<InteractionResponse>,
       autoResolve: Promise<InteractionResponse>
     ): Promise<InteractionResponse> {
-      let timeoutHandle: NodeJS.Timeout | null = null;
+      let timeoutHandle: unknown = null;
       try {
         const responsePromise = Promise.resolve(
           interactionHandler(interaction) as InteractionResponse | Promise<InteractionResponse>
@@ -6568,9 +6573,10 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         }));
         const waitForResponse: Promise<InteractionResponse>[] = [responsePromise];
         if (Number.isFinite(timeoutSeconds) && (timeoutSeconds as number) > 0) {
+          const setInteractionTimeout = opts.interactionTimeoutTimers?.setTimeout ?? setTimeout;
           waitForResponse.push(
             new Promise<InteractionResponse>((resolveResponse) => {
-              timeoutHandle = setTimeout(
+              timeoutHandle = setInteractionTimeout(
                 () =>
                   resolveResponse({
                     request_id: requestId,
@@ -6587,7 +6593,11 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         return await Promise.race(waitForResponse);
       } finally {
         if (timeoutHandle) {
-          clearTimeout(timeoutHandle);
+          if (opts.interactionTimeoutTimers) {
+            opts.interactionTimeoutTimers.clearTimeout(timeoutHandle);
+          } else {
+            clearTimeout(timeoutHandle as ReturnType<typeof setTimeout>);
+          }
         }
       }
     }

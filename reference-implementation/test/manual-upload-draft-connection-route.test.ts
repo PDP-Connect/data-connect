@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, watch, type FSWatcher } from "node:fs";
 import fsPromises from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
@@ -43,6 +43,9 @@ type StartedServer = Awaited<ReturnType<typeof startServer>> & {
   schedulerManager?: SchedulerManager;
 };
 
+const validationTasksByServer = new Map<string, Map<string, Promise<void>>>();
+const serversByAsUrl = new Map<string, StartedServer>();
+
 async function closeServer(server: StartedServer): Promise<void> {
   server.schedulerManager?.stop?.();
   server.asServer.closeAllConnections();
@@ -59,14 +62,18 @@ async function withServer(
 ): Promise<void> {
   const validationTasks: Promise<void>[] = [];
   const tmp = mkdtempSync(join(tmpdir(), "pdpp-manual-upload-"));
+  let asUrl = "";
   const server = (await startServer({
     asPort: 0,
     autoEnrollEligibleSchedules: false,
     dbPath: join(tmp, "pdpp.sqlite"),
-    onManualUploadValidationTask: (task) => {
+    onManualUploadValidationTask: (task, artifactId) => {
       // Observe immediately, retain the original rejection, and await every task at teardown.
       task.catch(() => undefined);
       validationTasks.push(task);
+      const tasksByArtifact = validationTasksByServer.get(asUrl);
+      if (!tasksByArtifact) throw new Error("the server's validation task registry is not ready");
+      tasksByArtifact.set(artifactId, task);
     },
     ownerAuthPassword: OWNER_PASSWORD,
     ownerAuthSubjectId: OWNER_SUBJECT_ID,
@@ -74,7 +81,9 @@ async function withServer(
     rsPort: 0,
     ...options,
   })) as StartedServer;
-  const asUrl = `http://localhost:${server.asPort}`;
+  asUrl = `http://localhost:${server.asPort}`;
+  validationTasksByServer.set(asUrl, new Map());
+  serversByAsUrl.set(asUrl, server);
   const bodyResults = await Promise.allSettled([fn({ asUrl, server, tmp })]);
   try {
     // A terminal row can precede filesystem cleanup. Only settled task handles
@@ -88,6 +97,8 @@ async function withServer(
       );
     }
   } finally {
+    validationTasksByServer.delete(asUrl);
+    serversByAsUrl.delete(asUrl);
     await closeServer(server);
     rmSync(tmp, { force: true, recursive: true });
   }
@@ -340,32 +351,130 @@ interface ManualUploadBody {
   validation_expectations?: string[];
 }
 
-// A wall-clock budget bounds status assertions; attempt-count budgets stretch
-// with slower HTTP requests. Exhaustion fails the assertion, while withServer
-// separately awaits actual validation completion before teardown.
 async function waitForArtifact(
   asUrl: string,
   cookie: string,
   artifactId: string,
   expectedStatuses: readonly string[],
-  budgetMs = 30_000
+  timeoutMs = 30_000
 ): Promise<JsonResult> {
-  const statuses = new Set(expectedStatuses);
-  const deadline = Date.now() + budgetMs;
-  let latest: JsonResult | null = null;
-  while (Date.now() < deadline) {
-    // biome-ignore lint/performance/noAwaitInLoops: localized test assertion preserves its explicit contract.
-    latest = await getArtifact(asUrl, cookie, artifactId);
-    const body = latest.body as ArtifactBody;
-    if (latest.status === 200 && body.status !== undefined && statuses.has(body.status)) {
-      return latest;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 25));
+  const task = validationTasksByServer.get(asUrl)?.get(artifactId);
+  if (!task) {
+    throw new Error(`validation task for artifact ${artifactId} was not observed before the route returned`);
   }
-  const lastStatus = (latest?.body as ArtifactBody | undefined)?.status ?? "<none>";
-  throw new Error(
-    `artifact ${artifactId} did not reach [${expectedStatuses.join(", ")}] within ${budgetMs}ms; last status=${lastStatus}`
-  );
+  await withDeadline(task, timeoutMs, `validation task for artifact ${artifactId} did not settle`);
+  const result = await getArtifact(asUrl, cookie, artifactId);
+  const body = result.body as ArtifactBody;
+  if (result.status !== 200 || body.status === undefined || !expectedStatuses.includes(body.status)) {
+    throw new Error(
+      `artifact ${artifactId} reached HTTP ${result.status} / ${String(body.status)}; expected [${expectedStatuses.join(", ")}]`
+    );
+  }
+  return result;
+}
+
+class TestDeadlineError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "TestDeadlineError";
+  }
+}
+
+function withDeadline<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  let timer: NodeJS.Timeout;
+  return Promise.race([
+    promise,
+    new Promise<never>((_, reject) => {
+      // Failure-only bound: successful tests wait for the task or controller signal.
+      timer = setTimeout(() => reject(new TestDeadlineError(`${message} within ${timeoutMs}ms`)), timeoutMs);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
+function waitForOpenStagingFile(namespace: string, contents: string, timeoutMs = 5_000): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const watchers = new Set<FSWatcher>();
+    const watchedDirectories = new Set<string>();
+    const watchedFiles = new Set<string>();
+    let settled = false;
+
+    const finish = (path?: string, error?: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      for (const watcher of watchers) watcher.close();
+      if (error) reject(error);
+      else if (path) resolve(path);
+    };
+
+    const inspect = (path: string) => {
+      try {
+        if (readFileSync(path, "utf8") === contents) finish(path);
+      } catch {
+        // The write stream may not have created or finished the file yet.
+      }
+    };
+
+    const watchFile = (path: string) => {
+      if (watchedFiles.has(path)) return;
+      watchedFiles.add(path);
+      try {
+        const watcher = watch(path, () => inspect(path));
+        watcher.on("error", (error) => finish(undefined, error));
+        watchers.add(watcher);
+      } catch {
+        watchedFiles.delete(path);
+        return;
+      }
+      inspect(path);
+    };
+
+    const watchArtifactDirectory = (directory: string) => {
+      if (watchedDirectories.has(directory)) return;
+      watchedDirectories.add(directory);
+      try {
+        const watcher = watch(directory, (_event, filename) => {
+          if (!filename || filename.toString() === "Timeline.json") {
+            watchFile(join(directory, "Timeline.json"));
+          }
+        });
+        watcher.on("error", (error) => finish(undefined, error));
+        watchers.add(watcher);
+      } catch {
+        watchedDirectories.delete(directory);
+        return;
+      }
+      watchFile(join(directory, "Timeline.json"));
+    };
+
+    const inspectStagingDirectories = () => {
+      let entries: string[];
+      try {
+        entries = readdirSync(namespace);
+      } catch {
+        return;
+      }
+      for (const entry of entries) {
+        if (entry !== "mua_abandoned") watchArtifactDirectory(join(namespace, entry));
+      }
+    };
+
+    const timer = setTimeout(
+      () => finish(undefined, new Error(`staging file did not contain the request body within ${timeoutMs}ms`)),
+      timeoutMs
+    );
+
+    try {
+      const watcher = watch(namespace, inspectStagingDirectories);
+      watcher.on("error", (error) => finish(undefined, error));
+      watchers.add(watcher);
+    } catch (error) {
+      finish(undefined, error instanceof Error ? error : new Error(String(error)));
+      return;
+    }
+    // This timer only turns a missing filesystem event into a named failure.
+    inspectStagingDirectories();
+  });
 }
 
 interface ZipEntry {
@@ -994,20 +1103,24 @@ async function runTimelineImport(
   assert.ok(run.resp.ok, run.text);
   const { run_id } = run.body as { run_id: string };
   assert.ok(run_id);
-  let last: JsonResult | undefined;
-  const deadline = Date.now() + 10_000;
-  while (Date.now() < deadline) {
-    // biome-ignore lint/performance/noAwaitInLoops: Each poll observes the same run as it advances.
-    last = await fetchJson(`${asUrl}/_ref/runs/${run_id}`, { headers: { Accept: "application/json", Cookie: cookie } });
-    assert.equal(last.status, 200, last.text);
-    const { status } = last.body as { status: string };
-    if (status === "completed" || status === "failed") {
-      assert.equal(status, expected, last.text);
-      return run_id;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 50));
+  const server = serversByAsUrl.get(asUrl);
+  if (!server) throw new Error(`no active test server for ${asUrl}`);
+  try {
+    await withDeadline(server.controller.awaitRun(run_id), 10_000, `import run ${run_id} did not settle`);
+  } catch (error) {
+    if (!(error instanceof TestDeadlineError)) throw error;
+    const last = await fetchJson(`${asUrl}/_ref/runs/${run_id}`, {
+      headers: { Accept: "application/json", Cookie: cookie },
+    }).catch(() => undefined);
+    assert.fail(`Import did not finish: ${last?.text}`);
   }
-  assert.fail(`Import did not finish: ${last?.text}`);
+  const last = await fetchJson(`${asUrl}/_ref/runs/${run_id}`, {
+    headers: { Accept: "application/json", Cookie: cookie },
+  });
+  assert.equal(last.status, 200, last.text);
+  const { status } = last.body as { status: string };
+  assert.equal(status, expected, last.text);
+  return run_id;
 }
 
 const timelineConnectorPath = () =>
@@ -1200,6 +1313,8 @@ for (const route of [
         },
       });
       const previousMask = process.platform === "win32" ? null : process.umask(0);
+      const stagedPath = waitForOpenStagingFile(namespace, VALID_TIMELINE_BODY);
+      stagedPath.catch(() => undefined);
       const response = fetch(`${asUrl}/_ref/connectors/google-maps/${route}?file_name=Timeline.json`, {
         body,
         duplex: "half",
@@ -1208,19 +1323,7 @@ for (const route of [
       } as RequestInit);
       let result: Response;
       try {
-        let path = "";
-        for (let attempt = 0; attempt < 250; attempt += 1) {
-          const stagingId = readdirSync(namespace).find((name) => name !== "mua_abandoned");
-          if (stagingId) {
-            const candidate = join(namespace, stagingId, "Timeline.json");
-            if (existsSync(candidate) && readFileSync(candidate, "utf8") === VALID_TIMELINE_BODY) {
-              path = candidate;
-              break;
-            }
-          }
-          // biome-ignore lint/performance/noAwaitInLoops: Poll for bytes from the still-open request.
-          await new Promise((resolve) => setTimeout(resolve, 20));
-        }
+        const path = await stagedPath;
         assert.ok(path, "the server must start writing before the request ends");
         await cleanExpiredManualUploadStaging(
           join(tmp, "imports"),

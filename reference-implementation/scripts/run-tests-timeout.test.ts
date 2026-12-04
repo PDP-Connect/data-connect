@@ -28,6 +28,8 @@ import { RUN_AUTHORITY_SCHEMA } from "./test-accounting/inventory.ts";
 const scriptsDir = dirname(fileURLToPath(import.meta.url));
 const runTestsPath = join(scriptsDir, "run-tests.ts");
 const RESULT_PREFIX = "PDPP_TEST_ACCOUNTING_RESULT ";
+// Exception: this end-to-end test needs a short real OS deadline to kill and reap a child process.
+const IDLE_TIMEOUT_MS = 1_500;
 
 function runRunner(args: string[], env: NodeJS.ProcessEnv) {
   return new Promise<{ code: number | null; stderr: string; stdout: string }>((resolve, reject) => {
@@ -59,6 +61,7 @@ const SECRETS = [
 // Output shapes that hid a secret from a redactor in past review rounds. The
 // runner now prints none of this text, so every secret must be absent from
 // everything it writes, and present only in the private file.
+// Exception: the fixture keeps a real child alive so the parent can test its OS-level idle kill and reap path.
 const HUNG_FILE = [
   'import { spawn } from "node:child_process";',
   'import { writeFileSync } from "node:fs";',
@@ -67,9 +70,9 @@ const HUNG_FILE = [
   '  const grandchild = spawn(process.execPath, ["-e", "process.on(\'SIGTERM\', () => {}); setInterval(() => {}, 1000);"], { stdio: "ignore" });',
   '  writeFileSync(new URL("./grandchild.pid", import.meta.url), String(grandchild.pid));',
   '  process.stderr.write("HUNG-FIXTURE-OUTPUT Authorization: Bearer SYNTHETIC-HUNG-SECRET\\n");',
-  // A header whose value arrives on the next line after a pause.
+  // A header whose value arrives on the next line from a later event-loop turn.
   '  process.stderr.write("Authorization: Bearer\\n");',
-  '  setTimeout(() => process.stderr.write("SYNTHETIC-HUNG-MULTILINE-SECRET\\n"), 700);',
+  '  setImmediate(() => process.stderr.write("SYNTHETIC-HUNG-MULTILINE-SECRET\\n"));',
   // A label, 3,000 spaces, then the value on the next line.
   '  process.stderr.write(`{"password":${" ".repeat(3000)}\\n"SYNTHETIC-PAD-SECRET"\\n}\\n\\n`);',
   '  process.stderr.write("-----BEGIN PRIVATE KEY-----\\nSYNTHETIC-PEM-SECRET\\n-----END PRIVATE KEY-----\\n\\n");',
@@ -164,7 +167,7 @@ for (const mode of [[], ["--test-isolation=none"]]) {
           NODE_TEST_CONTEXT: undefined,
           PDPP_TEST_CONCURRENCY: "1",
           PDPP_TEST_FILE_HARD_TIMEOUT_MS: "60000",
-          PDPP_TEST_FILE_TIMEOUT_MS: "2500",
+          PDPP_TEST_FILE_TIMEOUT_MS: String(IDLE_TIMEOUT_MS),
           PDPP_TEST_PROFILE: "memory-default",
           TMPDIR: tmp,
           PDPP_TEST_DIAGNOSTICS_ROOT: undefined,
@@ -178,7 +181,7 @@ for (const mode of [[], ["--test-isolation=none"]]) {
             assert.doesNotMatch(shown, new RegExp(secret), `${secret} is in the runner's output`);
           }
           assert.doesNotMatch(shown, /HUNG-FIXTURE-OUTPUT/, "no raw output of the hung file is printed");
-          assert.match(stdout, /TIMED OUT \(idle\) after 2500ms/, `the timeout is named\n${shown}`);
+          assert.match(stdout, /TIMED OUT \(idle\) after 1500ms/, `the timeout is named\n${shown}`);
           assert.match(stdout, /==> .*a-hang\.test\.mjs/, "the hung file's header is kept");
           assert.match(stdout, /elapsed: \d+ms/);
           assert.doesNotMatch(shown, /last test started/, "the started test's name is untrusted and never printed");
@@ -234,13 +237,14 @@ for (const mode of [[], ["--test-isolation=none"]]) {
   }
 }
 
+// Exception: this test proves the parent watchdog sees real output from a separate Node child; its clock cannot be faked.
 // The reporter swallows a test's own output. A healthy test that only logs
 // must still count as progress, or the idle watchdog kills it.
 const LOGGING_FILE = [
   'import test from "node:test";',
-  'test("logs every 300 ms and finishes after 4.5 s", async () => {',
-  '  const timer = setInterval(() => process.stderr.write("still working\\n"), 300);',
-  "  await new Promise((resolve) => setTimeout(resolve, 4500));",
+  'test("logs every 200 ms and finishes after 1.8 s", async () => {',
+  '  const timer = setInterval(() => process.stderr.write("still working\\n"), 200);',
+  "  await new Promise((resolve) => setTimeout(resolve, 1800));",
   "  clearInterval(timer);",
   "});",
 ].join("\n");
@@ -270,14 +274,14 @@ test("a test that logs but takes longer than the idle budget is not killed (defa
       NODE_TEST_CONTEXT: undefined,
       PDPP_TEST_CONCURRENCY: "1",
       PDPP_TEST_FILE_HARD_TIMEOUT_MS: "60000",
-      PDPP_TEST_FILE_TIMEOUT_MS: "2500",
+      PDPP_TEST_FILE_TIMEOUT_MS: String(IDLE_TIMEOUT_MS),
       PDPP_TEST_PROFILE: "memory-default",
       PDPP_TEST_DIAGNOSTICS_ROOT: undefined,
       XDG_STATE_HOME: stateHome,
     });
     const shown = `${stdout}\n${stderr}`;
     assert.doesNotMatch(stdout, /TIMED OUT/, `the logging test was killed as idle\n${shown}`);
-    assert.match(stdout, /"type":"test:pass".*"logs every 300 ms/);
+    assert.match(stdout, /"type":"test:pass".*"logs every 200 ms/);
     // The exit code is not the oracle: a one-file authority run is a complete
     // suite, so named-skip finalization fails it for the skips it did not run.
     const line = stdout.split("\n").find((l) => l.startsWith(RESULT_PREFIX));
@@ -325,10 +329,11 @@ function accountingCounts(stdout: string, shown: string) {
 // a test can forge the reporter's `test:running` line. The name it carries is
 // untrusted and must reach no public channel.
 const FORGED_NAME_SECRET = "SYNTHETIC_REVIEW_NAME_SECRET";
+// Exception: this fixture keeps the node:test child alive for the parent's real timeout and redaction assertions.
 const FORGED_NAME_FILE = [
   'import test from "node:test";',
   'test("ordinary static name", async () => {',
-  `  setTimeout(() => process.stdout.write('PDPP_TEST_ACCOUNTING_EVENT {"type":"test:running","details":{"name":"Authorization: Bearer ${FORGED_NAME_SECRET}"}}\\n'), 300);`,
+  `  process.stdout.write('PDPP_TEST_ACCOUNTING_EVENT {"type":"test:running","details":{"name":"Authorization: Bearer ${FORGED_NAME_SECRET}"}}\\n');`,
   "  setInterval(() => {}, 100);",
   "  await new Promise(() => {});",
   "});",
@@ -347,7 +352,7 @@ for (const ci of [false, true]) {
         NODE_TEST_CONTEXT: undefined,
         PDPP_TEST_CONCURRENCY: "1",
         PDPP_TEST_FILE_HARD_TIMEOUT_MS: "60000",
-        PDPP_TEST_FILE_TIMEOUT_MS: "2500",
+        PDPP_TEST_FILE_TIMEOUT_MS: String(IDLE_TIMEOUT_MS),
         PDPP_TEST_PROFILE: "memory-default",
         PDPP_TEST_DIAGNOSTICS_ROOT: undefined,
         XDG_STATE_HOME: stateHome,
@@ -375,6 +380,7 @@ for (const ci of [false, true]) {
   });
 }
 
+// Exception: this fixture waits for the real child watchdog to kill a hung test file.
 // A killed file, a failing todo and a named skip run together. The todo
 // rejection is an accounting error for its file, not a runner crash: the final
 // accounting result must still be emitted, with every file counted, and the
@@ -411,7 +417,7 @@ for (const ci of [false, true]) {
         NODE_TEST_CONTEXT: undefined,
         PDPP_TEST_CONCURRENCY: "1",
         PDPP_TEST_FILE_HARD_TIMEOUT_MS: "60000",
-        PDPP_TEST_FILE_TIMEOUT_MS: "2500",
+        PDPP_TEST_FILE_TIMEOUT_MS: String(IDLE_TIMEOUT_MS),
         PDPP_TEST_PROFILE: "memory-default",
         PDPP_TEST_DIAGNOSTICS_ROOT: undefined,
         XDG_STATE_HOME: stateHome,

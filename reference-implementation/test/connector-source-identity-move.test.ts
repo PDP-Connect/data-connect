@@ -922,7 +922,7 @@ test("PostgreSQL: uninstall can overlap the migration's final scan", { skip: con
 test("PostgreSQL: activation repair completes while a connector table lock is held", { skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset", timeout: 10000 }, async () => {
   assert.ok(configuredPostgresTestUrl);
   await withTemporaryPostgresDatabase({ closeConnections: closePostgresStorage, connectionString: configuredPostgresTestUrl,
-    databaseName: `pdpp_test_identity_move_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}`, templateName: null }, async (databaseUrl) => {
+    databaseName: `pdpp_test_identity_move_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}` }, async (databaseUrl) => {
     initDb(":memory:");
     try {
       await initPostgresStorage({ backend: "postgres", databaseUrl });

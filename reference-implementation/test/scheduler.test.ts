@@ -20,11 +20,11 @@ const TOP_LEVEL_REGEX_17 = /not scheduled \(gave_up/;
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
 import http from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { Writable } from "node:stream";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -63,6 +63,145 @@ function capturingLogger(lines: string[]): CapturingLogger {
     },
   });
   return loadedPino({ level: "debug" }, destination);
+}
+
+class SignaledArray<T> extends Array<T> {
+  private readonly listeners = new Set<() => void>();
+
+  static override get [Symbol.species](): ArrayConstructor {
+    return Array;
+  }
+
+  override push(...items: T[]): number {
+    const length = super.push(...items);
+    for (const listener of [...this.listeners]) listener();
+    return length;
+  }
+
+  waitForState(predicate: () => boolean, message: string, timeoutMs = 5_000): Promise<void> {
+    if (predicate()) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      const finish = (error?: Error) => {
+        clearTimeout(timer);
+        this.listeners.delete(check);
+        if (error) reject(error);
+        else resolve();
+      };
+      const check = () => {
+        if (predicate()) finish();
+      };
+      const timer = setTimeout(
+        () => finish(new Error(`${message} was not observed within ${timeoutMs}ms`)),
+        timeoutMs
+      );
+      this.listeners.add(check);
+      check();
+    });
+  }
+}
+
+function createManualIntervals() {
+  interface ManualInterval {
+    active: boolean;
+    callback: (...args: unknown[]) => void;
+  }
+  const intervals: ManualInterval[] = [];
+  let settledTicks = 0;
+  let currentTime = Date.now();
+  const waiters = new Set<{ resolve: () => void; target: number }>();
+  const waitForSettledTicks = (target: number, message: string): Promise<void> => {
+    if (settledTicks >= target) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      const finish = (error?: Error) => {
+        clearTimeout(timer);
+        waiters.delete(waiter);
+        if (error) reject(error);
+        else resolve();
+      };
+      const waiter = {
+        resolve: () => finish(),
+        target,
+      };
+      const timer = setTimeout(() => finish(new Error(`${message} was not observed within 5_000ms`)), 5_000);
+      waiters.add(waiter);
+    });
+  };
+  const setInterval = ((callback: (...args: unknown[]) => void) => {
+    const interval = { active: true, callback };
+    intervals.push(interval);
+    return interval as unknown as ReturnType<typeof globalThis.setInterval>;
+  }) as typeof globalThis.setInterval;
+  const clearInterval = ((timer: ReturnType<typeof globalThis.setInterval>) => {
+    (timer as unknown as ManualInterval).active = false;
+  }) as typeof globalThis.clearInterval;
+  return {
+    clearInterval,
+    onDispatchSettled() {
+      settledTicks += 1;
+      for (const waiter of [...waiters]) {
+        if (settledTicks >= waiter.target) waiter.resolve();
+      }
+    },
+    async tick() {
+      const callbacks = intervals.filter((interval) => interval.active).map((interval) => interval.callback);
+      if (callbacks.length === 0) throw new Error("scheduler has no active interval to tick");
+      const target = settledTicks + callbacks.length;
+      for (const callback of callbacks) callback();
+      await waitForSettledTicks(target, "scheduler interval dispatch");
+    },
+    async waitForInitialDispatch() {
+      await waitForSettledTicks(1, "scheduler startup dispatch");
+    },
+    scheduledCount() {
+      return intervals.length;
+    },
+    advance(ms: number) {
+      currentTime = Math.max(currentTime, Date.now()) + ms;
+    },
+    now() {
+      return currentTime;
+    },
+    setInterval,
+  };
+}
+
+function createManualWatchdogTimers() {
+  const timers: { active: boolean; deadline: number; callback: () => void }[] = [];
+  let now = 0;
+  return {
+    watchdogTimers: {
+      setTimeout(callback: () => void, ms: number) {
+        const timer = { active: true, deadline: now + ms, callback };
+        timers.push(timer);
+        return () => {
+          timer.active = false;
+        };
+      },
+    },
+    fire() {
+      const timer = [...timers].reverse().find((entry) => entry.active);
+      if (!timer) throw new Error("scheduler attempt watchdog has no active deadline to fire");
+      timer.active = false;
+      timer.callback();
+    },
+    advance(ms: number) {
+      now += ms;
+      for (;;) {
+        const timer = timers.find((entry) => entry.active && entry.deadline <= now);
+        if (!timer) return;
+        timer.active = false;
+        timer.callback();
+      }
+    },
+  };
+}
+
+function createSignal() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
 }
 
 function readServerSchedulerFixtureManifest(): Record<string, unknown> & {
@@ -140,6 +279,7 @@ async function closeServer(server: ClosableServer): Promise<void> {
       });
     });
 
+  // A closed child socket can delay Node's close callback; resolve after a bounded cleanup window.
   await Promise.allSettled([closeWithTimeout(server.asServer), closeWithTimeout(server.rsServer)]);
 }
 
@@ -188,7 +328,6 @@ const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
 rl.on('line', (line) => {
   const msg = JSON.parse(line);
   if (msg.type !== 'START') return;
-  setInterval(() => {}, 1000);
 });
 `,
     "utf8"
@@ -216,7 +355,6 @@ process.on('SIGTERM', () => {
 rl.on('line', (line) => {
   const msg = JSON.parse(line);
   if (msg.type !== 'START') return;
-  setInterval(() => {}, 1000);
 });
 `,
     "utf8"
@@ -224,7 +362,7 @@ rl.on('line', (line) => {
   return connectorPath;
 }
 
-function writeSlowProgressConnector(tmpDir: string, name = "slow-progress-connector.mjs"): string {
+function writeProgressConnector(tmpDir: string, name = "progress-connector.mjs"): string {
   const connectorPath = join(tmpDir, name);
   writeFileSync(
     connectorPath,
@@ -233,29 +371,31 @@ import { createInterface } from 'node:readline';
 
 const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
 
+let count = 0;
+const emitProgress = () => {
+  count += 1;
+  process.stdout.write(JSON.stringify({
+    type: 'PROGRESS',
+    message: 'still working',
+    stream: 'items',
+    count
+  }) + '\\n', () => {
+    if (count >= 10) {
+      process.stdout.write(JSON.stringify({
+        type: 'DONE',
+        status: 'succeeded',
+        records_emitted: 0
+      }) + '\\n', () => process.exit(0));
+    } else {
+      setImmediate(emitProgress);
+    }
+  });
+};
+
 rl.on('line', (line) => {
   const msg = JSON.parse(line);
   if (msg.type !== 'START') return;
-  let count = 0;
-  const timer = setInterval(() => {
-    count += 1;
-    process.stdout.write(JSON.stringify({
-      type: 'PROGRESS',
-      message: 'still working',
-      stream: 'items',
-      count
-    }) + '\\n');
-    if (count >= 10) {
-      clearInterval(timer);
-      setTimeout(() => {
-        process.stdout.write(JSON.stringify({
-          type: 'DONE',
-          status: 'succeeded',
-          records_emitted: 0
-        }) + '\\n', () => process.exit(0));
-      }, 40);
-    }
-  }, 250);
+  setImmediate(emitProgress);
 });
 `,
     "utf8"
@@ -271,6 +411,29 @@ function readAttempts(path: string): string[] {
   }
 }
 
+function waitForAttempt(path: string, count: number, timeoutMs = 5000): Promise<void> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    // biome-ignore lint/style/useConst: assigned after finish is defined; finish closes it for cleanup.
+    let watcher: ReturnType<typeof watch> | undefined;
+    const finish = (error?: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      watcher?.close();
+      if (error) reject(error);
+      else resolve();
+    };
+    // A bound fails a missing child-process file event; successful runs wait for the filesystem notification.
+    const timer = setTimeout(() => finish(new Error(`no ${count}th scheduler attempt in ${timeoutMs}ms`)), timeoutMs);
+    watcher = watch(dirname(path), (_event, filename) => {
+      if ((filename === null || filename.toString() === basename(path)) && readAttempts(path).length >= count) finish();
+    });
+    watcher.on("error", (error) => finish(error));
+    if (readAttempts(path).length >= count) finish();
+  });
+}
+
 interface TimelineEvent {
   data?: { reason?: string } | null;
   event_type: string;
@@ -282,22 +445,31 @@ interface TimelineBody {
   [key: string]: unknown;
 }
 
-async function waitForRunTerminalEvent(asUrl: string, runId: string, timeoutMs = 5000): Promise<TimelineBody> {
-  const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
-    // biome-ignore lint/performance/noAwaitInLoops: ordered test setup is intentionally sequential
-    const { body } = await fetchJson(`${asUrl}/_ref/runs/${encodeURIComponent(runId)}/timeline`);
-    const timeline = body as TimelineBody;
-    if (
-      timeline.data?.some((event) =>
-        ["run.completed", "run.failed", "run.cancelled", "run.abandoned"].includes(event.event_type)
-      )
-    ) {
-      return timeline;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 25));
+function waitForSignal(signal: Promise<unknown>, message: string, timeoutMs = 5_000): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  return Promise.race([
+    signal.then(() => undefined),
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`${message} was not observed within ${timeoutMs}ms`)), timeoutMs);
+    }),
+  ]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
+async function readRunTerminalEvent(asUrl: string, runId: string): Promise<TimelineBody> {
+  const { body } = await fetchJson(`${asUrl}/_ref/runs/${encodeURIComponent(runId)}/timeline`, {
+    signal: AbortSignal.timeout(5_000),
+  });
+  const timeline = body as TimelineBody;
+  if (
+    timeline.data?.some((event) =>
+      ["run.completed", "run.failed", "run.cancelled", "run.abandoned"].includes(event.event_type)
+    )
+  ) {
+    return timeline;
   }
-  throw new Error(`Timed out waiting for terminal event for ${runId}`);
+  throw new Error(`run ${runId} completion signal arrived without a terminal timeline event`);
 }
 
 function addressPort(server: http.Server): number {
@@ -350,30 +522,6 @@ async function issueOwnerToken(asUrl: string, subjectId = "owner_local"): Promis
   const token = tokenBody as { access_token: string };
 
   return token.access_token;
-}
-
-async function waitFor(condition: () => boolean, timeoutMs = 5000): Promise<void> {
-  const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
-    if (condition()) {
-      return;
-    }
-    // biome-ignore lint/performance/noAwaitInLoops: ordered test polling is intentionally sequential
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-  throw new Error("Timed out waiting for scheduler run to complete");
-}
-
-async function waitForAsync(condition: () => Promise<boolean>, timeoutMs = 5000): Promise<void> {
-  const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
-    // biome-ignore lint/performance/noAwaitInLoops: ordered test setup is intentionally sequential
-    if (await condition()) {
-      return;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-  throw new Error("Timed out waiting for scheduler run to complete");
 }
 
 interface KnownGap {
@@ -471,11 +619,12 @@ test("server-owned scheduler starts persisted enabled schedules after startup", 
   const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-server-scheduler-enabled-"));
   const dbPath = join(tmpDir, "pdpp.sqlite");
   const { attemptsPath, connectorPath } = writeLoggingConnector(tmpDir);
+  const logLines = new SignaledArray<string>();
   // biome-ignore lint/suspicious/noEvolvingTypes: test fixture inference is intentionally widened
   let server = null;
 
   try {
-    server = await startServer({ asPort: 0, dbPath, quiet: true, rsPort: 0 });
+    server = await startServer({ asPort: 0, dbPath, logger: capturingLogger(logLines), quiet: true, rsPort: 0 });
     const asUrl = `http://localhost:${server.asPort}`;
     const registerResp = await fetchJson(`${asUrl}/connectors`, {
       body: JSON.stringify(spotifyManifest),
@@ -515,16 +664,22 @@ test("server-owned scheduler starts persisted enabled schedules after startup", 
       connectionScopedRunEnvResolver: resolveCredentialFreeFixtureRunEnv,
       connectorPathResolver: () => connectorPath,
       dbPath,
+      logger: capturingLogger(logLines),
       quiet: true,
       rsPort: 0,
     });
 
-    await waitFor(() => readAttempts(attemptsPath).length === 1, 5000);
+    await waitForAttempt(attemptsPath, 1);
     const schedulerStore = getDefaultSchedulerStore();
-    await waitForAsync(async () => {
-      const history = await schedulerStore.listRunHistory(20);
-      return history.some((run) => run.status === "succeeded" && run.connectorInstanceId === serverOwnedCanonicalKey);
-    }, 5000);
+    // The server logs completion after the scheduler persists its history row.
+    await logLines.waitForState(
+      () => logLines.some((line) => line.includes("scheduled connector run completed")),
+      "server scheduler completion"
+    );
+    const history = await schedulerStore.listRunHistory(20);
+    if (!history.some((run) => run.status === "succeeded" && run.connectorInstanceId === serverOwnedCanonicalKey)) {
+      throw new Error("completed scheduled run did not persist a successful scheduler history row");
+    }
   } finally {
     if (server) {
       await closeServer(server);
@@ -585,7 +740,7 @@ test("server scheduler refuses a persisted local-device schedule during admissio
     closeDb();
     server = null;
 
-    const logLines: string[] = [];
+    const logLines = new SignaledArray<string>();
     server = await startServer({
       asPort: 0,
       autoEnrollEligibleSchedules: false,
@@ -601,7 +756,10 @@ test("server scheduler refuses a persisted local-device schedule during admissio
     // the executor, and runs asynchronously after listen. Wait for the
     // hydration refusal itself, so the negative assertions below cannot pass
     // merely because the scheduler has not looked at the schedule yet.
-    await waitFor(() => logLines.some((line) => line.includes("local_device_control_unsupported")), 5000);
+    await logLines.waitForState(
+      () => logLines.some((line) => line.includes("local_device_control_unsupported")),
+      "persisted local-device schedule admission refusal"
+    );
     const schedulerStore = getDefaultSchedulerStore();
     assert.equal(readAttempts(attemptsPath).length, 0, "admission refuses before connector spawn");
     assert.deepEqual(await schedulerStore.listRunHistory(20), [], "admission refuses before creating a run to retry");
@@ -623,6 +781,7 @@ test("server scheduler refuses a persisted local-device schedule during admissio
 test("scheduler enforces automation policy before starting an unsafe automatic run", async () => {
   const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-scheduler-automation-policy-"));
   const { attemptsPath, connectorPath } = writeLoggingConnector(tmpDir);
+  const completedRuns = new SignaledArray<RunRecord>();
   const scheduler = createScheduler({
     admitRunConnection: fakeAdmitRunConnection(),
     connectors: [
@@ -641,12 +800,13 @@ test("scheduler enforces automation policy before starting an unsafe automatic r
       },
     ],
     onInteraction: cancelledInteractionResponse,
+    onRunComplete: (record) => completedRuns.push(record),
     rsUrl: "http://localhost.invalid",
   });
 
   try {
     scheduler.start();
-    await waitFor(() => scheduler.getHistory().length >= 1, 5000);
+    await completedRuns.waitForState(() => scheduler.getHistory().length >= 1, "unsafe automatic run policy skip");
     scheduler.stop();
     assert.deepEqual(readAttempts(attemptsPath), []);
     const [record] = scheduler.getHistory();
@@ -664,6 +824,23 @@ test("server-owned scheduler refreshes after schedule route mutations", async ()
   const spotifyManifest = readServerSchedulerFixtureManifest();
   const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-server-scheduler-route-refresh-"));
   const { attemptsPath, connectorPath } = writeLoggingConnector(tmpDir);
+  interface FakeInterval {
+    active: boolean;
+    callback: (...args: unknown[]) => void;
+  }
+  const intervals: FakeInterval[] = [];
+  const activeIntervals = new Set<FakeInterval>();
+  const schedulerSetInterval = ((callback: (...args: unknown[]) => void) => {
+    const interval = { active: true, callback };
+    intervals.push(interval);
+    activeIntervals.add(interval);
+    return interval as unknown as ReturnType<typeof globalThis.setInterval>;
+  }) as typeof globalThis.setInterval;
+  const schedulerClearInterval = ((timer: ReturnType<typeof globalThis.setInterval>) => {
+    const interval = timer as unknown as FakeInterval;
+    interval.active = false;
+    activeIntervals.delete(interval);
+  }) as typeof globalThis.clearInterval;
   const server = await startServer({
     asPort: 0,
     connectionScopedRunEnvResolver: resolveCredentialFreeFixtureRunEnv,
@@ -671,6 +848,8 @@ test("server-owned scheduler refreshes after schedule route mutations", async ()
     dbPath: ":memory:",
     quiet: true,
     rsPort: 0,
+    schedulerSetInterval,
+    schedulerClearInterval,
   });
   const asUrl = `http://localhost:${server.asPort}`;
 
@@ -689,6 +868,7 @@ test("server-owned scheduler refreshes after schedule route mutations", async ()
     // that assertion held whether or not pause refreshed anything — it was
     // vacuous. `minimum_interval_seconds: 1` in the fixture manifest permits
     // this, and `setInterval` arms at `min(intervalMs, 60_000)`.
+    const attemptStarted = waitForAttempt(attemptsPath, 1);
     const putResp = await fetch(
       `${asUrl}/_ref/connectors/${encodeURIComponent(spotifyManifest.connector_id)}/schedule`,
       {
@@ -698,13 +878,8 @@ test("server-owned scheduler refreshes after schedule route mutations", async ()
       }
     );
     assert.equal(putResp.status, 200);
-    // The route awaits `onScheduleMutation` -> `schedulerManager.refresh()`, so
-    // by the time it answers, the rebuilt scheduler has already fired its
-    // startup tick. Dispatch then crosses a connector SUBPROCESS boundary, so
-    // the attempt lands asynchronously and must be converged on rather than
-    // read straight out. This is a convergence wait on a spawn, not a race
-    // against a deadline: it settles in one 25ms poll locally.
-    await waitFor(() => readAttempts(attemptsPath).length === 1, 5000);
+    // The route starts the scheduler's immediate first tick; observe the child write before pausing it.
+    await attemptStarted;
 
     const pauseResp = await fetch(
       `${asUrl}/_ref/connectors/${encodeURIComponent(spotifyManifest.connector_id)}/schedule/pause`,
@@ -719,25 +894,17 @@ test("server-owned scheduler refreshes after schedule route mutations", async ()
     // perform that rebuild itself and mask a route that had stopped doing it —
     // the assertion would then pass for the wrong reason.
 
-    // The negative still needs an observation window, but it is now a window in
-    // which a surviving scheduler would DEMONSTRABLY have acted: the schedule's
-    // 1s interval fits 2.5 times into it, so a scheduler that outlived the pause
-    // gets two full chances to append a second attempt. That is what makes this
-    // assertion discriminating rather than vacuous; verified by disabling the
-    // pause route's refresh, which fails this loop ~1.5s in.
-    //
-    // Sampling throughout, rather than once at the end, also reports the
-    // violation at the tick that caused it instead of after the fact.
+    // The pause route must cancel the live interval. Drive the captured timer
+    // callback directly to check the stale callback is inert after refresh.
+    if (activeIntervals.size !== 0) throw new Error("pause route left a scheduler interval active");
     const PAUSE_OBSERVATION_SAMPLES = 25;
-    const PAUSE_OBSERVATION_SAMPLE_MS = 100;
     for (let sample = 0; sample < PAUSE_OBSERVATION_SAMPLES; sample += 1) {
+      for (const interval of intervals) interval.callback();
       assert.equal(
         readAttempts(attemptsPath).length,
         1,
         `paused route mutation should stop the live scheduler (sample ${sample})`
       );
-      // biome-ignore lint/performance/noAwaitInLoops: sequential sampling of a negative is the point
-      await new Promise((resolve) => setTimeout(resolve, PAUSE_OBSERVATION_SAMPLE_MS));
     }
     assert.equal(readAttempts(attemptsPath).length, 1, "paused route mutation should stop the live scheduler (final)");
   } finally {
@@ -775,14 +942,18 @@ test("server-owned scheduler ignores paused and deleted persisted schedules", as
     closeDb();
     server = null;
 
+    let pausedScheduleResolved = false;
     server = await startServer({
       asPort: 0,
-      connectorPathResolver: () => connectorPath,
+      connectorPathResolver: () => {
+        pausedScheduleResolved = true;
+        return connectorPath;
+      },
       dbPath,
       quiet: true,
       rsPort: 0,
     });
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    if (pausedScheduleResolved) throw new Error("paused schedule was admitted during startup");
     assert.equal(readAttempts(attemptsPath).length, 0, "paused schedule should not run after startup");
 
     await closeServer(server);
@@ -793,14 +964,18 @@ test("server-owned scheduler ignores paused and deleted persisted schedules", as
     closeDb();
     server = null;
 
+    let deletedScheduleResolved = false;
     server = await startServer({
       asPort: 0,
-      connectorPathResolver: () => connectorPath,
+      connectorPathResolver: () => {
+        deletedScheduleResolved = true;
+        return connectorPath;
+      },
       dbPath,
       quiet: true,
       rsPort: 0,
     });
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    if (deletedScheduleResolved) throw new Error("deleted schedule was admitted during startup");
     assert.equal(readAttempts(attemptsPath).length, 0, "deleted schedule should not run after startup");
   } finally {
     if (server) {
@@ -834,6 +1009,7 @@ test("autonomous scheduler canonicalizes a legacy URL-shaped schedule connector_
   const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-scheduler-legacy-canonical-"));
   const dbPath = join(tmpDir, "pdpp.sqlite");
   const { attemptsPath, connectorPath } = writeLoggingConnector(tmpDir);
+  const logLines = new SignaledArray<string>();
   // biome-ignore lint/suspicious/noEvolvingTypes: test fixture inference is intentionally widened
   let server = null;
 
@@ -841,6 +1017,7 @@ test("autonomous scheduler canonicalizes a legacy URL-shaped schedule connector_
     server = await startServer({
       asPort: 0,
       dbPath,
+      logger: capturingLogger(logLines),
       quiet: true,
       rsPort: 0,
     });
@@ -895,27 +1072,24 @@ test("autonomous scheduler canonicalizes a legacy URL-shaped schedule connector_
       connectionScopedRunEnvResolver: resolveCredentialFreeFixtureRunEnv,
       connectorPathResolver: () => connectorPath,
       dbPath,
+      logger: capturingLogger(logLines),
       quiet: true,
       rsPort: 0,
     });
     const store = getDefaultSchedulerStore();
 
-    await waitForAsync(async () => {
-      const history = await store.listRunHistory(50);
-      return readAttempts(attemptsPath).length >= 1 || history.length >= 1;
-    }, 8000);
+    await waitForAttempt(attemptsPath, 1, 8_000);
     assert.ok(
       readAttempts(attemptsPath).length >= 1,
       `expected scheduled connector attempt; history=${JSON.stringify(await store.listRunHistory(50))}`
     );
-    // The run record is appended to history asynchronously after the run
-    // completes; poll the durable store (SQLite listRunHistory is synchronous)
-    // until the row lands so the assertion sees the persisted identity.
-    let history: readonly SchedulerRunHistoryRecord[] = [];
-    await waitForAsync(async () => {
-      history = await store.listRunHistory(50);
-      return history.length >= 1;
-    }, 8000);
+    await logLines.waitForState(
+      () => logLines.some((line) => line.includes("scheduled connector run completed")),
+      "server scheduler completion",
+      8_000
+    );
+    // The server logs completion after the scheduler persists its history row.
+    const history: readonly SchedulerRunHistoryRecord[] = await store.listRunHistory(50);
 
     const record = history.find((entry) => entry.status === "succeeded") ?? history[0];
     assert.ok(record, "expected a persisted run-history record from the scheduled run");
@@ -957,7 +1131,7 @@ test("scheduler history records checkpoint summaries from runConnector results",
   const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
-  const completedRuns: RunRecord[] = [];
+  const completedRuns = new SignaledArray<RunRecord>();
   const stateStore = new Map<string, unknown>();
 
   try {
@@ -995,7 +1169,7 @@ test("scheduler history records checkpoint summaries from runConnector results",
     });
 
     scheduler.start();
-    await waitFor(() => completedRuns.length === 1);
+    await completedRuns.waitForState(() => completedRuns.length === 1, "scheduler run completion", 5_000);
     scheduler.stop();
 
     const [record] = completedRuns;
@@ -1051,7 +1225,8 @@ test("scheduler hydrates persisted history without bypassing a fresh persisted l
   const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
-  const completedRuns: RunRecord[] = [];
+  const completedRuns = new SignaledArray<RunRecord>();
+  const intervals = createManualIntervals();
   const appendedHistory: SchedulerRunHistoryRecord[] = [];
   interface LastRunUpsert {
     connectorId: string;
@@ -1103,6 +1278,7 @@ test("scheduler hydrates persisted history without bypassing a fresh persisted l
         },
       ],
       getState: async () => null,
+      ...intervals,
       onInteraction: async (interaction: unknown) => cancelledInteractionResponse(interaction),
       onRunComplete: (record) => completedRuns.push(record),
       rsUrl,
@@ -1133,8 +1309,7 @@ test("scheduler hydrates persisted history without bypassing a fresh persisted l
     });
 
     scheduler.start();
-    await waitFor(() => scheduler.getHistory().length >= 1, 8000);
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    await intervals.waitForInitialDispatch();
     scheduler.stop();
 
     const [hydratedHistoryRecord] = scheduler.getHistory();
@@ -1163,7 +1338,9 @@ test("scheduler direct runs timeout, terminal, and clear durable active-run rows
   const rsUrl = `http://localhost:${server.rsPort}`;
   const activeRuns = new Map<string, ActiveRunRecord>();
   const appendedHistory: SchedulerRunHistoryRecord[] = [];
-  const completedRuns: RunRecord[] = [];
+  const completedRuns = new SignaledArray<RunRecord>();
+  const watchdog = createManualWatchdogTimers();
+  const childSpawned = createSignal();
 
   try {
     const ownerToken = await issueOwnerToken(asUrl, "scheduler_timeout_user");
@@ -1184,6 +1361,7 @@ test("scheduler direct runs timeout, terminal, and clear durable active-run rows
       getState: async () => null,
       maxRunWallClockMs: 100,
       onInteraction: async (interaction: unknown) => cancelledInteractionResponse(interaction),
+      onConnectorSpawnedForTest: () => childSpawned.resolve(),
       // biome-ignore lint/suspicious/noShadow: fixture terminology mirrors the protocol field name
       onRunComplete: (record) => completedRuns.push(record),
       rsUrl,
@@ -1216,11 +1394,16 @@ test("scheduler direct runs timeout, terminal, and clear durable active-run rows
       },
       // biome-ignore lint/suspicious/noEmptyBlockStatements: skipped test callback is intentionally empty
       setState: async () => {},
+      watchdogTimers: watchdog.watchdogTimers,
     });
 
     scheduler.start();
-    // biome-ignore lint/suspicious/noShadow: fixture terminology mirrors the protocol field name
-    await waitFor(() => scheduler.getHistory().some((record) => record.terminalReason === "run_timed_out"), 5000);
+    await waitForSignal(childSpawned.promise, `connector child for ${manifest.connector_id} spawn`);
+    watchdog.fire();
+    await completedRuns.waitForState(
+      () => completedRuns.some((record) => record.terminalReason === "run_timed_out"),
+      `run ${manifest.connector_id} watchdog timeout`
+    );
     scheduler.stop();
 
     const [record] = scheduler.getHistory().filter((entry) => entry.terminalReason === "run_timed_out");
@@ -1233,7 +1416,7 @@ test("scheduler direct runs timeout, terminal, and clear durable active-run rows
     assert.equal(completedRuns.at(-1)?.terminalReason, "run_timed_out");
     assert.equal(appendedHistory.at(-1)?.terminalReason, "run_timed_out");
 
-    const timeline = await waitForRunTerminalEvent(asUrl, record.runId);
+    const timeline = await readRunTerminalEvent(asUrl, record.runId);
     const failed = timeline.data.find((event) => event.event_type === "run.failed");
     assert.equal(failed?.data?.reason, "run_timed_out");
   } finally {
@@ -1255,6 +1438,9 @@ test("scheduler timeout beats connector DONE emitted during shutdown", async () 
   const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
+  const completedRuns = new SignaledArray<RunRecord>();
+  const watchdog = createManualWatchdogTimers();
+  const childSpawned = createSignal();
 
   try {
     const ownerToken = await issueOwnerToken(asUrl, "scheduler_timeout_done_user");
@@ -1275,14 +1461,21 @@ test("scheduler timeout beats connector DONE emitted during shutdown", async () 
       getState: async () => null,
       maxRunWallClockMs: 100,
       onInteraction: async (interaction: unknown) => cancelledInteractionResponse(interaction),
+      onConnectorSpawnedForTest: () => childSpawned.resolve(),
+      onRunComplete: (record) => completedRuns.push(record),
       rsUrl,
+      watchdogTimers: watchdog.watchdogTimers,
       // biome-ignore lint/suspicious/noEmptyBlockStatements: skipped test callback is intentionally empty
       setState: async () => {},
     });
 
     scheduler.start();
-    // biome-ignore lint/suspicious/noShadow: fixture terminology mirrors the protocol field name
-    await waitFor(() => scheduler.getHistory().some((record) => record.terminalReason === "run_timed_out"), 5000);
+    await waitForSignal(childSpawned.promise, `connector child for ${manifest.connector_id} spawn`);
+    watchdog.fire();
+    await completedRuns.waitForState(
+      () => completedRuns.some((record) => record.terminalReason === "run_timed_out"),
+      `run ${manifest.connector_id} watchdog timeout`
+    );
     scheduler.stop();
 
     const [record] = scheduler.getHistory().filter((entry) => entry.terminalReason === "run_timed_out");
@@ -1291,7 +1484,7 @@ test("scheduler timeout beats connector DONE emitted during shutdown", async () 
     assert.equal(record.failureReason, "run_timed_out");
     assert.ok(record.runId, "timed-out record preserves run_id");
 
-    const timeline = await waitForRunTerminalEvent(asUrl, record.runId);
+    const timeline = await readRunTerminalEvent(asUrl, record.runId);
     assert.equal(
       timeline.data.some((event) => event.event_type === "run.completed"),
       false
@@ -1313,10 +1506,12 @@ test("scheduler progress watchdog allows long direct runs that keep reporting pr
     version: "1.0.0",
   };
   const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-scheduler-progress-watchdog-"));
-  const connectorPath = writeSlowProgressConnector(tmpDir);
+  const connectorPath = writeProgressConnector(tmpDir);
+  const watchdog = createManualWatchdogTimers();
   const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
+  const completedRuns = new SignaledArray<RunRecord>();
   let scheduler: ReturnType<typeof createScheduler> | null = null;
 
   try {
@@ -1337,16 +1532,21 @@ test("scheduler progress watchdog allows long direct runs that keep reporting pr
       ],
       getState: async () => null,
       maxRunWallClockMs: 2000,
+      onProgressForTest: () => watchdog.advance(1500),
       onInteraction: async (interaction: unknown) => cancelledInteractionResponse(interaction),
+      onRunComplete: (record) => completedRuns.push(record),
       rsUrl,
       // biome-ignore lint/suspicious/noEmptyBlockStatements: skipped test callback is intentionally empty
       setState: async () => {},
+      watchdogTimers: watchdog.watchdogTimers,
     });
     scheduler = activeScheduler;
 
     activeScheduler.start();
-    // biome-ignore lint/suspicious/noShadow: fixture terminology mirrors the protocol field name
-    await waitFor(() => activeScheduler.getHistory().some((record) => record.status === "succeeded"), 5000);
+    await completedRuns.waitForState(
+      () => completedRuns.some((record) => record.status === "succeeded"),
+      `run ${manifest.connector_id} progress-watchdog completion`
+    );
     activeScheduler.stop();
 
     const [record] = activeScheduler.getHistory().filter((entry) => entry.connectorId === manifest.connector_id);
@@ -1360,7 +1560,7 @@ test("scheduler progress watchdog allows long direct runs that keep reporting pr
     );
 
     assert.ok(record.runId, "expected run to have a run_id");
-    const timeline = await waitForRunTerminalEvent(asUrl, record.runId);
+    const timeline = await readRunTerminalEvent(asUrl, record.runId);
     assert.equal(
       timeline.data.filter((event) => event.event_type === "run.progress_reported").length >= 10,
       true,
@@ -1428,7 +1628,7 @@ rl.on('line', (line) => {
   const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
-  const completedRuns: RunRecord[] = [];
+  const completedRuns = new SignaledArray<RunRecord>();
 
   try {
     const registerResp = await fetchJson(`${asUrl}/connectors`, {
@@ -1463,7 +1663,7 @@ rl.on('line', (line) => {
     });
 
     scheduler.start();
-    await waitFor(() => completedRuns.length === 1);
+    await completedRuns.waitForState(() => completedRuns.length === 1, "scheduler run completion", 5_000);
     scheduler.stop();
 
     const [record] = completedRuns;
@@ -1600,7 +1800,7 @@ rl.on('line', (line) => {
 
   const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
-  const completedRuns: RunRecord[] = [];
+  const completedRuns = new SignaledArray<RunRecord>();
   const committedState: unknown[] = [];
   let stateWriteCount = 0;
   const rsServer = http.createServer(async (req, res) => {
@@ -1672,7 +1872,7 @@ rl.on('line', (line) => {
     });
 
     scheduler.start();
-    await waitFor(() => completedRuns.length === 1);
+    await completedRuns.waitForState(() => completedRuns.length === 1, "scheduler run completion", 5_000);
     scheduler.stop();
 
     const [record] = completedRuns;
@@ -1784,7 +1984,7 @@ rl.on('line', (line) => {
   const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
-  const completedRuns: RunRecord[] = [];
+  const completedRuns = new SignaledArray<RunRecord>();
 
   try {
     const registerResp = await fetchJson(`${asUrl}/connectors`, {
@@ -1825,7 +2025,7 @@ rl.on('line', (line) => {
     });
 
     scheduler.start();
-    await waitFor(() => completedRuns.length === 1);
+    await completedRuns.waitForState(() => completedRuns.length === 1, "scheduler run completion", 5_000);
     scheduler.stop();
 
     const [record] = completedRuns;
@@ -1924,7 +2124,7 @@ rl.on('line', (line) => {
   const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
-  const completedRuns: RunRecord[] = [];
+  const completedRuns = new SignaledArray<RunRecord>();
 
   try {
     const registerResp = await fetchJson(`${asUrl}/connectors`, {
@@ -1959,7 +2159,7 @@ rl.on('line', (line) => {
     });
 
     scheduler.start();
-    await waitFor(() => completedRuns.length === 1);
+    await completedRuns.waitForState(() => completedRuns.length === 1, "scheduler run completion", 5_000);
     scheduler.stop();
 
     const [record] = completedRuns;
@@ -2057,7 +2257,7 @@ rl.on('line', (line) => {
   const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
-  const completedRuns: RunRecord[] = [];
+  const completedRuns = new SignaledArray<RunRecord>();
 
   try {
     const registerResp = await fetchJson(`${asUrl}/connectors`, {
@@ -2092,7 +2292,7 @@ rl.on('line', (line) => {
     });
 
     scheduler.start();
-    await waitFor(() => completedRuns.length === 1);
+    await completedRuns.waitForState(() => completedRuns.length === 1, "scheduler run completion", 5_000);
     scheduler.stop();
 
     const [record] = completedRuns;
@@ -2180,7 +2380,7 @@ rl.on('line', (line) => {
   const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
-  const completedRuns: RunRecord[] = [];
+  const completedRuns = new SignaledArray<RunRecord>();
 
   try {
     const registerResp = await fetchJson(`${asUrl}/connectors`, {
@@ -2215,7 +2415,7 @@ rl.on('line', (line) => {
     });
 
     scheduler.start();
-    await waitFor(() => completedRuns.length === 1);
+    await completedRuns.waitForState(() => completedRuns.length === 1, "scheduler run completion", 5_000);
     scheduler.stop();
 
     const [record] = completedRuns;
@@ -2314,7 +2514,7 @@ rl.on('line', (line) => {
   const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
-  const completedRuns: RunRecord[] = [];
+  const completedRuns = new SignaledArray<RunRecord>();
 
   try {
     const registerResp = await fetchJson(`${asUrl}/connectors`, {
@@ -2349,7 +2549,7 @@ rl.on('line', (line) => {
     });
 
     scheduler.start();
-    await waitFor(() => completedRuns.length === 1);
+    await completedRuns.waitForState(() => completedRuns.length === 1, "scheduler run completion", 5_000);
     scheduler.stop();
 
     const [record] = completedRuns;
@@ -2450,7 +2650,7 @@ rl.on('line', (line) => {
   const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
-  const completedRuns: RunRecord[] = [];
+  const completedRuns = new SignaledArray<RunRecord>();
 
   try {
     const registerResp = await fetchJson(`${asUrl}/connectors`, {
@@ -2489,7 +2689,7 @@ rl.on('line', (line) => {
     });
 
     scheduler.start();
-    await waitFor(() => completedRuns.length === 1, 8000);
+    await completedRuns.waitForState(() => completedRuns.length === 1, "scheduler run completion", 8000);
     scheduler.stop();
 
     const [record] = completedRuns;
@@ -2584,7 +2784,7 @@ rl.on('line', (line) => {
   const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
-  const completedRuns: RunRecord[] = [];
+  const completedRuns = new SignaledArray<RunRecord>();
 
   try {
     const registerResp = await fetchJson(`${asUrl}/connectors`, {
@@ -2623,7 +2823,7 @@ rl.on('line', (line) => {
     });
 
     scheduler.start();
-    await waitFor(() => completedRuns.length === 1, 8000);
+    await completedRuns.waitForState(() => completedRuns.length === 1, "scheduler run completion", 8000);
     scheduler.stop();
 
     const [record] = completedRuns;
@@ -2699,7 +2899,7 @@ rl.on('line', (line) => {
   const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
-  const completedRuns: RunRecord[] = [];
+  const completedRuns = new SignaledArray<RunRecord>();
 
   try {
     const registerResp = await fetchJson(`${asUrl}/connectors`, {
@@ -2734,7 +2934,7 @@ rl.on('line', (line) => {
     });
 
     scheduler.start();
-    await waitFor(() => completedRuns.length === 1);
+    await completedRuns.waitForState(() => completedRuns.length === 1, "scheduler run completion", 5_000);
     scheduler.stop();
 
     const [record] = completedRuns;
@@ -2812,7 +3012,7 @@ rl.on('line', (line) => {
     "utf8"
   );
 
-  const completedRuns: RunRecord[] = [];
+  const completedRuns = new SignaledArray<RunRecord>();
   // biome-ignore lint/suspicious/useAwait: mock preserves the production Promise contract and rejection timing
   const rsServer = http.createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -2859,7 +3059,7 @@ rl.on('line', (line) => {
     });
 
     scheduler.start();
-    await waitFor(() => completedRuns.length === 1);
+    await completedRuns.waitForState(() => completedRuns.length === 1, "scheduler run completion", 5_000);
     scheduler.stop();
 
     const [record] = completedRuns;
@@ -2910,6 +3110,7 @@ rl.on('line', (line) => {
 async function runWithRefusedRunToken(options: {
   acceptedToken: string;
   dispatchLivenessCeilingMs?: number;
+  dispatchLivenessTimers?: { setTimeout: (callback: () => void, ms: number) => () => void };
   maxRetries: number;
   refreshOwnerToken: (ownerSubjectId: string) => Promise<string>;
 }): Promise<{ attempts: number; completedRuns: RunRecord[]; refreshedFor: string[]; tokensSeen: string[] }> {
@@ -2949,7 +3150,7 @@ rl.on('line', (line) => {
 `,
     "utf8"
   );
-  const completedRuns: RunRecord[] = [];
+  const completedRuns = new SignaledArray<RunRecord>();
   const tokensSeen: string[] = [];
   const refreshedFor: string[] = [];
   const rsServer = http.createServer((req, res) => {
@@ -2988,7 +3189,9 @@ rl.on('line', (line) => {
       ...(options.dispatchLivenessCeilingMs === undefined
         ? {}
         : { dispatchLivenessCeilingMs: options.dispatchLivenessCeilingMs }),
+      ...(options.dispatchLivenessTimers ? { dispatchLivenessTimers: options.dispatchLivenessTimers } : {}),
       getState: async () => null,
+      retryBackoffForTest: () => Promise.resolve(),
       onInteraction: async (interaction: unknown) => cancelledInteractionResponse(interaction),
       onRunComplete: (record) => completedRuns.push(record),
       refreshOwnerToken: (ownerSubjectId) => {
@@ -3000,7 +3203,7 @@ rl.on('line', (line) => {
       setState: async () => {},
     });
     scheduler.start();
-    await waitFor(() => completedRuns.length === 1, 15_000);
+    await completedRuns.waitForState(() => completedRuns.length === 1, "owner-token retry run completion", 15_000);
     scheduler.stop();
     const attempts = readFileSync(attemptsPath, "utf8").trim().split("\n").filter(Boolean).length;
     return { attempts, completedRuns, refreshedFor, tokensSeen };
@@ -3075,15 +3278,13 @@ test("scheduler stops at once when the run token cannot be renewed", async () =>
 });
 
 // A renewal that gives no new token ends the retries: sending the token the server just refused would only be refused again.
-for (const [name, refreshOwnerToken, dispatchLivenessCeilingMs] of [
-  ["comes back empty", async () => "", undefined],
-  ["comes back as the token already in use", async () => "stale_owner_token", undefined],
-  ["never settles", () => new Promise<string>(() => undefined), 50],
+for (const [name, refreshOwnerToken] of [
+  ["comes back empty", async () => ""],
+  ["comes back as the token already in use", async () => "stale_owner_token"],
 ] as const) {
   test(`scheduler ends in one attempt and records the failure when the token renewal ${name}`, async () => {
     const { attempts, completedRuns, tokensSeen } = await runWithRefusedRunToken({
       acceptedToken: "fresh_owner_token",
-      ...(dispatchLivenessCeilingMs === undefined ? {} : { dispatchLivenessCeilingMs }),
       maxRetries: 2,
       refreshOwnerToken,
     });
@@ -3095,6 +3296,29 @@ for (const [name, refreshOwnerToken, dispatchLivenessCeilingMs] of [
     assert.deepEqual(tokensSeen, ["stale_owner_token"]);
   });
 }
+
+test("scheduler ends in one attempt and records the failure when the token renewal never settles", async () => {
+  const timers = createManualWatchdogTimers();
+  const { attempts, completedRuns, tokensSeen } = await runWithRefusedRunToken({
+    acceptedToken: "fresh_owner_token",
+    dispatchLivenessCeilingMs: 50,
+    dispatchLivenessTimers: {
+      setTimeout(callback, ms) {
+        const cancel = timers.watchdogTimers.setTimeout(callback, ms);
+        queueMicrotask(timers.fire);
+        return cancel;
+      },
+    },
+    maxRetries: 2,
+    refreshOwnerToken: () => new Promise<string>(() => undefined),
+  });
+  const [record] = completedRuns;
+  assert.ok(record, "expected a completed run record");
+  assert.equal(record.status, "failed");
+  assert.equal(record.terminalReason, "authentication_error");
+  assert.equal(attempts, 1, "no retry without a new token");
+  assert.deepEqual(tokensSeen, ["stale_owner_token"]);
+});
 
 test("scheduler does not retry runtime permission failures from state persistence", async () => {
   const manifest = {
@@ -3157,7 +3381,7 @@ rl.on('line', (line) => {
     "utf8"
   );
 
-  const completedRuns: RunRecord[] = [];
+  const completedRuns = new SignaledArray<RunRecord>();
   // biome-ignore lint/suspicious/useAwait: mock preserves the production Promise contract and rejection timing
   const rsServer = http.createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -3210,7 +3434,7 @@ rl.on('line', (line) => {
     });
 
     scheduler.start();
-    await waitFor(() => completedRuns.length === 1);
+    await completedRuns.waitForState(() => completedRuns.length === 1, "scheduler run completion", 5_000);
     scheduler.stop();
 
     const [record] = completedRuns;
@@ -3312,7 +3536,7 @@ rl.on('line', (line) => {
     "utf8"
   );
 
-  const completedRuns: RunRecord[] = [];
+  const completedRuns = new SignaledArray<RunRecord>();
   // biome-ignore lint/suspicious/useAwait: mock preserves the production Promise contract and rejection timing
   const rsServer = http.createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -3361,7 +3585,7 @@ rl.on('line', (line) => {
     });
 
     scheduler.start();
-    await waitFor(() => completedRuns.length === 1);
+    await completedRuns.waitForState(() => completedRuns.length === 1, "scheduler run completion", 5_000);
     scheduler.stop();
 
     const [record] = completedRuns;
@@ -3468,7 +3692,7 @@ rl.on('line', (line) => {
   );
 
   let ingestAttempts = 0;
-  const completedRuns: RunRecord[] = [];
+  const completedRuns = new SignaledArray<RunRecord>();
   // biome-ignore lint/suspicious/useAwait: mock preserves the production Promise contract and rejection timing
   const rsServer = http.createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -3513,6 +3737,7 @@ rl.on('line', (line) => {
         },
       ],
       getState: async () => null,
+      ingestRetrySleepForTest: () => Promise.resolve(),
       onInteraction: async (interaction: unknown) => cancelledInteractionResponse(interaction),
       // biome-ignore lint/suspicious/noShadow: fixture terminology mirrors the protocol field name
       onRunComplete: (record) => completedRuns.push(record),
@@ -3522,7 +3747,7 @@ rl.on('line', (line) => {
     });
 
     scheduler.start();
-    await waitFor(() => completedRuns.length === 1, 8000);
+    await completedRuns.waitForState(() => completedRuns.length === 1, "scheduler run completion", 8000);
     scheduler.stop();
 
     const [record] = completedRuns;
@@ -3614,7 +3839,7 @@ rl.on('line', (line) => {
   );
 
   let ingestAttempts = 0;
-  const completedRuns: RunRecord[] = [];
+  const completedRuns = new SignaledArray<RunRecord>();
   // biome-ignore lint/suspicious/useAwait: mock preserves the production Promise contract and rejection timing
   const rsServer = http.createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -3653,6 +3878,7 @@ rl.on('line', (line) => {
         },
       ],
       getState: async () => null,
+      ingestRetrySleepForTest: () => Promise.resolve(),
       onInteraction: async (interaction: unknown) => cancelledInteractionResponse(interaction),
       // biome-ignore lint/suspicious/noShadow: fixture terminology mirrors the protocol field name
       onRunComplete: (record) => completedRuns.push(record),
@@ -3662,7 +3888,7 @@ rl.on('line', (line) => {
     });
 
     scheduler.start();
-    await waitFor(() => completedRuns.length === 1, 8000);
+    await completedRuns.waitForState(() => completedRuns.length === 1, "scheduler run completion", 8000);
     scheduler.stop();
 
     const [record] = completedRuns;
@@ -3710,19 +3936,21 @@ import { createInterface } from 'node:readline';
 const attemptsPath = ${JSON.stringify(attemptsPath)};
 const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
 
+process.on('SIGUSR1', () => {
+  process.stdout.write(JSON.stringify({
+    type: 'DONE',
+    status: 'succeeded',
+    records_emitted: 0,
+  }) + '\\n', () => {
+    rl.close();
+    process.exit(0);
+  });
+});
+
 rl.on('line', (line) => {
   const msg = JSON.parse(line);
   if (msg.type !== 'START') return;
   appendFileSync(attemptsPath, 'attempt\\n', 'utf8');
-  setTimeout(() => {
-    process.stdout.write(JSON.stringify({
-      type: 'DONE',
-      status: 'succeeded',
-      records_emitted: 0,
-    }) + '\\n');
-    rl.close();
-    process.exit(0);
-  }, 150);
 });
 `,
     "utf8"
@@ -3731,7 +3959,10 @@ rl.on('line', (line) => {
   const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
-  const completedRuns: RunRecord[] = [];
+  const completedRuns = new SignaledArray<RunRecord>();
+  const intervals = createManualIntervals();
+  const childSpawned = createSignal();
+  let childPid: number | null = null;
 
   try {
     const registerResp = await fetchJson(`${asUrl}/connectors`, {
@@ -3758,16 +3989,29 @@ rl.on('line', (line) => {
       ],
       getState: async () => null,
       onInteraction: async (interaction: unknown) => cancelledInteractionResponse(interaction),
+      onConnectorSpawnedForTest: (pid) => {
+        childPid = pid;
+        childSpawned.resolve();
+      },
       onRunComplete: (record) => completedRuns.push(record),
       rsUrl,
       // biome-ignore lint/suspicious/noEmptyBlockStatements: skipped test callback is intentionally empty
       setState: async () => {},
+      ...intervals,
     });
 
     scheduler.start();
-    await waitFor(() => completedRuns.length === 1, 5000);
+    await waitForSignal(childSpawned.promise, "overlap-test connector child spawn");
+    await waitForAttempt(attemptsPath, 1);
+    await intervals.waitForInitialDispatch();
+    for (let tick = 0; tick < 2; tick += 1) {
+      intervals.advance(50);
+      await intervals.tick();
+    }
+    if (childPid === null) throw new Error("overlap-test connector spawn did not provide a pid");
+    process.kill(childPid, "SIGUSR1");
     scheduler.stop();
-    await new Promise((resolve) => setTimeout(resolve, 125));
+    await completedRuns.waitForState(() => completedRuns.length === 1, "single overlapping-run completion");
 
     const attempts = readFileSync(attemptsPath, "utf8").trim().split("\n").filter(Boolean);
     assert.equal(attempts.length, 1, "scheduler should not start overlapping runs for the same connector");
@@ -3785,7 +4029,6 @@ test("scheduler stop prevents retryable failures from launching another attempt 
   const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-scheduler-stop-retry-"));
   const attemptsPath = join(tmpDir, "attempts.log");
   const connectorPath = join(tmpDir, "retryable-connector.mjs");
-
   writeFileSync(
     connectorPath,
     `
@@ -3815,7 +4058,10 @@ rl.on('line', (line) => {
   const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
-  const completedRuns: RunRecord[] = [];
+  const completedRuns = new SignaledArray<RunRecord>();
+  const retryBackoffStarted = createSignal();
+  const releaseRetryBackoff = createSignal();
+  let scheduler: ReturnType<typeof createScheduler> | undefined;
 
   try {
     const registerResp = await fetchJson(`${asUrl}/connectors`, {
@@ -3826,7 +4072,7 @@ rl.on('line', (line) => {
     assert.equal(registerResp.status, 201);
 
     const ownerToken = await issueOwnerToken(asUrl, "scheduler_stop_retry_user");
-    const scheduler = createScheduler({
+    scheduler = createScheduler({
       admitRunConnection: fakeAdmitRunConnection(),
       connectors: [
         {
@@ -3843,22 +4089,20 @@ rl.on('line', (line) => {
       getState: async () => null,
       onInteraction: async (interaction: unknown) => cancelledInteractionResponse(interaction),
       onRunComplete: (record) => completedRuns.push(record),
+      retryBackoffForTest: async () => {
+        retryBackoffStarted.resolve();
+        await releaseRetryBackoff.promise;
+      },
       rsUrl,
       // biome-ignore lint/suspicious/noEmptyBlockStatements: skipped test callback is intentionally empty
       setState: async () => {},
     });
 
     scheduler.start();
-    await waitFor(() => {
-      try {
-        const attempts = readFileSync(attemptsPath, "utf8").trim().split("\n").filter(Boolean);
-        return attempts.length === 1;
-      } catch {
-        return false;
-      }
-    }, 5000);
+    await waitForSignal(retryBackoffStarted.promise, "first retry backoff after child-reported failure");
     scheduler.stop();
-    await new Promise((resolve) => setTimeout(resolve, 1200));
+    releaseRetryBackoff.resolve();
+    await completedRuns.waitForState(() => completedRuns.length === 1, "stopped retry completion");
 
     const attempts = readFileSync(attemptsPath, "utf8").trim().split("\n").filter(Boolean);
     assert.equal(attempts.length, 1, "scheduler stop should prevent retry backoff from launching a second attempt");
@@ -3877,6 +4121,8 @@ rl.on('line', (line) => {
       retryable: true,
     });
   } finally {
+    releaseRetryBackoff.resolve();
+    scheduler?.stop();
     rmSync(tmpDir, { force: true, recursive: true });
     await closeServer(server);
   }
@@ -3889,7 +4135,9 @@ test("scheduler start is idempotent and does not launch a second immediate run",
   const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
-  const completedRuns: RunRecord[] = [];
+  const completedRuns = new SignaledArray<RunRecord>();
+  const startDecisions: boolean[] = [];
+  const intervals = createManualIntervals();
 
   try {
     const registerResp = await fetchJson(`${asUrl}/connectors`, {
@@ -3921,21 +4169,23 @@ test("scheduler start is idempotent and does not launch a second immediate run",
       getState: async () => null,
       onInteraction: async (interaction: unknown) => cancelledInteractionResponse(interaction),
       onRunComplete: (record) => completedRuns.push(record),
+      onStartDecisionForTest: (alreadyRunning) => startDecisions.push(alreadyRunning),
       rsUrl,
+      setInterval: intervals.setInterval,
+      clearInterval: intervals.clearInterval,
       // biome-ignore lint/suspicious/noEmptyBlockStatements: skipped test callback is intentionally empty
       setState: async () => {},
     });
 
     scheduler.start();
-    await waitFor(() => completedRuns.length === 1, 5000);
+    await completedRuns.waitForState(() => completedRuns.length === 1, "scheduler run completion", 5000);
     scheduler.start();
-    await new Promise((resolve) => setTimeout(resolve, 200));
     scheduler.stop();
 
-    assert.equal(
-      completedRuns.length,
-      1,
-      "calling start twice should not trigger a second immediate run or duplicate schedules"
+    assert.deepEqual(
+      [completedRuns.length, startDecisions, intervals.scheduledCount()],
+      [1, [false, true], 1],
+      "calling start twice should leave the completed run and interval schedule unchanged"
     );
     const [idempotentStartRecord] = completedRuns;
     assert.ok(idempotentStartRecord, "expected a completed run record");
@@ -4004,7 +4254,9 @@ rl.on('line', (line) => {
       "utf8"
     );
 
-    const completedRuns: RunRecord[] = [];
+    const completedRuns = new SignaledArray<RunRecord>();
+    const settledRuns = new SignaledArray<string>();
+    const intervals = createManualIntervals();
     // biome-ignore lint/suspicious/useAwait: mock preserves the production Promise contract and rejection timing
     const rsServer = http.createServer(async (req, res) => {
       const url = new URL(req.url ?? "/", "http://localhost");
@@ -4045,6 +4297,8 @@ rl.on('line', (line) => {
           },
         ],
         getState: async () => null,
+        ...intervals,
+        onRunSettledForTest: (connectorInstanceId) => settledRuns.push(connectorInstanceId),
         onInteraction: async (interaction: unknown) => cancelledInteractionResponse(interaction),
         onRunComplete: (record) => completedRuns.push(record),
         rsUrl: `http://localhost:${rsPort}`,
@@ -4053,7 +4307,16 @@ rl.on('line', (line) => {
       });
 
       scheduler.start();
-      await waitFor(() => completedRuns.length >= 2, 5000);
+      await completedRuns.waitForState(() => completedRuns.length >= 1, "first grant refusal run completion", 5_000);
+      await settledRuns.waitForState(() => settledRuns.length >= 1, "first grant refusal run cleanup", 5_000);
+      await intervals.waitForInitialDispatch();
+      for (let tick = 0; completedRuns.length < 2 && tick < 3; tick += 1) {
+        intervals.advance(60_000);
+        await intervals.tick();
+        await completedRuns.waitForState(() => completedRuns.length >= 2, "second grant refusal run completion", 5_000);
+        await settledRuns.waitForState(() => settledRuns.length >= 2, "second grant refusal run cleanup", 5_000);
+      }
+      await completedRuns.waitForState(() => completedRuns.length >= 2, "second grant refusal run completion", 5_000);
       scheduler.stop();
 
       const [first, second] = completedRuns;
@@ -4086,7 +4349,9 @@ test("scheduler skips automatic run with needs_human_attention when isNeedsHuman
   const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
-  const completedRuns: RunRecord[] = [];
+  const completedRuns = new SignaledArray<RunRecord>();
+  const settledRuns = new SignaledArray<string>();
+  const intervals = createManualIntervals();
 
   try {
     const registerResp = await fetchJson(`${asUrl}/connectors`, {
@@ -4114,6 +4379,8 @@ test("scheduler skips automatic run with needs_human_attention when isNeedsHuman
       ],
       getState: async () => null,
       isNeedsHuman: () => true,
+      ...intervals,
+      onRunSettledForTest: (connectorInstanceId) => settledRuns.push(connectorInstanceId),
       onInteraction: async (interaction: unknown) => cancelledInteractionResponse(interaction),
       onRunComplete: (record) => completedRuns.push(record),
       rsUrl,
@@ -4122,9 +4389,13 @@ test("scheduler skips automatic run with needs_human_attention when isNeedsHuman
     });
 
     scheduler.start();
-    await waitFor(() => completedRuns.length >= 1, 5000);
-    // Let several more ticks fire to verify suppression.
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await completedRuns.waitForState(() => completedRuns.length >= 1, "1 scheduler run completions", 5000);
+    await settledRuns.waitForState(() => settledRuns.length >= 1, "needs-human skip cleanup", 5000);
+    await intervals.waitForInitialDispatch();
+    for (let tick = 0; tick < 3; tick += 1) {
+      intervals.advance(60_000);
+      await intervals.tick();
+    }
     scheduler.stop();
 
     const [first] = completedRuns;
@@ -4157,7 +4428,9 @@ test("scheduler records one not-ready skip for automatic runs when runtime prere
   const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
-  const completedRuns: RunRecord[] = [];
+  const completedRuns = new SignaledArray<RunRecord>();
+  const settledRuns = new SignaledArray<string>();
+  const intervals = createManualIntervals();
   // biome-ignore lint/suspicious/noEvolvingTypes: test fixture inference is intentionally widened
   const readinessCalls = [];
 
@@ -4185,6 +4458,8 @@ test("scheduler records one not-ready skip for automatic runs when runtime prere
         },
       ],
       getState: async () => null,
+      ...intervals,
+      onRunSettledForTest: (connectorInstanceId) => settledRuns.push(connectorInstanceId),
       onInteraction: async (interaction: unknown) => cancelledInteractionResponse(interaction),
       onRunComplete: (record) => completedRuns.push(record),
       // biome-ignore lint/suspicious/useAwait: mock preserves the production Promise contract and rejection timing
@@ -4198,8 +4473,12 @@ test("scheduler records one not-ready skip for automatic runs when runtime prere
     });
 
     scheduler.start();
-    await waitFor(() => completedRuns.length >= 1, 5000);
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await completedRuns.waitForState(() => completedRuns.length >= 1, "1 scheduler run completions", 5000);
+    await settledRuns.waitForState(() => settledRuns.length >= 1, "first not-ready skip cleanup", 5000);
+    await intervals.waitForInitialDispatch();
+    intervals.advance(60_000);
+    await intervals.tick();
+    await settledRuns.waitForState(() => settledRuns.length >= 2, "second readiness probe completion", 5000);
     scheduler.stop();
 
     const [first] = completedRuns;
@@ -4226,7 +4505,9 @@ test("scheduler emits a fresh not-ready skip when readiness reason changes", asy
   const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
-  const completedRuns: RunRecord[] = [];
+  const intervals = createManualIntervals();
+  const completedRuns = new SignaledArray<RunRecord>();
+  const settledRuns = new SignaledArray<string>();
   let readinessCalls = 0;
 
   try {
@@ -4253,6 +4534,8 @@ test("scheduler emits a fresh not-ready skip when readiness reason changes", asy
         },
       ],
       getState: async () => null,
+      ...intervals,
+      onRunSettledForTest: (connectorInstanceId) => settledRuns.push(connectorInstanceId),
       onInteraction: async (interaction: unknown) => cancelledInteractionResponse(interaction),
       onRunComplete: (record) => completedRuns.push(record),
       // biome-ignore lint/suspicious/useAwait: mock preserves the production Promise contract and rejection timing
@@ -4269,11 +4552,19 @@ test("scheduler emits a fresh not-ready skip when readiness reason changes", asy
     });
 
     scheduler.start();
-    await waitFor(() => completedRuns.length >= 2, 5000);
+    await completedRuns.waitForState(() => completedRuns.length >= 1, "first not-ready skip", 5000);
+    await settledRuns.waitForState(() => settledRuns.length >= 1, "first not-ready skip cleanup", 5000);
+    await intervals.waitForInitialDispatch();
+    for (let tick = 0; tick < 2; tick += 1) {
+      intervals.advance(25);
+      await intervals.tick();
+      await settledRuns.waitForState(() => settledRuns.length >= tick + 2, `readiness probe ${tick + 2} completion`, 5000);
+    }
+    await completedRuns.waitForState(() => completedRuns.length >= 2, "changed not-ready skip", 5000);
     scheduler.stop();
 
     assert.deepEqual(
-      completedRuns.map((record) => record.error),
+      Array.from(completedRuns, (record) => record.error),
       ["not_ready: missing prerequisite A", "not_ready: missing prerequisite B"]
     );
   } finally {
@@ -4307,7 +4598,7 @@ test("scheduler default readiness checker skips missing manifest-declared extern
   const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
-  const completedRuns: RunRecord[] = [];
+  const completedRuns = new SignaledArray<RunRecord>();
 
   try {
     const registerResp = await fetchJson(`${asUrl}/connectors`, {
@@ -4341,8 +4632,7 @@ test("scheduler default readiness checker skips missing manifest-declared extern
     });
 
     scheduler.start();
-    await waitFor(() => completedRuns.length >= 1, 5000);
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await completedRuns.waitForState(() => completedRuns.length >= 1, "1 scheduler run completions", 5000);
     scheduler.stop();
 
     const [first] = completedRuns;
@@ -4386,11 +4676,12 @@ test("scheduler default readiness checker probes a manifest-declared executable_
   const fakeSlackdumpPath = join(tmpDir, "mounted-slackdump");
   writeFileSync(fakeSlackdumpPath, '#!/bin/sh\n[ "$1" = "version" ] || exit 2\nexit 0\n', "utf8");
   chmodSync(fakeSlackdumpPath, 0o755);
-  const { attemptsPath, connectorPath } = writeLoggingConnector(tmpDir);
+  const { connectorPath } = writeLoggingConnector(tmpDir);
   const previousSlackdumpBin = process.env.SLACKDUMP_BIN;
   const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
+  const completedRuns = new SignaledArray<RunRecord>();
 
   try {
     process.env.SLACKDUMP_BIN = fakeSlackdumpPath;
@@ -4418,14 +4709,14 @@ test("scheduler default readiness checker probes a manifest-declared executable_
       ],
       getState: async () => null,
       onInteraction: async (interaction: unknown) => cancelledInteractionResponse(interaction),
+      onRunComplete: (record) => completedRuns.push(record),
       rsUrl,
       // biome-ignore lint/suspicious/noEmptyBlockStatements: skipped test callback is intentionally empty
       setState: async () => {},
     });
 
     scheduler.start();
-    await waitFor(() => readAttempts(attemptsPath).length === 1, 5000);
-    await waitFor(() => scheduler.getHistory().length > 0, 5000);
+    await completedRuns.waitForState(() => completedRuns.length > 0, "scheduler external-tool readiness run");
     scheduler.stop();
   } finally {
     if (previousSlackdumpBin === undefined) {
@@ -4443,7 +4734,7 @@ test("scheduler default readiness checker applies local-source checks declared b
   const { attemptsPath, connectorPath } = writeLoggingConnector(tmpDir);
   const previousSessionsDir = process.env.CODEX_SESSIONS_DIR;
   const previousStateDb = process.env.CODEX_STATE_DB;
-  const completedRuns: RunRecord[] = [];
+  const completedRuns = new SignaledArray<RunRecord>();
   const scheduler = createScheduler({
     admitRunConnection: fakeAdmitRunConnection(),
     connectors: [
@@ -4495,7 +4786,7 @@ test("scheduler default readiness checker applies local-source checks declared b
     process.env.CODEX_SESSIONS_DIR = join(tmpDir, "missing-sessions");
     process.env.CODEX_STATE_DB = join(tmpDir, "missing-state.sqlite");
     scheduler.start();
-    await waitFor(() => completedRuns.length >= 1, 5000);
+    await completedRuns.waitForState(() => completedRuns.length >= 1, "1 scheduler run completions", 5000);
     scheduler.stop();
 
     const [first] = completedRuns;
@@ -4542,7 +4833,7 @@ test("scheduler default readiness checker does not treat browser bindings as rea
   const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
-  const completedRuns: RunRecord[] = [];
+  const completedRuns = new SignaledArray<RunRecord>();
 
   try {
     delete process.env.PDPP_BROWSER_SURFACE_REMOTE_CDP_URL;
@@ -4585,7 +4876,7 @@ test("scheduler default readiness checker does not treat browser bindings as rea
     });
 
     scheduler.start();
-    await waitFor(() => completedRuns.length >= 1, 5000);
+    await completedRuns.waitForState(() => completedRuns.length >= 1, "1 scheduler run completions", 5000);
     scheduler.stop();
 
     const [first] = completedRuns;
@@ -4650,7 +4941,7 @@ test("scheduler default readiness checker treats PDPP_NEKO_CDP_HTTP_URL as manag
   const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
-  const completedRuns: RunRecord[] = [];
+  const completedRuns = new SignaledArray<RunRecord>();
 
   try {
     delete process.env.PDPP_BROWSER_SURFACE_REMOTE_CDP_URL;
@@ -4690,7 +4981,7 @@ test("scheduler default readiness checker treats PDPP_NEKO_CDP_HTTP_URL as manag
     });
 
     scheduler.start();
-    await waitFor(() => completedRuns.length >= 1, 5000);
+    await completedRuns.waitForState(() => completedRuns.length >= 1, "1 scheduler run completions", 5000);
     scheduler.stop();
 
     const [first] = completedRuns;
@@ -4748,7 +5039,7 @@ test("scheduler default readiness checker treats PDPP_NEKO_MANAGED_CONNECTORS as
   const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
-  const completedRuns: RunRecord[] = [];
+  const completedRuns = new SignaledArray<RunRecord>();
 
   try {
     delete process.env.PDPP_BROWSER_SURFACE_REMOTE_CDP_URL;
@@ -4788,7 +5079,7 @@ test("scheduler default readiness checker treats PDPP_NEKO_MANAGED_CONNECTORS as
     });
 
     scheduler.start();
-    await waitFor(() => completedRuns.length >= 1, 5000);
+    await completedRuns.waitForState(() => completedRuns.length >= 1, "1 scheduler run completions", 5000);
     scheduler.stop();
 
     const [first] = completedRuns;
@@ -4876,7 +5167,9 @@ rl.on('line', (line) => {
   const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
-  const completedRuns: RunRecord[] = [];
+  const intervals = createManualIntervals();
+  const completedRuns = new SignaledArray<RunRecord>();
+  const settledRuns = new SignaledArray<string>();
   const interactions: SchedulerInteraction[] = [];
   const markedConnectors: string[] = [];
 
@@ -4904,8 +5197,10 @@ rl.on('line', (line) => {
         },
       ],
       getState: async () => null,
+      ...intervals,
       isNeedsHuman: (connectorId: string) => markedConnectors.includes(connectorId),
       markNeedsHuman: (connectorId: string) => markedConnectors.push(connectorId),
+      onRunSettledForTest: (connectorInstanceId) => settledRuns.push(connectorInstanceId),
       // biome-ignore lint/suspicious/useAwait: mock preserves the production Promise contract and rejection timing
       onInteraction: async (interaction: unknown) => {
         interactions.push(asSchedulerInteraction(interaction));
@@ -4918,7 +5213,13 @@ rl.on('line', (line) => {
     });
 
     scheduler.start();
-    await waitFor(() => completedRuns.length >= 2, 8000);
+    await completedRuns.waitForState(() => completedRuns.length >= 1, "interaction run completion", 8000);
+    await settledRuns.waitForState(() => settledRuns.length >= 1, "interaction run cleanup", 8000);
+    await intervals.waitForInitialDispatch();
+    intervals.advance(25);
+    await intervals.tick();
+    await completedRuns.waitForState(() => completedRuns.length >= 2, "needs-human skip completion", 8000);
+    await settledRuns.waitForState(() => settledRuns.length >= 2, "needs-human skip cleanup", 8000);
     scheduler.stop();
 
     assert.ok(
@@ -4962,7 +5263,7 @@ test("scheduler backoff skip derives next_attempt_at from history when last_run_
   const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
-  const completedRuns: RunRecord[] = [];
+  const completedRuns = new SignaledArray<RunRecord>();
 
   const recentEpochMs = Date.now() - 60_000;
   const historyRecords: SchedulerRunHistoryRecord[] = [];
@@ -5032,7 +5333,7 @@ test("scheduler backoff skip derives next_attempt_at from history when last_run_
     });
 
     scheduler.start();
-    await waitFor(() => completedRuns.some((r) => r.error?.startsWith("scheduler_backoff_applied:")), 5000);
+    await completedRuns.waitForState(() => completedRuns.some((r) => r.error?.startsWith("scheduler_backoff_applied:")), "scheduler backoff-applied record", 5000);
     scheduler.stop();
 
     const backoffSkip = completedRuns.find((r) => r.error?.startsWith("scheduler_backoff_applied:"));
@@ -5085,7 +5386,7 @@ test("scheduler backoff skip uses gave_up phrasing once health-state crosses blo
   const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
-  const completedRuns: RunRecord[] = [];
+  const completedRuns = new SignaledArray<RunRecord>();
 
   const recentEpochMs = Date.now() - 60_000;
   const historyRecords: SchedulerRunHistoryRecord[] = [];
@@ -5155,7 +5456,7 @@ test("scheduler backoff skip uses gave_up phrasing once health-state crosses blo
     });
 
     scheduler.start();
-    await waitFor(() => completedRuns.some((r) => r.error?.startsWith("scheduler_backoff_applied:")), 5000);
+    await completedRuns.waitForState(() => completedRuns.some((r) => r.error?.startsWith("scheduler_backoff_applied:")), "scheduler backoff-applied record", 5000);
     scheduler.stop();
 
     const backoffSkip = completedRuns.find((r) => r.error?.startsWith("scheduler_backoff_applied:"));
@@ -5187,7 +5488,8 @@ test("scheduler does not re-emit persisted backoff transition markers on restart
   const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
-  const completedRuns: RunRecord[] = [];
+  const completedRuns = new SignaledArray<RunRecord>();
+  const intervals = createManualIntervals();
   const appendedHistory: SchedulerRunHistoryRecord[] = [];
 
   const recentEpochMs = Date.now() - 60_000;
@@ -5266,6 +5568,7 @@ test("scheduler does not re-emit persisted backoff transition markers on restart
         },
       ],
       getState: async () => null,
+      ...intervals,
       onInteraction: async (interaction: unknown) => cancelledInteractionResponse(interaction),
       onRunComplete: (record) => completedRuns.push(record),
       readinessChecker: async () => ({ ready: false, reason: "simulated unattended gate" }),
@@ -5288,8 +5591,7 @@ test("scheduler does not re-emit persisted backoff transition markers on restart
     });
 
     scheduler.start();
-    await waitFor(() => scheduler.getHistory().length >= historyRecords.length, 5000);
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    await intervals.waitForInitialDispatch();
     scheduler.stop();
 
     assert.equal(

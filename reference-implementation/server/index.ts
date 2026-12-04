@@ -134,6 +134,7 @@ import { isClosedPipeWriteError } from "../runtime/pipe-errors.ts";
 import { hasForwardEvidenceDebt } from "../runtime/recovery-decision.ts";
 import { projectRunAutomationPolicy } from "../runtime/run-automation-policy.ts";
 import { createProductionScheduler } from "../runtime/scheduler.ts";
+import type { SchedulerOptions } from "../runtime/scheduler-domain-types.ts";
 import { isVendoredUndiciParserAssertion } from "../runtime/undici-parser-errors.ts";
 import {
   buildPendingConsentRequestUri,
@@ -894,6 +895,15 @@ interface MutationContext {
 }
 
 interface ServerOpts {
+  /** Timer seam for runtime interaction deadlines; production uses global timers. */
+  interactionTimeoutTimers?: import("../runtime/controller.ts").ControllerOptions["interactionTimeoutTimers"];
+  /** Test-only hooks for advancing periodic scheduler dispatch without wall-clock waits. */
+  schedulerSetInterval?: SchedulerOptions["setInterval"];
+  schedulerClearInterval?: SchedulerOptions["clearInterval"];
+  /** Test-visible completion signal for a controller interaction that is now pending. */
+  onInteractionPending?: import("../runtime/controller.ts").ControllerOptions["onInteractionPending"];
+  /** Test-visible signal for a viewport request entering the session's serialized dispatch queue. */
+  onStreamingViewportQueued?: (input: { interactionId: string; runId: string }) => void;
   /** Trusted host injects one long-lived reachability service and its usage policy. */
   reachability?: StartedReachability;
   /** Which host row to start when no desktop supervisor is present. The CLI asks for "server". */
@@ -966,7 +976,7 @@ interface ServerOpts {
   nekoProxyAutoLogin?: boolean;
   nekoWindowSettleProbe?: ((url: string) => Promise<unknown>) | null;
   /** Receives each scheduled validation promise before it starts. */
-  onManualUploadValidationTask?: (task: Promise<void>) => void;
+  onManualUploadValidationTask?: (task: Promise<void>, artifactId: string) => void;
   onScheduleMutation?: (() => void) | null;
   ownerAuthForceSecureCookies?: boolean;
   /** Login-attempt throttling for `POST /owner/login`. `false` disables it (tests only). */
@@ -5732,6 +5742,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
         await originalCancelRun?.(run_id, restoreFailureOwnerSubjectId);
       }
     },
+    onViewportDispatchQueued: opts.onStreamingViewportQueued,
     ownerAuth,
     setTimeoutImpl: opts.streamingSetTimeout,
     streamingSessions,
@@ -8952,6 +8963,8 @@ export async function startServer(
   const connectionScopedRunEnvResolver =
     opts.connectionScopedRunEnvResolver ?? buildConnectionScopedRunEnvResolver(opts.dbPath || DB_PATH);
   const controller = createController({
+    ...(opts.onInteractionPending ? { onInteractionPending: opts.onInteractionPending } : {}),
+    ...(opts.interactionTimeoutTimers ? { interactionTimeoutTimers: opts.interactionTimeoutTimers } : {}),
     ...(configuredAsPublicUrl === null ? {} : { asPublicUrl: configuredAsPublicUrl }),
     ...(connectorEnvironmentPolicy.approvedBindings.length > 0
       ? {
@@ -9603,6 +9616,8 @@ export async function startServer(
     logger,
     ownerSubjectId: ownerAuthSubjectId,
     runtimeContext,
+    schedulerClearInterval: opts.schedulerClearInterval,
+    schedulerSetInterval: opts.schedulerSetInterval,
     webPushConfig,
     webPushSubscriptionStore: webPushStore,
   });
@@ -10267,6 +10282,8 @@ export function createReferenceSchedulerManager({
   schedulerStore = getDefaultSchedulerStore(),
   connectorPathResolver = resolveActiveInstallFirstConnectorPath,
   ownerSubjectId = OWNER_AUTH_DEFAULT_SUBJECT_ID,
+  schedulerClearInterval,
+  schedulerSetInterval,
   webPushConfig = resolveWebPushConfig(),
   webPushSubscriptionStore = createWebPushSubscriptionStore(),
 }: {
@@ -10287,6 +10304,8 @@ export function createReferenceSchedulerManager({
     opts?: Record<string, unknown>
   ) => string | null | Promise<string | null>;
   ownerSubjectId?: string;
+  schedulerClearInterval?: ServerOpts["schedulerClearInterval"];
+  schedulerSetInterval?: ServerOpts["schedulerSetInterval"];
   webPushConfig?: WebPushConfig;
   webPushSubscriptionStore?: WebPushSubscriptionStore;
 }) {
@@ -10494,6 +10513,8 @@ export function createReferenceSchedulerManager({
         }) as RunManagedFn)
       : null;
     scheduler = createProductionScheduler({
+      ...(schedulerClearInterval ? { clearInterval: schedulerClearInterval } : {}),
+      ...(schedulerSetInterval ? { setInterval: schedulerSetInterval } : {}),
       ...(controller?.blobUploadCredentialHooks ? { blobUploadCredentialHooks: controller.blobUploadCredentialHooks } : {}),
       // Every direct (non-managed) scheduled launch starts the implementation
       // installed at that moment, under the connector lifecycle lock.

@@ -258,7 +258,7 @@ export interface MountRefManualUploadDraftConnectionContext {
   handleError: (res: unknown, err: unknown) => void;
   importBaseDir: string;
   now?: () => string;
-  onManualUploadValidationTask?: (task: Promise<void>) => void;
+  onManualUploadValidationTask?: (task: Promise<void>, artifactId: string) => void;
   pdppError: PdppErrorFn;
   requireOwnerSession: MiddlewareHandler;
   resolveActiveConnectorManifest?: (connectorId: string) => Promise<ConnectorManifestLike | null>;
@@ -1550,7 +1550,7 @@ function mountPostStagedArtifact(app: AppLike, ctx: MountRefManualUploadDraftCon
         // The observer can report rejection even though the HTTP response is already 202.
         staging = null;
         validationTask.catch(() => undefined);
-        ctx.onManualUploadValidationTask?.(validationTask);
+        ctx.onManualUploadValidationTask?.(validationTask, artifactId);
 
         await emitManualUploadAudit(ctx, req, res, {
           // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.

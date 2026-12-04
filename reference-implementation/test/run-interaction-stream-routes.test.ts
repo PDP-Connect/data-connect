@@ -30,6 +30,7 @@ import {
 import {
   __resetControllerInteractionStateForTests,
   type Controller,
+  type PendingInteractionProjection,
   type RunNowResult,
 } from "../runtime/controller.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
@@ -131,6 +132,11 @@ interface StartServerOptions {
   connectorPathResolver?: () => string;
   dbPath?: string;
   isNekoProxyTargetApproved?: unknown;
+  interactionTimeoutTimers?: {
+    clearTimeout: (timer: unknown) => void;
+    setTimeout: (callback: () => void, delayMs: number) => unknown;
+  };
+  onInteractionPending?: (pending: PendingInteractionProjection) => void;
   makeStreamingBrowserSessionId?: (() => string) | undefined;
   nekoProxyAutoLogin?: unknown;
   nekoWindowSettleProbe?: (endpoint: string) => Promise<unknown>;
@@ -144,6 +150,7 @@ interface StartServerOptions {
     | null;
   streamingLogger?: unknown;
   streamingNow?: (() => number) | undefined;
+  onStreamingViewportQueued?: (input: { interactionId: string; runId: string }) => void;
   streamingSessionStore?: unknown;
   streamingSetTimeout?: ((callback: () => void, delay: number) => unknown) | undefined;
 }
@@ -365,6 +372,47 @@ function createInjectedTimers(clock: InjectedClock) {
   };
 }
 
+function createManualTimeouts() {
+  type Timer = { callback: () => void; cancelled: boolean; delayMs: number };
+  const scheduled: Timer[] = [];
+  let notifyFirstScheduled!: () => void;
+  const firstScheduled = new Promise<void>((resolve) => {
+    notifyFirstScheduled = resolve;
+  });
+  return {
+    clearTimeout(timer: unknown) {
+      (timer as Timer).cancelled = true;
+    },
+    firstScheduled,
+    fireFirst() {
+      const timer = scheduled[0];
+      if (!timer || timer.cancelled) throw new Error("interaction timeout timer was not scheduled");
+      timer.cancelled = true;
+      timer.callback();
+    },
+    setTimeout(callback: () => void, delayMs: number): Timer {
+      const timer = { callback, cancelled: false, delayMs };
+      scheduled.push(timer);
+      notifyFirstScheduled();
+      return timer;
+    },
+  };
+}
+
+async function readBeforeDeadline<T>(promise: Promise<T>, deadline: number, message: string): Promise<T> {
+  const remainingMs = deadline - Date.now();
+  if (remainingMs <= 0) throw new Error(`${message} did not resolve before its deadline`);
+  let timer: NodeJS.Timeout | undefined;
+  return Promise.race([
+    promise,
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`${message} did not resolve before its deadline`)), remainingMs);
+    }),
+  ]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
 function assertNoRawBackendAuthority(value: unknown): void {
   const serialized = JSON.stringify(value);
   assert.equal(REGEXP_21.test(serialized), false);
@@ -387,81 +435,103 @@ interface PendingInteractionEvent extends TimelineEvent {
   interaction_id: string;
 }
 
+const pendingInteractions = new Map<string, PendingInteractionProjection>();
+const pendingInteractionWaiters = new Map<string, Set<(pending: PendingInteractionProjection) => void>>();
+const serversByAsUrl = new Map<string, ClosableServer>();
+
+function observePendingInteraction(pending: PendingInteractionProjection): void {
+  pendingInteractions.set(pending.run_id, pending);
+  for (const resolve of pendingInteractionWaiters.get(pending.run_id) ?? []) resolve(pending);
+  pendingInteractionWaiters.delete(pending.run_id);
+}
+
+function waitForPendingInteractionSignal(runId: string, timeoutMs = 5_000): Promise<PendingInteractionProjection> {
+  const existing = pendingInteractions.get(runId);
+  if (existing) return Promise.resolve(existing);
+  return new Promise((resolve, reject) => {
+    // A bound diagnoses a missed hook on CI; success waits only for the controller event.
+    const waiters = pendingInteractionWaiters.get(runId) ?? new Set();
+    const onPending = (pending: PendingInteractionProjection) => finish(undefined, pending);
+    const finish = (error?: Error, pending?: PendingInteractionProjection) => {
+      clearTimeout(timer);
+      waiters.delete(onPending);
+      if (waiters.size === 0) pendingInteractionWaiters.delete(runId);
+      if (error) reject(error);
+      else if (pending) resolve(pending);
+    };
+    const timer = setTimeout(() => finish(new Error(`no pending-interaction signal for run ${runId} within ${timeoutMs}ms`)), timeoutMs);
+    waiters.add(onPending);
+    pendingInteractionWaiters.set(runId, waiters);
+    const raced = pendingInteractions.get(runId);
+    if (raced) finish(undefined, raced);
+  });
+}
+
 async function waitForPendingInteraction(
   asUrl: string,
   runId: string,
   timeoutMs = 5000,
   cookie?: string
 ): Promise<PendingInteractionEvent> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    // biome-ignore lint/performance/noAwaitInLoops: Sequential test setup and assertion order is intentional.
-    const { body } = await fetchJson(`${asUrl}/_ref/runs/${encodeURIComponent(runId)}/timeline`, {
-      ...(cookie ? { headers: { Cookie: cookie } } : {}),
-    });
-    const timeline = body as Partial<TimelineBody> | null;
-    if (timeline && Array.isArray(timeline.data)) {
-      const required = timeline.data.find((event) => event.event_type === "run.interaction_required");
-      const completed = timeline.data.find((event) => event.event_type === "run.interaction_completed");
-      if (required && !completed) {
-        assert.ok(required.interaction_id, "pending interaction carries an interaction_id");
-        return required as PendingInteractionEvent;
-      }
+  await waitForPendingInteractionSignal(runId, timeoutMs);
+  const { body } = await fetchJson(`${asUrl}/_ref/runs/${encodeURIComponent(runId)}/timeline`, {
+    ...(cookie ? { headers: { Cookie: cookie } } : {}),
+  });
+  const timeline = body as Partial<TimelineBody> | null;
+  if (timeline && Array.isArray(timeline.data)) {
+    const required = timeline.data.find((event) => event.event_type === "run.interaction_required");
+    const completed = timeline.data.find((event) => event.event_type === "run.interaction_completed");
+    if (required && !completed) {
+      assert.ok(required.interaction_id, "pending interaction carries an interaction_id");
+      return required as PendingInteractionEvent;
     }
-    await new Promise((resolve) => setTimeout(resolve, 20));
   }
-  throw new Error(`Timed out waiting for pending interaction on run ${runId}`);
+  throw new Error(`run ${runId} emitted a pending-interaction signal without a pending timeline event`);
 }
 
 async function waitForAssistanceRequest(asUrl: string, runId: string, timeoutMs = 5000): Promise<TimelineEvent> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    // biome-ignore lint/performance/noAwaitInLoops: Sequential test setup and assertion order is intentional.
-    const { body } = await fetchJson(`${asUrl}/_ref/runs/${encodeURIComponent(runId)}/timeline`);
-    const timeline = body as Partial<TimelineBody> | null;
-    if (timeline && Array.isArray(timeline.data)) {
-      const requested = timeline.data.find((event) => event.event_type === "run.assistance_requested");
-      if (requested) {
-        return requested;
-      }
-    }
-    await new Promise((resolve) => setTimeout(resolve, 20));
+  const signaled = await waitForPendingInteractionSignal(runId, timeoutMs);
+  const { body } = await fetchJson(`${asUrl}/_ref/runs/${encodeURIComponent(runId)}/timeline`);
+  const timeline = body as Partial<TimelineBody> | null;
+  const requested = timeline?.data?.find((event) =>
+    event.event_type === "run.assistance_requested" && event.interaction_id === signaled.interaction_id
+  );
+  if (requested) {
+    return requested;
   }
-  throw new Error(`Timed out waiting for assistance on run ${runId}`);
+  throw new Error(`run ${runId} emitted a pending-interaction signal without its assistance timeline event`);
 }
 
-async function waitForRunTerminal(asUrl: string, runId: string, timeoutMs = 5000): Promise<TimelineBody> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    // biome-ignore lint/performance/noAwaitInLoops: Sequential test setup and assertion order is intentional.
-    const { body } = await fetchJson(`${asUrl}/_ref/runs/${encodeURIComponent(runId)}/timeline`);
-    const timeline = body as Partial<TimelineBody> | null;
-    if (timeline && Array.isArray(timeline.data)) {
-      const terminal = timeline.data.find(
-        (event) =>
-          event.event_type === "run.completed" ||
-          event.event_type === "run.failed" ||
-          event.event_type === "run.cancelled" ||
-          event.event_type === "run.abandoned"
-      );
-      if (terminal) {
-        return timeline as TimelineBody;
-      }
-    }
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-  throw new Error(`Timed out waiting for run ${runId} to finish`);
+async function waitForRunTerminal(asUrl: string, runId: string): Promise<TimelineBody> {
+  const server = serversByAsUrl.get(asUrl);
+  if (!server) throw new Error(`no active harness server for ${asUrl}`);
+  await waitForCondition(server.controller.awaitRun(runId).then(() => undefined), `run ${runId} terminal state`, 10_000);
+  const { body } = await fetchJson(`${asUrl}/_ref/runs/${encodeURIComponent(runId)}/timeline`);
+  const timeline = body as Partial<TimelineBody> | null;
+  const terminal = timeline?.data?.find((event) =>
+    ["run.completed", "run.failed", "run.cancelled", "run.abandoned"].includes(event.event_type)
+  );
+  if (terminal && Array.isArray(timeline?.data)) return timeline as TimelineBody;
+  throw new Error(`run ${runId} settled without a terminal timeline event`);
 }
 
-async function waitForCondition(condition: () => boolean, message: string, attempts = 40): Promise<void> {
-  for (let attempt = 0; attempt < attempts; attempt += 1) {
-    if (condition()) {
-      return;
-    }
-    // biome-ignore lint/performance/noAwaitInLoops: Sequential test setup and assertion order is intentional.
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-  assert.fail(message);
+async function waitForCondition(signal: Promise<void>, message: string, timeoutMs = 5_000): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([
+    signal,
+    new Promise<never>((_, reject) => {
+      // A bound diagnoses a missing callback; successful tests wait only for the emitted signal.
+      timer = setTimeout(() => {
+        try {
+          assert.fail(message);
+        } catch (error) {
+          reject(error);
+        }
+      }, timeoutMs);
+    }),
+  ]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
 }
 
 function buildManualActionConnector(
@@ -533,6 +603,12 @@ function buildNoResponseBrowserAssistanceConnector(tmpDir: string): string {
     path,
     `
 import { createInterface } from 'readline';
+import { MessageChannel } from 'node:worker_threads';
+// Keep this simulated connector alive after it ignores the browser response, without a timer.
+const keepAlive = new MessageChannel();
+keepAlive.port1.on('message', () => {});
+keepAlive.port1.ref();
+keepAlive.port2.ref();
 const rl = createInterface({ input: process.stdin, terminal: false });
 let started = false;
 rl.on('line', (line) => {
@@ -553,9 +629,8 @@ rl.on('line', (line) => {
     }) + '\\n');
   }
 });
-process.on('SIGTERM', () => process.exit(0));
-process.on('SIGINT', () => process.exit(0));
-setInterval(() => {}, 1000);
+process.on('SIGTERM', () => { keepAlive.port1.close(); keepAlive.port2.close(); process.exit(0); });
+process.on('SIGINT', () => { keepAlive.port1.close(); keepAlive.port2.close(); process.exit(0); });
 `,
     "utf8"
   );
@@ -696,7 +771,10 @@ function makeRestoreGate() {
   let releaseStop: () => void = () => {
     throw new Error("releaseStop not yet assigned");
   };
-  let stopStarted = false;
+  let signalStarted: () => void = () => undefined;
+  const whenStarted = new Promise<void>((resolve) => {
+    signalStarted = resolve;
+  });
   const stopGate = new Promise<void>((resolve) => {
     releaseStop = resolve;
   });
@@ -704,11 +782,9 @@ function makeRestoreGate() {
     release() {
       releaseStop();
     },
-    started() {
-      return stopStarted;
-    },
+    whenStarted,
     async stop() {
-      stopStarted = true;
+      signalStarted();
       await stopGate;
     },
   };
@@ -765,6 +841,7 @@ interface HarnessOptions extends Record<string, unknown> {
   browserSurfaceReadinessProbe?: unknown;
   buildConnector?: (tmpDir: string) => string;
   isNekoProxyTargetApproved?: unknown;
+  interactionTimeoutTimers?: StartServerOptions["interactionTimeoutTimers"];
   kind?: string;
   makeCompanion?: (args: CompanionSpawnArgs) => unknown;
   makeStreamingBrowserSessionId?: () => string;
@@ -777,6 +854,7 @@ interface HarnessOptions extends Record<string, unknown> {
   streamingCompanionFactory?: StartServerOptions["streamingCompanionFactory"];
   streamingLogger?: unknown;
   streamingNow?: () => number;
+  onStreamingViewportQueued?: (input: { interactionId: string; runId: string }) => void;
   streamingSessionStore?: unknown;
   streamingSetTimeout?: (callback: () => void, delay: number) => unknown;
   timeoutSeconds?: number;
@@ -863,6 +941,7 @@ async function withHarness(options: HarnessOptions | null, fn: (ctx: HarnessCont
       ? harnessOptions.buildConnector(tmpDir)
       : buildManualActionConnector(tmpDir, harnessOptions);
   const companions: HarnessCompanionRecord[] = [];
+  const observedPendingRunIds = new Set<string>();
   const streamingCompanionFactory = ({
     browser_session_id,
     run_id,
@@ -890,12 +969,22 @@ async function withHarness(options: HarnessOptions | null, fn: (ctx: HarnessCont
     connectorPathResolver: () => connectorPath,
     dbPath: ":memory:",
     isNekoProxyTargetApproved: harnessOptions.isNekoProxyTargetApproved,
+    ...(harnessOptions.interactionTimeoutTimers
+      ? { interactionTimeoutTimers: harnessOptions.interactionTimeoutTimers }
+      : {}),
     makeStreamingBrowserSessionId: harnessOptions.makeStreamingBrowserSessionId,
     nekoProxyAutoLogin: harnessOptions.nekoProxyAutoLogin,
+    onInteractionPending: (pending: PendingInteractionProjection) => {
+      observedPendingRunIds.add(pending.run_id);
+      observePendingInteraction(pending);
+    },
     ...(harnessOptions.ownerAuthPassword ? { ownerAuthPassword: harnessOptions.ownerAuthPassword } : {}),
     nekoWindowSettleProbe:
       harnessOptions.nekoWindowSettleProbe ??
       (async () => ({ json: async () => ({ height: 900, settled: true, width: 1440 }), ok: true })),
+    ...(harnessOptions.onStreamingViewportQueued
+      ? { onStreamingViewportQueued: harnessOptions.onStreamingViewportQueued }
+      : {}),
     quiet: true,
     rsPort: 0,
     streamingClearTimeout: harnessOptions.streamingClearTimeout,
@@ -909,6 +998,7 @@ async function withHarness(options: HarnessOptions | null, fn: (ctx: HarnessCont
     streamingSetTimeout: harnessOptions.streamingSetTimeout,
   });
   const asUrl = `http://localhost:${server.asPort}`;
+  serversByAsUrl.set(asUrl, server);
   const manifestName = harnessOptions.manifestName || "spotify";
   const spotifyManifest: SpotifyManifest = withTestHumanInteraction(JSON.parse(readFileSync(join(REFERENCE_IMPL_DIR, `fixtures/seed-manifests/${manifestName}.json`), "utf8")));
   try {
@@ -941,6 +1031,11 @@ async function withHarness(options: HarnessOptions | null, fn: (ctx: HarnessCont
       try {
         await closeServer(server);
       } finally {
+        serversByAsUrl.delete(asUrl);
+        for (const runId of observedPendingRunIds) {
+          pendingInteractions.delete(runId);
+          pendingInteractionWaiters.delete(runId);
+        }
         __resetControllerInteractionStateForTests();
         rmSync(tmpDir, { force: true, recursive: true });
       }
@@ -1205,7 +1300,7 @@ test("attached host stream loses attach and input authority when its lease is re
       const attachmentCookie = presentationAttachmentCookie(stream);
       assert.ok(stream.body);
       const reader = stream.body.getReader();
-      await reader.read();
+      await readBeforeDeadline(reader.read(), Date.now() + 5_000, "initial interaction stream attachment");
       const companion = companions.find((entry) => entry.run_id === started.run_id)?.companion;
       assert.ok(companion);
 
@@ -1258,19 +1353,12 @@ test("attached host stream stops frame delivery as soon as its lease is lost, be
       const reader = sseResp.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
-      async function readRawBytes(deadlineMs: number): Promise<void> {
-        const deadline = Date.now() + deadlineMs;
-        while (Date.now() < deadline) {
-          // biome-ignore lint/performance/noAwaitInLoops: Sequential test polling is intentional here.
-          const { value, done } = await reader.read();
-          if (done) {
-            return;
-          }
-          buffer += decoder.decode(value, { stream: true });
-          return;
-        }
+      async function readRawBytes(deadline: number): Promise<void> {
+        const { value, done } = await readBeforeDeadline(reader.read(), deadline, "lease-loss stream event");
+        if (done) return;
+        buffer += decoder.decode(value, { stream: true });
       }
-      await readRawBytes(1000); // prime "attached"
+      await readRawBytes(Date.now() + 1000); // prime "attached"
       assert.ok(buffer.includes("event: attached"));
       buffer = "";
 
@@ -1288,7 +1376,7 @@ test("attached host stream stops frame delivery as soon as its lease is lost, be
       let sawError = false;
       while (Date.now() < frameDeadline) {
         // biome-ignore lint/performance/noAwaitInLoops: Sequential test polling is intentional here.
-        await readRawBytes(200);
+        await readRawBytes(frameDeadline);
         if (buffer.includes("event: error") && buffer.includes("browser_surface_lease_lost")) {
           sawError = true;
           break;
@@ -1335,19 +1423,12 @@ test("attached host stream stops out-of-band events as soon as its lease is lost
       const reader = sseResp.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
-      async function readRawBytes(deadlineMs: number): Promise<void> {
-        const deadline = Date.now() + deadlineMs;
-        while (Date.now() < deadline) {
-          // biome-ignore lint/performance/noAwaitInLoops: Sequential test polling is intentional here.
-          const { value, done } = await reader.read();
-          if (done) {
-            return;
-          }
-          buffer += decoder.decode(value, { stream: true });
-          return;
-        }
+      async function readRawBytes(deadline: number): Promise<void> {
+        const { value, done } = await readBeforeDeadline(reader.read(), deadline, "lease-loss stream event");
+        if (done) return;
+        buffer += decoder.decode(value, { stream: true });
       }
-      await readRawBytes(1000); // prime "attached"
+      await readRawBytes(Date.now() + 1000); // prime "attached"
       assert.ok(buffer.includes("event: attached"));
       buffer = "";
 
@@ -1366,7 +1447,7 @@ test("attached host stream stops out-of-band events as soon as its lease is lost
       let sawError = false;
       while (Date.now() < deadline) {
         // biome-ignore lint/performance/noAwaitInLoops: Sequential test polling is intentional here.
-        await readRawBytes(200);
+        await readRawBytes(deadline);
         if (buffer.includes("event: error") && buffer.includes("browser_surface_lease_lost")) {
           sawError = true;
           break;
@@ -2281,7 +2362,7 @@ test("SSE attach delivers an attached event and dispatches frames", async () => 
           continue;
         }
         // biome-ignore lint/performance/noAwaitInLoops: Sequential test setup and assertion order is intentional.
-        const { value, done } = await reader.read();
+        const { value, done } = await readBeforeDeadline(reader.read(), deadline, `SSE event ${name}`);
         if (done) {
           break;
         }
@@ -2304,27 +2385,23 @@ test("SSE attach delivers an attached event and dispatches frames", async () => 
     // Inject a frame via the mock companion and confirm the viewer receives it.
     const tracked = companions.find((c) => c.run_id === started.run_id);
     assert.ok(tracked, "companion factory captured the streaming session");
+    let signalFrameAck!: () => void;
+    const frameAcked = new Promise<void>((resolve) => {
+      signalFrameAck = resolve;
+    });
+    const originalAckFrame = tracked.companion.ackFrame.bind(tracked.companion);
+    tracked.companion.ackFrame = async (sessionId) => {
+      await originalAckFrame(sessionId);
+      if (sessionId === 7) signalFrameAck();
+    };
     tracked.companion.pushFrame({ data: "AA==", metadata: { device_width: 320 }, sessionId: 7 });
     const frame = await readEvent("frame");
     assert.equal(frame.session_id, 7);
     assert.equal(frame.data_base64, "AA==");
 
     // The route MUST acknowledge each delivered CDP screencast frame, or a
-    // real Chromium will stop sending frames after the first one. Wait for
-    // the best-effort ack to land on the companion record.
-    const ackDeadline = Date.now() + 500;
-    while (Date.now() < ackDeadline) {
-      if (
-        tracked.companion.cdpCalls.some(
-          (c) =>
-            c.method === "Page.screencastFrameAck" && (c.params as { sessionId?: number } | undefined)?.sessionId === 7
-        )
-      ) {
-        break;
-      }
-      // biome-ignore lint/performance/noAwaitInLoops: Sequential test setup and assertion order is intentional.
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
+    // real Chromium will stop sending frames after the first one.
+    await waitForCondition(frameAcked, "screencast frame 7 acknowledgement");
     assert.ok(
       tracked.companion.cdpCalls.some(
         (c) =>
@@ -2435,7 +2512,7 @@ test("n.eko backend emits bounded, redacted first-load lifecycle observations", 
               continue;
             }
             // biome-ignore lint/performance/noAwaitInLoops: Sequential test setup and assertion order is intentional.
-            const { value, done } = await reader.read();
+            const { value, done } = await readBeforeDeadline(reader.read(), deadline, `SSE event ${name}`);
             if (done) {
               break;
             }
@@ -2628,9 +2705,10 @@ test("n.eko diagnostic observations retain finite target and transport discrimin
       assert.ok(stream.body, "SSE response has a body stream");
       const reader = stream.body.getReader();
       let sse = "";
+      const deadline = Date.now() + 5_000;
       while (!sse.includes("event: backend_ready")) {
         // biome-ignore lint/performance/noAwaitInLoops: Sequential test setup and assertion order is intentional.
-        const { done, value } = await reader.read();
+        const { done, value } = await readBeforeDeadline(reader.read(), deadline, "backend-ready SSE event");
         assert.equal(done, false, "SSE must reach backend-ready before proxy diagnostics");
         sse += new TextDecoder().decode(value, { stream: true });
       }
@@ -2713,9 +2791,10 @@ test("n.eko diagnostic observations clamp megabyte companion error codes before 
       assert.ok(stream.body, "SSE response has a body stream");
       const reader = stream.body.getReader();
       let sse = "";
+      const deadline = Date.now() + 5_000;
       while (!sse.includes("event: error")) {
         // biome-ignore lint/performance/noAwaitInLoops: Sequential test setup and assertion order is intentional.
-        const { done, value } = await reader.read();
+        const { done, value } = await readBeforeDeadline(reader.read(), deadline, "companion-start error SSE event");
         assert.equal(done, false, "SSE must report the companion start failure");
         sse += new TextDecoder().decode(value, { stream: true });
       }
@@ -3019,7 +3098,7 @@ test("n.eko viewport dispatch uses one native coordinate space for video and inp
             continue;
           }
           // biome-ignore lint/performance/noAwaitInLoops: Sequential test setup and assertion order is intentional.
-          const { value, done } = await reader.read();
+          const { value, done } = await readBeforeDeadline(reader.read(), deadline, `SSE event ${name}`);
           if (done) {
             break;
           }
@@ -3126,7 +3205,7 @@ test("n.eko entry can include noauth auto-login query params", async () => {
             continue;
           }
           // biome-ignore lint/performance/noAwaitInLoops: Sequential test setup and assertion order is intentional.
-          const { value, done } = await reader.read();
+          const { value, done } = await readBeforeDeadline(reader.read(), deadline, `SSE event ${name}`);
           if (done) {
             break;
           }
@@ -3203,7 +3282,7 @@ test("n.eko status diagnostics are scoped to the n.eko stream cookie", async () 
       assert.equal(sseResp.status, 200);
       assert.ok(sseResp.body, "SSE response has a body stream");
       const reader = sseResp.body.getReader();
-      await reader.read();
+      await readBeforeDeadline(reader.read(), Date.now() + 5_000, "initial Neko stream attachment");
 
       const entry = await fetch(
         `${asUrl}/_ref/run-interaction-streams/${encodeURIComponent((mint.body as MintBody).token ?? "")}/neko`,
@@ -3263,7 +3342,7 @@ test("n.eko status keeps native control available separate from strict stealth p
       assert.equal(sseResp.status, 200);
       assert.ok(sseResp.body, "SSE response has a body stream");
       const reader = sseResp.body.getReader();
-      await reader.read();
+      await readBeforeDeadline(reader.read(), Date.now() + 5_000, "initial Neko stream attachment");
 
       const entry = await fetch(
         `${asUrl}/_ref/run-interaction-streams/${encodeURIComponent((mint.body as MintBody).token ?? "")}/neko`,
@@ -3328,7 +3407,7 @@ test("input POST dispatches to the companion after attach and rejects bad input"
     assert.ok(sseResp.body, "SSE response has a body stream");
     const reader = sseResp.body.getReader();
     // Prime the stream so the server has run companion.start.
-    await reader.read();
+    await readBeforeDeadline(reader.read(), Date.now() + 5_000, "initial stream attachment");
 
     const tracked = companions.find((c) => c.run_id === started.run_id);
     assert.ok(tracked);
@@ -3512,6 +3591,10 @@ test("SSE delivers multiple frames and acks each, even when ack rejects", async 
   const connectorPath = buildManualActionConnector(tmpDir, {});
   const ackCalls: unknown[] = [];
   const ackErrors: Error[] = [];
+  let signalAllAcks!: () => void;
+  const allAcksAttempted = new Promise<void>((resolve) => {
+    signalAllAcks = resolve;
+  });
   const companionRef: { current: MockCompanion | null } = { current: null };
   const failingFactory = ({ browser_session_id }: { browser_session_id: string }): MockCompanion => {
     const base = createMockCompanion({ browser_session_id });
@@ -3522,6 +3605,7 @@ test("SSE delivers multiple frames and acks each, even when ack rejects", async 
       async ackFrame(sessionId) {
         ackCalls.push(sessionId);
         frameCount += 1;
+        if (ackCalls.length === 3) signalAllAcks();
         // Make the second ack reject to prove the route is best-effort.
         if (frameCount === 2) {
           const err = new Error("cdp ack boom");
@@ -3582,7 +3666,7 @@ test("SSE delivers multiple frames and acks each, even when ack rejects", async 
             continue;
           }
           // biome-ignore lint/performance/noAwaitInLoops: Sequential test setup and assertion order is intentional.
-          const { value, done } = await reader.read();
+          const { value, done } = await readBeforeDeadline(reader.read(), deadline, `SSE event ${name}`);
           if (done) {
             break;
           }
@@ -3611,11 +3695,7 @@ test("SSE delivers multiple frames and acks each, even when ack rejects", async 
 
       // All three acks must have been attempted, even though the second one
       // rejected. The order matters because ack triggers the next frame.
-      const ackDeadline = Date.now() + 500;
-      while (Date.now() < ackDeadline && ackCalls.length < 3) {
-        // biome-ignore lint/performance/noAwaitInLoops: Sequential test setup and assertion order is intentional.
-        await new Promise((resolve) => setTimeout(resolve, 10));
-      }
+      await waitForCondition(allAcksAttempted, "third frame acknowledgement attempt");
       assert.deepEqual(ackCalls, [11, 12, 13], "route must call ackFrame for every delivered frame");
       assert.equal(ackErrors.length, 1, "second ack rejected — route must remain alive");
 
@@ -3770,7 +3850,7 @@ test("SSE forwards companion out-of-band events as named SSE events", async () =
           continue;
         }
         // biome-ignore lint/performance/noAwaitInLoops: Sequential test setup and assertion order is intentional.
-        const { value, done } = await reader.read();
+        const { value, done } = await readBeforeDeadline(reader.read(), deadline, `SSE event ${name}`);
         if (done) {
           break;
         }
@@ -3844,36 +3924,27 @@ test("SSE handler emits keepalive comment pings while idle to prevent timeout", 
     const decoder = new TextDecoder();
     let buffer = "";
 
-    async function readRawBytes(deadlineMs = 3000) {
-      const deadline = Date.now() + deadlineMs;
-      while (Date.now() < deadline) {
-        // biome-ignore lint/performance/noAwaitInLoops: Sequential test setup and assertion order is intentional.
-        const { value, done } = await reader.read();
-        if (done) {
-          return null;
-        }
-        buffer += decoder.decode(value, { stream: true });
-        return buffer; // Return accumulated buffer so far
-      }
-      return null;
+    async function readRawBytes(deadline: number) {
+      const { value, done } = await readBeforeDeadline(reader.read(), deadline, "stream frame event");
+      if (done) return null;
+      buffer += decoder.decode(value, { stream: true });
+      return buffer;
     }
 
-    // Read from the stream for ~1 second to prime the attached event and verify
-    // the stream is alive. This doesn't test the keepalive interval directly
-    // (which is 15s), but it verifies the stream doesn't crash with keepalive active.
-    await readRawBytes(1000);
+    // Read the attachment event to verify the stream is alive before frame delivery.
+    await readRawBytes(Date.now() + 5_000);
 
     // Inject a frame to confirm the handler is still operational.
     const tracked = companions.find((c) => c.run_id === started.run_id);
     assert.ok(tracked, "companion factory captured the streaming session");
     tracked.companion.pushFrame({ data: "TESTFRAME", sessionId: 99 });
 
-    // Read for up to 2 seconds and verify we receive the frame event.
+    // Read until the frame event arrives, with a named failure bound.
     let foundFrame = false;
     const frameDeadline = Date.now() + 2000;
     while (Date.now() < frameDeadline && !foundFrame) {
       // biome-ignore lint/performance/noAwaitInLoops: Sequential test setup and assertion order is intentional.
-      await readRawBytes(200);
+      await readRawBytes(frameDeadline);
       // Check if the frame event appears in the accumulated buffer.
       if (buffer.includes("event: frame") && buffer.includes('"session_id":99')) {
         foundFrame = true;
@@ -4310,6 +4381,15 @@ test("the controlling stream attachment selects phone portrait and landscape scr
 test("controller-cookie reconnect keeps viewport updates ordered while an observer remains read-only", async () => {
   const dispatchStarted: unknown[] = [];
   const dispatched: InputEvent[] = [];
+  let signalSecondViewportQueued!: () => void;
+  const secondViewportQueued = new Promise<void>((resolve) => {
+    signalSecondViewportQueued = resolve;
+  });
+  let viewportQueueCount = 0;
+  let signalDispatchStarted: () => void = () => undefined;
+  const firstDispatchStarted = new Promise<void>((resolve) => {
+    signalDispatchStarted = resolve;
+  });
   let releaseFirstDispatch: () => void = () => {
     throw new Error("releaseFirstDispatch not yet assigned");
   };
@@ -4318,6 +4398,10 @@ test("controller-cookie reconnect keeps viewport updates ordered while an observ
   });
   await withHarness(
     {
+      onStreamingViewportQueued() {
+        viewportQueueCount += 1;
+        if (viewportQueueCount === 2) signalSecondViewportQueued();
+      },
       makeCompanion: ({ browser_session_id }) => ({
         async ackFrame() {
           /* intentionally empty */
@@ -4330,6 +4414,7 @@ test("controller-cookie reconnect keeps viewport updates ordered while an observ
           }
           dispatchStarted.push(event);
           if (dispatchStarted.length === 1) {
+            signalDispatchStarted();
             await firstDispatch;
           }
           dispatched.push(event);
@@ -4402,17 +4487,14 @@ test("controller-cookie reconnect keeps viewport updates ordered while an observ
           headers: { "Content-Type": "application/json", Cookie: controllerCookie },
           method: "POST",
         });
-        await waitForCondition(
-          () => dispatchStarted.length === 1,
-          "first controller viewport must reach the companion"
-        );
+        await waitForCondition(firstDispatchStarted, "first controller viewport must reach the companion");
 
         landscape = fetchJson(`${asUrl}${(mint.body as MintBody).viewport_path}`, {
           body: JSON.stringify({ height: 390, width: 844 }),
           headers: { "Content-Type": "application/json", Cookie: controllerCookie },
           method: "POST",
         });
-        await new Promise((resolve) => setTimeout(resolve, 10));
+        await waitForCondition(secondViewportQueued, "second controller viewport enters the serialized queue");
         assert.equal(
           dispatchStarted.length,
           1,
@@ -4445,6 +4527,10 @@ test("interaction response waits for presentation restoration before connector r
     throw new Error("releaseStop not yet assigned");
   };
   let stopStarted = false;
+  let signalStopStarted!: () => void;
+  const stopStartedSignal = new Promise<void>((resolve) => {
+    signalStopStarted = resolve;
+  });
   const stopGate = new Promise<void>((resolve) => {
     releaseStop = resolve;
   });
@@ -4477,6 +4563,7 @@ test("interaction response waits for presentation restoration before connector r
         },
         async stop() {
           stopStarted = true;
+          signalStopStarted();
           await stopGate;
         },
       }),
@@ -4501,10 +4588,7 @@ test("interaction response waits for presentation restoration before connector r
       }).finally(() => {
         settled = true;
       });
-      for (let attempt = 0; attempt < 20 && !stopStarted; attempt += 1) {
-        // biome-ignore lint/performance/noAwaitInLoops: Sequential test setup and assertion order is intentional.
-        await new Promise((resolve) => setTimeout(resolve, 5));
-      }
+      await waitForCondition(stopStartedSignal, "presentation restore starts after the interaction response");
       assert.equal(stopStarted, true);
       assert.equal(settled, false, "HTTP acknowledgement must not precede presentation restore");
       releaseStop();
@@ -4521,11 +4605,17 @@ test("interaction timeout waits for presentation restoration before the runtime 
     throw new Error("releaseStop not yet assigned");
   };
   let stopStarted = false;
+  let signalStopStarted!: () => void;
+  const stopStartedSignal = new Promise<void>((resolve) => {
+    signalStopStarted = resolve;
+  });
+  const interactionTimeouts = createManualTimeouts();
   const stopGate = new Promise<void>((resolve) => {
     releaseStop = resolve;
   });
   await withHarness(
     {
+      interactionTimeoutTimers: interactionTimeouts,
       makeCompanion: ({ browser_session_id }) => ({
         async ackFrame() {
           /* intentionally empty */
@@ -4553,6 +4643,7 @@ test("interaction timeout waits for presentation restoration before the runtime 
         },
         async stop() {
           stopStarted = true;
+          signalStopStarted();
           await stopGate;
         },
       }),
@@ -4570,10 +4661,9 @@ test("interaction timeout waits for presentation restoration before the runtime 
       const stream = await fetch(`${asUrl}${(mint.body as MintBody).viewer_path}`, { signal: abort.signal });
       assert.equal(stream.status, 200);
 
-      for (let attempt = 0; attempt < 240 && !stopStarted; attempt += 1) {
-        // biome-ignore lint/performance/noAwaitInLoops: Sequential test setup and assertion order is intentional.
-        await new Promise((resolve) => setTimeout(resolve, 10));
-      }
+      await waitForCondition(interactionTimeouts.firstScheduled, "runtime registers the interaction timeout");
+      interactionTimeouts.fireFirst();
+      await waitForCondition(stopStartedSignal, "timed-out interaction starts presentation restore");
       assert.equal(stopStarted, true);
       const beforeRestore = await fetchJson(`${asUrl}/_ref/runs/${encodeURIComponent(started.run_id)}/timeline`);
       assert.equal(
@@ -4727,7 +4817,7 @@ test("late success waits for presentation restore after the bearer session expir
         settled = true;
       });
       try {
-        await waitForCondition(gate.started, "late success must stop the presentation after bearer expiry");
+        await waitForCondition(gate.whenStarted, "late success must stop the presentation after bearer expiry");
         assert.equal(settled, false, "late success must wait for presentation restoration");
       } finally {
         gate.release();
@@ -4754,7 +4844,7 @@ test("late cancelled response waits for presentation restore after the bearer se
         settled = true;
       });
       try {
-        await waitForCondition(gate.started, "late cancellation must stop the presentation after bearer expiry");
+        await waitForCondition(gate.whenStarted, "late cancellation must stop the presentation after bearer expiry");
         assert.equal(settled, false, "late cancellation must wait for presentation restoration");
       } finally {
         gate.release();
@@ -4776,7 +4866,7 @@ test("interaction timeout waits for presentation restore after the bearer sessio
     },
     async ({ abort, asUrl, started }) => {
       try {
-        await waitForCondition(gate.started, "timeout must stop the presentation after bearer expiry", 300);
+        await waitForCondition(gate.whenStarted, "timeout must stop the presentation after bearer expiry");
         const timeline = await fetchJson(`${asUrl}/_ref/runs/${encodeURIComponent(started.run_id)}/timeline`);
         assert.equal(
           (timeline.body as TimelineBody).data.some((event) => event.event_type === "run.interaction_completed"),
@@ -4786,10 +4876,6 @@ test("interaction timeout waits for presentation restore after the bearer sessio
         gate.release();
       }
       await waitForRunTerminal(asUrl, started.run_id);
-      // The timeout terminal event precedes the connector-child reap by one
-      // event-loop turn. Let the harness retire that child before its next
-      // isolated server reuses the in-memory controller state.
-      await new Promise((resolve) => setTimeout(resolve, 25));
       abort.abort();
     }
   );
@@ -4803,7 +4889,7 @@ test("bearer expiry is a presentation lifecycle event rather than an auth-record
       settled = true;
     });
     try {
-      await waitForCondition(gate.started, "expiry must enter the same presentation terminalizer");
+        await waitForCondition(gate.whenStarted, "expiry must enter the same presentation terminalizer");
       assert.equal(settled, false, "expiry must await presentation restoration");
     } finally {
       gate.release();
@@ -4895,7 +4981,7 @@ test("POST cancel waits for presentation restore after the bearer session expire
         }).finally(() => {
           settled = true;
         });
-        await waitForCondition(gate.started, "run cancellation must stop the presentation after bearer expiry");
+        await waitForCondition(gate.whenStarted, "run cancellation must stop the presentation after bearer expiry");
         assert.equal(settled, false, "POST cancel must await presentation restoration");
       } finally {
         gate.release();

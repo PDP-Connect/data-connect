@@ -38,6 +38,7 @@ const TOP_REGEX_2 = /top artists/i;
 interface ClosableServer {
   asPort: number;
   asServer: { close: (cb: () => void) => void; closeAllConnections?: () => void };
+  controller: { awaitRun: (runId: string) => Promise<"succeeded" | "failed"> };
   rsPort: number;
   rsServer: { close: (cb: () => void) => void; closeAllConnections?: () => void };
 }
@@ -107,18 +108,15 @@ async function closeServer(server: ClosableServer) {
   const closeWithTimeout = (srv: { close: (cb: () => void) => void }) =>
     new Promise<void>((resolve) => {
       let settled = false;
+      // Exception: this bound waits for the real HTTP server close callback after its sockets are closed.
       const timer = setTimeout(() => {
-        if (settled) {
-          return;
-        }
+        if (settled) return;
         settled = true;
         resolve();
       }, 2000);
 
       srv.close(() => {
-        if (settled) {
-          return;
-        }
+        if (settled) return;
         settled = true;
         clearTimeout(timer);
         resolve();
@@ -248,46 +246,40 @@ async function startPublicOriginTrap() {
   };
 }
 
-interface WaitForHttpStatusOptions {
-  expectedStatus?: number;
-  headers?: Record<string, string>;
-  timeoutMs?: number;
-}
-
-async function waitForHttpStatus(
-  url: string,
-  { expectedStatus = 200, headers, timeoutMs = 20_000 }: WaitForHttpStatusOptions = {}
-) {
-  const deadline = Date.now() + timeoutMs;
-  let lastError: unknown = null;
-  let lastStatus: number | null = null;
-  let lastBody = "";
-
-  while (Date.now() < deadline) {
-    try {
-      // biome-ignore lint/performance/noAwaitInLoops: readiness probes must be sequential retries.
-      const resp = await fetch(url, {
-        redirect: "manual",
-        ...(headers ? { headers } : {}),
-      });
-      lastStatus = resp.status;
-      if (resp.status === expectedStatus) {
-        return resp;
-      }
-      lastBody = await resp.text().catch(() => "");
-      lastError = new Error(`HTTP ${resp.status}`);
-    } catch (error) {
-      lastError = error;
+async function waitForConsoleReady(
+  child: ChildProcessByStdio<null, Readable, Readable>,
+  getOutput: () => string,
+  timeoutMs = 20_000
+): Promise<void> {
+  const ready = /Ready in \d+/i;
+  if (ready.test(getOutput())) return;
+  await new Promise<void>((resolve, reject) => {
+    // Exception: the owned Console child can fail to start; this deadline bounds that real process failure.
+    const timer = setTimeout(() => finish(new Error(`Console did not report ready within ${timeoutMs}ms`)), timeoutMs);
+    const onData = () => {
+      if (ready.test(getOutput())) finish();
+    };
+    const onExit = (code: number | null, signal: NodeJS.Signals | null) =>
+      finish(new Error(`Console exited before ready (code=${code}, signal=${signal})`));
+    const onError = (error: Error) => finish(new Error(`Console failed before ready: ${error.message}`));
+    const finish = (error?: Error) => {
+      clearTimeout(timer);
+      child.stdout.off("data", onData);
+      child.stderr.off("data", onData);
+      child.off("exit", onExit);
+      child.off("error", onError);
+      if (error) reject(error);
+      else resolve();
+    };
+    child.stdout.on("data", onData);
+    child.stderr.on("data", onData);
+    child.once("exit", onExit);
+    child.once("error", onError);
+    if (child.exitCode !== null || child.signalCode !== null) {
+      onExit(child.exitCode, child.signalCode);
     }
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  }
-
-  const lastErrorMessage = lastError instanceof Error ? lastError.message : "unknown error";
-  throw new Error(
-    `Timed out waiting for ${url} to return HTTP ${expectedStatus}: ${lastErrorMessage}` +
-      `\nlastStatus=${lastStatus ?? "none"}` +
-      `\nlastBody=${lastBody.slice(0, 500)}`
-  );
+    if (ready.test(getOutput())) finish();
+  });
 }
 
 interface StartWebServerOptions {
@@ -343,7 +335,11 @@ async function startWebServer({ webOrigin, asUrl, rsUrl }: StartWebServerOptions
   registerEphemeralOrigin(webOrigin);
 
   try {
-    await waitForHttpStatus(`${webOrigin}/owner/login`, { expectedStatus: 200 });
+    await waitForConsoleReady(child, () => output);
+    const response = await fetch(`${webOrigin}/owner/login`, { redirect: "manual" });
+    if (response.status !== 200) {
+      throw new Error(`Console returned HTTP ${response.status} for /owner/login`);
+    }
     return { child, getOutput: () => output };
   } catch (error) {
     unregisterEphemeralOrigin(webOrigin);
@@ -359,6 +355,7 @@ async function stopChildProcess(child: ChildProcessByStdio<null, Readable, Reada
   }
 
   return new Promise<boolean>((resolve) => {
+    // Exception: this owned child may ignore SIGTERM; SIGKILL and exit bounds use real OS process behavior.
     const killTimer: NodeJS.Timeout | undefined = setTimeout(() => child.kill("SIGKILL"), 3000);
     const exitTimer = setTimeout(() => finish(false), 6000);
     const finish = (observed: boolean) => {
@@ -448,23 +445,32 @@ interface TimelineBody {
   data: TimelineEvent[];
 }
 
-async function waitForRunTerminal(asUrl: string, runId: string, timeoutMs = 5000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    // biome-ignore lint/performance/noAwaitInLoops: polling must wait for each timeline response before retrying.
-    const { resp, body } = await fetchJson(`${asUrl}/_ref/runs/${encodeURIComponent(runId)}/timeline`);
-    const timeline = body as Partial<TimelineBody> | null;
-    if (resp.status === 200 && Array.isArray(timeline?.data)) {
-      const terminal = timeline.data.find(
-        (event) => event.event_type === "run.completed" || event.event_type === "run.failed"
-      );
-      if (terminal) {
-        return timeline as TimelineBody;
-      }
-    }
-    await new Promise((resolve) => setTimeout(resolve, 25));
+async function waitForRunTerminal(
+  server: Awaited<ReturnType<typeof startServer>>,
+  asUrl: string,
+  runId: string
+) {
+  await awaitWithin(server.controller.awaitRun(runId), 60_000, `run ${runId} did not reach terminal state`);
+  const { resp, body } = await fetchJson(`${asUrl}/_ref/runs/${encodeURIComponent(runId)}/timeline`);
+  const timeline = body as Partial<TimelineBody> | null;
+  if (resp.status !== 200 || !Array.isArray(timeline?.data) || !timeline.data.some((event) =>
+    event.event_type === "run.completed" || event.event_type === "run.failed"
+  )) {
+    throw new Error(`Run ${runId} settled without a terminal timeline`);
   }
-  throw new Error(`Timed out waiting for run ${runId} to finish`);
+  return timeline as TimelineBody;
+}
+
+async function awaitWithin<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  return Promise.race([
+    promise,
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`${message} within ${timeoutMs}ms`)), timeoutMs);
+    }),
+  ]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
 }
 
 const COMPOSED_INGEST_CONNECTOR_KEY = "composed-ingest-fixture";
@@ -553,7 +559,7 @@ test("composed controller runs ingest against the internal RS, not the public br
     assert.equal(runResp.status, 202);
     const started = (await runResp.json()) as { run_id: string };
 
-    const timeline = await waitForRunTerminal(asUrl, started.run_id);
+    const timeline = await waitForRunTerminal(server, asUrl, started.run_id);
     const completed = timeline.data.find((event) => event.event_type === "run.completed");
     assert.ok(completed, "the controller run should complete using the internal RS URL");
     assert.deepEqual(

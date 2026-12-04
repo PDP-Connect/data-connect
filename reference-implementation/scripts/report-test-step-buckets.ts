@@ -10,12 +10,37 @@ import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
 const REPO = "PDP-Connect/data-connect";
-const BUCKETS = ["fixed", "provision-cold", "provision-clone", "drop", "server-fast", "server-full", "temp-db", "remainder"] as const;
+const BUCKETS = ["fixed", "provision-cold", "provision-clone", "drop", "server-fast", "server-full", "remainder"] as const;
 type Bucket = (typeof BUCKETS)[number];
-type Totals = { counts: Record<Bucket, number>; ms: Record<Bucket, number>; files: Record<Bucket, Map<string, number>> };
+type Totals = {
+  counts: Record<Bucket, number>;
+  ms: Record<Bucket, number>;
+  files: Record<Bucket, Map<string, number>>;
+  tempDbLifecycle: { count: number; ms: number; files: Map<string, number> };
+};
 
 function totals(): Totals {
-  return { counts: Object.fromEntries(BUCKETS.map((bucket) => [bucket, 0])) as Record<Bucket, number>, ms: Object.fromEntries(BUCKETS.map((bucket) => [bucket, 0])) as Record<Bucket, number>, files: Object.fromEntries(BUCKETS.map((bucket) => [bucket, new Map()])) as Record<Bucket, Map<string, number>> };
+  return {
+    counts: Object.fromEntries(BUCKETS.map((bucket) => [bucket, 0])) as Record<Bucket, number>,
+    ms: Object.fromEntries(BUCKETS.map((bucket) => [bucket, 0])) as Record<Bucket, number>,
+    files: Object.fromEntries(BUCKETS.map((bucket) => [bucket, new Map()])) as Record<Bucket, Map<string, number>>,
+    tempDbLifecycle: { count: 0, ms: 0, files: new Map() },
+  };
+}
+
+function addTotals(target: Totals, source: Totals): void {
+  target.tempDbLifecycle.count += source.tempDbLifecycle.count;
+  target.tempDbLifecycle.ms += source.tempDbLifecycle.ms;
+  for (const [file, ms] of source.tempDbLifecycle.files) {
+    target.tempDbLifecycle.files.set(file, (target.tempDbLifecycle.files.get(file) ?? 0) + ms);
+  }
+  for (const bucket of BUCKETS) {
+    target.counts[bucket] += source.counts[bucket];
+    target.ms[bucket] += source.ms[bucket];
+    for (const [file, ms] of source.files[bucket]) {
+      target.files[bucket].set(file, (target.files[bucket].get(file) ?? 0) + ms);
+    }
+  }
 }
 
 async function gh(args: string[]): Promise<string> {
@@ -80,12 +105,18 @@ export function parseShardLog(log: string, lane: string): Totals {
       continue;
     }
     if (ms === undefined) throw new Error(`${lane}: invalid ${event} duration for ${file}`);
+    if (event === "TEMP_DB") {
+      result.tempDbLifecycle.count += 1;
+      result.tempDbLifecycle.ms += ms;
+      result.tempDbLifecycle.files.set(file, (result.tempDbLifecycle.files.get(file) ?? 0) + ms);
+      continue;
+    }
     const bucket: Bucket | undefined = event === "DB_PROVISION"
       ? data.path === "template-clone" ? "provision-clone" : data.path === "cold-bootstrap" ? "provision-cold" : undefined
       : event === "DB_DROP" ? "drop"
       : event === "SERVER_BOOT" && typeof data.bootstrapSkipped === "boolean"
         ? data.bootstrapSkipped ? "server-fast" : "server-full"
-        : event === "SERVER_BOOT" ? undefined : "temp-db";
+        : undefined;
     if (!bucket) throw new Error(`${lane}: invalid database provision path for ${file}`);
     add(result, bucket, file, ms);
     perFileBuckets.set(file, (perFileBuckets.get(file) ?? 0) + ms);
@@ -120,13 +151,7 @@ export function parseShardLog(log: string, lane: string): Totals {
 export function sumLaneTotals(lanes: Totals[]): Totals {
   const result = totals();
   for (const lane of lanes) {
-    for (const bucket of BUCKETS) {
-      result.counts[bucket] += lane.counts[bucket];
-      result.ms[bucket] += lane.ms[bucket];
-      for (const [file, ms] of lane.files[bucket]) {
-        result.files[bucket].set(file, (result.files[bucket].get(file) ?? 0) + ms);
-      }
-    }
+    addTotals(result, lane);
   }
   return result;
 }
@@ -151,13 +176,7 @@ async function main(runIds: string[]): Promise<void> {
       for (const job of laneJobs) {
         try {
           const shard = parseShardLog(await gh([`repos/${REPO}/actions/jobs/${job.id}/logs`]), lane);
-          for (const bucket of BUCKETS) {
-            laneTotal.counts[bucket] += shard.counts[bucket];
-            laneTotal.ms[bucket] += shard.ms[bucket];
-            for (const [file, ms] of shard.files[bucket]) {
-              laneTotal.files[bucket].set(file, (laneTotal.files[bucket].get(file) ?? 0) + ms);
-            }
-          }
+          addTotals(laneTotal, shard);
         } catch (error) {
           unavailable.set(lane, error instanceof Error ? error.message : String(error));
           break;
@@ -177,6 +196,10 @@ async function main(runIds: string[]): Promise<void> {
       const top = [...result.files[bucket]].sort((a, b) => b[1] - a[1]).slice(0, 30);
       for (const [file, ms] of top) process.stdout.write(`${(ms / 1000).toFixed(2)}\t${file}\n`);
     }
+    process.stdout.write(`\nTemporary database callback lifecycle (overlaps other buckets; diagnostic only)\n| Count | Runner seconds |\n|---:|---:|\n| ${result.tempDbLifecycle.count} | ${(result.tempDbLifecycle.ms / 1000).toFixed(1)} |\n`);
+    process.stdout.write(`\nTop 30 temporary database lifecycles (overlapping)\n`);
+    const tempDbFiles = [...result.tempDbLifecycle.files].sort((a, b) => b[1] - a[1]).slice(0, 30);
+    for (const [file, ms] of tempDbFiles) process.stdout.write(`${(ms / 1000).toFixed(2)}\t${file}\n`);
   }
   if (unavailable.size > 0) {
     process.stdout.write(`\nsummed unavailable: ${[...unavailable].map(([lane, reason]) => `${lane}: ${reason}`).join("; ")}\n`);
@@ -189,6 +212,10 @@ async function main(runIds: string[]): Promise<void> {
       const top = [...summed.files[bucket]].sort((a, b) => b[1] - a[1]).slice(0, 30);
       for (const [file, ms] of top) process.stdout.write(`${(ms / 1000).toFixed(2)}\t${file}\n`);
     }
+    process.stdout.write(`\nTemporary database callback lifecycle (overlaps other buckets; diagnostic only)\n| Count | Runner seconds |\n|---:|---:|\n| ${summed.tempDbLifecycle.count} | ${(summed.tempDbLifecycle.ms / 1000).toFixed(1)} |\n`);
+    process.stdout.write(`\nTop 30 temporary database lifecycles (overlapping)\n`);
+    const tempDbFiles = [...summed.tempDbLifecycle.files].sort((a, b) => b[1] - a[1]).slice(0, 30);
+    for (const [file, ms] of tempDbFiles) process.stdout.write(`${(ms / 1000).toFixed(2)}\t${file}\n`);
   }
 }
 

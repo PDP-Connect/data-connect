@@ -30,23 +30,25 @@ test("rejects bucket records for files absent from the selected file records", (
 test("attributes restore database timing to its selected test file", () => {
   const restoreProvision = "PDPP_TEST_DB_PROVISION " + JSON.stringify({ file: "test/a.test.ts.restore", path: "cold-bootstrap", ms: 20, runId });
   const restoreDrop = "PDPP_TEST_DB_DROP " + JSON.stringify({ file: "test/a.test.ts.restore", ms: 5, runId });
+  const tempDb = "PDPP_TEST_TEMP_DB " + JSON.stringify({ file: "test/a.test.ts", ms: 80, path: "cold-bootstrap", runId });
   const oneFileWorker = `PDPP_TEST_FILE_WORKERS ${JSON.stringify({ runId, selectedFiles: 1 })}`;
   const oneFileTiming = "PDPP_TEST_FILE_TIMING " + JSON.stringify({ file: "test/a.test.ts", ms: 100, runId });
-  const shard = parseShardLog([oneFileWorker, oneFileTiming, childA, restoreProvision, restoreDrop].join("\n"), "postgres");
-  assert.equal(shard.counts["provision-cold"], 1);
-  assert.equal(shard.ms["provision-cold"], 20);
+  const shard = parseShardLog([oneFileWorker, oneFileTiming, childA, restoreProvision, restoreDrop, tempDb].join("\n"), "postgres");
+  assert.deepEqual([shard.counts["provision-cold"], shard.ms["provision-cold"]], [1, 20]);
   assert.equal(shard.counts.drop, 1);
   assert.equal(shard.ms.drop, 5);
   assert.equal(shard.ms.remainder, 65);
+  assert.deepEqual([shard.tempDbLifecycle.count, shard.tempDbLifecycle.ms], [1, 80]);
 });
 
 test("sums lane milliseconds once and combines per-file totals", () => {
-  const shard = parseShardLog([worker, fileA, fileB, childA, childB].join("\n"), "memory-default");
+  const tempDb = "PDPP_TEST_TEMP_DB " + JSON.stringify({ file: "test/a.test.ts", ms: 25, path: "template-clone", runId });
+  const shard = parseShardLog([worker, fileA, fileB, childA, childB, tempDb].join("\n"), "memory-default");
   const summed = sumLaneTotals([shard, shard]);
   assert.equal(summed.counts.fixed, 4);
   assert.equal(summed.ms.fixed, 40);
-  assert.equal(summed.files.fixed.get("test/a.test.ts"), 20);
-  assert.equal(summed.files.fixed.get("test/b.test.ts"), 20);
+  assert.deepEqual([summed.files.fixed.get("test/a.test.ts"), summed.files.fixed.get("test/b.test.ts")], [20, 20]);
+  assert.deepEqual([summed.tempDbLifecycle.count, summed.tempDbLifecycle.ms], [2, 50]);
 });
 
 test("splits server boots by whether the verified bootstrap was skipped", () => {

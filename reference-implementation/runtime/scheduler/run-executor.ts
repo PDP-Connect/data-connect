@@ -92,6 +92,8 @@ export interface RunExecutorDeps {
    * Absent, 0 or infinite: unbounded, as for the pre-launch gate.
    */
   dispatchLivenessCeilingMs?: number;
+  /** Test-only clock seam for token-renewal deadlines; production keeps Node timers. */
+  dispatchLivenessTimers?: WatchdogTimers;
   admitRunConnection:
     | ((input: {
         connectorId: string;
@@ -102,6 +104,8 @@ export interface RunExecutorDeps {
   approvedEnvironmentBindings?: readonly ConnectorEnvironmentBinding[];
   approvedProxyConnectorIds?: readonly string[];
   blobUploadCredentialHooks?: import("../scheduler-domain-types.ts").SchedulerOptions["blobUploadCredentialHooks"];
+  /** Test-only runtime ingest backoff; production keeps the runtime's real delay. */
+  ingestRetrySleepForTest?: (ms: number) => Promise<void>;
   /** Optional launch seam for bounded executor tests; production uses the runtime. */
   runConnectorImpl?: typeof invokeRunConnector;
   getState: GetStateHandler;
@@ -125,6 +129,10 @@ export interface RunExecutorDeps {
   onLocalOnlyPhaseLatchedForTest?: () => void;
   /** Test-only observer for the actual connector-child spawn event. */
   onConnectorSpawnedForTest?: (pid: number) => void;
+  /** Test-only clock seam for retry backoff; production keeps the configured delay. */
+  retryBackoffForTest?: (ms: number) => Promise<void>;
+  /** Test-only observer after each connector progress message refreshes the watchdog. */
+  onProgressForTest?: () => void;
   onRunComplete: RunCompleteHandler;
   persistLastRunTime: (connectorId: string, connectorInstanceId: string, lastRunTimeMs: number) => void;
   recordAndNotify: (record: RunRecord) => RunRecord;
@@ -350,6 +358,7 @@ interface RunConnectorCall {
   connectorId: string;
   connectorInstanceId?: string;
   connectorPath: string;
+  ingestRetrySleep?: (ms: number) => Promise<void>;
   manifest: SchedulerManifest;
   onInteraction: InteractionHandler;
   // `runtime/index.ts` (still JS) always calls this with the connector's raw
@@ -845,10 +854,12 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     admitLaunch,
     refreshOwnerToken = null,
     dispatchLivenessCeilingMs = Number.POSITIVE_INFINITY,
+    dispatchLivenessTimers,
     admitRunConnection,
     approvedEnvironmentBindings,
     approvedProxyConnectorIds,
     blobUploadCredentialHooks,
+    ingestRetrySleepForTest,
     getState,
     runConnectorImpl = invokeRunConnector,
     dispatchStillValid,
@@ -1214,6 +1225,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
           );
         }
         originalOnProgress(msg);
+        deps.onProgressForTest?.();
         if (suppressedWallClock) {
           // The run just disarmed its own wall-clock watchdog. Record it through
           // the SAME progress channel the timeline already persists, so the
@@ -1282,7 +1294,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     if (!refreshOwnerToken || ownerSubjectId === undefined) {
       return null;
     }
-    let timer: NodeJS.Timeout | undefined;
+    let cancelTimer: (() => void) | undefined;
     try {
       const renewal = Promise.resolve(refreshOwnerToken(ownerSubjectId));
       const next =
@@ -1290,8 +1302,10 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
           ? await Promise.race([
               renewal,
               new Promise<null>((resolve) => {
-                timer = setTimeout(() => resolve(null), dispatchLivenessCeilingMs);
-                timer.unref?.();
+                cancelTimer = (dispatchLivenessTimers ?? GLOBAL_WATCHDOG_TIMERS).setTimeout(
+                  () => resolve(null),
+                  dispatchLivenessCeilingMs
+                );
               }),
             ])
           : await renewal;
@@ -1299,7 +1313,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     } catch {
       return null;
     } finally {
-      clearTimeout(timer);
+      cancelTimer?.();
     }
   }
 
@@ -1467,7 +1481,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
         }
         attemptCall = { ...attemptCall, ownerToken: nextOwnerToken };
       }
-      await sleep(backoffDelayMs(attempt));
+      await (deps.retryBackoffForTest ?? sleep)(backoffDelayMs(attempt));
     }
 
     if (attempt === 0 && admission.ticket) {
@@ -1662,7 +1676,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
         // not start another run: record the attempt that already ran instead of
         // retrying. The controller admits the retry again at its own start.
         if (nextOwnerToken !== null) {
-          await sleep(backoffDelayMs(attempt));
+          await (deps.retryBackoffForTest ?? sleep)(backoffDelayMs(attempt));
           if (await options.stillAdmitted()) {
             attemptOwnerToken = nextOwnerToken;
             continue;
@@ -1979,6 +1993,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       connectorId,
       connectorInstanceId,
       connectorPath,
+      ...(ingestRetrySleepForTest ? { ingestRetrySleep: ingestRetrySleepForTest } : {}),
       manifest,
       onInteraction: wrappedInteraction,
       onProgress: () => {
