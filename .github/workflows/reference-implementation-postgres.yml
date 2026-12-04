@@ -181,8 +181,6 @@ jobs:
           PDPP_TEST_SHARD_INDEX: ${{ matrix.shard }}
           PDPP_TEST_SHARD_COUNT: "6"
           PDPP_TEST_SHARD_RECEIPT: ${{ runner.temp }}/postgres-test-shard-${{ matrix.shard }}.json
-          PDPP_TEST_TIMING: "1"
-          PDPP_TEST_STARTUP_PHASES: ${{ matrix.shard == 0 && '1' || '0' }}
         run: |
           set -euo pipefail
           # test-sandbox's default slice is half the cores and 35% of memory,
