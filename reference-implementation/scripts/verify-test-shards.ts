@@ -75,10 +75,13 @@ export function verifyShardReceipts(
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const [receiptDir, countArgument] = process.argv.slice(2);
+  const [receiptDir, countArgument, profile = "memory-default", ...extraArguments] = process.argv.slice(2);
   const count = Number(countArgument);
-  if (!receiptDir || !Number.isSafeInteger(count) || count < 1) {
-    throw new Error("usage: verify-test-shards.ts RECEIPT_DIR SHARD_COUNT");
+  if (!receiptDir || !Number.isSafeInteger(count) || count < 1 || extraArguments.length > 0) {
+    throw new Error("usage: verify-test-shards.ts RECEIPT_DIR SHARD_COUNT [memory-default|postgres]");
+  }
+  if (profile !== "memory-default" && profile !== "postgres") {
+    throw new Error("unsupported shard receipt profile");
   }
   const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
   const fullFiles = repositoryPaths(
@@ -91,15 +94,15 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   );
   // The runner keyed its timings by RI-relative path; the receipts name files from the repository root.
   const timings = Object.fromEntries(
-    Object.entries(readShardTimings("memory-default")).map(([file, seconds]) => [`reference-implementation/${file}`, seconds])
+    Object.entries(readShardTimings(profile)).map(([file, seconds]) => [`reference-implementation/${file}`, seconds])
   );
   verifyShardReceipts(
     fullFiles,
     receipts,
     count,
-    riConfiguredNamedSkipMappingIdentities("memory-default"),
+    riConfiguredNamedSkipMappingIdentities(profile),
     timings,
-    shardSetupForProfile("memory-default", count)
+    shardSetupForProfile(profile, count)
   );
   process.stdout.write(`Verified ${count} shards cover ${fullFiles.length} files and all named skip mappings.\n`);
 }
