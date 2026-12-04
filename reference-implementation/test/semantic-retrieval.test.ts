@@ -511,7 +511,7 @@ async function withHarness(
 // ─── 14.1 / 14.2 / 14.4 — advertisement shape + stability ───────────────────
 
 test("RS metadata advertises capabilities.semantic_retrieval with all required keys when supported", async () => {
-  await withHarness({}, async ({ rsUrl }) => {
+  await withHarness({ testEffects: { semanticEmbeddingWarmup: true } }, async ({ rsUrl }) => {
     const { status, body } = await fetchJson(`${rsUrl}/.well-known/oauth-protected-resource`);
     assert.equal(status, 200);
     const capabilities = asRecord(asRecord(body).capabilities);
@@ -1426,6 +1426,7 @@ test("restart regression: semantic coverage survives process restart without re-
         preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
         quiet: true,
         rsPort: 0,
+        testEffects: { retrievalStartupBackfill: true },
       });
       try {
         await server.startupBackfillDone;
@@ -1506,6 +1507,7 @@ test("restart regression: streams with only empty semantic field values do not r
         quiet: true,
         rsPort: 0,
         semanticRetrievalBackend: countingBackend,
+        testEffects: { retrievalStartupBackfill: true },
       });
       try {
         await server.startupBackfillDone;
@@ -1860,6 +1862,7 @@ test("interrupted semantic backfill with existing meta resumes instead of rebuil
         quiet: true,
         rsPort: 0,
         semanticRetrievalBackend: countingBackend,
+        testEffects: { retrievalStartupBackfill: true },
       });
       try {
         await server.startupBackfillDone;
@@ -1955,6 +1958,7 @@ test("interrupted semantic backfill resumes and embeds only missing record-field
         quiet: true,
         rsPort: 0,
         semanticRetrievalBackend: countingBackend,
+        testEffects: { retrievalStartupBackfill: true },
       });
       try {
         await server.startupBackfillDone;
@@ -2058,6 +2062,7 @@ test("backend identity change flips index_state to stale until rebuild restores"
         quiet: true,
         rsPort: 0,
         semanticRetrievalBackend: adapter,
+        testEffects: { retrievalStartupBackfill: true },
       });
       try {
         await server.startupBackfillDone;

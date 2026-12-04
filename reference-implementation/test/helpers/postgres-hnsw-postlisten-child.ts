@@ -66,6 +66,7 @@ function start(): void {
     reconcilePolyfillManifests: false,
     rsPort,
     storageBackend: "postgres",
+    testEffects: { postgresIndexMaintenance: true },
   }).then(async (started) => {
     server = started;
     if (cancelled) {

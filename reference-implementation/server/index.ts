@@ -893,6 +893,42 @@ interface MutationContext {
   [key: string]: unknown;
 }
 
+export const TEST_SERVER_EFFECTS = [
+  "semanticEmbeddingWarmup",
+  "postgresIndexMaintenance",
+  "polyfillManifestReconciliation",
+  "autoScheduleEnrollment",
+  "scheduler",
+  "retrievalStartupBackfill",
+  "startupSummaryEvidenceSweep",
+  "runHistoryBackfills",
+  "browserSurfaceLeaseSweep",
+  "connectorMaintenanceSweep",
+  "clientEventDeliveryWorker",
+  "manualImportCleanup",
+  "startupConnectorInstallReconciliation",
+  "hostReachability",
+] as const;
+
+export type TestServerEffect = (typeof TEST_SERVER_EFFECTS)[number];
+/** An allowlist for startup effects in tests. Unlisted effects stay off. */
+export type TestServerEffects = Partial<Record<TestServerEffect, boolean>>;
+
+/** Resolve the test-only startup profile; production stays fully enabled when absent. */
+export function resolveTestServerEffects(
+  testEffects?: TestServerEffects,
+  testProfile?: string | null
+): Record<TestServerEffect, boolean> {
+  const profile = testProfile === undefined ? process.env.PDPP_TEST_SERVER_PROFILE : testProfile || undefined;
+  if (profile !== undefined && profile !== "minimal") {
+    throw new Error(`unsupported PDPP_TEST_SERVER_PROFILE: ${profile}`);
+  }
+  const productionDefaults = profile === undefined && testEffects === undefined;
+  return Object.fromEntries(
+    TEST_SERVER_EFFECTS.map((effect) => [effect, testEffects?.[effect] ?? productionDefaults])
+  ) as Record<TestServerEffect, boolean>;
+}
+
 interface ServerOpts {
   /** Trusted host injects one long-lived reachability service and its usage policy. */
   reachability?: StartedReachability;
@@ -1061,6 +1097,8 @@ interface ServerOpts {
   staticSecretAutoResume?: boolean;
   staticSecretCredentialProber?: unknown;
   storageBackend?: "postgres" | "sqlite";
+  /** Test-only allowlist for startup effects. Production defaults remain enabled when absent. */
+  testEffects?: TestServerEffects;
   streamingClearTimeout?: ((handle: unknown) => void) | null;
   streamingCompanionFactory?: StreamingCompanionFactory | null;
   streamingLogger?: LoggerLike | null;
@@ -8493,6 +8531,7 @@ export async function startServer(
   opts: ServerOpts = {},
   dependencies: { connectorRegistry?: ConnectorRegistryDependencies } = {}
 ) {
+  const backgroundEffects = resolveTestServerEffects(opts.testEffects);
   let testTiming: ReturnType<typeof currentTestTimingContext>;
   try {
     testTiming = currentTestTimingContext();
@@ -8811,9 +8850,11 @@ export async function startServer(
   // The backend owns its single-flight promise and lifecycle status; scheduling
   // it here ensures a fresh Core with no semantic backfill work still starts
   // the same provider/cache path after the event loop yields.
-  scheduleSemanticEmbeddingWarmup({
-    log: (message) => logger.warn({ message }, "semantic embedding preparation did not complete"),
-  }).catch(() => undefined);
+  if (backgroundEffects.semanticEmbeddingWarmup) {
+    scheduleSemanticEmbeddingWarmup({
+      log: (message) => logger.warn({ message }, "semantic embedding preparation did not complete"),
+    }).catch(() => undefined);
+  }
 
   const providerName: string =
     opts.providerName ||
@@ -9123,7 +9164,7 @@ export async function startServer(
   // Database-reclaiming maintenance defaults to a UTC off-peak window. The
   // operator can override or disable it; the runner owns the non-transactional
   // VACUUM/REINDEX session and records each result for diagnostics.
-  const postgresDerivedIndexMaintenanceWindow = isPostgresStorageBackend()
+  const postgresDerivedIndexMaintenanceWindow = backgroundEffects.postgresIndexMaintenance && isPostgresStorageBackend()
     ? parsePostgresDerivedIndexMaintenanceWindow()
     : null;
   let postgresDerivedIndexMaintenanceInFlight = false;
@@ -9238,22 +9279,24 @@ export async function startServer(
     }
   }
   setClientEventEnqueueHook(
-    (change: {
-      connectorId: string;
-      connectorInstanceId: string;
-      connectionId?: string | null;
-      data: Record<string, unknown> | null;
-      stream: string;
-      version: number | null;
-      emittedAt: string;
-      recordKey: string;
-    }) => {
-      const task = enqueueClientEvents(change);
-      clientEventEnqueueTasks.add(task);
-      // biome-ignore lint/complexity/noVoid: The side effect is intentionally fire-and-forget by this runtime contract.
-      void task.finally(() => clientEventEnqueueTasks.delete(task));
-      return task;
-    }
+    backgroundEffects.clientEventDeliveryWorker && opts.startClientEventDeliveryWorker !== false
+      ? (change: {
+          connectorId: string;
+          connectorInstanceId: string;
+          connectionId?: string | null;
+          data: Record<string, unknown> | null;
+          stream: string;
+          version: number | null;
+          emittedAt: string;
+          recordKey: string;
+        }) => {
+          const task = enqueueClientEvents(change);
+          clientEventEnqueueTasks.add(task);
+          // biome-ignore lint/complexity/noVoid: The side effect is intentionally fire-and-forget by this runtime contract.
+          void task.finally(() => clientEventEnqueueTasks.delete(task));
+          return task;
+        }
+      : null
   );
   // Resolve the reference-only static-secret credential prober once at startup
   // (it lazily imports the connector package's probe + live transport). Tests
@@ -9327,10 +9370,11 @@ export async function startServer(
     webPushConfig,
     webPushSubscriptionStore: webPushStore,
     ...(browserSurfaceControllerOptions as Record<string, unknown>),
-    cancelScheduledRun: (runId: string) => schedulerManager?.cancelRun?.(runId) ?? null,
+    cancelScheduledRun: (runId: string) =>
+      backgroundEffects.scheduler ? (schedulerManager?.cancelRun?.(runId) ?? null) : null,
     configuredProviderAuthConnectorKeys,
     logger,
-    onScheduleMutation: () => schedulerManager?.refresh(),
+    onScheduleMutation: () => (backgroundEffects.scheduler ? schedulerManager?.refresh() : undefined),
     providerAuthExchanger,
     runTargetRegistry,
     staticSecretAutoResume: opts.staticSecretAutoResume,
@@ -9380,14 +9424,22 @@ export async function startServer(
   logger.info({ port: asPort, url: `http://${bindUrlHost}:${asPort}` }, "authorization server listening");
   warnIfLoopbackOriginPortDisagreesWithBoundPort("configured AS public origin", configuredAsPublicUrl, asPort);
 
-  const reachability = opts.reachability ?? await startHostReachability({
-    dataDir: runtimeDataDir, bindHost, env: process.env, owner: ownerAuthSubjectId,
-    passwordConfigured: Boolean(earlyOwnerAuthConfig.password),
-    profile: opts.reachabilityProfile, rsPort: requestedRsPort,
-  }).catch((err) => {
-    logger.warn({ code: (err as { code?: string }).code }, "Remote access host is unavailable");
-    return undefined;
-  });
+  const reachability =
+    opts.reachability ??
+    (backgroundEffects.hostReachability
+      ? await startHostReachability({
+          dataDir: runtimeDataDir,
+          bindHost,
+          env: process.env,
+          owner: ownerAuthSubjectId,
+          passwordConfigured: Boolean(earlyOwnerAuthConfig.password),
+          profile: opts.reachabilityProfile,
+          rsPort: requestedRsPort,
+        }).catch((err) => {
+          logger.warn({ code: (err as { code?: string }).code }, "Remote access host is unavailable");
+          return undefined;
+        })
+      : undefined);
   const reachabilityOperations = new ReachabilityOperations(
     path.join(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data"), "reachability-operations"),
     !!reachability?.service
@@ -9396,17 +9448,19 @@ export async function startServer(
   // retained handle before any start is accepted. The call raises the start
   // fence synchronously and returns at once; readiness does not wait for the
   // close, only a Turn on does (refused until the pass settles).
-  void reachability?.service
-    ?.reconcileAfterRestart(REACHABILITY_RESTART_RECONCILE_DEADLINE_MS, reachabilityOperations)
-    .then((restart) => {
-      if (restart.confirmed.length || restart.unconfirmed.length) {
-        logger.info(
-          { confirmed: restart.confirmed.length, unconfirmed: restart.unconfirmed.length },
-          "reachability restart reconcile finished"
-        );
-      }
-    })
-    .catch(() => logger.warn("reachability restart reconcile failed"));
+  if (backgroundEffects.hostReachability) {
+    void reachability?.service
+      ?.reconcileAfterRestart(REACHABILITY_RESTART_RECONCILE_DEADLINE_MS, reachabilityOperations)
+      .then((restart) => {
+        if (restart.confirmed.length || restart.unconfirmed.length) {
+          logger.info(
+            { confirmed: restart.confirmed.length, unconfirmed: restart.unconfirmed.length },
+            "reachability restart reconcile finished"
+          );
+        }
+      })
+      .catch(() => logger.warn("reachability restart reconcile failed"));
+  }
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.reachabilitySetup);
   const rsApp = buildRsApp({
     connectorInstallService,
@@ -9441,7 +9495,7 @@ export async function startServer(
     // schedule routes. `schedulerManager` is assigned later in startServer; the
     // closure reads it lazily at mutation time. See
     // openspec/changes/add-owner-agent-control-surface (tasks 6.1-6.3).
-    onScheduleMutation: () => schedulerManager?.refresh(),
+    onScheduleMutation: () => (backgroundEffects.scheduler ? schedulerManager?.refresh() : undefined),
     providerName,
     referenceRevision: opts.referenceRevision,
     reachability,
@@ -9472,7 +9526,7 @@ export async function startServer(
   runtimeContext.selfCallRsUrl = `http://${selfCallUrlHost}:${rsPort}`;
   await controller.promoteBrowserSurfaceLeasesAfterBoot();
   logger.info({ port: rsPort, url: `http://${bindUrlHost}:${rsPort}` }, "resource server listening");
-  if (!opts.reachability) {
+  if (backgroundEffects.hostReachability && !opts.reachability) {
     void reachability?.service?.recoverFromLibrary().catch(() => logger.warn("reachability library recovery remains unknown"));
   }
   warnIfLoopbackOriginPortDisagreesWithBoundPort("configured RS public origin", configuredRsPublicUrl, rsPort);
@@ -9481,7 +9535,7 @@ export async function startServer(
   // advisory-locked, and retryable, but it must never join the readiness await
   // chain for a large existing semantic corpus.
   const postgresSemanticHnswMaintenanceDone =
-    storageBackend.backend === "postgres"
+    storageBackend.backend === "postgres" && backgroundEffects.postgresIndexMaintenance
       ? (opts.postgresSemanticHnswMaintenanceImpl ?? schedulePostgresSemanticHnswMaintenance)({
           log: (message) => logger.info(message),
         })
@@ -9490,7 +9544,7 @@ export async function startServer(
   // The run_history read indexes are built CONCURRENTLY after listen, never
   // in schema setup, so a large existing history never blocks writes or start-up.
   const postgresRunHistoryIndexMaintenanceDone =
-    storageBackend.backend === "postgres"
+    storageBackend.backend === "postgres" && backgroundEffects.postgresIndexMaintenance
       ? (opts.postgresRunHistoryIndexMaintenanceImpl ?? schedulePostgresRunHistoryIndexMaintenance)({
           log: (message) => logger.info(message),
         })
@@ -9500,7 +9554,7 @@ export async function startServer(
   // Start it only after both protocol listeners bind. Retrieval backfill waits
   // for this step so a manifest correction cannot race an index rebuild using
   // the previous declaration.
-  const manifestReconciliationDone = nativeConfig?.nativeManifest
+  const manifestReconciliationDone = nativeConfig?.nativeManifest || !backgroundEffects.polyfillManifestReconciliation
     ? Promise.resolve()
     : schedulePolyfillManifestReconciliation({
         enabled: reconcilePolyfillManifestsEnabled,
@@ -9518,7 +9572,9 @@ export async function startServer(
   if (!nativeConfig?.nativeManifest) {
     const autoEnrollOptOut = process.env.PDPP_SKIP_AUTO_SCHEDULE_ENROLLMENT === "1";
     const autoEnrollEnabled =
-      opts.autoEnrollEligibleSchedules === undefined ? !autoEnrollOptOut : !!opts.autoEnrollEligibleSchedules;
+      opts.testEffects?.autoScheduleEnrollment ??
+      (backgroundEffects.autoScheduleEnrollment &&
+        (opts.autoEnrollEligibleSchedules === undefined ? !autoEnrollOptOut : !!opts.autoEnrollEligibleSchedules));
     const recordAutoEnrollDecision = async (connectorId: string, reason: string | null): Promise<void> => {
       const canonicalId = canonicalConnectorKey(connectorId) ?? connectorId;
       const instanceStore = createRequestConnectorInstanceStore();
@@ -9539,77 +9595,89 @@ export async function startServer(
         );
       }
     };
-    const enrollmentSummary = await autoEnrollEligibleSchedules({
-      controller,
-      enabled: autoEnrollEnabled,
-      // Store-aware eligibility: a static-secret connector whose credential
-      // lives ONLY in the encrypted per-connection store (env vars absent or
-      // empty) still auto-enrolls. Presence-only probe — no secret bytes are
-      // recovered here.
-      hasStoredCredential: async (connectorId: string) => {
-        const canonicalId = canonicalConnectorKey(connectorId) ?? connectorId;
-        const manifest = await resolveRegisteredConnectorManifest(canonicalId).catch(() => null);
-        if (!isStaticSecretProfileManifest(manifest)) {
-          return false;
-        }
-        const instances = await createRequestConnectorInstanceStore().listActiveByConnector(
-          ownerAuthSubjectId,
-          canonicalId
-        );
-        const credentialStore = createRequestConnectorInstanceCredentialStore();
-        for (const instance of instances) {
-          // biome-ignore lint/performance/noAwaitInLoops: Work is intentionally sequential to preserve ordering and state transitions.
-          if (await credentialStore.hasActiveCredential(instance.connectorInstanceId)) {
-            return true;
-          }
-        }
-        return false;
-      },
-      // Key each schedule row to the connection it refreshes. Without this the
-      // controller falls back to the bare connector id, producing a row that
-      // matches no `connector_instances` row: the scheduler dispatches it,
-      // admission raises `connector_instance_not_found`, and the connection
-      // never refreshes while later boots count the orphan `skipped_existing`.
-      listActiveConnectorInstanceIds: async (connectorId: string) => {
-        const canonicalId = canonicalConnectorKey(connectorId) ?? connectorId;
-        const instances = await createRequestConnectorInstanceStore().listActiveByConnector(
-          ownerAuthSubjectId,
-          canonicalId
-        );
-        return listServerRunnableConnectorInstanceIds(instances);
-      },
-      listConnectors: async () => {
-        const manifests = await collectValidRegisteredConnectorManifests({
-          logger,
-        });
-        return manifests.map(({ connectorId, manifest }) => ({
-          connector_id: connectorId,
-          manifest,
-        }));
-      },
-      log: (msg) => logger.info(msg),
-      recordSkipReason: recordAutoEnrollDecision,
-    });
-    if (enrollmentSummary.scanned > 0) {
+    const enrollmentSummary = autoEnrollEnabled
+      ? await autoEnrollEligibleSchedules({
+          controller,
+          // Store-aware eligibility: a static-secret connector whose credential
+          // lives ONLY in the encrypted per-connection store (env vars absent or
+          // empty) still auto-enrolls. Presence-only probe — no secret bytes are
+          // recovered here.
+          hasStoredCredential: async (connectorId: string) => {
+            const canonicalId = canonicalConnectorKey(connectorId) ?? connectorId;
+            const manifest = await resolveRegisteredConnectorManifest(canonicalId).catch(() => null);
+            if (!isStaticSecretProfileManifest(manifest)) {
+              return false;
+            }
+            const instances = await createRequestConnectorInstanceStore().listActiveByConnector(
+              ownerAuthSubjectId,
+              canonicalId
+            );
+            const credentialStore = createRequestConnectorInstanceCredentialStore();
+            for (const instance of instances) {
+              // biome-ignore lint/performance/noAwaitInLoops: Work is intentionally sequential to preserve ordering and state transitions.
+              if (await credentialStore.hasActiveCredential(instance.connectorInstanceId)) {
+                return true;
+              }
+            }
+            return false;
+          },
+          // Key each schedule row to the connection it refreshes. Without this the
+          // controller falls back to the bare connector id, producing a row that
+          // matches no `connector_instances` row: the scheduler dispatches it,
+          // admission raises `connector_instance_not_found`, and the connection
+          // never refreshes while later boots count the orphan `skipped_existing`.
+          listActiveConnectorInstanceIds: async (connectorId: string) => {
+            const canonicalId = canonicalConnectorKey(connectorId) ?? connectorId;
+            const instances = await createRequestConnectorInstanceStore().listActiveByConnector(
+              ownerAuthSubjectId,
+              canonicalId
+            );
+            return listServerRunnableConnectorInstanceIds(instances);
+          },
+          listConnectors: async () => {
+            const manifests = await collectValidRegisteredConnectorManifests({
+              logger,
+            });
+            return manifests.map(({ connectorId, manifest }) => ({
+              connector_id: connectorId,
+              manifest,
+            }));
+          },
+          log: (msg) => logger.info(msg),
+          recordSkipReason: recordAutoEnrollDecision,
+        })
+      : null;
+    if (enrollmentSummary && enrollmentSummary.scanned > 0) {
       logger.info(enrollmentSummary, "auto-enroll eligible schedules summary");
     }
   }
 
-  schedulerManager = createReferenceSchedulerManager({
-    connectionScopedRunEnvResolver,
-    connectorEnvironmentPolicy,
-    connectorPathResolver: opts.connectorPathResolver || resolveActiveInstallFirstConnectorPath,
-    controller,
-    logger,
-    ownerSubjectId: ownerAuthSubjectId,
-    runtimeContext,
-    webPushConfig,
-    webPushSubscriptionStore: webPushStore,
-  });
-  await schedulerManager.start();
+  schedulerManager = backgroundEffects.scheduler
+    ? createReferenceSchedulerManager({
+        connectionScopedRunEnvResolver,
+        connectorEnvironmentPolicy,
+        connectorPathResolver: opts.connectorPathResolver || resolveActiveInstallFirstConnectorPath,
+        controller,
+        logger,
+        ownerSubjectId: ownerAuthSubjectId,
+        runtimeContext,
+        webPushConfig,
+        webPushSubscriptionStore: webPushStore,
+      })
+    : {
+        cancelRun: (runId: string) => ({ run_id: runId, status: "no_active_run" }),
+        refresh: async () => undefined,
+        start: async () => undefined,
+        stop: () => undefined,
+      };
+  if (backgroundEffects.scheduler) {
+    await schedulerManager.start();
+  }
   const startupBackfillAbortController = new AbortController();
   const startupBackfillGeneration = currentStorageGeneration();
-  const startupBackfillDone = manifestReconciliationDone
+  const startupBackfillDone = !backgroundEffects.retrievalStartupBackfill
+    ? Promise.resolve()
+    : manifestReconciliationDone
     .then(() =>
       collectRetrievalStartupBackfillManifests({
         logger,
@@ -9676,45 +9744,47 @@ export async function startServer(
   // below), never a per-request repair — design.md "Startup is
   // acceleration, not authority" still holds, just with the periodic sweep
   // as the authority instead of the request path.
-  const startupSummaryEvidenceSweepDone = new Promise<void>((resolve) => {
-    setImmediate(() => {
-      // biome-ignore lint/complexity/noVoid: The side effect is intentionally fire-and-forget by this runtime contract.
-      void runStartupSummaryEvidenceSweepToCompletion({
-        maxDurationMs: STARTUP_SUMMARY_EVIDENCE_MAX_DURATION_MS,
-        maxRounds: STARTUP_SUMMARY_EVIDENCE_MAX_RESUME_ROUNDS,
-        onRound: (summary: SweepSummary, round: number) => {
-          if (
-            ((summary as unknown as Record<string, unknown>).repaired as number) > 0 ||
-            ((summary as unknown as Record<string, unknown>).failed as number) > 0 ||
-            ((summary as unknown as Record<string, unknown>).skipped as number) > 0 ||
-            summary.incomplete
-          ) {
-            logger.info({ ...summary, round }, "startup summary-evidence observation");
-          }
-        },
-        pageSize: STARTUP_SUMMARY_EVIDENCE_PAGE_SIZE,
-        runSweep: (args) =>
-          connectorMaintenanceSweep.runEvidenceSweepRound({
-            ...(args.afterId === undefined ? {} : { afterId: args.afterId }),
-            maxDurationMs: args.maxDurationMs ?? STARTUP_SUMMARY_EVIDENCE_MAX_DURATION_MS,
-            pageSize: args.pageSize ?? STARTUP_SUMMARY_EVIDENCE_PAGE_SIZE,
-          }) as Promise<SweepSummary | null>,
+  const startupSummaryEvidenceSweepDone = backgroundEffects.startupSummaryEvidenceSweep
+    ? new Promise<void>((resolve) => {
+        setImmediate(() => {
+          // biome-ignore lint/complexity/noVoid: The side effect is intentionally fire-and-forget by this runtime contract.
+          void runStartupSummaryEvidenceSweepToCompletion({
+            maxDurationMs: STARTUP_SUMMARY_EVIDENCE_MAX_DURATION_MS,
+            maxRounds: STARTUP_SUMMARY_EVIDENCE_MAX_RESUME_ROUNDS,
+            onRound: (summary: SweepSummary, round: number) => {
+              if (
+                ((summary as unknown as Record<string, unknown>).repaired as number) > 0 ||
+                ((summary as unknown as Record<string, unknown>).failed as number) > 0 ||
+                ((summary as unknown as Record<string, unknown>).skipped as number) > 0 ||
+                summary.incomplete
+              ) {
+                logger.info({ ...summary, round }, "startup summary-evidence observation");
+              }
+            },
+            pageSize: STARTUP_SUMMARY_EVIDENCE_PAGE_SIZE,
+            runSweep: (args) =>
+              connectorMaintenanceSweep.runEvidenceSweepRound({
+                ...(args.afterId === undefined ? {} : { afterId: args.afterId }),
+                maxDurationMs: args.maxDurationMs ?? STARTUP_SUMMARY_EVIDENCE_MAX_DURATION_MS,
+                pageSize: args.pageSize ?? STARTUP_SUMMARY_EVIDENCE_PAGE_SIZE,
+              }) as Promise<SweepSummary | null>,
+          })
+            .then((rounds) => {
+              const last = rounds.at(-1);
+              if (last?.incomplete && last.resumeAfterId) {
+                logger.info(
+                  { resumeAfterId: last.resumeAfterId, rounds: rounds.length },
+                  "startup summary-evidence observation stopped after the resume-round cap; the periodic maintenance sweep covers the remainder"
+                );
+              }
+            })
+            .catch((err) => {
+              logger.warn({ err }, "startup summary-evidence observation failed; the next read will retry");
+            })
+            .finally(resolve);
+        });
       })
-        .then((rounds) => {
-          const last = rounds.at(-1);
-          if (last?.incomplete && last.resumeAfterId) {
-            logger.info(
-              { resumeAfterId: last.resumeAfterId, rounds: rounds.length },
-              "startup summary-evidence observation stopped after the resume-round cap; the periodic maintenance sweep covers the remainder"
-            );
-          }
-        })
-        .catch((err) => {
-          logger.warn({ err }, "startup summary-evidence observation failed; the next read will retry");
-        })
-        .finally(resolve);
-    });
-  });
+    : Promise.resolve();
   // Run-history backfill startup accelerator (terminal-read-architecture-
   // fable-0730.md §9): same fire-and-forget shape as the evidence sweep
   // above — NOT a traffic gate (R9.1 struck the blocking-startup-loop
@@ -9722,55 +9792,59 @@ export async function startServer(
   // on the next periodic tick; LIST renders `not yet observed
   // (backfilling)` for any run not yet in run_history in the meantime,
   // never a spine fallback.
-  const startupRunHistoryActorBackfillDone = new Promise<void>((resolve) => {
-    setImmediate(() => {
-      // biome-ignore lint/complexity/noVoid: The side effect is intentionally fire-and-forget by this runtime contract.
-      void runStartupRunHistoryActorBackfillToCompletion({
-        batchSize: STARTUP_RUN_HISTORY_ACTOR_BACKFILL_BATCH_SIZE,
-        maxRounds: STARTUP_RUN_HISTORY_ACTOR_BACKFILL_MAX_ROUNDS,
+  const startupRunHistoryActorBackfillDone = backgroundEffects.runHistoryBackfills
+    ? new Promise<void>((resolve) => {
+        setImmediate(() => {
+          // biome-ignore lint/complexity/noVoid: The side effect is intentionally fire-and-forget by this runtime contract.
+          void runStartupRunHistoryActorBackfillToCompletion({
+            batchSize: STARTUP_RUN_HISTORY_ACTOR_BACKFILL_BATCH_SIZE,
+            maxRounds: STARTUP_RUN_HISTORY_ACTOR_BACKFILL_MAX_ROUNDS,
+          })
+            .then((summary) => {
+              if (summary.filled > 0 || !summary.complete) {
+                logger.info(summary, "startup run-history actor backfill observation");
+              }
+            })
+            .catch((err) => {
+              // Rows left NULL are treated as unknown provenance, which fails closed for
+              // coverage; the next boot continues.
+              logger.warn({ err }, "startup run-history actor backfill failed; the next boot will retry");
+            })
+            .finally(resolve);
+        });
       })
-        .then((summary) => {
-          if (summary.filled > 0 || !summary.complete) {
-            logger.info(summary, "startup run-history actor backfill observation");
-          }
-        })
-        .catch((err) => {
-          // Rows left NULL are treated as unknown provenance, which fails closed for
-          // coverage; the next boot continues.
-          logger.warn({ err }, "startup run-history actor backfill failed; the next boot will retry");
-        })
-        .finally(resolve);
-    });
-  });
-  const startupRunHistoryRowBackfillDone = new Promise<void>((resolve) => {
-    setImmediate(() => {
-      // biome-ignore lint/complexity/noVoid: The side effect is intentionally fire-and-forget by this runtime contract.
-      void runStartupRunHistoryBackfillToCompletion({
-        batchSize: STARTUP_RUN_HISTORY_BACKFILL_BATCH_SIZE,
-        maxDurationMs: STARTUP_RUN_HISTORY_BACKFILL_MAX_DURATION_MS,
-        maxRounds: STARTUP_RUN_HISTORY_BACKFILL_MAX_ROUNDS,
-        onRound: (result, round) => {
-          if (result.backfilled > 0 || result.incomplete) {
-            logger.info({ ...result, round }, "startup run-history backfill observation");
-          }
-        },
-        stage: runHistoryBackfillStage,
+    : Promise.resolve();
+  const startupRunHistoryRowBackfillDone = backgroundEffects.runHistoryBackfills
+    ? new Promise<void>((resolve) => {
+        setImmediate(() => {
+          // biome-ignore lint/complexity/noVoid: The side effect is intentionally fire-and-forget by this runtime contract.
+          void runStartupRunHistoryBackfillToCompletion({
+            batchSize: STARTUP_RUN_HISTORY_BACKFILL_BATCH_SIZE,
+            maxDurationMs: STARTUP_RUN_HISTORY_BACKFILL_MAX_DURATION_MS,
+            maxRounds: STARTUP_RUN_HISTORY_BACKFILL_MAX_ROUNDS,
+            onRound: (result, round) => {
+              if (result.backfilled > 0 || result.incomplete) {
+                logger.info({ ...result, round }, "startup run-history backfill observation");
+              }
+            },
+            stage: runHistoryBackfillStage,
+          })
+            .then((rounds) => {
+              const last = rounds.at(-1);
+              if (last?.incomplete) {
+                logger.info(
+                  { resumeAfterSeq: last.resumeAfterSeq, rounds: rounds.length },
+                  "startup run-history backfill stopped after the resume-round cap; the periodic sweep covers the remainder"
+                );
+              }
+            })
+            .catch((err) => {
+              logger.warn({ err }, "startup run-history backfill failed; the periodic sweep will retry");
+            })
+            .finally(resolve);
+        });
       })
-        .then((rounds) => {
-          const last = rounds.at(-1);
-          if (last?.incomplete) {
-            logger.info(
-              { resumeAfterSeq: last.resumeAfterSeq, rounds: rounds.length },
-              "startup run-history backfill stopped after the resume-round cap; the periodic sweep covers the remainder"
-            );
-          }
-        })
-        .catch((err) => {
-          logger.warn({ err }, "startup run-history backfill failed; the periodic sweep will retry");
-        })
-        .finally(resolve);
-    });
-  });
+    : Promise.resolve();
   const startupRunHistoryBackfillDone = Promise.all([
     startupRunHistoryRowBackfillDone,
     startupRunHistoryActorBackfillDone,
@@ -9785,12 +9859,14 @@ export async function startServer(
   // promise before the timer is ever started, so there is no window where a
   // caller that never received a server object could be left with an
   // unreachable running timer.
-  armBrowserSurfaceLeaseSweepAfterBoot(
-    browserSurfaceLeaseSweepTimer,
-    browserSurfaceControllerOptions,
-    asServer,
-    rsServer
-  );
+  if (backgroundEffects.browserSurfaceLeaseSweep) {
+    armBrowserSurfaceLeaseSweepAfterBoot(
+      browserSurfaceLeaseSweepTimer,
+      browserSurfaceControllerOptions,
+      asServer,
+      rsServer
+    );
+  }
   // Same deferred-arming discipline as the browser-surface lease sweep
   // above, for the same reason: bind stop-on-close before start() so there
   // is no window where the timer runs with no owner able to stop it, and
@@ -9798,12 +9874,14 @@ export async function startServer(
   // an orphaned running timer. Unlike the browser-surface sweep, this one
   // has no "not configured" gate — connector-summary maintenance applies to
   // every deployment.
-  connectorMaintenanceSweepTimer.stopWhenAllClosed([asServer, rsServer]);
-  connectorMaintenanceSweepTimer.start();
+  if (backgroundEffects.connectorMaintenanceSweep) {
+    connectorMaintenanceSweepTimer.stopWhenAllClosed([asServer, rsServer]);
+    connectorMaintenanceSweepTimer.start();
+  }
   postgresDerivedIndexMaintenanceTimer?.stopWhenAllClosed([asServer, rsServer]);
   postgresDerivedIndexMaintenanceTimer?.start();
   const deliveryWorkerLeases =
-    opts.startClientEventDeliveryWorker === false
+    !backgroundEffects.clientEventDeliveryWorker || opts.startClientEventDeliveryWorker === false
       ? []
       : [acquireDefaultDeliveryWorker(), acquireDefaultDeliveryWorker()];
   const stopClientEventDeliveryWorker = async (): Promise<void> => {
@@ -9817,17 +9895,20 @@ export async function startServer(
       void lease.release();
     }
   }
-  const manualImportCleanup = setInterval(
-    () => {
-      Promise.all([cleanRetryableManualImportSets(importBaseDir), sweepManualUploadStaging()]).catch((err) =>
-        logger.warn({ err }, "manual upload cleanup failed")
-      );
-    },
-    15 * 60 * 1000
-  );
-  manualImportCleanup.unref();
+  let manualImportCleanup: NodeJS.Timeout | undefined;
+  if (backgroundEffects.manualImportCleanup) {
+    manualImportCleanup = setInterval(
+      () => {
+        Promise.all([cleanRetryableManualImportSets(importBaseDir), sweepManualUploadStaging()]).catch((err) =>
+          logger.warn({ err }, "manual upload cleanup failed")
+        );
+      },
+      15 * 60 * 1000
+    );
+    manualImportCleanup.unref();
+  }
   asServer.once("close", () => {
-    clearInterval(manualImportCleanup);
+    if (manualImportCleanup) clearInterval(manualImportCleanup);
     releaseDeliveryWorkerLease(0);
   });
   rsServer.once("close", () => {
@@ -9837,7 +9918,8 @@ export async function startServer(
   // Restore missing installs after schedule hydration. A restored implementation
   // may make a previously skipped schedule runnable.
   const reconcileInstalls = connectorInstallService.reconcileMissingInstalls;
-  const startupConnectorInstallReconciliationDone = nativeConfig?.nativeManifest || !reconcileInstalls
+  const startupConnectorInstallReconciliationDone =
+    nativeConfig?.nativeManifest || !backgroundEffects.startupConnectorInstallReconciliation || !reconcileInstalls
     ? Promise.resolve()
     : (async () => {
         const generation = currentStorageGeneration();
@@ -9857,9 +9939,11 @@ export async function startServer(
             if (result.status === "installed") {
               invalidateConnectorSummariesCache();
               logger.info(result, "restored catalog connector install on startup");
-              void schedulerManager?.refresh().catch((err) => {
-                logger.warn({ err }, "could not refresh schedules after restoring connector install");
-              });
+              if (backgroundEffects.scheduler) {
+                void schedulerManager?.refresh().catch((err) => {
+                  logger.warn({ err }, "could not refresh schedules after restoring connector install");
+                });
+              }
             } else {
               const { connectorId, digest, error } = result;
               logger.warn({ connectorId, digest, err: error }, "catalog connector install deferred until a later start");
@@ -9929,7 +10013,7 @@ export async function startServer(
     postgresSemanticHnswMaintenanceDone,
     rsPort,
     rsServer,
-    schedulerManager,
+    schedulerManager: schedulerManager as NonNullable<typeof schedulerManager>,
     startupBackfillDone,
     startupConnectorInstallReconciliationDone,
     startupRunHistoryBackfillDone,

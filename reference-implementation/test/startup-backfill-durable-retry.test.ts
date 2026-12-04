@@ -124,6 +124,7 @@ test("actual startup timeout queues retained work and maintenance converges with
   const server = await startServer({
     asPort: 0,
     dbPath,
+    testEffects: { retrievalStartupBackfill: true },
     rsPort: 0,
     storageBackend: pg ? "postgres" : "sqlite",
     ...(pg
@@ -555,6 +556,7 @@ async function startOverRetainedRecord({
       : {}),
     quiet: true,
     reconcilePolyfillManifests: false,
+    testEffects: { retrievalStartupBackfill: true },
     ...(semanticRetrievalSupported === undefined ? {} : { semanticRetrievalSupported }),
     semanticRetrievalBackend: backend,
   });

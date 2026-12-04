@@ -74,6 +74,7 @@ test("a server started without an injected install service can reach uninstall",
       preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
       quiet: true,
       rsPort: 0,
+      testEffects: { startupConnectorInstallReconciliation: true },
     });
     try {
       const token = await issueOwnerToken(`http://localhost:${server.asPort}`);

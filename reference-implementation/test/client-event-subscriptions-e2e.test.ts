@@ -350,6 +350,7 @@ test("client event subscriptions deliver signed hints end-to-end", async () => {
     preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
     quiet: true,
     rsPort: 0,
+    testEffects: { clientEventDeliveryWorker: true },
   })) as TestServer;
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
@@ -487,6 +488,7 @@ test("grant revoke disables subscription and notifies client", async () => {
     preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
     quiet: true,
     rsPort: 0,
+    testEffects: { clientEventDeliveryWorker: true },
   })) as TestServer;
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
@@ -550,6 +552,7 @@ test("trusted owner-agent event subscriptions deliver signed hints and are revok
     preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
     quiet: true,
     rsPort: 0,
+    testEffects: { clientEventDeliveryWorker: true },
   })) as TestServer;
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;

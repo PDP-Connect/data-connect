@@ -162,19 +162,39 @@ test("snapshot-restored in-memory databases preserve content and connection stat
 // (PDPP_TEST_PROFILE unset, as in production) every open builds the schema.
 test("the schema snapshot is used only in test runs", () => {
 	const dbModule = join(dirname(fileURLToPath(import.meta.url)), "..", "server", "db.ts");
+	const schemaImageDir = mkdtempSync(join(tmpdir(), "pdpp-initdb-shared-snapshot-"));
 	const probe = `
 		const m = await import(${JSON.stringify(dbModule)});
 		m.initDb(":memory:"); m.closeDb?.();
 		m.initDb(":memory:"); m.closeDb?.();
 		process.stdout.write(String(m.sqliteSchemaSnapshotRestoreCountForTests()));
 	`;
-	const restores = (profile: string | undefined) =>
+	const restores = (profile: string | undefined, revision = "initdb-snapshot-test") =>
 		execFileSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", probe], {
 			encoding: "utf8",
-			env: { ...process.env, NODE_TEST_CONTEXT: undefined, PDPP_TEST_PROFILE: profile },
+			env: {
+				...process.env,
+				NODE_TEST_CONTEXT: undefined,
+				PDPP_TEST_PROFILE: profile,
+				PDPP_TEST_REFERENCE_REVISION: revision,
+				PDPP_TEST_SCHEMA_IMAGE_DIR: schemaImageDir,
+			},
 		}).trim();
-	assert.equal(restores(undefined), "0", "without PDPP_TEST_PROFILE no database comes from a snapshot");
-	assert.equal(restores("memory-default"), "1", "in a test run the second open comes from the snapshot");
+	try {
+		assert.equal(restores(undefined), "0", "without PDPP_TEST_PROFILE no database comes from a snapshot");
+		assert.deepEqual(
+			[
+				restores("memory-default"),
+				restores("memory-default"),
+				restores("memory-default", "initdb-snapshot-next-revision"),
+				readdirSync(schemaImageDir).filter((name) => name.endsWith(".sqlite")).length,
+			],
+			["2", "2", "2", 2],
+			"test processes share an image for one revision and publish a separate image for the next",
+		);
+	} finally {
+		rmSync(schemaImageDir, { force: true, recursive: true });
+	}
 });
 
 test("a snapshot never replaces a competing database, which then opens normally", () => {

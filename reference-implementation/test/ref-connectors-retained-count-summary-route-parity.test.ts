@@ -64,6 +64,7 @@ async function closeServer(server: StartedServer | null): Promise<void> {
   server.abortStartupBackfill("retained-count route parity shutdown");
   server.schedulerManager?.stop?.();
   server.stopBrowserSurfaceLeaseSweep();
+  server.stopConnectorMaintenanceSweep();
   server.asServer.closeAllConnections?.();
   server.rsServer.closeAllConnections?.();
   await Promise.allSettled([
@@ -85,7 +86,13 @@ async function withMountedRoute(databaseUrl: string | null, fn: (asUrl: string) 
   }
   let server: StartedServer | null = null;
   try {
-    server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+    server = await startServer({
+      asPort: 0,
+      dbPath: ":memory:",
+      quiet: true,
+      rsPort: 0,
+      testEffects: { connectorMaintenanceSweep: true, startupSummaryEvidenceSweep: true },
+    });
     await server.startupBackfillDone.catch(() => undefined);
     await fn(`http://localhost:${server.asPort}`);
   } finally {

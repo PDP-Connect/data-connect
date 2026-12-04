@@ -318,6 +318,7 @@ if (POSTGRES_URL) {
         reconcilePolyfillManifests: false,
         rsPort: 0,
         storageBackend: "postgres",
+        testEffects: { postgresIndexMaintenance: true },
       });
       const maintenance = Promise.allSettled([server.postgresSemanticHnswMaintenanceDone]);
       try {

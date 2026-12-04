@@ -31,6 +31,7 @@ test("server startup forwards the trusted reachability service to authenticated 
     quiet: true,
     preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
     reachability: { service, usage: () => ({ kind: "attached" }) },
+    testEffects: { hostReachability: true },
   })
   const post = async (path: string, body: Record<string, string>) =>
     (

@@ -472,6 +472,7 @@ test("scheduler-doctor reads a real /_ref/schedules from a live reference server
     ownerAuthPassword: ownerPassword,
     quiet: true,
     rsPort: 0,
+    testEffects: { scheduler: true },
   })) as ClosableServer;
 
   try {
@@ -535,6 +536,7 @@ test("controller.listSchedules projects persisted history when no active run is 
     ownerAuthPassword: ownerPassword,
     quiet: true,
     rsPort: 0,
+    testEffects: { scheduler: true },
   })) as ClosableServer;
 
   try {
@@ -693,6 +695,7 @@ test("controller.listSchedules suppresses stale error code and next_due_at when 
     ownerAuthPassword: ownerPassword,
     quiet: true,
     rsPort: 0,
+    testEffects: { scheduler: true },
   })) as ClosableServer;
 
   try {
@@ -860,6 +863,7 @@ test("controller.listSchedules projects last failure code from history when no a
     ownerAuthPassword: ownerPassword,
     quiet: true,
     rsPort: 0,
+    testEffects: { scheduler: true },
   })) as ClosableServer;
 
   try {
@@ -977,6 +981,7 @@ test("controller.listSchedules does not expose raw scheduler error messages as e
     ownerAuthPassword: ownerPassword,
     quiet: true,
     rsPort: 0,
+    testEffects: { scheduler: true },
   })) as ClosableServer;
 
   try {

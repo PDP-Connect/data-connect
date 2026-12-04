@@ -34,7 +34,7 @@ import { createScheduler } from "./helpers/bundled-launch-admission.ts";
 import type { RunRecord } from "../runtime/scheduler-domain-types.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { closeDb } from "../server/db.ts";
-import { startServer } from "../server/index.ts";
+import { startServer as startReferenceServer } from "../server/index.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { createSqliteConnectorInstanceCredentialStore } from "../server/stores/connector-instance-credential-store.ts";
 import {
@@ -45,6 +45,12 @@ import type { ActiveRunRecord, SchedulerRunHistoryRecord } from "../server/store
 import { getDefaultSchedulerStore } from "../server/stores/scheduler-store.ts";
 import { resolveCredentialFreeFixtureRunEnv } from "./helpers/credential-free-run-fixture.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+
+const startServer = (opts: Parameters<typeof startReferenceServer>[0] = {}) =>
+  startReferenceServer({
+    ...opts,
+    testEffects: { ...opts.testEffects, scheduler: true },
+  });
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REFERENCE_IMPL_DIR = join(__dirname, "..");

@@ -171,6 +171,7 @@ test("optional manifest reconciliation is scheduled after protocol listeners bin
       logger: logger as never,
       reconcilePolyfillManifests: false,
       rsPort: 0,
+      testEffects: { polyfillManifestReconciliation: true },
     });
     const listenerIndex = messages.indexOf("resource server listening");
     const scheduledIndex = messages.indexOf("polyfill manifest reconciliation scheduled after AS/RS listen");
@@ -201,6 +202,7 @@ test("post-listen manifest maintenance failure is isolated from readiness", asyn
       reconcilePolyfillManifests: true,
       reconcilePolyfillManifestsImpl: () => Promise.reject(new Error("maintenance fixture failure")),
       rsPort: 0,
+      testEffects: { polyfillManifestReconciliation: true },
     });
     await server.manifestReconciliationDone;
     const asResponse = await fetch(`http://127.0.0.1:${server.asPort}/.well-known/oauth-authorization-server`);

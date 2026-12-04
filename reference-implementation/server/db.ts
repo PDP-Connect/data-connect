@@ -22,8 +22,8 @@
  */
 
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, linkSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { existsSync, linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { load as loadSqliteVec } from "sqlite-vec";
 import {
   CONNECTOR_ID_RENAME_MIGRATION_ID,
@@ -291,6 +291,7 @@ const BROWSER_SURFACE_LEASE_CREATE_TABLE_NAME_PATTERN =
 
 let db: DatabaseHandle | null = null;
 let sqliteMemorySchemaSnapshot: Buffer | null = null;
+let sqliteMemorySchemaSnapshotVectorIndexKind: VectorIndexKind | null = null;
 let sqliteSchemaSnapshotRestores = 0;
 
 /** How many databases this process opened from a schema snapshot (tests only). */
@@ -7264,7 +7265,10 @@ CREATE TABLE IF NOT EXISTS cimd_client_documents (
  * database, so a file created from the image holds no rows from any other
  * database.
  */
-function buildPrivateSchemaSnapshot(opts: InitDbOptions): Buffer {
+function buildPrivateSchemaSnapshot(
+  opts: InitDbOptions,
+  expectedVectorIndexKind?: VectorIndexKind
+): Buffer {
   const seed = openSqliteDatabase(
     Database,
     ":memory:",
@@ -7272,11 +7276,58 @@ function buildPrivateSchemaSnapshot(opts: InitDbOptions): Buffer {
     opts,
   ) as unknown as SqliteDatabase;
   try {
-    loadVectorExtension(seed);
+    const vectorIndexKind = loadVectorExtension(seed);
+    if (expectedVectorIndexKind && vectorIndexKind !== expectedVectorIndexKind) {
+      throw new Error("SQLite vector backend changed while building the test schema image");
+    }
     buildSqliteSchema(seed, opts);
+    sqliteMemorySchemaSnapshotVectorIndexKind = vectorIndexKind;
     return seed.serialize();
   } finally {
     seed.close();
+  }
+}
+
+function testRunSchemaImagePath(vectorIndexKind: VectorIndexKind): string | null {
+  const directory = process.env.PDPP_TEST_SCHEMA_IMAGE_DIR;
+  if (!directory || !process.env.PDPP_TEST_PROFILE) return null;
+  const revision = (process.env.PDPP_TEST_REFERENCE_REVISION || "unknown").replace(/[^a-zA-Z0-9._-]/g, "_");
+  const schemaHash = createHash("sha256").update(SCHEMA).digest("hex").slice(0, 16);
+  return join(directory, `schema-${revision}-${schemaHash}-${vectorIndexKind}.sqlite`);
+}
+
+function vectorIndexKindForTestSchema(opts: InitDbOptions, busyTimeoutMs: number): VectorIndexKind {
+  const probe = openSqliteDatabase(Database, ":memory:", busyTimeoutMs, opts) as unknown as SqliteDatabase;
+  try {
+    return loadVectorExtension(probe);
+  } finally {
+    probe.close();
+  }
+}
+
+function sharedTestRunSchemaSnapshot(
+  opts: InitDbOptions,
+  vectorIndexKind: VectorIndexKind
+): Buffer | null {
+  const path = testRunSchemaImagePath(vectorIndexKind);
+  if (!path) return null;
+  try {
+    return readFileSync(path);
+  } catch {
+    // A missing or unreadable shared image falls back to a private build.
+  }
+  const snapshot = buildPrivateSchemaSnapshot(opts, vectorIndexKind);
+  try {
+    publishSchemaSnapshotFile(path, snapshot);
+    return snapshot;
+  } catch {
+    // Another worker may have published first. The hard-link publish exposes
+    // only complete images; if it did not, this process can still use its own.
+    try {
+      return readFileSync(path);
+    } catch {
+      return snapshot;
+    }
   }
 }
 
@@ -7334,11 +7385,25 @@ export function initDb(path = ":memory:", opts: InitDbOptions = {}): DatabaseHan
     !hasMigrationCallback &&
     !process.env.PDPP_TEST_SOURCE_REVISION_INSTALL_LOCK_PATH &&
     resolveDatabaseEncryptionKey(opts.encryptionKey) === null;
+  const freshDatabase =
+    path === ":memory:" ||
+    (!existsSync(path) && !existsSync(`${path}-wal`) && !existsSync(`${path}-shm`));
+  if (
+    canUseSchemaSnapshot &&
+    freshDatabase &&
+    process.env.PDPP_TEST_SCHEMA_IMAGE_DIR &&
+    process.env.PDPP_TEST_PROFILE &&
+    sqliteMemorySchemaSnapshot === null
+  ) {
+    const vectorIndexKind = vectorIndexKindForTestSchema(opts, busyTimeoutMs);
+    sqliteMemorySchemaSnapshot = sharedTestRunSchemaSnapshot(opts, vectorIndexKind);
+    sqliteMemorySchemaSnapshotVectorIndexKind = sqliteMemorySchemaSnapshot ? vectorIndexKind : null;
+  }
   const restoredMemorySchema =
     path === ":memory:" && canUseSchemaSnapshot && sqliteMemorySchemaSnapshot !== null;
   let restoredFileSchema = false;
   if (path !== ":memory:" && canUseSchemaSnapshot) {
-    if (!existsSync(path) && !existsSync(`${path}-wal`) && !existsSync(`${path}-shm`)) {
+    if (freshDatabase) {
       restoredFileSchema = publishFileSchemaSnapshot(path, opts);
     }
   }
@@ -7366,6 +7431,13 @@ export function initDb(path = ":memory:", opts: InitDbOptions = {}): DatabaseHan
     }
 
     const vectorIndexKind = loadVectorExtension(raw);
+    if (
+      (restoredMemorySchema || restoredFileSchema) &&
+      sqliteMemorySchemaSnapshotVectorIndexKind !== null &&
+      sqliteMemorySchemaSnapshotVectorIndexKind !== vectorIndexKind
+    ) {
+      throw new Error("SQLite schema image was built for a different vector backend");
+    }
 
     // SQLite connection settings are not part of a serialized database. The
     // schema-building path restores foreign_keys during its migrations; a
@@ -7384,6 +7456,7 @@ export function initDb(path = ":memory:", opts: InitDbOptions = {}): DatabaseHan
       path === ":memory:" && canUseSchemaSnapshot && !restoredMemorySchema
     ) {
       sqliteMemorySchemaSnapshot = raw.serialize();
+      sqliteMemorySchemaSnapshotVectorIndexKind = vectorIndexKind;
     }
     // Stamp the chosen vector-index backend onto `raw` so the wrapped db
     // exposes it to search-semantic.js without re-probing. The Proxy's

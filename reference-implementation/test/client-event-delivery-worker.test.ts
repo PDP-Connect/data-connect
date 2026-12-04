@@ -21,6 +21,7 @@
 
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   type BearerActor,
@@ -35,7 +36,7 @@ import {
   createDeliveryWorker,
   getDefaultDeliveryWorker,
 } from "../server/client-event-delivery-worker.ts";
-import { startServer } from "../server/index.ts";
+import { startServer, TEST_SERVER_EFFECTS, resolveTestServerEffects } from "../server/index.ts";
 import {
   claimDueQueue,
   getDefaultClientEventSubscriptionStore,
@@ -60,7 +61,13 @@ let server: TestServer | undefined;
 let store: ClientEventSubscriptionStore | undefined;
 
 async function setup() {
-  server = (await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 })) as TestServer;
+  server = (await startServer({
+    asPort: 0,
+    dbPath: ":memory:",
+    quiet: true,
+    rsPort: 0,
+    testEffects: { clientEventDeliveryWorker: true },
+  })) as TestServer;
   // After startServer the SQLite store singleton is live.
   store = getDefaultClientEventSubscriptionStore();
 }
@@ -174,22 +181,106 @@ test("default delivery worker leases stop only after the final release", async (
 });
 
 test("startServer releases its delivery worker after both listeners close", async () => {
-  const activeServer = (await startServer({
-    asPort: 0,
-    dbPath: ":memory:",
-    quiet: true,
-    rsPort: 0,
-  })) as TestServer;
-  const worker = getDefaultDeliveryWorker();
-  assert.equal(worker.isRunning(), true);
+  const previousProfile = process.env.PDPP_TEST_SERVER_PROFILE;
+  const previousAutoEnrollOptOut = process.env.PDPP_SKIP_AUTO_SCHEDULE_ENROLLMENT;
+  delete process.env.PDPP_TEST_SERVER_PROFILE;
+  delete process.env.PDPP_SKIP_AUTO_SCHEDULE_ENROLLMENT;
+  try {
+    const minimalEffects = resolveTestServerEffects(undefined, "minimal");
+    const unexpectedMinimalEffects = TEST_SERVER_EFFECTS.filter((effect) => minimalEffects[effect]);
+    if (unexpectedMinimalEffects.length > 0) {
+      throw new Error(`minimal test profile enabled effects: ${unexpectedMinimalEffects.join(", ")}`);
+    }
+    const productionEffects = resolveTestServerEffects(undefined, null);
+    const missingDefaults = TEST_SERVER_EFFECTS.filter((effect) => !productionEffects[effect]);
+    if (missingDefaults.length > 0) {
+      throw new Error(`startServer production defaults disabled effects: ${missingDefaults.join(", ")}`);
+    }
+    const serverSource = readFileSync(new URL("../server/index.ts", import.meta.url), "utf8");
+    const unwiredEffects = TEST_SERVER_EFFECTS.filter(
+      (effect) => !serverSource.includes(`backgroundEffects.${effect}`)
+    );
+    if (unwiredEffects.length > 0) {
+      throw new Error(`startServer no longer wires background effects: ${unwiredEffects.join(", ")}`);
+    }
 
-  activeServer.asServer.closeAllConnections();
-  await new Promise<void>((resolve) => activeServer.asServer.close(() => resolve()));
-  assert.equal(worker.isRunning(), true, "the RS still owns the worker after the AS closes");
+    let polyfillReconciliationStarts = 0;
+    const activeServer = (await startServer({
+      asPort: 0,
+      browserSurfaceAllocator: {
+        ensureSurface: async () => {
+          throw new Error("no browser surfaces expected in this test");
+        },
+        getSurfaceStatus: async () => null,
+        listSurfaces: async () => [],
+        stopSurface: async () => null,
+      },
+      dbPath: ":memory:",
+      quiet: true,
+      reconcilePolyfillManifests: true,
+      reconcilePolyfillManifestsImpl: async () => {
+        polyfillReconciliationStarts += 1;
+        return {
+          disabled_reason: null,
+          errors: 0,
+          invalidatedConnectors: 0,
+          invalidatedRecords: 0,
+          registered: 0,
+          scanned: 0,
+          skipped: 0,
+          unchanged: 0,
+          updated: 0,
+        };
+      },
+      rsPort: 0,
+    })) as TestServer;
+    const worker = getDefaultDeliveryWorker();
+    try {
+      assert.equal(worker.isRunning(), true);
 
-  activeServer.rsServer.closeAllConnections();
-  await new Promise<void>((resolve) => activeServer.rsServer.close(() => resolve()));
-  assert.equal(worker.isRunning(), false);
+      activeServer.asServer.closeAllConnections();
+      await new Promise<void>((resolve) => activeServer.asServer.close(() => resolve()));
+      assert.equal(worker.isRunning(), true, "the RS still owns the worker after the AS closes");
+
+      activeServer.abortStartupBackfill("test shutdown");
+      activeServer.rsServer.closeAllConnections();
+      await new Promise<void>((resolve) => activeServer.rsServer.close(() => resolve()));
+      assert.equal(worker.isRunning(), false);
+      await activeServer.manifestReconciliationDone;
+      if (!activeServer.schedulerManager) throw new Error("production startServer did not start the scheduler");
+      if (polyfillReconciliationStarts !== 1) {
+        throw new Error("production startServer did not start polyfill manifest reconciliation");
+      }
+    } finally {
+      activeServer.abortStartupBackfill("test shutdown");
+      activeServer.schedulerManager?.stop();
+      activeServer.stopBrowserSurfaceLeaseSweep();
+      activeServer.stopConnectorMaintenanceSweep();
+      activeServer.stopPostgresDerivedIndexMaintenance();
+      activeServer.asServer.closeAllConnections();
+      activeServer.rsServer.closeAllConnections();
+      await Promise.allSettled([
+        new Promise<void>((resolve) =>
+          activeServer.asServer.listening ? activeServer.asServer.close(() => resolve()) : resolve()
+        ),
+        new Promise<void>((resolve) =>
+          activeServer.rsServer.listening ? activeServer.rsServer.close(() => resolve()) : resolve()
+        ),
+        activeServer.manifestReconciliationDone,
+        activeServer.startupBackfillDone,
+        activeServer.startupRunHistoryBackfillDone,
+        activeServer.startupSummaryEvidenceSweepDone,
+        activeServer.startupConnectorInstallReconciliationDone,
+        activeServer.stopClientEventDeliveryWorker(),
+        activeServer.stopReachability(),
+      ]);
+    }
+  } finally {
+    if (previousProfile === undefined) delete process.env.PDPP_TEST_SERVER_PROFILE;
+    else process.env.PDPP_TEST_SERVER_PROFILE = previousProfile;
+    if (previousAutoEnrollOptOut === undefined) delete process.env.PDPP_SKIP_AUTO_SCHEDULE_ENROLLMENT;
+    else process.env.PDPP_SKIP_AUTO_SCHEDULE_ENROLLMENT = previousAutoEnrollOptOut;
+  }
 });
 
 test("classifyRow: active subscription delivers any event type", async (t) => {

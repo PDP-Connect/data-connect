@@ -113,6 +113,7 @@ test("the server answers the service challenge on its RS port only for an approv
     quiet: true,
     reachabilityProfile: "server",
     rsPort,
+    testEffects: { hostReachability: true },
   })
   try {
     const nonce = "ab".repeat(32)

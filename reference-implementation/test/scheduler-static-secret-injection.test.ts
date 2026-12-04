@@ -798,6 +798,7 @@ test("startServer controller and scheduler-manager pass operator policy into spa
     dbPath: ":memory:",
     quiet: true,
     rsPort: 0,
+    testEffects: { scheduler: true },
   });
 
   try {

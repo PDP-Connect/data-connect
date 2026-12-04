@@ -235,13 +235,14 @@ test(
         autoEnrollEligibleSchedules: false,
         polyfillManifestsDir: manifestsDir,
         quiet: true,
+        testEffects: { polyfillManifestReconciliation: true },
       });
       await server.manifestReconciliationDone;
       assert.equal(await storedVersion(), pinnedManifest().version);
     } finally {
       if (server) {
         server.abortStartupBackfill("test shutdown");
-        server.schedulerManager.stop();
+        server.schedulerManager?.stop();
         server.stopBrowserSurfaceLeaseSweep();
         server.stopConnectorMaintenanceSweep();
         server.stopPostgresDerivedIndexMaintenance();

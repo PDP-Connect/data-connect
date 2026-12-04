@@ -668,6 +668,7 @@ test("backfill: server boot fills historical rows before startup completes", asy
       ownerAuthPassword: "run-actor-boot",
       quiet: true,
       rsPort: 0,
+      testEffects: { runHistoryBackfills: true },
     });
     try {
       await server.startupRunHistoryBackfillDone;

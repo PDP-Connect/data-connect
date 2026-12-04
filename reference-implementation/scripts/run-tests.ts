@@ -3,8 +3,9 @@
 
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { mkdirSync, rmSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
-import { availableParallelism } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
@@ -183,13 +184,17 @@ const requestedConcurrency = Number.parseInt(process.env.PDPP_TEST_CONCURRENCY |
 // connection. While rows were keyed by the bare connector id they matched no
 // connection, so the scheduler never had anything to start.
 //
-// A test that genuinely exercises enrollment sets `autoEnrollEligibleSchedules:
-// true` on its own `startServer` call (the explicit opt beats this env default),
-// and an operator can still force the old behavior with
-// PDPP_SKIP_AUTO_SCHEDULE_ENROLLMENT=0.
+// A test that genuinely exercises the startup pass opts in with
+// `testEffects.autoScheduleEnrollment`; production still starts it by default,
+// and `PDPP_SKIP_AUTO_SCHEDULE_ENROLLMENT=1` remains the production opt-out.
+const testSchemaImageDir = join(tmpdir(), `pdpp-test-schema-${randomBytes(12).toString("hex")}`);
+mkdirSync(testSchemaImageDir, { mode: 0o700 });
+process.once("exit", () => rmSync(testSchemaImageDir, { force: true, recursive: true }));
 const testHarnessEnv: NodeJS.ProcessEnv = {
   PDPP_SKIP_AUTO_SCHEDULE_ENROLLMENT: "1",
   ...process.env,
+  PDPP_TEST_SERVER_PROFILE: process.env.PDPP_TEST_SERVER_PROFILE?.trim() || "minimal",
+  PDPP_TEST_SCHEMA_IMAGE_DIR: testSchemaImageDir,
 };
 // Test files run in separate processes; resolve their identical default once
 // here so each first server start avoids spawning Git twice.
