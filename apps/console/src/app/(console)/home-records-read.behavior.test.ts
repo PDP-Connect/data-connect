@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 Object.assign(globalThis, { React });
 mock.module("server-only", { exports: {} });
 let offsetCookie: string | undefined;
-mock.module("next/headers", { exports: { cookies: async () => ({ get: (name: string) => name === "dc-setup-skipped" ? { value: "1" } : name === "dc-day-offset" && offsetCookie !== undefined ? { value: offsetCookie } : undefined }) } });
+mock.module("next/headers", { exports: { cookies: async () => ({ get: (name: string) => name === "dc-day-offset" && offsetCookie !== undefined ? { value: offsetCookie } : undefined }) } });
 let blocked = "";
 let gate = Promise.resolve();
 let timelineCalls = 0;

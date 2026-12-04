@@ -5,7 +5,8 @@ import test, { mock } from "node:test";
 import * as React from "react";
 Object.assign(globalThis, { React });
 mock.module("server-only", { exports: {} });
-mock.module("next/headers", { exports: { cookies: async () => ({ get: (name: string) => name === "dc-setup-skipped" ? { value: "1" } : undefined }) } });
+// The skip cookie is absent: a person who never skipped setup opens Home.
+mock.module("next/headers", { exports: { cookies: async () => ({ get: () => undefined }) } });
 
 // The install has more data sources than one page of the summary read. The one that needs the person sorts last.
 const PAGE_LIMIT = 100;
