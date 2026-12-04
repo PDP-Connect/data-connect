@@ -15,8 +15,9 @@ test("round-6: only a declared title names a record", () => {
   assert.equal(exploreRecordTitle({stream: "messages", recordLabel: "Email", preview: {kind: "message", title: "A"}}), "A");
   assert.equal(exploreRecordTitle({stream: "messages", recordLabel: "Email", displayAt: "2026-11-28T12:00:00Z"}), "Email from Nov 28, 2026");
 });
-test("untitled mail uses its first nonempty text line", () => {
-  assert.equal(exploreRecordTitle({stream: "messages", preview: {kind: "message", body: "\n  Hello Alex  \nNext line"}}), "Hello Alex");
+test("untitled mail uses its first text line, and only the first", () => {
+  assert.equal(exploreRecordTitle({stream: "messages", preview: {kind: "message", body: "  Hello Alex  \nNext line"}}), "Hello Alex");
+  assert.equal(exploreRecordTitle({stream: "messages", displayAt: "2026-11-28T12:00:00Z", preview: {kind: "message", body: "\n  Hello Alex  \nNext line"}}), "Message from Nov 28, 2026");
   assert.equal(exploreRecordTitle({stream: "threads", recordLabel: "Conversation", displayAt: "2026-11-28T12:00:00Z", preview: {kind: "generic", body: ""}}), "Conversation from Nov 28, 2026");
 });
 test("round-6: empty Gmail body never borrows charset", () => {

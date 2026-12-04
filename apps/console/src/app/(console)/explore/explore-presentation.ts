@@ -16,25 +16,45 @@ const TITLE_FIELD_ORDER = ["title", "subject", "name", "description"] as const;
 const TITLE_MAX_CHARS = 120;
 /** One long token with no space (a tracking token, a URL, a hash) is not something a person reads as a name. */
 const UNBROKEN_TOKEN_MIN_CHARS = 32;
+const OPAQUE_TOKEN_MIN_CHARS = 16;
+const SHORT_WORD_MAX_CHARS = 20;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+$/;
+const URL_RE = /^(?:[a-z][a-z0-9+.-]*:\/\/|www\.)\S+$/i;
+/** Hex digests and base64-like ids: no space, long, only id characters. */
+const OPAQUE_ID_RE = /^[A-Za-z0-9+/_=-]+$/;
+const HEX_RE = /^[0-9a-f]+$/i;
+/** Markup, braces, a statement end, an arrow, a call with no arguments, or a declaration or import up front. */
+const CODE_LIKE_RE = /[{}]|;\s*$|=>|<\/?[a-z][^>]*>|<!|\w\(\)|^\s*(?:const|let|var)\s+[\w$]+\s*=|^\s*function\s*[\w$]*\s*\(|^\s*def\s+\w+\s*\(|^\s*import\s+.+\s+from\s+["']/i;
+/** A single plain word: letters only, no capital inside it ("Hello", "Portal", "Zoë"). */
+const PLAIN_WORD_RE = /^\p{L}[\p{L}'’-]*$/u;
+const INNER_CAPITAL_RE = /\p{Ll}\p{Lu}/u;
 
-function humanTitleText(value: string | undefined): string | undefined {
+/**
+ * Text a person reads as a name. A declared title is the author's word, so it is screened only for
+ * shapes no one would call a name (placeholders, ids, addresses, links, hashes); it is shown as text,
+ * so markup in it is harmless. Text the record only happens to carry (`strict`) must also be words:
+ * no code, and a lone token has to be one plain word.
+ */
+function humanTitleText(value: string | undefined, strict = false): string | undefined {
   const text = humanRecordTitle(value);
-  if (!text || (text.length >= UNBROKEN_TOKEN_MIN_CHARS && !/\s/.test(text))) return undefined;
+  if (!text || EMAIL_RE.test(text) || URL_RE.test(text) || (strict && CODE_LIKE_RE.test(text))) return undefined;
+  if (!/\s/.test(text)) {
+    if (text.length >= UNBROKEN_TOKEN_MIN_CHARS) return undefined;
+    if (text.length >= OPAQUE_TOKEN_MIN_CHARS && OPAQUE_ID_RE.test(text)) return undefined;
+    if (text.length >= 8 && HEX_RE.test(text)) return undefined;
+    if (strict && (text.length > SHORT_WORD_MAX_CHARS || !PLAIN_WORD_RE.test(text) || INNER_CAPITAL_RE.test(text))) return undefined;
+  }
   return text.length > TITLE_MAX_CHARS ? `${text.slice(0, TITLE_MAX_CHARS - 1).trimEnd()}…` : text;
 }
 
-/** The first human text the record carries: a title, subject, name or description field, then its declared body's first line. */
+/** The first human text the record carries: a title, subject, name or description field, else the body's first line, and no later line. */
 function firstHumanText(preview: ExplorerFeedEntry["preview"]): string | undefined {
   for (const name of TITLE_FIELD_ORDER) {
     const field = preview?.fields?.find(candidate => candidate.name.toLowerCase() === name);
-    const text = humanTitleText(field?.value);
+    const text = humanTitleText(field?.value, true);
     if (text) return text;
   }
-  for (const line of preview?.body?.split(/\r?\n/) ?? []) {
-    const text = humanTitleText(line);
-    if (text) return text;
-  }
-  return undefined;
+  return humanTitleText(preview?.body?.split(/\r?\n/, 1)[0], true);
 }
 
 /** "Threads" to "Thread", "Message bodies" to "Message body": the one record, not the kind. */

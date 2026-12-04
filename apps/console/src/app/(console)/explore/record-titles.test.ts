@@ -13,7 +13,7 @@ const DAY = "2026-12-04T10:00:00Z";
 const gmail = JSON.parse(readFileSync(new URL("../../../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/gmail/manifest.json", import.meta.url), "utf8"));
 const thread = (data: Record<string, unknown>) => ({
   connector_id: "gmail", connector_instance_id: "mail", stream: "threads", record_key: "t1", object: "timeline_record" as const,
-  emitted_at: DAY, semantic_time: DAY, data: { id: "t1", message_count: 1, last_message_date: DAY, ...data },
+  emitted_at: DAY, semantic_time: DAY, data: { id: "t1", message_count: 1, last_message_date: DAY, first_message_date: DAY, ...data },
 });
 const present = (data: Record<string, unknown>) => presentTimelineRecords([thread(data)], [], { listConnectorManifests: async () => [gmail] } as never).then(([entry]) => entry!);
 
@@ -29,7 +29,7 @@ test("without a declared title the first human text names the record: title, sub
   assert.equal(title({ kind: "generic", fields: all }), "First");
   assert.equal(title({ kind: "generic", fields: all.filter(item => item.name !== "subject") }), "Second");
   assert.equal(title({ kind: "generic", fields: all.slice(0, 1) }), "Third");
-  assert.equal(title({ kind: "message", body: "\n  Hello Alex  \nNext line" }), "Hello Alex");
+  assert.equal(title({ kind: "message", body: "  Hello Alex  \nNext line" }), "Hello Alex");
   // Trimmed, and a long text stops at a readable length.
   assert.equal(title({ kind: "generic", fields: [field("subject", "   padded   ")] }), "padded");
   assert.ok(title({ kind: "generic", fields: [field("subject", "word ".repeat(80))] }).length <= 120);
@@ -37,6 +37,42 @@ test("without a declared title the first human text names the record: title, sub
   for (const value of ["(no subject)", "g-user_id", "145", '["a","b"]', "a1b2c3d4e5f6".repeat(5)]) {
     assert.equal(title({ kind: "generic", fields: [field("subject", value), field("name", "Fallback name")] }), "Fallback name");
   }
+});
+
+test("only the first line of a declared body can name a record; a blank or unreadable first line falls to the date", () => {
+  const title = (body: string) => exploreRecordTitle({ displayAt: DAY, preview: { kind: "message", body }, stream: "threads" });
+  assert.equal(title("\nConfidential follow-up"), "Thread from Dec 4, 2026");
+  assert.equal(title("   \r\nConfidential follow-up"), "Thread from Dec 4, 2026");
+  assert.equal(title("https://example.test/a?t=1\nQuarterly numbers"), "Thread from Dec 4, 2026");
+  assert.equal(title("Quarterly numbers\nConfidential follow-up"), "Quarterly numbers");
+});
+
+const NOT_NAMES = [
+  "ada@example.com", "first.last+tag@mail.example.org",
+  "https://example.test/path?token=abc", "www.example.test/a", "ftp://files.example.test/x",
+  "9f86d081884c7d659a2feaa0", "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+  "dGhpcyBpcyBhbiBpZA", "AbCd1234EfGh5678IjKl", "a1b2c3d4", "id_8f3k2m", "tracking-token-ab12",
+  "const total = items.length", "function render() { return 1 }", "if (a => b) { go(); }", "<div class=\"x\">hi</div>", "SELECT * FROM t;", "foo()",
+  "aGVsbG8gd29ybGQ", "camelCaseIdentifier",
+];
+const NAMES = ["Lease renewal", "Re: dinner on Friday?", "Update on your order", "Return policy", "Q3 plan; budget", "Meeting (rescheduled)", "Hello", "Portal 2", "Zoë", "Sam Plays", "Invoice #4821 is ready", "Your receipt from ada@example.com"];
+
+test("addresses, links, opaque ids and code are not promoted to names; short ordinary subjects are", () => {
+  const field = (name: string, value: string) => ({ label: humanizeFieldLabel(name), name, value });
+  const title = (value: string) => exploreRecordTitle({ displayAt: DAY, preview: { kind: "generic", fields: [field("subject", value)] }, stream: "threads" });
+  for (const value of NOT_NAMES) assert.equal(title(value), "Thread from Dec 4, 2026", value);
+  for (const value of NAMES) assert.equal(title(value), value, value);
+  // The same screen applies to the first line of a body.
+  for (const value of NOT_NAMES) {
+    assert.equal(exploreRecordTitle({ displayAt: DAY, preview: { kind: "message", body: value }, stream: "threads" }), "Thread from Dec 4, 2026", value);
+  }
+  // A declared title is the author's word: it is screened for addresses, links, hashes and long ids only, and markup in it is shown as text.
+  const declared = (value: string) => exploreRecordTitle({ displayAt: DAY, preview: { kind: "titled", title: value }, stream: "threads" });
+  const CODE = ["const total = items.length", "function render() { return 1 }", "if (a => b) { go(); }", "<div class=\"x\">hi</div>", "SELECT * FROM t;", "foo()"];
+  const AUTHOR_WORDS = ["id_8f3k2m", "aGVsbG8gd29ybGQ", ...CODE];
+  for (const value of NOT_NAMES.filter(value => !AUTHOR_WORDS.includes(value))) assert.equal(declared(value), "Thread from Dec 4, 2026", value);
+  for (const value of AUTHOR_WORDS) assert.equal(declared(value), value);
+  for (const value of NAMES) assert.equal(exploreRecordTitle({ displayAt: DAY, preview: { kind: "titled", title: value }, stream: "threads" }), value, value);
 });
 
 test("a record is never titled by its kind: a thread whose subject is empty is named from its date", async () => {
@@ -88,4 +124,30 @@ test("Home shows at most two records per source per day, whichever source is bus
   // The next day is its own allowance for the same source.
   const next = homeRecordRows([...mail, entry("mail", 0, "2026-12-03"), entry("mail", 1, "2026-12-03"), entry("mail", 2, "2026-12-03")], 0);
   assert.equal(next.filter(row => row.entry.connectionId === "mail").length, 4);
+});
+
+test("when the per-stream metadata read fails, Explore still never titles a record by its kind", async () => {
+  const { assembleExplorerData } = await import("@pdpp/operator-ui/explore/explore-data-assembler");
+  const records = [
+    thread({ subject: "Lease renewal" }),
+    { ...thread({ subject: "" }), record_key: "t2" },
+    { ...thread({ subject: "9f86d081884c7d659a2feaa0" }), record_key: "t3" },
+  ];
+  const source = new Proxy({
+    kind: "sandbox",
+    supportsExploreTimelineDirection: async () => false,
+    listConnectorManifests: async () => [gmail],
+    listConnectorSummaries: async () => ({ object: "list", data: [{ connection_id: "mail", connector_id: "gmail", connector_instance_id: "mail", streams: ["threads"], membership_state: "complete" }], has_more: false }),
+    // The read that carries the declared roles fails: this is the role-less fallback.
+    getStreamMetadata: async () => { throw new Error("metadata unavailable"); },
+    queryRecords: async () => ({ object: "list", data: records.map(item => ({ id: item.record_key, data: item.data, emitted_at: item.emitted_at })), has_more: false }),
+    isHybridRetrievalAdvertised: async () => false,
+    isSemanticRetrievalAdvertised: async () => false,
+  }, { get(target, key) { if (key === "then") return undefined; return target[key as keyof typeof target] ?? (async () => { throw new Error(`unused read: ${String(key)}`); }); } }) as never;
+  const view = await assembleExplorerData({ since: "2026-12-01", until: "2026-12-06" }, source, "https://data.example");
+  const titles = view.feed.map(entry => exploreRecordTitle(entry)).sort();
+  assert.equal(titles.length, 3);
+  assert.deepEqual(titles, ["Lease renewal", "Thread from Dec 4, 2026", "Thread from Dec 4, 2026"]);
+  // The fallback really ran: the metadata read failed and said so.
+  assert.ok(view.warnings.some(warning => warning.code === "search_meta_warning"));
 });
