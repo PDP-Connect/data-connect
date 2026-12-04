@@ -472,9 +472,14 @@ export const SPINE_HOME_READ_INDEXES = [
 ] as const satisfies readonly ReadPathIndex[];
 
 const READ_PATH_INDEXES: readonly ReadPathIndex[] = [...RUN_HISTORY_INSTANCE_INDEXES, ...SPINE_HOME_READ_INDEXES];
+/**
+ * Prefix of the per-field relationship-key indexes on `records` (postgres-relation-key-indexes.ts). They are built
+ * after start-up from the installed connectors' declared foreign keys, so the bootstrap fingerprint ignores them.
+ */
+export const RECORDS_RELATION_KEY_INDEX_PREFIX = "idx_pg_records_relkey_";
 const POSTGRES_BOOTSTRAP_FINGERPRINT_OPTIONS = {
   ignoredIndexNames: [...READ_PATH_INDEXES.map((index) => index.name), SEMANTIC_HNSW_INDEX_NAME],
-  ignoredIndexLikePatterns: [`${SEMANTIC_HOT_HNSW_INDEX_PREFIX}%`],
+  ignoredIndexLikePatterns: [`${SEMANTIC_HOT_HNSW_INDEX_PREFIX}%`, `${RECORDS_RELATION_KEY_INDEX_PREFIX}%`],
 };
 
 /** Fingerprint the schema bootstrap owns, excluding indexes built by later maintenance jobs. */

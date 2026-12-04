@@ -1549,21 +1549,22 @@ function attachPostgresExpansionRows(
   }
 }
 
-async function hydratePostgresExpansion({
+/**
+ * The one statement that reads a relationship's child rows for a page of parents. Its foreign-key predicate
+ * (`record_json->>'<foreign_key>' = ANY(...)`) is served by the per-field index of postgres-relation-key-indexes.ts;
+ * the test of that index plans exactly this statement.
+ */
+function buildPostgresExpansionQuery({
   connectorInstanceId,
   expansion,
-  parentRows,
+  parentKeys,
   manifest,
 }: {
   connectorInstanceId: string;
   expansion: ExpansionEntry;
-  parentRows: ResponseRow[];
+  parentKeys: string[];
   manifest: ConnectorManifest | null;
-}): Promise<void> {
-  if (!parentRows.length) {
-    return;
-  }
-
+}): { childFields: string[] | null; childStream: string; params: unknown[]; sql: string } {
   assertExpansionInstanceAuthorized(expansion.childGrant, connectorInstanceId);
   const { childEffective, childFields, childStream, cursorField, foreignKeyField, primaryKeyField } =
     resolvePostgresExpansionFields(expansion, manifest);
@@ -1602,7 +1603,6 @@ async function hydratePostgresExpansion({
   }
 
   // Parent foreign-key narrowing — one batched IN-list per relation.
-  const parentKeys = parentRows.map((row) => row.record_key);
   params.push(parentKeys);
   whereParts.push(`${fkExpr} = ANY($${params.length}::text[])`);
 
@@ -1631,6 +1631,58 @@ async function hydratePostgresExpansion({
       WHERE __rn <= $${params.length}
     `;
 
+  return { childFields, childStream, params, sql };
+}
+
+/** Test seam: the statement and parameters `expand[]=<relation>` sends to PostgreSQL for the given parent keys. */
+export function __buildPostgresExpansionQueryForTest(args: {
+  connectorInstanceId: string;
+  grant: unknown;
+  manifest: ConnectorManifest;
+  parentKeys: string[];
+  relation: string;
+  stream: string;
+}): { params: unknown[]; sql: string } {
+  const manifestStream = args.manifest.streams?.find((entry) => entry.name === args.stream);
+  const [expansion] = normalizeExpandRequest(
+    { expand: args.relation } as unknown as Parameters<typeof normalizeExpandRequest>[0],
+    args.stream,
+    args.grant as Parameters<typeof normalizeExpandRequest>[2],
+    manifestStream as unknown as Parameters<typeof normalizeExpandRequest>[3],
+    "DESC"
+  );
+  if (!expansion) {
+    throw new Error(`expand relation '${args.relation}' did not resolve`);
+  }
+  const { params, sql } = buildPostgresExpansionQuery({
+    connectorInstanceId: args.connectorInstanceId,
+    expansion,
+    manifest: args.manifest,
+    parentKeys: args.parentKeys,
+  });
+  return { params, sql };
+}
+
+async function hydratePostgresExpansion({
+  connectorInstanceId,
+  expansion,
+  parentRows,
+  manifest,
+}: {
+  connectorInstanceId: string;
+  expansion: ExpansionEntry;
+  parentRows: ResponseRow[];
+  manifest: ConnectorManifest | null;
+}): Promise<void> {
+  if (!parentRows.length) {
+    return;
+  }
+  const { childFields, childStream, params, sql } = buildPostgresExpansionQuery({
+    connectorInstanceId,
+    expansion,
+    manifest,
+    parentKeys: parentRows.map((row) => row.record_key),
+  });
   const result = await postgresQuery(sql, params);
 
   attachPostgresExpansionRows(expansion, parentRows, childFields, childStream, result.rows);
