@@ -45,8 +45,8 @@ on:
 
 concurrency:
   # A push to integration is judged on its own commit; every other ref supersedes its earlier run.
-  # A manual run of another ref is its own group, so two picture runs started from one branch both finish.
-  group: scene-checks-${{ inputs.ref || '' }}-${{ github.ref == 'refs/heads/integration' && github.sha || github.ref }}
+  # A manual run is its own group: it neither cancels nor is cancelled by a CI run or another manual run.
+  group: ${{ github.event_name == 'workflow_dispatch' && format('scene-checks-manual-{0}', github.run_id) || format('scene-checks-{0}', github.ref == 'refs/heads/integration' && github.sha || github.ref) }}
   cancel-in-progress: true
 
 permissions:
