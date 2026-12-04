@@ -621,7 +621,7 @@ describe("release workflow", () => {
       `node scripts/console-stack-smoke.mjs --profile release --node-binary "$node_binary"`
     )
     expect(stackSmoke).toContain(
-      `node_binary="\${GITHUB_WORKSPACE}/src-tauri/binaries/pdpp-node-${{ matrix.target }}"`
+      `node_binary="\${GITHUB_WORKSPACE}/src-tauri/binaries/pdpp-node-\${{ matrix.target }}"`
     )
     expect(stackSmoke).toContain(`node_binary="\${node_binary}.exe"`)
     expect(stackSmokeTests).toContain("node --test scripts/reference-stack-smoke.test.mjs")
