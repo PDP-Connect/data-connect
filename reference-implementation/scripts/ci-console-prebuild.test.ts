@@ -18,6 +18,7 @@ const REPO_ROOT = join(REFERENCE_IMPL_DIR, "..");
 const WORKFLOW_PATH = join(REPO_ROOT, ".github/workflows/reference-implementation.yml");
 const POSTGRES_WORKFLOW_PATH = join(REPO_ROOT, ".github/workflows/reference-implementation-postgres.yml");
 const MUTATION_WORKFLOW_PATH = join(REPO_ROOT, ".github/workflows/mutation.yml");
+const CONSOLE_DETERMINISM_WORKFLOW_PATH = join(REPO_ROOT, ".github/workflows/console-build-determinism.yml");
 const REFERENCE_DEPENDENCY_ACTION_PATH = join(REPO_ROOT, ".github/actions/reference-dependencies/action.yml");
 const CONSOLE_BUILD_HELPER = "test/helpers/console-build.ts";
 const CONSOLE_BUILD_STRUCTURE_TEST = "scripts/ci-console-prebuild.test.ts";
@@ -101,6 +102,50 @@ test("missing console build output explains how to build it locally", async () =
     }
     await rm(emptyRepoRoot, { recursive: true, force: true });
   }
+});
+
+test("full Console output determinism is measured in two separate proof-only CI jobs", async () => {
+  const workflow = await readFile(CONSOLE_DETERMINISM_WORKFLOW_PATH, "utf8");
+  const triggers = workflow.match(/^on:\n([\s\S]*?)(?=\npermissions:)/m)?.[1] ?? "";
+  const triggerNames = [...triggers.matchAll(/^  ([a-z_]+):/gm)].map((match) => match[1]);
+  const first = workflowJob(workflow, "build-first");
+  const second = workflowJob(workflow, "build-second");
+  const compare = workflowJob(workflow, "compare");
+  const firstBuild = workflowStep(first, "Build Console");
+  const secondBuild = workflowStep(second, "Build Console");
+
+  assert.deepEqual(triggerNames, ["push", "workflow_dispatch"], "the expensive proof must not add PR work");
+  assert.match(triggers, /branches: \[ci\/console-output-cache-1204\]/);
+  assert.match(triggers, /paths:\n\s+- \.github\/workflows\/console-build-determinism\.yml/);
+  assert.doesNotMatch(triggers, /^  pull_request:/m);
+  assert.match(first, /runs-on: ubuntu-24\.04/);
+  assert.match(second, /runs-on: ubuntu-24\.04/);
+  assert.match(first, /fetch-depth: 0/);
+  assert.match(second, /fetch-depth: 0/);
+  for (const job of [first, second]) {
+    assert.match(job, /node-version: "24\.22\.1"/);
+    assert.match(job, /uses: \.\/\.github\/actions\/reference-dependencies/);
+    assert.match(job, /if: steps\.reference-dependencies\.outputs\.cache-hit == 'true'/);
+    assert.match(job, /run: rm -rf apps\/console\/\.next/);
+    assert.match(job, /console-build-output-manifest\.mjs write apps\/console\/\.next/);
+    assert.match(job, /uses: actions\/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9/);
+  }
+  assert.match(firstBuild, /run: \|\n\s+echo "workspace=\$\{GITHUB_WORKSPACE\}"/);
+  assert.match(firstBuild, /npm --prefix apps\/console run build/);
+  assert.match(secondBuild, /npm --prefix apps\/console run build/);
+  for (const variable of [
+    'NEXT_TELEMETRY_DISABLED: "1"',
+    'PDPP_WEB_BUILD_WORKERS: "1"',
+    'NEXT_PUBLIC_ASK_E2E: ""',
+  ]) {
+    assert.ok(firstBuild.includes(variable), `first build must set ${variable}`);
+    assert.ok(secondBuild.includes(variable), `second build must set ${variable}`);
+  }
+  assert.match(compare, /needs: \[build-first, build-second\]/);
+  assert.match(compare, /FIRST_WORKSPACE: \$\{\{ needs\.build-first\.outputs\.workspace \}\}/);
+  assert.match(compare, /SECOND_WORKSPACE: \$\{\{ needs\.build-second\.outputs\.workspace \}\}/);
+  assert.match(compare, /console-build-output-manifest\.mjs compare/);
+  assert.match(compare, /upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9/);
 });
 
 function workflowJob(workflow: string, jobName: string): string {
