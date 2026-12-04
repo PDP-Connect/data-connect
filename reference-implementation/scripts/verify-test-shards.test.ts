@@ -12,7 +12,7 @@ import { backendIndependentReason } from "./postgres-test-selection.ts";
 import { discoverTestFiles } from "./run-tests-discovery.ts";
 import { readShardTimings, selectTestShard, shardSetupForProfile } from "./run-tests-shard.ts";
 import { repositoryPaths, riConfiguredNamedSkipMappingIdentities } from "./test-accounting/receipt.ts";
-import { verifyShardReceipts, type ShardReceipt } from "./verify-test-shards.ts";
+import { verifyShardReceipts, type ExpectedShardSelection, type ShardReceipt } from "./verify-test-shards.ts";
 
 const files = ["a", "b", "c", "d"];
 const memorySelection = { profile: "memory-default" as const, selectionMode: "all" as const, skippedBackendIndependent: [] };
@@ -68,7 +68,7 @@ test("aggregate uses the same setup-aware partition as the reference runner", ()
 });
 
 test("aggregate verifies PostgreSQL file and skipped-file receipt metadata", () => {
-  const expectedSelection = {
+  const expectedSelection: ExpectedShardSelection = {
     profile: "postgres" as const,
     mode: "postgres-sensitive-only" as const,
     skippedBackendIndependent: [

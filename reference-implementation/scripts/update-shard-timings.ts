@@ -379,7 +379,7 @@ async function main(argv: string[]): Promise<void> {
       entry.selectionMode !== observation.selectionMode ||
       JSON.stringify(entry.files) !== JSON.stringify(observation.files)
     ) {
-      throw new Error(`run ${runId} has a different file selection mode from the other timing runs`);
+      throw new Error(`${observation.profile} timing runs have different file selection modes`);
     }
     entry.runs.push(observation.timings);
     entry.workers = observation.workers;

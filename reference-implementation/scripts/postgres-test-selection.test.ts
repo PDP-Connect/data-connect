@@ -91,7 +91,7 @@ test("type-only references to a global network API stay backend-independent", as
   t.after(() => rm(root, { force: true, recursive: true }));
 
   const [classification] = await classifyBackendIndependentTestFiles(root, ["test/fetch-type.test.ts"]);
-  assert.equal(classification?.backendIndependent, true, classification?.reason);
+  assert.equal(classification?.backendIndependent, true, classification?.reason ?? "classification missing");
 });
 
 test("filesystem access fails closed because it can read backend data or environment files", async (t) => {
@@ -134,7 +134,7 @@ test("local modules with allowlisted Node imports are backend-independent", asyn
   t.after(() => rm(root, { force: true, recursive: true }));
 
   const [classification] = await classifyBackendIndependentTestFiles(root, ["test/format.test.ts"]);
-  assert.equal(classification?.backendIndependent, true, classification?.reason);
+  assert.equal(classification?.backendIndependent, true, classification?.reason ?? "classification missing");
   assert.equal(classification?.reason, backendIndependentReason);
 });
 
