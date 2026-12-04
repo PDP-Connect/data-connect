@@ -1896,7 +1896,7 @@ function parsePageHrefs(source: string): string[] {
     const decodedHref = decodeHtml(href);
     try {
       const url = new URL(decodedHref, "https://pdpp.invalid");
-      if (url.pathname === "/sources" && PAGE_CURSOR_PATTERN.test(url.search)) {
+      if ((url.pathname === "/data-sources" || url.pathname === "/sources") && PAGE_CURSOR_PATTERN.test(url.search)) {
         nextPageHrefs.push(decodedHref);
       }
     } catch {

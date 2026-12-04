@@ -64,9 +64,9 @@ test("the list form returns to the list with the webhook open, as before the mer
     ["confirm_disable", "yes"],
     ["return_to", "list"],
   ]);
-  assert.deepEqual(calls.access, ["/event-subscriptions?peek=sub_1"]);
+  assert.deepEqual(calls.access, ["/webhooks?peek=sub_1"]);
   assert.deepEqual(calls.disabled, [{ id: "sub_1", reason: null }]);
-  assert.equal(target, "/event-subscriptions?peek=sub_1");
+  assert.equal(target, "/webhooks?peek=sub_1");
 });
 
 test("a form without return_to keeps the old list behaviour", async () => {
@@ -75,7 +75,7 @@ test("a form without return_to keeps the old list behaviour", async () => {
     ["subscription_id", "sub_1"],
     ["confirm_disable", "yes"],
   ]);
-  assert.equal(target, "/event-subscriptions?peek=sub_1");
+  assert.equal(target, "/webhooks?peek=sub_1");
 });
 
 test("the detail form returns to the detail page, as the removed detail-only action did", async () => {
@@ -86,9 +86,9 @@ test("the detail form returns to the detail page, as the removed detail-only act
     ["reason", "  loop  "],
     ["return_to", "detail"],
   ]);
-  assert.deepEqual(calls.access, ["/event-subscriptions/sub%2F2"]);
+  assert.deepEqual(calls.access, ["/webhooks/sub%2F2"]);
   assert.deepEqual(calls.disabled, [{ id: "sub/2", reason: "loop" }]);
-  assert.equal(target, "/event-subscriptions/sub%2F2");
+  assert.equal(target, "/webhooks/sub%2F2");
 });
 
 test("RAISE-RULES 5: without the ticked box nothing is turned off", async () => {
@@ -99,7 +99,7 @@ test("RAISE-RULES 5: without the ticked box nothing is turned off", async () => 
   ]);
   assert.deepEqual(calls.disabled, []);
   const url = new URL(target, "http://x");
-  assert.equal(url.pathname, "/event-subscriptions/sub_3");
+  assert.equal(url.pathname, "/webhooks/sub_3");
   assert.equal(url.searchParams.get("disable_error"), "Confirmation required: tick the box before submitting.");
 });
 
@@ -123,6 +123,6 @@ test("a server failure returns to the same page with the error", async () => {
   ]);
   failWith = null;
   const url = new URL(target, "http://x");
-  assert.equal(url.pathname, "/event-subscriptions/sub_5");
+  assert.equal(url.pathname, "/webhooks/sub_5");
   assert.equal(url.searchParams.get("disable_error"), "409 grant_revoked");
 });

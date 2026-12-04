@@ -29,7 +29,7 @@
  *     unreachable", not "this stream is gone".
  *
  *   - Unknown errors (anything else) MUST still throw so the segment error
- *     boundary at `apps/console/src/app/(console)/sources/error.tsx` shows
+ *     boundary at `apps/console/src/app/(console)/data-sources/error.tsx` shows
  *     the generic "Couldn't load your connections" recovery surface.
  */
 
@@ -43,7 +43,7 @@ import type { CanonicalReadWarning } from "../../../lib/read-envelope.ts";
 import { emptyListNote, partialReadSentence, sourceDisplayName } from "./record-list-presentation.ts";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
-const PAGE_FILE = `${HERE}page.tsx`;
+const PAGE_FILE = `${HERE}../../../data-sources/[connector]/[stream]/page.tsx`;
 const COLUMNS_MENU_FILE = `${HERE}columns-menu.tsx`;
 
 const IMPORTS_HTTP_ERROR =

@@ -56,7 +56,7 @@ export default async function AppsPage({
         id: client.client_id,
         title: sharesAppName ? `${name} (script or tool)` : name,
         second: `${sharesAppName ? "Separate access · " : ""}Can read everything · ${madeDate(client.created_at)}`,
-        href: "/deployment/tokens",
+        href: "/server-checks/access-for-scripts-and-tools",
       };
     }),
   };
@@ -64,7 +64,7 @@ export default async function AppsPage({
     <RecordroomShellWithPalette>
       <ListPage
         action={(
-          <Link className={buttonClass({ tone: empty ? "filled" : "outlined" })} href="/connect">
+          <Link className={buttonClass({ tone: empty ? "filled" : "outlined" })} href="/connect-an-app">
             Connect an app
           </Link>
         )}

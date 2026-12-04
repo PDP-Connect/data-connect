@@ -61,7 +61,7 @@ const ACT_CALLS_DELETE_WRAPPER_RE =
   /await deleteConnectionWithRunCancel\(connectionId, cancelRunId, \{ cancelRun, deleteConnection \}\)/;
 const ACT_READS_CANCEL_RUN_RE = /formData\.get\("cancel_run_id"\)/;
 const ACT_FORWARDS_BLOCKING_RUN_RE = /dangerZoneHref\(routeId, message, error, blockingRunId\)/;
-const ACT_REVALIDATE_RE = /revalidatePath\("\/sources"\)/;
+const ACT_REVALIDATE_RE = /revalidatePath\("\/data-sources"\)/;
 const ACT_RUN_ACTIVE_RE = /result\.status === "run_active"/;
 const ACT_DEFAULT_ACCOUNT_RE = /result\.status === "default_account"/;
 const ACT_DELETE_REDIRECT_LIST_RE =
@@ -72,7 +72,7 @@ const ACT_PURGE_FAILED_RE = /purgeFailed = result\.profilePurge\?\.status === "f
 const ACT_PURGE_SENTENCE_RE = /withPurgeSentence\(message, profilePurgeSentence\(result\.profilePurge\)\)/g;
 const ACT_PURGE_RETRY_FN_RE = /export async function purgeBrowserProfileAction/;
 const ACT_PURGE_RETRY_WRAPPER_RE = /await purgeConnectionBrowserProfile\(connectionId\)/;
-const SOURCES_PAGE_FILE = `${HERE}../page.tsx`;
+const SOURCES_PAGE_FILE = `${HERE}../../data-sources/page.tsx`;
 const LIST_RETRY_FORM_RE = /error && purgeRetryId \?/;
 const LIST_RETRY_ACTION_RE = /action=\{purgeBrowserProfileAction\}/;
 const LIST_RETRY_LABEL_RE = />\s*Remove saved browser session\s*</;

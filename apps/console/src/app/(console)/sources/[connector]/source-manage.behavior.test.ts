@@ -24,7 +24,7 @@ Object.defineProperty(globalThis, "navigator", {
 });
 mock.module("next/navigation", {
 	namedExports: {
-		usePathname: () => "/sources",
+		usePathname: () => "/data-sources",
 		useRouter: () => ({ refresh() {} }),
 	},
 });

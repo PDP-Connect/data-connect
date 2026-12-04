@@ -93,7 +93,7 @@ test("an Activity whose only change is DataConnect's own unnamed sync is empty",
 test("the empty Activity links to the Connect page that exists", () => {
   const html = renderToStaticMarkup(React.createElement(ActivityView, { apps: [], rows: [], changes: [], sources: [], offset: 0, firstDay: "2026-08-13" }));
   // GRAMMAR.md 8: the empty list ends in the add row, "+ Connect an app".
-  assert.match(html, /href="\/connect"[^>]*>(?:<[^>]+>)*\+ Connect an app/);
+  assert.match(html, /href="\/connect-an-app"[^>]*>(?:<[^>]+>)*\+ Connect an app/);
   assert.doesNotMatch(html, /connect-ai/);
 });
 
@@ -103,7 +103,7 @@ test("empty Activity offers to connect an app only when no external app can read
   const ownSync = { ...base, clientIds: ["dataconnect-connector-runtime"], lastRead: null };
   const props = { rows: [], changes: [], sources: [], offset: 0 };
   const note = "No app has read your data yet. When an app reads, it shows here.";
-  const link = 'href="/connect"';
+  const link = 'href="/connect-an-app"';
   for (const apps of [[], [ownSync], [{ ...base, lastRead: null, clientIds: [LEGACY_POLYFILL_OWNER_CLIENT_ID] }], [{ ...base, lastRead: null, state: "stopped" as const }], [{ ...base, lastRead: null, state: "waiting" as const }]]) {
     const html = renderToStaticMarkup(React.createElement(ActivityView, { ...props, apps }));
     assert.ok(html.includes(note));

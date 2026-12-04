@@ -121,7 +121,7 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
         {connectorDetailsUnavailable ? <ConnectorDetailsNotice /> : null}
             <div className="mt-5 border-t border-border pt-3">
         <div className="flex flex-wrap items-center gap-4 border-b border-border py-2">
-          <Link className="rr-g-text-body text-primary underline-offset-2 hover:underline" href="/apps/packages">
+          <Link className="rr-g-text-body text-primary underline-offset-2 hover:underline" href="/apps/grant-packages">
             Packages
           </Link>
           <DeveloperModeRequestLink />
@@ -238,7 +238,7 @@ function GrantRow({
   peeked: boolean;
   sourceName: string | null;
 }) {
-  const packageHref = grant.grant_package_id ? `/apps/packages/${encodeURIComponent(grant.grant_package_id)}` : null;
+  const packageHref = grant.grant_package_id ? `/apps/grant-packages/${encodeURIComponent(grant.grant_package_id)}` : null;
   const clientCaptionText = clientCaption(grant);
   const connectorId = grant.connector_id ?? (grant.source?.kind === "connector" ? grant.source.id : null);
 

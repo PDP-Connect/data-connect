@@ -69,8 +69,8 @@ const EXPECTED_SECTION_BY_ROUTE: Record<string, "data-sources" | "apps" | "setti
   "/activity/day": "apps",
   "/activity/technical": "apps",
   "/chat": null,
-  "/connect": "apps",
-  "/connect/technical": "apps",
+  "/connect-an-app": "apps",
+  "/connect-an-app/technical": "apps",
   "/connect/browser-session/[connectorId]": "data-sources",
   "/connect/browser-session/[connectorId]/launch": "data-sources",
   "/connect/manual-upload/[connectorId]": "data-sources",
@@ -78,22 +78,21 @@ const EXPECTED_SECTION_BY_ROUTE: Record<string, "data-sources" | "apps" | "setti
   "/connect/static-secret/[connectorId]": "data-sources",
   "/connect/static-secret/[connectorId]/status/[connectionId]": "data-sources",
   "/connect/status/[connectionId]": "data-sources",
-  "/deployment": "settings",
-  "/deployment/provider-apps": "settings",
-  "/deployment/technical": "settings",
-  "/deployment/tokens": "settings",
-  "/deployment/tokens/technical": "settings",
+  "/server-checks": "settings",
+  "/server-checks/sign-in-apps-for-data-sources": "settings",
+  "/server-checks/technical": "settings",
+  "/server-checks/access-for-scripts-and-tools": "settings",
+  "/server-checks/access-for-scripts-and-tools/technical": "settings",
   "/device-exporters": "settings",
-  "/event-subscriptions": "settings",
-  "/event-subscriptions/[subscriptionId]": "settings",
+  "/webhooks": "settings",
+  "/webhooks/[subscriptionId]": "settings",
   "/explore": null,
   "/apps": "apps",
   "/apps/[grantId]": "apps",
   "/apps/[grantId]/technical": "apps",
   "/apps/approvals/[approvalId]": "apps",
-  "/apps/bootstrap": "apps",
-  "/apps/packages": "apps",
-  "/apps/packages/[packageId]": "apps",
+  "/apps/grant-packages": "apps",
+  "/apps/grant-packages/[packageId]": "apps",
   "/apps/request": "apps",
   "/apps/technical": "apps",
   "/notifications": "settings",
@@ -102,29 +101,26 @@ const EXPECTED_SECTION_BY_ROUTE: Record<string, "data-sources" | "apps" | "setti
   "/schedules": "data-sources",
   "/search": null,
   "/settings": "settings",
-  "/settings/developers": "settings",
-  "/settings/packages": "settings",
+  "/settings/for-developers": "settings",
+  "/settings/data-source-updates": "settings",
   "/settings/remote-access": "settings",
-  "/settings/sign-in": "settings",
+  "/settings/password-and-sign-in": "settings",
   "/settings/technical": "settings",
-  "/sources": "data-sources",
-  "/sources/[connector]": "data-sources",
-  "/sources/[connector]/[stream]": "data-sources",
-  "/sources/[connector]/[stream]/[recordKey]": "data-sources",
-  "/sources/[connector]/[stream]/health": "data-sources",
-  "/sources/[connector]/technical": "data-sources",
-  "/sources/add": "data-sources",
-  "/sources/add/[connector]": "data-sources",
-  "/sources/deployment": "data-sources",
-  "/sources/schedules": "data-sources",
-  "/sources/stream-playground": "data-sources",
-  "/sources/technical/history": "data-sources",
+  "/data-sources": "data-sources",
+  "/data-sources/[connector]": "data-sources",
+  "/data-sources/[connector]/[stream]": "data-sources",
+  "/data-sources/[connector]/[stream]/[recordKey]": "data-sources",
+  "/data-sources/[connector]/[stream]/health": "data-sources",
+  "/data-sources/[connector]/technical": "data-sources",
+  "/data-sources/add": "data-sources",
+  "/data-sources/add/[connector]": "data-sources",
+  "/data-sources/technical/history": "data-sources",
   "/stream-playground": null,
-  "/syncs": "data-sources",
-  "/syncs/[runId]": "data-sources",
-  "/syncs/[runId]/stream": "data-sources",
-  "/syncs/[runId]/technical": "data-sources",
-  "/syncs/day": "data-sources",
+  "/sync-history": "data-sources",
+  "/sync-history/[runId]": "data-sources",
+  "/sync-history/[runId]/stream": "data-sources",
+  "/sync-history/[runId]/technical": "data-sources",
+  "/sync-history/day": "data-sources",
 };
 
 function parseOklch(value: string): [number, number, number] {
@@ -317,8 +313,8 @@ test("every console page route maps to its one menu section", async () => {
   for (const route of routes) {
     assert.equal(getSection(route), EXPECTED_SECTION_BY_ROUTE[route], route);
   }
-  assert.equal(getSection("/sources/abc"), "data-sources");
-  assert.equal(getSection("/syncs/123"), "data-sources");
+  assert.equal(getSection("/data-sources/abc"), "data-sources");
+  assert.equal(getSection("/sync-history/123"), "data-sources");
   assert.equal(getSection("/schedules"), "data-sources");
 });
 
@@ -343,7 +339,7 @@ test("menu groups contain no Advanced heading", async () => {
   assert.equal(navigation.includes('labelBefore: "Advanced"'), false);
   // The pages for someone who runs the server are reached from Settings > For developers, not the menu.
   const menu = navigation.slice(0, navigation.indexOf("DEVELOPER_DESTINATIONS: NavItem[]"));
-  for (const href of ["/deployment", "/device-exporters", "/event-subscriptions"]) {
+  for (const href of ["/server-checks", "/device-exporters", "/webhooks"]) {
     assert.equal(menu.includes(`href: "${href}"`), false, href);
   }
 });

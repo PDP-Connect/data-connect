@@ -377,7 +377,7 @@ export default async function TraceDetailPage({
               <KVRow k="run">
                 <a
                   className="pdpp-typed text-foreground"
-                  href={`/syncs/${encodeURIComponent(first.run_id)}`}
+                  href={`/sync-history/${encodeURIComponent(first.run_id)}`}
                 >
                   {first.run_id} →
                 </a>
@@ -420,7 +420,7 @@ export default async function TraceDetailPage({
           {runIds.map((id) => (
             <a
               className="pdpp-caption border border-border text-foreground"
-              href={`/syncs/${encodeURIComponent(id)}`}
+              href={`/sync-history/${encodeURIComponent(id)}`}
               key={`run:${id}`}
               style={{
                 alignItems: "center",

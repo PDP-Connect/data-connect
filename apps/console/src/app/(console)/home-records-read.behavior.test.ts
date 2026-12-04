@@ -76,7 +76,7 @@ for (const delayed of ["summary", "sources"]) {
     const html = await recordsHtml(result);
     assert.equal(timelineCalls, 1);
     assert.equal(presentations, 1);
-    assert.match(html, /href="\/sources\/account-1\/owned_games\/record-1"/);
+    assert.match(html, /href="\/data-sources\/account-1\/owned_games\/record-1"/);
   });
 }
 test("fictional Home demos never read live newest records", async () => {

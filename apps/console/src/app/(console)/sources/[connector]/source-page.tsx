@@ -136,7 +136,7 @@ import { connectionDisplayName } from "../../lib/connection-display-name.ts";
 
 
 function addSourceHrefForConnector(connectorId: string): string {
-  return `/sources/add?source_q=${encodeURIComponent(connectorId)}`;
+  return `/data-sources/add?source_q=${encodeURIComponent(connectorId)}`;
 }
 
 function buildDemoSourceUpdate(shared: boolean): SourceUpdateModel {
@@ -928,9 +928,9 @@ export function ConnectorPageView({
             {headerActions || (running && runningRunId) ? <div className="rr-g-buttons rr-source-recovery" data-testid="source-actions">{recoveryAction ? headerActions : null}{running && runningRunId ? <StopCopying name={serviceName} preview={Boolean(practiceState)} runId={runningRunId} /> : null}</div> : null}
           </>
         }
-        technical={`/sources/${encodeURIComponent(connectionId)}/technical${practiceState ? `?demo=${encodeURIComponent(practiceState)}` : ""}`}
+        technical={`/data-sources/${encodeURIComponent(connectionId)}/technical${practiceState ? `?demo=${encodeURIComponent(practiceState)}` : ""}`}
         title={displayName}
-        trail={navTrail("/sources", { label: displayName })}
+        trail={navTrail("/data-sources", { label: displayName })}
       >
       {!neverConnected ? otherAccounts : null}
 
@@ -960,7 +960,7 @@ export function ConnectorPageView({
           ) : null}
           <SourceManage neverConnected={neverConnected}>
       {!neverConnected && !archived && !oneTime ? <ScheduleSummary asLink displayName={serviceName} lastSuccessfulAt={lastSuccessfulSync(source)} connectorImplementation={source.connector_implementation} schedule={schedule} scheduleError={model.scheduleError} sourceInstances={sourceInstances} now={renderedAt} disconnected={revoked} paused={paused} showDeviceLink={sourceStatus.action?.kind !== "view_device"} /> : null}
-            {!archived && !neverConnected && recentRuns.length > 0 ? <Row name="Recent syncs" href="/syncs" /> : null}
+            {!archived && !neverConnected && recentRuns.length > 0 ? <Row name="Recent syncs" href="/sync-history" /> : null}
             {!recoveryAction ? headerActions : null}
             {!neverConnected ? <RenameConnection
               connectionId={renameSelector}
@@ -1077,7 +1077,7 @@ function OtherAccountsLine({ accounts }: { accounts: readonly { connectionId: st
   accounts = accounts.filter((account) => account.displayName.trim() && account.displayName !== "this data source");
   if (accounts.length === 0) return null;
   return <p className="mb-6 text-sm text-muted-foreground">Also connected: {accounts.map((account, index) => <span key={account.connectionId}>
-    {index ? ", " : ""}<Link className="underline underline-offset-4 hover:text-foreground" href={`/sources/${encodeURIComponent(account.connectionId)}`}>{account.displayName}</Link>
+    {index ? ", " : ""}<Link className="underline underline-offset-4 hover:text-foreground" href={`/data-sources/${encodeURIComponent(account.connectionId)}`}>{account.displayName}</Link>
   </span>)}</p>;
 }
 
@@ -1460,7 +1460,7 @@ function reauthActionPresentation({
       return {
         href:
           action.target?.kind === "sync" && action.target.run_id
-            ? `/syncs/${encodeURIComponent(action.target.run_id)}/stream`
+            ? `/sync-history/${encodeURIComponent(action.target.run_id)}/stream`
             : fallbackHref,
         label: action.cta,
         title: "Open the active sync and complete the step this provider is waiting on.",
@@ -1583,7 +1583,7 @@ function RenderedVerdictHeaderAction({
       <Link
         className={buttonClass({ tone: filled ? "filled" : "outlined" })}
         data-testid="detail-action-rendered-verdict"
-        href={`/syncs/${encodeURIComponent(action.target.run_id)}`}
+        href={`/sync-history/${encodeURIComponent(action.target.run_id)}`}
       >
         {label ?? action.cta}
       </Link>
@@ -1771,10 +1771,10 @@ function acquisitionMediaCoverageLabel(mediaCoverage: unknown): string | null {
 function RecentRunsSection({ recentRuns }: { recentRuns: RunSummary[] }) {
   if (recentRuns.length === 0) return null;
   return (
-    <RowGroup action={<Link className="text-primary hover:underline" href="/syncs">All sync history</Link>} label="Recent syncs">
+    <RowGroup action={<Link className="text-primary hover:underline" href="/sync-history">All sync history</Link>} label="Recent syncs">
       {recentRuns.slice(0, 3).map((r) => (
         <Row
-          href={`/syncs/${encodeURIComponent(r.run_id)}`}
+          href={`/sync-history/${encodeURIComponent(r.run_id)}`}
           key={r.run_id}
           label="sync"
           name={syncOutcome(r)}

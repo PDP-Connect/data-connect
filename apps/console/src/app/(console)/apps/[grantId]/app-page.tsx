@@ -145,7 +145,7 @@ export function AppPage({
             const key = JSON.stringify(source.source);
             const connectionId = source.source.connection_id;
             const retired = recent?.sources.find((candidate) => candidate.id === connectionId)?.setupFailed === true;
-            const sourceHref = retired ? undefined : connectionId ? `/sources/${encodeURIComponent(connectionId)}` : "/sources";
+            const sourceHref = retired ? undefined : connectionId ? `/data-sources/${encodeURIComponent(connectionId)}` : "/data-sources";
             const name = source.name || appSourceName(source.source) || "Data source";
             const canRead = reading;
             return (
@@ -178,7 +178,7 @@ export function AppPage({
           {recent && !hasRecentReading ? <p className="rr-g-second">{recentReadingEmptyLine(app)}</p> : null}
         </RowGroup>
       )}
-      {hasSeparateAccess ? <RowGroup><Row href="/deployment/tokens" name="Separate access for scripts and tools" /></RowGroup> : null}
+      {hasSeparateAccess ? <RowGroup><Row href="/server-checks/access-for-scripts-and-tools" name="Separate access for scripts and tools" /></RowGroup> : null}
       {recent && hasRecentReading ? <RecentReading {...recent} app={app} demo={demo} /> : null}
       {showRemoveAll && !unrecognized ? (
         <RowGroup label="Remove">

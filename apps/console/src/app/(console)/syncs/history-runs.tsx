@@ -59,7 +59,7 @@ export function HistoryRuns({
     .sort()
     .reverse()
   const dayHref = (day: string, connection_id: string) =>
-    historyHref("/syncs/day", {}, {
+    historyHref("/sync-history/day", {}, {
       day,
       connection_id,
       ...(demo ? { demo: "history-day", fixture: demo } : {}),
@@ -84,10 +84,10 @@ export function HistoryRuns({
         key={`${row.connection_id}:${row.history_id}`}
         href={
           urgent
-            ? `/sources/${encodeURIComponent(row.connection_id)}`
+            ? `/data-sources/${encodeURIComponent(row.connection_id)}`
             : row.id
               ? historyHref(
-                  `/syncs/${encodeURIComponent(row.id)}`,
+                  `/sync-history/${encodeURIComponent(row.id)}`,
                   {},
                   demo
                     ? {

@@ -47,7 +47,7 @@ export interface MintedStreamSession extends StreamingSessionMintResponse {
  * embedded in those URLs and is valid for ~5 minutes, single-attach.
  */
 export async function mintStreamSessionAction(input: MintStreamSessionInput): Promise<MintedStreamSession> {
-  await requireDashboardAccess(`/syncs/${encodeURIComponent(input.runId)}/stream`);
+  await requireDashboardAccess(`/sync-history/${encodeURIComponent(input.runId)}/stream`);
   let minted: StreamingSessionMintResponse;
   try {
     minted = await mintRunInteractionStream(input.runId, {
@@ -81,7 +81,7 @@ export interface StreamReachFailureInput {
  * its own local classification.
  */
 export async function reportStreamReachFailureAction(input: StreamReachFailureInput): Promise<void> {
-  await requireDashboardAccess(`/syncs/${encodeURIComponent(input.runId)}/stream`);
+  await requireDashboardAccess(`/sync-history/${encodeURIComponent(input.runId)}/stream`);
   await reportRunInteractionStreamReachFailure(input.runId, {
     httpStatus: input.httpStatus,
     interactionId: input.interactionId,
