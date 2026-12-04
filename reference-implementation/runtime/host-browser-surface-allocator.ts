@@ -57,6 +57,18 @@ const KNOWN_HOST_FAILURES: Readonly<Record<string, string>> = {
 		"This Linux distribution blocks the bundled browser's sandbox. Install Google Chrome or Chromium from a .deb package.",
 };
 
+/**
+ * What a failed host request tells us about the host. `refused`: the host
+ * started nothing for it (it answered with an error, or the request never
+ * reached it). `unknown`: the request may have been accepted, so the host may
+ * hold a lease for the run that this side has not heard of: no answer in time,
+ * a connection cut after the request was sent, an answer that cannot be read
+ * or is not a lease. Only `refused` lets a start fail. Every `unknown` leaves
+ * the run pending, so it is asked for again (the host adopts its one start) or
+ * released by the same run id.
+ */
+export type HostRequestEffect = "refused" | "unknown";
+
 export class HostBrowserSurfaceAllocatorError extends Error {
 	readonly code:
 		| "host_browser_surface_http_error"
@@ -65,6 +77,8 @@ export class HostBrowserSurfaceAllocatorError extends Error {
 		| "host_browser_surface_missing_lease_context"
 		| "host_browser_surface_timeout"
 		| "host_browser_surface_unreachable";
+	/** Set on failures of a host request; absent on this side's own refusals. */
+	readonly effect?: HostRequestEffect;
 	/** The host's `error` code, only when it is one of {@link KNOWN_HOST_FAILURES}. */
 	readonly hostError?: string;
 	/** Our own wording for that code. The host's text is never copied. */
@@ -74,6 +88,7 @@ export class HostBrowserSurfaceAllocatorError extends Error {
 		code: HostBrowserSurfaceAllocatorError["code"],
 		message: string,
 		options?: ErrorOptions & {
+			readonly effect?: HostRequestEffect;
 			readonly hostError?: string;
 			readonly knownMessage?: string;
 		},
@@ -81,6 +96,9 @@ export class HostBrowserSurfaceAllocatorError extends Error {
 		super(message, options);
 		this.name = "HostBrowserSurfaceAllocatorError";
 		this.code = code;
+		if (options?.effect !== undefined) {
+			this.effect = options.effect;
+		}
 		if (options?.hostError !== undefined) {
 			this.hostError = options.hostError;
 		}
@@ -235,9 +253,9 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 				`no connection id was bound for browser surface ${request.surfaceId}`,
 			);
 		}
-		let response: unknown;
+		let hostLease: HostSurfaceLeaseResponse;
 		try {
-			response = await this.#requestJson("POST", this.#leasesUrl(), {
+			const response = await this.#requestJson("POST", this.#leasesUrl(), {
 				run_id: runId,
 				// Canonical, so the host profile key matches the one the RI's
 				// post-delete purge sends (server/browser-profile-purge.ts).
@@ -248,28 +266,27 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 					this.#migrateProfileBySurfaceId.get(request.surfaceId) === true,
 				headless: this.#headless,
 			});
+			hostLease = parseHostSurfaceLeaseResponse(response);
 		} catch (error) {
 			if (error instanceof HostBrowserSurfaceAllocatorError) {
 				this.#lastStartFailureByRunId.set(runId, {
 					code: error.hostError ?? error.code,
 					message: error.knownMessage ?? error.message,
 				});
-				if (error.code === "host_browser_surface_timeout") {
-					// No answer does not mean no browser: the host can still be
-					// starting one for this run. Report the surface as starting. The
-					// lease manager asks again within its readiness budget, and the
-					// host answers a repeated run_id with the start it already has.
+				if (error.effect === "unknown") {
+					// No usable answer does not mean no browser: the host can hold, or
+					// still be starting, a lease for this run. Report the surface as
+					// starting, with no host surface id. The lease manager asks again
+					// within its readiness budget (the host answers a repeated run_id
+					// with the start it already has), and stopping the surface
+					// releases the run by the same id.
 					return this.#recordSurfaceIfStillBound(request, runId, null);
 				}
 			}
 			throw error;
 		}
 		this.#lastStartFailureByRunId.delete(runId);
-		const surface = this.#recordSurfaceIfStillBound(
-			request,
-			runId,
-			parseHostSurfaceLeaseResponse(response),
-		);
+		const surface = this.#recordSurfaceIfStillBound(request, runId, hostLease);
 		this.#forgetBinding(request.surfaceId, runId);
 		return surface;
 	}
@@ -441,11 +458,16 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 		return this.#request(method, url, JSON.stringify(body), async (response) => {
 			try {
 				return await response.json();
-			} catch {
+			} catch (error) {
+				// A connection cut while the answer is read is a transport failure, not bad JSON.
+				if (transportCode(error) !== null) {
+					throw error;
+				}
 				// The parse error can quote the answer, which the host controls: it is not kept.
 				throw new HostBrowserSurfaceAllocatorError(
 					"host_browser_surface_malformed_response",
 					`host browser surface ${describeRequest(method, url)} returned invalid JSON`,
+					{ effect: "unknown" },
 				);
 			}
 		});
@@ -477,6 +499,7 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 			() => controller.abort(),
 			this.#requestTimeoutMs,
 		);
+		let delivered = false;
 		try {
 			const response = await this.#fetch(url, {
 				headers: {
@@ -487,6 +510,7 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 				method,
 				signal: controller.signal,
 			});
+			delivered = true;
 			if (!response.ok && !(notFoundIsSuccess && response.status === 404)) {
 				throw await beforeAbort(
 					this.#buildHttpError(method, url, response),
@@ -502,11 +526,19 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 				throw new HostBrowserSurfaceAllocatorError(
 					"host_browser_surface_timeout",
 					`host browser surface ${describeRequest(method, url)} timed out after ${this.#requestTimeoutMs}ms`,
+					{ effect: "unknown" },
 				);
 			}
+			// The one place a transport failure becomes a certainty. Only a
+			// failure to connect proves the request was not delivered; a
+			// connection that broke after it was sent, or while its answer was
+			// read, may have been accepted.
+			const code = transportCode(error);
+			const neverDelivered = !delivered && code !== null && CONNECT_FAILURE_CODES.has(code);
 			throw new HostBrowserSurfaceAllocatorError(
 				"host_browser_surface_unreachable",
-				`host browser surface ${describeRequest(method, url)} is unreachable${transportCodeSuffix(error)}`,
+				`host browser surface ${describeRequest(method, url)} is unreachable${code ? ` (${code})` : ""}`,
+				{ effect: neverDelivered ? "refused" : "unknown" },
 			);
 		} finally {
 			clearTimeout(timeout);
@@ -526,12 +558,14 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 			return new HostBrowserSurfaceAllocatorError(
 				"host_browser_surface_http_error",
 				baseMessage,
+				{ effect: "refused" },
 			);
 		}
 		if (!body || typeof body !== "object" || Array.isArray(body)) {
 			return new HostBrowserSurfaceAllocatorError(
 				"host_browser_surface_http_error",
 				baseMessage,
+				{ effect: "refused" },
 			);
 		}
 		const code = (body as Record<string, unknown>).error;
@@ -542,13 +576,14 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 			return new HostBrowserSurfaceAllocatorError(
 				"host_browser_surface_http_error",
 				baseMessage,
+				{ effect: "refused" },
 			);
 		}
 		const knownMessage = KNOWN_HOST_FAILURES[code] as string;
 		return new HostBrowserSurfaceAllocatorError(
 			"host_browser_surface_http_error",
 			`${baseMessage}: ${code}: ${knownMessage}`,
-			{ hostError: code, knownMessage },
+			{ effect: "refused", hostError: code, knownMessage },
 		);
 	}
 }
@@ -583,19 +618,29 @@ const KNOWN_TRANSPORT_CODES: ReadonlySet<string> = new Set([
 	"UND_ERR_SOCKET",
 ]);
 
+/** Codes that mean the connection to the host was never made, so the request was not delivered. */
+const CONNECT_FAILURE_CODES: ReadonlySet<string> = new Set([
+	"EAI_AGAIN",
+	"ECONNREFUSED",
+	"EHOSTUNREACH",
+	"ENETUNREACH",
+	"ENOTFOUND",
+	"UND_ERR_CONNECT_TIMEOUT",
+]);
+
 /**
  * The stable code of a transport error (for example ECONNREFUSED), when it has one of the plain form. The error's
  * message and cause chain name the address and are not used.
  */
-function transportCodeSuffix(error: unknown): string {
+function transportCode(error: unknown): string | null {
 	for (let current: unknown = error, depth = 0; current && depth < 5; depth++) {
 		const code = (current as { code?: unknown }).code;
 		if (typeof code === "string" && KNOWN_TRANSPORT_CODES.has(code)) {
-			return ` (${code})`;
+			return code;
 		}
 		current = (current as { cause?: unknown }).cause;
 	}
-	return "";
+	return null;
 }
 
 function normalizeEndpoint(endpoint: string): string {
@@ -627,6 +672,7 @@ function parseHostSurfaceLeaseResponse(
 		throw new HostBrowserSurfaceAllocatorError(
 			"host_browser_surface_malformed_response",
 			"host browser surface lease response must be an object",
+			{ effect: "unknown" },
 		);
 	}
 	const response = value as Record<string, unknown>;
@@ -639,12 +685,14 @@ function parseHostSurfaceLeaseResponse(
 		throw new HostBrowserSurfaceAllocatorError(
 			"host_browser_surface_malformed_response",
 			"host browser surface lease response must include surface_id",
+			{ effect: "unknown" },
 		);
 	}
 	if (!isHttpUrl(normalizedCdpUrl)) {
 		throw new HostBrowserSurfaceAllocatorError(
 			"host_browser_surface_malformed_response",
 			"host browser surface lease response must include an http(s) cdp_url",
+			{ effect: "unknown" },
 		);
 	}
 	return { cdp_url: normalizedCdpUrl, surface_id: normalizedSurfaceId };

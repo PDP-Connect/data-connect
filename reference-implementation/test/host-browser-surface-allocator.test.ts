@@ -195,8 +195,9 @@ for (const [label, fetchImpl, code] of [
 		}
 		const recorded = allocator.lastStartFailure("run-sentinel");
 		assert.equal(recorded?.code, code);
-		if (code === "host_browser_surface_timeout") {
-			// No answer is reported as a surface that is still starting; the failure is recorded, not thrown.
+		if (code === "host_browser_surface_timeout" || code === "host_browser_surface_malformed_response") {
+			// No usable answer from a host that may have accepted the lease is reported as a surface that is
+			// still starting; the failure is recorded, not thrown.
 			assert.equal(refusal, undefined);
 		} else {
 			assert.ok(refusal instanceof HostBrowserSurfaceAllocatorError, "the request failed with the allocator's own error");
@@ -852,7 +853,8 @@ test("release after a lost acquire response targets the stable run id", async ()
 		surfaceId: "surface_1",
 	};
 
-	await assert.rejects(allocator.ensureSurface(request), /unreachable/);
+	// The lost response may have been an accepted lease, so the surface is starting, not failed.
+	assert.equal((await allocator.ensureSurface(request)).health, "starting");
 	await allocator.releaseRun("run-lost-response");
 
 	assert.equal(calls[0]?.method, "POST");
@@ -958,15 +960,12 @@ test("a transport error code that is not a known one is not repeated", async () 
 	}) as typeof fetch;
 	const allocator = sentinelEndpointAllocator(fetchImpl);
 	allocator.bindRunToSurface({ runId: "run-code", surfaceId: "surface_1" });
-	let caught: unknown;
-	try {
-		await allocator.ensureSurface(sentinelRequest);
-	} catch (error) {
-		caught = error;
-	}
-	assert.ok(caught instanceof HostBrowserSurfaceAllocatorError);
-	assert.ok(!everythingShownAbout(caught).includes("SENTINEL_CODE_X"));
-	// A known one still is.
+	// An unrecognised failure may have followed an accepted lease: it is recorded, and the surface is starting.
+	assert.equal((await allocator.ensureSurface(sentinelRequest)).health, "starting");
+	const recorded = allocator.lastStartFailure("run-code");
+	assert.equal(recorded?.code, "host_browser_surface_unreachable");
+	assert.ok(!JSON.stringify(recorded).includes("SENTINEL_CODE_X"));
+	// A known connect failure still is, and still fails the start.
 	const known = sentinelEndpointAllocator((async () => {
 		throw Object.assign(new TypeError("fetch failed"), { code: "ECONNREFUSED" });
 	}) as typeof fetch);
@@ -1128,4 +1127,172 @@ test("a URL-form connector id leases and purges the same host profile key", asyn
 	assert.equal(lease.connector_id, "github");
 	assert.deepEqual(result, { removed: 1, status: "purged", target: "host" });
 	assert.equal(hostProfiles.size, 0, "the leased profile is the one purged");
+});
+
+// A host that records a lease POST as accepted and then lets the caller's read
+// of the answer fail. `cutOffReads` is how many accepted POSTs answer with a
+// socket error instead of their body; the host's state is what matters: a lease
+// stays live until its run or lease is released.
+function createCutOffAnswerHost(options: { readonly cutOffReads: number; readonly failOnFetch?: Error }): {
+	readonly calls: MockRequest[];
+	readonly fetchImpl: typeof fetch;
+	readonly liveHostSurfaceIdsByRunId: ReadonlyMap<string, string>;
+} {
+	const calls: MockRequest[] = [];
+	const live = new Map<string, string>();
+	const released = new Set<string>();
+	let cutOff = options.cutOffReads;
+	const refused = { json: async () => ({ error: "surface_start_failed" }), ok: false, status: 500 } as Response;
+	const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+		const url = String(input);
+		calls.push({
+			...(init?.body === undefined ? {} : { body: String(init.body) }),
+			...(init?.method === undefined ? {} : { method: init.method }),
+			url,
+		});
+		if (init?.method === "DELETE") {
+			const [, runId] = /\/browser-surface\/runs\/(.+)$/.exec(url) ?? [];
+			const [, hostSurfaceId] = /\/browser-surface\/leases\/(.+)$/.exec(url) ?? [];
+			if (runId) {
+				released.add(decodeURIComponent(runId));
+				live.delete(decodeURIComponent(runId));
+			}
+			for (const [liveRunId, liveSurfaceId] of live) {
+				if (liveSurfaceId === decodeURIComponent(hostSurfaceId ?? "")) {
+					live.delete(liveRunId);
+				}
+			}
+			return { json: async () => ({}), ok: true, status: 204 } as Response;
+		}
+		const { run_id: runId } = JSON.parse(String(init?.body)) as { run_id: string };
+		if (released.has(runId)) {
+			return refused;
+		}
+		if (options.failOnFetch) {
+			live.set(runId, `host-surface-${runId}`);
+			throw options.failOnFetch;
+		}
+		live.set(runId, `host-surface-${runId}`);
+		if (cutOff > 0) {
+			cutOff -= 1;
+			return {
+				json: async () => {
+					throw Object.assign(new TypeError("terminated"), {
+						cause: Object.assign(new Error("other side closed"), { code: "UND_ERR_SOCKET" }),
+					});
+				},
+				ok: true,
+				status: 200,
+			} as unknown as Response;
+		}
+		return {
+			json: async () => ({ cdp_url: "http://127.0.0.1:9222/host-cdp", surface_id: `host-surface-${runId}` }),
+			ok: true,
+			status: 200,
+		} as Response;
+	}) as typeof fetch;
+	return { calls, fetchImpl, liveHostSurfaceIdsByRunId: live };
+}
+
+async function outcomeOf(start: Promise<unknown>): Promise<{ readonly error?: unknown; readonly surface?: { health?: string } }> {
+	return start.then(
+		(surface) => ({ surface: surface as { health?: string } }),
+		(error: unknown) => ({ error }),
+	);
+}
+
+test("an answer cut off after the host accepted the lease leaves the surface starting, and asking again adopts the one lease", async () => {
+	const host = createCutOffAnswerHost({ cutOffReads: 1 });
+	const allocator = hostAllocator(host.fetchImpl);
+	allocator.bindRunToSurface({ runId: "run-cut-off", surfaceId: "surface_1" });
+
+	const first = await outcomeOf(allocator.ensureSurface(CHASE_SURFACE_REQUEST));
+
+	assert.equal(first.error, undefined, "an interrupted read is not a refusal");
+	assert.equal(first.surface?.health, "starting");
+	assert.deepEqual([...host.liveHostSurfaceIdsByRunId.keys()], ["run-cut-off"], "the host holds the accepted lease");
+	assert.equal(allocator.lastStartFailure("run-cut-off")?.code, "host_browser_surface_unreachable");
+
+	const second = await allocator.ensureSurface(CHASE_SURFACE_REQUEST);
+	assert.equal(second.health, "ready");
+	assert.equal(host.liveHostSurfaceIdsByRunId.size, 1, "asking again adopts the lease; it does not start another");
+	assert.equal(allocator.lastStartFailure("run-cut-off"), undefined);
+
+	// Cancel after the adopted start: one release, nothing left on the host, nothing resurrected.
+	assert.equal((await allocator.stopSurface({ reason: "operator", surfaceId: "surface_1" }))?.health, "stopping");
+	assert.equal(host.liveHostSurfaceIdsByRunId.size, 0);
+	assert.equal(await allocator.stopSurface({ reason: "operator", surfaceId: "surface_1" }), null);
+	await assert.rejects(allocator.ensureSurface(CHASE_SURFACE_REQUEST), /no run_id was bound/);
+	assert.equal(host.liveHostSurfaceIdsByRunId.size, 0);
+	assert.equal(host.calls.filter((call) => call.method === "POST").length, 2);
+});
+
+test("cancelling after an answer was cut off releases the run, and a late retry of it is refused", async () => {
+	const host = createCutOffAnswerHost({ cutOffReads: 1 });
+	const allocator = hostAllocator(host.fetchImpl);
+	allocator.bindRunToSurface({ runId: "run-cut-off-cancel", surfaceId: "surface_1" });
+	const first = await outcomeOf(allocator.ensureSurface(CHASE_SURFACE_REQUEST));
+	assert.equal(first.surface?.health, "starting");
+
+	const stopped = await allocator.stopSurface({ reason: "operator", surfaceId: "surface_1" });
+
+	assert.equal(stopped?.health, "stopping");
+	assert.equal(host.liveHostSurfaceIdsByRunId.size, 0, "the host's lease for the run is released");
+	allocator.bindRunToSurface({ runId: "run-cut-off-cancel", surfaceId: "surface_1" });
+	await assert.rejects(allocator.ensureSurface(CHASE_SURFACE_REQUEST), /returned HTTP 500/);
+	assert.equal(host.liveHostSurfaceIdsByRunId.size, 0, "a released run is never leased again");
+});
+
+test("a connection reset after the host accepted the lease also leaves the surface starting", async () => {
+	const host = createCutOffAnswerHost({
+		cutOffReads: 0,
+		failOnFetch: Object.assign(new TypeError("fetch failed"), {
+			cause: Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }),
+		}),
+	});
+	const allocator = hostAllocator(host.fetchImpl);
+	allocator.bindRunToSurface({ runId: "run-reset", surfaceId: "surface_1" });
+
+	const first = await outcomeOf(allocator.ensureSurface(CHASE_SURFACE_REQUEST));
+
+	assert.equal(first.error, undefined);
+	assert.equal(first.surface?.health, "starting");
+	assert.equal((await allocator.stopSurface({ reason: "operator", surfaceId: "surface_1" }))?.health, "stopping");
+	assert.equal(host.liveHostSurfaceIdsByRunId.size, 0);
+});
+
+test("a lease answer that is not a lease leaves the surface starting, because the host answered success", async () => {
+	const calls: MockRequest[] = [];
+	const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+		calls.push({ ...(init?.method === undefined ? {} : { method: init.method }), url: String(input) });
+		return { json: async () => ({ surface_id: "host-surface-x" }), ok: true, status: 200 } as Response;
+	}) as typeof fetch;
+	const allocator = hostAllocator(fetchImpl);
+	allocator.bindRunToSurface({ runId: "run-odd-answer", surfaceId: "surface_1" });
+
+	const first = await outcomeOf(allocator.ensureSurface(CHASE_SURFACE_REQUEST));
+
+	assert.equal(first.error, undefined);
+	assert.equal(first.surface?.health, "starting");
+	await allocator.stopSurface({ reason: "operator", surfaceId: "surface_1" });
+	assert.equal(calls.at(-1)?.url, "http://127.0.0.1:9916/agent/browser-surface/runs/run-odd-answer");
+});
+
+test("a connection that never reached the host is a refusal: nothing is pending and nothing is released", async () => {
+	const calls: MockRequest[] = [];
+	const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+		calls.push({ ...(init?.method === undefined ? {} : { method: init.method }), url: String(input) });
+		throw Object.assign(new TypeError("fetch failed"), {
+			cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }),
+		});
+	}) as typeof fetch;
+	const allocator = hostAllocator(fetchImpl);
+	allocator.bindRunToSurface({ runId: "run-refused", surfaceId: "surface_1" });
+
+	const first = await outcomeOf(allocator.ensureSurface(CHASE_SURFACE_REQUEST));
+
+	assert.ok(first.error instanceof HostBrowserSurfaceAllocatorError);
+	assert.equal(first.error.code, "host_browser_surface_unreachable");
+	assert.equal(await allocator.stopSurface({ reason: "surface_failed", surfaceId: "surface_1" }), null);
+	assert.deepEqual(calls.map((call) => call.method), ["POST"]);
 });
