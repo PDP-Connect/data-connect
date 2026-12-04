@@ -636,7 +636,10 @@ function withInternalConnectionId(
   query: Readonly<Record<string, unknown>>,
   internalId: string
 ): Record<string, unknown> {
-  const { instance_id: _handle, connection_id: _connection, connector_instance_id: _alias, ...rest } = query;
+  const rest: Record<string, unknown> = { ...query };
+  delete rest.instance_id;
+  delete rest.connection_id;
+  delete rest.connector_instance_id;
   return { ...rest, connection_id: internalId };
 }
 
@@ -2406,7 +2409,6 @@ export function mountRsRecordDetail(app: AppLike, ctx: MountRsReadContext): void
           tokenInfo.pdpp_token_kind === "owner"
             ? ctx.buildOwnerQuerySourceDescriptor(req, ctx.opts)
             : ctx.buildClientSourceDescriptor(tokenInfo);
-        let manifest: ManifestLike;
         const streamName = req.params.stream as string;
         const requestedRecordId = decodeURIComponent(req.params.id as string);
         queryContext = {
@@ -2431,7 +2433,8 @@ export function mountRsRecordDetail(app: AppLike, ctx: MountRsReadContext): void
         rejectUnsupportedClientQuery(tokenInfo.pdpp_token_kind, req.query);
 
         const pairwiseContext = await preparePairwiseSingleRecordContext(ctx, req, tokenInfo, queryContext, streamName);
-        ({ manifest, sourceDescriptor, storageBinding } = pairwiseContext);
+        const { manifest } = pairwiseContext;
+        ({ sourceDescriptor, storageBinding } = pairwiseContext);
         const { grant: detailGrant, ownerRead, ownerSubjectId, readMap, requestParams, selection } = pairwiseContext;
         await ctx.emitQueryReceived(queryContext, req);
 

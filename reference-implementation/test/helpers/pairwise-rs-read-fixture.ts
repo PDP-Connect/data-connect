@@ -74,7 +74,7 @@ export async function makeFixture(
 			join(import.meta.dirname, "../seam-spike/fixtures/pr89/source.json"),
 			"utf8",
 		),
-	) as Record<string, any>;
+	) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 	declaration.source.id = SOURCE_ID;
 	declaration.streams = [
 		declaration.streams.find(
@@ -176,6 +176,7 @@ export async function makeFixture(
 	});
 	const introspectionPort = (introspectionServer.address() as { port: number })
 		.port;
+	// eslint-disable-next-line prefer-const -- assigned after the `t.after` closure that reads it
 	let server:
 		| (Awaited<ReturnType<typeof startServer>> & {
 				asServer: {
@@ -395,7 +396,7 @@ export async function makeFixture(
 		owner: read(`Bearer ${OWNER_TOKEN}`),
 		request: (path, authorization) => read(authorization)(path),
 		registerSource: async (otherConnectorId, otherSourceId) => {
-			const otherManifest = structuredClone(manifest) as Record<string, any>;
+			const otherManifest = structuredClone(manifest) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 			otherManifest.connector_id = otherConnectorId;
 			otherManifest.connector_key = otherConnectorId;
 			otherManifest.manifest_uri = `https://implementations.example/connectors/${otherConnectorId}`;
