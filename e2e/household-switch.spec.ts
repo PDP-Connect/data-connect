@@ -323,7 +323,7 @@ async function signOutFromConsole(page: Page) {
 }
 
 test("one household browser switches from A to B without retaining A's data or approval", async ({
-  browser,
+  context,
 }) => {
   expect(PASSWORD_A).toBeTruthy()
 
@@ -397,7 +397,6 @@ test("one household browser switches from A to B without retaining A's data or a
   const requestB = await pendingConsent(AS, cookieB, "pending request of b", "cin_people_b", "cin_people_a")
   const approvedA = await pendingConsent(AS, cookieA, "approved app of a", "cin_people_a", "cin_people_b")
 
-  const context = await browser.newContext()
   await context.route(url => `${url.origin}${url.pathname}` === CONSENT_CALLBACK, route =>
     route.fulfill({ contentType: "text/plain", body: "Test app callback" })
   )
@@ -433,7 +432,7 @@ test("one household browser switches from A to B without retaining A's data or a
   const cacheRestorePage = await context.newPage()
   await cacheRestorePage.addInitScript((signal: string) => {
     window.addEventListener("pageshow", event => {
-      if (event.persisted) sessionStorage.setItem(signal, "true")
+      sessionStorage.setItem(signal, String(event.persisted))
     })
   }, BFCACHE_RESTORE_SIGNAL)
   await cacheRestorePage.goto(rememberedAView)
@@ -481,21 +480,30 @@ test("one household browser switches from A to B without retaining A's data or a
     await expect(signOutPage.getByRole("option", { name: aView, exact: true })).toHaveCount(0)
     holdRestoredAccountRead = true
     await cacheRestorePage.goBack({ waitUntil: "commit" })
+    await expect
+      .poll(() => cacheRestorePage.evaluate((signal: string) => sessionStorage.getItem(signal), BFCACHE_RESTORE_SIGNAL))
+      .not.toBeNull()
     const restoreState = await cacheRestorePage.evaluate((signal: string) => {
       const navigation = performance.getEntriesByType("navigation")[0] as
         | (PerformanceNavigationTiming & { notRestoredReasons?: unknown })
         | undefined
+      const reasons = navigation?.notRestoredReasons
+      const reasonDetails =
+        typeof reasons === "object" && reasons !== null
+          ? (reasons as { reasons?: unknown }).reasons
+          : undefined
       return {
         persisted: sessionStorage.getItem(signal) === "true",
-        notRestoredReasons: navigation?.notRestoredReasons ?? null,
+        notRestoredReasonsSupported: navigation !== undefined && "notRestoredReasons" in navigation,
+        notRestoredReasonCount: Array.isArray(reasonDetails) ? reasonDetails.length : null,
       }
     }, BFCACHE_RESTORE_SIGNAL)
     console.info(
-      `[household-switch] Explore restore pageshow.persisted=${restoreState.persisted} notRestoredReasons=${JSON.stringify(restoreState.notRestoredReasons)}`
+      `[household-switch] Explore restore pageshow.persisted=${restoreState.persisted} notRestoredReasonsSupported=${restoreState.notRestoredReasonsSupported} reasonCount=${restoreState.notRestoredReasonCount}`
     )
     expect(
       restoreState.persisted,
-      `Explore did not return from BFCache; Chromium notRestoredReasons=${JSON.stringify(restoreState.notRestoredReasons)}`
+      `Explore did not return from BFCache; Chromium notRestoredReasonsSupported=${restoreState.notRestoredReasonsSupported} reasonCount=${restoreState.notRestoredReasonCount}`
     ).toBe(true)
     await expect.poll(() => restoredAccountReadPending).toBe(true)
     await expect(cacheRestorePage.getByRole("option", { name: aView, exact: true })).toHaveCount(0)
@@ -551,5 +559,4 @@ test("one household browser switches from A to B without retaining A's data or a
   await signOutPage.goto(`${BASE}/explore`)
   await expect(signOutPage.getByRole("option", { name: aView, exact: true })).toHaveCount(1)
   await expect(signOutPage.getByRole("option", { name: bView, exact: true })).toHaveCount(0)
-  await context.close()
 })
