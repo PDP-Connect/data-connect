@@ -244,10 +244,11 @@ jobs:
           PDPP_TEST_SHARD_INDEX: ${{ matrix.shard }}
           PDPP_TEST_SHARD_COUNT: "5"
           PDPP_TEST_SHARD_RECEIPT: ${{ runner.temp }}/reference-test-shard-${{ matrix.shard }}.json
+          PDPP_TEST_TIMING: "1"
           # The hosted runner is a disposable VM, which is the isolation
           # boundary here; test-sandbox runs the command directly.
           TEST_SANDBOX_DISABLE: "1"
-        run: npm --prefix reference-implementation run test
+        run: node scripts/ci-test-resource-sampler.mjs -- npm --prefix reference-implementation run test
 
       - name: Upload shard accounting receipt
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
