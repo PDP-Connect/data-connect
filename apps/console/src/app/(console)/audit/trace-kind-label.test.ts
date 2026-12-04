@@ -11,6 +11,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { UNKNOWN_VALUE_SENTENCE } from "../lib/enum-labels.ts";
 import { traceKindLabel } from "./trace-kind-label.ts";
 
 test("known kinds map to a short human label", () => {
@@ -18,6 +19,8 @@ test("known kinds map to a short human label", () => {
   assert.equal(traceKindLabel(["request.submitted"]), "App connection");
   assert.equal(traceKindLabel(["pdpp.subscription.verify"]), "Device login");
   assert.equal(traceKindLabel(["grant.issued"]), "Access granted");
+  assert.equal(traceKindLabel(["token.issued"]), "Credential issued");
+  assert.equal(traceKindLabel(["token.revoked"]), "Credential revoked");
 });
 
 test("only the first kind on a trace determines the label", () => {
@@ -31,15 +34,8 @@ test("empty or missing kinds are Unclassified, never guessed", () => {
   assert.equal(traceKindLabel([""]), "Unclassified");
 });
 
-test("an unmapped kind surfaces the raw kind string, not a blank Unclassified", () => {
-  assert.equal(traceKindLabel(["some_kind_the_console_has_never_seen"]), "some_kind_the_console_has_never_seen");
-});
-
-test("a pathologically long unmapped kind is truncated, not left to blow out the column", () => {
-  const longKind = `custom.${"x".repeat(80)}`;
-  const label = traceKindLabel([longKind]);
-  assert.ok(label.length <= 40);
-  assert.ok(label.endsWith("…"));
+test("an unmapped kind reads the shared unknown sentence; the page prints the code beside it", () => {
+  assert.equal(traceKindLabel(["some_kind_the_console_has_never_seen"]), UNKNOWN_VALUE_SENTENCE);
 });
 
 test("live mutation kinds are labeled, not left Unclassified (regression: 28% of /audit page 1 was groupme mutation traffic)", () => {
@@ -55,6 +51,6 @@ test("every kind actually emitted by the reference implementation has a label (f
   // any other newly emitted event kind.
   const liveEmittedKinds = ["mutation.requested", "mutation.completed", "mutation.rejected"];
   for (const kind of liveEmittedKinds) {
-    assert.notEqual(traceKindLabel([kind]), "Unclassified", `expected a label for live kind "${kind}"`);
+    assert.notEqual(traceKindLabel([kind]), UNKNOWN_VALUE_SENTENCE, `expected a label for live kind "${kind}"`);
   }
 });

@@ -22,35 +22,114 @@
  */
 
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { access, readFile } from "node:fs/promises";
+import { dirname, extname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 // biome-ignore lint/correctness/noUnresolvedImports: localized test assertion preserves its explicit contract.
 import pg from "pg";
-import { closePostgresStorage, initPostgresStorage } from "../server/postgres-storage.ts";
+import ts from "typescript";
+import {
+  closePostgresStorage,
+  computePostgresBootstrapSchemaVersion,
+  initPostgresStorage,
+} from "../server/postgres-storage.ts";
+import {
+  POSTGRES_TEST_TEMPLATE_INITIAL_SCHEMA_GENERATION,
+  POSTGRES_TEST_TEMPLATE_MIGRATION_LEDGER_FUNCTION,
+  POSTGRES_TEST_TEMPLATE_MIGRATION_LEDGER_TRIGGER,
+  POSTGRES_TEST_TEMPLATE_SCHEMA_GENERATION_FUNCTION,
+  POSTGRES_TEST_TEMPLATE_SCHEMA_GENERATION_EVENT_TRIGGER,
+  POSTGRES_TEST_TEMPLATE_SCHEMA_GENERATION_TABLE,
+} from "../server/postgres-bootstrap-fingerprint.ts";
 import { assertTestDatabaseMarker, isDedicatedPostgresTestDatabaseName, provisionTestDatabase } from "../server/postgres-test-database-guard.ts";
 
 const { Client } = pg;
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
-/**
- * Digest of the source file that defines `bootstrapPostgresSchema` and every
- * migration function it runs. This is the reviewer-required P2 fix: the
- * template's usability was previously verified only by
- * `datistemplate`/`datallowconn` (does *a* template exist and accept no
- * connections), which says nothing about whether the SCHEMA/MIGRATION CODE
- * that built it is the same code this process would run today. A template
- * built by a stale worker process, or reused across a code change mid-run
- * some other way, could otherwise be silently treated as usable while
- * carrying an outdated migration set. Binding this digest into the
- * template's metadata row and re-checking it on every clone closes that gap:
- * a template built from different migration source now fails closed instead
- * of being trusted.
- */
-async function currentPostgresStorageSourceDigest(): Promise<string> {
-  const source = await readFile(join(__dirname, "..", "server", "postgres-storage.ts"), "utf8");
-  return createHash("sha256").update(source).digest("hex");
+const POSTGRES_BOOTSTRAP_ENTRY = join(__dirname, "..", "server", "postgres-storage.ts");
+const SOURCE_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs"] as const;
+
+function literalModuleSpecifier(node: ts.Expression | ts.TypeNode | undefined): string | null {
+  if (node === undefined) return null;
+  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text;
+  if (ts.isLiteralTypeNode(node) && ts.isStringLiteral(node.literal)) return node.literal.text;
+  return null;
+}
+
+async function resolveSourceModule(importer: string, specifier: string): Promise<string | null> {
+  if (!specifier.startsWith(".")) return null;
+  const base = resolve(dirname(importer), specifier);
+  const extension = extname(base);
+  const candidates = extension
+    ? [
+        base,
+        ...([".js", ".mjs", ".cjs"] as const)
+          .filter((suffix) => extension === suffix)
+          .map((suffix) => base.slice(0, -suffix.length) + (suffix === ".js" ? ".ts" : suffix === ".mjs" ? ".mts" : ".cts")),
+      ]
+    : [...SOURCE_EXTENSIONS.map((suffix) => `${base}${suffix}`), ...SOURCE_EXTENSIONS.map((suffix) => join(base, `index${suffix}`))];
+  for (const candidate of candidates) {
+    try {
+      await access(candidate);
+      return candidate;
+    } catch {
+      // Try the next TypeScript/JavaScript source extension.
+    }
+  }
+  throw new Error(`could not resolve PostgreSQL bootstrap source import ${JSON.stringify(specifier)} from ${importer}`);
+}
+
+/** Return the transitive relative import graph that can define PostgreSQL bootstrap behavior. */
+export async function postgresBootstrapSourceFileList(entryFile = POSTGRES_BOOTSTRAP_ENTRY): Promise<string[]> {
+  const pending = [resolve(entryFile)];
+  const visited = new Set<string>();
+  while (pending.length > 0) {
+    const file = pending.pop();
+    if (!file || visited.has(file)) continue;
+    const sourceText = await readFile(file, "utf8");
+    visited.add(file);
+    const source = ts.createSourceFile(file, sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    const specifiers = new Set<string>();
+    const visit = (node: ts.Node): void => {
+      if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+        const specifier = literalModuleSpecifier(node.moduleSpecifier);
+        if (specifier) specifiers.add(specifier);
+      } else if (ts.isImportTypeNode(node)) {
+        const specifier = literalModuleSpecifier(node.argument);
+        if (specifier) specifiers.add(specifier);
+      } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+        const specifier = literalModuleSpecifier(node.arguments[0]);
+        if (specifier) specifiers.add(specifier);
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+    for (const specifier of specifiers) {
+      const resolved = await resolveSourceModule(file, specifier);
+      if (resolved) pending.push(resolved);
+    }
+  }
+  return [...visited].sort();
+}
+
+/** Hash file names and contents so additions, removals and transitive edits all change template identity. */
+export async function digestPostgresBootstrapSourceGraph(
+  entryFile = POSTGRES_BOOTSTRAP_ENTRY,
+  rootDir = join(__dirname, "..")
+): Promise<string> {
+  const hash = createHash("sha256");
+  for (const file of await postgresBootstrapSourceFileList(entryFile)) {
+    hash.update(relative(rootDir, file)).update("\0").update(await readFile(file)).update("\0");
+  }
+  return hash.digest("hex");
+}
+
+let postgresBootstrapSourceDigest: Promise<string> | null = null;
+
+async function currentPostgresBootstrapSourceDigest(): Promise<string> {
+  postgresBootstrapSourceDigest ??= digestPostgresBootstrapSourceGraph();
+  return await postgresBootstrapSourceDigest;
 }
 
 /**
@@ -80,6 +159,7 @@ export const POSTGRES_TEST_RUNNER_NONCE_BYTES = 16;
 /** What a completed template build publishes: its name and the identity it committed. */
 export interface BuiltPostgresTestTemplate {
   identityDigest: string;
+  schemaVersion: string;
   templateName: string;
 }
 
@@ -94,11 +174,10 @@ async function databaseExists(admin: InstanceType<typeof Client>, databaseName: 
  *
  *   - `runnerId`            -- the run that built it (also encoded in the
  *                              template name; the two must agree)
- *   - `schemaVersion`       -- digest of the template's COLUMNS and INDEXES
- *                              only (see `computePostgresSchemaCatalogDigest`
- *                              for exactly what is and is not covered)
- *   - `schemaSourceDigest`  -- digest of the `postgres-storage.ts` that
- *                              built it (must equal this process's own)
+ *   - `schemaVersion`       -- digest of bootstrap-managed catalog objects and
+ *                              durable migration receipts
+ *   - `schemaSourceDigest`  -- digest of the relative module graph reachable
+ *                              from `postgres-storage.ts`
  *   - `builtAt`             -- creation instant, as the metadata table
  *                              returns it (`built_at::text`)
  *
@@ -163,45 +242,175 @@ function templateIdentityDigest(
     .digest("hex");
 }
 
-/**
- * Digest of a database's COLUMNS and INDEXES in `public`, in catalog order:
- * every column's name, type, nullability and default, and every index
- * definition. Computed on the template while it still accepts connections
- * (before `ALLOW_CONNECTIONS false`) and recorded as its `schema_version`.
- *
- * SCOPE, stated exactly because the name invites a broader reading (external
- * review P2). This is NOT a full schema identity. It does not cover
- * constraints, triggers, row-level security policies, functions, sequences
- * and their current values, types, extensions and their versions, ownership,
- * privileges, collation, or the PostgreSQL server version. Two databases
- * differing only in any of those digest identically here.
- *
- * That is tolerable for what this binding is for -- catching a template
- * built from different migration source, which `schemaSourceDigest` binds
- * directly and which would in practice also move columns or indexes -- but
- * it must not be described as proving the template's whole schema matches.
- * Widen this query before making that stronger claim.
- */
+/** Fingerprint the same bootstrap-managed catalog state that server startup checks. */
 export async function computePostgresSchemaCatalogDigest(connectionString: string): Promise<string> {
   const client = new Client({ connectionString });
   await client.connect();
   try {
-    const { rows: columns } = await client.query(
-      `SELECT table_name, column_name, data_type, is_nullable, column_default
-         FROM information_schema.columns
-        WHERE table_schema = 'public'
-        ORDER BY table_name, ordinal_position`
-    );
-    const { rows: indexes } = await client.query(
-      `SELECT tablename, indexname, indexdef
-         FROM pg_indexes
-        WHERE schemaname = 'public'
-        ORDER BY tablename, indexname`
-    );
-    return createHash("sha256").update(JSON.stringify({ columns, indexes })).digest("hex");
+    return await computePostgresBootstrapSchemaVersion(client);
   } finally {
     await client.end().catch(() => undefined);
   }
+}
+
+async function writeTemplateCloneState(
+  connectionString: string,
+  templateName: string,
+  metadata: { builtAt: string; runnerId: string; schemaSourceDigest: string; templateOid: string }
+): Promise<{ identityDigest: string; schemaVersion: string }> {
+  const client = new Client({ connectionString });
+  await client.connect();
+  try {
+    await client.query(`
+      CREATE TABLE public.pdpp_test_template_clone_state (
+        singleton BOOLEAN PRIMARY KEY DEFAULT true CHECK (singleton),
+        schema_version TEXT NOT NULL,
+        template_identity_digest TEXT NOT NULL
+      )
+    `);
+    const schemaVersion = await computePostgresBootstrapSchemaVersion(client);
+    const identityDigest = templateIdentityDigest(templateName, { ...metadata, schemaVersion });
+    await client.query(
+      `INSERT INTO public.pdpp_test_template_clone_state (singleton, schema_version, template_identity_digest)
+       VALUES (true, $1, $2)`,
+      [schemaVersion, identityDigest]
+    );
+    await installPostgresTestTemplateSchemaGenerationTracker(client);
+    return { identityDigest, schemaVersion };
+  } finally {
+    await client.end().catch(() => undefined);
+  }
+}
+
+/**
+ * Clones keep this test-only counter at zero until schema DDL or a migration
+ * receipt changes. Catalog identities in the row also make tracker changes
+ * fail closed, including ALTER EVENT TRIGGER commands and handler replacement,
+ * which could otherwise stop the event trigger from counting.
+ */
+async function installPostgresTestTemplateSchemaGenerationTracker(
+  client: InstanceType<typeof Client>,
+): Promise<void> {
+  await client.query(`
+    CREATE TABLE ${POSTGRES_TEST_TEMPLATE_SCHEMA_GENERATION_TABLE} (
+      singleton BOOLEAN PRIMARY KEY DEFAULT true CHECK (singleton),
+      generation BIGINT NOT NULL,
+      ddl_tracker_oid OID,
+      ddl_tracker_xmin TEXT,
+      ddl_function_oid OID,
+      ddl_function_xmin TEXT,
+      ledger_tracker_oid OID,
+      ledger_tracker_xmin TEXT,
+      ledger_function_oid OID,
+      ledger_function_xmin TEXT
+    )
+  `);
+  await client.query(
+    `INSERT INTO ${POSTGRES_TEST_TEMPLATE_SCHEMA_GENERATION_TABLE} (singleton, generation)
+     VALUES (true, $1)`,
+    [POSTGRES_TEST_TEMPLATE_INITIAL_SCHEMA_GENERATION],
+  );
+  await client.query(`
+    CREATE FUNCTION pdpp_test_guard.${POSTGRES_TEST_TEMPLATE_SCHEMA_GENERATION_FUNCTION}()
+    RETURNS event_trigger
+    LANGUAGE plpgsql
+    AS $function$
+    BEGIN
+      IF to_regclass('${POSTGRES_TEST_TEMPLATE_SCHEMA_GENERATION_TABLE}') IS NOT NULL THEN
+        UPDATE ${POSTGRES_TEST_TEMPLATE_SCHEMA_GENERATION_TABLE}
+           SET generation = generation + 1
+         WHERE singleton = true;
+      END IF;
+    END;
+    $function$
+  `);
+  await client.query(`
+    CREATE EVENT TRIGGER ${POSTGRES_TEST_TEMPLATE_SCHEMA_GENERATION_EVENT_TRIGGER}
+      ON ddl_command_end
+      EXECUTE FUNCTION pdpp_test_guard.${POSTGRES_TEST_TEMPLATE_SCHEMA_GENERATION_FUNCTION}()
+  `);
+  await client.query(`
+    CREATE FUNCTION pdpp_test_guard.${POSTGRES_TEST_TEMPLATE_MIGRATION_LEDGER_FUNCTION}()
+    RETURNS trigger
+    LANGUAGE plpgsql
+    AS $function$
+    BEGIN
+      IF to_regclass('${POSTGRES_TEST_TEMPLATE_SCHEMA_GENERATION_TABLE}') IS NOT NULL THEN
+        UPDATE ${POSTGRES_TEST_TEMPLATE_SCHEMA_GENERATION_TABLE}
+           SET generation = generation + 1
+         WHERE singleton = true;
+      END IF;
+      RETURN NULL;
+    END;
+    $function$
+  `);
+  await client.query(`
+    CREATE TRIGGER ${POSTGRES_TEST_TEMPLATE_MIGRATION_LEDGER_TRIGGER}
+      AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE
+      ON public.storage_migration_ledger
+      FOR EACH STATEMENT
+      EXECUTE FUNCTION pdpp_test_guard.${POSTGRES_TEST_TEMPLATE_MIGRATION_LEDGER_FUNCTION}()
+  `);
+  // A test can set session_replication_role=replica; keep receipt changes
+  // observable under that setting as well.
+  await client.query(
+    `ALTER TABLE public.storage_migration_ledger
+       ENABLE ALWAYS TRIGGER ${POSTGRES_TEST_TEMPLATE_MIGRATION_LEDGER_TRIGGER}`,
+  );
+  await client.query(
+    `UPDATE ${POSTGRES_TEST_TEMPLATE_SCHEMA_GENERATION_TABLE}
+        SET generation = $1,
+            ddl_tracker_oid = (
+              SELECT oid FROM pg_event_trigger WHERE evtname = $2
+            ),
+            ddl_tracker_xmin = (
+              SELECT xmin::text FROM pg_event_trigger WHERE evtname = $2
+            ),
+            ddl_function_oid = (
+              SELECT oid FROM pg_proc
+              WHERE pronamespace = to_regnamespace('pdpp_test_guard')
+                AND proname = $4
+                AND pronargs = 0
+            ),
+            ddl_function_xmin = (
+              SELECT xmin::text FROM pg_proc
+              WHERE pronamespace = to_regnamespace('pdpp_test_guard')
+                AND proname = $4
+                AND pronargs = 0
+            ),
+            ledger_tracker_oid = (
+              SELECT oid FROM pg_trigger
+              WHERE tgrelid = to_regclass('public.storage_migration_ledger')
+                AND tgname = $3
+                AND NOT tgisinternal
+            ),
+            ledger_tracker_xmin = (
+              SELECT xmin::text FROM pg_trigger
+              WHERE tgrelid = to_regclass('public.storage_migration_ledger')
+                AND tgname = $3
+                AND NOT tgisinternal
+            ),
+            ledger_function_oid = (
+              SELECT oid FROM pg_proc
+              WHERE pronamespace = to_regnamespace('pdpp_test_guard')
+                AND proname = $5
+                AND pronargs = 0
+            ),
+            ledger_function_xmin = (
+              SELECT xmin::text FROM pg_proc
+              WHERE pronamespace = to_regnamespace('pdpp_test_guard')
+                AND proname = $5
+                AND pronargs = 0
+            )
+      WHERE singleton = true`,
+    [
+      POSTGRES_TEST_TEMPLATE_INITIAL_SCHEMA_GENERATION,
+      POSTGRES_TEST_TEMPLATE_SCHEMA_GENERATION_EVENT_TRIGGER,
+      POSTGRES_TEST_TEMPLATE_MIGRATION_LEDGER_TRIGGER,
+      POSTGRES_TEST_TEMPLATE_SCHEMA_GENERATION_FUNCTION,
+      POSTGRES_TEST_TEMPLATE_MIGRATION_LEDGER_FUNCTION,
+    ],
+  );
 }
 
 /**
@@ -401,8 +610,8 @@ async function templateIsUsable(client: InstanceType<typeof Client>, templateNam
  *
  *   1. runner id in the row must equal the runner id the template name
  *      encodes;
- *   2. schema source digest must equal this process's own
- *      `postgres-storage.ts`;
+ *   2. schema source digest must equal this process's own relative source
+ *      graph reachable from `postgres-storage.ts`;
  *   3. schema version and identity digest must be present (rows from the
  *      older builder have neither), and the identity digest must equal a
  *      recomputation over the row -- this is what catches an altered build
@@ -430,11 +639,11 @@ async function templateIdentityMatches(
       reason: `runner id mismatch: metadata row records runner ${JSON.stringify(metadata.runnerId)} but the template name encodes ${JSON.stringify(runnerIdFromName)} -- the row does not describe the run that built this template`,
     };
   }
-  const expectedDigest = await currentPostgresStorageSourceDigest();
+  const expectedDigest = await currentPostgresBootstrapSourceDigest();
   if (metadata.schemaSourceDigest !== expectedDigest) {
     return {
       ok: false,
-      reason: `schema source digest mismatch: template was built from postgres-storage.ts digest ${metadata.schemaSourceDigest.slice(0, 12)}..., this process's postgres-storage.ts digests to ${expectedDigest.slice(0, 12)}... -- the migration/bootstrap code has changed since this template was built`,
+      reason: `schema source digest mismatch: template was built from PostgreSQL bootstrap source graph ${metadata.schemaSourceDigest.slice(0, 12)}..., this process's source graph digests to ${expectedDigest.slice(0, 12)}... -- the migration/bootstrap code has changed since this template was built`,
     };
   }
   if (!(metadata.schemaVersion && metadata.identityDigest)) {
@@ -479,6 +688,7 @@ export async function ensurePostgresTestTemplate(
 ): Promise<BuiltPostgresTestTemplate> {
   const templateName = deriveDedicatedPostgresTemplateName(runnerId);
   let identityDigest: string | null = null;
+  let schemaVersion: string | null = null;
 
   await withAdminClient(baseConnectionString, async (admin) => {
     await admin.query("SELECT pg_advisory_lock($1, $2)", TEMPLATE_BUILD_SERIALIZATION_LOCK);
@@ -527,7 +737,24 @@ export async function ensurePostgresTestTemplate(
       // Record the schema the template actually carries while it still
       // accepts connections; once ALLOW_CONNECTIONS is false nothing can
       // read its catalog again.
-      const schemaVersion = await computePostgresSchemaCatalogDigest(templateUrl);
+      const builtAtInput = new Date().toISOString();
+      const { rows: renderedRows } = await admin.query<{ built_at: string }>(
+        "SELECT ($1::timestamptz)::text AS built_at",
+        [builtAtInput]
+      );
+      const builtAt = renderedRows[0]?.built_at;
+      if (!builtAt) {
+        throw new Error(`could not render build timestamp ${JSON.stringify(builtAtInput)} for template metadata`);
+      }
+      const schemaSourceDigest = await currentPostgresBootstrapSourceDigest();
+      const cloneState = await writeTemplateCloneState(templateUrl, templateName, {
+        builtAt,
+        runnerId,
+        schemaSourceDigest,
+        templateOid: createdOid,
+      });
+      schemaVersion = cloneState.schemaVersion;
+      identityDigest = cloneState.identityDigest;
 
       await admin.query(
         `ALTER DATABASE ${quotedIdentifier(templateName)} WITH IS_TEMPLATE true ALLOW_CONNECTIONS false`
@@ -547,22 +774,25 @@ export async function ensurePostgresTestTemplate(
       if ((await templateOid(admin, templateName)) !== createdOid) {
         throw new Error(`Postgres test template "${templateName}" was replaced during the build`);
       }
-      identityDigest = await writeTemplateMetadata(admin, templateName, {
-        builtAt: new Date().toISOString(),
+      const publishedIdentity = await writeTemplateMetadata(admin, templateName, {
+        builtAt,
         templateOid: createdOid,
         runnerId,
-        schemaSourceDigest: await currentPostgresStorageSourceDigest(),
+        schemaSourceDigest,
         schemaVersion,
       });
+      if (publishedIdentity !== identityDigest) {
+        throw new Error(`template "${templateName}" clone state and published metadata identities differ`);
+      }
     } finally {
       await admin.query("SELECT pg_advisory_unlock($1, $2)", TEMPLATE_BUILD_SERIALIZATION_LOCK);
     }
   });
 
-  if (identityDigest === null) {
+  if (identityDigest === null || schemaVersion === null) {
     throw new Error(`Postgres test template "${templateName}" build completed without publishing an identity`);
   }
-  return { identityDigest, templateName };
+  return { identityDigest, schemaVersion, templateName };
 }
 
 /**
