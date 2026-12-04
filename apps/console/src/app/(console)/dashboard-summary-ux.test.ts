@@ -61,7 +61,7 @@ test("Home renders Needs you, Data sources, then Apps that can read your data", 
   assert.match(overview, /<NeedsYou entries=\{data.needs.map\(homeNeedEntry\)\}/);
   // Home source actions lead to the source; the shared list handles button emphasis.
   assert.match(overview, /<NeedActionLink href=\{need.actionHref\} label=\{need.actionLabel === "Review" \? `Review \$\{need.name\}` : undefined\}>\{need.actionLabel\}/);
-  // Lead decision (deputy-fixes-1 E2): the packages list is linked from /grants, not Home.
+  // Lead decision (deputy-fixes-1 E2): the packages list is linked from /apps, not Home.
   assert.doesNotMatch(overview, /Packages/);
 });
 
@@ -86,7 +86,7 @@ test("the page keeps the seeded demos and route-level loading skeleton", async (
   // DIRECTION.md, PAGE-RULES 8 (seeded demos): demos remain gated to non-production requests.
   assert.match(page, /process\.env\.NODE_ENV !== "production"/);
   // DIRECTION.md, PAGE-RULES 8 (seeded demos): calm, alarm and decide fixtures share the live Home input shape.
-  assert.match(model, /export interface HomeInputs/);
+  assert.match(model, /export (?:interface|type) HomeInputs\b/);
   // DIRECTION.md, Home: Home uses the shared shell and route skeleton.
   // Every other route now has its own loading file, so the root one is Home's: a title bar and rows with a logo each.
   assert.match(loading, /RecordroomShellWithPalette[\s\S]*<h1[\s\S]*<Bar/);

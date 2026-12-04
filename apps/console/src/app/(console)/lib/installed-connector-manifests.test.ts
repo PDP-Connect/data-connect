@@ -138,7 +138,7 @@ test("Apps shows one manifest outage notice and keeps the grant and pending requ
 
   const { workAsyncStorage } = require("next/dist/server/app-render/work-async-storage.external");
   const { AppRouterContext } = require("next/dist/shared/lib/app-router-context.shared-runtime");
-  const { default: AppsPage } = await import("../grants/page.tsx");
+  const { default: AppsPage } = await import("../apps/page.tsx");
   const shell = await workAsyncStorage.run({ forceStatic: true }, () => AppsPage({ searchParams: Promise.resolve({}) }));
   const html = renderToStaticMarkup(React.createElement(AppRouterContext.Provider, { value: {} }, shell.props.children));
   assert.ok(html.includes("Receipt organizer"));
@@ -146,7 +146,7 @@ test("Apps shows one manifest outage notice and keeps the grant and pending requ
   assert.match(html, /Practice Notebook/);
   assert.match(html, /127\.0\.0\.1/);
   assert.doesNotMatch(html, /An app that gave no name/);
-  assert.ok(html.includes(`/grants/approvals/${approvalId}`));
+  assert.ok(html.includes(`/apps/approvals/${approvalId}`));
   assert.equal(html.match(CONNECTOR_DETAILS_NOTICE)?.length, 1);
 });
 
@@ -184,7 +184,7 @@ for (const [id, state, name = "Practice Notebook", refusedByOwner = true] of [
           assert.fail(`Unexpected request: ${String(input)}`);
       }
     });
-    const { default: AppsPage } = await import("../grants/page.tsx");
+    const { default: AppsPage } = await import("../apps/page.tsx");
     const { workAsyncStorage } = require("next/dist/server/app-render/work-async-storage.external");
     const shell = await workAsyncStorage.run({ forceStatic: true }, () => AppsPage({ searchParams: Promise.resolve({ refused_request: id }) }));
     const html = renderToStaticMarkup(shell.props.children);
@@ -195,7 +195,7 @@ for (const [id, state, name = "Practice Notebook", refusedByOwner = true] of [
       assert.ok(!html.includes(longAppName));
       if (name !== longAppName && refusedByOwner) {
         const dom = new JSDOM('<div id="root"></div>', {
-          url: `https://console.test/grants?other=1&refused_request=${id}#pending-approvals`,
+          url: `https://console.test/apps?other=1&refused_request=${id}#pending-approvals`,
         });
         const previous = { window: globalThis.window, document: globalThis.document, IS_REACT_ACT_ENVIRONMENT: false };
         Object.assign(globalThis, { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
@@ -204,7 +204,7 @@ for (const [id, state, name = "Practice Notebook", refusedByOwner = true] of [
           const length = dom.window.history.length;
           await act(async () => root.render(shell.props.children.props.state));
           assert.equal(dom.window.document.querySelector('[role="status"]')?.textContent, "You didn't allow Practice Notebook.");
-          assert.equal(dom.window.location.href, "https://console.test/grants?other=1#pending-approvals");
+          assert.equal(dom.window.location.href, "https://console.test/apps?other=1#pending-approvals");
           assert.equal(dom.window.history.length, length);
         } finally {
           await act(async () => root.unmount());
@@ -220,7 +220,7 @@ for (const [id, state, name = "Practice Notebook", refusedByOwner = true] of [
 }
 
 test("Technical shows one manifest outage notice and keeps the grant links", async (t) => {
-  const { buildGrantsDemoData } = await import("../grants/grants-demo-data.ts");
+  const { buildGrantsDemoData } = await import("../apps/grants-demo-data.ts");
   const { grants } = buildGrantsDemoData();
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
     switch (new URL(String(input)).pathname) {
@@ -235,7 +235,7 @@ test("Technical shows one manifest outage notice and keeps the grant links", asy
     }
   });
 
-  const { default: TechnicalPage } = await import("../grants/technical/page.tsx");
+  const { default: TechnicalPage } = await import("../apps/technical/page.tsx");
   const shell = await TechnicalPage({ searchParams: Promise.resolve({}) });
   const html = renderToStaticMarkup(shell.props.children);
   assert.ok(html.includes("grt_demo_claude_chatgpt"));
@@ -272,7 +272,7 @@ test("the approval page shows one manifest outage notice and keeps its review ac
     }
   });
 
-  const { default: ApprovalPage } = await import("../grants/approvals/[approvalId]/page.tsx");
+  const { default: ApprovalPage } = await import("../apps/approvals/[approvalId]/page.tsx");
   const shell = await ApprovalPage({
     params: Promise.resolve({ approvalId }),
     searchParams: Promise.resolve({ confirm: "1" }),
@@ -313,7 +313,7 @@ for (const [state, name, heading, guidance, refusedByOwner] of [
           assert.fail(`Unexpected request: ${String(input)}`);
       }
     });
-    const { default: ApprovalPage } = await import("../grants/approvals/[approvalId]/page.tsx");
+    const { default: ApprovalPage } = await import("../apps/approvals/[approvalId]/page.tsx");
     const render = () => ApprovalPage({
       params: Promise.resolve({ approvalId }),
       searchParams: Promise.resolve({}),
@@ -325,7 +325,7 @@ for (const [state, name, heading, guidance, refusedByOwner] of [
     const html = renderToStaticMarkup(await render());
     assert.ok(html.includes(heading), html);
     if (guidance) assert.ok(html.includes(guidance), html);
-    assert.match(html, /<a[^>]+href="\/grants"[^>]*>Apps<\/a>/);
+    assert.match(html, /<a[^>]+href="\/apps"[^>]*>Apps<\/a>/);
   });
 }
 
@@ -371,7 +371,7 @@ for (const scenario of manifestCases) {
       }
     });
 
-    const { default: StreamPage } = await import("../sources/[connector]/[stream]/page.tsx");
+    const { default: StreamPage } = await import("../data-sources/[connector]/[stream]/page.tsx");
     const shell = await StreamPage({
       params: Promise.resolve({ connector: "mail-fixture", stream: "messages" }),
       searchParams: Promise.resolve({ order: "asc" }),
@@ -384,10 +384,10 @@ for (const scenario of manifestCases) {
     // Bare Node's transform expects React in scope for the vendor icon JSX.
     Object.assign(globalThis, { React });
     const html = renderToStaticMarkup(content);
-    assert.ok(html.includes('href="/sources/mail-fixture/messages/message"'));
+    assert.ok(html.includes('href="/data-sources/mail-fixture/messages/message"'));
     assert.equal(html.includes("Record display details are unavailable"), scenario.showNotice);
     if (scenario.showNotice) {
-      assert.ok(html.includes('href="/sources/mail-fixture/messages?order=asc">Try again'));
+      assert.ok(html.includes('href="/data-sources/mail-fixture/messages?order=asc">Try again'));
     }
   });
 }

@@ -247,7 +247,7 @@ test("a busy catalog without saved results keeps known services and shows a fail
 });
 
 test("Add Source shows the internet instruction immediately when the registry is unreachable", async (t) => {
-  const { default: Page } = await import("../sources/add/page.tsx");
+  const { default: Page } = await import("../data-sources/add/page.tsx");
   const { CommandPaletteProvider } = await import("../components/command-palette.tsx");
   failingRoutes = { "/catalog?bounded=1": 503 };
   t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -264,7 +264,7 @@ test("repeated loading pages share a ten-second deadline and Try again starts a 
   const { join } = await import("node:path");
   const { createConnectorInstallService, createFileConnectorInstallStore, isRegistryUnreachable } = await import(new URL("../../../../../../reference-implementation/server/connector-install/index.ts", import.meta.url).href);
   const { waitForCatalogRead } = await import(new URL("../../../../../../reference-implementation/server/connector-readiness.ts", import.meta.url).href);
-  const { default: Page } = await import("../sources/add/page.tsx");
+  const { default: Page } = await import("../data-sources/add/page.tsx");
   const { CommandPaletteProvider } = await import("../components/command-palette.tsx");
   const dir = mkdtempSync(join(tmpdir(), "catalog-page-deadline-"));
   let starts = 0;
@@ -325,7 +325,7 @@ for (const scenario of ["fresh-install", "slow-high-water", "late-poll"] as cons
     const { join } = await import("node:path");
     const { createConnectorInstallService, createFileConnectorInstallStore, isRegistryUnreachable } = await import(new URL("../../../../../../reference-implementation/server/connector-install/index.ts", import.meta.url).href);
     const { waitForCatalogRead } = await import(new URL("../../../../../../reference-implementation/server/connector-readiness.ts", import.meta.url).href);
-    const { default: Page } = await import("../sources/add/page.tsx");
+    const { default: Page } = await import("../data-sources/add/page.tsx");
     const { CommandPaletteProvider } = await import("../components/command-palette.tsx");
     const dir = mkdtempSync(join(tmpdir(), "catalog-page-clock-"));
     const fileStore = createFileConnectorInstallStore(dir);

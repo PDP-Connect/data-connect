@@ -1,12 +1,12 @@
 [
   {
     "id": "audit-baseline-missing-trace",
-    "path": "/audit/baseline-missing-trace",
+    "path": "/activity/baseline-missing-trace",
     "title": "One trace\u2019s request and outcome details."
   },
   {
     "id": "audit",
-    "path": "/audit",
+    "path": "/activity",
     "title": "Recent audit events and trace links."
   },
   {
@@ -87,40 +87,40 @@
   },
   {
     "id": "grant-detail",
-    "path": "/grants/:grantId",
+    "path": "/apps/:grantId",
     "title": "One app grant, scope and access history.",
     "skipReason": "No app grant identifier exists in the seeded data."
   },
   {
     "id": "grant-approval",
-    "path": "/grants/approvals/:approvalId",
+    "path": "/apps/approvals/:approvalId",
     "title": "Review a pending access request.",
     "skipReason": "No pending approval identifier exists in the seeded data."
   },
   {
     "id": "grants-bootstrap",
-    "path": "/grants/bootstrap",
+    "path": "/apps/bootstrap",
     "title": "Bootstrap an app grant request."
   },
   {
     "id": "grant-package-detail",
-    "path": "/grants/packages/:packageId",
+    "path": "/apps/packages/:packageId",
     "title": "A grant package and revoke controls.",
     "skipReason": "No grant package identifier exists in the seeded data."
   },
   {
     "id": "grants-packages",
-    "path": "/grants/packages",
+    "path": "/apps/packages",
     "title": "Grant packages grouped by connected app."
   },
   {
     "id": "grants",
-    "path": "/grants",
+    "path": "/apps",
     "title": "Connected apps, approved access and pending requests."
   },
   {
     "id": "grants-request",
-    "path": "/grants/request",
+    "path": "/apps/request",
     "title": "Request and review data access for a client."
   },
   {

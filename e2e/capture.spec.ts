@@ -211,9 +211,9 @@ async function resolveJourneyPath(page: Page, path: string): Promise<string> {
     !path.includes(runMarker)
   )
     return path
-  await page.goto(`${BASE_URL}/sources`, { waitUntil: "domcontentloaded" })
+  await page.goto(`${BASE_URL}/data-sources`, { waitUntil: "domcontentloaded" })
   const sourceHref = await page
-    .locator('a[href^="/sources/cin_"]')
+    .locator('a[href^="/data-sources/cin_"]')
     .filter({ hasText: /spotify/i })
     .first()
     .getAttribute("href")
@@ -222,7 +222,7 @@ async function resolveJourneyPath(page: Page, path: string): Promise<string> {
     "seeded Spotify source must have a visible detail link"
   ).toBeTruthy()
   let resolved = path.replace(sourceMarker, sourceHref!)
-  const connectionId = sourceHref!.match(/^\/sources\/([^/]+)/)?.[1]
+  const connectionId = sourceHref!.match(/^\/data-sources\/([^/]+)/)?.[1]
   expect(
     connectionId,
     "seeded Spotify source must expose a connection ID"
@@ -234,7 +234,7 @@ async function resolveJourneyPath(page: Page, path: string): Promise<string> {
       waitUntil: "domcontentloaded",
     })
     const runHref = await page
-      .locator('a[href^="/syncs/run_"]')
+      .locator('a[href^="/sync-history/run_"]')
       .first()
       .getAttribute("href")
     expect(
@@ -243,7 +243,7 @@ async function resolveJourneyPath(page: Page, path: string): Promise<string> {
     ).toBeTruthy()
     resolved = resolved.replace(
       runMarker,
-      runHref!.slice("/syncs/".length).split("/")[0]
+      runHref!.slice("/sync-history/".length).split("/")[0]
     )
   }
   return resolved

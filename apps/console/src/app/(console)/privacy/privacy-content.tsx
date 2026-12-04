@@ -74,7 +74,7 @@ export function PrivacyContent({ builtInDesktopServer = false }: { builtInDeskto
         </p>
         <p>An app with full access can read your records without asking for separate approval. Keep its sign-in details private.</p>
         <p>
-          <Link className="underline" href="/grants">
+          <Link className="underline" href="/apps">
             Manage app access
           </Link>
         </p>

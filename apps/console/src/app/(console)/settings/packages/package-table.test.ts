@@ -66,7 +66,7 @@ test("the table uses the same update and uninstall actions as before, and Settin
   assert.match(table, /updateConnectorAction/);
   assert.match(table, /uninstallConnectorAction/);
   const settings = await readFile(new URL("../page.tsx", import.meta.url), "utf8");
-  assert.match(settings, /href="\/settings\/packages"/);
+  assert.match(settings, /href="\/settings\/data-source-updates"/);
 });
 
 // Design "Data source packages": the link sits in a section about data sources near the top of Settings.
@@ -76,7 +76,7 @@ test("Settings carries the one-line link in a Data sources section above Remote 
   const link = settings.indexOf('name="Data source updates"');
   assert.ok(section > 0 && link > section, "the link is inside the Data sources section");
   assert.ok(settings.indexOf('name="Remote access"') < link, "Updates follows Remote access");
-  assert.equal((settings.match(/href="\/settings\/packages"/g) ?? []).length, 1);
+  assert.equal((settings.match(/href="\/settings\/data-source-updates"/g) ?? []).length, 1);
 });
 
 test("an unknown account inventory cannot prove that a package is unused", () => {

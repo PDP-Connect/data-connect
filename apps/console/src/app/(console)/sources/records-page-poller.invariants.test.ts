@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const POLLER_FILE = `${HERE}records-page-poller.tsx`;
-const PAGE_FILE = `${HERE}page.tsx`;
+const PAGE_FILE = `${HERE}../data-sources/page.tsx`;
 
 // ── Poller: client component, always-on interval, pure-cadence, cleanup ───────
 

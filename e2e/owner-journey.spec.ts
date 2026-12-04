@@ -64,8 +64,8 @@ const OWNER_SURFACES: readonly {
       /\bnewest\b.*\boldest\b/i,
     ],
   },
-  { path: "/grants", labels: [/\bGrants\b/i] },
-  { path: "/audit", labels: [/\bAudit\b/i] },
+  { path: "/apps", labels: [/\bGrants\b/i] },
+  { path: "/activity", labels: [/\bAudit\b/i] },
   { path: "/syncs", labels: [/\bSyncs\b/i] },
   {
     path: "/schedules",

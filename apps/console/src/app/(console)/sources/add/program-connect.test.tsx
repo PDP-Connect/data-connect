@@ -25,7 +25,7 @@ test("check-in directs the owner to run their first sync, and only sync unlocks 
   assert.doesNotMatch(checkedIn, /practice sync/);
   assert.doesNotMatch(checkedIn, /See your data/);
   const synced = await render({ kind: "synced", connectionId: "test" });
-  assert.match(synced, /href="\/sources\/test"[^>]*>See your data/);
+  assert.match(synced, /href="\/data-sources\/test"[^>]*>See your data/);
 });
 
 test("a loopback address offers local setup and sends other computers to Remote access", async () => {

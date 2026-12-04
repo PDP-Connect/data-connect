@@ -1292,7 +1292,6 @@ if (POSTGRES_URL) {
 				closeConnections: closePostgresStorage,
 				connectionString: POSTGRES_URL,
 				databaseName: `pdpp_pairwise_as_context_${process.pid}_${postgresCounter}`,
-				templateName: null,
 			},
 			async (databaseUrl) => {
 				sourceAuthorities.clear();
@@ -1460,7 +1459,6 @@ if (POSTGRES_URL) {
 				closeConnections: closePostgresStorage,
 				connectionString: POSTGRES_URL,
 				databaseName: `pdpp_pairwise_as_context_race_${process.pid}_${postgresCounter}`,
-				templateName: null,
 			},
 			async (databaseUrl) => {
 				await initPostgresStorage({ backend: "postgres", databaseUrl });
@@ -1592,7 +1590,6 @@ if (POSTGRES_URL) {
 				closeConnections: closePostgresStorage,
 				connectionString: POSTGRES_URL,
 				databaseName: `pdpp_pairwise_as_context_alias_race_${process.pid}_${postgresCounter}`,
-				templateName: null,
 			},
 			async (databaseUrl) => {
 				await initPostgresStorage({ backend: "postgres", databaseUrl });

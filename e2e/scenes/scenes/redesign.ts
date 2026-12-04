@@ -7,7 +7,7 @@ import { steam, steamRun } from "./kit.ts"
 
 // This is a reverse proxy address forwarded by the browser, not a running tunnel.
 const publicOrigin = "https://data.scene.example"
-const assistantPath = "/connect?app=chatgpt"
+const assistantPath = "/connect-an-app?app=chatgpt"
 const assistantPage = (expect: string) => [{ path: assistantPath, expect }]
 
 export const redesignScenes = [
@@ -16,7 +16,7 @@ export const redesignScenes = [
     title: "Connect ChatGPT: the address works only on this computer",
     steps: [],
     pages: [{
-      path: "/connect?app=chatgpt",
+      path: "/connect-an-app?app=chatgpt",
       expect: "Get an address ChatGPT can reach",
       expectedConsole: [{ match: "status of 409.*\\[/api/reachability/", requireText: "background service isn't running", why: "The practice world has no desktop background service; its real reachability routes answer 409 and the page explains it." }],
     }],
@@ -47,7 +47,7 @@ export const redesignScenes = [
     steps: [],
     pages: [
       { path: assistantPath, expect: `${publicOrigin}/mcp` },
-      { path: "/connect/technical", expect: `${publicOrigin}/mcp` },
+      { path: "/connect-an-app/technical", expect: `${publicOrigin}/mcp` },
     ],
   }),
   defineScene({
@@ -69,25 +69,25 @@ export const redesignScenes = [
     // Refused and expired only set the status: no grant exists for them.
     steps: [steam("a", steamRun(2)), { request: { as: "r", client: "ChatGPT", source: "steam", streams: ["owned_games"] } },
       ...(status === "approved" ? [] : [{ store: "outcome", why: "Show the outcome of the scene's only request after its decision", sql: [`UPDATE pending_consents SET status = '${status}'`] }])],
-    pages: [{ path: "/connect?app=chatgpt&request={approval:r}", expect, ...(status === "approved" ? { approveRequest: { as: "r" } } : {}) }],
+    pages: [{ path: "/connect-an-app?app=chatgpt&request={approval:r}", expect, ...(status === "approved" ? { approveRequest: { as: "r" } } : {}) }],
   })),
   defineScene({
     id: "app-request-on-apps",
     title: "Apps names a waiting app and its return address",
     steps: [steam("a", steamRun(2)), { request: { as: "r", client: "Practice Notebook", source: "steam", streams: ["owned_games"] } }],
-    pages: [{ path: "/grants", expect: "Practice Notebook" }],
+    pages: [{ path: "/apps", expect: "Practice Notebook" }],
   }),
   defineScene({
     id: "app-request-expired-review",
     title: "An expired request explains what to do from its review link",
     steps: [steam("a", steamRun(2)), { request: { as: "r", client: "Practice Notebook", source: "steam", streams: ["owned_games"] } }, { clock: "+1h" }],
-    pages: [{ path: "/grants/approvals/{approval:r}", expect: "Ask Practice Notebook to try again." }],
+    pages: [{ path: "/apps/approvals/{approval:r}", expect: "Ask Practice Notebook to try again." }],
   }),
   defineScene({
     id: "app-request-refused-on-apps",
     title: "Apps confirms a request was refused",
     steps: [steam("a", steamRun(2)), { request: { as: "r", client: "Practice Notebook", source: "steam", streams: ["owned_games"] } }],
-    pages: [{ path: "/grants/approvals/{approval:r}", press: "Don't allow", expect: "You didn't allow Practice Notebook." }],
+    pages: [{ path: "/apps/approvals/{approval:r}", press: "Don't allow", expect: "You didn't allow Practice Notebook." }],
   }),
   defineScene({
     id: "assistant-existing-grant",
@@ -112,7 +112,7 @@ export const redesignScenes = [
     id: "app-latest-records",
     title: "The app page shows recent records above its daily reading activity",
     steps: [steam("a", steamRun(8)), { grant: { as: "g", client: "Field Journal Assistant", source: "steam", streams: ["owned_games"], readStream: "owned_games" } }],
-    pages: [{ path: "/grants/{grant:g}", expect: "Latest records it read" }],
+    pages: [{ path: "/apps/{grant:g}", expect: "Latest records it read" }],
   }),
   defineScene({
     id: "home-today-three-sources",
@@ -129,6 +129,7 @@ export const redesignScenes = [
   }),
   defineScene({
     id: "home-setup-skipped",
+    // The one place the skip cookie is set on purpose: the skip itself is what this scene tests.
     title: "Home: setup skip is remembered on a fresh page load",
     steps: [{ skipSetup: true }],
     pages: [{ path: "/", expect: "Today" }],

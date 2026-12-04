@@ -41,8 +41,8 @@ const SUCCESS_AT = "2026-08-23T11:55:00.000Z";
 
 const LOCAL_COLLECTOR_JARGON = /local collector/i;
 const DEAD_LETTER_JARGON = /dead[- ]letter/i;
-const PERMANENCE_CLAIM = /will not retry on their own/;
-const MANUAL_STEP_CLAIM = /Recovering them is a manual step\./;
+const PERMANENCE_CLAIM = /will not try again on their own/;
+const MANUAL_STEP_CLAIM = /Sending them is a manual step\./;
 
 /** A connection whose ONLY defect is a dead-letter backlog of the given size. */
 function deadLetterInput(counts: OutboxDiagnosticCounts | null): ComputeConnectionHealthInput {
@@ -105,7 +105,7 @@ test("minority backlog: the live 1-of-10,001 shape reads stuck, NOT 'Can't colle
   // ...and the loss is still fully visible at this, the smallest magnitude.
   assertLossStaysVisible(
     { dead_letter: 1, succeeded: 10_000, total: 10_001 },
-    "1 of 10,001 records on the local collector's host failed to upload and will not retry on their own. Recovering them is a manual step."
+    "1 of 10,001 records on the computer that holds this data failed to upload and will not try again on their own. Sending them is a manual step."
   );
 });
 
@@ -117,7 +117,7 @@ test("minority backlog: a large ABSOLUTE loss still reads stuck when it is a min
   assert.equal(verdict.pill.label, "Some records stuck");
   assertLossStaysVisible(
     { dead_letter: 4999, succeeded: 5002, total: 10_001 },
-    "4,999 of 10,001 records on the local collector's host failed to upload and will not retry on their own. Recovering them is a manual step."
+    "4,999 of 10,001 records on the computer that holds this data failed to upload and will not try again on their own. Sending them is a manual step."
   );
 });
 
@@ -127,7 +127,7 @@ test("majority backlog: a genuinely broken source still reads 'Can't collect'", 
   assert.equal(verdict.pill.label, "Can't collect");
   assertLossStaysVisible(
     { dead_letter: 8432, succeeded: 1569, total: 10_001 },
-    "8,432 of 10,001 records on the local collector's host failed to upload and will not retry on their own. Recovering them is a manual step."
+    "8,432 of 10,001 records on the computer that holds this data failed to upload and will not try again on their own. Sending them is a manual step."
   );
 });
 
@@ -145,7 +145,7 @@ test("total loss: every record stuck reads 'Can't collect'", () => {
   assert.equal(verdict.pill.label, "Can't collect");
   assertLossStaysVisible(
     { dead_letter: 10_001, succeeded: 0, total: 10_001 },
-    "10,001 of 10,001 records on the local collector's host failed to upload and will not retry on their own. Recovering them is a manual step."
+    "10,001 of 10,001 records on the computer that holds this data failed to upload and will not try again on their own. Sending them is a manual step."
   );
 });
 

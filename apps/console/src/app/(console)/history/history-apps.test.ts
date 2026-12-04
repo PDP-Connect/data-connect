@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import test from "node:test";
-import { groupGrantAccessByApp } from "../grants/app-access.ts";
-import { buildAppPractice } from "../grants/app-practice.ts";
+import { groupGrantAccessByApp } from "../apps/app-access.ts";
+import { buildAppPractice } from "../apps/app-practice.ts";
 import { groupAppHistory } from "./history-apps.ts";
 import { appPractice } from "./practice.ts";
 test("history merges repeat registrations using the same app identity as Apps", () => {

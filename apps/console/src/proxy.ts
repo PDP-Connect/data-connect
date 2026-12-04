@@ -41,26 +41,27 @@ export function shouldRedirectOwnerToLogin(
 // paths are intentionally not routed or redirected.
 const OWNER_ROUTE_PREFIXES = [
   "/settings",
-  "/sources",
-  "/syncs",
-  "/audit",
+  "/data-sources",
+  "/sync-history",
+  "/activity",
   "/explore",
   "/chat",
-  "/grants",
+  "/apps",
+  "/connect-an-app",
   "/connect",
   "/notifications",
   "/schedules",
-  "/deployment",
+  "/server-checks",
   "/device-exporters",
-  "/event-subscriptions",
+  "/webhooks",
   "/search",
   "/stream-playground",
 ] as const;
 
 // Is this an owner control-plane page request (as opposed to an AS-proxied
 // protocol path)? The overview `/` matches only itself; every section matches
-// its prefix at a segment boundary. AS-proxied paths under a shared prefix
-// (e.g. `/grants/:id/revoke`) are handled earlier and never reach here.
+// its prefix at a segment boundary. AS-proxied protocol paths are handled
+// earlier and never reach here.
 function isOwnerRoute(pathname: string): boolean {
   if (pathname === "/") {
     return true;
@@ -79,6 +80,10 @@ function resolveReferenceProxyTarget(pathname: string): string | null {
   if (pathname === "/agent-connect" || pathname.startsWith("/agent-connect/")) {
     return AS_PROXY_TARGET;
   }
+  // `POST /grants/:grantId/revoke` is the authorization server's protocol
+  // endpoint, not a console page, so it keeps its protocol address. The console
+  // pages that used to share the `/grants` prefix now live under `/apps` and the
+  // old page addresses are permanent redirects (next.config.mjs).
   if (pathname.startsWith("/grants/") && pathname.endsWith("/revoke")) {
     return AS_PROXY_TARGET;
   }
@@ -125,9 +130,8 @@ export default function proxy(request: NextRequest) {
     return proxyServiceChallenge(request);
   }
 
-  // AS-proxied protocol paths first, so paths that share a prefix with an owner
-  // section (notably `/grants/:id/revoke`) are rewritten to the AS rather than
-  // caught by the owner-page gate below.
+  // AS-proxied protocol paths first, so they are rewritten to the AS rather
+  // than caught by the owner-page gate below.
   const proxyTarget = resolveReferenceProxyTarget(request.nextUrl.pathname);
   if (proxyTarget) {
     const requestHeaders = new Headers(request.headers);
@@ -182,30 +186,34 @@ export const config = {
     // Clean owner-console sections (redesign-owner-console-product-experience §10.B).
     "/settings",
     "/settings/:path*",
-    "/sources",
-    "/sources/:path*",
-    "/syncs",
-    "/syncs/:path*",
-    "/audit",
-    "/audit/:path*",
+    "/data-sources",
+    "/data-sources/:path*",
+    "/sync-history",
+    "/sync-history/:path*",
+    "/activity",
+    "/activity/:path*",
     "/explore",
     "/explore/:path*",
     "/chat",
     "/chat/:path*",
-    "/grants",
-    "/grants/:path*",
-    "/connect",
+    "/apps",
+    "/apps/:path*",
+    // AS grant-revoke protocol endpoint (rewritten to the AS above). Every other
+    // `/grants` address is a redirect to `/apps`, applied before the proxy.
+    "/grants/:grantId/revoke",
+    "/connect-an-app",
+    "/connect-an-app/:path*",
     "/connect/:path*",
     "/notifications",
     "/notifications/:path*",
     "/schedules",
     "/schedules/:path*",
-    "/deployment",
-    "/deployment/:path*",
+    "/server-checks",
+    "/server-checks/:path*",
     "/device-exporters",
     "/device-exporters/:path*",
-    "/event-subscriptions",
-    "/event-subscriptions/:path*",
+    "/webhooks",
+    "/webhooks/:path*",
     "/search",
     "/search/:path*",
     "/stream-playground",

@@ -61,7 +61,7 @@ test("buildPeekRelationships resolves a child → parent back-link from a child-
   assert.equal(rels.parentBackLinks[0]?.childParentKeyField, "account_id");
   // The href targets the parent record's detail page in the records route — the
   // SAME href the records detail page produces (one source of truth).
-  assert.equal(rels.parentBackLinks[0]?.href, "/sources/conn_bank_chk/accounts/acct_checking_4417");
+  assert.equal(rels.parentBackLinks[0]?.href, "/data-sources/conn_bank_chk/accounts/acct_checking_4417");
   assert.equal(hasPeekRelationships(rels), true);
 });
 
@@ -97,7 +97,7 @@ test("buildPeekRelationships resolves a parent → child has_many link from expa
   assert.equal(rels.relatedLinks[0]?.navigable, true);
   // has_many → filtered child list keyed by the parent record's key. The
   // bracket form is literal; only the field name and value are percent-encoded.
-  assert.equal(rels.relatedLinks[0]?.href, "/sources/conn_bank_chk/transactions?filter[account_id]=acct_checking_4417");
+  assert.equal(rels.relatedLinks[0]?.href, "/data-sources/conn_bank_chk/transactions?filter[account_id]=acct_checking_4417");
 });
 
 test("buildPeekRelationships returns empty (never throws) when no declared edge exists", async () => {

@@ -14,7 +14,7 @@ test("the error frame wraps the page in the normal shell and always offers a way
 });
 
 test("every route's error file renders through the shared frame", () => {
-  for (const p of ["../error.tsx", "./read-error-boundary.tsx", "../settings/error.tsx", "../explore/error.tsx", "../grants/error.tsx", "../sources/error.tsx"]) {
+  for (const p of ["../error.tsx", "./read-error-boundary.tsx", "../settings/error.tsx", "../explore/error.tsx", "../apps/error.tsx", "../data-sources/error.tsx"]) {
     const src = read(p);
     assert.ok(src.includes("error-frame") || src.includes("DashboardReadError"), p);
   }

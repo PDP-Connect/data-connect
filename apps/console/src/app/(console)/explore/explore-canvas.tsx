@@ -2110,7 +2110,7 @@ function FeedDays({
     } else if (hasFilters) {
       emptyAction = <button className="rr-link" onClick={onClearAll} type="button">Clear filters</button>;
     } else {
-      const addSourceHref = zeroResultsProps?.explorePath.replace(EXPLORE_PATH_RE, "/sources/add") ?? "/sources/add";
+      const addSourceHref = zeroResultsProps?.explorePath.replace(EXPLORE_PATH_RE, "/data-sources/add") ?? "/data-sources/add";
       emptyAction = <a className="rr-link" href={addSourceHref}>Add a data source</a>;
     }
     return (
@@ -2410,7 +2410,7 @@ function FeedBody({
     return (
       <div className="rr-x-empty">
         <p className="rr-x-empty__line">{EXPLORE_EMPTY_MESSAGE}</p>
-        <a className="rr-link" href={explorePath.replace(EXPLORE_PATH_RE, "/sources/add")}>Add a data source</a>
+        <a className="rr-link" href={explorePath.replace(EXPLORE_PATH_RE, "/data-sources/add")}>Add a data source</a>
       </div>
     );
   }

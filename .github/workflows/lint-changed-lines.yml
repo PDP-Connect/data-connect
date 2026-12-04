@@ -1,0 +1,55 @@
+name: lint changed lines
+
+# Runs eslint on the TypeScript files a pull request changes and fails only on findings that sit on lines the pull request
+# added or changed (scripts/lint-changed-lines.mjs). Findings on other lines are counted and ignored.
+#
+# NOT YET A REQUIRED CHECK.
+
+on:
+  pull_request: {}
+  merge_group: {}
+  workflow_dispatch:
+    inputs:
+      base_ref:
+        description: Git ref or commit to compare against
+        default: origin/integration
+        type: string
+
+concurrency:
+  group: lint-changed-lines-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Same switch as client-tests.yml: skip onnxruntime-node's CUDA download during `npm ci`.
+  # scripts/ci-onnxruntime-install.test.ts guards this setting.
+  ONNXRUNTIME_NODE_INSTALL: "skip"
+
+jobs:
+  lint-changed-lines:
+    name: lint changed lines
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The merge base with the target branch needs history, not just the tip.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.22.1"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint the lines this pull request changed
+        env:
+          LINT_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || inputs.base_ref }}
+        run: node scripts/lint-changed-lines.mjs "${LINT_BASE_REF:?Missing target ref}"

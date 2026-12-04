@@ -23,7 +23,6 @@ test("same failed-sync evidence gives every current surface the history cause an
     ["session_expired","Northwind asked for a new sign-in.","Sign in again"],
     ["auth_failed","Northwind didn't accept the sign-in.","Sign in again"],
     ["assistance_timed_out","The sign-in wasn't finished.","Try again"],
-    ["ingest_endpoint_saturated","DataConnect could not save the copies because its storage was busy.",null],
     ["surface_start_failed","DataConnect could not start its browser.",null],
     ["rate_limited","Northwind asked DataConnect to slow down.",null],
     ["auth_blocked","Northwind didn't let DataConnect sign in.","Sign in again"],
@@ -50,7 +49,7 @@ test("same failed-sync evidence gives every current surface the history cause an
     const words=sourceStatusWords(shared,{now:new Date()});
     if(reason === "rate_limited") { assert.equal(words.action?.filled,false); assert.equal(words.needsYou,false); }
     const list=toSourceInstanceView(shared).statusWords;
-    const homeModel=buildHomeViewModel({approvals:[],approvalsFailed:false,approvalsHaveMore:false,apps:{status:"not-read" as const},sourcePage:{kind:"ok",hasMore:false,sources:[shared]},summary:null,summaryFailed:false,now:new Date(),reloadHref:"/",hrefs:{addSource:"/sources/add",connect:"/connect",deployment:"/deployment",deploymentTokens:"/deployment/tokens",grant:(id)=>`/grants/${id}`,approval:(id)=>`/grants/approvals/${id}`,grants:"/grants",source:(id)=>`/sources/${id}`,sources:"/sources"}});
+    const homeModel=buildHomeViewModel({approvals:[],approvalsFailed:false,approvalsHaveMore:false,apps:{status:"not-read" as const},sourcePage:{kind:"ok",hasMore:false,sources:[shared]},summary:null,summaryFailed:false,now:new Date(),reloadHref:"/",hrefs:{addSource:"/data-sources/add",connect:"/connect-an-app",deployment:"/server-checks",deploymentTokens:"/server-checks/access-for-scripts-and-tools",grant:(id)=>`/apps/${id}`,approval:(id)=>`/apps/approvals/${id}`,grants:"/apps",source:(id)=>`/data-sources/${id}`,sources:"/data-sources"}});
     const [need] = homeModel.needs;
     assert.notEqual(need?.kind, "group", "a single source has its own row");
     const item = need?.kind === "group" ? undefined : need;
@@ -89,13 +88,13 @@ test("a day link keeps the data source when the history is for one data source",
   const one=model.history.data[0]!;
   const rows=model.history.data.filter(row=>row.connection_id===one.connection_id).map(row=>({...row,day:"2026-08-13",failed:0,stopped:0,interrupted:0,could_not_start:0,missing:undefined}));
   const html=renderToStaticMarkup(<SyncHistoryDays rows={rows} sources={model.sources} offset={0} />);
-  const hrefs=[...html.matchAll(/href="(\/syncs\/day[^"]*)"/g)].map(match=>match[1]);
+  const hrefs=[...html.matchAll(/href="(\/sync-history\/day[^"]*)"/g)].map(match=>match[1]);
   assert.ok(hrefs.length>0);
   for(const href of hrefs) { assert.match(href!,new RegExp(`connection_id=${encodeURIComponent(one.connection_id)}`)); }
 });
 
 test("consecutive discovery lines roll into one, with record reads first",async()=>{
-  const {groupReadLines}=await import("../audit/day/read-day-rows.tsx");
+  const {groupReadLines}=await import("../activity/day/read-day-rows.tsx");
   const {readPractice}=await import("./practice.ts");const history=readPractice("kinds");if(history.mode!=="reads") { throw Error("mode"); }
   const schema=history.data.find(row=>row.shape==="schema")!;
   const rolled=groupReadLines(Array.from({length:35},(_,index)=>({...schema,id:`discovery-${index}`})));

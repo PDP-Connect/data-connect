@@ -717,7 +717,8 @@ test("final review uses plain check marks and a required associated confirmation
  assert.match(html,/class="hosted-ui-client-monogram"[^>]*>CH<\/span>/);
  assert.doesNotMatch(html,/class="hosted-ui-client-mark"|data:image\/svg/);
  assert.doesNotMatch(html,/App website ·/);
- assert.match(html,/>not verified<\/p>/);
+ assert.ok(html.includes(unverifiedAppWarning));
+ assert.doesNotMatch(html,/class="hosted-ui-client-trust">[^<]*not verified/i);
  assert.match(html,/Spotify[\s\S]*owner@example.com/);
 });
 
