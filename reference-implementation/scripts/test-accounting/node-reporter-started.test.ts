@@ -39,6 +39,16 @@ for (const type of ["test:stdout", "test:stderr", "test:diagnostic"]) {
   });
 }
 
+test("safe timing lines pass through stdout while other test output stays hidden", async () => {
+  const timingLine = `PDPP_TEST_SERVER_BOOT ${JSON.stringify({ file: "test/example.test.ts", ms: 12, runId: "abc123" })}\n`;
+  const lines = await collect([
+    { data: { message: "private test output\n" }, type: "test:stdout" },
+    { data: { message: timingLine.slice(0, 20) }, type: "test:stdout" },
+    { data: { message: timingLine.slice(20) }, type: "test:stdout" },
+  ]);
+  assert.deepEqual(lines, [`${PROGRESS_EVENT_LINE}\n`, `${timingLine}`]);
+});
+
 test("a file that exits on its own prints no progress or running events", () => {
   const output = [
     'PDPP_TEST_ACCOUNTING_EVENT {"type":"test:running","details":{"name":"a"}}',

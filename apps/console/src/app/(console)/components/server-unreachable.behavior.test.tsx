@@ -12,7 +12,7 @@ import { test } from "node:test";
 const MARKER_KEY = "pdpp-server-unreachable-launch-v1";
 
 test("audit failure shows the server address, not the trace endpoint, and gives the desktop app no address", () => {
-  const page = readFileSync(new URL("../audit/[traceId]/page.tsx", import.meta.url), "utf8");
+  const page = readFileSync(new URL("../activity/[traceId]/page.tsx", import.meta.url), "utf8");
   assert.match(page, /<ServerUnreachableView[\s\S]*?desktop=\{desktop\}[\s\S]*?url=\{desktop \? "" : getAsInternalUrl\(\)\}/);
 });
 

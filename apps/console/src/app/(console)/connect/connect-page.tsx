@@ -9,11 +9,11 @@ import { CopyField } from "../components/copy-field.tsx";
 import { StateMark } from "../components/state-mark.tsx";
 import { SIGNED_OUT_VERDICT, SignInAgainLink } from "../components/signed-out.tsx";
 import { Button, buttonClass } from "../components/button.tsx";
-import { waitingRequestLine } from "../grants/app-access-words.ts";
+import { waitingRequestLine } from "../apps/app-access-words.ts";
 import { keyStorageSetupGuide } from "../sources/add/connect-copy.ts";
 import { approvalAppName } from "@pdpp/display";
-import type { AppAccess } from "../grants/app-access.ts";
-import { appSourceCount } from "../grants/unused-apps.ts";
+import type { AppAccess } from "../apps/app-access.ts";
+import { appSourceCount } from "../apps/unused-apps.ts";
 import { type ReactNode, useState } from "react";
 import { approvedFromWait } from "./connect-status.ts";
 import { claudeCodeCommand } from "./assistant-instructions.ts";
@@ -108,7 +108,7 @@ export function ConnectView({
         key={app.hrefId}
         name={accessSummary(app) || "Review access"}
         second={[place, app.verified ? "" : "Identity not verified"].filter(Boolean).join(" · ")}
-        href={`/grants/${encodeURIComponent(app.hrefId)}`}
+        href={`/apps/${encodeURIComponent(app.hrefId)}`}
       />
     );
   };
@@ -123,14 +123,14 @@ export function ConnectView({
       {pending.map((app) => (
         <div key={app.pendingId}>
           <p className="rr-g-second">{waitingRequestLine(app)}</p>
-          <Link className={primaryActionClass} href={`/grants/approvals/${encodeURIComponent(app.pendingId!)}`} onClick={() => {
+          <Link className={primaryActionClass} href={`/apps/approvals/${encodeURIComponent(app.pendingId!)}`} onClick={() => {
             const url = new URL(window.location.href);
             url.searchParams.set("request", app.pendingId!);
             window.history.replaceState(window.history.state, "", url);
           }}>See what it wants to read</Link>
         </div>
       ))}
-      {moreApprovals > 0 ? <Row name={`${moreApprovals} more requests`} href="/grants" /> : null}
+      {moreApprovals > 0 ? <Row name={`${moreApprovals} more requests`} href="/apps" /> : null}
     </>
   );
   const [approvedApp] = approvedApps;
@@ -143,7 +143,7 @@ export function ConnectView({
   const connectedSteps = readApp ? <Steps steps={[
     { title: "Set up DataConnect", state: "done" },
     { title: `Add DataConnect in ${assistant.name}`, state: "done" },
-    { title: `Choose what ${assistant.name} may read`, state: "done", content: <><p>{readApp.name} can read {appSourceCount(readApp)} data {appSourceCount(readApp) === 1 ? "source" : "sources"}.</p><Link href="/grants">See it in Apps</Link></> },
+    { title: `Choose what ${assistant.name} may read`, state: "done", content: <><p>{readApp.name} can read {appSourceCount(readApp)} data {appSourceCount(readApp) === 1 ? "source" : "sources"}.</p><Link href="/apps">See it in Apps</Link></> },
   ]} /> : null;
   if (readApp && latestRead && (!outcome || outcome.state === "approved" && outcomeApp)) {
     const names = latestRead.sourceNames.slice(0, 2);
@@ -176,7 +176,7 @@ export function ConnectView({
           </div>
         ) : null}
         {recordsFailed ? <AppReadRecordsUnavailable /> : null}
-        <p className="rr-g-second">Everything an app reads is listed in <Link className="underline" href="/audit">Activity</Link>.</p>
+        <p className="rr-g-second">Everything an app reads is listed in <Link className="underline" href="/activity">Activity</Link>.</p>
       </TaskPage>
     );
   }
@@ -212,7 +212,7 @@ export function ConnectView({
               key={app.hrefId}
               name="What it can read"
               second={accessSummary(app)}
-              href={`/grants/${encodeURIComponent(app.hrefId)}`}
+              href={`/apps/${encodeURIComponent(app.hrefId)}`}
             />
           ))}
         </RowGroup>

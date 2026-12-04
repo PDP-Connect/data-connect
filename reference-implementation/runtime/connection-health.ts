@@ -2280,7 +2280,7 @@ function scheduleEligibleCondition(input: ComputeConnectionHealthInput): Connect
     });
   }
   return condition({
-    message: "The schedule is eligible to run.",
+    message: "The schedule can start a sync now.",
     origin: "scheduler",
     reason: CONDITION_REASON.SCHEDULE_ENABLED,
     severity: "info",
@@ -2335,8 +2335,8 @@ function attentionClearCondition(input: ComputeConnectionHealthInput): Connectio
   if (!input.attention || conditionExpired(input.attention.expiresAt, input.observedAt ?? null)) {
     return condition({
       message: input.attention
-        ? "The previous owner action request has expired."
-        : "No owner action is currently required.",
+        ? "The earlier request for you has expired."
+        : "Nothing is waiting on you.",
       origin: "runtime",
       reason: input.attention ? CONDITION_REASON.ATTENTION_EXPIRED : CONDITION_REASON.NO_OPEN_ATTENTION,
       severity: "info",
@@ -2346,7 +2346,7 @@ function attentionClearCondition(input: ComputeConnectionHealthInput): Connectio
   }
   return condition({
     expiresAt: input.attention.expiresAt,
-    message: "Owner action is required before collection can continue.",
+    message: "Waiting on you before syncing can continue.",
     origin: "runtime",
     reason: input.attention.reasonCode ?? CONDITION_REASON.ATTENTION_REQUIRED,
     remediation: {
@@ -2373,7 +2373,7 @@ function collectionSucceededCondition(input: ComputeConnectionHealthInput): Conn
     // a real run is always authoritative.
     if (input.localDeviceCollection?.verdict === "succeeded") {
       return condition({
-        message: "The local collector drained cleanly and its latest run committed.",
+        message: "DataConnect on that computer finished sending saved records, and its latest sync was saved.",
         observedAt: input.run?.lastSuccessAt ?? null,
         origin: "local_device",
         reason: CONDITION_REASON.COLLECTION_SUCCEEDED_LOCAL_DEVICE,
@@ -2393,7 +2393,7 @@ function collectionSucceededCondition(input: ComputeConnectionHealthInput): Conn
     // healthy predicate.
     if (input.acquisition?.complete === true) {
       return condition({
-        message: "The one-time import finished ingesting.",
+        message: "The one-time import finished.",
         observedAt: input.run?.lastSuccessAt ?? null,
         origin: "connector",
         reason: CONDITION_REASON.COLLECTION_SUCCEEDED_IMPORT_COMPLETE,
@@ -2889,7 +2889,7 @@ function idleDynamicRuntimeRemoteSurfaceCondition(
     return null;
   }
   return condition({
-    message: "No leased remote browser surface is required while the dynamic runtime is idle.",
+    message: "No remote browser is needed while DataConnect is idle.",
     origin: "remote_surface",
     reason: CONDITION_REASON.REMOTE_SURFACE_NOT_REQUIRED,
     severity: "info",
@@ -2977,21 +2977,21 @@ function stalledCauseCopy(cause: OutboxStalledCause | null): StalledCauseCopy {
     case "state_read_failed":
       return {
         action: "clear_backlog",
-        backlogMessage: "The local collector is blocked reading saved state, not waiting on failed uploads.",
+        backlogMessage: "DataConnect on that computer cannot read what it saved. It is not waiting on failed uploads.",
         backlogReason: CONDITION_REASON.OUTBOX_STATE_READ_FAILED,
         exporterMessage:
-          "The local collector cannot read its last saved state. Run it again on the host; there are no failed uploads to retry.",
+          "DataConnect on that computer cannot read what it last saved. Run it there again. There are no failed uploads to retry.",
         exporterReason: CONDITION_REASON.LOCAL_EXPORTER_STATE_READ_FAILED,
-        remediationLabel: "Run the local collector again on the host",
+        remediationLabel: "Run DataConnect again on the computer that holds this data",
         severity: "error",
       };
     case "dead_letter_backlog":
       return {
         action: "clear_backlog",
-        backlogMessage: "The local collector has saved failed uploads waiting to be retried.",
+        backlogMessage: "The computer that holds this data could not send some records.",
         backlogReason: CONDITION_REASON.OUTBOX_DEAD_LETTER_BACKLOG,
         exporterMessage:
-          "The local collector has saved records that failed to upload. Prepare those uploads for retry, then run the collector again on the host.",
+          "The computer that holds this data could not send some records.",
         exporterReason: CONDITION_REASON.LOCAL_EXPORTER_DEAD_LETTER_BACKLOG,
         // Kept verbatim in lockstep with the rendered verdict's own
         // dead-letter label (`stalledOutboxRemediation`, `rendered-verdict.ts`)
@@ -3002,10 +3002,10 @@ function stalledCauseCopy(cause: OutboxStalledCause | null): StalledCauseCopy {
     case "transient_upload_failure":
       return {
         action: "wait",
-        backlogMessage: "Local-device uploads are waiting for the server or network to recover.",
+        backlogMessage: "Uploads from that computer are waiting for the server or network to work again.",
         backlogReason: CONDITION_REASON.OUTBOX_TRANSIENT_UPLOAD_FAILURE,
         exporterMessage:
-          "The local collector hit temporary server or network errors while uploading. It will retry without owner action.",
+          "DataConnect on that computer hit temporary server or network errors while uploading. It tries again on its own.",
         exporterReason: CONDITION_REASON.LOCAL_EXPORTER_TRANSIENT_UPLOAD_FAILURE,
         remediationLabel: "Wait for upload retry",
         severity: "warning",
@@ -3013,33 +3013,33 @@ function stalledCauseCopy(cause: OutboxStalledCause | null): StalledCauseCopy {
     case "stale_pending":
       return {
         action: "clear_backlog",
-        backlogMessage: "The local collector has queued work that stopped moving.",
+        backlogMessage: "DataConnect on that computer has saved records that stopped uploading.",
         backlogReason: CONDITION_REASON.OUTBOX_STALE_PENDING,
         exporterMessage:
-          "The local collector has queued work but stopped checking in. Run it again on the host to resume uploads.",
+          "DataConnect on that computer has saved records but stopped checking in. Run it there again to start uploads again.",
         exporterReason: CONDITION_REASON.LOCAL_EXPORTER_STALE_PENDING,
-        remediationLabel: "Run the local collector again on the host",
+        remediationLabel: "Run DataConnect again on the computer that holds this data",
         severity: "error",
       };
     case "stale_heartbeat":
       return {
         action: "clear_backlog",
-        backlogMessage: "The local collector has not checked in since it last reported starting or retrying.",
+        backlogMessage: "DataConnect on that computer has not checked in since it said it was starting or trying again.",
         backlogReason: CONDITION_REASON.OUTBOX_STALE_HEARTBEAT,
         exporterMessage:
-          "The local collector reported it was starting or retrying but stopped checking in. Run it again on the host.",
+          "DataConnect on that computer said it was starting or trying again, but stopped checking in. Run it there again.",
         exporterReason: CONDITION_REASON.LOCAL_EXPORTER_STALE_HEARTBEAT,
-        remediationLabel: "Run the local collector again on the host",
+        remediationLabel: "Run DataConnect again on the computer that holds this data",
         severity: "error",
       };
     default:
       return {
         action: "clear_backlog",
-        backlogMessage: "The local collector has work that appears stalled.",
+        backlogMessage: "DataConnect on that computer looks stuck.",
         backlogReason: CONDITION_REASON.OUTBOX_STALLED,
-        exporterMessage: "The local collector is not making progress.",
+        exporterMessage: "DataConnect on that computer is not making progress.",
         exporterReason: CONDITION_REASON.LOCAL_EXPORTER_STALLED,
-        remediationLabel: "Check the local collector",
+        remediationLabel: "Check DataConnect on that computer",
         severity: "error",
       };
   }
@@ -3062,7 +3062,7 @@ function localExporterAvailableCondition(
       });
     case "active":
       return condition({
-        message: "Local exporter is draining queued work normally.",
+        message: "DataConnect on that computer is sending saved records normally.",
         origin: "local_device",
         reason: CONDITION_REASON.LOCAL_EXPORTER_ACTIVE,
         severity: "info",
@@ -3141,12 +3141,12 @@ function sourceCoverageCondition(input: ComputeConnectionHealthInput, axes: Conn
     }
     if (input.coverage?.unknownStaleCollectorBuild === true) {
       return condition({
-        message: "This local collector build predates coverage evidence the server now requires. Update the collector.",
+        message: "DataConnect on that computer is too old to report everything the server needs. Update it.",
         origin: "connector",
         reason: CONDITION_REASON.COVERAGE_UNKNOWN_STALE_COLLECTOR,
         remediation: {
           action: "update_connector",
-          label: "Update the local collector",
+          label: "Update DataConnect on that computer",
           retryable: false,
           target: "coverage",
         },
@@ -3720,7 +3720,7 @@ function backlogClearCondition(
   switch (axes.outbox) {
     case "idle":
       return condition({
-        message: "No local-device outbox backlog is pending.",
+        message: "No saved uploads are waiting on that computer.",
         origin: "local_device",
         reason: CONDITION_REASON.OUTBOX_IDLE,
         severity: "info",
@@ -3729,12 +3729,12 @@ function backlogClearCondition(
       });
     case "active":
       return condition({
-        message: "Local-device outbox work is currently draining.",
+        message: "Saved uploads on that computer are being sent.",
         origin: "local_device",
         reason: CONDITION_REASON.OUTBOX_ACTIVE,
         remediation: {
           action: "wait",
-          label: "Wait for the local-device outbox to drain",
+          label: "Wait for the saved uploads to finish sending",
           retryable: true,
           target: "local_device",
         },
@@ -3765,7 +3765,7 @@ function backlogClearCondition(
       // connection with no heartbeat yet stays honestly `unknown`.
       return localDeviceBacked
         ? condition({
-            message: "No trusted local-device outbox evidence is available.",
+            message: "DataConnect has no trusted record of the saved uploads on that computer.",
             origin: "local_device",
             reason: CONDITION_REASON.OUTBOX_UNKNOWN,
             severity: "info",
@@ -3773,7 +3773,7 @@ function backlogClearCondition(
             type: "BacklogClear",
           })
         : condition({
-            message: "This connection collects on the server, so there is no local-device outbox.",
+            message: "This source is collected on the server, so no uploads are saved on a computer.",
             origin: "local_device",
             reason: CONDITION_REASON.OUTBOX_NOT_APPLICABLE,
             severity: "info",

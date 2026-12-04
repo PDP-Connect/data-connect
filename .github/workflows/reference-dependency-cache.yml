@@ -1,0 +1,53 @@
+name: Warm reference dependency caches
+
+on:
+  push:
+    branches: [integration]
+  schedule:
+    - cron: "23 6 * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  dispatch-integration:
+    # Scheduled runs start on main. Dispatch on integration to use its cache scope.
+    if: github.event_name == 'schedule'
+    permissions:
+      actions: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Dispatch the warmer on integration
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run reference-dependency-cache.yml --ref integration
+
+  warm:
+    if: github.ref == 'refs/heads/integration'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.22.1"
+          package-manager-cache: false
+
+      - name: Install and cache reference dependencies
+        uses: ./.github/actions/reference-dependencies
+        with:
+          save: 'true'
+          warm-only: 'true'
+
+      - name: Warm pgvector package cache
+        uses: ./.github/actions/pgvector-cache
+        with:
+          warm-only: 'true'

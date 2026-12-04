@@ -1,0 +1,393 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { PendingButton } from "../../../components/pending-button.tsx";
+import { IcTimestamp } from "@pdpp/brand-react";
+import { approvalHeadline, approvalLabels, humanizeFieldLabel } from "@pdpp/display";
+import Link from "next/link";
+import { appSourceName, pendingApprovalAppName, type AppSourceNamer } from "../../app-access.ts";
+import { ConnectorDetailsNotice } from "../../connector-details-notice.tsx";
+import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
+import { buttonClass } from "../../../components/button.tsx";
+import { ConsentScreen } from "@/components/consent-screen/consent-screen-client.tsx";
+import { BATCH_ARTIFACT_VERSION, reviewedConsent, type ConnectorIconMap } from "./review-consent-model.ts";
+import { navTrail } from "../../../components/navigation-trail.ts";
+import { TaskPage, TechnicalPage } from "@/app/(console)/components/page-kinds.tsx";
+import { RowGroup } from "@/app/(console)/components/row.tsx";
+import { StateMark } from "@/app/(console)/components/state-mark.tsx";
+import type {
+  ApprovalReview as ApprovalReviewData,
+  ApprovalReviewJson,
+  BatchConsentApprovalArtifact,
+  ConsentApprovalArtifact,
+  PendingApprovalClient,
+  ReviewedStreamArtifact,
+  SingleConsentApprovalArtifact,
+  SourceDeclarationArtifact,
+} from "../../../lib/ref-client.ts";
+
+
+function jsonLabel(value: ApprovalReviewJson | null | undefined): string {
+  if (value === null || value === undefined) {
+    return "Not provided";
+  }
+  return typeof value === "string" ? value : JSON.stringify(value);
+}
+
+function listLabel(values: readonly string[] | null | undefined, empty: string): string {
+  return values?.length ? values.join(", ") : empty;
+}
+
+function claimsLabel(claims: { commitments: string[] } | null): string {
+  return claims ? claims.commitments.join("; ") : "None";
+}
+
+export function hostedApprovalHref(approvalId: string): string {
+  return `/consent?approval_id=${encodeURIComponent(approvalId)}`;
+}
+
+function safeHref(value: string | null | undefined): string | null {
+  if (!value) {
+    return null;
+  }
+  try {
+    const url = new URL(value);
+    return url.protocol === "http:" || url.protocol === "https:" ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+function sourceDeclarationEvidenceLabel(sourceDeclaration: SourceDeclarationArtifact): string {
+  const evidence = [`${sourceDeclaration.version} / ${sourceDeclaration.digest}`];
+  if (sourceDeclaration.accepted_revision_reference) {
+    evidence.push(`accepted revision ${sourceDeclaration.accepted_revision_reference}`);
+  }
+  if (sourceDeclaration.publisher_attribution) {
+    evidence.push(
+      `publisher ${sourceDeclaration.publisher_attribution.id} (${sourceDeclaration.publisher_attribution.status})`
+    );
+  }
+  if (sourceDeclaration.resource_authority) {
+    const authority =
+      sourceDeclaration.resource_authority.status === "verified"
+        ? `${sourceDeclaration.resource_authority.status}: ${sourceDeclaration.resource_authority.authority_binding}`
+        : sourceDeclaration.resource_authority.status;
+    evidence.push(`resource authority ${authority}`);
+  }
+  return evidence.join("; ");
+}
+
+function DisplayLink({ label, value }: { label: string; value: string | null | undefined }) {
+  if (!value) {
+    return null;
+  }
+  const href = safeHref(value);
+  return (
+    <>
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd>
+        {href ? (
+          <a className="underline-offset-2 hover:underline" href={href}>
+            {value}
+          </a>
+        ) : (
+          <span>{value}</span>
+        )}
+      </dd>
+    </>
+  );
+}
+
+function StreamFacts({ streams }: { streams: readonly ReviewedStreamArtifact[] }) {
+  return (
+    <ul className="mt-3 list-disc space-y-3 pl-5">
+      {streams.map((stream) => (
+        <li key={`${stream.name}:${stream.instance_ids.join(",")}`}>
+          <span className="font-medium">{humanizeFieldLabel(stream.name)}</span>
+          <dl className="pdpp-caption rr-g-label-value-grid break-words mt-1 grid gap-x-4 gap-y-1 text-muted-foreground">
+            <dt>Instance IDs</dt>
+            <dd>{listLabel(stream.instance_ids, "No closed instance ids")}</dd>
+            <dt>Fields</dt>
+            <dd>{listLabel(stream.fields, "All fields")}</dd>
+            <dt>Resources</dt>
+            <dd>{listLabel(stream.resources, "All records")}</dd>
+            <dt>Time</dt>
+            <dd>
+              {stream.time_constraint
+                ? `${stream.time_constraint.field}: ${stream.time_constraint.since ?? "beginning"} to ${
+                    stream.time_constraint.until ?? "open-ended"
+                  }`
+                : "No time limit"}
+            </dd>
+          </dl>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function SingleArtifactFacts({ artifact, connectorIcons, nameSource }: { artifact: SingleConsentApprovalArtifact; connectorIcons: ConnectorIconMap; nameSource: AppSourceNamer }) {
+  const display = artifact.client.client_display ?? {};
+  return (
+    <>
+      <section aria-labelledby="artifact-authority" className="mb-8">
+        <h2 className="pdpp-title" id="artifact-authority">
+          Reviewed authority
+        </h2>
+        <dl className="pdpp-body rr-g-label-value-grid break-words mt-3 grid gap-x-6 gap-y-2">
+          <dt className="text-muted-foreground">Artifact version</dt>
+          <dd>{artifact.version}</dd>
+          <dt className="text-muted-foreground">Subject</dt>
+          <dd>{artifact.subject.id}</dd>
+          <dt className="text-muted-foreground">Client</dt>
+          <dd>
+            {display.name ?? artifact.client.client_id} ({artifact.client.client_id},{" "}
+            {artifact.client.registration_mode})
+          </dd>
+          <DisplayLink label="Registered site" value={display.uri} />
+          <DisplayLink label="App policy" value={display.policy_uri} />
+          <DisplayLink label="Terms" value={display.tos_uri} />
+          <dt className="text-muted-foreground">Data source</dt>
+          <dd>
+            {artifact.source.kind === "connector" ? (
+              <ConnectorMark
+                spacing="after"
+                sourceId={artifact.source.id}
+                icon={connectorIcons[artifact.source.id]}
+                name={nameSource(artifact.source) ?? artifact.source.id}
+              />
+            ) : null}
+            {nameSource(artifact.source) ?? "Data source not available"}
+          </dd>
+          <dt className="text-muted-foreground">Source declaration</dt>
+          <dd>{sourceDeclarationEvidenceLabel(artifact.source_declaration)}</dd>
+          <dt className="text-muted-foreground">Client claims</dt>
+          <dd>{claimsLabel(artifact.client_claims)}</dd>
+          <dt className="text-muted-foreground">Selection preset</dt>
+          <dd>{artifact.selection_preset ?? "None"}</dd>
+          <dt className="text-muted-foreground">Purpose</dt>
+          <dd>{artifact.purpose_description ?? artifact.purpose_code}</dd>
+          <dt className="text-muted-foreground">Access mode</dt>
+          <dd>{artifact.access_mode}</dd>
+          <dt className="text-muted-foreground">Retention</dt>
+          <dd>{jsonLabel(artifact.retention as ApprovalReviewJson | null)}</dd>
+          <dt className="text-muted-foreground">Access ends</dt>
+          <dd>{artifact.expires_at ? <IcTimestamp value={artifact.expires_at} /> : "No expiry in artifact"}</dd>
+        </dl>
+      </section>
+      <section aria-labelledby="resolved-streams" className="mb-8">
+        <h2 className="pdpp-title" id="resolved-streams">
+          {approvalLabels.types}
+        </h2>
+        <StreamFacts streams={artifact.resolved_streams} />
+      </section>
+    </>
+  );
+}
+
+function BatchArtifactFacts({ artifact, connectorIcons, nameSource }: { artifact: BatchConsentApprovalArtifact; connectorIcons: ConnectorIconMap; nameSource: AppSourceNamer }) {
+  return (
+    <>
+      <section aria-labelledby="batch-authority" className="mb-8">
+        <h2 className="pdpp-title" id="batch-authority">
+          Reviewed batch authority
+        </h2>
+        <dl className="pdpp-body rr-g-label-value-grid break-words mt-3 grid gap-x-6 gap-y-2">
+          <dt className="text-muted-foreground">Artifact version</dt>
+          <dd>{artifact.version}</dd>
+          <dt className="text-muted-foreground">Subject</dt>
+          <dd>{artifact.subject.id}</dd>
+          <dt className="text-muted-foreground">Client</dt>
+          <dd>{pendingApprovalAppName(artifact.client.client_display?.name, "") || artifact.client.client_id}</dd>
+          <dt className="text-muted-foreground">Approved source indexes</dt>
+          <dd>{artifact.approved_source_indexes.join(", ") || "None"}</dd>
+          <dt className="text-muted-foreground">Source narrowing</dt>
+          <dd>{jsonLabel(artifact.source_narrowing as ApprovalReviewJson)}</dd>
+          <dt className="text-muted-foreground">Access ends</dt>
+          <dd>{artifact.expires_at ? <IcTimestamp value={artifact.expires_at} /> : "No expiry in artifact"}</dd>
+        </dl>
+      </section>
+      {artifact.sources.map((source) => (
+        <section aria-labelledby={`source-${source.index}`} className="mb-8" key={source.index}>
+          <h2 className="pdpp-title" id={`source-${source.index}`}>
+            Data source {source.index}
+          </h2>
+          <dl className="pdpp-body rr-g-label-value-grid break-words mt-3 grid gap-x-6 gap-y-2">
+            <dt className="text-muted-foreground">Data source</dt>
+            <dd>
+              {source.source.kind === "connector" ? (
+                <ConnectorMark
+                  spacing="after"
+                  sourceId={source.source.id}
+                  icon={connectorIcons[source.source.id]}
+                  name={nameSource(source.source) ?? source.source.id}
+                />
+              ) : null}
+              {nameSource(source.source) ?? "Data source not available"}
+            </dd>
+            <dt className="text-muted-foreground">Source declaration</dt>
+            <dd>{sourceDeclarationEvidenceLabel(source.source_declaration)}</dd>
+            <dt className="text-muted-foreground">Client claims</dt>
+            <dd>{claimsLabel(source.client_claims)}</dd>
+            <dt className="text-muted-foreground">Selection preset</dt>
+            <dd>{source.selection_preset ?? "None"}</dd>
+            <dt className="text-muted-foreground">Purpose</dt>
+            <dd>{source.purpose_description ?? source.purpose_code}</dd>
+            <dt className="text-muted-foreground">Access mode</dt>
+            <dd>{source.access_mode}</dd>
+            <dt className="text-muted-foreground">Retention</dt>
+            <dd>{jsonLabel(source.retention as ApprovalReviewJson | null)}</dd>
+          </dl>
+          <StreamFacts streams={source.resolved_streams} />
+        </section>
+      ))}
+    </>
+  );
+}
+
+function ConsentFacts({ artifact, connectorIcons, nameSource }: { artifact: ConsentApprovalArtifact; connectorIcons: ConnectorIconMap; nameSource: AppSourceNamer }) {
+  if (artifact.version === "reference.batch-approval-review.v1") {
+    return <BatchArtifactFacts artifact={artifact} connectorIcons={connectorIcons} nameSource={nameSource} />;
+  }
+  return <SingleArtifactFacts artifact={artifact} connectorIcons={connectorIcons} nameSource={nameSource} />;
+}
+
+function ExactArtifactJson({ artifact }: { artifact: ConsentApprovalArtifact }) {
+  return (
+    <section aria-labelledby="exact-artifact" className="mb-8">
+      <h2 className="pdpp-title" id="exact-artifact">
+        Exact reviewed artifact
+      </h2>
+      <pre className="mt-3 whitespace-pre-wrap break-words rounded-md border border-border bg-muted/40 p-3 text-xs">
+        {JSON.stringify(artifact, null, 2)}
+      </pre>
+    </section>
+  );
+}
+
+export function ApprovalReview({
+  approveAction,
+  confirm = false,
+  denyAction,
+  detail,
+  error,
+  technical = false,
+  client,
+  clientUnreadable = false,
+  connectorDetailsUnavailable = false,
+  connectorIcons = {},
+  nameSource = appSourceName,
+}: {
+  approveAction: (formData: FormData) => void | Promise<void>;
+  /** Owner-device requests only: whether the owner has already pressed Allow once. */
+  confirm?: boolean;
+  denyAction: (formData: FormData) => void | Promise<void>;
+  detail: ApprovalReviewData;
+  error?: string;
+  technical?: boolean;
+  /** Who is asking, from the approvals list; absent when that read failed. */
+  client?: PendingApprovalClient | null;
+  /** True when the approvals list could not be read, as opposed to the request not being on it. */
+  clientUnreadable?: boolean;
+  connectorDetailsUnavailable?: boolean;
+  connectorIcons?: ConnectorIconMap;
+  nameSource?: AppSourceNamer;
+}) {
+  const reviewHref = `/apps/approvals/${encodeURIComponent(detail.approval_id)}`;
+  const technicalHref = `${reviewHref}?technical=1`;
+  if (detail.kind === "consent") {
+    if (technical) {
+      return (
+        <TechnicalPage title="Approval technical details" trail={navTrail("/apps", { href: reviewHref, label: "Review request" })}>
+          <ConsentFacts artifact={detail.approval_review} connectorIcons={connectorIcons} nameSource={nameSource} />
+          <ExactArtifactJson artifact={detail.approval_review} />
+        </TechnicalPage>
+      );
+    }
+    // One design for choosing and reviewing: a single-source request is the consent screen in review
+    // mode (the choices are fixed). review-consent-model.ts maps the saved review onto its model.
+    const reviewed = reviewedConsent({ client, clientUnreadable, connectorIcons, detail, nameSource });
+    if (reviewed) {
+      return (
+        <>
+          {connectorDetailsUnavailable ? <ConnectorDetailsNotice /> : null}
+          <ConsentScreen
+            model={reviewed.model}
+            review={{
+              approveAction,
+              denyAction,
+              facts: reviewed.facts,
+              failed: error ? "This request could not be updated. Review it again before trying." : undefined,
+              technicalHref,
+            }}
+          />
+        </>
+      );
+    }
+  }
+  const appName = pendingApprovalAppName(
+    detail.kind === "consent" ? client?.display_name ?? detail.approval_review.client.client_display?.name : null,
+    "This app"
+  );
+  const artifact = detail.kind === "consent" ? detail.approval_review : undefined;
+  const sources = artifact?.version === BATCH_ARTIFACT_VERSION ? artifact.sources.map(({ source }) => source) : [];
+  const sourceNames = sources.map((source) => nameSource(source) || "this data source");
+  // A batch request keeps its hand-off to the hosted page, where each source is chosen.
+  const decisionControl = detail.kind === "consent" ? (
+    <>
+      <p>Open this request in the hosted approval page to choose which data sources to share.</p>
+      <a className={buttonClass({ tone: "outlined" })} href={hostedApprovalHref(detail.approval_id)}>
+        Review what to share
+      </a>
+    </>
+  ) : (
+    <div className="rr-g-stack">
+      {confirm ? <p>{appName} will be able to control this device.</p> : null}
+      <div className="rr-g-buttons">
+        {confirm ? (
+          <form action={approveAction}>
+            <input name="approval_confirmation" type="hidden" value="approve" />
+            <input name="approval_id" type="hidden" value={detail.approval_id} />
+            <input name="kind" type="hidden" value={detail.kind} />
+            <PendingButton tone="filled" size="large" aria-label={`Allow ${appName}`} type="submit" pendingLabel="Working…">
+              {approvalLabels.allow}
+            </PendingButton>
+          </form>
+        ) : (
+          <Link className={buttonClass({ size: "large", tone: "filled" })} href={`${reviewHref}?confirm=1`}>{approvalLabels.allow}</Link>
+        )}
+        {confirm ? (
+          <a className={buttonClass({ size: "large" })} href={reviewHref}>Back</a>
+        ) : (
+          <form action={denyAction}>
+            <input name="approval_id" type="hidden" value={detail.approval_id} />
+            <input name="kind" type="hidden" value={detail.kind} />
+            <input name="deny_confirmation" type="hidden" value="yes" />
+            <PendingButton tone="outlined" size="large" type="submit" pendingLabel="Working…">{approvalLabels.deny}</PendingButton>
+          </form>
+        )}
+      </div>
+    </div>
+  );
+  return (
+    <TaskPage
+      submit={decisionControl}
+      technical={artifact ? technicalHref : undefined}
+      title={detail.kind === "consent" ? approvalHeadline(appName, sourceNames) : `${appName} wants control of this device`}
+    >
+      {error ? (
+        <p role="alert">
+          <StateMark tone="attention">This request could not be updated. Review it again before trying.</StateMark>
+        </p>
+      ) : null}
+      {connectorDetailsUnavailable ? <ConnectorDetailsNotice /> : null}
+      {detail.kind === "owner_device" ? (
+        <RowGroup label="Owner device control">
+          <p>This request authorizes control of the owner's device. There is no data access to review.</p>
+          <p>Request expires at <IcTimestamp value={detail.expires_at} />.</p>
+        </RowGroup>
+      ) : null}
+    </TaskPage>
+  );
+}

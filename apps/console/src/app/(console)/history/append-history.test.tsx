@@ -64,9 +64,9 @@ test("filters apply once on change and preserve native GET without scripts",asyn
 });
 
 test("read pagination merges consecutive lines across the page boundary",async()=>{
-  const {ReadDayPager}=await import("../audit/day/read-day-pager.tsx");
+  const {ReadDayPager}=await import("../activity/day/read-day-pager.tsx");
   const {readPractice}=await import("./practice.ts");const fixture=readPractice("seven-fifty");if(fixture.mode!=="reads") { throw new Error("fixture"); }
-  const dom=new JSDOM('<div id="root"></div>',{url:"https://console.example/audit/day"});
+  const dom=new JSDOM('<div id="root"></div>',{url:"https://console.example/activity/day"});
   const previous={document:globalThis.document,window:globalThis.window,HTMLElement:globalThis.HTMLElement,Element:globalThis.Element};
   Object.assign(globalThis,{document:dom.window.document,window:dom.window,HTMLElement:dom.window.HTMLElement,Element:dom.window.Element});const root=createRoot(document.getElementById("root") as HTMLElement);
   try {
@@ -78,8 +78,8 @@ test("read pagination merges consecutive lines across the page boundary",async()
 });
 
 test("a failed activity page can be retried", async () => {
-  const { ReadDayPager } = await import("../audit/day/read-day-pager.tsx");
-  const dom = new JSDOM('<div id="root"></div>', { url: "https://console.example/audit/day" });
+  const { ReadDayPager } = await import("../activity/day/read-day-pager.tsx");
+  const dom = new JSDOM('<div id="root"></div>', { url: "https://console.example/activity/day" });
   const previous = { document: globalThis.document, window: globalThis.window, HTMLElement: globalThis.HTMLElement, Element: globalThis.Element };
   Object.assign(globalThis, { document: dom.window.document, window: dom.window, HTMLElement: dom.window.HTMLElement, Element: dom.window.Element });
   const root = createRoot(document.getElementById("root") as HTMLElement);

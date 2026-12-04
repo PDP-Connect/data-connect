@@ -109,7 +109,7 @@
     "@vitejs/plugin-react": "^6.1.2",
     "autoprefixer": "^10.6.1",
     "conventional-changelog-conventionalcommits": "^10.4.1",
-    "data-connectors-legacy-installer": "github:PDP-Connect/data-connectors#e1e497f3bca842c0489c472c1ca286630eef5078",
+    "data-connectors-legacy-installer": "file:vendor/data-connectors-legacy-installer-e1e497f3bca842c0489c472c1ca286630eef5078.tgz",
     "eslint": "^10.12.0",
     "eslint-config-prettier": "^10.1.8",
     "eslint-plugin-react-hooks": "^7.1.1",

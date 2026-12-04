@@ -14,11 +14,8 @@ export interface CiScope {
 }
 
 export const ciScope: CiScope = {
-  match: [/^large-account$/, /^home-/],
-  skip: {
-    "home-server-unavailable":
-      "Home never shows its \"couldn’t reach your server\" page. Home's source read (loadHomeSourcePages) catches a failed read and returns an error result, so the read is never marked unreachable, and Home needs all three of its reads marked unreachable. With the server down the page shows each section's own \"Couldn't ...\" line instead. A product fix, not a scene fix.",
-  },
+  match: [/^approval-order-picker-large$/, /^large-account$/, /^home-/],
+  skip: {},
 }
 
 /** The scenes the job runs, in gallery order. */

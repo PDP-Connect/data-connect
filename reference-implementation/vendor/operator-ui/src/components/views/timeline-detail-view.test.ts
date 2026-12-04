@@ -3,7 +3,12 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { connectionIdsFromEnvelope, exploreHrefFromEnvelope, streamsFromEnvelope } from "./timeline-detail-view.tsx";
+import {
+  connectionIdsFromEnvelope,
+  exploreHrefFromEnvelope,
+  pivotKindLabel,
+  streamsFromEnvelope,
+} from "./timeline-detail-view.tsx";
 
 function spineEvent(overrides: Record<string, unknown> = {}) {
   return {
@@ -156,4 +161,15 @@ test("exploreHrefFromEnvelope suppresses unsafe links without connection identit
     trace_id: "trc_1",
   };
   assert.equal(exploreHrefFromEnvelope(routes, envelope), null);
+});
+
+test("pivot kinds read as plain names with no code", () => {
+  assert.deepEqual(pivotKindLabel("grant", "unknown"), { code: null, text: "Access grant" });
+  assert.deepEqual(pivotKindLabel("run", "unknown"), { code: null, text: "Sync" });
+  assert.deepEqual(pivotKindLabel("trace", "unknown"), { code: null, text: "Activity trace" });
+});
+
+test("an unknown pivot kind reads as the caller's sentence with the kind as a code", () => {
+  assert.deepEqual(pivotKindLabel("future_kind", "No name yet."), { code: "future_kind", text: "No name yet." });
+  assert.deepEqual(pivotKindLabel("constructor", "No name yet."), { code: "constructor", text: "No name yet." });
 });

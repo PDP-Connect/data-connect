@@ -30,7 +30,7 @@ test.before(async () => {
   delete process.env.PDPP_OWNER_PASSWORD;
   // Loopback bind, no password: the reference server derives its open
   // local-dev posture itself (a hosted bind without a password refuses to boot).
-  reference = await startReference({});
+  reference = await startReference({ ownerAuthSubjectId: "owner_open_fixture" });
   ({ getOwnerToken } = await import("./owner-token.ts"));
   ({ loadAppConfigAction, saveAppConfigAction } = await import("../settings/desktop-settings-actions.ts"));
   fetches = recordFetches();
@@ -44,6 +44,10 @@ test.after(async () => {
 test("local-open: the AS admits a cookie-less request, so the owner bearer is available", async () => {
   const token = await asRequest(null, () => getOwnerToken());
   assert.ok(token.length > 0);
+  const mintUrl = `${reference.asUrl}/oauth/owner_bearer`;
+  const mints = fetches.calls.filter(url => url === mintUrl).length;
+  assert.equal(await asRequest(null, () => getOwnerToken()), token);
+  assert.equal(fetches.calls.filter(url => url === mintUrl).length, mints);
   assert.ok(
     fetches.calls.some((url) => url === `${reference.asUrl}/owner/session`),
     "the console asked the AS instead of assuming it is open"

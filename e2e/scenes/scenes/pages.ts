@@ -8,6 +8,12 @@ import { failedDone, steam, steamRun, venmo, venmoSecurityCheck } from "./kit.ts
 
 const auto = (key: string, as: string): SceneStep => ({ as, connect: key, first: "auto" })
 
+const homeReadyRows = [
+  { in: "Data sources", text: "Steam" },
+  { in: "Apps that can read your data", text: "Scene Assistant" },
+] as const
+const homeFalseEmpty = ["Set up DataConnect", "No data sources yet", "No app can read your data yet."] as const
+
 export const pageScenes = [
   defineScene({
     id: "home-nothing-connected",
@@ -20,7 +26,11 @@ export const pageScenes = [
   defineScene({
     id: "home-one-healthy",
     journey: "home",
-    pages: [{ expect: "Nothing needs you", path: "/" }],
+    pages: [
+      { expect: "Nothing needs you", path: "/" },
+      { absent: homeFalseEmpty, also: homeReadyRows, expect: "Scene Assistant", heading: "Today", holdHomeSummary: "release", name: "home-summary-released", path: "/" },
+      { absent: homeFalseEmpty, also: homeReadyRows, expect: "Couldn’t load the Home summary.", heading: "Today", holdHomeSummary: "reject", name: "home-summary-rejected", path: "/" },
+    ],
     step: 2,
     steps: [
       { clock: "-2d" },
@@ -39,7 +49,23 @@ export const pageScenes = [
     id: "home-one-source-no-apps",
     journey: "home",
     // One source and no app: Home is Today, and the Apps section carries the one call to connect an assistant.
-    pages: [{ absent: ["Set up DataConnect"], also: ["Connect your assistant"], expect: "No app can read your data yet.", heading: "Today", path: "/" }],
+    pages: [
+      { absent: ["Set up DataConnect"], also: [{ in: "Apps that can read your data", text: "Connect your assistant" }], expect: "No app can read your data yet.", heading: "Today", path: "/" },
+      {
+        absent: ["Set up DataConnect", "No app can read your data yet.", "No data sources yet", "Your newest records will appear here."],
+        also: [
+          { in: "Needs you", text: "Checking what needs your attention…" },
+          { in: "New in your data", text: "Checking recent records…" },
+          { in: "Data sources", text: "Checking data sources…" },
+          { in: "Apps that can read your data", text: "Checking app access…" },
+        ],
+        captureFault: "loading-after-eight-seconds",
+        expect: "Checking today’s overview…",
+        heading: "Today",
+        name: "home-heading-first",
+        path: "/",
+      },
+    ],
     steps: [steam("a", steamRun(2))],
     title: "Home: one healthy source and no app can read it yet",
   }),
@@ -378,7 +404,7 @@ export const pageScenes = [
   defineScene({
     id: "apps-none",
     journey: "apps",
-    pages: [{ expect: "Apps", path: "/grants" }],
+    pages: [{ expect: "Apps", path: "/apps" }],
     step: 1,
     steps: [],
     title: "Apps that can read: none",
@@ -386,7 +412,7 @@ export const pageScenes = [
   defineScene({
     id: "apps-one-app",
     journey: "apps",
-    pages: [{ expect: "Scene Assistant", path: "/grants" }],
+    pages: [{ expect: "Scene Assistant", path: "/apps" }],
     step: 3,
     steps: [steam("a", steamRun(2)), { grant: { as: "g", client: "Scene Assistant", source: "steam", streams: ["owned_games", "profile"] } }],
     title: "Apps that can read: one app with access to Steam, granted through the real consent flow",
@@ -394,7 +420,7 @@ export const pageScenes = [
   defineScene({
     id: "apps-access-revoked",
     journey: "apps",
-    pages: [{ expect: "Scene Assistant", path: "/grants" }],
+    pages: [{ expect: "Scene Assistant", path: "/apps" }],
     step: 4,
     steps: [steam("a", steamRun(2)), { grant: { as: "g", client: "Scene Assistant", source: "steam", streams: ["owned_games"] } }, { revokeGrant: "g" }],
     title: "Apps that can read: the owner revoked an app's access",

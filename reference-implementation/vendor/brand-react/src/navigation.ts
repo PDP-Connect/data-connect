@@ -52,12 +52,12 @@ export const NAV_GROUPS: NavGroup[] = [
       { label: "Explore", href: "/explore", icon: "compass" },
       {
         label: "Apps",
-        href: "/grants",
+        href: "/apps",
         icon: "apps",
         section: "apps",
         children: [
           { label: "Connect an app", href: "/connect" },
-          { label: "Activity", href: "/audit" },
+          { label: "Activity", href: "/activity" },
         ],
       },
       {

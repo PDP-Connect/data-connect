@@ -58,7 +58,8 @@ export default async function SchedulesPage({ searchParams }: { searchParams?: P
     throw err;
   }
 
-  if (page.kind === "error") {
+  // "unreachable" is shown as "error" here: this page already showed that for any failed read.
+  if (page.kind !== "ok") {
     return (
       <RecordroomShellWithPalette>
         <ListPage title="Schedules">

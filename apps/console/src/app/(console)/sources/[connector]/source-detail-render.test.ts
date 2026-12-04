@@ -4,9 +4,11 @@
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { mock, test } from "node:test";
+import * as navigation from "next/navigation";
 import type * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { hasPrimaryOwnerLocalDeviceRemediation } from "../../lib/source-actionability.ts";
 import { sourceStateSentence, sourceStatusWords, type SourceStatusRow } from "../../lib/source-status-words.ts";
 import { AGREEMENT_STATES, agreementPractice } from "./agreement-practice.ts";
 import { buildRecoveryDemoModel } from "./source-detail-demo-data.ts";
@@ -86,6 +88,7 @@ function SourceStatusText({ status }: { status: { words: string } }) {
 mock.module("server-only", { namedExports: {} });
 mock.module("next/navigation", {
   namedExports: {
+    ...navigation,
     notFound: () => { throw new Error("unexpected notFound"); },
     redirect: (href: string) => { throw new Error(`unexpected redirect: ${href}`); },
     useRouter: () => ({ refresh() {} }),
@@ -196,6 +199,27 @@ test("record kinds use human names, known counts, and dates", async () => {
   assert.match(row?.textContent ?? "", /newest/);
 });
 
+test("connected sources show What is here only when there is a record detail or action", async () => {
+  const { ConnectorPageView } = await import("./source-page.tsx");
+  for (const row of [8, 16] as const) {
+    const base = buildRecoveryDemoModel(row, false);
+    const model: ReturnType<typeof buildRecoveryDemoModel> = {
+      ...base,
+      manualUploadHref: null,
+      source: { ...base.source, stream_records: [], total_records: 0, total_records_state: "known_zero" as const },
+      streams: [],
+    };
+    const render = (view: typeof model) => new JSDOM(renderToStaticMarkup(
+      createElement(ConnectorPageView, { model: view, now: NOW.toISOString(), updateDemo: null }),
+    )).window.document;
+    const headings = (document: Document) => [...document.querySelectorAll("h2")].map((heading) => heading.textContent);
+    assert.ok(!headings(render(model)).includes("What is here"), `row ${row}: the heading has no rows or actions`);
+    const upload = render({ ...model, manualUploadHref: "/connect/manual-upload/fixture" });
+    assert.ok(headings(upload).includes("What is here"));
+    assert.ok(upload.querySelector('a[href="/connect/manual-upload/fixture"]'));
+  }
+});
+
 test("technical page keeps the two acknowledgement journeys and original evidence", async () => {
   const { SourceTechnicalDetails } = await import("./source-page.tsx");
   const dom = new JSDOM(renderToStaticMarkup(createElement(SourceTechnicalDetails, { model: buildRecoveryDemoModel(16, true), now: NOW.toISOString() })));
@@ -293,6 +317,117 @@ test("the main device steps keep exactly the technical page's resolved commands"
   for (const command of main.querySelectorAll(selector)) command.remove();
   assert.deepEqual(bannedCopyProblems(main.body.innerHTML), []);
   assert.equal(main.querySelector("details"), null);
+});
+
+test("queued upload progress never claims that pending work is currently being sent", async () => {
+  const { ConnectionRecoverySummary } = await import("./connection-diagnostics.tsx");
+  const model = buildRecoveryDemoModel(16, true);
+  const health = model.connectionHealth;
+  const progress = model.overview.localDeviceProgress;
+  if (!health || !progress) throw new Error("recovery demo is missing local-device evidence");
+
+  const pendingProgress = (heartbeatAt: string | null, ingestAt: string | null, heartbeatStatus: string | null) => ({
+    ...progress,
+    last_heartbeat_at: heartbeatAt,
+    last_heartbeat_status: heartbeatStatus,
+    last_ingest_at: ingestAt,
+    outbox_counts: { dead_letter: 0, pending: 5, stale_leases: 0, total: 8 },
+    records_pending: 5,
+  });
+  const render = (
+    outbox: "active" | "unknown" | "stalled",
+    localDeviceProgress: NonNullable<typeof progress>,
+    renderedVerdict: typeof model.connectionRenderedVerdict = null,
+  ) => {
+    const connectionHealth = {
+      ...health,
+      axes: { ...health.axes, outbox },
+      detail_gap_backlog: null,
+    };
+    return new JSDOM(renderToStaticMarkup(createElement(ConnectionRecoverySummary, {
+      connectionHealth,
+      localDeviceProgress,
+      now: NOW.toISOString(),
+      renderedVerdict,
+      sourceInstances: model.sourceInstances,
+    }))).window.document;
+  };
+
+  const yesterday = new Date(NOW.getTime() - 24 * 60 * 60 * 1000).toISOString();
+  const cases = [
+    render("active", pendingProgress(NOW.toISOString(), yesterday, "retrying")),
+    render("unknown", pendingProgress(null, null, null)),
+    render("stalled", pendingProgress(yesterday, yesterday, "healthy")),
+  ];
+  for (const document of cases) {
+    const copy = document.body.textContent ?? "";
+    assert.match(copy, /Saved uploads waiting to send/);
+    assert.match(copy, /has uploads waiting to send/);
+    assert.match(copy, /Waiting to send: 5 of 8 total uploads/);
+    assert.doesNotMatch(copy, /is sending saved records in the background/);
+    assert.doesNotMatch(copy, /do not need to do anything while this count goes down/);
+  }
+
+  const actionable = render("active", pendingProgress(NOW.toISOString(), yesterday, "retrying"), model.connectionRenderedVerdict);
+  assert.equal(hasPrimaryOwnerLocalDeviceRemediation(model.connectionRenderedVerdict), true);
+  assert.equal(actionable.querySelector('[data-testid="diagnostics-background-drain"]'), null);
+});
+
+test("a recovery retry floor does not promise an automatic dispatch", async () => {
+  const { ConnectionRecoverySummary } = await import("./connection-diagnostics.tsx");
+  const model = buildRecoveryDemoModel(16, true);
+  const health = model.connectionHealth;
+  if (!health?.detail_gap_backlog) throw new Error("recovery demo is missing backlog evidence");
+  const retryAt = new Date(Date.now() + 5 * 60 * 1000).toISOString();
+  const connectionHealth = {
+    ...health,
+    next_attempt_at: null,
+    detail_gap_backlog: { ...health.detail_gap_backlog, next_attempt_at: retryAt },
+  };
+  const document = new JSDOM(renderToStaticMarkup(createElement(ConnectionRecoverySummary, {
+    connectionHealth,
+    localDeviceProgress: null,
+    now: new Date().toISOString(),
+    renderedVerdict: null,
+    sourceInstances: model.sourceInstances,
+  }))).window.document;
+  const retryLine = document.querySelector('[data-testid="diagnostics-recovery-next-attempt"]')?.textContent ?? "";
+  assert.match(retryLine, /Retry allowed/);
+  assert.doesNotMatch(retryLine, /Tries again/);
+});
+
+test("an informational known gap is not described as an unexplained copy failure", async () => {
+  const { SourceTechnicalDetails } = await import("./source-page.tsx");
+  const model = buildRecoveryDemoModel(16, true);
+  const latestKnownGaps = [
+    { reason: "out_of_scope", severity: "informational", stream: "messages" },
+    { reason: "user_disabled", severity: "informational", stream: "messages" },
+  ];
+  const html = renderToStaticMarkup(createElement(SourceTechnicalDetails, {
+    model: { ...model, latestKnownGaps },
+    now: NOW.toISOString(),
+  }));
+  const document = new JSDOM(html).window.document;
+  const lines = [...(document.querySelector('[data-testid="raw-source-errors"]')?.querySelectorAll("li") ?? [])]
+    .map((line) => line.textContent ?? "");
+  assert.match(lines[0] ?? "", /outside what you've chosen to collect/);
+  assert.match(lines[0] ?? "", /Code: out_of_scope/);
+  assert.match(lines[1] ?? "", /turned off in your collection settings/);
+  assert.match(lines[1] ?? "", /Code: user_disabled/);
+  assert.doesNotMatch(lines.join(" "), /Some records could not be copied/);
+});
+
+test("technical details explain when none of the recovery commands can be shown", async () => {
+  const { SourceTechnicalDetails } = await import("./source-page.tsx");
+  const model = { ...buildRecoveryDemoModel(16, true), sourceInstances: [] };
+  const document = new JSDOM(
+    renderToStaticMarkup(createElement(SourceTechnicalDetails, { model, now: NOW.toISOString() })),
+  ).window.document;
+  const panel = document.querySelector('[data-testid="diagnostics-outbox-remediation"]');
+  assert.ok(panel);
+  assert.equal(panel.querySelector('[data-testid="diagnostics-outbox-remediation-command"]'), null);
+  assert.doesNotMatch(panel.textContent ?? "", /Run the commands? below/);
+  assert.match(panel.textContent ?? "", /The commands for this source aren't available on this page\./);
 });
 
 
@@ -464,14 +599,118 @@ test("timing and controls follow disconnected, paused and running states", async
 });
 
 
-test("raw gap evidence stays intact under What went wrong on the technical page", async () => {
+test("raw gap evidence stays intact under Raw report on the technical page", async () => {
   const { default: TechnicalPage } = await import("./technical/page.tsx");
   const page = await TechnicalPage({ params: Promise.resolve({ connector: "cin_demo_claude_code_workstation" }), searchParams: Promise.resolve({ demo: "raw-error" }) });
   const document = new JSDOM(renderToStaticMarkup(page)).window.document;
   const evidence = document.querySelector('[data-testid="raw-source-errors"]');
-  assert.equal(evidence?.querySelector("summary")?.textContent, "What went wrong");
+  assert.equal(evidence?.querySelector("summary")?.textContent, "Raw report");
   assert.match(evidence?.textContent ?? "", /offset=480/);
   assert.match(evidence?.textContent ?? "", /machine_failure_/);
+});
+
+test("a computer's report remains collapsed and preserves the bounded original message", async () => {
+  const { SourceTechnicalDetails } = await import("./source-page.tsx");
+  const model = buildRecoveryDemoModel(16, true);
+  const [device] = model.sourceInstances;
+  assert.ok(device);
+  const message = `Machine report: ${"x".repeat(180)}`;
+  const sourceInstances = [{ ...device, last_error: { code: "fixture_error", message } }];
+  const html = renderToStaticMarkup(createElement(SourceTechnicalDetails, { model: { ...model, sourceInstances }, now: NOW.toISOString() }));
+  const document = new JSDOM(html).window.document;
+  const reading = document.querySelector('[data-testid="diagnostics-source-error"]');
+  assert.match(reading?.textContent ?? "", /Code: fixture_error/);
+  assert.doesNotMatch(reading?.textContent ?? "", /Machine report:/);
+  const report = reading?.nextElementSibling;
+  assert.equal(report?.tagName, "DETAILS");
+  assert.equal(report?.hasAttribute("open"), false);
+  assert.equal(report?.querySelector("summary")?.textContent, "Raw report");
+  assert.equal(report?.querySelector("p")?.textContent, `${message.slice(0, 159)}…`);
+});
+
+test("a dead-letter heartbeat report renders its bounded production error classes", async () => {
+  const { SourceTechnicalDetails } = await import("./source-page.tsx");
+  const model = buildRecoveryDemoModel(16, true);
+  const [device] = model.sourceInstances;
+  assert.ok(device);
+  const sourceInstances = [{
+    ...device,
+    last_error: {
+      kind: "dead_letter_backlog",
+      top_dead_letter_classes: [{ count: 3, error_class: "local device request failed: 400 invalid_request" }],
+    },
+  }];
+  const html = renderToStaticMarkup(createElement(SourceTechnicalDetails, {
+    model: { ...model, sourceInstances },
+    now: NOW.toISOString(),
+  }));
+  const document = new JSDOM(html).window.document;
+  const reading = document.querySelector('[data-testid="diagnostics-source-error"]');
+  assert.match(reading?.textContent ?? "", /Code: dead_letter_backlog/);
+  const report = reading?.nextElementSibling as HTMLDetailsElement | null;
+  assert.equal(report?.querySelector("summary")?.textContent, "Raw report");
+  assert.equal(report?.hasAttribute("open"), false);
+  assert.match(report?.querySelector('[data-testid="diagnostics-source-error-kind"]')?.textContent ?? "", /dead_letter_backlog/);
+  const classes = report?.querySelector('[data-testid="diagnostics-source-dead-letter-classes"]')?.textContent ?? "";
+  assert.match(classes, /local device request failed: 400 invalid_request/);
+  assert.match(classes, /3/);
+});
+
+test("a structured computer error without a recognized message says details are unavailable", async () => {
+  const { SourceTechnicalDetails } = await import("./source-page.tsx");
+  const model = buildRecoveryDemoModel(16, true);
+  const [device] = model.sourceInstances;
+  assert.ok(device);
+  const sourceInstances = [{ ...device, last_error: { diagnostic_payload: { private_text: "not for display" } } }];
+  const html = renderToStaticMarkup(createElement(SourceTechnicalDetails, { model: { ...model, sourceInstances }, now: NOW.toISOString() }));
+  const document = new JSDOM(html).window.document;
+  assert.match(document.querySelector('[data-testid="diagnostics-source-error"]')?.textContent ?? "", /This computer reported an error/);
+  assert.match(document.body.textContent ?? "", /The detailed report is not available on this page\./);
+  assert.doesNotMatch(document.body.textContent ?? "", /not for display/);
+});
+
+test("a local gap reason inherited from Object.prototype uses the shared unknown wording", async () => {
+  const { SourceTechnicalDetails } = await import("./source-page.tsx");
+  const model = buildRecoveryDemoModel(16, true);
+  const [device] = model.sourceInstances;
+  assert.ok(device);
+  const sourceInstances = [{
+    ...device,
+    local_collector_gaps: { last_updated_at: NOW.toISOString(), pending_count: 1, reasons: ["toString"] },
+  }];
+  const html = renderToStaticMarkup(createElement(SourceTechnicalDetails, { model: { ...model, sourceInstances }, now: NOW.toISOString() }));
+  const document = new JSDOM(html).window.document;
+  const line = document.querySelector('[data-testid="diagnostics-local-gaps"]')?.textContent ?? "";
+  assert.match(line, /Some records could not be copied, and DataConnect doesn't know why\./);
+  assert.match(line, /Code: toString/);
+  assert.doesNotMatch(line, /function toString|native code/);
+});
+
+test("retained backoff and known gaps do not promise another sync for manual or paused schedules", async () => {
+  const { SourceTechnicalDetails } = await import("./source-page.tsx");
+  const original = buildRecoveryDemoModel(12, true);
+  assert.ok(original.schedule?.scheduler_backoff);
+  for (const mode of ["manual", "paused"] as const) {
+    const schedule = { ...original.schedule, effective_mode: mode, enabled: false, next_due_at: null };
+    const html = renderToStaticMarkup(createElement(SourceTechnicalDetails, {
+      model: { ...original, schedule, latestKnownGaps: [{ reason: "rate_limited", stream: "messages" }] },
+      now: NOW.toISOString(),
+    }));
+    const document = new JSDOM(html).window.document;
+    const savedGap = document.querySelector('[data-testid="raw-source-errors"] li')?.textContent ?? "";
+    assert.match(savedGap, /asked DataConnect to slow down/u);
+    assert.match(savedGap, /Code: rate_limited/u);
+    assert.doesNotMatch(savedGap, /try again on its own/i);
+    const streamGap = document.querySelector('[data-testid="stream-gap-reason"]')?.textContent ?? "";
+    assert.match(streamGap, /asked DataConnect to slow down/u);
+    assert.doesNotMatch(streamGap, /try again on its own/i);
+    const line = document.querySelector('[data-testid="auto-pause-reason"]')?.textContent ?? "";
+    assert.match(line, /The last sync did not finish\./);
+    assert.match(line, /Open More detail under Diagnostics to see the schedule\./);
+    assert.doesNotMatch(line, /try again on its own/i);
+    assert.equal(document.querySelector('[data-testid="auto-paused-banner"]'), null);
+    assert.match(document.body.textContent ?? "", mode === "manual" ? /Mode: manual/i : /Mode: paused/i);
+  }
 });
 
 test("positive kinds never carry the whole-kind failure sentence", async () => {
@@ -524,7 +763,7 @@ for(const state of AGREEMENT_STATES) {
     assert.equal(element.getAttribute("data-source-words"),status.words);
     assert.equal(element.getAttribute("data-source-action"),status.action?.label ?? "");
     assert.ok(element.textContent?.startsWith(sentence.text));
-    const primaryLabels=new Set(["Try again","Sign in again","Reinstall","Resume schedule","What to do","View this device"]);
+    const primaryLabels=new Set(["Try again","Sync again","Sign in again","Reinstall","Resume schedule","What to do","View this device"]);
     if(status.action?.label === "Sync now") {primaryLabels.add("Sync now");}
     const actual=[...dom.window.document.querySelectorAll("[data-testid=source-actions] a, [data-testid=source-actions] button")].map(node=>node.textContent?.trim() ?? "").filter(label=>primaryLabels.has(label));
     assert.deepEqual(actual,status.action ? [status.action.label] : []);
@@ -694,4 +933,77 @@ test("kept older kinds are disclosed only in the source's technical details", as
   assert.match(technical, /previous_messages/);
   const main = renderToStaticMarkup(createElement(ConnectorPageView, { model, now: NOW.toISOString(), updateDemo: null }));
   assert.doesNotMatch(main, /previous_messages|older records of kinds/);
+});
+
+function reportEntry(stream: string, extra: Record<string, unknown> = {}) {
+  return { collected: 5, considered: 5, coverage_condition: "terminal_gap", forward_disposition: "none", pending_detail_gaps: 0, skipped: null, stream, ...extra };
+}
+
+async function sourcePage(model: ReturnType<typeof buildRecoveryDemoModel>) {
+  const { ConnectorPageView } = await import("./source-page.tsx");
+  return new JSDOM(renderToStaticMarkup(createElement(ConnectorPageView, { model, now: NOW.toISOString(), updateDemo: null })));
+}
+
+const SET_ASIDE_SENTENCE = /1 item could not be copied after several tries, so DataConnect set it aside\. The rest keeps syncing\./;
+
+test("a set-aside sentence stays on the source page and ordinary gaps have their own Raw report", async () => {
+  const { SourceTechnicalDetails } = await import("./source-page.tsx");
+  const setAside = { kind: "detail_gap", message: "Repeated no-progress on this item.", reason: "quarantined", recovery_hint: { action: "not_retriable", retryable: false }, stream: "messages" };
+  const other = { kind: "skip_result", reason: "rate_limited", stream: "photos" };
+  const model = buildRecoveryDemoModel(16, true);
+  model.source.collection_report = [reportEntry("messages", { set_aside_items: 1 })] as never;
+  model.latestKnownGaps = [setAside];
+  const main = (await sourcePage(model)).window.document;
+  assert.match(visibleOutsideDetails({ window: { document: main } } as unknown as JSDOM), SET_ASIDE_SENTENCE);
+  assert.doesNotMatch(main.body.textContent ?? "", /quarantined|not_retriable/);
+  const alone = new JSDOM(renderToStaticMarkup(createElement(SourceTechnicalDetails, { model, now: NOW.toISOString() }))).window.document;
+  const aloneFold = alone.querySelector('[data-testid="raw-source-errors"]');
+  assert.equal(aloneFold?.querySelector("summary")?.textContent, "Items set aside", "not 'What went wrong' for a set-aside item alone");
+  assert.match(aloneFold?.textContent ?? "", /quarantined/);
+  model.latestKnownGaps = [setAside, other];
+  const both = new JSDOM(renderToStaticMarkup(createElement(SourceTechnicalDetails, { model, now: NOW.toISOString() }))).window.document;
+  const report = both.querySelector('[data-testid="raw-source-errors"]');
+  assert.equal(report?.querySelector("summary")?.textContent, "Raw report");
+  assert.match(report?.querySelector("li")?.textContent ?? "", /Code: rate_limited/);
+  assert.deepEqual(JSON.parse(report?.querySelector("pre")?.textContent ?? "null"), [other]);
+  assert.doesNotMatch(report?.textContent ?? "", /quarantined/);
+});
+
+test("a source with set-aside items and older items a retry can copy says both", async () => {
+  const model = agreementPractice("retry-partial");
+  assert.ok(model);
+  model.source.last_run = { ...model.source.last_run!, status: "succeeded", failure_reason: null, terminal_reason: null };
+  model.source.collection_report = [
+    reportEntry("messages", { detail_gap_retry: "exhausted" }),
+    reportEntry("photos", { set_aside_items: 2 }),
+  ] as never;
+  const text = visibleOutsideDetails(await sourcePage(model as never));
+  assert.match(text, /Some older .* could not be copied\./);
+  assert.match(text, /2 items could not be copied after several tries, so DataConnect set them aside\. The rest keeps syncing\./);
+});
+
+test("the set-aside line follows the open rows, not the latest run", async () => {
+  const model = buildRecoveryDemoModel(16, true);
+  const setAside = { kind: "detail_gap", reason: "quarantined", stream: "messages" };
+  // Run 1 set the item aside.
+  model.source.collection_report = [reportEntry("messages", { set_aside_items: 1 })] as never;
+  model.latestKnownGaps = [setAside];
+  assert.match(visibleOutsideDetails(await sourcePage(model)), SET_ASIDE_SENTENCE);
+  // Run 2 is clean and reports no gap, but the row is still open.
+  model.latestKnownGaps = [];
+  assert.match(visibleOutsideDetails(await sourcePage(model)), SET_ASIDE_SENTENCE);
+  // Run 3 recovers it: the row is no longer open.
+  model.source.collection_report = [reportEntry("messages", { coverage_condition: "complete" })] as never;
+  assert.doesNotMatch(visibleOutsideDetails(await sourcePage(model)), /set it aside/);
+});
+
+test("an older last-successful run reads its own gaps, not the newer run's report", async () => {
+  const model = buildRecoveryDemoModel(16, true);
+  const run = (run_id: string, known_gaps: unknown[]) => ({ run_id, status: "succeeded", failure_reason: null, terminal_reason: null, event_count: 1, started_at: "2026-11-24T10:00:00Z", finished_at: "2026-11-24T10:01:00Z", first_at: "2026-11-24T10:00:00Z", last_at: "2026-11-24T10:01:00Z", known_gaps });
+  model.source.last_run = { ...run("run_new", []), status: "failed", failure_reason: "x" } as never;
+  model.source.last_successful_run = run("run_old", [{ kind: "detail_gap", reason: "quarantined", stream: "messages" }]) as never;
+  model.source.collection_report = [] as never;
+  const { connectionRecentRunsForTest } = await import("./source-page.tsx");
+  const runs = connectionRecentRunsForTest(model.source);
+  assert.equal(runs.find((item) => item.run_id === "run_old")?.status, "succeeded_with_gaps");
 });

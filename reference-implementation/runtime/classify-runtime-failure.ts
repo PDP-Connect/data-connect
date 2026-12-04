@@ -11,7 +11,14 @@
 // Extracted from runtime/index.js: pure Error->reason mapping with no runtime
 // state, secret handling, or grant/scope enforcement.
 
-type FailureReason = "interaction_handler_invalid_response" | "connector_protocol_violation" | "runtime_error";
+/** Every reason this classifier can return. The code list is the source of truth: the sync-cause words test reads it. */
+export const RUNTIME_FAILURE_REASONS = [
+  "interaction_handler_invalid_response",
+  "connector_protocol_violation",
+  "runtime_error",
+] as const;
+
+type FailureReason = (typeof RUNTIME_FAILURE_REASONS)[number];
 
 interface RuntimeError extends Error {
   failure_reason?: string;
