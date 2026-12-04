@@ -194,3 +194,348 @@ export function pairwiseOwnerReadMap(
 	}
 	return { bindings, byHandle, byInternalId, sourceId: "*", stream: "*" };
 }
+
+/** Narrow an already validated owner map to one authenticated source. */
+export function pairwiseOwnerReadMapForSource(
+	readMap: PairwiseReadMap,
+	sourceId: string,
+): PairwiseReadMap {
+	const bindings = readMap.bindings.filter(
+		(binding) => binding.source_id === sourceId,
+	);
+	return {
+		bindings,
+		byHandle: new Map(
+			bindings.map((binding) => [binding.instance_id, binding.rs_instance]),
+		),
+		byInternalId: new Map(
+			bindings.map((binding) => [binding.rs_instance, binding.instance_id]),
+		),
+		sourceId,
+		stream: readMap.stream,
+	};
+}
+
+/** Validate selector syntax without using authenticated identity state. */
+export function parsePairwiseReadSelectorSyntax(
+	query: Readonly<Record<string, unknown>>,
+): string | null {
+	const values: string[] = [];
+	for (const key of ["instance_id", "connection_id"]) {
+		if (!Object.hasOwn(query, key)) continue;
+		const value = query[key];
+		if (typeof value !== "string" || !value.trim()) {
+			throw identityError(
+				"invalid_request",
+				"Instance selector must be supplied once as a non-empty string",
+				key,
+			);
+		}
+		values.push(value);
+	}
+	if (Object.hasOwn(query, "connector_instance_id")) {
+		throw identityError(
+			"invalid_request",
+			"Use instance_id to select a record instance",
+			"instance_id",
+		);
+	}
+	if (values.length > 1 && values.some((value) => value !== values[0])) {
+		throw identityError(
+			"invalid_request",
+			"Instance selectors must use the same public handle",
+			"instance_id",
+		);
+	}
+	return values[0] ?? null;
+}
+
+/** Parse the public selector pair. Equal aliases are accepted; duplicate or malformed values fail closed. */
+export function parsePairwiseReadSelector(
+	query: Readonly<Record<string, unknown>>,
+	readMap: PairwiseReadMap,
+): { readonly handle: string; readonly internalId: string } {
+	const handle = parsePairwiseReadSelectorSyntax(query);
+	if (handle === null) {
+		if (readMap.byHandle.size === 1) {
+			const [handle, internalId] = readMap.byHandle.entries().next().value as [
+				string,
+				string,
+			];
+			return { handle, internalId };
+		}
+		if (readMap.byHandle.size === 0) {
+			throw identityError(
+				"not_found",
+				"Instance is not available under this authorization",
+				"instance_id",
+			);
+		}
+		throw identityError(
+			"invalid_request",
+			"instance_id is required when more than one record instance is available",
+			"instance_id",
+		);
+	}
+	const internalId = readMap.byHandle.get(handle);
+	if (!internalId) {
+		if (readMap.bindings.some((binding) => binding.rs_instance === handle)) {
+			throw identityError(
+				"invalid_request",
+				"Use the public instance_id handle",
+				"instance_id",
+			);
+		}
+		throw identityError(
+			"not_found",
+			"Instance is not available under this authorization",
+			"instance_id",
+		);
+	}
+	return { handle, internalId };
+}
+
+const CLIENT_EXPANSION_REFUSAL =
+	/^(?:expand\[\]|expand_limit\[\.\.\.\]) is not supported for client-token reads in PDPP v0\.1$/;
+const MANIFEST_INVALID =
+	/^Connector manifest for [\w.:/-]{1,200} is malformed or no longer valid$/;
+
+/** Keep translated storage identifiers and backend messages out of HTTP errors. */
+export function safePairwiseDetailError(value: unknown): Error & {
+	code: string;
+	param?: string;
+} {
+	const source = value as { code?: unknown; param?: unknown } | null;
+	const code = typeof source?.code === "string" ? source.code : "";
+	const param =
+		code === "invalid_request" &&
+		typeof source?.param === "string" &&
+		/^[a-z_]{1,64}$/.test(source.param)
+			? source.param
+			: undefined;
+	const message = String((source as { message?: unknown } | null)?.message ?? "");
+	if (code === "invalid_request") {
+		// The client-token expansion refusal is fixed text that names only the parameter, and a caller
+		// needs it to learn that expansion is unavailable to its token rather than malformed.
+		const text = CLIENT_EXPANSION_REFUSAL.test(message)
+			? message
+			: "The record detail request is invalid";
+		return Object.assign(new Error(text), {
+			code,
+			...(param ? { param } : {}),
+		});
+	}
+	if (code === "connector_invalid" && MANIFEST_INVALID.test(message)) {
+		// Names only the connector key the caller read through; the owner must repair that manifest.
+		return Object.assign(new Error(message), { code });
+	}
+	// The message repeats only the field names the caller sent, then (see readable-fields.ts) the names the stream
+	// declares as readable: manifest names, never values or stored ids.
+	const unknownField = /^Unknown field: [\w.-]{1,128}(?:, [\w.-]{1,128})*\.(?: This stream's readable fields: [^\n]{1,2000})?$/.exec(message);
+	if (code === "unknown_field" && unknownField) {
+		return Object.assign(new Error(unknownField[0]), { code });
+	}
+	if (code === "stream_not_declared" || code === "invalid_expand") {
+		const message = code === "stream_not_declared"
+			? "The requested stream is not declared"
+			: "The record expansion request is invalid";
+		return Object.assign(new Error(message), { code });
+	}
+	if (code === "grant_invalid") {
+		return Object.assign(
+			new Error("Authenticated instance bindings are invalid"),
+			{
+				code,
+			},
+		);
+	}
+	if (code === "grant_stream_not_allowed") {
+		return Object.assign(new Error("The requested stream is not available"), {
+			code,
+		});
+	}
+	if (
+		code === "not_found" ||
+		code === "connection_not_found" ||
+		code === "connector_instance_not_found"
+	) {
+		return Object.assign(new Error("Record or source not found"), {
+			code: "not_found",
+		});
+	}
+	if (code === "field_not_found" || code === "field_not_granted") {
+		return Object.assign(
+			new Error("The requested record field is not available"),
+			{
+				code,
+			},
+		);
+	}
+	return Object.assign(new Error("Record detail request failed"), {
+		code: "api_error",
+	});
+}
+
+const INTERNAL_SELECTOR_KEYS = [
+	"connection_id",
+	"connector_instance_id",
+] as const;
+
+/** Project record envelopes and expanded children without changing application data. */
+export function projectPairwiseDetailRecord(
+	value: unknown,
+	readMap: PairwiseReadMap,
+	inheritedInternalId: string | null = null,
+): unknown {
+	if (!value || typeof value !== "object" || Array.isArray(value)) {
+		throw identityError("grant_invalid", "Stored record envelope is invalid");
+	}
+	const record = value as Record<string, unknown>;
+	const selectors = INTERNAL_SELECTOR_KEYS.map((key) => record[key]).filter(
+		(selector) => selector !== undefined && selector !== null,
+	);
+	if (
+		selectors.some(
+			(selector) => typeof selector !== "string" || selector !== selectors[0],
+		)
+	) {
+		throw identityError(
+			"grant_invalid",
+			"Stored record envelope has inconsistent instance identity",
+		);
+	}
+	const internalId =
+		(selectors[0] as string | undefined) ?? inheritedInternalId;
+	if (
+		!internalId ||
+		(inheritedInternalId && internalId !== inheritedInternalId)
+	) {
+		throw identityError(
+			"grant_invalid",
+			"Stored record envelope is outside its selected instance",
+		);
+	}
+	const handle = readMap.byInternalId.get(internalId);
+	if (!handle)
+		throw identityError(
+			"grant_invalid",
+			"Stored record is outside the authenticated instance set",
+		);
+	const projected: Record<string, unknown> = { ...record, instance_id: handle };
+	for (const key of INTERNAL_SELECTOR_KEYS) delete projected[key];
+	// The record's own protocol-owned parts are rebuilt from the public handle; `data` and every other field the
+	// application owns pass through as they are.
+	if (record.links !== undefined) projected.links = publicProtocolLinks(record.links, handle, internalId);
+	if (record.meta !== undefined) projected.meta = publicProtocolMeta(record.meta, internalId);
+	if (
+		record.expanded &&
+		typeof record.expanded === "object" &&
+		!Array.isArray(record.expanded)
+	) {
+		projected.expanded = Object.fromEntries(
+			Object.entries(record.expanded as Record<string, unknown>).map(
+				([name, expanded]) => {
+					if (expanded === null) return [name, null];
+					if (
+						expanded &&
+						typeof expanded === "object" &&
+						Array.isArray((expanded as Record<string, unknown>).data)
+					) {
+						const list = expanded as Record<string, unknown>;
+						// The relationship list wrapper is protocol-owned: it is rebuilt from the protocol's own
+						// fields, so nothing else a producer put on it (links, meta, a cursor) can carry a stored id.
+						return [
+							name,
+							{
+								data: (list.data as unknown[]).map((child) =>
+									projectPairwiseDetailRecord(child, readMap, internalId),
+								),
+								has_more: list.has_more === true,
+								object: "list",
+							},
+						];
+					}
+					return [
+						name,
+						projectPairwiseDetailRecord(expanded, readMap, internalId),
+					];
+				},
+			),
+		);
+	}
+	return projected;
+}
+
+/**
+ * A protocol link set rebuilt from the public handle. A link is kept only if it parses, and it is rebuilt from its
+ * path and query: the stored selectors are replaced by the handle, and the link is dropped if the stored id still
+ * appears anywhere else in it (a path segment, another query key or value).
+ */
+function publicProtocolLinks(links: unknown, handle: string, internalId: string): Record<string, string> | undefined {
+	if (!links || typeof links !== "object" || Array.isArray(links)) return undefined;
+	const rebuilt: Record<string, string> = {};
+	for (const [name, link] of Object.entries(links as Record<string, unknown>)) {
+		if (typeof link !== "string") continue;
+		try {
+			const url = new URL(link, "http://link.invalid");
+			for (const key of INTERNAL_SELECTOR_KEYS) url.searchParams.delete(key);
+			url.searchParams.delete("instance_id");
+			const safe = !holdsStoredId(decodeURIComponent(url.pathname), internalId)
+				&& !holdsStoredId(url.hash, internalId)
+				&& [...url.searchParams].every(([key, value]) => !holdsStoredId(key, internalId) && !holdsStoredId(value, internalId));
+			if (!safe) continue;
+			url.searchParams.set("instance_id", handle);
+			rebuilt[name] = link.startsWith("/") ? `${url.pathname}${url.search}` : url.toString();
+		} catch {
+			// a link that cannot be parsed cannot be proved free of a stored id: it is dropped
+		}
+	}
+	return rebuilt;
+}
+
+/** Protocol-owned metadata with the stored selector keys removed, and any value that carries the stored id dropped. */
+function publicProtocolMeta(value: unknown, internalId: string): unknown {
+	if (typeof value === "string") return holdsStoredId(value, internalId) ? undefined : value;
+	if (Array.isArray(value)) return value.map((item) => publicProtocolMeta(item, internalId)).filter((item) => item !== undefined);
+	if (value && typeof value === "object") {
+		return Object.fromEntries(
+			Object.entries(value as Record<string, unknown>)
+				.filter(([key]) => !(INTERNAL_SELECTOR_KEYS as readonly string[]).includes(key) && !holdsStoredId(key, internalId))
+				.map(([key, item]) => [key, publicProtocolMeta(item, internalId)])
+				.filter(([, item]) => item !== undefined),
+		);
+	}
+	return value;
+}
+
+function holdsStoredId(text: string, internalId: string): boolean {
+	return text.includes(internalId);
+}
+
+export function clientGrantForPairwiseDetail(
+	grant: Record<string, unknown>,
+	streamName: string,
+	internalId: string,
+): Record<string, unknown> {
+	const streams = grant.streams;
+	if (!Array.isArray(streams))
+		throw identityError(
+			"grant_invalid",
+			"Authenticated grant streams are invalid",
+		);
+	return {
+		...grant,
+		streams: streams.map((stream) => {
+			if (
+				!stream ||
+				typeof stream !== "object" ||
+				(stream as Record<string, unknown>).name !== streamName
+			)
+				return stream;
+			return {
+				...(stream as Record<string, unknown>),
+				instance_ids: [internalId],
+			};
+		}),
+	};
+}

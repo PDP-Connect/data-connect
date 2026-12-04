@@ -62,7 +62,7 @@ const READ_QUERY_KEYS = {
     "before_chars",
     "after_chars",
   ]),
-  record: new Set([...SOURCE_QUERY_KEYS, "fields", "expand", "expand_limit"]),
+  record: new Set([...SOURCE_QUERY_KEYS, "instance_id", "fields", "expand", "expand_limit"]),
   records: new Set(RECORD_QUERY_KEYS),
   schema: new Set([...SOURCE_QUERY_KEYS, "view", "detail", "stream"]),
   stream: new Set(SOURCE_QUERY_KEYS),

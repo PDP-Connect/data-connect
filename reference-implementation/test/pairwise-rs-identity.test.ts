@@ -3,27 +3,42 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { pairwiseClientReadMap, pairwiseOwnerReadMap } from "../server/pairwise-rs-identity.ts";
+import {
+	pairwiseClientReadMap,
+	pairwiseOwnerReadMap,
+	parsePairwiseReadSelector,
+	projectPairwiseDetailRecord,
+	safePairwiseDetailError,
+} from "../server/pairwise-rs-identity.ts";
 
-test("an owner map holds one handle per stored instance and refuses a binding with a stream", () => {
-	const map = pairwiseOwnerReadMap({
-		pdpp_instance_bindings: [
-			{ instance_id: "public-a", rs_instance: "cin_a", source_id: "source-a" },
-			{ instance_id: "public-b", rs_instance: "cin_b", source_id: "source-a" },
-		],
+const ownerBindings = [
+	{ instance_id: "public-a", rs_instance: "cin_a", source_id: "source-a" },
+	{ instance_id: "public-b", rs_instance: "cin_b", source_id: "source-a" },
+];
+
+test("pairwise detail selector accepts equal aliases and rejects duplicates, conflicts, and raw IDs", () => {
+	const ownerMap = pairwiseOwnerReadMap({
+		pdpp_instance_bindings: ownerBindings,
 	});
-	assert.equal(map.byInternalId.get("cin_a"), "public-a");
-	assert.equal(map.byHandle.get("public-b"), "cin_b");
-	assert.throws(() =>
-		pairwiseOwnerReadMap({
-			pdpp_instance_bindings: [
-				{ instance_id: "public-a", rs_instance: "cin_a", source_id: "source-a", stream: "items" },
-			],
-		}),
+	assert.deepEqual(
+		parsePairwiseReadSelector(
+			{ instance_id: "public-a", connection_id: "public-a" },
+			ownerMap,
+		),
+		{ handle: "public-a", internalId: "cin_a" },
 	);
+	for (const query of [
+		{ instance_id: ["public-a", "public-a"] },
+		{ instance_id: "public-a", connection_id: "public-b" },
+		{ instance_id: "" },
+		{ instance_id: "cin_a" },
+	]) {
+		assert.throws(() => parsePairwiseReadSelector(query, ownerMap));
+	}
+	assert.throws(() => parsePairwiseReadSelector({}, ownerMap));
 });
 
-test("client read map rejects a binding whose source is not the grant's, even for an instance nobody selected", () => {
+test("client detail map rejects an invalid unselected binding before narrowing", () => {
 	const token = {
 		client_id: "client-a",
 		subject_id: "owner-a",
@@ -47,6 +62,25 @@ test("client read map rejects a binding whose source is not the grant's, even fo
 		],
 	};
 	assert.throws(() => pairwiseClientReadMap(token, "source-a", "items"));
+});
+
+test("record detail errors keep two fixed, caller-actionable messages and hide every other backend text", () => {
+	const refusal = "expand[] is not supported for client-token reads in PDPP v0.1";
+	const expansion = safePairwiseDetailError({ code: "invalid_request", message: refusal, param: "expand" });
+	assert.equal(expansion.message, refusal);
+	assert.equal(expansion.param, "expand");
+
+	const manifest = "Connector manifest for spotify is malformed or no longer valid";
+	assert.equal(safePairwiseDetailError({ code: "connector_invalid", message: manifest }).message, manifest);
+
+	// The same codes with text that is not the fixed wording stay generic.
+	assert.equal(
+		safePairwiseDetailError({ code: "invalid_request", message: "expand[] is not supported for cin_secret" }).message,
+		"The record detail request is invalid",
+	);
+	const other = safePairwiseDetailError({ code: "connector_invalid", message: "Instance cin_other is broken" });
+	assert.equal(other.message, "Record detail request failed");
+	assert.equal(other.code, "api_error");
 });
 
 // The handle is per app, subject, instance and source, not per grant: it is unlinkable across apps, and two
@@ -74,3 +108,116 @@ test("two overlapping grants of one app with different scope give the same handl
 	assert.equal(narrow.byInternalId.has("cin_b"), false);
 });
 
+test("a handle for an instance the current grant lacks is refused", () => {
+	const narrow = pairwiseClientReadMap(clientToken(["cin_a"], ["a"]), "source-a", "items");
+	assert.throws(() => parsePairwiseReadSelector({ instance_id: "public-b" }, narrow));
+	// The same handle is accepted by the grant that does hold the instance.
+	const wide = pairwiseClientReadMap(clientToken(["cin_a", "cin_b"], ["a", "b"]), "source-a", "items");
+	assert.deepEqual(parsePairwiseReadSelector({ instance_id: "public-b" }, wide), {
+		handle: "public-b",
+		internalId: "cin_b",
+	});
+});
+
+// The protocol-owned parts of a detail answer (the instance id, links, meta and the relationship list wrappers) are
+// rebuilt from the public handle; the application's own data passes through untouched, even where it happens to
+// contain text that looks like a stored id.
+test("a record with nested relationships carries no stored id in any protocol-owned part", () => {
+	const readMap = pairwiseOwnerReadMap({ pdpp_instance_bindings: ownerBindings });
+	const child = (key: string) => ({
+		connection_id: "cin_a",
+		connector_instance_id: "cin_a",
+		data: { note: "see cin_a in the text", id: key },
+		id: key,
+		links: { self: `/v1/streams/comments/records/${key}?connection_id=cin_a`, parent: "/v1/x?connector_instance_id=cin_a&k=1" },
+		meta: { connection_id: "cin_a", count: { kind: "none" }, nested: { connector_instance_id: "cin_a" }, warnings: [] },
+		object: "record",
+	});
+	const record = {
+		connection_id: "cin_a",
+		connector_instance_id: "cin_a",
+		data: { title: "kept cin_a verbatim" },
+		expanded: {
+			author: child("author-1"),
+			comments: {
+				connection_id: "cin_a",
+				data: [child("c-1"), child("c-2")],
+				has_more: false,
+				links: { next: "/v1/streams/comments/records?connection_id=cin_a&cursor=x", self: "/v1/y?connection_id=cin_a" },
+				meta: { connector_instance_id: "cin_a", count: { kind: "none" } },
+				next_cursor: "cursor-for-cin_a",
+				object: "list",
+			},
+		},
+		id: "p-1",
+		links: { related: "/v1/streams/p/records/p-1?connection_id=cin_a" },
+		meta: { connection_id: "cin_a", warnings: [] },
+		object: "record",
+	};
+	const projected = projectPairwiseDetailRecord(record, readMap) as Record<string, unknown>;
+
+	const protocolOwned = (value: unknown): unknown[] => {
+		const out: unknown[] = [];
+		const walkRecord = (node: unknown) => {
+			if (!node || typeof node !== "object" || Array.isArray(node)) return;
+			const rec = node as Record<string, unknown>;
+			out.push(rec.instance_id, rec.connection_id, rec.connector_instance_id, rec.links, rec.meta);
+			for (const wrapper of Object.values((rec.expanded as Record<string, unknown>) ?? {})) {
+				const list = wrapper as Record<string, unknown> | null;
+				if (list && Array.isArray(list.data)) {
+					out.push(Object.fromEntries(Object.entries(list).filter(([key]) => key !== "data")));
+					list.data.forEach(walkRecord);
+				} else {
+					walkRecord(list);
+				}
+			}
+		};
+		walkRecord(value);
+		return out;
+	};
+	assert.doesNotMatch(JSON.stringify(protocolOwned(projected)), /cin_a/, "no stored id in a protocol-owned part");
+	assert.equal(projected.instance_id, "public-a");
+
+	const data = (projected.data as Record<string, unknown>).title;
+	assert.equal(data, "kept cin_a verbatim", "the application's own data is untouched");
+	const comments = (projected.expanded as Record<string, { data: Record<string, unknown>[] }>).comments;
+	assert.equal((comments?.data[0]?.data as Record<string, unknown>).note, "see cin_a in the text");
+	assert.deepEqual(comments?.data.map((c) => c.id), ["c-1", "c-2"]);
+	assert.deepEqual(
+		Object.keys(comments ?? {}).sort(),
+		["data", "has_more", "object"],
+		"the list wrapper is rebuilt from the protocol's own fields"
+	);
+	assert.match(String(((comments?.data[0]?.links as Record<string, string>) ?? {}).self), /instance_id=public-a/);
+});
+
+// A stored id can sit where no selector key names it: in a link's path or another query value, or in a metadata
+// value. Protocol-owned parts are validated by value, so none of those survives; the application's data does.
+test("a stored id outside the named selector keys, in a protocol-owned part, does not reach the answer", () => {
+	const readMap = pairwiseOwnerReadMap({ pdpp_instance_bindings: ownerBindings });
+	const record = {
+		connection_id: "cin_a",
+		data: { text: "cin_a stays in application data" },
+		id: "p-1",
+		links: {
+			in_path: "/v1/streams/p/records/p-1/instances/cin_a",
+			in_query: "/v1/streams/p/records?cursor=after-cin_a&k=1",
+			in_other_key: "/v1/streams/p/records?scope_cin_a=1",
+			in_encoded_path: "/v1/streams/p/records/cin%5Fa",
+			kept: "/v1/streams/p/records/p-1?k=1",
+		},
+		meta: {
+			count: { kind: "none" },
+			note: "owned by cin_a",
+			origin: { label: "cin_a/main", ok: true },
+			warnings: ["fine", "see cin_a"],
+		},
+		object: "record",
+	};
+	const projected = projectPairwiseDetailRecord(record, readMap) as Record<string, unknown>;
+	assert.doesNotMatch(JSON.stringify({ links: projected.links, meta: projected.meta }), /cin_a|cin%5Fa/);
+	assert.deepEqual(Object.keys(projected.links as object), ["kept"]);
+	assert.match((projected.links as Record<string, string>).kept ?? "", /k=1&instance_id=public-a$/);
+	assert.deepEqual(projected.meta, { count: { kind: "none" }, origin: { ok: true }, warnings: ["fine"] });
+	assert.equal((projected.data as Record<string, unknown>).text, "cin_a stays in application data");
+});

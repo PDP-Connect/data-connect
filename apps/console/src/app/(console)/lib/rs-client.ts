@@ -61,6 +61,7 @@ export interface StreamRecord {
   display_name?: string;
   emitted_at: string;
   id: string;
+  instance_id?: string;
   object: "record";
   expanded?: Record<string, StreamRecord | { data: StreamRecord[]; has_more: boolean; total?: number } | null>;
   /**
@@ -490,11 +491,19 @@ export async function getRecord(
   recordId: string,
   opts: ConnectionReadOptions & { expand?: string[] } = {}
 ): Promise<StreamRecord> {
+  const connectionId = opts.connectionId ?? opts.connectorInstanceId;
+  const connections = connectionId
+    ? (await authedFetch("/v1/owner/connections", { connector_id: connectorId })) as {
+        data: Array<{ connection_id: string; instance_id?: string }>;
+      }
+    : null;
+  const handle = connections?.data.find((connection) => connection.connection_id === connectionId)?.instance_id;
   const body = (await authedFetch(`/v1/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(recordId)}`, {
     "expand[]": opts.expand,
-    connection_id: opts.connectionId,
     connector_id: connectorId,
-    connector_instance_id: opts.connectionId ? undefined : opts.connectorInstanceId,
+    ...(handle
+      ? { instance_id: handle }
+      : { connection_id: opts.connectionId, connector_instance_id: opts.connectionId ? undefined : opts.connectorInstanceId }),
   })) as StreamRecord;
   return {
     ...body,

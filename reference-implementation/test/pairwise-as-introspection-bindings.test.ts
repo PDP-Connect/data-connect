@@ -6,12 +6,11 @@
  * `pdpp_instance_bindings` (spec-core, introspection response). These tests run
  * the real AS and RS with real tokens:
  *
- *   - the RS caller receives one binding per approved stream and instance, and the
- *     resource-side checkers accept exactly what the AS produced;
+ *   - the RS caller receives one binding per approved stream and instance, and an
+ *     app reads a record through the handle the AS issued, never the stored id;
  *   - no client-facing AS response contains the member;
- *   - a grant and token made before pairwise identity state existed is introspected
- *     with bindings after the next boot, with no re-consent;
- *   - record reads are unchanged: the stored instance id still selects the record.
+ *   - a grant and token made before pairwise identity state existed still read
+ *     after the next boot, with no re-consent.
  */
 
 import assert from "node:assert/strict";
@@ -23,7 +22,6 @@ import { configureNativeManifest, registerConnector } from "../server/auth.ts";
 import { closeDb, getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { closePostgresStorage, isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
-import { pairwiseClientReadMap, pairwiseOwnerReadMap } from "../server/pairwise-rs-identity.ts";
 import { ingestRecord } from "../server/records.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
@@ -287,12 +285,6 @@ async function authorityRows(): Promise<number> {
     : (getDb().prepare(sql).get<{ n: number }>()?.n ?? 0);
 }
 
-/** What the resource side holds for a token: the wire grant is the introspection's one authorization detail. */
-function readToken(wire: JsonObject) {
-  const [detail] = wire.authorization_details ?? [];
-  return { ...wire, grant: { source: detail?.source, streams: detail?.streams } };
-}
-
 function bindingsOf(response: { body: JsonObject; text: string }): JsonObject[] {
   assert.ok(Array.isArray(response.body.pdpp_instance_bindings), response.text);
   return response.body.pdpp_instance_bindings;
@@ -321,6 +313,7 @@ async function realAsBindings(databaseUrl: string | undefined) {
       );
       assert.match(String(binding?.instance_id), /^inst_v1_/);
       assert.notEqual(binding?.instance_id, ctx.instanceId);
+
       // The instance was created after boot, so this introspection recorded its authority: the transition repair
       // in `repairAuthorityForGrant`. When creating an instance records it, this becomes `0`.
       assert.equal(await authorityRows(), 1, "introspection recorded authority for an instance created after boot");
@@ -332,18 +325,18 @@ async function realAsBindings(databaseUrl: string | undefined) {
       assert.equal(ownerBinding?.rs_instance, ctx.instanceId);
       assert.notEqual(ownerBinding?.instance_id, binding?.instance_id, "client and owner sectors differ");
 
-      // The resource-side checkers accept exactly what the AS produced, and map each stored id to its handle.
-      const clientMap = pairwiseClientReadMap(readToken(clientInfo.body), ctx.sourceId, "notes");
-      assert.equal(clientMap.byInternalId.get(ctx.instanceId), binding?.instance_id);
-      const ownerMap = pairwiseOwnerReadMap(ownerInfo.body);
-      assert.equal(ownerMap.byInternalId.get(ctx.instanceId), ownerBinding?.instance_id);
-
-      // Record reads are unchanged by the producer: the stored instance id still selects the record.
-      for (const token of [clientToken, owner]) {
-        const read = await detail(first.rsUrl, token, `?connection_id=${ctx.instanceId}&connector_id=${ctx.connectorKey}`);
+      // Both real tokens read one record through the handle the AS issued for them.
+      for (const [token, handle] of [
+        [clientToken, binding?.instance_id],
+        [owner, ownerBinding?.instance_id],
+      ] as const) {
+        const read = await detail(first.rsUrl, token, `?instance_id=${handle}&connector_id=${ctx.connectorKey}`);
         assert.equal(read.status, 200, read.text);
-        assert.equal(read.body.id ?? read.body.data?.id, "n1");
+        assert.equal(read.body.instance_id, handle);
+        assert.ok(!read.text.includes(ctx.instanceId), "the RS response exposed the stored instance id");
       }
+      const raw = await detail(first.rsUrl, clientToken, `?instance_id=${ctx.instanceId}`);
+      assert.notEqual(raw.status, 200, "the stored instance id is not a handle");
 
       // The state of a database from before pairwise identity had a producer.
       await forgetPairwiseState();
@@ -363,9 +356,9 @@ async function realAsBindings(databaseUrl: string | undefined) {
       const info = await introspect(second.asUrl, clientToken);
       assert.equal(info.body.active, true, info.text);
       const [binding] = bindingsOf(info);
-      assert.equal(pairwiseClientReadMap(readToken(info.body), ctx.sourceId, "notes").byInternalId.get(ctx.instanceId), binding?.instance_id);
-      const read = await detail(second.rsUrl, clientToken, `?connection_id=${ctx.instanceId}`);
+      const read = await detail(second.rsUrl, clientToken, `?instance_id=${binding?.instance_id}`);
       assert.equal(read.status, 200, read.text);
+      assert.equal(read.body.instance_id, binding?.instance_id);
 
       // No client-facing AS response carries the member.
       const wrongCaller = await introspect(second.asUrl, clientToken, {
@@ -386,11 +379,11 @@ async function realAsBindings(databaseUrl: string | undefined) {
   });
 }
 
-test("real AS and RS: bindings reach the RS caller only, the checkers accept them, and an earlier grant gets bindings after the next boot on SQLite", () =>
+test("real AS and RS: bindings reach the RS caller only, handles read records, and an earlier grant reads after the next boot on SQLite", () =>
   realAsBindings(undefined));
 
 test(
-  "real AS and RS: bindings reach the RS caller only, the checkers accept them, and an earlier grant gets bindings after the next boot on PostgreSQL",
+  "real AS and RS: bindings reach the RS caller only, handles read records, and an earlier grant reads after the next boot on PostgreSQL",
   {
     skip: POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL is required",
   },
