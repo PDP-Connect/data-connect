@@ -4625,7 +4625,6 @@ export function buildAsApp(opts: ServerOpts = {}) {
       : SUPPORTED_COLLECTOR_PROTOCOL_VERSIONS;
   const controller = opts.controller || null;
   const consentStore = createConsentStore();
-  const ownerDeviceAuthStore = createOwnerDeviceAuthStore() as unknown as OwnerDeviceAuthStore;
   const deviceExporterStore = opts.deviceExporterStore || createDeviceExporterStore();
   const webPushStore = opts.webPushSubscriptionStore || createWebPushSubscriptionStore();
   const webPushConfig = opts.webPushConfig || resolveWebPushConfig();
@@ -4671,6 +4670,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
     // Created on first use under PDPP_DATA_DIR, so a server that never pairs a desktop writes nothing.
     instanceIdentity: createInstanceIdentityProvider(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data")),
   });
+  const tokenIntrospectionOptions = { requireConsoleOwnerSessionBinding: ownerAuth.enabled };
+  const ownerDeviceAuthStore = createOwnerDeviceAuthStore(tokenIntrospectionOptions) as unknown as OwnerDeviceAuthStore;
   app.use((..._args: never[]) => {
     const [req, res, next] = _args as unknown as [ReqLike, ResLike, () => void];
     (res as ResLike).setHeader("Request-Id", (req as ReqLike).get("Request-Id") || generateSpineId("req"));
@@ -5288,7 +5289,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
   mountAsIntrospect(app, {
     authenticateCaller: (authorization) =>
       authenticateIntrospectionCaller(authorization, introspectionCallerCredentials),
-    introspect: async (token) => projectSourceIntrospectionWireContext(await introspect(token)),
+    introspect: async (token) =>
+      projectSourceIntrospectionWireContext(await introspect(token, tokenIntrospectionOptions)),
     pdppError,
     resolveAudience: () => {
       const trustedBase = trustedResourceBase();
@@ -6983,7 +6985,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     }),
     ensureRequestId,
     handleError,
-    introspect,
+    introspect: (token: string) => introspect(token, tokenIntrospectionOptions),
     logger: opts.logger,
     pdppError,
     revokeGrant,
@@ -8533,10 +8535,20 @@ export async function startServer(
   // which only reports `postgres` once `initPostgresStorage` has run; seeding
   // before this point would persist pre-registered clients to SQLite even in
   // Postgres mode.
+  const testOnlyExpectedPostgresSchemaVersion =
+    storageBackend.backend === "postgres" &&
+    process.env.PDPP_TEST_POSTGRES_URL &&
+    process.env.PDPP_TEST_POSTGRES_TEMPLATE_IDENTITY &&
+    process.env.PDPP_TEST_POSTGRES_PREBOOTSTRAPPED_SCHEMA_VERSION
+      ? process.env.PDPP_TEST_POSTGRES_PREBOOTSTRAPPED_SCHEMA_VERSION
+      : undefined;
   await initPostgresStorage(storageBackend as unknown as Parameters<typeof initPostgresStorage>[0], {
     ...(opts.postgresBootstrapLockTimeoutMs === undefined
       ? {}
       : { bootstrapLockTimeoutMs: opts.postgresBootstrapLockTimeoutMs }),
+    ...(testOnlyExpectedPostgresSchemaVersion === undefined
+      ? {}
+      : { testOnlyExpectedSchemaVersion: testOnlyExpectedPostgresSchemaVersion }),
     ...(opts.testOnlyAlreadyAdmittedPostgresChildAttachment === undefined
       ? {}
       : { testOnlyAlreadyAdmittedChildAttachment: opts.testOnlyAlreadyAdmittedPostgresChildAttachment }),

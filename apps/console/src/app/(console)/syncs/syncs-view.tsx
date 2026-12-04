@@ -11,6 +11,7 @@
  * connection is never told to "log in again".
  */
 
+import { scheduleReasonSentence } from "./schedule-reason.ts";
 import { navTrail } from "../components/navigation-trail.ts";
 import { recentSyncsHref, type RecentSyncsFilterOption, RecentSyncsFilterPopover } from "./history-source-filter.tsx";
 export { recentSyncsFilterHref } from "./history-source-filter.tsx";
@@ -139,7 +140,7 @@ function FailureCardPanel({ card, connectorIcons }: { card: FailureCard; connect
         <p className="rr-fix__expl">{summary.prose}</p>
         {summary.cta === "wait" && summary.nextAttemptAt ? (
           <p className="rr-fix__meta">
-            Next automatic attempt <IcTimestamp mode="relative" value={summary.nextAttemptAt} />.
+            Tries again <IcTimestamp mode="relative" value={summary.nextAttemptAt} /> · <IcTimestamp mode="absolute" value={summary.nextAttemptAt} />
           </p>
         ) : null}
         {summary.lastSuccessAt ? (
@@ -286,7 +287,7 @@ function DuplicateSyncGroupPanel({ group, connectorIcons }: { group: DuplicateSy
               group.advisoryCount === 1 ? "source has" : "sources have"
             } the same advisory.`
           : ""}{" "}
-        Open Sources to label, retry, or revoke each concrete source.
+        Open Sources to label, try again or remove access for each source.
       </p>
       <Link
         className="rr-link rr-sync-duplicates__link"
@@ -624,7 +625,7 @@ function SyncGroupSchedule({
     <div className="rr-sync-group__schedule">
       <span className="rr-sync-group__cadence">{cadence}</span>
       <span className="rr-sync-group__next">next {nextAt ? <IcTimestamp mode="relative" value={nextAt} /> : next}</span>
-      {scheduleReason ? <span className="rr-sync-group__next">not scheduled: {scheduleReason}</span> : null}
+      {scheduleReason ? <span className="rr-sync-group__next">{scheduleReasonSentence(scheduleReason)} Code: <code>{scheduleReason}</code></span> : null}
     </div>
   );
 }
@@ -704,7 +705,7 @@ export function SyncsView({
   seeded?: boolean;
 }) {
   return (
-    <TechnicalPage intro={seeded ? "Sample data. Ids and logs for whoever is helping you with a problem." : "Ids and logs for whoever is helping you with a problem."} title={title} trail={navTrail("/syncs", { label: "Technical details" })}>
+    <TechnicalPage intro={seeded ? "Sample data. Details for someone helping you with a problem." : "Details for someone helping you with a problem."} title={title} trail={navTrail("/syncs", { label: "Technical details" })}>
 
       <RecentSyncsSection
         connectorIcons={connectorIcons}

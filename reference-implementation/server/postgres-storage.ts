@@ -35,22 +35,28 @@ import {
 } from "./connector-instance-write-coordinator.ts";
 import { canonicalConnectorKey } from "./connector-key.ts";
 import {
+  computePostgresBootstrapSchemaFingerprint,
+  POSTGRES_TEST_TEMPLATE_INITIAL_SCHEMA_GENERATION,
+  type PostgresCatalogQueryable,
+  readPostgresTemplateCloneState,
+} from "./postgres-bootstrap-fingerprint.ts";
+import {
   advancePostgresMigrationCursor,
   blockPostgresMigration,
   claimPostgresMigration,
   completePostgresMigration,
   ensurePostgresMigrationLedger,
   LOCAL_DEVICE_CANONICALIZATION_MIGRATION_ID,
-  readPostgresMigrationLedgerRow,
   RUN_HISTORY_DEVICE_RUN_PROVENANCE_MIGRATION_ID,
+  readPostgresMigrationLedgerRow,
 } from "./postgres-migration-ledger.ts";
-import { rewriteRetiredSourceFieldActivation, rewriteRetiredSourceFieldManifest } from "./retired-source-field-migration.ts";
 import {
   assertTestDatabase,
   claimAlreadyAdmittedTestDatabaseChildAttachment,
   testDatabaseGuardActive,
 } from "./postgres-test-database-guard.ts";
 import { RECORD_REJECTION_GENERATION, recordRejectionReplayKey } from "./record-rejection-replay-key.ts";
+import { rewriteRetiredSourceFieldActivation, rewriteRetiredSourceFieldManifest } from "./retired-source-field-migration.ts";
 import { PRE_UPGRADE_SCHEDULE_GENERATION, QUEUED_LEASE_STATUSES_SQL } from "./schedule-generation.ts";
 import { bumpStorageGeneration, currentStorageGeneration, isCurrentStorageGeneration } from "./storage-generation.ts";
 
@@ -466,6 +472,15 @@ export const SPINE_HOME_READ_INDEXES = [
 ] as const satisfies readonly ReadPathIndex[];
 
 const READ_PATH_INDEXES: readonly ReadPathIndex[] = [...RUN_HISTORY_INSTANCE_INDEXES, ...SPINE_HOME_READ_INDEXES];
+const POSTGRES_BOOTSTRAP_FINGERPRINT_OPTIONS = {
+  ignoredIndexNames: [...READ_PATH_INDEXES.map((index) => index.name), SEMANTIC_HNSW_INDEX_NAME],
+  ignoredIndexLikePatterns: [`${SEMANTIC_HOT_HNSW_INDEX_PREFIX}%`],
+};
+
+/** Fingerprint the schema bootstrap owns, excluding indexes built by later maintenance jobs. */
+export async function computePostgresBootstrapSchemaVersion(queryable: PostgresCatalogQueryable): Promise<string> {
+  return computePostgresBootstrapSchemaFingerprint(queryable, POSTGRES_BOOTSTRAP_FINGERPRINT_OPTIONS);
+}
 
 const POSTGRES_SEMANTIC_HNSW_BUILD_TIMEOUT_ENV = "PDPP_PG_SEMANTIC_HNSW_BUILD_TIMEOUT_MS";
 const POSTGRES_SEMANTIC_HNSW_BUILD_DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
@@ -1724,6 +1739,29 @@ export async function initExistingPostgresRepairStorage(
   }
 }
 
+// A verified test-template clone already ran bootstrap against these exact
+// migrations. Re-read the live extension/column capabilities that bootstrap
+// normally records so request routing uses the same backend choices.
+async function initializePostgresRuntimeCapabilitiesFromCurrentSchema(client: PoolClient): Promise<void> {
+  lexicalPgSearchAvailability = (await detectPgSearchExtension(client)) ? "available" : "unavailable";
+
+  if (!(await hasPgvectorExtension(client))) {
+    semanticEmbeddingColumnMode = "jsonb";
+    semanticIterativeScanSupported = false;
+    return;
+  }
+
+  const embeddingType = await postgresColumnUdtName(client, "semantic_search_blob", "embedding");
+  if (embeddingType !== "vector") {
+    semanticEmbeddingColumnMode = "jsonb";
+    semanticIterativeScanSupported = false;
+    return;
+  }
+
+  semanticEmbeddingColumnMode = "vector";
+  semanticIterativeScanSupported = await detectSemanticIterativeScanSupport(client);
+}
+
 export async function initPostgresStorage(
   config: StorageConfig | null | undefined,
   {
@@ -1732,7 +1770,13 @@ export async function initPostgresStorage(
     },
     bootstrapLockTimeoutMs,
     testOnlyAlreadyAdmittedChildAttachment,
-  }: { log?: StorageLog; bootstrapLockTimeoutMs?: number; testOnlyAlreadyAdmittedChildAttachment?: string } = {}
+    testOnlyExpectedSchemaVersion,
+  }: {
+    log?: StorageLog;
+    bootstrapLockTimeoutMs?: number;
+    testOnlyAlreadyAdmittedChildAttachment?: string;
+    testOnlyExpectedSchemaVersion?: string;
+  } = {}
 ) {
   if (config?.backend !== "postgres") {
     activeBackend = "sqlite";
@@ -1756,6 +1800,24 @@ export async function initPostgresStorage(
     }
   }
 
+  let testOnlyExpectedTemplateSchemaVersion: string | null = null;
+  if (testOnlyExpectedSchemaVersion !== undefined) {
+    const databaseName = decodeURIComponent(new URL(config.databaseUrl).pathname.slice(1));
+    const expectedVersion = process.env.PDPP_TEST_POSTGRES_PREBOOTSTRAPPED_SCHEMA_VERSION;
+    const identity = process.env.PDPP_TEST_POSTGRES_TEMPLATE_IDENTITY;
+    if (
+      testDatabaseGuardActive() &&
+      /^[a-f0-9]{64}$/.test(identity ?? "") &&
+      /^[a-f0-9]{64}$/.test(expectedVersion ?? "") &&
+      expectedVersion === testOnlyExpectedSchemaVersion &&
+      process.env.PDPP_TEST_POSTGRES_PREBOOTSTRAPPED_DB_NAME === databaseName
+    ) {
+      testOnlyExpectedTemplateSchemaVersion = expectedVersion;
+    } else {
+      log("test-only PostgreSQL template check is not eligible; running full schema bootstrap");
+    }
+  }
+
   if (pool) {
     await closePostgresStorage();
   }
@@ -1773,7 +1835,54 @@ export async function initPostgresStorage(
   // never touch this new one.
   bumpStorageGeneration();
 
-  await bootstrapPostgresSchema({ log, ...(bootstrapLockTimeoutMs === undefined ? {} : { bootstrapLockTimeoutMs }) });
+  let skippedBootstrap = false;
+  if (testOnlyExpectedTemplateSchemaVersion !== null) {
+    try {
+      const state = await readPostgresTemplateCloneState(getPostgresPool());
+      const identity = process.env.PDPP_TEST_POSTGRES_TEMPLATE_IDENTITY;
+      if (
+        state?.schema_version === testOnlyExpectedTemplateSchemaVersion &&
+        state.template_identity_digest === identity &&
+        state.schema_generation === POSTGRES_TEST_TEMPLATE_INITIAL_SCHEMA_GENERATION &&
+        state.schema_ddl_tracker_active &&
+        state.schema_ddl_tracker_unchanged &&
+        state.schema_ddl_function_unchanged &&
+        state.migration_ledger_tracker_active &&
+        state.migration_ledger_tracker_unchanged &&
+        state.migration_ledger_function_unchanged
+      ) {
+        const client = await getPostgresPool().connect();
+        try {
+          await initializePostgresRuntimeCapabilitiesFromCurrentSchema(client);
+        } finally {
+          client.release();
+        }
+        skippedBootstrap = true;
+        log("test-only PostgreSQL template schema matched; skipped schema bootstrap");
+      } else {
+        log(
+          `test-only PostgreSQL template schema generation changed or was unverified; running full schema bootstrap ${JSON.stringify(
+            {
+              schemaVersionMatched: state?.schema_version === testOnlyExpectedTemplateSchemaVersion,
+              identityMatched: state?.template_identity_digest === identity,
+              schemaGeneration: state?.schema_generation ?? null,
+              ddlTrackerActive: state?.schema_ddl_tracker_active ?? false,
+              ddlTrackerUnchanged: state?.schema_ddl_tracker_unchanged ?? false,
+              ddlFunctionUnchanged: state?.schema_ddl_function_unchanged ?? false,
+              migrationLedgerTrackerActive: state?.migration_ledger_tracker_active ?? false,
+              migrationLedgerTrackerUnchanged: state?.migration_ledger_tracker_unchanged ?? false,
+              migrationLedgerFunctionUnchanged: state?.migration_ledger_function_unchanged ?? false,
+            }
+          )}`
+        );
+      }
+    } catch (error) {
+      log(`test-only PostgreSQL template schema could not be verified; running full schema bootstrap: ${String(error)}`);
+    }
+  }
+  if (!skippedBootstrap) {
+    await bootstrapPostgresSchema({ log, ...(bootstrapLockTimeoutMs === undefined ? {} : { bootstrapLockTimeoutMs }) });
+  }
   return pool;
 }
 
@@ -2554,6 +2663,7 @@ async function bootstrapPostgresSchemaOnce({
         grant_id TEXT,
         package_id TEXT,
         refresh_family_id TEXT,
+        owner_session_id_hash TEXT,
         subject_id TEXT NOT NULL,
         client_id TEXT,
         token_kind TEXT NOT NULL,
@@ -2718,6 +2828,11 @@ async function bootstrapPostgresSchemaOnce({
         ADD COLUMN IF NOT EXISTS package_id TEXT;
       ALTER TABLE tokens
         ADD COLUMN IF NOT EXISTS refresh_family_id TEXT;
+      -- Preserve unbound Console bearers for local-open mode; authenticated
+      -- introspection rejects this credential family without a session.
+      ALTER TABLE tokens ADD COLUMN IF NOT EXISTS owner_session_id_hash TEXT;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_pg_tokens_live_owner_session
+        ON tokens(owner_session_id_hash) WHERE owner_session_id_hash IS NOT NULL AND revoked = FALSE;
       ALTER TABLE oauth_authorization_codes
         ADD COLUMN IF NOT EXISTS package_id TEXT;
       ALTER TABLE oauth_refresh_tokens

@@ -46,7 +46,7 @@ const FIRST_SAVED_ENDPOINT_PATTERN = /subscriptions\[0\]\?\.endpoint/;
 const DIAGNOSTICS_TOGGLE_SHOW_PATTERN = /Show diagnostics/;
 const DIAGNOSTICS_TOGGLE_HIDE_PATTERN = /Hide diagnostics/;
 const DIAGNOSTICS_ARIA_LABEL_PATTERN = /aria-label="Web Push diagnostics"/;
-const DIAGNOSTICS_PWA_INSTALL_PATTERN = /installing the PWA alone does not subscribe/;
+const DIAGNOSTICS_PWA_INSTALL_PATTERN = /Installing the app alone does not set it up/;
 const DIAGNOSTICS_PER_DEVICE_ENABLE_PATTERN = /Each phone, tablet, and browser profile must be enabled separately/;
 const DIAGNOSTICS_SETUP_STEP_DEVICE_PATTERN = /Open the right device/;
 const DIAGNOSTICS_SETUP_STEP_PERMISSION_PATTERN = /Allow notifications/;
@@ -54,8 +54,8 @@ const DIAGNOSTICS_SETUP_STEP_SUBSCRIBE_PATTERN = /Subscribe this device/;
 const DIAGNOSTICS_SETUP_STEP_TEST_PATTERN = /Send a test/;
 const DIAGNOSTICS_INSTALL_DISTINCT_FROM_SUBSCRIBE_PATTERN = /A PWA install is not enough/;
 const DIAGNOSTICS_DEVICE_SUBSCRIBED_PATTERN = /This device is subscribed/;
-const DIAGNOSTICS_SERVER_UNRECOGNIZED_PATTERN = /server does not list it/;
-const DIAGNOSTICS_DEVICE_DISPLAY_CONFIRMATION_PATTERN = /Only the device can confirm whether it displayed/;
+const DIAGNOSTICS_SERVER_UNRECOGNIZED_PATTERN = /server does not know it/;
+const DIAGNOSTICS_DEVICE_DISPLAY_CONFIRMATION_PATTERN = /Only the device can confirm that it showed/;
 // history-pages brief, decision 4: the one enable control reads "Turn on notifications".
 const DIAGNOSTICS_ENABLE_DEVICE_BUTTON_PATTERN = />\s*Turn on notifications\s*</;
 const DIAGNOSTICS_TURN_OFF_BUTTON_PATTERN = />Turn off</;
@@ -69,7 +69,7 @@ const DIAGNOSTICS_TEST_PUSH_PATTERN = /fetch\("\/_ref\/web-push\/test"/;
 const DIAGNOSTICS_TEST_PUSH_METHOD_PATTERN = /method:\s*"POST"/;
 const DIAGNOSTICS_SEND_TEST_BUTTON_PATTERN = />\s*Send test notification\s*</;
 const DIAGNOSTICS_SEND_DISABLED_PATTERN = /disabled=\{busy \|\| !endpoint \|\| Boolean\(unavailable\)\}/;
-const DIAGNOSTICS_NO_SUBSCRIPTIONS_PATTERN = /No active subscriptions for this owner/;
+const DIAGNOSTICS_NO_SUBSCRIPTIONS_PATTERN = /No devices are set up for notifications yet/;
 const WEB_PUSH_RESPONSE_ERROR_HELPER_PATTERN =
   /async function webPushResponseError\(response: Response, fallbackAction: string\)/;
 const WEB_PUSH_RESPONSE_ERROR_MESSAGE_PATTERN = /body\.error\?\.message \|\| body\.message \|\| body\.error\?\.code/;
@@ -113,7 +113,7 @@ test("WebPushSettings renders unsupported, denied-permission, insecure-context, 
     "serviceWorker",
     "PushManager",
     "Notification",
-    'Notification.permission === "denied"',
+    'Notification.permission = denied',
     "Mobile browsers may require opening the installed DataConnect app before notifications can arrive",
     "Installing the PWA only adds the app icon",
   ]) {
@@ -237,7 +237,7 @@ test("dashboard Web Push status changes are announced as live status regions", a
 test("browser support details are folded under Details", async () => {
   const src = await readFile(join(HERE, "web-push-settings.tsx"), "utf8");
   // DIRECTION.md, Notifications: browser support details are folded under Details.
-  assert.match(src, /<summary className="rr-g-text-small min-h-11 cursor-pointer py-3 text-muted-foreground">Notification devices and diagnostics<\/summary>/);
+  assert.match(src, /<summary className="rr-g-text-small min-h-11 cursor-pointer py-3 text-muted-foreground">Your notification devices and details for someone helping you<\/summary>/);
 });
 
 test("notification list states keep visible words plain and show only receiving devices", () => {
@@ -331,7 +331,7 @@ test("dashboard exposes diagnostic checklist covering every web push preconditio
     "Service worker registered",
     "Notification permission granted",
     "Browser push subscription active",
-    "Server-tracked subscriptions for this owner",
+    "Notification devices the server has for you",
     "Last delivery health",
   ]) {
     assert.ok(src.includes(label), `diagnostics missing label: ${label}`);

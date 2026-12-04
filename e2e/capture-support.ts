@@ -123,40 +123,21 @@ async function referenceEndpoints(): Promise<{ asUrl: string; rsUrl: string }> {
   )
 }
 
-/** Approve the real device flow in the owner browser, then run the seed connector. */
+/** Mint a session-bound Console bearer in the owner browser, then run the seed connector. */
 export async function seedConnector(
   page: Page,
   connector: string
 ): Promise<void> {
-  const deviceResponse = await page.request.post(
-    `${BASE_URL}/oauth/device_authorization`,
+  const tokenResponse = await page.request.post(
+    `${BASE_URL}/oauth/owner_bearer`,
     {
-      form: { client_id: "dataconnect-console" },
+      data: { client_id: "dataconnect-console" },
+      headers: { Accept: "application/json" },
     }
   )
   expect(
-    deviceResponse.ok(),
-    "owner device authorization request must succeed"
-  ).toBeTruthy()
-  const device = await deviceResponse.json()
-  await page.goto(
-    `${BASE_URL}/device?user_code=${encodeURIComponent(device.user_code)}`
-  )
-  await page
-    .getByRole("button", { name: "Approve", exact: true })
-    .click()
-  await expect(page.getByText("Your device can finish signing in.")).toBeVisible()
-
-  const tokenResponse = await page.request.post(`${BASE_URL}/oauth/token`, {
-    form: {
-      client_id: "dataconnect-console",
-      device_code: device.device_code,
-      grant_type: "urn:ietf:params:oauth:grant-type:device_code",
-    },
-  })
-  expect(
     tokenResponse.ok(),
-    "approved owner device flow must issue a token"
+    "signed-in owner session must mint a Console bearer"
   ).toBeTruthy()
   const { access_token: ownerToken } = await tokenResponse.json()
   const { asUrl, rsUrl } = await referenceEndpoints()

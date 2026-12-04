@@ -18,9 +18,11 @@
  */
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import test from "node:test";
+import postcss from "postcss";
 import {
   createSourceFile,
   forEachChild,
@@ -90,23 +92,23 @@ const INLINE_STYLE_EXCEPTIONS: Record<string, readonly string[]> = {
 		'5029:canvas|"absolute inset-0 m-auto block max-h-full max-w-full select-none"|height,width',
 	],
 	"app/(console)/activity/[traceId]/page.tsx": [
-		'197:pre|"pdpp-caption mt-1 max-w-[calc(100vw-3rem)] overflow-x-auto font-mono"|background,border,padding',
-		'244:ol|"mt-2"|listStyle,padding',
-		'395:div|"mb-6"|display,flexWrap,gap',
-		'401:a|"pdpp-caption border border-border text-foreground"|alignItems,display,padding',
-		'419:a|"pdpp-caption border border-border text-foreground"|alignItems,display,padding',
-		'465:div|"pdpp-caption mt-4"|display,justifyContent',
+		'202:pre|"pdpp-caption mt-1 max-w-[calc(100vw-3rem)] overflow-x-auto font-mono"|background,border,padding',
+		'249:ol|"mt-2"|listStyle,padding',
+		'401:div|"mb-6"|display,flexWrap,gap',
+		'407:a|"pdpp-caption border border-border text-foreground"|alignItems,display,padding',
+		'425:a|"pdpp-caption border border-border text-foreground"|alignItems,display,padding',
+		'471:div|"pdpp-caption mt-4"|display,justifyContent',
 	],
 	"app/(console)/activity/technical-page.tsx": [
-		'279:ul|"rr-traces-cards sm:hidden"|listStyle,margin,padding',
-		'304:li|"border-border border-b"|padding',
-		'309:TypedSm|"block truncate text-muted-foreground"|marginTop',
-		'312:div|"flex flex-wrap items-center"|gap,marginTop',
-		"332:div||borderTop,display,gap,justifyContent,marginTop,paddingTop",
-		"387:div||borderBottom,borderTop,padding,textAlign",
-		'396:p|"rr-g-text-body text-foreground"|margin',
-		'402:p|"rr-g-text-body text-muted-foreground"|margin',
-		'428:div|"flex items-start justify-between"|gap',
+		'282:ul|"rr-traces-cards sm:hidden"|listStyle,margin,padding',
+		'307:li|"border-border border-b"|padding',
+		'312:TypedSm|"block truncate text-muted-foreground"|marginTop',
+		'315:div|"flex flex-wrap items-center"|gap,marginTop',
+		"335:div||borderTop,display,gap,justifyContent,marginTop,paddingTop",
+		"390:div||borderBottom,borderTop,padding,textAlign",
+		'399:p|"rr-g-text-body text-foreground"|margin',
+		'405:p|"rr-g-text-body text-muted-foreground"|margin',
+		'431:div|"flex items-start justify-between"|gap',
 	],
 	"app/(console)/components/connector-summary-page.tsx": [
 		'209:nav|"rr-connector-pager"|display,gap,marginTop',
@@ -212,20 +214,60 @@ function jsxHexColorValues(source: string): string[] {
 const CSS_LENGTH_OR_PERCENTAGE =
 	/(?<![\w-])[+-]?(?:\d*\.\d+|\d+)(?:e[+-]?\d+)?(?:%|px|cm|mm|q|in|pc|pt|r?(?:em|ex|cap|ch|ic|lh)|[sld]?v(?:w|h|i|b|min|max)|cq(?:w|h|i|b|min|max))(?![\w-])/i;
 
+const CSS_FONT_SIZE_KEYWORD = /^(?:(?:xx?-)?small|medium|(?:x{1,3}-)?large|smaller|larger|math)$/i;
+const CSS_WIDE_VALUE = /^(?:inherit|initial|unset|revert(?:-layer)?)$/i;
+const CSS_SIZE_FUNCTION = /^(?:var|calc|clamp|min|max)\s*\(/i;
+
+function cssVariableFallback(value: string): string | undefined {
+	const args = /^var\(\s*(--[\w-]+(?:\s*,[\s\S]*)?)\s*\)$/i.exec(value)?.[1];
+	// An empty fallback means a plain variable. Undefined means the value is
+	// not a single var() call, so the caller should inspect the other tokens.
+	return args === undefined ? undefined : postcss.list.comma(args).slice(1).join(", ");
+}
+
+function resolveFontTermFallback(term: string): string {
+	const fallback = cssVariableFallback(term);
+	return fallback === undefined ? term : resolveFontTermFallback(fallback);
+}
+
+function isRawFontDimension(term: string): boolean {
+	return CSS_LENGTH_OR_PERCENTAGE.test(term) || /^[-+]?0(?:\.0+)?$/.test(term);
+}
+
+function shorthandSetsRawFontSize(value: string): boolean {
+	const [beforeSlash = "", afterSlash] = postcss.list.split(value, ["/"], false);
+	if (afterSlash !== undefined) {
+		const size = resolveFontTermFallback(postcss.list.space(beforeSlash).at(-1) ?? "");
+		return isRawFontDimension(size) || CSS_FONT_SIZE_KEYWORD.test(size);
+	}
+
+	// Font families after the first comma cannot affect the size.
+	const [firstFamily = ""] = postcss.list.comma(beforeSlash);
+	const terms = postcss.list.space(firstFamily);
+	if (terms.length === 1) {
+		const fallback = cssVariableFallback(firstFamily);
+		if (fallback !== undefined) return shorthandSetsRawFontSize(fallback);
+	}
+	// A shorthand with a distinct size token must end with a family.
+	const sizeTerms = terms.slice(0, -1).map(resolveFontTermFallback).filter((term) => !/^["']/.test(term));
+	if (sizeTerms.some(isRawFontDimension)) return true;
+	// An unresolved variable or computed size can precede an unquoted font
+	// family whose name starts with a size keyword, such as Medium Display.
+	const size = sizeTerms.find((term) => !term || CSS_SIZE_FUNCTION.test(term) || CSS_FONT_SIZE_KEYWORD.test(term));
+	return size !== undefined && CSS_FONT_SIZE_KEYWORD.test(size);
+}
+
 function rawCssFontSizes(source: string): string[] {
-	const withoutComments = source.replace(/\/\*[\s\S]*?\*\//g, "");
-	return [...withoutComments.matchAll(/font-size\s*:\s*([^;}]+)/gim)]
-		.map((match) => match[1]?.trim() ?? "")
-		.filter(
-			(value) => {
-				if (/^(?:inherit|initial|unset|revert)\b/i.test(value)) return false;
-				if (/^(?:var|calc|clamp|min|max)\s*\(/i.test(value)) {
-					return CSS_LENGTH_OR_PERCENTAGE.test(value);
-				}
-				return true;
-			},
-		)
-		.map((value) => `font-size: ${value}`);
+	const sizes: string[] = [];
+	postcss.parse(source).walkDecls(/^font(?:-size)?$/i, ({ prop, value }) => {
+		const size = value.trim();
+		if (CSS_WIDE_VALUE.test(size)) return;
+		const isRaw = prop.toLowerCase() === "font"
+			? shorthandSetsRawFontSize(size)
+			: !CSS_SIZE_FUNCTION.test(size) || CSS_LENGTH_OR_PERCENTAGE.test(size);
+		if (isRaw) sizes.push(`${prop.toLowerCase()}: ${size}`);
+	});
+	return sizes;
 }
 
 /**
@@ -355,6 +397,48 @@ test('no text starts with a typed "!" and no page carries an emoji', () => {
   assert.deepEqual(offenders, []);
 });
 
+/**
+ * The dev scripts draw JSX and CSS outside src. They get the same font-size checks as src (a bracketed
+ * text size, a static inline style, a raw CSS font size), with no exceptions: nothing there needs one.
+ * Found recursively, so a file in a nested folder is covered.
+ */
+function scriptFontOffenders(root: string): string[] {
+	const offenders: string[] = [];
+	for (const name of readdirSync(root, { recursive: true }).map(String)) {
+		const path = `scripts/${name.replaceAll("\\", "/")}`;
+		if (name.endsWith(".tsx")) {
+			const source = readFileSync(join(root, name), "utf8");
+			for (const match of source.matchAll(/\btext-\[[^\]]+\]/g))
+				offenders.push(`${path}: ${match[0]} (use a shared text role)`);
+			for (const style of staticInlineStyleElements(join(root, name), source))
+				offenders.push(`${path}: ${style} (static inline style; scripts have no exceptions)`);
+		} else if (name.endsWith(".css")) {
+			for (const match of rawCssFontSizes(readFileSync(join(root, name), "utf8")))
+				offenders.push(`${path}: ${match} (use a shared text role)`);
+		}
+	}
+	return offenders;
+}
+
+test("the script scan finds each form of hand-set font size in a nested folder", () => {
+	const root = mkdtempSync(join(tmpdir(), "script-font-scan-"));
+	try {
+		mkdirSync(join(root, "a", "b"), { recursive: true });
+		writeFileSync(join(root, "a", "b", "page.tsx"), 'export const A = () => <p className="text-[13px]" style={{ fontSize: "12px" }} />;\n');
+		writeFileSync(join(root, "a", "b", "page.css"), ".x { font-size: 13px; font: 700 13px/1.4 sans-serif; }\n");
+		writeFileSync(join(root, "clean.tsx"), 'export const B = () => <p className="text-sm" />;\n');
+		const found = scriptFontOffenders(root);
+		assert.equal(found.length, 4, found.join("\n"));
+		assert.ok(found.every((line) => line.startsWith("scripts/a/b/page.")), found.join("\n"));
+		assert.ok(found.some((line) => line.includes("text-[13px]")));
+		assert.ok(found.some((line) => line.includes("static inline style")));
+		assert.ok(found.some((line) => line.includes("font-size: 13px")));
+		assert.ok(found.some((line) => line.includes("font: 700 13px/1.4 sans-serif")));
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
 test("shared styles use text and color tokens; static inline styles have a named exception", () => {
 	const offenders: string[] = [];
 	const fontExceptionCounts = new Map<string, number>();
@@ -397,6 +481,7 @@ test("shared styles use text and color tokens; static inline styles have a named
 				offenders.push(`${path}: ${match} (use a shared text role)`);
 		}
 	}
+	offenders.push(...scriptFontOffenders(join(SRC, "..", "scripts")));
 	assert.deepEqual(
 		[...fontExceptionCounts],
 		[["components/ask/answer-markdown.tsx", 1]],
@@ -442,6 +527,52 @@ test("the no-hand-set-style matchers catch bad values and allow tokens", () => {
 	assert.deepEqual(jsxHexColorValues("<svg fill={computedColor} />"), []);
 	assert.equal(staticInlineStyleElements("fixture.tsx", '<div style={{ color: "red" }} />').length, 1);
 	assert.deepEqual(staticInlineStyleElements("fixture.tsx", '<div style={{ color: colorToken }} />'), []);
+});
+
+test("CSS font shorthand rejects raw sizes and permits inherited or tokenized sizes", () => {
+	for (const value of [
+		'italic 700 13px/1.4 "Example"',
+		"large sans-serif",
+		"0 sans-serif",
+		"var(--font-body, large sans-serif)",
+		"var(--weight, 700) large sans-serif",
+		"var(--text-body, large) var(--font-family)",
+		"700 clamp(var(--text-small), 2vw, var(--text-body))/1.4 sans-serif",
+		'var(--font-body, 700 13px/1.4 "Example")',
+	]) {
+		assert.deepEqual(rawCssFontSizes(`.bad { font: ${value}; }`), [`font: ${value}`]);
+	}
+	for (const value of [
+		"inherit",
+		"var(--font-body)",
+		"var(--text-body) Medium Display",
+		"calc(var(--text-body)) Medium Display",
+		'italic var(--text-body)/24px "Example 13px"',
+		'var(--text-body) "Example 13px", sans-serif',
+	]) {
+		assert.deepEqual(rawCssFontSizes(`.good { font: ${value}; }`), []);
+	}
+	assert.deepEqual(rawCssFontSizes(".good { --preview-font: 13px Example; }"), []);
+});
+
+test("CSS font shorthand ignores lengths after the size in a whole-font fallback", () => {
+	assert.deepEqual(rawCssFontSizes('.good { font: var(--font-body, var(--text-body)/24px "Example"); }'), []);
+});
+
+test("CSS font shorthand detects a size keyword in a variable fallback", () => {
+	assert.deepEqual(rawCssFontSizes(".bad { font: var(--text-body, var(--text-alt, large)) sans-serif; }"), [
+		"font: var(--text-body, var(--text-alt, large)) sans-serif",
+	]);
+});
+
+test("CSS font shorthand reads the last term before the line-height slash", () => {
+	assert.deepEqual(rawCssFontSizes(".bad { font: var(--font-weight) large/1.4 sans-serif; }"), [
+		"font: var(--font-weight) large/1.4 sans-serif",
+	]);
+});
+
+test("CSS font shorthand does not read dimensions from a variable font family", () => {
+	assert.deepEqual(rawCssFontSizes('.good { font: var(--text-body) var(--font-family, "Example 13px"), serif; }'), []);
 });
 
 test("CSS font size checks reject dimensions in fallbacks and computed values", () => {
