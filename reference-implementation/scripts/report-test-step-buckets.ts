@@ -10,7 +10,7 @@ import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
 const REPO = "PDP-Connect/data-connect";
-const BUCKETS = ["fixed", "provision-cold", "provision-clone", "drop", "server", "temp-db", "remainder"] as const;
+const BUCKETS = ["fixed", "provision-cold", "provision-clone", "drop", "server-fast", "server-full", "temp-db", "remainder"] as const;
 type Bucket = (typeof BUCKETS)[number];
 type Totals = { counts: Record<Bucket, number>; ms: Record<Bucket, number>; files: Record<Bucket, Map<string, number>> };
 
@@ -82,7 +82,10 @@ export function parseShardLog(log: string, lane: string): Totals {
     if (ms === undefined) throw new Error(`${lane}: invalid ${event} duration for ${file}`);
     const bucket: Bucket | undefined = event === "DB_PROVISION"
       ? data.path === "template-clone" ? "provision-clone" : data.path === "cold-bootstrap" ? "provision-cold" : undefined
-      : event === "DB_DROP" ? "drop" : event === "SERVER_BOOT" ? "server" : "temp-db";
+      : event === "DB_DROP" ? "drop"
+      : event === "SERVER_BOOT" && typeof data.bootstrapSkipped === "boolean"
+        ? data.bootstrapSkipped ? "server-fast" : "server-full"
+        : event === "SERVER_BOOT" ? undefined : "temp-db";
     if (!bucket) throw new Error(`${lane}: invalid database provision path for ${file}`);
     add(result, bucket, file, ms);
     perFileBuckets.set(file, (perFileBuckets.get(file) ?? 0) + ms);

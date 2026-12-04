@@ -20,10 +20,10 @@ test("rejects a successful shard that is missing a selected file timing record",
 });
 
 test("rejects bucket records for files absent from the selected file records", () => {
-  const orphan = "PDPP_TEST_SERVER_BOOT " + JSON.stringify({ file: "test/orphan.test.ts", ms: 5, runId });
+  const orphan = "PDPP_TEST_SERVER_BOOT " + JSON.stringify({ file: "test/orphan.test.ts", ms: 5, bootstrapSkipped: false, runId });
   assert.throws(
     () => parseShardLog([worker, fileA, fileB, childA, childB, orphan].join("\n"), "postgres"),
-    /server record references unknown file test\/orphan.test.ts/
+    /server-full record references unknown file test\/orphan.test.ts/
   );
 });
 
@@ -47,4 +47,17 @@ test("sums lane milliseconds once and combines per-file totals", () => {
   assert.equal(summed.ms.fixed, 40);
   assert.equal(summed.files.fixed.get("test/a.test.ts"), 20);
   assert.equal(summed.files.fixed.get("test/b.test.ts"), 20);
+});
+
+test("splits server boots by whether the verified bootstrap was skipped", () => {
+  const oneWorker = `PDPP_TEST_FILE_WORKERS ${JSON.stringify({ runId, selectedFiles: 1 })}`;
+  const oneFile = "PDPP_TEST_FILE_TIMING " + JSON.stringify({ file: "test/a.test.ts", ms: 100, runId });
+  const child = "PDPP_TEST_CHILD_TIMING " + JSON.stringify({ file: "test/a.test.ts", firstTestEventMs: 10, totalMs: 50, runId });
+  const fast = "PDPP_TEST_SERVER_BOOT " + JSON.stringify({ file: "test/a.test.ts", ms: 20, bootstrapSkipped: true, runId });
+  const full = "PDPP_TEST_SERVER_BOOT " + JSON.stringify({ file: "test/a.test.ts", ms: 30, bootstrapSkipped: false, runId });
+  const shard = parseShardLog([oneWorker, oneFile, child, fast, full].join("\n"), "postgres");
+  assert.equal(shard.counts["server-fast"], 1);
+  assert.equal(shard.counts["server-full"], 1);
+  assert.equal(shard.ms["server-fast"], 20);
+  assert.equal(shard.ms["server-full"], 30);
 });

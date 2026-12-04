@@ -8536,10 +8536,22 @@ export async function startServer(
   // which only reports `postgres` once `initPostgresStorage` has run; seeding
   // before this point would persist pre-registered clients to SQLite even in
   // Postgres mode.
+  const testOnlyExpectedPostgresSchemaVersion =
+    storageBackend.backend === "postgres" &&
+    process.env.PDPP_TEST_POSTGRES_URL &&
+    process.env.PDPP_TEST_POSTGRES_TEMPLATE_IDENTITY &&
+    process.env.PDPP_TEST_POSTGRES_PREBOOTSTRAPPED_SCHEMA_VERSION
+      ? process.env.PDPP_TEST_POSTGRES_PREBOOTSTRAPPED_SCHEMA_VERSION
+      : undefined;
+  let postgresBootstrapSkipped = false;
   await initPostgresStorage(storageBackend as unknown as Parameters<typeof initPostgresStorage>[0], {
     ...(opts.postgresBootstrapLockTimeoutMs === undefined
       ? {}
       : { bootstrapLockTimeoutMs: opts.postgresBootstrapLockTimeoutMs }),
+    ...(testOnlyExpectedPostgresSchemaVersion === undefined
+      ? {}
+      : { testOnlyExpectedSchemaVersion: testOnlyExpectedPostgresSchemaVersion }),
+    onBootstrapComplete: (skipped) => { postgresBootstrapSkipped = skipped; },
     ...(opts.testOnlyAlreadyAdmittedPostgresChildAttachment === undefined
       ? {}
       : { testOnlyAlreadyAdmittedChildAttachment: opts.testOnlyAlreadyAdmittedPostgresChildAttachment }),
@@ -9819,7 +9831,7 @@ export async function startServer(
         }
       })();
   if (testTiming && testBootStartedAt !== undefined) {
-    writeTestTimingLine(`PDPP_TEST_SERVER_BOOT ${JSON.stringify({ file: testTiming.file, ms: Date.now() - testBootStartedAt, runId: testTiming.runId })}\n`);
+    writeTestTimingLine(`PDPP_TEST_SERVER_BOOT ${JSON.stringify({ file: testTiming.file, ms: Date.now() - testBootStartedAt, bootstrapSkipped: postgresBootstrapSkipped, runId: testTiming.runId })}\n`);
   }
   return {
     abortStartupBackfill: (reason: unknown) => startupBackfillAbortController.abort(reason),

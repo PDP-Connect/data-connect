@@ -41,6 +41,7 @@ async function signalRunner(signal: "SIGINT" | "SIGTERM"): Promise<SignalResult>
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     PDPP_HERMETIC_GUARD: "0",
+    PDPP_TEST_SIGNAL_CLEANUP_HANDSHAKE_FOR_TEST: "1",
     PDPP_TEST_PROFILE: "postgres",
   };
   delete env.NODE_TEST_CONTEXT;
@@ -58,7 +59,7 @@ async function signalRunner(signal: "SIGINT" | "SIGTERM"): Promise<SignalResult>
       }, 600_000);
       const capture = (chunk: Buffer) => {
         output += String(chunk);
-        if (!signalSent && output.includes("PDPP_TEST_DB_PROVISION ")) {
+        if (!signalSent && output.includes("PDPP_TEST_SIGNAL_CLEANUP_FILE_STARTED ")) {
           signalSent = true;
           output += `\nSIGNAL_SENT ${signal}\n`;
           child.kill(signal);
@@ -114,7 +115,15 @@ for (const [signal, expectedCode] of [["SIGTERM", 143], ["SIGINT", 130]] as cons
     const result = await signalRunner(signal);
     const marker = `SIGNAL_SENT ${signal}`;
     const markerAt = result.output.indexOf(marker);
-    assert.notEqual(markerAt, -1, `runner must provision a file database before ${signal}`);
+    assert.notEqual(markerAt, -1, `runner must start a file child before ${signal}`);
+    const startedPrefix = "PDPP_TEST_SIGNAL_CLEANUP_FILE_STARTED ";
+    const startedLine = result.output
+      .split("\n")
+      .find((line) => line.startsWith(startedPrefix));
+    assert.ok(startedLine, "runner must register the child before signalling it");
+    const startedFile = (JSON.parse(startedLine.slice(startedPrefix.length)) as { file: string }).file;
+    assert.equal(startedFile, "test/accepted-provider-native-consent.test.ts");
+    assert.match(result.output.slice(markerAt + marker.length), /KILLED by signal SIGTERM/);
     assert.equal(result.code, expectedCode);
     // SIGTERM can arrive just after the runner starts its one authorized file.
     const startedFilesAfterSignal = [...result.output.slice(markerAt + marker.length).matchAll(/^==> (.+)$/gm)]

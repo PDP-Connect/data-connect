@@ -156,6 +156,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/postgres-records-ingest-noop.test.ts",
   "test/postgres-records-version-floor.test.ts",
   "test/postgres-runtime-storage.test.ts",
+  // Requires the runner's untouched clone to observe the startServer skip and its mismatch fallbacks.
+  "test/postgres-template-startup-bootstrap.postgres.test.ts",
   "test/postgres-semantic-existing-keys-bounded.test.ts",
   "test/postgres-stream-summary-grant-visibility.test.ts",
   "test/postgres-test-database-guard.test.ts",

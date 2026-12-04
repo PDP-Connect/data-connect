@@ -7,6 +7,7 @@ import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { RecordroomShellWithPalette } from "../../../components/recordroom-shell-with-palette.tsx";
+import { UNKNOWN_VALUE_SENTENCE } from "../../../lib/enum-labels.ts";
 import { getAsInternalUrl } from "../../../lib/owner-token.ts";
 import { getGrantTimeline, listAppAccess } from "../../../lib/ref-client.ts";
 import { groupGrantAccessByApp } from "../../app-access.ts";
@@ -67,6 +68,7 @@ export default async function AppTechnicalPage({
               </div>
             }
             breadcrumbs={navTrail("/grants", { label: app.name })}
+            unknownValueSentence={UNKNOWN_VALUE_SENTENCE}
             cliCommand={`pdpp ref grant timeline ${id}`}
             count={`${envelope.events.length} events`}
             envelope={envelope}
