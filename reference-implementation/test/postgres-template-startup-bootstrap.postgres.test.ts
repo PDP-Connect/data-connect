@@ -239,6 +239,46 @@ test("startServer verifies each template clone before skipping PostgreSQL bootst
 		}
 	});
 
+	// PostgreSQL superusers can turn off every event trigger for one session.
+	// The startup marker cannot observe DDL done in that session, so the guard
+	// test forbids this setting in every other test and source file.
+	await withFreshTemplateClone(async (databaseUrl) => {
+		const client = new pg.Client({ connectionString: databaseUrl });
+		await client.connect();
+		try {
+			await client.query("SET event_triggers = off");
+			await client.query(
+				"CREATE TABLE public.pdpp_template_schema_probe_with_triggers_off (value INTEGER)",
+			);
+			await client.query("SET event_triggers = on");
+			const marker = await client.query(
+				`SELECT generation::text FROM ${POSTGRES_TEST_TEMPLATE_SCHEMA_GENERATION_TABLE} WHERE singleton = true`,
+			);
+			assert.equal(
+				marker.rows[0]?.generation,
+				"0",
+				"DDL done while PostgreSQL event triggers are off cannot update the schema-generation marker",
+			);
+		} finally {
+			await client.end();
+		}
+
+		const changedWithTriggersOff = await startWithMarkers({ databaseUrl });
+		try {
+			assert.ok(
+				hasSkippedBootstrap(changedWithTriggersOff.messages),
+				"this characterization shows why the repository guard forbids disabling event triggers in other tests",
+			);
+			assert.equal(
+				hasFullBootstrap(changedWithTriggersOff.messages),
+				false,
+				"the event-trigger setting is the case the repository guard excludes",
+			);
+		} finally {
+			await stop(changedWithTriggersOff.server);
+		}
+	});
+
 	await withFreshTemplateClone(async (databaseUrl) => {
 		const client = new pg.Client({ connectionString: databaseUrl });
 		await client.connect();
