@@ -126,10 +126,9 @@ test("an authority profile mismatch hard-fails before child execution", async ()
   assert.equal(stdout, "");
 });
 
-test("a valid memory authority reaches its child with the PostgreSQL full-matrix flag set", async () => {
+test("a valid authority profile reaches its selected child test", async () => {
   const { code, stderr, stdout } = await runWithAuthority(validAuthority({ files: [PROFILE_HELPER_TEST_PATH] }), {
     ...process.env,
-    PDPP_TEST_POSTGRES_FULL_MATRIX: "1",
     PDPP_TEST_POSTGRES_URL: "postgresql://postgres:pw@127.0.0.1:55447/pdpp_test",
     PDPP_TEST_PROFILE: "memory-default",
   });

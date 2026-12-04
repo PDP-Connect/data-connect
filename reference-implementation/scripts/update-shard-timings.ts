@@ -3,7 +3,7 @@
 
 // Refresh scripts/shard-timings/<profile>.json from the shard jobs of CI runs.
 //
-//   node scripts/update-shard-timings.ts RUN_ID [RUN_ID ...] [--postgres-full] [--repo OWNER/NAME]
+//   node scripts/update-shard-timings.ts RUN_ID [RUN_ID ...] [--repo OWNER/NAME]
 //
 // Pass the runs of each lane to refresh (the PostgreSQL lane and the default
 // lane are separate workflow runs). Each run's shard jobs must all have passed.
@@ -251,37 +251,30 @@ async function shardJobs(repo: string, runId: string): Promise<ShardJob[]> {
   return jobs;
 }
 
-function parseArguments(argv: string[]): { runIds: string[]; repo: string; fullPostgresMatrix: boolean } {
+function parseArguments(argv: string[]): { runIds: string[]; repo: string } {
   const runIds: string[] = [];
   let repo = DEFAULT_REPO;
-  let fullPostgresMatrix = false;
   for (let position = 0; position < argv.length; position += 1) {
     const argument = argv[position] as string;
     if (argument === "--repo") {
       position += 1;
       repo = argv[position] ?? "";
-    } else if (argument === "--postgres-full") {
-      fullPostgresMatrix = true;
     } else if (RUN_ID.test(argument)) {
       runIds.push(argument);
     } else {
-      throw new Error(
-        "usage: update-shard-timings.ts RUN_ID [RUN_ID ...] [--postgres-full] [--repo OWNER/NAME]"
-      );
+      throw new Error("usage: update-shard-timings.ts RUN_ID [RUN_ID ...] [--repo OWNER/NAME]");
     }
   }
   if (runIds.length === 0 || !repo) {
-    throw new Error("usage: update-shard-timings.ts RUN_ID [RUN_ID ...] [--postgres-full] [--repo OWNER/NAME]");
+    throw new Error("usage: update-shard-timings.ts RUN_ID [RUN_ID ...] [--repo OWNER/NAME]");
   }
-  return { repo, runIds, fullPostgresMatrix };
+  return { repo, runIds };
 }
 
 interface ProfileTimingRuns {
   runs: Map<string, number>[];
   shards: number;
   workers: number;
-  files: string[];
-  selectionMode: "all" | "postgres-sensitive-only" | "full";
 }
 
 interface RunTimingObservation {
@@ -289,27 +282,16 @@ interface RunTimingObservation {
   shards: number;
   timings: Map<string, number>;
   workers: number;
-  files: string[];
-  selectionMode: ProfileTimingRuns["selectionMode"];
 }
 
 async function readRunTimings(
   repo: string,
   runId: string,
-  allFiles: readonly string[],
-  fullPostgresMatrix: boolean
+  expectedFiles: readonly string[]
 ): Promise<RunTimingObservation | undefined> {
   const jobs = await shardJobs(repo, runId);
   const firstJob = jobs[0] as ShardJob;
   const { profile } = firstJob;
-  let expectedFiles = [...allFiles];
-  let selectionMode: RunTimingObservation["selectionMode"] = "all";
-  if (profile === "postgres") {
-    const { selectPostgresTestFiles } = await import("./postgres-test-selection.ts");
-    const selection = await selectPostgresTestFiles(REFERENCE_ROOT, allFiles, fullPostgresMatrix);
-    expectedFiles = selection.files;
-    selectionMode = selection.mode;
-  }
   const shardTimings: Map<string, number>[] = [];
   const shardsWithoutTimings: number[] = [];
   let workers = 0;
@@ -335,7 +317,7 @@ async function readRunTimings(
     throw new Error(`run ${runId}: shards ${shardsWithoutTimings.join(",")} have no PDPP_TEST_FILE_TIMING lines`);
   }
   const timings = validateRunFileTimings(expectedFiles, shardTimings, runId);
-  return { profile, shards: jobs.length, timings, workers, files: expectedFiles, selectionMode };
+  return { profile, shards: jobs.length, timings, workers };
 }
 
 async function writeProfileTimings(profile: string, runs: ProfileTimingRuns): Promise<void> {
@@ -348,22 +330,18 @@ async function writeProfileTimings(profile: string, runs: ProfileTimingRuns): Pr
   }
   await writeFile(shardTimingsPath(profile), formatShardTimings(history));
   const setup = shardSetupForProfile(profile, runs.shards);
-  const fallback = medianOf(Object.values(timings));
-  const selectedTimings = Object.fromEntries(runs.files.map((file) => [file, timings[file] ?? fallback]));
-  const predicted = predictShardSeconds(selectedTimings, runs.shards, Math.max(1, runs.workers), setup);
-  const total = Object.values(selectedTimings).reduce((sum, seconds) => sum + seconds, 0);
+  const predicted = predictShardSeconds(timings, runs.shards, Math.max(1, runs.workers), setup);
+  const total = Object.values(timings).reduce((sum, seconds) => sum + seconds, 0);
   process.stdout.write(
-    `${profile} (${runs.selectionMode}): ${runs.files.length} selected files, ${Math.round(total)} runner-s; predicted shard seconds on ${runs.workers} workers: ${predicted.map((seconds) => Math.round(seconds)).join(" ")}\n`
+    `${profile}: ${Object.keys(timings).length} files, ${Math.round(total)} s total; predicted shard seconds on ${runs.workers} workers: ${predicted.map((seconds) => Math.round(seconds)).join(" ")}\n`
   );
 }
 
 async function main(argv: string[]): Promise<void> {
-  const { runIds, repo, fullPostgresMatrix } = parseArguments(argv);
-  const allFiles = await discoverSelectedTestFiles(REFERENCE_ROOT, TEST_DIRECTORY, undefined);
+  const { runIds, repo } = parseArguments(argv);
+  const expectedFiles = await discoverSelectedTestFiles(REFERENCE_ROOT, TEST_DIRECTORY, undefined);
   const runsByProfile = new Map<ShardJob["profile"], ProfileTimingRuns>();
-  const observations = await Promise.all(
-    runIds.map((runId) => readRunTimings(repo, runId, allFiles, fullPostgresMatrix))
-  );
+  const observations = await Promise.all(runIds.map((runId) => readRunTimings(repo, runId, expectedFiles)));
   for (const observation of observations) {
     if (!observation) {
       continue;
@@ -372,15 +350,7 @@ async function main(argv: string[]): Promise<void> {
       runs: [],
       shards: observation.shards,
       workers: observation.workers,
-      files: observation.files,
-      selectionMode: observation.selectionMode,
     };
-    if (
-      entry.selectionMode !== observation.selectionMode ||
-      JSON.stringify(entry.files) !== JSON.stringify(observation.files)
-    ) {
-      throw new Error(`${observation.profile} timing runs have different file selection modes`);
-    }
     entry.runs.push(observation.timings);
     entry.workers = observation.workers;
     runsByProfile.set(observation.profile, entry);
