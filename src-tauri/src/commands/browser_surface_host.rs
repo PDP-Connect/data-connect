@@ -304,14 +304,18 @@ impl HostState {
         }
     }
 
-    fn release_run(&self, run_id: &str) {
+    /// Returns true once nothing of this run is left on the host: it had no
+    /// lease, or its browser was verified terminated. Returns false while a
+    /// browser of the run is still tracked, so the caller keeps its own
+    /// record and asks again.
+    fn release_run(&self, run_id: &str) -> bool {
         let Ok(mut leases) = self.leases.lock() else {
             log::error!("Browser surface lease state is poisoned during run release");
-            return;
+            return false;
         };
         let Ok(mut cancelled_runs) = self.cancelled_runs.lock() else {
             log::error!("Browser surface cancellation state is poisoned during run release");
-            return;
+            return false;
         };
         cancelled_runs.insert(run_id.to_string());
         let surface_id = leases
@@ -323,9 +327,11 @@ impl HostState {
                     leases.remove(&surface_id);
                 } else {
                     log::warn!("Browser surface {surface_id} did not terminate cleanly");
+                    return false;
                 }
             }
         }
+        true
     }
 
     fn shutdown(&self) {
@@ -1117,8 +1123,20 @@ fn dispatch_request(request: HttpRequest, state: Arc<HostState>) -> Vec<u8> {
                     None,
                 );
             }
-            state.release_run(run_id);
-            empty_response("204 No Content")
+            if state.release_run(run_id) {
+                empty_response("204 No Content")
+            } else {
+                // A 204 means the run's browser is gone. While it is not, the
+                // caller must keep its record of the run and ask again.
+                json_response(
+                    "409 Conflict",
+                    &ErrorResponse {
+                        error: "cleanup_pending",
+                        message: Some("The browser of this run did not terminate yet".into()),
+                    },
+                    None,
+                )
+            }
         }
         ("DELETE", path) if path.starts_with(BROWSER_PROFILE_PATH) => {
             let (target, query) = path[BROWSER_PROFILE_PATH.len()..]
@@ -1783,7 +1801,9 @@ wait "$server_pid"
             host.state.fail_termination.store(true, Ordering::Release);
             match release_kind {
                 "surface" => host.state.release(&surface_id),
-                "run" => host.state.release_run(&run_id),
+                "run" => {
+                    host.state.release_run(&run_id);
+                }
                 _ => host.state.release_all_leases(),
             }
             let reset = host.state.reset_profile("github", "cin-github", false);
@@ -1798,7 +1818,9 @@ wait "$server_pid"
             host.state.fail_termination.store(false, Ordering::Release);
             match release_kind {
                 "surface" => host.state.release(&surface_id),
-                "run" => host.state.release_run(&run_id),
+                "run" => {
+                    host.state.release_run(&run_id);
+                }
                 _ => host.state.release_all_leases(),
             }
             let released = !host.state.leases.lock().expect("leases")
@@ -1816,6 +1838,59 @@ wait "$server_pid"
                 .expect("reset after verified termination"));
             assert!(!profile.exists());
         }
+    }
+
+    #[test]
+    fn run_release_is_not_acknowledged_while_its_browser_cannot_be_terminated() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let host = start_test_host(&temp);
+        let (_, _, pid) = acquire(&host, "github");
+        let path = "/browser-surface/runs/run-github-cin-github";
+
+        host.state.fail_termination.store(true, Ordering::Release);
+        let pending = request(&host, "DELETE", path, Some(host_token(&host)), json!({}));
+        host.state.fail_termination.store(false, Ordering::Release);
+        let retried = request(&host, "DELETE", path, Some(host_token(&host)), json!({}));
+        host.shutdown();
+        wait_for_process_exit(pid);
+
+        assert_eq!(pending.status, 409, "a failed termination is not a 204");
+        assert_eq!(retried.status, 204, "the retry terminates the browser and is acknowledged");
+    }
+
+    #[test]
+    fn releasing_a_refused_run_leaves_the_running_one_alive() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let host = start_test_host(&temp);
+        let (surface_id, _, pid) = acquire(&host, "github");
+
+        let refused = request(
+            &host,
+            "POST",
+            BROWSER_SURFACE_PATH,
+            Some(host_token(&host)),
+            json!({
+                "run_id": "run-b",
+                "connector_id": "github",
+                "connection_id": "cin-github",
+                "migrate_connector_profile": false,
+                "headless": true,
+            }),
+        );
+        let released = request(
+            &host,
+            "DELETE",
+            "/browser-surface/runs/run-b",
+            Some(host_token(&host)),
+            json!({}),
+        );
+        let first_alive = host.state.leases.lock().expect("leases").contains_key(&surface_id);
+        host.shutdown();
+        wait_for_process_exit(pid);
+
+        assert_eq!(refused.status, 500, "a second run on a held profile is refused");
+        assert_eq!(released.status, 204);
+        assert!(first_alive, "releasing run B leaves run A's lease");
     }
 
     #[test]

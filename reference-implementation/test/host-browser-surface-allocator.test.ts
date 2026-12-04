@@ -1445,9 +1445,12 @@ function createFailedCleanupHost(firstError: "browser_profile_in_use" | "browser
 	readonly calls: MockRequest[];
 	readonly fetchImpl: typeof fetch;
 	readonly outstandingRunIds: Set<string>;
+	/** While true, releasing a run cannot terminate its child: the host answers 409 and keeps the child. */
+	terminationFails: boolean;
 } {
 	const calls: MockRequest[] = [];
 	const outstandingRunIds = new Set<string>();
+	const state = { terminationFails: false };
 	const answered = new Set<string>();
 	const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
 		const method = init?.method ?? "GET";
@@ -1455,6 +1458,10 @@ function createFailedCleanupHost(firstError: "browser_profile_in_use" | "browser
 		calls.push({ method, url });
 		if (method === "DELETE") {
 			const runId = decodeURIComponent(url.slice(url.lastIndexOf("/") + 1));
+			if (state.terminationFails) {
+				// Not a 204: the host acknowledges a release only once the child is gone (browser_surface_host.rs).
+				return { json: async () => ({ error: "cleanup_pending" }), ok: false, status: 409 } as Response;
+			}
 			outstandingRunIds.delete(runId);
 			return { json: async () => ({}), ok: true, status: 204 } as Response;
 		}
@@ -1466,7 +1473,17 @@ function createFailedCleanupHost(firstError: "browser_profile_in_use" | "browser
 		answered.add(runId);
 		return { json: async () => ({ error: code }), ok: false, status: 500 } as Response;
 	}) as typeof fetch;
-	return { calls, fetchImpl, outstandingRunIds };
+	return {
+		calls,
+		fetchImpl,
+		outstandingRunIds,
+		get terminationFails() {
+			return state.terminationFails;
+		},
+		set terminationFails(value: boolean) {
+			state.terminationFails = value;
+		},
+	};
 }
 
 test("a sandbox failure whose cleanup also failed fails the start and the run is later released by its id", async () => {
@@ -1490,6 +1507,92 @@ test("a sandbox failure whose cleanup also failed fails the start and the run is
 	assert.ok(host.calls[1]?.url.endsWith("/browser-surface/runs/run-sandbox-pending"));
 	assert.equal(host.outstandingRunIds.size, 0, "releasing the run cleared the host's child");
 	assert.equal(await allocator.getSurfaceStatus("surface_1"), null);
+});
+
+test("a release the host cannot complete keeps the record, and a later release clears the child", async () => {
+	const host = createFailedCleanupHost("browser_sandbox_unavailable");
+	const allocator = hostAllocator(host.fetchImpl);
+	allocator.bindRunToSurface({ runId: "run-stubborn", surfaceId: "surface_1" });
+	await outcomeOf(allocator.ensureSurface(CHASE_SURFACE_REQUEST));
+	host.terminationFails = true;
+
+	// The host answers that the child is still there. That is not a release.
+	await assert.rejects(allocator.stopSurface({ reason: "surface_failed", surfaceId: "surface_1" }), /HTTP 409/);
+
+	assert.equal(host.outstandingRunIds.size, 1, "the child is still on the host");
+	assert.notEqual(await allocator.getSurfaceStatus("surface_1"), null, "the allocator still holds the only record of it");
+
+	host.terminationFails = false;
+	await allocator.releaseRun("run-stubborn");
+
+	assert.equal(host.outstandingRunIds.size, 0, "the later release cleared the child");
+	assert.equal(await allocator.getSurfaceStatus("surface_1"), null);
+	assert.deepEqual(
+		host.calls.map((call) => call.method),
+		["POST", "DELETE", "DELETE"],
+	);
+});
+
+test("releasing a refused run leaves the successful run on the same profile alive", async () => {
+	// Run A holds the profile. Run B is refused for the same profile and is released by its own id.
+	const liveByRun = new Map<string, string>();
+	const calls: MockRequest[] = [];
+	const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+		const url = String(input);
+		const method = init?.method ?? "GET";
+		calls.push({ method, url });
+		if (method === "DELETE") {
+			liveByRun.delete(decodeURIComponent(url.slice(url.lastIndexOf("/") + 1)));
+			return { json: async () => ({}), ok: true, status: 204 } as Response;
+		}
+		const { run_id: runId } = JSON.parse(String(init?.body)) as { run_id: string };
+		if ([...liveByRun.keys()].some((held) => held !== runId)) {
+			return { json: async () => ({ error: "browser_profile_in_use" }), ok: false, status: 500 } as Response;
+		}
+		liveByRun.set(runId, `host-surface-${runId}`);
+		return {
+			json: async () => ({ cdp_url: "http://127.0.0.1:9222", surface_id: `host-surface-${runId}` }),
+			ok: true,
+			status: 200,
+		} as Response;
+	}) as typeof fetch;
+	const allocator = hostAllocator(fetchImpl);
+	allocator.bindRunToSurface({ runId: "run-a", surfaceId: "surface_a" });
+	allocator.bindRunToSurface({ runId: "run-b", surfaceId: "surface_b" });
+
+	const a = await allocator.ensureSurface({ ...CHASE_SURFACE_REQUEST, surfaceId: "surface_a" });
+	const b = await outcomeOf(allocator.ensureSurface({ ...CHASE_SURFACE_REQUEST, surfaceId: "surface_b" }));
+	assert.equal(a.health, "ready");
+	assert.ok(b.error instanceof HostBrowserSurfaceAllocatorError);
+	assert.equal(b.error.hostError, "browser_profile_in_use");
+
+	await allocator.stopSurface({ reason: "surface_failed", surfaceId: "surface_b" });
+
+	assert.deepEqual([...liveByRun.keys()], ["run-a"], "releasing B did not touch A");
+	assert.equal((await allocator.getSurfaceStatus("surface_a"))?.health, "ready");
+	assert.ok(calls.filter((call) => call.method === "DELETE").every((call) => call.url.endsWith("/runs/run-b")));
+});
+
+test("a generic proxy 502 after the host accepted the lease is released by exactly one DELETE of the run id", async () => {
+	for (const act of ["stop", "retry-then-stop"] as const) {
+		const host = createCutOffAnswerHost({
+			cutOffReads: 0,
+			errorAnswer: { json: async () => ({}), status: 502 },
+		});
+		const allocator = hostAllocator(host.fetchImpl);
+		allocator.bindRunToSurface({ runId: "run-502", surfaceId: "surface_1" });
+		// biome-ignore lint/performance/noAwaitInLoops: each variant uses its own host and allocator.
+		assert.equal((await outcomeOf(allocator.ensureSurface(CHASE_SURFACE_REQUEST))).surface?.health, "starting");
+		if (act === "retry-then-stop") {
+			assert.equal((await allocator.ensureSurface(CHASE_SURFACE_REQUEST)).health, "ready");
+		}
+
+		await allocator.stopSurface({ reason: "surface_failed", surfaceId: "surface_1" });
+
+		const deletes = host.calls.filter((call) => call.method === "DELETE");
+		assert.equal(deletes.length, 1, act);
+		assert.equal(host.liveHostSurfaceIdsByRunId.size, 0, act);
+	}
 });
 
 test("browser_profile_in_use for the same run after a failed cleanup fails the start and the run is later released", async () => {
