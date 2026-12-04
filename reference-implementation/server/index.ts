@@ -324,6 +324,7 @@ import {
   closePostgresStorage,
   collectPhysicalFootprint,
   getPostgresLexicalBackendState,
+  getPostgresPool,
   initPostgresStorage,
   isPostgresStorageBackend,
   postgresQuery,
@@ -337,7 +338,16 @@ import {
   parsePostgresDerivedIndexMaintenanceWindow,
   runPostgresDerivedIndexMaintenance,
 } from "./postgres-derived-index-maintenance.ts";
-import { createRelationKeyIndexMaintainer } from "./postgres-relation-key-indexes.ts";
+import {
+  createPostgresRelationKeyIndexMaintainer,
+  readDeclaredRelationKeyIndexes,
+  readRelationKeyIndexReport,
+} from "./postgres-relation-key-indexes.ts";
+import {
+  createSqliteRelationKeyIndexMaintainer,
+  type SqliteIndexDatabase,
+  settleSqliteRelationKeyIndexes,
+} from "./sqlite-relation-key-indexes.ts";
 import { buildRecordVersionStatsEnvelope } from "./record-version-stats.ts";
 import {
   aggregateRecordsAcrossBindings,
@@ -1009,6 +1019,8 @@ interface ServerOpts {
   postgresBootstrapLockTimeoutMs?: number;
   postgresSemanticHnswMaintenanceImpl?: typeof schedulePostgresSemanticHnswMaintenance;
   postgresRunHistoryIndexMaintenanceImpl?: typeof schedulePostgresRunHistoryIndexMaintenance;
+  /** `false` skips the relationship-key index builders (tests that need a quiet database). */
+  relationKeyIndexMaintenance?: boolean;
   preRegisteredPublicClients?: unknown;
   presentationScreenStateStore?: PresentationScreenStateStore | null;
   presentationTerminalBarrier?: {
@@ -1238,8 +1250,8 @@ const STARTUP_SUMMARY_EVIDENCE_MAX_RESUME_ROUNDS = 20;
 // actually changes.
 // Canonical definition lives with the sweep it paces; imported above.
 const POSTGRES_DERIVED_INDEX_MAINTENANCE_SWEEP_INTERVAL_MS = 15 * 60_000;
-const POSTGRES_RELATION_KEY_INDEX_SWEEP_INTERVAL_MS = 10 * 60_000;
-const POSTGRES_RELATION_KEY_INDEX_FIRST_PASS_DELAY_MS = 30_000;
+// How often the declared relationship-key index set is compared with the last pass's. A catalog read; builds only on a change.
+const RELATION_KEY_INDEX_MANIFEST_CHECK_INTERVAL_MS = 5 * 60_000;
 const CONNECTOR_MAINTENANCE_EVIDENCE_SWEEP_MAX_DURATION_MS = 2000;
 const CONNECTOR_MAINTENANCE_EVIDENCE_SWEEP_PAGE_SIZE = 25;
 // Run-history backfill (terminal-read-architecture-fable-0730.md §9):
@@ -5441,6 +5453,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
           getLexicalBackendPosture: () => getPostgresLexicalBackendState(),
           getLexicalBackfillProgress: () => getLexicalIndexBackfillProgress(),
           getPostgresDerivedIndexMaintenanceReceipt: () => getLastPostgresDerivedIndexMaintenanceReceipt(),
+          getPostgresRelationKeyIndexReport: () =>
+            isPostgresStorageBackend() ? withPostgresRelationKeyIndexSession((session) => readRelationKeyIndexReport(session)) : null,
           getPhysicalFootprint: () => collectPhysicalFootprint(),
           // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
           getRuntimeCapabilityPosture: async () => {
@@ -8491,6 +8505,18 @@ function testStartupPhaseProfilingEnabled(timingEnabled = testStartupTimingEnabl
   return timingEnabled && process.env.PDPP_TEST_STARTUP_PHASES === "1";
 }
 
+/** One connection of the interactive pool for the length of `work`, for the relationship-key index reads. */
+async function withPostgresRelationKeyIndexSession<T>(
+  work: (session: Parameters<typeof readRelationKeyIndexReport>[0]) => Promise<T>
+): Promise<T> {
+  const client = await getPostgresPool().connect();
+  try {
+    return await work(client);
+  } finally {
+    client.release();
+  }
+}
+
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
 export async function startServer(
   opts: ServerOpts = {},
@@ -8600,6 +8626,21 @@ export async function startServer(
     log: (msg: string) => logger.info(msg),
   });
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.storageOpenAndBootstrap);
+  if (storageBackend.backend !== "postgres" && opts.relationKeyIndexMaintenance !== false) {
+    // SQLite cannot build an index without holding its one write lock, so the indexes the installed connectors declare
+    // are built here, before anything listens or writes, at any table size (sqlite-relation-key-indexes.ts).
+    try {
+      settleSqliteRelationKeyIndexes(getDb() as unknown as SqliteIndexDatabase, {
+        allowLarge: true,
+        log: (message) => logger.info(message),
+      });
+    } catch (err) {
+      logger.warn?.(
+        { err: err instanceof Error ? err.message : String(err) },
+        "sqlite relationship-key index build at start failed; reads work without them"
+      );
+    }
+  }
   const uninstallRecoveryStore = createConnectorInstallStore();
   const uninstallDataDir = connectorLifecycleDataDir();
   await reconcileConnectorUninstalls(uninstallDataDir, uninstallRecoveryStore, removeConnectorActivation);
@@ -9156,35 +9197,43 @@ export async function startServer(
         },
       })
     : null;
-  // Relationship-key indexes on `records` (postgres-relation-key-indexes.ts): built in the background from the
-  // installed connectors' declared foreign keys, never during boot, so opening one record reads its children by key.
-  // The first pass runs shortly after boot; the timer picks up connectors installed later.
-  const postgresRelationKeyIndexMaintainer = isPostgresStorageBackend()
-    ? createRelationKeyIndexMaintainer({
-        listManifests: async () => (await listRegisteredConnectorManifests()).data,
-        log: (message) => logger.info(message),
-      })
-    : null;
-  const postgresRelationKeyIndexTimer = postgresRelationKeyIndexMaintainer
-    ? createBrowserSurfaceLeaseSweepTimer({
-        intervalMs: POSTGRES_RELATION_KEY_INDEX_SWEEP_INTERVAL_MS,
-        onSweepError: (err: unknown) => {
-          logger.warn?.(
-            { err: err instanceof Error ? err.message : String(err) },
-            "postgres relationship-key index maintenance tick failed"
-          );
-        },
-        sweep: () => postgresRelationKeyIndexMaintainer.run(),
-      })
-    : null;
-  let postgresRelationKeyIndexFirstPass: NodeJS.Timeout | null = null;
-  function stopPostgresDerivedIndexMaintenance() {
+  // Relationship-key indexes (relation-key-index-declarations.ts): built after start-up, once the manifests are
+  // registered, and again only when a connector's declared set changes (checked on a cheap catalog read, never a build).
+  // PostgreSQL builds in the background on its own connection; SQLite, which has no concurrent build, builds before
+  // listening (see sqlite-relation-key-indexes.ts) and afterwards only on a small table.
+  const relationKeyIndexLog = (message: string) => logger.info(message);
+  const postgresRelationKeyIndexMaintainer =
+    isPostgresStorageBackend() && storageBackend.databaseUrl && opts.relationKeyIndexMaintenance !== false
+      ? createPostgresRelationKeyIndexMaintainer({
+          databaseUrl: storageBackend.databaseUrl,
+          listDeclared: () => withPostgresRelationKeyIndexSession((session) => readDeclaredRelationKeyIndexes(session)),
+          log: relationKeyIndexLog,
+        })
+      : null;
+  const sqliteRelationKeyIndexMaintainer =
+    !isPostgresStorageBackend() && opts.relationKeyIndexMaintenance !== false
+      ? createSqliteRelationKeyIndexMaintainer({ getDb: () => getDb() as unknown as SqliteIndexDatabase, log: relationKeyIndexLog })
+      : null;
+  const relationKeyIndexManifestTimer =
+    postgresRelationKeyIndexMaintainer || sqliteRelationKeyIndexMaintainer
+      ? createBrowserSurfaceLeaseSweepTimer({
+          intervalMs: RELATION_KEY_INDEX_MANIFEST_CHECK_INTERVAL_MS,
+          onSweepError: (err: unknown) => {
+            logger.warn?.(
+              { err: err instanceof Error ? err.message : String(err) },
+              "relationship-key index manifest check failed"
+            );
+          },
+          sweep: async () => {
+            await postgresRelationKeyIndexMaintainer?.checkManifests();
+            sqliteRelationKeyIndexMaintainer?.checkManifests();
+          },
+        })
+      : null;
+  async function stopPostgresDerivedIndexMaintenance() {
     postgresDerivedIndexMaintenanceTimer?.stop();
-    postgresRelationKeyIndexTimer?.stop();
-    if (postgresRelationKeyIndexFirstPass) {
-      clearTimeout(postgresRelationKeyIndexFirstPass);
-      postgresRelationKeyIndexFirstPass = null;
-    }
+    relationKeyIndexManifestTimer?.stop();
+    await postgresRelationKeyIndexMaintainer?.stop();
   }
   let schedulerManager: {
     cancelRun: (runId: string) => { status: string; run_id: string };
@@ -9541,6 +9590,20 @@ export async function startServer(
           : { reconcile: opts.reconcilePolyfillManifestsImpl }),
       });
 
+  // The first relationship-key index pass waits for manifest reconciliation, so the declared set is the installed one.
+  const postgresRelationKeyIndexMaintenanceDone = manifestReconciliationDone
+    .catch(() => undefined)
+    .then(() => Promise.all([postgresRelationKeyIndexMaintainer?.runAfterStart(), sqliteRelationKeyIndexMaintainer?.runAfterStart()]))
+    .then(
+      () => undefined,
+      (err: unknown) => {
+        logger.warn?.(
+          { err: err instanceof Error ? err.message : String(err) },
+          "relationship-key index first pass failed"
+        );
+      }
+    );
+
   // Auto-enroll proven, env-wired connectors before the scheduler manager
   // hydrates. Idempotent: never overrides an existing schedule row, never
   // inspects secret env values, only checks presence and non-emptiness.
@@ -9832,20 +9895,8 @@ export async function startServer(
   connectorMaintenanceSweepTimer.start();
   postgresDerivedIndexMaintenanceTimer?.stopWhenAllClosed([asServer, rsServer]);
   postgresDerivedIndexMaintenanceTimer?.start();
-  postgresRelationKeyIndexTimer?.stopWhenAllClosed([asServer, rsServer]);
-  postgresRelationKeyIndexTimer?.start();
-  if (postgresRelationKeyIndexMaintainer) {
-    postgresRelationKeyIndexFirstPass = setTimeout(() => {
-      postgresRelationKeyIndexFirstPass = null;
-      postgresRelationKeyIndexMaintainer.run().catch((err: unknown) => {
-        logger.warn?.(
-          { err: err instanceof Error ? err.message : String(err) },
-          "postgres relationship-key index maintenance first pass failed"
-        );
-      });
-    }, POSTGRES_RELATION_KEY_INDEX_FIRST_PASS_DELAY_MS);
-    postgresRelationKeyIndexFirstPass.unref();
-  }
+  relationKeyIndexManifestTimer?.stopWhenAllClosed([asServer, rsServer]);
+  relationKeyIndexManifestTimer?.start();
   const deliveryWorkerLeases =
     opts.startClientEventDeliveryWorker === false
       ? []
@@ -9969,6 +10020,7 @@ export async function startServer(
     controller,
     logger,
     manifestReconciliationDone,
+    postgresRelationKeyIndexMaintenanceDone,
     postgresRunHistoryIndexMaintenanceDone,
     postgresSemanticHnswMaintenanceDone,
     rsPort,
@@ -11146,7 +11198,7 @@ if (isMainModule(import.meta.url, process.argv[1])) {
     } catch {}
     server.stopBrowserSurfaceLeaseSweep?.();
     server.stopConnectorMaintenanceSweep?.();
-    server.stopPostgresDerivedIndexMaintenance?.();
+    await server.stopPostgresDerivedIndexMaintenance?.();
     await server.stopClientEventDeliveryWorker?.();
     // In-flight connector runs are deliberately NOT drained here.
     //

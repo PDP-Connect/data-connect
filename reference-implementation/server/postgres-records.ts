@@ -40,6 +40,7 @@ import {
   withPostgresSnapshotRead,
   withPostgresTransaction,
 } from "./postgres-storage.ts";
+import { postgresRecordJsonTextExpression } from "./relation-key-index-declarations.ts";
 import {
   assertExpansionInstanceAuthorized,
   assertNonEmptyJsonField,
@@ -1374,8 +1375,7 @@ function jsonStringExpr(field: string): string {
 
 function postgresTopLevelJsonExpr(field: string): string {
   assertNonEmptyJsonField(field, "json_string");
-  const literal = field.replace(/'/g, "''");
-  return `(record_json->>'${literal}')`;
+  return postgresRecordJsonTextExpression(field);
 }
 
 function postgresJsonKeyLiteral(field: string): string {

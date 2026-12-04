@@ -2754,6 +2754,12 @@ CREATE TABLE IF NOT EXISTS provider_app_config (
 );
 `;
 
+/** Test seam: called with the text of every statement the server prepares (the first time it prepares it). */
+let sqlitePrepareObserver: ((text: string) => void) | null = null;
+export function __setSqlitePrepareObserverForTest(observer: typeof sqlitePrepareObserver): void {
+  sqlitePrepareObserver = observer;
+}
+
 /**
  * Wrap a `better-sqlite3` Database so `db.prepare(text)` returns a cached
  * Statement keyed on the SQL text. Other methods (exec, pragma, transaction,
@@ -2770,6 +2776,7 @@ function withCachedPrepare(raw: SqliteDatabase): DatabaseHandle {
         return (text: string): SqliteStatement => {
           let stmt = cache.get(text);
           if (!stmt) {
+            sqlitePrepareObserver?.(text);
             stmt = target.prepare(text) as unknown as SqliteStatement;
             cache.set(text, stmt);
           }

@@ -220,6 +220,52 @@ continue to expose no bytes and no fabricated blob reference. Reverse/belongs-to
 expansion such as `messages -> thread` remains deferred; clients can still query
 directly by the relevant foreign key.
 
+#### Relationship-key indexes
+
+Expanding a relation (`expand[]=message_bodies`) finds the child rows by the child's own copy of the foreign key
+(`record_json->>'<foreign_key>' = …`). Without an index that is a walk over the whole child stream. One index per
+distinct `relationships[].foreign_key` in the installed manifests (declared in
+`server/relation-key-index-declarations.ts`) makes it a keyed probe. Reads work without the indexes, only slower;
+nothing depends on them.
+
+**PostgreSQL.** The server builds the missing indexes in the background, once after start-up and again only when a
+connector install, update or removal changes the declared set (it checks the catalog every five minutes, which is a
+read, and builds only on a change). On a new database `records` is empty when the first connector is installed, so
+that build takes no time; on an existing large one it is the build described below.
+The builder (`server/postgres-relation-key-indexes.ts`):
+
+- holds one advisory lock across all processes (a second process skips), on a dedicated connection, not the pool;
+- builds one index at a time with `CREATE INDEX CONCURRENTLY`, which does not block reads or writes;
+- before each build checks that free space on the data volume is at least the larger of 1 GiB and the heap size of
+  `records` (`--headroom-percent`, default 100), and skips with a logged reason if it is not, or cannot be measured;
+- waits at most 30 s for open transactions to end, then gives that attempt up (the operator command waits without limit);
+- drops an index left invalid by an interrupted build, or defined differently from the declaration (judged by
+  `pg_get_indexdef`, not by name), and builds it again; a cancelled build drops its partial index;
+- yields to a booting process's schema bootstrap, which cancels a build in progress.
+
+The server measures free space at `PDPP_PG_DISK_PATH`, else at the server's `data_directory` setting; the
+compose files mount the database volume read-only at `/var/lib/pdpp-postgres-volume` for this. If the volume
+cannot be read from the server, builds skip and say so; run the command below on the database host. When indexes
+are still missing after the background pass, `GET /_ref/deployment` shows them in `postgres_relation_key_indexes` and
+raises the `relation_key_indexes_missing` warning, with the reason the pass stopped.
+
+**Build now.** From the repository root, with `PDPP_DATABASE_URL` set:
+
+```
+npm run build:relation-key-indexes --workspace=reference-implementation                    # report only
+npm run build:relation-key-indexes --workspace=reference-implementation -- --apply [--field=message_id] [--data-dir=<path on the database volume>]
+```
+
+It is the same builder, so it has the same guarantees; the default run changes nothing and prints what is missing, the
+disk headroom needed and measured, and how to build. Exit code 0: built (or a report); 1: a build failed; 2: skipped
+or refused; 130: cancelled (Ctrl-C drops the partial index).
+
+**SQLite.** `CREATE INDEX` holds the database's one write lock, so the build is a choice of moment
+(`server/sqlite-relation-key-indexes.ts`): at start-up, before the server listens, at any size; while the app runs
+(a connector installed or updated), only when `records` has at most 200,000 rows, about one to two seconds; a
+larger table waits for the next start and the log says so. On SQLite, `filter[<foreign key>]=` is evaluated in
+JavaScript over the stream's rows, so these indexes serve the expansion only.
+
 ### Filtered retrieval
 
 `GET /v1/search` and `GET /v1/search/semantic` accept record-list compatible

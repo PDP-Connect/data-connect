@@ -2,41 +2,67 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Opening one record with `expand[]=<relation>` must read its child rows by key, not by walking the child stream.
+ * Opening one record with `expand[]=<relation>`, or listing by `filter[<foreign key>]=…`, must read the child rows
+ * by key, not by walking the child stream; and the index that makes it so is built in the background, without
+ * locking, once, and safely.
  *
  * Production incident: opening one Gmail message took 17 to 20 seconds on an instance with about 400,000 Gmail
  * records. Reading the message alone took 0.06 s; adding `expand[]=message_bodies` took 2.5 to 6 s, because the
  * child lookup `record_json->>'message_id' = ANY(...)` had no index and read every message body.
  *
- * The test plans the exact statement the expansion sends (`__buildPostgresExpansionQueryForTest`) over a child
- * stream far larger than the one parent's children, once before and once after the relationship-key index is built.
- * It asserts the plan, not wall-clock time: before the index the plan reads the stream's rows and discards almost
- * all of them; after it the plan probes the index and reads only the parent's rows.
+ * The plan tests plan the exact statements the server sends (the expansion through its test seam, the list read as
+ * captured from a real `queryRecords` call) over a child stream far larger than the one parent's children, once
+ * before and once after the index is built. They assert the plan, not wall-clock time. The build tests cover what
+ * makes it safe on a large table: it reports before it builds, skips below its disk headroom, gives up on open
+ * transactions, cancels cleanly, redoes an interrupted or differently defined index, and of two builders racing
+ * only one builds. The maintainer tests cover when it runs: once after start-up, again only when the declared set
+ * changes, and never past a stop.
  */
 
 import assert from "node:assert/strict";
 import test from "node:test";
+// biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
+import pg from "pg";
 import { registerConnector } from "../server/auth.ts";
 import { closeDb, initDb } from "../server/db.ts";
+import { buildDeploymentDiagnostics } from "../server/deployment-diagnostics.ts";
 import { __buildPostgresExpansionQueryForTest } from "../server/postgres-records.ts";
 import {
-	createRelationKeyIndexMaintainer,
-	ensurePostgresRelationKeyIndex,
-	relationKeyFieldsFromManifests,
-	relationKeyIndexName,
+	buildPostgresRelationKeyIndexes,
+	createPostgresRelationKeyIndexMaintainer,
+	type RelationKeyIndexBuildOptions,
+	type RelationKeyIndexReport,
+	readDeclaredRelationKeyIndexes,
+	readRelationKeyIndexReport,
+	readRelationKeyIndexStatuses,
+	relationKeyIndexDiskBudgetBytes,
+	resetRelationKeyIndexMaintenanceReceipt,
 } from "../server/postgres-relation-key-indexes.ts";
 import {
 	closePostgresStorage,
+	computePostgresBootstrapSchemaVersion,
+	getPostgresPool,
 	initPostgresStorage,
 	postgresQuery,
 } from "../server/postgres-storage.ts";
-import { getRecord as _getRecord, ingestRecord } from "../server/records.ts";
+import {
+	getRecord as _getRecord,
+	ingestRecord,
+	queryRecords,
+} from "../server/records.ts";
+import {
+	declaredRelationKeyIndexes,
+	RELATION_KEY_INDEX_NAME_PATTERN,
+	relationKeyIndexName,
+} from "../server/relation-key-index-declarations.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-test("relationKeyFieldsFromManifests lists each declared foreign key once, in a stable order", () => {
-	const fields = relationKeyFieldsFromManifests([
+const GIB = 1024 ** 3;
+
+test("declaredRelationKeyIndexes lists each declared foreign key once, in a stable order, and only plain identifiers", () => {
+	const declared = declaredRelationKeyIndexes([
 		{
 			streams: [
 				{
@@ -44,6 +70,11 @@ test("relationKeyFieldsFromManifests lists each declared foreign key once, in a 
 						{ foreign_key: "message_id" },
 						{ foreign_key: "account_id" },
 						{ foreign_key: "" },
+						{ foreign_key: "o'brien" },
+						{ foreign_key: "a-b" },
+						{ foreign_key: "1st" },
+						{ foreign_key: "x".repeat(64) },
+						{ foreign_key: 7 },
 						{},
 					],
 				},
@@ -52,73 +83,126 @@ test("relationKeyFieldsFromManifests lists each declared foreign key once, in a 
 		},
 		{ streams: [{ relationships: [{ foreign_key: "message_id" }] }] },
 		{},
+		null,
 	]);
-	assert.deepEqual(fields, ["account_id", "message_id"]);
+	assert.deepEqual(
+		declared.map((index) => index.field),
+		["account_id", "message_id"],
+	);
 });
 
-test("relationKeyIndexName is a safe, bounded identifier that differs per field", () => {
-	const names = [
+test("relationKeyIndexName is a bounded identifier of one fixed shape, and differs per field", () => {
+	const fields = [
 		"message_id",
-		"message-id",
-		"Message ID",
-		"a".repeat(200),
+		"Message_ID",
+		"message__id",
+		"messageid",
+		"a".repeat(63),
+		`${"a".repeat(25)}x`,
+		`${"a".repeat(25)}y`,
+		"_",
 		"ünï",
-		"o'brien",
-	].map(relationKeyIndexName);
+	];
+	const names = fields.map(relationKeyIndexName);
+	const shape = new RegExp(RELATION_KEY_INDEX_NAME_PATTERN);
 	for (const name of names) {
-		assert.match(name, /^idx_pg_records_relkey_[a-z0-9_]+$/);
+		assert.match(name, shape);
 		assert.ok(name.length <= 63, `${name} is ${name.length} characters`);
 	}
-	assert.equal(new Set(names).size, names.length);
+	assert.equal(
+		new Set(names).size,
+		fields.length,
+		"fields that share a slug still get different names",
+	);
 	assert.equal(
 		relationKeyIndexName("message_id"),
 		relationKeyIndexName("message_id"),
 	);
+	for (const other of [
+		"idx_records_relkey_",
+		"idxXrecordsXrelkeyXmessage_id_0123456789abcdef",
+		"idx_records_relkey_message_id_0123456789abcdeg",
+		"idx_records_relkey_message_id_0123456789abcdef_extra",
+		"idx_records_relkey_HAS_UPPER_0123456789abcdef",
+	]) {
+		assert.doesNotMatch(other, shape);
+	}
 });
 
-test("the maintainer builds each declared field once, retries a failed build, and joins overlapping runs", async () => {
-	const built: string[] = [];
-	let failNext = true;
-	let release: () => void = () => undefined;
-	const gate = new Promise<void>((resolve) => {
-		release = resolve;
+test("the disk headroom is the table's heap size, never below 1 GiB", () => {
+	assert.equal(relationKeyIndexDiskBudgetBytes(10 * 1024 ** 2), GIB);
+	assert.equal(relationKeyIndexDiskBudgetBytes(100 * GIB), 100 * GIB);
+	assert.equal(relationKeyIndexDiskBudgetBytes(100 * GIB, 50), 50 * GIB);
+});
+
+function diagnosticsWith(report: RelationKeyIndexReport | null) {
+	return buildDeploymentDiagnostics({
+		backend: null,
+		db: null,
+		dbPath: "postgres",
+		env: {},
+		indexState: null,
+		manifests: [],
+		postgresRelationKeyIndexReport: report,
 	});
-	const maintainer = createRelationKeyIndexMaintainer({
-		ensureIndex: async (field) => {
-			await gate;
-			if (field === "b_id" && failNext) {
-				failNext = false;
-				throw new Error("build interrupted");
-			}
-			built.push(field);
-		},
-		listManifests: async () => [
-			{
-				streams: [
-					{ relationships: [{ foreign_key: "b_id" }, { foreign_key: "a_id" }] },
-				],
-			},
-		],
-		log: () => undefined,
-	});
-	const first = maintainer.run();
-	const overlapping = maintainer.run();
+}
+
+const MISSING_ONE: RelationKeyIndexReport["missing"] = [
+	{
+		field: "message_id",
+		index_name: relationKeyIndexName("message_id"),
+		state: "missing",
+	},
+];
+
+function maintenance(
+	overrides: Partial<NonNullable<RelationKeyIndexReport["maintenance"]>>,
+): NonNullable<RelationKeyIndexReport["maintenance"]> {
+	return {
+		built: [],
+		failed: [],
+		finished_at: "2026-12-04T00:00:00Z",
+		skipped: [],
+		state: "settled",
+		trigger: "start",
+		...overrides,
+	};
+}
+
+test("the diagnostics warn about missing indexes once the background pass is over, and say why it stopped", () => {
+	const codes = (report: RelationKeyIndexReport | null) =>
+		diagnosticsWith(report).warnings.filter(
+			(entry) => entry.code === "relation_key_indexes_missing",
+		);
+	const base = {
+		declared_count: 3,
+		missing: MISSING_ONE,
+		records_table_bytes: 96 * GIB,
+	};
 	assert.equal(
-		first,
-		overlapping,
-		"a run in flight is joined, not started twice",
+		codes({ ...base, maintenance: maintenance({ state: "building" }) }).length,
+		0,
+		"no warning while the build is running",
 	);
-	release();
-	await assert.rejects(first, /build interrupted/);
-	assert.deepEqual(built, ["a_id"]);
-	await maintainer.run();
-	assert.deepEqual(
-		built,
-		["a_id", "b_id"],
-		"the failed field is retried and the built one is not rebuilt",
+	const [skipped] = codes({
+		...base,
+		maintenance: maintenance({
+			skipped: [
+				{ field: "message_id", reason: "1.0 GiB free, below the headroom" },
+			],
+		}),
+	});
+	assert.ok(skipped);
+	assert.match(skipped.message, /message_id/);
+	assert.match(skipped.message, /below the headroom/);
+	assert.match(skipped.message, /npm run build:relation-key-indexes/);
+	assert.equal(codes({ ...base, maintenance: null }).length, 1);
+	assert.equal(
+		codes({ ...base, maintenance: maintenance({}), missing: [] }).length,
+		0,
 	);
-	await maintainer.run();
-	assert.deepEqual(built, ["a_id", "b_id"]);
+	assert.equal(codes(null).length, 0);
+	assert.equal(diagnosticsWith(null).postgres_relation_key_indexes, null);
 });
 
 const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
@@ -135,84 +219,125 @@ function planNodes(node: PlanNode): PlanNode[] {
 	return [node, ...(node.Plans ?? []).flatMap(planNodes)];
 }
 
+async function recordsScansOf(
+	sql: string,
+	params: unknown[],
+): Promise<PlanNode[]> {
+	const explained = await postgresQuery(`EXPLAIN (FORMAT JSON) ${sql}`, params);
+	const [{ Plan }] = Object.values(explained.rows[0] ?? {})[0] as [
+		{ Plan: PlanNode },
+	];
+	return planNodes(Plan).filter((node) => node["Relation Name"] === "records");
+}
+
+async function indexExists(name: string): Promise<boolean> {
+	const found = await postgresQuery(
+		"SELECT to_regclass($1) IS NOT NULL AS present",
+		[name],
+	);
+	return found.rows[0]?.present === true;
+}
+
+async function withPoolSession<T>(
+	work: (client: pg.PoolClient) => Promise<T>,
+): Promise<T> {
+	const client = await getPostgresPool().connect();
+	try {
+		return await work(client);
+	} finally {
+		client.release();
+	}
+}
+
+function relationshipManifest(
+	connectorId: string,
+	foreignKey: string,
+	parentStream = "messages",
+	childStream = "message_bodies",
+) {
+	return withFixtureSourceDeclaration(
+		{
+			capabilities: { human_interaction: [] },
+			connector_id: connectorId,
+			display_name: "Relationship key index test",
+			manifest_uri: `https://registry.pdpp.dev/connectors/${connectorId}`,
+			protocol_version: "0.1.0",
+			streams: [
+				{
+					consent_time_field: "received_at",
+					cursor_field: "received_at",
+					name: parentStream,
+					primary_key: ["id"],
+					query: { expand: [{ name: childStream }] },
+					relationships: [
+						{
+							cardinality: "has_one",
+							foreign_key: foreignKey,
+							name: childStream,
+							stream: childStream,
+						},
+					],
+					schema: {
+						properties: {
+							id: { type: "string" },
+							[foreignKey]: { type: "string" },
+							received_at: { format: "date-time", type: "string" },
+						},
+						required: ["id"],
+						type: "object",
+					},
+					selection: { fields: true, resources: false },
+					semantics: "append_only",
+				},
+				{
+					consent_time_field: "received_at",
+					cursor_field: "received_at",
+					name: childStream,
+					primary_key: ["id"],
+					relationships: [
+						{
+							cardinality: "has_one",
+							foreign_key: foreignKey,
+							name: "parent",
+							stream: parentStream,
+						},
+					],
+					schema: {
+						properties: {
+							body_text: { type: "string" },
+							id: { type: "string" },
+							[foreignKey]: { type: "string" },
+							received_at: { format: "date-time", type: "string" },
+						},
+						required: ["id", foreignKey],
+						type: "object",
+					},
+					selection: { fields: true, resources: false },
+					semantics: "append_only",
+				},
+			],
+			version: "1.0.0",
+		},
+		{ sourceId: `https://registry.pdpp.dev/connectors/${connectorId}` },
+	);
+}
+
 if (POSTGRES_URL) {
-	test("expand[] reads child rows through the relationship-key index", async (t) => {
+	test("relationship reads use the declared index, which the background builder makes without locking", async (t) => {
 		const suffix = `${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
 		const connectorId = `pg_relkey_${suffix}`;
+		const secondConnectorId = `pg_relkey2_${suffix}`;
 		const parentStream = "messages";
 		const childStream = "message_bodies";
-		const manifest = withFixtureSourceDeclaration(
-			{
-				capabilities: { human_interaction: [] },
-				connector_id: connectorId,
-				display_name: "Relationship key index test",
-				manifest_uri: `https://registry.pdpp.dev/connectors/${connectorId}`,
-				protocol_version: "0.1.0",
-				streams: [
-					{
-						consent_time_field: "received_at",
-						cursor_field: "received_at",
-						name: parentStream,
-						primary_key: ["id"],
-						query: { expand: [{ name: "message_bodies" }] },
-						relationships: [
-							{
-								cardinality: "has_one",
-								foreign_key: "message_id",
-								name: "message_bodies",
-								stream: childStream,
-							},
-						],
-						schema: {
-							properties: {
-								id: { type: "string" },
-								message_id: { type: "string" },
-								received_at: { format: "date-time", type: "string" },
-							},
-							required: ["id"],
-							type: "object",
-						},
-						selection: { fields: true, resources: false },
-						semantics: "append_only",
-					},
-					{
-						consent_time_field: "received_at",
-						cursor_field: "received_at",
-						name: childStream,
-						primary_key: ["id"],
-						relationships: [
-							{
-								cardinality: "has_one",
-								foreign_key: "message_id",
-								name: "message",
-								stream: parentStream,
-							},
-						],
-						schema: {
-							properties: {
-								body_text: { type: "string" },
-								id: { type: "string" },
-								message_id: { type: "string" },
-								received_at: { format: "date-time", type: "string" },
-							},
-							required: ["id", "message_id"],
-							type: "object",
-						},
-						selection: { fields: true, resources: false },
-						semantics: "append_only",
-					},
-				],
-				version: "1.0.0",
-			},
-			{ sourceId: `https://registry.pdpp.dev/connectors/${connectorId}` },
-		);
+		const manifest = relationshipManifest(connectorId, "message_id");
+		const childGrant = {
+			fields: ["id", "message_id", "body_text", "received_at"],
+			name: childStream,
+		};
 		const grant = {
 			streams: [
 				{ fields: ["id", "received_at"], name: parentStream },
-				{
-					fields: ["id", "message_id", "body_text", "received_at"],
-					name: childStream,
-				},
+				childGrant,
 			],
 		};
 
@@ -221,15 +346,16 @@ if (POSTGRES_URL) {
 			backend: "postgres",
 			databaseUrl: POSTGRES_URL,
 		});
+		resetRelationKeyIndexMaintenanceReceipt();
 		t.after(async () => {
 			try {
 				await postgresQuery(
-					`DELETE FROM record_changes WHERE connector_id = $1;
-           DELETE FROM records WHERE connector_id = $1;
-           DELETE FROM version_counter WHERE connector_id = $1;
-           DELETE FROM connector_instances WHERE connector_id = $1;
-           DELETE FROM connectors WHERE connector_id = $1;`,
-					[connectorId],
+					`DELETE FROM record_changes WHERE connector_id = ANY($1::text[]);
+           DELETE FROM records WHERE connector_id = ANY($1::text[]);
+           DELETE FROM version_counter WHERE connector_id = ANY($1::text[]);
+           DELETE FROM connector_instances WHERE connector_id = ANY($1::text[]);
+           DELETE FROM connectors WHERE connector_id = ANY($1::text[]);`,
+					[[connectorId, secondConnectorId]],
 				);
 			} catch {
 				/* intentional: cleanup is best-effort */
@@ -269,6 +395,60 @@ if (POSTGRES_URL) {
 		);
 		await postgresQuery("ANALYZE records");
 
+		const indexName = relationKeyIndexName("message_id");
+		const output: string[] = [];
+		const BIG_DISK = async () => 100 * GIB;
+		const build = (overrides: Partial<RelationKeyIndexBuildOptions> = {}) =>
+			buildPostgresRelationKeyIndexes({
+				apply: true,
+				dataDir: "/the/database/volume",
+				databaseUrl: POSTGRES_URL,
+				fields: ["message_id"],
+				freeBytes: BIG_DISK,
+				lockTimeoutMs: 0,
+				log: (line) => output.push(line),
+				...overrides,
+			});
+
+		// An open write transaction on records keeps a concurrent build waiting in its first phase, so a build can be
+		// observed, raced, timed out or cancelled while it is running.
+		const holdWriter = async () => {
+			const writer = new pg.Client({ connectionString: POSTGRES_URL });
+			await writer.connect();
+			await writer.query("BEGIN");
+			await writer.query(
+				`INSERT INTO records (connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, primary_key_text)
+         VALUES ($1, $2, $3, 'b_held', '{"id":"b_held","message_id":"m_held"}'::jsonb, '2026-01-01T00:00:00Z', 'b_held')`,
+				[connectorId, connectorInstanceId, childStream],
+			);
+			let released = false;
+			return {
+				release: async () => {
+					if (released) {
+						return;
+					}
+					released = true;
+					await writer.query("ROLLBACK").catch(() => undefined);
+					await writer.end();
+				},
+			};
+		};
+		const buildsRunning = async () =>
+			(
+				await postgresQuery(
+					`SELECT 1 FROM pg_stat_activity
+            WHERE application_name = 'pdpp_relation_key_index_build'
+              AND query LIKE 'CREATE INDEX CONCURRENTLY%'`,
+				)
+			).rows.length;
+		const untilBuilding = async () => {
+			const deadline = Date.now() + 15_000;
+			while ((await buildsRunning()) === 0) {
+				assert.ok(Date.now() < deadline, "the build started");
+				await new Promise((resolve) => setTimeout(resolve, 50));
+			}
+		};
+
 		const planExpansion = async () => {
 			const { params, sql } = __buildPostgresExpansionQueryForTest({
 				connectorInstanceId,
@@ -278,23 +458,75 @@ if (POSTGRES_URL) {
 				relation: "message_bodies",
 				stream: parentStream,
 			});
-			const explained = await postgresQuery(
-				`EXPLAIN (FORMAT JSON) ${sql}`,
-				params,
-			);
-			const [{ Plan }] = Object.values(explained.rows[0] ?? {})[0] as [
-				{ Plan: PlanNode },
-			];
-			return planNodes(Plan).filter(
-				(node) => node["Relation Name"] === "records",
-			);
+			return await recordsScansOf(sql, params);
 		};
-		const indexName = relationKeyIndexName("message_id");
+		// The list read is planned as the server sends it: the statements of a real `queryRecords` call are captured at
+		// the pool, and the one that reads the page is planned.
+		const planListFilter = async () => {
+			const pool = getPostgresPool();
+			const connect = pool.connect.bind(pool) as (
+				callback?: unknown,
+			) => Promise<pg.PoolClient>;
+			const captured: { text: string; values: unknown[] }[] = [];
+			const wrapped: { client: pg.PoolClient; query: unknown }[] = [];
+			// `pool.query` checks a client out through the callback form of `connect`; only the promise form, which
+			// `withPostgresSnapshotRead` uses for the page read, is observed.
+			(pool as { connect: unknown }).connect = async (callback?: unknown) => {
+				if (typeof callback === "function") {
+					return connect(callback);
+				}
+				const client = await connect();
+				const original = client.query;
+				wrapped.push({ client, query: original });
+				(client as { query: unknown }).query = (...args: unknown[]) => {
+					const [text, values] = args;
+					if (
+						typeof text === "string" &&
+						text.includes("FROM records") &&
+						text.includes("ORDER BY")
+					) {
+						captured.push({
+							text,
+							values: Array.isArray(values) ? values : [],
+						});
+					}
+					return (original as (...a: unknown[]) => unknown).apply(
+						client,
+						args,
+					);
+				};
+				return client;
+			};
+			try {
+				const page = (await queryRecords(
+					connectorId,
+					childStream,
+					grant,
+					{ filter: { message_id: "m_target" }, limit: 10 },
+					manifest,
+				)) as { data: { id: string }[] };
+				assert.deepEqual(
+					page.data.map((row) => row.id),
+					["b_target"],
+				);
+			} finally {
+				(pool as { connect: unknown }).connect = connect;
+				for (const { client, query } of wrapped) {
+					(client as { query: unknown }).query = query;
+				}
+			}
+			assert.equal(
+				new Set(captured.map((entry) => entry.text)).size,
+				1,
+				"one statement reads the page",
+			);
+			const [read] = captured;
+			assert.ok(read);
+			return await recordsScansOf(read.text, read.values);
+		};
 
-		await t.test(
-			"without the index the expansion plans a scan of the child stream",
-			async () => {
-				const scans = await planExpansion();
+		await t.test("without the index both reads plan a walk of the child stream", async () => {
+			for (const scans of [await planExpansion(), await planListFilter()]) {
 				assert.ok(scans.length > 0, "the plan reads records");
 				assert.ok(
 					scans.every((node) => node["Index Name"] !== indexName),
@@ -307,69 +539,408 @@ if (POSTGRES_URL) {
 					),
 					`the plan reads many rows to find one: ${JSON.stringify(scans)}`,
 				);
-			},
-		);
+			}
+		});
 
-		await t.test(
-			"with the index the expansion probes the index and reads only the parent's rows",
-			async () => {
-				await ensurePostgresRelationKeyIndex("message_id");
-				await postgresQuery("ANALYZE records");
-				const scans = await planExpansion();
+		await t.test("a report builds nothing and names what is missing", async () => {
+			output.length = 0;
+			const result = await build({ apply: false });
+			assert.equal(result.exitCode, 0);
+			assert.deepEqual(result.built, []);
+			assert.equal(await indexExists(indexName), false);
+			const text = output.join("\n");
+			assert.match(text, new RegExp(`missing\\s+message_id\\s+${indexName}`));
+			assert.match(text, /disk: .*at least 1\.0 GiB/);
+			assert.match(text, /report only: nothing was built/);
+			const report = await withPoolSession((session) =>
+				readRelationKeyIndexReport(session),
+			);
+			assert.deepEqual(
+				report.missing.map((entry) => [entry.field, entry.state]),
+				[["message_id", "missing"]],
+			);
+			assert.ok(
+				diagnosticsWith(report).warnings.some(
+					(entry) => entry.code === "relation_key_indexes_missing",
+				),
+			);
+		});
+
+		await t.test("a field that no manifest declares is refused", async () => {
+			output.length = 0;
+			const result = await build({ fields: ["nope"] });
+			assert.equal(result.exitCode, 2);
+			assert.match(
+				output.join("\n"),
+				/not a declared relationship foreign key: nope/,
+			);
+		});
+
+		await t.test("the build skips below its disk headroom, and when free space cannot be measured", async () => {
+			output.length = 0;
+			const low = await build({ freeBytes: async () => 1024 });
+			assert.equal(low.exitCode, 2);
+			assert.match(
+				low.skipped[0]?.reason ?? "",
+				/0\.0 GiB free on \/the\/database\/volume, below the headroom of 1\.0 GiB/,
+			);
+			const unknown = await build({ freeBytes: async () => null });
+			assert.equal(unknown.exitCode, 2);
+			assert.match(unknown.skipped[0]?.reason ?? "", /cannot be measured/);
+			assert.equal(await indexExists(indexName), false, "nothing was built");
+			// The headroom is relative to `pg_relation_size(records)`: one byte less than that budget skips.
+			const heap = Number(
+				(await postgresQuery("SELECT pg_relation_size('records')::text AS n"))
+					.rows[0]?.n,
+			);
+			const budget = relationKeyIndexDiskBudgetBytes(heap, 200);
+			const tight = await build({
+				freeBytes: async () => budget - 1,
+				headroomPercent: 200,
+			});
+			assert.equal(tight.exitCode, 2);
+			assert.equal(await indexExists(indexName), false);
+		});
+
+		await t.test("a build that cannot get past open transactions gives up; a partial index it cannot drop in time is repaired by the next run", async () => {
+			const writer = await holdWriter();
+			try {
+				output.length = 0;
+				const result = await build({
+					cleanupLockTimeoutMs: 300,
+					lockTimeoutMs: 400,
+				});
+				assert.equal(result.exitCode, 2);
+				assert.match(
+					result.skipped[0]?.reason ?? "",
+					/waited 0 s for open transactions/,
+				);
+				// The open transaction that stopped the build also stops the drop, so it says what it left.
+				assert.match(
+					output.join("\n"),
+					/could not drop the partial index .* the next run drops it/,
+				);
+			} finally {
+				await writer.release();
+			}
+			const [left] = await withPoolSession((session) =>
+				readDeclaredRelationKeyIndexes(session).then((declared) =>
+					readRelationKeyIndexStatuses(session, declared),
+				),
+			);
+			assert.equal(left?.state, "invalid");
+			const repaired = await build();
+			assert.equal(repaired.exitCode, 0, output.join("\n"));
+			assert.deepEqual(repaired.built, ["message_id"]);
+			await postgresQuery(`DROP INDEX ${indexName}`);
+		});
+
+		await t.test("of two builders racing, one builds and the other skips", async () => {
+			const writer = await holdWriter();
+			let first: ReturnType<typeof build>;
+			try {
+				first = build();
+				await untilBuilding();
+				output.length = 0;
+				const second = await build();
+				assert.equal(second.exitCode, 2);
+				assert.deepEqual(second.built, []);
+				assert.match(
+					second.skipped[0]?.reason ?? "",
+					/another process is building/,
+				);
+				assert.equal(await buildsRunning(), 1, "exactly one build is running");
+			} finally {
+				await writer.release();
+			}
+			const done = await first;
+			assert.equal(done.exitCode, 0);
+			assert.deepEqual(done.built, ["message_id"]);
+			await postgresQuery(`DROP INDEX ${indexName}`);
+		});
+
+		await t.test("cancelling a build in progress drops the partial index", async () => {
+			const writer = await holdWriter();
+			try {
+				const controller = new AbortController();
+				output.length = 0;
+				const running = build({
+					cleanupLockTimeoutMs: 10_000,
+					signal: controller.signal,
+				});
+				await untilBuilding();
+				controller.abort();
+				// The drop waits for the same open transaction as the build; once it ends the partial index goes.
+				setTimeout(() => void writer.release(), 300);
+				const result = await running;
+				assert.equal(result.exitCode, 130);
+				assert.match(output.join("\n"), /cancelled: /);
+			} finally {
+				await writer.release();
+			}
+			assert.equal(
+				await indexExists(indexName),
+				false,
+				"no partial index is left",
+			);
+		});
+
+		await t.test("the build makes the declared index, and the plans use it", async () => {
+			output.length = 0;
+			const result = await build();
+			assert.equal(result.exitCode, 0, output.join("\n"));
+			assert.deepEqual(result.built, ["message_id"]);
+			await postgresQuery("ANALYZE records");
+			for (const [route, scans] of [
+				["expand[]=message_bodies", await planExpansion()],
+				["filter[message_id]=…", await planListFilter()],
+			] as const) {
 				assert.ok(
 					scans.some((node) => node["Index Name"] === indexName),
-					`the plan uses ${indexName}: ${JSON.stringify(scans)}`,
+					`${route} uses ${indexName}: ${JSON.stringify(scans)}`,
 				);
 				assert.ok(
 					scans.every((node) => node["Node Type"] !== "Seq Scan"),
-					`the plan does not scan records: ${JSON.stringify(scans)}`,
+					`${route} does not scan records: ${JSON.stringify(scans)}`,
 				);
-			},
-		);
+			}
+			const sizes = await postgresQuery(
+				"SELECT pg_relation_size($1)::bigint AS index_bytes, pg_relation_size('records')::bigint AS heap_bytes",
+				[indexName],
+			);
+			const { heap_bytes: heap, index_bytes: indexBytes } = sizes.rows[0] as {
+				heap_bytes: string;
+				index_bytes: string;
+			};
+			assert.ok(
+				Number(indexBytes) < Number(heap),
+				`the index (${indexBytes} B) is smaller than the heap (${heap} B), which is what the headroom assumes`,
+			);
+			const report = await withPoolSession((session) =>
+				readRelationKeyIndexReport(session),
+			);
+			assert.deepEqual(report.missing, []);
+		});
 
-		await t.test(
-			"building the index again is a no-op, and an invalid index is rebuilt",
-			async () => {
-				await ensurePostgresRelationKeyIndex("message_id");
-				await postgresQuery(
-					"UPDATE pg_index SET indisvalid = false WHERE indexrelid = to_regclass($1)",
-					[indexName],
-				);
-				await ensurePostgresRelationKeyIndex("message_id");
-				const state = await postgresQuery(
-					"SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass($1)",
-					[indexName],
-				);
-				assert.equal(state.rows[0]?.indisvalid, true);
-			},
-		);
+		await t.test("a built index changes nothing the bootstrap fingerprint sees; a look-alike does", async () => {
+			const version = () =>
+				computePostgresBootstrapSchemaVersion(getPostgresPool());
+			const withIndex = await version();
+			await postgresQuery(`DROP INDEX ${indexName}`);
+			assert.equal(
+				await version(),
+				withIndex,
+				"the declared index is not part of the bootstrap schema",
+			);
+			await build();
+			assert.equal(await version(), withIndex);
+			// `_` is a wildcard in LIKE: this name matched the old prefix pattern and must now count as drift.
+			await postgresQuery(
+				"CREATE INDEX idxXrecordsXrelkeyXdecoy ON records (record_key)",
+			);
+			assert.notEqual(
+				await version(),
+				withIndex,
+				"a look-alike name on records is drift",
+			);
+			await postgresQuery("DROP INDEX idxXrecordsXrelkeyXdecoy");
+			assert.equal(await version(), withIndex);
+			await postgresQuery(
+				"CREATE INDEX idx_records_relkey_decoy_0123456789abcdef ON run_history (id)",
+			);
+			assert.notEqual(
+				await version(),
+				withIndex,
+				"the same name on another table is drift",
+			);
+			await postgresQuery(
+				"DROP INDEX idx_records_relkey_decoy_0123456789abcdef",
+			);
+			await postgresQuery(
+				"CREATE INDEX idx_records_relkey_decoy_0123456789abcdef ON records (record_key)",
+			);
+			assert.equal(
+				await version(),
+				withIndex,
+				"a declared-shape name on records is ignored",
+			);
+			await postgresQuery(
+				"DROP INDEX idx_records_relkey_decoy_0123456789abcdef",
+			);
+		});
 
-		await t.test(
-			"the record read returns the same child as before the index existed",
-			async () => {
-				const record = (await _getRecord(
-					connectorId,
-					parentStream,
-					"m_target",
-					grant,
-					manifest,
-					{
-						expand: "message_bodies",
-					},
-				)) as {
-					expanded?: {
-						message_bodies?: {
-							id: string;
-							data?: Record<string, unknown>;
-						} | null;
-					};
-				};
-				assert.equal(record.expanded?.message_bodies?.id, "b_target");
+		await t.test("a run over built indexes has nothing to do", async () => {
+			output.length = 0;
+			const result = await build();
+			assert.equal(result.exitCode, 0);
+			assert.deepEqual(result.built, []);
+		});
+
+		await t.test("a dropped index is reported again without a restart", async () => {
+			await postgresQuery(`DROP INDEX ${indexName}`);
+			const report = await withPoolSession((session) =>
+				readRelationKeyIndexReport(session),
+			);
+			assert.deepEqual(
+				report.missing.map((entry) => entry.state),
+				["missing"],
+			);
+			await build();
+		});
+
+		await t.test("an interrupted build is dropped and redone", async () => {
+			await postgresQuery(
+				"UPDATE pg_index SET indisvalid = false WHERE indexrelid = to_regclass($1)",
+				[indexName],
+			);
+			const [status] = await withPoolSession((session) =>
+				readDeclaredRelationKeyIndexes(session).then((declared) =>
+					readRelationKeyIndexStatuses(session, declared),
+				),
+			);
+			assert.equal(status?.state, "invalid");
+			output.length = 0;
+			const result = await build();
+			assert.equal(result.exitCode, 0, output.join("\n"));
+			assert.match(
+				output.join("\n"),
+				/dropping .*: an earlier build was interrupted/,
+			);
+			const state = await postgresQuery(
+				"SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass($1)",
+				[indexName],
+			);
+			assert.equal(state.rows[0]?.indisvalid, true);
+		});
+
+		await t.test("an index of the declared name with another definition is judged by definition, dropped and rebuilt", async () => {
+			await postgresQuery(`DROP INDEX ${indexName}`);
+			await postgresQuery(`CREATE INDEX ${indexName} ON records (record_key)`);
+			const [status] = await withPoolSession((session) =>
+				readDeclaredRelationKeyIndexes(session).then((declared) =>
+					readRelationKeyIndexStatuses(session, declared),
+				),
+			);
+			assert.equal(status?.state, "different");
+			output.length = 0;
+			const result = await build();
+			assert.equal(result.exitCode, 0, output.join("\n"));
+			assert.match(output.join("\n"), /dropping .*: it is defined differently/);
+			const rebuilt = await postgresQuery(
+				"SELECT pg_get_indexdef(to_regclass($1)) AS definition",
+				[indexName],
+			);
+			assert.match(String(rebuilt.rows[0]?.definition), /record_json/);
+		});
+
+		await t.test("the maintainer builds once after start, and again only when the declared set changes", async () => {
+			await postgresQuery(`DROP INDEX ${indexName}`);
+			let passes = 0;
+			const logged: string[] = [];
+			const maintainer = createPostgresRelationKeyIndexMaintainer({
+				build: (options) => {
+					passes += 1;
+					return buildPostgresRelationKeyIndexes(options);
+				},
+				databaseUrl: POSTGRES_URL,
+				listDeclared: () =>
+					withPoolSession((session) => readDeclaredRelationKeyIndexes(session)),
+				lockTimeoutMs: 5000,
+				log: (line) => logged.push(line),
+				overrides: { dataDir: "/the/database/volume", freeBytes: BIG_DISK },
+			});
+			await maintainer.checkManifests();
+			assert.equal(passes, 0, "nothing runs before the first pass");
+			await maintainer.runAfterStart();
+			assert.equal(passes, 1);
+			assert.equal(
+				await indexExists(indexName),
+				true,
+				`built: ${logged.join(" | ")}`,
+			);
+			await maintainer.checkManifests();
+			await maintainer.checkManifests();
+			assert.equal(passes, 1, "an unchanged declared set runs nothing");
+
+			await registerConnector(
+				relationshipManifest(
+					secondConnectorId,
+					"account_id",
+					"accounts",
+					"account_rows",
+				),
+			);
+			await maintainer.checkManifests();
+			assert.equal(passes, 2, "a changed declared set runs one more pass");
+			assert.equal(await indexExists(relationKeyIndexName("account_id")), true);
+			await maintainer.checkManifests();
+			assert.equal(passes, 2);
+			const report = await withPoolSession((session) =>
+				readRelationKeyIndexReport(session),
+			);
+			assert.equal(report.maintenance?.state, "settled");
+			assert.equal(report.maintenance?.trigger, "manifests_changed");
+			assert.deepEqual(report.maintenance?.built, ["account_id"]);
+			await maintainer.stop();
+			await postgresQuery(`DROP INDEX ${relationKeyIndexName("account_id")}`);
+		});
+
+		await t.test("a stopped maintainer cancels the build it is running and starts no other", async () => {
+			await postgresQuery(`DROP INDEX IF EXISTS ${indexName}`);
+			const writer = await holdWriter();
+			const maintainer = createPostgresRelationKeyIndexMaintainer({
+				databaseUrl: POSTGRES_URL,
+				listDeclared: () =>
+					withPoolSession((session) => readDeclaredRelationKeyIndexes(session)),
+				lockTimeoutMs: 0,
+				log: () => undefined,
+				overrides: {
+					cleanupLockTimeoutMs: 300,
+					dataDir: "/the/database/volume",
+					freeBytes: BIG_DISK,
+				},
+			});
+			try {
+				const running = maintainer.runAfterStart();
+				await untilBuilding();
+				await maintainer.stop();
+				await running;
+				assert.equal(await buildsRunning(), 0, "the build was cancelled");
+				await maintainer.runAfterStart();
 				assert.equal(
-					record.expanded?.message_bodies?.data?.body_text,
-					"the body",
+					await buildsRunning(),
+					0,
+					"a stopped maintainer starts nothing",
 				);
-			},
-		);
+			} finally {
+				await writer.release();
+			}
+			await build();
+		});
+
+		await t.test("the record read returns the same child as before the index existed", async () => {
+			const record = (await _getRecord(
+				connectorId,
+				parentStream,
+				"m_target",
+				grant,
+				manifest,
+				{
+					expand: "message_bodies",
+				},
+			)) as {
+				expanded?: {
+					message_bodies?: {
+						id: string;
+						data?: Record<string, unknown>;
+					} | null;
+				};
+			};
+			assert.equal(record.expanded?.message_bodies?.id, "b_target");
+			assert.equal(
+				record.expanded?.message_bodies?.data?.body_text,
+				"the body",
+			);
+		});
 	});
 }
