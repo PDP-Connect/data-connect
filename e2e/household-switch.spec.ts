@@ -19,6 +19,7 @@ const RS = process.env.E2E_RS_URL!
 const PASSWORD_A = process.env.E2E_OWNER_PASSWORD!
 const PASSWORD_B = "synthetic-household-password-2026"
 const CONSENT_CALLBACK = "https://client.example.test/cb"
+const BFCACHE_RESTORE_SIGNAL = "pdpp.household.pageshow.persisted"
 const A_MARKERS = [
   "private to a",
   "a mailbox",
@@ -27,10 +28,38 @@ const A_MARKERS = [
   "pending request of a",
   "approved app of a",
 ]
-const B_MARKERS = ["private to b", "b mailbox", "cin_people_b", "msg_b_1"]
 let seedDbReady = false
+let seedConnectorReady = false
 
-type Reply = { response: Response; body: any }
+type JsonObject = Record<string, unknown>
+type Reply = { response: Response; body: unknown }
+
+test.use({
+  launchOptions: {
+    executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH,
+    // Playwright disables BFCache by default; this journey verifies a real persisted restore.
+    ignoreDefaultArgs: ["--disable-back-forward-cache"],
+  },
+})
+
+function jsonObject(value: unknown, description: string): JsonObject {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error(`${description} was not an object`)
+  }
+  return value as JsonObject
+}
+
+function requiredString(value: unknown, description: string): string {
+  if (typeof value !== "string" || value.length === 0) {
+    throw new Error(`${description} was not a non-empty string`)
+  }
+  return value
+}
+
+function jsonArray(value: unknown, description: string): unknown[] {
+  if (!Array.isArray(value)) throw new Error(`${description} was not an array`)
+  return value
+}
 
 async function api(
   url: string,
@@ -39,7 +68,7 @@ async function api(
 ): Promise<Reply> {
   const response = await fetch(`${url}${path}`, { redirect: "manual", ...init })
   const text = await response.text()
-  let body: any = text
+  let body: unknown = text
   try {
     body = text ? JSON.parse(text) : null
   } catch {
@@ -141,7 +170,10 @@ async function seedMailbox(label: "a" | "b", ownerBearer: string) {
   const manifest = readShippedManifests().find(
     entry => entry.file === "gmail.json"
   )!.manifest as { source: { id: string } } & Record<string, unknown>
-  await registerConnector(manifest)
+  if (!seedConnectorReady) {
+    await registerConnector(manifest)
+    seedConnectorReady = true
+  }
   const person = await createPeopleStore().findBySignInName(
     label === "a" ? "ada" : "bea"
   )
@@ -184,7 +216,8 @@ async function ownerBearer(sessionCookie: string): Promise<string> {
     body: JSON.stringify({ client_id: "dataconnect-console" }),
   })
   expect(result.response.status).toBe(200)
-  return result.body.access_token ?? result.body.accessToken
+  const body = jsonObject(result.body, "owner bearer response")
+  return requiredString(body.access_token ?? body.accessToken, "owner bearer token")
 }
 
 async function pendingConsent(asUrl: string, session: string, appName: string, ownConnection: string, otherConnection: string) {
@@ -202,8 +235,9 @@ async function pendingConsent(asUrl: string, session: string, appName: string, o
   })
   expect(registration.response.status, `register ${appName}`).toBe(201)
   const state = randomBytes(16).toString("base64url")
+  const registrationBody = jsonObject(registration.body, `${appName} registration response`)
   const query = new URLSearchParams({
-    client_id: registration.body.client_id,
+    client_id: requiredString(registrationBody.client_id, `${appName} client id`),
     code_challenge: createHash("sha256").update(randomBytes(32).toString("base64url")).digest("base64url"),
     code_challenge_method: "S256",
     redirect_uri: CONSENT_CALLBACK,
@@ -219,7 +253,10 @@ async function pendingConsent(asUrl: string, session: string, appName: string, o
   const encoded = encodeURIComponent(challenge!)
   const model = await api(asUrl, `/oauth/authorize/consent-challenges/${encoded}`, { headers })
   expect(model.response.status, `load ${appName} consent`).toBe(200)
-  const offered = model.body.sources.map((source: { connectionId: string }) => source.connectionId)
+  const offered = jsonArray(
+    jsonObject(model.body, `${appName} consent response`).sources,
+    `${appName} consent sources`
+  ).map(source => requiredString(jsonObject(source, `${appName} consent source`).connectionId, "connection id"))
   expect(offered, `${appName} offers this person's source`).toContain(ownConnection)
   expect(offered, `${appName} omits the other person's source`).not.toContain(otherConnection)
   return { path: `/consent?challenge=${encoded}`, state }
@@ -321,7 +358,8 @@ test("one household browser switches from A to B without retaining A's data or a
     form.token
   )
   expect(result.response.status).toBe(201)
-  const inviteToken = new URL(result.body.link).hash
+  const inviteLink = requiredString(jsonObject(result.body, "People invite response").link, "People invite link")
+  const inviteToken = new URL(inviteLink).hash
     .slice(1)
     .match(/(?:^|&)token=([^&]+)/)?.[1]
   expect(inviteToken).toBeTruthy()
@@ -392,6 +430,35 @@ test("one household browser switches from A to B without retaining A's data or a
   )
   const derivedAView = savedViewPage.url()
   await savedViewPage.evaluate(() => localStorage.setItem("household-test-unrelated", "retained"))
+  const cacheRestorePage = await context.newPage()
+  await cacheRestorePage.addInitScript((signal: string) => {
+    window.addEventListener("pageshow", event => {
+      if (event.persisted) sessionStorage.setItem(signal, "true")
+    })
+  }, BFCACHE_RESTORE_SIGNAL)
+  await cacheRestorePage.goto(rememberedAView)
+  await expect(cacheRestorePage.getByRole("option", { name: aView, exact: true })).toHaveCount(1)
+  let holdRestoredAccountRead = false
+  let restoredAccountReadPending = false
+  let releaseRestoredAccountRead = () => {}
+  const restoredAccountReadGate = new Promise<void>(resolve => {
+    releaseRestoredAccountRead = resolve
+  })
+  await cacheRestorePage.route(
+    url => url.pathname === "/owner/sessions" && url.searchParams.get("view") === "account",
+    async route => {
+      if (!holdRestoredAccountRead) return route.continue()
+      holdRestoredAccountRead = false
+      restoredAccountReadPending = true
+      await restoredAccountReadGate
+      await route.continue()
+    }
+  )
+  await cacheRestorePage.route("https://household-restore.example.test/away", route =>
+    route.fulfill({ contentType: "text/html", body: "Away from Explore" })
+  )
+  await cacheRestorePage.evaluate((signal: string) => sessionStorage.removeItem(signal), BFCACHE_RESTORE_SIGNAL)
+  await cacheRestorePage.goto("https://household-restore.example.test/away")
   let accountCheckPending = false
   let releaseAccountCheck = () => {}
   const waitForRelease = new Promise<void>(resolve => { releaseAccountCheck = resolve })
@@ -410,8 +477,39 @@ test("one household browser switches from A to B without retaining A's data or a
     await expect.poll(() => accountCheckPending).toBe(true)
     await expect(savedViewPage.getByRole("option", { name: aView, exact: true })).toHaveCount(0)
     await expect(savedViewPage.getByRole("link", { name: "Sign in", exact: true })).toBeVisible()
+    await saveExploreView(signOutPage, "private to b", bView)
+    await expect(signOutPage.getByRole("option", { name: aView, exact: true })).toHaveCount(0)
+    holdRestoredAccountRead = true
+    await cacheRestorePage.goBack({ waitUntil: "commit" })
+    const restoreState = await cacheRestorePage.evaluate((signal: string) => {
+      const navigation = performance.getEntriesByType("navigation")[0] as
+        | (PerformanceNavigationTiming & { notRestoredReasons?: unknown })
+        | undefined
+      return {
+        persisted: sessionStorage.getItem(signal) === "true",
+        notRestoredReasons: navigation?.notRestoredReasons ?? null,
+      }
+    }, BFCACHE_RESTORE_SIGNAL)
+    console.info(
+      `[household-switch] Explore restore pageshow.persisted=${restoreState.persisted} notRestoredReasons=${JSON.stringify(restoreState.notRestoredReasons)}`
+    )
+    expect(
+      restoreState.persisted,
+      `Explore did not return from BFCache; Chromium notRestoredReasons=${JSON.stringify(restoreState.notRestoredReasons)}`
+    ).toBe(true)
+    await expect.poll(() => restoredAccountReadPending).toBe(true)
+    await expect(cacheRestorePage.getByRole("option", { name: aView, exact: true })).toHaveCount(0)
+    await expect(cacheRestorePage.getByRole("combobox", { name: "View", exact: true })).toHaveCount(0)
+    await expect(cacheRestorePage.locator("main")).not.toContainText("private to a")
+    releaseRestoredAccountRead()
+    await expect(cacheRestorePage).toHaveURL(`${BASE}/explore`)
+    await expect(cacheRestorePage.getByRole("option", { name: aView, exact: true })).toHaveCount(0)
+    await cacheRestorePage.getByRole("combobox", { name: "View", exact: true }).selectOption({ label: bView })
+    await expect(cacheRestorePage).toHaveURL(/saved_view_scope=/)
+    await assertCurrentPrivateView(cacheRestorePage, "private to b")
   } finally {
     releaseAccountCheck()
+    releaseRestoredAccountRead()
   }
   await expect(savedViewPage.locator('form[action="/owner/logout"]').first()).toBeAttached()
   await expect(savedViewPage).toHaveURL(`${BASE}/explore`)
@@ -426,8 +524,7 @@ test("one household browser switches from A to B without retaining A's data or a
   await pageA.goForward({ waitUntil: "networkidle" })
   await assertCurrentPrivateView(pageA, "b mailbox")
   await originalAllow.click()
-  const decision = approvalPage.getByRole("complementary", { name: "Your choice" })
-  await expect(decision.getByRole("alert")).toContainText(/no longer|nothing was shared/i)
+  await expect(approvalPage.getByRole("alert")).toContainText(/no longer|nothing was shared/i)
   expect(new URL(approvalPage.url()).pathname).toBe("/consent")
 
   const approvalB = await context.newPage()
@@ -448,7 +545,6 @@ test("one household browser switches from A to B without retaining A's data or a
   await signOutPage.goBack({ waitUntil: "networkidle" })
   await assertCurrentPrivateView(signOutPage, "pending request of b")
 
-  await saveExploreView(signOutPage, "private to b", bView)
   await expect(signOutPage.getByRole("option", { name: aView, exact: true })).toHaveCount(0)
   await signOutFromConsole(signOutPage)
   await browserLogin(signOutPage, "ada", PASSWORD_A)
