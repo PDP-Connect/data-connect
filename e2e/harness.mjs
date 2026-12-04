@@ -136,6 +136,9 @@ export async function runOwnedHarness(
       { once: true }
     )
   )
+  // Teardown may abort before startup reaches Promise.race (e.g. mkdtemp fails).
+  // Observe that rejection without changing the promise raced by active runs.
+  aborted.catch(() => {})
   try {
     root = await mkdtemp(
       join(process.env.TEST_TMPDIR || tmpdir(), "dataconnect-e2e-")

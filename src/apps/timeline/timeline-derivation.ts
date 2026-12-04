@@ -150,6 +150,7 @@ export function deriveTimeline(
       availableRecordCount - processedRecordCount
     ),
     isTruncated:
+      read.hasMoreStreams === true ||
       availableRecordCount > processedRecordCount ||
       read.streams.length > streams.length ||
       streams.some(streamRead => streamRead.hasMore),
