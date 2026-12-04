@@ -20,6 +20,7 @@ export default defineConfig({
       "scripts/mutation-falsification/*.test.ts",
       "scripts/check-dockerfile-copy-paths.test.ts",
       "scripts/check-patchright-version.test.mjs",
+      "scripts/lint-changed-lines.test.mjs",
       "scripts/bump-browser-stack.test.mjs",
       "scripts/open-browser-stack-pr.test.mjs",
       "scripts/chrome-distrust-policy.test.ts",
