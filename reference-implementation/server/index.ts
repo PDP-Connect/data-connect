@@ -8474,10 +8474,11 @@ function buildRsApp(opts: ServerOpts = {}) {
 let startupProfileEmittedForTestProcess = false;
 
 function testStartupPhaseProfilingEnabled(): boolean {
+  // The CI workflow sets this only on shard zero. The test runner removes the
+  // shard selector from child processes, so this explicit opt-in is the gate.
   return (
     process.env.NODE_TEST_CONTEXT !== undefined &&
-    process.env.PDPP_TEST_STARTUP_PHASES === "1" &&
-    process.env.PDPP_TEST_SHARD_INDEX === "0"
+    process.env.PDPP_TEST_STARTUP_PHASES === "1"
   );
 }
 

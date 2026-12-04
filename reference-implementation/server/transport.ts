@@ -1099,7 +1099,6 @@ export function createApp({
   const routeProfile =
     process.env.NODE_TEST_CONTEXT !== undefined &&
     process.env.PDPP_TEST_STARTUP_PHASES === "1" &&
-    process.env.PDPP_TEST_SHARD_INDEX === "0" &&
     __startupProfileNameForTest !== undefined
       ? {
           app: __startupProfileNameForTest,
