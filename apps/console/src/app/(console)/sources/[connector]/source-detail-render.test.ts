@@ -240,6 +240,11 @@ test("the technical page labels a reason the data source gave and DataConnect do
   assert.equal(line?.textContent, "Reason this data source gave: some_new_source_code");
   const none = new JSDOM(renderToStaticMarkup(createElement(SourceTechnicalDetails, { model, now: NOW.toISOString() })));
   assert.equal(none.window.document.querySelector('[data-testid="unrecognised-reason"]'), null);
+  // Free text from the data source is never rendered, only a bounded identifier.
+  const prose = { ...model, source: { ...model.source, last_run: { ...failed, connector_error: { message: "the upstream said: boom-7731 for jane@example.test", retryable: false } } } };
+  const html = renderToStaticMarkup(createElement(SourceTechnicalDetails, { model: prose, now: NOW.toISOString() }));
+  assert.doesNotMatch(html, /boom-7731|jane@example|upstream said/);
+  assert.equal(new JSDOM(html).window.document.querySelector('[data-testid="unrecognised-reason"]'), null);
 });
 
 test("a source without recent syncs has no history section", async () => {

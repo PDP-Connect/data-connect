@@ -67,7 +67,7 @@ function isWorded(code: string, how: "typed" | "reported"): boolean {
   const evidence = how === "typed" ? { reason: code } : { reason: "connector_reported_failed", connector_error: { message: code } };
   const cause = resolveSyncCause(evidence, "Example");
   // A reported reason DataConnect has no words for still carries a worded stop ("doesn't recognise"), but names its reason.
-  return cause.known && cause.reasonGiven === undefined;
+  return cause.known && cause.unrecognised !== true;
 }
 
 test("every stop reason in the tests and fixtures is worded or listed as deliberately unknown", () => {

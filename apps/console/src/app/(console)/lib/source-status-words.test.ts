@@ -1214,15 +1214,42 @@ test("the sign-in patterns are bounded: near-miss codes stay unrecognised", () =
     const cause = resolveSyncCause({ reason: "connector_reported_failed", connector_error: { message } }, "Example");
     assert.equal(cause.action === "Sign in again", false, message);
     assert.equal(cause.reasonGiven, message);
+    assert.equal(cause.unrecognised, true, message);
   }
 });
 
-test("a connector's declared recovery hint to sign in or finish a step shows Sign in again", () => {
-  for (const hint of ["refresh_credentials", { action: "manual_action_required" }]) {
-    const cause = resolveSyncCause({ reason: "connector_reported_failed", connector_error: { message: "something unlisted", recovery_hint: hint } }, "Example");
-    assert.equal(cause.action, "Sign in again", JSON.stringify(hint));
+test("a connector's declared recovery hint decides: refresh_credentials is a sign-in, manual_action_required is a step", () => {
+  const signIn = resolveSyncCause({ reason: "connector_reported_failed", connector_error: { message: "something unlisted", recovery_hint: "refresh_credentials" } }, "Example");
+  assert.equal(signIn.action, "Sign in again");
+  // The source names the action, and the hint does not: it is a step for the person, never called a sign-in.
+  for (const hint of ["manual_action_required", { action: "manual_action_required" }]) {
+    const step = resolveSyncCause({ reason: "connector_reported_failed", connector_error: { message: "something unlisted", recovery_hint: hint } }, "Example");
+    assert.equal(step.sentence, "Example is waiting for you to finish a step.", JSON.stringify(hint));
+    assert.equal(step.needsPerson, true);
+    assert.notEqual(step.action, "Sign in again");
   }
   assert.equal(resolveSyncCause({ reason: "connector_reported_failed", connector_error: { message: "x", recovery_hint: "not_retriable" } }, "Example").needsPerson, false);
+});
+
+test("an explicit recovery hint that is not a sign-in beats text that names one", () => {
+  const signInWords = ["jellyfin_auth_failed", "amazon_empty_list_page_source_auth_or_challenge", "auth_failed", "session_expired", "auth_blocked"];
+  for (const message of signInWords) for (const recovery_hint of ["retry_by_runtime", "not_retriable", "upstream_unblock", "update_selector"]) {
+    const cause = resolveSyncCause({ reason: "connector_reported_failed", connector_error: { code: message, message, recovery_hint, retryable: false } }, "Example");
+    assert.notEqual(cause.action, "Sign in again", `${message} / ${recovery_hint}`);
+    assert.equal(cause.needsPerson, false, `${message} / ${recovery_hint}`);
+  }
+});
+
+test("a retryable error, or prose that merely contains a sign-in code, is not a sign-in", () => {
+  for (const message of ["jellyfin_auth_failed", "amazon_empty_list_page_source_auth_or_challenge"]) {
+    const retryable = resolveSyncCause({ reason: "connector_reported_failed", connector_error: { code: null, message, retryable: true } }, "Example");
+    assert.notEqual(retryable.action, "Sign in again", `retryable ${message}`);
+  }
+  for (const message of ["previous error was jellyfin_auth_failed", "the source said: amazon_empty_list_page_source_auth_or_challenge (try later)"]) {
+    const prose = resolveSyncCause({ reason: "connector_reported_failed", connector_error: { code: null, message, retryable: false } }, "Example");
+    assert.notEqual(prose.action, "Sign in again", message);
+    assert.equal(prose.needsPerson, false, message);
+  }
 });
 
 test("a reason the source gave and DataConnect does not recognise is called that, and is labelled in the details", () => {
@@ -1231,6 +1258,12 @@ test("a reason the source gave and DataConnect does not recognise is called that
   assert.match(answer.sentence.text, /^The last sync stopped\. DataConnect doesn’t recognise the reason this data source gave\./);
   assert.doesNotMatch(answer.sentence.text, /know why|some_new_source_code/);
   assert.equal(unrecognisedStopReason(failedAfterSource(given)), "some_new_source_code");
+  // Free text is a reason too, so the sentence is the same, but it is never shown: only a bounded identifier is.
+  const prose = { message: "the upstream said: boom-7731 for jane@example.test", retryable: false };
+  assert.match(sourceAnswer(failedAfterSource(prose), { now: NOW }).sentence.text, /recognise the reason/);
+  assert.equal(unrecognisedStopReason(failedAfterSource(prose)), null);
+  assert.equal(unrecognisedStopReason(failedAfterSource({ code: "Has Spaces And Caps", message: "x".repeat(200) })), null);
+  assert.equal(unrecognisedStopReason(failedAfterSource({ code: "a".repeat(81) })), null);
   assert.equal(resolveSyncCause({ reason: "connector_reported_failed", connector_error: given }, "Example").sentence, UNRECOGNISED_REASON_STOP);
 });
 
