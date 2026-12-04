@@ -145,7 +145,8 @@ export default async function RunsPage({ searchParams }: { searchParams: Promise
     throw err;
   }
 
-  if (connectorsPage.kind === "error") {
+  // "unreachable" is shown as "error" here: this page already showed that for any failed read.
+  if (connectorsPage.kind !== "ok") {
     return (
       <RecordroomShellWithPalette>
         <TechnicalPage intro="Details for someone helping you with a problem." title="Technical details for sync history">

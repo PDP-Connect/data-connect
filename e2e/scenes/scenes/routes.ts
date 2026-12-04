@@ -33,7 +33,7 @@ export const routeScenes = [
       { expect: "Technical details for Steam", name: "source-technical", path: "/sources/{conn:a}/technical" },
       { expect: "Technical details for Owned games", name: "stream-health", path: "/sources/{conn:a}/owned_games/health" },
       { expect: "Technical details for this sync", name: "sync-technical", path: "/syncs/{run:a}/technical" },
-      { expect: "Steam, today", name: "sync-day", path: "/syncs/day?connection_id={conn:a}&day={date}" },
+      { expect: "Finished · copied 3 records", name: "sync-day", path: "/syncs/day?connection_id={conn:a}&day={date}" },
     ],
     steps: [steam("a", steamRun(2)), { grant: { as: "g", client: "Scene Assistant", source: "steam", streams: ["owned_games", "profile"] } }],
     title: "Routes: one Steam source and one app in detail (trace, day views, technical pages, stream health)",
