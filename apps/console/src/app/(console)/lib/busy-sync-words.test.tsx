@@ -283,4 +283,3 @@ test("every failure code the runtime writes has words in the sync-cause table, o
   // Words, or out of the scan with a reason, never both: a code in the scan list has no entry because it is not a failure.
   for (const code of Object.keys(NOT_A_RUN_FAILURE)) assert.ok(wordless(code), `${code} is not a sync failure and must not render as one`);
 });
-

@@ -610,6 +610,8 @@ export interface RefCollectionReportEntry {
     | null;
   /** Current durable retry state for older items, when measured. */
   detail_gap_retry?: "pending" | "exhausted";
+  /** Open items DataConnect set aside on this stream. Absent when none. Follows the open rows, not the latest run. */
+  set_aside_items?: number;
   /** Count of pending recoverable detail gaps for this stream. */
   pending_detail_gaps: number;
   /** True when the pending-gap count is a floor from a bounded read. */

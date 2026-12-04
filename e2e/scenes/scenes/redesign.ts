@@ -75,19 +75,19 @@ export const redesignScenes = [
     id: "app-request-on-apps",
     title: "Apps names a waiting app and its return address",
     steps: [steam("a", steamRun(2)), { request: { as: "r", client: "Practice Notebook", source: "steam", streams: ["owned_games"] } }],
-    pages: [{ path: "/grants", expect: "Practice Notebook" }],
+    pages: [{ path: "/apps", expect: "Practice Notebook" }],
   }),
   defineScene({
     id: "app-request-expired-review",
     title: "An expired request explains what to do from its review link",
     steps: [steam("a", steamRun(2)), { request: { as: "r", client: "Practice Notebook", source: "steam", streams: ["owned_games"] } }, { clock: "+1h" }],
-    pages: [{ path: "/grants/approvals/{approval:r}", expect: "Ask Practice Notebook to try again." }],
+    pages: [{ path: "/apps/approvals/{approval:r}", expect: "Ask Practice Notebook to try again." }],
   }),
   defineScene({
     id: "app-request-refused-on-apps",
     title: "Apps confirms a request was refused",
     steps: [steam("a", steamRun(2)), { request: { as: "r", client: "Practice Notebook", source: "steam", streams: ["owned_games"] } }],
-    pages: [{ path: "/grants/approvals/{approval:r}", press: "Don't allow", expect: "You didn't allow Practice Notebook." }],
+    pages: [{ path: "/apps/approvals/{approval:r}", press: "Don't allow", expect: "You didn't allow Practice Notebook." }],
   }),
   defineScene({
     id: "assistant-existing-grant",
@@ -112,7 +112,7 @@ export const redesignScenes = [
     id: "app-latest-records",
     title: "The app page shows recent records above its daily reading activity",
     steps: [steam("a", steamRun(8)), { grant: { as: "g", client: "Field Journal Assistant", source: "steam", streams: ["owned_games"], readStream: "owned_games" } }],
-    pages: [{ path: "/grants/{grant:g}", expect: "Latest records it read" }],
+    pages: [{ path: "/apps/{grant:g}", expect: "Latest records it read" }],
   }),
   defineScene({
     id: "home-today-three-sources",
@@ -124,12 +124,12 @@ export const redesignScenes = [
         record("balances", "scene-checking|2026-11-28T12:00:00Z", { id: "scene-checking|2026-11-28T12:00:00Z", account_id: "scene-checking", as_of: "2026-11-28T12:00:00Z", ledger_balance_cents: 4250, available_balance_cents: 4250 }),
         done(1),
       ] } },
-      { skipSetup: true },
     ],
     pages: [{ path: "/", expect: "Today" }],
   }),
   defineScene({
     id: "home-setup-skipped",
+    // The one place the skip cookie is set on purpose: the skip itself is what this scene tests.
     title: "Home: setup skip is remembered on a fresh page load",
     steps: [{ skipSetup: true }],
     pages: [{ path: "/", expect: "Today" }],

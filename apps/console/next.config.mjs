@@ -74,6 +74,32 @@ const nextConfig = {
         permanent: false,
         source: "/favicon.ico",
       },
+      // Apps and Activity used to live at /grants and /audit. Old links and
+      // bookmarks keep working: the redirect is permanent and keeps sub-paths and
+      // the query string. `POST /grants/:grantId/revoke` is the authorization
+      // server's protocol endpoint (proxy.ts rewrites it to the AS), not a page,
+      // so it is excluded here: a redirect would send that POST to a console page
+      // that does not serve it. Config redirects run before the proxy.
+      {
+        destination: "/apps",
+        permanent: true,
+        source: "/grants",
+      },
+      {
+        destination: "/apps/:rest",
+        permanent: true,
+        source: "/grants/:rest((?!.*/revoke$).+)",
+      },
+      {
+        destination: "/activity",
+        permanent: true,
+        source: "/audit",
+      },
+      {
+        destination: "/activity/:rest+",
+        permanent: true,
+        source: "/audit/:rest+",
+      },
     ];
   },
   // biome-ignore lint/suspicious/useAwait: Preserves an established runtime, ordering, async, accessibility, or source-shape contract; covered by package verification.

@@ -10,8 +10,8 @@ import { presentTimelineRecords } from "@pdpp/operator-ui/explore/explore-data-a
 import { loadHomeSourcePages } from "./lib/home-source-pages.ts";
 import { kindSentencesFor } from "./lib/kind-sentence.ts";
 import { historySourcesOf } from "./history/source-names.ts";
-import { loadApps } from "./grants/load-apps.ts";
-import type { AppAccess as ProjectedApp } from "./grants/app-access.ts";
+import { loadApps } from "./apps/load-apps.ts";
+import type { AppAccess as ProjectedApp } from "./apps/app-access.ts";
 import { DayCut } from "./history/day-cut-client.tsx";
 import { DAY_COOKIE, TIME_ZONE_COOKIE, personOffsetAt, reportedPersonClock } from "./history/day-cut.ts";
 // Copyright The PDP-Connect Contributors
@@ -52,7 +52,7 @@ export const dynamic = "force-dynamic";
 
 const HREFS: HomeHrefs = {
   addSource: "/sources/add",
-  approval: (id) => `/grants/approvals/${encodeURIComponent(id)}`,
+  approval: (id) => `/apps/approvals/${encodeURIComponent(id)}`,
   connect: "/connect",
   deployment: dashboardRoutes.section.deployment,
   deploymentTokens: dashboardRoutes.section.deploymentTokens,
@@ -107,7 +107,6 @@ async function readHomeApps(
   ]);
   return {
     appRegistrations: grants.value.data,
-    grants: [],
     grantsFailed: grants.issue !== null || projectedApps.issue !== null,
     grantsHaveMore: grants.value.has_more,
     ownerClients: ownerClients.value.data,
@@ -141,9 +140,9 @@ async function loadHomeInputs(params: Record<string, string | string[] | undefin
 
   const sourceResult = sourcePage.value;
   const sourceRead: HomeReads["sourcePage"] =
-    sourcePage.issue !== null || sourceResult.kind === "error"
+    sourcePage.issue !== null || sourceResult.kind !== "ok"
       ? {
-          error: sourceResult.kind === "error" ? sourceResult.message : undefined,
+          error: sourceResult.kind !== "ok" ? sourceResult.message : undefined,
           hasMore: false,
           kind: "error",
           sources: [],
@@ -156,14 +155,15 @@ async function loadHomeInputs(params: Record<string, string | string[] | undefin
         };
 
   const reads: HomeReads = {
-    ...APPS_NOT_READ,
+    apps: APPS_NOT_READ,
     approvals: approvals.value.data,
     approvalsFailed: approvals.issue !== null,
     approvalsHaveMore: approvals.value.has_more,
     sourcePage: sourceRead,
     summary: summary.value,
     summaryFailed: summary.issue !== null,
-    serverUnreachable: summary.unreachable === true && approvals.unreachable === true && sourcePage.unreachable === true,
+    // The source read reports "unreachable" as a result, not a throw: the loader catches the failed read.
+    serverUnreachable: summary.unreachable === true && approvals.unreachable === true && (sourcePage.unreachable === true || sourceResult.kind === "unreachable"),
   };
 
   return {
@@ -197,7 +197,7 @@ async function HomeRecentRecords({ timeline, sources, hiddenKinds, now, timezone
 
 /** The Apps section, rendered once its reads finish. Home's first paint does not wait for it. */
 async function HomeApps({ apps, inputs, offset, clock }: { apps: Promise<HomeAppsReads>; inputs: HomeInputs; offset: number | null; clock: ReturnType<typeof reportedPersonClock> }) {
-  return <AppsBlock data={buildHomeViewModel({ ...inputs, ...(await apps), offset, clock })} />;
+  return <AppsBlock data={buildHomeViewModel({ ...inputs, apps: { status: "read", reads: await apps }, offset, clock })} />;
 }
 
 async function HomeOfferedSources() {
@@ -249,16 +249,15 @@ export default async function DashboardPage({
   // Apps arrive after the first paint unless what Home says about first run or setup depends on them.
   const appsAfterPaint = appsRead !== null && !data.needsApps;
   if (appsRead !== null && !appsAfterPaint) {
-    inputs = { ...inputs, ...(await appsRead) };
+    inputs = { ...inputs, apps: { status: "read", reads: await appsRead } };
     data = buildHomeViewModel({ ...inputs, offset, clock });
   }
   const host = stripScheme(origin);
   const skipped = cookieStore.get("dc-setup-skipped")?.value === "1";
+  // Decided from what is known at first paint: with a data source Home is Today, whether or not apps have been read.
   const setup = !skipped && needsHomeSetup({
     noSources: data.firstRun || data.noSources,
-    everAllowed: Boolean(inputs.appRegistrations?.length || inputs.grants.length),
-    activeToken: data.activeTokenCount > 0,
-    known: !data.dataSourceError && !data.appError && !data.summaryError,
+    known: !data.dataSourceError && data.appsState !== "failed" && !data.summaryError,
   });
   const todayChoices: TodayKindChoices = setup ? { hidden: [], state: "ready" } : await readTodayKindChoices();
   const today = todayHomeInputs(todayChoices);

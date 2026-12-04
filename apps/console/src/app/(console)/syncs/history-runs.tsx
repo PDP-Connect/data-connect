@@ -12,6 +12,7 @@ import {
 import { sourceName, type HistorySource } from "../history/source-names.ts"
 import type { SyncEntry } from "../lib/ref-client.ts"
 import { copiedRecords, resolveSyncCause, retryPendingForRun } from "../lib/sync-cause.ts"
+import { runStatusWithGaps } from "../lib/run-gaps.ts"
 type FoldedSyncs = {
   first: SyncEntry
   checked: number
@@ -66,9 +67,10 @@ export function HistoryRuns({
   const render = (row: SyncEntry, urgent = false) => {
     const name = sourceName(sources, row.connection_id, row.connector_id)
     const source = sources.find(source => source.id === row.connection_id)
+    const withGaps = runStatusWithGaps(row.outcome, Boolean(row.missing?.length)) === "succeeded_with_gaps"
     const outcome =
       row.outcome === "finished"
-        ? copiedRecords(row.records).replace(/^c/, "C")
+        ? `${withGaps ? "Finished with gaps · " : ""}${copiedRecords(row.records).replace(/^c/, "C")}`
         : row.outcome === "syncing"
           ? "Syncing now"
           : unfinishedRunLine(row, source, name, {

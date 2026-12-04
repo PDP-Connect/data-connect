@@ -16,14 +16,6 @@ name: reference-implementation postgres
 # network namespace, so the cluster listens on the VM's own 127.0.0.1:55447;
 # the VM is disposable, which is what TEST_SANDBOX_PG_UNSAFE_HOST=1 accepts.
 
-env:
-  # onnxruntime-node's install script downloads the CUDA 12 provider binaries
-  # from nuget.org on linux/x64 even on CPU-only runners; that download is the
-  # ETIMEDOUT flake that fails `npm ci`. No job here requests the CUDA execution
-  # provider and the CPU binding ships in the package tarball, so skip it.
-  # scripts/ci-onnxruntime-install.test.ts guards this setting.
-  ONNXRUNTIME_NODE_INSTALL: "skip"
-
 on:
   schedule:
     - cron: "17 6 * * *"
@@ -73,11 +65,56 @@ jobs:
             run=true
           else
             changes="$(git diff --name-only HEAD^1 HEAD)"
-            if grep -qE '^(\.github/workflows/reference-implementation-postgres\.yml|reference-implementation/scripts/test-postgres-private\.sh|reference-implementation/scripts/test-sandboxed\.sh|scripts/test-sandbox/|scripts/ci/postgres-skip-gate)' <<<"$changes"; then
+            if grep -qE '^(\.github/(workflows/reference-implementation-postgres\.yml|actions/(reference-dependencies|pgvector-cache)/action\.yml)|reference-implementation/scripts/test-postgres-private\.sh|reference-implementation/scripts/test-sandboxed\.sh|scripts/test-sandbox/|scripts/ci/postgres-skip-gate)' <<<"$changes"; then
               run=true
             fi
           fi
           echo "run=${run}" >> "$GITHUB_OUTPUT"
+
+  build-console:
+    name: build shared console artifact
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.22.1"
+          package-manager-cache: false
+
+      - name: Install reference dependencies
+        uses: ./.github/actions/reference-dependencies
+
+      - name: Build workspace packages
+        run: |
+          npm --prefix packages/connector-protocol run build
+          npm --prefix packages/collector-runtime run build
+          npm --prefix reference-implementation/vendor/mcp-server run build
+
+      - name: Build console
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: npm --prefix apps/console run build
+
+      - name: Upload built console
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          # One name per run, not per attempt: re-running only a failed shard
+          # keeps the producer's earlier upload, and a re-run producer replaces it.
+          name: reference-console-${{ github.run_id }}
+          overwrite: true
+          path: apps/console/.next/**
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
 
   # The suite is split into PDPP_TEST_SHARD_COUNT slices of the runner's file
   # list (scripts/run-tests-shard.ts), each on its own runner with its own
@@ -85,7 +122,7 @@ jobs:
   # matrix and PDPP_TEST_SHARD_COUNT the same length.
   test-postgres-shard:
     name: test reference implementation (postgres) shard ${{ matrix.shard }}
-    needs: gate
+    needs: [gate, build-console]
     if: needs.gate.outputs.run == 'true'
     # Pinned to 24.04: Patchright publishes no Chromium build for 26.04, which
     # ubuntu-latest now resolves to. Return to ubuntu-latest once it does.
@@ -109,27 +146,13 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24.22.1"
-          cache: npm
+          package-manager-cache: false
 
       - name: Install PostgreSQL server tools and pgvector
-        run: |
-          set -euo pipefail
-          major=$(ls /usr/lib/postgresql | sort -n | tail -1)
-          # The semantic tests need pgvector 0.8 or newer (hnsw.iterative_scan);
-          # the distribution archive ships an older one, so use the PGDG archive.
-          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
-          sudo apt-get install -y -qq "postgresql-${major}-pgvector"
-          dpkg-query -W "postgresql-${major}" "postgresql-${major}-pgvector"
-          echo "TEST_SANDBOX_PG=${major}" >> "$GITHUB_ENV"
+        uses: ./.github/actions/pgvector-cache
 
-      - name: Restore connector release archives
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .connector-release-cache
-          key: connector-release-archives-v2-${{ runner.os }}-${{ hashFiles('connectors/lock.json') }}
-
-      - name: Install dependencies
-        run: npm ci
+      - name: Install reference dependencies
+        uses: ./.github/actions/reference-dependencies
 
       # The browser tests launch Patchright's bundled Chromium, as the app does.
       - name: Install Patchright Chromium
@@ -141,10 +164,11 @@ jobs:
           npm --prefix packages/collector-runtime run build
           npm --prefix reference-implementation/vendor/mcp-server run build
 
-      - name: Build console
-        env:
-          NEXT_TELEMETRY_DISABLED: "1"
-        run: npm --prefix apps/console run build
+      - name: Download built console
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: reference-console-${{ github.run_id }}
+          path: apps/console/.next
 
       - name: Test reference implementation (postgres)
         env:
@@ -159,6 +183,13 @@ jobs:
           PDPP_TEST_SHARD_RECEIPT: ${{ runner.temp }}/postgres-test-shard-${{ matrix.shard }}.json
         run: |
           set -euo pipefail
+          # test-sandbox's default slice is half the cores and 35% of memory,
+          # sized for a shared workstation. This runner is a disposable VM
+          # running only this job: give the sandbox all the cores (it logged 2
+          # workers on 4 cores) and 90% of memory.
+          TEST_SANDBOX_SLICE_CPU=$(( $(nproc) * 100 ))
+          TEST_SANDBOX_SLICE_MEM=$(awk '/^MemTotal:/ { print int($2 * 1024 * 0.9) }' /proc/meminfo)
+          export TEST_SANDBOX_SLICE_CPU TEST_SANDBOX_SLICE_MEM
           rm -f "${RUNNER_TEMP}/postgres-lane.success"
           npm --prefix reference-implementation run test:postgres 2>&1 | tee "${RUNNER_TEMP}/postgres-lane.log"
           printf '%s\n' success > "${RUNNER_TEMP}/postgres-lane.success"

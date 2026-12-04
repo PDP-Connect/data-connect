@@ -40,7 +40,7 @@ const ADD_SOURCE_TITLE_RE = /title="Add a data source"/;
 const SOURCE_PROVIDER_SPECIFIC_COPY_RE = /\b(Amazon|Gmail|GitHub|Slack|ChatGPT|Chase|Notion|Spotify)\b|app password|personal access token/i;
 const FORBIDDEN_DEV_STRINGS_RE = /pnpm --dir|packages\/[a-z]|PDPP monorepo checkout|env var per account|pdpp owner-agent connectors|connector_instance_id|source_instance_id|device_token/;
 const NAV_SOURCES_RE = /\{\s*label: "Data sources",\s*href: "\/sources"/;
-const NAV_APPS_RE = /\{\s*label: "Apps",\s*href: "\/grants"/;
+const NAV_APPS_RE = /\{\s*label: "Apps",\s*href: "\/apps"/;
 const NAV_CONNECT_APP_CHILD_RE = /\{ label: "Connect an app", href: "\/connect" \}/;
 const CONNECT_PAGE_TITLE_RE = /title="Connect an app"/;
 // The heading subtitle left (it used banned words); the "Need more data first?" note now points setup to Sources.

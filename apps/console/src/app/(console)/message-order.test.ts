@@ -6,7 +6,7 @@ import test from "node:test";
 import { JSDOM } from "jsdom";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { buildDemoInputs } from "./components/views/standing-demo-data.ts";
+import { buildDemoInputs, demoAppsReads } from "./components/views/standing-demo-data.ts";
 import { buildHomeViewModel } from "./components/views/standing-view-model.ts";
 Object.assign(globalThis, { React });
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
@@ -26,12 +26,12 @@ const ZERO_TOTALS = /\b0 (data sources|records)\b/;
 
 const homeHrefs = {
   addSource: "/sources/add",
-  approval: (id: string) => `/grants/approvals/${id}`,
+  approval: (id: string) => `/apps/approvals/${id}`,
   connect: "/connect",
   deployment: "/deployment",
   deploymentTokens: "/deployment/tokens",
-  grant: (id: string) => `/grants/${id}`,
-  grants: "/grants",
+  grant: (id: string) => `/apps/${id}`,
+  grants: "/apps",
   source: (id: string) => `/sources/${id}`,
   sources: "/sources",
 };
@@ -48,12 +48,10 @@ for (const { sources, apps, primaryHref, primaryLabel } of [
       inputs.sourcePage = { kind: "ok", hasMore: false, sources: [] };
     }
     if (!apps) {
-      inputs.appRegistrations = [];
-      inputs.grants = [];
-      inputs.ownerClients = [];
+      Object.assign(demoAppsReads(inputs), { appRegistrations: [], ownerClients: [] });
       if (sources) {
         // Several source syncs fill another page of Activity without any app access.
-        inputs.tracesHaveMore = true;
+        demoAppsReads(inputs).tracesHaveMore = true;
       }
     }
     const data = buildHomeViewModel(inputs);
@@ -99,10 +97,7 @@ for (const { sources, apps, primaryHref, primaryLabel } of [
 
 test("Today reports an unavailable app read instead of prompting as if there were no apps", async () => {
   const inputs = buildDemoInputs("calm", homeHrefs);
-  inputs.appRegistrations = [];
-  inputs.grants = [];
-  inputs.ownerClients = [];
-  inputs.grantsFailed = true;
+  Object.assign(demoAppsReads(inputs), { appRegistrations: [], ownerClients: [], grantsFailed: true });
   const data = buildHomeViewModel(inputs);
   const { StandingOverview } = await import("./components/views/standing-overview.tsx");
   const html = renderToStaticMarkup(React.createElement(StandingOverview, { data }));

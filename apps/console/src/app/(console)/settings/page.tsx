@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { technicalPasswordState } from "./technical/technical-words.ts";
 import type { Metadata } from "next"
 import { LegacyDeveloperModeLink } from "./legacy-developer-mode-link.tsx"
 import { ListPage } from "../components/page-kinds.tsx"
@@ -40,7 +41,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
     ])
 
   const signedIn = ownerSessions.enabled ? `${ownerSessions.sessions.length} signed in` : null
-  const signInWords = [ownerPasswordSource ? (ownerPasswordSet ? "Password set" : "No password yet") : null, signedIn].filter(Boolean).join(" · ") || undefined
+  const signInWords = [ownerPasswordSource ? (technicalPasswordState(ownerPasswordSet)) : null, signedIn].filter(Boolean).join(" · ") || undefined
 
   const summary = practice ? { tokens: 2, collectors: 4, webhooks: 0, updates: 0, publicAddress: practice.publicAddress } : await loadSettingsSummary()
 

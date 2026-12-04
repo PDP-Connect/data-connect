@@ -29,12 +29,12 @@ test("Today keeps the existing empty messages when nothing qualifies or no recor
 
 const HOME_HREFS = {
   addSource: "/sources/add",
-  approval: (id: string) => `/grants/approvals/${id}`,
+  approval: (id: string) => `/apps/approvals/${id}`,
   connect: "/connect",
   deployment: "/deployment",
   deploymentTokens: "/deployment/tokens",
-  grant: (id: string) => `/grants/${id}`,
-  grants: "/grants",
+  grant: (id: string) => `/apps/${id}`,
+  grants: "/apps",
   source: (id: string) => `/sources/${id}`,
   sources: "/sources",
 } as never;

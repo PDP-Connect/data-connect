@@ -1,0 +1,6 @@
+{
+  "pending-actions.ts": "4de06b74a654a80d53b45ba7939748272b99a50233d16a07a9673da6b325565d",
+  "[grantId]/revoke-action.ts": "af6477c187997c41297ab5bf5354b362b48d3da8b232f4065c3acedcfdd6d31a",
+  "packages/[packageId]/revoke-action.ts": "01050ab1c52dd8d0dd572512c9a33e948751a34e8bfc70264c0f92a80b4b73b1",
+  "../../consent/actions.ts": "a24d711d008aa11d187ae585748a5c5ed557bcf53d4559c7fd42ad390872bd9c"
+}

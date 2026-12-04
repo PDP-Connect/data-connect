@@ -19,13 +19,13 @@ const CONSOLE = fileURLToPath(new URL("..", import.meta.url));
 const SKIPPED = new Set(["/", "/sources"]);
 
 const HEADING_FILE: Record<string, string> = {
-  "/audit": `${CONSOLE}audit/page.tsx`,
+  "/activity": `${CONSOLE}activity/page.tsx`,
   "/connect": `${CONSOLE}connect/connect-page.tsx`,
   "/deployment": `${CONSOLE}deployment/page.tsx`,
   "/device-exporters": `${CONSOLE}device-exporters/page.tsx`,
   "/event-subscriptions": `${CONSOLE}event-subscriptions/page.tsx`,
   "/explore": `${CONSOLE}explore/page.tsx`,
-  "/grants": `${CONSOLE}grants/page.tsx`,
+  "/apps": `${CONSOLE}apps/page.tsx`,
   "/notifications": `${CONSOLE}notifications/page.tsx`,
   "/schedules": `${CONSOLE}schedules/page.tsx`,
   "/settings": `${CONSOLE}settings/page.tsx`,

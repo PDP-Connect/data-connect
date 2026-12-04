@@ -14,6 +14,8 @@ import { clockLabel, sentenceDayLabel, startedAgo, personDay } from "../../histo
 import { StopCopying } from "../../connect/status/[connectionId]/stop-copying.tsx";
 import { isOwnerRecordKind } from "../../lib/source-record-label.ts";
 import { resolveSyncCause, startedByHandWords, STOPPED_SYNC } from "../../lib/sync-cause.ts";
+import { setAsideItemsSentence } from "../../lib/gap-reason-sentence.ts";
+import { runStatusWithGaps } from "../../lib/run-gaps.ts";
 import { RunInteractionForm } from "./interaction-form.tsx";
 import { CUT_OFF_BY_CLOSE } from "../../lib/source-status-words.ts";
 import { currentStateAddsToFailure, durationWords, recordKindName, runCountPhrase, runCountSentence, type OneSyncModel } from "./one-sync-model.ts";
@@ -26,7 +28,9 @@ export function OneSyncView({ model, offset, practice = false }: { model: OneSyn
     : historySourceDetailHref(m.currentSource);
   const cause = resolveSyncCause(m.evidence ?? {error:m.cause},m.currentSource?.serviceName ?? m.name,{viewerIsRunOwner:m.currentSource?.viewerIsRunOwner ?? false});
   const waiting = answer?.row === 8 ? answer.sentence.text.split(/(?<=\.)\s/)[0] ?? null : null;
-  const sentence = m.outcome === "finished" ? `Finished.${took ? ` It took ${took}.` : ""}`
+  const withGaps = runStatusWithGaps(m.outcome, m.missing.length > 0) === "succeeded_with_gaps";
+  const setAsideSentence = setAsideItemsSentence(m.setAside ?? []);
+  const sentence = m.outcome === "finished" ? `Finished${withGaps ? " with gaps" : ""}.${took ? ` It took ${took}.` : ""}`
     : m.outcome === "syncing" ? `Syncing now.${m.started ? ` Started ${startedAgo(m.started)}.` : ""}`
     : m.outcome === "needs_you" ? (waiting ?? "Needs you to finish signing in.")
     : m.outcome === "could_not_start" ? "DataConnect could not start this sync."
@@ -40,6 +44,7 @@ export function OneSyncView({ model, offset, practice = false }: { model: OneSyn
     state={<div className="rr-g-stack" data-testid="sync-state">
       <p><LiveRunStatus active={m.outcome === "syncing" || m.outcome === "needs_you"}><StateMark tone={tone}>{sentence}</StateMark></LiveRunStatus></p>
       {m.outcome === "failed" ? <p>{cause.sentence}</p> : null}
+      {setAsideSentence && m.outcome === "finished" ? <p data-testid="set-aside-items">{setAsideSentence}</p> : null}
       {m.currentSource?.currentState && m.outcome !== "needs_you" && currentStateAddsToFailure(m.outcome, cause.sentence, m.currentSource.currentState) ? <p>{m.currentSource.currentState}</p> : null}
       {m.currentSource?.currentAnswer?.action && m.retryHref && m.outcome !== "needs_you" && m.outcome !== "finished" ? <div>{m.currentSource.currentAnswer.action.kind === "sync_now" && m.connection ? <SyncNowButton connectionId={m.connection} connectorId={m.connector} displayName={m.name} idleLabel={m.currentSource.currentAnswer.action.label} retryOlderItems={m.currentSource.currentAnswer.action.retryOlderItems} initialRunning={false} variant="default" /> : <Link className={buttonClass({ tone: "filled" })} href={m.retryHref}>{m.currentSource.currentAnswer.action.label}</Link>}</div> : null}
       {m.outcome === "syncing" ? <div><StopCopying name={m.name} runId={m.id} preview={practice} /></div> : null}

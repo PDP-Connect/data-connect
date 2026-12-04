@@ -49,7 +49,7 @@ test("same failed-sync evidence gives every current surface the history cause an
     const words=sourceStatusWords(shared,{now:new Date()});
     if(reason === "rate_limited") { assert.equal(words.action?.filled,false); assert.equal(words.needsYou,false); }
     const list=toSourceInstanceView(shared).statusWords;
-    const homeModel=buildHomeViewModel({approvals:[],approvalsFailed:false,approvalsHaveMore:false,grants:[],grantsFailed:false,grantsHaveMore:false,ownerClients:[],ownerClientsFailed:false,ownerClientsHaveMore:false,sourcePage:{kind:"ok",hasMore:false,sources:[shared]},summary:null,summaryFailed:false,traces:[],tracesFailed:false,tracesHaveMore:false,now:new Date(),reloadHref:"/",hrefs:{addSource:"/sources/add",connect:"/connect",deployment:"/deployment",deploymentTokens:"/deployment/tokens",grant:(id)=>`/grants/${id}`,approval:(id)=>`/grants/approvals/${id}`,grants:"/grants",source:(id)=>`/sources/${id}`,sources:"/sources"}});
+    const homeModel=buildHomeViewModel({approvals:[],approvalsFailed:false,approvalsHaveMore:false,apps:{status:"not-read" as const},sourcePage:{kind:"ok",hasMore:false,sources:[shared]},summary:null,summaryFailed:false,now:new Date(),reloadHref:"/",hrefs:{addSource:"/sources/add",connect:"/connect",deployment:"/deployment",deploymentTokens:"/deployment/tokens",grant:(id)=>`/apps/${id}`,approval:(id)=>`/apps/approvals/${id}`,grants:"/apps",source:(id)=>`/sources/${id}`,sources:"/sources"}});
     const [need] = homeModel.needs;
     assert.notEqual(need?.kind, "group", "a single source has its own row");
     const item = need?.kind === "group" ? undefined : need;
@@ -94,7 +94,7 @@ test("a day link keeps the data source when the history is for one data source",
 });
 
 test("consecutive discovery lines roll into one, with record reads first",async()=>{
-  const {groupReadLines}=await import("../audit/day/read-day-rows.tsx");
+  const {groupReadLines}=await import("../activity/day/read-day-rows.tsx");
   const {readPractice}=await import("./practice.ts");const history=readPractice("kinds");if(history.mode!=="reads") { throw Error("mode"); }
   const schema=history.data.find(row=>row.shape==="schema")!;
   const rolled=groupReadLines(Array.from({length:35},(_,index)=>({...schema,id:`discovery-${index}`})));

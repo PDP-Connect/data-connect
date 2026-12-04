@@ -36,6 +36,14 @@ export const pageScenes = [
     title: "Home: one source, healthy",
   }),
   defineScene({
+    id: "home-one-source-no-apps",
+    journey: "home",
+    // One source and no app: Home is Today, and the Apps section carries the one call to connect an assistant.
+    pages: [{ absent: ["Set up DataConnect"], also: [{ in: "Apps that can read your data", text: "Connect your assistant" }], expect: "No app can read your data yet.", heading: "Today", path: "/" }],
+    steps: [steam("a", steamRun(2))],
+    title: "Home: one healthy source and no app can read it yet",
+  }),
+  defineScene({
     id: "home-one-needs-attention",
     journey: "home",
     pages: [{ expect: "Needs you", path: "/" }],
@@ -50,7 +58,7 @@ export const pageScenes = [
   defineScene({
     id: "home-source-failed",
     journey: "home",
-    pages: [{ expect: "Set up DataConnect", path: "/" }],
+    pages: [{ absent: ["Set up DataConnect"], expect: "Needs you", heading: "Today", path: "/" }],
     step: 4,
     steps: [steam("a", { messages: [failedDone("upstream_unavailable", "Steam answered 503", 0, true)] })],
     title: "Home: a first sync failed because Steam was not available",
@@ -60,7 +68,6 @@ export const pageScenes = [
     title: "Today: an app request is visible while the data source check fails",
     steps: [
       steam("a", steamRun(2)),
-      { skipSetup: true },
       { request: { as: "r", client: "Field Journal Assistant", source: "steam", streams: ["owned_games"] } },
     ],
     pages: [{
@@ -73,7 +80,7 @@ export const pageScenes = [
   defineScene({
     id: "home-many-sources",
     journey: "home",
-    pages: [{ expect: "Set up DataConnect", path: "/" }],
+    pages: [{ absent: ["Set up DataConnect"], expect: "Needs you", heading: "Today", path: "/" }],
     step: 5,
     steps: [
       steam("a", steamRun(2)),
@@ -148,8 +155,8 @@ export const pageScenes = [
     id: "add-picker-catalog-down",
     journey: "add-source",
     pages: [
-      { expect: "Couldn't reach the DataConnect service list", name: "failed-list", path: "/sources/add" },
-      { expect: "Couldn't reach the DataConnect service list", name: "failed-search", path: "/sources/add?source_q=unlisted-service" },
+      { expect: "DataConnect needs the internet to add a data source.", name: "failed-list", path: "/sources/add" },
+      { expect: "DataConnect needs the internet to add a data source.", name: "failed-search", path: "/sources/add?source_q=unlisted-service" },
     ],
     steps: [],
     title: "Add a data source: the service list could not be checked",
@@ -229,7 +236,7 @@ export const pageScenes = [
       { expect: "Import a file", name: "picker", path: "/sources/add?source_q=Strava" },
       { expect: "Installing", holdFirstAction: true, name: "installing", path: "/sources/add/strava" },
       {
-        actions: [{ name: "Strava", role: "link" }],
+        actions: [{ name: "Strava Import a file", role: "link" }],
         expect: "DataConnect does not sign in to Strava.",
         name: "form",
         path: "/sources/add?source_q=Strava",
@@ -371,7 +378,7 @@ export const pageScenes = [
   defineScene({
     id: "apps-none",
     journey: "apps",
-    pages: [{ expect: "Apps", path: "/grants" }],
+    pages: [{ expect: "Apps", path: "/apps" }],
     step: 1,
     steps: [],
     title: "Apps that can read: none",
@@ -379,7 +386,7 @@ export const pageScenes = [
   defineScene({
     id: "apps-one-app",
     journey: "apps",
-    pages: [{ expect: "Scene Assistant", path: "/grants" }],
+    pages: [{ expect: "Scene Assistant", path: "/apps" }],
     step: 3,
     steps: [steam("a", steamRun(2)), { grant: { as: "g", client: "Scene Assistant", source: "steam", streams: ["owned_games", "profile"] } }],
     title: "Apps that can read: one app with access to Steam, granted through the real consent flow",
@@ -387,7 +394,7 @@ export const pageScenes = [
   defineScene({
     id: "apps-access-revoked",
     journey: "apps",
-    pages: [{ expect: "Scene Assistant", path: "/grants" }],
+    pages: [{ expect: "Scene Assistant", path: "/apps" }],
     step: 4,
     steps: [steam("a", steamRun(2)), { grant: { as: "g", client: "Scene Assistant", source: "steam", streams: ["owned_games"] } }, { revokeGrant: "g" }],
     title: "Apps that can read: the owner revoked an app's access",

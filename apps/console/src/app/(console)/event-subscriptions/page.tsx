@@ -10,7 +10,7 @@ import { unstable_rethrow } from "next/navigation"
 import { readServerData } from "../lib/server-read.ts"
 import { StateMark } from "../components/state-mark.tsx"
 import { RecordroomShellWithPalette } from "../components/recordroom-shell-with-palette.tsx"
-import { appNamesByClientId } from "../grants/app-access.ts"
+import { appNamesByClientId } from "../apps/app-access.ts"
 import {
   getClientEventSubscription,
   listClientEventSubscriptions,

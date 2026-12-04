@@ -154,6 +154,15 @@ export interface ScenePage {
   readonly path: string
   /** Visible text that proves the page shows the scene's state. */
   readonly expect: string
+  /** The page's heading, as a person reads it. */
+  readonly heading?: string
+  /**
+   * More visible text the page must show: each is a sentence that would be false if the page had the wrong facts.
+   * `{ in, text }` must be inside the section under the heading named `in`, not merely somewhere on the page.
+   */
+  readonly also?: readonly (string | { readonly in: string; readonly text: string })[]
+  /** Text the page must not show, at any moment from its first paint: it would be false for this scene's facts. */
+  readonly absent?: readonly string[]
   /** Choose this fictional export before pressing the page button. */
   readonly file?: SceneFile
   /** Fail this reference-server read with HTTP 503 while photographing the page. */
@@ -166,6 +175,8 @@ export interface ScenePage {
   readonly holdFirstAction?: boolean
   /** Press this button before the shot. Each size and theme starts with a fresh world. */
   readonly press?: string
+  /** Fail a Next server action made by the press, to photograph the page's submit error. */
+  readonly failSubmit?: boolean
   /** Approve while the Connect page is open, then optionally read as the app. */
   readonly approveRequest?: { readonly as: string; readonly readStream?: string }
   readonly name?: string
@@ -179,7 +190,19 @@ export interface ScenePage {
     readonly waitForSyncTime?: boolean
     readonly records?: readonly { readonly stream: string; readonly key: string; readonly data: Record<string, unknown> }[]
   }
-  readonly approvalOrder?: { readonly mode: "picker" | "review"; readonly sources: number }
+  /**
+   * How the approval's facts and decision buttons are ordered. `review`: facts, then buttons in the page
+   * flow (the server-rendered review). `picker` and `pinned-review`: duration and keep sentence above the
+   * sources, with a decision bar that pins only when it fits. `requireAllowEnabled` marks a scene that has
+   * selected data and must exercise the enabled Allow button.
+   */
+  readonly approvalOrder?: { readonly mode: "picker" | "review" | "pinned-review"; readonly sources: number; readonly requireAllowEnabled?: true }
+  /**
+   * Chat questions to type, one after another, waiting for each answer. Runs only when `SCENES_ASK_E2E=1`
+   * is set and the console was built with `NEXT_PUBLIC_ASK_E2E=1`: the answers then come from the scripted
+   * test model, never a real one. Without both, the page is photographed as it opens.
+   */
+  readonly ask?: readonly string[]
   /**
    * Console messages this page prints on purpose in this scene, with why. A message that
    * matches (and whose `requireText`, if any, is on the page) is not a finding.

@@ -26,6 +26,7 @@ import {
   APPS_NOT_READ,
   buildHomeViewModel,
   grantReads,
+  type HomeAppsReads,
   type HomeHrefs,
   type HomeInputs,
 } from "./standing-view-model.ts";
@@ -35,12 +36,12 @@ const SUCCESS = "2026-11-24T10:00:00.000Z";
 
 const HREFS: HomeHrefs = {
   addSource: "/sources/add",
-  approval: (id) => `/grants/approvals/${id}`,
+  approval: (id) => `/apps/approvals/${id}`,
   connect: "/connect",
   deployment: "/deployment",
   deploymentTokens: "/deployment/tokens",
-  grant: (id) => `/grants/${id}`,
-  grants: "/grants",
+  grant: (id) => `/apps/${id}`,
+  grants: "/apps",
   source: (id) => `/sources/${id}`,
   sources: "/sources",
 };
@@ -311,32 +312,55 @@ const SUMMARY: DatasetSummary = {
   total_retained_bytes: 0,
 };
 
-function base(overrides: Partial<HomeInputs> = {}): HomeInputs {
-  return {
-    approvals: [],
-    approvalsFailed: false,
-    approvalsHaveMore: false,
-    grants: [],
+const APPS_READ_KEYS = ["projectedApps", "appRegistrations", "grantsFailed", "grantsHaveMore", "ownerClients", "ownerClientsFailed", "ownerClientsHaveMore", "traces", "tracesFailed", "tracesHaveMore"] as const;
+/** Apps overrides are the reads' own fields; `grants` is shorthand for registrations derived from grant summaries. */
+type BaseOverrides = Partial<HomeInputs> & Partial<HomeAppsReads> & { grants?: GrantSummary[] };
+
+/** Inputs for a person whose apps were read and are none, with the given overrides; apps overrides are the reads' own fields. */
+function base(overrides: BaseOverrides = {}): HomeInputs {
+  const { apps, grants = [], ...rest } = overrides;
+  const appsOverrides: Partial<HomeAppsReads> = {};
+  for (const key of APPS_READ_KEYS) {
+    if (key in rest) Object.assign(appsOverrides, { [key]: rest[key] });
+    delete (rest as Record<string, unknown>)[key];
+  }
+  const reads: HomeAppsReads = {
     grantsFailed: false,
     grantsHaveMore: false,
-    hrefs: HREFS,
-    now: NOW,
     ownerClients: [],
     ownerClientsFailed: false,
     ownerClientsHaveMore: false,
-    reloadHref: "/?demo=calm",
-    sourcePage: { hasMore: false, kind: "ok", sources: [] },
-    summary: SUMMARY,
-    summaryFailed: false,
     traces: [],
     tracesFailed: false,
     tracesHaveMore: false,
-    ...overrides,
-    appRegistrations: overrides.appRegistrations ?? (overrides.grants ?? []).map((grant) => ({
+    ...appsOverrides,
+    appRegistrations: appsOverrides.appRegistrations ?? grants.map((grant) => ({
       client_id: grant.client_id || grant.grant_id, client_name: grant.client?.client_name || grant.client_id || "", return_host: "assistant.example", returns_to_this_computer: false, domain_control_verified: true, reads_last_7_days: 0,
       sources: [{ source: { kind: grant.source?.kind || "connector", id: grant.source?.id || grant.connector_id || "unknown", connector_id: grant.source?.connector_id || (grant.source ? grant.source.id : grant.connector_id) || null, connection_id: grant.source?.connection_id || null }, kinds: grant.kinds, in_force: grant.status === "active" || grant.status === "issued", first_issued_at: grant.first_at, expires_at: null, stopped_at: null, stopped_reason: null, last_read_at: grant.last_at, grant_ids: [grant.grant_id], active_grant_ids: [grant.grant_id], package_ids: [] }],
     })),
   };
+  return {
+    approvals: [],
+    approvalsFailed: false,
+    approvalsHaveMore: false,
+    hrefs: HREFS,
+    now: NOW,
+    reloadHref: "/?demo=calm",
+    sourcePage: { hasMore: false, kind: "ok", sources: [] },
+    summary: SUMMARY,
+    summaryFailed: false,
+    ...rest,
+    apps: apps ?? { status: "read", reads },
+  };
+}
+
+function appsReadsOf(inputs: HomeInputs): HomeAppsReads {
+  assert.equal(inputs.apps.status, "read");
+  return (inputs.apps as Extract<HomeInputs["apps"], { status: "read" }>).reads;
+}
+
+function withApps(inputs: HomeInputs, patch: Partial<HomeAppsReads>): HomeInputs {
+  return { ...inputs, apps: { status: "read", reads: { ...appsReadsOf(inputs), ...patch } } };
 }
 
 function approval(id: string, clientId: string, createdAt: string): PendingApproval {
@@ -715,7 +739,7 @@ test("a waiting request from an app that gave no name says who it is, and Review
   const approvalRows = rows.filter((need) => need.kind !== "group");
   const byId = (id: string) => approvalRows.find((need) => need.id === `approval:${id}`);
   assert.equal(byId("a9")?.name, "An app that gave no name");
-  assert.equal(byId("a9")?.href, "/grants/approvals/a9");
+  assert.equal(byId("a9")?.href, "/apps/approvals/a9");
   assert.equal(byId("a9")?.who, "Sends you back to tools.example · not verified · registered 3 minutes ago");
   assert.equal(byId("a8")?.who, "claude.ai · verified domain · registered 2 minutes ago");
   assert.equal(byId("a7")?.name, "Acme Notes");
@@ -946,7 +970,7 @@ test("Home does not show the page warning for failures in section-local reads", 
   // DIRECTION.md, Home: a failed approval read remains visible in Needs you.
   assert.equal(data.needsError, true);
   // DIRECTION.md, Home: failed app reads remain visible in the Apps section.
-  assert.equal(data.appError, true);
+  assert.equal((data.appsState === "failed"), true);
 });
 
 test("each read that no longer raises the page warning never reads as an empty fact", () => {
@@ -963,9 +987,9 @@ test("each read that no longer raises the page warning never reads as an empty f
   for (const failed of ["grantsFailed", "tracesFailed", "ownerClientsFailed"] as const) {
     const apps = buildHomeViewModel(base({ [failed]: true, sourcePage: healthy }));
     // Intake round56 item 1: a failed app read does not claim that no app can read the data.
-    assert.equal(apps.appsEmpty, false, failed);
+    assert.equal((apps.appsState === "empty"), false, failed);
     // Intake round56 item 1: the Apps section says it could not load.
-    assert.equal(apps.appError, true, failed);
+    assert.equal((apps.appsState === "failed"), true, failed);
     assert.equal(apps.firstRun, false, failed);
   }
 
@@ -1037,19 +1061,19 @@ test("single app links, token links, and empty-state conditions are exact", () =
   // DIRECTION.md, Home § Apps that can read your data: access tokens have their own management address.
   assert.equal(withTokens.tokensHref, HREFS.deploymentTokens);
   // DIRECTION.md, Home § Apps that can read your data: an active owner token prevents the no-app empty state.
-  assert.equal(withTokens.appsEmpty, false);
+  assert.equal((withTokens.appsState === "empty"), false);
 
   const empty = buildHomeViewModel(base());
   // DIRECTION.md, Home § Apps that can read your data: the no-app message appears only when both access reads are complete.
-  assert.equal(empty.appsEmpty, true);
+  assert.equal((empty.appsState === "empty"), true);
   const grantsIncomplete = buildHomeViewModel(base({ grantsHaveMore: true }));
   // DIRECTION.md, Home § Apps that can read your data: incomplete permission data cannot claim no app has access.
-  assert.equal(grantsIncomplete.appsEmpty, false);
+  assert.equal((grantsIncomplete.appsState === "empty"), false);
   const ownerClientsFailed = buildHomeViewModel(base({ ownerClientsFailed: true }));
   // DIRECTION.md, Home § Apps that can read your data: a failed token read cannot claim no app has access.
-  assert.equal(ownerClientsFailed.appsEmpty, false);
+  assert.equal((ownerClientsFailed.appsState === "empty"), false);
   // DIRECTION.md, Home: affected app data carries a retry state.
-  assert.equal(ownerClientsFailed.appError, true);
+  assert.equal((ownerClientsFailed.appsState === "failed"), true);
 });
 
 test("the apps section links to all apps at twelve permissions and suppresses false empty states", () => {
@@ -1062,9 +1086,9 @@ test("the apps section links to all apps at twelve permissions and suppresses fa
 
   const tracesFailed = buildHomeViewModel(base({ tracesFailed: true }));
   // DIRECTION.md, Home § Apps that can read your data: incomplete reads suppress the no-app message.
-  assert.equal(tracesFailed.appsEmpty, false);
+  assert.equal((tracesFailed.appsState === "empty"), false);
   // DIRECTION.md, Home: failed reads remain visible as a soft error.
-  assert.equal(tracesFailed.appError, true);
+  assert.equal((tracesFailed.appsState === "failed"), true);
 });
 
 test("the seeded demos exercise every active status row through the shared status function", () => {
@@ -1110,17 +1134,17 @@ test("a read with more than it returned is not a failure: show what was read and
     }),
   );
   // Lead decision (deputy-fixes-1 E4): `has_more` on owner-made clients is not "This could not be loaded."
-  assert.equal(moreClients.appError, false);
+  assert.equal((moreClients.appsState === "failed"), false);
   assert.equal(moreClients.warning, false);
   // DIRECTION.md, Home: "No count is ever made by subtraction"; a short page gives a link, not a count.
   assert.equal(moreClients.activeTokenCount, 0);
   assert.equal(moreClients.allTokensLink, true);
-  assert.equal(moreClients.appsEmpty, false);
+  assert.equal((moreClients.appsState === "empty"), false);
   assert.equal(moreClients.apps.length, 1);
 
   const failedClients = buildHomeViewModel(base({ ownerClientsFailed: true }));
   // A real failure still reports itself and gives no full-list link.
-  assert.equal(failedClients.appError, true);
+  assert.equal((failedClients.appsState === "failed"), true);
   assert.equal(failedClients.allTokensLink, false);
 });
 
@@ -1249,31 +1273,30 @@ test("one-time imports alone or beside current sources keep a neutral headline",
 
 test("Home uses the successful app-scoped read time and gives denied-only apps no last read", () => {
   const inputs = base({ grants: [grant("a", "Atlas"), grant("b", "Beacon")] });
-  const registrations = inputs.appRegistrations!.map((app, index) => ({
+  const registrations = appsReadsOf(inputs).appRegistrations!.map((app, index) => ({
     ...app,
     sources: app.sources.map((row) => ({ ...row, last_read_at: index === 0 ? SUCCESS : null })),
   }));
-  const data = buildHomeViewModel({
-    ...inputs,
+  const data = buildHomeViewModel(withApps(inputs, {
     appRegistrations: registrations,
     traces: [
       trace("Atlas", "succeeded", SUCCESS),
       trace("Atlas", "denied", "2026-11-24T11:59:00Z"),
       trace("Beacon", "denied", "2026-11-24T11:59:00Z"),
     ],
-  });
+  }));
   assert.equal(data.apps.find((app) => app.name === "Atlas")?.lastRead, "2 hours ago");
   assert.equal(data.apps.find((app) => app.name === "Beacon")?.lastRead, null);
 });
 test("Home uses the same later client-attributed read as Apps even without a grant on that read", async () => {
-  const { groupGrantAccessByApp, formatAppLastRead } = await import("../../grants/app-access.ts");
-  const { applyAppReading } = await import("../../grants/app-reading.ts");
-  const { appReadsPhrase } = await import("../../grants/app-rows.tsx");
+  const { groupGrantAccessByApp, formatAppLastRead } = await import("../../apps/app-access.ts");
+  const { applyAppReading } = await import("../../apps/app-reading.ts");
+  const { appReadsPhrase } = await import("../../apps/app-rows.tsx");
   const inputs = base({grants:[grant("a","Atlas")]});
   const lastReads = [{client_id:"Atlas",last_at:"2026-11-24T11:30:00.000Z",sources:[]}];
-  const projectedApps = groupGrantAccessByApp(inputs.appRegistrations!,NOW.getTime()).map(app=>applyAppReading(app,lastReads));
+  const projectedApps = groupGrantAccessByApp(appsReadsOf(inputs).appRegistrations!,NOW.getTime()).map(app=>applyAppReading(app,lastReads));
   const app = projectedApps.find(row=>row.name==="Atlas")!;
-  const home = buildHomeViewModel({...inputs,projectedApps}).apps.find(row=>row.name==="Atlas")!;
+  const home = buildHomeViewModel(withApps(inputs,{projectedApps})).apps.find(row=>row.name==="Atlas")!;
   assert.equal(app.lastRead,lastReads[0]!.last_at);
   assert.equal(home.lastRead,formatAppLastRead(app.lastRead,NOW.getTime()));
   assert.equal(home.reads,appReadsPhrase(app));
@@ -1281,22 +1304,21 @@ test("Home uses the same later client-attributed read as Apps even without a gra
 test("Home never names apps from opaque or URL identifiers and stopped access is not readable", () => {
   for (const id of ["client_8f7150a998", "https://untrusted.example/oauth/client"]) {
     const inputs = base({ grants: [grant("g", id)] });
-    const registrations = inputs.appRegistrations!.map((app) => ({
+    const registrations = appsReadsOf(inputs).appRegistrations!.map((app) => ({
       ...app,
       client_name: id,
       client_name_source: "client_id" as const,
       return_host: null,
     }));
-    const data = buildHomeViewModel({ ...inputs, appRegistrations: registrations });
+    const data = buildHomeViewModel(withApps(inputs, { appRegistrations: registrations }));
     assert.ok(data.apps.every((app) => !app.name.includes(id)));
     assert.equal(
-      buildHomeViewModel({
-        ...inputs,
+      buildHomeViewModel(withApps(inputs, {
         appRegistrations: registrations.map((app) => ({
           ...app,
           sources: app.sources.map((row) => ({ ...row, in_force: false, active_grant_ids: [] })),
         })),
-      }).apps.length,
+      })).apps.length,
       0,
     );
   }
@@ -1396,7 +1418,7 @@ test("Home caps Sources at five and orders syncing, retrying and last synced", (
 test("Home counts distinct readable data sources, including overlap with an all-accounts permission", () => {
   const sources = [statusSource(20, "Messenger work"), statusSource(20, "Messenger home")];
   const inputs = base({ grants: [grant("a", "Reader")], sourcePage: { hasMore: false, kind: "ok", sources } });
-  const registration = inputs.appRegistrations?.[0];
+  const registration = appsReadsOf(inputs).appRegistrations?.[0];
   const source = registration?.sources[0];
   const [first] = sources;
   assert.ok(registration && source && first);
@@ -1413,12 +1435,12 @@ test("Home counts distinct readable data sources, including overlap with an all-
 });
 
 test("Home uses the same app projection as Apps for counts and last read", async () => {
-  const { buildAppPractice } = await import("../../grants/app-practice.ts");
-  const { appReadsPhrase } = await import("../../grants/app-rows.tsx");
-  const { formatAppLastRead } = await import("../../grants/app-access.ts");
+  const { buildAppPractice } = await import("../../apps/app-practice.ts");
+  const { appReadsPhrase } = await import("../../apps/app-rows.tsx");
+  const { formatAppLastRead } = await import("../../apps/app-access.ts");
   const app = buildAppPractice("five").apps[0]!;
   app.lastRead = "2026-11-21T00:00:00Z";
-  const home = buildHomeViewModel({ ...base(), projectedApps: [app] });
+  const home = buildHomeViewModel(base({ projectedApps: [app] }));
   assert.equal(home.apps[0]?.reads, appReadsPhrase(app));
   assert.equal(home.apps[0]?.lastRead, formatAppLastRead(app.lastRead, NOW.getTime()));
 });
@@ -1499,11 +1521,11 @@ test("a source that needs you on a later page of the read is in Needs you, not l
 
 
 test("Home and Apps show active service access and omit removed connections", async () => {
-  const { groupGrantAccessByApp } = await import("../../grants/app-access.ts");
-  const { appReadsPhrase, appRowData } = await import("../../grants/app-rows.tsx");
-  const { appSourceCount } = await import("../../grants/unused-apps.ts");
+  const { groupGrantAccessByApp } = await import("../../apps/app-access.ts");
+  const { appReadsPhrase, appRowData } = await import("../../apps/app-rows.tsx");
+  const { appSourceCount } = await import("../../apps/unused-apps.ts");
   const inputs = base({ grants: [grant("a", "Atlas")] });
-  const [registration] = inputs.appRegistrations ?? [];
+  const [registration] = appsReadsOf(inputs).appRegistrations ?? [];
   assert.ok(registration);
   const [source] = registration.sources;
   assert.ok(source);
@@ -1513,7 +1535,7 @@ test("Home and Apps show active service access and omit removed connections", as
   for (const sources of [[service], [service, removed]]) {
     const projectedApps = groupGrantAccessByApp([{ ...registration, sources }], NOW.getTime(), [], inventory);
     const [app] = projectedApps;
-    const [home] = buildHomeViewModel({ ...inputs, projectedApps }).apps;
+    const [home] = buildHomeViewModel(withApps(inputs, { projectedApps })).apps;
     assert.ok(app && home);
     assert.equal(home.reads, appReadsPhrase(app));
     assert.ok(String(appRowData(app, { now: NOW.getTime() }).second).includes(home.reads));
@@ -1524,23 +1546,41 @@ test("Home and Apps show active service access and omit removed connections", as
   }
   const projectedApps = groupGrantAccessByApp([{ ...registration, sources: [removed] }], NOW.getTime(), [], inventory);
   assert.equal(projectedApps[0]?.status, "Removed");
-  assert.equal(buildHomeViewModel({ ...inputs, projectedApps }).apps.length, 0);
+  assert.equal(buildHomeViewModel(withApps(inputs, { projectedApps })).apps.length, 0);
 });
 
-test("Home waits for the apps reads only when no data source is shown", () => {
+test("Home waits for the apps reads only when the source read succeeded and shows no data source", () => {
   const some = buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources: [statusSource(20, "Fine one")] } }));
   assert.equal(some.needsApps, false);
   assert.equal(some.firstRun, false);
   assert.equal(some.noSources, false);
   assert.equal(buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources: [] } })).needsApps, true);
-  assert.equal(buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "error", sources: [] } })).needsApps, true);
+  // A failed source read rules setup out by itself, so Home does not wait on the apps for it.
+  assert.equal(buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "error", sources: [] } })).needsApps, false);
 });
 
 test("the stand-in for unread apps changes nothing Home says about sources, needs or its title", () => {
   const sources = [statusSource(20, "Fine one"), statusSource(4, "Late one")];
-  const withApps = buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources }, grants: [grant("a", "Atlas")] }));
-  const standIn = buildHomeViewModel(base({ ...APPS_NOT_READ, sourcePage: { hasMore: false, kind: "ok", sources } }));
+  const read = buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources }, grants: [grant("a", "Atlas")] }));
+  const standIn = buildHomeViewModel(base({ apps: APPS_NOT_READ, sourcePage: { hasMore: false, kind: "ok", sources } }));
   for (const key of ["title", "subtitle", "needs", "dataSources", "sourcesSummary", "firstRun", "noSources", "needsVisible", "recordCount"] as const) {
-    assert.deepEqual(standIn[key], withApps[key], key);
+    assert.deepEqual(standIn[key], read[key], key);
   }
+});
+
+test("unread apps are not read-and-empty: three distinct states, and unread apps state nothing", () => {
+  const sources = [statusSource(20, "Fine one")];
+  const sourcePage = { hasMore: false, kind: "ok" as const, sources };
+  const unread = buildHomeViewModel(base({ apps: APPS_NOT_READ, sourcePage }));
+  const empty = buildHomeViewModel(base({ sourcePage }));
+  const failed = buildHomeViewModel(base({ sourcePage, grantsFailed: true }));
+  assert.deepEqual([unread.appsState, empty.appsState, failed.appsState], ["not-read", "empty", "failed"]);
+  assert.deepEqual(unread.apps, []);
+  assert.equal(unread.activeTokenCount, 0);
+  assert.equal(unread.allAppsLink, null);
+  assert.equal(unread.allTokensLink, false);
+  // With no source and the apps unread, Home cannot call this a first run: first run says no app has ever read.
+  const noSource = buildHomeViewModel(base({ apps: APPS_NOT_READ }));
+  assert.equal(noSource.firstRun, false);
+  assert.equal(noSource.appsState, "not-read");
 });

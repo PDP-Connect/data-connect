@@ -14,7 +14,7 @@ import { NeedActionLink, NeedListRow, NeedsYou, type NeedEntry } from "../needs-
 import { Row, RowGroup } from "../row.tsx";
 import { sourceRecordCountLabel } from "../../lib/source-record-count.ts";
 import { ListPage } from "../page-kinds.tsx";
-import { appHomeReadingLine } from "../../grants/app-access-words.ts";
+import { appHomeReadingLine } from "../../apps/app-access-words.ts";
 import { SourceStatusText } from "../source-status-text.tsx";
 import { homeFullAccessLine } from "./home-copy.ts";
 import type { HistorySource } from "../../history/source-names.ts";
@@ -183,10 +183,12 @@ function AppRow({ app }: { app: HomeData["apps"][number] }) {
 
 /** With data sources and no app, nothing else on Today is the page's main action, so this section's own call is. */
 function leadsWithAssistant(data: HomeData): boolean {
-  return data.appsEmpty && data.shownSourceCount > 0 && !data.needsVisible;
+  return data.appsState === "empty" && data.shownSourceCount > 0 && !data.needsVisible;
 }
 
 export function AppsBlock({ data }: { data: HomeData }) {
+  // Unread apps are not "no apps": until the reads arrive the section says nothing about them.
+  if (data.appsState === "not-read") return <AppsPending appsHref={data.appsHref} />;
   const lead = leadsWithAssistant(data);
   return (
     <RowGroup label="Apps that can read your data" action={
@@ -219,12 +221,12 @@ export function AppsBlock({ data }: { data: HomeData }) {
           {homeFullAccessLine(data.activeTokenCount)}
         </Link>
       ) : null}
-      {data.appsEmpty && !lead ? (
+      {data.appsState === "empty" && !lead ? (
         <Text as="p" className={`${SECOND_LINE} py-3`}>
           No app can read your data yet.
         </Text>
       ) : null}
-      {data.appError ? <ReadFailure href={data.reloadHref} message="Couldn’t check app access." /> : null}
+      {data.appsState === "failed" ? <ReadFailure href={data.reloadHref} message="Couldn’t check app access." /> : null}
     </RowGroup>
   );
 }

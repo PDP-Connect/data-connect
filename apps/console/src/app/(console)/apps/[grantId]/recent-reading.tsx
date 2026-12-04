@@ -1,0 +1,78 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
+import { AppReadRecordRows, AppReadRecordsUnavailable } from "../../components/app-read-records.tsx";
+import type { AppAccess } from "../app-access.ts";
+import { matchesSource } from "../app-reading.ts";
+import { EmptyRows, Row, RowGroup } from "../../components/row.tsx";
+import Link from "next/link";
+import { appDayHref, ReadDayLines } from "../../activity/activity-view.tsx";
+import { dayLabel } from "../../history/day-cut.ts";
+import type { NamedAppDay } from "../../history/history-apps.ts";
+import type { HistorySource } from "../../history/source-names.ts";
+export function recentReadingEmptyLine(app?: Pick<AppAccess, "state" | "lastRead">) {
+  if (!app || app.lastRead) {
+    return "No recent reading to show.";
+  }
+  return app.state === "stopped" ? "No reading is recorded from when it had access." : "It has not read anything yet.";
+}
+export function RecentReading({
+  rows,
+  records = [],
+  recordsFailed = false,
+  now = Date.now(),
+  sources,
+  offset,
+  demo,
+  app,
+}: {
+  rows: NamedAppDay[];
+  records?: ExplorerFeedEntry[];
+  recordsFailed?: boolean;
+  now?: number;
+  sources: HistorySource[];
+  offset: number;
+  demo?: string;
+  app?: Pick<AppAccess,"state"|"lastRead"|"hrefId">;
+}) {
+  if (!(rows.length || records.length || recordsFailed)) {
+    return <RowGroup label="What it has read lately"><EmptyRows note={recentReadingEmptyLine(app)} /></RowGroup>;
+  }
+  const appId = app?.hrefId ?? rows[0]?.app.hrefId;
+  const activityLink = appId ? (
+    <Link href={`/activity?app=${encodeURIComponent(appId)}${demo ? "&demo=app" : ""}`}>All activity</Link>
+  ) : null;
+  return (
+    <RowGroup
+      action={rows.length && !recordsFailed ? activityLink : undefined}
+      label="What it has read lately"
+      note={records.length ? "Latest records it read" : undefined}
+    >
+      <AppReadRecordRows records={records} now={now} />
+      {rows.slice(0, 5).map((row) => (
+        <Row
+          href={appDayHref(row, demo)}
+          key={row.day}
+          name={`${dayLabel(row.day, offset)} · read your data ${row.reads === 1 ? "once" : `${row.reads.toLocaleString("en-US")} times`}`}
+          second={(
+            <ReadDayLines
+              row={row}
+              sources={sources}
+              sourceLabel={(read) => {
+                const [access, other] = row.app.sourceAccess.filter((source) => matchesSource(read, source, row.app.sourceAccess));
+                return !other && access?.name ? access.name : "A data source";
+              }}
+            />
+          )}
+        />
+      ))}
+      {recordsFailed ? (
+        <div className="rr-g-stack">
+          <AppReadRecordsUnavailable />
+          <p className="rr-g-second underline">{activityLink}</p>
+        </div>
+      ) : null}
+    </RowGroup>
+  );
+}
