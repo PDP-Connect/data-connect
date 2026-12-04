@@ -21,10 +21,11 @@ import type {
 import { sourceAccountLabels, sourceConnectionDisplayName } from "../../lib/connection-display-name.ts";
 import { personDay, type PersonClock } from "../../history/day-cut.ts";
 import { lastSuccessfulSync } from "../../lib/schedule-words.ts";
-import { isUpToDateRow, type SourceStatusWords, sourceStatusWords } from "../../lib/source-status-words.ts";
+import { type SourceStatusWords, sourceStatusWords } from "../../lib/source-status-words.ts";
 import { joinHuman } from "../../lib/join-human.ts";
 import { needGroupLine, needGroupNames, needKind, NEED_ORDER, sourceActionSurface, groupKnownStopped, type NeedKind as HomeNeedKind } from "../../lib/need-groups.ts";
-import { ADD_SOURCE_INTRO, HOME_REVIEW, homeAllApps, homeLastSyncedLine, homeMoreNeeds, homeNeedsTitle, homeOldestLine, homeSourcesSummary } from "./home-copy.ts";
+import { HOME_REVIEW, homeAllApps, homeLastSyncedLine, homeMoreNeeds, homeOldestLine, homeSourcesSummary, homeWaitingLongLine } from "./home-copy.ts";
+import { approvalNeedingSince, isRecentNeed, needingSince } from "./home-recent.ts";
 
 
 export interface HomeHrefs {
@@ -197,7 +198,8 @@ export interface HomeData {
   /** "All N data sources" when a complete read has more rows than Home shows; null on a paged read. */
   sourceTotalLink: string | null;
   subtitle: string | null;
-  title: string;
+  /** Needs that began more than a week ago: one quiet line under the records, linking to the list that still shows them. */
+  olderNeeds: { href: string; line: string } | null;
   tokensHref: string;
   warning: boolean;
 }
@@ -374,11 +376,16 @@ export function homeSummaryFeedback(summary: HomeSummaryRead, hasRecordTotal: bo
   };
 }
 
+/** The apps the reads describe, grouped as the Apps section and the subtitle both show them. */
+export function homeAppGroups(reads: HomeAppsReads, now: number): ProjectedApp[] {
+  return reads.projectedApps ?? groupGrantAccessByApp(reads.appRegistrations ?? [], now);
+}
+
 export function buildHomeViewModel(input: HomeInputs): HomeData {
   const sourceReadFailed = input.sourcePage.kind === "error";
   const preparedSources = sourceReadFailed ? [] : prepareSources(input.sourcePage.sources, input.now, input.hrefs, input.offset ?? undefined);
   const reads = input.apps.status === "read" ? input.apps.reads : null;
-  const appGroups = reads === null ? [] : reads.projectedApps ?? groupGrantAccessByApp(reads.appRegistrations ?? [], input.now.getTime());
+  const appGroups = reads === null ? [] : homeAppGroups(reads, input.now.getTime());
   const ownerClients = reads === null || reads.ownerClientsFailed ? [] : reads.ownerClients;
   const knownNames = appNamesByClientId([], ownerClients);
   for (const app of appGroups) {
@@ -392,10 +399,16 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
     (source) => source.status.row !== 1 && source.status.row !== 3,
   );
   const needingSources = preparedSources.filter((source) => source.status.needsYou);
-  const sourceGroups = Map.groupBy(needingSources, needKind);
+  // Only what began needing the person in the last week leads Home; older needs are counted in one quiet line.
+  const nowMs = input.now.getTime();
+  const recentSources = needingSources.filter((row) => isRecentNeed(needingSince(row.source, needKind(row)), nowMs));
+  const recentApprovals = input.approvals.filter((approval) => isRecentNeed(approvalNeedingSince(approval), nowMs));
+  const olderSourceCount = needingSources.length - recentSources.length;
+  const olderApprovalCount = input.approvals.length - recentApprovals.length;
+  const sourceGroups = Map.groupBy(recentSources, needKind);
   const needsFor = (kind: HomeNeedKind) =>
     sourceNeedGroup(kind, sourceGroups.get(kind) ?? [], input.now);
-  const approvals = oldestFirst(input.approvals, (approval) => approval.created_at).map((approval) =>
+  const approvals = oldestFirst(recentApprovals, (approval) => approval.created_at).map((approval) =>
     approvalRow(approval, input.now, input.hrefs, knownNames),
   );
   const needsInOrder = [
@@ -416,7 +429,6 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
       left.name.localeCompare(right.name)
     );
   const dataSources = sortedDataSources.slice(0, HOME_SOURCE_LIMIT);
-  const syncingSources = activeSources.filter((source) => source.status.row === 11);
   const sourceReadComplete = input.sourcePage.kind === "ok" && !input.sourcePage.hasMore;
   const apps = reads === null || reads.grantsFailed ? [] : appGroups
     .filter((app) => app.state === "reading").map((app) => {
@@ -448,10 +460,12 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
   const appsState: HomeAppsState = reads === null ? "not-read" : appError ? "failed" : appsEmpty ? "empty" : "some";
   const needsReadFailed = input.approvalsFailed;
   const needsReadIncomplete = needsReadFailed || input.approvalsHaveMore;
+  // Older needs are folded out of `needs`, but they are still needs: Home is neither first run nor empty with one waiting.
+  const anyNeed = needingSources.length + input.approvals.length > 0;
   const firstRun =
     sourceReadComplete &&
     preparedSources.length === 0 &&
-    needs.length === 0 &&
+    !anyNeed &&
     !needsReadIncomplete &&
     reads !== null &&
     apps.length === 0 &&
@@ -461,21 +475,7 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
     !reads.tracesHaveMore;
   // A confirmed empty source list gets the add action on Today unless something needs attention.
   const noSources =
-    !firstRun && sourceReadComplete && preparedSources.length === 0 && needs.length === 0 && !needsReadIncomplete;
-  let title = "Nothing needs you";
-  if (firstRun || noSources) {
-    title = ADD_SOURCE_INTRO;
-  } else if (!sourceReadComplete || needsReadIncomplete) {
-    title = "Data sources";
-  } else if (needingSources.length || approvals.length) {
-    title = homeNeedsTitle(needingSources.length, approvals.length);
-  } else if (syncingSources.length > 0) {
-    title = syncingSources.length === 1
-      ? `Syncing ${syncingSources[0]?.name ?? "a data source"}`
-      : `Syncing ${syncingSources.length} data sources`;
-  } else if (activeSources.length > 0 && activeSources.every((source) => isUpToDateRow(source.status.row))) {
-    title = "Everything is up to date";
-  }
+    !firstRun && sourceReadComplete && preparedSources.length === 0 && !anyNeed && !needsReadIncomplete;
 
   // A refreshing summary still carries the last known total; rebuilding,
   // stale, failed or unknown states do not.
@@ -562,7 +562,9 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
     subtitle,
     summaryError,
     serverUnreachable: input.serverUnreachable,
-    title,
+    olderNeeds: olderSourceCount + olderApprovalCount > 0
+      ? { href: olderSourceCount > 0 ? input.hrefs.sources : input.hrefs.grants, line: homeWaitingLongLine(olderSourceCount, olderApprovalCount) }
+      : null,
     tokensHref: input.hrefs.deploymentTokens,
     warning,
   };

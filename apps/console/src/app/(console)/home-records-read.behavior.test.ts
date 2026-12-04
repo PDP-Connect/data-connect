@@ -38,6 +38,7 @@ mock.module(new URL("./lib/show-on-today.ts", import.meta.url).href, { exports: 
 mock.module(new URL("./components/views/standing-view-model.ts", import.meta.url).href, { exports: {
   buildHomeViewModel: () => ({ firstRun: false, noSources: false, activeTokenCount: 1, recordPlaceholderRows: placeholderRows, dataSourceError: false, appError: false, summaryError: false }),
   homeHasVisibleSource: (sources: readonly unknown[]) => sources.length > 0,
+  homeAppGroups: (reads: { projectedApps?: unknown[] }) => reads.projectedApps ?? [],
 } });
 mock.module("@pdpp/operator-ui/explore/explore-data-assembler", { exports: {
   presentTimelineRecords: async (_rows: unknown[], sources: { connection_id: string }[]) => { presentations++; if (blocked === "presentation") await gate; assert.equal(sources[0]?.connection_id, "account-1"); return _rows.length ? [{ recordId: "record-1", connectorId: "steam", connectionId: "account-1", stream: "owned_games", displayAt: "2026-11-29T12:00:00Z", emittedAt: "2026-11-29T12:00:00Z", displayIsSemantic: false, feedRole: "row", preview: { author: "Practice author" } }] : []; },
@@ -176,6 +177,46 @@ test("the first Home response shows relative time until the browser reports its 
   assert.match(local, /06:00/);
   assert.match(local, /Practice author/);
   assert.doesNotMatch(local, /46 minutes ago|12:00/);
+});
+
+async function activityText(overview: any) {
+  const slot = overview.props.activitySlot.props.children;
+  return renderToStaticMarkup(await slot.type(slot.props));
+}
+
+test("the subtitle counts today's records from the one newest-records read, and waits in its own boundary", async (t) => {
+  const { default: Page } = await page;
+  const previousTimezone = process.env.TZ;
+  process.env.TZ = "UTC";
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-29T12:46:00Z") });
+  t.after(() => {
+    offsetCookie = undefined; blocked = "";
+    if (previousTimezone === undefined) delete process.env.TZ; else process.env.TZ = previousTimezone;
+  });
+  blocked = ""; timelineCalls = 0; presentations = 0;
+  offsetCookie = "0";
+  const overview = await homeOverview(await Page({ searchParams: Promise.resolve({}) }));
+  assert.equal(await activityText(overview), "1 new record today from 1 data source.");
+  const region = overview.props.recordsSlot.props.children.props.children;
+  const records = await region.type(region.props);
+  assert.match(renderToStaticMarkup(await records.type(records.props)), /Practice author/, "the records section shows the record");
+  assert.equal(timelineCalls, 1, "the subtitle and the records section share one read");
+  assert.equal(presentations, 1, "and one presentation of it");
+  // Until the browser reports its day, "today" is not known: no count is claimed.
+  offsetCookie = undefined;
+  assert.equal(await activityText(await homeOverview(await Page({ searchParams: Promise.resolve({}) }))), "");
+});
+
+test("a slow newest-records read holds only the subtitle's own line, not Home", async () => {
+  const { default: Page } = await page;
+  blocked = "records"; timelineCalls = 0; presentations = 0; timelineFails = false;
+  let release!: () => void;
+  gate = new Promise<void>(resolve => { release = resolve; });
+  try {
+    const result = await Page({ searchParams: Promise.resolve({}) });
+    const slot = (await homeOverview(result)).props.activitySlot;
+    assert.match(renderToStaticMarkup(slot.props.fallback), /aria-busy="true"[^>]*>Checking recent activity…/);
+  } finally { release(); blocked = ""; }
 });
 
 test("Home returns while the offered-source catalog is pending", async () => {

@@ -4,7 +4,7 @@ import { formatRelative } from "@pdpp/display";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { Fragment, type ReactNode } from "react";
 import { exploreRecordCalendarDate, isMixedFeedRow } from "../../explore/explore-presentation.ts";
-import { dayLabel } from "../../history/day-cut.ts";
+import { dayLabel, personDay } from "../../history/day-cut.ts";
 import { entryDay } from "../../explore/explore-feed-grouping.ts";
 import { recordClockLabel, recordTimeValue, writtenRecordDay } from "../../explore/record-calendar-day.ts";
 import { kindSentenceKey } from "../../lib/kind-sentence.ts";
@@ -20,9 +20,34 @@ function sourceDayKey(entry: ExplorerFeedEntry, day: string | null): string {
   return JSON.stringify([entry.connectionId ?? entry.connectorId, day]);
 }
 
-export function homeRecordRows(entries: ExplorerFeedEntry[], offset: number | null, hiddenKinds: readonly { connectionId: string; stream: string }[] = [], timeZone?: string) {
+type HiddenKinds = readonly { connectionId: string; stream: string }[];
+
+/** The records Home may lead with: feed rows with a time, minus the kinds the person hid from Today. One rule for the rows and for the subtitle's count. */
+function eligibleHomeEntries(entries: ExplorerFeedEntry[], hiddenKinds: HiddenKinds): ExplorerFeedEntry[] {
   const hidden = new Set(hiddenKinds.map(choice => JSON.stringify([choice.connectionId, choice.stream])))
-  const eligible = entries.filter(entry => isMixedFeedRow(entry) && Number.isFinite(Date.parse(recordTimeValue(entry))) && !hidden.has(JSON.stringify([entry.connectionId ?? entry.connectorId, entry.stream])))
+  return entries.filter(entry => isMixedFeedRow(entry) && Number.isFinite(Date.parse(recordTimeValue(entry))) && !hidden.has(JSON.stringify([entry.connectionId ?? entry.connectorId, entry.stream])))
+}
+
+/**
+ * How many of the newest records are dated today, and from how many data sources. The read is one page,
+ * newest first: the count is exact once a record older than today shows the page reached past today, or
+ * the page was not cut short; otherwise it is a floor (`partial`). Null when the person's day is not known.
+ */
+export function homeTodayRecords(entries: ExplorerFeedEntry[], { offset, timeZone, hiddenKinds = [], hasMore, now }: { offset: number | null; timeZone?: string; hiddenKinds?: HiddenKinds; hasMore: boolean; now: number }): { records: number; sources: number; partial: boolean } | null {
+  if (offset === null) return null;
+  const eligible = eligibleHomeEntries(entries, hiddenKinds);
+  const today = personDay(now, offset);
+  const days = eligible.map(entry => entryDay(entry, timeZone ?? offset));
+  const todays = eligible.filter((_, index) => days[index] === today);
+  return {
+    partial: (hasMore || eligible.length > HOME_RECORD_SAMPLE) && !days.some(day => day !== "" && day < today),
+    records: todays.length,
+    sources: new Set(todays.map(entry => entry.connectionId ?? entry.connectorId)).size,
+  };
+}
+
+export function homeRecordRows(entries: ExplorerFeedEntry[], offset: number | null, hiddenKinds: HiddenKinds = [], timeZone?: string) {
+  const eligible = eligibleHomeEntries(entries, hiddenKinds)
   const sample = eligible.slice(0, HOME_RECORD_SAMPLE)
     .sort((left, right) => Date.parse(recordTimeValue(right)) - Date.parse(recordTimeValue(left)));
   const groups = new Map<string, { total: number; shown: number; lastShown: ExplorerFeedEntry | null }>();
