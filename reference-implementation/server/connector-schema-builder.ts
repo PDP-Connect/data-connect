@@ -24,6 +24,7 @@ import {
 } from "./connector-run-evidence.ts";
 import { deriveReferenceFreshness } from "./freshness.ts";
 import { type MoneyFields, readGrantedMoneyFields } from "./granted-money-fields.ts";
+import type { PersonScope } from "./person-scope.ts";
 import { listStreamsByResolvedBindings, resolveReadRequestBindings } from "./records.ts";
 import {
   buildExpandCapabilities,
@@ -106,13 +107,13 @@ export async function getStreamFreshnessEvidenceByStream({
   storageBinding,
   manifest,
   grant,
-  ownerSubjectId,
+  person,
   connectionId = null,
 }: {
   storageBinding: StorageBinding;
   manifest: Record<string, unknown>;
   grant: Record<string, unknown> | null;
-  ownerSubjectId: string | null;
+  person: PersonScope;
   /** The request's connection selector, applied before freshness is computed. */
   connectionId?: string | null;
 }): Promise<(streamName: string) => ConnectorFreshnessEvidence | null> {
@@ -132,7 +133,7 @@ export async function getStreamFreshnessEvidenceByStream({
       const name = streamGrant.name as string;
       const bindings = await resolveStreamBindings({
         grant,
-        ownerSubjectId,
+        person,
         requestParams,
         storageBinding,
         streamName: name,
@@ -293,14 +294,14 @@ function mergeStreamSummary(
 async function resolveStreamBindings({
   grant,
   ownerRead = false,
-  ownerSubjectId,
+  person,
   requestParams,
   storageBinding,
   streamName,
 }: {
   grant: Record<string, unknown>;
   ownerRead?: boolean;
-  ownerSubjectId: string | null;
+  person: PersonScope;
   requestParams: Record<string, unknown>;
   storageBinding: StorageBinding;
   streamName: string;
@@ -309,7 +310,7 @@ async function resolveStreamBindings({
     const resolved = await resolveReadRequestBindings({
       grant: grant as unknown as Parameters<typeof resolveReadRequestBindings>[0]["grant"],
       ownerRead,
-      ...(ownerSubjectId ? { ownerSubjectId } : {}),
+      person,
       requestParams,
       storageBinding: storageBinding as unknown as NonNullable<
         Parameters<typeof resolveReadRequestBindings>[0]["storageBinding"]
@@ -329,13 +330,13 @@ export async function listSubjectVisibleStreamSummaries({
   storageBinding,
   manifest,
   grant,
-  ownerSubjectId,
+  person,
 }: {
   source: { kind?: string; id?: string } | null | undefined;
   storageBinding: StorageBinding;
   manifest: Record<string, unknown>;
   grant: Record<string, unknown> | null;
-  ownerSubjectId: string | null;
+  person: PersonScope;
 }): Promise<Record<string, unknown>[]> {
   const manifestStreams = Array.isArray(manifest.streams) ? (manifest.streams as Record<string, unknown>[]) : [];
   const effectiveGrant = grant ?? {
@@ -357,7 +358,7 @@ export async function listSubjectVisibleStreamSummaries({
       resolveStreamBindings({
         grant: typedGrant as unknown as Record<string, unknown>,
         ownerRead: grant === null,
-        ownerSubjectId,
+        person,
         requestParams: {},
         storageBinding,
         streamName: streamGrant.name,
@@ -375,21 +376,21 @@ export async function buildConnectorSchemaItem({
   storageBinding,
   manifest,
   grant = null as Record<string, unknown> | null,
-  ownerSubjectId = null as string | null,
+  person,
   connectionId = null as string | null,
 }: {
   source: { kind?: string; id?: string } | null | undefined;
   storageBinding: StorageBinding;
   manifest: Record<string, unknown>;
   grant?: Record<string, unknown> | null;
-  ownerSubjectId?: string | null;
+  person: PersonScope;
   connectionId?: string | null;
 }) {
   const connectorId = (storageBinding.connector_id as string | null | undefined) ?? null;
   const rawStreamSummaries = await listSubjectVisibleStreamSummaries({
     grant,
     manifest,
-    ownerSubjectId,
+    person,
     source,
     storageBinding,
   });
@@ -414,7 +415,7 @@ export async function buildConnectorSchemaItem({
     connectionId,
     grant,
     manifest,
-    ownerSubjectId,
+    person,
     storageBinding,
   });
 
@@ -425,14 +426,14 @@ export async function buildConnectorSchemaItem({
       const lastUpdated = (summary?.last_updated as string | null | undefined) || null;
       const streamGrant = grantStreamByName ? grantStreamByName.get(streamName) || null : null;
       let grantedConnections: unknown[] | null = null;
-      if (connectorId && ownerSubjectId) {
+      if (connectorId) {
         const authorizedInstanceIds = Array.isArray(streamGrant?.instance_ids)
           ? (streamGrant.instance_ids as string[])
           : [];
         grantedConnections = await listGrantedConnectionsForStream({
           authorizedInstanceIds: grant ? authorizedInstanceIds : null,
           connectorId,
-          ownerSubjectId,
+          ownerSubjectId: person.personId,
         });
       }
       return buildStreamMetadataEntry({
@@ -465,19 +466,19 @@ export async function buildConnectorDiscoveryItem({
   storageBinding,
   manifest,
   grant = null as Record<string, unknown> | null,
-  ownerSubjectId = null as string | null,
+  person,
 }: {
   source: { kind?: string; id?: string } | null | undefined;
   storageBinding: StorageBinding;
   manifest: Record<string, unknown>;
   grant?: Record<string, unknown> | null;
-  ownerSubjectId?: string | null;
+  person: PersonScope;
 }) {
   const connectorId = (storageBinding.connector_id as string | null | undefined) ?? null;
   const rawSummaries = await listSubjectVisibleStreamSummaries({
     grant,
     manifest,
-    ownerSubjectId,
+    person,
     source,
     storageBinding,
   });
@@ -493,7 +494,7 @@ export async function buildConnectorDiscoveryItem({
   const freshnessFor = await getStreamFreshnessEvidenceByStream({
     grant,
     manifest,
-    ownerSubjectId,
+    person,
     storageBinding,
   });
 
