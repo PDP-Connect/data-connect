@@ -64,7 +64,7 @@ async function startWithMarkers({
 			? decodeURIComponent(new URL(databaseUrl).pathname.slice(1))
 			: undefined);
 	const previous = {
-		PDPP_TEST_POSTGRES_URL: process.env.PDPP_TEST_POSTGRES_URL,
+		PDPP_TEST_POSTGRES_URL: postgresUrl || undefined,
 		PDPP_TEST_POSTGRES_PREBOOTSTRAPPED_DB_NAME:
 			process.env.PDPP_TEST_POSTGRES_PREBOOTSTRAPPED_DB_NAME,
 		PDPP_TEST_POSTGRES_PREBOOTSTRAPPED_SCHEMA_VERSION:

@@ -455,6 +455,11 @@ async function runNodeTest(filePath: string, extraArgs: string[]): Promise<NodeT
       stdio: ["ignore", "pipe", "pipe"],
     });
     activeChildren.add(child);
+    if (process.env.PDPP_TEST_SIGNAL_CLEANUP_HANDSHAKE_FOR_TEST === "1") {
+      process.stdout.write(
+        `PDPP_TEST_SIGNAL_CLEANUP_FILE_STARTED ${JSON.stringify({ file: filePath })}\n`
+      );
+    }
     child.once("close", () => activeChildren.delete(child));
     // A watchdog kill or a signal death is a failed file, not a runner error.
     resolve(
