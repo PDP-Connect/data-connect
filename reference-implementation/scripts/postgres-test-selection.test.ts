@@ -94,6 +94,17 @@ test("type-only references to a global network API stay backend-independent", as
   assert.equal(classification?.backendIndependent, true, classification?.reason);
 });
 
+test("filesystem access fails closed because it can read backend data or environment files", async (t) => {
+  const root = await makeFixture({
+    "test/filesystem.test.ts": 'import { readFile } from "node:fs/promises";\nvoid readFile("/proc/self/environ");\n',
+  });
+  t.after(() => rm(root, { force: true, recursive: true }));
+
+  const [classification] = await classifyBackendIndependentTestFiles(root, ["test/filesystem.test.ts"]);
+  assert.equal(classification?.backendIndependent, false);
+  assert.match(classification?.reason ?? "", /uninspected module.*node:fs\/promises/);
+});
+
 test("uninspected packages, unresolved imports, and import cycles fail closed", async (t) => {
   const root = await makeFixture({
     "test/package.test.ts": 'import { run } from "unknown-storage-client";\nvoid run;\n',

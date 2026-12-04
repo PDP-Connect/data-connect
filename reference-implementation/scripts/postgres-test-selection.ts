@@ -14,8 +14,6 @@ const ALLOWED_NODE_BUILTINS = new Set([
   "buffer",
   "crypto",
   "events",
-  "fs",
-  "fs/promises",
   "os",
   "path",
   "querystring",
