@@ -5,6 +5,20 @@
   "formatter": {
     "lineWidth": 120
   },
+  "linter": {
+    "rules": {
+      "style": {
+        // http-retry.ts keeps its two typed error classes beside the retry
+        // loop that throws them. Ultracite 8.3 turned the default limit of
+        // one class per file on; the cap is the current maximum, so a new
+        // class-heavy file still fails.
+        "noExcessiveClassesPerFile": {
+          "level": "error",
+          "options": { "maxClasses": 2 }
+        }
+      }
+    }
+  },
   "overrides": [
     {
       // Carried over from `@pdpp/polyfill-connectors`'s biome.jsonc, whose

@@ -6,10 +6,8 @@ import type { EmittedMessage, RecordData } from "@pdpp/connector-protocol";
 
 // Private source-only reference contract: the copied module is byte-checked
 // against reference-implementation/vendor by local-device-envelope.test.ts.
-import {
-  canonicalTerminalRunCommitEnvelope as canonicalV1Envelope,
-  type TerminalRunCommitEnvelopeInput as TerminalRunCommitEnvelopeV1Input,
-} from "./terminal-run-commit.ts";
+import type { TerminalRunCommitEnvelopeInput as TerminalRunCommitEnvelopeV1Input } from "./terminal-run-commit.ts";
+import { canonicalTerminalRunCommitEnvelope as canonicalV1Envelope } from "./terminal-run-commit.ts";
 
 export interface LocalDeviceRecordEnvelope {
   batch_id: string;
