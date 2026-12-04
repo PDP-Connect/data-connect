@@ -63,7 +63,7 @@ test("the same-computer chooser identifies the assistant that can use the addres
   const html = render({ origin: "http://localhost:18700", apps: [], serverAddress: loopbackDesktop });
   assert.ok(render({ origin: "http://localhost:18700", apps: [], serverAddress: loopbackServer }).includes("Works with this address"));
   for (const assistant of assistants) {
-    const row = html.match(new RegExp(`<a[^>]+href="/connect\\?app=${assistant.id}"[^>]*>[\\s\\S]+?</a>`))?.[0];
+    const row = html.match(new RegExp(`<a[^>]+href="/connect-an-app\\?app=${assistant.id}"[^>]*>[\\s\\S]+?</a>`))?.[0];
     assert.ok(row);
     assert.equal(row.includes("Works with this address"), !assistantNeedsAddress(assistant.id, "http://localhost:18700"));
   }

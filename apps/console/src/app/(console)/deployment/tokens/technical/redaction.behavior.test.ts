@@ -18,5 +18,5 @@ test("technical token HTML redacts challenges, examples, errors and introspectio
   assert.doesNotMatch(html, /USER_SENTINEL|DEVICE_SENTINEL|TOKEN_SENTINEL|ERROR_SENTINEL|INTROSPECTION_SENTINEL|QUERY_SENTINEL/);
   assert.match(html, /&lt;user-code&gt;/);
   assert.match(html, /&lt;device-code&gt;/);
-  assert.match(html, /\/deployment\/tokens\/technical\?flow=flow/);
+  assert.match(html, /\/server-checks\/access-for-scripts-and-tools\/technical\?flow=flow/);
 });

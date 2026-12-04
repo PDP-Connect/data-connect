@@ -81,11 +81,11 @@ test("ready: labeled counts, scheduled cadence, and records for this connection"
   assert.equal(outcome.secondary?.label, "Add another data source");
   const html = await markup(outcome);
   assert.match(html, /<h1[^>]*>Amazon records were copied.<\/h1>/);
-  assert.match(html, /href="\/sources\/conn_1\/orders"/);
+  assert.match(html, /href="\/data-sources\/conn_1\/orders"/);
   assert.match(visibleText(html), /Purchases\s*1,204 records/);
   assert.match(visibleText(html), /DataConnect checks Amazon about every hour\./);
   assert.equal((html.match(/class="[^"]*pdpp-btn\b/g) ?? []).length, 1);
-  assert.match(html, /class="rr-g-inline" href="\/sources\/add"/);
+  assert.match(html, /class="rr-g-inline" href="\/data-sources\/add"/);
   assert.doesNotMatch(html, /pdpp-btn--lg/);
 });
 
@@ -174,8 +174,8 @@ test("a newly observed sign-in request takes precedence and preserves the exact 
   const live = status({ setup_state: "first_sync_running", running: true });
   const browser = firstSyncOutcome(live, "Amazon", { ...noCounts, pendingSignIn: "browser" });
   const credentials = firstSyncOutcome(live, "Amazon", { ...noCounts, pendingSignIn: "credentials" });
-  assert.deepEqual([browser.title, browser.primary], ["Finish signing in to Amazon", { href: "/syncs/run_1/stream", label: "Continue sign-in" }]);
-  assert.deepEqual([credentials.title, credentials.primary], ["Enter your Amazon sign-in details", { href: "/syncs/run_1?return_to=status#sign-in-details", label: "Enter sign-in details" }]);
+  assert.deepEqual([browser.title, browser.primary], ["Finish signing in to Amazon", { href: "/sync-history/run_1/stream", label: "Continue sign-in" }]);
+  assert.deepEqual([credentials.title, credentials.primary], ["Enter your Amazon sign-in details", { href: "/sync-history/run_1?return_to=status#sign-in-details", label: "Enter sign-in details" }]);
   assert.equal(browser.note, undefined);
 });
 
@@ -190,7 +190,7 @@ test("partial: copied and missing groups are visible and the same-account sign-i
   assert.match(text, /Some Amazon records were copied\. Copied Orders 1,204 records Still missing Returns Amazon asked for a new sign-in\./);
   assert.match(text, /Sign in again Open records Technical details/);
   assert.doesNotMatch(text, /internal_code|Staged stream|Not copied|What went wrong/);
-  assert.match(html, /\/syncs\/run_1\/technical/);
+  assert.match(html, /\/sync-history\/run_1\/technical/);
 });
 
 test("all streams gapped with zero records still show the partial result", async () => {
@@ -208,7 +208,7 @@ test("all streams gapped with zero records still show the partial result", async
 
   const retry = firstSyncOutcome(status(), "Amazon", { ...facts, gaps: [retryable, { ...retryable, stream: "orders" }] });
   assert.equal(retry.kind, "partial");
-  assert.deepEqual(retry.primary, { href: "/sources/amazon?connection_id=conn_1", label: "View data source" });
+  assert.deepEqual(retry.primary, { href: "/data-sources/amazon?connection_id=conn_1", label: "View data source" });
 });
 
 test("a positive partial result with missing gap details keeps a visible warning", () => {
@@ -333,7 +333,7 @@ test("paused can resume the same connection and disconnected starts fresh", asyn
   assert.match(html, /<form[\s\S]*name="connection_id"[^>]*value="conn_1"[\s\S]*>Resume sync</);
   assert.match(html, /href="\/explore\?connection=conn_1"/);
   const disconnected = firstSyncOutcome(status({ setup_state: "revoked" }), "Amazon", withOrders);
-  assert.deepEqual(disconnected.primary, { href: "/sources/add/amazon", label: "Set up again" });
+  assert.deepEqual(disconnected.primary, { href: "/data-sources/add/amazon", label: "Set up again" });
   assert.equal(disconnected.secondary?.label, "Open records");
   assert.equal(firstSyncOutcome(status({ setup_state: "revoked" }), "Amazon", noCounts).secondary?.label, "View data source");
 });
@@ -377,7 +377,7 @@ test("the breadcrumb opens the same data source", async () => {
   const html = await markup(firstSyncOutcome(status(), "Amazon", withOrders));
   const nav = html.match(/<nav[\s\S]*?<\/nav>/)?.[0] ?? "";
   assert.match(visibleText(nav), /Data sources\s*\/\s*Amazon/);
-  assert.match(nav, /href="\/sources\/amazon\?connection_id=conn_1"/);
+  assert.match(nav, /href="\/data-sources\/amazon\?connection_id=conn_1"/);
 });
 
 function event(event_type: string, data: SpineEvent["data"], stream_id: SpineEvent["stream_id"] = null): SpineEvent {
@@ -445,7 +445,7 @@ test("a browser sign-in only shows a step while the person must act", async () =
 
 test("with no app connected, a sync that brought records leads to Connect an app and keeps records quiet", async () => {
   const none = firstSyncOutcome(status(), "Amazon", { ...withOrders, noAppConnected: true });
-  assert.deepEqual(none.primary, { href: "/connect", label: "Connect an app" });
+  assert.deepEqual(none.primary, { href: "/connect-an-app", label: "Connect an app" });
   assert.deepEqual([none.secondary?.label, none.tertiary?.label], ["Open records", "Add another data source"]);
   const html = await markup(none);
   assert.equal((html.match(/pdpp-btn(?! pdpp-btn--ghost)"/g) ?? []).length, 1);
@@ -455,7 +455,7 @@ test("with no app connected, a sync that brought records leads to Connect an app
     assert.deepEqual([kept.primary, kept.secondary?.label, kept.tertiary], [{ href: "/explore?connection=conn_1", label: "Open records" }, "Add another data source", undefined]);
   }
   // No records: no app is relevant yet.
-  assert.notDeepEqual(firstSyncOutcome(status({ setup_state: "first_sync_verified_empty" }), "Amazon", { ...noCounts, noAppConnected: true }).primary, { href: "/connect", label: "Connect an app" });
+  assert.notDeepEqual(firstSyncOutcome(status({ setup_state: "first_sync_verified_empty" }), "Amazon", { ...noCounts, noAppConnected: true }).primary, { href: "/connect-an-app", label: "Connect an app" });
 });
 
 test("a failure after some records leads with what was copied; one before any says nothing was", () => {

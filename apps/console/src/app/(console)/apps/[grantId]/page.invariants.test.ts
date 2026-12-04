@@ -7,8 +7,8 @@ const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf
 test("every record keeps its filtered subscription and package links on the technical page", () => {
   const source = read("./technical/page.tsx");
   assert.match(source, /app.grantIds.map/);
-  assert.match(source, /event-subscriptions\?grant_id=\$\{encodeURIComponent\(id\)\}/);
-  assert.match(source, /apps\/packages\/\$\{encodeURIComponent\(packageId\)\}/);
+  assert.match(source, /webhooks\?grant_id=\$\{encodeURIComponent\(id\)\}/);
+  assert.match(source, /apps\/grant-packages\/\$\{encodeURIComponent\(packageId\)\}/);
   assert.match(source, /Parent access package/);
 });
 test("the app page asks before removing all registrations or one source", () => {

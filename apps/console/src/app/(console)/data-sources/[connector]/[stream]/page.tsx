@@ -60,7 +60,7 @@ import {
 import { findManifestForConnectorId } from "../../../sources/lib/relationships.ts";
 import { ColumnsMenu } from "../../../sources/[connector]/[stream]/columns-menu.tsx";
 import { emptyListNote, partialReadSentence, sourceDisplayName } from "../../../sources/[connector]/[stream]/record-list-presentation.ts";
-import { recordOrderHref } from "../../../sources/[connector]/[stream]/record-order-url.ts";
+import { firstRecordPageParam, recordOrderHref } from "../../../sources/[connector]/[stream]/record-order-url.ts";
 import { ShowOnTodaySetting } from "../../../sources/[connector]/[stream]/show-on-today-setting.tsx";
 import { readTodayKindChoices } from "../../../lib/show-on-today.ts";
 
@@ -137,12 +137,13 @@ export default async function StreamPage({
   searchParams,
 }: {
   params: Promise<{ connector: string; stream: string }>;
-  searchParams: Promise<{ columns?: string; cursors?: string; view?: string } & Record<string, string | string[] | undefined>>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { connector, stream } = await params;
   const resolvedSearchParams = await searchParams;
-  const { columns: columnsParam, cursors: cursorsParam } = resolvedSearchParams;
-  const viewParam = typeof resolvedSearchParams.view === "string" ? resolvedSearchParams.view : undefined;
+  const columnsParam = firstRecordPageParam(resolvedSearchParams.columns);
+  const cursorsParam = firstRecordPageParam(resolvedSearchParams.cursors);
+  const viewParam = firstRecordPageParam(resolvedSearchParams.view);
   const tableView = viewParam === "table";
   const exactFilters = readExactFilters(resolvedSearchParams);
   const filtered = hasExactFilters(exactFilters);

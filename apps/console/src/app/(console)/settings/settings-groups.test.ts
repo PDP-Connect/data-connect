@@ -42,8 +42,8 @@ test("Settings places pairing under its task and keeps the pages for someone who
 
 test("For developers lists every page for someone who runs a server, with one line each", () => {
   const developers = readFileSync(new URL("./for-developers/page.tsx", import.meta.url), "utf8");
-  for (const href of ["/server-checks/access-for-scripts-and-tools", "/server-checks/sign-in-apps-for-data-sources", "/webhooks", "/deployment\"", "/device-exporters"]) {
-    assert.ok(developers.includes(`href="${href.replace('\\"', "")}`) || developers.includes(`href="${href}`), href);
+  for (const href of ["/server-checks/access-for-scripts-and-tools", "/server-checks/sign-in-apps-for-data-sources", "/webhooks", "/server-checks", "/device-exporters"]) {
+    assert.ok(developers.includes(`href="${href}"`), href);
   }
   assert.equal((developers.match(/<Row href=/g) ?? []).length, 5);
   assert.equal((developers.match(/second="/g) ?? []).length, 5);

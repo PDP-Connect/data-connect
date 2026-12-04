@@ -21,7 +21,7 @@ test("all run source links share the encoded resolved connection route", async (
   // DIRECTION.md, “What must stay true” #4: keep the source path but show one source breadcrumb.
   assert.equal((src.match(/href: sourceHref/g) ?? []).length, 1);
   assert.ok(src.includes("{ href: sourceHref, label: connectorName }"));
-  assert.equal((src.match(/\x2fsources\x2f\$\{/g) ?? []).length, 1);
+  assert.equal((src.match(/\x2fdata-sources\x2f\$\{/g) ?? []).length, 1);
   assert.ok(!src.includes("encodeURIComponent(connectorId)"));
 });
 
