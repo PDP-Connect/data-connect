@@ -12,6 +12,7 @@ import { createReachabilityService } from "./factory.ts";
 import { loadHostIdentity } from "./identity.ts";
 import { createHostSecretBackend } from "./secret-backend.ts";
 import { createSealedFileSecretBackend } from "./sealed-file-secret-backend.ts";
+import type { RecoveryRetry } from "./service.ts";
 
 /** What the process that hosts remote access injects into the server. */
 export type StartedReachability = Pick<OwnerReachabilityContext, "passwordSet" | "service" | "statePaths" | "usage"> & {
@@ -63,6 +64,8 @@ export type ReachabilityHostInput = {
   rsPort: number;
   owner: string;
   passwordConfigured: boolean;
+  /** Test seam; when omitted the service keeps its production recovery policy. */
+  recoveryRetry?: Partial<RecoveryRetry>;
   /** "server" asks for the headless row where no desktop supervisor is present. */
   profile?: "server" | undefined;
 };
@@ -79,6 +82,7 @@ export async function startHostReachability(input: ReachabilityHostInput): Promi
       dataDir: input.dataDir,
       owner: input.owner,
       passwordConfigured: input.passwordConfigured,
+      recoveryRetry: input.recoveryRetry,
     });
   }
   return input.profile === "server" ? startServerReachability(input) : undefined;
@@ -131,6 +135,7 @@ export async function startServerReachability(input: ReachabilityHostInput): Pro
       // A route change never rebinds this server's own listener, so there is no
       // connection of the owner's for it to cut off.
       recoverAtBoot: true,
+      recoveryRetry: input.recoveryRetry,
       acknowledgeDisconnect: async () => undefined,
       prepare: async () => requireUsableSocketHome(home),
       query: {
