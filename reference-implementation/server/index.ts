@@ -8472,7 +8472,12 @@ function buildRsApp(opts: ServerOpts = {}) {
 // ─── Main ────────────────────────────────────────────────────────────────────
 
 function testStartupTimingEnabled(): boolean {
-  return process.env.NODE_TEST_CONTEXT !== undefined && process.env.PDPP_TEST_TIMING === "1";
+  const testFile = process.argv[1] ?? "";
+  return (
+    process.env.NODE_TEST_CONTEXT !== undefined &&
+    process.env.PDPP_TEST_TIMING === "1" &&
+    /\.test\.[cm]?[jt]s$/.test(testFile)
+  );
 }
 
 function testStartupPhaseProfilingEnabled(timingEnabled = testStartupTimingEnabled()): boolean {
