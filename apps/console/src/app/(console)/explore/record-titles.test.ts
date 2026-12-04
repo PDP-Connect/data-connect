@@ -53,9 +53,9 @@ const NOT_NAMES = [
   "9f86d081884c7d659a2feaa0", "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
   "dGhpcyBpcyBhbiBpZA", "AbCd1234EfGh5678IjKl", "a1b2c3d4", "id_8f3k2m", "tracking-token-ab12",
   "const total = items.length", "function render() { return 1 }", "if (a => b) { go(); }", "<div class=\"x\">hi</div>", "SELECT * FROM t;", "foo()",
-  "aGVsbG8gd29ybGQ", "camelCaseIdentifier",
+  "aGVsbG8gd29ybGQ",
 ];
-const NAMES = ["Lease renewal", "Re: dinner on Friday?", "Update on your order", "Return policy", "Q3 plan; budget", "Meeting (rescheduled)", "Hello", "Portal 2", "Zoë", "Sam Plays", "Invoice #4821 is ready", "Your receipt from ada@example.com"];
+const NAMES = ["Lease renewal", "Re: dinner on Friday?", "Update on your order", "Return policy", "Q3 plan; budget", "Meeting (rescheduled)", "Hello", "Portal 2", "Zoë", "Sam Plays", "Invoice #4821 is ready", "McDonald", "iPhone", "DataConnect", "Internationalization", "Pneumonoultramicroscopic", "state-of-the-art-design"];
 
 test("addresses, links, opaque ids and code are not promoted to names; short ordinary subjects are", () => {
   const field = (name: string, value: string) => ({ label: humanizeFieldLabel(name), name, value });
@@ -150,4 +150,25 @@ test("when the per-stream metadata read fails, Explore still never titles a reco
   assert.deepEqual(titles, ["Lease renewal", "Thread from Dec 4, 2026", "Thread from Dec 4, 2026"]);
   // The fallback really ran: the metadata read failed and said so.
   assert.ok(view.warnings.some(warning => warning.code === "search_meta_warning"));
+});
+
+test("incidental text that contains an address or link anywhere is not a name", () => {
+  const INCIDENTAL = ["Contact fixture@example.invalid", "Link https://example.invalid/path", "Write to ada@example.com about it", "See www.example.invalid/page today", "ftp://files.example.invalid/x is down"];
+  const field = (value: string) => ({ label: "Subject", name: "subject", value });
+  for (const value of INCIDENTAL) {
+    assert.equal(exploreRecordTitle({ displayAt: DAY, preview: { kind: "generic", fields: [field(value)] }, stream: "threads" }), "Thread from Dec 4, 2026", value);
+    assert.equal(exploreRecordTitle({ displayAt: DAY, preview: { kind: "message", body: `${value}\nSecond line` }, stream: "threads" }), "Thread from Dec 4, 2026", value);
+    // The next candidate is used whole; nothing is stripped out of the rejected one.
+    assert.equal(exploreRecordTitle({ displayAt: DAY, preview: { kind: "generic", fields: [field(value), { label: "Name", name: "name", value: "Quarterly numbers" }] }, stream: "threads" }), "Quarterly numbers", value);
+  }
+  // A declared title is the author's word, so only a whole address or link is refused there.
+  assert.equal(exploreRecordTitle({ displayAt: DAY, preview: { kind: "titled", title: "Contact fixture@example.invalid" }, stream: "threads" }), "Contact fixture@example.invalid");
+  // Control: an ordinary multi-word subject stays a title.
+  assert.equal(exploreRecordTitle({ displayAt: DAY, preview: { kind: "generic", fields: [field("Contact the landlord about the lease")] }, stream: "threads" }), "Contact the landlord about the lease");
+});
+
+test("a word is not refused for its capitals or length; ids are refused for their digits, hex or base64 shape", () => {
+  const title = (value: string) => exploreRecordTitle({ displayAt: DAY, preview: { kind: "generic", fields: [{ label: "Name", name: "name", value }] }, stream: "threads" });
+  for (const word of ["McDonald", "iPhone", "DataConnect", "YouTube", "Internationalization", "Pneumonoultramicroscopic"]) assert.equal(title(word), word);
+  for (const id of ["a1b2c3d4", "deadbeef1234", "0123456789abcdef", "dGhpcyBpcyBhbiBpZA", "aGVsbG8gd29ybGQ", "Zm9vYmFyYmF6", "id_8f3k2m", "x9"]) assert.equal(title(id), "Thread from Dec 4, 2026", id);
 });
