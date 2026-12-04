@@ -17,6 +17,10 @@ type Totals = {
   ms: Record<Bucket, number>;
   files: Record<Bucket, Map<string, number>>;
   tempDbLifecycle: { count: number; ms: number; files: Map<string, number> };
+  cpuMs: Map<string, number>;
+  rssKb: Map<string, number>;
+  fixedCpuMs: Map<string, number>;
+  selectedFiles: number;
 };
 
 function totals(): Totals {
@@ -25,6 +29,10 @@ function totals(): Totals {
     ms: Object.fromEntries(BUCKETS.map((bucket) => [bucket, 0])) as Record<Bucket, number>,
     files: Object.fromEntries(BUCKETS.map((bucket) => [bucket, new Map()])) as Record<Bucket, Map<string, number>>,
     tempDbLifecycle: { count: 0, ms: 0, files: new Map() },
+    cpuMs: new Map(),
+    rssKb: new Map(),
+    fixedCpuMs: new Map(),
+    selectedFiles: 0,
   };
 }
 
@@ -41,6 +49,16 @@ function addTotals(target: Totals, source: Totals): void {
       target.files[bucket].set(file, (target.files[bucket].get(file) ?? 0) + ms);
     }
   }
+  for (const [file, ms] of source.cpuMs) {
+    target.cpuMs.set(file, (target.cpuMs.get(file) ?? 0) + ms);
+  }
+  for (const [file, kb] of source.rssKb) {
+    target.rssKb.set(file, Math.max(target.rssKb.get(file) ?? 0, kb));
+  }
+  for (const [file, ms] of source.fixedCpuMs) {
+    target.fixedCpuMs.set(file, (target.fixedCpuMs.get(file) ?? 0) + ms);
+  }
+  target.selectedFiles += source.selectedFiles;
 }
 
 async function gh(args: string[]): Promise<string> {
@@ -73,9 +91,11 @@ export function parseShardLog(log: string, lane: string): Totals {
     throw new Error(`${lane}: worker record has invalid run id or selected file count`);
   }
   const result = totals();
+  result.selectedFiles = selectedFiles;
   const fileTotal = new Map<string, number>();
   const perFileBuckets = new Map<string, number>();
   const childFiles = new Set<string>();
+  const childTiming = new Map<string, { firstMs: number; totalMs: number }>();
   const lines = cleanLog.split(/\r?\n/);
   for (const line of lines) {
     const fileTiming = /PDPP_TEST_FILE_TIMING (\{.*\})$/.exec(line);
@@ -85,6 +105,15 @@ export function parseShardLog(log: string, lane: string): Totals {
       if (typeof data.file !== "string" || validMs(data.ms) === undefined) throw new Error(`${lane}: invalid file timing record`);
       if (fileTotal.has(data.file)) throw new Error(`${lane}: duplicate file timing record for ${data.file}`);
       fileTotal.set(data.file, data.ms as number);
+      continue;
+    }
+    const rusage = /PDPP_TEST_CHILD_RUSAGE (\{.*\})$/.exec(line);
+    if (rusage) {
+      const data = JSON.parse(rusage[1] as string) as { file?: unknown; userMs?: unknown; systemMs?: unknown; maxRssKb?: unknown };
+      if (typeof data.file !== "string" || validMs(data.userMs) === undefined || validMs(data.systemMs) === undefined || validMs(data.maxRssKb) === undefined) continue;
+      const cpuMs = (data.userMs as number) + (data.systemMs as number);
+      result.cpuMs.set(data.file, (result.cpuMs.get(data.file) ?? 0) + cpuMs);
+      result.rssKb.set(data.file, Math.max(result.rssKb.get(data.file) ?? 0, data.maxRssKb as number));
       continue;
     }
     const match = /PDPP_TEST_(CHILD_TIMING|DB_PROVISION|DB_DROP|SERVER_BOOT|TEMP_DB) (\{.*\})$/.exec(line);
@@ -100,6 +129,7 @@ export function parseShardLog(log: string, lane: string): Totals {
       if (ms === undefined || childMs === undefined) throw new Error(`${lane}: invalid child timing record for ${file}`);
       if (childFiles.has(file)) throw new Error(`${lane}: duplicate child timing record for ${file}`);
       childFiles.add(file);
+      if (ms <= childMs) childTiming.set(file, { firstMs: ms, totalMs: childMs });
       add(result, "fixed", file, ms);
       perFileBuckets.set(file, (perFileBuckets.get(file) ?? 0) + ms);
       continue;
@@ -125,6 +155,11 @@ export function parseShardLog(log: string, lane: string): Totals {
   if (childFiles.size !== selectedFiles) throw new Error(`${lane}: expected ${selectedFiles} child timing records, found ${childFiles.size}`);
   for (const file of childFiles) {
     if (!fileTotal.has(file)) throw new Error(`${lane}: child timing record has no file timing record for ${file}`);
+  }
+  for (const [file, cpuMs] of result.cpuMs) {
+    const timing = childTiming.get(file);
+    if (!timing || timing.totalMs <= 0) continue;
+    result.fixedCpuMs.set(file, cpuMs * Math.min(1, timing.firstMs / timing.totalMs));
   }
   for (const bucket of BUCKETS.filter((bucket) => bucket !== "fixed" && bucket !== "remainder")) {
     for (const [file, ms] of [...result.files[bucket]]) {
@@ -200,6 +235,7 @@ async function main(runIds: string[]): Promise<void> {
     process.stdout.write(`\nTop 30 temporary database lifecycles (overlapping)\n`);
     const tempDbFiles = [...result.tempDbLifecycle.files].sort((a, b) => b[1] - a[1]).slice(0, 30);
     for (const [file, ms] of tempDbFiles) process.stdout.write(`${(ms / 1000).toFixed(2)}\t${file}\n`);
+    printResourceRanks(result);
   }
   if (unavailable.size > 0) {
     process.stdout.write(`\nsummed unavailable: ${[...unavailable].map(([lane, reason]) => `${lane}: ${reason}`).join("; ")}\n`);
@@ -216,7 +252,21 @@ async function main(runIds: string[]): Promise<void> {
     process.stdout.write(`\nTop 30 temporary database lifecycles (overlapping)\n`);
     const tempDbFiles = [...summed.tempDbLifecycle.files].sort((a, b) => b[1] - a[1]).slice(0, 30);
     for (const [file, ms] of tempDbFiles) process.stdout.write(`${(ms / 1000).toFixed(2)}\t${file}\n`);
+    printResourceRanks(summed);
   }
+}
+
+function printResourceRanks(result: Totals): void {
+  const rows = [...result.cpuMs].sort((a, b) => b[1] - a[1]);
+  const totalCpuMs = rows.reduce((sum, [, ms]) => sum + ms, 0);
+  const fixedCpuMs = [...result.fixedCpuMs.values()].reduce((sum, ms) => sum + ms, 0);
+  process.stdout.write(`\nChild CPU: ${(totalCpuMs / 1000).toFixed(1)} CPU-seconds across ${result.cpuMs.size}/${result.selectedFiles} selected files; estimated before-first-test CPU ${(fixedCpuMs / 1000).toFixed(1)}s, test-after-first-event ${(Math.max(0, totalCpuMs - fixedCpuMs) / 1000).toFixed(1)}s. Fixed split estimates CPU by first-test-event wall-time fraction.\nTop 30 files by CPU-seconds\n| File | CPU seconds | Fixed CPU estimate | Test CPU estimate |\n|---|---:|---:|---:|\n`);
+  for (const [file, ms] of rows.slice(0, 30)) {
+    const fixed = result.fixedCpuMs.get(file) ?? 0;
+    process.stdout.write(`| ${file} | ${(ms / 1000).toFixed(2)} | ${(fixed / 1000).toFixed(2)} | ${(Math.max(0, ms - fixed) / 1000).toFixed(2)} |\n`);
+  }
+  process.stdout.write("\nTop 30 files by peak RSS\n");
+  for (const [file, kb] of [...result.rssKb].sort((a, b) => b[1] - a[1]).slice(0, 30)) process.stdout.write(`${(kb / 1024).toFixed(1)} MiB\t${file}\n`);
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) await main(process.argv.slice(2));

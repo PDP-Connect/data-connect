@@ -11,6 +11,8 @@ const fileA = "PDPP_TEST_FILE_TIMING " + JSON.stringify({ file: "test/a.test.ts"
 const fileB = "PDPP_TEST_FILE_TIMING " + JSON.stringify({ file: "test/b.test.ts", ms: 100, runId });
 const childA = "PDPP_TEST_CHILD_TIMING " + JSON.stringify({ file: "test/a.test.ts", firstTestEventMs: 10, totalMs: 50, runId });
 const childB = "PDPP_TEST_CHILD_TIMING " + JSON.stringify({ file: "test/b.test.ts", firstTestEventMs: 10, totalMs: 50, runId });
+const rusageA = "PDPP_TEST_CHILD_RUSAGE " + JSON.stringify({ file: "test/a.test.ts", userMs: 70, systemMs: 30, maxRssKb: 4096 });
+const rusageB = "PDPP_TEST_CHILD_RUSAGE " + JSON.stringify({ file: "test/b.test.ts", userMs: 20, systemMs: 10, maxRssKb: 8192 });
 
 test("rejects a successful shard that is missing a selected file timing record", () => {
   assert.throws(
@@ -43,12 +45,16 @@ test("attributes restore database timing to its selected test file", () => {
 
 test("sums lane milliseconds once and combines per-file totals", () => {
   const tempDb = "PDPP_TEST_TEMP_DB " + JSON.stringify({ file: "test/a.test.ts", ms: 25, path: "template-clone", runId });
-  const shard = parseShardLog([worker, fileA, fileB, childA, childB, tempDb].join("\n"), "memory-default");
+  const shard = parseShardLog([worker, fileA, fileB, childA, childB, rusageA, rusageB, tempDb].join("\n"), "memory-default");
   const summed = sumLaneTotals([shard, shard]);
   assert.equal(summed.counts.fixed, 4);
   assert.equal(summed.ms.fixed, 40);
   assert.deepEqual([summed.files.fixed.get("test/a.test.ts"), summed.files.fixed.get("test/b.test.ts")], [20, 20]);
   assert.deepEqual([summed.tempDbLifecycle.count, summed.tempDbLifecycle.ms], [2, 50]);
+  assert.equal(summed.cpuMs.get("test/a.test.ts"), 200);
+  assert.equal(summed.fixedCpuMs.get("test/a.test.ts"), 40);
+  assert.equal(summed.rssKb.get("test/b.test.ts"), 8192);
+  assert.equal(summed.selectedFiles, 4);
 });
 
 test("splits server boots by whether the verified bootstrap was skipped", () => {
