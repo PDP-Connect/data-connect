@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { rowPrimary, formatCalendarDate, formatRelative, humanizeFieldLabel } from "@pdpp/display";
+import { formatCalendarDate, formatRelative, humanRecordTitle, humanizeFieldLabel } from "@pdpp/display";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import type { ExplorerConnectionFacet } from "@pdpp/operator-ui/components/views/records-explorer-view";
 import { descriptorHasMore, type SetDescriptor } from "@pdpp/operator-ui/explore/set-descriptor";
@@ -12,18 +12,55 @@ export const EXPLORE_LOADING_MESSAGE = "Loading records.";
 export const EXPLORE_EMPTY_MESSAGE = "No records match this view.";
 export const EXPLORE_FAILED_MESSAGE = "Couldn’t load records.";
 
-/** A declared readable title, then the authored singular or human kind. */
-export function exploreRecordTitle({ preview, stream, recordLabel }: Pick<ExplorerFeedEntry, "preview" | "stream" | "recordLabel"> & { snippet?: string | undefined }): string {
-  const fallback = recordLabel ?? humanizeFieldLabel(stream);
-  const title = rowPrimary(preview ?? null, fallback);
-  if (title !== fallback || !["messages", "threads"].includes(stream)) return title;
-  const line = preview?.body?.split(/\r?\n/).map(value => value.trim()).find(Boolean);
-  return line ? line.slice(0, 120) : fallback;
+const TITLE_FIELD_ORDER = ["title", "subject", "name", "description"] as const;
+const TITLE_MAX_CHARS = 120;
+/** One long token with no space (a tracking token, a URL, a hash) is not something a person reads as a name. */
+const UNBROKEN_TOKEN_MIN_CHARS = 32;
+
+function humanTitleText(value: string | undefined): string | undefined {
+  const text = humanRecordTitle(value);
+  if (!text || (text.length >= UNBROKEN_TOKEN_MIN_CHARS && !/\s/.test(text))) return undefined;
+  return text.length > TITLE_MAX_CHARS ? `${text.slice(0, TITLE_MAX_CHARS - 1).trimEnd()}…` : text;
 }
 
-/** A record whose title is only its kind's name ("User", "Balances") says nothing about the record. */
-export function isBareKindTitle(entry: Pick<ExplorerFeedEntry, "preview" | "stream" | "recordLabel">): boolean {
-  return exploreRecordTitle(entry) === (entry.recordLabel ?? humanizeFieldLabel(entry.stream));
+/** The first human text the record carries: a title, subject, name or description field, then its declared body's first line. */
+function firstHumanText(preview: ExplorerFeedEntry["preview"]): string | undefined {
+  for (const name of TITLE_FIELD_ORDER) {
+    const field = preview?.fields?.find(candidate => candidate.name.toLowerCase() === name);
+    const text = humanTitleText(field?.value);
+    if (text) return text;
+  }
+  for (const line of preview?.body?.split(/\r?\n/) ?? []) {
+    const text = humanTitleText(line);
+    if (text) return text;
+  }
+  return undefined;
+}
+
+/** "Threads" to "Thread", "Message bodies" to "Message body": the one record, not the kind. */
+function singularKind(label: string): string {
+  if (/ies$/i.test(label)) return `${label.slice(0, -3)}y`;
+  return /[^s]s$/i.test(label) ? label.slice(0, -1) : label;
+}
+
+type TitleInput = Pick<ExplorerFeedEntry, "preview" | "stream" | "recordLabel"> & Partial<Pick<ExplorerFeedEntry, "displayAt" | "connectionDisplayName">> & { snippet?: string | undefined };
+
+/** The record's name, and whether it was built from the record's kind (the last resort). */
+function resolveRecordTitle({ preview, stream, recordLabel, displayAt, connectionDisplayName }: TitleInput): { fromKind: boolean; title: string } {
+  const named = humanTitleText(preview?.title) ?? firstHumanText(preview);
+  if (named) return { fromKind: false, title: named };
+  const from = (displayAt ? exploreRecordCalendarDate(displayAt) : "") || connectionDisplayName?.trim();
+  if (!from) return { fromKind: true, title: "Untitled record" };
+  return { fromKind: true, title: `${recordLabel ?? singularKind(humanizeFieldLabel(stream))} from ${from}` };
+}
+
+/**
+ * A record is never titled by its kind. In order: the declared title; the first human
+ * text it carries (title, subject, name or description, then its declared body); the date
+ * it is from ("Thread from Dec 4, 2026"), else the source ("Thread from Gmail").
+ */
+export function exploreRecordTitle(entry: TitleInput): string {
+  return resolveRecordTitle(entry).title;
 }
 
 export function exploreKindLabel(stream: string): string {
@@ -148,11 +185,11 @@ export function exploreRecordSecond(
   options: { account?: string | undefined; hideKind?: boolean } = {}
 ): string | undefined {
   const kind = entry.recordLabel ?? exploreKindLabel(entry.stream);
-  const named = exploreRecordTitle(entry) !== kind;
   const secondary = entry.preview?.body?.replace(/\s+/g, " ").trim() || (!entry.preview ? entry.snippet?.replace(/\s+/g, " ").trim() : undefined);
-  const own = secondary ?? (named ? undefined : entry.preview?.author?.replace(/\s+/g, " ").trim());
+  const { fromKind, title } = resolveRecordTitle(entry);
+  const own = (secondary && secondary !== title ? secondary : undefined) ?? (fromKind ? entry.preview?.author?.replace(/\s+/g, " ").trim() : undefined);
   const joined = (parts: (string | undefined)[]) => parts.filter(Boolean).join(" · ") || undefined;
-  if (options.hideKind) return joined([options.account, own]);
-  if (named) return own ? joined([options.account, own]) : joined([kind, options.account]);
-  return joined([options.account, own]);
+  // A title built from the kind already says it; a title from the record's own text leaves the kind for here.
+  if (options.hideKind || fromKind || own) return joined([options.account, own]);
+  return joined([kind, options.account]);
 }

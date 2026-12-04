@@ -10,19 +10,19 @@ test("round-6: only a declared title names a record", () => {
     {kind: "generic" as const, fields: [{name: "charset", label: "Charset", value: "UTF-8"}]},
     {kind: "message" as const, author: "Sender"},
     {kind: "money" as const, amount: "24.00"},
-  ]) assert.equal(exploreRecordTitle({stream: "message_bodies", preview}), "Message bodies");
-  assert.equal(exploreRecordTitle({stream: "messages", snippet: "Matched words"}), "Messages");
+  ]) assert.equal(exploreRecordTitle({stream: "message_bodies", displayAt: "2026-11-28T12:00:00Z", preview}), "Message body from Nov 28, 2026");
+  assert.equal(exploreRecordTitle({stream: "messages", displayAt: "2026-11-28T12:00:00Z", snippet: "Matched words"}), "Message from Nov 28, 2026");
   assert.equal(exploreRecordTitle({stream: "messages", recordLabel: "Email", preview: {kind: "message", title: "A"}}), "A");
-  assert.equal(exploreRecordTitle({stream: "messages", recordLabel: "Email"}), "Email");
+  assert.equal(exploreRecordTitle({stream: "messages", recordLabel: "Email", displayAt: "2026-11-28T12:00:00Z"}), "Email from Nov 28, 2026");
 });
 test("untitled mail uses its first nonempty text line", () => {
   assert.equal(exploreRecordTitle({stream: "messages", preview: {kind: "message", body: "\n  Hello Alex  \nNext line"}}), "Hello Alex");
-  assert.equal(exploreRecordTitle({stream: "threads", recordLabel: "Your conversations", preview: {kind: "generic", body: ""}}), "Your conversations");
+  assert.equal(exploreRecordTitle({stream: "threads", recordLabel: "Conversation", displayAt: "2026-11-28T12:00:00Z", preview: {kind: "generic", body: ""}}), "Conversation from Nov 28, 2026");
 });
 test("round-6: empty Gmail body never borrows charset", () => {
   for (const roles of [{body_text: "primary-title"}, {}] as import("@pdpp/display").DeclaredFieldRoles[]) {
     const preview = buildRecordPreview("generic", {body_text: "", charset: "UTF-8"}, undefined, roles);
-    assert.equal(exploreRecordTitle({stream: "message_bodies", preview: preview ?? undefined}), "Message bodies");
+    assert.equal(exploreRecordTitle({stream: "message_bodies", displayAt: "2026-11-28T12:00:00Z", preview: preview ?? undefined}), "Message body from Nov 28, 2026");
   }
 });
 
