@@ -145,6 +145,7 @@ interface RouteMethods {
 }
 interface CreateAppOptions {
   __requestValidationAllowlistForTest?: Iterable<string>;
+  __startupProfileNameForTest?: "as" | "rs";
   logger?: FastifyBaseLogger;
 }
 function isRouteOptions(value: unknown): value is { contract?: string; bodyLimit?: number } {
@@ -1085,12 +1086,29 @@ function buildRouteOptions({
  *     `reference-implementation/test/route-contract-validation.test.js`
  *     for the only intended caller.
  */
-export function createApp({ logger, __requestValidationAllowlistForTest }: CreateAppOptions = {}) {
+export function createApp({
+  logger,
+  __requestValidationAllowlistForTest,
+  __startupProfileNameForTest,
+}: CreateAppOptions = {}) {
   const loggerInstance = logger ?? buildLogger();
   const fastify = buildFastify({ loggerInstance });
   const settings = new Map<string, unknown>();
   const globalMiddleware: ExpressHandler[] = [];
   let formbodyRegistered = false;
+  const routeProfile =
+    process.env.NODE_TEST_CONTEXT !== undefined &&
+    process.env.PDPP_TEST_TIMING === "1" &&
+    process.env.PDPP_TEST_STARTUP_PHASES === "1" &&
+    __startupProfileNameForTest !== undefined
+      ? {
+          app: __startupProfileNameForTest,
+          createdAt: performance.now(),
+          fastifyRouteMs: 0,
+          routeCount: 0,
+          setupMs: 0,
+        }
+      : undefined;
 
   // Resolve the per-app request-validation enforcement predicate. In
   // production this is the module-level set from contract-validation.ts
@@ -1126,6 +1144,7 @@ export function createApp({ logger, __requestValidationAllowlistForTest }: Creat
   // ─── method helpers ──────────────────────────────────────────────────────
 
   function registerRoute(method: HttpMethod, path: string, args: RouteArgument[]): void {
+    const setupStartedAt = routeProfile ? performance.now() : 0;
     const { fns, bodyLimit, contractOpId } = parseRouteArgs(args);
     if (!fns.length) {
       throw new Error(`No handler for ${method} ${path}`);
@@ -1153,7 +1172,13 @@ export function createApp({ logger, __requestValidationAllowlistForTest }: Creat
       path,
     });
 
+    if (routeProfile) routeProfile.setupMs += performance.now() - setupStartedAt;
+    const fastifyRouteStartedAt = routeProfile ? performance.now() : 0;
     fastify.route(routeOptions);
+    if (routeProfile) {
+      routeProfile.fastifyRouteMs += performance.now() - fastifyRouteStartedAt;
+      routeProfile.routeCount += 1;
+    }
     registeredRoutes.push({
       contractOp: contractOpId,
       method,
@@ -1237,6 +1262,21 @@ export function createApp({ logger, __requestValidationAllowlistForTest }: Creat
     maybeCb?: (error?: Error) => void
   ) {
     const host = typeof hostOrCb === "string" ? hostOrCb : "0.0.0.0";
+    if (routeProfile) {
+      try {
+        process.stdout.write(
+          `PDPP_TEST_ROUTE_REGISTRATION ${JSON.stringify({
+            app: routeProfile.app,
+            fastifyRouteMs: Number(routeProfile.fastifyRouteMs.toFixed(3)),
+            registrationMs: Number((performance.now() - routeProfile.createdAt).toFixed(3)),
+            routeCount: routeProfile.routeCount,
+            setupMs: Number(routeProfile.setupMs.toFixed(3)),
+          })}\n`
+        );
+      } catch {
+        // Diagnostic output must not change app startup behavior.
+      }
+    }
     // biome-ignore lint/style/noNestedTernary: The existing expression mirrors the protocol’s compact value selection contract.
     const cb = typeof maybeCb === "function" ? maybeCb : typeof hostOrCb === "function" ? hostOrCb : null;
     await ensureFormbody();

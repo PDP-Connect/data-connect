@@ -26,6 +26,7 @@ const manualUploadBodyLimit = manualUploadMaxBytesAsNextBodySizeString();
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  distDir: process.env.PDPP_TEST_NEXT_DIST_DIR ?? ".next",
   ...(allowedDevOrigins.length > 0 ? { allowedDevOrigins } : {}),
   experimental: {
     cpus: buildWorkers,
