@@ -449,7 +449,7 @@ test("the technical practice address renders the real technical page without a l
 });
 
 test("informational-only gaps stay informational alongside a skipped event", async () => {
-  const { visible } = await renderScenario("informational-only-gap", {
+  const { details, visible } = await renderScenario("informational-only-gap", {
     events: [
       started,
       event("run.stream_skipped", { reason: "out_of_scope", stream: "activities" }),
@@ -461,7 +461,8 @@ test("informational-only gaps stay informational alongside a skipped event", asy
     status: statusFor("completed"),
     terminal: "completed",
   });
-  assert.match(visible, /This item is outside what you've chosen to collect\./);
-  assert.match(visible, /Recorded reason: out_of_scope/);
-  assert.doesNotMatch(visible, /Some records could not be copied, and DataConnect doesn't know why/);
+  assert.match(details, /This item is outside what you've chosen to collect\./);
+  assert.match(details, /Recorded reason: out_of_scope/);
+  assert.doesNotMatch(details, /Some records could not be copied, and DataConnect doesn't know why/);
+  assert.doesNotMatch(visible, /out_of_scope/);
 });
