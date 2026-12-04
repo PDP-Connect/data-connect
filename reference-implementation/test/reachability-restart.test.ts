@@ -314,7 +314,7 @@ test("a route whose cleanup the journal confirmed is not touched", async () => {
   const f = await crashedProcess(
     [attachedOwned, { id: "route-2", kind: "attached", ownership: "gozar-owned" }, { id: "route-3", kind: "attached", ownership: "gozar-owned" }],
     confirm,
-    async (operations, ids, _root) => {
+    async (operations, ids) => {
       // route-1: shutdown closed it and recorded the confirmation.
       const one = ids.get("route-1")!;
       await operations.requestStop(one);
@@ -335,7 +335,7 @@ test("a route whose cleanup the journal confirmed is not touched", async () => {
 });
 
 test("an owner stop that settled without confirming cleanup leaves the route to the restart pass", async () => {
-  const f = await crashedProcess([attachedOwned], confirm, async (operations, _ids, _root) => {
+  const f = await crashedProcess([attachedOwned], confirm, async (operations) => {
     const handle: Handle = { id: "route-1", generation: 1, kind: "attached" };
     await operations.start("stop", handle, () => unconfirmed(handle));
     await assertOperationsSettled(operations, "prepared stop effect to settle");
