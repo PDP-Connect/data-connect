@@ -248,19 +248,21 @@ test("the shell shows each signed-in person and the ordinary form signs out this
 		});
 		assert.equal(response.status, 200);
 		assert.match(response.headers.get("cache-control") ?? "", /\bno-store\b/u);
-		const account = await response.json() as { csrfToken?: unknown; name?: unknown; object?: unknown };
-		assert.deepEqual(Object.keys(account).sort(), ["csrfToken", "name", "object"]);
+		const account = await response.json() as { csrfToken?: unknown; name?: unknown; object?: unknown; preferencesScope?: unknown };
+		assert.deepEqual(Object.keys(account).sort(), ["csrfToken", "name", "object", "preferencesScope"]);
 		assert.equal(account.object, "owner_account");
 		assert.equal(account.name, name);
 		assert.ok(typeof account.csrfToken === "string" && account.csrfToken.length > 0);
+		assert.ok(typeof account.preferencesScope === "string" && account.preferencesScope.length > 0);
 		const csrfCookie = response.headers.getSetCookie()
 			.find((value) => value.startsWith("pdpp_owner_csrf="))?.split(";", 1)[0];
 		assert.ok(csrfCookie, "the account form and cookie use the same CSRF pair");
-		return { csrfCookie, token: account.csrfToken };
+		return { csrfCookie, token: account.csrfToken, preferencesScope: account.preferencesScope };
 	}
 
-	await readAccount(a, "Admin");
-	const { csrfCookie, token } = await readAccount(b, "B");
+	const admin = await readAccount(a, "Admin");
+	const { csrfCookie, token, preferencesScope } = await readAccount(b, "B");
+	assert.notEqual(preferencesScope, admin.preferencesScope, "each person has a separate browser preferences scope");
 	const signOut = await fetch(`${world.asUrl}/owner/logout`, {
 		body: new URLSearchParams({ _csrf: token }),
 		headers: { Accept: "text/html", Cookie: `${b}; ${csrfCookie}` },
@@ -273,8 +275,8 @@ test("the shell shows each signed-in person and the ordinary form signs out this
 	assert.ok(signOut.headers.getSetCookie().some((value) => value.startsWith("pdpp_owner_csrf=;")));
 	assert.equal((await get("", accountPath)).status, 401);
 	assert.equal((await get(b, accountPath)).status, 401);
-	await readAccount(a, "Admin");
-	await readAccount(otherMemberSession, "B");
+	assert.equal((await readAccount(a, "Admin")).preferencesScope, admin.preferencesScope);
+	assert.equal((await readAccount(otherMemberSession, "B")).preferencesScope, preferencesScope, "B’s other session keeps the same preferences scope");
 });
 
 test("each person creates a separate desktop pairing", async () => {
