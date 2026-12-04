@@ -265,6 +265,9 @@ function deriveDbName(filePath: string, label?: "restore"): string {
 
 interface TestDbAllocation {
   release: () => Promise<void>;
+  // True only when the runner cloned this per-file database from its verified
+  // schema template. Cold databases retain the full bootstrap path.
+  schemaBootstrappedFromTemplate: boolean;
   url: string;
 }
 
@@ -342,6 +345,7 @@ async function allocateTestDb(
           database: dbName,
           file: label ? `${filePath}.${label}` : filePath,
           path: useTemplate ? "template-clone" : "cold-bootstrap",
+          startupSchema: useTemplate ? "prebootstrapped" : "cold",
         })}\n`
       );
       return testUrl.toString();
@@ -357,7 +361,7 @@ async function allocateTestDb(
       }
     },
   });
-  return { url: allocation.value, release: allocation.release };
+  return { url: allocation.value, release: allocation.release, schemaBootstrappedFromTemplate: useTemplate };
 }
 
 async function runNodeTest(filePath: string, extraArgs: string[]): Promise<NodeTestResult> {
@@ -397,8 +401,17 @@ async function runNodeTest(filePath: string, extraArgs: string[]): Promise<NodeT
   }
 
   const childEnvBase: ProcessEnvLike = withoutShardEnvironment(baseEnv);
+  // Do not let a caller-provided marker authorize a different allocation.
+  // Only the template-clone branch below binds this to the current database.
+  delete childEnvBase.PDPP_TEST_POSTGRES_PREBOOTSTRAPPED_DB_NAME;
   if (allocation) {
     childEnvBase.PDPP_TEST_POSTGRES_URL = allocation.url;
+    if (allocation.schemaBootstrappedFromTemplate) {
+      // The child may skip only the bootstrap already completed in this exact
+      // cloned database. The name binding prevents this opt-in from applying
+      // to a cold temporary or restore database in the same test process.
+      childEnvBase.PDPP_TEST_POSTGRES_PREBOOTSTRAPPED_DB_NAME = new URL(allocation.url).pathname.slice(1);
+    }
   }
   if (postgresTestTemplateName && postgresTestTemplateIdentity) {
     // Passed to every child: helper-owned databases use the same explicit

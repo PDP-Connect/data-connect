@@ -1724,6 +1724,29 @@ export async function initExistingPostgresRepairStorage(
   }
 }
 
+// A verified test-template clone already ran bootstrap against these exact
+// migrations. Re-read the live extension/column capabilities that bootstrap
+// normally records so request routing uses the same backend choices.
+async function initializePostgresRuntimeCapabilitiesFromCurrentSchema(client: PoolClient): Promise<void> {
+  lexicalPgSearchAvailability = (await detectPgSearchExtension(client)) ? "available" : "unavailable";
+
+  if (!(await hasPgvectorExtension(client))) {
+    semanticEmbeddingColumnMode = "jsonb";
+    semanticIterativeScanSupported = false;
+    return;
+  }
+
+  const embeddingType = await postgresColumnUdtName(client, "semantic_search_blob", "embedding");
+  if (embeddingType !== "vector") {
+    semanticEmbeddingColumnMode = "jsonb";
+    semanticIterativeScanSupported = false;
+    return;
+  }
+
+  semanticEmbeddingColumnMode = "vector";
+  semanticIterativeScanSupported = await detectSemanticIterativeScanSupport(client);
+}
+
 export async function initPostgresStorage(
   config: StorageConfig | null | undefined,
   {
@@ -1732,7 +1755,13 @@ export async function initPostgresStorage(
     },
     bootstrapLockTimeoutMs,
     testOnlyAlreadyAdmittedChildAttachment,
-  }: { log?: StorageLog; bootstrapLockTimeoutMs?: number; testOnlyAlreadyAdmittedChildAttachment?: string } = {}
+    testOnlySkipSchemaBootstrapForTemplateClone = false,
+  }: {
+    log?: StorageLog;
+    bootstrapLockTimeoutMs?: number;
+    testOnlyAlreadyAdmittedChildAttachment?: string;
+    testOnlySkipSchemaBootstrapForTemplateClone?: boolean;
+  } = {}
 ) {
   if (config?.backend !== "postgres") {
     activeBackend = "sqlite";
@@ -1756,6 +1785,21 @@ export async function initPostgresStorage(
     }
   }
 
+  if (testOnlySkipSchemaBootstrapForTemplateClone) {
+    // This can only be enabled by startServer for the current runner-created
+    // template clone. The runner verifies the template identity before clone;
+    // requiring the exact database name here keeps cold/helper databases on
+    // the normal migration path.
+    const databaseName = decodeURIComponent(new URL(config.databaseUrl).pathname.slice(1));
+    if (
+      !testDatabaseGuardActive() ||
+      !process.env.PDPP_TEST_POSTGRES_TEMPLATE_IDENTITY ||
+      process.env.PDPP_TEST_POSTGRES_PREBOOTSTRAPPED_DB_NAME !== databaseName
+    ) {
+      throw new Error("test-only PostgreSQL schema bootstrap skip requires this runner's verified template clone");
+    }
+  }
+
   if (pool) {
     await closePostgresStorage();
   }
@@ -1773,7 +1817,16 @@ export async function initPostgresStorage(
   // never touch this new one.
   bumpStorageGeneration();
 
-  await bootstrapPostgresSchema({ log, ...(bootstrapLockTimeoutMs === undefined ? {} : { bootstrapLockTimeoutMs }) });
+  if (testOnlySkipSchemaBootstrapForTemplateClone) {
+    const client = await getPostgresPool().connect();
+    try {
+      await initializePostgresRuntimeCapabilitiesFromCurrentSchema(client);
+    } finally {
+      client.release();
+    }
+  } else {
+    await bootstrapPostgresSchema({ log, ...(bootstrapLockTimeoutMs === undefined ? {} : { bootstrapLockTimeoutMs }) });
+  }
   return pool;
 }
 

@@ -8533,10 +8533,27 @@ export async function startServer(
   // which only reports `postgres` once `initPostgresStorage` has run; seeding
   // before this point would persist pre-registered clients to SQLite even in
   // Postgres mode.
+  let testOnlySkipSchemaBootstrapForTemplateClone = false;
+  if (
+    storageBackend.backend === "postgres" &&
+    storageBackend.databaseUrl &&
+    process.env.PDPP_TEST_POSTGRES_URL &&
+    process.env.PDPP_TEST_POSTGRES_TEMPLATE_IDENTITY &&
+    process.env.PDPP_TEST_POSTGRES_PREBOOTSTRAPPED_DB_NAME
+  ) {
+    try {
+      const configuredDatabaseName = decodeURIComponent(new URL(storageBackend.databaseUrl).pathname.slice(1));
+      testOnlySkipSchemaBootstrapForTemplateClone =
+        configuredDatabaseName === process.env.PDPP_TEST_POSTGRES_PREBOOTSTRAPPED_DB_NAME;
+    } catch {
+      // Let initPostgresStorage report the configured URL error through its normal path.
+    }
+  }
   await initPostgresStorage(storageBackend as unknown as Parameters<typeof initPostgresStorage>[0], {
     ...(opts.postgresBootstrapLockTimeoutMs === undefined
       ? {}
       : { bootstrapLockTimeoutMs: opts.postgresBootstrapLockTimeoutMs }),
+    ...(testOnlySkipSchemaBootstrapForTemplateClone ? { testOnlySkipSchemaBootstrapForTemplateClone: true } : {}),
     ...(opts.testOnlyAlreadyAdmittedPostgresChildAttachment === undefined
       ? {}
       : { testOnlyAlreadyAdmittedChildAttachment: opts.testOnlyAlreadyAdmittedPostgresChildAttachment }),
