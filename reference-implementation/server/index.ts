@@ -6985,7 +6985,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     }),
     ensureRequestId,
     handleError,
-    introspect: (token) => introspect(token, tokenIntrospectionOptions),
+    introspect: (token: string) => introspect(token, tokenIntrospectionOptions),
     logger: opts.logger,
     pdppError,
     revokeGrant,

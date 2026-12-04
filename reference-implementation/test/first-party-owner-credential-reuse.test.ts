@@ -285,7 +285,8 @@ async function assertAuthenticatedConsoleBindingBoundary(asUrl: string, server: 
     method: "POST",
   });
   assert.equal(exchange.status, 400, "device polling cannot return an unbound Console bearer");
-  assert.equal(typeof (await exchange.json()).access_token, "undefined");
+  const exchangeBody = (await exchange.json()) as { access_token?: unknown };
+  assert.equal(typeof exchangeBody.access_token, "undefined");
 
   const runtimeBearer = await server.controller.issueRuntimeOwnerToken(SUBJECT);
   const cliBearer = await issueOwnerToken(SUBJECT, { clientId: "pdpp_cli" });
