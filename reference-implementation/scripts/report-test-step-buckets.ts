@@ -93,8 +93,18 @@ export function parseShardLog(log: string, lane: string): Totals {
     if (!fileTotal.has(file)) throw new Error(`${lane}: child timing record has no file timing record for ${file}`);
   }
   for (const bucket of BUCKETS.filter((bucket) => bucket !== "fixed" && bucket !== "remainder")) {
-    for (const file of result.files[bucket].keys()) {
-      if (!fileTotal.has(file)) throw new Error(`${lane}: ${bucket} record references unknown file ${file}`);
+    for (const [file, ms] of [...result.files[bucket]]) {
+      if (fileTotal.has(file)) continue;
+      // Restore databases are allocated for a selected test file but carry a
+      // `.restore` suffix in their timing records.
+      const ownerFile = file.endsWith(".restore") ? file.slice(0, -".restore".length) : undefined;
+      if (!ownerFile || !fileTotal.has(ownerFile)) {
+        throw new Error(`${lane}: ${bucket} record references unknown file ${file}`);
+      }
+      result.files[bucket].delete(file);
+      result.files[bucket].set(ownerFile, (result.files[bucket].get(ownerFile) ?? 0) + ms);
+      perFileBuckets.set(ownerFile, (perFileBuckets.get(ownerFile) ?? 0) + (perFileBuckets.get(file) ?? 0));
+      perFileBuckets.delete(file);
     }
   }
   for (const [file, fileMs] of fileTotal) {

@@ -26,3 +26,16 @@ test("rejects bucket records for files absent from the selected file records", (
     /server record references unknown file test\/orphan.test.ts/
   );
 });
+
+test("attributes restore database timing to its selected test file", () => {
+  const restoreProvision = "PDPP_TEST_DB_PROVISION " + JSON.stringify({ file: "test/a.test.ts.restore", path: "cold-bootstrap", ms: 20, runId });
+  const restoreDrop = "PDPP_TEST_DB_DROP " + JSON.stringify({ file: "test/a.test.ts.restore", ms: 5, runId });
+  const oneFileWorker = `PDPP_TEST_FILE_WORKERS ${JSON.stringify({ runId, selectedFiles: 1 })}`;
+  const oneFileTiming = "PDPP_TEST_FILE_TIMING " + JSON.stringify({ file: "test/a.test.ts", ms: 100, runId });
+  const shard = parseShardLog([oneFileWorker, oneFileTiming, childA, restoreProvision, restoreDrop].join("\n"), "postgres");
+  assert.equal(shard.counts["provision-cold"], 1);
+  assert.equal(shard.ms["provision-cold"], 20);
+  assert.equal(shard.counts.drop, 1);
+  assert.equal(shard.ms.drop, 5);
+  assert.equal(shard.ms.remainder, 65);
+});
