@@ -231,6 +231,16 @@ function dispatchWedgedRecord(connectorId: string, connectorInstanceId: string |
   };
 }
 
+/** Reasons a run ends because of a fault inside DataConnect. The console says so in words (`lib/sync-cause.ts`). */
+const DATACONNECT_FAULT_CODES: ReadonlySet<string> = new Set([
+  "authentication_error",
+  "ingest_envelope_contract_violation",
+  "ingest_response_invalid",
+  "permission_error",
+  "scheduler_dispatch_wedged",
+  "store_unreadable",
+]);
+
 // ─── Core runtime state ─────────────────────────────────────────────────────
 
 interface SchedulerRuntime {
@@ -400,7 +410,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     onHumanRequiredStateEscalation = () => {
       // no-op: §10-F escalation is optional; existing callers unaffected
     },
-    onRunComplete = () => {
+    onRunComplete: notifyRunComplete = () => {
       // no-op
     },
     schedulerStore,
@@ -454,6 +464,28 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
       connectorInstanceId: record.connectorInstanceId,
       runId: record.runId,
     }).error(`failed to persist run history: ${message}`, { phase: "run_history_persist" });
+  }
+
+  // The run records whose reason is a fault inside DataConnect, not in the source or in anything the person did. The
+  // person is told it is DataConnect's fault, so the log carries what a bug report needs: the code, the run, the
+  // attempt, and the recorded message (redacted by the run logger).
+  function onRunComplete(record: RunRecord): void {
+    const code = record.terminalReason ?? record.failureReason ?? null;
+    if (record.status === "failed" && code !== null && DATACONNECT_FAULT_CODES.has(code)) {
+      createRunLogger(baseLogger, {
+        connectorId: record.connectorId,
+        connectorInstanceId: record.connectorInstanceId,
+        runId: record.runId,
+      }).error(record.error ?? code, {
+        attempt: record.attempt,
+        failure_reason: record.failureReason ?? null,
+        phase: "run_failed_in_dataconnect",
+        records_emitted: record.recordsEmitted,
+        terminal_reason: record.terminalReason ?? null,
+        trace_id: record.traceId ?? null,
+      });
+    }
+    notifyRunComplete(record);
   }
 
   function recordAndNotify(record: RunRecord): RunRecord {

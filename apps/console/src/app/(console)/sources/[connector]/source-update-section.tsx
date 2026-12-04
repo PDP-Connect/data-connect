@@ -19,47 +19,54 @@ export interface SourceUpdateModel {
 export function SourceUpdateSlot({
   demoModel,
   displayName,
+  mayFix = false,
   updates,
   version,
 }: {
   demoModel: SourceUpdateModel | null | "unavailable";
   displayName: string;
+  /** The last sync could not run because of the connector: say an update may fix it, and name the button after the source. */
+  mayFix?: boolean;
   updates?: Promise<SourceUpdateModel | null | "unavailable">;
   version: string | null;
 }) {
   if (demoModel === "unavailable") return <p role="alert">Could not check for data source updates. Reload this page to try again.</p>;
   if (demoModel) {
-    return <SourceUpdateSection displayName={displayName} model={demoModel} />;
+    return <SourceUpdateSection displayName={displayName} mayFix={mayFix} model={demoModel} />;
   }
   if (!updates) return null;
-  return <ResolvedSourceUpdate displayName={displayName} updates={updates} version={version} />;
+  return <ResolvedSourceUpdate displayName={displayName} mayFix={mayFix} updates={updates} version={version} />;
 }
 
 function ResolvedSourceUpdate({
   displayName,
+  mayFix,
   updates,
   version,
 }: {
   displayName: string;
+  mayFix: boolean;
   updates: Promise<SourceUpdateModel | null | "unavailable">;
   version: string | null;
 }) {
-  return <SourceUpdateSlotResolved displayName={displayName} model={use(updates)} version={version} />;
+  return <SourceUpdateSlotResolved displayName={displayName} mayFix={mayFix} model={use(updates)} version={version} />;
 }
 
 function SourceUpdateSlotResolved({
   displayName,
+  mayFix,
   model,
 }: {
   displayName: string;
+  mayFix: boolean;
   model: SourceUpdateModel | null | "unavailable";
   version: string | null;
 }) {
   if (model === "unavailable") return <p role="alert">Could not check for data source updates. Reload this page to try again.</p>;
-  return model ? <SourceUpdateSection displayName={displayName} model={model} /> : null;
+  return model ? <SourceUpdateSection displayName={displayName} mayFix={mayFix} model={model} /> : null;
 }
 
-function SourceUpdateSection({ displayName, model }: { displayName: string; model: SourceUpdateModel }) {
+function SourceUpdateSection({ displayName, mayFix = false, model }: { displayName: string; mayFix?: boolean; model: SourceUpdateModel }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -67,7 +74,7 @@ function SourceUpdateSection({ displayName, model }: { displayName: string; mode
   return (
     <div className="mb-6">
       <p className="pdpp-body text-muted-foreground">
-        An update for {displayName} is ready.
+        {mayFix ? `An update for ${displayName} is available and may fix this.` : `An update for ${displayName} is ready.`}
       </p>
       {model.otherSources.length > 0 ? (
         <p className="pdpp-body mt-1 text-muted-foreground">It also updates {formatNames(model.otherSources)}.</p>
@@ -91,7 +98,7 @@ function SourceUpdateSection({ displayName, model }: { displayName: string; mode
           }}
           type="button"
         >
-          {pending ? "Updating…" : "Update"}
+          {pending ? "Updating…" : mayFix ? `Update ${displayName}` : "Update"}
         </Button>
         {updated ? <span className="pdpp-body text-muted-foreground">Updated. Refreshing…</span> : null}
         {error ? (

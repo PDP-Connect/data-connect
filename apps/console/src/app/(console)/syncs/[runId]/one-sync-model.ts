@@ -16,6 +16,8 @@ export interface OneSyncModel {
   cause: string | null; rawError: string | null; trigger: string | null;
   total: number | null; kinds: { kind: string; count: number }[] | null;
   missing: { name: string; canRetry: boolean }[];
+  /** One plain-word label (or null) per item DataConnect set aside in this run. */
+  setAside?: (string | null)[];
   assistance: CurrentRunAssistance | null; retryHref: string | null;
 }
 export function durationWords(started: string | null, completed: string | null): string | null {

@@ -273,6 +273,20 @@ test("authentication, confirmed copy failure, and unknown setup failure name dif
   assert.equal(firstSyncOutcome(failed, "Amazon", { ...noCounts, runStatus: "deferred" }).note, "DataConnect was busy with another sign-in.");
 });
 
+test("the run's typed reason wins over a stale status reason and over text that disagrees with it", () => {
+  const stale = { ...failed, last_error: { reason: "auth_failed" } } as unknown as typeof failed;
+  const typed = firstSyncOutcome(stale, "Amazon", { ...noCounts, failureReason: "authentication_error" });
+  // A DataConnect access fault is not the person's sign-in: no "sign in again", and the save-fault words.
+  assert.doesNotMatch(typed.note ?? "", /sign-in/);
+  assert.notDeepEqual(typed.primary, { href: "/connect/browser-session/amazon?connection_id=conn_1", label: "Sign in again" });
+  // The same page with the stale reason alone still names the sign-in, so the typed run reason is what changed the words.
+  const staleOnly = firstSyncOutcome(stale, "Amazon", noCounts);
+  assert.notEqual(typed.note, staleOnly.note);
+  // Free text from the connector that names a typed-only code cannot stand in for it.
+  const spoof = firstSyncOutcome(failed, "Amazon", { ...noCounts, failureReason: "connector_reported_failed", connectorError: { code: "authentication_error", message: "authentication_error" } });
+  assert.equal(spoof.note, "The last sync stopped and DataConnect doesn’t know why. Your records are kept.");
+});
+
 test("a structured service error survives a generic terminal reason without exposing it", async () => {
   const outlet = firstSyncOutcome(failed, "Amazon", {
     ...noCounts, failureReason: "connector_reported_failed",
@@ -295,7 +309,7 @@ test("a rejected saved key says key and what to check; a rejected password says 
 test("a confirmed stop shows only records storage accepted, and remains distinct from an unrelated cancellation", async () => {
   for (const failureReason of ["owner_cancelled", "owner_cancel_forced"]) {
     const outcome = firstSyncOutcome(failed, "Amazon", { ...withOrders, failureReason });
-    assert.equal(outcome.title, "You stopped syncing Amazon.");
+    assert.equal(outcome.title, "You stopped this sync.");
     assert.equal(outcome.secondary?.label, "Open records");
     // biome-ignore lint/performance/noAwaitInLoops: Check each stop reason against the same rendered contract.
     assert.match(visibleText(await markup(outcome)), /1,204 records/);
@@ -501,11 +515,11 @@ test("arrived-so-far counts need a complete timeline and a storage count on ever
 
 test("a stop says what was copied before it, from the stored count only", () => {
   const stop = (facts: Partial<FirstSyncFacts>) => firstSyncOutcome(failed, "Amazon", { ...withOrders, failureReason: "owner_cancelled", ...facts });
-  assert.equal(stop({}).note, "1,204 records were copied before you stopped.");
-  assert.equal(stop({ kinds: [{ count: 1, kind: "orders" }] }).note, "1 record was copied before you stopped.");
+  assert.equal(stop({}).note, "Copied at least 1,204 records.");
+  assert.equal(stop({ kinds: [{ count: 1, kind: "orders" }] }).note, "Copied at least 1 record.");
   const none = stop({ kinds: null, signedIn: true });
-  assert.equal(none.title, "You stopped syncing Amazon.");
-  assert.equal(none.note, "No records were confirmed before you stopped.");
+  assert.equal(none.title, "You stopped this sync.");
+  assert.equal(none.note, "No records were confirmed before the sync stopped.");
 });
 
 test("a cut-off timeline cannot show that nothing was copied", () => {

@@ -100,7 +100,8 @@ import {
   projectSourceActionability,
   type SourceStreamOwnerActionAvailability,
 } from "../../lib/source-actionability.ts";
-import { gapReasonSentence, gapSentence } from "../../lib/gap-reason-sentence.ts";
+import { gapReasonSentence, gapSentence, setAsideItemsSentence } from "../../lib/gap-reason-sentence.ts";
+import { setAsideGaps } from "../../lib/run-gaps.ts";
 import { DEVICE_STEPS_LABEL, UNMEASURED_CAVEAT, type SourceStatusAction, manifestCredentialKind, sourceStateSentence, sourceStatusWords, sourceNeverConnected } from "../../lib/source-status-words.ts";
 import { resolveSyncCause } from "../../lib/sync-cause.ts";
 import { connectorInstanceIdForConnection, resolveConnectionForRecordsRoute } from "../connection-route.ts";
@@ -123,6 +124,7 @@ import { ConnectionDeviceRecoverySteps, ConnectionDiagnostics, ConnectionRecover
 import { ConnectorInstallPrompt } from "./connector-install-prompt.tsx";
 import { AddAnotherAccount } from "./add-another-account.tsx";
 import { RenameConnection } from "./rename-connection.tsx";
+import { updateMayFixLastSync } from "../../lib/source-update-offer.ts";
 import { SourceStateSentenceText } from "./source-state-sentence.tsx";
 import { StreamCollectionFactsLine } from "./stream-collection-facts.tsx";
 import { savedSecretNoun, savedSecretUpdateLabel } from "../../lib/saved-secret-words.ts";
@@ -302,7 +304,7 @@ function toRunSummaryForConnection(
   if (!runId) {
     return null;
   }
-  const status = runStatusWithCollectionReportGaps(summary.status, collectionReport);
+  const status = runStatusWithCollectionReportGaps(summary.status, collectionReport, summary.known_gaps);
   return {
     connection_id: connectionId,
     connector_id: connectorId,
@@ -320,6 +322,8 @@ function toRunSummaryForConnection(
   };
 }
 
+/** Exported for the test that gives the last run and the last successful run different ids. */
+export { connectionRecentRuns as connectionRecentRunsForTest };
 function connectionRecentRuns(summary: RefConnectorSummary): RunSummary[] {
   // biome-ignore lint/suspicious/noUnnecessaryConditions: the receiver here is a genuinely optional/nullable type per its declared interface; tsc rejects removing this guard.
   const reportRunId = summary.last_run?.run_id ?? null;
@@ -873,6 +877,13 @@ export function ConnectorPageView({
   const statusOptions = { now: renderedAt, offset, scheduleConfirmed: model.scheduleError === null, signInRepairAvailable, streams: manifest.streams as StreamManifestEntry[], credentialKind: manifestCredentialKind(manifest) };
   const sourceStatus = sourceStatusWords(answerSource, statusOptions);
   const stateSentence = sourceStateSentence(answerSource, { ...statusOptions, name: serviceName });
+  // The open set-aside rows per stream, read with the source's collection report (one read for
+  // the page), so the line stays while an item is missing and goes when its row recovers.
+  const setAsideLine = setAsideItemsSentence(
+    (source.collection_report ?? []).flatMap((entry) =>
+      Array.from({ length: entry.set_aside_items ?? 0 }, () => statusOptions.streams.find((stream) => stream.name === entry.stream)?.display?.label ?? null)
+    )
+  );
   const pageStatusAction = sourceStatus.action;
   const hasDeviceLocalRemediation = !archived && sourceStatus.action?.label === DEVICE_STEPS_LABEL;
   const deviceStepsAvailable = hasDeviceLocalRemediation;
@@ -913,6 +924,7 @@ export function ConnectorPageView({
           <>
             {listKindForDisplayName(displayName, serviceName) ? <p>{serviceName}</p> : null}
             <SourceStateSentenceText connectionId={connectionId} sentence={stateSentence} status={sourceStatus} />
+            {setAsideLine ? <p data-testid="set-aside-items">{setAsideLine}</p> : null}
             {headerActions || (running && runningRunId) ? <div className="rr-g-buttons rr-source-recovery" data-testid="source-actions">{recoveryAction ? headerActions : null}{running && runningRunId ? <StopCopying name={serviceName} preview={Boolean(practiceState)} runId={runningRunId} /> : null}</div> : null}
           </>
         }
@@ -925,7 +937,7 @@ export function ConnectorPageView({
       <div className="min-w-0 max-w-full" id="source-device-steps" />
 
       <Suspense fallback={null}>
-        <SourceUpdateSlot demoModel={updateDemo} displayName={serviceName} updates={updates} version={null} />
+        <SourceUpdateSlot demoModel={updateDemo} displayName={serviceName} mayFix={updateMayFixLastSync(answerSource)} updates={updates} version={null} />
       </Suspense>
       {!neverConnected ? <SourceRecords action={browseRecords} model={model}>
         {manualUploadHref ? <div className="rr-g-buttons">
@@ -1099,11 +1111,19 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage 
   const running = overview.isRunning;
   const installPromptShown = connectorNotInstalled && !isRevokedConnection(overview) && !model.setupFailed;
   const autoPausedBanner = deriveAutoPausedBanner(schedule);
+  // The source-page sentence follows open set-aside rows. Here, when there are
+  // other gaps, show their original reports and keep set-aside details on the sync.
+  const recordedGaps = latestKnownGaps ?? [];
+  const setAside = setAsideGaps(recordedGaps.filter(
+    (gap): gap is { reason?: string } => gap !== null && typeof gap === "object" && !Array.isArray(gap)
+  ));
+  const otherKnownGaps = recordedGaps.filter((gap) => !setAside.some((item) => item === gap));
+  const rawKnownGaps = otherKnownGaps.length ? otherKnownGaps : setAside;
   return <>
     <OlderSourceRecords kinds={model.source.older_record_kinds} />
-    {latestKnownGaps?.length ? <div className="mb-4 min-w-0 max-w-full" data-testid="raw-source-errors">
-      <ul className="flex flex-col gap-1 text-sm text-muted-foreground">
-        {latestKnownGaps.map((gap, index) => {
+    {rawKnownGaps.length ? <div className="mb-4 min-w-0 max-w-full" data-testid="raw-source-errors">
+      {otherKnownGaps.length ? <ul className="flex flex-col gap-1 text-sm text-muted-foreground">
+        {otherKnownGaps.map((gap, index) => {
           const record =
             gap && typeof gap === "object" && !Array.isArray(gap) ? (gap as Record<string, unknown>) : null;
           const reason = typeof record?.reason === "string" ? record.reason : undefined;
@@ -1115,10 +1135,10 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage 
             </li>
           );
         })}
-      </ul>
+      </ul> : null}
       <details>
-        <summary className="cursor-pointer text-sm text-muted-foreground">Raw report</summary>
-        <pre className="overflow-x-auto whitespace-pre-wrap break-words">{JSON.stringify(latestKnownGaps, null, 2)}</pre>
+        <summary className="cursor-pointer text-sm text-muted-foreground">{otherKnownGaps.length ? "Raw report" : "Items set aside"}</summary>
+        <pre className="overflow-x-auto whitespace-pre-wrap break-words">{JSON.stringify(rawKnownGaps, null, 2)}</pre>
       </details>
     </div> : null}
     {autoPausedBanner ? <div data-testid="auto-paused-banner"><AutoPausedBannerRow banner={autoPausedBanner} connectorId={connectorId} /></div> : null}
@@ -1758,19 +1778,11 @@ function RecentRunsSection({ recentRuns }: { recentRuns: RunSummary[] }) {
           key={r.run_id}
           label="sync"
           name={syncOutcome(r)}
-          second={syncOutcome(r) === "Failed" ? syncFailureSentence(r.failure_reason) ?? undefined : undefined}
           time={sourceTimeLabel(r.first_at) ?? "Time unavailable"}
         />
       ))}
     </RowGroup>
   );
-}
-
-function syncFailureSentence(reason: string | null): string | null {
-  if (reason === "assistance_timed_out") return "The sign-in was not finished. Start again when you are ready.";
-  if (reason === "provider_unavailable") return "The service could not be reached.";
-  if (reason === "credential_invalid" || reason === "credentials_invalid") return "Sign in again to keep syncing.";
-  return null;
 }
 
 function isRunningSync(sync: RunSummary): boolean {

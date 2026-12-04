@@ -763,7 +763,7 @@ for(const state of AGREEMENT_STATES) {
     assert.equal(element.getAttribute("data-source-words"),status.words);
     assert.equal(element.getAttribute("data-source-action"),status.action?.label ?? "");
     assert.ok(element.textContent?.startsWith(sentence.text));
-    const primaryLabels=new Set(["Try again","Sign in again","Reinstall","Resume schedule","What to do","View this device"]);
+    const primaryLabels=new Set(["Try again","Sync again","Sign in again","Reinstall","Resume schedule","What to do","View this device"]);
     if(status.action?.label === "Sync now") {primaryLabels.add("Sync now");}
     const actual=[...dom.window.document.querySelectorAll("[data-testid=source-actions] a, [data-testid=source-actions] button")].map(node=>node.textContent?.trim() ?? "").filter(label=>primaryLabels.has(label));
     assert.deepEqual(actual,status.action ? [status.action.label] : []);
@@ -933,4 +933,77 @@ test("kept older kinds are disclosed only in the source's technical details", as
   assert.match(technical, /previous_messages/);
   const main = renderToStaticMarkup(createElement(ConnectorPageView, { model, now: NOW.toISOString(), updateDemo: null }));
   assert.doesNotMatch(main, /previous_messages|older records of kinds/);
+});
+
+function reportEntry(stream: string, extra: Record<string, unknown> = {}) {
+  return { collected: 5, considered: 5, coverage_condition: "terminal_gap", forward_disposition: "none", pending_detail_gaps: 0, skipped: null, stream, ...extra };
+}
+
+async function sourcePage(model: ReturnType<typeof buildRecoveryDemoModel>) {
+  const { ConnectorPageView } = await import("./source-page.tsx");
+  return new JSDOM(renderToStaticMarkup(createElement(ConnectorPageView, { model, now: NOW.toISOString(), updateDemo: null })));
+}
+
+const SET_ASIDE_SENTENCE = /1 item could not be copied after several tries, so DataConnect set it aside\. The rest keeps syncing\./;
+
+test("a set-aside sentence stays on the source page and ordinary gaps have their own Raw report", async () => {
+  const { SourceTechnicalDetails } = await import("./source-page.tsx");
+  const setAside = { kind: "detail_gap", message: "Repeated no-progress on this item.", reason: "quarantined", recovery_hint: { action: "not_retriable", retryable: false }, stream: "messages" };
+  const other = { kind: "skip_result", reason: "rate_limited", stream: "photos" };
+  const model = buildRecoveryDemoModel(16, true);
+  model.source.collection_report = [reportEntry("messages", { set_aside_items: 1 })] as never;
+  model.latestKnownGaps = [setAside];
+  const main = (await sourcePage(model)).window.document;
+  assert.match(visibleOutsideDetails({ window: { document: main } } as unknown as JSDOM), SET_ASIDE_SENTENCE);
+  assert.doesNotMatch(main.body.textContent ?? "", /quarantined|not_retriable/);
+  const alone = new JSDOM(renderToStaticMarkup(createElement(SourceTechnicalDetails, { model, now: NOW.toISOString() }))).window.document;
+  const aloneFold = alone.querySelector('[data-testid="raw-source-errors"]');
+  assert.equal(aloneFold?.querySelector("summary")?.textContent, "Items set aside", "not 'What went wrong' for a set-aside item alone");
+  assert.match(aloneFold?.textContent ?? "", /quarantined/);
+  model.latestKnownGaps = [setAside, other];
+  const both = new JSDOM(renderToStaticMarkup(createElement(SourceTechnicalDetails, { model, now: NOW.toISOString() }))).window.document;
+  const report = both.querySelector('[data-testid="raw-source-errors"]');
+  assert.equal(report?.querySelector("summary")?.textContent, "Raw report");
+  assert.match(report?.querySelector("li")?.textContent ?? "", /Code: rate_limited/);
+  assert.deepEqual(JSON.parse(report?.querySelector("pre")?.textContent ?? "null"), [other]);
+  assert.doesNotMatch(report?.textContent ?? "", /quarantined/);
+});
+
+test("a source with set-aside items and older items a retry can copy says both", async () => {
+  const model = agreementPractice("retry-partial");
+  assert.ok(model);
+  model.source.last_run = { ...model.source.last_run!, status: "succeeded", failure_reason: null, terminal_reason: null };
+  model.source.collection_report = [
+    reportEntry("messages", { detail_gap_retry: "exhausted" }),
+    reportEntry("photos", { set_aside_items: 2 }),
+  ] as never;
+  const text = visibleOutsideDetails(await sourcePage(model as never));
+  assert.match(text, /Some older .* could not be copied\./);
+  assert.match(text, /2 items could not be copied after several tries, so DataConnect set them aside\. The rest keeps syncing\./);
+});
+
+test("the set-aside line follows the open rows, not the latest run", async () => {
+  const model = buildRecoveryDemoModel(16, true);
+  const setAside = { kind: "detail_gap", reason: "quarantined", stream: "messages" };
+  // Run 1 set the item aside.
+  model.source.collection_report = [reportEntry("messages", { set_aside_items: 1 })] as never;
+  model.latestKnownGaps = [setAside];
+  assert.match(visibleOutsideDetails(await sourcePage(model)), SET_ASIDE_SENTENCE);
+  // Run 2 is clean and reports no gap, but the row is still open.
+  model.latestKnownGaps = [];
+  assert.match(visibleOutsideDetails(await sourcePage(model)), SET_ASIDE_SENTENCE);
+  // Run 3 recovers it: the row is no longer open.
+  model.source.collection_report = [reportEntry("messages", { coverage_condition: "complete" })] as never;
+  assert.doesNotMatch(visibleOutsideDetails(await sourcePage(model)), /set it aside/);
+});
+
+test("an older last-successful run reads its own gaps, not the newer run's report", async () => {
+  const model = buildRecoveryDemoModel(16, true);
+  const run = (run_id: string, known_gaps: unknown[]) => ({ run_id, status: "succeeded", failure_reason: null, terminal_reason: null, event_count: 1, started_at: "2026-11-24T10:00:00Z", finished_at: "2026-11-24T10:01:00Z", first_at: "2026-11-24T10:00:00Z", last_at: "2026-11-24T10:01:00Z", known_gaps });
+  model.source.last_run = { ...run("run_new", []), status: "failed", failure_reason: "x" } as never;
+  model.source.last_successful_run = run("run_old", [{ kind: "detail_gap", reason: "quarantined", stream: "messages" }]) as never;
+  model.source.collection_report = [] as never;
+  const { connectionRecentRunsForTest } = await import("./source-page.tsx");
+  const runs = connectionRecentRunsForTest(model.source);
+  assert.equal(runs.find((item) => item.run_id === "run_old")?.status, "succeeded_with_gaps");
 });
