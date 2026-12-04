@@ -35,11 +35,13 @@ export function appAccessLines(app: Pick<AppAccess, "sourceAccess">): string[] {
     });
 }
 
-/** Where the app runs, then "not verified" when DataConnect could not confirm who runs it. */
-export function appPlaceLine(app: Pick<AppAccess, "name" | "place" | "verified">): string {
-  const place = !app.place || app.place === "no address given" || app.place === app.name ? "" : app.place;
-  return [place, app.verified ? "" : "not verified"].filter(Boolean).join(" · ");
+/** What DataConnect can say about who runs an app it checked: the address it fetched and validated. No badge, no "verified". */
+export function appOriginLine(app: Pick<AppAccess, "verifiedHost">): string {
+  return app.verifiedHost ? `Connected through ${app.verifiedHost}` : "";
 }
+
+/** Said only on a row or page whose app has nothing verifiable, never over a list. */
+export const APP_UNCONFIRMED = "DataConnect couldn’t confirm who runs this app.";
 
 /** A waiting request as it describes itself: its name, and the address this server verified or "not verified". */
 export function waitingRequestLine(app: Pick<AppAccess, "name" | "place" | "verified">): string {
