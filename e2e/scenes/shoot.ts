@@ -315,7 +315,18 @@ async function waitForHeldHomeRows(page: Page, stage: string, summaryAnswered: b
   } catch (error) {
     const status = await heldHomeRowsStatus(page)
     const firstLine = String(error).split("\n", 1)[0].slice(0, 180)
-    throw new Error(`Home rows ${stage}; summaryAnswered=${summaryAnswered}; ${JSON.stringify(status)}; ${firstLine}`)
+    throw new Error(`Home rows ${stage}; summaryAnswered=${summaryAnswered}; ${JSON.stringify(status)}; ${firstLine}`, { cause: error })
+  }
+}
+
+async function waitForHeldHomeSummary(page: Page, summaryStatus: number | null) {
+  const visible = { state: "visible", timeout: 15_000 } as const
+  try {
+    await page.getByText(/^Nothing needs you · \d+ data sources?$/).first().waitFor(visible)
+  } catch (error) {
+    const status = await heldHomeRowsStatus(page)
+    const firstLine = String(error).split("\n", 1)[0].slice(0, 180)
+    throw new Error(`Home summary after response; summaryStatus=${summaryStatus}; ${JSON.stringify(status)}; ${firstLine}`, { cause: error })
   }
 }
 
@@ -343,7 +354,7 @@ async function captureHeldHome(
     const status = await boundedSummary(answered, "the controlled summary HTTP response")
     if (outcome === "release") {
       if (status === null || status < 200 || status >= 300) throw new Error(`Expected a successful summary response, got ${status}`)
-      await page.getByText("Nothing needs you", { exact: true }).first().waitFor(visible)
+      await waitForHeldHomeSummary(page, status)
       if (await warning.isVisible()) throw new Error("Home displayed an error after a successful summary response")
     } else {
       if (status !== 503) throw new Error(`Expected a scoped summary 503, got ${status}`)
