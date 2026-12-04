@@ -223,7 +223,7 @@ function secureContextRow(): DiagnosticRow {
     return { detail: window.location.origin, label: "Secure context (HTTPS/localhost)", state: "ok" };
   }
   return {
-    detail: "Page is not served over a secure origin.",
+    detail: "This page is not on a secure address. Notifications need one.",
     label: "Secure context (HTTPS/localhost)",
     state: "fail",
   };
@@ -269,7 +269,7 @@ function permissionRow(permission: NotificationPermission | "unknown"): Diagnost
   }
   if (permission === "denied") {
     return {
-      detail: 'Notification.permission === "denied" - change browser/OS notification settings to opt in.',
+      detail: "Notifications are blocked in this browser. Change the browser or system settings to allow them. Code: Notification.permission = denied",
       label,
       state: "fail",
     };
@@ -289,17 +289,17 @@ function browserSubscriptionRow(endpoint: string | null, matchesThisBrowser: boo
   if (!endpoint) {
     return {
       detail:
-        "No active subscription on this device - use Turn on notifications to create one (installing the PWA alone does not subscribe).",
+        "This device is not set up for notifications. Use Turn on notifications. Installing the app alone does not set it up.",
       label,
       state: "warn",
     };
   }
   if (matchesThisBrowser) {
-    return { detail: "Browser endpoint is registered for this owner on the server.", label, state: "ok" };
+    return { detail: "The server knows this browser.", label, state: "ok" };
   }
   return {
     detail:
-      "Browser has a subscription but the server does not list it for this owner - use Turn on notifications to re-register.",
+      "This browser is signed up, but the server does not know it. Use Turn on notifications to sign it up again.",
     label,
     state: "warn",
   };
@@ -431,7 +431,7 @@ function buildSetupSteps({
     },
     {
       detail: testNotificationAccepted
-        ? "The push provider accepted the test. Only the device can confirm whether it displayed."
+        ? "The service accepted the test. Only the device can confirm that it showed."
         : "Use Send test notification after this device is subscribed.",
       label: "Send a test",
       state: setupTestState({ matchesThisBrowser, testNotificationAccepted }),
@@ -558,9 +558,9 @@ function buildDiagnostics({
     {
       detail:
         subscriptions.length > 0
-          ? `${subscriptions.length} saved across all of this owner's devices.`
-          : "Server has no saved subscriptions yet for this owner.",
-      label: "Server-tracked subscriptions for this owner",
+          ? `${subscriptions.length} saved across your devices.`
+          : "The server has no notification devices for you yet.",
+      label: "Notification devices the server has for you",
       state: subscriptions.length > 0 ? "ok" : "warn",
     },
     deliveryHealthRow(lastSubscription),
@@ -770,9 +770,9 @@ export function WebPushSettings({
       } else if ((body.sent ?? 0) > 0) {
         setTestStatus(`Test notification sent to ${body.sent} subscription${body.sent === 1 ? "" : "s"}.`);
       } else if ((body.attempted ?? 0) === 0) {
-        setTestStatus("No active subscriptions for this owner. Turn on notifications first.");
+        setTestStatus("No devices are set up for notifications yet. Turn on notifications first.");
       } else {
-        setTestStatus("Push provider did not accept the test notification. Re-enable Web Push for this browser.");
+        setTestStatus("The service did not accept the test notification. Turn on notifications again for this browser.");
       }
     } catch (err) {
       setTestStatus(err instanceof Error ? err.message : "Failed to send test notification.");
@@ -922,7 +922,7 @@ export function WebPushSettings({
           if (event.currentTarget.open) void refreshSubscriptionState();
         }}
       >
-        <summary className="rr-g-text-small min-h-11 cursor-pointer py-3 text-muted-foreground">Notification devices and diagnostics</summary>
+        <summary className="rr-g-text-small min-h-11 cursor-pointer py-3 text-muted-foreground">Your notification devices and details for someone helping you</summary>
         <WebPushSetupDetails
           busy={busy}
           caveat={caveat}
@@ -1012,7 +1012,7 @@ function WebPushSetupDetails({
         </p>
       ) : null}
       <div className="rr-g-text-small mt-4 grid gap-3 text-muted-foreground md:grid-cols-3">
-        <p><strong className="text-foreground">Only owner-action alerts.</strong> Notifications are for sign-ins and syncs that need your attention.</p>
+        <p><strong className="text-foreground">Only alerts that need you.</strong> Notifications are for sign-ins and syncs that need your attention.</p>
         <p><strong className="text-foreground">Headline only.</strong> The message does not contain private data and brings you back to the console for details.</p>
         <p><strong className="text-foreground">Per device.</strong> Each phone, computer, and app must be enabled separately.</p>
       </div>
