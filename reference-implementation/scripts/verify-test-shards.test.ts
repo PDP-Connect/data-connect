@@ -12,7 +12,12 @@ import { backendIndependentReason } from "./postgres-test-selection.ts";
 import { discoverTestFiles } from "./run-tests-discovery.ts";
 import { readShardTimings, selectTestShard, shardSetupForProfile } from "./run-tests-shard.ts";
 import { repositoryPaths, riConfiguredNamedSkipMappingIdentities } from "./test-accounting/receipt.ts";
-import { verifyShardReceipts, type ExpectedShardSelection, type ShardReceipt } from "./verify-test-shards.ts";
+import {
+  selectionFromShardReceipts,
+  verifyShardReceipts,
+  type ExpectedShardSelection,
+  type ShardReceipt,
+} from "./verify-test-shards.ts";
 
 const files = ["a", "b", "c", "d"];
 const memorySelection = { profile: "memory-default" as const, selectionMode: "all" as const, skippedBackendIndependent: [] };
@@ -91,6 +96,64 @@ test("aggregate verifies PostgreSQL file and skipped-file receipt metadata", () 
   assert.throws(
     () => verifyShardReceipts(files, [{ ...receipt, skippedBackendIndependent: [] }], 1, [], {}, setup, expectedSelection),
     /selection receipt differs/
+  );
+});
+
+test("receipt selection covers discovered files and agrees across shards", () => {
+  const allFiles = [
+    "reference-implementation/test/backend.test.ts",
+    "reference-implementation/test/pure.test.ts",
+  ];
+  const skippedBackendIndependent = [
+    { file: "reference-implementation/test/pure.test.ts", reason: backendIndependentReason },
+  ];
+  const receipt: ShardReceipt = {
+    index: 0,
+    count: 2,
+    profile: "postgres",
+    selectionMode: "postgres-sensitive-only",
+    files: [allFiles[0]!],
+    skippedBackendIndependent,
+    consumedMappingIdentities: [],
+  };
+
+  const selection = selectionFromShardReceipts(allFiles, [receipt], "postgres", "postgres-sensitive-only");
+  assert.deepEqual(selection.files, [allFiles[0]]);
+  assert.deepEqual(selection.expectedSelection.skippedBackendIndependent, skippedBackendIndependent);
+
+  assert.throws(
+    () => selectionFromShardReceipts(
+      allFiles,
+      [receipt, { ...receipt, index: 1, skippedBackendIndependent: [] }],
+      "postgres",
+      "postgres-sensitive-only"
+    ),
+    /skipped-file receipt differs/
+  );
+  assert.throws(
+    () => selectionFromShardReceipts(
+      allFiles,
+      [
+        {
+          ...receipt,
+          skippedBackendIndependent: [
+            { file: "reference-implementation/test/missing.test.ts", reason: backendIndependentReason },
+          ],
+        },
+      ],
+      "postgres",
+      "postgres-sensitive-only"
+    ),
+    /skips an undiscovered test file/
+  );
+  assert.throws(
+    () => selectionFromShardReceipts(
+      allFiles,
+      [{ ...receipt, selectionMode: "full" }],
+      "postgres",
+      "full"
+    ),
+    /skips backend-independent files in full mode/
   );
 });
 

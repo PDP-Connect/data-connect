@@ -36,6 +36,71 @@ export interface ExpectedShardSelection {
   skippedBackendIndependent: readonly SkippedBackendIndependentFile[];
 }
 
+export interface ReceiptSelection {
+  files: string[];
+  expectedSelection: ExpectedShardSelection;
+}
+
+/** Use unanimous shard receipts for selection; the full-matrix lane checks classifier accuracy. */
+export function selectionFromShardReceipts(
+  allFiles: readonly string[],
+  receipts: readonly ShardReceipt[],
+  profile: ShardReceipt["profile"],
+  mode: ShardReceipt["selectionMode"]
+): ReceiptSelection {
+  if (new Set(allFiles).size !== allFiles.length) {
+    throw new Error("discovered test-file list contains duplicate paths");
+  }
+  if (
+    (profile === "memory-default" && mode !== "all") ||
+    (profile === "postgres" && mode !== "postgres-sensitive-only" && mode !== "full")
+  ) {
+    throw new Error("unsupported shard receipt selection mode");
+  }
+  const firstReceipt = receipts[0];
+  if (!firstReceipt) {
+    throw new Error("missing shard receipt: cannot derive the selected file list");
+  }
+  const skipped = firstReceipt.skippedBackendIndependent;
+  if (!Array.isArray(skipped)) {
+    throw new Error(`shard ${firstReceipt.index} has invalid skipped-file metadata`);
+  }
+  if (mode !== "postgres-sensitive-only" && skipped.length > 0) {
+    throw new Error(`shard ${firstReceipt.index} skips backend-independent files in ${mode} mode`);
+  }
+
+  const allFileSet = new Set(allFiles);
+  const skippedFiles = new Set<string>();
+  for (const entry of skipped) {
+    if (
+      !entry ||
+      typeof entry.file !== "string" ||
+      typeof entry.reason !== "string" ||
+      entry.reason.trim() === ""
+    ) {
+      throw new Error(`shard ${firstReceipt.index} has invalid skipped-file metadata`);
+    }
+    if (!allFileSet.has(entry.file)) {
+      throw new Error(`shard ${firstReceipt.index} skips an undiscovered test file ${JSON.stringify(entry.file)}`);
+    }
+    if (skippedFiles.has(entry.file)) {
+      throw new Error(`shard ${firstReceipt.index} repeats skipped test file ${JSON.stringify(entry.file)}`);
+    }
+    skippedFiles.add(entry.file);
+  }
+
+  for (const receipt of receipts) {
+    if (JSON.stringify(receipt.skippedBackendIndependent) !== JSON.stringify(skipped)) {
+      throw new Error(`shard ${receipt.index} skipped-file receipt differs from shard ${firstReceipt.index}`);
+    }
+  }
+
+  return {
+    files: allFiles.filter((file) => !skippedFiles.has(file)),
+    expectedSelection: { profile, mode, skippedBackendIndependent: skipped },
+  };
+}
+
 /** Reassemble the same complete-suite accounting check after every shard succeeds. */
 export function verifyShardReceipts(
   fullFiles: readonly string[],
@@ -108,45 +173,35 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   if (profile !== "memory-default" && profile !== "postgres") {
     throw new Error("unsupported shard receipt profile");
   }
-  const mode = requestedMode ?? (profile === "postgres" ? "postgres-sensitive-only" : "all");
+  const requestedSelectionMode = requestedMode ?? (profile === "postgres" ? "postgres-sensitive-only" : "all");
   if (
-    (profile === "memory-default" && mode !== "all") ||
-    (profile === "postgres" && mode !== "postgres-sensitive-only" && mode !== "full")
+    (profile === "memory-default" && requestedSelectionMode !== "all") ||
+    (profile === "postgres" &&
+      requestedSelectionMode !== "postgres-sensitive-only" &&
+      requestedSelectionMode !== "full")
   ) {
     throw new Error("unsupported shard receipt selection mode");
   }
+  const mode = requestedSelectionMode as ShardReceipt["selectionMode"];
   const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
   const discoveredFiles = await discoverSelectedTestFiles(repoRoot, join(repoRoot, "test"), undefined);
-  let expectedSelection: ExpectedShardSelection = {
-    profile: "memory-default",
-    mode: "all",
-    skippedBackendIndependent: [],
-  };
-  let selectedFiles = discoveredFiles;
-  if (profile === "postgres") {
-    const { selectPostgresTestFiles } = await import("./postgres-test-selection.ts");
-    const selection = await selectPostgresTestFiles(repoRoot, discoveredFiles, mode === "full");
-    selectedFiles = selection.files;
-    expectedSelection = {
-      profile: "postgres",
-      mode: selection.mode,
-      skippedBackendIndependent: selection.skippedBackendIndependent.map(({ file, reason }) => ({
-        file: `reference-implementation/${file}`,
-        reason,
-      })),
-    };
-  }
-  const fullFiles = repositoryPaths("reference-implementation", selectedFiles);
+  const allFiles = repositoryPaths("reference-implementation", discoveredFiles);
   const receiptNames = (await readdir(receiptDir)).filter((name) => name.endsWith(".json"));
   const receipts = await Promise.all(
     receiptNames.map(async (name) => JSON.parse(await readFile(join(receiptDir, name), "utf8")) as ShardReceipt)
+  );
+  const { files: selectedFiles, expectedSelection } = selectionFromShardReceipts(
+    allFiles,
+    receipts,
+    profile,
+    mode
   );
   // The runner keyed its timings by RI-relative path; the receipts name files from the repository root.
   const timings = Object.fromEntries(
     Object.entries(readShardTimings(profile)).map(([file, seconds]) => [`reference-implementation/${file}`, seconds])
   );
   verifyShardReceipts(
-    fullFiles,
+    selectedFiles,
     receipts,
     count,
     riConfiguredNamedSkipMappingIdentities(profile),
@@ -155,6 +210,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     expectedSelection
   );
   process.stdout.write(
-    `Verified ${count} shards cover ${fullFiles.length} files, skipped ${expectedSelection.skippedBackendIndependent.length} backend-independent files, and consumed all named skip mappings.\n`
+    `Verified ${count} shards cover ${selectedFiles.length} files, skipped ${expectedSelection.skippedBackendIndependent.length} backend-independent files, and consumed all named skip mappings.\n`
   );
 }

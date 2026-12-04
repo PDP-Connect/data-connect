@@ -283,10 +283,6 @@ jobs:
           node-version: "24.22.1"
           package-manager-cache: false
 
-      - name: Install reference dependencies
-        if: needs.test-postgres-shard.result == 'success'
-        uses: ./.github/actions/reference-dependencies
-
       - name: Download shard accounting receipts
         if: needs.test-postgres-shard.result == 'success'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -297,6 +293,7 @@ jobs:
 
       - name: Verify complete PostgreSQL file and skip coverage
         if: needs.test-postgres-shard.result == 'success'
+        # Shard receipts share their selection; daily full runs audit classifier accuracy.
         run: node --experimental-strip-types reference-implementation/scripts/verify-test-shards.ts shard-receipts 6 postgres "${{ needs.gate.outputs.selection }}"
 
       - name: Download the slices' PostgreSQL case counts
