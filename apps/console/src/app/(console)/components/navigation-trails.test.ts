@@ -18,9 +18,9 @@ const APP = join(ROOT, "..");
 // render test below checks the shared frame, not the complete destination routes.
 const MENU_VIEWS: Record<string, string> = {
   "/": "components/views/standing-overview.tsx", "/sources": "sources/page.tsx", "/explore": "explore/page.tsx",
-  "/grants": "grants/page.tsx", "/settings": "settings/page.tsx", "/syncs": "syncs/daily-syncs-view.tsx",
+  "/apps": "apps/page.tsx", "/settings": "settings/page.tsx", "/syncs": "syncs/daily-syncs-view.tsx",
   "/schedules": "schedules/page.tsx", "/device-exporters": "device-exporters/page.tsx",
-  "/connect": "connect/connect-page.tsx", "/audit": "audit/activity-view.tsx",
+  "/connect": "connect/connect-page.tsx", "/activity": "activity/activity-view.tsx",
   "/event-subscriptions": "event-subscriptions/page.tsx", "/notifications": "notifications/page.tsx",
   "/deployment": "deployment/page.tsx", "/search": "search/page.tsx",
 };

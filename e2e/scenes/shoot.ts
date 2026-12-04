@@ -17,13 +17,15 @@ import { runOwnedHarness } from "../harness.mjs"
 import { personDay } from "../../apps/console/src/app/(console)/history/day-cut.ts"
 import { enrollPracticeCollector } from "./practice-collector.ts"
 import { approvalOrderProblems } from "./approval-order.ts"
+import { decisionVisibleProblems } from "./approval-decision-visible.ts"
 import type { DelayProxy } from "./delay-proxy.ts"
 import { type Finding, outlineCheck, type PageFacts, pageChecks, textChecks, unexpectedConsoleErrors } from "./checks.ts"
 import { claimDirectory } from "./claims.ts"
 import { writeGallery } from "./gallery.ts"
 import { publicOriginHeaders, simulatePublicPostOrigin } from "./public-origin.ts"
 import { observeRows } from "./observe.ts"
-import type { Scene } from "./scene-types.ts"
+import { forbiddenSeenScript, watchForbiddenText } from "./first-paint.ts"
+import type { Scene, ScenePage } from "./scene-types.ts"
 import { seededBy } from "./scene-types.ts"
 import { releaseHolds, type Seeded, seedScene, signIn } from "./seed.ts"
 import { releasePorts, SceneError, type Stack, startStack } from "./stack.ts"
@@ -82,7 +84,7 @@ export interface ShotRecord {
   aria: string
   consoleErrors: string[]
   checks: Finding[]
-  expect: { text: string; found: boolean }
+  expect: { text: string; found: boolean; /** What the page's declared words got wrong, in plain terms. */ problems?: string[] }
   /**
    * What the console decided from the server's answers: its own status function run on them
    * (observe.ts). Not a fact; the facts of the world are in `facts`.
@@ -102,12 +104,24 @@ export interface ShotRecord {
   reveal?: { kind: RevealCandidate["kind"]; role: string; name: string }
   /** On a page's base shot: the revealing controls found, opened, and left closed (and why). */
   reveals?: { found: number; opened: string[]; skipped: { alike: number; cap: number; shell: number; stale: number } }
+  /** Verified summary response order for the held Home fixture. */
+  homeSummary?: { readyBeforeResponse: true; responseStatus: number }
   codeRev: string
   seed: { connections: Record<string, string>; runs: Record<string, string>; runStatus: Record<string, string> }
 }
 
 const LOADING_REGION = '[role="status"]:has-text("Loading") + [aria-busy="true"]:visible'
 const PAGE_TITLE = ':is(h1, [role="heading"][aria-level="1"]):not([aria-busy="true"] *):visible'
+
+/** Bring the approval facts back into view after clicking a source below the first screen. */
+export async function showApprovalStart(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    for (const scroller of document.querySelectorAll(".rr-g-page__scroll, .hosted-ui-picker-scroll")) {
+      scroller.scrollTo({ top: 0, behavior: "instant" })
+    }
+    window.scrollTo({ top: 0, behavior: "instant" })
+  })
+}
 
 /** A loaded capture must show the page, even when its shell contains the expected text. */
 export async function capturePageFailure(page: Page, loading: boolean): Promise<"error_page" | "loading_only" | null> {
@@ -116,6 +130,31 @@ export async function capturePageFailure(page: Page, loading: boolean): Promise<
   if (loading) return null
 
   return (await page.locator(LOADING_REGION).count()) && !(await page.locator(PAGE_TITLE).count()) ? "loading_only" : null
+}
+
+/** What a capture shows against the scene's declared words. */
+export async function captureExpectation(page: Page, text: string, scenePage: ScenePage, checkPositive: boolean): Promise<ShotRecord["expect"]> {
+  const problems: string[] = []
+  if (checkPositive && scenePage.heading && await page.getByRole("heading", { exact: true, name: scenePage.heading }).count() === 0)
+    problems.push(`Expected the heading "${scenePage.heading}"`)
+  for (const sentence of checkPositive ? (scenePage.also ?? []) : []) {
+    if (typeof sentence === "string") {
+      if (!text.includes(sentence)) problems.push(`Expected text "${sentence}"`)
+      continue
+    }
+    const section = page.getByRole("heading", { exact: true, name: sentence.in }).first().locator("xpath=ancestor::section[1]")
+    const inside = await section.innerText({ timeout: 2_000 }).catch(() => "")
+    if (!inside.includes(sentence.text)) problems.push(`Expected text "${sentence.text}" under the heading "${sentence.in}"`)
+  }
+  for (const sentence of scenePage.absent ?? [])
+    if (text.includes(sentence)) problems.push(`"${sentence}" must not be shown`)
+  if (scenePage.absent?.length) {
+    const seen = await page.evaluate(forbiddenSeenScript).catch(() => null)
+    if (seen === null) problems.push("Could not check for forbidden text while the page loaded")
+    else for (const sentence of seen)
+      if (!text.includes(sentence)) problems.push(`"${sentence}" must not be shown, and was shown while the page loaded`)
+  }
+  return { found: problems.length === 0 && (!checkPositive || text.includes(scenePage.expect)), text: scenePage.expect, ...(problems.length ? { problems } : {}) }
 }
 
 async function waitForSceneText(page: Page, expected: string) {
@@ -221,6 +260,120 @@ async function describeState(page: Page, viewport: { width: number; height: numb
   return { hash: { picture, text: hashOf(stableText(whole)) } }
 }
 
+async function boundedSummary<T>(result: Promise<T>, stage: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      result,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error(`Home summary: timed out waiting for ${stage}`)), 15_000)
+      }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+function heldHomeRowTargets(page: Page) {
+  const section = (name: string) =>
+    page.getByRole("heading", { exact: true, name }).first()
+      .locator("xpath=ancestor::section[1]")
+  const dataSources = section("Data sources")
+  const apps = section("Apps that can read your data")
+  return {
+    today: page.getByRole("heading", { exact: true, name: "Today" }).first(),
+    dataSources,
+    steam: dataSources.getByRole("link", { name: /^Steam\b/ }).first(),
+    apps,
+    assistant: apps.getByRole("link", { name: /^Scene Assistant\b/ }).first(),
+  }
+}
+
+async function heldHomeRowsStatus(page: Page) {
+  const targets = heldHomeRowTargets(page)
+  const [today, dataSources, steamLinks, steamVisible, apps, assistantLinks, assistantVisible] = await Promise.all([
+    targets.today.isVisible().catch(() => false),
+    targets.dataSources.isVisible().catch(() => false),
+    targets.dataSources.getByRole("link", { name: /^Steam\b/ }).count(),
+    targets.steam.isVisible().catch(() => false),
+    targets.apps.isVisible().catch(() => false),
+    targets.apps.getByRole("link", { name: /^Scene Assistant\b/ }).count(),
+    targets.assistant.isVisible().catch(() => false),
+  ])
+  return { today, dataSources, steamLinks, steamVisible, apps, assistantLinks, assistantVisible }
+}
+
+async function waitForHeldHomeRows(page: Page, stage: string, summaryAnswered: boolean) {
+  const visible = { state: "visible", timeout: 15_000 } as const
+  const targets = heldHomeRowTargets(page)
+  try {
+    await Promise.all([
+      targets.today.waitFor(visible),
+      targets.steam.waitFor(visible),
+      targets.assistant.waitFor(visible),
+    ])
+  } catch (error) {
+    const status = await heldHomeRowsStatus(page)
+    const firstLine = String(error).split("\n", 1)[0].slice(0, 180)
+    throw new Error(`Home rows ${stage}; summaryAnswered=${summaryAnswered}; ${JSON.stringify(status)}; ${firstLine}`, { cause: error })
+  }
+}
+
+async function waitForHeldHomeSummary(page: Page, summaryStatus: number | null) {
+  const visible = { state: "visible", timeout: 15_000 } as const
+  try {
+    await page.getByText(/^Nothing needs you · \d+ data sources?$/).first().waitFor(visible)
+  } catch (error) {
+    const status = await heldHomeRowsStatus(page)
+    const firstLine = String(error).split("\n", 1)[0].slice(0, 180)
+    throw new Error(`Home summary after response; summaryStatus=${summaryStatus}; ${JSON.stringify(status)}; ${firstLine}`, { cause: error })
+  }
+}
+
+async function captureHeldHome(
+  page: Page, href: string, proxy: DelayProxy, outcome: NonNullable<ScenePage["holdHomeSummary"]>,
+): Promise<{ status: number; observations: NonNullable<ShotRecord["homeSummary"]> }> {
+  const hold = proxy.holdSummaryRead()
+  const visible = { state: "visible", timeout: 15_000 } as const
+  const warning = page.locator("p").filter({ hasText: "Couldn’t load the Home summary." }).first()
+  let responseFinished = false
+  const answered = hold.answered.then(status => { responseFinished = true; return status })
+  try {
+    // Network-idle would wait for the very response this test is holding.
+    const [response] = await Promise.all([
+      page.goto(href, { timeout: 15_000, waitUntil: "commit" }),
+      boundedSummary(hold.entered, "the authorization-server proxy to receive the summary read"),
+    ])
+    if (!response?.ok() || page.url() !== href) throw new Error("The held-summary navigation did not open Home")
+    await waitForHeldHomeRows(page, "before response", responseFinished)
+    if (responseFinished) throw new Error("The summary request stopped waiting before the Home rows were ready")
+    if (await warning.isVisible())
+      throw new Error("Home displayed a summary error before the held response was answered")
+    if (outcome === "release") hold.release()
+    else hold.reject()
+    const status = await boundedSummary(answered, "the controlled summary HTTP response")
+    if (outcome === "release") {
+      if (status === null || status < 200 || status >= 300) throw new Error(`Expected a successful summary response, got ${status}`)
+      await waitForHeldHomeSummary(page, status)
+      if (await warning.isVisible()) throw new Error("Home displayed an error after a successful summary response")
+    } else {
+      if (status !== 503) throw new Error(`Expected a scoped summary 503, got ${status}`)
+      await warning.waitFor(visible)
+      const retry = warning.getByRole("link", { name: "Try again", exact: true })
+      await retry.waitFor(visible)
+      const target = await retry.getAttribute("href")
+      if (!target) throw new Error("Home summary retry link is missing its destination")
+      const retryUrl = new URL(target, href)
+      if (retryUrl.origin !== new URL(href).origin || retryUrl.pathname !== "/")
+        throw new Error("Home summary retry link does not point back to Home")
+    }
+    await waitForHeldHomeRows(page, "after response", responseFinished)
+    return { status: response.status(), observations: { readyBeforeResponse: true, responseStatus: status } }
+  } finally {
+    hold.clear()
+  }
+}
+
 async function capture(
   browser: Browser,
   owner: BrowserContext,
@@ -252,14 +405,17 @@ async function capture(
           path = `/oauth/authorize/mcp-package?consent_challenge=${encodeURIComponent(challenge)}`
         }
         const asProxy = stack.proxies[0]
-        if (asProxy) asProxy.failRead = scenePage.failRead ? new RegExp(scenePage.failRead) : undefined
+        const initialReadFault = scenePage.failRead ? new RegExp(scenePage.failRead) : undefined
+        if (asProxy) asProxy.failRead = initialReadFault
         const pageName = scenePage.name ?? (path.split("/").filter(Boolean).slice(0, 2).join("-").replace(/[^\w-]/g, "") || "home")
         const prolongedLoading = scenePage.captureFault === "loading-after-eight-seconds"
         const serverUnavailable = scenePage.captureFault === "server-unavailable"
         const backendProxies = stack.proxies.slice(0, 2)
         for (const proxy of backendProxies) proxy.unavailable = serverUnavailable
-        for (const loading of options.loading && !scenePage.captureFault ? [true, false] : [prolongedLoading]) {
+        for (const loading of options.loading && !scenePage.captureFault && !scenePage.holdHomeSummary ? [true, false] : [prolongedLoading]) {
           const page = await context.newPage()
+          // Sample forbidden text during rendering as well as checking the settled page.
+          if (scenePage.absent?.length) await page.addInitScript(watchForbiddenText, scenePage.absent)
           const errors: string[] = []
           page.on("console", message => {
             if (message.type() === "error") errors.push(`${message.text().slice(0, 300)}${message.location().url ? ` [${message.location().url.replace(/^https?:\/\/[^/]+/, "")}]` : ""}`)
@@ -270,6 +426,7 @@ async function capture(
           // Stand-in calls made while this page loads: which outside dependencies it touches.
           const callsBefore = readCalls(stack.worldDir).length
           let status: number | null = null
+          let homeSummary: ShotRecord["homeSummary"]
           const rejectCapture = async (candidate: Page, consoleErrors: string[], isLoading: boolean) => {
             const code = await capturePageFailure(candidate, isLoading)
             if (!code || (code === "error_page" && (scenePage.captureFault === "error" || serverUnavailable))) return false
@@ -283,7 +440,19 @@ async function capture(
             })
             return true
           }
-          if (loading) {
+          if (scenePage.holdHomeSummary) {
+            try {
+              if (!asProxy) throw new Error("The authorization-server proxy is missing")
+              const observed = await captureHeldHome(page, `${stack.baseUrl}${path}`, asProxy, scenePage.holdHomeSummary)
+              status = observed.status
+              homeSummary = observed.observations
+              options.log(`${scene.id} ${pageName} ${sizeName}/${theme} readyBeforeResponse=${homeSummary.readyBeforeResponse} summaryStatus=${homeSummary.responseStatus}`)
+            } catch (error) {
+              failures.push({ code: "expectation", hint: "Check the held Home summary and owner rows", message: `${path} (${sizeName}, ${theme}): ${String(error)}`, scene: scene.id })
+              await page.close().catch(() => null)
+              continue
+            }
+          } else if (loading) {
             for (const proxy of backendProxies) proxy.delayMs = prolongedLoading ? 12_000 : 6_000
             await page.goto(`${stack.baseUrl}${path}`, { waitUntil: "commit" }).catch(() => null)
             await delay(prolongedLoading ? 8_000 : 1500)
@@ -303,6 +472,16 @@ async function capture(
             for (const action of scenePage.actions ?? []) {
               await page.getByRole(action.role, { name: action.name, exact: action.role === "button" }).first().click({ timeout: 8_000 })
               await page.waitForLoadState(waitUntil)
+            }
+            if (scenePage.ask && process.env.SCENES_ASK_E2E === "1") {
+              for (const question of scenePage.ask) {
+                const box = page.getByPlaceholder("Message")
+                await box.waitFor({ timeout: 15_000 })
+                const answered = await page.locator("summary", { hasText: "Details" }).count()
+                await box.fill(question)
+                await box.press("Enter")
+                await page.locator("summary", { hasText: "Details" }).nth(answered).waitFor({ timeout: 30_000 })
+              }
             }
             if (scenePage.enrollCollector) {
               const entry = scenePage.enrollCollector
@@ -326,6 +505,11 @@ async function capture(
             if (scenePage.press) {
               if (asProxy && scenePage.failReadBeforePress)
                 asProxy.failRead = new RegExp(scenePage.failReadBeforePress)
+              if (scenePage.failSubmit) {
+                await page.route("**/*", route => route.request().headers()["next-action"]
+                  ? route.abort("failed")
+                  : route.continue())
+              }
               await page.getByRole("button", { exact: true, name: scenePage.press }).click()
             }
             await waitForSceneText(page, scenePage.expect)
@@ -335,14 +519,27 @@ async function capture(
             await page.close()
             continue
           }
-          if (!loading && sizeName === "phone" && scenePage.expect && scenePage.approvalOrder) {
-            const problems = await approvalOrderProblems(page, scenePage.approvalOrder)
-            if (problems.length) failures.push({
-              code: "approval_order",
-              hint: "Check the order of the approval facts and the decision controls at phone size",
-              message: `${pageName} (${theme}): ${problems.join("; ")}`,
-              scene: scene.id,
-            })
+          if (!loading && scenePage.expect && scenePage.approvalOrder) {
+            const { mode, requireAllowEnabled } = scenePage.approvalOrder
+            if (requireAllowEnabled) await showApprovalStart(page)
+            if (sizeName === "phone") {
+              const problems = await approvalOrderProblems(page, scenePage.approvalOrder)
+              if (problems.length) failures.push({
+                code: "approval_order",
+                hint: "Check the order of the approval facts and the decision controls at phone size",
+                message: `${pageName} (${theme}): ${problems.join("; ")}`,
+                scene: scene.id,
+              })
+            }
+            if (mode !== "review" && (sizeName === "phone" || requireAllowEnabled)) {
+              const hidden = await decisionVisibleProblems(page, { requireAllowEnabled })
+              if (hidden.length) failures.push({
+                code: "approval_decision_visible",
+                hint: "Pinned: the summary and both buttons fit together. Flow: the summary and focused Allow fit together. Five hit points check sampled pointer occlusion.",
+                message: `${pageName} (${theme}): ${hidden.join("; ")}`,
+                scene: scene.id,
+              })
+            }
           }
           const facts = await checksOf(page, sizeName === "phone")
           const shots = await captureShots(page, viewport, { first: join(shotsDir, `${base}.png`), full: join(shotsDir, `${base}--full.png`) })
@@ -351,6 +548,8 @@ async function capture(
           const aria = await page.locator("body").ariaSnapshot().catch(() => "")
           await writeFile(join(shotsDir, `${base}.txt`), text)
           await writeFile(join(shotsDir, `${base}.aria.yml`), aria)
+          // A prolonged-loading fault explicitly expects loading text and has no settled shot.
+          const expect = await captureExpectation(page, text, scenePage, !loading || prolongedLoading)
           const checks = loading && !prolongedLoading ? [] : ownerChecks(facts, text, path)
           const unexpected = unexpectedConsoleErrors(errors, scenePage.expectedConsole, text)
           if (unexpected.length && !loading)
@@ -360,8 +559,9 @@ async function capture(
             checks,
             codeRev: options.codeRev,
             consoleErrors: errors,
-            expect: { found: (loading && !prolongedLoading) || text.includes(scenePage.expect), text: scenePage.expect },
+            expect,
             journey: scene.journey ?? null,
+            ...(homeSummary ? { homeSummary } : {}),
             loading,
             ms: Date.now() - started,
             page: scenePage.path,
@@ -461,9 +661,11 @@ async function capture(
         }
         // Compare each loading shot with the page that followed it.
         const pair = records.slice(-2)
-        if (pair.length === 2 && options.loading && !scenePage.captureFault && pair[0].loading && !pair[1].loading) {
+        if (pair.length === 2 && options.loading && !scenePage.captureFault && !scenePage.holdHomeSummary && pair[0].loading && !pair[1].loading) {
           const loadingFacts = (pair[0] as ShotRecord & { outline?: PageFacts }).outline
           const loadedFacts = await (async () => {
+            // The fresh navigation compares the same state as the loading shot.
+            if (asProxy) asProxy.failRead = initialReadFault
             const page = await context.newPage()
             await page.goto(`${stack.baseUrl}${path}`, { waitUntil: "networkidle" }).catch(() => null)
             const result = await checksOf(page, sizeName === "phone")
@@ -532,14 +734,18 @@ async function shootInto(options: ShootOptions): Promise<{ records: ShotRecord[]
               const captured = await capture(browser, owner, stack, current, seeded, shotOptions, shotsDir)
               const shot = captured.records
               failures.push(...captured.failures)
-              for (const record of shot) Object.assign(record, { consoleDecided: { SourceStatusRow: observedRows }, dials, facts: factsFile })
+              // A collector enrolls while its page is open, so its connection is new since the first read.
+              const rowsAfter = current.pages.some(page => page.enrollCollector)
+                ? await observeRows(owner.request, stack.asUrl, seeded.connections, seeded.sceneNow(), stack.codeRoot)
+                : observedRows
+              for (const record of shot) Object.assign(record, { consoleDecided: { SourceStatusRow: rowsAfter }, dials, facts: factsFile })
               records.push(...shot)
               const declared = options.states[current.id]?.SourceStatusRow
-              if (declared && !declared.includes(String(observedRows.a)))
+              if (declared && !declared.includes(String(rowsAfter.a)))
                 failures.push({
                   code: "state_mismatch",
                   hint: "Fix the scene or its coverage entry in e2e/scenes/coverage.ts",
-                  message: `Declared SourceStatusRow ${declared.join("/")} but connection "a" is in row ${observedRows.a}`,
+                  message: `Declared SourceStatusRow ${declared.join("/")} but connection "a" is in row ${rowsAfter.a}`,
                   scene: current.id,
                 })
               const missing = shot.filter(record => !record.expect.found)
@@ -548,7 +754,9 @@ async function shootInto(options: ShootOptions): Promise<{ records: ShotRecord[]
                 failures.push({
                   code: "expect_missing",
                   hint: `Open it: npm --prefix e2e run scenes -- serve ${current.id}`,
-                  message: `Expected text "${missing[0].expect.text}" not on ${missing[0].url}`,
+                  message: missing[0].expect.problems?.[0]
+                    ? `${missing[0].expect.problems[0]} on ${missing[0].url}`
+                    : `Expected text "${missing[0].expect.text}" not on ${missing[0].url}`,
                   scene: current.id,
                 })
               await releaseHolds(stack)

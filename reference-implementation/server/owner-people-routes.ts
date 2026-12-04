@@ -38,6 +38,7 @@ import type { OwnerSessionPayload } from "./owner-session.ts";
 import { runFirstInviteCheck } from "./people-upgrade.ts";
 import { type ReadAuthority, readAuthorityMiddleware } from "./read-authority.ts";
 import { listPeopleRetainedBytes } from "./retained-size-read-model.ts";
+import { listActiveOidcSubjects, readOidcConfig } from "./stores/people-oidc-store.ts";
 import {
 	cancelPeopleInvite,
 	changePersonAccess,
@@ -354,11 +355,15 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 	}
 
 	get("/owner/people", requireAdmin, async (req, res) => {
-		const [people, totals, invites] = await Promise.all([
+		const [people, totals, invites, activeProvider] = await Promise.all([
 			deps.people.list(),
 			listPeopleRetainedBytes(),
 			listPeopleInvites(),
+			readOidcConfig("active"),
 		]);
+		const providerSubjects = new Set(
+			activeProvider ? await listActiveOidcSubjects(activeProvider.revision) : [],
+		);
 		const actor = people.find((person) => person.subjectId === adminSubject(req));
 		const now = Math.floor(Date.now() / 1000);
 		const entries = people.filter((person) => person.purgedAt === null).map((person) => ({
@@ -369,7 +374,10 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 				: person.removedAt + PERSON_REMOVAL_RETENTION_SECONDS > now,
 			name: person.name,
 			signInName: person.signInName,
-			signInMethod: "Password",
+			signInMethod: [
+				deps.credentialSourceFor(person) === "disabled" ? null : "Password",
+				providerSubjects.has(person.subjectId) ? activeProvider?.label ?? null : null,
+			].filter((method): method is string => method !== null).join(" and ") || "Unavailable",
 			isAdmin: person.isAdmin,
 			removedAt: person.removedAt,
 			pausedAt: person.pausedAt,

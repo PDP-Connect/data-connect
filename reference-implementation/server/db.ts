@@ -1020,6 +1020,7 @@ CREATE TABLE IF NOT EXISTS tokens (
   grant_id      TEXT,
   package_id    TEXT,
   refresh_family_id TEXT,
+  owner_session_id_hash TEXT,
   subject_id    TEXT NOT NULL,
   client_id     TEXT,
   token_kind    TEXT NOT NULL,
@@ -6855,6 +6856,11 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
   addColumnIfMissing(raw, "oauth_refresh_tokens", "parent_generation", "INTEGER");
   addColumnIfMissing(raw, "oauth_refresh_tokens", "superseded_at", "TEXT");
   addColumnIfMissing(raw, "tokens", "refresh_family_id", "TEXT");
+  // Preserve unbound Console bearers for local-open mode; authenticated
+  // introspection rejects this credential family without a session.
+  addColumnIfMissing(raw, "tokens", "owner_session_id_hash", "TEXT");
+  raw.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_tokens_live_owner_session
+    ON tokens(owner_session_id_hash) WHERE owner_session_id_hash IS NOT NULL AND revoked = 0`);
   raw.exec(
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_oauth_refresh_tokens_family_generation ON oauth_refresh_tokens(family_id, generation)"
   );

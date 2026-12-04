@@ -359,6 +359,15 @@
   }
 }
 
+/* A narrow window is a phone whatever its pointer reports: the row menu is a 44 px target there too. */
+@media (max-width: 560px) {
+  .rr-s-menu-trigger {
+    width: var(--scale-44);
+    height: var(--scale-44);
+    margin-top: 0;
+  }
+}
+
 .rr-s-confirm__actions {
   display: flex;
   flex-wrap: wrap;

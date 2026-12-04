@@ -9,7 +9,7 @@ import type {
   ClientEventSubscriptionSummary,
   ClientEventSubscriptionDetail,
 } from "../lib/ref-client.ts"
-import { pendingApprovalAppName } from "../grants/app-access.ts"
+import { pendingApprovalAppName } from "../apps/app-access.ts"
 import { disableSubscriptionAction } from "./disable-action.ts"
 import { webhookHost, webhookNotice, type WebhookScope, webhookState } from "./webhook-model.ts"
 import { EmptyRows, Row, RowGroup } from "../components/row.tsx"

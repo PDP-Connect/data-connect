@@ -2566,6 +2566,7 @@ test("collection reports distinguish a queued retry, exhausted retries and perma
     batchGapStore({
       gapsByConnectorInstanceId: new Map([[connection, [
         { stream: "parked", status: "terminal", reason: "quarantined", retryable: true, attempt_count: 8 },
+        { stream: "setaside", status: "terminal", reason: "quarantined", attempt_count: 8 },
         { stream: "exhausted", status: "terminal", reason: "retry_exhausted", retryable: true },
         { stream: "gone", status: "terminal", reason: "not_found", retryable: false },
       ]]]),
@@ -2584,14 +2585,51 @@ test("collection reports distinguish a queued retry, exhausted retries and perma
     ],
     refreshPolicy: SCHEDULABLE_REFRESH,
     schedule: { enabled: true },
-    terminalDetailGapsByStream: new Map([["parked", 1], ["exhausted", 1], ["gone", 1]]),
+    terminalDetailGapsByStream: new Map([["parked", 1], ["setaside", 1], ["exhausted", 1], ["gone", 1]]),
     terminalGapEvidence: terminalGapEvidence?.get(connection) ?? null,
   });
 
   assert.equal(entryFor(entries, "queued").detail_gap_retry, "pending");
-  assert.equal(entryFor(entries, "parked").detail_gap_retry, "exhausted");
+  // A set-aside (quarantined) item is never offered a retry, whether its row
+  // holds NULL (rows written before this rule) or an explicit true.
+  assert.equal(entryFor(entries, "parked").detail_gap_retry, undefined);
+  assert.equal(entryFor(entries, "setaside").detail_gap_retry, undefined);
+  assert.equal(entryFor(entries, "setaside").set_aside_items, 1);
+  assert.equal(entryFor(entries, "parked").set_aside_items, 1);
+  assert.equal(entryFor(entries, "exhausted").set_aside_items, undefined);
   assert.equal(entryFor(entries, "exhausted").detail_gap_retry, "exhausted");
   assert.equal(entryFor(entries, "gone").detail_gap_retry, undefined);
   assert.equal(entryFor(entries, "legacy").detail_gap_retry, "pending");
   assert.equal(entryFor(entries, "permanent").detail_gap_retry, undefined);
+});
+
+
+// The set-aside count follows the open rows, not the latest run: an item set
+// aside in run 1 still shows after a clean run 2, and is gone once it recovers
+// in run 3. The report derives it from the row set alone, in one batched read.
+test("a set-aside item stays in the report across clean runs and leaves when its row is recovered", async () => {
+  const connection = "cin_setaside";
+  const project = async (rows: Record<string, unknown>[], runId: string) => {
+    const evidence = await getTerminalGapEvidenceForInstanceIds(
+      batchGapStore({ gapsByConnectorInstanceId: new Map([[connection, rows]]), truncatedConnectorInstanceIds: new Set() }),
+      [connection]
+    );
+    return projectCollectionReport({
+      connectionHealth: makeHealth({ attention: "none", freshness: "fresh" }),
+      lastRun: { run_id: runId, status: "succeeded", known_gaps: [], collection_facts: null } as never,
+      manifestStreams: [],
+      pendingDetailGaps: [],
+      refreshPolicy: SCHEDULABLE_REFRESH,
+      schedule: { enabled: true },
+      terminalDetailGapsByStream: new Map(rows.length ? [["messages", rows.length]] : []),
+      terminalGapEvidence: evidence?.get(connection) ?? null,
+    });
+  };
+  const open = [{ stream: "messages", status: "terminal", reason: "quarantined", attempt_count: 8 }];
+  const run1 = await project(open, "run_1");
+  const run2 = await project(open, "run_2");
+  assert.equal(entryFor(run1, "messages").set_aside_items, 1);
+  assert.equal(entryFor(run2, "messages").set_aside_items, 1, "a clean later run does not clear an open set-aside row");
+  const run3 = await project([], "run_3");
+  assert.equal(run3.find((entry) => entry.stream === "messages")?.set_aside_items, undefined, "recovered or removed rows leave the report");
 });

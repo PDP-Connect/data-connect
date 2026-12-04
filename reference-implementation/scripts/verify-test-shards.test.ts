@@ -20,3 +20,15 @@ test("aggregate verifies the complete file partition and whole-suite skip mappin
   );
   assert.throws(() => verifyShardReceipts(files, receipts, 2, ["skip-a", "skip-b", "stale"]), /stale named skip/);
 });
+
+test("aggregate checks each receipt against the split the recorded timings give", () => {
+  const timings = { a: 100, b: 1, c: 1, d: 1 };
+  // Longest first: a fills shard 0 alone; b, c and d share shard 1.
+  const timed: ShardReceipt[] = [
+    { index: 0, count: 2, files: ["a"], consumedMappingIdentities: ["skip-a"] },
+    { index: 1, count: 2, files: ["b", "c", "d"], consumedMappingIdentities: ["skip-b"] },
+  ];
+  assert.doesNotThrow(() => verifyShardReceipts(files, timed, 2, ["skip-a", "skip-b"], timings));
+  assert.throws(() => verifyShardReceipts(files, receipts, 2, ["skip-a", "skip-b"], timings), /file selection/);
+  assert.throws(() => verifyShardReceipts(files, timed, 2, ["skip-a", "skip-b"]), /file selection/);
+});

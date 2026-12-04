@@ -192,6 +192,40 @@ function ownerKey(cookie: string): string {
   return createHash("sha256").update(cookie).digest("hex");
 }
 
+test("registration failures do not put reusable setup credentials in browser-facing errors", async (t) => {
+  const token = "synthetic-registration-credential";
+  const previousToken = process.env.PDPP_DCR_INITIAL_ACCESS_TOKENS;
+  process.env.PDPP_DCR_INITIAL_ACCESS_TOKENS = token;
+  try {
+    const { startOwnerBootstrapFlow } = await import("../../lib/operator-bootstrap.ts");
+    let response = Response.json({ error_description: token }, { status: 401 });
+    const fetchMock = t.mock.method(
+      globalThis,
+      "fetch",
+      async (_input: string | URL | Request, init?: RequestInit) => {
+        assert.equal(new Headers(init?.headers).get("authorization"), `Bearer ${token}`);
+        return response;
+      },
+    );
+    await assert.rejects(
+      startOwnerBootstrapFlow(undefined, "Example credential"),
+      { message: "Client registration failed (401)." },
+    );
+    response = new Response(`{"error_description":"${token}`, {
+      headers: { "Content-Type": "application/json" },
+      status: 201,
+    });
+    await assert.rejects(
+      startOwnerBootstrapFlow(undefined, "Example credential"),
+      { message: "Client registration returned an invalid response." },
+    );
+    assert.equal(fetchMock.mock.callCount(), 2);
+  } finally {
+    if (previousToken === undefined) delete process.env.PDPP_DCR_INITIAL_ACCESS_TOKENS;
+    else process.env.PDPP_DCR_INITIAL_ACCESS_TOKENS = previousToken;
+  }
+});
+
 test("an issued secret is shown once: the second read of the flow gets no token", async () => {
   const { getOwnerBootstrapFlow, takeOwnerBootstrapFlow } = await import("../../lib/operator-bootstrap.ts");
   const token = "placeholder-not-a-real-secret";

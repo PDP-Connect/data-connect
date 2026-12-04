@@ -12,6 +12,7 @@ SELECT t.token_id, t.grant_id, t.package_id, t.refresh_family_id,
        END AS refresh_family_active,
        t.subject_id, t.client_id, t.token_kind, t.expires_at, t.revoked,
        COALESCE(p.removed_at, p.paused_at) AS person_disabled_at,
+       t.owner_session_id_hash, s.expires_at AS owner_session_expires_at,
        g.status as grant_status, g.grant_json, g.trace_id, g.scenario_id,
        g.grant_id AS persisted_grant_id, g.subject_id AS grant_subject_id,
        g.client_id AS grant_client_id, g.access_mode AS grant_access_mode,
@@ -24,4 +25,6 @@ FROM tokens t
 LEFT JOIN grants g ON t.grant_id = g.grant_id
 LEFT JOIN grant_packages gp ON t.package_id = gp.package_id
 LEFT JOIN people p ON t.subject_id = p.subject_id
+LEFT JOIN owner_sessions s
+  ON s.id_hash = t.owner_session_id_hash AND s.subject_id = t.subject_id AND s.revoked_at IS NULL
 WHERE t.token_id = ?

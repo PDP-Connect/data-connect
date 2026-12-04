@@ -13,7 +13,7 @@ import { classifyKnownGaps, type KnownGap } from "../../../lib/run-gaps.ts";
 import { type ScheduleFacts, scheduleState } from "../../../lib/schedule-words.ts";
 import { sourceRecordLabel } from "../../../lib/source-record-label.ts";
 import { CUT_OFF_REASON, cutOffWords, firstSyncWords as words } from "../../../lib/source-status-words.ts";
-import { RETRY_AFTER_FAILURE_LABEL, resolveSyncCause } from "../../../lib/sync-cause.ts";
+import { keptSentence, RETRY_AFTER_FAILURE_LABEL, resolveSyncCause, STOPPED_SYNC } from "../../../lib/sync-cause.ts";
 import { resultHref, setupHref, sourceDetailHref, sourceRecordsHref } from "./connect-status-links.ts";
 
 interface CollectedKind {
@@ -301,16 +301,20 @@ function failurePresentation(
   const copyStarted = facts.signedIn || facts.copyingStarted || copiedRecords;
   if (stopped) {
     const wasCopying = copyStarted || (status.run?.run_id && status.setup_kind !== "browser_session");
+    // The same words as every other page that says a sync was stopped (`lib/sync-cause.ts`).
+    // Only the person who is setting the source up reads this page, and only the run's owner can stop it.
+    const stop = resolveSyncCause({ reason }, name ?? "the service", { viewerIsRunOwner: true }).stop;
     return {
-      title: wasCopying ? words.stopped(name) : words.stoppedSetup,
+      title: wasCopying ? (stop?.head(name ?? "the service", false) ?? STOPPED_SYNC) : words.stoppedSetup,
       // What the person has: the stored count, or that none was confirmed. Never a guess.
-      note: wasCopying ? (copiedCount > 0 ? words.copiedBeforeStop(copiedCount) : words.noneConfirmedBeforeStop) : null,
+      note: wasCopying ? (keptSentence(copiedCount) ?? words.noneConfirmedBeforeStop) : null,
       primary: retryAction(status, view, words.startAgain),
     };
   }
 
   const cause = resolveSyncCause(
-    { connector_error: facts.connectorError, error: facts.failureReason, reason: status.last_error?.reason },
+    // The run's own typed reason, when it has one, speaks in the typed slot ahead of the status's last error.
+    { connector_error: facts.connectorError, error: facts.failureReason, reason },
     name ?? "the service",
   );
   const repair = cause.needsPerson && status.setup_kind !== "manual_upload" ? repairLabel(status) : null;

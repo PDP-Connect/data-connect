@@ -76,7 +76,11 @@ export interface OwnerSessionStore {
   revokeOtherSessions: (subjectId: string, keepIdHash: string, nowSeconds: number) => MaybePromise<void>;
   revokeAllSessions: (subjectId: string, nowSeconds: number) => MaybePromise<void>;
   revokeByPublicId: (subjectId: string, publicId: string, nowSeconds: number) => MaybePromise<boolean>;
-  listOwnerBearers: (subjectId: string, nowSeconds: number) => MaybePromise<readonly OwnerBearerSummary[]>;
+  listOwnerBearers: (
+    subjectId: string,
+    nowSeconds: number,
+    requireConsoleOwnerSessionBinding?: boolean
+  ) => MaybePromise<readonly OwnerBearerSummary[]>;
   revokeOwnerBearer: (subjectId: string, publicId: string, nowSeconds: number) => MaybePromise<boolean>;
 }
 
@@ -565,7 +569,7 @@ export function createOwnerSessionController({
   }
 
   async function listOwnerBearers(subjectId: string): Promise<readonly OwnerBearerSummary[]> {
-    return await store.listOwnerBearers(subjectId, Math.floor(Date.now() / 1000));
+    return await store.listOwnerBearers(subjectId, Math.floor(Date.now() / 1000), enabled);
   }
 
   async function revokeOwnerBearer(subjectId: string, publicId: string): Promise<boolean> {

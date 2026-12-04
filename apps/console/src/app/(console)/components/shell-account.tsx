@@ -3,13 +3,38 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { useContext, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { SAVED_VIEW_SCOPE_PARAM, savedViewPreferencesScope } from "../explore/explore-saved-views.ts";
 import { OwnerAccountContext, type OwnerAccount, type SignedInOwnerAccount } from "./owner-account-context.ts";
 import styles from "./shell-account.module.css";
 
 const SIGN_OUT_SIGNAL = "pdpp.owner.signOut";
+type AccountScope = { kind: "open" | "signed"; preferencesScope: string };
+type AccountStatus = { checking: boolean; unavailable: boolean; signedOut: boolean; rememberedView: boolean };
+const OwnerAccountScopeContext = createContext<AccountScope | null>(null);
+const OwnerAccountStatusContext = createContext<AccountStatus>({ checking: true, unavailable: false, signedOut: false, rememberedView: false });
+
+export function OwnerAccountScopeBoundary({ children, scope }: { children: ReactNode; scope: AccountScope | null }) {
+  return <OwnerAccountScopeContext.Provider value={scope}>{children}</OwnerAccountScopeContext.Provider>;
+}
+
+export function OwnerAccountGate({ children, onRetry }: { children: ReactNode; onRetry: () => void }) {
+  const status = useContext(OwnerAccountStatusContext);
+  const account = useContext(OwnerAccountContext);
+  const expectedScope = useContext(OwnerAccountScopeContext);
+  const kind = account?.csrfToken === null ? "open" : account ? "signed" : null;
+  const scopeConfirmed = Boolean(account && expectedScope && account.preferencesScope === expectedScope.preferencesScope && kind === expectedScope.kind);
+  if (status.signedOut) return <section><a href="/owner/login">Sign in</a></section>;
+  if (status.rememberedView) return <section><a href="/explore">Explore</a></section>;
+  if (status.unavailable) {
+    return <section aria-live="polite" role="status"><p>Your session could not be verified.</p><button onClick={onRetry} type="button">Try again</button></section>;
+  }
+  if (status.checking || !scopeConfirmed) {
+    return <section aria-busy="true" aria-live="polite" role="status"><p>Checking your session…</p><button onClick={onRetry} type="button">Try again</button></section>;
+  }
+  return children;
+}
 
 function rememberedExploreScope(): string | null {
   if (window.location.pathname !== "/explore") return null;
@@ -36,9 +61,12 @@ function parseOwnerAccount(value: unknown): OwnerAccount | null {
 }
 
 export function OwnerAccountProvider({ children, onSessionChange }: { children: ReactNode; onSessionChange?: () => void }) {
+  const expectedScope = useContext(OwnerAccountScopeContext);
   const [account, setAccount] = useState<OwnerAccount | null>(null);
   const [signedOutElsewhere, setSignedOutElsewhere] = useState(false);
   const [rememberedViewSuspended, setRememberedViewSuspended] = useState(false);
+  const [checking, setChecking] = useState(true);
+  const [unavailable, setUnavailable] = useState(false);
 
   useEffect(() => {
     let controller: AbortController | null = null;
@@ -52,6 +80,7 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
       if (sessionChangeDetected) return;
       sessionChangeDetected = true;
       setAccount(null);
+      setUnavailable(true);
       onSessionChange?.();
       if (onSessionChange) return;
       if (window.location.pathname === "/explore" && window.location.search) {
@@ -66,6 +95,7 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
       controller = null;
       checking = false;
       setAccount(null);
+      setChecking(true);
     }
 
     function suspend() {
@@ -84,6 +114,8 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
       const nextController = new AbortController();
       controller = nextController;
       checking = true;
+      setChecking(true);
+      setUnavailable(false);
       void fetch("/owner/sessions?view=account", {
         cache: "no-store",
         credentials: "same-origin",
@@ -94,10 +126,17 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
           if (response.status === 401 || response.status === 403 || (response.status === 404 && lastAccount?.csrfToken === null)) {
             if (confirmedSignOut) suspended = true;
             else if (lastAccount !== null) handleSessionChange();
+            else setUnavailable(true);
             return;
           }
           const value = response.ok ? parseOwnerAccount(await response.json()) : null;
           if (nextController.signal.aborted) return;
+          const accountKind = value?.csrfToken === null ? "open" : value ? "signed" : null;
+          if (value && (!expectedScope || value.preferencesScope !== expectedScope.preferencesScope || accountKind !== expectedScope.kind)) {
+            if (expectedScope) handleSessionChange();
+            else setUnavailable(true);
+            return;
+          }
           if (value && (confirmedSignOut || (lastAccount && (
             value.csrfToken !== lastAccount.csrfToken || value.preferencesScope !== lastAccount.preferencesScope
           )))) {
@@ -119,12 +158,19 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
           }
           if (value) lastAccount = value;
           setAccount(value);
+          setUnavailable(!value);
         })
         .catch(() => {
-          if (!nextController.signal.aborted) setAccount(null);
+          if (!nextController.signal.aborted) {
+            setAccount(null);
+            setUnavailable(true);
+          }
         })
         .finally(() => {
-          if (controller === nextController) checking = false;
+          if (controller === nextController) {
+            checking = false;
+            setChecking(false);
+          }
         });
     }
 
@@ -157,6 +203,7 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
       if (event.key !== SIGN_OUT_SIGNAL || event.newValue === null) return;
       confirmedSignOut = true;
       suspended = true;
+      setUnavailable(true);
       flushSync(() => {
         clearAccount();
         setSignedOutElsewhere(true);
@@ -181,12 +228,12 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
       window.removeEventListener("pageshow", onPageShow);
       window.removeEventListener("storage", onStorage);
     };
-  }, [onSessionChange]);
+  }, [expectedScope, onSessionChange]);
 
   return <OwnerAccountContext.Provider value={account}>
-    {signedOutElsewhere ? <a href="/owner/login">Sign in</a>
-      : rememberedViewSuspended ? <a href="/explore">Explore</a>
-      : children}
+    <OwnerAccountStatusContext.Provider value={{ checking, unavailable, signedOut: signedOutElsewhere, rememberedView: rememberedViewSuspended }}>
+      {children}
+    </OwnerAccountStatusContext.Provider>
   </OwnerAccountContext.Provider>;
 }
 

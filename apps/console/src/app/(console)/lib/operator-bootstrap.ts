@@ -8,6 +8,8 @@
  * ephemeral dashboard state in memory so the UI can step through the flow
  * without inventing a second token minting surface.
  */
+import "server-only";
+
 import { createHash } from "node:crypto";
 
 import { describeError } from "./describe-error.ts";
@@ -203,9 +205,17 @@ export async function startOwnerBootstrapFlow(
     },
     method: "POST",
   });
-  const registerBody = await readBody(registerResp);
-  if (!(registerResp.ok && registerBody) || typeof registerBody !== "object") {
-    throw new Error(describeError(registerBody, `oauth/register failed (${registerResp.status})`));
+  if (!registerResp.ok) {
+    throw new Error(`Client registration failed (${registerResp.status}).`);
+  }
+  let registerBody: unknown;
+  try {
+    registerBody = await readBody(registerResp);
+  } catch {
+    throw new Error("Client registration returned an invalid response.");
+  }
+  if (!registerBody || typeof registerBody !== "object") {
+    throw new Error("Client registration returned an invalid response.");
   }
   const registered = registerBody as { client_id?: string; client_name?: string };
   if (typeof registered.client_id !== "string" || !registered.client_id) {

@@ -14,7 +14,7 @@ import { NeedActionLink, NeedListRow, NeedsYou, type NeedEntry } from "../needs-
 import { Row, RowGroup } from "../row.tsx";
 import { sourceRecordCountLabel } from "../../lib/source-record-count.ts";
 import { ListPage } from "../page-kinds.tsx";
-import { appHomeReadingLine } from "../../grants/app-access-words.ts";
+import { appHomeReadingLine } from "../../apps/app-access-words.ts";
 import { SourceStatusText } from "../source-status-text.tsx";
 import { homeFullAccessLine } from "./home-copy.ts";
 import type { HistorySource } from "../../history/source-names.ts";
@@ -63,6 +63,13 @@ function ReadFailure({ href, message }: { href: string; message: string }) {
       </Link>
     </Text>
   );
+}
+
+export function HomeSummaryFeedback({ data }: { data: Pick<HomeData, "warning" | "summaryError" | "deploymentHref" | "reloadHref"> }) {
+  return <>
+    {data.warning ? <PageWarning href={data.deploymentHref} /> : null}
+    {data.summaryError ? <ReadFailure href={data.reloadHref} message="Couldn’t load the Home summary." /> : null}
+  </>;
 }
 
 function HomeNeedItemRow({ need }: { need: HomeNeedItem }) {
@@ -242,7 +249,7 @@ export function AppsPending({ appsHref }: { appsHref: string }) {
   );
 }
 
-export function StandingOverview({ data, notice, records = [], recordsSlot, appsSlot, recordsFailed = false, hiddenTodayKinds = [], todayChoicesUnavailable = false, kindSentences, now = Date.now(), sources = [], timezoneOffset = null }: { data: HomeData; notice?: string; records?: ExplorerFeedEntry[]; recordsSlot?: ReactNode; appsSlot?: ReactNode; recordsFailed?: boolean; hiddenTodayKinds?: readonly { connectionId: string; stream: string }[]; todayChoicesUnavailable?: boolean; kindSentences?: ReadonlyMap<string, string>; now?: number; sources?: HistorySource[]; timezoneOffset?: number | null }) {
+export function StandingOverview({ data, notice, records = [], recordsSlot, appsSlot, summarySlot, recordsFailed = false, hiddenTodayKinds = [], todayChoicesUnavailable = false, kindSentences, now = data.now, sources = [], timezoneOffset = null }: { data: HomeData; notice?: string; records?: ExplorerFeedEntry[]; recordsSlot?: ReactNode; appsSlot?: ReactNode; summarySlot?: ReactNode; recordsFailed?: boolean; hiddenTodayKinds?: readonly { connectionId: string; stream: string }[]; todayChoicesUnavailable?: boolean; kindSentences?: ReadonlyMap<string, string>; now?: number; sources?: HistorySource[]; timezoneOffset?: number | null }) {
   if (data.serverUnreachable) {
     return <ListPage title="Today">
       <ReadFailure href={data.reloadHref} message="Home couldn’t load because DataConnect couldn’t reach your server." />
@@ -263,8 +270,7 @@ export function StandingOverview({ data, notice, records = [], recordsSlot, apps
       title="Today"
     >
       {notice ? <p className="rr-g-second">{notice}</p> : null}
-      {data.warning ? <PageWarning href={data.deploymentHref} /> : null}
-      {data.summaryError ? <ReadFailure href={data.reloadHref} message="Couldn’t load the Home summary." /> : null}
+      {summarySlot ?? <HomeSummaryFeedback data={data} />}
       <div className="rr-g-split">
         <div className="min-w-0">
           <NeedsBlock data={data} />

@@ -44,7 +44,7 @@ export function buildRecoveryDemoModel(
     connector_id: "claude-code",
     connector_instance_id: connectionId,
     event_count: 14,
-    failure_reason: "local collector outbox has dead-lettered rows",
+    failure_reason: "dead_letter_backlog",
     first_at: new Date(Date.now() - 2700000).toISOString(),
     grant_id: null,
     kinds: ["messages"],
@@ -155,7 +155,7 @@ export function buildRecoveryDemoModel(
         current: true,
         expires_at: null,
         id: "cond_demo_dead_letter",
-        message: "The local collector reported dead-lettered rows.",
+        message: "The computer that holds this data could not send some records.",
         observed_at: new Date(Date.now() - 120000).toISOString(),
         origin: "local_collector",
         reason: "dead_letter_backlog",
@@ -629,7 +629,7 @@ function applyStatusRow(model: ConnectorPageModel, row: SourceStatusRow, include
   const recentRuns = row === 11 && sourceRun
     ? [{ ...model.recentRuns[0]!, event_count: sourceRun.event_count, failure_reason: null, first_at: sourceRun.first_at, last_at: sourceRun.last_at, run_id: sourceRun.run_id, status: sourceRun.status }]
     : row === 12
-      ? model.recentRuns.map((run) => ({ ...run, failure_reason: "provider_unavailable" }))
+      ? model.recentRuns.map((run) => ({ ...run, failure_reason: "upstream_unavailable" }))
       : [];
   const health = source.connection_health && !includePendingDetails
     ? { ...source.connection_health, conditions: [], detail_gap_backlog: null }

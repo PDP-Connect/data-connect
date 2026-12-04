@@ -87,6 +87,17 @@ export async function recordOidcTest(input: {
 	return rows.length === 1;
 }
 
+export async function listActiveOidcSubjects(revision: string): Promise<string[]> {
+	const rows = await sqlAll<{ subject_id: string }>(
+		`SELECT DISTINCT p.subject_id FROM people_oidc_config c
+		JOIN people_oidc_identities i ON i.issuer = c.issuer
+		JOIN people p ON p.person_id = i.person_id
+		WHERE c.slot = 'active' AND c.revision = ?`,
+		[revision],
+	);
+	return rows.map(({ subject_id }) => subject_id);
+}
+
 export async function hasActiveOidcLink(revision: string, subjectId: string): Promise<boolean> {
 	const [link] = await sqlAll(
 		`SELECT 1 FROM people_oidc_config c

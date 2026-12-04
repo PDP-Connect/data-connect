@@ -28,7 +28,7 @@ test("Privacy opens with the approved overview and closed keyboard disclosures",
     assert.equal(detail.open, false);
     assert.equal(detail.firstElementChild?.tagName, "SUMMARY");
   }
-  assert.equal(document.querySelector('a[href="/grants"]')?.textContent, "Manage app access");
+  assert.equal(document.querySelector('a[href="/apps"]')?.textContent, "Manage app access");
   assert.equal(document.querySelector('a[href="/settings/remote-access"]')?.textContent, "Remote access settings");
 });
 

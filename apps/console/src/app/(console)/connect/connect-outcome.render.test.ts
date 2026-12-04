@@ -5,7 +5,7 @@ import test from "node:test";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ConnectView } from "./connect-page.tsx";
-import { buildAppPractice } from "../grants/app-practice.ts";
+import { buildAppPractice } from "../apps/app-practice.ts";
 import { outcomeHeldKinds } from "./refresh-connect.tsx";
 Object.assign(globalThis, { React });
 
@@ -42,7 +42,7 @@ test("an approved outcome after a fresh load shows its questions and access row"
   assert.ok(html.includes("Ask it one of these. This page will show what it reads."), html);
   assert.ok(html.includes("Which of my games have I never played?"), html);
   assert.ok(html.includes(">Copy<"), html);
-  assert.ok(html.includes('href="/grants/grant-example"'), html);
+  assert.ok(html.includes('href="/apps/grant-example"'), html);
 });
 test("a waiting request keeps the existing setup page", () => {
   const props = { serverAddress: { kind: "this-computer", address: "http://localhost", mcpUrl: "http://localhost/mcp" } as const, apps: [], appId: "claude-code" };

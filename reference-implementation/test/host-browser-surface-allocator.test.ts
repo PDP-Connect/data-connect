@@ -284,7 +284,6 @@ test("host lease POST returns the host CDP URL and release DELETE targets host s
 		connection_id: "cin_chase",
 		connector_id: "chase",
 		headless: false,
-		migrate_connector_profile: false,
 		run_id: "run-7",
 	});
 	assert.equal(mock.calls[0]?.headers?.Authorization, "Bearer shared-secret");
@@ -1065,27 +1064,6 @@ test("host lease POST refuses a lease without a connection instead of sharing a 
 		/no connection id was bound/,
 	);
 	assert.equal(mock.calls.length, 0, "the host is never asked for a shared profile");
-});
-
-test("host lease POST carries the migration flag bound for the run", async () => {
-	const mock = okHostEndpoint();
-	const allocator = hostAllocator(mock.fetchImpl);
-	allocator.bindRunToSurface({
-		migrateConnectorProfile: true,
-		runId: "run-1",
-		surfaceId: "surface_1",
-	});
-
-	await allocator.ensureSurface({
-		connectorId: "chase",
-		profileKey: "chase:cin_only",
-		surfaceId: "surface_1",
-		surfaceSubjectId: "cin_only",
-	});
-
-	const body = JSON.parse(mock.calls[0]?.body ?? "{}");
-	assert.equal(body.connection_id, "cin_only");
-	assert.equal(body.migrate_connector_profile, true);
 });
 
 test("a URL-form connector id leases and purges the same host profile key", async () => {

@@ -163,7 +163,7 @@ test("normalizeKnownGaps and formatRecoveryHint tolerate unknown payloads", () =
   );
   const [gap] = gaps;
   assert.ok(gap);
-  assert.equal(formatRecoveryHint(gap), "manual action required");
+  assert.equal(formatRecoveryHint(gap), "manual_action_required");
 });
 
 // Collection Profile 0.2.0, Section 5.11: a connector's hint is shown as its
@@ -186,7 +186,7 @@ test("recoveryHintLabel attributes a connector's hint and hides an absent one", 
   // The runtime writes the hint on its own gap kinds.
   assert.equal(
     recoveryHintLabel({ kind: "checkpoint_commit", reason: "not_committed", recovery_hint: { action: "retry_by_runtime" } }),
-    "recovery"
+    "Next step"
   );
 });
 

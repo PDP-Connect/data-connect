@@ -1297,6 +1297,8 @@ export function createApp({ logger, __requestValidationAllowlistForTest }: Creat
       return [...registeredRoutes];
     },
     head,
+    // Dispatch a request through this app's own routes and hooks without a socket.
+    inject: ((...args: Parameters<FastifyInstance["inject"]>) => fastify.inject(...args)) as FastifyInstance["inject"],
     listen,
     options,
     patch,

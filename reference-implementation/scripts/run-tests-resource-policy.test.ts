@@ -14,6 +14,10 @@ import { needsOuterPostgresDatabase, needsPostgresRestoreDatabase } from "./run-
 
 test("only reviewed files bypass outer allocation; restore remains separate", () => {
   assert.equal(needsOuterPostgresDatabase("test/backup-table-inventory.test.ts"), false);
+	assert.equal(
+		needsOuterPostgresDatabase("test/postgres-template-event-trigger-guard.test.ts"),
+		false,
+	);
   assert.equal(needsOuterPostgresDatabase("test/postgres-record-index-bootstrap.test.ts"), false);
   assert.equal(needsOuterPostgresDatabase("test/unknown-postgres.test.ts"), true);
   assert.equal(needsOuterPostgresDatabase("test/backup-table-inventory-postgres.test.ts"), true);

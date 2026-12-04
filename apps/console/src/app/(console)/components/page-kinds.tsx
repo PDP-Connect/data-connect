@@ -43,6 +43,11 @@ type FrameProps = {
   submit?: ReactNode;
   /** Keep the Task's buttons below its scrollable content. */
   stickySubmit?: boolean;
+  /**
+   * With `stickySubmit`: whether the bar is pinned to the window (the default) or follows the end of the content.
+   * The page decides, from how much of the window the bar takes; see approvalBarPinned in @pdpp/display.
+   */
+  submitPinned?: boolean;
   /** The href of this page's "Technical details" page, drawn as the foot. */
   technical?: string | undefined;
   /**
@@ -76,7 +81,16 @@ function Trail({ items }: { items: readonly Crumb[] }) {
   );
 }
 
-function PageFrame({ kind, title, trail, mark, intro, state, action, submit, stickySubmit, technical, technicalFold, id, wide, fill, rows, children }: FrameProps) {
+export function TechnicalDisclosure({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <details className="rr-g-technical">
+      <summary>{label}</summary>
+      {children}
+    </details>
+  );
+}
+
+function PageFrame({ kind, title, trail, mark, intro, state, action, submit, stickySubmit, submitPinned = true, technical, technicalFold, id, wide, fill, rows, children }: FrameProps) {
   const hasBody = Boolean(children || rows?.length);
   const content = (
     <>
@@ -98,25 +112,21 @@ function PageFrame({ kind, title, trail, mark, intro, state, action, submit, sti
   const foot = technical || technicalFold ? (
     <footer className="rr-g-page__foot">
       {technical ? <TechnicalDetailsLink href={technical} /> : null}
-      {technicalFold ? (
-        <details className="rr-g-technical">
-          <summary>Technical details</summary>
-          {technicalFold}
-        </details>
-      ) : null}
+      {technicalFold ? <TechnicalDisclosure label="Technical details">{technicalFold}</TechnicalDisclosure> : null}
     </footer>
   ) : null;
-  const pinned = Boolean(stickySubmit && submit);
+  const bar = Boolean(stickySubmit && submit);
+  const pinned = bar && submitPinned;
   return (
     <div className="rr-g-page" data-page-kind={kind} data-fill={fill ? "" : undefined} data-wide={wide ? "" : undefined} id={id}>
-      {pinned ? <div className="rr-g-page__scroll">{content}</div> : content}
-      {submit ? <div className="rr-g-page__submit" data-sticky={pinned ? "" : undefined}>{submit}</div> : null}
-      {foot}
+      {bar ? <div className="rr-g-page__scroll">{content}{foot}</div> : content}
+      {submit ? <div className="rr-g-page__submit" data-bar={bar ? (pinned ? "pinned" : "flow") : undefined} data-sticky={pinned ? "" : undefined}>{submit}</div> : null}
+      {bar ? null : foot}
     </div>
   );
 }
 
-type Common = Omit<FrameProps, "kind" | "mark" | "state" | "action" | "submit" | "stickySubmit" | "rows">;
+type Common = Omit<FrameProps, "kind" | "mark" | "state" | "action" | "submit" | "stickySubmit" | "submitPinned" | "rows">;
 
 /** Home, Data sources, Apps, Settings, Tokens, Webhooks... Head, summary, groups of rows. */
 export function ListPage({ summary, action, ...rest }: Common & { summary?: ReactNode; action?: ReactNode; state?: ReactNode; rows?: readonly ListGroupData[] }) {
@@ -130,8 +140,8 @@ export function ThingPage({ mark, state, count, title, ...rest }: Common & { mar
 }
 
 /** Add a source, a setup step, connect an app, approve a request. */
-export function TaskPage({ submit, mark, stickySubmit, ...rest }: Common & { submit?: ReactNode; mark?: ReactNode; stickySubmit?: boolean }) {
-  return <PageFrame kind="task" {...rest} mark={mark} stickySubmit={stickySubmit} submit={submit} />;
+export function TaskPage({ submit, mark, stickySubmit, submitPinned, ...rest }: Common & { submit?: ReactNode; mark?: ReactNode; stickySubmit?: boolean; submitPinned?: boolean }) {
+  return <PageFrame kind="task" {...rest} mark={mark} stickySubmit={stickySubmit} submitPinned={submitPinned} submit={submit} />;
 }
 
 /** Server, a failed sync, any "what went wrong". */

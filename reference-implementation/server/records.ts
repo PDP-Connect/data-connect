@@ -9421,10 +9421,11 @@ function planSemanticTimeRepairs(
 // record change or emit a client notification.
 export async function backfillSqliteRecordSemanticTimesForManifest(
   manifest: StoredManifest,
-  options: { dryRun?: boolean; mode?: SemanticTimeBackfillMode } = {}
+  options: { dryRun?: boolean; mode?: SemanticTimeBackfillMode; signal?: AbortSignal } = {}
 ) {
   const mode: SemanticTimeBackfillMode = options.mode ?? "drift";
   const dryRun = options.dryRun === true;
+  const { signal } = options;
   const connectorId =
     canonicalConnectorKey(manifest.connector_key || manifest.connector_id) ??
     manifest.connector_key ??
@@ -9462,17 +9463,22 @@ export async function backfillSqliteRecordSemanticTimesForManifest(
     (row: unknown) => (row as { connector_instance_id: string }).connector_instance_id
   );
   await mapWithConcurrency(connectorInstanceIds, 1, async (connectorInstanceId) => {
+    // A stopped backfill (the caller aborted `signal`) writes nothing more: it is checked before each
+    // instance's write turn, again once the turn is held, and before each stream's write transaction.
+    signal?.throwIfAborted();
     await maybeSqliteRecordSortBackfillPhaseForTest("before-instance-fence", {
       connectorId,
       connectorInstanceId,
     });
     await withConnectorInstanceWrite(connectorInstanceId, async () => {
+      signal?.throwIfAborted();
       assertConnectorManifestStreamSubsetSync(connectorId, manifest as unknown as Record<string, unknown>);
       await maybeSqliteRecordSortBackfillPhaseForTest("inside-instance-fence", {
         connectorId,
         connectorInstanceId,
       });
       for (const facts of streamFacts) {
+        signal?.throwIfAborted();
         const rows = getDb()
           .prepare(
             `SELECT record_key, record_json, emitted_at, semantic_time

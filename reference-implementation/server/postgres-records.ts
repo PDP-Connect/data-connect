@@ -32,7 +32,9 @@ import { assertGrantedManifestReadAuthority, assertManifestReadAuthority } from 
 import {
   type BulkChunkBudget,
   isPostgresStorageBackend,
+  postgresBulkStatementTimeoutMs,
   postgresQuery as rawPostgresQuery,
+  postgresQueryBounded,
   runBulkChunksWithinStatementBudget,
   withPostgresBulkTransaction,
   withPostgresSnapshotRead,
@@ -821,7 +823,9 @@ export async function postgresRepairRecordDerivedColumnsPage(input: {
   readonly withinChunk?: (client: PostgresTransactionClient, lastRecordKey: string) => Promise<void>;
 }): Promise<{ readonly done: boolean; readonly lastRecordKey: string | null; readonly updated: number }> {
   const { connectorId, connectorInstanceId, manifestStream, stream } = input;
-  const page = await postgresQuery(
+  // Bounded like the chunk transactions below, so a page that stalls anywhere ends at the statement timeout and
+  // cannot hold the one-repair-at-a-time chain for ever.
+  const page = await postgresQueryBounded(
     `SELECT record_key
        FROM records
       WHERE connector_id = $1
@@ -831,7 +835,8 @@ export async function postgresRepairRecordDerivedColumnsPage(input: {
         AND ($4::text IS NULL OR record_key > $4)
       ORDER BY record_key
       LIMIT ${String(RECORD_DERIVED_REPAIR_PAGE)}`,
-    [connectorId, connectorInstanceId, stream, input.afterRecordKey]
+    [connectorId, connectorInstanceId, stream, input.afterRecordKey],
+    postgresBulkStatementTimeoutMs()
   );
   const recordKeys = page.rows.map((row) => String(row.record_key));
   let updated = 0;

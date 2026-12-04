@@ -15,7 +15,7 @@
 import { labelsForConnectionBindings } from "./account-labels.ts";
 import { projectBindingForWire } from "./connection-identity.ts";
 import { isIP } from "node:net";
-import { resolveSyncCause } from "../lib/sync-cause.ts";
+import { recordCount, resolveSyncCause } from "../lib/sync-cause.ts";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 import type { BrowserSurface, BrowserSurfaceLease } from "@opendatalabs/remote-surface/leases";
 import type { RuntimeContinuationFact } from "@pdpp/connector-protocol/connector-runtime-protocol";
@@ -223,6 +223,7 @@ import { getDefaultProviderInvalidationProofStore } from "./stores/provider-inva
 import {
   getDefaultConnectorDetailGapStore,
   type LatestPendingGapReason,
+  QUARANTINED_GAP_REASON,
   TERMINAL_REQUEUE_REASON_ALLOWLIST,
 } from "./stores/connector-detail-gap-store.ts";
 import {
@@ -639,6 +640,14 @@ export interface ConnectorRunSummary {
     readonly collectionScope: unknown;
     readonly streams: unknown;
   } | null;
+  /**
+   * Records the server saved (committed) before the run ended: the terminal
+   * event's `records_accepted`. Unlike `records_emitted`, which counts records
+   * the connector handed over (some may still sit unsent in the runtime when a
+   * run fails), this is a floor of what a person's data now holds. Absent for a
+   * run whose terminal event carried no such count.
+   */
+  readonly records_accepted?: number;
   readonly records_emitted?: number | null;
   /**
    * Whether this run was dispatched `recovery_only` (drains pending detail
@@ -673,6 +682,8 @@ export interface ConnectorRunSummary {
   readonly started_at: string;
   readonly status: string;
   readonly terminal_reason: string | null;
+  /** What started the run (`manual`, `scheduled`, `retry`, `webhook`), from the terminal event. Absent for runs recorded before it was kept. */
+  readonly trigger_kind?: string;
   readonly yield_counts_present?: boolean;
 }
 
@@ -713,6 +724,8 @@ export interface PendingDetailGapSummary {
 interface TerminalGapStreamEvidence {
   readonly unfillableAccounted: boolean;
   readonly retryExhausted: boolean;
+  /** Open (terminal, not recovered, not removed) items DataConnect set aside on this stream. */
+  readonly setAside: number;
 }
 
 interface DetailGapProjection {
@@ -1634,7 +1647,7 @@ function projectConnectorRunError(value: Record<string, unknown> | null | undefi
  *                                  active lease)
  *   terminal row                -> stored status, unchanged
  */
-function productRunHistoryToConnectorRunSummary(
+export function productRunHistoryToConnectorRunSummary(
   history: ProductRunHistoryRecord | null,
   activeRun: ActiveRunRecord | null
 ): ConnectorRunSummary | null {
@@ -1669,6 +1682,7 @@ function productRunHistoryToConnectorRunSummary(
     first_at: history.startedAt,
     known_gaps: terminalKnownGaps.length > 0 ? terminalKnownGaps : [...history.knownGaps],
     last_at: isActiveRunSummaryStatus(status) ? history.startedAt : history.completedAt,
+    ...(recordCount(facts?.records_accepted) !== null ? { records_accepted: facts?.records_accepted as number } : {}),
     records_emitted: yieldCounts.recordsEmitted,
     recovery_only: facts?.recovery_only === true,
     reported_records_emitted: yieldCounts.reportedRecordsEmitted,
@@ -1677,6 +1691,7 @@ function productRunHistoryToConnectorRunSummary(
     started_at: history.startedAt,
     status,
     terminal_reason: orphaned ? "orphaned_started_run" : history.terminalReason ?? null,
+    ...(typeof facts?.trigger_kind === "string" ? { trigger_kind: facts.trigger_kind } : {}),
     yield_counts_present: yieldCounts.present,
   };
 }
@@ -2254,10 +2269,29 @@ function terminalGapEvidenceFromRows(rows: readonly PendingDetailGapSummary[]): 
   for (const [stream, group] of byStream) {
     result.set(stream, {
       unfillableAccounted: isStreamFullyUnfillableAccounted(group),
+      // Three states of an item that did not copy. This is the one place they
+      // are told apart:
+      //   - retryable: still queued, or its tries ran out (`retry_exhausted`,
+      //     `run_cap_deferred`, `temporary_unavailable`). Another try can
+      //     work, so the owner is offered one (`retryExhausted`).
+      //   - set aside (`reason = quarantined`): it made no progress over
+      //     repeated tries. Another try cannot help it, so it is never
+      //     offered a retry and the owner's "retry older items" leaves it.
+      //     An operator requeue after a connector fix still takes it. It is
+      //     read as set aside here, not written into `retryable`.
+      //   - lost for good (`retryable = false`): a proven permanent loss.
+      //     Nothing retries it, and no connector claim marks it recovered.
+      // Rows written before this rule hold NULL `retryable` and need no
+      // migration: the reason alone decides. A newly quarantined row keeps
+      // its `retryable` (true or NULL), so a later legitimate copy can still
+      // recover it; a row already stored with `retryable = false` stays lost
+      // for good.
       retryExhausted: group.some(row =>
         row.status === "terminal" && typeof row.reason === "string" &&
-        TERMINAL_REQUEUE_REASON_ALLOWLIST.has(row.reason) && row.retryable !== false
+        TERMINAL_REQUEUE_REASON_ALLOWLIST.has(row.reason) && row.retryable !== false &&
+        row.reason !== QUARANTINED_GAP_REASON
       ),
+      setAside: group.filter(row => row.status === "terminal" && row.reason === QUARANTINED_GAP_REASON).length,
     });
   }
   return result;
@@ -3683,6 +3717,8 @@ export interface CollectionReportEntry {
   readonly freshness_strategy: FreshnessEvidenceStrategy | null;
   /** Current retry state from the durable gap store. Absent when no such state was observed. */
   readonly detail_gap_retry?: "pending" | "exhausted";
+  /** Open items DataConnect set aside on this stream (terminal `quarantined` rows). Absent when none or unmeasured. */
+  readonly set_aside_items?: number;
   /** Count of pending recoverable detail gaps for this stream (locators stay in the detail-gap backlog). */
   readonly pending_detail_gaps: number;
   readonly pending_detail_gaps_is_floor: boolean;
@@ -4387,10 +4423,13 @@ export function projectCollectionReport(input: {
       : input.unfillableAccountedByStream ?? null,
   });
   return report.map(entry => {
-    if (entry.coverage_condition === "terminal_gap" && input.terminalGapEvidence?.get(entry.stream)?.retryExhausted) {
-      return { ...entry, detail_gap_retry: "exhausted" };
-    }
-    return entry;
+    const evidence = input.terminalGapEvidence?.get(entry.stream);
+    const setAside = evidence?.setAside ?? 0;
+    const withRetry =
+      entry.coverage_condition === "terminal_gap" && evidence?.retryExhausted
+        ? { ...entry, detail_gap_retry: "exhausted" as const }
+        : entry;
+    return setAside > 0 ? { ...withRetry, set_aside_items: setAside } : withRetry;
   });
 }
 

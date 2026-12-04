@@ -9,7 +9,7 @@ import {
   ownerPasswordVerifierRevision,
 } from "./owner-password-verifier-store.ts";
 import type { OwnerBearerSummary, OwnerSessionRecord, OwnerSessionStore } from "../owner-session.ts";
-import { LEGACY_POLYFILL_OWNER_CLIENT_ID, LEGACY_POLYFILL_OWNER_KEY_LABEL } from "../reference-local-defaults.ts";
+import { CONSOLE_OWNER_CLIENT_ID, LEGACY_POLYFILL_OWNER_CLIENT_ID, LEGACY_POLYFILL_OWNER_KEY_LABEL } from "../reference-local-defaults.ts";
 
 interface SessionRow {
   created_at: number | string;
@@ -30,6 +30,7 @@ interface OwnerBearerRow {
   client_name: string | null;
   created_at: string;
   expires_at: string | null;
+  owner_session_expires_at: number | string | null;
   token_id: string;
 }
 
@@ -68,40 +69,76 @@ function toUtcTimestamp(value: string | null): string | null {
   return Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : value;
 }
 
+function effectiveBearerExpiry(row: OwnerBearerRow): number {
+  const tokenExpiry = row.expires_at === null ? Infinity : Date.parse(row.expires_at);
+  return row.owner_session_expires_at === null
+    ? tokenExpiry
+    : Math.min(tokenExpiry, Number(row.owner_session_expires_at) * 1000);
+}
+
 function projectBearer(row: OwnerBearerRow): OwnerBearerSummary {
+  const expiry = effectiveBearerExpiry(row);
   return {
     id: publicBearerId(row.token_id),
     label: row.client_id === LEGACY_POLYFILL_OWNER_CLIENT_ID
       ? LEGACY_POLYFILL_OWNER_KEY_LABEL
       : row.client_name || row.client_id || "Command line app",
     createdAt: toUtcTimestamp(row.created_at) ?? row.created_at,
-    expiresAt: toUtcTimestamp(row.expires_at),
+    expiresAt: row.owner_session_expires_at === null ? toUtcTimestamp(row.expires_at) : new Date(expiry).toISOString(),
   };
 }
 
-function selectOwnerBearerSql(): string {
-  return isPostgresStorageBackend()
-    ? `SELECT t.token_id, t.client_id, t.created_at, t.expires_at,
+function selectOwnerBearerSql(consoleSession = false, requireConsoleOwnerSessionBinding = false): string {
+  const sessionJoin = `LEFT JOIN owner_sessions AS s
+          ON s.id_hash = t.owner_session_id_hash AND s.subject_id = t.subject_id AND s.revoked_at IS NULL`;
+  const hasSession = "(t.owner_session_id_hash IS NULL OR s.id_hash IS NOT NULL)";
+  const postgres = isPostgresStorageBackend();
+  // A concurrent older writer can still create a NULL-bound Console row after migration.
+  const consoleBindingFilter = requireConsoleOwnerSessionBinding
+    ? `AND (t.client_id IS NULL OR t.client_id <> '${CONSOLE_OWNER_CLIENT_ID}' OR t.owner_session_id_hash IS NOT NULL)`
+    : "";
+  const sessionFilter = !consoleSession ? "" : postgres
+    ? "AND t.client_id = $2 AND t.owner_session_id_hash IS NOT DISTINCT FROM $3"
+    : "AND t.client_id = ? AND t.owner_session_id_hash IS ?";
+  return postgres
+    ? `SELECT t.token_id, t.client_id, t.created_at, t.expires_at, s.expires_at AS owner_session_expires_at,
               COALESCE(NULLIF(o.metadata_json->>'client_name', ''), NULLIF(o.metadata_json->>'name', '')) AS client_name
          FROM tokens AS t
          LEFT JOIN oauth_clients AS o ON o.client_id = t.client_id
-        WHERE t.subject_id = $1 AND t.token_kind = 'owner' AND t.revoked = FALSE
+         ${sessionJoin}
+        WHERE t.subject_id = $1 AND t.token_kind = 'owner' AND t.revoked = FALSE AND ${hasSession}
+          ${consoleBindingFilter} ${sessionFilter}
         ORDER BY t.created_at DESC`
-    : `SELECT t.token_id, t.client_id, t.created_at, t.expires_at,
+    : `SELECT t.token_id, t.client_id, t.created_at, t.expires_at, s.expires_at AS owner_session_expires_at,
               COALESCE(NULLIF(json_extract(o.metadata_json, '$.client_name'), ''), NULLIF(json_extract(o.metadata_json, '$.name'), '')) AS client_name
          FROM tokens AS t
          LEFT JOIN oauth_clients AS o ON o.client_id = t.client_id
-        WHERE t.subject_id = ? AND t.token_kind = 'owner' AND t.revoked = 0
+         ${sessionJoin}
+        WHERE t.subject_id = ? AND t.token_kind = 'owner' AND t.revoked = 0 AND ${hasSession}
+          ${consoleBindingFilter} ${sessionFilter}
         ORDER BY t.created_at DESC`;
 }
 
-// Both stores match the proved external identity to this session's person.
 function providerLinkQuery([revision, issuer, oidcSubject, personSubject]: string[]): string {
   return `SELECT 1 FROM people_oidc_config c
     JOIN people_oidc_identities i ON i.issuer = c.issuer
     JOIN people p ON p.person_id = i.person_id
     WHERE c.slot = 'active' AND c.revision = ${revision} AND i.issuer = ${issuer}
       AND i.oidc_subject = ${oidcSubject} AND p.subject_id = ${personSubject}`;
+}
+
+export async function isCurrentConsoleBearer(
+  subjectId: string,
+  sessionIdHash: string | null,
+  publicId: string,
+): Promise<boolean> {
+  const args = [subjectId, CONSOLE_OWNER_CLIENT_ID, sessionIdHash];
+  const sql = selectOwnerBearerSql(true);
+  const rows = isPostgresStorageBackend()
+    ? (await postgresQuery<OwnerBearerRow>(sql, args)).rows
+    : getDb().prepare(sql).all<OwnerBearerRow>(...args);
+  const now = Date.now();
+  return rows.some(row => effectiveBearerExpiry(row) > now && publicBearerId(row.token_id) === publicId);
 }
 
 function createDatabaseOwnerSessionStore(): OwnerSessionStore {
@@ -266,12 +303,17 @@ function createDatabaseOwnerSessionStore(): OwnerSessionStore {
       await this.revokeSession(row.id_hash, nowSeconds);
       return true;
     },
-    async listOwnerBearers(subjectId, nowSeconds): Promise<readonly OwnerBearerSummary[]> {
+    async listOwnerBearers(
+      subjectId,
+      nowSeconds,
+      requireConsoleOwnerSessionBinding = false
+    ): Promise<readonly OwnerBearerSummary[]> {
+      const query = selectOwnerBearerSql(false, requireConsoleOwnerSessionBinding);
       const rows = isPostgresStorageBackend()
-        ? (await postgresQuery<OwnerBearerRow>(selectOwnerBearerSql(), [subjectId])).rows
-        : getDb().prepare(selectOwnerBearerSql()).all<OwnerBearerRow>(subjectId);
+        ? (await postgresQuery<OwnerBearerRow>(query, [subjectId])).rows
+        : getDb().prepare(query).all<OwnerBearerRow>(subjectId);
       return rows
-        .filter((row) => !row.expires_at || Date.parse(row.expires_at) > nowSeconds * 1000)
+        .filter((row) => effectiveBearerExpiry(row) > nowSeconds * 1000)
         .map(projectBearer);
     },
     async revokeOwnerBearer(subjectId, publicId, nowSeconds): Promise<boolean> {
@@ -279,7 +321,7 @@ function createDatabaseOwnerSessionStore(): OwnerSessionStore {
         ? (await postgresQuery<OwnerBearerRow>(selectOwnerBearerSql(), [subjectId])).rows
         : getDb().prepare(selectOwnerBearerSql()).all<OwnerBearerRow>(subjectId);
       const token = rows.find(
-        (row) => (!row.expires_at || Date.parse(row.expires_at) > nowSeconds * 1000) && publicBearerId(row.token_id) === publicId
+        (row) => effectiveBearerExpiry(row) > nowSeconds * 1000 && publicBearerId(row.token_id) === publicId
       )?.token_id;
       if (!token) return false;
       if (isPostgresStorageBackend()) {

@@ -38,7 +38,9 @@ import {
  *
  * @returns {OwnerDeviceAuthStore}
  */
-export function createOwnerDeviceAuthStore(): unknown {
+export function createOwnerDeviceAuthStore({
+  requireConsoleOwnerSessionBinding = false,
+}: { requireConsoleOwnerSessionBinding?: boolean } = {}): unknown {
   return {
     /**
      * Approve an owner device-authorization and mint an owner token.
@@ -103,7 +105,7 @@ export function createOwnerDeviceAuthStore(): unknown {
      */
     // biome-ignore lint/suspicious/useAwait: The async signature is part of this caller-facing contract.
     async exchangeDeviceCode({ clientId, deviceCode }: { clientId: string; deviceCode: string }): Promise<unknown> {
-      return exchangeOwnerDeviceCode({ clientId, deviceCode });
+      return exchangeOwnerDeviceCode({ clientId, deviceCode, requireConsoleOwnerSessionBinding });
     },
 
     /**

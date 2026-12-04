@@ -26,7 +26,7 @@ import type { ReactNode } from "react";
 import { useAskNavItems } from "./ask-nav.tsx";
 import { useCommandPalette } from "./command-palette.tsx";
 import { LiveStatusStrip } from "./live-provider.tsx";
-import { OwnerAccountProvider, ShellAccountDrawerAction, ShellAccountFooter, ShellAccountHeader } from "./shell-account.tsx";
+import { OwnerAccountGate, OwnerAccountProvider, ShellAccountDrawerAction, ShellAccountFooter, ShellAccountHeader } from "./shell-account.tsx";
 
 interface RecordroomShellWithPaletteProps {
   build?: string;
@@ -48,7 +48,7 @@ export function RecordroomShellWithPalette({ build, children, showLiveStatus = t
       onJump={toggle}
     >
       {showLiveStatus ? <LiveStatusStrip /> : null}
-      {children}
+      <OwnerAccountGate onRetry={() => window.location.reload()}>{children}</OwnerAccountGate>
     </RecordroomShell>
   </OwnerAccountProvider>;
 }

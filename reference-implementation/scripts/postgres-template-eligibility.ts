@@ -41,8 +41,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/app-access.test.ts",
   "test/app-history.test.ts",
   "test/history-date-bounds.test.ts",
-  // The OAuth picker and consent flows use PostgreSQL as an ordinary fixture, not as the subject under test.
-  "test/hosted-mcp-oauth.test.ts",
+  // Reads seeded served events before and after the background index build; the build is not part of schema bootstrap.
+  "test/home-reads-combination-index.test.ts",
   "test/ref-app-history.test.ts",
   // Run-list pagination over seeded spine events; Postgres is a fixture, not the schema-bootstrap subject.
   "test/ref-spine-correlations-status-pagination.test.ts",
@@ -138,6 +138,7 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/local-device-coverage-state-commit-postgres.test.ts",
   "test/manual-upload-artifact-store-postgres.test.ts",
   "test/oauth-code-delivery-atomicity.test.ts",
+  "test/owner-auth.test.ts",
   "test/owner-connection-delete-orphans.test.ts",
   "test/owner-connection-revoke-credential-postgres.test.ts",
   "test/owner-device-approval-atomicity.test.ts",
@@ -156,6 +157,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/postgres-records-ingest-noop.test.ts",
   "test/postgres-records-version-floor.test.ts",
   "test/postgres-runtime-storage.test.ts",
+  // Requires the runner's untouched clone to observe the startServer skip and its mismatch fallbacks.
+  "test/postgres-template-startup-bootstrap.postgres.test.ts",
   "test/postgres-semantic-existing-keys-bounded.test.ts",
   "test/postgres-stream-summary-grant-visibility.test.ts",
   "test/postgres-test-database-guard.test.ts",
@@ -167,7 +170,6 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/reconcile-summary-evidence-failure-persistence-postgres.test.ts",
   "test/record-expand-instance-authorization.test.ts",
   // HTTP reads with owner auth off over seeded people; does not observe schema bootstrap.
-  "test/people-live-open.test.ts",
   "test/people-read-open-mode.test.ts",
   "test/people-provider-sign-in.test.ts",
   // Authorization and effects over seeded people; does not test schema bootstrap.
@@ -316,9 +318,9 @@ export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
   "test/records-instance-stream-id-keyset-index.test.ts",
   // Boots generated rename-collision stores on a from-scratch database per shape.
   "test/rename-collision-state-space.test.ts",
-  // Runs the retired-id rename and its ledger receipt on a from-scratch database.
   // Re-runs the bootstrap backfill over ownerless legacy rows on one- and two-person installs.
   "test/people-legacy-backfill-postgres.test.ts",
+  // Runs the retired-id rename and its ledger receipt on a from-scratch database.
   "test/retired-connector-id-migration-postgres.test.ts",
   "test/rs-opaque-cursors.test.ts",
   // Drops the actor_type column and re-runs the bootstrap migration.

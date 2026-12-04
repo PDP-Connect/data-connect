@@ -166,7 +166,8 @@ export default async function RecordsIndexPage({
     throw err;
   }
 
-  if (page.kind === "error") {
+  // "unreachable" is shown as "error" here: this page already showed that for any failed read.
+  if (page.kind !== "ok") {
     return (
       <RecordroomShellWithPalette host={host}>
         <SourcesPage error={params.error} message={params.message} purgeRetryId={params.purge_retry}>

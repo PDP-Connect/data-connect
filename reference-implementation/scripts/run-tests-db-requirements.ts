@@ -5,6 +5,7 @@
 // retain an outer database; this is not a filename/backend-name heuristic.
 const NO_DATABASE = new Set([
   "test/backup-table-inventory.test.ts",
+	"test/postgres-template-event-trigger-guard.test.ts",
   "scripts/run-tests-file-concurrency-cap.test.ts",
   "scripts/run-tests-resource-policy.test.ts",
 ]);

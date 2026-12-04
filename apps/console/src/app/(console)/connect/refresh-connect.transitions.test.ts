@@ -91,7 +91,7 @@ test("an approval completed outside the page between polls updates the waiting p
     await act(async () => { root.render(React.createElement(LiveProvider, { mintAction: async () => ({ eventsPath: "/events" }), children: React.createElement(RefreshConnect, { initial, appId: "other" }) })); await Promise.resolve(); });
     await act(async () => { t.mock.timers.tick(5000); await Promise.resolve(); });
     assert.ok(dom.window.document.body.textContent?.includes("Practice assistant can read 1 data source."));
-    assert.equal(dom.window.document.querySelector('a[href="/grants"]')?.textContent, "See it in Apps");
+    assert.equal(dom.window.document.querySelector('a[href="/apps"]')?.textContent, "See it in Apps");
     assert.equal(dom.window.document.querySelectorAll('li[data-state="done"]').length, 3);
     assert.ok(!dom.window.document.body.textContent?.includes("Waiting for Another app"));
   } finally {
@@ -150,7 +150,7 @@ test("approval and the first positive read update the open page without a refres
       await Promise.resolve();
     });
     assert.equal(
-      dom.window.document.querySelector('a[href="/grants/approvals/request-1"]')?.textContent,
+      dom.window.document.querySelector('a[href="/apps/approvals/request-1"]')?.textContent,
       "See what it wants to read"
     );
     await act(async () => {
@@ -281,7 +281,7 @@ test("review saves the request in the current address before navigation", async 
     link.addEventListener("click", (event) => event.preventDefault());
     await act(async () => { link.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true, cancelable: true })); });
     assert.equal(new URL(dom.window.location.href).searchParams.get("request"), "request-1");
-    assert.equal(link.getAttribute("href"), "/grants/approvals/request-1");
+    assert.equal(link.getAttribute("href"), "/apps/approvals/request-1");
   } finally { await act(async () => root.unmount()); dom.window.close(); }
 });
 
@@ -357,7 +357,7 @@ test("a waiting request refreshes its outcome after the existing status refresh"
 test("an approved outcome reads only grants on the app bound to its client id", async (t) => {
   const { RefreshConnect } = await component;
   const { LiveProvider } = await provider;
-  const { buildAppPractice } = await import("../grants/app-practice.ts");
+  const { buildAppPractice } = await import("../apps/app-practice.ts");
   const base = buildAppPractice("several").apps.find((app) => app.state === "reading");
   assert.ok(base);
   const apps = [

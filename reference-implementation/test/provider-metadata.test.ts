@@ -67,6 +67,39 @@ function requireCloseableServer(value: unknown, description: string): CloseableS
 
 type TestServer = Awaited<ReturnType<typeof startServer>>;
 
+// The grouped probes only make read requests. The discovery-index pair needs
+// its own fixed revision option, so it uses a separate server.
+let sharedReadOnlyMetadataServer: Promise<TestServer> | undefined;
+let sharedRevisionMetadataServer: Promise<TestServer> | undefined;
+
+function getSharedReadOnlyMetadataServer(): Promise<TestServer> {
+  sharedReadOnlyMetadataServer ??= startServer({
+    asPort: 0,
+    dbPath: ":memory:",
+    quiet: true,
+    rsPort: 0,
+  });
+  return sharedReadOnlyMetadataServer;
+}
+
+function getSharedRevisionMetadataServer(): Promise<TestServer> {
+  sharedRevisionMetadataServer ??= startServer({
+    asPort: 0,
+    dbPath: ":memory:",
+    quiet: true,
+    referenceRevision: "pdpp-reference@test+sentinel",
+    rsPort: 0,
+  });
+  return sharedRevisionMetadataServer;
+}
+
+test.after(async () => {
+  await Promise.all([
+    ...(sharedReadOnlyMetadataServer ? [sharedReadOnlyMetadataServer.then(closeServer)] : []),
+    ...(sharedRevisionMetadataServer ? [sharedRevisionMetadataServer.then(closeServer)] : []),
+  ]);
+});
+
 async function closeServer(server: TestServer): Promise<void> {
   // Force-close keep-alive connections to prevent hanging.
   // Clear fallback timers when close callbacks win so the harness does not
@@ -1638,133 +1671,95 @@ test("native startup rejects manifests whose storage_binding includes unsupporte
 });
 
 test("AS root exposes an unauthenticated discovery index pointing at the well-known endpoint", async () => {
-  const server = await startServer({
-    asPort: 0,
-    dbPath: ":memory:",
-    quiet: true,
-    referenceRevision: "pdpp-reference@test+sentinel",
-    rsPort: 0,
-  });
+  const server = await getSharedRevisionMetadataServer();
   const asUrl = `http://localhost:${server.asPort}`;
 
-  try {
-    const { resp, body } = await fetchJsonResponse(`${asUrl}/`);
-    assert.equal(resp.status, 200);
-    assert.equal(body.object, "pdpp_discovery_index");
-    assert.equal(body.role, "authorization_server");
-    assert.equal(body.links.well_known_authorization_server, "/.well-known/oauth-authorization-server");
-    assert.equal(body.reference_revision, "pdpp-reference@test+sentinel");
-    expectReferenceRevisionHeader(resp, "pdpp-reference@test+sentinel");
-    assert.equal(body.links.well_known, undefined);
-    assert.equal(body.links.schema, undefined);
-  } finally {
-    await closeServer(server);
-  }
+  const { resp, body } = await fetchJsonResponse(`${asUrl}/`);
+  assert.equal(resp.status, 200);
+  assert.equal(body.object, "pdpp_discovery_index");
+  assert.equal(body.role, "authorization_server");
+  assert.equal(body.links.well_known_authorization_server, "/.well-known/oauth-authorization-server");
+  assert.equal(body.reference_revision, "pdpp-reference@test+sentinel");
+  expectReferenceRevisionHeader(resp, "pdpp-reference@test+sentinel");
+  assert.equal(body.links.well_known, undefined);
+  assert.equal(body.links.schema, undefined);
 });
 
 test("RS root exposes an unauthenticated discovery index pointing at well-known, schema, and the core query base", async () => {
-  const server = await startServer({
-    asPort: 0,
-    dbPath: ":memory:",
-    quiet: true,
-    referenceRevision: "pdpp-reference@test+sentinel",
-    rsPort: 0,
-  });
+  const server = await getSharedRevisionMetadataServer();
   const rsUrl = `http://localhost:${server.rsPort}`;
 
-  try {
-    const { resp, body } = await fetchJsonResponse(`${rsUrl}/`);
-    assert.equal(resp.status, 200);
-    assert.equal(body.object, "pdpp_discovery_index");
-    assert.equal(body.role, "resource_server");
-    assert.equal(body.links.well_known, "/.well-known/oauth-protected-resource");
-    assert.equal(body.links.schema, "/v1/schema");
-    assert.equal(body.links.core_query_base, "/v1");
-    // The connector listing is a primary cold-start landing surface — owner
-    // tokens need a connector_id for polyfill reads, and exposing the link
-    // here closes the discovery loop without forcing a well-known round-trip.
-    assert.equal(body.links.connectors, "/v1/connectors");
-    assert.equal(body.reference_revision, "pdpp-reference@test+sentinel");
-    expectReferenceRevisionHeader(resp, "pdpp-reference@test+sentinel");
-  } finally {
-    await closeServer(server);
-  }
+  const { resp, body } = await fetchJsonResponse(`${rsUrl}/`);
+  assert.equal(resp.status, 200);
+  assert.equal(body.object, "pdpp_discovery_index");
+  assert.equal(body.role, "resource_server");
+  assert.equal(body.links.well_known, "/.well-known/oauth-protected-resource");
+  assert.equal(body.links.schema, "/v1/schema");
+  assert.equal(body.links.core_query_base, "/v1");
+  // The connector listing is a primary cold-start landing surface — owner
+  // tokens need a connector_id for polyfill reads, and exposing the link
+  // here closes the discovery loop without forcing a well-known round-trip.
+  assert.equal(body.links.connectors, "/v1/connectors");
+  assert.equal(body.reference_revision, "pdpp-reference@test+sentinel");
+  expectReferenceRevisionHeader(resp, "pdpp-reference@test+sentinel");
 });
 
 test("discovery index does not require authentication", async () => {
-  const server = await startServer({
-    asPort: 0,
-    dbPath: ":memory:",
-    quiet: true,
-    rsPort: 0,
-  });
+  const server = await getSharedReadOnlyMetadataServer();
   const rsUrl = `http://localhost:${server.rsPort}`;
 
-  try {
-    // Calling with a deliberately bogus token should still succeed since the
-    // route is unauthenticated and routes registered before the requireToken
-    // middleware. The body shape must still be a discovery index.
-    const { resp, body } = await fetchJsonResponse(`${rsUrl}/`, {
-      headers: { authorization: "Bearer not-a-real-token" },
-    });
-    assert.equal(resp.status, 200);
-    assert.equal(body.object, "pdpp_discovery_index");
-  } finally {
-    await closeServer(server);
-  }
+  // Calling with a deliberately bogus token should still succeed since the
+  // route is unauthenticated and routes registered before the requireToken
+  // middleware. The body shape must still be a discovery index.
+  const { resp, body } = await fetchJsonResponse(`${rsUrl}/`, {
+    headers: { authorization: "Bearer not-a-real-token" },
+  });
+  assert.equal(resp.status, 200);
+  assert.equal(body.object, "pdpp_discovery_index");
 });
 
 test("RS 401 responses advertise protected-resource metadata in header and body", async () => {
-  const server = await startServer({
-    asPort: 0,
-    dbPath: ":memory:",
-    quiet: true,
-    rsPort: 0,
-  });
+  const server = await getSharedReadOnlyMetadataServer();
   const rsUrl = `http://localhost:${server.rsPort}`;
   const metadataUrl = `${rsUrl}/.well-known/oauth-protected-resource`;
   const expectedChallenge = `Bearer resource_metadata="${metadataUrl}"`;
 
-  try {
-    const missingResp = await fetch(`${rsUrl}/v1/schema`);
-    const missingBody = (await missingResp.json()) as JsonObject;
-    assert.equal(missingResp.status, 401);
-    assert.equal(missingResp.headers.get("www-authenticate"), expectedChallenge);
-    assert.equal(missingBody.error.code, "authentication_error");
-    assert.equal(missingBody.error.resource_metadata, metadataUrl);
-    // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
-    assert.match(missingBody.error.next_step, /pdpp_agent_discovery\.cli/);
-    // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
-    assert.doesNotMatch(missingBody.error.next_step, /npx -y @pdpp\/cli connect/);
+  const missingResp = await fetch(`${rsUrl}/v1/schema`);
+  const missingBody = (await missingResp.json()) as JsonObject;
+  assert.equal(missingResp.status, 401);
+  assert.equal(missingResp.headers.get("www-authenticate"), expectedChallenge);
+  assert.equal(missingBody.error.code, "authentication_error");
+  assert.equal(missingBody.error.resource_metadata, metadataUrl);
+  // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
+  assert.match(missingBody.error.next_step, /pdpp_agent_discovery\.cli/);
+  // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
+  assert.doesNotMatch(missingBody.error.next_step, /npx -y @pdpp\/cli connect/);
 
-    const invalidResp = await fetch(`${rsUrl}/v1/schema`, {
-      headers: { authorization: "Bearer not-a-real-token" },
-    });
-    const invalidBody = (await invalidResp.json()) as JsonObject;
-    assert.equal(invalidResp.status, 401);
-    // spec-core §8 "Protected resource metadata": a presented-and-rejected
-    // token MUST carry error="invalid_token"; an absent token MUST NOT.
-    assert.equal(invalidResp.headers.get("www-authenticate"), `${expectedChallenge}, error="invalid_token"`);
-    assert.equal(invalidBody.error.resource_metadata, metadataUrl);
-    // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
-    assert.match(invalidBody.error.next_step, /pdpp_agent_discovery\.cli/);
-    // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
-    assert.doesNotMatch(invalidBody.error.next_step, /npx -y @pdpp\/cli connect/);
+  const invalidResp = await fetch(`${rsUrl}/v1/schema`, {
+    headers: { authorization: "Bearer not-a-real-token" },
+  });
+  const invalidBody = (await invalidResp.json()) as JsonObject;
+  assert.equal(invalidResp.status, 401);
+  // spec-core §8 "Protected resource metadata": a presented-and-rejected
+  // token MUST carry error="invalid_token"; an absent token MUST NOT.
+  assert.equal(invalidResp.headers.get("www-authenticate"), `${expectedChallenge}, error="invalid_token"`);
+  assert.equal(invalidBody.error.resource_metadata, metadataUrl);
+  // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
+  assert.match(invalidBody.error.next_step, /pdpp_agent_discovery\.cli/);
+  // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
+  assert.doesNotMatch(invalidBody.error.next_step, /npx -y @pdpp\/cli connect/);
 
-    // The same challenge applies on a stream-scoped records-list route.
-    const invalidListResp = await fetch(`${rsUrl}/v1/streams/top_artists/records?limit=1`, {
-      headers: { authorization: "Bearer not-a-real-token" },
-    });
-    const invalidListBody = (await invalidListResp.json()) as JsonObject;
-    assert.equal(invalidListResp.status, 401);
-    assert.equal(invalidListResp.headers.get("www-authenticate"), `${expectedChallenge}, error="invalid_token"`);
-    // The code may be a PDPP extension (spec-core §8 Errors: unknown codes are
-    // opaque); the type stays authentication_error.
-    assert.equal(invalidListBody.error.type, "authentication_error");
-    assert.equal(Object.hasOwn(invalidListBody, "data"), false);
-  } finally {
-    await closeServer(server);
-  }
+  // The same challenge applies on a stream-scoped records-list route.
+  const invalidListResp = await fetch(`${rsUrl}/v1/streams/top_artists/records?limit=1`, {
+    headers: { authorization: "Bearer not-a-real-token" },
+  });
+  const invalidListBody = (await invalidListResp.json()) as JsonObject;
+  assert.equal(invalidListResp.status, 401);
+  assert.equal(invalidListResp.headers.get("www-authenticate"), `${expectedChallenge}, error="invalid_token"`);
+  // The code may be a PDPP extension (spec-core §8 Errors: unknown codes are
+  // opaque); the type stays authentication_error.
+  assert.equal(invalidListBody.error.type, "authentication_error");
+  assert.equal(Object.hasOwn(invalidListBody, "data"), false);
 });
 
 test("RS 401 metadata challenge uses configured public resource origin", async () => {
@@ -1850,44 +1845,35 @@ test("RS 401 metadata challenge omits untrusted public host-derived origin", asy
 });
 
 test("protected-resource metadata names canonical first-call shapes via pdpp_discovery_hints", async () => {
-  const server = await startServer({
-    asPort: 0,
-    dbPath: ":memory:",
-    quiet: true,
-    rsPort: 0,
-  });
+  const server = await getSharedReadOnlyMetadataServer();
   const rsUrl = `http://localhost:${server.rsPort}`;
 
-  try {
-    const protectedResource = await fetchJson(`${rsUrl}/.well-known/oauth-protected-resource`);
-    assert.equal(protectedResource.status, 200);
-    const hints = protectedResource.body.pdpp_discovery_hints;
-    assert.ok(hints, "pdpp_discovery_hints should be present");
-    assert.equal(hints.schema_endpoint, "/v1/schema");
-    assert.equal(hints.query_base, "/v1");
-    assert.equal(hints.aggregate.endpoint_template, "/v1/streams/{stream}/aggregate");
-    assert.equal(hints.changes_since_bootstrap, "beginning");
-    assert.equal(hints.blob_indirection, "data.blob_ref.fetch_url");
-    // Connector and stream metadata locations a cold caller would otherwise
-    // have to guess. /v1/connectors is the canonical connector listing;
-    // /v1/streams/{stream} returns per-stream metadata and schema.
-    assert.equal(hints.connectors_endpoint, "/v1/connectors");
-    assert.equal(hints.streams_endpoint_template, "/v1/streams/{stream}");
-    // Default reference startup is polyfill-mode (no native manifest), so
-    // owner-token reads must use source.kind = "connector". The hint surfaces that
-    // requirement without making the caller hit a route and parse a 400.
-    assert.equal(hints.owner_polyfill_requires_source_kind_connector, true);
+  const protectedResource = await fetchJson(`${rsUrl}/.well-known/oauth-protected-resource`);
+  assert.equal(protectedResource.status, 200);
+  const hints = protectedResource.body.pdpp_discovery_hints;
+  assert.ok(hints, "pdpp_discovery_hints should be present");
+  assert.equal(hints.schema_endpoint, "/v1/schema");
+  assert.equal(hints.query_base, "/v1");
+  assert.equal(hints.aggregate.endpoint_template, "/v1/streams/{stream}/aggregate");
+  assert.equal(hints.changes_since_bootstrap, "beginning");
+  assert.equal(hints.blob_indirection, "data.blob_ref.fetch_url");
+  // Connector and stream metadata locations a cold caller would otherwise
+  // have to guess. /v1/connectors is the canonical connector listing;
+  // /v1/streams/{stream} returns per-stream metadata and schema.
+  assert.equal(hints.connectors_endpoint, "/v1/connectors");
+  assert.equal(hints.streams_endpoint_template, "/v1/streams/{stream}");
+  // Default reference startup is polyfill-mode (no native manifest), so
+  // owner-token reads must use source.kind = "connector". The hint surfaces that
+  // requirement without making the caller hit a route and parse a 400.
+  assert.equal(hints.owner_polyfill_requires_source_kind_connector, true);
 
-    // Lexical retrieval is advertised by default; the search hints should
-    // mirror the canonical streams[] scope and the v1 single-stream filter
-    // constraint.
-    assert.ok(hints.search, "search hints should be present when lexical retrieval is advertised");
-    assert.equal(hints.search.endpoint, "/v1/search");
-    assert.equal(hints.search.scope_param, "streams[]");
-    assert.equal(hints.search.filter_requires_single_stream, true);
-  } finally {
-    await closeServer(server);
-  }
+  // Lexical retrieval is advertised by default; the search hints should
+  // mirror the canonical streams[] scope and the v1 single-stream filter
+  // constraint.
+  assert.ok(hints.search, "search hints should be present when lexical retrieval is advertised");
+  assert.equal(hints.search.endpoint, "/v1/search");
+  assert.equal(hints.search.scope_param, "streams[]");
+  assert.equal(hints.search.filter_requires_single_stream, true);
 });
 
 test("pdpp_discovery_hints omits owner_polyfill_requires_source_kind_connector when a native manifest is configured", async () => {
@@ -1988,59 +1974,41 @@ test("HEAD on /v1 RS endpoints mirrors GET status (RFC 7231 §4.3.2)", async () 
   // 404 while `GET /v1/streams` returned 401. Per RFC 7231 §4.3.2 HEAD must
   // behave like GET minus the message body — the status code (and crucially
   // the auth-gate behavior) must agree.
-  const server = await startServer({
-    asPort: 0,
-    dbPath: ":memory:",
-    quiet: true,
-    rsPort: 0,
-  });
+  const server = await getSharedReadOnlyMetadataServer();
   const rsUrl = `http://localhost:${server.rsPort}`;
 
-  try {
-    const probes = ["/v1/streams", "/v1/schema", "/v1/search", "/v1/search/hybrid"];
-    for (const path of probes) {
-      // biome-ignore lint/performance/noAwaitInLoops: localized test assertion preserves its explicit contract.
-      const getResp = await fetch(`${rsUrl}${path}`);
-      const headResp = await fetch(`${rsUrl}${path}`, { method: "HEAD" });
-      assert.equal(
-        headResp.status,
-        getResp.status,
-        `HEAD ${path} status ${headResp.status} must match GET status ${getResp.status}`
-      );
-      // HEAD body must be empty per RFC 7231.
-      const headBody = await headResp.text();
-      assert.equal(headBody, "", `HEAD ${path} body must be empty`);
-    }
-  } finally {
-    await closeServer(server);
+  const probes = ["/v1/streams", "/v1/schema", "/v1/search", "/v1/search/hybrid"];
+  for (const path of probes) {
+    // biome-ignore lint/performance/noAwaitInLoops: localized test assertion preserves its explicit contract.
+    const getResp = await fetch(`${rsUrl}${path}`);
+    const headResp = await fetch(`${rsUrl}${path}`, { method: "HEAD" });
+    assert.equal(
+      headResp.status,
+      getResp.status,
+      `HEAD ${path} status ${headResp.status} must match GET status ${getResp.status}`
+    );
+    // HEAD body must be empty per RFC 7231.
+    const headBody = await headResp.text();
+    assert.equal(headBody, "", `HEAD ${path} body must be empty`);
   }
 });
 
 test("HEAD on RS metadata endpoints mirrors GET status", async () => {
-  const server = await startServer({
-    asPort: 0,
-    dbPath: ":memory:",
-    quiet: true,
-    rsPort: 0,
-  });
+  const server = await getSharedReadOnlyMetadataServer();
   const rsUrl = `http://localhost:${server.rsPort}`;
   const asUrl = `http://localhost:${server.asPort}`;
 
-  try {
-    for (const url of [
-      `${rsUrl}/.well-known/oauth-protected-resource`,
-      `${asUrl}/.well-known/oauth-authorization-server`,
-      `${rsUrl}/`,
-      `${asUrl}/`,
-    ]) {
-      // biome-ignore lint/performance/noAwaitInLoops: localized test assertion preserves its explicit contract.
-      const getResp = await fetch(url);
-      const headResp = await fetch(url, { method: "HEAD" });
-      assert.equal(headResp.status, getResp.status, `HEAD ${url} status mismatch`);
-      assert.equal(await headResp.text(), "", `HEAD ${url} body must be empty`);
-    }
-  } finally {
-    await closeServer(server);
+  for (const url of [
+    `${rsUrl}/.well-known/oauth-protected-resource`,
+    `${asUrl}/.well-known/oauth-authorization-server`,
+    `${rsUrl}/`,
+    `${asUrl}/`,
+  ]) {
+    // biome-ignore lint/performance/noAwaitInLoops: localized test assertion preserves its explicit contract.
+    const getResp = await fetch(url);
+    const headResp = await fetch(url, { method: "HEAD" });
+    assert.equal(headResp.status, getResp.status, `HEAD ${url} status mismatch`);
+    assert.equal(await headResp.text(), "", `HEAD ${url} body must be empty`);
   }
 });
 

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -232,8 +233,13 @@ export function withTotal(files: MassObject): MassWithTotal {
   return { files: sorted, total };
 }
 
+// The package's own bin directory first (pnpm layout), then the one npm workspaces hoist to: this package's parent
+// repository root and, for the vendored workspaces, the directory two levels up.
 export function resolveBiomeBinaryPath(rootDir: string = PROJECT_ROOT): string {
-  return path.join(rootDir, "node_modules", ".bin", "biome");
+  const own = path.join(rootDir, "node_modules", ".bin", "biome");
+  if (existsSync(own)) return own;
+  const hoisted = path.join(rootDir, "..", "node_modules", ".bin", "biome");
+  return existsSync(hoisted) ? hoisted : own;
 }
 
 export async function readPinnedBiomeVersion(rootDir: string = PROJECT_ROOT): Promise<string> {

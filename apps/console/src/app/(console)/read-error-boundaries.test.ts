@@ -7,7 +7,7 @@ import { JSDOM } from "jsdom";
 import * as React from "react";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
-import AuditError from "./audit/error.tsx";
+import AuditError from "./activity/error.tsx";
 import { CommandPaletteProvider } from "./components/command-palette.tsx";
 import { createReadErrorBoundary } from "./components/read-error-boundary.tsx";
 import DeploymentError from "./deployment/error.tsx";
