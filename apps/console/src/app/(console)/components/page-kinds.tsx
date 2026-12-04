@@ -81,6 +81,15 @@ function Trail({ items }: { items: readonly Crumb[] }) {
   );
 }
 
+export function TechnicalDisclosure({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <details className="rr-g-technical">
+      <summary>{label}</summary>
+      {children}
+    </details>
+  );
+}
+
 function PageFrame({ kind, title, trail, mark, intro, state, action, submit, stickySubmit, submitPinned = true, technical, technicalFold, id, wide, fill, rows, children }: FrameProps) {
   const hasBody = Boolean(children || rows?.length);
   const content = (
@@ -103,12 +112,7 @@ function PageFrame({ kind, title, trail, mark, intro, state, action, submit, sti
   const foot = technical || technicalFold ? (
     <footer className="rr-g-page__foot">
       {technical ? <TechnicalDetailsLink href={technical} /> : null}
-      {technicalFold ? (
-        <details className="rr-g-technical">
-          <summary>Technical details</summary>
-          {technicalFold}
-        </details>
-      ) : null}
+      {technicalFold ? <TechnicalDisclosure label="Technical details">{technicalFold}</TechnicalDisclosure> : null}
     </footer>
   ) : null;
   const bar = Boolean(stickySubmit && submit);

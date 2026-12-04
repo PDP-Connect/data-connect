@@ -203,7 +203,7 @@ test("owner-wire: active local-device outbox renders Syncing without owner actio
   assert.equal(verdict.pill.tone, "green");
   assert.equal(verdict.pill.label, "Syncing");
   assert.equal(verdict.channel, "calm");
-  assert.equal(verdict.forward_statement, "The local collector is uploading saved records.");
+  assert.equal(verdict.forward_statement, "DataConnect on that computer is uploading saved records.");
   assert.equal(verdict.required_actions.length, 0);
 });
 

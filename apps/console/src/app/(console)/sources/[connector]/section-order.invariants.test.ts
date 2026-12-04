@@ -42,7 +42,7 @@ async function renderOrder(): Promise<SectionOffsets> {
     details: src.lastIndexOf("</ThingPage>"),
     diagnostics: src.indexOf("<ConnectionDiagnostics"),
     runs: src.indexOf("<RecentRunsSection"),
-    whatIsHere: src.indexOf('label="What is here"'),
+    whatIsHere: src.indexOf("<SourceRecords"),
   };
 }
 
