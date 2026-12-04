@@ -746,7 +746,7 @@ export interface RefConnectorSummary {
   last_run: RefConnectorRunSummary | null;
   last_successful_run: RefConnectorRunSummary | null;
   scheduled_failure_streak?: number | null;
-  /** When the current failure streak began (the first failed scheduled run after the last success); absent or null when unknown. */
+  /** `started_at` of the first failed scheduled run after the last scheduled success, sent only when the newest settled run is that streak's own last failure. `null`: the streak is not behind the current state (a later manual run). Absent: a reference that does not report it. */
   scheduled_failure_streak_since?: string | null;
   /**
    * Per-instance durable progress for local-device connectors. Absent on

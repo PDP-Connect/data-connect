@@ -2667,6 +2667,29 @@ test("source summaries project the scheduler failure streak", withTmpDb(async ()
 }));
 
 
+test("a failure streak dates the need only while it is the streak behind it", withTmpDb(async () => {
+  seedConnector();
+  await seedInstances({ sourceKind: "account" });
+  const insert = getDb().prepare("INSERT INTO run_history (connector_instance_id, connector_id, run_id, source_json, status, started_at, completed_at, scheduler_managed) VALUES (?, ?, ?, '{}', ?, ?, ?, ?)");
+  const run = (id: string, status: string, at: string, scheduled: number) => insert.run(WORK_INSTANCE_ID, CONNECTOR_ID, id, status, at, at, scheduled);
+  const since = async () => (await listConnectorSummaries()).find(row => row.connection_id === WORK_INSTANCE_ID)?.scheduled_failure_streak_since;
+  // An old scheduled failure streak, newest settled run: the streak's own last failure.
+  run("scheduled-1", "failed", "2026-05-20T12:00:00.000Z", 1);
+  run("scheduled-2", "failed", "2026-05-20T13:00:00.000Z", 1);
+  assert.equal(await since(), "2026-05-20T12:00:00.000Z");
+  // A newer manual run that succeeds ends the need; the scheduled streak behind it is not what the source shows now.
+  run("manual-ok", "succeeded", "2026-06-01T12:00:00.000Z", 0);
+  assert.equal(await since(), null);
+  // A separate manual failure today is its own need: the old streak must not date it.
+  run("manual-fail", "failed", "2026-06-10T12:00:00.000Z", 0);
+  const work = (await listConnectorSummaries()).find(row => row.connection_id === WORK_INSTANCE_ID);
+  assert.equal(work?.scheduled_failure_streak, 2, "the count still says what the scheduled history holds");
+  assert.equal(work?.scheduled_failure_streak_since, null, "but it is not the streak behind the failure shown");
+  // A later scheduled failure starts a streak that is behind the state again: dated by its own first failure.
+  run("scheduled-3", "failed", "2026-06-11T12:00:00.000Z", 1);
+  assert.equal(await since(), "2026-05-20T12:00:00.000Z", "scheduled failures after the last scheduled success are one streak");
+}));
+
 test("unknown failure source work follows scheduled checks", () => {
   const run = { status: "failed", failure_reason: "unclassified_failure" } as ConnectorRunSummary;
   const schedule = { enabled: true, effective_mode: "automatic", next_due_at: "2026-11-24T13:00:00Z" };

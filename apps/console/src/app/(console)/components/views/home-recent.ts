@@ -22,20 +22,23 @@ function time(value: string | null | undefined): number | null {
  * The instant a data source started needing the person, or null when no stored fact says.
  *
  * - A step to finish (`waiting`): the run that asked for it, `last_run.started_at`.
- * - A failure with a scheduled streak: the reference says when the streak began, the `started_at` of the
- *   first failed scheduled run after the last success (`scheduled_failure_streak_since`). A source that sat
- *   idle for a month and then failed twice today began needing the person today.
- * - Two or more failures in a row from a reference that does not say when the streak began: unknown (null),
- *   because the latest failure only moves with every retry and the last success may be a month before the
- *   first failure. An unknown date is shown, never folded.
- * - Any other failure (not a scheduled streak, or one failure): the failed run's end, `owner_state.evidence_as_of`
- *   else `last_run`; it is the first and only one.
+ * - A failure behind a scheduled streak: the reference says when the streak began, the `started_at` of the
+ *   first failed scheduled run after the last success (`scheduled_failure_streak_since`), and sends it only
+ *   when the newest settled run is that streak's own last failure. A source that sat idle for a month and
+ *   then failed twice today began needing the person today.
+ * - The reference sent `null`: the streak is not behind the current state (a later manual run succeeded or
+ *   failed on its own). The current run is authoritative: the end of the newest settled run
+ *   (`owner_state.evidence_as_of`, else `last_run`).
+ * - Two or more failures from a reference that does not report the field at all: unknown (null). The latest
+ *   failure only moves with every retry and the last success may be a month before the first failure. An
+ *   unknown date is shown, never folded.
+ * - Any other failure (one failure, no streak): the failed run's end, as above.
  */
 export function needingSince(source: RefConnectorSummary, kind: NeedKind): string | null {
   const run = source.last_run;
   if (kind === "waiting") return run?.started_at ?? source.owner_state?.evidence_as_of ?? null;
   if (time(source.scheduled_failure_streak_since) !== null) return source.scheduled_failure_streak_since ?? null;
-  if ((source.scheduled_failure_streak ?? 0) >= 2) return null;
+  if (source.scheduled_failure_streak_since === undefined && (source.scheduled_failure_streak ?? 0) >= 2) return null;
   return source.owner_state?.evidence_as_of ?? run?.last_at ?? run?.finished_at ?? run?.started_at ?? null;
 }
 

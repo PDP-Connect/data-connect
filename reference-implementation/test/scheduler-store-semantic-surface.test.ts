@@ -834,11 +834,12 @@ test("scheduled failure streak ignores manual runs and resets on scheduled succe
     // A source idle for a month after its last success, then two failures today: the streak began today, not a month ago.
     insert.run("idle", SEMANTIC_CONNECTOR, "idle-0", "succeeded", "2026-10-24T12:00:00.000Z", "2026-10-24T12:00:00.000Z", 1);
     add("idle", 1, "failed"); add("idle", 2, "failed");
-    const rows = await (store as SchedulerStore & { listScheduledFailureStreaks(ids: string[]): Promise<Array<{ connectionId: string; failures: number; since: string | null }>> }).listScheduledFailureStreaks(["reset", "three", "manual", "idle"]);
+    const rows = await (store as SchedulerStore & { listScheduledFailureStreaks(ids: string[]): Promise<Array<{ connectionId: string; failures: number; since: string | null; latestRunId: string | null }>> }).listScheduledFailureStreaks(["reset", "three", "manual", "idle"]);
     assert.deepEqual(Object.fromEntries(rows.map(row => [row.connectionId, row.failures])), { reset: 1, three: 3, manual: 2, idle: 2 });
     assert.deepEqual(Object.fromEntries(rows.map(row => [row.connectionId, row.since])), {
       reset: "2026-11-24T12:00:04.000Z", three: "2026-11-24T12:00:01.000Z", manual: "2026-11-24T12:00:01.000Z", idle: "2026-11-24T12:00:01.000Z",
     });
+    assert.deepEqual(Object.fromEntries(rows.map(row => [row.connectionId, row.latestRunId])), { reset: "reset-4", three: "three-3", manual: "manual-4", idle: "idle-2" }, "the run each streak ends at");
   });
 });
 
@@ -864,6 +865,7 @@ test("PostgreSQL scheduled failure streak ignores manual runs and resets on succ
     assert.deepEqual(Object.fromEntries(rows.map(row => [row.connectionId, row.since])), {
       cin_streak_reset: "2026-11-24T12:00:04.000Z", cin_streak_three: "2026-11-24T12:00:01.000Z", cin_streak_manual: "2026-11-24T12:00:01.000Z", cin_streak_idle: "2026-11-24T12:00:01.000Z",
     });
+    assert.deepEqual(Object.fromEntries(rows.map(row => [row.connectionId, row.latestRunId])), { cin_streak_reset: "cin_streak_reset-4", cin_streak_three: "cin_streak_three-3", cin_streak_manual: "cin_streak_manual-4", cin_streak_idle: "cin_streak_idle-2" });
   } finally {
     await postgresQuery("DELETE FROM run_history WHERE connector_instance_id = ANY($1::text[])", [ids]);
     await closePostgresStorage();
