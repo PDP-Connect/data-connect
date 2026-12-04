@@ -120,6 +120,7 @@ const server = await startServer({
   dbPath: ":memory:",
   quiet: true,
   rsPort: 0,
+  testEffects: { retrievalStartupBackfill: true },
   semanticRetrievalBackend: backend,
   startClientEventDeliveryWorker: false,
 });
