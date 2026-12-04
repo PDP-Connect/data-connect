@@ -13,7 +13,7 @@ const CAPABILITY_LABELS: Readonly<Record<string, string>> = Object.freeze({
   "installer.execute": "Can run installers",
   "privilege.elevate": "Can ask for administrator rights",
   "runtime.attached": "Connected to a running host",
-  "runtime.durable": "Keeps running after a restart",
+  "runtime.durable": "Saved route records remain after a restart",
   "secrets.backend": "Has a safe place to keep secrets",
 });
 

@@ -1597,7 +1597,12 @@ export function RemoteAccessSetting({
             {Object.entries(item.availability).map(([kind, available]) => (
               <p key={kind}>
                 <ValueReading value={kind} />: <ValueReading value={available.state} />
-                {available.reason ? ` — $<ValueReading value={available.reason} />` : ""}
+                {available.reason ? (
+                  <>
+                    {" — "}
+                    <ValueReading value={available.reason} />
+                  </>
+                ) : null}
               </p>
             ))}
             {item.prerequisites.map((prerequisite) => (

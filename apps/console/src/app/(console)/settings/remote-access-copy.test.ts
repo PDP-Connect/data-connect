@@ -1035,3 +1035,32 @@ test("an unknown value reads as the neutral sentence with its code labelled", as
     assert.doesNotMatch(text, /Observed binding|Local confinement/);
   }, true);
 });
+test("provider availability reasons render through the ValueReading component", () => {
+  const code = readFileSync(new URL("remote-access-setting.tsx", dir), "utf8");
+  const source = ts.createSourceFile(
+    "remote-access-setting.tsx",
+    code,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TSX
+  );
+  let found = false;
+  function visit(node: ts.Node) {
+    if (ts.isJsxSelfClosingElement(node) && node.tagName.getText(source) === "ValueReading") {
+      for (const attribute of node.attributes.properties) {
+        if (!ts.isJsxAttribute(attribute) || attribute.name.getText(source) !== "value") continue;
+        const initializer = attribute.initializer;
+        if (
+          initializer &&
+          ts.isJsxExpression(initializer) &&
+          initializer.expression?.getText(source) === "available.reason"
+        ) {
+          found = true;
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+  assert.ok(found, "the availability reason must be a real ValueReading JSX element");
+});

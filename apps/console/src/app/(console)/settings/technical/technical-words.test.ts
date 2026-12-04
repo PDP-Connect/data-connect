@@ -21,5 +21,6 @@ test("the password reads one way on every page", () => {
 
 test("a known host capability reads as a sentence; an unknown id has no label, so the page prints the code", () => {
   assert.equal(technicalCapabilityLabel("installer.execute"), "Can run installers");
+  assert.equal(technicalCapabilityLabel("runtime.durable"), "Saved route records remain after a restart");
   assert.equal(technicalCapabilityLabel("something.new"), null);
 });
