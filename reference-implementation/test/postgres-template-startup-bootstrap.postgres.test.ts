@@ -239,43 +239,68 @@ test("startServer verifies each template clone before skipping PostgreSQL bootst
 		}
 	});
 
-	// PostgreSQL superusers can turn off every event trigger for one session.
-	// The startup marker cannot observe DDL done in that session, so the guard
-	// test forbids this setting in every other test and source file.
+	// PostgreSQL 17+ lets a superuser turn off every event trigger for one
+	// session. PostgreSQL 16 has no such setting, so assert that the bypass is
+	// unavailable there. The repository guard still rejects this setting in
+	// every other test and source file on every server version.
 	await withFreshTemplateClone(async (databaseUrl) => {
 		const client = new pg.Client({ connectionString: databaseUrl });
+		let hasEventTriggerSetting = false;
 		await client.connect();
 		try {
-			await client.query("SET event_triggers = off");
-			await client.query(
-				"CREATE TABLE public.pdpp_template_schema_probe_with_triggers_off (value INTEGER)",
+			const version = await client.query<{
+				hasEventTriggerSetting: boolean;
+				majorVersion: number;
+			}>(
+				`SELECT current_setting('server_version_num')::integer / 10000 AS "majorVersion",
+					EXISTS (SELECT 1 FROM pg_settings WHERE name = $1) AS "hasEventTriggerSetting"`,
+				["event_triggers"],
 			);
-			await client.query("SET event_triggers = on");
-			const marker = await client.query(
-				`SELECT generation::text FROM ${POSTGRES_TEST_TEMPLATE_SCHEMA_GENERATION_TABLE} WHERE singleton = true`,
+			const server = version.rows[0];
+			assert.ok(
+				server,
+				"PostgreSQL reports its version and available settings",
 			);
+			hasEventTriggerSetting = server.hasEventTriggerSetting;
 			assert.equal(
-				marker.rows[0]?.generation,
-				"0",
-				"DDL done while PostgreSQL event triggers are off cannot update the schema-generation marker",
+				hasEventTriggerSetting,
+				server.majorVersion >= 17,
+				"event_triggers is available from PostgreSQL 17; older servers cannot use this session-level bypass",
 			);
+			if (hasEventTriggerSetting) {
+				await client.query("SET event_triggers = off");
+				await client.query(
+					"CREATE TABLE public.pdpp_template_schema_probe_with_triggers_off (value INTEGER)",
+				);
+				await client.query("SET event_triggers = on");
+				const marker = await client.query(
+					`SELECT generation::text FROM ${POSTGRES_TEST_TEMPLATE_SCHEMA_GENERATION_TABLE} WHERE singleton = true`,
+				);
+				assert.equal(
+					marker.rows[0]?.generation,
+					"0",
+					"DDL done while PostgreSQL event triggers are off cannot update the schema-generation marker",
+				);
+			}
 		} finally {
 			await client.end();
 		}
 
-		const changedWithTriggersOff = await startWithMarkers({ databaseUrl });
-		try {
-			assert.ok(
-				hasSkippedBootstrap(changedWithTriggersOff.messages),
-				"this characterization shows why the repository guard forbids disabling event triggers in other tests",
-			);
-			assert.equal(
-				hasFullBootstrap(changedWithTriggersOff.messages),
-				false,
-				"the event-trigger setting is the case the repository guard excludes",
-			);
-		} finally {
-			await stop(changedWithTriggersOff.server);
+		if (hasEventTriggerSetting) {
+			const changedWithTriggersOff = await startWithMarkers({ databaseUrl });
+			try {
+				assert.ok(
+					hasSkippedBootstrap(changedWithTriggersOff.messages),
+					"this characterization shows why the repository guard forbids disabling event triggers in other tests",
+				);
+				assert.equal(
+					hasFullBootstrap(changedWithTriggersOff.messages),
+					false,
+					"the event-trigger setting is the case the repository guard excludes",
+				);
+			} finally {
+				await stop(changedWithTriggersOff.server);
+			}
 		}
 	});
 
