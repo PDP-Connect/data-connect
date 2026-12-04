@@ -39,8 +39,8 @@ const TRACE_KIND_LABELS: Record<string, string> = {
   "query.rejected": "Data read rejected",
   "request.rejected": "Request rejected",
   "request.submitted": "App connection",
-  "token.issued": "Session started",
-  "token.revoked": "Session ended",
+  "token.issued": "Credential issued",
+  "token.revoked": "Credential revoked",
 };
 
 

@@ -19,6 +19,8 @@ test("known kinds map to a short human label", () => {
   assert.equal(traceKindLabel(["request.submitted"]), "App connection");
   assert.equal(traceKindLabel(["pdpp.subscription.verify"]), "Device login");
   assert.equal(traceKindLabel(["grant.issued"]), "Access granted");
+  assert.equal(traceKindLabel(["token.issued"]), "Credential issued");
+  assert.equal(traceKindLabel(["token.revoked"]), "Credential revoked");
 });
 
 test("only the first kind on a trace determines the label", () => {

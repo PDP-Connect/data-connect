@@ -57,6 +57,27 @@ test("a device entry names the device", () => {
   );
 });
 
+test("a token Activity row names credential issuance and revocation, not a session", () => {
+  const issued = traceEntryTitle({
+    actor_type: "authorization_server",
+    client_id: "client-1",
+    event_type: "token.issued",
+  });
+  assert.deepEqual(issued, {
+    actor: "An app",
+    kind: "Credential issued",
+    title: "An app: credential issued",
+  });
+  assert.equal(
+    traceEntryTitle({
+      actor_type: "authorization_server",
+      client_id: "client-1",
+      event_type: "token.revoked",
+    }).title,
+    "An app: credential revoked"
+  );
+});
+
 test("RAISE-RULES 2: with no actor the title says what happened and never reads 'Activity read your data'", () => {
   const read = traceEntryTitle({ actor_type: "runtime", client_id: null, event_type: "disclosure.served" });
   assert.equal(read.actor, null);
