@@ -114,9 +114,22 @@ export function parseShardLog(log: string, lane: string): Totals {
   return result;
 }
 
+export function sumLaneTotals(lanes: Totals[]): Totals {
+  const result = totals();
+  for (const lane of lanes) {
+    for (const bucket of BUCKETS) {
+      result.counts[bucket] += lane.counts[bucket];
+      result.ms[bucket] += lane.ms[bucket];
+      for (const [file, ms] of lane.files[bucket]) {
+        result.files[bucket].set(file, (result.files[bucket].get(file) ?? 0) + ms);
+      }
+    }
+  }
+  return result;
+}
+
 async function main(runIds: string[]): Promise<void> {
   if (runIds.length === 0 || runIds.some((id) => !/^\d+$/.test(id))) throw new Error("usage: report-test-step-buckets.ts RUN_ID [RUN_ID ...]");
-  const all = totals();
   const lanes = new Map<string, Totals>();
   const unavailable = new Map<string, string>();
   for (const runId of runIds) {
@@ -165,18 +178,12 @@ async function main(runIds: string[]): Promise<void> {
   if (unavailable.size > 0) {
     process.stdout.write(`\nsummed unavailable: ${[...unavailable].map(([lane, reason]) => `${lane}: ${reason}`).join("; ")}\n`);
   } else {
-    for (const lane of lanes.values()) {
-      for (const bucket of BUCKETS) {
-        all.counts[bucket] += lane.counts[bucket];
-        all.ms[bucket] += lane.ms[bucket];
-        for (const [file, ms] of lane.files[bucket]) add(all, bucket, file, ms, 0);
-      }
-    }
+    const summed = sumLaneTotals([...lanes.values()]);
     process.stdout.write(`\nsummed\n| Bucket | Count | Runner seconds |\n|---|---:|---:|\n`);
-    for (const bucket of BUCKETS) process.stdout.write(`| ${bucket} | ${all.counts[bucket]} | ${(all.ms[bucket] / 1000).toFixed(1)} |\n`);
+    for (const bucket of BUCKETS) process.stdout.write(`| ${bucket} | ${summed.counts[bucket]} | ${(summed.ms[bucket] / 1000).toFixed(1)} |\n`);
     for (const bucket of BUCKETS) {
       process.stdout.write(`\nTop 30 ${bucket} files\n`);
-      const top = [...all.files[bucket]].sort((a, b) => b[1] - a[1]).slice(0, 30);
+      const top = [...summed.files[bucket]].sort((a, b) => b[1] - a[1]).slice(0, 30);
       for (const [file, ms] of top) process.stdout.write(`${(ms / 1000).toFixed(2)}\t${file}\n`);
     }
   }

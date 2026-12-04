@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseShardLog } from "./report-test-step-buckets.ts";
+import { parseShardLog, sumLaneTotals } from "./report-test-step-buckets.ts";
 
 const runId = "abc123";
 const worker = `PDPP_TEST_FILE_WORKERS ${JSON.stringify({ runId, selectedFiles: 2 })}`;
@@ -38,4 +38,13 @@ test("attributes restore database timing to its selected test file", () => {
   assert.equal(shard.counts.drop, 1);
   assert.equal(shard.ms.drop, 5);
   assert.equal(shard.ms.remainder, 65);
+});
+
+test("sums lane milliseconds once and combines per-file totals", () => {
+  const shard = parseShardLog([worker, fileA, fileB, childA, childB].join("\n"), "memory-default");
+  const summed = sumLaneTotals([shard, shard]);
+  assert.equal(summed.counts.fixed, 4);
+  assert.equal(summed.ms.fixed, 40);
+  assert.equal(summed.files.fixed.get("test/a.test.ts"), 20);
+  assert.equal(summed.files.fixed.get("test/b.test.ts"), 20);
 });
