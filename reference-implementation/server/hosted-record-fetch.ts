@@ -90,9 +90,11 @@ async function projectHostedRecord(response: Response, url: URL, handle: string,
   return legacyHostedResponse(response, legacy);
 }
 
+// Headers that describe the bytes of the upstream body. The body is rewritten here, so they would be false.
+const BODY_DESCRIBING_HEADERS = ["content-length", "content-encoding", "etag", "digest", "content-digest", "repr-digest", "content-md5"];
+
 function legacyHostedResponse(response: Response, body: Record<string, unknown>): Response {
   const headers = new Headers(response.headers);
-  headers.delete("content-length");
-  headers.delete("content-encoding");
+  for (const name of BODY_DESCRIBING_HEADERS) headers.delete(name);
   return Response.json(body, { headers, status: response.status });
 }

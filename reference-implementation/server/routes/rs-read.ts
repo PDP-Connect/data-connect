@@ -655,9 +655,10 @@ interface PairwiseSingleRecordContext {
 }
 
 /**
- * Resolve one public instance selector through the authenticated pairwise boundary: validate every
- * authenticated mapping, narrow it to the selected instance and return the frozen single-instance grant.
- * Storage only ever sees `requestParams.connection_id`, the selected internal binding.
+ * Resolve one public instance selector through the authenticated pairwise boundary: validate the shape and
+ * uniqueness of every authenticated mapping, narrow to the selected instance, check live ownership of that one
+ * instance and return the frozen single-instance grant. An instance retired since the token was issued does not
+ * block a read of another. Storage only ever sees `requestParams.connection_id`, the selected internal binding.
  */
 async function preparePairwiseSingleRecordContext(
   ctx: MountRsReadContext,
@@ -673,12 +674,16 @@ async function preparePairwiseSingleRecordContext(
   let selection: ReturnType<typeof parsePairwiseReadSelector> | null = null;
   let scopeReq = req;
 
-  // Validate every authenticated mapping before deriving its effective source scope.
+  // `pairwiseOwnerReadMap` has already validated every mapping's shape and uniqueness; live ownership is checked
+  // for the selected instance only.
   if (ownerMap) {
-    await ctx.validatePairwiseReadBindingOwnership({ person, bindings: ownerMap.bindings });
     const sourceId = await ownerDetailSourceId(ctx, req);
     readMap = sourceId ? pairwiseOwnerReadMapForSource(ownerMap, sourceId) : ownerMap;
     selection = parsePairwiseReadSelector(req.query, readMap);
+    await ctx.validatePairwiseReadBindingOwnership({
+      person,
+      bindings: readMap.bindings.filter((binding) => binding.rs_instance === selection?.internalId),
+    });
     scopeReq = { ...req, query: withInternalConnectionId(req.query, selection.internalId) };
   }
 
@@ -686,8 +691,11 @@ async function preparePairwiseSingleRecordContext(
 
   if (!ownerMap) {
     readMap = pairwiseClientReadMap(tokenInfo, sourceDescriptor?.id ?? "", streamName);
-    await ctx.validatePairwiseReadBindingOwnership({ person, bindings: readMap.bindings });
     selection = parsePairwiseReadSelector(req.query, readMap);
+    await ctx.validatePairwiseReadBindingOwnership({
+      person,
+      bindings: readMap.bindings.filter((binding) => binding.rs_instance === selection?.internalId),
+    });
   }
   if (!readMap || !selection) {
     throw Object.assign(new Error("Record identity is unavailable"), { code: "grant_invalid" });

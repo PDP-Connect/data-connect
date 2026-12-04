@@ -11,8 +11,10 @@ import {
 	CLIENT_TOKEN,
 	CONNECTOR_ID,
 	INTERNAL_A,
+	INTERNAL_INACTIVE,
 	makeFixture,
 	OWNER_A,
+	OWNER_B,
 	OWNER_TOKEN,
 } from "./helpers/pairwise-rs-read-fixture.ts";
 
@@ -212,14 +214,32 @@ test("detail validates every authenticated client binding before selector narrow
 	assertNoInternalIds(reply.text);
 });
 
-test("detail validates every authenticated owner binding before selector narrowing", async (t) => {
+test("owner detail validates every binding's shape and uniqueness before selector narrowing", async (t) => {
 	const fx = await makeFixture(t);
 	const bindings = fx.introspection.get(OWNER_TOKEN)!
 		.pdpp_instance_bindings as Array<Record<string, unknown>>;
-	bindings[1]!.rs_instance = "cin_unowned_unselected";
+	bindings[1]!.instance_id = OWNER_A;
 	const reply = await fx.owner(
 		`/v1/streams/top_artists/records/unique-a?connector_id=${CONNECTOR_ID}&instance_id=${OWNER_A}`,
 	);
 	assert.equal(reply.status, 403, reply.text);
 	assertNoInternalIds(reply.text);
+});
+
+test("an owner connection retired since the token was issued does not block a read of another, and is refused itself", async (t) => {
+	const fx = await makeFixture(t);
+	const bindings = fx.introspection.get(OWNER_TOKEN)!
+		.pdpp_instance_bindings as Array<Record<string, unknown>>;
+	// The second connection is now retired: the token still carries its binding.
+	bindings[1]!.rs_instance = INTERNAL_INACTIVE;
+	const live = await fx.owner(
+		`/v1/streams/top_artists/records/unique-a?connector_id=${CONNECTOR_ID}&instance_id=${OWNER_A}`,
+	);
+	assert.equal(live.status, 200, live.text);
+	assert.equal(live.body.instance_id, OWNER_A);
+	const retired = await fx.owner(
+		`/v1/streams/top_artists/records/shared?connector_id=${CONNECTOR_ID}&instance_id=${OWNER_B}`,
+	);
+	assert.equal(retired.status, 403, retired.text);
+	assertNoInternalIds(retired.text);
 });

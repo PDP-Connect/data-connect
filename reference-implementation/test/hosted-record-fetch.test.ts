@@ -120,3 +120,31 @@ test("a request that is not a read, or has no bearer token, is passed through un
     assert.equal(seen[0], REQUEST, `passed through as sent: ${JSON.stringify(init)}`);
   }
 });
+
+test("a rewritten answer drops the validators of the upstream bytes and keeps cache and security headers", async () => {
+  const { fetch: hosted } = hostedFetch(
+    () =>
+      new Response(
+        JSON.stringify({ connector_key: "source-a", id: "rec-1", instance_id: "public-a", links: { self: "x" }, object: "record" }),
+        {
+          headers: {
+            "cache-control": "private, max-age=0",
+            "content-digest": "sha-256=:abc=:",
+            "content-md5": "abc",
+            "content-type": "application/json",
+            digest: "sha-256=abc",
+            etag: '"upstream"',
+            "repr-digest": "sha-256=:abc=:",
+            "x-content-type-options": "nosniff",
+          },
+        }
+      )
+  );
+  const response = await hosted(REQUEST, INIT);
+  assert.equal(((await response.json()) as Record<string, unknown>).connection_id, "cin_a");
+  for (const name of ["etag", "digest", "content-digest", "repr-digest", "content-md5"]) {
+    assert.equal(response.headers.get(name), null, name);
+  }
+  assert.equal(response.headers.get("cache-control"), "private, max-age=0");
+  assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+});

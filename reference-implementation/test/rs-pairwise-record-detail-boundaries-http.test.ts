@@ -17,6 +17,7 @@ import {
 	ingestRecord,
 	makeFixture,
 	OWNER_A,
+	OWNER_B,
 	OWNER_C,
 	OWNER_SUBJECT,
 	OWNER_TOKEN,
@@ -77,7 +78,7 @@ test("owner detail accepts equal canonical and deprecated public selectors", asy
 	assertNoInternalIds(reply.text);
 });
 
-test("an invalid unselected owner source binding fails the whole detail request", async (t) => {
+test("an invalid owner source binding for an unselected instance does not block the selected one", async (t) => {
 	const fx = await makeFixture(t);
 	const bindings = tokenBindings(fx, OWNER_TOKEN);
 	assert.ok(bindings[1]);
@@ -85,15 +86,12 @@ test("an invalid unselected owner source binding fails the whole detail request"
 	const reply = await fx.owner(
 		`/v1/streams/top_artists/records/shared?connector_id=${CONNECTOR_ID}&instance_id=${OWNER_A}`,
 	);
-	assert.equal(reply.status, 403, reply.text);
-	assert.equal(
-		(reply.body.error as Record<string, unknown>)?.code,
-		"grant_invalid",
-	);
+	assert.equal(reply.status, 200, reply.text);
+	assert.equal(reply.body.instance_id, OWNER_A);
 	assertNoInternalIds(reply.text);
 });
 
-test("an unselected owner binding owned by another subject fails before selection", async (t) => {
+test("an unselected owner binding owned by another subject does not block the selected one, and is refused when selected", async (t) => {
 	const fx = await makeFixture(t);
 	const foreignInstance = "cin_pairwise_detail_other_subject";
 	const now = new Date().toISOString();
@@ -112,16 +110,21 @@ test("an unselected owner binding owned by another subject fails before selectio
 	const bindings = tokenBindings(fx, OWNER_TOKEN);
 	assert.ok(bindings[1]);
 	bindings[1].rs_instance = foreignInstance;
-	const reply = await fx.owner(
+	const selected = await fx.owner(
 		`/v1/streams/top_artists/records/shared?connector_id=${CONNECTOR_ID}&instance_id=${OWNER_A}`,
 	);
-	assert.equal(reply.status, 403, reply.text);
+	assert.equal(selected.status, 200, selected.text);
+	assert.equal(selected.body.instance_id, OWNER_A);
+	const foreign = await fx.owner(
+		`/v1/streams/top_artists/records/shared?connector_id=${CONNECTOR_ID}&instance_id=${OWNER_B}`,
+	);
+	assert.equal(foreign.status, 403, foreign.text);
 	assert.equal(
-		(reply.body.error as Record<string, unknown>)?.code,
+		(foreign.body.error as Record<string, unknown>)?.code,
 		"grant_invalid",
 	);
-	assert.ok(!reply.text.includes(foreignInstance));
-	assertNoInternalIds(reply.text);
+	assert.ok(!foreign.text.includes(foreignInstance));
+	assertNoInternalIds(foreign.text);
 });
 
 test("an unselected client binding owned by another subject fails before selection", async (t) => {
