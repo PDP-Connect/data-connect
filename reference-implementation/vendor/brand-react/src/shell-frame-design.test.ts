@@ -207,7 +207,8 @@ test("Ink Carbon assigns each direction value in light and dark", async () => {
   assert.equal(declaration(light, "--text-title--font-weight"), "600");
   assert.equal(declaration(light, "--text-title--letter-spacing"), "-0.022em");
   assert.match(css, /@media \(max-width: 860px\)\s*\{\s*:root\s*\{\s*--text-title:\s*23px;\s*--text-body:\s*16px/s);
-  assert.match(light, /--text-eyebrow:\s*13px/);
+  // The eyebrow size is the shared small-text token (b7f89e817d moved it off a literal 13px), so it follows that token.
+  assert.match(light, /--text-eyebrow:\s*var\(--text-small\)/);
   assert.match(light, /--text-eyebrow--font-weight:\s*500/);
   assert.match(light, /--text-eyebrow--letter-spacing:\s*0/);
   assert.equal(declaration(light, "--font-eyebrow"), "var(--font-sans)");

@@ -1,0 +1,90 @@
+name: Install reference dependencies
+description: Restore npm downloads and installed dependencies for the reference test lanes.
+inputs:
+  save:
+    description: Save on a cache miss during a push or warm workflow dispatch.
+    default: 'false'
+  warm-only:
+    description: Use a lookup-only probe and skip setup on an installed-tree hit.
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Determine cache inputs
+      id: runtime
+      shell: bash
+      run: |
+        npm_cache=$(npm config get cache)
+        node_version=$(node -p process.versions.node)
+        arch=$(node -p process.arch)
+        echo "npm-cache=${npm_cache}" >> "$GITHUB_OUTPUT"
+        echo "node-version=${node_version}" >> "$GITHUB_OUTPUT"
+        echo "arch=${arch}" >> "$GITHUB_OUTPUT"
+        {
+          echo 'installed-paths<<PATHS'
+          echo 'node_modules'
+          echo '.connector-release-cache'
+          echo 'reference-implementation/node_modules'
+          echo 'packages/local-collector/node_modules'
+          echo 'apps/console/node_modules'
+          echo '~/.cache/ms-playwright'
+          echo 'PATHS'
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Restore installed node_modules
+      id: installed
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.runtime.outputs.installed-paths }}
+        # All callers use Ubuntu 24.04 for the native packages and Patchright.
+        key: node-modules-v5-${{ runner.os }}-ubuntu24.04-node${{ steps.runtime.outputs.node-version }}-${{ hashFiles('package-lock.json', 'connectors/lock.json') }}
+        lookup-only: ${{ inputs.warm-only }}
+
+    - name: Restore npm downloads
+      id: npm
+      if: steps.installed.outputs.cache-hit != 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.runtime.outputs.npm-cache }}
+        # Match setup-node's npm key so existing download caches remain usable.
+        key: node-cache-${{ runner.os }}-${{ steps.runtime.outputs.arch }}-npm-${{ hashFiles('package-lock.json') }}
+
+    - name: Install dependencies
+      if: steps.installed.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        # The CPU binding ships in the tarball. Skip the unused CUDA download.
+        ONNXRUNTIME_NODE_INSTALL: skip
+      run: npm ci
+
+    # Rebuild workspace output and run the root postinstall for this checkout.
+    - name: Run install lifecycle scripts on a restored tree
+      if: inputs.warm-only != 'true' && steps.installed.outputs.cache-hit == 'true'
+      shell: bash
+      run: |
+        npm run postinstall
+        npm --prefix packages/connector-protocol run build
+        npm --prefix packages/collector-runtime run build
+        npm --prefix reference-implementation/vendor/read-core run build
+        npm --prefix reference-implementation/vendor/mcp-server run build
+        npm --prefix reference-implementation/vendor/cli run build
+
+    - name: Install Patchright Chromium before saving
+      id: prepare-save
+      if: inputs.save == 'true' && steps.installed.outputs.cache-hit != 'true' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/integration' && inputs.warm-only == 'true'))
+      shell: bash
+      run: npx --no-install patchright install chromium
+
+    - name: Save installed node_modules
+      if: steps.prepare-save.outcome == 'success'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.runtime.outputs.installed-paths }}
+        key: ${{ steps.installed.outputs.cache-primary-key }}
+
+    - name: Save npm downloads
+      if: steps.prepare-save.outcome == 'success' && steps.npm.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.runtime.outputs.npm-cache }}
+        key: ${{ steps.npm.outputs.cache-primary-key }}

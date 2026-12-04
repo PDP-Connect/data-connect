@@ -363,7 +363,7 @@ export function evaluateRailwayServiceEnvs({
     referenceEnv,
     "PDPP_RS_URL",
     "http://127.0.0.1:7663",
-    'reference PDPP_RS_URL must be "http://127.0.0.1:7663" for hosted-MCP self-calls.'
+    'reference PDPP_RS_URL must be "http://127.0.0.1:7663".'
   );
   requireExpectedIfSet(
     violations,

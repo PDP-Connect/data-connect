@@ -130,7 +130,7 @@ export default async function RunsPage({ searchParams }: { searchParams: Promise
     if (err instanceof ReferenceServerUnreachableError) {
       return (
         <RecordroomShellWithPalette>
-          <TechnicalPage intro="Ids and logs for whoever is helping you with a problem." title="Technical details for sync history">
+          <TechnicalPage intro="Details for someone helping you with a problem." title="Technical details for sync history">
             <p className="rr-g-text-body text-muted-foreground">
               This could not be loaded. <a className="text-primary underline" href={historyHref("/sources/technical/history", params, {})}>Try again</a>.
             </p>
@@ -145,10 +145,11 @@ export default async function RunsPage({ searchParams }: { searchParams: Promise
     throw err;
   }
 
-  if (connectorsPage.kind === "error") {
+  // "unreachable" is shown as "error" here: this page already showed that for any failed read.
+  if (connectorsPage.kind !== "ok") {
     return (
       <RecordroomShellWithPalette>
-        <TechnicalPage intro="Ids and logs for whoever is helping you with a problem." title="Technical details for sync history">
+        <TechnicalPage intro="Details for someone helping you with a problem." title="Technical details for sync history">
           <ConnectorSummaryPageError basePath={SYNCS_PATH} currentParams={params} subject="data sources" />
         </TechnicalPage>
       </RecordroomShellWithPalette>
