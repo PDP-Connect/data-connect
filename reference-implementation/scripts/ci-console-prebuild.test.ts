@@ -268,7 +268,7 @@ test("the mutation job builds the console before Stryker's dry run", async () =>
   const buildIndex = workflow.indexOf("pnpm --dir apps/console run build");
   assert.notEqual(buildIndex, -1, "the mutation workflow must build apps/console before the dry run");
 
-  const strykerIndex = workflow.indexOf("npx stryker run");
+  const strykerIndex = workflow.indexOf("pnpm exec stryker run");
   assert.notEqual(strykerIndex, -1, "expected the workflow to run stryker");
   assert.ok(buildIndex < strykerIndex, "the console build must come before stryker");
 });
