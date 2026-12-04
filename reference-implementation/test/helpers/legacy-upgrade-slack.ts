@@ -33,8 +33,6 @@ import {
   snapshotOwnerRows,
   withLegacyServer,
 } from "./legacy-upgrade.ts";
-import { instanceHandle } from "./instance-handle.ts";
-import { TEST_INTROSPECTION_SERVER_OPTS } from "./introspection-test-credentials.ts";
 
 const require = createRequire(import.meta.url);
 const Ajv = require("ajv") as new (options?: Record<string, unknown>) => {
@@ -93,11 +91,9 @@ function ingest(urls: LegacyUrls, stream: string, lines: readonly { data: Row; k
   );
 }
 
-/** Record detail names the instance by the owner's handle for it, never the stored id. */
-async function readRecord(urls: LegacyUrls, stream: string, key: string) {
-  const handle = await instanceHandle(urls.asUrl, urls.ownerToken, INSTANCE);
+function readRecord(urls: LegacyUrls, stream: string, key: string) {
   return fetchJson(
-    `${urls.rsUrl}/v1/streams/${stream}/records/${encodeURIComponent(key)}?connector_id=slack&instance_id=${encodeURIComponent(handle)}`,
+    `${urls.rsUrl}/v1/streams/${stream}/records/${encodeURIComponent(key)}?connector_id=slack&connector_instance_id=${INSTANCE}`,
     { headers: ownerHeaders(urls) }
   );
 }
@@ -110,7 +106,7 @@ async function storedStreams(backend: LegacyBackend): Promise<ManifestStream[]> 
 }
 
 export async function assertSlackPathPreservesOwnerData(backend: LegacyBackend, databaseUrl?: string): Promise<void> {
-  await withLegacyServer({ backend, databaseUrl, serverOptions: TEST_INTROSPECTION_SERVER_OPTS }, async (urls) => {
+  await withLegacyServer({ backend, databaseUrl }, async (urls) => {
     // Legacy registration, instance, state, two grant rows and two old records carrying fetched_at.
     await backend.insertConnector("slack", JSON.stringify(legacyStoredManifest("slack")));
     const store = backend.instanceStore();

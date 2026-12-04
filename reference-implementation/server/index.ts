@@ -601,7 +601,6 @@ import {
   mountRsRoot,
 } from "./routes/root-and-discovery.ts";
 import { mountRsHostedMcp } from "./routes/rs-hosted-mcp.ts";
-import { createHostedRecordFetch } from "./hosted-record-fetch.ts";
 import { introspectOncePerScope } from "./request-introspection-scope.ts";
 import { createRunBlobUploadCredentialRegistry } from "./run-blob-upload-credentials.ts";
 import { mountRsBlobsUpload, mountRsEventSubscriptions, mountRsMutation } from "./routes/rs-mutation.ts";
@@ -3782,9 +3781,9 @@ async function resolveRegisteredConnectorManifest(connectorId: string) {
 }
 
 /**
- * The source an instance's connector declares, the one fact both the AS (binding producer, instance authority)
- * and the RS (binding ownership check) use. A configured native source declares for its own storage connector;
- * every other connector declares through its registered manifest.
+ * The source an instance's connector declares, the fact the binding producer and the instance authority record
+ * read. A configured native source declares for its own storage connector; every other connector declares through
+ * its registered manifest.
  */
 async function declaredSourceForConnector(
   connectorId: string,
@@ -7367,8 +7366,6 @@ function buildRsApp(opts: ServerOpts = {}) {
   mountRsHostedMcp(app, {
     createPackageRsClient,
     createRsClient,
-    fetchHostedRecords: (resource: string, fetchImpl: typeof globalThis.fetch) =>
-      createHostedRecordFetch(resource, introspectToken, fetchImpl),
     getGrantPackageAccess,
     handleStreamableHttpRequest,
     inject: app.inject,
@@ -7713,38 +7710,6 @@ function buildRsApp(opts: ServerOpts = {}) {
     resolveOwnerReadScope,
     resolveReadRequestBindings,
     resolveRegisteredConnectorManifest,
-    validatePairwiseReadBindingOwnership: async ({
-      ownerSubjectId,
-      bindings,
-    }: {
-      ownerSubjectId: string;
-      bindings: readonly { readonly source_id: string; readonly rs_instance: string }[];
-    }) => {
-      const store = createRequestConnectorInstanceStore();
-      const checked = new Set<string>();
-      for (const binding of bindings) {
-        const key = JSON.stringify([binding.source_id, binding.rs_instance]);
-        if (checked.has(key)) continue;
-        checked.add(key);
-        const instance = await store.get(binding.rs_instance);
-        if (
-          !instance ||
-          instance.status !== "active" ||
-          instance.revokedAt !== null ||
-          instance.ownerSubjectId !== ownerSubjectId
-        ) {
-          throw Object.assign(new Error("Authenticated instance binding is outside the active owner scope"), {
-            code: "grant_invalid",
-          });
-        }
-        const declared = await declaredSourceForConnector(instance.connectorId, opts.nativeManifest);
-        if (declared?.sourceId !== binding.source_id) {
-          throw Object.assign(new Error("Authenticated instance binding source does not match its declared source"), {
-            code: "grant_invalid",
-          });
-        }
-      }
-    },
     runHybridSearch,
     runLexicalSearch,
     runSemanticSearch,

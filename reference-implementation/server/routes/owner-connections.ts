@@ -28,7 +28,6 @@
 //         instance operations")
 
 import type { OwnerAgentControlAction } from "../metadata.ts";
-import { ownerConnectionReadHandles } from "../owner-connection-read-handles.ts";
 import { auditActorKind, buildAuditTrace } from "./_owner-connection-helpers.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg, TraceContext } from "./_route-contract.ts";
 
@@ -44,7 +43,6 @@ interface RouteRequest {
     readonly client_id?: string | null;
     readonly client_name?: string | null;
     readonly pdpp_token_kind?: string | null;
-    readonly pdpp_instance_bindings?: unknown;
     readonly scenario_id?: string | null;
     readonly subject_id?: string | null;
   } | null;
@@ -409,15 +407,10 @@ export function mountOwnerConnectionsList(app: AppLike, ctx: MountOwnerConnectio
             .filter((schedule) => schedule?.connector_instance_id)
             .map((schedule) => [schedule.connector_instance_id as string, schedule])
         );
-        const handles = ownerConnectionReadHandles(req.tokenInfo);
         const data = instances
           .filter((instance) => connectorIdMatchesFilter(ctx, instance, connectorId))
           .filter((instance) => !status || instance.status === status)
-          .map((instance) => {
-            const item = projectOwnerConnection(ctx, instance, schedulesByInstanceId, resource);
-            const handle = handles.get(instance.connectorInstanceId);
-            return handle ? { ...item, instance_id: handle } : item;
-          });
+          .map((instance) => projectOwnerConnection(ctx, instance, schedulesByInstanceId, resource));
         res.json({ data, object: "list" });
       } catch (err) {
         ctx.handleError(res, err);

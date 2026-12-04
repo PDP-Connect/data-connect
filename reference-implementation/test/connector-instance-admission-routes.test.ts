@@ -11,8 +11,6 @@ import { startServer } from "../server/index.ts";
 // biome-ignore lint/performance/noNamespaceImport: test drives the admission-race seam on the production route.
 import * as recordsModule from "../server/records.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
-import { instanceHandle } from "./helpers/instance-handle.ts";
-import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REFERENCE_IMPL_DIR = join(__dirname, "..");
@@ -38,7 +36,6 @@ interface StreamRecordBody {
   connection_id: string;
   connector_instance_id: string;
   data: { name: string };
-  instance_id: string;
 }
 
 interface BlobUploadBody {
@@ -325,13 +322,7 @@ test("owner-auth state route uses explicit connector_instance_id for migrated sy
 });
 
 test("owner-auth ingest route stores same record key under explicit connector instances", async () => {
-  const server = (await startServer({
-    asPort: 0,
-    dbPath: ":memory:",
-    quiet: true,
-    rsPort: 0,
-    ...TEST_INTROSPECTION_SERVER_OPTS,
-  })) as TestServer;
+  const server = (await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 })) as TestServer;
   try {
     const asUrl = `http://localhost:${server.asPort}`;
     const rsUrl = `http://localhost:${server.rsPort}`;
@@ -377,35 +368,29 @@ test("owner-auth ingest route stores same record key under explicit connector in
       assert.equal(ingestResp.body.connector_instance_id, undefined);
     }
 
-    const detailUrl = `${rsUrl}/v1/streams/top_artists/records/artist_1?connector_id=${encodeURIComponent(connectorId)}`;
-    const storedIdDetail = await fetchJson<StreamRecordBody>(`${detailUrl}&connector_instance_id=cin_spotify_personal`, {
-      headers: { Authorization: `Bearer ${ownerToken}` },
-    });
-    assert.equal(storedIdDetail.status, 400, "record detail refuses the stored instance id");
-
-    const personalHandle = await instanceHandle(asUrl, ownerToken, "cin_spotify_personal");
-    const workHandle = await instanceHandle(asUrl, ownerToken, "cin_spotify_work");
-    assert.notEqual(personalHandle, workHandle);
     const personalRecord = await fetchJson<StreamRecordBody>(
-      `${detailUrl}&instance_id=${encodeURIComponent(personalHandle)}`,
+      `${rsUrl}/v1/streams/top_artists/records/artist_1?connector_id=${encodeURIComponent(connectorId)}&connector_instance_id=cin_spotify_personal`,
       { headers: { Authorization: `Bearer ${ownerToken}` } }
     );
     assert.equal(personalRecord.status, 200);
     assert.ok(personalRecord.body, "expected a stream record body");
-    // Record detail names the instance by the caller's handle and never shows the stored id.
-    assert.equal(personalRecord.body.instance_id, personalHandle);
-    assert.equal(personalRecord.body.connection_id, undefined);
-    assert.equal(personalRecord.body.connector_instance_id, undefined);
+    // Public read contract (expose-connection-identity-on-public-read):
+    // records carry canonical `connection_id` and the deprecated alias
+    // `connector_instance_id` mirrored to the same value during the
+    // migration window. The previous baseline asserted these were absent;
+    // that pre-dated the canonicalization tranche.
+    assert.equal(personalRecord.body.connection_id, "cin_spotify_personal");
+    assert.equal(personalRecord.body.connector_instance_id, "cin_spotify_personal");
     assert.equal(personalRecord.body.data.name, "personal artist");
 
-    const workRecord = await fetchJson<StreamRecordBody>(`${detailUrl}&instance_id=${encodeURIComponent(workHandle)}`, {
-      headers: { Authorization: `Bearer ${ownerToken}` },
-    });
+    const workRecord = await fetchJson<StreamRecordBody>(
+      `${rsUrl}/v1/streams/top_artists/records/artist_1?connector_id=${encodeURIComponent(connectorId)}&connector_instance_id=cin_spotify_work`,
+      { headers: { Authorization: `Bearer ${ownerToken}` } }
+    );
     assert.equal(workRecord.status, 200);
     assert.ok(workRecord.body, "expected a stream record body");
-    assert.equal(workRecord.body.instance_id, workHandle);
-    assert.equal(workRecord.body.connection_id, undefined);
-    assert.equal(workRecord.body.connector_instance_id, undefined);
+    assert.equal(workRecord.body.connection_id, "cin_spotify_work");
+    assert.equal(workRecord.body.connector_instance_id, "cin_spotify_work");
     assert.equal(workRecord.body.data.name, "work artist");
   } finally {
     await closeServer(server);

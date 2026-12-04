@@ -180,10 +180,10 @@ const REGEXP_144 = /Stream 'recently_played' not in grant/;
 const REGEXP_145 = /Stream 'recently_played' not in grant/;
 const REGEXP_146 = /Stream 'saved_tracks' not in grant/;
 const REGEXP_147 = /Stream 'saved_tracks' not in grant/;
-const REGEXP_148 = /Record or source not found/;
-const REGEXP_149 = /Record or source not found/;
-const REGEXP_150 = /Record or source not found/;
-const REGEXP_151 = /Record or source not found/;
+const REGEXP_148 = /Record not found/;
+const REGEXP_149 = /Record not found/;
+const REGEXP_150 = /Record not found/;
+const REGEXP_151 = /Record not found/;
 const REGEXP_154 = /Client record reads must use explicit fields/;
 const REGEXP_155 = /Client record reads must use explicit fields/;
 const CLIENT_FILTER_ERROR = /filter\[\.\.\.\] is not supported for client-token reads/;
@@ -4810,7 +4810,7 @@ test("PDPP reference implementation integration", async (t) => {
 
       async function assertMalformedNativeClientRead(
         path: string,
-        queryShape: string,
+        _queryShape: string,
         _streamId: string | null = null,
         _requestedRecordId: string | null = null
       ) {
@@ -4824,8 +4824,7 @@ test("PDPP reference implementation integration", async (t) => {
         assert.ok(rejectedTraceId?.startsWith("trc_"));
         const rejectedBody = parseErrorResponse(await rejectedResp.json());
         assert.equal(rejectedBody.error.code, "not_found");
-        // Record detail answers with fixed text that does not say whether the source or the record is missing.
-        assert.match(rejectedBody.error.message, queryShape === "record_detail" ? REGEXP_148 : REGEXP_164);
+        assert.match(rejectedBody.error.message, REGEXP_164);
         assert.doesNotMatch(rejectedBody.error.message, REGEXP_162);
       }
 

@@ -14,8 +14,6 @@ import { startServer } from "../server/index.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { admitOwnerRunConnection } from "../server/stores/connector-instance-store.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
-import { instanceHandle } from "./helpers/instance-handle.ts";
-import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
 
 const OWNER_SUBJECT_ID = "owner_alice";
 const OWNER_PASSWORD = "runtime-record-rejection-multistream-password";
@@ -256,7 +254,6 @@ test("runtime/server SQLite isolates durable record rejections and cursor commit
       ownerAuthSubjectId: OWNER_SUBJECT_ID,
       quiet: true,
       rsPort: 0,
-      ...TEST_INTROSPECTION_SERVER_OPTS,
     });
     const asUrl = `http://localhost:${server.asPort}`;
     const rsUrl = `http://localhost:${server.rsPort}`;
@@ -361,15 +358,8 @@ test("runtime/server SQLite isolates durable record rejections and cursor commit
       ((streamBRecordsBody as { data?: unknown[] }).data ?? []).map((record) => (record as { id?: string }).id),
       ["stream-b-ok"]
     );
-    const detailUrl = `${rsUrl}/v1/streams/stream_b/records/${encodeURIComponent("stream-b-ok")}?connector_id=${encodeURIComponent(connectorId)}`;
-    const { status: storedIdDetailStatus } = await fetchJson(
-      `${detailUrl}&connector_instance_id=${encodeURIComponent(connectorInstanceId)}`,
-      { headers: { Authorization: `Bearer ${ownerToken}` } }
-    );
-    assert.equal(storedIdDetailStatus, 400, "record detail refuses the stored instance id");
-    const handle = await instanceHandle(asUrl, ownerToken, connectorInstanceId);
     const { body: streamBDetailBody, status: streamBDetailStatus } = await fetchJson(
-      `${detailUrl}&instance_id=${encodeURIComponent(handle)}`,
+      `${rsUrl}/v1/streams/stream_b/records/${encodeURIComponent("stream-b-ok")}?connector_id=${encodeURIComponent(connectorId)}&connector_instance_id=${encodeURIComponent(connectorInstanceId)}`,
       { headers: { Authorization: `Bearer ${ownerToken}` } }
     );
     assert.equal(streamBDetailStatus, 200);
