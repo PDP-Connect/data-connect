@@ -301,13 +301,13 @@ function BackgroundLocalDeviceDrainPanel({ summary }: { summary: BackgroundLocal
       : `the computer${summary.hostLabels.length === 1 ? "" : "s"} that hold${summary.hostLabels.length === 1 ? "s" : ""} this data (${summary.hostLabels.join(", ")})`;
   return (
     <div className="mb-3 flex flex-col gap-1.5 border-y border-border py-2" data-testid="diagnostics-background-drain">
-      <p className="pdpp-caption font-medium text-foreground">Saved records on the computer that holds this data</p>
+      <p className="pdpp-caption font-medium text-foreground">Saved uploads waiting to send</p>
       <p className="pdpp-caption text-muted-foreground">
-        DataConnect on {hostPhrase} has saved records waiting to upload.
+        DataConnect on {hostPhrase} has uploads waiting to send.
       </p>
       <p className="pdpp-caption text-muted-foreground tabular-nums" data-testid="diagnostics-background-drain-scale">
-        Waiting to upload: {summary.pending.toLocaleString()}
-        {summary.total && summary.total > summary.pending ? ` of ${summary.total.toLocaleString()} saved on that computer` : ""}
+        Waiting to send: {summary.pending.toLocaleString()}
+        {summary.total && summary.total > summary.pending ? ` of ${summary.total.toLocaleString()} total uploads` : ""}
       </p>
       <p
         className="pdpp-caption text-muted-foreground tabular-nums"

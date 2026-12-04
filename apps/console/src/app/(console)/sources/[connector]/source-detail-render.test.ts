@@ -317,7 +317,7 @@ test("the main device steps keep exactly the technical page's resolved commands"
   assert.equal(main.querySelector("details"), null);
 });
 
-test("saved upload progress never claims that waiting records are currently being sent", async () => {
+test("queued upload progress never claims that pending work is currently being sent", async () => {
   const { ConnectionRecoverySummary } = await import("./connection-diagnostics.tsx");
   const model = buildRecoveryDemoModel(16, true);
   const health = model.connectionHealth;
@@ -329,7 +329,7 @@ test("saved upload progress never claims that waiting records are currently bein
     last_heartbeat_at: heartbeatAt,
     last_heartbeat_status: heartbeatStatus,
     last_ingest_at: ingestAt,
-    outbox_counts: { dead_letter: 0, pending: 5, stale_leases: 0, total: 5 },
+    outbox_counts: { dead_letter: 0, pending: 5, stale_leases: 0, total: 8 },
     records_pending: 5,
   });
   const render = (
@@ -359,9 +359,9 @@ test("saved upload progress never claims that waiting records are currently bein
   ];
   for (const document of cases) {
     const copy = document.body.textContent ?? "";
-    assert.match(copy, /Saved records on the computer that holds this data/);
-    assert.match(copy, /has saved records waiting to upload/);
-    assert.match(copy, /Waiting to upload: 5/);
+    assert.match(copy, /Saved uploads waiting to send/);
+    assert.match(copy, /has uploads waiting to send/);
+    assert.match(copy, /Waiting to send: 5 of 8 total uploads/);
     assert.doesNotMatch(copy, /is sending saved records in the background/);
     assert.doesNotMatch(copy, /do not need to do anything while this count goes down/);
   }
