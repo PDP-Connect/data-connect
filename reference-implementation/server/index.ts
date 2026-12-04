@@ -8475,7 +8475,7 @@ function testStartupTimingEnabled(): boolean {
   return process.env.NODE_TEST_CONTEXT !== undefined && process.env.PDPP_TEST_TIMING === "1";
 }
 
-function testStartupPhaseProfilingEnabled(timingEnabled: boolean): boolean {
+function testStartupPhaseProfilingEnabled(timingEnabled = testStartupTimingEnabled()): boolean {
   // PDPP_TEST_TIMING opts into diagnostics; the phase flag limits extra
   // sampling to a selected shard.
   return timingEnabled && process.env.PDPP_TEST_STARTUP_PHASES === "1";
