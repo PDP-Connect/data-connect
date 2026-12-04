@@ -9,6 +9,10 @@ import { scheduleReasonSentence } from "./schedule-reason.ts";
 test("a known schedule reason gets its own sentence", () => {
   assert.match(scheduleReasonSentence("recommended_mode=paused"), /run by hand/);
   assert.match(scheduleReasonSentence("derived_mode=manual (x)"), /need you to be there/);
+  assert.equal(
+    scheduleReasonSentence("manifest declares no capabilities"),
+    "This connector did not provide the details DataConnect needs to set up an automatic schedule."
+  );
 });
 
 test("an unknown schedule reason gets the neutral sentence, not a guess", () => {

@@ -4,8 +4,8 @@
 import { enumReading } from "../lib/enum-labels.ts";
 
 /**
- * Why a source is not set to sync on its own. The reasons come from the
- * server's auto-enrolment check (`auto-enroll-eligible-schedules.ts`).
+ * Why DataConnect did not set up an automatic schedule for a source. These
+ * reasons come from the server's auto-enrolment check (`auto-enroll-eligible-schedules.ts`).
  * Anything not listed gets the shared unknown-value reading (`enumReading`).
  */
 export function scheduleReasonSentence(reason: string): string {
@@ -13,7 +13,7 @@ export function scheduleReasonSentence(reason: string): string {
     return "This connector asks to be run by hand, so it is not set to sync on its own.";
   }
   if (reason === "manifest declares no capabilities") {
-    return "This connector does not say what it can copy, so it is not set to sync on its own.";
+    return "This connector did not provide the details DataConnect needs to set up an automatic schedule.";
   }
   if (reason === "manifest declares an unsupported auth requirement") {
     return "This connector needs a sign-in DataConnect cannot repeat on its own, so it is not set to sync on its own.";
