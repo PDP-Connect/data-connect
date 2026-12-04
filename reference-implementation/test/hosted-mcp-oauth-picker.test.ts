@@ -160,8 +160,9 @@ async function testDurationChoices(t: TestContext, postgresUrl?: string) {
         const text = reviewedAfter.page.replace(/<[^>]+>/g, " ");
         if (choice.id === "24h") {
           assert.ok(text.includes("For 24 hours."), "the no-script review states the duration before issuance");
-          assert.ok(reviewedAfter.expiresAt, "the 24-hour grant has a cutoff once issued");
-        } else if (reviewedAfter.expiresAt) {
+          assert.ok(typeof reviewedAfter.expiresAt === "string", "the 24-hour grant has a cutoff once issued");
+        } else if (choice.expiresInMs !== null) {
+          assert.ok(typeof reviewedAfter.expiresAt === "string", "the continuous grant has a stored cutoff");
           const cutoff = new Intl.DateTimeFormat("en-GB", {
             day: "numeric", hour: "2-digit", hourCycle: "h23", minute: "2-digit", month: "short", timeZone: "UTC", year: "numeric",
           }).format(new Date(reviewedAfter.expiresAt));

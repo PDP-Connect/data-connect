@@ -35,7 +35,7 @@ import type {
 } from "./as-consent-ui-helpers.ts";
 import { buildAuthorizationResponseUrl } from "../authorization-response.ts";
 import { OWNER_CSRF_FIELD_NAME } from "../owner-csrf.ts";
-import { expandGrantDuration, GRANT_DURATION_OUT_OF_DATE, HOSTED_MCP_DEFAULT_GRANT_EXPIRY_ID, HOSTED_MCP_GRANT_EXPIRY_OPTIONS, refusesGrantDuration, resolveGrantExpiry } from "../hosted-mcp-grant-expiry.ts";
+import { expandGrantDuration, GRANT_DURATION_OUT_OF_DATE, refusesGrantDuration, resolveGrantExpiry } from "../hosted-mcp-grant-expiry.ts";
 import { isLocalMcpResource, withHostedMcpGrantVersion } from "../hosted-mcp-grant-version.ts";
 import {
   type StreamScopeError,

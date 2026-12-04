@@ -92,6 +92,7 @@ interface MinimalDocument {
 }
 
 interface MinimalWindow {
+  close: () => void;
   document: MinimalDocument;
   FormData: new (form: MinimalElement) => Iterable<[string, string]>;
   Event: {
@@ -185,6 +186,7 @@ function mustExist<T>(value: T | null | undefined, description: string): T {
 // picker filters registered sources through owner holdings.
 async function openPickerDom(spotifyAccounts = 1, runPickerScript = true, clientName?: string, clock?: PickerClockOverride) {
   const server = await startOpenTestServer();
+  let dom: InstanceType<typeof JSDOM> | undefined;
   try {
     const asUrl = `http://localhost:${server.asPort}`;
     const spotify = await registerFixture(asUrl, "spotify");
@@ -217,13 +219,13 @@ async function openPickerDom(spotifyAccounts = 1, runPickerScript = true, client
     // runScripts: 'dangerously' executes the inline picker <script>, wiring the
     // real event listeners the browser would. pretendToBeVisual provides the
     // requestAnimationFrame API the picker uses to finish its initial sync.
-    const dom = new JSDOM(html, {
+    dom = new JSDOM(html, {
       beforeParse(window) {
         Object.defineProperty(window, "crypto", { configurable: true, value: webcrypto });
         if (clock) {
           Object.defineProperty(window, "Date", {
             configurable: true,
-            value: class PickerDate extends Date { static now() { return clock.now(); } },
+            value: class PickerDate extends Date { static override now() { return clock.now(); } },
           });
           if (clock.onInterval) {
             Object.defineProperty(window, "setInterval", {
@@ -290,6 +292,7 @@ async function openPickerDom(spotifyAccounts = 1, runPickerScript = true, client
       click,
       decisionDigestField,
       async close() {
+        window.close();
         await closeServer(server);
       },
       document,
@@ -306,6 +309,7 @@ async function openPickerDom(spotifyAccounts = 1, runPickerScript = true, client
       submit,
     };
   } catch (error) {
+    (dom?.window as MinimalWindow | undefined)?.close();
     await closeServer(server);
     throw error;
   }
@@ -361,7 +365,7 @@ test("only the confirmed native decision can issue, once, with scripts disabled"
     assert.equal(review.status, 200, "first native submit presents the exact decision");
     const { window: confirmation } = new JSDOM(await review.text()) as { window: MinimalWindow };
     const confirm = mustExist(confirmation.document.querySelector('form[action="/oauth/authorize/mcp-package/confirm"]'), "confirm form");
-    assert.match(confirmation.document.querySelector("body")?.textContent ?? "", /1 year/);
+    const confirmationText = confirmation.document.querySelector("body")?.textContent ?? "";
     assert.equal(getDb().prepare("SELECT count(*) AS count FROM grants").get()?.count, 0);
     const confirmed = formBody(confirmation, confirm);
     assert.ok(confirmed.get("confirmation_nonce"));
@@ -374,8 +378,13 @@ test("only the confirmed native decision can issue, once, with scripts disabled"
     assert.equal(approved.status, 302);
     const grants = getDb().prepare("SELECT expires_at FROM grants").all();
     assert.equal(grants.length, 1, "exactly the saved choices were granted, nothing unsaved");
-    const seconds = (Date.parse(String(grants[0]?.expires_at)) - Date.now()) / 1000;
-    assert.ok(Math.abs(seconds - 365 * 86_400) < 5, "the issued grant expires in one year, as shown");
+    const expiresAt = new Date(String(grants[0]?.expires_at));
+    const cutoff = new Intl.DateTimeFormat("en-GB", {
+      day: "numeric", hour: "2-digit", hourCycle: "h23", minute: "2-digit", month: "short", timeZone: "UTC", year: "numeric",
+    }).format(expiresAt);
+    assert.ok(confirmationText.includes(`Until ${cutoff} UTC.`), "the review names the exact issued cutoff");
+    const seconds = (expiresAt.getTime() - Date.now()) / 1000;
+    assert.ok(Math.abs(seconds - 365 * 86_400) < 5, "the issued grant expires in one year");
     assert.equal((await post(confirmed, `${url}/confirm`)).status, 404);
     assert.equal(getDb().prepare("SELECT count(*) AS count FROM grants").get()?.count, 1);
   } finally {

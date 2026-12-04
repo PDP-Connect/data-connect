@@ -28,7 +28,7 @@ export const importantViewScenes = [
     steps: [...largeAccountConnections, { picker: { as: "p", client: "Scene Assistant" } }],
     pages: [
       { path: "/oauth/authorize?{picker:p}", name: "approval-picker", expect: "34 data sources" },
-      { path: "/oauth/authorize?{picker:p}", name: "24-hours", actions: [{ role: "button", name: "24 hours" }], expect: "Until " },
+      { path: "/oauth/authorize?{picker:p}", name: "24-hours", actions: [{ role: "button", name: "24 hours" }], expect: "If you allow now, access ends" },
     ],
   }),
   defineScene({
