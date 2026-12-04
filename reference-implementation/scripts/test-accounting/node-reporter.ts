@@ -634,12 +634,20 @@ function isStartupDuration(value: unknown): value is number {
   return isFiniteNumber(value) && value >= 0 && value <= MAX_STARTUP_TIMING_MS;
 }
 
+function hasControlCharacters(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
 function isStartupFile(value: unknown): value is string {
   if (
     typeof value !== "string" ||
     value.length === 0 ||
     value.length > MAX_STARTUP_FILE_LENGTH ||
-    /[\u0000-\u001f\u007f]/.test(value) ||
+    hasControlCharacters(value) ||
     value.startsWith("/") ||
     value.startsWith("\\") ||
     /^[A-Za-z]:[\\/]/.test(value)

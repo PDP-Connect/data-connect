@@ -131,6 +131,7 @@ test("malformed startup timing identifiers, phases, profiles, and numbers are re
     `PDPP_TEST_SERVER_BOOT ${JSON.stringify({ file: "test/example.test.ts", ms: 1, bootstrapSkipped: false, runId: "abc123" })}\n`,
     `PDPP_TEST_SERVER_BOOT ${JSON.stringify({ file: "../private.test.ts", ms: 1, bootstrapSkipped: false, runId: "0123456789abcdef" })}\n`,
     `PDPP_TEST_SERVER_BOOT ${JSON.stringify({ file: "\\\\private\\secret.test.ts", ms: 1, bootstrapSkipped: false, runId: "0123456789abcdef" })}\n`,
+    `PDPP_TEST_SERVER_BOOT ${JSON.stringify({ file: "test/\u0001file.test.ts", ms: 1, bootstrapSkipped: false, runId: "0123456789abcdef" })}\n`,
     `PDPP_TEST_SERVER_BOOT ${JSON.stringify({ file: "a".repeat(513), ms: 1, bootstrapSkipped: false, runId: "0123456789abcdef" })}\n`,
     `PDPP_TEST_SERVER_BOOT ${JSON.stringify({ file: "test/example.test.ts", ms: -1, bootstrapSkipped: false, runId: "0123456789abcdef" })}\n`,
     `PDPP_TEST_SERVER_BOOT ${JSON.stringify({ file: "test/example.test.ts", ms: 86_400_001, bootstrapSkipped: false, runId: "0123456789abcdef" })}\n`,

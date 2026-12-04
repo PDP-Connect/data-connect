@@ -7,13 +7,14 @@ import { closePostgresStorage } from "../../server/postgres-storage.ts";
 import { startServer } from "../../server/index.ts";
 import { closeTestServer } from "./close-test-server.ts";
 
-const databaseUrl = process.env.PDPP_HNSW_CHILD_DATABASE_URL;
+const databaseUrl: string = process.env.PDPP_HNSW_CHILD_DATABASE_URL ?? "";
 const mode = process.env.PDPP_HNSW_CHILD_MODE;
 const asPort = Number(process.env.PDPP_HNSW_CHILD_AS_PORT);
 const rsPort = mode === "reject" ? -1 : Number(process.env.PDPP_HNSW_CHILD_RS_PORT);
 
-if (!databaseUrl || !["normal", "reject", "late"].includes(mode ?? "")) {
-  throw new Error("invalid PostgreSQL HNSW startup child configuration");
+if (!databaseUrl) throw new Error("PDPP_HNSW_CHILD_DATABASE_URL is required");
+if (!["normal", "reject", "late"].includes(mode ?? "")) {
+  throw new Error("PDPP_HNSW_CHILD_MODE must be normal, reject, or late");
 }
 
 const input = createInterface({ input: process.stdin });

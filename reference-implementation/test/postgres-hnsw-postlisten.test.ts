@@ -275,7 +275,9 @@ if (POSTGRES_URL) {
       }
 
       const [lateAsPort, lateRsPort] = await unusedPorts(2);
-      const lateChild = startHnswChild(url, "late", lateAsPort as number, lateRsPort as number);
+      assert.ok(lateAsPort !== undefined, "a free AS port was allocated");
+      assert.ok(lateRsPort !== undefined, "a free RS port was allocated");
+      const lateChild = startHnswChild(url, "late", lateAsPort, lateRsPort);
       childrenExited.late = false;
       try {
         await lateChild.waitFor(["waiting"], 5000);
