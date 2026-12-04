@@ -49,6 +49,7 @@ import { isManagedDesktopHost } from "../../settings/settings-host.ts";
 import { ServerUnreachableView } from "../../components/server-unreachable-view.tsx";
 import { getProductIdentity } from "../../lib/product-identity.ts";
 import { getTraceTimeline, refSearch, type SpineEvent, type TimelineEnvelope, type TraceSummary } from "../../lib/ref-client.ts";
+import { redactSecrets } from "../redact-secrets.ts";
 import { eventEndorseStatus, traceOverall } from "../trace-timeline-status.ts";
 import { enumReading } from "../../lib/enum-labels.ts";
 import { UnknownValueCode } from "../enum-value.tsx";
@@ -82,31 +83,6 @@ async function findTraceSummary(traceId: string): Promise<TraceSummary | null> {
 // shared `traceEndorseStatus` mapper. This page used to carry its own copy
 // whose local `EndorseStatus` type omitted `unknown`, so an unreadable status
 // had nowhere honest to land and fell through to a definite tone.
-
-// ─── Secret redaction (mirrors TimelineView) ─────────────────────────────────
-
-const SECRET_KEYS = new Set([
-  "interaction_response",
-  "INTERACTION_RESPONSE",
-  "access_token",
-  "refresh_token",
-  "device_code",
-  "user_code",
-]);
-
-function redactSecrets(data: Record<string, unknown>): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(data)) {
-    if (SECRET_KEYS.has(k)) {
-      out[k] = "<redacted>";
-    } else if (v && typeof v === "object" && !Array.isArray(v)) {
-      out[k] = redactSecrets(v as Record<string, unknown>);
-    } else {
-      out[k] = v;
-    }
-  }
-  return out;
-}
 
 // ─── Pivot helpers ────────────────────────────────────────────────────────────
 
