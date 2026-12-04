@@ -60,6 +60,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/legacy-grant-revoke.test.ts",
   // Replaces storage between two identical-schema databases; tests generation fencing, not schema bootstrap.
   "test/lifecycle-await-races.test.ts",
+  // Opens two separately cloned databases; tests generation fencing, not schema bootstrap.
+  "test/lifecycle-race-guards.test.ts",
   "test/browser-surface-external-loss-receipt-atomicity.test.ts",
   "test/browser-surface-readiness-generation-atomicity.test.ts",
   "test/browser-surface-replacement-correction-artifact.test.ts",
@@ -88,7 +90,7 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/connector-observation-store.test.ts",
   // Registration identity boundary: Postgres is a fixture for the connectors row and its persist guard.
   "test/connector-source-identity-boundary.test.ts",
-  // Source identity move: Postgres is a fixture for the connectors, grants and handles rows it rewrites.
+  // Ordinary identity cases clone; the four explicit boot-migration cases keep cold databases.
   "test/connector-source-identity-move.test.ts",
   "test/connector-summary-dirty-hooks.test.ts",
   "test/connector-summary-evidence-canonical-count-cancel-isolation.test.ts",

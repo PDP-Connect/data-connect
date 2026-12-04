@@ -438,8 +438,9 @@ async function withDataDir(run: (dataDir: string) => Promise<void>): Promise<voi
   }
 }
 
-const SCENARIOS: Array<{ name: string; run: (backend: Backend) => Promise<void> }> = [
+const SCENARIOS: Array<{ coldPostgres?: boolean; name: string; run: (backend: Backend) => Promise<void> }> = [
   {
+    coldPostgres: true,
     name: "boot repairs a legacy connector inserted after the migration receipt",
     run: (backend) => withDataDir(async (dataDir) => {
       if (backend === "sqlite") { closeDb(); initDb(join(dataDir, "upgrade.sqlite")); }
@@ -483,6 +484,7 @@ const SCENARIOS: Array<{ name: string; run: (backend: Backend) => Promise<void> 
     }),
   },
   ...(["nested", "top", "both"] as const).map((shape) => ({
+    coldPostgres: true,
     name: `boot migration removes ${shape} retired fields from stored manifests and activations`,
     run: (backend: Backend) => withDataDir(async (dataDir) => {
       if (backend === "sqlite") {
@@ -987,7 +989,7 @@ test("PostgreSQL: migration processes a legacy connector inserted after its init
   });
 });
 
-for (const { name, run } of SCENARIOS) {
+for (const { coldPostgres = false, name, run } of SCENARIOS) {
   test(`SQLite: ${name}`, async () => {
     initDb(":memory:");
     try {
@@ -1007,7 +1009,7 @@ for (const { name, run } of SCENARIOS) {
         closeConnections: closePostgresStorage,
         connectionString: url,
         databaseName: `pdpp_test_identity_move_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}`,
-        templateName: null,
+        ...(coldPostgres ? { templateName: null } : {}),
       },
       async (databaseUrl) => {
         initDb(":memory:");
