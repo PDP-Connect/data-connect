@@ -27,7 +27,9 @@ SELECT
     ) ORDER BY c.relname)
     FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace
-    WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')
+    WHERE n.nspname = 'public'
+      AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')
+      AND c.relname <> 'pdpp_test_template_clone_state'
   ), '[]'::jsonb) AS relations,
   COALESCE((
     SELECT jsonb_agg(jsonb_build_object(
@@ -49,6 +51,7 @@ SELECT
     ) ORDER BY table_name, ordinal_position)
     FROM information_schema.columns
     WHERE table_schema = 'public'
+      AND table_name <> 'pdpp_test_template_clone_state'
   ), '[]'::jsonb) AS columns,
   COALESCE((
     SELECT jsonb_agg(jsonb_build_object(
@@ -58,6 +61,7 @@ SELECT
     ) ORDER BY tablename, indexname)
     FROM pg_indexes
     WHERE schemaname = 'public'
+      AND tablename <> 'pdpp_test_template_clone_state'
       AND NOT (indexname = ANY($1::text[]))
       AND NOT (indexname LIKE ANY($2::text[]))
   ), '[]'::jsonb) AS indexes,
@@ -76,6 +80,7 @@ SELECT
     JOIN pg_class c ON c.oid = s.seqrelid
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE n.nspname = 'public'
+      AND c.relname <> 'pdpp_test_template_clone_state'
   ), '[]'::jsonb) AS sequences,
   COALESCE((
     SELECT jsonb_agg(jsonb_build_object(
@@ -88,6 +93,8 @@ SELECT
     JOIN pg_class child ON child.oid = i.inhrelid
     JOIN pg_namespace n ON n.oid = child.relnamespace
     WHERE n.nspname = 'public'
+      AND parent.relname <> 'pdpp_test_template_clone_state'
+      AND child.relname <> 'pdpp_test_template_clone_state'
   ), '[]'::jsonb) AS inheritance,
   COALESCE((
     SELECT jsonb_agg(jsonb_build_object(
@@ -103,6 +110,7 @@ SELECT
     JOIN pg_class c ON c.oid = con.conrelid
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE n.nspname = 'public'
+      AND c.relname <> 'pdpp_test_template_clone_state'
   ), '[]'::jsonb) AS constraints,
   COALESCE((
     SELECT jsonb_agg(jsonb_build_object(
@@ -113,7 +121,9 @@ SELECT
     FROM pg_trigger t
     JOIN pg_class c ON c.oid = t.tgrelid
     JOIN pg_namespace n ON n.oid = c.relnamespace
-    WHERE n.nspname = 'public' AND NOT t.tgisinternal
+    WHERE n.nspname = 'public'
+      AND c.relname <> 'pdpp_test_template_clone_state'
+      AND NOT t.tgisinternal
   ), '[]'::jsonb) AS triggers,
   COALESCE((
     SELECT jsonb_agg(jsonb_build_object(
@@ -128,6 +138,7 @@ SELECT
     JOIN pg_class c ON c.oid = p.polrelid
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE n.nspname = 'public'
+      AND c.relname <> 'pdpp_test_template_clone_state'
   ), '[]'::jsonb) AS policies,
   COALESCE((
     SELECT jsonb_agg(jsonb_build_object(
@@ -174,15 +185,13 @@ SELECT
       'changed_rows', changed_rows
     ) ORDER BY migration_id)
     FROM public.storage_migration_ledger
-  ), '[]'::jsonb) AS migrations,
-  (
-    SELECT jsonb_build_object(
-      'schema_version', schema_version,
-      'template_identity_digest', template_identity_digest
-    )
-    FROM public.pdpp_test_template_clone_state
-    WHERE singleton = true
-  ) AS template_clone_state
+  ), '[]'::jsonb) AS migrations
+`;
+
+const TEMPLATE_CLONE_STATE_QUERY = `
+SELECT schema_version, template_identity_digest
+FROM public.pdpp_test_template_clone_state
+WHERE singleton = true
 `;
 
 export interface PostgresTemplateCloneState {
@@ -196,10 +205,12 @@ export interface PostgresBootstrapSchemaState {
 }
 
 /**
- * Fingerprint the bootstrap-managed schema and durable migration receipts in
- * one catalog query. Concurrent read indexes and HNSW indexes have separate
- * post-listen maintenance owners, so their presence does not change whether
- * schema bootstrap has already been applied.
+ * Fingerprint the bootstrap-managed schema and durable migration receipts.
+ * Test-runner clone metadata is excluded because cold databases do not have
+ * it; when present, it is read separately and never affects schema equality.
+ * Concurrent read indexes and HNSW indexes have separate post-listen
+ * maintenance owners, so their presence does not change whether schema
+ * bootstrap has already been applied.
  */
 export async function readPostgresBootstrapSchemaState(
 	queryable: PostgresCatalogQueryable,
@@ -220,14 +231,25 @@ export async function readPostgresBootstrapSchemaState(
 			`expected one PostgreSQL catalog fingerprint row, received ${rows.length}`,
 		);
 	}
-	const row = rows[0] as Record<string, unknown>;
-	const { template_clone_state, ...catalog } = row;
-	const templateCloneState =
-		template_clone_state && typeof template_clone_state === "object"
-			? (template_clone_state as PostgresTemplateCloneState)
-			: null;
+	const catalog = rows[0] as Record<string, unknown>;
+	let templateCloneState: PostgresTemplateCloneState | null = null;
+	try {
+		const state = await queryable.query(TEMPLATE_CLONE_STATE_QUERY);
+		const row = state.rows[0] as Record<string, unknown> | undefined;
+		if (
+			typeof row?.schema_version === "string" &&
+			typeof row.template_identity_digest === "string"
+		) {
+			templateCloneState = {
+				schema_version: row.schema_version,
+				template_identity_digest: row.template_identity_digest,
+			};
+		}
+	} catch (error) {
+		if ((error as { code?: unknown } | null)?.code !== "42P01") throw error;
+	}
 	const schemaVersion = createHash("sha256")
-		.update(JSON.stringify({ version: 3, catalog }))
+		.update(JSON.stringify({ version: 4, catalog }))
 		.digest("hex");
 	return { schemaVersion, templateCloneState };
 }

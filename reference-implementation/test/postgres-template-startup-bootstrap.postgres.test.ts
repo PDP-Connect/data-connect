@@ -9,8 +9,9 @@ import { closeDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { closePostgresStorage } from "../server/postgres-storage.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const postgresUrl = process.env.PDPP_TEST_POSTGRES_URL ?? "";
+const postgresUrl = configuredPostgresTestUrl ?? "";
 const expectedSchemaVersion =
 	process.env.PDPP_TEST_POSTGRES_PREBOOTSTRAPPED_SCHEMA_VERSION;
 const templateIdentity = process.env.PDPP_TEST_POSTGRES_TEMPLATE_IDENTITY;
@@ -196,5 +197,30 @@ test("startServer verifies each template clone before skipping PostgreSQL bootst
 		} finally {
 			await cleanup.end();
 		}
+	}
+
+	const removeCloneState = new pg.Client({ connectionString: postgresUrl });
+	await removeCloneState.connect();
+	try {
+		await removeCloneState.query(
+			"DROP TABLE public.pdpp_test_template_clone_state",
+		);
+	} finally {
+		await removeCloneState.end();
+	}
+
+	const missingCloneState = await startWithMarkers();
+	try {
+		assert.ok(
+			hasFullBootstrap(missingCloneState.messages),
+			"a clone without test-runner state takes the full bootstrap path",
+		);
+		assert.equal(
+			hasSkippedBootstrap(missingCloneState.messages),
+			false,
+			"missing test-runner state does not throw or skip schema bootstrap",
+		);
+	} finally {
+		await stop(missingCloneState.server);
 	}
 });
