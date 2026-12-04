@@ -53,6 +53,7 @@ import {
 import { RECORD_REJECTION_GENERATION, recordRejectionReplayKey } from "./record-rejection-replay-key.ts";
 import { PRE_UPGRADE_SCHEDULE_GENERATION, QUEUED_LEASE_STATUSES_SQL } from "./schedule-generation.ts";
 import { bumpStorageGeneration, currentStorageGeneration, isCurrentStorageGeneration } from "./storage-generation.ts";
+import { CONSOLE_OWNER_CLIENT_ID } from "./reference-local-defaults.ts";
 
 const VALID_BACKENDS = new Set(["sqlite", "postgres"]);
 const LEGACY_SYNC_STATE_OWNER_SUBJECT_ID = "owner_local";
@@ -2554,6 +2555,7 @@ async function bootstrapPostgresSchemaOnce({
         grant_id TEXT,
         package_id TEXT,
         refresh_family_id TEXT,
+        owner_session_id_hash TEXT,
         subject_id TEXT NOT NULL,
         client_id TEXT,
         token_kind TEXT NOT NULL,
@@ -2718,6 +2720,19 @@ async function bootstrapPostgresSchemaOnce({
         ADD COLUMN IF NOT EXISTS package_id TEXT;
       ALTER TABLE tokens
         ADD COLUMN IF NOT EXISTS refresh_family_id TEXT;
+      DO $$ BEGIN
+        IF NOT EXISTS (
+          SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema()
+            AND table_name = 'tokens' AND column_name = 'owner_session_id_hash'
+        ) THEN
+          ALTER TABLE tokens ADD COLUMN owner_session_id_hash TEXT;
+          -- Historical console bearers did not persist a session to bind to.
+          UPDATE tokens SET revoked = TRUE
+            WHERE token_kind = 'owner' AND client_id = '${CONSOLE_OWNER_CLIENT_ID}' AND NOT revoked;
+        END IF;
+      END $$;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_pg_tokens_live_owner_session
+        ON tokens(owner_session_id_hash) WHERE owner_session_id_hash IS NOT NULL AND revoked = FALSE;
       ALTER TABLE oauth_authorization_codes
         ADD COLUMN IF NOT EXISTS package_id TEXT;
       ALTER TABLE oauth_refresh_tokens

@@ -17,7 +17,9 @@
  */
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test from "node:test";
+import { OWNER_AUTH_COOKIE_NAME, OWNER_BEARER_CACHE_ID_HEADER } from "pdpp-reference-implementation/owner-session-constants";
 import {
   asRequest,
   installNextRequestMocks,
@@ -264,4 +266,71 @@ test("split: a 2xx answer without a usable access_token fails the mint and is no
     globalThis.fetch = original;
   }
   assert.equal(mintCalls, 6, "the next attempt after the bad answers made a fresh mint call");
+});
+
+test("split: a live session renews its cached credential after the advertised lifetime", async (t) => {
+  clearOwnerToken();
+  const originalFetch = globalThis.fetch;
+  let now = Date.now();
+  const clock = t.mock.method(Date, "now", () => now);
+  try {
+    globalThis.fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const response = await originalFetch(input, init);
+      if (url !== `${reference.asUrl}/oauth/owner_bearer` || !response.ok) return response;
+      return Response.json({ ...(await response.json() as object), expires_in: 5 });
+    };
+    const read = () => asRequest(ownerCookie, () => getOwnerToken());
+    const original = await read();
+    const mintsBefore = mintCalls().length;
+    now += 2_000;
+    assert.equal(await read(), original);
+    assert.equal(mintCalls().length, mintsBefore);
+    now += 3_000;
+    assert.equal(await read(), original, "the AS can reuse the credential at its actual expiry");
+    assert.equal(mintCalls().length, mintsBefore + 1, "the console checks with the server again");
+  } finally {
+    globalThis.fetch = originalFetch;
+    clock.mock.restore();
+    clearOwnerToken();
+  }
+});
+
+test("split: revoking a console credential leaves the browser session usable", async () => {
+  const original = await warmCache();
+  const otherCookie = await issueSessionCookie(reference.asUrl, OWNER_PASSWORD);
+  const other = await asRequest(otherCookie, () => getOwnerToken());
+  assert.notEqual(original, other);
+  const publicId = `tok_${createHash("sha256").update(original).digest("base64url")}`;
+  const revoke = await fetch(`${reference.asUrl}/owner/bearers/${publicId}/revoke`, {
+    headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: `${OWNER_AUTH_COOKIE_NAME}=${ownerCookie}` },
+    method: "POST",
+  });
+  assert.equal(revoke.status, 204);
+  const mintCount = mintCalls().length;
+  const fresh = await asRequest(ownerCookie, () => getOwnerToken());
+  assert.notEqual(fresh, original);
+  assert.equal(await asRequest(otherCookie, () => getOwnerToken()), other);
+  assert.equal(mintCalls().length, mintCount + 1);
+});
+
+
+test("split: an older authorization server still admits and renews the console credential", async () => {
+  const original = await warmCache();
+  const originalFetch = globalThis.fetch;
+  const mintsBefore = mintCalls().length;
+  try {
+    globalThis.fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const response = await originalFetch(input, init);
+      if (url !== `${reference.asUrl}/owner/session` || response.status !== 204) return response;
+      const headers = new Headers(response.headers);
+      headers.delete(OWNER_BEARER_CACHE_ID_HEADER);
+      return new Response(null, { headers, status: response.status });
+    };
+    assert.equal(await asRequest(ownerCookie, () => getOwnerToken()), original);
+    assert.equal(mintCalls().length, mintsBefore + 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
