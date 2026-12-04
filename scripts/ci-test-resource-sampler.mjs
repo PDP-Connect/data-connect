@@ -5,7 +5,7 @@
 import { appendFile, readFile, readdir, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const INTERVAL_MS = 3000;
@@ -109,6 +109,25 @@ async function processCount(name) {
   } catch { return null; }
 }
 
+async function postgresProcessStats() {
+  const stats = new Map();
+  try {
+    const entries = await readdir('/proc');
+    for (const entry of entries) {
+      if (!/^\d+$/.test(entry)) continue;
+      const comm = (await readText(`/proc/${entry}/comm`))?.trim();
+      if (!comm?.startsWith('postgres')) continue;
+      const stat = await readText(`/proc/${entry}/stat`);
+      const fields = stat?.slice(stat.lastIndexOf(')') + 2).trim().split(/\s+/);
+      const status = await readText(`/proc/${entry}/status`);
+      const cpuTicks = Number(fields?.[11]) + Number(fields?.[12]);
+      const rssKb = Number(status?.match(/^VmRSS:\s+(\d+)\s+kB/m)?.[1]);
+      if (Number.isFinite(cpuTicks)) stats.set(entry, { cpuTicks, rssKb: Number.isFinite(rssKb) ? rssKb : 0 });
+    }
+  } catch { /* procfs access is optional */ }
+  return stats;
+}
+
 const percentile = (values, p) => {
   if (!values.length) return null;
   const sorted = [...values].sort((a, b) => a - b);
@@ -119,6 +138,9 @@ async function sampleResources() {
   const cpuSamples = [];
   const memorySamples = [];
   const pgSamples = [];
+  let previousPostgres = await postgresProcessStats();
+  let postgresCpuTicks = 0;
+  let postgresPeakRssKb = 0;
   const controller = new AbortController();
   let stopped = false;
   stopSampler = () => { stopped = true; controller.abort(); };
@@ -177,6 +199,9 @@ async function sampleResources() {
           peakMemoryBytes = 0;
           sampledMemorySource = 'unavailable';
           sampleCount = 0;
+          previousPostgres = await postgresProcessStats();
+          postgresCpuTicks = 0;
+          postgresPeakRssKb = 0;
           continue;
         }
       }
@@ -204,6 +229,13 @@ async function sampleResources() {
       }
       const postgresCount = await processCount('postgres');
       if (postgresCount !== null) pgSamples.push(postgresCount);
+      const currentPostgres = await postgresProcessStats();
+      for (const [pid, current] of currentPostgres) {
+        const prior = previousPostgres.get(pid);
+        if (prior) postgresCpuTicks += Math.max(0, current.cpuTicks - prior.cpuTicks);
+        postgresPeakRssKb = Math.max(postgresPeakRssKb, current.rssKb);
+      }
+      previousPostgres = currentPostgres;
       sampleCount += 1;
     } catch {
       // Sampling is diagnostic only; a missing procfs or cgroup field is not a job failure.
@@ -221,6 +253,14 @@ async function sampleResources() {
   const finalMemoryEvents = parseEvents(await readText(path.join(cgroupRoot, 'memory.events')));
   const memoryEvents = subtractCounters(finalMemoryEvents, initialMemoryEvents);
   const finalPeakBytes = Number((await readText(path.join(cgroupRoot, 'memory.peak')))?.trim());
+  const finalPostgres = await postgresProcessStats();
+  for (const [pid, current] of finalPostgres) {
+    const prior = previousPostgres.get(pid);
+    if (prior) postgresCpuTicks += Math.max(0, current.cpuTicks - prior.cpuTicks);
+    postgresPeakRssKb = Math.max(postgresPeakRssKb, current.rssKb);
+  }
+  let clockTicks = 100;
+  try { clockTicks = Number(execFileSync('getconf', ['CLK_TCK'], { encoding: 'utf8' }).trim()) || clockTicks; } catch { /* Linux default is 100 ticks/s */ }
   const cgroupPeakBytes = Number.isFinite(finalPeakBytes) ? finalPeakBytes : null;
   const measuredPeakBytes = Number.isFinite(initialPeakBytes) && initialPeakBytes === 0 ? cgroupPeakBytes : peakMemoryBytes || cgroupPeakBytes;
   const rawMeanCpu = cpuSeconds !== null && measuredElapsedSeconds > 0 ? cpuSeconds / (vcpus * measuredElapsedSeconds) * 100 : (cpuSamples.length ? cpuSamples.reduce((sum, value) => sum + value, 0) / cpuSamples.length : null);
@@ -244,6 +284,7 @@ async function sampleResources() {
     memory: { source: sampledMemorySource, peakBytes: measuredPeakBytes || null, meanUsedBytes: memorySamples.length ? memorySamples.reduce((sum, value) => sum + value, 0) / memorySamples.length : null, samples: memorySamples.length, peakResetAtMeasurementStart, peakScope: peakResetAtMeasurementStart ? cgroupRoot : 'cgroup lifetime; may include setup steps' },
     memoryEvents,
     postgresBackendCount: pgSamples.length ? { mean: pgSamples.reduce((sum, value) => sum + value, 0) / pgSamples.length, peak: Math.max(...pgSamples), samples: pgSamples.length } : null,
+    postgresProcesses: postgresPeakRssKb || postgresCpuTicks ? { cpuSeconds: postgresCpuTicks / clockTicks, peakRssBytes: postgresPeakRssKb * 1024, source: '/proc postgres process stat/status; CPU can omit processes that exit between samples' } : null,
     loadAverage: os.loadavg(),
   };
 }

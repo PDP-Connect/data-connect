@@ -133,6 +133,25 @@ function groupTotals(entries) {
   return [...totals.values()].map((item) => ({ ...item, runnerMinutes: item.runnerSeconds / 60, runnerClasses: [...item.runnerClasses] }));
 }
 
+function allocatedVcpus(runner) {
+  if (/standard 4-core.*public/.test(runner.runnerClass)) return 4;
+  if (/macOS/.test(runner.runnerClass)) return /12-core/.test(runner.runnerClass) ? 12 : /5-core/.test(runner.runnerClass) ? 5 : 3;
+  if (/Windows/.test(runner.runnerClass)) return 4;
+  if (/Linux/.test(runner.runnerClass)) return /1-core/.test(runner.runnerClass) ? 1 : 2;
+  return null;
+}
+
+function computeCategory(workflow, job) {
+  const name = `${workflow} ${job}`;
+  if (/release manual-install|installer/i.test(name)) return 'installer builds';
+  if (/console/i.test(name) && /build/i.test(name)) return 'console builds';
+  if (/type.?check|typecheck/i.test(name)) return 'typecheck';
+  if (/docker/i.test(name)) return 'docker';
+  if (/client.?tests/i.test(name)) return 'client tests';
+  if (/rust/i.test(name)) return 'rust';
+  return null;
+}
+
 export function buildReport(rawRuns, visibility = 'unknown') {
   const runs = rawRuns.map((run) => normalizeRun(run.run, run.jobsByAttempt, visibility));
   const entries = allJobs(runs);
@@ -161,13 +180,12 @@ export function buildReport(rawRuns, visibility = 'unknown') {
   const perHeadTotals = new Map();
   const perMergeTotals = new Map();
   for (const { run, attempt, jobs } of workflowByRun.values()) {
-    const target = run.pullRequests.length
-      ? perHeadTotals
-      : run.event === 'push' && run.headBranch === 'integration'
-        ? perMergeTotals
-        : null;
+    // Integration push runs are merge accounting, even when GitHub can map
+    // their merge commit back to the PR that introduced it.
+    const isIntegrationMerge = run.event === 'push' && run.headBranch === 'integration';
+    const target = isIntegrationMerge ? perMergeTotals : run.pullRequests.length ? perHeadTotals : null;
     if (!target) continue;
-    const identities = run.pullRequests.length
+    const identities = !isIntegrationMerge && run.pullRequests.length
       ? run.pullRequests.map((pr) => `${pr.number}@${pr.headSha ?? run.headSha}`)
       : [run.headSha];
     for (const identity of identities) {
@@ -192,11 +210,39 @@ export function buildReport(rawRuns, visibility = 'unknown') {
     runnerMinutes: item.runnerSeconds / 60,
     attempts: [...item.attempts].sort((a, b) => a - b),
   }));
+  const finishIdentityTotals = (map) => {
+    const totals = new Map();
+    for (const item of map.values()) {
+      const current = totals.get(item.identity) ?? { identity: item.identity, runnerSeconds: 0, billedWeightMinutes: 0, jobs: 0, attempts: new Set() };
+      current.runnerSeconds += item.runnerSeconds;
+      current.billedWeightMinutes += item.billedWeightMinutes;
+      current.jobs += item.jobs;
+      for (const attempt of item.attempts) current.attempts.add(attempt);
+      totals.set(item.identity, current);
+    }
+    return [...totals.values()].map((item) => ({ ...item, runnerMinutes: item.runnerSeconds / 60, attempts: [...item.attempts].sort((a, b) => a - b) }));
+  };
 
   const rerunCost = entries.filter(({ attempt }) => attempt > 1).reduce((sum, { job }) => ({
     runnerSeconds: sum.runnerSeconds + job.durationSeconds,
     billedWeightMinutes: sum.billedWeightMinutes + (job.billedWeightMinutes ?? 0),
   }), { runnerSeconds: 0, billedWeightMinutes: 0 });
+  const computeCategories = new Map();
+  for (const { run, job } of entries) {
+    const category = computeCategory(run.name, job.name);
+    const vcpus = allocatedVcpus(job.runner);
+    if (!category) continue;
+    const current = computeCategories.get(category) ?? { category, jobs: 0, knownVcpuJobs: 0, unknownVcpuJobs: 0, elapsedSeconds: 0, cpuUpperBoundCoreSeconds: 0, peakRam: 'not sampled' };
+    current.jobs += 1;
+    current.elapsedSeconds += job.elapsedSeconds;
+    if (vcpus) {
+      current.knownVcpuJobs += 1;
+      current.cpuUpperBoundCoreSeconds += job.elapsedSeconds * vcpus;
+    } else {
+      current.unknownVcpuJobs += 1;
+    }
+    computeCategories.set(category, current);
+  }
 
       return {
     generatedAt: new Date().toISOString(),
@@ -216,8 +262,11 @@ export function buildReport(rawRuns, visibility = 'unknown') {
         testShare: measuredStepSeconds ? stepTotals.test / measuredStepSeconds : 0,
       },
       rerunCost: { ...rerunCost, runnerMinutes: rerunCost.runnerSeconds / 60 },
+      computeCategories: [...computeCategories.values()],
       perPullRequestHead: finishGrouped(perHeadTotals),
+      perPullRequestTotals: finishIdentityTotals(perHeadTotals),
       perIntegrationMerge: finishGrouped(perMergeTotals),
+      perIntegrationMergeTotals: finishIdentityTotals(perMergeTotals),
       topJobs: entries.map(({ run, attempt, job }) => ({ runId: run.id, jobId: job.id, pullRequests: run.pullRequests, headSha: run.headSha, workflow: run.name, job: job.name, runnerClass: job.runner.runnerClass, runnerLabel: job.runner.label, attempt, elapsedSeconds: job.elapsedSeconds, rawRunnerSeconds: job.durationSeconds, billedMinutes: job.billableMinutes, billedWeightMinutes: job.billedWeightMinutes }))
         .sort((a, b) => b.rawRunnerSeconds - a.rawRunnerSeconds).slice(0, 15),
       topSteps: steps.sort((a, b) => b.runnerSeconds - a.runnerSeconds).slice(0, 15),
@@ -333,10 +382,18 @@ export function renderMarkdown(report) {
     '|---|---|---:|---:|---:|---:|',
     ...report.totals.byWorkflow.map((row) => `| ${row.workflow} | ${row.runnerClasses.join(', ')} | ${fmtMinutes(row.runnerSeconds)} | ${fmtWeight(row.billedWeightMinutes)} | ${row.jobs} | ${row.unknownRateJobs} |`),
     '', '## Per PR head', '',
+    '| PR @ head SHA | Runner minutes across workflows | Billed-weight minutes | Jobs | Attempts |',
+    '|---|---:|---:|---:|---|',
+    ...report.totals.perPullRequestTotals.map((row) => `| ${row.identity} | ${fmtMinutes(row.runnerSeconds)} | ${fmtWeight(row.billedWeightMinutes)} | ${row.jobs} | ${row.attempts.join(', ')} |`),
+    '', '### Per PR workflow', '',
     '| PR @ head SHA | Workflow | Runner minutes | Billed-weight minutes | Jobs | Attempts |',
     '|---|---|---:|---:|---:|---|',
     ...report.totals.perPullRequestHead.map((row) => `| ${row.identity} | ${row.workflow} | ${fmtMinutes(row.runnerSeconds)} | ${fmtWeight(row.billedWeightMinutes)} | ${row.jobs} | ${row.attempts.join(', ')} |`),
     '', '## Per integration merge', '',
+    '| Head SHA | Runner minutes across workflows | Billed-weight minutes | Jobs | Attempts |',
+    '|---|---:|---:|---:|---|',
+    ...report.totals.perIntegrationMergeTotals.map((row) => `| ${row.identity} | ${fmtMinutes(row.runnerSeconds)} | ${fmtWeight(row.billedWeightMinutes)} | ${row.jobs} | ${row.attempts.join(', ')} |`),
+    '', '### Per merge workflow', '',
     '| Head SHA | Workflow | Runner minutes | Billed-weight minutes | Jobs | Attempts |',
     '|---|---|---:|---:|---:|---|',
     ...report.totals.perIntegrationMerge.map((row) => `| ${row.identity} | ${row.workflow} | ${fmtMinutes(row.runnerSeconds)} | ${fmtWeight(row.billedWeightMinutes)} | ${row.jobs} | ${row.attempts.join(', ')} |`),
@@ -344,6 +401,11 @@ export function renderMarkdown(report) {
     `Setup: ${fmtMinutes(report.totals.setupVsTest.setupSeconds)} runner-min (${(report.totals.setupVsTest.setupShare * 100).toFixed(1)}%); test: ${fmtMinutes(report.totals.setupVsTest.testSeconds)} runner-min (${(report.totals.setupVsTest.testShare * 100).toFixed(1)}%); other: ${fmtMinutes(report.totals.setupVsTest.otherSeconds)} runner-min. Shares use measured step durations; unmatched steps remain in other.`,
     '', '## Reruns', '',
     `Attempts after attempt 1 added ${fmtMinutes(report.totals.rerunCost.runnerSeconds)} runner-min and ${fmtWeight(report.totals.rerunCost.billedWeightMinutes)} billed-weight minutes.`,
+    '', '## CPU and RAM by build category', '',
+    '| Category | Jobs (known / unknown vCPU) | Elapsed seconds | CPU upper bound (core-seconds) | Peak RAM |',
+    '|---|---:|---:|---:|---|',
+    ...report.totals.computeCategories.map((row) => `| ${row.category} | ${row.knownVcpuJobs} / ${row.unknownVcpuJobs} | ${row.elapsedSeconds.toFixed(1)} | ${row.cpuUpperBoundCoreSeconds.toFixed(1)} | ${row.peakRam} |`),
+    'CPU upper bound is elapsed job time multiplied by known runner vCPU count; jobs with unknown runner labels are excluded. Peak RAM is not available from the Actions job API.',
     '', '## Top jobs by runner-seconds', '',
     '| Run | Job | Workflow | Runner class | Attempt | Raw runner-seconds | Billed min | Weight min |', '|---:|---:|---|---|---:|---:|---:|---:|',
     ...report.totals.topJobs.map((row) => `| ${row.runId}/${row.jobId} | ${row.job} | ${row.workflow} | ${row.runnerClass} (${row.runnerLabel}) | ${row.attempt} | ${row.rawRunnerSeconds.toFixed(1)} | ${row.billedMinutes} | ${row.billedWeightMinutes?.toFixed(2) ?? 'unknown'} |`),

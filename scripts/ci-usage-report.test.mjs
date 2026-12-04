@@ -30,7 +30,11 @@ test('attachPullRequests associates Actions runs whose API omits pull_requests',
 });
 
 test('buildReport totals jobs, classifies setup/test time, and isolates added rerun cost', () => {
-  const report = buildReport(rawRuns);
+  const runsWithMergePrAssociation = rawRuns.map(({ run, jobsByAttempt }) => ({
+    run: run.event === 'push' ? { ...run, pull_requests: [{ number: 1127, head: { sha: 'abc123' } }] } : run,
+    jobsByAttempt,
+  }));
+  const report = buildReport(runsWithMergePrAssociation);
   assert.equal(report.runs.length, 3);
   assert.equal(report.totals.runnerSeconds, 482);
   assert.equal(report.totals.rerunCost.runnerSeconds, 61);
@@ -38,8 +42,11 @@ test('buildReport totals jobs, classifies setup/test time, and isolates added re
   assert.equal(report.totals.setupVsTest.setupSeconds, 91);
   assert.equal(report.totals.setupVsTest.testSeconds, 391);
   assert.equal(report.totals.perPullRequestHead.length, 2);
+  assert.equal(report.totals.perPullRequestTotals.length, 1);
+  assert.equal(report.totals.perPullRequestTotals[0].runnerSeconds, 392);
   assert.equal(report.totals.perIntegrationMerge.length, 1);
   assert.equal(report.totals.perIntegrationMerge[0].identity, 'merge456');
+  assert.equal(report.totals.perIntegrationMergeTotals[0].runnerSeconds, 90);
   assert.equal(report.totals.topJobs[0].rawRunnerSeconds, 210);
   assert.match(renderMarkdown(report), /Attempts after attempt 1 added 1\.02 runner-min/);
 });
