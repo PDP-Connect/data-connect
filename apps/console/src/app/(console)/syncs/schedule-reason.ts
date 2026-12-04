@@ -16,7 +16,7 @@ export function scheduleReasonSentence(reason: string): string {
     return "This connector did not provide the details DataConnect needs to set up an automatic schedule.";
   }
   if (reason === "manifest declares an unsupported auth requirement") {
-    return "This connector needs a sign-in method that DataConnect does not support for automatic schedules.";
+    return "DataConnect couldn’t set up an automatic schedule with this connector’s sign-in settings.";
   }
   if (reason === "schedule enrollment failed") {
     return "DataConnect could not set up a schedule for this source.";

@@ -15,7 +15,7 @@ test("a known schedule reason gets its own sentence", () => {
   );
   assert.equal(
     scheduleReasonSentence("manifest declares an unsupported auth requirement"),
-    "This connector needs a sign-in method that DataConnect does not support for automatic schedules."
+    "DataConnect couldn’t set up an automatic schedule with this connector’s sign-in settings."
   );
 });
 
