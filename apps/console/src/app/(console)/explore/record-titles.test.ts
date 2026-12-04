@@ -172,3 +172,21 @@ test("a word is not refused for its capitals or length; ids are refused for thei
   for (const word of ["McDonald", "iPhone", "DataConnect", "YouTube", "Internationalization", "Pneumonoultramicroscopic"]) assert.equal(title(word), word);
   for (const id of ["a1b2c3d4", "deadbeef1234", "0123456789abcdef", "dGhpcyBpcyBhbiBpZA", "aGVsbG8gd29ybGQ", "Zm9vYmFyYmF6", "id_8f3k2m", "x9"]) assert.equal(title(id), "Thread from Dec 4, 2026", id);
 });
+
+test("an address or link is refused wherever it sits in the text, and the next safe candidate wins whole", () => {
+  const WRAPPED = [
+    "See (https://example.invalid/example)", "Link <https://example.invalid/a>", 'Read "https://example.invalid/a" now', "Visit [www.example.invalid/page]",
+    "Docs:https://example.invalid/a", "Source=https://example.invalid/a", "Mail (ada@example.com)", "Mail <ada@example.com>", 'Reply "ada@example.com" soon', "Cc:ada@example.com",
+  ];
+  const field = (name: string, value: string) => ({ label: humanizeFieldLabel(name), name, value });
+  for (const value of WRAPPED) {
+    const next = exploreRecordTitle({ displayAt: DAY, preview: { kind: "generic", fields: [field("subject", value), field("name", "Quarterly numbers")] }, stream: "threads" });
+    assert.equal(next, "Quarterly numbers", value);
+    assert.equal(exploreRecordTitle({ displayAt: DAY, preview: { kind: "generic", fields: [field("subject", value)] }, stream: "threads" }), "Thread from Dec 4, 2026", value);
+    assert.equal(exploreRecordTitle({ displayAt: DAY, preview: { kind: "message", body: value }, stream: "threads" }), "Thread from Dec 4, 2026", value);
+  }
+  // A lone token with digits stays refused; the date and source is the fallback.
+  for (const value of ["Q3", "iPhone15"]) {
+    assert.equal(exploreRecordTitle({ displayAt: DAY, preview: { kind: "generic", fields: [field("subject", value)] }, stream: "threads" }), "Thread from Dec 4, 2026", value);
+  }
+});

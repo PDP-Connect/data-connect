@@ -22,9 +22,9 @@ const BASE64_WORD_MIN_CHARS = 12;
 const BASE64_CASE_CHANGES = 3;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+$/;
 const URL_RE = /^(?:[a-z][a-z0-9+.-]*:\/\/|www\.)\S+$/i;
-/** The same two shapes anywhere in a longer text. */
+/** The same two shapes anywhere in a longer text: after a bracket, quote, colon, space or the start. */
 const EMBEDDED_EMAIL_RE = /[^\s@]+@[^\s@]+\.[^\s@]+/;
-const EMBEDDED_URL_RE = /(?:^|\s)(?:[a-z][a-z0-9+.-]*:\/\/|www\.)\S+/i;
+const EMBEDDED_URL_RE = /(?:[a-z][a-z0-9+.-]*:\/\/|(?<![\p{L}\p{N}])www\.)\S+/iu;
 /** Long ids: only id characters, and a digit or one of + / = _ in them (so a long plain word is not one). */
 const OPAQUE_ID_RE = /^[A-Za-z0-9+/_=-]+$/;
 const ID_MARK_RE = /[0-9+/=_]/;
