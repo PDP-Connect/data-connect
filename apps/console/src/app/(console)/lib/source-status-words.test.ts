@@ -670,9 +670,10 @@ test("a partial sync with a known cause gives that cause and next step, as the f
   assert.equal(result.action?.label, "Sign in again");
 });
 
-test("a partial sync with no known cause keeps the maintainers sentence", () => {
+test("a partial sync with no known cause says that data is missing and gives no cause", () => {
   const result = sourceStatusWords(source({ connector_display_name: "Venmo", owner_state: blockedByMaintainer, last_run: partialRun([{ kind: "skip_result", stream: "transactions", reason: "unknown_thing" }]), rendered_verdict: verdict("Can't collect", [maintainerAction]) }), { now: NOW });
-  assert.equal(result.row, 13);
+  assert.equal(result.row, 16);
+  assert.equal(result.words, "Some data is missing. Last synced 2 hours ago.");
 });
 
 test("a partial sync with a known cause reads it when the server says only that something stopped", () => {
@@ -1125,4 +1126,57 @@ test("a run cut off by the app closing leaves any other sentence unchanged", () 
   const options = { now: NOW, name: "Example source" };
   assert.deepEqual(sourceAnswer(cut, options), sourceAnswer(source(base), options));
   assert.equal(sourceAnswer(cut, options).sentence.text, "Example source needs you to sign in again.");
+});
+
+// A source whose newest sync succeeded never says a sync stopped. Live shape (two sources on one real instance showed the
+// stop line over a succeeded newest run): the server marks one kind as permanently not collectable, so the verdict is
+// "Missing data" and a maintainer, not the person, owns the fix. Ids and names are invented.
+const STOP_WORDS = /sync stopped|know why|recognis/;
+
+function succeededRun(overrides: Partial<NonNullable<RefConnectorSummary["last_run"]>> = {}): NonNullable<RefConnectorSummary["last_run"]> {
+  return { event_count: 3, failure_reason: null, finished_at: SUCCESS, first_at: SUCCESS, known_gaps: [], last_at: SUCCESS, records_accepted: 3, run_id: "run-live-shape", started_at: SUCCESS, status: "succeeded", trigger_kind: "scheduled", ...overrides };
+}
+
+function reportEntry(stream: string, coverage_condition: string): NonNullable<RefConnectorSummary["collection_report"]>[number] {
+  return { checkpoint: "committed", collected: 0, considered: 0, coverage_condition, covered: 0, forward_disposition: "none", pending_detail_gaps: 0, skipped: null, stream } as unknown as NonNullable<RefConnectorSummary["collection_report"]>[number];
+}
+
+function missingDataAfterSuccess(resolver: "blocked_maintainer" | "system_degraded", overrides: Partial<RefConnectorSummary> = {}): RefConnectorSummary {
+  const maintainer = requiredAction({ affects: ["attachments"], audience: "maintainer", cta: "Coverage gap needs review", kind: "code_fix", satisfied_when: { kind: "none" }, surface: { kind: "maintainer" }, terminal: true, urgency: "soon" });
+  return source({
+    collection_report: [reportEntry("messages", "complete"), reportEntry("attachments", "terminal_gap")],
+    connection_health: health({ axes: { attention: "none", coverage: "terminal_gap", freshness: "fresh", outbox: "unknown" }, state: "degraded" }),
+    last_run: succeededRun(),
+    last_successful_run: succeededRun(),
+    owner_state: { ...healthyState, owner_of_state: "maintainer", resolver },
+    rendered_verdict: { ...verdict("Missing data", [maintainer]), forward_statement: "Latest collection completed with known coverage gaps." },
+    source_work: "system_issue",
+    ...overrides,
+  });
+}
+
+test("a source whose newest sync succeeded with a permanent gap says what was not copied, never that a sync stopped", () => {
+  for (const resolver of ["blocked_maintainer", "system_degraded"] as const) {
+    const answer = sourceAnswer(missingDataAfterSuccess(resolver), { now: NOW });
+    assert.doesNotMatch(answer.sentence.text, STOP_WORDS, resolver);
+    assert.doesNotMatch(answer.words, STOP_WORDS, resolver);
+    assert.equal(answer.sentence.text, "Not copied: attachments. Last synced 2 hours ago.", resolver);
+    assert.equal(answer.action, null, `${resolver}: the fix belongs to a maintainer, so no filled step is offered`);
+    assert.equal(answer.needsYou, false, resolver);
+  }
+});
+
+test("a source whose newest sync succeeded names a missing-data problem without kinds in general words", () => {
+  const answer = sourceAnswer(missingDataAfterSuccess("blocked_maintainer", { collection_report: [] }), { now: NOW });
+  assert.equal(answer.sentence.text, "Some data is missing. Last synced 2 hours ago.");
+});
+
+test("no resolver, verdict and newest-succeeded combination ever shows a stop line", () => {
+  const resolvers = ["healthy", "needs_owner", "blocked_maintainer", "system_degraded", "refresh_due", "not_measured", "collecting"] as const;
+  const labels = ["Healthy", "Missing data", "Missing optional data", "Some records stuck", "Needs refresh", "Can't collect", "Collected, not independently checked"] as const;
+  for (const resolver of resolvers) for (const label of labels) for (const status of ["succeeded", "succeeded_with_gaps"]) {
+    const candidate = source({ ...fixture(19), last_run: succeededRun({ status }), owner_state: { ...healthyState, resolver }, rendered_verdict: verdict(label) });
+    const text = sourceAnswer(candidate, { now: NOW }).sentence.text;
+    assert.doesNotMatch(text, STOP_WORDS, `${resolver} / ${label} / ${status}`);
+  }
 });

@@ -138,6 +138,18 @@ function retryAfterFailure(source: RefConnectorSummary, filled = true): SourceSt
   return canStartSync(source) ? action("sync_now", RETRY_AFTER_FAILURE_LABEL, filled) : null;
 }
 
+/** Run statuses whose sync reached its end without stopping. A gap in what it copied is not a stop. */
+const FINISHED_SYNC_STATUSES = ["succeeded", "success", "completed", "succeeded_with_gaps"];
+
+/**
+ * The one fact "the last sync stopped" rests on, read from the newest run. A source whose newest sync finished never
+ * says a sync stopped, whatever else the server reports about it (a gap no later run can fill, stale data). Every
+ * branch of `matchSourceStatus` that words a stop asks this first. No run at all proves nothing either way.
+ */
+export function newestSyncFinished(source: Pick<RefConnectorSummary, "last_run">): boolean {
+  return FINISHED_SYNC_STATUSES.includes(source.last_run?.status ?? "");
+}
+
 export function sourceNeverConnected(source: RefConnectorSummary): boolean {
   return source.source_visibility === "setup_failed";
 }
@@ -315,7 +327,8 @@ function lifecycleRow(
       words = typeof devicePending === "number" && devicePending > 0
         ? deviceText.replace(FINAL_STOP, "") : "Needs attention on your device";
     } else if (unknownStep || !requiredAction) {
-      sentence = unknownSyncStop(name);
+      // Nothing stopped when the newest sync finished: the server wants a step it did not name.
+      sentence = newestSyncFinished(source) ? `${name} is waiting for you to finish a step.` : unknownSyncStop(name);
       words = sentence;
     } else if (surface === "browser_session") {
       sentence = `${name} needs you to sign in again.`;
@@ -573,6 +586,18 @@ function olderItemsStatus(source: RefConnectorSummary, options: SourceStatusOpti
   return null;
 }
 
+/**
+ * The server reports a problem with the data, yet the newest sync finished: nothing stopped, so the words say what is
+ * missing. The step is the server's own owner step when it names one; a problem only a maintainer can fix offers none.
+ */
+function missingDataAfterFinishedSync(source: RefConnectorSummary, options: SourceStatusOptions, when: string | null): MatchedStatus {
+  const kinds = notCopiedKinds(source).map(kind => sourceRecordLabelInSentence(kind, options.streams));
+  const head = kinds.length > 0 ? `Not copied: ${joinNames(kinds)}.` : "Some data is missing.";
+  const text = `${head}${when ? ` Last synced ${when}.` : ""}`;
+  const maintainerOnly = Boolean(source.rendered_verdict?.required_actions.some(item => item.audience !== "owner")) && !ownerAction(source);
+  return { row: 16, words: text, tone: "plain", action: maintainerOnly ? null : syncAction(source), sentence: { text, slot: null }, problem: true };
+}
+
 function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOptions): MatchedStatus {
   const name = stripConnectorPackageSuffix(source.connector_display_name || formatConnectorKeyForDisplay(source.connector_id));
   const projection = projectSourceActionability(source);
@@ -616,6 +641,9 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
     if (source.last_run?.status === "failed" && automaticRetry(source)) {
       return retryingStatus(source, options, name);
     }
+    if (newestSyncFinished(source)) {
+      return missingDataAfterFinishedSync(source, options, when);
+    }
     const stopped = unknownSyncStop(name);
     return { row: 13, words: stopped, tone: "plain", action: source.last_run?.status !== "failed" && source.rendered_verdict?.required_actions.some(item => item.audience !== "owner") ? null : retryAfterFailure(source), sentence: { text: stopped, slot: null }, problem: true };
   }
@@ -651,6 +679,9 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
     // A recognized partial cause (for example a slow-down) outranks the generic degraded words and their filled retry.
     if (gap && partialCause(source, name)) {
       return gap;
+    }
+    if (label !== "Missing optional data" && label !== "Some records stuck" && newestSyncFinished(source)) {
+      return missingDataAfterFinishedSync(source, options, when);
     }
     let base = unknownSyncStop(name);
     if (label === "Missing optional data") {
