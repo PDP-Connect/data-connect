@@ -18,6 +18,7 @@ import { registerConnector } from "../server/auth.ts";
 import { closeDb, initDb } from "../server/db.ts";
 import {
   closePostgresStorage,
+  getPostgresBulkPool,
   getPostgresPool,
   initPostgresStorage,
   postgresQuery,
@@ -85,13 +86,19 @@ const rows = async (instance: string) =>
 const view = (r: Awaited<ReturnType<typeof rows>>) => r.map((x) => `${x.record_key}/${x.field}=${x.value}`);
 
 async function flushPostgresBackendStats(): Promise<void> {
-  const pool = getPostgresPool();
-  const clients = await Promise.all(Array.from({ length: pool.options.max ?? 8 }, () => pool.connect()));
-  try {
-    await Promise.all(clients.map((client) => client.query("SELECT pg_stat_force_next_flush()")));
-  } finally {
-    for (const client of clients) client.release();
-  }
+  const pools = [getPostgresPool(), getPostgresBulkPool()];
+  await Promise.all(
+    pools.flatMap((pool) =>
+      Array.from({ length: pool.options.max ?? 8 }, async () => {
+        const client = await pool.connect();
+        try {
+          await client.query("SELECT pg_stat_force_next_flush()");
+        } finally {
+          client.release();
+        }
+      })
+    )
+  );
 }
 
 async function scopeOf(connectorId: string, instance: string) {

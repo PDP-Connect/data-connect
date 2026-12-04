@@ -166,21 +166,26 @@ function createManualIntervals() {
 }
 
 function createManualWatchdogTimers() {
-  const timers: { active: boolean; deadline: number; callback: () => void }[] = [];
+  const timers: { active: boolean; deadline: number; delay: number; callback: () => void }[] = [];
   let now = 0;
   return {
     watchdogTimers: {
       setTimeout(callback: () => void, ms: number) {
-        const timer = { active: true, deadline: now + ms, callback };
+        const timer = { active: true, deadline: now + ms, delay: ms, callback };
         timers.push(timer);
         return () => {
           timer.active = false;
         };
       },
     },
-    fire() {
+    fire(expectedDelayMs?: number) {
       const timer = [...timers].reverse().find((entry) => entry.active);
       if (!timer) throw new Error("scheduler attempt watchdog has no active deadline to fire");
+      if (expectedDelayMs !== undefined && timer.delay !== expectedDelayMs) {
+        throw new Error(
+          `scheduler attempt watchdog was scheduled for ${timer.delay}ms, expected ${expectedDelayMs}ms`
+        );
+      }
       timer.active = false;
       timer.callback();
     },
@@ -1399,7 +1404,7 @@ test("scheduler direct runs timeout, terminal, and clear durable active-run rows
 
     scheduler.start();
     await waitForSignal(childSpawned.promise, `connector child for ${manifest.connector_id} spawn`);
-    watchdog.fire();
+    watchdog.fire(100);
     await completedRuns.waitForState(
       () => completedRuns.some((record) => record.terminalReason === "run_timed_out"),
       `run ${manifest.connector_id} watchdog timeout`
@@ -1471,7 +1476,7 @@ test("scheduler timeout beats connector DONE emitted during shutdown", async () 
 
     scheduler.start();
     await waitForSignal(childSpawned.promise, `connector child for ${manifest.connector_id} spawn`);
-    watchdog.fire();
+    watchdog.fire(100);
     await completedRuns.waitForState(
       () => completedRuns.some((record) => record.terminalReason === "run_timed_out"),
       `run ${manifest.connector_id} watchdog timeout`
