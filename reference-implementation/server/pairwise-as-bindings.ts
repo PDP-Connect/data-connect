@@ -45,8 +45,10 @@ export interface PairwiseBindingSources {
   /** The registered manifest's declared source, or null when the connector is not registered. */
   declaredSource(connectorId: string): Promise<PairwiseDeclaredSource | null>;
   getInstance(connectorInstanceId: string): Promise<PairwiseBindingInstance | null>;
-  listOwnerInstances(ownerSubjectId: string): Promise<readonly PairwiseBindingInstance[]>;
-  listOwnerSubjects(): Promise<readonly string[]>;
+  /** Every instance of the person the checked token belongs to. */
+  listOwnerInstances(token: IntrospectionInfo): Promise<readonly PairwiseBindingInstance[]>;
+  /** Every instance on the install, for the start-up backfill, which is install-wide on purpose. */
+  listAllInstances(): Promise<readonly PairwiseBindingInstance[]>;
 }
 
 type IntrospectionInfo = Record<string, unknown> & { active?: boolean };
@@ -109,10 +111,9 @@ export function createPairwiseBindingProducer(
    * the real-server test that asserts the first introspection recorded authority becomes an assertion that it did
    * not.
    */
-  async function repairAuthorityForGrant(
-    grant: ResolvedGrant,
-    subjectId: string
-  ): Promise<void> {
+  async function repairAuthorityForGrant(info: IntrospectionInfo): Promise<void> {
+    const grant = info.grant as ResolvedGrant;
+    const subjectId = info.subject_id as string;
     const internalIds = new Set(grant.streams.flatMap((stream) => stream.instance_ids ?? []));
     for (const internalId of internalIds) {
       const instance = await sources.getInstance(internalId);
@@ -128,7 +129,7 @@ export function createPairwiseBindingProducer(
     const subjectId = info.subject_id as string;
     const clientId = info.client_id as string;
     await context.ensureClientSector(clientId);
-    await repairAuthorityForGrant(grant, subjectId);
+    await repairAuthorityForGrant(info);
     const projected = await projectPairwiseGrant(grant, subjectId, context);
     return buildPairwiseInstanceBindings({
       clientId,
@@ -152,7 +153,7 @@ export function createPairwiseBindingProducer(
     const subjectId = info.subject_id as string;
     const clientSector = context.resolveClientSector(OWNER_CLIENT_ID);
     const bindings: PairwiseInstanceBinding[] = [];
-    for (const instance of await sources.listOwnerInstances(subjectId)) {
+    for (const instance of await sources.listOwnerInstances(info)) {
       if (instance.status !== "active" || instance.revokedAt !== null) {
         continue;
       }
@@ -198,13 +199,11 @@ export function createPairwiseBindingProducer(
       return info;
     },
     async backfill() {
-      for (const ownerSubjectId of await sources.listOwnerSubjects()) {
-        for (const instance of await sources.listOwnerInstances(ownerSubjectId)) {
-          try {
-            await recordAuthority(instance);
-          } catch (error) {
-            options.onBackfillError?.(instance, error);
-          }
+      for (const instance of await sources.listAllInstances()) {
+        try {
+          await recordAuthority(instance);
+        } catch (error) {
+          options.onBackfillError?.(instance, error);
         }
       }
     },

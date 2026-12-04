@@ -106,6 +106,7 @@ import {
 } from "../readable-fields.ts";
 import { withTokenKindRecordShape } from "../record-wire-shape.ts";
 import { CONSOLE_OWNER_CLIENT_ID } from "../reference-local-defaults.ts";
+import { type PersonScope, personScopeFromBearer, personScopeFromOwnerToken } from "../person-scope.ts";
 import type { MiddlewareHandler, RouteArg } from "./_route-contract.ts";
 
 /** The client's grant stream when it froze filter capability at approval (a 0.2.0 grant). */
@@ -367,7 +368,7 @@ export interface MountRsReadContext {
     storageBinding: StorageBindingLike;
     manifest: ManifestLike;
     grant?: GrantLike | null | undefined;
-    ownerSubjectId?: string | null | undefined;
+    person: PersonScope;
   }) => Promise<unknown>;
   buildConnectorSchemaItem: (args: {
     connectionId?: string | null | undefined;
@@ -375,7 +376,7 @@ export interface MountRsReadContext {
     storageBinding: StorageBindingLike;
     manifest: ManifestLike;
     grant?: GrantLike | null | undefined;
-    ownerSubjectId?: string | null | undefined;
+    person: PersonScope;
   }) => Promise<unknown>;
   buildOwnerQuerySourceDescriptor: (req: unknown, opts: unknown) => SourceDescriptorLike | null;
   buildOwnerReadGrant: (streamName: string) => GrantLike;
@@ -461,7 +462,6 @@ export interface MountRsReadContext {
     options: { resolveBindingsForStream: (streamGrant: GrantStreamLike) => Promise<ReadRequestBinding[]> }
   ) => Promise<Record<string, unknown>[]>;
   readonly opts: Readonly<Record<string, unknown>>;
-  ownerSubjectIdForBindings: (tokenInfo: TokenInfo) => string | null;
   projectBindingForWire: (args: {
     connectorInstanceId: string | null;
     connectorId: string | null;
@@ -493,7 +493,7 @@ export interface MountRsReadContext {
   resolveOwnerManifestFromScope: (ownerScope: unknown, opts: unknown) => Promise<ResolvedManifest>;
   resolveOwnerReadScope: (req: unknown, opts: unknown) => Promise<OwnerScopeLike>;
   resolveReadRequestBindings: (args: {
-    ownerSubjectId: string | null;
+    person: PersonScope;
     storageBinding: StorageBindingLike;
     grant: GrantLike | null;
     requestParams: Record<string, unknown>;
@@ -647,7 +647,6 @@ interface PairwiseSingleRecordContext {
   grant: GrantLike;
   manifest: ManifestLike;
   ownerRead: boolean;
-  ownerSubjectId: string;
   readMap: PairwiseReadMap;
   requestParams: Record<string, unknown>;
   selection: { readonly handle: string; readonly internalId: string };
@@ -708,7 +707,6 @@ async function preparePairwiseSingleRecordContext(
     grant,
     manifest,
     ownerRead,
-    ownerSubjectId,
     readMap,
     requestParams: withInternalConnectionId(req.query, selection.internalId),
     selection,
@@ -1028,7 +1026,7 @@ export function mountRsConnectors(app: AppLike, ctx: MountRsReadContext): void {
               listConnectorItems: async () => {
                 const item = await ctx.buildConnectorDiscoveryItem({
                   manifest: nativeManifest,
-                  ownerSubjectId: ctx.ownerSubjectIdForBindings(tokenInfo),
+                  person: personScopeFromBearer(tokenInfo),
                   source,
                   storageBinding: nativeStorageBinding,
                 });
@@ -1048,7 +1046,7 @@ export function mountRsConnectors(app: AppLike, ctx: MountRsReadContext): void {
                     const manifest = await ctx.resolveRegisteredConnectorManifest(connectorId);
                     return ctx.buildConnectorDiscoveryItem({
                       manifest,
-                      ownerSubjectId: ctx.ownerSubjectIdForBindings(tokenInfo),
+                      person: personScopeFromBearer(tokenInfo),
                       source: ctx.buildSourceDescriptor({ id: connectorId, kind: "connector" }),
                       storageBinding: { connector_id: connectorId },
                     });
@@ -1078,7 +1076,7 @@ export function mountRsConnectors(app: AppLike, ctx: MountRsReadContext): void {
               const item = await ctx.buildConnectorDiscoveryItem({
                 grant: tokenInfo.grant,
                 manifest: grantResolved.manifest,
-                ownerSubjectId: ctx.ownerSubjectIdForBindings(tokenInfo),
+                person: personScopeFromBearer(tokenInfo),
                 source,
                 storageBinding: grantResolved.storageBinding,
               });
@@ -1191,7 +1189,7 @@ function buildOwnerSchemaGetPlan(
   const operationInput = {
     actor: { kind: "owner", subject_id: tokenInfo.subject_id || null },
   };
-  const ownerSubjectId = ctx.ownerSubjectIdForBindings(tokenInfo);
+  const person = personScopeFromBearer(tokenInfo);
   const nativeManifest = ctx.resolveNativeManifest(ctx.opts);
   const nativeStorageBinding = ctx.resolveNativeStorageBinding(ctx.opts);
   if (nativeManifest && nativeStorageBinding) {
@@ -1204,7 +1202,7 @@ function buildOwnerSchemaGetPlan(
           await ctx.buildConnectorSchemaItem({
             connectionId,
             manifest: nativeManifest,
-            ownerSubjectId,
+            person,
             source,
             storageBinding: nativeStorageBinding,
           }),
@@ -1227,7 +1225,7 @@ function buildOwnerSchemaGetPlan(
             return ctx.buildConnectorSchemaItem({
             connectionId,
               manifest,
-              ownerSubjectId,
+              person,
               source: ctx.buildSourceDescriptor({ id: connectorId, kind: "connector" }),
               storageBinding: { connector_id: connectorId },
             });
@@ -1260,7 +1258,7 @@ async function buildClientSchemaGetPlan(
   // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
   const source = grantResolved.source;
   queryContext.sourceDescriptor = source;
-  const ownerSubjectId = ctx.ownerSubjectIdForBindings(tokenInfo);
+  const person = personScopeFromBearer(tokenInfo);
   return {
     dependencies: {
       getSourceDescriptor: () => source,
@@ -1269,7 +1267,7 @@ async function buildClientSchemaGetPlan(
           connectionId,
           grant: tokenInfo.grant,
           manifest: grantResolved.manifest,
-          ownerSubjectId,
+          person,
           source,
           storageBinding: grantResolved.storageBinding,
         }),
@@ -1514,7 +1512,7 @@ async function listOwnerStreamsForConnector(
   connectorId: string
 ): Promise<Record<string, unknown>[]> {
   const requestParams = (req.query as Record<string, unknown>) || {};
-  const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);
+  const person = personScopeFromOwnerToken(req);
   const ownerScope = buildPolyfillOwnerScope(ctx, req, connectorId);
   const ownerResolved = await ctx.resolveOwnerManifestFromScope(ownerScope, ctx.opts);
   const source = ctx.buildSourceDescriptor(ownerScope.source);
@@ -1523,7 +1521,7 @@ async function listOwnerStreamsForConnector(
   const { bindings, warnings: resolverWarnings } = await ctx.resolveReadRequestBindings({
     grant,
     ownerRead: true,
-    ownerSubjectId,
+    person,
     requestParams,
     storageBinding: ownerResolved.storageBinding,
     streamName: firstStream ?? null,
@@ -1534,7 +1532,7 @@ async function listOwnerStreamsForConnector(
       const { bindings: streamBindings } = await ctx.resolveReadRequestBindings({
         grant,
         ownerRead: true,
-        ownerSubjectId,
+        person,
         requestParams,
         storageBinding: ownerResolved.storageBinding,
         // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
@@ -1557,13 +1555,13 @@ async function listExplicitPolyfillOwnerStreams(
   connectionIdsByStream: Map<string, string[]>
 ): Promise<Record<string, unknown>[]> {
   const requestParams = (req.query as Record<string, unknown>) || {};
-  const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);
+  const person = personScopeFromOwnerToken(req);
   const grant = buildOwnerReadGrantForManifest(ownerResolved.manifest);
   const firstStream = Array.isArray(grant.streams) ? grant.streams[0]?.name : null;
   const { bindings, warnings: resolverWarnings } = await ctx.resolveReadRequestBindings({
     grant,
     ownerRead: true,
-    ownerSubjectId,
+    person,
     requestParams,
     storageBinding: ownerResolved.storageBinding,
     streamName: firstStream ?? null,
@@ -1574,7 +1572,7 @@ async function listExplicitPolyfillOwnerStreams(
       const { bindings: streamBindings } = await ctx.resolveReadRequestBindings({
         grant,
         ownerRead: true,
-        ownerSubjectId,
+        person,
         requestParams,
         storageBinding: ownerResolved.storageBinding,
         // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
@@ -1695,7 +1693,7 @@ async function buildStreamsListClientPlan(
   const streamCountLimit = Array.isArray(grant?.streams) ? grant.streams.length : null;
   queryContext.sourceDescriptor = grantResolved.source;
   queryContext.queryData.stream_count_limit = streamCountLimit;
-  const ownerSubjectId = ctx.ownerSubjectIdForBindings(tokenInfo);
+  const person = personScopeFromBearer(tokenInfo);
   const requestParams = (req.query as Record<string, unknown>) || {};
   return {
     dependencies: {
@@ -1707,7 +1705,7 @@ async function buildStreamsListClientPlan(
         const { bindings, warnings: resolverWarnings } = await ctx.resolveReadRequestBindings({
           grant: grant ?? null,
           ownerRead: tokenInfo.pdpp_token_kind === "owner",
-          ownerSubjectId,
+          person,
           requestParams,
           storageBinding: grantResolved.storageBinding,
           streamName: null,
@@ -1721,7 +1719,7 @@ async function buildStreamsListClientPlan(
               ctx.resolveReadRequestBindings({
                 grant: grant ?? null,
                 ownerRead: tokenInfo.pdpp_token_kind === "owner",
-                ownerSubjectId,
+                person,
                 requestParams,
                 storageBinding: grantResolved.storageBinding,
                 // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
@@ -2008,7 +2006,7 @@ function buildStreamAggregateDeps(
       const { bindings, warnings: resolverWarnings } = await ctx.resolveReadRequestBindings({
         grant,
         ownerRead: tokenInfo.pdpp_token_kind === "owner",
-        ownerSubjectId: ctx.ownerSubjectIdForBindings(tokenInfo),
+        person: personScopeFromBearer(tokenInfo),
         requestParams: params,
         storageBinding,
         streamName,
@@ -2175,7 +2173,7 @@ function buildRecordsListDeps(
       const { bindings, warnings: resolverWarnings } = await ctx.resolveReadRequestBindings({
         grant,
         ownerRead: tokenInfo.pdpp_token_kind === "owner",
-        ownerSubjectId: ctx.ownerSubjectIdForBindings(tokenInfo),
+        person: personScopeFromBearer(tokenInfo),
         requestParams: params,
         storageBinding,
         streamName: stream,
@@ -2435,7 +2433,7 @@ export function mountRsRecordDetail(app: AppLike, ctx: MountRsReadContext): void
         const pairwiseContext = await preparePairwiseSingleRecordContext(ctx, req, tokenInfo, queryContext, streamName);
         const { manifest } = pairwiseContext;
         ({ sourceDescriptor, storageBinding } = pairwiseContext);
-        const { grant: detailGrant, ownerRead, ownerSubjectId, readMap, requestParams, selection } = pairwiseContext;
+        const { grant: detailGrant, ownerRead, readMap, requestParams, selection } = pairwiseContext;
         await ctx.emitQueryReceived(queryContext, req);
 
         const operationInput = {
@@ -2465,7 +2463,7 @@ export function mountRsRecordDetail(app: AppLike, ctx: MountRsReadContext): void
             const { bindings, warnings: resolverWarnings } = await ctx.resolveReadRequestBindings({
               grant,
               ownerRead,
-              ownerSubjectId,
+              person: personScopeFromBearer(tokenInfo),
               requestParams: mergedParams,
               storageBinding: storageBinding as StorageBindingLike,
               streamName: stream,
@@ -2656,7 +2654,7 @@ export function mountRsRecordFieldWindow(app: AppLike, ctx: MountRsReadContext):
         const { bindings, warnings: resolverWarnings } = await ctx.resolveReadRequestBindings({
           grant,
           ownerRead: tokenInfo.pdpp_token_kind === "owner",
-          ownerSubjectId: ctx.ownerSubjectIdForBindings(tokenInfo),
+          person: personScopeFromBearer(tokenInfo),
           requestParams,
           storageBinding,
           streamName,
@@ -2997,7 +2995,7 @@ async function scanBlobBindingMatches(
       const { bindings: streamBindings } = await ctx.resolveReadRequestBindings({
         grant: tokenInfo.grant || { streams: [] },
         ownerRead: ownerMode,
-        ownerSubjectId: ctx.ownerSubjectIdForBindings(tokenInfo),
+        person: personScopeFromBearer(tokenInfo),
         requestParams,
         storageBinding,
         streamName,
@@ -3204,7 +3202,7 @@ export function mountRsBlobRead(app: AppLike, ctx: MountRsReadContext): void {
         } = await ctx.resolveReadRequestBindings({
           grant: tokenInfo.grant || { streams: [] },
           ownerRead: tokenInfo.pdpp_token_kind === "owner",
-          ownerSubjectId: ctx.ownerSubjectIdForBindings(tokenInfo),
+          person: personScopeFromBearer(tokenInfo),
           requestParams: (req.query as Record<string, unknown>) || {},
           storageBinding,
           streamName: null,

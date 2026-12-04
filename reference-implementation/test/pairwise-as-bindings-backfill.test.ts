@@ -34,8 +34,8 @@ function sources(overrides: Partial<PairwiseBindingSources> & { failFor?: string
         return null;
       },
       getInstance: async () => null,
+      listAllInstances: async () => [instance("a"), instance("b"), instance("c")],
       listOwnerInstances: async () => [instance("a"), instance("b"), instance("c")],
-      listOwnerSubjects: async () => ["owner-a"],
       ...overrides,
     },
   };
