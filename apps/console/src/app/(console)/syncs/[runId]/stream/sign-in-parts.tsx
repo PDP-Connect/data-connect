@@ -9,7 +9,7 @@ import { ConnectTask, ConnectWorkingMark } from "../../../sources/add/connect-pa
 import type { ConnectorContext } from "./connector-context-resolution.ts";
 
 export function SignInFrame({ children, connector, title, step = true }: { children?: ReactNode; connector: ConnectorContext | null; title: string; step?: boolean | string }) {
-  return <RecordroomShellWithPalette><ConnectTask lastCrumb={connector?.connectorId ? { href: `/sources/${encodeURIComponent(connector.connectorId)}`, label: connector.displayName } : { href: "/sources", label: "Sign-in" }} connectorKey={connector?.connectorId ?? ""} icon={connector?.icon} name={connector?.displayName ?? "the data source"} title={title} step={typeof step === "string" ? step : step ? "Step 1 of 2: sign in" : undefined}><div className="rr-g-stack">{children}</div></ConnectTask></RecordroomShellWithPalette>;
+  return <RecordroomShellWithPalette><ConnectTask lastCrumb={connector?.connectorId ? { href: `/data-sources/${encodeURIComponent(connector.connectorId)}`, label: connector.displayName } : { href: "/data-sources", label: "Sign-in" }} connectorKey={connector?.connectorId ?? ""} icon={connector?.icon} name={connector?.displayName ?? "the data source"} title={title} step={typeof step === "string" ? step : step ? "Step 1 of 2: sign in" : undefined}><div className="rr-g-stack">{children}</div></ConnectTask></RecordroomShellWithPalette>;
 }
 
 export function PreparingBrowserSurface({ connector, poll = true, runId }: { connector: ConnectorContext | null; poll?: boolean; runId: string }) {
@@ -20,5 +20,5 @@ export function ExternalApprovalSurface({ connector, message, poll = true, runId
 }
 
 export function SignInDetailsSurface({ connector, fields, message, interactionId, runId, preview = false, previewError }: { connector: ConnectorContext | null; fields: CredentialInteractionField[]; message: string; interactionId: string; runId: string; preview?: boolean; previewError?: string }) {
-  return <SignInFrame connector={connector} title={`${connector?.displayName ?? "The data source"} needs your sign-in details`}><RunInteractionForm fields={fields} heading={false} interactionId={interactionId} kind="credentials" message={message} preview={preview} previewError={previewError} returnHref={`/syncs/${encodeURIComponent(runId)}/stream`} runId={runId} serviceName={connector?.displayName} /></SignInFrame>;
+  return <SignInFrame connector={connector} title={`${connector?.displayName ?? "The data source"} needs your sign-in details`}><RunInteractionForm fields={fields} heading={false} interactionId={interactionId} kind="credentials" message={message} preview={preview} previewError={previewError} returnHref={`/sync-history/${encodeURIComponent(runId)}/stream`} runId={runId} serviceName={connector?.displayName} /></SignInFrame>;
 }

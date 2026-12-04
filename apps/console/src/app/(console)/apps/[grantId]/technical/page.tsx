@@ -60,11 +60,11 @@ export default async function AppTechnicalPage({
                 {app.sourceAccess
                   .flatMap((source) => (source.grant_ids.includes(id) ? source.package_ids : []))
                   .map((packageId) => (
-                    <Link key={packageId} href={`/apps/packages/${encodeURIComponent(packageId)}`}>
+                    <Link key={packageId} href={`/apps/grant-packages/${encodeURIComponent(packageId)}`}>
                       Parent access package → {packageId}
                     </Link>
                   ))}
-                <Link href={`/event-subscriptions?grant_id=${encodeURIComponent(id)}`}>Event subscriptions →</Link>
+                <Link href={`/webhooks?grant_id=${encodeURIComponent(id)}`}>Event subscriptions →</Link>
               </div>
             }
             breadcrumbs={navTrail("/apps", { label: app.name })}

@@ -51,16 +51,16 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
       <ListPage technical="/settings/technical" title="Settings">
         <RowGroup label="Access and alerts">
           {managedDesktopHost ? <RemoteAccessRow practiceName={practice?.name} /> : <Row href="/settings/remote-access" name="Remote access" />}
-          <Row href="/settings/sign-in" name="Password and sign-in" second={signInWords} />
+          <Row href="/settings/password-and-sign-in" name="Password and sign-in" second={signInWords} />
           {ownerSessions.enabled ? (practice ? <DesktopPairingSetting practice /> : <DesktopPairingSetting />) : null}
           <NotificationsRow practice={!!practice} />
         </RowGroup>
         <RowGroup label="Updates">
           <Row external href="https://github.com/PDP-Connect/data-connect/releases" name={`DataConnect ${identity.version}`} second="See the latest version" />
-          <Row href="/settings/packages" name="Data source updates" second={summary.updates === null ? "Could not check" : summary.updates ? `${summary.updates} available` : "All up to date"} />
+          <Row href="/settings/data-source-updates" name="Data source updates" second={summary.updates === null ? "Could not check" : summary.updates ? `${summary.updates} available` : "All up to date"} />
         </RowGroup>
         <RowGroup label="More">
-          <Row href="/settings/developers" name="For developers" second="Tokens, webhooks, server checks and early features" />
+          <Row href="/settings/for-developers" name="For developers" second="Tokens, webhooks, server checks and early features" />
         </RowGroup>
         {managedDesktopHost && hasLocalRevealProof ? (
           <RowGroup label="This computer" note="Control how DataConnect starts on the computer that runs it.">

@@ -197,7 +197,7 @@ test("self-hosted unreachable copy keeps the URL behind Technical details and li
   assert.match(text(), /http:\/\/rs\.internal/);
   assert.match(text(), /Check that your server is running, then reload this page\./);
   assert.match(text(), /Technical details/);
-  assert.equal(dom.window.document.querySelector('a[href="/deployment"]')?.textContent, "Server checks");
+  assert.equal(dom.window.document.querySelector('a[href="/server-checks"]')?.textContent, "Server checks");
   await act(async () => root.unmount());
 });
 

@@ -153,7 +153,7 @@ mock.module(new URL("./source-update-view-model.ts", import.meta.url).href, {
 });
 
 const renderedPage = (async () => {
-  const { default: ConnectorPage } = await import("./page.tsx");
+  const { default: ConnectorPage } = await import("../../data-sources/[connector]/page.tsx");
   return ConnectorPage;
 })();
 
@@ -290,12 +290,12 @@ test("practice states cover partial copies, missing kinds, settings, accounts an
 });
 
 test("the technical practice route has its heading, explanation and way back", async () => {
-  const { default: TechnicalPage } = await import("./technical/page.tsx");
+  const { default: TechnicalPage } = await import("../../data-sources/[connector]/technical/page.tsx");
   const html = await TechnicalPage({ params: Promise.resolve({ connector: "cin_demo_claude_code_workstation" }), searchParams: Promise.resolve({ demo: "technical" }) });
   const document = new JSDOM(renderToStaticMarkup(html)).window.document;
   assert.equal(document.querySelector("h1")?.textContent, "Technical details for Claude Code workstation");
   assert.match(document.body.textContent ?? "", /Ids, logs and measurements for whoever is helping you with a problem\./);
-  assert.ok(document.querySelector('nav a[href="/sources/cin_demo_claude_code_workstation"]'));
+  assert.ok(document.querySelector('nav a[href="/data-sources/cin_demo_claude_code_workstation"]'));
   assert.doesNotMatch(document.body.textContent ?? "", /Back to/);
 });
 
@@ -544,7 +544,7 @@ test("real-data shapes never expose raw errors or actionless waiting states", as
   assert.ok([...waiting.window.document.querySelectorAll("button")].some((node) => node.textContent === "Try again"));
   const code = await renderDemo("waiting-for-code");
   assert.match(visibleOutsideDetails(code), /Northwind is waiting for a security code\./);
-  assert.ok([...code.window.document.querySelectorAll("a")].some((node) => node.textContent === "Enter the code" && node.getAttribute("href") === "/syncs/run-code"));
+  assert.ok([...code.window.document.querySelectorAll("a")].some((node) => node.textContent === "Enter the code" && node.getAttribute("href") === "/sync-history/run-code"));
   const archive = await renderDemo("archive-leftover");
   assert.doesNotMatch(visibleOutsideDetails(archive), /Sync now|Update sign-in details|Still checking/);
   const strong = await renderDemo("strong-state-pending");
@@ -580,7 +580,7 @@ test("short service names stay in sentences and other accounts exclude this sour
   const schedule = [...document.querySelectorAll("section")].find((node) => node.querySelector("h2")?.textContent === "Schedule");
   assert.doesNotMatch(schedule?.textContent ?? "", /deliberately/);
   const others = (await renderDemo("own-account")).window.document;
-  assert.equal(others.querySelectorAll('a[href="/sources/cin_demo_claude_code_workstation"]').length, 0);
+  assert.equal(others.querySelectorAll('a[href="/data-sources/cin_demo_claude_code_workstation"]').length, 0);
 });
 
 
@@ -600,7 +600,7 @@ test("timing and controls follow disconnected, paused and running states", async
 
 
 test("raw gap evidence stays intact under Raw report on the technical page", async () => {
-  const { default: TechnicalPage } = await import("./technical/page.tsx");
+  const { default: TechnicalPage } = await import("../../data-sources/[connector]/technical/page.tsx");
   const page = await TechnicalPage({ params: Promise.resolve({ connector: "cin_demo_claude_code_workstation" }), searchParams: Promise.resolve({ demo: "raw-error" }) });
   const document = new JSDOM(renderToStaticMarkup(page)).window.document;
   const evidence = document.querySelector('[data-testid="raw-source-errors"]');

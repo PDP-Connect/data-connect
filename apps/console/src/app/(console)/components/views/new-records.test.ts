@@ -45,7 +45,7 @@ test("Today gives dated records their declared names, author or source subtitles
       null, { shop: "actor", order: "primary-title" }) ?? undefined,
   };
   const html = show([message, order, payment, named("Game night", "09:00", "Games")]);
-  assert.ok(html.includes('href="/sources/Library/messages/Shelf%20delivery"'));
+  assert.ok(html.includes('href="/data-sources/Library/messages/Shelf%20delivery"'));
   assert.ok(html.includes("Shelf delivery"));
   assert.match(html, /title="Practice sender">Practice sender</);
   assert.ok(html.includes("Workshop deposit") && html.includes("Fern Street Studio"));

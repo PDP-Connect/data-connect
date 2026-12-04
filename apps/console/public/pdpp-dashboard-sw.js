@@ -12,19 +12,23 @@ const PDPP_KNOWN_PUSH_TYPES = new Set([
 // the console owner control plane serves clean top-level nouns off root. The
 // test notification lands on the overview; run notifications land on Syncs.
 const PDPP_TEST_NOTIFICATION_URL = "/";
-const PDPP_RUNS_URL = "/syncs";
+const PDPP_RUNS_URL = "/sync-history";
 // Clean owner-route prefixes the SW will click through to.
 const PDPP_ALLOWED_URL_PREFIXES = [
+    "/data-sources",
     "/sources",
-    "/syncs",
+    PDPP_RUNS_URL,
     "/activity",
     "/explore",
     "/apps",
+    "/connect-an-app",
     "/connect",
     "/notifications",
     "/schedules",
+    "/server-checks",
     "/deployment",
     "/device-exporters",
+    "/webhooks",
     "/event-subscriptions",
     "/search",
     "/stream-playground",
@@ -85,6 +89,7 @@ function pdppDefaultBody(type) {
 const PDPP_LEGACY_URL_PREFIXES = [
     ["/grants", "/apps"],
     ["/audit", "/activity"],
+    ["/syncs", PDPP_RUNS_URL],
 ];
 const PDPP_URL_PATH_END = /[?#]/;
 const PDPP_ENCODED_SEPARATORS = /%(?:2f|5c)/i;

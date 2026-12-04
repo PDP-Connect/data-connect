@@ -148,7 +148,7 @@ test("partial failure names remaining access and retry always reopens the named 
 
 test("one filter box sits above Full access and searches it as well as the apps", () => {
   const { apps } = buildAppPractice("forty-eight");
-  const fullAccess = { id: "full-access", heading: "Full access", rows: [{ id: "key", title: "Backup script", second: "Can read everything · Made 30 Nov", href: "/deployment/tokens" }] };
+  const fullAccess = { id: "full-access", heading: "Full access", rows: [{ id: "key", title: "Backup script", second: "Can read everything · Made 30 Nov", href: "/server-checks/access-for-scripts-and-tools" }] };
   const view = render(React.createElement(AppsGroups, { now: Date.now(), apps, fullAccess }));
   const box = view.getByRole("searchbox", { name: "Find an app" });
   const heading = view.getByText("Full access");

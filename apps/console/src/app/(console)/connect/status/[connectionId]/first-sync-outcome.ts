@@ -7,6 +7,7 @@
  */
 
 import type { StreamManifestEntry } from "@pdpp/display";
+import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import { connectionDisplayName, NO_NAME_FALLBACK } from "../../../lib/connection-display-name.ts";
 import type { ConnectionSetupStatus, RefSchedule, RunHandleStatus, RunRecordOutcomes, SpineEvent } from "../../../lib/ref-client.ts";
 import { classifyKnownGaps, type KnownGap } from "../../../lib/run-gaps.ts";
@@ -92,9 +93,9 @@ export interface FirstSyncOutcome {
   readonly collectedLabel?: string;
 }
 
-const ADD_ANOTHER: OutcomeLink = { href: "/sources/add", label: words.addAnother, quiet: true };
-const CONNECT_APP: OutcomeLink = { href: "/connect", label: words.connectApp };
-const DATA_SOURCES: OutcomeLink = { href: "/sources", label: words.dataSources };
+const ADD_ANOTHER: OutcomeLink = { href: dashboardRoutes.section.addSource, label: words.addAnother, quiet: true };
+const CONNECT_APP: OutcomeLink = { href: dashboardRoutes.section.connect, label: words.connectApp };
+const DATA_SOURCES: OutcomeLink = { href: dashboardRoutes.section.records, label: words.dataSources };
 const KEY_REJECTION_END = /the sign-in\.$/;
 const GENERIC_SERVICE_SUBJECT = /^the service/;
 const TERMINAL_FAILURES = new Set(["failed", "cancelled", "canceled", "abandoned", "expired", "surface_failed", "timed_out"]);
@@ -352,7 +353,7 @@ function failurePresentation(
 function pendingSignInOutcome(status: ConnectionSetupStatus, name: string | null, needsCredentials: boolean): FirstSyncOutcome {
   const runId = status.run?.run_id;
   const suffix = needsCredentials ? "?return_to=status#sign-in-details" : "/stream";
-  const href = runId ? `/syncs/${encodeURIComponent(runId)}${suffix}` : setupHref(status, { repair: status.status === "active" });
+  const href = runId ? `${dashboardRoutes.run(runId)}${suffix}` : setupHref(status, { repair: status.status === "active" });
   return {
     kind: "needs-you",
     step: status.setup_kind === "browser_session" && !needsCredentials ? words.signInStep : undefined,
@@ -436,7 +437,7 @@ export function firstSyncOutcome(
   const retained = open ?? (facts.hasRetainedRecords ? records : undefined);
   const view = { href: sourceDetailHref(status), label: words.viewSource };
   const runId = status.run?.run_id ?? null;
-  const technical = runId ? { href: `/syncs/${encodeURIComponent(runId)}/technical`, label: "Technical details" } : undefined;
+  const technical = runId ? { href: `${dashboardRoutes.run(runId)}/technical`, label: "Technical details" } : undefined;
   const checkHref = resultHref(status.connection_id, requestedRunId);
 
   const saved = savedConnectionOutcome(status, name, retained ?? view);

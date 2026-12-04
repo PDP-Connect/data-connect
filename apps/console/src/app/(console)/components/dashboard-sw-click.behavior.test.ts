@@ -47,7 +47,9 @@ for (const [stored, opens] of [
   ["/audit/trace-1#top", "/activity/trace-1#top"],
   ["/apps/grant-1", "/apps/grant-1"],
   ["/grants/my%20app?from=notification#top", "/apps/my%20app?from=notification#top"],
-  ["/syncs?day=2026-12-01", "/syncs?day=2026-12-01"],
+  ["/syncs?day=2026-12-01&tag=x&tag=y", "/sync-history?day=2026-12-01&tag=x&tag=y"],
+  ["/sources/fixture?tag=a&tag=b", "/sources/fixture?tag=a&tag=b"],
+  ["/webhooks/fixture", "/webhooks/fixture"],
   ["/", "/"],
 ] as const) {
   test(`clicking a notification stored with ${stored} opens ${opens}`, async () => {
@@ -56,11 +58,11 @@ for (const [stored, opens] of [
 }
 
 test("a stored dashboard address must match the URL the browser would open", async () => {
-  assert.equal(await clickThrough("/apps/grant-1 "), `${ORIGIN}/syncs`);
+  assert.equal(await clickThrough("/apps/grant-1 "), `${ORIGIN}/sync-history`);
 });
 
 for (const refused of ["https://evil.example/grants", "//evil.example/apps", "/\\evil.example", "/grants/grant-1/revoke", "/admin", "javascript:alert(1)"]) {
   test(`clicking a notification stored with ${refused} falls back to Sync history`, async () => {
-    assert.equal(await clickThrough(refused), `${ORIGIN}/syncs`);
+    assert.equal(await clickThrough(refused), `${ORIGIN}/sync-history`);
   });
 }

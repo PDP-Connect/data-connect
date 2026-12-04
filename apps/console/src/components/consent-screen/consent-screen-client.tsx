@@ -1180,7 +1180,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
             {model.sources.length === 0 ? (
               <div className={styles.searchEmpty}>
                 <p>You have no data sources yet, so there is nothing to share.</p>
-                <a className={buttonClass({ tone: "filled" })} href="/sources/add">
+                <a className={buttonClass({ tone: "filled" })} href="/data-sources/add">
                   Add a data source
                 </a>
               </div>

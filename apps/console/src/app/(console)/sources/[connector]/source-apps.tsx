@@ -37,7 +37,7 @@ export function SourceAppsList({ apps, connectionId,offset=0 }: { apps: AppAcces
           />
         ))
       ) : (
-        <EmptyRows add={{ href: "/connect", label: "Connect an app" }} note="No app can read this yet." />
+        <EmptyRows add={{ href: "/connect-an-app", label: "Connect an app" }} note="No app can read this yet." />
       )}
     </RowGroup>
   );

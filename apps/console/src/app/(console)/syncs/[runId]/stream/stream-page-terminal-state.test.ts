@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { getCurrentBrowserSurfaceAssistance } from "../../../lib/run-assistance.ts";
 import { resolveNoAssistanceEndedTerminalStatus, selectNoAssistanceStreamState } from "./stream-state.ts";
 
-const pageSource = readFileSync(fileURLToPath(new URL("./page.tsx", import.meta.url)), "utf8") + readFileSync(fileURLToPath(new URL("./sign-in-parts.tsx", import.meta.url)), "utf8");
+const pageSource = readFileSync(fileURLToPath(new URL("../../../sync-history/[runId]/stream/page.tsx", import.meta.url)), "utf8") + readFileSync(fileURLToPath(new URL("./sign-in-parts.tsx", import.meta.url)), "utf8");
 const streamViewerSource = readFileSync(fileURLToPath(new URL("./stream-viewer.tsx", import.meta.url)), "utf8");
 // Brief item 4 and DIRECTION.md, “What must stay true” #3: keep the visible state in plain words.
 const POLLER_TIMELINE_PROBE_RE = /fetch\(`\/_ref\/runs\/\$\{encodeURIComponent\(runId\)\}\/timeline`/;

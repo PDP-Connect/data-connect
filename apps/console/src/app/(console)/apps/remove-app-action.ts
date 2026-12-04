@@ -9,9 +9,9 @@ export async function removeAppAction(input: RemoveAppAccessInput) {
   try {
     const result = await removeAppAccess(input);
     revalidatePath("/apps");
-    revalidatePath("/connect");
+    revalidatePath("/connect-an-app");
     revalidatePath("/");
-    revalidatePath("/sources", "layout");
+    revalidatePath("/data-sources", "layout");
     return {
       ok: result.failed_count === 0,
       failedGrantIds: result.failed_grant_ids,

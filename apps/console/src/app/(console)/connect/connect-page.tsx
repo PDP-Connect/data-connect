@@ -69,7 +69,7 @@ export function ConnectView({
   }
   if (outcome?.state === "refused" || outcome?.state === "expired") {
     const refused = outcome.state === "refused";
-    const startAgainHref = assistant ? `/connect?app=${encodeURIComponent(assistant.id)}` : "/connect";
+    const startAgainHref = assistant ? `/connect-an-app?app=${encodeURIComponent(assistant.id)}` : "/connect-an-app";
     return <TaskPage
       title={refused ? `You did not allow ${approvalAppName(outcome.name, "this app")}.` : "That request ran out."}
       intro={refused ? `${approvalAppName(outcome.name, "This app")} can’t read your data. Nothing was shared.` : "Nothing was shared. Start again to send a new request."}
@@ -267,7 +267,7 @@ export function ConnectView({
           ) : null}
           {explainLoopback ? (
             <p className="rr-g-second">
-              <Link className="underline" href="/connect">{localAssistantNames} on this computer can connect now.</Link>
+              <Link className="underline" href="/connect-an-app">{localAssistantNames} on this computer can connect now.</Link>
             </p>
           ) : null}
           {remoteAccess
@@ -299,7 +299,7 @@ export function ConnectView({
   let requestStatus = pendingRows;
   if (readFailed) {
     requestStatus = (
-      <form action="/connect" method="get">
+      <form action="/connect-an-app" method="get">
         <input name="app" type="hidden" value={assistant.id} />
         <p><StateMark tone="attention">Couldn’t load app requests.</StateMark></p>
         <Button tone="outlined" type="submit">Reload</Button>
@@ -319,7 +319,7 @@ export function ConnectView({
     content: blocked && !pending.length ? undefined : requestStatus,
   });
   return (
-    <TaskPage title={`Connect ${assistantName ?? "another app"}`} technical="/connect/technical">
+    <TaskPage title={`Connect ${assistantName ?? "another app"}`} technical="/connect-an-app/technical">
       {pending.length ? (
         <>
           <RowGroup label="Review requests">{pendingRows}</RowGroup>
