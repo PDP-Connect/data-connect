@@ -59,7 +59,7 @@ const SOURCE_OUTBOX_STATE_TESTID = /data-testid="diagnostics-outbox-state"/;
 const SOURCE_OUTBOX_STATE_HELPER = /formatSourceOutboxState/;
 const SOURCE_LOCAL_GAPS_TESTID = /data-testid="diagnostics-local-gaps"/;
 const SOURCE_LOCAL_GAPS_MISSING_TESTID = /data-testid="diagnostics-local-gaps-missing"/;
-const LOCAL_DETAIL_GAP_COPY = /local detail gap/;
+const LOCAL_DETAIL_GAP_COPY = /still to catch up on that computer/;
 const LOCAL_COLLECTOR_GAP_COPY = /local collector gap/;
 const OUTBOX_REMEDIATION_HELPER = /summarizeOutboxStallRemediation/;
 const OUTBOX_REMEDIATION_TESTID = /data-testid="diagnostics-outbox-remediation"/;
@@ -96,18 +96,18 @@ const REMEDIATION_SUBSTITUTES_TEMPLATE = /substituteCommandTemplate\(command\.co
 const REMEDIATION_FAILS_CLOSED =
   /step\.command === null \?[\s\S]{0,300}diagnostics-outbox-remediation-command-unavailable/;
 const REMEDIATION_OWNER_EXPLANATION_HELPER = /function outboxCauseExplanation/;
-const REMEDIATION_COMMAND_CAPTION_HELPER = /function remediationCommandCaption/;
+const REMEDIATION_COMMAND_CAPTION_HELPER = /function plainCommandCaption/;
 const REMEDIATION_FAILED_UPLOAD_COPY = /Some records were saved[\s\S]{0,180}did not upload to this server/;
-const REMEDIATION_DASHBOARD_CANNOT_FIX_REMOTE_COPY = / cannot fix that host-local queue remotely/;
-const REMEDIATION_RECOVER_DRY_RUN_CAPTION = /Dry run: shows what this recovery would do on that host/;
+const REMEDIATION_DASHBOARD_CANNOT_FIX_REMOTE_COPY = /This page cannot fix that from here/;
+const REMEDIATION_RECOVER_DRY_RUN_CAPTION = /Shows what recovering saved data would do and changes nothing/;
 const REMEDIATION_RECOVER_PROFILE_CAPTION =
-  /Uses the enrolled local profile to recover saved work and drain queued uploads/;
+  /Recovers saved data and sends waiting records to DataConnect/;
 const REMEDIATION_THREADS_SOURCE_INSTANCE_ID = /sourceInstanceId=\{recoverySourceId\}/;
 const REMEDIATION_SUBSTITUTES_SOURCE_INSTANCE_ID = /sourceInstanceId,/;
 const RECOVERY_SOURCE_ID_HELPER = /function recoverySourceInstanceId/;
 const RECOVERY_SOURCE_FILTERS_BY_CONNECTOR_INSTANCE = /source\.connector_instance_id === connectionId/;
 const PAGE_PASSES_LOCAL_DEVICE_PROGRESS = /localDeviceProgress=\{overview\.localDeviceProgress \?\? null\}/;
-const NEVER_INGESTED_COPY = /never ingested/;
+const NEVER_INGESTED_COPY = /nothing uploaded yet/;
 const NO_LAST_SUCCESS_TESTID = /data-testid="diagnostics-no-last-success"/;
 // The filter has been split across multiple lines so the connector_instance_id
 // guard is readable. Match the connector_id predicate without locking the
@@ -135,8 +135,8 @@ const BACKGROUND_DRAIN_PANEL = /function BackgroundLocalDeviceDrainPanel/;
 const BACKGROUND_DRAIN_TESTID = /data-testid="diagnostics-background-drain"/;
 const BACKGROUND_DRAIN_SCALE_TESTID = /data-testid="diagnostics-background-drain-scale"/;
 const BACKGROUND_DRAIN_PROGRESS_TESTID = /data-testid="diagnostics-background-drain-progress"/;
-const BACKGROUND_DRAIN_HOST_COPY = /The collector on \{hostPhrase\} is sending saved work in the background/;
-const BACKGROUND_DRAIN_NO_ACTION_COPY = /No dashboard action is needed while[\s\S]{0,80}count is going down/;
+const BACKGROUND_DRAIN_HOST_COPY = /DataConnect on \{hostPhrase\} is sending saved records in the background/;
+const BACKGROUND_DRAIN_NO_ACTION_COPY = /You do not need to do anything while[\s\S]{0,80}count goes down/;
 const BACKGROUND_DRAIN_PENDING = /const pending = localDeviceProgress\.records_pending \?\? counts\?\.pending \?\? 0/;
 const BACKGROUND_DRAIN_DEADLETTER_GUARD = /\(counts\?\.dead_letter \?\? 0\) > 0/;
 const BACKGROUND_DRAIN_STALE_LEASE_GUARD = /\(counts\?\.stale_leases \?\? 0\) > 0/;
@@ -524,12 +524,10 @@ test("connector detail header shows only the total record count", async () => {
 const REMEDIATION_THREADS_HOST_LABELS =
   /OutboxStallRemediationPanel[\s\S]{0,220}hostLabels=\{boundHostLabels\(recoverySourceInstances\)\}/;
 const REMEDIATION_HOST_TESTID = /data-testid="diagnostics-outbox-remediation-host"/;
-const REMEDIATION_NAMES_BOUND_DEVICE = /Bound device/;
+const REMEDIATION_NAMES_BOUND_DEVICE = /Computer\{hostLabels\.length/;
 const BOUND_HOST_LABELS_PREFERS_DISPLAY_NAME = /source\.device_display_name \?\? source\.local_binding_name/;
-const SOURCE_ERROR_RENDERS_MESSAGE = /Last error: \{formatSourceLastError\(source\.last_error\)\}/;
-const SOURCE_ERROR_FORMATTER_PICKS_MESSAGE = /pick\("message"\) \?\? pick\("reason"\)/;
 const BOUND_HOST_LABELS_NO_DEVICE_ID = /device_id/;
-const SOURCE_ERROR_PRESERVES_TITLE = /title=\{JSON\.stringify\(source\.last_error\)\}/;
+const SOURCE_ERROR_RAW_JSON_TITLE = /title=\{JSON\.stringify\(source\.last_error\)\}/;
 
 test("stalled-outbox remediation panel is threaded the bound host label(s)", async () => {
   const src = await readFile(DIAG_FILE, "utf8");
@@ -548,12 +546,16 @@ test("bound host labels prefer the owner-meaningful display name over the opaque
   assert.doesNotMatch(helperSlice, BOUND_HOST_LABELS_NO_DEVICE_ID);
 });
 
-test("source last_error renders an inline human message, not just a hidden title", async () => {
+test("source: computer error details stay inside Raw report", async () => {
   const src = await readFile(DIAG_FILE, "utf8");
-  assert.match(src, SOURCE_ERROR_RENDERS_MESSAGE);
-  assert.match(src, SOURCE_ERROR_FORMATTER_PICKS_MESSAGE);
-  // The full object is still preserved in the title for deeper inspection.
-  assert.match(src, SOURCE_ERROR_PRESERVES_TITLE);
+  const error = src.slice(src.indexOf("function SourceLastError"), src.indexOf("function LocalCollectorGapDiagnostics"));
+  assert.match(src, /<SourceLastError error=\{source\.last_error\} \/>/);
+  assert.match(error, /enumReading\(code\)/);
+  assert.match(error, /Code: <code/);
+  const reading = error.slice(0, error.indexOf("<TechnicalDisclosure"));
+  assert.doesNotMatch(reading, /\{message\}/);
+  assert.match(error, /<TechnicalDisclosure label="Raw report">[\s\S]*?\{message\}[\s\S]*?<\/TechnicalDisclosure>/);
+  assert.doesNotMatch(src, SOURCE_ERROR_RAW_JSON_TITLE);
 });
 
 test("diagnostics renders a Collection rate block that degrades to an explicit unknown", async () => {

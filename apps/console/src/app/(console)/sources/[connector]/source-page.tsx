@@ -100,8 +100,9 @@ import {
   projectSourceActionability,
   type SourceStreamOwnerActionAvailability,
 } from "../../lib/source-actionability.ts";
-import { gapReasonSentence } from "../../lib/gap-reason-sentence.ts";
+import { gapReasonSentence, gapSentence } from "../../lib/gap-reason-sentence.ts";
 import { DEVICE_STEPS_LABEL, UNMEASURED_CAVEAT, type SourceStatusAction, manifestCredentialKind, sourceStateSentence, sourceStatusWords, sourceNeverConnected } from "../../lib/source-status-words.ts";
+import { resolveSyncCause } from "../../lib/sync-cause.ts";
 import { connectorInstanceIdForConnection, resolveConnectionForRecordsRoute } from "../connection-route.ts";
 import { findManifestForConnectorId } from "../lib/relationships.ts";
 import { readConnectorUpdates } from "../connector-updates-read.ts";
@@ -926,13 +927,12 @@ export function ConnectorPageView({
       <Suspense fallback={null}>
         <SourceUpdateSlot demoModel={updateDemo} displayName={serviceName} updates={updates} version={null} />
       </Suspense>
-      {!neverConnected ? <RowGroup action={browseRecords} label="What is here">
-        <SourceRecords model={model} />
+      {!neverConnected ? <SourceRecords action={browseRecords} model={model}>
         {manualUploadHref ? <div className="rr-g-buttons">
           <Link className={buttonClass({ tone: "outlined" })} href={manualUploadHref}>{source.acquisition_coverage?.latest_batch || source.last_successful_run ? "Add another export" : "Add an export"}</Link>
           {!restoring ? <SyncNowButton connectionId={connectorInstanceId ?? connectionId} connectorId={connectorId} displayName={displayName} installPromptShown={installPromptShown} idleLabel="Read the files again" initialRunning={running} runningLabel="Reading the files" title="Reads the files already uploaded for this data source again." variant="outline" /> : null}
         </div> : null}
-      </RowGroup> : null}
+      </SourceRecords> : null}
       {!neverConnected && (model.newestRecordsFailed || model.newestRecords !== undefined) ? <RowGroup label="Newest records">{model.newestRecordsFailed ? <p role="alert"><StateMark tone="attention">Could not load the newest records. Reload this page to try again.</StateMark></p> : model.newestRecords?.length ? model.newestRecords.map(entry => <RecordRow key={`${entry.stream}/${entry.recordId}`} entry={entry} now={renderedAt.getTime()} />) : <p>No records yet.</p>}</RowGroup> : null}
       {!neverConnected ? apps : null}
 
@@ -1015,7 +1015,7 @@ function SourceManage({ neverConnected, children }: { neverConnected: boolean; c
   return neverConnected ? children : <RowGroup label="Manage">{children}</RowGroup>;
 }
 
-function SourceRecords({ model }: { model: ConnectorPageModel }) {
+function SourceRecords({ action, children, model }: { action?: ReactNode; children?: ReactNode; model: ConnectorPageModel }) {
   const { connectionId, source, manifest } = model;
   const uniqueStreams = model.streams.filter((stream,index,all) => all.findIndex(candidate=>candidate.name===stream.name)===index);
   const declarations = manifest.streams as FeedStream[];
@@ -1033,11 +1033,13 @@ function SourceRecords({ model }: { model: ConnectorPageModel }) {
   const emptyLine = emptyKindsLine(lines.filter(isEmpty).map(({ stream }) => label(stream.name)));
   const own = rows(uniqueStreams.filter(stream => !account(stream.name)));
   const aboutAccount = rows(uniqueStreams.filter(stream => account(stream.name)));
-  return <>
+  if (!(own.length || aboutAccount.length || emptyLine || action || children)) return null;
+  return <RowGroup action={action} label="What is here">
     {own}
     {aboutAccount.length ? <RowGroup label="About this account">{aboutAccount}</RowGroup> : null}
     {emptyLine ? <p className="rr-g-second" data-testid="empty-kinds">{emptyLine}</p> : null}
-  </>;
+    {children}
+  </RowGroup>;
 }
 
 function recordDateLabel(value: string | null): string | null {
@@ -1099,10 +1101,18 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage 
   const autoPausedBanner = deriveAutoPausedBanner(schedule);
   return <>
     <OlderSourceRecords kinds={model.source.older_record_kinds} />
-    {latestKnownGaps?.length ? <details className="mb-4 min-w-0 max-w-full" data-testid="raw-source-errors">
-      <summary className="cursor-pointer text-sm text-muted-foreground">What went wrong</summary>
-      <pre className="mt-2 overflow-x-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(latestKnownGaps, null, 2)}</pre>
-    </details> : null}
+    {latestKnownGaps?.length ? <div className="mb-4 min-w-0 max-w-full" data-testid="raw-source-errors">
+      <ul className="flex flex-col gap-1 text-sm text-muted-foreground">
+        {latestKnownGaps.map((gap, index) => {
+          const reason = typeof (gap as { reason?: unknown })?.reason === "string" ? (gap as { reason: string }).reason : undefined;
+          return <li key={index}>{gapSentence(reason, displayName)}{reason ? <> Code: <code className="break-words font-mono text-xs">{reason}</code></> : null}</li>;
+        })}
+      </ul>
+      <details>
+        <summary className="cursor-pointer text-sm text-muted-foreground">Raw report</summary>
+        <pre className="overflow-x-auto whitespace-pre-wrap break-words">{JSON.stringify(latestKnownGaps, null, 2)}</pre>
+      </details>
+    </div> : null}
     {autoPausedBanner ? <div data-testid="auto-paused-banner"><AutoPausedBannerRow banner={autoPausedBanner} connectorId={connectorId} /></div> : null}
             <div className="pt-4">
               <RowGroup label="Ids and versions">
@@ -1125,7 +1135,7 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage 
                       <li className="text-sm" key={sync.run_id}>
                         <span>{sourceTimeLabel(sync.first_at) ?? "Time unavailable"}: </span>
                         {typeof sync.event_count === "number" ? <span>{sync.event_count.toLocaleString()} events. </span> : null}
-                        {sync.failure_reason ? <code className="break-words font-mono text-xs">{sync.failure_reason}</code> : null}
+                        {sync.failure_reason ? <>{resolveSyncCause({ reason: sync.failure_reason }, displayName).sentence} Code: <code className="break-words font-mono text-xs">{sync.failure_reason}</code></> : null}
                       </li>
                     ))}
                   </ul>
@@ -1133,7 +1143,9 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage 
               ) : null}
               {schedule?.scheduler_backoff?.reason_class ? (
                 <p className="mt-3 text-sm text-muted-foreground" data-testid="auto-pause-reason">
-                  <code className="break-words font-mono text-xs">{schedule.scheduler_backoff.reason_class}</code>
+                  {schedule.scheduler_backoff.reason_class === "source_pressure"
+                    ? "The last sync slowed down after the source pushed back."
+                    : "The last sync did not finish."} Open More detail under Diagnostics to see the schedule. Code: <code className="break-words font-mono text-xs">{schedule.scheduler_backoff.reason_class}</code>
                 </p>
               ) : null}
               <ConnectionRecoverySummary
@@ -1660,7 +1672,7 @@ function acquisitionMethodLabel(method: string | null): string {
     case "browser_polyfill":
       return "Browser sync";
     case "provider_api":
-      return "Provider API window";
+      return "Service API window";
     default:
       return method ? method.replaceAll("_", " ") : "Acquisition batch";
   }
@@ -1748,7 +1760,6 @@ function RecentRunsSection({ recentRuns }: { recentRuns: RunSummary[] }) {
 
 function syncFailureSentence(reason: string | null): string | null {
   if (reason === "assistance_timed_out") return "The sign-in was not finished. Start again when you are ready.";
-  if (reason === "local collector outbox has dead-lettered rows") return "The computer that holds this data could not send some records.";
   if (reason === "provider_unavailable") return "The service could not be reached.";
   if (reason === "credential_invalid" || reason === "credentials_invalid") return "Sign in again to keep syncing.";
   return null;
@@ -1850,7 +1861,7 @@ function ConnectionIdentityLine({
       {providerId ? (
         <>
           {" · "}
-          <span>Provider: {providerId}</span>
+          <span>Service id: {providerId}</span>
         </>
       ) : null}
       {deviceLabels.length > 0 ? (
