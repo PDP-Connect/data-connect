@@ -2663,6 +2663,7 @@ async function bootstrapPostgresSchemaOnce({
         grant_id TEXT,
         package_id TEXT,
         refresh_family_id TEXT,
+        owner_session_id_hash TEXT,
         subject_id TEXT NOT NULL,
         client_id TEXT,
         token_kind TEXT NOT NULL,
@@ -2827,6 +2828,11 @@ async function bootstrapPostgresSchemaOnce({
         ADD COLUMN IF NOT EXISTS package_id TEXT;
       ALTER TABLE tokens
         ADD COLUMN IF NOT EXISTS refresh_family_id TEXT;
+      -- Preserve unbound Console bearers for local-open mode; authenticated
+      -- introspection rejects this credential family without a session.
+      ALTER TABLE tokens ADD COLUMN IF NOT EXISTS owner_session_id_hash TEXT;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_pg_tokens_live_owner_session
+        ON tokens(owner_session_id_hash) WHERE owner_session_id_hash IS NOT NULL AND revoked = FALSE;
       ALTER TABLE oauth_authorization_codes
         ADD COLUMN IF NOT EXISTS package_id TEXT;
       ALTER TABLE oauth_refresh_tokens

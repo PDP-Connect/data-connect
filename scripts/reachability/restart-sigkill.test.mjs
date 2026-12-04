@@ -104,8 +104,8 @@ async function bootServer(world, { hold = false } = {}) {
 	return { child, exited, holdFile, api: await ownerApi(asPort, rsPort, world.password) };
 }
 
-// The console's own path: sign in to the authorization server, mint the owner
-// bearer through the device flow, then call the resource server's owner routes.
+// The console's own path: sign in to the authorization server, mint a
+// session-bound owner bearer, then call the resource server's owner routes.
 async function ownerApi(asPort, rsPort, password) {
 	const as = `http://127.0.0.1:${asPort}`;
 	const login = await fetch(`${as}/owner/login`, {
@@ -126,16 +126,9 @@ async function ownerApi(asPort, rsPort, password) {
 			headers: { "content-type": "application/json", cookie },
 			body: JSON.stringify(body),
 		});
-	const device = await (await post("/oauth/device_authorization", { client_id: "dataconnect-console" })).json();
-	assert.equal((await post("/device/approve", { user_code: device.user_code })).status, 200);
-	const token = await (
-		await post("/oauth/token", {
-			client_id: "dataconnect-console",
-			device_code: device.device_code,
-			grant_type: "urn:ietf:params:oauth:grant-type:device_code",
-		})
-	).json();
-	assert.ok(token.access_token, "Owner device flow must issue a bearer");
+	const tokenResponse = await post("/oauth/owner_bearer", { client_id: "dataconnect-console" });
+	const token = await tokenResponse.json();
+	assert.ok(token.access_token, "Owner session must mint a bound bearer");
 	async function request(path, input) {
 		const response = await fetch(`http://127.0.0.1:${rsPort}/v1/owner/reachability${path}`, {
 			method: input === undefined ? "GET" : "POST",

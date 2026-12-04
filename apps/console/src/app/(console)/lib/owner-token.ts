@@ -16,11 +16,12 @@
  * out the owner bearer (see `admitCurrentOwnerRequest`).
  */
 import "server-only";
+import { createHash } from "node:crypto";
 import { unstable_rethrow } from "next/navigation";
 
 import { cookies, headers } from "next/headers";
 import { cache } from "react";
-import { OWNER_AUTH_COOKIE_NAME } from "pdpp-reference-implementation/owner-session-constants";
+import { OWNER_AUTH_COOKIE_NAME, OWNER_BEARER_CACHE_ID_HEADER } from "pdpp-reference-implementation/owner-session-constants";
 import {
   resolveReferenceBrowserOrigin,
   resolveReferenceTopology,
@@ -32,8 +33,32 @@ import { ReferenceServerUnreachableError } from "./reference-server-unreachable.
 
 const CLIENT_ID = "dataconnect-console";
 
-let cachedToken: string | null = null;
-let inFlight: Promise<string> | null = null;
+/**
+ * One bearer per signed-in session, never one per process. The AS binds a bearer to the session that asked for it, and
+ * the RS reads only the bearer, so a bearer cached for one person's session must never answer another person's
+ * request. Keys are a hash of the session cookie; a request with no cookie (the open local posture) shares the "" key,
+ * which only ever holds the open install's own bearer. The map is bounded so a long-lived process does not keep every
+ * session it ever saw.
+ */
+const MAX_CACHED_SESSIONS = 256;
+type OwnerBearer = { token: string; expiresAt: number };
+const cachedTokens = new Map<string, OwnerBearer>();
+const inFlightMints = new Map<string, Promise<string>>();
+
+async function sessionCacheKey(): Promise<string> {
+  const cookieHeader = await getOwnerSessionCookieHeader();
+  return cookieHeader ? createHash("sha256").update(cookieHeader).digest("hex") : "";
+}
+
+function rememberToken(key: string, bearer: OwnerBearer): void {
+  cachedTokens.delete(key);
+  cachedTokens.set(key, bearer);
+  while (cachedTokens.size > MAX_CACHED_SESSIONS) {
+    const oldest = cachedTokens.keys().next().value;
+    if (oldest === undefined) break;
+    cachedTokens.delete(oldest);
+  }
+}
 
 function ensureLeadingSlash(value: string): string {
   return value.startsWith("/") ? value : `/${value}`;
@@ -160,7 +185,13 @@ export function isOwnerSessionGateEnabled(): boolean {
  * Ask the AS whether the current request has an admitted owner session or is
  * using the open local-development posture.
  */
-export async function readDashboardOwnerSession(): Promise<boolean> {
+const checkDashboardOwnerSession = cache(async () => {
+  const key = await sessionCacheKey();
+  const cached = cachedTokens.get(key);
+  const candidate = cached && cached.expiresAt > Date.now() ? cached : undefined;
+  const candidateId = candidate ? `tok_${createHash("sha256").update(candidate.token).digest("base64url")}` : null;
+  const requestHeaders: Record<string, string> = { Accept: "application/json" };
+  if (candidateId) requestHeaders[OWNER_BEARER_CACHE_ID_HEADER] = candidateId;
   const asUrl = getAsInternalUrl();
   let res: Response;
   try {
@@ -168,7 +199,7 @@ export async function readDashboardOwnerSession(): Promise<boolean> {
       `${asUrl}/owner/session`,
       await withOwnerSessionCookie({
         cache: "no-store",
-        headers: { Accept: "application/json" },
+        headers: requestHeaders,
         method: "GET",
       })
     );
@@ -176,13 +207,19 @@ export async function readDashboardOwnerSession(): Promise<boolean> {
     // biome-ignore lint/style/useErrorCause: see mintOwnerToken.
     throw new ReferenceServerUnreachableError(`Cannot reach authorization server at ${asUrl}`, err);
   }
-  // `/owner/session` uses 204 for admission, including open local dev. The
-  // console needs only the admission decision; it must not invent an owner
-  // subject when the AS deliberately returns no identity.
-  if (res.status === 204) return true;
+  // `/owner/session` uses 204 for admission, including open local dev.
+  // The separate cache confirmation applies only to the bearer sent with this check.
+  if (res.status === 204) {
+    const bearer = candidateId && res.headers.get(OWNER_BEARER_CACHE_ID_HEADER) === candidateId ? candidate : undefined;
+    return { admitted: true, bearer, key };
+  }
   const body = await res.text();
-  if (res.status === 401 && isOwnerSessionRequiredBody(body)) return false;
+  if (res.status === 401 && isOwnerSessionRequiredBody(body)) return { admitted: false, key };
   throw new Error(`owner session check failed (${res.status}): ${body}`);
+});
+
+export async function readDashboardOwnerSession(): Promise<boolean> {
+  return (await checkDashboardOwnerSession()).admitted;
 }
 
 export { ReferenceServerUnreachableError };
@@ -231,8 +268,10 @@ export class ResourceServerHttpError extends Error {
  */
 const BEARER_TOKEN_SYNTAX = /^[A-Za-z0-9\-._~+/]+=*$/;
 
-async function mintOwnerToken(): Promise<string> {
+async function mintOwnerToken(): Promise<OwnerBearer> {
   const asUrl = getAsInternalUrl();
+  // Start at the beginning of the request and round down to match the AS's whole-second clock.
+  const requestedAt = Math.floor(Date.now() / 1000) * 1000;
 
   let res: Response;
   try {
@@ -262,11 +301,15 @@ async function mintOwnerToken(): Promise<string> {
   // A 2xx body is not trusted: a token that is missing, blank or not bearer
   // syntax (RFC 6750 token68) must fail here, not become a cached "Bearer ..."
   // that every RS read then sends.
-  const body = (await res.json().catch(() => null)) as { access_token?: unknown } | null;
+  const body = (await res.json().catch(() => null)) as { access_token?: unknown; expires_in?: unknown } | null;
   if (typeof body?.access_token !== "string" || !BEARER_TOKEN_SYNTAX.test(body.access_token)) {
     throw new Error("owner_bearer answered without an access_token");
   }
-  return body.access_token;
+  const ttl = body.expires_in;
+  const expiresAt = typeof ttl === "number" && Number.isSafeInteger(ttl) && ttl > 0
+    ? requestedAt + 1000 * ttl
+    : requestedAt;
+  return { token: body.access_token, expiresAt };
 }
 
 /**
@@ -274,8 +317,9 @@ async function mintOwnerToken(): Promise<string> {
  * the request is not the owner's.
  *
  * `getOwnerToken()` runs this before it returns ANY bearer: cached, in flight,
- * or newly minted. The bearer cache is process-wide and the RS checks only the
- * bearer, so the cache is never evidence that this request is authenticated.
+ * or newly minted. The RS checks only the bearer, so the cache is never
+ * evidence that this request is authenticated (and it is keyed by session, so
+ * it never carries a bearer from one person's session to another's).
  *
  * The console asks the AS about this request's cookie (`GET /owner/session`).
  * The AS checks the server-side session record and admits the open local-dev
@@ -284,35 +328,58 @@ async function mintOwnerToken(): Promise<string> {
  * `cache()` scopes the result to one server request, so a render that fans
  * out to many RS reads asks once. It never carries a result across requests.
  */
-const admitCurrentOwnerRequest = cache(async (): Promise<void> => {
-  if (await readDashboardOwnerSession()) {
-    return;
-  }
+async function readOwnerToken(force: boolean): Promise<string> {
+  const { admitted, bearer, key } = await checkDashboardOwnerSession();
+  if (!admitted) {
+    cachedTokens.delete(key);
+    inFlightMints.delete(key);
     await redirectToOwnerLogin();
-});
-
-export async function getOwnerToken(force = false): Promise<string> {
-  // Admission comes first, before the cache and before joining an in-flight
-  // mint, so an anonymous request can never receive a bearer that another
-  // request's session produced.
-  await admitCurrentOwnerRequest();
-  if (!force && cachedToken) {
-    return cachedToken;
   }
-  if (!force && inFlight) {
-    return inFlight;
+  if (!force) {
+    const cached = cachedTokens.get(key);
+    if (bearer && cached === bearer && bearer.expiresAt > Date.now()) {
+      return bearer.token;
+    }
+    const pending = inFlightMints.get(key);
+    if (pending) return pending;
   }
-  inFlight = mintOwnerToken()
-    .then((t) => {
-      cachedToken = t;
-      return t;
+  const minting: Promise<string> = mintOwnerToken()
+    .then((bearer) => {
+      if (inFlightMints.get(key) === minting && bearer.expiresAt > Date.now()) {
+        rememberToken(key, bearer);
+      }
+      return bearer.token;
     })
     .finally(() => {
-      inFlight = null;
+      if (inFlightMints.get(key) === minting) {
+        inFlightMints.delete(key);
+      }
     });
-  return inFlight;
+  inFlightMints.set(key, minting);
+  return minting;
+}
+
+// One render can recover an RS read by refreshing its bearer. Later reads in
+// that render must use the replacement while keeping the same AS admission.
+const requestOwnerToken = cache((): { promise?: Promise<string>; refreshRequested: boolean } => ({
+  refreshRequested: false,
+}));
+
+export async function getOwnerToken(force = false): Promise<string> {
+  const request = requestOwnerToken();
+  if (!force && request.promise) return request.promise;
+
+  // A failed refresh must not reuse the earlier session check's bearer.
+  request.refreshRequested ||= force;
+  const promise: Promise<string> = readOwnerToken(request.refreshRequested).catch((error: unknown) => {
+    if (request.promise === promise) delete request.promise;
+    throw error;
+  });
+  request.promise = promise;
+  return promise;
 }
 
 export function clearOwnerToken(): void {
-  cachedToken = null;
+  cachedTokens.clear();
+  inFlightMints.clear();
 }
