@@ -34,6 +34,7 @@ import {
 } from "../server/connection-identity.ts";
 import { closeDb, initDb } from "../server/db.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
+import { personScopeFromOwnerToken } from "../server/person-scope.ts";
 import {
   aggregateRecordsAcrossBindings as aggregateRecordsAcrossBindingsUntyped,
   getRecordAcrossBindings,
@@ -393,7 +394,7 @@ test("resolveReadRequestBindings forwards deprecated_alias_used warning when ali
   await withDualConnectionDb(async () => {
     const { bindings, warnings } = await resolveReadRequestBindings({
       grant,
-      ownerSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,
+      person: personScopeFromOwnerToken({ tokenInfo: { subject_id: OWNER_AUTH_DEFAULT_SUBJECT_ID } }),
       requestParams: { connector_instance_id: INSTANCE_A },
       storageBinding: { connector_id: CONNECTOR_ID },
       streamName: STREAM,
@@ -488,7 +489,7 @@ test("resolveReadRequestBindings canonicalizes a URL-shaped storage binding to t
     // owner scope would). Admission must resolve the canonical instance.
     const { bindings } = await resolveReadRequestBindings({
       grant: { streams: [{ instance_ids: [FIRST_PARTY_INSTANCE], name: STREAM }] },
-      ownerSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,
+      person: personScopeFromOwnerToken({ tokenInfo: { subject_id: OWNER_AUTH_DEFAULT_SUBJECT_ID } }),
       requestParams: {},
       storageBinding: { connector_id: FIRST_PARTY_URL_CONNECTOR_ID },
       streamName: STREAM,
@@ -504,14 +505,14 @@ test("resolveReadRequestBindings resolves identically for the URL alias and the 
   await withFirstPartyUrlConnectorDb(async () => {
     const viaUrl = await resolveReadRequestBindings({
       grant: { streams: [{ instance_ids: [FIRST_PARTY_INSTANCE], name: STREAM }] },
-      ownerSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,
+      person: personScopeFromOwnerToken({ tokenInfo: { subject_id: OWNER_AUTH_DEFAULT_SUBJECT_ID } }),
       requestParams: {},
       storageBinding: { connector_id: FIRST_PARTY_URL_CONNECTOR_ID },
       streamName: STREAM,
     });
     const viaCanonical = await resolveReadRequestBindings({
       grant: { streams: [{ instance_ids: [FIRST_PARTY_INSTANCE], name: STREAM }] },
-      ownerSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,
+      person: personScopeFromOwnerToken({ tokenInfo: { subject_id: OWNER_AUTH_DEFAULT_SUBJECT_ID } }),
       requestParams: {},
       storageBinding: { connector_id: FIRST_PARTY_CANONICAL_KEY },
       streamName: STREAM,
@@ -1129,7 +1130,7 @@ test("queryRecordsAcrossBindings threads resolver warnings (deprecated alias) in
   await withDualConnectionDb(async () => {
     const { bindings, warnings } = await resolveReadRequestBindings({
       grant,
-      ownerSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,
+      person: personScopeFromOwnerToken({ tokenInfo: { subject_id: OWNER_AUTH_DEFAULT_SUBJECT_ID } }),
       requestParams: {},
       storageBinding: { connector_id: CONNECTOR_ID },
       streamName: STREAM,
@@ -1233,7 +1234,7 @@ test("listStreamsAcrossBindings honors per-stream grant instance_ids when resolv
     const resolverFor = async (streamGrant: { name: string; instance_ids?: string[] }) => {
       const { bindings } = await resolveReadRequestBindings({
         grant: pinnedGrant,
-        ownerSubjectId,
+        person: personScopeFromOwnerToken({ tokenInfo: { subject_id: ownerSubjectId } }),
         requestParams: {},
         storageBinding: { connector_id: CONNECTOR_ID },
         streamName: streamGrant.name,
@@ -1268,7 +1269,7 @@ test("listStreamsAcrossBindings honors per-stream grant instance_ids when resolv
     const requestParams = { connection_id: INSTANCE_A };
     const { bindings: grantWideBindings } = await resolveReadRequestBindings({
       grant: reversePinnedGrant,
-      ownerSubjectId,
+      person: personScopeFromOwnerToken({ tokenInfo: { subject_id: ownerSubjectId } }),
       requestParams,
       storageBinding: { connector_id: CONNECTOR_ID },
       streamName: null,
@@ -1278,7 +1279,7 @@ test("listStreamsAcrossBindings honors per-stream grant instance_ids when resolv
         resolveClientStreamListBindingsOrEmpty(() =>
           resolveReadRequestBindings({
             grant: reversePinnedGrant,
-            ownerSubjectId,
+            person: personScopeFromOwnerToken({ tokenInfo: { subject_id: ownerSubjectId } }),
             requestParams,
             storageBinding: { connector_id: CONNECTOR_ID },
             streamName: streamGrant.name,

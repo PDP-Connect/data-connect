@@ -22,7 +22,7 @@ import {
   FORCED_RELEASE_TYPES,
   isForcedReleaseType,
   type ForcedReleaseType,
-} from "./forced-release-config.ts"
+} from "../scripts/forced-release-config.ts"
 
 const RELEASE_REF = "refs/heads/main"
 
