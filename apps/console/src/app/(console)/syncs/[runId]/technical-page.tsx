@@ -710,7 +710,7 @@ function KnownGapsSection({
       ) : null}
       {/* With no missing-source entries, keep that fact separate from reasons
           the connector may still have recorded on its skipped-item events. */}
-      {skipped.count > 0 && coverageGaps.length === 0 ? <SkippedWithoutCoverageGap skipped={skipped} sourceName={sourceName} /> : null}
+      {skipped.count > 0 && coverageGaps.length === 0 ? <SkippedWithoutCoverageGap skipped={skipped} /> : null}
     </section>
   );
 }
@@ -736,7 +736,7 @@ function NoMissingSourcesClaim({ skipped, sourceName }: { skipped: SkippedStream
  * can still carry their own reasons, shown below; only unexplainedCount means
  * those events carried no reason.
  */
-function SkippedWithoutCoverageGap({ skipped, sourceName }: { skipped: SkippedStreamSummary; sourceName: string }) {
+function SkippedWithoutCoverageGap({ skipped }: { skipped: SkippedStreamSummary }) {
   const items = `${skipped.count} record${skipped.count === 1 ? "" : "s"}`;
   const where =
     skipped.streams.length > 0
@@ -752,7 +752,7 @@ function SkippedWithoutCoverageGap({ skipped, sourceName }: { skipped: SkippedSt
         <ul className="mt-1.5 space-y-1">
           {skipped.reasons.map((entry) => (
             <li className="pdpp-caption text-muted-foreground" key={entry.reason}>
-              {gapSentence(entry.reason, sourceName)} Code: <code>{entry.reason}</code> · {entry.count} record{entry.count === 1 ? "" : "s"}
+              Recorded reason: <code>{entry.reason}</code> · {entry.count} record{entry.count === 1 ? "" : "s"}
               {entry.diagnostics ? (
                 <>
                   {" · First failing field: "}

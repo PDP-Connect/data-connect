@@ -342,8 +342,8 @@ const BANNED: [string, RegExp][] = [
   ["raw id", /\b(?:run|conn|assist|evt|grt|trc)_[a-z0-9_]+/i],
 ];
 
-async function renderScenario(name: string): Promise<{ details: string; visible: string }> {
-  const scenario = scenarios[name];
+async function renderScenario(name: string, scenarioOverride?: Scenario): Promise<{ details: string; visible: string }> {
+  const scenario = scenarioOverride ?? scenarios[name];
   assert.ok(scenario, name);
   timeline = {
     event_count: scenario.events.length,
@@ -446,4 +446,22 @@ test("the technical practice address renders the real technical page without a l
   assert.match(document.body.textContent ?? "",/Technical details for this sync/);
   assert.match(document.body.textContent ?? "",/Northwind/);
   assert.match(document.body.textContent ?? "",/14/);
+});
+
+test("informational-only gaps stay informational alongside a skipped event", async () => {
+  const { visible } = await renderScenario("informational-only-gap", {
+    events: [
+      started,
+      event("run.stream_skipped", { reason: "out_of_scope", stream: "activities" }),
+      event("run.completed", {
+        known_gaps: [{ kind: "skip_result", reason: "out_of_scope", severity: "informational", stream: "activities" }],
+      }, { status: "succeeded" }),
+    ],
+    expect: [],
+    status: statusFor("completed"),
+    terminal: "completed",
+  });
+  assert.match(visible, /This item is outside what you've chosen to collect\./);
+  assert.match(visible, /Recorded reason: out_of_scope/);
+  assert.doesNotMatch(visible, /Some records could not be copied, and DataConnect doesn't know why/);
 });
