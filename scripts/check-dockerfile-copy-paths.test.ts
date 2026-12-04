@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, test } from "vitest";
 
-import { checkDockerfile } from "./check-dockerfile-copy-paths.ts";
+import { checkDockerfile, checkLocalFileDependencies } from "./check-dockerfile-copy-paths.ts";
 
 const cleanupDirs: string[] = [];
 
@@ -49,4 +49,70 @@ test("ignores dynamic, wildcard, and build-context COPY sources", () => {
 
 test("missing Dockerfiles are skipped so optional paths do not fail the checker", () => {
   assert.deepEqual(checkDockerfile("missing.Dockerfile", makeRepo()), []);
+});
+
+test("reports a root file: dependency the first install needs but no earlier COPY provides", () => {
+  const repoRoot = makeRepo();
+  writeFileSync(
+    path.join(repoRoot, "package.json"),
+    JSON.stringify({
+      dependencies: { runtime: "file:vendor/runtime-1.tgz" },
+      devDependencies: { tool: "file:vendor/tool-abc.tgz" },
+    })
+  );
+  writeFileSync(
+    path.join(repoRoot, "Dockerfile"),
+    [
+      "FROM scratch",
+      "COPY package.json ./",
+      "COPY vendor/runtime-*.tgz vendor/",
+      "RUN npm install --ignore-scripts",
+    ].join("\n")
+  );
+  writeFileSync(
+    path.join(repoRoot, "prod.Dockerfile"),
+    ["FROM scratch", "COPY vendor/runtime-*.tgz vendor/", "RUN npm install --omit=dev"].join("\n")
+  );
+
+  assert.deepEqual(checkLocalFileDependencies("Dockerfile", repoRoot), [
+    { dockerfile: "Dockerfile", line: 4, path: "vendor/tool-abc.tgz" },
+  ]);
+  // A production install skips dev-only file: dependencies.
+  assert.deepEqual(checkLocalFileDependencies("prod.Dockerfile", repoRoot), []);
+});
+
+test("a COPY in an unrelated stage does not satisfy another stage's install", () => {
+  const repoRoot = makeRepo();
+  writeFileSync(
+    path.join(repoRoot, "package.json"),
+    JSON.stringify({ devDependencies: { tool: "file:vendor/tool-abc.tgz" } })
+  );
+  writeFileSync(
+    path.join(repoRoot, "Dockerfile"),
+    [
+      "FROM node:24 AS tools",
+      "COPY vendor/tool-*.tgz vendor/",
+      "FROM node:24 AS deps",
+      "RUN --mount=type=cache,target=/root/.npm npm ci",
+    ].join("\n")
+  );
+  writeFileSync(
+    path.join(repoRoot, "inherited.Dockerfile"),
+    ["FROM node:24 AS base", "COPY vendor/tool-*.tgz vendor/", "FROM base AS deps", "RUN npm ci"].join("\n")
+  );
+
+  assert.deepEqual(checkLocalFileDependencies("Dockerfile", repoRoot), [
+    { dockerfile: "Dockerfile", line: 4, path: "vendor/tool-abc.tgz" },
+  ]);
+  // A stage built FROM an earlier stage keeps that stage's files.
+  assert.deepEqual(checkLocalFileDependencies("inherited.Dockerfile", repoRoot), []);
+});
+
+test("this repo's Dockerfiles COPY every root file: dependency they install", () => {
+  // Reads only the root package.json and the Dockerfiles, so it also holds in
+  // a partial checkout such as the mutation-testing sandbox. Literal COPY
+  // sources elsewhere in the tree are not checked here for that reason.
+  for (const dockerfile of ["Dockerfile", "deploy/railway/reference.Dockerfile", "deploy/docker/Dockerfile"]) {
+    assert.deepEqual(checkLocalFileDependencies(dockerfile), [], dockerfile);
+  }
 });

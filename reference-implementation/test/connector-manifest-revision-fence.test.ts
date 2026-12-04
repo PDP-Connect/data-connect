@@ -204,7 +204,6 @@ test("PostgreSQL: a stale lexical page cannot overwrite the index after manifest
       closeConnections: closePostgresStorage,
       connectionString: url,
       databaseName: `pdpp_test_f1_revision_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}_1`,
-      templateName: null,
     },
     async (databaseUrl) => {
       initDb(":memory:");
@@ -238,7 +237,6 @@ test("PostgreSQL: a stale lexical pass cannot overwrite manifest B published bet
       closeConnections: closePostgresStorage,
       connectionString: url,
       databaseName: `pdpp_test_between_pages_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}_1`,
-      templateName: null,
     },
     async (databaseUrl) => {
       initDb(":memory:");
@@ -272,7 +270,6 @@ test("PostgreSQL: a stale lexical pass cannot republish metadata after manifest 
       closeConnections: closePostgresStorage,
       connectionString: url,
       databaseName: `pdpp_test_meta_publish_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}_1`,
-      templateName: null,
     },
     async (databaseUrl) => {
       initDb(":memory:");
@@ -367,7 +364,6 @@ test("PostgreSQL: a stale semantic page cannot overwrite the index after manifes
       closeConnections: closePostgresStorage,
       connectionString: url,
       databaseName: `pdpp_test_f1_semantic_revision_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}_1`,
-      templateName: null,
     },
     async (databaseUrl) => {
       initDb(":memory:");
@@ -448,7 +444,6 @@ test("PostgreSQL: stale record-column repair cannot overwrite manifest B", {
       closeConnections: closePostgresStorage,
       connectionString: url,
       databaseName: `pdpp_test_f1_record_revision_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}_1`,
-      templateName: null,
     },
     async (databaseUrl) => {
       initDb(":memory:");
@@ -507,7 +502,6 @@ test("PostgreSQL: a stale derived write cannot commit after manifest B publishes
       closeConnections: closePostgresStorage,
       connectionString: url,
       databaseName: `pdpp_test_f1_derived_revision_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}_1`,
-      templateName: null,
     },
     async (databaseUrl) => {
       initDb(":memory:");
@@ -659,7 +653,6 @@ test("PostgreSQL: delayed live lexical and semantic maintenance cannot publish a
       closeConnections: closePostgresStorage,
       connectionString: url,
       databaseName: `pdpp_test_f1_live_revision_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}_1`,
-      templateName: null,
     },
     async (databaseUrl) => {
       initDb(":memory:");
@@ -804,7 +797,6 @@ test("PostgreSQL: active installed connectors allow refresh-policy updates but r
       closeConnections: closePostgresStorage,
       connectionString: url,
       databaseName: `pdpp_test_f1_shape_revision_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}_1`,
-      templateName: null,
     },
     async (databaseUrl) => {
       initDb(":memory:");
@@ -907,7 +899,6 @@ for (const removed of [false, true]) {
         closeConnections: closePostgresStorage,
         connectionString: url,
         databaseName: `pdpp_test_cleanup_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}_1`,
-        templateName: null,
       },
       async (databaseUrl) => {
         initDb(":memory:");
@@ -1010,7 +1001,6 @@ async function withFencePostgres(run: () => Promise<void>): Promise<void> {
       closeConnections: closePostgresStorage,
       connectionString: url,
       databaseName: `pdpp_test_live_fence_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}_1`,
-      templateName: null,
     },
     async (databaseUrl) => {
       initDb(":memory:");

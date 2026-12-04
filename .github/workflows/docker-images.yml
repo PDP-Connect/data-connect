@@ -189,7 +189,7 @@ jobs:
           cache-from: |
             type=gha,scope=${{ matrix.target }}
             type=gha,scope=reference
-          cache-to: type=gha,mode=max,scope=${{ matrix.target }}
+          cache-to: ${{ github.event_name == 'push' && format('type=gha,mode=max,scope={0}', matrix.target) || '' }}
           context: .
           file: ./Dockerfile
           build-args: |
@@ -402,7 +402,7 @@ jobs:
           cache-from: |
             type=gha,scope=${{ matrix.target }}
             type=gha,scope=reference
-          cache-to: type=gha,mode=max,scope=${{ matrix.target }}
+          cache-to: ${{ github.event_name == 'push' && format('type=gha,mode=max,scope={0}', matrix.target) || '' }}
           context: .
           file: ./Dockerfile
           build-args: |
