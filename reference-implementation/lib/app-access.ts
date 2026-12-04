@@ -126,7 +126,19 @@ function text(value: unknown): string | null {
 
 const LEADING_WWW = /^www\./;
 
-/** The host of a client ID that is a non-root https address with no registration behind it; such an identity passed CIMD resolution. */
+/**
+ * The one predicate for "the server verified this client's domain", used by Apps and by Activity.
+ * It says yes only on positive stored evidence: the trust signal the server recorded on a grant when it
+ * fetched and validated the client's metadata document, naming this exact client. A client ID that merely
+ * looks like an https address, a missing registration row, missing metadata or an unrecognised signal is not
+ * evidence. Grants issued before the signal was stored (server/auth.ts, d67e6587c2, 2026-09-25) have none.
+ */
+export function hasDomainControlEvidence(clientId: string, trustSignalJson: unknown): boolean {
+  const signal = jsonObject(trustSignalJson);
+  return signal.status === "domain_control_verified" && signal.subject === clientId;
+}
+
+/** The host of a client ID that is a non-root https address, for naming an app that gave no name. Not evidence of anything. */
 export function httpsIdentityHost(clientId: string): string | null {
   try {
     const url = new URL(clientId);
@@ -246,15 +258,14 @@ export function projectAppAccess(
         client_name_source: nameSource,
         return_host: host,
         returns_to_this_computer: isLoopbackHost(host),
-        // Unregistered HTTPS identities passed CIMD resolution before issuance:
-        // exact-URL HTTPS fetch (no redirects), or issuer-owned same-origin storage.
-        domain_control_verified: clientHost !== null,
+        // Set below, from a stored trust signal only: never from the shape of the client ID.
+        domain_control_verified: false,
         sources: [],
         reads_last_7_days: 0,
       };
       apps.set(row.client_id, app);
     }
-    app.domain_control_verified ||= jsonObject(row.trust_signal_json).status === "domain_control_verified";
+    app.domain_control_verified ||= hasDomainControlEvidence(row.client_id, row.trust_signal_json);
     const grantEvents = byGrant.get(row.grant_id) ?? [];
     const revokedAt = grantEvents.reduce<string | null>(
       (value, event) => later(value, event.revoked_at),
