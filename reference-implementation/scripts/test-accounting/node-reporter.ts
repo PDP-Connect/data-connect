@@ -22,6 +22,8 @@ interface ReporterEvent {
 }
 
 const MAX_FAILURE_FIELD_LENGTH = 2000;
+const STARTUP_TIMING_LINE_PATTERN =
+  /^(PDPP_TEST_SERVER_BOOT|PDPP_TEST_STARTUP_PHASES|PDPP_TEST_ROUTE_REGISTRATION) (\{.*\})$/;
 // At most one progress event per this many milliseconds of test output.
 const PROGRESS_INTERVAL_MS = 1000;
 const MAX_FAILURE_DIAGNOSTIC_LENGTH = 4000;
@@ -606,6 +608,66 @@ function failureDetails(error: ReporterError | undefined, diagnosticTail: string
   return Object.keys(present).length > 0 ? present : undefined;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function hasExactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
+  const actual = Object.keys(value).sort();
+  const expected = [...keys].sort();
+  return actual.length === expected.length && actual.every((key, index) => key === expected[index]);
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+/** Only structured startup samples may cross the passing-test output boundary. */
+function isStartupTimingLine(line: string): boolean {
+  const match = STARTUP_TIMING_LINE_PATTERN.exec(line);
+  if (!match) return false;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(match[2] ?? "");
+  } catch {
+    return false;
+  }
+  if (!isRecord(parsed)) return false;
+  if (match[1] === "PDPP_TEST_SERVER_BOOT") {
+    return (
+      hasExactKeys(parsed, ["file", "ms", "bootstrapSkipped", "runId"]) &&
+      typeof parsed.file === "string" &&
+      typeof parsed.runId === "string" &&
+      typeof parsed.bootstrapSkipped === "boolean" &&
+      isFiniteNumber(parsed.ms) &&
+      parsed.ms >= 0
+    );
+  }
+  if (match[1] === "PDPP_TEST_ROUTE_REGISTRATION") {
+    return (
+      hasExactKeys(parsed, ["app", "fastifyRouteMs", "registrationMs", "routeCount", "setupMs"]) &&
+      (parsed.app === "as" || parsed.app === "rs") &&
+      isFiniteNumber(parsed.fastifyRouteMs) &&
+      isFiniteNumber(parsed.registrationMs) &&
+      Number.isSafeInteger(parsed.routeCount) &&
+      isFiniteNumber(parsed.setupMs)
+    );
+  }
+  if (!hasExactKeys(parsed, ["file", "phases", "ports", "profile", "totalMs"])) return false;
+  if (!(parsed.file === null || typeof parsed.file === "string") || typeof parsed.profile !== "string") return false;
+  if (!isFiniteNumber(parsed.totalMs) || !isRecord(parsed.ports) || !hasExactKeys(parsed.ports, ["as", "rs"])) {
+    return false;
+  }
+  if (
+    !Number.isSafeInteger(parsed.ports.as) ||
+    !Number.isSafeInteger(parsed.ports.rs) ||
+    !isRecord(parsed.phases)
+  ) {
+    return false;
+  }
+  return Object.values(parsed.phases).every(isFiniteNumber);
+}
+
 // Node's reporter stream is the runner's structured API. Terminal events are
 // accounting evidence; all lifecycle events are presentation noise. A failure
 // retains bounded, redacted runner diagnostics so a failing CI job explains
@@ -619,14 +681,20 @@ export default async function* accountingReporter(source: AsyncIterable<Reporter
     const data = event.data ?? {};
     const details = data.details ?? {};
     if (event.type === "test:stdout" || event.type === "test:stderr" || event.type === "test:diagnostic") {
-      // Test output proves the file is alive, but may contain private data. Keep
-      // it hidden except for the runner's own structured timing lines.
+      // Arbitrary test output stays hidden but proves the file is alive:
+      // without a sign of it, the runner's idle watchdog would kill a healthy
+      // test that only logs. Only schema-checked timing records cross
+      // this boundary below.
       const now = Date.now();
       if (now - lastProgressAt >= PROGRESS_INTERVAL_MS) {
         lastProgressAt = now;
         yield `${PROGRESS_EVENT_LINE}\n`;
       }
-      if (event.type === "test:stdout" && typeof data.message === "string") {
+      if (
+        event.type === "test:stdout" &&
+        process.env.PDPP_TEST_TIMING === "1" &&
+        typeof data.message === "string"
+      ) {
         timingOutputBuffer += data.message;
         if (timingOutputBuffer.length > MAX_TIMING_OUTPUT_BUFFER_LENGTH) {
           timingOutputBuffer = timingOutputBuffer.slice(-MAX_TIMING_OUTPUT_BUFFER_LENGTH);
@@ -634,7 +702,17 @@ export default async function* accountingReporter(source: AsyncIterable<Reporter
         const lines = timingOutputBuffer.split(/\r?\n/);
         timingOutputBuffer = lines.pop() ?? "";
         for (const line of lines) {
-          if (!isTestTimingLine(line)) continue;
+          if (isTestTimingLine(line)) {
+            yield `${line}\n`;
+            continue;
+          }
+          if (!isStartupTimingLine(line)) continue;
+          if (
+            (line.startsWith("PDPP_TEST_STARTUP_PHASES ") || line.startsWith("PDPP_TEST_ROUTE_REGISTRATION ")) &&
+            process.env.PDPP_TEST_STARTUP_PHASES !== "1"
+          ) {
+            continue;
+          }
           yield `${line}\n`;
         }
       }
@@ -675,7 +753,7 @@ export default async function* accountingReporter(source: AsyncIterable<Reporter
 }
 
 function isTestTimingLine(line: string): boolean {
-  const match = /^PDPP_TEST_(?:SERVER_BOOT|TEMP_DB|DB_DROP) (\{.*\})$/.exec(line);
+  const match = /^PDPP_TEST_(?:TEMP_DB|DB_DROP) (\{.*\})$/.exec(line);
   if (!match) return false;
   try {
     const payload = JSON.parse(match[1] as string) as { file?: unknown; ms?: unknown; runId?: unknown };
