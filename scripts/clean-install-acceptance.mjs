@@ -46,8 +46,20 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 export function readConsolePort(appDataDir) {
   const file = path.join(appDataDir, CONSOLE_PORT_FILE)
-  if (!existsSync(file)) return null
-  const port = JSON.parse(readFileSync(file, "utf8")).port
+  let contents
+  try {
+    contents = readFileSync(file, "utf8")
+  } catch (error) {
+    if (error?.code === "ENOENT") return null
+    throw error
+  }
+  let port
+  try {
+    port = JSON.parse(contents)?.port
+  } catch (error) {
+    if (error instanceof SyntaxError) return null
+    throw error
+  }
   return Number.isInteger(port) && port > 0 && port < 65536 ? port : null
 }
 

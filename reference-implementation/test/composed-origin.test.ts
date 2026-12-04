@@ -3,13 +3,14 @@
 
 import assert from "node:assert/strict";
 import { type ChildProcessByStdio, spawn } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Readable } from "node:stream";
-import test from "node:test";
+import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
+import { cleanupOwnedConsoleBuildAfterExit, createOwnedConsoleBuild } from "../../scripts/test-scratch/console-build-output.mjs";
 import { registerEphemeralOrigin, unregisterEphemeralOrigin } from "../scripts/hermetic/guard.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { startServer as startServerUntyped } from "../server/index.ts";
@@ -20,7 +21,7 @@ import {
   makeDefaultAccountConnectorInstanceId,
 } from "../server/stores/connector-instance-store.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
-import { requireConsoleBuild } from "./helpers/console-build.ts";
+import { consoleBuildPathsForDistDir, requireConsoleBuild } from "./helpers/console-build.ts";
 
 const TOP_REGEX_0 = /<input type="hidden" name="_csrf" value="([^"]+)"\s*\/>/;
 const TOP_REGEX_1 = /Longview/;
@@ -74,6 +75,10 @@ const ingestRecord = ingestRecordUntyped as unknown as (
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REFERENCE_IMPL_DIR = join(__dirname, "..");
+const REPO_ROOT = join(REFERENCE_IMPL_DIR, "..");
+const CONSOLE_DIR = join(REPO_ROOT, "apps/console");
+let consoleBuildPaths = consoleBuildPathsForDistDir(REPO_ROOT);
+let ownedConsoleBuild: Awaited<ReturnType<typeof createOwnedConsoleBuild>> | null = null;
 const OWNER_PASSWORD = "pdpp-owner-dev-password";
 const SPOTIFY_CONNECTOR_ID = "https://registry.pdpp.dev/connectors/spotify";
 const spotifyConnectorKeyLookup = canonicalConnectorKey(SPOTIFY_CONNECTOR_ID);
@@ -88,6 +93,13 @@ const COMPOSED_EXPLORE_RECORD_ID = "artist_owner/top#1";
 const HREF_ATTRIBUTE_PATTERN = /href="([^"]+)"/g;
 const WORK_RECORD_NAME_RE = /Nils Frahm \(work\)/;
 const PERSONAL_RECORD_NAME_RE = /Nils Frahm \(personal\)/;
+
+let consoleBuildPromise: Promise<void> | null = null;
+let consoleConsumerExitObserved = true;
+
+after(async () => {
+  await cleanupOwnedConsoleBuildAfterExit(ownedConsoleBuild, consoleConsumerExitObserved);
+});
 
 async function closeServer(server: ClosableServer) {
   server.asServer.closeAllConnections?.();
@@ -115,6 +127,76 @@ async function closeServer(server: ClosableServer) {
     });
 
   await Promise.allSettled([closeWithTimeout(server.asServer), closeWithTimeout(server.rsServer)]);
+}
+
+function runCommand(command: string, args: string[], opts: Record<string, unknown> = {}) {
+  return new Promise<string>((resolve, reject) => {
+    const child = spawn(command, args, {
+      ...opts,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let output = "";
+
+    child.stdout.on("data", (chunk) => {
+      output += chunk.toString();
+    });
+    child.stderr.on("data", (chunk) => {
+      output += chunk.toString();
+    });
+
+    child.on("error", reject);
+    child.on("exit", (code, signal) => {
+      if (code === 0) {
+        resolve(output);
+        return;
+      }
+      reject(
+        new Error(
+          `Command failed: ${command} ${args.join(" ")}\n` +
+            `exit=${code ?? "null"} signal=${signal ?? "none"}\n${output}`
+        )
+      );
+    });
+  });
+}
+
+async function ensureConsoleBuild() {
+  if (consoleBuildPromise) {
+    await consoleBuildPromise;
+    return;
+  }
+
+  consoleBuildPromise = (async () => {
+    // CI's shard runner owns the shared build. Let the test's required lookup
+    // report a missing build instead of silently building in an unassigned shard.
+    if (process.env.CI === "true") return;
+
+    try {
+      await assertCompleteConsoleBuild(consoleBuildPaths);
+      return;
+    } catch {
+      // Reuse the shared/developer build when it is complete; otherwise build privately.
+    }
+
+    ownedConsoleBuild = await createOwnedConsoleBuild(CONSOLE_DIR);
+    consoleBuildPaths = consoleBuildPathsForDistDir(REPO_ROOT, ownedConsoleBuild.distDir);
+    await runCommand("npm", ["--prefix", "apps/console", "run", "build"], {
+      cwd: REPO_ROOT,
+      env: {
+        ...process.env,
+        PDPP_TEST_NEXT_DIST_DIR: ownedConsoleBuild.distDir,
+        NEXT_TELEMETRY_DISABLED: "1",
+      },
+    });
+    await assertCompleteConsoleBuild(consoleBuildPaths);
+  })();
+  await consoleBuildPromise;
+}
+
+async function assertCompleteConsoleBuild(paths: ReturnType<typeof consoleBuildPathsForDistDir>) {
+  await access(paths.buildIdPath);
+  await access(paths.prerenderManifestPath);
+  await access(paths.standaloneServerPath);
 }
 
 async function materializeDefaultSpotifyConnection() {
@@ -255,14 +337,16 @@ interface StartWebServerOptions {
 }
 
 async function startWebServer({ webOrigin, asUrl, rsUrl }: StartWebServerOptions) {
-  const { standaloneServerPath } = requireConsoleBuild();
+  await ensureConsoleBuild();
+  consoleBuildPaths = requireConsoleBuild(REPO_ROOT, ownedConsoleBuild?.distDir);
   const webUrl = new URL(webOrigin);
   const port = Number.parseInt(webUrl.port, 10);
   const host = webUrl.hostname;
-  const child = spawn(process.execPath, [standaloneServerPath], {
-    cwd: dirname(standaloneServerPath),
+  const child = spawn(process.execPath, [consoleBuildPaths.standaloneServerPath], {
+    cwd: dirname(consoleBuildPaths.standaloneServerPath),
     env: {
       ...process.env,
+      ...(ownedConsoleBuild ? { PDPP_TEST_NEXT_DIST_DIR: ownedConsoleBuild.distDir } : {}),
       HOSTNAME: host,
       NEXT_TELEMETRY_DISABLED: "1",
       PDPP_AS_URL: asUrl,
@@ -304,7 +388,7 @@ async function startWebServer({ webOrigin, asUrl, rsUrl }: StartWebServerOptions
     return { child, getOutput: () => output };
   } catch (error) {
     unregisterEphemeralOrigin(webOrigin);
-    child.kill("SIGTERM");
+    consoleConsumerExitObserved = await stopChildProcess(child);
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(`${message}\n\nWeb server output:\n${output}`, { cause: error });
   }
@@ -312,29 +396,19 @@ async function startWebServer({ webOrigin, asUrl, rsUrl }: StartWebServerOptions
 
 async function stopChildProcess(child: ChildProcessByStdio<null, Readable, Readable>) {
   if (child.exitCode !== null || child.signalCode) {
-    return;
+    return true;
   }
 
-  await new Promise<void>((resolve) => {
-    let settled = false;
-    const timer = setTimeout(() => {
-      if (settled) {
-        return;
-      }
-      settled = true;
-      child.kill("SIGKILL");
-      resolve();
-    }, 3000);
-
-    child.once("exit", () => {
-      if (settled) {
-        return;
-      }
-      settled = true;
-      clearTimeout(timer);
-      resolve();
-    });
-
+  return new Promise<boolean>((resolve) => {
+    let killTimer: NodeJS.Timeout | undefined;
+    const exitTimer = setTimeout(() => finish(false), 6000);
+    const finish = (observed: boolean) => {
+      if (killTimer) clearTimeout(killTimer);
+      clearTimeout(exitTimer);
+      resolve(observed);
+    };
+    child.once("exit", () => finish(true));
+    killTimer = setTimeout(() => child.kill("SIGKILL"), 3000);
     child.kill("SIGTERM");
   });
 }
@@ -836,7 +910,7 @@ test("composed browser origin carries metadata, owner session, console, device f
     // Withdraw the explicit guard handoff granted in startWebServer once the
     // console child is gone, so the port is not implicitly trusted afterward.
     unregisterEphemeralOrigin(webOrigin);
-    await stopChildProcess(webServer.child);
+    consoleConsumerExitObserved = await stopChildProcess(webServer.child);
     await closeServer(server);
   }
 });

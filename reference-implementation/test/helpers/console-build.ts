@@ -14,13 +14,23 @@ export interface ConsoleBuildPaths {
   standaloneServerPath: string;
 }
 
-export function requireConsoleBuild(repoRoot: string = REPO_ROOT): ConsoleBuildPaths {
-  const buildDir = join(repoRoot, "apps/console", ".next");
-  const paths = {
+export function consoleBuildPathsForDistDir(
+  repoRoot: string = REPO_ROOT,
+  distDir: string = ".next"
+): ConsoleBuildPaths {
+  const buildDir = join(repoRoot, "apps/console", distDir);
+  return {
     buildIdPath: join(buildDir, "BUILD_ID"),
     prerenderManifestPath: join(buildDir, "prerender-manifest.json"),
     standaloneServerPath: join(buildDir, "standalone/apps/console/server.js"),
   };
+}
+
+export function requireConsoleBuild(
+  repoRoot: string = REPO_ROOT,
+  distDir: string = ".next"
+): ConsoleBuildPaths {
+  const paths = consoleBuildPathsForDistDir(repoRoot, distDir);
   const missing = Object.values(paths).filter((path) => !existsSync(path));
   if (missing.length > 0) {
     const shard = process.env.PDPP_TEST_SHARD_INDEX;

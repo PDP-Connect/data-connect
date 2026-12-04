@@ -11,6 +11,7 @@ import {
   OWNER_SET_MARKER,
   UNIFIED_DB,
   checkOnce,
+  readConsolePort,
 } from "./clean-install-acceptance.mjs"
 
 function fakeConsole(overrides = {}) {
@@ -119,6 +120,25 @@ describe("clean-install acceptance", () => {
     )
     const { failures } = await checkOnce(dir, { logFile })
     expect(failures.join()).toContain("owner credential as ready")
+  })
+
+  it("keeps polling when the console port file is missing or incomplete", () => {
+    const portFile = path.join(dir, CONSOLE_PORT_FILE)
+    rmSync(portFile, { force: true })
+    expect(readConsolePort(dir)).toBeNull()
+    for (const content of ["{\"port\":", "null", "{}", "{\"port\":0}"]) {
+      writeFileSync(portFile, content)
+      expect(readConsolePort(dir)).toBeNull()
+    }
+    writeFileSync(portFile, JSON.stringify({ port: server.address().port }))
+    expect(readConsolePort(dir)).toBe(server.address().port)
+  })
+
+  it("keeps unrelated port metadata I/O errors", () => {
+    const portFile = path.join(dir, CONSOLE_PORT_FILE)
+    rmSync(portFile, { force: true })
+    mkdirSync(portFile)
+    expect(() => readConsolePort(dir)).toThrow(/EISDIR/)
   })
 
   it("reads the port and marker from the desktop's real unified/ layout", async () => {
