@@ -61,12 +61,12 @@ export const AUTOMATIC_SYNC_OFF = "Automatic sync is off";
  * such a row when the newest sync finished, and the type is what carries that, not the wording. Per-stream gap language
  * ("Not copied: ...") is never a stop row.
  */
-type StopClaim = { readonly stop: "unexplained" | "explained" };
+type StopClaim = { readonly stop: "unexplained" | "explained"; /** The server's own required action for the owner backs this row's step, so a finished sync keeps the step and Needs you; only the words change. */ readonly keepsOwnerStep?: true };
 type MatchedStatus = Omit<SourceStatusWords, "needsYou"> & { sentence: SourceStateSentence; problem: boolean; /** The owner must act, whether or not this page has an action to offer for it. */ needsOwner?: boolean } & Partial<StopClaim>;
 
 /** The only way to build a row that says a sync stopped. */
-function saysSyncStopped(status: Omit<MatchedStatus, "stop">, kind: StopClaim["stop"] = "explained"): MatchedStatus {
-  return { ...status, stop: kind };
+function saysSyncStopped(status: Omit<MatchedStatus, "stop" | "keepsOwnerStep">, kind: StopClaim["stop"] = "explained", keepsOwnerStep = false): MatchedStatus {
+  return { ...status, stop: kind, ...(keepsOwnerStep ? { keepsOwnerStep: true as const } : {}) };
 }
 
 export interface SourceAnswer extends SourceStatusWords { sentence: SourceStateSentence; problem: boolean }
@@ -184,6 +184,7 @@ function finishedSyncWords(source: RefConnectorSummary, options: SourceStatusOpt
  */
 function finishedAnswer(source: RefConnectorSummary, options: SourceStatusOptions, stopped: MatchedStatus): MatchedStatus {
   const words = finishedSyncWords(source, options);
+  if (stopped.keepsOwnerStep) return { ...stopped, stop: undefined, keepsOwnerStep: undefined, words, sentence: { text: words, slot: null } };
   return { row: stopped.row, words, tone: "plain", action: null, needsOwner: false, sentence: { text: words, slot: null }, problem: notCopiedKinds(source).length > 0 };
 }
 
@@ -385,7 +386,8 @@ function lifecycleRow(
       tone: "attention",
       action: waitingForCode ? action("server_cta", ENTER_THE_CODE, true) : isDevice ? (deviceHasSteps ? action("server_cta", DEVICE_STEPS_LABEL, true) : null) : unknownStep || !requiredAction ? (canStartSync(source) ? action("sync_now", "Try again", true) : null) : requiredAction ? action("server_cta", surface === "stored_credential" ? savedSecretUpdateLabel(options.credentialKind) : requiredAction.cta, true) : null,
     } satisfies Omit<MatchedStatus, "stop">;
-    return !waitingForCode && !isDevice && (unknownStep || !requiredAction) ? saysSyncStopped(row, "unexplained") : row;
+    // The server's required action for the owner stands whatever the newest run did, so a finished sync keeps the step.
+    return !waitingForCode && !isDevice && (unknownStep || !requiredAction) ? saysSyncStopped(row, "unexplained", true) : row;
   }
   if (resolver === "setup_in_progress") {
     return { row: 9, words: "Setup in progress", tone: "attention", action: action("continue_setup", "Continue setup", true) , sentence: { text: "Setup is in progress.", slot: null }, problem: true };
@@ -818,7 +820,8 @@ export function sourceAnswer(source: RefConnectorSummary, options: SourceStatusO
   // The one place that decides whether a row may speak for the whole run: not when the newest sync finished. The row says
   // whether it does (`saysSyncStopped`) before any wording is chosen, so a new branch or new words cannot get past this.
   const matched = newestSyncFinished(source) && matchedStatus.stop ? finishedAnswer(source, options, matchedStatus) : matchedStatus;
-  const { needsOwner, stop, ...rest } = matched;
+  const { needsOwner, stop, keepsOwnerStep, ...rest } = matched;
+  void keepsOwnerStep; // presentation-only: it never reaches the answer
   const answer = { ...rest, needsYou: sourceNeedsYou({ needsOwner, action: rest.action }) };
   if (!cutOffByClose(source) || stop !== "unexplained") return answer;
   // The cause is known. Name the step only when the page offers it: a sync button, or a file import for a manual source.
