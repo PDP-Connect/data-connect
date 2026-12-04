@@ -1,18 +1,11 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-// Offline unit tests for the pure core of railway-mcp-query-smoke.ts.
-//
-// These run with zero dependencies and no network/Docker under Vitest, exactly
-// like check-railway-deploy-env.test.ts. They prove the seed-corpus shape, the
-// MCP JSON-RPC framing, the dual-transport response parser, the seeded-record
-// assertion, the anonymous-refusal classifier, and the owner-session form
-// parsing — the logic that decides pass/fail in the live run — without standing
-// up a stack. The live HTTP driver itself is exercised by the operator against a
-// real composed origin (see deploy/railway/README.md), not in CI.
+// Offline tests for the Railway MCP smoke script. The HTTP driver uses fixture
+// responses to check request ordering and owner identity without a live stack.
 
 import assert from "node:assert/strict";
-import { test } from "vitest";
+import { afterEach, test, vi } from "vitest";
 
 import { extractCsrfFieldValue, findSetCookiePair } from "./lib/owner-session.ts";
 import {
@@ -26,6 +19,7 @@ import {
   parseArgs,
   parseMcpResponseText,
   pkceChallenge,
+  runLiveSmoke,
   SEED_CONNECTOR_ID,
   SEED_RECORDS,
   SEED_STREAM,
@@ -198,4 +192,133 @@ test("parseArgs: --no-seed sets noSeed; absent leaves it falsy", () => {
 test("seed constants are wired to the spotify fixture connector", () => {
   assert.equal(SEED_CONNECTOR_ID, "https://registry.pdpp.dev/connectors/spotify");
   assert.equal(SEED_STREAM, "top_artists");
+});
+
+const SMOKE_ORIGIN = "http://127.0.0.1:43210";
+const OWNER_A = "fixture-owner-a";
+const OWNER_B = "fixture-owner-b";
+type SmokeReply = readonly [route: string, response: Response, check?: (init?: RequestInit) => void];
+
+function stubSmokeFetch(replies: SmokeReply[]) {
+  vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => {
+    const url = new URL(input);
+    assert.equal(url.origin, SMOKE_ORIGIN);
+    const call = `${init?.method ?? "GET"} ${url.pathname}`;
+    const next = replies.shift();
+    assert.ok(next, `unexpected request: ${call}`);
+    assert.equal(call, next[0]);
+    next[2]?.(init);
+    return next[1];
+  }));
+}
+
+function ownerLoginReplies(): SmokeReply[] {
+  return [
+    ["GET /owner/login", new Response('<input type="hidden" name="_csrf" value="fixture-csrf" />', {
+      headers: { "set-cookie": "pdpp_owner_csrf=fixture-csrf" },
+    })],
+    ["POST /owner/login", new Response(null, {
+      status: 303, headers: { "set-cookie": "pdpp_owner_session=fixture-session-a" },
+    })],
+  ];
+}
+
+function ownerBearerReply(subject?: string): SmokeReply {
+  return ["POST /oauth/owner_bearer", Response.json({ access_token: "fixture-console-bearer", subject_id: subject })];
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+test.each([true, false])("explicit wrong subject stops before fixture writes (seed=%s)", async (seed) => {
+  const replies = [...ownerLoginReplies(), ownerBearerReply(OWNER_A)];
+  stubSmokeFetch(replies);
+  await assert.rejects(
+    runLiveSmoke({ origin: SMOKE_ORIGIN, ownerPassword: "fixture-password-a", subjectId: OWNER_B, seed }),
+    /authenticated owner does not match the requested subject/i
+  );
+  assert.deepEqual(replies, []);
+});
+
+test("an explicit subject requires the server to report the bearer owner", async () => {
+  const replies = [...ownerLoginReplies(), ownerBearerReply()];
+  stubSmokeFetch(replies);
+  await assert.rejects(
+    runLiveSmoke({ origin: SMOKE_ORIGIN, ownerPassword: "fixture-password-a", subjectId: OWNER_A }),
+    /did not identify the authenticated owner/i
+  );
+  assert.deepEqual(replies, []);
+});
+
+function seedReplies(): SmokeReply[] {
+  return [
+    ["POST /connectors", new Response(null, { status: 201 })],
+    [`POST /v1/ingest/${SEED_STREAM}`, Response.json({ records_accepted: SEED_RECORDS.length })],
+  ];
+}
+
+function mcpQueryReplies(): SmokeReply[] {
+  const requestUri = "urn:fixture:smoke:consent";
+  const redirect = (location: string) => new Response(null, { status: 302, headers: { location } });
+  return [
+    ["POST /mcp", new Response(null, { status: 401 })],
+    ["POST /oauth/register", Response.json({ client_id: "fixture-client" }, { status: 201 })],
+    ["GET /oauth/authorize", redirect(`/consent?request_uri=${encodeURIComponent(requestUri)}`)],
+    ["GET /consent", new Response("")],
+    ["POST /consent/review", Response.json({ approval_review: {}, approval_review_revision: "fixture-revision", request_uri: requestUri })],
+    ["POST /consent/approve", redirect("https://client.example/callback?code=fixture-code")],
+    ["POST /oauth/token", Response.json({ access_token: "fixture-client-token" })],
+    ["POST /mcp", Response.json({ result: {} })],
+    ["POST /mcp", Response.json({ result: { tools: [{ name: "query_records" }] } })],
+    ["POST /mcp", Response.json({ result: { structuredContent: { data: SEED_RECORDS } } })],
+  ];
+}
+
+test.each([
+  { seed: true, subjectId: OWNER_A },
+  { seed: false, subjectId: OWNER_A },
+  { seed: true, subjectId: undefined },
+  { seed: false, subjectId: undefined },
+])("authenticated smoke reaches its scoped query ($seed, $subjectId)", async ({ seed, subjectId }) => {
+  const replies = [
+    ...ownerLoginReplies(),
+    ...(seed || subjectId ? [ownerBearerReply(subjectId)] : []),
+    ...(seed ? seedReplies() : []),
+    ...mcpQueryReplies(),
+  ];
+  stubSmokeFetch(replies);
+  await runLiveSmoke({ origin: SMOKE_ORIGIN, ownerPassword: "fixture-password-a", subjectId, seed });
+  assert.deepEqual(replies, []);
+});
+
+test("open seeding still uses owner_local by default", async () => {
+  const replies: SmokeReply[] = [
+    ["POST /oauth/device_authorization", Response.json({ device_code: "fixture-device", user_code: "fixture-user" })],
+    ["POST /device/approve", new Response(null), (init) => {
+      assert.equal(JSON.parse(String(init?.body)).subject_id, "owner_local");
+    }],
+    ["POST /oauth/token", Response.json({ access_token: "fixture-device-token" })],
+    ...seedReplies(),
+    ...mcpQueryReplies(),
+  ];
+  stubSmokeFetch(replies);
+  await runLiveSmoke({ origin: SMOKE_ORIGIN, ownerPassword: "" });
+  assert.deepEqual(replies, []);
+});
+
+test("open no-seed with an explicit subject stops before any request", async () => {
+  stubSmokeFetch([]);
+  await assert.rejects(
+    runLiveSmoke({ origin: SMOKE_ORIGIN, ownerPassword: "", subjectId: OWNER_A, seed: false }),
+    /an explicit subject in --no-seed mode requires owner sign-in/i
+  );
+  assert.equal(vi.mocked(fetch).mock.calls.length, 0);
+});
+
+test("open no-seed without an explicit subject still runs the scoped query", async () => {
+  const replies = mcpQueryReplies();
+  stubSmokeFetch(replies);
+  await runLiveSmoke({ origin: SMOKE_ORIGIN, ownerPassword: "", seed: false });
+  assert.deepEqual(replies, []);
 });

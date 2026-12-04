@@ -350,12 +350,13 @@ async function establishOwnerSession(origin: string, ownerPassword: string, log:
   return sessionCookie ?? "";
 }
 
-// Authenticated smoke runs mint the Console bearer from the owner session.
+// Authenticated smoke runs mint the Console bearer from the owner session and
+// use the server-reported bearer subject to verify any explicit target.
 // Open-local runs use the CLI device flow, which can still target --subject.
 export async function mintOwnerToken(
   origin: string,
   sessionCookie: string,
-  subjectId: string,
+  subjectId: string | undefined,
   log: LogFn
 ): Promise<string> {
   if (sessionCookie) {
@@ -371,9 +372,17 @@ export async function mintOwnerToken(
       const { text } = await readBody(tokenResp);
       throw new SmokeError(`/oauth/owner_bearer failed ${tokenResp.status}: ${text}`);
     }
-    const token = (await readBody(tokenResp)).json as { access_token?: unknown };
+    const token = (await readBody(tokenResp)).json as { access_token?: unknown; subject_id?: unknown };
     if (typeof token.access_token !== "string") {
       throw new SmokeError("/oauth/owner_bearer answered without an access token");
+    }
+    if (subjectId !== undefined) {
+      if (typeof token.subject_id !== "string" || !token.subject_id.trim()) {
+        throw new SmokeError("/oauth/owner_bearer did not identify the authenticated owner; cannot verify the requested subject");
+      }
+      if (token.subject_id !== subjectId) {
+        throw new SmokeError("The authenticated owner does not match the requested subject");
+      }
     }
     log("owner-token: minted session-bound Console bearer");
     return token.access_token;
@@ -397,7 +406,7 @@ export async function mintOwnerToken(
       "Content-Type": "application/json",
       ...(sessionCookie ? { Cookie: sessionCookie } : {}),
     },
-    body: JSON.stringify({ user_code: device.user_code, subject_id: subjectId }),
+    body: JSON.stringify({ user_code: device.user_code, subject_id: subjectId ?? "owner_local" }),
   });
   if (approveResp.status !== 200) {
     const { text } = await readBody(approveResp);
@@ -713,22 +722,28 @@ export interface RunLiveSmokeOptions {
   origin: string;
   ownerPassword: string;
   seed?: boolean;
-  subjectId: string;
+  subjectId?: string | undefined;
 }
 
 export async function runLiveSmoke(options: RunLiveSmokeOptions): Promise<void> {
   const { origin, ownerPassword, subjectId, logger, seed = true } = options;
+  if (!seed && !ownerPassword && subjectId !== undefined) {
+    throw new SmokeError("An explicit subject in --no-seed mode requires owner sign-in");
+  }
   const log = logger ?? (() => undefined);
   // An owner session is needed either way: the seed ingest is owner-gated, and
-  // the client-token consent approval is owner-gated. In --no-seed mode we skip
-  // the manifest/owner-token/ingest steps and only re-query — used by the
-  // restart-survival smoke to prove records persisted WITHOUT re-writing them.
+  // the client-token consent approval is owner-gated. --no-seed leaves fixture
+  // records alone. A signed-in run with an explicit subject still checks the
+  // bearer identity before any consent request.
   const sessionCookie = await establishOwnerSession(origin, ownerPassword, log);
   if (seed) {
     const ownerToken = await mintOwnerToken(origin, sessionCookie, subjectId, log);
     await registerSeedManifest(origin, sessionCookie, log);
     await seedRecords(origin, ownerToken, log);
   } else {
+    if (sessionCookie && subjectId !== undefined) {
+      await mintOwnerToken(origin, sessionCookie, subjectId, log);
+    }
     log("seed: skipped (--no-seed); querying existing records only");
   }
   await assertAnonymousMcpRefused(origin, log);
@@ -782,10 +797,11 @@ Options:
   --origin <url>            Composed-origin base URL (required for the live run).
   --owner-password <secret> Owner password (or set PDPP_OWNER_PASSWORD). Needed
                             when the deploy has owner auth enabled (it should).
-  --subject <id>            Owner subject id (default: PDPP_OWNER_SUBJECT_ID or owner_local).
-  --no-seed                 Skip seeding; only re-query existing records. Used by
-                            the restart-survival smoke to prove persistence
-                            without re-writing the records.
+  --subject <id>            Owner subject to verify when signed in, even with
+                            --no-seed. Defaults to PDPP_OWNER_SUBJECT_ID if set.
+                            Open local seeding defaults to owner_local.
+  --no-seed                 Query existing fixture records. With an explicit
+                            subject, this mode requires owner sign-in.
   --json                    Emit a JSON result object.
   -h, --help                Show this help.
 
@@ -806,7 +822,7 @@ async function main(argv: string[]): Promise<void> {
   }
   const origin = opts.origin.replace(TRAILING_SLASH_PATTERN, "");
   const ownerPassword = opts.ownerPassword ?? process.env.PDPP_OWNER_PASSWORD ?? "";
-  const subjectId = opts.subjectId ?? process.env.PDPP_OWNER_SUBJECT_ID ?? "owner_local";
+  const subjectId = opts.subjectId ?? process.env.PDPP_OWNER_SUBJECT_ID;
 
   const steps: string[] = [];
   const log: LogFn = (message) => {
