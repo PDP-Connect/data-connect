@@ -124,7 +124,8 @@ export function AppPage({
   // A verified app says what DataConnect checked, and its removal action keeps its place lower on the page.
   const origin = reading && app.verified ? appOriginLine(app) : "";
   const approvals = appApprovals(app, offset);
-  const thisYear = personDay(Date.now(), offset).slice(0, 4);
+  // The loader's clock, not the render's: with no clock every approval shows its year.
+  const thisYear = recent?.now === undefined ? "" : personDay(recent.now, offset).slice(0, 4);
   const approvalLabel = (day: string, count: number) =>
     `Allowed ${personDate(day, offset, day.slice(0, 4) !== thisYear)}, ${count.toLocaleString("en-US")} data source${count === 1 ? "" : "s"}`;
   return (
