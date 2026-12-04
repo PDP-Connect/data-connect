@@ -59,15 +59,18 @@ const KNOWN_HOST_FAILURES: Readonly<Record<string, string>> = {
 
 /**
  * What a failed host request tells us about the host. `refused`: the host
- * created nothing for it. Only two cases prove that: the request never left
- * (a failure to connect), and the host's own explicit refusal, a code in
- * {@link KNOWN_HOST_FAILURES}. `unknown`: the host may hold a lease for the run
- * that this side has not heard of. That covers no answer in time, a connection
- * cut after the request was sent, an answer that cannot be read or is not a
- * lease, and every other HTTP error: a 5xx or a garbled error body can come
- * from a proxy in front of a host that accepted the request. Only `refused`
- * lets a start fail. Every `unknown` leaves the run pending, so it is asked for
- * again (the host adopts its one start) or released by the same run id.
+ * created nothing for it. Only one case proves that today: the request never
+ * left (a failure to connect). `unknown`: the host may hold a lease, or a
+ * browser it could not terminate, for the run that this side has not heard of.
+ * That covers no answer in time, a connection cut after the request was sent,
+ * an answer that cannot be read or is not a lease, and every HTTP error,
+ * including the host's own codes. The host answers `browser_profile_in_use`
+ * for this run while a child of the run it failed to terminate is still
+ * outstanding (browser_surface_host.rs, `acquire`), and `browser_sandbox_unavailable`
+ * after a failed launch even when that cleanup failed too. A code names what to
+ * tell the operator; it does not say what exists on the host. Every `unknown`
+ * leaves a pending record for the run, so the run is asked for again (the host
+ * adopts its one start) or released by the same run id.
  */
 export type HostRequestEffect = "refused" | "unknown";
 
@@ -81,7 +84,7 @@ export class HostBrowserSurfaceAllocatorError extends Error {
 		| "host_browser_surface_unreachable";
 	/** Set on failures of a host request; absent on this side's own refusals. */
 	readonly effect?: HostRequestEffect;
-	/** The host's `error` code, only when it is one of {@link KNOWN_HOST_FAILURES}. */
+	/** The host's `error` code, only when it is one of {@link KNOWN_HOST_FAILURES}: it fails the start with our wording. */
 	readonly hostError?: string;
 	/** Our own wording for that code. The host's text is never copied. */
 	readonly knownMessage?: string;
@@ -277,12 +280,20 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 				});
 				if (error.effect === "unknown") {
 					// No usable answer does not mean no browser: the host can hold, or
-					// still be starting, a lease for this run. Report the surface as
-					// starting, with no host surface id. The lease manager asks again
-					// within its readiness budget (the host answers a repeated run_id
-					// with the start it already has), and stopping the surface
-					// releases the run by the same id.
-					return this.#recordSurfaceIfStillBound(request, runId, null);
+					// still be starting, a lease for this run. Record the surface as
+					// starting, with no host surface id: stopping the surface releases
+					// the run by the same id, and the host tears down whatever it holds.
+					const starting = this.#recordSurfaceIfStillBound(request, runId, null);
+					if (error.hostError !== undefined) {
+						// The host named why the start failed. Fail the start now, so the
+						// operator is told at once; the record above stays, and the run
+						// stops this surface after a failed start.
+						throw error;
+					}
+					// Otherwise report the surface as starting. The lease manager asks
+					// again within its readiness budget (the host answers a repeated
+					// run_id with the start it already has).
+					return starting;
 				}
 			}
 			throw error;
@@ -578,16 +589,16 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 			return new HostBrowserSurfaceAllocatorError(
 				"host_browser_surface_http_error",
 				baseMessage,
-				// `surface_start_failed` is deliberately not here: the host also answers it after it
-				// created a browser it could not terminate, so it does not prove nothing was created.
 				{ effect: "unknown" },
 			);
 		}
 		const knownMessage = KNOWN_HOST_FAILURES[code] as string;
+		// A recognised code gives the operator our wording. It never proves the host created nothing:
+		// the host answers both of these codes while a child of this run may be left (see HostRequestEffect).
 		return new HostBrowserSurfaceAllocatorError(
 			"host_browser_surface_http_error",
 			`${baseMessage}: ${code}: ${knownMessage}`,
-			{ effect: "refused", hostError: code, knownMessage },
+			{ effect: "unknown", hostError: code, knownMessage },
 		);
 	}
 }

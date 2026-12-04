@@ -1436,41 +1436,96 @@ test("a proxy error after the host accepted the lease is released by the run id 
 	assert.equal(await allocator.getSurfaceStatus("surface_1"), null);
 });
 
-test("the host's own recognised refusal fails the start and leaves nothing pending", async () => {
+/**
+ * A host that behaves as browser_surface_host.rs does when a browser it launched cannot be terminated: the child
+ * of the run stays outstanding, the first answer is the failure that caused the launch to fail, a repeated POST
+ * for the same run is answered `browser_profile_in_use`, and releasing the run clears the child.
+ */
+function createFailedCleanupHost(firstError: "browser_profile_in_use" | "browser_sandbox_unavailable"): {
+	readonly calls: MockRequest[];
+	readonly fetchImpl: typeof fetch;
+	readonly outstandingRunIds: Set<string>;
+} {
 	const calls: MockRequest[] = [];
-	const fetchImpl = (async (
-		input: string | URL | Request,
-		init?: RequestInit,
-	) => {
-		calls.push({
-			...(init?.method === undefined ? {} : { method: init.method }),
-			url: String(input),
-		});
-		return {
-			json: async () => ({ error: "browser_profile_in_use" }),
-			ok: false,
-			status: 409,
-		} as Response;
+	const outstandingRunIds = new Set<string>();
+	const answered = new Set<string>();
+	const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+		const method = init?.method ?? "GET";
+		const url = String(input);
+		calls.push({ method, url });
+		if (method === "DELETE") {
+			const runId = decodeURIComponent(url.slice(url.lastIndexOf("/") + 1));
+			outstandingRunIds.delete(runId);
+			return { json: async () => ({}), ok: true, status: 204 } as Response;
+		}
+		const runId = (JSON.parse(String(init?.body)) as { run_id: string }).run_id;
+		const code = answered.has(runId) ? "browser_profile_in_use" : firstError;
+		// Every POST this host fails leaves a child of the run behind: a launch it could not terminate, or one from
+		// before this side kept any record of the run.
+		outstandingRunIds.add(runId);
+		answered.add(runId);
+		return { json: async () => ({ error: code }), ok: false, status: 500 } as Response;
 	}) as typeof fetch;
-	const allocator = hostAllocator(fetchImpl);
-	allocator.bindRunToSurface({
-		runId: "run-profile-busy",
-		surfaceId: "surface_1",
-	});
+	return { calls, fetchImpl, outstandingRunIds };
+}
+
+test("a sandbox failure whose cleanup also failed fails the start and the run is later released by its id", async () => {
+	const host = createFailedCleanupHost("browser_sandbox_unavailable");
+	const allocator = hostAllocator(host.fetchImpl);
+	allocator.bindRunToSurface({ runId: "run-sandbox-pending", surfaceId: "surface_1" });
 
 	const first = await outcomeOf(allocator.ensureSurface(CHASE_SURFACE_REQUEST));
 
 	assert.ok(first.error instanceof HostBrowserSurfaceAllocatorError);
-	assert.equal(first.error.hostError, "browser_profile_in_use");
-	assert.equal(
-		await allocator.stopSurface({
-			reason: "surface_failed",
-			surfaceId: "surface_1",
-		}),
-		null,
-	);
+	assert.equal(first.error.hostError, "browser_sandbox_unavailable", "the operator still gets the sandbox wording");
+	assert.deepEqual([...host.outstandingRunIds], ["run-sandbox-pending"], "the host kept a child of the run");
+	assert.notEqual(await allocator.getSurfaceStatus("surface_1"), null, "the allocator remembers the run");
+
+	await allocator.stopSurface({ reason: "surface_failed", surfaceId: "surface_1" });
+
 	assert.deepEqual(
-		calls.map((call) => call.method),
-		["POST"],
+		host.calls.map((call) => call.method),
+		["POST", "DELETE"],
+	);
+	assert.ok(host.calls[1]?.url.endsWith("/browser-surface/runs/run-sandbox-pending"));
+	assert.equal(host.outstandingRunIds.size, 0, "releasing the run cleared the host's child");
+	assert.equal(await allocator.getSurfaceStatus("surface_1"), null);
+});
+
+test("browser_profile_in_use for the same run after a failed cleanup fails the start and the run is later released", async () => {
+	const host = createFailedCleanupHost("browser_sandbox_unavailable");
+	const allocator = hostAllocator(host.fetchImpl);
+	allocator.bindRunToSurface({ runId: "run-retry-pending", surfaceId: "surface_1" });
+	await outcomeOf(allocator.ensureSurface(CHASE_SURFACE_REQUEST));
+
+	// Asked again for the same run, the host answers that its own child still holds the profile.
+	const second = await outcomeOf(allocator.ensureSurface(CHASE_SURFACE_REQUEST));
+
+	assert.ok(second.error instanceof HostBrowserSurfaceAllocatorError);
+	assert.equal(second.error.hostError, "browser_profile_in_use");
+	assert.equal(host.outstandingRunIds.size, 1);
+
+	await allocator.stopSurface({ reason: "surface_failed", surfaceId: "surface_1" });
+
+	assert.equal(host.outstandingRunIds.size, 0, "the same run released the child it was told is outstanding");
+});
+
+test("browser_profile_in_use for a run this side has no record of still releases that run id", async () => {
+	// For example after this side restarted: the host holds a child of the run, and the first answer we see is the
+	// profile being in use.
+	const host = createFailedCleanupHost("browser_profile_in_use");
+	const allocator = hostAllocator(host.fetchImpl);
+	allocator.bindRunToSurface({ runId: "run-unrecorded", surfaceId: "surface_1" });
+
+	const first = await outcomeOf(allocator.ensureSurface(CHASE_SURFACE_REQUEST));
+	assert.ok(first.error instanceof HostBrowserSurfaceAllocatorError);
+	assert.equal(first.error.hostError, "browser_profile_in_use");
+
+	await allocator.stopSurface({ reason: "surface_failed", surfaceId: "surface_1" });
+
+	assert.equal(host.outstandingRunIds.size, 0);
+	assert.deepEqual(
+		host.calls.map((call) => call.method),
+		["POST", "DELETE"],
 	);
 });

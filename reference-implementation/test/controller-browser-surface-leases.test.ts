@@ -594,11 +594,14 @@ test("managed free surface leases and spawns with browser-surface env", async (t
 });
 
 test("host endpoint failure fails controller admission before connector spawn", async (t) => {
-  let hostCalls = 0;
-  const hostFetch = (async () => {
-    hostCalls += 1;
-    // The host's own recognised refusal. An unrecognised 503 could come from a proxy in front of a host
-    // that accepted the lease, so it leaves the start pending instead of failing it.
+  const hostMethods: string[] = [];
+  const hostFetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+    hostMethods.push(init?.method ?? "GET");
+    if (init?.method === "DELETE") {
+      return { json: async () => ({}), ok: true, status: 204 } as Response;
+    }
+    // The host names the failure, so the run fails now with our wording. The code does not say that nothing
+    // was created, so the run is released by its id afterwards.
     return {
       json: async () => ({ error: "browser_profile_in_use" }),
       ok: false,
@@ -626,14 +629,17 @@ test("host endpoint failure fails controller admission before connector spawn", 
 
   assert.equal(result.status, "surface_failed");
   assert.equal(calls.runConnector, 0);
-  assert.equal(hostCalls, 1);
+  assert.deepEqual(hostMethods, ["POST", "DELETE"]);
   assert.equal(manager.getLease("lease_1")?.wait_reason, "surface_start_failed");
 });
 
 test("host endpoint 500 with a structured sandbox-unavailable body surfaces browser_surface_failure on the RunNowResult", async (t) => {
-  let hostCalls = 0;
-  const hostFetch = (async () => {
-    hostCalls += 1;
+  const hostMethods: string[] = [];
+  const hostFetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+    hostMethods.push(init?.method ?? "GET");
+    if (init?.method === "DELETE") {
+      return { json: async () => ({}), ok: true, status: 204 } as Response;
+    }
     return {
       json: async () => ({
         error: "browser_sandbox_unavailable",
@@ -666,13 +672,51 @@ test("host endpoint 500 with a structured sandbox-unavailable body surfaces brow
 
   assert.equal(result.status, "surface_failed");
   assert.equal(calls.runConnector, 0);
-  assert.equal(hostCalls, 1);
+  assert.deepEqual(hostMethods, ["POST", "DELETE"]);
   assert.equal(manager.getLease("lease_1")?.wait_reason, "surface_start_failed");
   assert.equal(result.browser_surface_failure?.code, "browser_sandbox_unavailable");
   assert.match(
     result.browser_surface_failure?.message ?? "",
     /This Linux distribution blocks the bundled browser's sandbox/
   );
+});
+
+test("a sandbox failure whose cleanup also failed leaves no child of the run on the host", async (t) => {
+  // The host keeps a child of the run when it cannot terminate a browser that failed to start, and still
+  // answers the sandbox code. Only a release of the run clears it.
+  const outstanding = new Set<string>();
+  const hostFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    if (init?.method === "DELETE") {
+      outstanding.delete(decodeURIComponent(String(input).slice(String(input).lastIndexOf("/") + 1)));
+      return { json: async () => ({}), ok: true, status: 204 } as Response;
+    }
+    outstanding.add((JSON.parse(String(init?.body)) as { run_id: string }).run_id);
+    return { json: async () => ({ error: "browser_sandbox_unavailable" }), ok: false, status: 500 } as Response;
+  }) as typeof fetch;
+  const hostAllocator = createHostBrowserSurfaceAllocator({
+    endpoint: "http://127.0.0.1:9916/agent",
+    fetchImpl: hostFetch,
+    headless: false,
+    token: "shared-secret",
+  });
+  const { calls, controller } = setup(t, {
+    beforeBrowserSurfaceLeaseEnsure: (binding) => hostAllocator.bindRunToSurface(binding),
+    browserSurfaceAllocator: hostAllocator,
+    describeBrowserSurfaceStartFailure: (args) => hostAllocator.lastStartFailure(args.runId),
+    manager: createDynamicManager(),
+  });
+
+  const result = await controller.runNow("managed", {
+    manifest: MANIFEST,
+    connectorInstanceId: "cin_managed",
+    ownerToken: "owner-token",
+    runId: "run_host_cleanup_failed",
+  });
+
+  assert.equal(result.status, "surface_failed");
+  assert.equal(calls.runConnector, 0);
+  assert.equal(result.browser_surface_failure?.code, "browser_sandbox_unavailable");
+  assert.equal(outstanding.size, 0, "the failed run released the child the host kept");
 });
 
 test("a host start that fails after an unanswered lease POST is released by its run id", async (t) => {
