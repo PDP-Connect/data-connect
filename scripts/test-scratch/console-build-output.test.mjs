@@ -148,6 +148,25 @@ test("reference cleanup deletes output after observing consumer exit", async t =
   await assert.rejects(readFile(join(owned.outputDir, "BUILD_ID")))
 })
 
+test("observed consumer exit preserves and reports output with a changed owner marker", async t => {
+  const { consoleDir } = await fixture(t)
+  const owned = await createOwnedConsoleBuild(consoleDir)
+  await mkdir(owned.outputDir)
+  await writeFile(join(owned.outputDir, "BUILD_ID"), "preserve")
+  const ownerPath = join(consoleDir, owned.distDir.split("/")[0], ".pdpp-console-build-owner")
+  const owner = JSON.parse(await readFile(ownerPath, "utf8"))
+  await writeFile(ownerPath, JSON.stringify({ ...owner, runId: `${owned.runId}-other` }))
+  let report = ""
+
+  const cleaned = await cleanupOwnedConsoleBuildAfterExit(owned, true, message => { report = message })
+
+  assert.equal(cleaned, false)
+  assert.equal(await readFile(join(owned.outputDir, "BUILD_ID"), "utf8"), "preserve")
+  assert.ok(report.includes(owned.directory))
+  assert.ok(report.includes("owner marker is missing or no longer matches"))
+  assert.ok(report.includes(owned.receiptPath))
+})
+
 test("failed process-group stop preserves and reports its marked Console output", async t => {
   const { consoleDir } = await fixture(t)
   let owned

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { accountingEventLine, MAX_STARTED_TEST_NAME_LENGTH, PROGRESS_EVENT_LINE } from "./receipt.ts";
+import { STARTUP_PROFILE_PHASE, STARTUP_TEST_PROFILE_NAMES } from "../../server/startup-profile.ts";
 
 interface ReporterEventData {
   details?: { error?: ReporterError; name?: string; skip?: boolean | string; todo?: boolean | string; type?: string };
@@ -24,6 +25,13 @@ interface ReporterEvent {
 const MAX_FAILURE_FIELD_LENGTH = 2000;
 const STARTUP_TIMING_LINE_PATTERN =
   /^(PDPP_TEST_SERVER_BOOT|PDPP_TEST_STARTUP_PHASES|PDPP_TEST_ROUTE_REGISTRATION) (\{.*\})$/;
+const MAX_STARTUP_TIMING_LINE_LENGTH = 4096;
+const MAX_STARTUP_TIMING_MS = 24 * 60 * 60 * 1000;
+const MAX_STARTUP_FILE_LENGTH = 512;
+const MAX_STARTUP_ROUTE_COUNT = 100_000;
+const TEST_RUN_ID_PATTERN = /^[a-f0-9]{16}$/;
+const STARTUP_PROFILES = new Set<string>(STARTUP_TEST_PROFILE_NAMES);
+const STARTUP_PHASE_NAMES = Object.values(STARTUP_PROFILE_PHASE);
 // At most one progress event per this many milliseconds of test output.
 const PROGRESS_INTERVAL_MS = 1000;
 const MAX_FAILURE_DIAGNOSTIC_LENGTH = 4000;
@@ -622,8 +630,35 @@ function isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
 
+function isStartupDuration(value: unknown): value is number {
+  return isFiniteNumber(value) && value >= 0 && value <= MAX_STARTUP_TIMING_MS;
+}
+
+function isStartupFile(value: unknown): value is string {
+  if (
+    typeof value !== "string" ||
+    value.length === 0 ||
+    value.length > MAX_STARTUP_FILE_LENGTH ||
+    /[\u0000-\u001f\u007f]/.test(value) ||
+    value.startsWith("/") ||
+    value.startsWith("\\") ||
+    /^[A-Za-z]:[\\/]/.test(value)
+  ) {
+    return false;
+  }
+  const segments = value.split(/[\\/]/);
+  return (
+    segments.every((segment) => segment.length > 0 && segment !== "." && segment !== "..")
+  );
+}
+
+function isStartupPort(value: unknown): value is number {
+  return Number.isSafeInteger(value) && (value as number) >= 1 && (value as number) <= 65_535;
+}
+
 /** Only structured startup samples may cross the passing-test output boundary. */
 function isStartupTimingLine(line: string): boolean {
+  if (line.length > MAX_STARTUP_TIMING_LINE_LENGTH) return false;
   const match = STARTUP_TIMING_LINE_PATTERN.exec(line);
   if (!match) return false;
   let parsed: unknown;
@@ -636,36 +671,42 @@ function isStartupTimingLine(line: string): boolean {
   if (match[1] === "PDPP_TEST_SERVER_BOOT") {
     return (
       hasExactKeys(parsed, ["file", "ms", "bootstrapSkipped", "runId"]) &&
-      typeof parsed.file === "string" &&
-      typeof parsed.runId === "string" &&
+      isStartupFile(parsed.file) &&
+      typeof parsed.runId === "string" && TEST_RUN_ID_PATTERN.test(parsed.runId) &&
       typeof parsed.bootstrapSkipped === "boolean" &&
-      isFiniteNumber(parsed.ms) &&
-      parsed.ms >= 0
+      isStartupDuration(parsed.ms)
     );
   }
   if (match[1] === "PDPP_TEST_ROUTE_REGISTRATION") {
     return (
       hasExactKeys(parsed, ["app", "fastifyRouteMs", "registrationMs", "routeCount", "setupMs"]) &&
       (parsed.app === "as" || parsed.app === "rs") &&
-      isFiniteNumber(parsed.fastifyRouteMs) &&
-      isFiniteNumber(parsed.registrationMs) &&
+      isStartupDuration(parsed.fastifyRouteMs) &&
+      isStartupDuration(parsed.registrationMs) &&
       Number.isSafeInteger(parsed.routeCount) &&
-      isFiniteNumber(parsed.setupMs)
+      (parsed.routeCount as number) >= 0 &&
+      (parsed.routeCount as number) <= MAX_STARTUP_ROUTE_COUNT &&
+      isStartupDuration(parsed.setupMs)
     );
   }
   if (!hasExactKeys(parsed, ["file", "phases", "ports", "profile", "totalMs"])) return false;
-  if (!(parsed.file === null || typeof parsed.file === "string") || typeof parsed.profile !== "string") return false;
-  if (!isFiniteNumber(parsed.totalMs) || !isRecord(parsed.ports) || !hasExactKeys(parsed.ports, ["as", "rs"])) {
+  if (
+    !(parsed.file === null || isStartupFile(parsed.file)) ||
+    typeof parsed.profile !== "string" ||
+    !STARTUP_PROFILES.has(parsed.profile)
+  ) return false;
+  if (!isStartupDuration(parsed.totalMs) || !isRecord(parsed.ports) || !hasExactKeys(parsed.ports, ["as", "rs"])) {
     return false;
   }
   if (
-    !Number.isSafeInteger(parsed.ports.as) ||
-    !Number.isSafeInteger(parsed.ports.rs) ||
-    !isRecord(parsed.phases)
+    !isStartupPort(parsed.ports.as) ||
+    !isStartupPort(parsed.ports.rs) ||
+    !isRecord(parsed.phases) ||
+    !hasExactKeys(parsed.phases, STARTUP_PHASE_NAMES)
   ) {
     return false;
   }
-  return Object.values(parsed.phases).every(isFiniteNumber);
+  return Object.values(parsed.phases).every(isStartupDuration);
 }
 
 // Node's reporter stream is the runner's structured API. Terminal events are

@@ -10,6 +10,7 @@ import { resolvePersistentWebPushConfig } from "./web-push-key-config.ts";
  * Starts on port 7662 (AS/introspection) and 7663 (RS query API).
  */
 import { manifestDeclaresSemanticFields, queueStartupSearchIndexRetry } from "./startup-search-index-retry.ts";
+import { STARTUP_PROFILE_PHASE, startupTestProfileName } from "./startup-profile.ts";
 import { unknownFieldMessage } from "./readable-fields.ts";
 import { currentStorageGeneration, isCurrentStorageGeneration } from "./storage-generation.ts";
 import { createHash, randomBytes } from "node:crypto";
@@ -8558,7 +8559,7 @@ export async function startServer(
   // on shutdown. See openspec/changes/exclude-persistent-sqlite-from-postgres-boot
   // and design-notes/postgres-runtime-boundary-sqlite-classification-2026-05-28.md.
   const sqliteInitPath = storageBackend.backend === "postgres" ? ":memory:" : opts.dbPath || DB_PATH;
-  markStartupProfilePhase("config_and_logger");
+  markStartupProfilePhase(STARTUP_PROFILE_PHASE.configAndLogger);
   await initDb(sqliteInitPath, {
     ...(opts.sqliteBusyTimeoutMs === null ? {} : { busyTimeoutMs: opts.sqliteBusyTimeoutMs }),
     onSchemaRetry: ({ attempt, delay, err }: { attempt: number; delay: number; err: unknown }) => {
@@ -8595,7 +8596,7 @@ export async function startServer(
       : { testOnlyAlreadyAdmittedChildAttachment: opts.testOnlyAlreadyAdmittedPostgresChildAttachment }),
     log: (msg: string) => logger.info(msg),
   });
-  markStartupProfilePhase("storage_open_and_bootstrap");
+  markStartupProfilePhase(STARTUP_PROFILE_PHASE.storageOpenAndBootstrap);
   const uninstallRecoveryStore = createConnectorInstallStore();
   const uninstallDataDir = connectorLifecycleDataDir();
   await reconcileConnectorUninstalls(uninstallDataDir, uninstallRecoveryStore, removeConnectorActivation);
@@ -8665,7 +8666,7 @@ export async function startServer(
     },
   });
   logger.info("database initialized");
-  markStartupProfilePhase("database_seeding_and_owner_auth");
+  markStartupProfilePhase(STARTUP_PROFILE_PHASE.databaseSeedingAndOwnerAuth);
 
   const runtimeDataDir = process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data");
   await applyCredentialKeyLostRecoveryState({
@@ -8758,7 +8759,7 @@ export async function startServer(
   const sweepManualUploadStaging = () =>
     cleanExpiredManualUploadStaging(importBaseDir, createRequestManualUploadArtifactStore());
   await sweepManualUploadStaging();
-  markStartupProfilePhase("recovery_and_reconciliation");
+  markStartupProfilePhase(STARTUP_PROFILE_PHASE.recoveryAndReconciliation);
 
   (configureNativeManifest as (m: ConnectorManifest | null) => void)(nativeConfig?.nativeManifest || null);
 
@@ -9265,7 +9266,7 @@ export async function startServer(
   const providerAuthExchanger =
     opts.providerAuthExchanger ?? buildGenericProviderAuthExchanger(createRequestConnectorInstanceCredentialStore);
 
-  markStartupProfilePhase("service_and_registry_setup");
+  markStartupProfilePhase(STARTUP_PROFILE_PHASE.serviceAndRegistrySetup);
   const asApp = buildAsApp({
     acceptedCollectorProtocolVersions: opts.acceptedCollectorProtocolVersions,
     acceptedProviderNativeRevision: opts.acceptedProviderNativeRevision,
@@ -9334,7 +9335,7 @@ export async function startServer(
     runTargetRegistry,
     staticSecretAutoResume: opts.staticSecretAutoResume,
   } as unknown as ServerOpts);
-  markStartupProfilePhase("as_route_registration");
+  markStartupProfilePhase(STARTUP_PROFILE_PHASE.asRouteRegistration);
 
   // The normalized contract always supplies a bind host. The loopback default
   // keeps the server off the LAN/public internet unless an operator opts in.
@@ -9342,7 +9343,7 @@ export async function startServer(
   const bindHost = reachabilityContract.bindHost;
 
   const asServer = await asApp.listen(requestedAsPort, bindHost);
-  markStartupProfilePhase("as_listener_bind");
+  markStartupProfilePhase(STARTUP_PROFILE_PHASE.asListenerBind);
   if (typeof (asApp as unknown as Record<string, unknown>).__pdppStreamingUpgradeHandler === "function") {
     asServer.on("upgrade", (req, socket, head) => {
       const handled = (
@@ -9406,7 +9407,7 @@ export async function startServer(
       }
     })
     .catch(() => logger.warn("reachability restart reconcile failed"));
-  markStartupProfilePhase("reachability_setup");
+  markStartupProfilePhase(STARTUP_PROFILE_PHASE.reachabilitySetup);
   const rsApp = buildRsApp({
     connectorInstallService,
     agentDiscoveryOrigin: referenceTopology.browserOrigin,
@@ -9460,9 +9461,9 @@ export async function startServer(
     sourceDeclarationUri: opts.sourceDeclarationUri,
     trustedMetadataHosts,
   } as unknown as ServerOpts);
-  markStartupProfilePhase("rs_route_registration");
+  markStartupProfilePhase(STARTUP_PROFILE_PHASE.rsRouteRegistration);
   const rsServer = await rsApp.listen(requestedRsPort, bindHost);
-  markStartupProfilePhase("rs_listener_bind");
+  markStartupProfilePhase(STARTUP_PROFILE_PHASE.rsListenerBind);
   const rsPort = (rsServer.address() as import("net").AddressInfo).port;
   // Controller-managed runs are server-side work. Even in composed mode, they
   // should post ingest/state traffic directly to the local RS listener rather
@@ -9877,7 +9878,7 @@ export async function startServer(
           }
         }
       })();
-  markStartupProfilePhase("post_listener_startup");
+  markStartupProfilePhase(STARTUP_PROFILE_PHASE.postListenerStartup);
   const startupTotalMs = startupProfileEnabled
     ? Number((performance.now() - startupTimingStartedAt).toFixed(3))
     : 0;
@@ -9900,7 +9901,7 @@ export async function startServer(
         file: process.argv[1] ? path.relative(process.cwd(), process.argv[1]) : null,
         phases: startupProfilePhases,
         ports: { as: asPort, rs: rsPort },
-        profile: process.env.PDPP_TEST_PROFILE ?? "unknown",
+        profile: startupTestProfileName(process.env.PDPP_TEST_PROFILE),
         totalMs: startupTotalMs,
       };
       process.stdout.write(`PDPP_TEST_STARTUP_PHASES ${JSON.stringify(event)}\n`);

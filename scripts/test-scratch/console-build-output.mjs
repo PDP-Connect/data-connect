@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { randomUUID } from "node:crypto"
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
+import { lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 const OWNER_FILE = ".pdpp-console-build-owner"
@@ -64,8 +64,18 @@ export async function cleanupOwnedConsoleBuildAfterExit(owned, exitObserved, rep
     report(`Preserved Console build at ${owned.directory}: consumer exit was not observed; ownership receipt: ${owned.receiptPath}`)
     return false
   }
-  await owned.cleanup()
-  return true
+  if (await owned.cleanup()) return true
+
+  try {
+    await lstat(owned.directory)
+  } catch (error) {
+    if (error?.code === "ENOENT") return true
+    report(`Preserved Console build at ${owned.directory}: could not verify ownership (${error}); ownership receipt: ${owned.receiptPath}`)
+    return false
+  }
+
+  report(`Preserved Console build at ${owned.directory}: owner marker is missing or no longer matches this allocation; ownership receipt: ${owned.receiptPath}`)
+  return false
 }
 
 /** Keep the owned distDir alive for the full build-and-consume callback. */
