@@ -1220,3 +1220,31 @@ test("a failed sync with the same timeout gap still says it stopped", () => {
   const answer = sourceAnswer(timeoutGapSource("failed"), { now: NOW });
   assert.match(answer.sentence.text, /stopped/);
 });
+
+// A finished sync is answered as finished in every part: the text, the control and the Needs-you group together. The stopped
+// row it replaces must not leave its "Try again", its problem badge or its Needs-you entry behind. Invented ids.
+test("a finished sync under an unrecognised system_degraded verdict reads Synced, offers no retry and is not under Needs you", () => {
+  for (const status of ["succeeded", "succeeded_with_gaps"]) {
+    const answer = sourceAnswer(source({
+      connector_display_name: "Steam",
+      last_run: succeededRun({ status }),
+      last_successful_run: succeededRun(),
+      owner_state: { ...healthyState, resolver: "system_degraded" },
+      rendered_verdict: verdict("Missing data"),
+    }), { now: NOW });
+    assert.equal(answer.sentence.text, "Synced 2 hours ago.", status);
+    assert.equal(answer.words, answer.sentence.text, status);
+    assert.equal(answer.action, null, `${status}: no retry for a sync that finished`);
+    assert.equal(answer.problem, false, status);
+    assert.equal(answer.needsYou, false, status);
+    assert.equal(answer.tone, "plain", status);
+  }
+});
+
+test("a finished sync keeps a gap's own sign-in step, because the gap supports it", () => {
+  const base = timeoutGapSource("succeeded_with_gaps");
+  const answer = sourceAnswer({ ...base, connector_display_name: "Venmo", collection_report: [reportEntry("transactions", "retryable_gap")], last_run: { ...base.last_run!, known_gaps: [sessionGap] } }, { now: NOW });
+  assert.equal(answer.sentence.text, "Not copied: transactions. Venmo asked for a new sign-in.");
+  assert.equal(answer.action?.label, "Sign in again");
+  assert.equal(answer.needsYou, true);
+});
