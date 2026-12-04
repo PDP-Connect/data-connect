@@ -27,70 +27,61 @@ import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-session-constants.ts";
 declare const madeByPersonScopeModule: unique symbol;
 
 interface PersonScopeFields {
-	readonly kind: "person";
-	/** The person whose rows the call may read or change (the `owner_subject_id`). */
-	readonly personId: string;
-	/** Which checked credential the person came from. */
-	readonly source: "owner_session" | "bearer" | "owner_token";
+  readonly kind: "person";
+  /** The person whose rows the call may read or change (the `owner_subject_id`). */
+  readonly personId: string;
+  /** Which checked credential the person came from. */
+  readonly source: "owner_session" | "bearer" | "owner_token";
 }
 
 interface SystemScopeFields {
-	readonly kind: "system";
-	/** Why the call is install-wide. Shown in errors and reviews. */
-	readonly purpose: string;
+  readonly kind: "system";
+  /** Why the call is install-wide. Shown in errors and reviews. */
+  readonly purpose: string;
 }
 
 export type PersonScope = PersonScopeFields & {
-	readonly [madeByPersonScopeModule]: true;
+  readonly [madeByPersonScopeModule]: true;
 };
 export type SystemScope = SystemScopeFields & {
-	readonly [madeByPersonScopeModule]: true;
+  readonly [madeByPersonScopeModule]: true;
 };
 export type StorageScope = PersonScope | SystemScope;
 
 const made = new WeakSet<object>();
 
 function make<T extends PersonScopeFields | SystemScopeFields>(
-	fields: T,
+  fields: T
 ): T & { readonly [madeByPersonScopeModule]: true } {
-	const scope = Object.freeze({ ...fields });
-	made.add(scope);
-	return scope as unknown as T & { readonly [madeByPersonScopeModule]: true };
+  const scope = Object.freeze({ ...fields });
+  made.add(scope);
+  return scope as unknown as T & { readonly [madeByPersonScopeModule]: true };
 }
 
-function personScope(
-	personId: string,
-	source: PersonScopeFields["source"],
-): PersonScope {
-	return make({ kind: "person", personId, source });
+function personScope(personId: string, source: PersonScopeFields["source"]): PersonScope {
+  return make({ kind: "person", personId, source });
 }
 
 export function isStorageScope(value: unknown): value is StorageScope {
-	return typeof value === "object" && value !== null && made.has(value);
+  return typeof value === "object" && value !== null && made.has(value);
 }
 
 /** Refuses anything this module did not make, and system scopes. Stores call it on entry. */
 export function requirePersonScope(value: unknown): PersonScope {
-	if (!isStorageScope(value)) {
-		throw new TypeError(
-			"a person scope is required: it is made by server/person-scope.ts from a checked credential",
-		);
-	}
-	if (value.kind !== "person") {
-		throw new TypeError(
-			`a person scope is required, not an install-wide scope (${value.purpose})`,
-		);
-	}
-	return value;
+  if (!isStorageScope(value)) {
+    throw new TypeError("a person scope is required: it is made by server/person-scope.ts from a checked credential");
+  }
+  if (value.kind !== "person") {
+    throw new TypeError(`a person scope is required, not an install-wide scope (${value.purpose})`);
+  }
+  return value;
 }
 
 export function requireStorageScope(value: unknown): StorageScope {
-	if (!isStorageScope(value)) {
-		throw new TypeError(
-			"a storage scope is required: it is made by server/person-scope.ts",
-		);
-	}
-	return value;
+  if (!isStorageScope(value)) {
+    throw new TypeError("a storage scope is required: it is made by server/person-scope.ts");
+  }
+  return value;
 }
 
 // --- Makers. Each mirrors the resolution its request path already used. ---
@@ -100,16 +91,11 @@ export function requireStorageScope(value: unknown): StorageScope {
  * subject, else the configured owner, else the install's default owner.
  */
 export function personScopeFromOwnerSession(
-	req: { readonly ownerSession?: unknown },
-	configuredOwnerSubjectId: string | null | undefined,
+  req: { readonly ownerSession?: unknown },
+  configuredOwnerSubjectId: string | null | undefined
 ): PersonScope {
-	const sessionSubject = (
-		req.ownerSession as { sub?: string } | null | undefined
-	)?.sub;
-	return personScope(
-		sessionSubject || configuredOwnerSubjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID,
-		"owner_session",
-	);
+  const sessionSubject = (req.ownerSession as { sub?: string } | null | undefined)?.sub;
+  return personScope(sessionSubject || configuredOwnerSubjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID, "owner_session");
 }
 
 /**
@@ -117,31 +103,18 @@ export function personScopeFromOwnerSession(
  * else the token's own subject, else the install's default owner.
  */
 export function personScopeFromBearer(
-	tokenInfo:
-		| { readonly grant?: unknown; readonly subject_id?: string | null }
-		| null
-		| undefined,
+  tokenInfo: { readonly grant?: unknown; readonly subject_id?: string | null } | null | undefined
 ): PersonScope {
-	const grant = tokenInfo?.grant as
-		| { subject?: { id?: unknown } | null }
-		| null
-		| undefined;
-	const grantSubject =
-		typeof grant?.subject?.id === "string" ? grant.subject.id : undefined;
-	return personScope(
-		grantSubject || tokenInfo?.subject_id || OWNER_AUTH_DEFAULT_SUBJECT_ID,
-		"bearer",
-	);
+  const grant = tokenInfo?.grant as { subject?: { id?: unknown } | null } | null | undefined;
+  const grantSubject = typeof grant?.subject?.id === "string" ? grant.subject.id : undefined;
+  return personScope(grantSubject || tokenInfo?.subject_id || OWNER_AUTH_DEFAULT_SUBJECT_ID, "bearer");
 }
 
 /** An owner token checked by `requireOwnerToken`: its subject, else the install's default owner. */
 export function personScopeFromOwnerToken(req: {
-	readonly tokenInfo?: { readonly subject_id?: string | null } | null;
+  readonly tokenInfo?: { readonly subject_id?: string | null } | null;
 }): PersonScope {
-	return personScope(
-		req.tokenInfo?.subject_id || OWNER_AUTH_DEFAULT_SUBJECT_ID,
-		"owner_token",
-	);
+  return personScope(req.tokenInfo?.subject_id || OWNER_AUTH_DEFAULT_SUBJECT_ID, "owner_token");
 }
 
 /**
@@ -149,10 +122,10 @@ export function personScopeFromOwnerToken(req: {
  * (test/person-scope-ratchet.test.ts), so a new one is reviewed.
  */
 export function systemScope(purpose: string): SystemScope {
-	if (purpose.trim().length === 0) {
-		throw new TypeError("an install-wide scope must name its purpose");
-	}
-	return make({ kind: "system", purpose });
+  if (purpose.trim().length === 0) {
+    throw new TypeError("an install-wide scope must name its purpose");
+  }
+  return make({ kind: "system", purpose });
 }
 
 // --- SQL filters for tables that reach a person through connector_instance_id. ---
@@ -175,25 +148,25 @@ export function systemScope(purpose: string): SystemScope {
  * and on a one-owner install it returns no rows.
  */
 export function sqlitePersonConnectionFilter(
-	scope: PersonScope,
-	column = "connector_instance_id",
+  scope: PersonScope,
+  column = "connector_instance_id"
 ): { readonly sql: string; readonly binds: readonly [string] } {
-	const { personId } = requirePersonScope(scope);
-	return {
-		binds: [personId],
-		sql: `${column} NOT IN (SELECT other_people.connector_instance_id FROM connector_instances AS other_people WHERE other_people.owner_subject_id <> ?)`,
-	};
+  const { personId } = requirePersonScope(scope);
+  return {
+    binds: [personId],
+    sql: `${column} NOT IN (SELECT other_people.connector_instance_id FROM connector_instances AS other_people WHERE other_people.owner_subject_id <> ?)`,
+  };
 }
 
 /** The PostgreSQL form of `sqlitePersonConnectionFilter`; `parameterIndex` is the `$n` that holds the person id. */
 export function postgresPersonConnectionFilter(
-	scope: PersonScope,
-	parameterIndex: number,
-	column = "connector_instance_id",
+  scope: PersonScope,
+  parameterIndex: number,
+  column = "connector_instance_id"
 ): { readonly sql: string; readonly param: string } {
-	const { personId } = requirePersonScope(scope);
-	return {
-		param: personId,
-		sql: `${column} NOT IN (SELECT other_people.connector_instance_id FROM connector_instances AS other_people WHERE other_people.owner_subject_id <> $${parameterIndex})`,
-	};
+  const { personId } = requirePersonScope(scope);
+  return {
+    param: personId,
+    sql: `${column} NOT IN (SELECT other_people.connector_instance_id FROM connector_instances AS other_people WHERE other_people.owner_subject_id <> $${parameterIndex})`,
+  };
 }
