@@ -756,7 +756,7 @@ test("composed browser origin carries metadata, owner session, console, device f
     const encodedRecordId = encodeURIComponent(COMPOSED_EXPLORE_RECORD_ID);
     const connectionPaths = [SPOTIFY_DEFAULT_CONNECTION_ID, SPOTIFY_WORK_CONNECTION_ID].map((connectionId) => ({
       connectionId,
-      detailPath: `/sources/${encodeURIComponent(connectionId)}/top_artists/${encodedRecordId}`,
+      detailPath: `/data-sources/${encodeURIComponent(connectionId)}/top_artists/${encodedRecordId}`,
     }));
     for (const { detailPath } of connectionPaths) {
       assert.ok(
