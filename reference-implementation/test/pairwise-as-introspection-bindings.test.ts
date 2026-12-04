@@ -321,6 +321,10 @@ async function realAsBindings(databaseUrl: string | undefined) {
       );
       assert.match(String(binding?.instance_id), /^inst_v1_/);
       assert.notEqual(binding?.instance_id, ctx.instanceId);
+      // The instance was created after boot, so this introspection recorded its authority: the transition repair
+      // in `repairAuthorityForGrant`. When creating an instance records it, this becomes `0`.
+      assert.equal(await authorityRows(), 1, "introspection recorded authority for an instance created after boot");
+
       const ownerInfo = await introspect(first.asUrl, owner);
       const [ownerBinding] = bindingsOf(ownerInfo);
       assert.deepEqual(Object.keys(ownerBinding ?? {}).sort(), ["instance_id", "rs_instance", "source_id"]);

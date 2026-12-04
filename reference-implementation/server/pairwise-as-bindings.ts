@@ -98,11 +98,21 @@ export function createPairwiseBindingProducer(
     });
   }
 
-  async function clientBindings(info: IntrospectionInfo): Promise<readonly PairwiseInstanceBinding[]> {
-    const grant = info.grant as ResolvedGrant;
-    const subjectId = info.subject_id as string;
-    const clientId = info.client_id as string;
-    await context.ensureClientSector(clientId);
+  /**
+   * TRANSITION REPAIR, on the introspection request path. The boot backfill records authority for the instances
+   * that exist at start-up. An instance created after boot has no authority row until something records one, and
+   * nothing at creation does yet, so each client introspection records the authority of the instances its grant
+   * names (idempotent, and only for an instance of the token's own subject).
+   *
+   * Exit criterion: delete this function and its call in `clientBindings` once creating an instance, or
+   * registering or updating its manifest, records the authority itself. At that point no introspection writes, and
+   * the real-server test that asserts the first introspection recorded authority becomes an assertion that it did
+   * not.
+   */
+  async function repairAuthorityForGrant(
+    grant: ResolvedGrant,
+    subjectId: string
+  ): Promise<void> {
     const internalIds = new Set(grant.streams.flatMap((stream) => stream.instance_ids ?? []));
     for (const internalId of internalIds) {
       const instance = await sources.getInstance(internalId);
@@ -111,6 +121,14 @@ export function createPairwiseBindingProducer(
       }
       await recordAuthority(instance, { sourceId: grant.source.id, version: grant.source_declaration.version });
     }
+  }
+
+  async function clientBindings(info: IntrospectionInfo): Promise<readonly PairwiseInstanceBinding[]> {
+    const grant = info.grant as ResolvedGrant;
+    const subjectId = info.subject_id as string;
+    const clientId = info.client_id as string;
+    await context.ensureClientSector(clientId);
+    await repairAuthorityForGrant(grant, subjectId);
     const projected = await projectPairwiseGrant(grant, subjectId, context);
     return buildPairwiseInstanceBindings({
       clientId,
