@@ -177,3 +177,35 @@ test("app and history practice authorize the same sources and reading clocks",as
  assert.ok(list.includes("Read "));
  assert.ok(html.includes("What it has read lately"));
 });
+
+test("a verified app's page says where it connected through and does not lead with Remove access", () => {
+  const app = { ...buildAppPractice("one").apps[0]!, verified: true, verifiedHost: "chatgpt.com", state: "reading" as const };
+  const html = renderToStaticMarkup(React.createElement(AppPage, { app }));
+  assert.match(html, /Connected through chatgpt\.com\./);
+  assert.doesNotMatch(html, /couldn.t confirm|verified/i);
+  assert.ok(html.indexOf("Connected through") < html.indexOf("What it can read"));
+  assert.ok(html.indexOf("What it can read") < html.indexOf("Remove access"), "Remove access is not the first thing under the title");
+});
+
+test("an app with nothing verifiable keeps the warning with Remove access right under it", () => {
+  const app = { ...buildAppPractice("app-unverified").apps[0]!, state: "reading" as const };
+  assert.equal(app.verified, false);
+  const html = renderToStaticMarkup(React.createElement(AppPage, { app }));
+  assert.match(html, /DataConnect couldn.t confirm who runs this app/);
+  assert.doesNotMatch(html, /Connected through/);
+  assert.ok(html.indexOf("couldn") < html.indexOf("Remove access"));
+  assert.ok(html.indexOf("Remove access") < html.indexOf("What it can read"));
+});
+
+test("an app's page lists its approvals inside it and folds the older ones", () => {
+  const base = buildAppPractice("one").apps[0]!;
+  const row = (id: string, issued: string) => ({ ...base.sourceAccess[0]!, source: { ...base.sourceAccess[0]!.source, connection_id: id }, first_issued_at: issued });
+  const app = {
+    ...base, verified: true, verifiedHost: "chatgpt.com", state: "reading" as const, offset: 0,
+    sourceAccess: [row("a", "2026-12-04T10:00:00Z"), row("b", "2026-12-04T10:05:00Z"), row("c", "2026-11-20T09:00:00Z"), row("d", "2026-10-02T09:00:00Z")],
+  };
+  const html = renderToStaticMarkup(React.createElement(AppPage, { app }));
+  assert.match(html, /Allowed 4 Dec( 2026)?, 2 data sources/);
+  assert.doesNotMatch(html, /Allowed 20 Nov|Allowed 2 Oct/);
+  assert.match(html, /2 earlier approvals/);
+});

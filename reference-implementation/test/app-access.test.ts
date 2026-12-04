@@ -11,7 +11,7 @@ import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../ser
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { removeAppAccess } from "../lib/remove-app-access.ts";
 import { revokeGrant, revokeGrantPackage, requirePersistedGrantState } from "../server/auth.ts";
-import { attachGrantLastReads, isLoopbackHost, projectAppAccess, type AppAccess, type AppAccessEventRow } from "../lib/app-access.ts";
+import { attachGrantLastReads, httpsIdentityHost, isLoopbackHost, projectAppAccess, type AppAccess, type AppAccessEventRow } from "../lib/app-access.ts";
 import { readAppReadingProjection } from "../lib/app-history.ts";
 import { createCimdDocument, createHostedMcpGrantPackage } from "../server/auth.ts";
 import { createSqliteConsentDeviceAuthDriver } from "./helpers/sqlite-consent-device-auth-driver.ts";
@@ -20,6 +20,12 @@ import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const NOW = "2026-11-25T00:00:00.000Z";
 const ISSUED = "2025-01-01T00:00:00.000Z";
+test("only a non-root https client address with no credentials is a web-address identity", () => {
+  assert.equal(httpsIdentityHost("https://ChatGPT.com/metadata/a"), "chatgpt.com");
+  for (const id of ["https://chatgpt.com/", "http://chatgpt.com/a", "https://u:p@chatgpt.com/a", "https://chatgpt.com/a#x", "cli_abc", ""]) {
+    assert.equal(httpsIdentityHost(id), null, id);
+  }
+});
 test("app access aggregates events without a per-grant lateral subquery", () => {
   assert.doesNotMatch(APP_ACCESS_EVENTS_SQL, /\bLATERAL\b/i);
 });

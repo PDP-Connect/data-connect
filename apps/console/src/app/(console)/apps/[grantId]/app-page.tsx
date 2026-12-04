@@ -1,17 +1,18 @@
 "use client";
 import { navTrail } from "../../components/navigation-trail.ts";
-import { appAccessEndLine, appAccessKindLine } from "../app-access-words.ts";
+import { APP_UNCONFIRMED, appAccessEndLine, appAccessKindLine, appOriginLine } from "../app-access-words.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import Link from "next/link";
+import { useState } from "react";
 import { Menu } from "@base-ui/react/menu";
 import { ConnectorMark } from "../../components/connector-mark.tsx";
 import { ThingPage } from "../../components/page-kinds.tsx";
 import { Row, RowGroup } from "../../components/row.tsx";
 import { StateMark } from "../../components/state-mark.tsx";
-import { type AppAccess, appSourceName, deriveAppReadingView, formatAppLastRead } from "../app-access.ts";
+import { type AppAccess, appApprovals, appSourceName, deriveAppReadingView, formatAppLastRead } from "../app-access.ts";
 import { approvalEnd } from "@pdpp/display";
-import { personDate } from "../../history/day-cut.ts";
+import { personDate, personDay } from "../../history/day-cut.ts";
 import { RecentReading, recentReadingEmptyLine } from "./recent-reading.tsx";
 import { useAppRemoval } from "./use-app-removal.ts";
 import { Button, buttonClass } from "../../components/button.tsx";
@@ -31,6 +32,7 @@ export function AppPage({
   hasSeparateAccess?: boolean;
   recent?: Parameters<typeof RecentReading>[0] & { timeZone?: string };
 }) {
+  const [approvalsOpen, setApprovalsOpen] = useState(false);
   const hasRecentReading = Boolean(recent?.rows.length || recent?.records?.length || recent?.recordsFailed);
   const offset = recent?.offset ?? app.offset ?? -new Date().getTimezoneOffset();
   const date = (value: string) => personDate(value, offset);
@@ -119,11 +121,17 @@ export function AppPage({
   );
   // An app DataConnect could not confirm says "remove its access" first, so the action sits right under that sentence.
   const unrecognized = reading && !app.verified;
+  // A verified app says what DataConnect checked, and its removal action keeps its place lower on the page.
+  const origin = reading && app.verified ? appOriginLine(app) : "";
+  const approvals = appApprovals(app, offset);
+  const thisYear = personDay(Date.now(), offset).slice(0, 4);
+  const approvalLabel = (day: string, count: number) =>
+    `Allowed ${personDate(day, offset, day.slice(0, 4) !== thisYear)}, ${count.toLocaleString("en-US")} data source${count === 1 ? "" : "s"}`;
   return (
     <ThingPage
-      state={<>{state}{unrecognized ? (
+      state={<>{state}{origin ? <span className="rr-g-second">{origin}.</span> : null}{unrecognized ? (
         <>
-          <span className="rr-g-second">DataConnect couldn’t confirm who runs this app. If you don’t recognize it, remove its access.</span>
+          <span className="rr-g-second">{APP_UNCONFIRMED} If you don’t recognize it, remove its access.</span>
           <Button tone="danger" aria-expanded={removal.question === "all"} onClick={() => removal.setQuestion("all")}>
             Remove access
           </Button>
@@ -178,6 +186,20 @@ export function AppPage({
           {recent && !hasRecentReading ? <p className="rr-g-second">{recentReadingEmptyLine(app)}</p> : null}
         </RowGroup>
       )}
+      {approvals.length > 1 ? (
+        <RowGroup label="Approvals">
+          {(approvalsOpen ? approvals : approvals.slice(0, 1)).map((approval) => (
+            <Row key={approval.day} label="approval" name={approvalLabel(approval.day, approval.sourceCount)} />
+          ))}
+          {approvals.length > 1 ? (
+            <Row
+              expanded={approvalsOpen}
+              name={approvalsOpen ? "Hide earlier approvals" : `${approvals.length - 1} earlier approval${approvals.length === 2 ? "" : "s"}`}
+              onClick={() => setApprovalsOpen(!approvalsOpen)}
+            />
+          ) : null}
+        </RowGroup>
+      ) : null}
       {hasSeparateAccess ? <RowGroup><Row href="/server-checks/access-for-scripts-and-tools" name="Separate access for scripts and tools" /></RowGroup> : null}
       {recent && hasRecentReading ? <RecentReading {...recent} app={app} demo={demo} /> : null}
       {showRemoveAll && !unrecognized ? (

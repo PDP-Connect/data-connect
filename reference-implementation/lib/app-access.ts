@@ -126,6 +126,18 @@ function text(value: unknown): string | null {
 
 const LEADING_WWW = /^www\./;
 
+/** The host of a client ID that is a non-root https address with no registration behind it; such an identity passed CIMD resolution. */
+export function httpsIdentityHost(clientId: string): string | null {
+  try {
+    const url = new URL(clientId);
+    return url.protocol === "https:" && !url.username && !url.password && !url.hash && url.pathname !== "/"
+      ? url.hostname.toLowerCase()
+      : null;
+  } catch {
+    return null; // not a web-address identity
+  }
+}
+
 /** Keep provider-native identities opaque unless their binding names a connector. */
 export function appAccessConnectorKey(source: {
   kind?: string | null;
@@ -218,17 +230,7 @@ export function projectAppAccess(
       const metadata = jsonObject(row.metadata_json);
       const registeredName = text(metadata.client_name)?.trim();
       const storedName = storedNames.get(row.client_id)?.name;
-      let clientHost: string | null = null;
-      if (row.metadata_json === null) {
-        try {
-          const url = new URL(row.client_id);
-          if (url.protocol === "https:" && !url.username && !url.password && !url.hash && url.pathname !== "/") {
-            clientHost = url.hostname.toLowerCase();
-          }
-        } catch {
-          /* not a web-address identity */
-        }
-      }
+      const clientHost = row.metadata_json === null ? httpsIdentityHost(row.client_id) : null;
       const host = redirectHost(metadata.redirect_uris) ?? clientHost;
       let nameSource: AppAccess["client_name_source"] = null;
       if (registeredName) {
