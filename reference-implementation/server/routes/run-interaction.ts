@@ -20,6 +20,7 @@
 //     owner-auth is enabled.
 
 import { isNullish } from "../../lib/nullish.ts";
+import type { ReadAuthority } from "../read-authority.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
 // Express-shaped surface, structurally typed to avoid pulling in transport
@@ -31,6 +32,7 @@ interface RouteRequest {
   readonly body?: unknown;
   readonly params: Readonly<Record<string, string>>;
   readonly query?: Readonly<Record<string, unknown>>;
+  readonly readAuthority?: ReadAuthority;
 }
 
 interface RouteResponse {
@@ -129,6 +131,7 @@ export interface PlaygroundLike {
     assistance?: boolean | undefined;
     backend?: string | undefined;
     fresh?: boolean | undefined;
+    ownerSubjectId?: string | undefined;
     registerTarget?: boolean | undefined;
     streamDebug?: string | undefined;
   }) => Promise<PlaygroundSession> | PlaygroundSession;
@@ -183,10 +186,13 @@ export function mountRefDevPlaygroundSession(app: AppLike, ctx: MountRefDevPlayg
       } else if (body && typeof body.stream_debug === "string") {
         streamDebug = body.stream_debug;
       }
+      const authority = req.readAuthority;
+      const ownerSubjectId = authority?.access === "server_pages_only" ? authority.reader.subjectId : undefined;
       const session = await ctx.playground.getOrCreatePlaygroundSession({
         assistance,
         backend,
         fresh,
+        ...(ownerSubjectId ? { ownerSubjectId } : {}),
         registerTarget,
         streamDebug,
       });

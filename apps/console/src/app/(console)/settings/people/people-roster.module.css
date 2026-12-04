@@ -16,7 +16,7 @@
 }
 .tableHead {
   min-height: 2.5rem;
-  font-size: 0.8125rem;
+  font-size: var(--text-label);
   color: var(--muted-foreground);
   border-bottom: 1px solid var(--border);
 }
@@ -42,7 +42,7 @@
   place-items: center;
   width: 2rem;
   height: 2rem;
-  font-size: 0.7rem;
+  font-size: var(--text-copy-small);
   font-weight: 600;
   color: var(--foreground);
   background: var(--muted);
@@ -57,20 +57,20 @@
   gap: 0.45rem;
   align-items: center;
   margin: 0;
-  font-size: 0.9375rem;
+  font-size: var(--text-row);
   font-weight: 600;
   color: var(--foreground);
   overflow-wrap: anywhere;
 }
 .signInName {
   margin: 0.15rem 0 0;
-  font-size: 0.8125rem;
+  font-size: var(--text-second);
   color: var(--muted-foreground);
   overflow-wrap: anywhere;
 }
 .badge {
   padding: 0.08rem 0.3rem;
-  font-size: 0.7rem;
+  font-size: var(--text-copy-small);
   font-weight: 500;
   color: var(--muted-foreground);
   background: var(--muted);
@@ -79,7 +79,7 @@
 .method,
 .space {
   margin: 0;
-  font-size: 0.8125rem;
+  font-size: var(--text-second);
   color: var(--foreground);
 }
 .signInDetails {
@@ -98,7 +98,7 @@
   justify-content: center;
   width: 2.5rem;
   height: 2.5rem;
-  font-size: 1.2rem;
+  font-size: var(--text-heading);
   color: var(--foreground);
   cursor: pointer;
   background: transparent;
@@ -123,7 +123,7 @@
   align-items: center;
   min-height: 2.5rem;
   padding: 0 0.75rem;
-  font-size: 0.875rem;
+  font-size: var(--text-copy-body);
   color: var(--foreground);
   cursor: pointer;
   outline: none;
@@ -137,7 +137,7 @@
 }
 .invitations h2 {
   margin: 0 0 0.75rem;
-  font-size: 0.9375rem;
+  font-size: var(--text-row);
   font-weight: 600;
   color: var(--foreground);
 }
@@ -151,7 +151,7 @@
 }
 .failure {
   margin: 0.75rem 0;
-  font-size: 0.875rem;
+  font-size: var(--text-copy-body);
   color: var(--destructive);
 }
 .dialogActions {

@@ -1256,7 +1256,9 @@ CREATE TABLE IF NOT EXISTS web_push_subscriptions (
   last_used_at        TEXT,
   user_agent          TEXT,
   platform            TEXT,
-  device_label        TEXT
+  device_label        TEXT,
+  owner_session_hash  TEXT,
+  registration_revision TEXT NOT NULL DEFAULT ''
 );
 
 CREATE INDEX IF NOT EXISTS idx_web_push_subscriptions_owner_active
@@ -6743,6 +6745,8 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
   // callbacks, commit) rolls the unit back and runs it again, so a callback can
   // run more than once for one successful bootstrap.
   raw.exec(SCHEMA);
+  addColumnIfMissing(raw, "web_push_subscriptions", "owner_session_hash", "TEXT");
+  addColumnIfMissing(raw, "web_push_subscriptions", "registration_revision", "TEXT NOT NULL DEFAULT ''");
   // Replace the old endpoint-only uniqueness without losing delivery history.
   // The enclosing immediate transaction makes the rebuild atomic on restart.
   const pushIndexes = raw.prepare("PRAGMA index_list(web_push_subscriptions)").all<{ name: string; unique: number }>();
@@ -6757,7 +6761,9 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
         id TEXT PRIMARY KEY, owner_subject_id TEXT NOT NULL, endpoint TEXT NOT NULL,
         p256dh TEXT NOT NULL, auth TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
         revoked_at TEXT, last_success_at TEXT, last_failure_at TEXT, last_failure_reason TEXT,
-        last_used_at TEXT, user_agent TEXT, platform TEXT, device_label TEXT
+        last_used_at TEXT, user_agent TEXT, platform TEXT, device_label TEXT,
+        owner_session_hash TEXT,
+        registration_revision TEXT NOT NULL DEFAULT ''
       );
       INSERT INTO web_push_subscriptions_new SELECT * FROM web_push_subscriptions;
       DROP TABLE web_push_subscriptions;

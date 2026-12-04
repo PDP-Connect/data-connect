@@ -12,9 +12,8 @@ name: reference-implementation postgres
 # address was missing or rejected (scripts/ci/postgres-skip-gate.sh).
 #
 # `npm run test:postgres` starts a disposable cluster through test-sandbox
-# (scripts/test-sandbox/README.md). The hosted runner has no bubblewrap
-# network namespace, so the cluster listens on the VM's own 127.0.0.1:55447;
-# the VM is disposable, which is what TEST_SANDBOX_PG_UNSAFE_HOST=1 accepts.
+# (scripts/test-sandbox/README.md). The cluster and tests share a private
+# Bubblewrap network namespace with a loopback interface.
 
 env:
   # onnxruntime-node's install script downloads the CUDA 12 provider binaries
@@ -146,10 +145,18 @@ jobs:
           NEXT_TELEMETRY_DISABLED: "1"
         run: npm --prefix apps/console run build
 
+      - name: Verify the private test network
+        run: |
+          if ! command -v bwrap >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq --no-install-recommends bubblewrap
+          fi
+          bwrap --dev-bind / / --tmpfs /tmp --unshare-net -- node --input-type=module \
+            -e 'import { assertLoopbackOnly } from "./e2e/harness-safety.mjs"; assertLoopbackOnly();'
+
       - name: Test reference implementation (postgres)
         env:
           PDPP_OWNER_PASSWORD: reference-implementation-ci
-          TEST_SANDBOX_PG_UNSAFE_HOST: "1"
           # test/search-index-repair-correctness.postgres.test.ts has a 20k-record
           # repair case that prints nothing for about 100 s on a fast host; the
           # default 120 s idle watchdog killed it on the hosted runner.
@@ -160,7 +167,9 @@ jobs:
         run: |
           set -euo pipefail
           rm -f "${RUNNER_TEMP}/postgres-lane.success"
-          npm --prefix reference-implementation run test:postgres 2>&1 | tee "${RUNNER_TEMP}/postgres-lane.log"
+          log="${RUNNER_TEMP}/postgres-lane.log"
+          npm --prefix reference-implementation run test:postgres 2>&1 | tee "$log"
+          grep '^[{]"tool":"test-sandbox"' "$log" | tail -n 1 | grep -Eq '"enforcement":"(cgroup\+)?netns"'
           printf '%s\n' success > "${RUNNER_TEMP}/postgres-lane.success"
 
       # Runs even when the tests failed, so the skip table is always in the

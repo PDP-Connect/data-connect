@@ -96,6 +96,7 @@ export interface PeopleRouteDeps<R extends Req, S extends Res> {
 		submitted: string,
 	) => Promise<{ matched: boolean }>;
 	readonly onPersonAccessChanged?: (subjectId: string, action: PersonAccessAction) => void;
+	readonly onPersonAdminAccessLost?: (subjectId: string) => Promise<void>;
 	readonly people: PeopleStore;
 	readonly providerName: string;
 	readonly readSession: (req: R) => Promise<OwnerSessionPayload | null>;
@@ -455,7 +456,8 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			error(res, 400, "invalid_role", "Choose whether this person can manage the server.");
 			return;
 		}
-		switch (await setPersonAdmin(adminSubject(req), req.params?.personId ?? "", role === "admin")) {
+		const result = await setPersonAdmin(adminSubject(req), req.params?.personId ?? "", role === "admin");
+		switch (result.kind) {
 			case "forbidden":
 				error(res, 403, "not_admin", "Only an admin can change roles.");
 				return;
@@ -466,6 +468,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 				error(res, 409, "last_admin", "At least one admin must be able to manage this server.");
 				return;
 			case "changed":
+				if (role === "person") await deps.onPersonAdminAccessLost?.(result.subjectId);
 				if (wantsHtml(req)) res.status(303).setHeader("Location", "/owner/people").end();
 				else res.status(204).end();
 		}
@@ -492,6 +495,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 				return;
 			case "changed":
 				deps.onPersonAccessChanged?.(result.subjectId, input.action);
+				if (input.action !== "restore") await deps.onPersonAdminAccessLost?.(result.subjectId);
 				if (wantsHtml(req)) {
 					res.status(303).setHeader("Location", input.targetPersonId ? "/owner/people" : "/owner/login").end();
 				} else {

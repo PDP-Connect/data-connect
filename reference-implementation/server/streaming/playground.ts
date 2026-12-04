@@ -20,6 +20,10 @@
  * before invoking.
  */
 
+import { randomUUID } from "node:crypto";
+import { rm } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { loadBrowserHelpers } from "../polyfill-connectors-runtime.ts";
 import { emitRemoteTelemetry } from "./remote-telemetry-registry.ts";
 import type { RunTargetRegistry } from "./run-target-registry.ts";
@@ -38,6 +42,18 @@ interface IsolatedBrowser {
   readonly release: () => Promise<void>;
 }
 
+interface LocalBrowserAcquisition extends IsolatedBrowser {
+  readonly endpoint: Readonly<{ host: string; port: number }>;
+  readonly ownerSubjectId: string;
+  readonly profileName: string;
+}
+
+const LOCAL_RUN_PREFIX = "playground_cdp_";
+
+export function isLocalPlaygroundRunId(runId: string): boolean {
+  return runId.startsWith(LOCAL_RUN_PREFIX);
+}
+
 type PlaygroundBackend = "cdp" | "neko" | "neko-remote-cdp";
 
 interface PlaygroundSession {
@@ -47,6 +63,7 @@ interface PlaygroundSession {
   cdpHttpUrl?: string | null;
   debugCalibration?: boolean;
   interactionId: string;
+  localBrowser?: LocalBrowserAcquisition;
   page?: PlaygroundPage;
   registerTarget?: boolean;
   runId: string;
@@ -58,11 +75,12 @@ interface PlaygroundSessionOptions {
   backend?: string;
   debug?: string;
   fresh?: boolean;
+  ownerSubjectId?: string;
   registerTarget?: boolean;
   streamDebug?: string;
 }
 
-type PlaygroundRunTargetRegistry = Pick<RunTargetRegistry, "register">;
+type PlaygroundRunTargetRegistry = Pick<RunTargetRegistry, "register" | "forceUnregister">;
 
 interface PlaygroundController {
   getPendingInteraction: (runId: string) => unknown;
@@ -96,11 +114,13 @@ interface PlaygroundTimelineEvent {
 
 type PlaygroundTimelineEmitter = (event: PlaygroundTimelineEvent) => Promise<unknown>;
 
-interface PlaygroundFactoryOptions {
+export interface PlaygroundFactoryOptions {
   controller: PlaygroundController;
   emitTimelineEvent?: PlaygroundTimelineEmitter;
   env?: PlaygroundEnvironment;
   logger?: PlaygroundLogger | null;
+  browserHelpers?: typeof loadBrowserHelpers;
+  isLiveLocalAdmin?: (subjectId: string) => Promise<boolean>;
   onSessionTerminal?: (args: { interactionId: string; reason: string; runId: string }) => Promise<void>;
   runTargetRegistry: PlaygroundRunTargetRegistry;
 }
@@ -584,6 +604,8 @@ export function createPlayground(options?: PlaygroundFactoryOptions) {
     controller,
     emitTimelineEvent,
     logger = null,
+    browserHelpers: loadHelpers = loadBrowserHelpers,
+    isLiveLocalAdmin = async () => false,
     onSessionTerminal,
     env = process.env,
   } = options ?? {};
@@ -597,11 +619,13 @@ export function createPlayground(options?: PlaygroundFactoryOptions) {
   const playgroundRunTargetRegistry = runTargetRegistry;
   const playgroundController = controller;
 
-  // Each server owns one playground. Concurrent callers for a backend share
-  // its in-flight launch and reuse its CDP page. n.eko uses a fresh run ID on
-  // every call so a reload cannot return a wedged WebRTC session.
-  const inFlights = new Map<PlaygroundBackend, Promise<PlaygroundSession>>();
-  const cachedSessions = new Map<PlaygroundBackend, PlaygroundSession>();
+  // Local callers share an acquisition only with the same administrator.
+  // The remote backends retain their current backend-level lifecycle.
+  const inFlights = new Map<string, Promise<PlaygroundSession>>();
+  const cachedSessions = new Map<string, PlaygroundSession>();
+  const localBrowsers = new Set<LocalBrowserAcquisition>();
+  const localRetirements = new Map<LocalBrowserAcquisition, Promise<void>>();
+  let localClosed = false;
   // Track all runs for this controller, including ones not cached for reuse.
   const activeSessions = new Map<string, PlaygroundSession>();
   const remoteTelemetryRunIdsByPage = new WeakMap<PlaygroundPage, Set<string>>();
@@ -719,7 +743,7 @@ export function createPlayground(options?: PlaygroundFactoryOptions) {
     const ts = Date.now();
     // biome-ignore lint/style/noIncrementDecrement: The explicit counter update preserves this loop’s evaluation order.
     const seq = ++makeIdsCounter;
-    const suffix = backend === "neko" ? `neko_${ts}_${seq}` : `${ts}_${seq}`;
+    const suffix = backend === "neko" || backend === "cdp" ? `${backend}_${ts}_${seq}` : `${ts}_${seq}`;
     return {
       interactionId: `int_playground_${suffix}`,
       runId: `playground_${suffix}`,
@@ -884,13 +908,14 @@ export function createPlayground(options?: PlaygroundFactoryOptions) {
         if (input.status !== "success" && input.status !== "cancelled") {
           throw new Error(`Invalid playground interaction status: ${input.status}`);
         }
-        await onSessionTerminal?.({
-          interactionId: session.interactionId,
-          reason: `interaction_${input.status}`,
-          runId,
-        });
-        removeRemoteTelemetryRunId(session);
-        activeSessions.delete(runId);
+        const reason = `interaction_${input.status}`;
+        if (session.localBrowser) {
+          await retireLocalBrowser(session.localBrowser, reason);
+        } else {
+          await onSessionTerminal?.({ interactionId: session.interactionId, reason, runId });
+          removeRemoteTelemetryRunId(session);
+          activeSessions.delete(runId);
+        }
         await emitTimelineEvent?.({
           actor_id: "playground:dev",
           actor_type: "runtime",
@@ -910,11 +935,72 @@ export function createPlayground(options?: PlaygroundFactoryOptions) {
     }
   }
 
+  function localScope(subjectId: string): string {
+    return `cdp:${subjectId}`;
+  }
+
+  async function retireLocalBrowser(browser: LocalBrowserAcquisition, reason: string): Promise<void> {
+    const pending = localRetirements.get(browser);
+    if (pending) return await pending;
+    localBrowsers.delete(browser);
+    const scope = localScope(browser.ownerSubjectId);
+    if (cachedSessions.get(scope)?.localBrowser === browser) cachedSessions.delete(scope);
+    const retired: PlaygroundSession[] = [];
+    for (const session of activeSessions.values()) {
+      if (session.localBrowser !== browser) continue;
+      activeSessions.delete(session.runId);
+      removeRemoteTelemetryRunId(session);
+      playgroundRunTargetRegistry.forceUnregister({ interactionId: session.interactionId, runId: session.runId });
+      retired.push(session);
+    }
+    const retirement = Promise.resolve().then(async () => {
+      await Promise.all([
+        browser.release(),
+        ...retired.map((session) => onSessionTerminal?.({
+          interactionId: session.interactionId, reason, runId: session.runId,
+        })),
+      ]);
+    });
+    localRetirements.set(browser, retirement);
+    try {
+      await retirement;
+    } finally {
+      localRetirements.delete(browser);
+    }
+  }
+
+  async function releaseLocalAdmin(subjectId: string): Promise<void> {
+    inFlights.delete(localScope(subjectId));
+    await Promise.all([...localBrowsers, ...localRetirements.keys()]
+      .filter((browser) => browser.ownerSubjectId === subjectId)
+      .map((browser) => retireLocalBrowser(browser, "playground_admin_inactive")));
+  }
+
+  async function canAccessLocalRun(runId: string, subjectId: string): Promise<boolean> {
+    const session = activeSessions.get(runId);
+    if (session?.localBrowser?.ownerSubjectId !== subjectId) return false;
+    if (await isLiveLocalAdmin(subjectId)) return activeSessions.get(runId) === session;
+    await releaseLocalAdmin(subjectId);
+    return false;
+  }
+
+  function hasLocalInteraction(runId: string, interactionId: string): boolean {
+    const session = activeSessions.get(runId);
+    return Boolean(session?.localBrowser && session.interactionId === interactionId);
+  }
+
+  async function closeLocalSessions(): Promise<void> {
+    localClosed = true;
+    await Promise.all([...localBrowsers, ...localRetirements.keys()]
+      .map((browser) => retireLocalBrowser(browser, "playground_server_closed")));
+  }
+
   function ignoreCleanupFailure() {
     /* best-effort */
   }
 
   function tearDownBrowserAtExit() {
+    closeLocalSessions().catch(ignoreCleanupFailure);
     if (!cleanupBrowser) {
       return;
     }
@@ -959,60 +1045,6 @@ export function createPlayground(options?: PlaygroundFactoryOptions) {
     }
   }
 
-  function publishedCdpEndpointInputs(): { host: string; portRaw: string } {
-    return {
-      host: process.env.PDPP_BROWSER_CDP_HOST?.trim() ?? "",
-      portRaw: process.env.PDPP_BROWSER_CDP_PORT?.trim() ?? "",
-    };
-  }
-
-  function missingCdpEndpointMessage(
-    { host, portRaw }: { host: string; portRaw: string },
-    messages: { missing: string; invalid: (portRaw: string) => string }
-  ): string | null {
-    if (!host) {
-      return messages.missing;
-    }
-    if (!portRaw) {
-      return messages.missing;
-    }
-    return null;
-  }
-
-  function isUsableCdpPort(port: number): boolean {
-    return Number.isFinite(port) && port > 0;
-  }
-
-  function resolvePublishedCdpEndpoint(messages: {
-    missing: string;
-    invalid: (portRaw: string) => string;
-  }): { host: string; port: number } | string {
-    const { host, portRaw } = publishedCdpEndpointInputs();
-    const missing = missingCdpEndpointMessage({ host, portRaw }, messages);
-    if (missing) {
-      return missing;
-    }
-    const port = Number.parseInt(portRaw, 10);
-    return isUsableCdpPort(port) ? { host, port } : messages.invalid(portRaw);
-  }
-
-  async function failAfterCleanup(cleanup: () => Promise<void>, message: string): Promise<never> {
-    await cleanup();
-    throw new Error(message);
-  }
-
-  // biome-ignore lint/suspicious/useAwait: The async signature is part of this caller-facing contract.
-  async function requirePublishedCdpEndpoint(
-    cleanup: () => Promise<void>,
-    messages: { missing: string; invalid: (portRaw: string) => string }
-  ): Promise<{ host: string; port: number }> {
-    const endpoint = resolvePublishedCdpEndpoint(messages);
-    if (typeof endpoint === "string") {
-      return failAfterCleanup(cleanup, endpoint);
-    }
-    return endpoint;
-  }
-
   /**
    * Idempotent accessor. Lazy-launches on first call and reuses the same
    * browser/page across subsequent calls. Returns `{ runId, interactionId }`.
@@ -1020,86 +1052,70 @@ export function createPlayground(options?: PlaygroundFactoryOptions) {
    * that to the developer as a server-side error in dev.
    */
   async function createCdpPlaygroundSession({
+    ownerSubjectId,
     debugCalibration = false,
     assistance = false,
     registerTarget = true,
   }: {
+    ownerSubjectId?: string;
     assistance?: boolean;
     debugCalibration?: boolean;
     registerTarget?: boolean;
-  } = {}): Promise<PlaygroundSession> {
-    // Dynamic import: keeps patchright off the cold-start path for
-    // production builds that never instantiate the playground. The two
-    // imports follow the same conventions as the connector runtime.
-    const browserHelpers = await loadBrowserHelpers();
-    if (!(browserHelpers.acquireIsolatedBrowser && browserHelpers.resolveWsUrlForExactPage)) {
+  }): Promise<PlaygroundSession> {
+    if (!ownerSubjectId) throw new Error("A signed-in administrator is required for the local playground.");
+    const helpers = await loadHelpers();
+    if (!(helpers.acquireIsolatedBrowser && helpers.resolvePageTargetWsUrl && helpers.resolveWsUrlForExactPage)) {
       throw new Error("The stream playground requires the catalog connector browser runtime.");
     }
-    const acquireIsolatedBrowser = browserHelpers.acquireIsolatedBrowser as unknown as (
-      options: Record<string, unknown>
+    const acquireIsolatedBrowser = helpers.acquireIsolatedBrowser as unknown as (
+      options: { headless: true; profileName: string; streamingEnabled: true }
     ) => Promise<IsolatedBrowser>;
-    const resolveWsUrlForExactPage = browserHelpers.resolveWsUrlForExactPage;
 
-    log("info", "playground_launching");
-    const isolated = await acquireIsolatedBrowser({
-      // Headless is correct: the developer sees the page through the
-      // streamed dashboard surface, not directly. A headed Chromium would
-      // pop a window the developer doesn't need and would also fail the
-      // in-container fail-closed gate when the reference server runs in
-      // Docker.
-      headless: true,
-      profileName: PROFILE_NAME,
-      streamingEnabled: true,
-    });
-    cleanupBrowser = isolated.release;
-    registerExitHook();
+    // This profile was generated for this acquisition. The packaged launcher
+    // and its endpoint helper both resolve through the same profile directory.
+    const profileName = `${PROFILE_NAME}-${randomUUID()}`;
+    const profileRoot = process.env.PDPP_BROWSER_PROFILE_ROOT?.trim() || join(homedir(), ".pdpp", "profiles");
+    const profileDir = join(profileRoot, profileName);
+    let isolated: IsolatedBrowser | undefined;
+    let released: Promise<void> | undefined;
+    function release(): Promise<void> {
+      released ??= Promise.resolve().then(() => isolated?.release()).finally(() =>
+        rm(profileDir, { recursive: true, force: true })
+      ).catch(ignoreCleanupFailure);
+      return released;
+    }
 
-    // Reuse the first page that patchright auto-opens; patchright always
-    // gives us at least one page on launchPersistentContext.
-    const pages = isolated.context.pages();
-    const page = pages[0] ?? (await isolated.context.newPage());
-    // Allocate the runId early so we can install the Layer-D telemetry
-    // binding BEFORE goto — that way the page's inline <script> sees the
-    // global `__pdppRemoteTelemetry` at first execution. We thread the
-    // same id through to `registerPlaygroundTarget` below.
-    const cdpIds = makeIds("cdp");
-    await installRemoteTelemetryBinding(page, cdpIds.runId);
-    await navigatePlaygroundPage(page, debugCalibration, () => releasePlaygroundBrowser(isolated));
-    const decoyPage = await isolated.context.newPage();
-    await decoyPage.goto(buildDecoyPageUrl(), { timeout: 15_000, waitUntil: "load" });
+    let localBrowser: LocalBrowserAcquisition | undefined;
+    try {
+      log("info", "playground_launching");
+      isolated = await acquireIsolatedBrowser({ headless: true, profileName, streamingEnabled: true });
+      const page = isolated.context.pages()[0] ?? (await isolated.context.newPage());
+      // The public helper discovers an endpoint in this specific profile.
+      // Use its loopback origin only. The page target comes from the acquired Page.
+      const discovered = await helpers.resolvePageTargetWsUrl({ userDataDir: profileDir });
+      const origin = discovered ? new URL(discovered) : null;
+      if (!(origin?.protocol === "ws:" && origin.hostname === "127.0.0.1" && origin.port && !origin.username && !origin.password)) {
+        throw new Error("The local playground browser did not publish an endpoint for its profile.");
+      }
+      const endpoint = Object.freeze({ host: origin.hostname, port: Number(origin.port) });
+      localBrowser = Object.freeze({ context: isolated.context, endpoint, ownerSubjectId, profileName, release });
+      localBrowsers.add(localBrowser);
+      registerExitHook();
 
-    // Pull the CDP host:port the launcher published into env vars. The
-    // launcher writes them after a successful `streamingEnabled: true`
-    // launch (see browser-launch.ts publishCdpEndpointToEnv).
-    const { host, port } = await requirePublishedCdpEndpoint(() => releasePlaygroundBrowser(isolated), {
-      invalid: (portRaw) => `playground: invalid PDPP_BROWSER_CDP_PORT: ${portRaw}`,
-      missing: "playground: launcher did not publish PDPP_BROWSER_CDP_HOST/PDPP_BROWSER_CDP_PORT; cannot resolve wsUrl",
-    });
-
-    const wsUrl = await resolveWsUrlForExactPage(page, { host, port });
-
-    const { runId, interactionId } = cdpIds;
-
-    // Register directly against the in-process registry. We're inside the
-    // same Node process — there is no boundary to cross via HTTP, and the
-    // synthetic deviceId never collides with a real device-exporter id.
-    // pageUrl is the short literal `data:text/html` instead of the full
-    // encoded HTML (which is multi-KB) — the registry surfaces this on
-    // debug paths only, so a label is more useful than the full payload.
-    const session = registerPlaygroundTarget({
-      assistance,
-      backend: "cdp",
-      debugCalibration,
-      interactionId,
-      page,
-      registerTarget,
-      runId,
-      wsUrl,
-    });
-    installControllerShim();
-
-    log("info", "playground_ready", { interactionId, runId });
-    return session;
+      const { runId, interactionId } = makeIds("cdp");
+      await installRemoteTelemetryBinding(page, runId);
+      await navigatePlaygroundPage(page, debugCalibration, release);
+      const decoyPage = await isolated.context.newPage();
+      await decoyPage.goto(buildDecoyPageUrl(), { timeout: 15_000, waitUntil: "load" });
+      const wsUrl = await helpers.resolveWsUrlForExactPage(page, endpoint);
+      installControllerShim();
+      log("info", "playground_ready", { interactionId, runId });
+      return { assistance, backend: "cdp", debugCalibration, interactionId, localBrowser, page, registerTarget, runId, wsUrl };
+    } catch (error) {
+      if (localBrowser) localBrowsers.delete(localBrowser);
+      await release();
+      throw error;
+    }
   }
 
   // biome-ignore lint/suspicious/useAwait: The async signature is part of this caller-facing contract.
@@ -1126,7 +1142,7 @@ export function createPlayground(options?: PlaygroundFactoryOptions) {
    *
    *   1. `acquireBrowserForConnector({ remoteCdpUrl: "http://neko:9223" })`
    *      → `chromium.connectOverCDP(...)` against neko's Patchright Chromium.
-   *      This publishes `PDPP_BROWSER_CDP_HOST`/`PORT` into process.env.
+   *      The playground captures the endpoint from the same configured URL.
    *   2. `context.newPage()` + `page.goto(buildTestPageUrl())` — gives us a
    *      navigated page in the neko-displayed browser, same way the
    *      chatgpt connector navigates to chatgpt.com.
@@ -1154,7 +1170,15 @@ export function createPlayground(options?: PlaygroundFactoryOptions) {
     const remoteCdpUrl = String(
       env.PDPP_STREAM_PLAYGROUND_NEKO_CDP_HTTP_URL || env.PDPP_NEKO_CDP_HTTP_URL || "http://neko:9223"
     ).trim();
-    const browserHelpers = await loadBrowserHelpers();
+    const remote = new URL(remoteCdpUrl);
+    // Match the vendored launcher's DevTools discovery transport.
+    if (remote.protocol === "ws:") remote.protocol = "http:";
+    if (remote.protocol === "wss:") remote.protocol = "https:";
+    if (remote.protocol !== "http:" && remote.protocol !== "https:") {
+      throw new Error("playground neko-remote-cdp requires an HTTP(S) or WebSocket endpoint.");
+    }
+    const endpoint = { host: remote.hostname, port: Number(remote.port || (remote.protocol === "https:" ? 443 : 80)) };
+    const browserHelpers = await loadHelpers();
     if (!(browserHelpers.acquireBrowserForConnector && browserHelpers.resolveWsUrlForExactPage)) {
       throw new Error("The stream playground requires the catalog connector browser runtime.");
     }
@@ -1163,7 +1187,7 @@ export function createPlayground(options?: PlaygroundFactoryOptions) {
     ) => Promise<IsolatedBrowser>;
     const resolveWsUrlForExactPage = browserHelpers.resolveWsUrlForExactPage;
 
-    log("info", "playground_launching", { backend: "neko-remote-cdp", remoteCdpUrl });
+    log("info", "playground_launching", { backend: "neko-remote-cdp", remoteCdpOrigin: remote.origin });
     const isolated = await acquireBrowserForConnector({
       // headless flag is meaningless for remoteCdpUrl — the binary is
       // already running on neko's X server — but pass `true` so the
@@ -1192,15 +1216,7 @@ export function createPlayground(options?: PlaygroundFactoryOptions) {
     await installRemoteTelemetryBinding(page, neRemoteCdpIds.runId);
     await navigatePlaygroundPage(page, debugCalibration, () => releaseRemoteCdpPlaygroundBrowser(page, isolated));
 
-    // `acquireBrowserForConnector` published these into process.env as
-    // part of its remote-CDP-attach path. They're the host:port the
-    // streaming companion will dial back through (cdp-proxy.py).
-    const { host, port } = await requirePublishedCdpEndpoint(() => releaseRemoteCdpPlaygroundBrowser(page, isolated), {
-      invalid: (portRaw) => `playground neko-remote-cdp: invalid PDPP_BROWSER_CDP_PORT: ${portRaw}`,
-      missing: "playground neko-remote-cdp: launcher did not publish PDPP_BROWSER_CDP_HOST/PORT; cannot resolve wsUrl",
-    });
-
-    const wsUrl = await resolveWsUrlForExactPage(page, { host, port });
+    const wsUrl = await resolveWsUrlForExactPage(page, endpoint);
     const { runId, interactionId } = neRemoteCdpIds;
 
     const session = registerPlaygroundTarget({
@@ -1216,11 +1232,11 @@ export function createPlayground(options?: PlaygroundFactoryOptions) {
     return session;
   }
 
-  function cachedSessionForBackend(backend: PlaygroundBackend, debugCalibration: boolean): PlaygroundSession | null {
+  function cachedSessionForBackend(scope: string, backend: PlaygroundBackend, debugCalibration: boolean): PlaygroundSession | null {
     if (backend === "neko") {
       return null;
     }
-    const cached = cachedSessions.get(backend);
+    const cached = cachedSessions.get(scope);
     if (!cached) {
       return null;
     }
@@ -1234,6 +1250,7 @@ export function createPlayground(options?: PlaygroundFactoryOptions) {
     assistance?: boolean;
     debugCalibration?: boolean;
     registerTarget?: boolean;
+    ownerSubjectId?: string;
   }) => Promise<PlaygroundSession> {
     return {
       cdp: createCdpPlaygroundSession,
@@ -1242,7 +1259,7 @@ export function createPlayground(options?: PlaygroundFactoryOptions) {
     }[backend];
   }
 
-  function recordPlaygroundSession(session: PlaygroundSession, backend: PlaygroundBackend, debugCalibration: boolean) {
+  function recordPlaygroundSession(session: PlaygroundSession, scope: string, debugCalibration: boolean) {
     session.debugCalibration = debugCalibration;
     activeSessions.set(session.runId, session);
     // Keep the browser/page cached even for the oracle's assistance and
@@ -1251,26 +1268,46 @@ export function createPlayground(options?: PlaygroundFactoryOptions) {
     // persistent profile would obscure the target-identity assertion and can
     // contend on the profile lock. The target itself remains per-session and
     // is still registered only when `registerTarget` is true.
-    if (backend !== "neko") {
-      cachedSessions.set(backend, session);
-    }
+    if (session.backend !== "neko") cachedSessions.set(scope, session);
   }
 
   async function createAndTrackPlaygroundSession(
+    scope: string,
     backend: PlaygroundBackend,
     debugCalibration: boolean,
     assistance: boolean,
-    registerTarget: boolean
+    registerTarget: boolean,
+    ownerSubjectId?: string
   ): Promise<PlaygroundSession> {
-    const promise = sessionFactoryForBackend(backend)({ assistance, debugCalibration, registerTarget });
-    inFlights.set(backend, promise);
-    try {
-      const session = await promise;
-      recordPlaygroundSession(session, backend, debugCalibration);
+    const opening = sessionFactoryForBackend(backend)({
+      assistance, debugCalibration, registerTarget, ...(ownerSubjectId ? { ownerSubjectId } : {}),
+    });
+    async function track(session: PlaygroundSession): Promise<PlaygroundSession> {
+      if (session.localBrowser) {
+        try {
+          const isAdmin = await isLiveLocalAdmin(session.localBrowser.ownerSubjectId);
+          if (!isAdmin || localClosed || inFlights.get(scope) !== promise || !localBrowsers.has(session.localBrowser)) {
+            throw new Error("A signed-in administrator is required for the local playground.");
+          }
+          registerPlaygroundTarget(session);
+        } catch (error) {
+          await retireLocalBrowser(session.localBrowser, "playground_acquisition_abandoned");
+          throw error;
+        }
+      }
+      recordPlaygroundSession(session, scope, debugCalibration);
       await emitBrowserSurfaceAssistance(session);
       return session;
+    }
+
+    // A coalesced local caller must await the admission and registration,
+    // including the eligibility check after the browser takes time to launch.
+    const promise = backend === "cdp" ? opening.then(track) : opening;
+    inFlights.set(scope, promise);
+    try {
+      return backend === "cdp" ? await promise : await track(await promise);
     } finally {
-      inFlights.delete(backend);
+      if (inFlights.get(scope) === promise) inFlights.delete(scope);
     }
   }
 
@@ -1281,48 +1318,41 @@ export function createPlayground(options?: PlaygroundFactoryOptions) {
     const assistance = options.assistance === true;
     const registerTarget = options.registerTarget !== false;
     const fresh = options.fresh === true;
-    // n.eko-backed sessions are never cached: the runId is per-call so
-    // the run-target registry's lifetime/eviction semantics match what a
-    // real connector run would experience. The local-CDP and
-    // neko-remote-cdp sessions own a browser and reuse it (caching by
-    // backend so consecutive playground pageloads attach to the same
-    // long-lived Chromium instead of re-launching).
-    //
-    // Symmetric keying invariant: read and write MUST use the same key
-    // for a given backend, otherwise cache entries leak (write-only) or
-    // are unreachable (read-only). For `neko` we intentionally skip both
-    // sides — see prior incident in run-interaction-stream-playground
-    // test where the previous asymmetric keying (write by runId, read by
-    // backend) caused a stale entry to be returned only when two
-    // sequential calls landed in the same Date.now() millisecond.
-    const cached = cachedSessionForBackend(backend, debugCalibration);
+    const ownerSubjectId = backend === "cdp" ? options.ownerSubjectId : undefined;
+    if (backend === "cdp" && (localClosed || !ownerSubjectId || !(await isLiveLocalAdmin(ownerSubjectId)))) {
+      if (ownerSubjectId) await releaseLocalAdmin(ownerSubjectId);
+      throw new Error("A signed-in administrator is required for the local playground.");
+    }
+    const scope = ownerSubjectId ? localScope(ownerSubjectId) : backend;
+    const cached = cachedSessionForBackend(scope, backend, debugCalibration);
     if (cached && !fresh && !assistance && registerTarget) {
       return registerPlaygroundTarget(cached);
     }
-    const existing = inFlights.get(backend);
+    const existing = inFlights.get(scope);
     if (existing) {
       return existing;
     }
     if (cached && backend !== "neko") {
       const { runId, interactionId } = makeIds(backend === "neko-remote-cdp" ? "neko_remote_cdp" : "cdp");
-      const session = registerPlaygroundTarget({
-        ...cached,
-        assistance,
-        debugCalibration,
-        interactionId,
-        registerTarget,
-        runId,
-      });
+      const session = { ...cached, assistance, debugCalibration, interactionId, registerTarget, runId };
+      if (!session.localBrowser) registerPlaygroundTarget(session);
       installControllerShim();
       if (session.page) {
         await installRemoteTelemetryBinding(session.page, session.runId);
+      }
+      if (session.localBrowser) {
+        if (!localBrowsers.has(session.localBrowser)) {
+          removeRemoteTelemetryRunId(session);
+          throw new Error("The local playground browser is no longer available.");
+        }
+        registerPlaygroundTarget(session);
       }
       activeSessions.set(session.runId, session);
       await emitBrowserSurfaceAssistance(session);
       return session;
     }
-    return createAndTrackPlaygroundSession(backend, debugCalibration, assistance, registerTarget);
+    return createAndTrackPlaygroundSession(scope, backend, debugCalibration, assistance, registerTarget, ownerSubjectId);
   }
 
-  return { getOrCreatePlaygroundSession };
+  return { canAccessLocalRun, closeLocalSessions, getOrCreatePlaygroundSession, hasLocalInteraction, releaseLocalAdmin };
 }

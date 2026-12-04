@@ -174,6 +174,7 @@ export type OwnerCredentialSource = "app" | "env" | "desktop" | "disabled";
 export interface OwnerAuthPlaceholderOptions {
   hasOtherPersonPassword?: boolean;
   onPersonAccessChanged?: (subjectId: string, action: import("./stores/people-store.ts").PersonAccessAction) => void;
+  onPersonAdminAccessLost?: (subjectId: string) => Promise<void>;
   /**
    * When owner auth is DISABLED (no password), this controls whether
    * `requireOwnerSession` falls through to the open local-dev behavior
@@ -257,6 +258,7 @@ export interface OwnerAuthPlaceholder {
    */
   readOwnerSession: (req: AuthRequest) => Promise<OwnerSessionPayload | null>;
   verifyCurrentPassword: (req: AuthRequest, person: PersonRecord, password: string) => Promise<OwnerPasswordCheckResult>;
+  readOwnerSessionIdHash: (req: AuthRequest) => Promise<string | null>;
   readOwnerAuthorizationFence: (
     req: AuthRequest
   ) => Promise<{ credentialRevision?: string | null; sessionIdHash?: string } | null>;
@@ -1417,6 +1419,7 @@ export function createOwnerAuthPlaceholder({
   passwordVerifierStore,
   peopleStore,
   onPersonAccessChanged,
+  onPersonAdminAccessLost,
 }: OwnerAuthPlaceholderOptions = {}): OwnerAuthPlaceholder {
   // `exactOptionalPropertyTypes` won't accept `undefined` in these fields,
   // so we fall back to the declared `null` sentinel the controller already
@@ -2004,6 +2007,7 @@ export function createOwnerAuthPlaceholder({
       loginRateLimiter,
       passwordMatches,
       ...(onPersonAccessChanged ? { onPersonAccessChanged } : {}),
+      ...(onPersonAdminAccessLost ? { onPersonAdminAccessLost } : {}),
       people,
       providerName,
       readSession: session.readSession,
@@ -2093,6 +2097,7 @@ export function createOwnerAuthPlaceholder({
     onSessionLogout,
     readOwnerSession: async (req) => await session.readSession(req),
     verifyCurrentPassword,
+    readOwnerSessionIdHash: async (req) => (await session.readSessionRecord(req))?.idHash ?? null,
     readOwnerAuthorizationFence: async (req) => {
       const record = await session.readSessionRecord(req);
       if (!record) return null;

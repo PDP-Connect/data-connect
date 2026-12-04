@@ -205,6 +205,9 @@ test("dashboard test notification button posts to /_ref/web-push/test and gates 
   assert.match(src, DIAGNOSTICS_SEND_TEST_BUTTON_PATTERN);
   assert.match(src, DIAGNOSTICS_SEND_DISABLED_PATTERN);
   assert.match(src, DIAGNOSTICS_NO_SUBSCRIPTIONS_PATTERN);
+  assert.match(src, /failed\?: boolean/);
+  assert.match(src, /else if \(body\.failed\)\s*\{\s*setTestStatus\("Push provider did not accept the test notification/);
+  assert.ok(src.indexOf("else if (body.failed)") < src.indexOf("else if ((body.attempted ?? 0) === 0)"));
 });
 
 // After a successful send-test, the status line would otherwise read

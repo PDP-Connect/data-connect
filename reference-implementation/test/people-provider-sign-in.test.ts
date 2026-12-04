@@ -581,7 +581,6 @@ async function providerJourney(dbPath: string, databaseUrl?: string) {
 		assert.ok((await people.findBySubject(memberPerson.subjectId))?.purgedAt);
 	} finally {
 		setDefaultCACertificates(ca);
-		app.fastify.server.closeAllConnections();
 		await Promise.all([restarted ? closeTestServer(restarted) : app.fastify.close(), fixture.close()]);
 	}
 }

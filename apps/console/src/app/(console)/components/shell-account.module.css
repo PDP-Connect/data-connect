@@ -4,7 +4,7 @@
 .account {
   position: relative;
   color: var(--foreground);
-  font-size: .875rem;
+  font-size: var(--text-copy-body);
 }
 
 .summary {
@@ -76,7 +76,9 @@
   cursor: pointer;
 }
 
-.signOut:hover { background: var(--muted); }
+@media (hover: hover) and (pointer: fine) {
+  .signOut:hover { background: var(--muted); }
+}
 
 .summary:focus-visible,
 .signOut:focus-visible {

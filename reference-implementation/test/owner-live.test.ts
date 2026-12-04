@@ -18,10 +18,28 @@ import { startServer } from "../server/index.ts"
 import { createLiveRevisions, fileRevision, registerDefaultLiveTopics } from "../server/live-revisions.ts"
 import { LIVE_TOPICS } from "../server/live-topics.ts"
 import { createOwnerSessionController } from "../server/owner-session.ts"
+import { resolveReadAuthority } from "../server/read-authority.ts"
 import { mountOwnerLiveAs } from "../server/routes/owner-live.ts"
 import { getOwnerSessionStore } from "../server/stores/owner-session-store.ts"
 
 const OWNER_PASSWORD = "live-channel-test-password"
+const LIVE_SUBJECT = "live-channel-test-person"
+
+async function liveRouteRequest() {
+  const req = { headers: {} }
+  const result = await resolveReadAuthority({
+    people: {
+      findBySubject: async (subjectId) => ({
+        createdAt: 0, hasRecoveryCode: false, hasVerifier: true, isAdmin: true,
+        lastSignedInAt: null, name: "Live test person", personId: "live-test-person-id",
+        pausedAt: null, purgedAt: null, removedAt: null, signInName: null, subjectId,
+      }),
+    },
+    readSession: async () => ({ sub: LIVE_SUBJECT }),
+  }, { source: "request", purpose: "person_data", req })
+  assert.ok(result.ok)
+  return { ...req, readAuthority: result.authority }
+}
 
 async function withTempDir(fn: (dir: string) => Promise<void>): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), "owner-live-"))
@@ -108,7 +126,7 @@ test("registerDefaultLiveTopics gives every shared topic a revision", async () =
       autostartPath: join(dir, "autostart.json"),
       remoteAccessPath: join(dir, "remote-access.json"),
     })
-    assert.deepEqual(Object.keys(await live.snapshot()).sort(), [...LIVE_TOPICS].sort())
+    assert.deepEqual(Object.keys(await live.snapshot(LIVE_SUBJECT)).sort(), [...LIVE_TOPICS].sort())
   })
 })
 
@@ -120,7 +138,7 @@ test("pings are real events on the configured interval", async () => {
     post: (path: string, ...args: unknown[]) => routes.set(`POST ${path}`, args.at(-1) as Handler),
   }
   mountOwnerLiveAs(app, {
-    isOwnerSessionActive: async () => true,
+    readCurrentSubject: async () => LIVE_SUBJECT,
     live: createLiveRevisions(),
     onSessionLogout: () => () => undefined,
     pdppError: () => undefined,
@@ -130,13 +148,14 @@ test("pings are real events on the configured interval", async () => {
   })
   let minted = { events_path: "" }
   const jsonRes = { json: (body: { events_path: string }) => (minted = body), status: () => jsonRes }
-  await routes.get("POST /_ref/owner-live/sessions")?.({}, jsonRes)
+  const request = await liveRouteRequest()
+  await routes.get("POST /_ref/owner-live/sessions")?.(request, jsonRes)
   const token = minted.events_path.split("/")[3] ?? ""
 
   const chunks: string[] = []
   let onClose = () => undefined as void
   await routes.get("GET /_ref/owner-live/:token/events")?.(
-    { headers: {}, params: { token }, raw: { on: (_event: string, listener: () => void) => (onClose = listener) } },
+    { ...request, params: { token }, raw: { on: (_event: string, listener: () => void) => (onClose = listener) } },
     {
       hijack: () => undefined,
       json: () => undefined,
@@ -157,7 +176,7 @@ interface StartedServer {
   rsServer: { close: (cb: () => void) => void; closeAllConnections: () => void }
 }
 
-for (const outcome of ["revoked", "store-error", "logout-during-read"] as const) {
+for (const outcome of ["revoked", "subject-changed", "store-error", "logout-during-read"] as const) {
   test(`idle owner stream ${outcome}: ping revalidates and closes exactly once`, async t => {
     t.mock.timers.enable({ apis: ["setInterval"] })
     type Handler = (req: unknown, res: unknown) => unknown
@@ -168,7 +187,7 @@ for (const outcome of ["revoked", "store-error", "logout-during-read"] as const)
     }
     let readCount = 0
     let expired = false
-    let resolveRead: (active: boolean) => void = () => undefined
+    let resolveRead: (subject: string) => void = () => undefined
     let logout: () => void = () => undefined
     let onClose: () => void = () => undefined
     let invalidate: (topic: "desktop.autostart", revision: string) => void = () => undefined
@@ -177,15 +196,16 @@ for (const outcome of ["revoked", "store-error", "logout-during-read"] as const)
     let ended = 0
     const chunks: string[] = []
     mountOwnerLiveAs(app, {
-      isOwnerSessionActive: async () => {
+      readCurrentSubject: async () => {
         readCount += 1
-        if (!expired) return true
+        if (!expired) return LIVE_SUBJECT
         if (outcome === "store-error") throw new Error("session store unavailable")
-        if (outcome === "logout-during-read") return await new Promise<boolean>(resolve => { resolveRead = resolve })
-        return false
+        if (outcome === "logout-during-read") return await new Promise<string>(resolve => { resolveRead = resolve })
+        return outcome === "subject-changed" ? "other-live-person" : null
       },
       live: {
         bump: () => undefined,
+        bumpAppReads: () => undefined,
         register: () => undefined,
         snapshot: async () => ({}),
         subscribe: listener => {
@@ -204,10 +224,11 @@ for (const outcome of ["revoked", "store-error", "logout-during-read"] as const)
     })
     let minted = { events_path: "" }
     const jsonRes = { json: (body: { events_path: string }) => (minted = body), status: () => jsonRes }
-    await routes.get("POST /_ref/owner-live/sessions")?.({}, jsonRes)
+    const request = await liveRouteRequest()
+    await routes.get("POST /_ref/owner-live/sessions")?.(request, jsonRes)
     const token = minted.events_path.split("/")[3] ?? ""
     await routes.get("GET /_ref/owner-live/:token/events")?.(
-      { headers: {}, params: { token }, raw: { on: (_event: string, listener: () => void) => { onClose = listener } } },
+      { ...request, params: { token }, raw: { on: (_event: string, listener: () => void) => { onClose = listener } } },
       {
         hijack: () => undefined,
         json: () => undefined,
@@ -227,7 +248,7 @@ for (const outcome of ["revoked", "store-error", "logout-during-read"] as const)
     assert.equal(readCount, 2, "an idle stream checks on the ping interval")
     if (outcome === "logout-during-read") {
       logout()
-      resolveRead(true)
+      resolveRead(LIVE_SUBJECT)
       await new Promise(resolve => setImmediate(resolve))
     }
     assert.equal(ended, 1)

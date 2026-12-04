@@ -194,6 +194,87 @@ test("all four member-readable install replies have public shape and no person's
 	}
 });
 
+test("app reads revise only the grant owner's polling and live stream", async () => {
+	const { A, B } = world.people;
+	assert.ok(A.admin && !B.admin && A.app.grantId !== B.app.grantId);
+	const abort = new AbortController();
+	type Revisions = Record<string, string>;
+	type LiveEvent = { topic?: string; revision?: string; revisions?: Revisions };
+
+	async function poll(person: typeof A): Promise<Revisions> {
+		const response = await fetch(`${world.rsUrl}/v1/owner/live/revisions`, {
+			headers: { Authorization: `Bearer ${person.ownerToken}` },
+		});
+		assert.equal(response.status, 200);
+		assert.equal(response.headers.get("Cache-Control"), "private, no-store");
+		const body = await response.json() as { data: { revisions: Revisions } };
+		assert.equal(typeof body.data.revisions["app-reads"], "string");
+		return body.data.revisions;
+	}
+
+	async function subscribe(person: typeof A) {
+		const headers = { Cookie: person.sessionCookie };
+		const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(10_000)]);
+		const mint = await fetch(`${world.asUrl}/_ref/owner-live/sessions`, { headers, method: "POST", signal });
+		assert.equal(mint.status, 201);
+		const { events_path } = await mint.json() as { events_path: string };
+		const response = await fetch(`${world.asUrl}${events_path}`, { headers, signal });
+		assert.equal(response.status, 200);
+		assert.ok(response.body);
+		const reader = response.body.getReader();
+		const decoder = new TextDecoder();
+		let buffer = "";
+		return async (event: string, topic?: string): Promise<LiveEvent> => {
+			for (;;) {
+				const end = buffer.indexOf("\n\n");
+				if (end === -1) {
+					const next = await reader.read();
+					assert.ok(!next.done, `the live stream closed before ${event}`);
+					buffer += decoder.decode(next.value, { stream: true });
+					continue;
+				}
+				const frame = buffer.slice(0, end);
+				buffer = buffer.slice(end + 2);
+				if (!frame.startsWith(`event: ${event}\ndata: `)) continue;
+				const data = JSON.parse(frame.split("\ndata: ")[1] ?? "") as LiveEvent;
+				if (!topic || data.topic === topic) return data;
+			}
+		};
+	}
+
+	async function readAsGrantedApp(person: typeof A) {
+		const response = await fetch(`${world.rsUrl}/v1/streams/messages/records?connector_id=${person.connectorId}&connector_instance_id=${person.connectionId}`, {
+			headers: { Authorization: `Bearer ${person.app.accessToken}` },
+		});
+		assert.equal(response.status, 200);
+		const body = await response.text();
+		assert.ok(body.includes(person.recordKey), "the granted read returns its owner's record");
+	}
+
+	try {
+		const [a, b] = await Promise.all([subscribe(A), subscribe(B)]);
+		let [aBefore, bBefore] = await Promise.all([poll(A), poll(B)]);
+		assert.deepEqual((await a("hello")).revisions, aBefore);
+		assert.deepEqual((await b("hello")).revisions, bBefore);
+
+		for (const [person, peer, next] of [[A, B, a], [B, A, b], [A, B, a]] as const) {
+			const [ownBefore, peerBefore] = person.admin ? [aBefore, bBefore] : [bBefore, aBefore];
+			await readAsGrantedApp(person);
+			const [ownAfter, peerAfter] = await Promise.all([poll(person), poll(peer)]);
+			assert.notEqual(ownAfter["app-reads"], ownBefore["app-reads"], "the app read advances its owner's revision");
+			assert.deepEqual(peerAfter, peerBefore, "the other person's revision map stays stable");
+			assert.equal((await next("invalidate", "app-reads")).revision, ownAfter["app-reads"]);
+			if (person.admin) aBefore = ownAfter;
+			else bBefore = ownAfter;
+		}
+		const [reopenedA, reopenedB] = await Promise.all([subscribe(A), subscribe(B)]);
+		assert.deepEqual((await reopenedA("hello")).revisions, aBefore);
+		assert.deepEqual((await reopenedB("hello")).revisions, bBefore);
+	} finally {
+		abort.abort();
+	}
+});
+
 test("the admin can read representative bearer and sign-in gated settings", async () => {
 	const bearerReply = await fetch(`${world.rsUrl}/v1/owner/app-config`, {
 		headers: { Accept: "application/json", Authorization: `Bearer ${world.people.A.ownerToken}` },

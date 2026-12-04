@@ -296,7 +296,7 @@ import { unresolvedOwnerActionEvidenceFromSummary } from "./owner-action-gate.ts
 import { createOwnerAuthPlaceholder, OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
 
 import { personalDatasetReads } from "./personal-dataset.ts";
-import { READS_THROUGH_READ_AUTHORITY, type ReadAuthority, type ReadAuthorityDeps, type ReadAuthorityRequest, installAdminRefusalMessage, openInstanceSession, ownDataOwner, readAuthorityMiddleware } from "./read-authority.ts";
+import { READS_THROUGH_READ_AUTHORITY, type ReadAuthority, type ReadAuthorityDeps, type ReadAuthorityRequest, installAdminRefusalMessage, openInstanceSession, ownDataOwner, readAuthorityMiddleware, resolveReadAuthority } from "./read-authority.ts";
 import { purgeExpiredPeople } from "./people-purge.ts";
 import { createPeopleStore, isPersonDisabled } from "./stores/people-store.ts";
 import { readOidcConfig } from "./stores/people-oidc-store.ts";
@@ -733,7 +733,7 @@ import {
   createDefaultStreamingCompanionFactory,
   type StreamingCompanionFactory,
 } from "./streaming/companion-factory.ts";
-import { createPlayground } from "./streaming/playground.ts";
+import { createPlayground, isLocalPlaygroundRunId } from "./streaming/playground.ts";
 import { registerStreamingRoutes } from "./streaming/routes.ts";
 import { createRunTargetRegistry } from "./streaming/run-target-registry.ts";
 import { createStreamingSessionStore } from "./streaming/sessions.ts";
@@ -1071,6 +1071,8 @@ interface ServerOpts {
   staticSecretAutoResume?: boolean;
   staticSecretCredentialProber?: unknown;
   storageBackend?: "postgres" | "sqlite";
+  /** Inert launcher seam for reference-server playground checks. */
+  localPlaygroundBrowserHelpers?: import("./streaming/playground.ts").PlaygroundFactoryOptions["browserHelpers"];
   streamingClearTimeout?: ((handle: unknown) => void) | null;
   streamingCompanionFactory?: StreamingCompanionFactory | null;
   streamingLogger?: LoggerLike | null;
@@ -4717,6 +4719,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
   const hasOutsideAddress = outsideAddress !== null &&
     (outsideAddress.protocol === "https:" || outsideAddress.protocol === "http:") &&
     !isPrivateNetworkHost(outsideAddress.hostname);
+  let localPlayground: ReturnType<typeof createPlayground> | undefined;
   const ownerAuth = createOwnerAuthPlaceholder({
     password: ownerAuthConfig.password,
     passwordManagedByDesktop: ownerAuthConfig.passwordManagedByDesktop,
@@ -4738,6 +4741,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     hasActiveHouseholdProvider: opts.hasActiveHouseholdProvider ?? false,
     loginRateLimit: ownerAuthConfig.loginRateLimit,
     ...(opts.onPersonAccessChanged ? { onPersonAccessChanged: opts.onPersonAccessChanged } : {}),
+    onPersonAdminAccessLost: async (subjectId) => { await localPlayground?.releaseLocalAdmin(subjectId); },
     providerName,
     // Same resolver as OAuth metadata: PDPP_REFERENCE_ORIGIN on a hosted server,
     // otherwise the configured public URL, then the request.
@@ -4858,6 +4862,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
   });
 
   async function canAccessRun(runId: string, subjectId: string): Promise<boolean> {
+    if (isLocalPlaygroundRunId(runId)) return await localPlayground?.canAccessLocalRun(runId, subjectId) ?? false;
     const activeOwner = controller?.getActiveRunOwnerSubjectId?.(runId);
     if (activeOwner) {
       const person = await readAuthorityPeople.findBySubject(subjectId);
@@ -5583,7 +5588,9 @@ export function buildAsApp(opts: ServerOpts = {}) {
   const refWebPushContext = {
     fanoutTestWebPush,
     getOwnerSubjectId,
+    getOwnerSessionIdHash: async (req: unknown) => ownerAuth.readOwnerSessionIdHash(req as Parameters<typeof ownerAuth.readOwnerSessionIdHash>[0]),
     handleError,
+    ownerAuthEnabled: ownerAuth.enabled,
     pdppError,
     requireOwnerSession: ownerAuth.requireOwnerSession,
     webPushConfig,
@@ -5863,6 +5870,12 @@ export function buildAsApp(opts: ServerOpts = {}) {
     browserSurfaceLeaseManager: opts.browserSurfaceLeaseManager,
     canAccessRun: (runId: string, req: ReadAuthorityRequest & { readAuthority?: ReadAuthority }) =>
       canAccessRun(runId, ownDataOwner(req)),
+    canAccessLocalPlaygroundRun: async (runId: string, req: Parameters<typeof ownerAuth.readOwnerSession>[0]) => {
+      const signedIn = await ownerAuth.readOwnerSession(req);
+      return signedIn ? await canAccessRun(runId, signedIn.sub) : false;
+    },
+    hasLocalPlaygroundInteraction: (runId: string, interactionId: string) =>
+      localPlayground?.hasLocalInteraction(runId, interactionId) ?? false,
     clearTimeoutImpl: opts.streamingClearTimeout,
     companionFactory: streamingCompanionFactory,
     controller,
@@ -6049,8 +6062,10 @@ export function buildAsApp(opts: ServerOpts = {}) {
   });
 
   mountOwnerLiveAs(app, {
-    isOwnerSessionActive: async (req: Parameters<typeof ownerAuth.readOwnerSession>[0]) =>
-      !ownerAuth.enabled || Boolean(await ownerAuth.readOwnerSession(req)),
+    readCurrentSubject: async (req: ReadAuthorityRequest) => {
+      const result = await resolveReadAuthority(readAuthorityDeps, { source: "request", purpose: "person_data", req });
+      return result.ok && result.authority.access === "own_data" ? result.authority.dataOwner : null;
+    },
     live: resolveOwnerLive(opts),
     onSessionLogout: ownerAuth.onSessionLogout,
     pdppError,
@@ -6078,9 +6093,14 @@ export function buildAsApp(opts: ServerOpts = {}) {
   const streamPlaygroundEnabled =
     process.env.NODE_ENV !== "production" || process.env.PDPP_ENABLE_STREAM_PLAYGROUND === "1";
   if (streamPlaygroundEnabled && controller) {
-    const playground = (createPlayground as (...args: unknown[]) => ReturnType<typeof createPlayground>)({
+    const playground = localPlayground = (createPlayground as (...args: unknown[]) => ReturnType<typeof createPlayground>)({
       controller,
+      ...(opts.localPlaygroundBrowserHelpers ? { browserHelpers: opts.localPlaygroundBrowserHelpers } : {}),
       emitTimelineEvent: emitSpineEvent,
+      isLiveLocalAdmin: async (subjectId: string) => {
+        const person = await readAuthorityPeople.findBySubject(subjectId);
+        return Boolean(person?.isAdmin && person.removedAt === null && person.pausedAt === null);
+      },
       logger: opts.streamingLogger,
       onSessionTerminal: async ({
         interactionId,
@@ -6099,6 +6119,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
       },
       runTargetRegistry,
     });
+    app.fastify.addHook("onClose", async () => { await playground.closeLocalSessions(); });
     mountRefDevPlaygroundSession(app, {
       ...(opts.streamingLogger === null ? {} : { logger: opts.streamingLogger }),
       pdppError,
@@ -7827,7 +7848,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     decorateRecordBlobRefs,
     emitQueryReceived,
     emitSpineEvent,
-    notifyAppRead: () => resolveOwnerLive(opts).bump("app-reads"),
+    notifyAppRead: (ownerSubjectId: string) => resolveOwnerLive(opts).bumpAppReads(ownerSubjectId),
     ensureRequestId,
     finalizeCanonicalEnvelope,
     getConnectorFreshnessEvidence,
@@ -8567,6 +8588,7 @@ function buildRsApp(opts: ServerOpts = {}) {
 
   mountOwnerLiveRs(app, {
     live: resolveOwnerLive(opts),
+    ownerSubjectId: getOwnerTokenSubjectId,
     requireOwner,
     requireToken,
   } as unknown as Parameters<typeof mountOwnerLiveRs>[1]);

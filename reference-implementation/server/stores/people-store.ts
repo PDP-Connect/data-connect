@@ -447,7 +447,9 @@ export async function changePersonAccess(input: {
 	});
 }
 
-type RoleChangeResult = "changed" | "forbidden" | "last_admin" | "not_found";
+type RoleChangeResult =
+	| { kind: "changed"; subjectId: string }
+	| { kind: "forbidden" | "last_admin" | "not_found" };
 
 export async function setPersonAdmin(
 	adminSubject: string,
@@ -463,20 +465,20 @@ export async function setPersonAdmin(
 				`SELECT 1 FROM people WHERE subject_id = ? AND ${ACTIVE_ADMIN}`,
 				[adminSubject],
 			);
-			if (!actor) return "forbidden";
-			const [target] = tx.query<{ is_admin: number }>(
-				`SELECT is_admin FROM people WHERE person_id = ? AND ${ACTIVE_PERSON}`,
+			if (!actor) return { kind: "forbidden" };
+			const [target] = tx.query<{ is_admin: number; subject_id: string }>(
+				`SELECT is_admin, subject_id FROM people WHERE person_id = ? AND ${ACTIVE_PERSON}`,
 				[personId],
 			);
-			if (!target) return "not_found";
+			if (!target) return { kind: "not_found" };
 			if (!isAdmin && Number(target.is_admin) === 1 && !tx.query(`SELECT 1 FROM people WHERE person_id <> ? AND ${ACTIVE_ADMIN} LIMIT 1`, [personId]).length) {
-				return "last_admin";
+				return { kind: "last_admin" };
 			}
 			tx.exec("UPDATE people SET is_admin = ? WHERE person_id = ?", [
 				isAdmin ? 1 : 0,
 				personId,
 			]);
-			return "changed";
+			return { kind: "changed", subjectId: target.subject_id };
 	});
 	}
 	return await createPeopleStore().withPeopleWriteFence(["people"], async (tx) => {
@@ -484,20 +486,20 @@ export async function setPersonAdmin(
 			`SELECT 1 FROM people WHERE subject_id = ? AND ${ACTIVE_ADMIN}`,
 			[adminSubject],
 		);
-		if (!actor) return "forbidden";
-		const [target] = await tx.query<{ is_admin: number }>(
-			`SELECT is_admin FROM people WHERE person_id = ? AND ${ACTIVE_PERSON}`,
+		if (!actor) return { kind: "forbidden" };
+		const [target] = await tx.query<{ is_admin: number; subject_id: string }>(
+			`SELECT is_admin, subject_id FROM people WHERE person_id = ? AND ${ACTIVE_PERSON}`,
 			[personId],
 		);
-		if (!target) return "not_found";
+		if (!target) return { kind: "not_found" };
 		if (!isAdmin && Number(target.is_admin) === 1 && !(await hasOtherActiveAdmin(tx, personId))) {
-			return "last_admin";
+			return { kind: "last_admin" };
 		}
 		await tx.exec("UPDATE people SET is_admin = ? WHERE person_id = ?", [
 			isAdmin ? 1 : 0,
 			personId,
 		]);
-		return "changed";
+		return { kind: "changed", subjectId: target.subject_id };
 	});
 }
 

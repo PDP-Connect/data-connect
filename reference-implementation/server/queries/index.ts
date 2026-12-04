@@ -585,7 +585,10 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly spineSearchListRunSummariesByLike: ReadManyQuery;
   readonly spineSearchListTraceSummariesByLike: ReadManyQuery;
   readonly webPushDeleteAllForTests: MutationQuery;
+  readonly webPushCompleteDispatchFailure: MutationQuery;
+  readonly webPushCompleteDispatchSuccess: MutationQuery;
   readonly webPushGetByEndpoint: ReadOneQuery;
+  readonly webPushIsEligibleForDispatch: ReadOneQuery;
   readonly webPushListActiveSubscriptions: SmallEnumerationQuery;
   readonly webPushListSubscriptions: SmallEnumerationQuery;
   readonly webPushMarkFailure: MutationQuery;

@@ -17,6 +17,7 @@
  */
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { watch } from "node:fs";
 import { emitSpineEvent, listSpineEventsPage } from "../lib/spine.ts";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
@@ -25,7 +26,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { sqlAll } from "../server/stores/people-store.ts";
 import { configureSemanticBackend, getSemanticBackend, makeStubBackend } from "../server/search-semantic.ts";
-import { createWebPushSubscriptionStore, fanoutTestWebPush } from "../server/web-push-notifications.ts";
+import { createWebPushSubscriptionStore, fanoutTestWebPush, type WebPushSender } from "../server/web-push-notifications.ts";
 import { createAutostartStore, isCommandFileName } from "../server/autostart-store.ts";
 import { createConnectorInstallStore } from "../server/connector-install/index.ts";
 import { getGrantPackageAccess, introspect, registerConnector } from "../server/auth.ts";
@@ -97,6 +98,19 @@ const A = () => world.people.A;
 const B = () => world.people.B;
 const asB = () => actAs(world, personActor(world, "B"));
 
+async function logoutWithCsrf(cookie: string): Promise<void> {
+	const loginPage = await fetch(`${world.asUrl}/owner/login`, { headers: { Cookie: cookie } });
+	const csrfCookie = loginPage.headers.getSetCookie().find((value) => value.startsWith("pdpp_owner_csrf="))?.split(";")[0];
+	assert.ok(csrfCookie);
+	const response = await fetch(`${world.asUrl}/owner/logout`, {
+		method: "POST",
+		body: new URLSearchParams({ _csrf: csrfCookie.slice("pdpp_owner_csrf=".length) }),
+		headers: { Accept: "text/html", "Content-Type": "application/x-www-form-urlencoded", Cookie: `${cookie}; ${csrfCookie}` },
+		redirect: "manual",
+	});
+	assert.equal(response.status, 302);
+}
+
 test("foreign record reads never map another person's connection", async (t) => {
 	if (world.backend !== "sqlite") return t.skip("SQLite permits malformed binding JSON for this mapping probe");
 	const [row] = await sqlAll<{ source_binding_json: string }>("SELECT source_binding_json FROM connector_instances WHERE connector_instance_id = ?", [A().connectionId]);
@@ -117,27 +131,30 @@ test("foreign record reads never map another person's connection", async (t) => 
 });
 
 peopleTest("sign-out-removes-this-browsers-push-registration", async () => {
-	const a = actAs(world, personActor(world, "A"));
 	const endpoint = "https://push.example.invalid/sub/shared-browser";
-	const registration = { subscription: { endpoint, keys: { auth: "fixture-auth", p256dh: "fixture-key" } } };
-	assert.equal((await a.as("/_ref/web-push/subscriptions", { method: "POST", body: registration })).status, 201, "control: A registers the browser");
-	const cookie = await signInAs(world.asUrl, "ada", OWNER_PASSWORD);
-	const loginPage = await fetch(`${world.asUrl}/owner/login`, { headers: { Cookie: cookie } });
+	const store = createWebPushSubscriptionStore();
+	await store.upsert(A().subject, { endpoint, keys: { auth: "fixture-auth", p256dh: "fixture-key" } });
+	const [legacy] = await sqlAll<{ owner_session_hash: string | null }>(
+		"SELECT owner_session_hash FROM web_push_subscriptions WHERE owner_subject_id = ? AND endpoint = ?",
+		[A().subject, endpoint],
+	);
+	assert.equal(legacy?.owner_session_hash, null, "simulate a pre-binding subscription which has no safe session attribution");
+	const aCookie = await signInAs(world.asUrl, "ada", OWNER_PASSWORD);
+	const loginPage = await fetch(`${world.asUrl}/owner/login`, { headers: { Cookie: aCookie } });
 	const csrfCookie = loginPage.headers.getSetCookie().find((value) => value.startsWith("pdpp_owner_csrf="))?.split(";")[0];
 	assert.ok(csrfCookie, "control: the sign-out form has a CSRF cookie");
 	const csrf = csrfCookie.slice("pdpp_owner_csrf=".length);
 	const logout = await fetch(`${world.asUrl}/owner/logout`, {
 		method: "POST", body: new URLSearchParams({ _csrf: csrf }), redirect: "manual",
-		headers: { Accept: "text/html", "Content-Type": "application/x-www-form-urlencoded", Cookie: `${cookie}; ${csrfCookie}` },
+		headers: { Accept: "text/html", "Content-Type": "application/x-www-form-urlencoded", Cookie: `${aCookie}; ${csrfCookie}` },
 	});
-	assert.equal(logout.status, 302, "control: A signs out via the browser form");
+	assert.equal(logout.status, 302, "control: A signs out through the normal CSRF form without a browser DELETE");
 	try {
 		const bCookie = await signInAs(world.asUrl, "bea", B_PASSWORD);
 		const bRegistration = await fetch(`${world.asUrl}/_ref/web-push/subscriptions`, {
-			method: "POST", body: JSON.stringify(registration), headers: { "Content-Type": "application/json", Cookie: bCookie },
+			method: "POST", body: JSON.stringify({ subscription: { endpoint, keys: { auth: "fixture-auth", p256dh: "fixture-key" } } }), headers: { "Content-Type": "application/json", Cookie: bCookie },
 		});
 		assert.equal(bRegistration.status, 201, "control: B signs in and registers the same browser");
-		const store = createWebPushSubscriptionStore();
 		const config = { enabled: true as const, privateKey: "fixture", publicKey: "fixture", subject: "mailto:test@example.invalid", unavailableReason: null };
 		const delivered: string[] = [];
 		const sender = async (subscription: { endpoint: string }) => { delivered.push(subscription.endpoint); };
@@ -149,8 +166,230 @@ peopleTest("sign-out-removes-this-browsers-push-registration", async () => {
 		assert.ok(delivered.includes(endpoint), "control: B's alert reaches the shared browser");
 		assert.equal(deliveredToA, false, "sign-out left this browser's push registration active for A");
 	} finally {
-		await asB().as("/_ref/web-push/subscriptions", { method: "DELETE", body: { endpoint } });
-		await a.as("/_ref/web-push/subscriptions", { method: "DELETE", body: { endpoint } });
+		await store.revoke(A().subject, endpoint);
+		await store.revoke(B().subject, endpoint);
+	}
+});
+
+test("a revoked owner session stops only its bound push registration", async () => {
+	const endpoint = "https://push.example.invalid/sub/bound-session-signout";
+	const aCookie = await signInAs(world.asUrl, "ada", OWNER_PASSWORD);
+	const sessionId = aCookie.slice(aCookie.indexOf("=") + 1);
+	const sessionHash = createHash("sha256").update(sessionId).digest("base64url");
+	const registration = { subscription: { endpoint, keys: { auth: "fixture-auth", p256dh: "fixture-key" } } };
+	const register = await fetch(`${world.asUrl}/_ref/web-push/subscriptions`, {
+		method: "POST", body: JSON.stringify(registration),
+		headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: aCookie },
+	});
+	assert.equal(register.status, 201);
+	const [binding] = await sqlAll<{ owner_session_hash: string | null }>(
+		"SELECT owner_session_hash FROM web_push_subscriptions WHERE owner_subject_id = ? AND endpoint = ?",
+		[A().subject, endpoint],
+	);
+	assert.equal(binding?.owner_session_hash, sessionHash, "registration stores the hash from the authenticated session");
+	const loginPage = await fetch(`${world.asUrl}/owner/login`, { headers: { Cookie: aCookie } });
+	const csrfCookie = loginPage.headers.getSetCookie().find((value) => value.startsWith("pdpp_owner_csrf="))?.split(";")[0];
+	assert.ok(csrfCookie);
+	const logout = await fetch(`${world.asUrl}/owner/logout`, {
+		method: "POST",
+		body: new URLSearchParams({ _csrf: csrfCookie.slice("pdpp_owner_csrf=".length) }),
+		headers: {
+			Accept: "text/html",
+			"Content-Type": "application/x-www-form-urlencoded",
+			Cookie: `${aCookie}; ${csrfCookie}`,
+		},
+		redirect: "manual",
+	});
+	assert.equal(logout.status, 302, "logout remains the ordinary form-backed CSRF route; no browser DELETE is sent");
+	try {
+		const store = createWebPushSubscriptionStore();
+		const config = { enabled: true as const, privateKey: "fixture", publicKey: "fixture", subject: "mailto:test@example.invalid", unavailableReason: null };
+		const delivered: string[] = [];
+		const sender = async (subscription: { endpoint: string }) => { delivered.push(subscription.endpoint); };
+		await fanoutTestWebPush({ config, ownerSubjectId: A().subject, sender, store });
+		assert.ok(delivered.includes(A().pushEndpoint), "another A session remains registered");
+		assert.equal(delivered.includes(endpoint), false, "logout's durable session revocation suppresses the bound row");
+
+		const bCookie = await signInAs(world.asUrl, "bea", B_PASSWORD);
+		const bRegistration = await fetch(`${world.asUrl}/_ref/web-push/subscriptions`, {
+			method: "POST", body: JSON.stringify(registration),
+			headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: bCookie },
+		});
+		assert.equal(bRegistration.status, 201);
+		delivered.length = 0;
+		await fanoutTestWebPush({ config, ownerSubjectId: B().subject, sender, store });
+		assert.ok(delivered.includes(endpoint), "B can register and receive the shared browser endpoint");
+	} finally {
+		await createWebPushSubscriptionStore().revoke(A().subject, endpoint);
+		await createWebPushSubscriptionStore().revoke(B().subject, endpoint);
+	}
+});
+
+test("logout during push preparation blocks the old session and preserves reassigned owners", async () => {
+	const endpoint = "https://push.example.invalid/sub/gated-signout";
+	const registration = { subscription: { endpoint, keys: { auth: "fixture-auth", p256dh: "fixture-key" } } };
+	const aCookie = await signInAs(world.asUrl, "ada", OWNER_PASSWORD);
+	const register = async (cookie: string) => fetch(`${world.asUrl}/_ref/web-push/subscriptions`, {
+		method: "POST", body: JSON.stringify(registration),
+		headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: cookie },
+	});
+	assert.equal((await register(aCookie)).status, 201);
+	let markLookupStarted!: () => void;
+	let releaseLookup!: () => void;
+	const lookupStarted = new Promise<void>((resolve) => { markLookupStarted = resolve; });
+	const lookupGate = new Promise<void>((resolve) => { releaseLookup = resolve; });
+	const dispatched: string[] = [];
+	const sender: WebPushSender = async (subscription, _payload, _config, guard) => {
+		if (subscription.endpoint === endpoint) {
+			markLookupStarted();
+			await lookupGate;
+		}
+		if (!guard || !(await guard.isStillEligible())) return false;
+		dispatched.push(subscription.endpoint);
+		return true;
+	};
+	const config = { enabled: true as const, privateKey: "fixture", publicKey: "fixture", subject: "mailto:test@example.invalid", unavailableReason: null };
+	const store = createWebPushSubscriptionStore();
+	const oldFanout = fanoutTestWebPush({ config, ownerSubjectId: A().subject, sender, store });
+	try {
+		await lookupStarted;
+		await logoutWithCsrf(aCookie);
+		const newACookie = await signInAs(world.asUrl, "ada", OWNER_PASSWORD);
+		assert.equal((await register(newACookie)).status, 201, "A can rebind the same endpoint to a new session");
+		const bCookie = await signInAs(world.asUrl, "bea", B_PASSWORD);
+		assert.equal((await register(bCookie)).status, 201, "B can register the shared endpoint independently");
+		releaseLookup();
+		const staleResult = await oldFanout;
+		assert.equal(staleResult.attempted, 1, "only A's still-active other session reaches dispatch");
+		assert.equal(staleResult.sent, 1);
+		assert.equal(dispatched.includes(endpoint), false, "the prepared A send is stopped after logout and reassignment");
+
+		dispatched.length = 0;
+		await fanoutTestWebPush({ config, ownerSubjectId: A().subject, sender, store });
+		assert.ok(dispatched.includes(endpoint), "A's new registration is eligible");
+		assert.ok(dispatched.includes(A().pushEndpoint), "A's other session remains eligible");
+		dispatched.length = 0;
+		await fanoutTestWebPush({ config, ownerSubjectId: B().subject, sender, store });
+		assert.ok(dispatched.includes(endpoint), "B's registration is eligible");
+	} finally {
+		releaseLookup();
+		await oldFanout;
+		await store.revoke(A().subject, endpoint);
+		await store.revoke(B().subject, endpoint);
+	}
+});
+
+test("late permanent send failure cannot revoke a same-owner registration rebound during dispatch", async () => {
+	const endpoint = "https://push.example.invalid/sub/rebound-in-flight";
+	const registration = { subscription: { endpoint, keys: { auth: "fixture-auth", p256dh: "fixture-key" } } };
+	const oldCookie = await signInAs(world.asUrl, "ada", OWNER_PASSWORD);
+	const register = async (cookie: string) => fetch(`${world.asUrl}/_ref/web-push/subscriptions`, {
+		method: "POST", body: JSON.stringify(registration),
+		headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: cookie },
+	});
+	assert.equal((await register(oldCookie)).status, 201);
+	const [oldRegistration] = await sqlAll<{ updated_at: string }>(
+		"SELECT updated_at FROM web_push_subscriptions WHERE owner_subject_id = ? AND endpoint = ?",
+		[A().subject, endpoint],
+	);
+	let markDispatched!: () => void;
+	let releaseResult!: () => void;
+	const dispatchStarted = new Promise<void>((resolve) => { markDispatched = resolve; });
+	const resultGate = new Promise<void>((resolve) => { releaseResult = resolve; });
+	const sender: WebPushSender = async (subscription, _payload, _config, guard) => {
+		if (subscription.endpoint === endpoint) {
+			if (!guard || !(await guard.isStillEligible())) return false;
+			guard.markDispatchStarted();
+			markDispatched();
+			await resultGate;
+			const error = new Error("old endpoint is gone") as Error & { statusCode: number };
+			error.statusCode = 410;
+			throw error;
+		}
+		if (!guard || !(await guard.isStillEligible())) return false;
+		return true;
+	};
+	const store = createWebPushSubscriptionStore();
+	const config = { enabled: true as const, privateKey: "fixture", publicKey: "fixture", subject: "mailto:test@example.invalid", unavailableReason: null };
+	const inFlight = fanoutTestWebPush({ config, ownerSubjectId: A().subject, sender, store });
+	try {
+		await dispatchStarted;
+		await logoutWithCsrf(oldCookie);
+		const newCookie = await signInAs(world.asUrl, "ada", OWNER_PASSWORD);
+		assert.equal((await register(newCookie)).status, 201);
+		await sqlAll("UPDATE web_push_subscriptions SET updated_at = ? WHERE owner_subject_id = ? AND endpoint = ? RETURNING id", [oldRegistration?.updated_at, A().subject, endpoint]);
+		const newSessionId = newCookie.slice(newCookie.indexOf("=") + 1);
+		const newSessionHash = createHash("sha256").update(newSessionId).digest("base64url");
+		releaseResult();
+		await inFlight;
+		const [rebound] = await sqlAll<{ last_failure_at: string | null; last_success_at: string | null; owner_session_hash: string | null; revoked_at: string | null }>(
+			"SELECT last_failure_at, last_success_at, owner_session_hash, revoked_at FROM web_push_subscriptions WHERE owner_subject_id = ? AND endpoint = ?",
+			[A().subject, endpoint],
+		);
+		assert.equal(rebound?.owner_session_hash, newSessionHash);
+		assert.equal(rebound?.last_failure_at, null, "the old failure does not write to the new registration");
+		assert.equal(rebound?.last_success_at, null);
+		assert.equal(rebound?.revoked_at, null, "the stale 410 response does not revoke the new registration");
+	} finally {
+		releaseResult();
+		await inFlight;
+		await store.revoke(A().subject, endpoint);
+	}
+});
+
+test("an expired but unrevoked owner session keeps its existing push registration", async () => {
+	const endpoint = "https://push.example.invalid/sub/expired-session";
+	const aCookie = await signInAs(world.asUrl, "ada", OWNER_PASSWORD);
+	const sessionId = aCookie.slice(aCookie.indexOf("=") + 1);
+	const sessionHash = createHash("sha256").update(sessionId).digest("base64url");
+	const registration = await fetch(`${world.asUrl}/_ref/web-push/subscriptions`, {
+		method: "POST",
+		body: JSON.stringify({ subscription: { endpoint, keys: { auth: "fixture-auth", p256dh: "fixture-key" } } }),
+		headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: aCookie },
+	});
+	assert.equal(registration.status, 201);
+	const [session] = await sqlAll<{ expires_at: number; revoked_at: number | null }>(
+		"SELECT expires_at, revoked_at FROM owner_sessions WHERE id_hash = ?",
+		[sessionHash],
+	);
+	assert.ok(session);
+	assert.equal(session.revoked_at, null);
+	try {
+		await sqlAll("UPDATE owner_sessions SET expires_at = 1 WHERE id_hash = ? RETURNING id_hash", [sessionHash]);
+		const delivered: string[] = [];
+		await fanoutTestWebPush({
+			config: { enabled: true, privateKey: "fixture", publicKey: "fixture", subject: "mailto:test@example.invalid", unavailableReason: null },
+			ownerSubjectId: A().subject,
+			sender: async (subscription) => { delivered.push(subscription.endpoint); },
+			store: createWebPushSubscriptionStore(),
+		});
+		assert.ok(delivered.includes(endpoint), "expiry alone does not revoke the durable push row");
+	} finally {
+		await sqlAll("UPDATE owner_sessions SET expires_at = ? WHERE id_hash = ? RETURNING id_hash", [session.expires_at, sessionHash]);
+		await createWebPushSubscriptionStore().revoke(A().subject, endpoint);
+	}
+});
+
+test("unbound legacy push rows keep their existing delivery behavior", async () => {
+	const endpoint = "https://push.example.invalid/sub/legacy-unbound";
+	const store = createWebPushSubscriptionStore();
+	await store.upsert(A().subject, { endpoint, keys: { auth: "fixture-auth", p256dh: "fixture-key" } });
+	const [row] = await sqlAll<{ owner_session_hash: string | null }>(
+		"SELECT owner_session_hash FROM web_push_subscriptions WHERE owner_subject_id = ? AND endpoint = ?",
+		[A().subject, endpoint],
+	);
+	assert.equal(row?.owner_session_hash, null, "legacy registrations remain explicitly unbound");
+	try {
+		const delivered: string[] = [];
+		await fanoutTestWebPush({
+			config: { enabled: true, privateKey: "fixture", publicKey: "fixture", subject: "mailto:test@example.invalid", unavailableReason: null },
+			ownerSubjectId: A().subject,
+			sender: async (subscription) => { delivered.push(subscription.endpoint); },
+			store,
+		});
+		assert.ok(delivered.includes(endpoint), "unbound rows remain eligible for delivery");
+	} finally {
+		await store.revoke(A().subject, endpoint);
 	}
 });
 

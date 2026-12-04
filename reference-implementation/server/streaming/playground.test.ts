@@ -14,6 +14,7 @@ function makePlayground(env: Record<string, string | undefined> = {}) {
     controller,
     env,
     runTargetRegistry: {
+      forceUnregister: () => false,
       register(target) {
         registrations.push(target);
         return {
