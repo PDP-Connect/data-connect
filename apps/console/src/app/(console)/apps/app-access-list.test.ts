@@ -5,7 +5,7 @@ import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AppAccessList } from "./app-access-list.tsx";
-import { sortAppsByRecentReading, unverifiedIsNormal } from "./app-rows.tsx";
+import { sortAppsByRecentReading } from "./app-rows.tsx";
 import { buildAppPractice } from "./app-practice.ts";
 test("whole app rows open the app, name its data, and have no actions menu", () => {
   const apps = buildAppPractice("one").apps.map(app => ({ ...app, lastRead: "2026-11-30T12:00:00Z" }));
@@ -25,19 +25,35 @@ test("stopped rows do not promise present access", () => {
   assert.match(html, /Removed/); assert.doesNotMatch(html, /Can read|Last read/);
 });
 
-test("an unverified app is marked only when the rest are verified, with reading at the right", () => {
-  const apps = buildAppPractice("one").apps.map(app=>({...app,verified:false}));
-  const marked=renderToStaticMarkup(React.createElement(AppAccessList,{ now: Date.now(), apps, markUnverified: true}));
-  assert.match(marked,/Not verified/); assert.match(marked,/rr-g-row__chevron/);
-  assert.doesNotMatch(marked,/this computer|Has not read anything yet|Your owned games/);
-  const plain=renderToStaticMarkup(React.createElement(AppAccessList,{ now: Date.now(), apps}));
-  assert.doesNotMatch(plain,/Not verified/);
+test("a verified app says where it connected through, with no badge and no 'verified' word", () => {
+  const [app] = buildAppPractice("one").apps; assert.ok(app);
+  const html = renderToStaticMarkup(React.createElement(AppAccessList, { now: Date.now(), apps: [{ ...app, verified: true, verifiedHost: "chatgpt.com" }] }));
+  assert.match(html, /Connected through chatgpt\.com/);
+  assert.doesNotMatch(html, /verified|couldn.t confirm/i);
 });
 
-test("when most apps are unverified it is said once, not on every row", () => {
-  assert.equal(unverifiedIsNormal([{verified:false},{verified:false},{verified:true}]), true);
-  assert.equal(unverifiedIsNormal([{verified:true},{verified:true},{verified:false}]), false);
-  assert.equal(unverifiedIsNormal([]), false);
+test("only a row with nothing verifiable carries the warning, never the whole list", () => {
+  const [app] = buildAppPractice("one").apps; assert.ok(app);
+  const apps = [
+    { ...app, hrefId: "good", name: "ChatGPT", verified: true, verifiedHost: "chatgpt.com" },
+    { ...app, hrefId: "bad", name: "ChatGPT", verified: false, verifiedHost: null },
+  ];
+  const rows = renderToStaticMarkup(React.createElement(AppAccessList, { now: Date.now(), apps })).split(/(?=<a )/).filter(row => row.includes("/apps/"));
+  assert.equal(rows.length, 2);
+  const [good, bad] = rows as [string, string];
+  assert.doesNotMatch(good, /couldn.t confirm/);
+  assert.match(bad, /DataConnect couldn.t confirm who runs this app/);
+  assert.doesNotMatch(bad, /Not verified|Connected through/);
+  const stopped = renderToStaticMarkup(React.createElement(AppAccessList, { now: Date.now(), apps: [{ ...apps[1]!, state: "stopped" as const, stoppedReason: "removed" as const }], stopped: true }));
+  assert.doesNotMatch(stopped, /couldn.t confirm/);
+});
+
+test("apps that no longer have access show at most three", () => {
+  const [app] = buildAppPractice("one").apps; assert.ok(app);
+  const apps = Array.from({ length: 7 }, (_, index) => ({ ...app, hrefId: `gone-${index}`, name: `Gone ${index}`, state: "stopped" as const, stoppedReason: "removed" as const }));
+  const html = renderToStaticMarkup(React.createElement(AppAccessList, { now: Date.now(), apps, stopped: true }));
+  assert.equal(html.match(/href="\/apps\/gone-/g)?.length, 3);
+  assert.doesNotMatch(html, /Show all/);
 });
 
 test("apps sort by last read, then by name with numbers in order", () => {

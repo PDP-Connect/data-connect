@@ -1,0 +1,18 @@
+{
+  "name": "@pdpp/release-tooling",
+  "version": "0.0.0",
+  "private": true,
+  "description": "semantic-release and its release-only tests. Installed separately from the root workspace because semantic-release 26 requires Node >=26.13 while the repository's packages and CI run on Node 24 and the Node 22 floor.",
+  "type": "module",
+  "engines": {
+    "node": ">=26.13.1"
+  },
+  "devDependencies": {
+    "semantic-release": "^26.0.1",
+    "@semantic-release/core": "^1.0.0",
+    "@semantic-release/exec": "^7.1.0",
+    "vitest": "^5.1.2",
+    "js-yaml": "^5.5.0",
+    "conventional-changelog-conventionalcommits": "^10.4.1"
+  }
+}
