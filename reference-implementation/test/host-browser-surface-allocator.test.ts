@@ -195,9 +195,10 @@ for (const [label, fetchImpl, code] of [
 		}
 		const recorded = allocator.lastStartFailure("run-sentinel");
 		assert.equal(recorded?.code, code);
-		if (code === "host_browser_surface_timeout" || code === "host_browser_surface_malformed_response") {
-			// No usable answer from a host that may have accepted the lease is reported as a surface that is
-			// still starting; the failure is recorded, not thrown.
+		if (code !== "host_browser_surface_unreachable") {
+			// No usable answer, or an error that is not the host's own recognised refusal, from a host that
+			// may have accepted the lease is reported as a surface that is still starting; the failure is
+			// recorded, not thrown.
 			assert.equal(refusal, undefined);
 		} else {
 			assert.ok(refusal instanceof HostBrowserSurfaceAllocatorError, "the request failed with the allocator's own error");
@@ -865,11 +866,35 @@ test("release after a lost acquire response targets the stable run id", async ()
 	);
 });
 
-test("host endpoint failure terminalizes admission before a connector can start", async () => {
+test("an unrecognised 503 keeps admission waiting, because the host may have accepted the lease", async () => {
 	const mock = createMockHostEndpoint({
 		json: async () => ({}),
 		ok: false,
 		status: 503,
+	});
+	const allocator = hostAllocator(mock.fetchImpl);
+	const manager = dynamicManager();
+	const acquired = manager.acquire({
+		connectorId: "chase",
+		profileKey: "chase:cin_chase",
+		surfaceSubjectId: "cin_chase",
+		runId: "run-down",
+	});
+	allocator.bindRunToSurface({ runId: "run-down", surfaceId: "surface_1" });
+	const waiting = await manager.ensureStartingSurfaceReady({
+		allocator,
+		leaseId: acquired.lease.lease_id,
+	});
+
+	assert.equal(waiting.lease.status, "starting_surface");
+	assert.equal(allocator.lastStartFailure("run-down")?.code, "host_browser_surface_http_error");
+});
+
+test("the host's own recognised refusal terminalizes admission before a connector can start", async () => {
+	const mock = createMockHostEndpoint({
+		json: async () => ({ error: "browser_sandbox_unavailable" }),
+		ok: false,
+		status: 500,
 	});
 	const allocator = hostAllocator(mock.fetchImpl);
 	const manager = dynamicManager();
@@ -933,21 +958,13 @@ test("a non-OK host answer with an unrecognised code or free text shows none of 
 		const mock = createMockHostEndpoint({ json: async () => body, ok: false, status: 502 });
 		const allocator = hostAllocator(mock.fetchImpl);
 		allocator.bindRunToSurface({ runId: "run-free-text", surfaceId: "surface_1" });
-		let caught: unknown;
-		try {
-			// biome-ignore lint/performance/noAwaitInLoops: each body is checked on its own allocator.
-			await allocator.ensureSurface(sentinelRequest);
-		} catch (error) {
-			caught = error;
-		}
-		assert.ok(caught instanceof HostBrowserSurfaceAllocatorError);
-		assert.equal(caught.code, "host_browser_surface_http_error");
-		assert.equal(caught.hostError, undefined);
-		assert.equal(caught.knownMessage, undefined);
-		assert.match(caught.message, /returned HTTP 502$/);
+		// Not the host's recognised refusal, so the start stays pending and the failure is recorded.
+		// biome-ignore lint/performance/noAwaitInLoops: each body is checked on its own allocator.
+		assert.equal((await allocator.ensureSurface(sentinelRequest)).health, "starting");
 		const failure = allocator.lastStartFailure("run-free-text");
 		assert.equal(failure?.code, "host_browser_surface_http_error");
-		const shown = `${everythingShownAbout(caught)}\n${JSON.stringify(failure)}`;
+		assert.match(failure?.message ?? "", /returned HTTP 502$/);
+		const shown = JSON.stringify(failure);
 		for (const sentinel of [SENTINEL_CAUSE, SENTINEL_HOST, SENTINEL_USERINFO]) {
 			assert.ok(!shown.includes(sentinel), `${sentinel} appears in what the failure shows`);
 		}
@@ -1030,13 +1047,12 @@ test("host endpoint 500 with a non-JSON body keeps today's plain HTTP-status mes
 		surfaceId: "surface_1",
 	};
 
-	await assert.rejects(
-		allocator.ensureSurface(request),
-		/returned HTTP 500$/,
-	);
+	// Not the host's recognised refusal: the start stays pending and the plain message is recorded.
+	assert.equal((await allocator.ensureSurface(request)).health, "starting");
 
 	const failure = allocator.lastStartFailure("run-nonjson");
 	assert.equal(failure?.code, "host_browser_surface_http_error");
+	assert.match(failure?.message ?? "", /returned HTTP 500$/);
 });
 
 function okHostEndpoint() {
@@ -1133,7 +1149,12 @@ test("a URL-form connector id leases and purges the same host profile key", asyn
 // of the answer fail. `cutOffReads` is how many accepted POSTs answer with a
 // socket error instead of their body; the host's state is what matters: a lease
 // stays live until its run or lease is released.
-function createCutOffAnswerHost(options: { readonly cutOffReads: number; readonly failOnFetch?: Error }): {
+function createCutOffAnswerHost(options: {
+	readonly cutOffReads: number;
+	/** What the first accepted POST is answered with instead of the lease, as a proxy in front of the host might. */
+	readonly errorAnswer?: { readonly json: () => Promise<unknown>; readonly status: number };
+	readonly failOnFetch?: Error;
+}): {
 	readonly calls: MockRequest[];
 	readonly fetchImpl: typeof fetch;
 	readonly liveHostSurfaceIdsByRunId: ReadonlyMap<string, string>;
@@ -1142,6 +1163,7 @@ function createCutOffAnswerHost(options: { readonly cutOffReads: number; readonl
 	const live = new Map<string, string>();
 	const released = new Set<string>();
 	let cutOff = options.cutOffReads;
+	let errorAnswer = options.errorAnswer;
 	const refused = { json: async () => ({ error: "surface_start_failed" }), ok: false, status: 500 } as Response;
 	const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
 		const url = String(input);
@@ -1173,6 +1195,11 @@ function createCutOffAnswerHost(options: { readonly cutOffReads: number; readonl
 			throw options.failOnFetch;
 		}
 		live.set(runId, `host-surface-${runId}`);
+		if (errorAnswer) {
+			const answer = errorAnswer;
+			errorAnswer = undefined;
+			return { json: answer.json, ok: false, status: answer.status } as unknown as Response;
+		}
 		if (cutOff > 0) {
 			cutOff -= 1;
 			return {
@@ -1295,4 +1322,142 @@ test("a connection that never reached the host is a refusal: nothing is pending 
 	assert.equal(first.error.code, "host_browser_surface_unreachable");
 	assert.equal(await allocator.stopSurface({ reason: "surface_failed", surfaceId: "surface_1" }), null);
 	assert.deepEqual(calls.map((call) => call.method), ["POST"]);
+});
+
+// An HTTP error is not proof that the host created nothing: a proxy in front of
+// a host that accepted the request can answer 502, with a body of its own or none.
+for (const [label, errorAnswer] of [
+	[
+		"a 502 from a proxy with an HTML body",
+		{
+			json: async () => {
+				throw new SyntaxError("<html>");
+			},
+			status: 502,
+		},
+	],
+	[
+		"a 503 with an unrecognised error code",
+		{ json: async () => ({ error: "upstream_unavailable" }), status: 503 },
+	],
+	[
+		"an error whose body read is cut",
+		{
+			json: async () => {
+				throw Object.assign(new TypeError("terminated"), {
+					cause: { code: "UND_ERR_SOCKET" },
+				});
+			},
+			status: 500,
+		},
+	],
+] as const) {
+	test(`${label} after the host accepted the lease leaves the surface starting; asking again adopts it and stopping releases it`, async () => {
+		const host = createCutOffAnswerHost({ cutOffReads: 0, errorAnswer });
+		const allocator = hostAllocator(host.fetchImpl);
+		allocator.bindRunToSurface({
+			runId: "run-proxy-error",
+			surfaceId: "surface_1",
+		});
+
+		const first = await outcomeOf(
+			allocator.ensureSurface(CHASE_SURFACE_REQUEST),
+		);
+
+		assert.equal(
+			first.error,
+			undefined,
+			"an HTTP error that is not the host's own refusal is not a failed start",
+		);
+		assert.equal(first.surface?.health, "starting");
+		assert.deepEqual(
+			[...host.liveHostSurfaceIdsByRunId.keys()],
+			["run-proxy-error"],
+		);
+
+		const second = await allocator.ensureSurface(CHASE_SURFACE_REQUEST);
+		assert.equal(second.health, "ready");
+		assert.equal(
+			host.liveHostSurfaceIdsByRunId.size,
+			1,
+			"the retry adopts the same run id's lease",
+		);
+		assert.equal(host.calls.filter((call) => call.method === "POST").length, 2);
+
+		assert.equal(
+			(
+				await allocator.stopSurface({
+					reason: "operator",
+					surfaceId: "surface_1",
+				})
+			)?.health,
+			"stopping",
+		);
+		assert.equal(
+			host.liveHostSurfaceIdsByRunId.size,
+			0,
+			"stopSurface released the lease",
+		);
+	});
+}
+
+test("a proxy error after the host accepted the lease is released by the run id when the run ends", async () => {
+	const host = createCutOffAnswerHost({
+		cutOffReads: 0,
+		errorAnswer: { json: async () => ({}), status: 502 },
+	});
+	const allocator = hostAllocator(host.fetchImpl);
+	allocator.bindRunToSurface({
+		runId: "run-proxy-release",
+		surfaceId: "surface_1",
+	});
+	assert.equal(
+		(await outcomeOf(allocator.ensureSurface(CHASE_SURFACE_REQUEST))).surface
+			?.health,
+		"starting",
+	);
+
+	await allocator.releaseRun("run-proxy-release");
+
+	assert.equal(host.liveHostSurfaceIdsByRunId.size, 0);
+	assert.equal(await allocator.getSurfaceStatus("surface_1"), null);
+});
+
+test("the host's own recognised refusal fails the start and leaves nothing pending", async () => {
+	const calls: MockRequest[] = [];
+	const fetchImpl = (async (
+		input: string | URL | Request,
+		init?: RequestInit,
+	) => {
+		calls.push({
+			...(init?.method === undefined ? {} : { method: init.method }),
+			url: String(input),
+		});
+		return {
+			json: async () => ({ error: "browser_profile_in_use" }),
+			ok: false,
+			status: 409,
+		} as Response;
+	}) as typeof fetch;
+	const allocator = hostAllocator(fetchImpl);
+	allocator.bindRunToSurface({
+		runId: "run-profile-busy",
+		surfaceId: "surface_1",
+	});
+
+	const first = await outcomeOf(allocator.ensureSurface(CHASE_SURFACE_REQUEST));
+
+	assert.ok(first.error instanceof HostBrowserSurfaceAllocatorError);
+	assert.equal(first.error.hostError, "browser_profile_in_use");
+	assert.equal(
+		await allocator.stopSurface({
+			reason: "surface_failed",
+			surfaceId: "surface_1",
+		}),
+		null,
+	);
+	assert.deepEqual(
+		calls.map((call) => call.method),
+		["POST"],
+	);
 });

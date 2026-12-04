@@ -597,10 +597,12 @@ test("host endpoint failure fails controller admission before connector spawn", 
   let hostCalls = 0;
   const hostFetch = (async () => {
     hostCalls += 1;
+    // The host's own recognised refusal. An unrecognised 503 could come from a proxy in front of a host
+    // that accepted the lease, so it leaves the start pending instead of failing it.
     return {
-      json: async () => ({}),
+      json: async () => ({ error: "browser_profile_in_use" }),
       ok: false,
-      status: 503,
+      status: 409,
     } as Response;
   }) as typeof fetch;
   const hostAllocator = createHostBrowserSurfaceAllocator({
