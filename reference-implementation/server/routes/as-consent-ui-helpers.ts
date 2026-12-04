@@ -23,9 +23,6 @@ import {
   approvalConfirmation,
   approvalCopies,
   approvalDurationChoiceLength,
-  approvalEnd,
-  approvalEndSentence,
-  HOSTED_SINGLE_USE_TTL_MS,
   humanizeFieldLabel,
   approvalDuration,
   approvalDurationWords,
@@ -51,7 +48,6 @@ import {
   HOSTED_MCP_DEFAULT_GRANT_EXPIRY_ID,
   HOSTED_MCP_GRANT_DURATION_CHOICES,
   HOSTED_MCP_GRANT_EXPIRY_OPTIONS,
-  findGrantExpiryOption,
 } from "../hosted-mcp-grant-expiry.ts";
 import {
   type OperatorTrustConfig,
@@ -1420,14 +1416,15 @@ function renderConsentIntro(client: ConsentClientDisplay, title: string, ui: Con
 }
 
 /**
- * Each distinct purpose the app declared, worded as the console words it (`approvalPurpose`): the
- * description, else the purpose code. The hosted picker assigns its own purpose to the grants it issues; the
- * app said nothing, so that default is never shown.
+ * Each distinct purpose the app declared, worded as the console words it:
+ * the description, else the purpose code. Provenance comes from the request,
+ * not from whether its values happen to match the hosted picker default.
  */
-export function renderPurposeLines(app: string, requests: ReadonlyArray<{ purpose_description?: string | null; purpose_code?: string | null }>, ui: ConsentUiRenderer): string {
-  const declared = requests.filter(request =>
-    !(request.purpose_code === HOSTED_MCP_PICKER_PURPOSE_CODE && request.purpose_description === HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION));
-  const lines = new Set(declared.map(request => approvalPurpose(app, request.purpose_description, request.purpose_code)).filter(Boolean));
+export function renderPurposeLines(app: string, requests: ReadonlyArray<{ declared: boolean; purpose_description?: string | null; purpose_code?: string | null }>, ui: ConsentUiRenderer): string {
+  const lines = new Set(requests
+    .filter(request => request.declared)
+    .map(request => approvalPurpose(app, request.purpose_description, request.purpose_code))
+    .filter(Boolean));
   return [...lines].map(line => `<p class="pdpp-caption"><bdi>${ui.escapeHtml(line)}</bdi></p>`).join("");
 }
 
@@ -2627,7 +2624,7 @@ function renderReviewedBatchConsentHtml(
   ].join("\n");
   const body = [
     renderConsentIntro(clientDisplay, title, ui),
-    renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay.displayName, cards, ui), approvalReturnTo(pending.returnHost, pending.returnHostUnreadable)),
+    renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay.displayName, cards.map(card => ({ ...card, declared: true })), ui), approvalReturnTo(pending.returnHost, pending.returnHostUnreadable)),
     renderConsentCode(pending, clientDisplay.displayName, ui),
     renderConsentKinds(sources, ui),
     renderBatchDuration(cards, review.expires_at, sources, ui),
@@ -2779,7 +2776,7 @@ function renderBatchConsentHtml(
     .join("\n");
   const body = [
     renderConsentIntro(clientDisplay, title, ui),
-    renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay.displayName, cards, ui), approvalReturnTo(pending.returnHost, pending.returnHostUnreadable)),
+    renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay.displayName, cards.map(card => ({ ...card, declared: true })), ui), approvalReturnTo(pending.returnHost, pending.returnHostUnreadable)),
     renderConsentCode(pending, clientDisplay.displayName, ui),
     sourceSelection,
     renderConsentKinds(sources, ui, Boolean(sourceFormId)),
@@ -2967,7 +2964,7 @@ function renderReviewedSingleConsentHtml(
   });
   const body = [
     renderConsentIntro(clientDisplay, title, ui),
-    renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay.displayName, [review], ui) + buildClientClaimsBlock(review.client_claims, ui), approvalReturnTo(pending.returnHost, pending.returnHostUnreadable)),
+    renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay.displayName, [{ ...review, declared: true }], ui) + buildClientClaimsBlock(review.client_claims, ui), approvalReturnTo(pending.returnHost, pending.returnHostUnreadable)),
     renderConsentCode(pending, clientDisplay.displayName, ui),
     renderReviewedSourceProvenance(review, ui),
     renderConsentKinds(groups, ui),
@@ -3131,7 +3128,7 @@ export function renderPendingGrantConsentHtml(
 
   const body = [
     renderConsentIntro(clientDisplay, title, ui),
-    renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay.displayName, [selection], ui) + clientClaimsBlock, approvalReturnTo(pending.returnHost, pending.returnHostUnreadable)),
+    renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay.displayName, [{ ...selection, declared: true }], ui) + clientClaimsBlock, approvalReturnTo(pending.returnHost, pending.returnHostUnreadable)),
     renderConsentCode(pending, clientDisplay.displayName, ui),
     renderConsentKinds(groups, ui),
     renderApprovalDuration(duration, ui),
@@ -3661,9 +3658,8 @@ export async function renderHostedMcpSourceSelection(
   //
   // The visible refusal stays plain while its existing posted value remains
   // `decision=cancel`; formaction keeps it on the same form without nesting.
-  // Allow can be pressed without the page's script (the form posts and the server shows the exact decision
-  // first), and then nothing can work out the person's own date. So, with scripting off only, the bar says the
-  // length of the chosen choice, which is true in any time zone.
+  // A fixed window starts when the server issues the grant. Before Allow, show the chosen length rather than a deadline
+  // projected from page-load time; the decision page can show the issued cutoff.
   const noScriptLength = `<noscript> Access lasts ${HOSTED_MCP_GRANT_DURATION_CHOICES.map(
     (choice) => `<span data-length-for="${ui.escapeHtml(choice.id)}" hidden>${ui.escapeHtml(approvalDurationChoiceLength[choice.id])}</span>`
   ).join("")}.</noscript>`;
@@ -3735,12 +3731,9 @@ export async function renderHostedMcpSourceSelection(
   // stands for in data attributes so the page script can hash the same terms the
   // server will resolve; the server reads only `grant_duration`.
   const durationOptions = HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => {
-    // How far from now the choice reaches, which the page turns into the person's own date.
-    const days = findGrantExpiryOption(choice.expiryId)?.days ?? null;
-    const ttl = choice.accessMode === "single_use" ? HOSTED_SINGLE_USE_TTL_MS : days === null ? null : days * 24 * 60 * 60 * 1000;
     const checked = choice.id === HOSTED_MCP_DEFAULT_GRANT_DURATION_ID ? " checked" : "";
     return `<label class="hosted-ui-access-mode-option">
-            <input type="radio" name="grant_duration" value="${ui.escapeHtml(choice.id)}" data-access-mode="${ui.escapeHtml(choice.accessMode)}" data-grant-expiry="${ui.escapeHtml(choice.expiryId)}" data-length="${ui.escapeHtml(approvalDurationChoiceLength[choice.id])}"${ttl === null ? "" : ` data-ttl-ms="${ttl}"`}${checked} />
+            <input type="radio" name="grant_duration" value="${ui.escapeHtml(choice.id)}" data-access-mode="${ui.escapeHtml(choice.accessMode)}" data-grant-expiry="${ui.escapeHtml(choice.expiryId)}" data-length="${ui.escapeHtml(approvalDurationChoiceLength[choice.id])}"${checked} />
             <span class="hosted-ui-access-mode-body">
               <span class="hosted-ui-access-mode-label"><bdi>${ui.escapeHtml(choice.label)}</bdi></span>
             </span>
@@ -4042,9 +4035,8 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
   const allow = form.querySelector('button[name="decision"][value="allow"]');
   const summary = form.querySelector("[data-hosted-mcp-picker-selection-note]");
   const lengthSentence = form.querySelector("[data-hosted-approval-duration]");
-  // The one phrase for when access ends, shared with the console; see approvalEnd in @pdpp/display.
-  ${approvalEnd.toString()}
-  ${approvalEndSentence.toString()}
+  // Fixed windows start when the server issues the grant, so the bar repeats the chosen length instead of projecting an end time
+  // from when the page loaded or the choice changed.
   ${approvalBarPinned.toString()}
   const needsSource = ${JSON.stringify(approvalPickerNeedsSource)};
   const words = ${JSON.stringify(approvalSummaryWords)};
@@ -4146,20 +4138,16 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
     const total = decision.sources.reduce((sum, source) => sum + source.streams.length, 0);
     const hasSelection = total > 0;
     if (allow) allow.disabled = !hasSelection;
-    // The bar says how long beside the count, so Allow is never in reach without it. The end is the person's own
-    // date: the browser formats it in the zone the person's device is in.
     const chosen = form.querySelector('input[name="grant_duration"]:checked');
-    const now = Date.now();
-    const end = chosen ? (chosen.dataset.ttlMs ? now + Number(chosen.dataset.ttlMs) : null) : undefined;
-    const until = approvalEnd(end, { now }) || (chosen && chosen.dataset.length) || "";
+    const length = chosen?.dataset.length || "";
     if (summary) {
       const count = decision.sources.length;
-      summary.textContent = hasSelection && until
-        ? count + " " + (count === 1 ? words.source.one : words.source.other) + words.separator + until
+      summary.textContent = hasSelection && length
+        ? count + " " + (count === 1 ? words.source.one : words.source.other) + words.separator + length
         : needsSource;
     }
     if (lengthSentence) {
-      lengthSentence.textContent = approvalEndSentence(end, { now });
+      lengthSentence.textContent = length ? length.replace(/^./u, letter => letter.toUpperCase()) + "." : "";
       lengthSentence.hidden = !lengthSentence.textContent;
     }
     if (reviewScope) {

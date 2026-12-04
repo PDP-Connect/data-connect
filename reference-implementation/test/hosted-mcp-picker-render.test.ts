@@ -712,17 +712,19 @@ test("picker never shows its own default purpose, as a server sentence or as the
   assert.equal(html.includes("What this server sets and what the app said"), false, "no block exists to hold a default purpose");
 });
 
-test("a purpose the app declared is shown as the app's claim, and the picker's default beside it is not", () => {
+test("a purpose the app declared is shown as the app's claim, even when it matches the picker default", () => {
   const lines = renderPurposeLines("ChatGPT", [
-    { purpose_code: HOSTED_MCP_PICKER_PURPOSE_CODE, purpose_description: HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION },
-    { purpose_code: "assist.search", purpose_description: "Help me plan meals." },
+    { declared: false, purpose_code: HOSTED_MCP_PICKER_PURPOSE_CODE, purpose_description: HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION },
+    { declared: true, purpose_code: HOSTED_MCP_PICKER_PURPOSE_CODE, purpose_description: HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION },
+    { declared: true, purpose_code: "assist.search", purpose_description: "Help me plan meals." },
   ], ui);
   assert.match(lines, /ChatGPT says this is for: Help me plan meals\./);
-  assert.equal(lines.includes("Provide selected personal data"), false);
+  assert.ok(lines.includes(HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION), "an app-declared purpose remains visible when its words match the picker default");
+  assert.equal(lines.split("ChatGPT says this is for:").length - 1, 2, "duplicate declared wording is shown once");
   assert.equal(
-    renderPurposeLines("ChatGPT", [{ purpose_code: HOSTED_MCP_PICKER_PURPOSE_CODE, purpose_description: HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION }], ui),
+    renderPurposeLines("ChatGPT", [{ declared: false, purpose_code: HOSTED_MCP_PICKER_PURPOSE_CODE, purpose_description: HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION }], ui),
     "",
-    "a request that declared nothing shows nothing"
+    "a server-assigned default that the app did not declare stays hidden"
   );
 });
 

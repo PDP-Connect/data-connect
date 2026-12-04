@@ -31,7 +31,7 @@
  * icons, and two distinct date axes (grant validity vs per-stream data range).
  */
 
-import { grantExpiryDateBounds } from "pdpp-reference-implementation/hosted-mcp-grant-expiry";
+import { grantExpiryDateBounds, resolveGrantExpiry } from "pdpp-reference-implementation/hosted-mcp-grant-expiry";
 import {
   approvalAllowed,
   approvalRefused,
@@ -41,7 +41,6 @@ import {
   approvalDuration,
   approvalEndSentence,
   approvalHeadline,
-  HOSTED_SINGLE_USE_TTL_MS,
   approvalLabels,
   approvalPickerNeedsSource,
   approvalBarPinned,
@@ -976,16 +975,17 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   const policyLinks = clientPublishedLinks(model.client.policyLinks);
   const reviewing = review !== undefined;
   const failure = review?.failed ?? submitError;
-  // When access ends, in the person's own time: the same phrase the server-drawn page and the app's page say. A date the
-  // person picked is a calendar date, said as picked. Before the clock is known the sentence says the server's best.
-  const presetDays = model.grantExpiry.options.find(option => option.id === durationChoice)?.days ?? null;
-  const personEnd = !clock || durationChoice === "custom" ? undefined
-    : durationChoice === "once" ? clock.now + HOSTED_SINGLE_USE_TTL_MS
-      : noEndDate ? null : presetDays ? clock.now + presetDays * 86_400_000 : undefined;
+  // Fixed windows start when the server issues the grant, so the preview says the length, not a deadline
+  // projected from page-load time. A custom date is resolved by the same rule the server stores.
+  const choiceLength = durationChoice === "once" ? approvalDurationChoiceLength["24h"]
+    : durationChoice === "custom" ? undefined
+      : approvalDurationChoiceLength[durationChoice as keyof typeof approvalDurationChoiceLength];
+  const customExpiry = durationChoice === "custom" ? resolveGrantExpiry(expiry, "continuous", clock?.now) : null;
+  const customEnd = customExpiry && "expiresAt" in customExpiry ? customExpiry.expiresAt : undefined;
   const durationSentence = review
     ? clock && review.facts.expiresAt ? approvalEndSentence(review.facts.expiresAt, clock) : approvalDuration(review.facts.accessMode, review.facts.expiresAt)
-    : personEnd !== undefined ? approvalEndSentence(personEnd, clock!)
-      : accessMode === "single_use" ? `${approvalDurationChoiceLength["24h"].replace(/^./u, letter => letter.toUpperCase())}.` : approvalDuration(accessMode, noEndDate ? null : expiry);
+    : durationChoice === "custom" ? customEnd ? approvalEndSentence(customEnd, clock ?? {}) : ""
+      : choiceLength ? `${choiceLength.replace(/^./u, letter => letter.toUpperCase())}.` : approvalDuration(accessMode, noEndDate ? null : expiry);
   const searchFrom = reviewing ? 12 : 8;
   let summary = "";
   if (model.sources.length) {

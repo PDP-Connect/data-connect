@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { after, afterEach, mock, test } from "node:test";
 import { JSDOM } from "jsdom";
-import { approvalCopies, approvalDurationWords, approvalEnd, approvalEndSentence, approvalHeadline, approvalLabels, recordIdentifierDisclosure, unverifiedAppWarning } from "@pdpp/display";
+import { approvalCopies, approvalHeadline, approvalLabels, recordIdentifierDisclosure, unverifiedAppWarning } from "@pdpp/display";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", {
   url: "http://localhost/consent?challenge=example",
@@ -1283,12 +1283,12 @@ test("every duration posts the displayed terms and custom dates enforce server b
    date=tomorrow.toISOString().slice(0,10);fireEvent.change(input,{target:{value:date}});
   }
   if (mode === "single_use") {
-   // The end is fixed at approval, so it is said as a date and time, and nothing more is said about the 24 hours.
-   assert.ok(v.getByText(/^Until \d{1,2} \w{3}, \d{2}:\d{2}\.$/));
-   assert.equal(v.queryByText(/has to ask again|can read for up to|renew/i),null);
+   assert.ok(v.getByText("For 24 hours."), "the preview does not promise a deadline before the grant is issued");
+   assert.equal(v.queryByText(/has to ask again|can read for up to|renew/iu),null);
   }
-  else if (expiry === "never") assert.ok(v.getByText(approvalDurationWords.ongoing));
-  else assert.ok(v.getByText(/^Until \d/));
+  else if (expiry === "never") assert.ok(v.getByText("Until you remove it."));
+  else if (expiry === "custom") assert.ok(v.getByText(/^Until \d/u));
+  else assert.ok(v.getByText("For " + label.toLowerCase() + "."));
   await act(async()=>fireEvent.click(v.getByRole("button",{name:"Allow"})));
   assert.equal(sent.accessMode,mode);assert.equal(sent.grantExpiry,expiry==="custom"?date:expiry);cleanup();
  }
@@ -1480,7 +1480,7 @@ test("picker shows the facts it states before Allow even when the selected data 
   for (const fact of [fixture.client.name, source.name, "may keep what it has already read"]) {
     assert.ok(visible.includes(fact), `Missing before Allow: ${fact}`);
   }
-  assert.match(visible, /Until \d{1,2} \w{3}, \d{2}:\d{2}\./);
+  assert.match(visible, /For 24 hours\./);
 });
 
 // ─── A review of a request that cannot be changed ──────────────────────────
@@ -1593,33 +1593,44 @@ test("a purpose shows only when the app declared it, worded as the app's claim",
   assert.doesNotMatch(shown(assigned), /Used for:|says this is for|context for your AI assistant/);
 });
 
-// ─── When access ends: one phrase, in the person's own time ──────────────────
-test("the bar and the sentence under the lengths say the shared end phrase, in the person's time zone", () => {
-  const day = 24 * 60 * 60 * 1000;
+// ─── Fixed lengths and custom cutoffs stay truthful before Allow ─────────────
+test("fixed duration previews stay relative in any time zone", () => {
   const savedZone = process.env.TZ;
   try {
     for (const [timeZone, nowIso] of [["UTC", "2026-12-03T12:00:00Z"], ["Pacific/Auckland", "2026-12-03T23:30:00Z"], ["America/Chicago", "2026-12-03T01:00:00Z"]]) {
       process.env.TZ = timeZone;
-      const now = Date.parse(nowIso);
-      mock.timers.enable({ apis: ["Date"], now });
-      for (const [button, end] of [["24 hours", now + day], ["90 days", now + 90 * day], ["1 year", now + 365 * day], ["Until I remove it", null]]) {
+      mock.timers.enable({ apis: ["Date"], now: Date.parse(nowIso) });
+      for (const [button, length] of [["24 hours", "for 24 hours"], ["90 days", "for 90 days"], ["1 year", "for 1 year"], ["Until I remove it", "until you remove it"]]) {
         const view = pickerRegressionView(buildConsentDemoModel("one"));
         fireEvent.click(view.getByRole("button", { name: "Select all" }));
         fireEvent.click(view.getByRole("button", { name: button }));
-        const expected = approvalEndSentence(end, { now, timeZone });
-        assert.ok(view.getByText(expected), `${timeZone} ${button}: sentence ${expected}`);
+        const sentence = button === "Until I remove it" ? "Until you remove it." : "For " + length.slice(4) + ".";
+        assert.ok(view.getByText(sentence), timeZone + " " + button + ": relative sentence " + sentence);
         const bar = view.container.querySelector(".rr-g-page__submit[data-sticky]");
-        assert.ok(bar?.textContent?.includes(`· ${approvalEnd(end, { now, timeZone })}`), `${timeZone} ${button}: bar says ${approvalEnd(end, { now, timeZone })}, has ${bar?.textContent}`);
+        assert.ok(bar?.textContent?.includes(length), timeZone + " " + button + ": bar says " + length);
         cleanup();
       }
       mock.timers.reset();
     }
-    // The cases the rule names, in words.
-    process.env.TZ = "UTC";
-    const now = Date.parse("2026-12-03T12:00:00Z");
-    assert.equal(approvalEnd(now + 90 * day, { now, timeZone: "UTC" }), "until 3 Mar 2027");
-    assert.equal(approvalEnd(null, { now, timeZone: "UTC" }), "until you remove it");
-    assert.equal(approvalEnd(Date.parse("2026-12-04T14:05:00Z"), { now, timeZone: "UTC" }), "until 4 Dec, 14:05");
+  } finally {
+    mock.timers.reset();
+    if (savedZone === undefined) delete process.env.TZ;
+    else process.env.TZ = savedZone;
+  }
+});
+
+test("a custom date preview uses the saved end instant in the owner's time zone", () => {
+  const savedZone = process.env.TZ;
+  try {
+    process.env.TZ = "Pacific/Auckland";
+    mock.timers.enable({ apis: ["Date"], now: Date.parse("2027-03-01T12:00:00Z") });
+    const view = pickerRegressionView(buildConsentDemoModel("one"));
+    fireEvent.click(view.getByRole("button", { name: "Select all" }));
+    fireEvent.click(view.getByRole("button", { name: "Pick a date" }));
+    fireEvent.change(view.getByLabelText("Access end date"), { target: { value: "2027-03-03" } });
+    assert.ok(view.getByText("Until 4 Mar 2027."));
+    const bar = view.container.querySelector(".rr-g-page__submit[data-sticky]");
+    assert.ok(bar?.textContent?.includes("until 4 Mar 2027"));
   } finally {
     mock.timers.reset();
     if (savedZone === undefined) delete process.env.TZ;

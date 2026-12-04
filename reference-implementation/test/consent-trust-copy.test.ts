@@ -44,7 +44,7 @@ test("an explicit operator trust list vouches for the matching client's display"
 
 for (const [client, verified] of [[domainClient, true], [operatorClient, false]] as const) {
   test(`production approval screens render ${verified ? "the verified domain" : "one unverified app warning"}`, async () => {
-    const pending = { request: { client, selection: { streams: [{ name: "records" }] }, source_binding: { id: "example", kind: "connector" } } };
+    const pending = { returnHost: "client.example", request: { client, selection: { streams: [{ name: "records" }] }, source_binding: { id: "example", kind: "connector" } } };
     const single = renderPendingGrantConsentHtml(pending as never, "request", null, "csrf", "DataConnect", ui);
     const picker = await renderHostedMcpSourceSelection("owner", {}, "csrf", "DataConnect", {
       listRegisteredConnectorIds: async () => [], listActiveBindingsForGrant: async () => [],
@@ -55,6 +55,10 @@ for (const [client, verified] of [[domainClient, true], [operatorClient, false]]
       } else {
         assert.equal(html.split(unverifiedAppWarning).length, 2);
         assert.doesNotMatch(html, /class="hosted-ui-client-trust"><bdi>[^<]*not verified/i);
+        const identity = single.match(/<section class="hosted-ui-surface hosted-ui-consent-identity">[\s\S]*?<\/section>/)?.[0];
+        assert.ok(identity, "the approval contains an app identity section");
+        assert.match(identity, /Sends you back to client\.example/);
+        assert.equal(identity.split(unverifiedAppWarning).length - 1, 1, "the identity keeps exactly one verification warning beside the return host");
       }
       assert.doesNotMatch(html, /Verified by this server/);
     }

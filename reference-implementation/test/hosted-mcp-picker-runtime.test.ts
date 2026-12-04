@@ -307,7 +307,7 @@ test("only the confirmed native decision can issue, once, with scripts disabled"
     const url = `${asUrl}/oauth/authorize/mcp-package`;
     const { form } = p;
     const window = p.dom.window as MinimalWindow;
-    const sentence = mustExist(form.querySelector("[data-hosted-approval-duration]"), "a place for the end date");
+    const sentence = mustExist(form.querySelector("[data-hosted-approval-duration]"), "a place for the selected length");
     assert.equal(sentence.hidden && sentence.textContent === "", true, "without script the radio states the length; no server date");
     assert.equal(form.querySelector("[data-hosted-mcp-picker-error]")?.hidden, true);
     const formBody = (dom: MinimalWindow, element: MinimalElement) => new URLSearchParams(Array.from(new dom.FormData(element)));
@@ -410,6 +410,32 @@ test("with scripts on, each of the four lengths is covered by the page's digest 
     }
   }
   assert.equal(digests.size, 4, "each length gives a different digest");
+});
+
+test("the bar and duration sentence keep fixed choices relative until grant issuance", async () => {
+  const p = await openPickerDom();
+  try {
+    const source = mustExist(p.sources()[0], "source");
+    const sourceBox = mustExist(p.sourceBoxIn(source), "source checkbox");
+    sourceBox.checked = true;
+    p.fire(sourceBox, "change");
+    const summary = mustExist(p.form.querySelector("[data-hosted-mcp-picker-selection-note]"), "selection summary");
+    const sentence = mustExist(p.form.querySelector("[data-hosted-approval-duration]"), "duration sentence");
+    for (const [choice, length, expectedSentence] of [
+      ["24h", "for 24 hours", "For 24 hours."],
+      ["90d", "for 90 days", "For 90 days."],
+      ["1y", "for 1 year", "For 1 year."],
+      ["never", "until you remove it", "Until you remove it."],
+    ] as const) {
+      const radio = mustExist(p.form.querySelector('input[name="grant_duration"][value="' + choice + '"]'), choice + " radio");
+      radio.checked = true;
+      p.fire(radio, "change");
+      assert.equal(sentence.textContent, expectedSentence, choice + " duration sentence");
+      assert.ok(summary.textContent?.endsWith(length), choice + " summary says the selected length");
+    }
+  } finally {
+    await p.close();
+  }
 });
 
 test("a challenge on the two-step path cannot be approved with a digest the client computed itself", async () => {

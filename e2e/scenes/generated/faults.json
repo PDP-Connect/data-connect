@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-02T06:01:26.901Z",
+  "generatedAt": "2026-12-04T05:28:38.000Z",
   "inventory": [
     {
       "pages": [
@@ -576,6 +576,7 @@
         "/consent?request_uri={request:r}",
         "/consent?request_uri={request:reviewed}",
         "/apps/approvals/{approval:reviewed}",
+        "/apps/approvals/{approval:reviewed}?approval_error=1",
         "/apps/approvals/{approval:reviewed}?technical=1",
         "/apps/approvals/{approval:reviewed}?confirm=1",
         "/oauth/authorize?{picker:p}",
@@ -828,10 +829,18 @@
         "/sources",
         "/apps",
         "/activity",
+        "/syncs",
         "/apps/{grant:app-0}",
         "/explore"
       ],
       "scene": "large-account"
+    },
+    {
+      "pages": [
+        "/apps/approvals/{approval:pics}",
+        "/chat"
+      ],
+      "scene": "large-account-request"
     },
     {
       "pages": [
