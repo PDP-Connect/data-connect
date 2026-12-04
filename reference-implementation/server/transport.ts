@@ -1098,6 +1098,7 @@ export function createApp({
   let formbodyRegistered = false;
   const routeProfile =
     process.env.NODE_TEST_CONTEXT !== undefined &&
+    process.env.PDPP_TEST_TIMING === "1" &&
     process.env.PDPP_TEST_STARTUP_PHASES === "1" &&
     __startupProfileNameForTest !== undefined
       ? {

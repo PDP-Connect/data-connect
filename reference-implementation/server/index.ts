@@ -8471,13 +8471,12 @@ function buildRsApp(opts: ServerOpts = {}) {
 
 // ─── Main ────────────────────────────────────────────────────────────────────
 
-let startupProfileEmittedForTestProcess = false;
-
 function testStartupPhaseProfilingEnabled(): boolean {
-  // The CI workflow sets this only on shard zero. The test runner removes the
-  // shard selector from child processes, so this explicit opt-in is the gate.
+  // Both flags are test-only: PDPP_TEST_TIMING opts into diagnostics, while
+  // PDPP_TEST_STARTUP_PHASES limits the extra samples to a selected shard.
   return (
     process.env.NODE_TEST_CONTEXT !== undefined &&
+    process.env.PDPP_TEST_TIMING === "1" &&
     process.env.PDPP_TEST_STARTUP_PHASES === "1"
   );
 }
@@ -8487,8 +8486,7 @@ export async function startServer(
   opts: ServerOpts = {},
   dependencies: { connectorRegistry?: ConnectorRegistryDependencies } = {}
 ) {
-  const startupProfileEnabled = testStartupPhaseProfilingEnabled() && !startupProfileEmittedForTestProcess;
-  if (startupProfileEnabled) startupProfileEmittedForTestProcess = true;
+  const startupProfileEnabled = testStartupPhaseProfilingEnabled();
   const startupProfileStartedAt = startupProfileEnabled ? performance.now() : 0;
   let startupProfilePhaseStartedAt = startupProfileStartedAt;
   const startupProfilePhases: Record<string, number> = {};

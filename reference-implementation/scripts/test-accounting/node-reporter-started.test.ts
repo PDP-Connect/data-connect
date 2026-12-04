@@ -17,7 +17,7 @@ async function collect(events: { data?: Record<string, unknown>; type: string }[
   return lines;
 }
 
-test("a running test is announced by name, and test output is never emitted", async () => {
+test("a running test is announced by name, and arbitrary test output stays hidden", async () => {
   const lines = await collect([
     { data: { name: "hangs" }, type: "test:dequeue" },
     { data: { message: "Authorization: Bearer SYNTHETIC-SECRET\n" }, type: "test:stderr" },
@@ -38,6 +38,45 @@ for (const type of ["test:stdout", "test:stderr", "test:diagnostic"]) {
     assert.equal(PROGRESS_EVENT_LINE, 'PDPP_TEST_ACCOUNTING_EVENT {"type":"test:progress"}');
   });
 }
+
+test("startup profile lines pass through only with timing enabled and keep other output hidden", async () => {
+  const phaseLine = `PDPP_TEST_STARTUP_PHASES ${JSON.stringify({
+    file: "test/example.test.ts",
+    phases: { as_route_registration: 4.2 },
+    ports: { as: 1234, rs: 1235 },
+    profile: "memory-default",
+    totalMs: 12.5,
+  })}\n`;
+  const routeLine = `PDPP_TEST_ROUTE_REGISTRATION ${JSON.stringify({
+    app: "as",
+    fastifyRouteMs: 1,
+    registrationMs: 2,
+    routeCount: 3,
+    setupMs: 1,
+  })}\n`;
+  const unexpectedLine = `PDPP_TEST_STARTUP_PHASES ${JSON.stringify({ file: "test/example.test.ts", password: "private" })}\n`;
+  const previousTiming = process.env.PDPP_TEST_TIMING;
+  try {
+    delete process.env.PDPP_TEST_TIMING;
+    const hidden = await collect([{ data: { message: phaseLine }, type: "test:stdout" }]);
+    assert.equal(hidden.some((line) => line.includes("PDPP_TEST_STARTUP_PHASES")), false);
+
+    process.env.PDPP_TEST_TIMING = "1";
+    const lines = await collect([
+      { data: { message: "private test output\n" }, type: "test:stdout" },
+      { data: { message: phaseLine.slice(0, 24) }, type: "test:stdout" },
+      { data: { message: phaseLine.slice(24) + routeLine + unexpectedLine }, type: "test:stdout" },
+    ]);
+    assert.deepEqual(
+      lines.filter((line) => line.startsWith("PDPP_TEST_STARTUP_PHASES ") || line.startsWith("PDPP_TEST_ROUTE_REGISTRATION ")),
+      [phaseLine, routeLine]
+    );
+    assert.equal(lines.some((line) => line.includes("private test output") || line.includes("\"password\"")), false);
+  } finally {
+    if (previousTiming === undefined) delete process.env.PDPP_TEST_TIMING;
+    else process.env.PDPP_TEST_TIMING = previousTiming;
+  }
+});
 
 test("a file that exits on its own prints no progress or running events", () => {
   const output = [

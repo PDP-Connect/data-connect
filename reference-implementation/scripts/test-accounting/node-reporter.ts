@@ -22,6 +22,7 @@ interface ReporterEvent {
 }
 
 const MAX_FAILURE_FIELD_LENGTH = 2000;
+const MAX_STARTUP_PROFILE_OUTPUT_BUFFER_LENGTH = 4096;
 // At most one progress event per this many milliseconds of test output.
 const PROGRESS_INTERVAL_MS = 1000;
 const MAX_FAILURE_DIAGNOSTIC_LENGTH = 4000;
@@ -605,6 +606,56 @@ function failureDetails(error: ReporterError | undefined, diagnosticTail: string
   return Object.keys(present).length > 0 ? present : undefined;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function hasExactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
+  const actual = Object.keys(value).sort();
+  const expected = [...keys].sort();
+  return actual.length === expected.length && actual.every((key, index) => key === expected[index]);
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+/** Only structured startup samples may cross the passing-test output boundary. */
+function isStartupProfileLine(line: string): boolean {
+  const match = /^(PDPP_TEST_STARTUP_PHASES|PDPP_TEST_ROUTE_REGISTRATION) (\{.*\})$/.exec(line);
+  if (!match) return false;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(match[2] ?? "");
+  } catch {
+    return false;
+  }
+  if (!isRecord(parsed)) return false;
+  if (match[1] === "PDPP_TEST_ROUTE_REGISTRATION") {
+    return (
+      hasExactKeys(parsed, ["app", "fastifyRouteMs", "registrationMs", "routeCount", "setupMs"]) &&
+      (parsed.app === "as" || parsed.app === "rs") &&
+      isFiniteNumber(parsed.fastifyRouteMs) &&
+      isFiniteNumber(parsed.registrationMs) &&
+      Number.isSafeInteger(parsed.routeCount) &&
+      isFiniteNumber(parsed.setupMs)
+    );
+  }
+  if (!hasExactKeys(parsed, ["file", "phases", "ports", "profile", "totalMs"])) return false;
+  if (!(parsed.file === null || typeof parsed.file === "string") || typeof parsed.profile !== "string") return false;
+  if (!isFiniteNumber(parsed.totalMs) || !isRecord(parsed.ports) || !hasExactKeys(parsed.ports, ["as", "rs"])) {
+    return false;
+  }
+  if (
+    !Number.isSafeInteger(parsed.ports.as) ||
+    !Number.isSafeInteger(parsed.ports.rs) ||
+    !isRecord(parsed.phases)
+  ) {
+    return false;
+  }
+  return Object.values(parsed.phases).every(isFiniteNumber);
+}
+
 // Node's reporter stream is the runner's structured API. Terminal events are
 // accounting evidence; all lifecycle events are presentation noise. A failure
 // retains bounded, redacted runner diagnostics so a failing CI job explains
@@ -613,17 +664,33 @@ function failureDetails(error: ReporterError | undefined, diagnosticTail: string
 export default async function* accountingReporter(source: AsyncIterable<ReporterEvent>): AsyncGenerator<string> {
   const diagnostic = new DiagnosticBuffer();
   let lastProgressAt = Number.NEGATIVE_INFINITY;
+  let startupProfileOutputBuffer = "";
   for await (const event of source) {
     const data = event.data ?? {};
     const details = data.details ?? {};
     if (event.type === "test:stdout" || event.type === "test:stderr" || event.type === "test:diagnostic") {
-      // The test's output is never emitted, but it proves the file is alive:
+      // Arbitrary test output stays hidden but proves the file is alive:
       // without a sign of it, the runner's idle watchdog would kill a healthy
-      // test that only logs. The sign carries no content.
+      // test that only logs. Only schema-checked startup timing records cross
+      // this boundary below.
       const now = Date.now();
       if (now - lastProgressAt >= PROGRESS_INTERVAL_MS) {
         lastProgressAt = now;
         yield `${PROGRESS_EVENT_LINE}\n`;
+      }
+      if (
+        event.type === "test:stdout" &&
+        process.env.PDPP_TEST_TIMING === "1" &&
+        typeof data.message === "string"
+      ) {
+        const lines = `${startupProfileOutputBuffer}${data.message}`.split(/\r?\n/);
+        startupProfileOutputBuffer = lines.pop() ?? "";
+        if (startupProfileOutputBuffer.length > MAX_STARTUP_PROFILE_OUTPUT_BUFFER_LENGTH) {
+          startupProfileOutputBuffer = "";
+        }
+        for (const line of lines) {
+          if (isStartupProfileLine(line)) yield `${line}\n`;
+        }
       }
     }
     if (event.type === "test:stderr" || event.type === "test:diagnostic") {
