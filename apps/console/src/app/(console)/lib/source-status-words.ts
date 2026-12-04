@@ -743,7 +743,7 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
 }
 
 /** Shared by Home’s count and rows, Data sources, and the source’s own page. */
-function sourceNeedsYou(status: MatchedStatus): boolean {
+function sourceNeedsYou(status: Pick<MatchedStatus, "needsOwner" | "action">): boolean {
   return status.needsOwner ?? actionIsRequired(status.action);
 }
 
@@ -766,8 +766,8 @@ export function sourceAnswer(source: RefConnectorSummary, options: SourceStatusO
   // The one place that decides whether a row may speak for the whole run: not when the newest sync finished. The row says
   // whether it does (`saysSyncStopped`) before any wording is chosen, so a new branch or new words cannot get past this.
   const matched = newestSyncFinished(source) && matchedStatus.stop ? { ...matchedStatus, stop: undefined, words: finishedSyncWords(source, options), sentence: { text: finishedSyncWords(source, options), slot: null } } : matchedStatus;
-  const { needsOwner: _needsOwner, stop, ...rest } = matched;
-  const answer = { ...rest, needsYou: sourceNeedsYou(matched) };
+  const { needsOwner, stop, ...rest } = matched;
+  const answer = { ...rest, needsYou: sourceNeedsYou({ needsOwner, action: rest.action }) };
   if (!cutOffByClose(source) || stop !== "unexplained") return answer;
   // The cause is known. Name the step only when the page offers it: a sync button, or a file import for a manual source.
   const text = cutOffWords(Boolean(answer.action), source.source_kind === "manual");
