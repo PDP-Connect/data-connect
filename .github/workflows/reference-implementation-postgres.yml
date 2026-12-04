@@ -3,12 +3,22 @@ name: reference-implementation postgres
 # The RI suite against real PostgreSQL. The required PR gate
 # (reference-implementation.yml) runs only the memory-default profile, so this
 # is the one CI lane that exercises the PostgreSQL storage paths, pgvector, and
-# the pg_dump/psql backup tests. It is a scheduled backstop rather than a
-# per-PR check because it takes far longer than the PR gate. It also runs on
-# every PR into a design/set1-on-integration-* branch (a PostgreSQL-only break
+# the pg_dump/psql backup tests. The full suite is a scheduled backstop rather
+# than a per-PR check because it takes far longer than the PR gate. It also runs
+# on every PR into a design/set1-on-integration-* branch (a PostgreSQL-only break
 # is caught on the PR) and on PRs that change the lane itself. It is not a
 # required check. A run fails if any test skipped because the PostgreSQL
 # address was missing or rejected (scripts/ci/postgres-skip-gate.sh).
+#
+# Every PR into feat/people or a feat/people-* branch, and every PR that touches
+# People code (owner auth, invite and People routes and stores, the
+# people-*.test.ts files, their helpers and fixtures) or the reference server or
+# shared library code (reference-implementation/server/** and lib/**), runs the
+# people-*.test.ts files against PostgreSQL. The PR gate runs them on SQLite
+# alone, so this step is the only per-PR PostgreSQL check for invite redemption
+# races and expiry, and for the route-by-route access replay
+# (test/people-access-replay.test.ts). The `gate` job decides which of the two
+# runs, and whether the lane runs at all.
 #
 # `npm run test:postgres` starts a disposable cluster through test-sandbox
 # (scripts/test-sandbox/README.md). The hosted runner has no bubblewrap
@@ -42,19 +52,24 @@ permissions:
   contents: read
 
 jobs:
-  # Schedule and manual runs always run the lane. A PR runs it when its base is
-  # a design/set1-on-integration-* branch, or when it changes the lane's files.
+  # Decides what this run tests. Scheduled and manual runs, PRs into a
+  # design/set1-on-integration-* branch, and PRs that change the lane itself run
+  # the full suite. Otherwise `people` is set for a PR into feat/people or
+  # feat/people-*, or one that changes People code or the reference server or lib
+  # code. Any other PR skips the lane (`run` is false).
   gate:
     name: decide whether the postgres lane runs
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       run: ${{ steps.decide.outputs.run }}
+      full: ${{ steps.decide.outputs.full }}
+      people: ${{ steps.decide.outputs.people }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 2
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Decide
@@ -62,18 +77,52 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          run=false
-          if [[ "${EVENT}" != "pull_request" || "${BASE_REF}" == design/set1-on-integration-* ]]; then
-            run=true
-          else
-            changes="$(git diff --name-only HEAD^1 HEAD)"
-            if grep -qE '^(\.github/workflows/reference-implementation-postgres\.yml|reference-implementation/scripts/test-postgres-private\.sh|reference-implementation/scripts/test-sandboxed\.sh|scripts/test-sandbox/|scripts/ci/postgres-skip-gate)' <<<"$changes"; then
-              run=true
-            fi
+          if [[ "${EVENT}" != "pull_request" ]]; then
+            {
+              echo "run=true"
+              echo "full=true"
+              echo "people=false"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
           fi
-          echo "run=${run}" >> "$GITHUB_OUTPUT"
+          full=false
+          people=false
+          if [[ "${BASE_REF}" == design/set1-on-integration-* ]]; then full=true; fi
+          # Every People PR runs the People files, whatever else it changes.
+          case "${BASE_REF}" in
+            feat/people|feat/people-*) people=true ;;
+          esac
+          git diff --name-only "${BASE_SHA}...${HEAD_SHA}" > "$RUNNER_TEMP/changed-files.txt"
+          while IFS= read -r path; do
+            case "$path" in
+              .github/workflows/reference-implementation-postgres.yml|\
+              reference-implementation/scripts/test-postgres-private.sh|\
+              reference-implementation/scripts/test-sandboxed.sh|\
+              scripts/test-sandbox/*|\
+              scripts/ci/postgres-skip-gate*)
+                full=true
+                ;;
+              reference-implementation/server/*|\
+              reference-implementation/lib/*|\
+              reference-implementation/test/people-*.test.ts|\
+              reference-implementation/test/helpers/people/*|\
+              reference-implementation/test/fixtures/people/*)
+                people=true
+                ;;
+            esac
+          done < "$RUNNER_TEMP/changed-files.txt"
+          run=false
+          if [[ "${full}" == "true" || "${people}" == "true" ]]; then run=true; fi
+          {
+            echo "run=${run}"
+            echo "full=${full}"
+            echo "people=${people}"
+          } >> "$GITHUB_OUTPUT"
+          echo "run=${run} full=${full} people=${people} base=${BASE_REF}"
 
   test-postgres:
     name: test reference implementation (postgres)
@@ -135,6 +184,7 @@ jobs:
         run: npm --prefix apps/console run build
 
       - name: Test reference implementation (postgres)
+        if: needs.gate.outputs.full == 'true'
         env:
           PDPP_OWNER_PASSWORD: reference-implementation-ci
           TEST_SANDBOX_PG_UNSAFE_HOST: "1"
@@ -146,6 +196,23 @@ jobs:
           set -euo pipefail
           rm -f "${RUNNER_TEMP}/postgres-lane.success"
           npm --prefix reference-implementation run test:postgres 2>&1 | tee "${RUNNER_TEMP}/postgres-lane.log"
+          printf '%s\n' success > "${RUNNER_TEMP}/postgres-lane.success"
+
+      # Only when the full suite above is skipped. Runs every people-*.test.ts
+      # file against PostgreSQL through the same runner and cluster.
+      - name: Test People files (postgres)
+        if: needs.gate.outputs.full != 'true' && needs.gate.outputs.people == 'true'
+        env:
+          PDPP_OWNER_PASSWORD: reference-implementation-ci
+          TEST_SANDBOX_PG_UNSAFE_HOST: "1"
+          PDPP_TEST_FILE_TIMEOUT_MS: "300000"
+        run: |
+          set -euo pipefail
+          rm -f "${RUNNER_TEMP}/postgres-lane.success"
+          find reference-implementation/test -maxdepth 1 -name 'people-*.test.ts' -printf 'test/%f\n' | sort > "$RUNNER_TEMP/people-postgres-files.txt"
+          test -s "$RUNNER_TEMP/people-postgres-files.txt"
+          cat "$RUNNER_TEMP/people-postgres-files.txt"
+          npm --prefix reference-implementation run test:postgres -- --files-from "$RUNNER_TEMP/people-postgres-files.txt" 2>&1 | tee "${RUNNER_TEMP}/postgres-lane.log"
           printf '%s\n' success > "${RUNNER_TEMP}/postgres-lane.success"
 
       # Runs even when the tests failed, so the skip table is always in the

@@ -37,7 +37,7 @@ test("each guard file still holds every check the snapshot lists", () => {
 	}
 });
 
-test("a person's own sign-in routes stay class person with evidence or an explicit untested claim", () => {
+test("a person's own sign-in routes stay class person with evidence or an explicit cannot_drive reason", () => {
 	const manifest = JSON.parse(
 		readFileSync(join(root, "test/fixtures/people/access-manifest.json"), "utf8"),
 	) as { entries: Record<string, { class?: string; evidence?: string; reason?: string; note?: string; result?: string }> };
@@ -48,8 +48,8 @@ test("a person's own sign-in routes stay class person with evidence or an explic
 		const cited = `${entry.reason ?? ""} ${entry.note ?? ""}`;
 		assert.ok(
 			cited.includes("people-own-sign-in.test.ts") || entry.evidence === "replayed" ||
-				(entry.result === "claimed_not_tested" && !!entry.reason?.trim()),
-			`${key} must cite its two-person test, be replayed, or explain its untested claim`,
+				(entry.result === "cannot_drive" && !!entry.reason?.trim()),
+			`${key} must cite its two-person test, be replayed, or explain why it cannot be driven`,
 		);
 	}
 });
