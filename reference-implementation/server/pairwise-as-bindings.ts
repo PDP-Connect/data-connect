@@ -60,7 +60,11 @@ type ResolvedGrant = PairwiseGrant & {
 };
 
 export interface PairwiseBindingProducer {
-  /** Add `pdpp_instance_bindings` to an active client or owner introspection response. */
+  /**
+   * Add `pdpp_instance_bindings` to an active client or owner introspection response. It never fails the
+   * introspection: when the bindings cannot be built, for any reason, the answer comes back as it was given and
+   * `onAttachError` is told. The resource side reads absent bindings as `grant_invalid`.
+   */
   attach(info: IntrospectionInfo): Promise<IntrospectionInfo>;
   /** Record the instance authority every existing instance needs, once per boot. */
   backfill(): Promise<void>;
@@ -69,10 +73,12 @@ export interface PairwiseBindingProducer {
 export interface PairwiseBindingProducerOptions {
   /**
    * Told when the boot backfill cannot record one instance's authority; the backfill goes on with the rest. The
-   * instance is not lost: a client introspection records its authority again when a grant names it, and until then
-   * the missing mapping is a missing binding (the RS answers 403 grant_invalid).
+   * instance is not lost: once `attach` is wired into token checks, a client check records its authority again when
+   * a grant names it, and until then the missing mapping is a missing binding (the RS answers 403 grant_invalid).
    */
   onBackfillError?: (instance: PairwiseBindingInstance, error: unknown) => void;
+  /** Told when `attach` could not build the bindings and returned the answer unchanged. */
+  onAttachError?: (info: IntrospectionInfo, error: unknown) => void;
 }
 
 export function createPairwiseBindingProducer(
@@ -87,7 +93,9 @@ export function createPairwiseBindingProducer(
    *
    * An authority already recorded for that exact version is kept, not rewritten: it may carry accepted legacy
    * source aliases this code does not know, and recording the same version again with none would conflict with
-   * them. It is only checked to name the source the instance declares; a different source is a conflict.
+   * them. It is only checked to name the source the instance declares; a different source is a conflict. If a
+   * writer that knows the aliases lands between the read and the write here, its authority is accepted on the
+   * same terms: any aliases, the declared source.
    */
   async function recordAuthority(
     instance: PairwiseBindingInstance,
@@ -109,16 +117,30 @@ export function createPairwiseBindingProducer(
       }
       return;
     }
-    await recordPairwiseAsInstanceAuthority({
-      canonicalSourceId: declared.sourceId,
-      declarationVersion,
-      internalInstanceId: instance.connectorInstanceId,
-      subjectId: instance.ownerSubjectId,
-    });
+    try {
+      await recordPairwiseAsInstanceAuthority({
+        canonicalSourceId: declared.sourceId,
+        declarationVersion,
+        internalInstanceId: instance.connectorInstanceId,
+        subjectId: instance.ownerSubjectId,
+      });
+    } catch (error) {
+      if (!(error instanceof PairwiseIdentityContextError)) {
+        throw error;
+      }
+      const winner = await readPairwiseAsInstanceAuthority(
+        instance.connectorInstanceId,
+        instance.ownerSubjectId,
+        declarationVersion
+      );
+      if (winner?.canonicalSourceId !== declared.sourceId) {
+        throw error;
+      }
+    }
   }
 
   /**
-   * TRANSITION REPAIR, on the introspection request path. The boot backfill records authority for the instances
+   * TRANSITION REPAIR, on the introspection request path once `attach` is wired into token checks. The boot backfill records authority for the instances
    * that exist at start-up. An instance created after boot has no authority row until something records one, and
    * nothing at creation does yet, so each client introspection records the authority of the instances its grant
    * names (idempotent, and only for an instance of the token's own subject).
@@ -208,10 +230,9 @@ export function createPairwiseBindingProducer(
           return { ...info, pdpp_instance_bindings: await ownerBindings(info) };
         }
       } catch (error) {
-        // An unprovable mapping is a missing binding: the RS answers 403 grant_invalid.
-        if (!(error instanceof PairwiseIdentityContextError)) {
-          throw error;
-        }
+        // An unprovable mapping, or a storage error while proving it, is a missing binding: the RS answers 403
+        // grant_invalid, and the introspection itself is not made to fail.
+        options.onAttachError?.(info, error);
       }
       return info;
     },

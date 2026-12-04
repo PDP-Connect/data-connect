@@ -642,7 +642,7 @@ import {
   semanticIndexBackfillForManifest,
   supportsDeviceSemanticAttemptDeadline,
 } from "./search-semantic.ts";
-import { createPairwiseBindingProducer, type PairwiseBindingProducer } from "./pairwise-as-bindings.ts";
+import { createPairwiseBindingProducer } from "./pairwise-as-bindings.ts";
 import { PairwiseAsIdentityContextSlot, startPairwiseAfterListen } from "./pairwise-as-context.ts";
 import { readPairwiseDeploymentIssuer } from "./pairwise-identity.ts";
 import { requireSourceDeclaration } from "./source-declaration.ts";
@@ -1035,7 +1035,6 @@ interface ServerOpts {
   polyfillManifestsDir?: string;
   reconcilePolyfillManifests?: boolean;
   reconcilePolyfillManifestsImpl?: typeof reconcilePolyfillManifests;
-  pairwiseBindingProducer?: PairwiseBindingProducer | null;
   recoveryOnly?: boolean;
   referenceBaseUrl?: string | null;
   referenceMode?: string | null;
@@ -5315,13 +5314,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
   mountAsIntrospect(app, {
     authenticateCaller: (authorization) =>
       authenticateIntrospectionCaller(authorization, introspectionCallerCredentials),
-    // The spec's carrier for per-app instance handles is this response: the RS enforces only from it.
-    introspect: async (token) => {
-      const info = await introspect(token, tokenIntrospectionOptions);
-      return projectSourceIntrospectionWireContext(
-        opts.pairwiseBindingProducer ? await opts.pairwiseBindingProducer.attach(info) : info
-      );
-    },
+    introspect: async (token) =>
+      projectSourceIntrospectionWireContext(await introspect(token, tokenIntrospectionOptions)),
     pdppError,
     resolveAudience: () => {
       const trustedBase = trustedResourceBase();
@@ -9319,7 +9313,6 @@ export async function startServer(
   });
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.serviceAndRegistrySetup);
   const asApp = buildAsApp({
-    pairwiseBindingProducer,
     acceptedCollectorProtocolVersions: opts.acceptedCollectorProtocolVersions,
     acceptedProviderNativeRevision: opts.acceptedProviderNativeRevision,
     agentConnectTtlMs: opts.agentConnectTtlMs,
@@ -9410,16 +9403,21 @@ export async function startServer(
   const asPort = (asServer.address() as import("net").AddressInfo).port;
   // The pairwise issuer namespaces every per-app handle, so it must not drift between boots. An explicitly
   // configured issuer wins; an unconfigured deployment (an ephemeral localhost port) keeps the one it first recorded.
-  await startPairwiseAfterListen({
-    backfill: () => pairwiseBindingProducer.backfill(),
-    closeListener: () => new Promise<void>((resolve) => asServer.close(() => resolve())),
-    context: pairwiseIdentity,
-    resolveIssuer: async () =>
-      configuredAsIssuer ||
-      (await readPairwiseDeploymentIssuer()) ||
-      configuredAsPublicUrl ||
-      `http://localhost:${asPort}`,
-  });
+  // This only prepares identity state: no token check or read uses it yet, so a failure here is logged and the AS
+  // keeps serving exactly as before.
+  try {
+    await startPairwiseAfterListen({
+      backfill: () => pairwiseBindingProducer.backfill(),
+      context: pairwiseIdentity,
+      resolveIssuer: async () =>
+        configuredAsIssuer ||
+        (await readPairwiseDeploymentIssuer()) ||
+        configuredAsPublicUrl ||
+        `http://localhost:${asPort}`,
+    });
+  } catch (err) {
+    logger.error?.({ err }, "pairwise identity: preparation failed; token checks and reads are unaffected");
+  }
   const bindUrlHost = bindHost.includes(":") && !bindHost.startsWith("[") ? `[${bindHost}]` : bindHost;
   const selfCallUrlHost = selfCallUrlHostForBindHost(bindHost);
   asPublicUrl ||= defaultAsPublicUrl(bindHost, asPort);

@@ -3,6 +3,8 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { closeDb, initDb } from "../server/db.ts";
+import { readPairwiseAsInstanceAuthority, recordPairwiseAsInstanceAuthority } from "../server/pairwise-as-context.ts";
 import {
   createPairwiseBindingProducer,
   type PairwiseBindingInstance,
@@ -68,3 +70,72 @@ test("before the identity context is ready, an introspection gets no bindings an
   const owner = await producer.attach({ active: true, pdpp_token_kind: "owner", subject_id: "owner-a" });
   assert.equal("pdpp_instance_bindings" in owner, false);
 });
+
+function infoFor(instanceId: string) {
+  return {
+    active: true,
+    client_id: "client-a",
+    grant: { source: { id: "source-a" }, source_declaration: { version: "v1" }, streams: [{ instance_ids: [instanceId], name: "items" }] },
+    pdpp_token_kind: "client",
+    subject_id: "owner-a",
+  };
+}
+
+test("a storage error while building bindings returns the answer unchanged and is handed on", async () => {
+  const failures: unknown[] = [];
+  const { sources: s } = sources({ getInstance: async () => { throw new Error("database is busy"); } });
+  const { PairwiseAsIdentityContextSlot } = await import("../server/pairwise-as-context.ts");
+  const context = new PairwiseAsIdentityContextSlot();
+  context.ensureClientSector = async () => undefined;
+  const producer = createPairwiseBindingProducer({ ...s, context }, { onAttachError: (_info, error) => void failures.push(error) });
+  const info = infoFor("cin_a");
+  assert.equal(await producer.attach(info), info, "the very answer given, not a copy with a new member");
+  assert.equal(failures.length, 1);
+  assert.match((failures[0] as Error).message, /database is busy/);
+});
+
+async function withAuthorityDb(run: () => Promise<void>) {
+  initDb(":memory:");
+  try {
+    await run();
+  } finally {
+    closeDb();
+  }
+}
+
+test("a retained authority that names the declared source is kept whatever aliases it carries", () =>
+  withAuthorityDb(async () => {
+    await recordPairwiseAsInstanceAuthority({
+      acceptedLegacySourceAliases: ["legacy-source"],
+      canonicalSourceId: "source-a",
+      declarationVersion: "v1",
+      internalInstanceId: "cin_a",
+      subjectId: "owner-a",
+    });
+    const failures: string[] = [];
+    const { sources: s } = sources({
+      declaredSource: async () => ({ declarationVersion: "v1", sourceId: "source-a" }),
+      listAllInstances: async () => [instance("a")],
+    });
+    await createPairwiseBindingProducer(s, { onBackfillError: (_i, e) => void failures.push((e as Error).message) }).backfill();
+    assert.deepEqual(failures, []);
+    const kept = await readPairwiseAsInstanceAuthority("cin_a", "owner-a", "v1");
+    assert.deepEqual(kept?.acceptedLegacySourceAliases, ["legacy-source"]);
+  }));
+
+test("a retained authority that names a different source is a conflict", () =>
+  withAuthorityDb(async () => {
+    await recordPairwiseAsInstanceAuthority({
+      canonicalSourceId: "source-other",
+      declarationVersion: "v1",
+      internalInstanceId: "cin_a",
+      subjectId: "owner-a",
+    });
+    const failures: string[] = [];
+    const { sources: s } = sources({
+      declaredSource: async () => ({ declarationVersion: "v1", sourceId: "source-a" }),
+      listAllInstances: async () => [instance("a")],
+    });
+    await createPairwiseBindingProducer(s, { onBackfillError: (_i, e) => void failures.push((e as Error).message) }).backfill();
+    assert.equal(failures.length, 1);
+  }));
