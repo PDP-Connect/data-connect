@@ -48,7 +48,7 @@ test("setReferenceRevisionHeader writes the value under the canonical header", (
   assert.deepEqual(calls, [[PDPP_REFERENCE_REVISION_HEADER, "pdpp-reference@1.0.0+abc123"]]);
 });
 
-test("resolveReferenceRevision disables optional git locks for every invocation", {
+test("resolveReferenceRevision retries failed Git reads and caches a successful revision", {
   skip: process.platform === "win32" ? "win32: the fake git is a shell script" : false,
 }, () => {
   const directory = mkdtempSync(join(tmpdir(), "reference-revision-"));
@@ -62,6 +62,7 @@ test("resolveReferenceRevision disables optional git locks for every invocation"
     writeFileSync(join(directory, "git"), [
       "#!/bin/sh",
       'printf "%s:%s\\n" "$1" "${GIT_OPTIONAL_LOCKS-unset}" >> "${0%/*}/invocations"',
+      `if [ "$1" = "status" ] && [ ! -f "\${0%/*}/status-ok" ]; then exit 1; fi`,
       `if [ "$1" = "rev-parse" ]; then printf "%s\\n" "${sha}"; fi`,
       "",
     ].join("\n"), { mode: 0o755 });
@@ -69,10 +70,17 @@ test("resolveReferenceRevision disables optional git locks for every invocation"
     delete process.env.PDPP_REFERENCE_REVISION;
     process.env.GIT_OPTIONAL_LOCKS = "1";
 
+    const firstRevision = resolveReferenceRevision();
+    assert.ok(firstRevision.endsWith(`+${sha}`), firstRevision);
+    writeFileSync(join(directory, "status-ok"), "");
     const revision = resolveReferenceRevision();
     assert.ok(revision.endsWith(`+${sha}`), revision);
+    assert.equal(resolveReferenceRevision(), revision);
     const invocations = readFileSync(join(directory, "invocations"), "utf8").trim().split("\n");
-    assert.ok(invocations.some((line) => line.startsWith("status:")), "git status was invoked");
+    assert.deepEqual(
+      invocations.map((line) => line.split(":")[0]),
+      ["rev-parse", "status", "rev-parse", "status"]
+    );
     for (const invocation of invocations) {
       assert.equal(invocation.split(":")[1], "0", invocation);
     }

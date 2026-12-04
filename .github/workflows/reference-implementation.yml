@@ -258,7 +258,7 @@ jobs:
           PDPP_TEST_SHARD_INDEX: ${{ matrix.shard }}
           PDPP_TEST_SHARD_COUNT: "5"
           PDPP_TEST_SHARD_RECEIPT: ${{ runner.temp }}/reference-test-shard-${{ matrix.shard }}.json
-          PDPP_TEST_TIMING: ${{ matrix.shard == 0 && '1' || '0' }}
+          PDPP_TEST_TIMING: "1"
           PDPP_TEST_STARTUP_PHASES: ${{ matrix.shard == 0 && '1' || '0' }}
           PDPP_TEST_ROUTE_CPU_PROFILE: ${{ matrix.shard == 0 && '1' || '0' }}
           # The hosted runner is a disposable VM, which is the isolation

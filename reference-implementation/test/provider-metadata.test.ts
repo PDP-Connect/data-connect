@@ -11,7 +11,7 @@ import { createPdppCliCommand, getPdppCliPackageInfo } from "../vendor/cli/src/p
 import { createCimdDocument } from "../server/auth.ts";
 import { startServer } from "../server/index.ts";
 import { resolvePublicUrl, resolveSiblingPublicUrl } from "../server/metadata.ts";
-import { PDPP_REFERENCE_REVISION_HEADER } from "../server/reference-revision.ts";
+import { PDPP_REFERENCE_REVISION_HEADER, resolveReferenceRevision } from "../server/reference-revision.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 
 const TEST_DCR_INITIAL_ACCESS_TOKEN = "pdpp-reference-test-initial-access-token";
@@ -1184,6 +1184,55 @@ test("reference revision header is distinct reference metadata across AS, RS, an
     assert.equal(hostedAsset.headers.get("PDPP-Version"), null);
   } finally {
     await closeServer(server);
+  }
+});
+
+test("server reference revision options stay isolated after the default revision is cached", async () => {
+  const previousReferenceRevision = process.env.PDPP_REFERENCE_REVISION;
+  delete process.env.PDPP_REFERENCE_REVISION;
+  try {
+    resolveReferenceRevision();
+  } finally {
+    if (previousReferenceRevision === undefined) delete process.env.PDPP_REFERENCE_REVISION;
+    else process.env.PDPP_REFERENCE_REVISION = previousReferenceRevision;
+  }
+
+  const serverOne = await startServer({
+    asPort: 0,
+    dbPath: ":memory:",
+    ownerAuthPassword: "",
+    quiet: true,
+    referenceRevision: "pdpp-reference@server-one",
+    rsPort: 0,
+  });
+  try {
+    const response = await fetch(`http://localhost:${serverOne.asPort}/.well-known/oauth-authorization-server`);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get(PDPP_REFERENCE_REVISION_HEADER), "pdpp-reference@server-one");
+    const resourceResponse = await fetch(`http://localhost:${serverOne.rsPort}/.well-known/oauth-protected-resource`);
+    assert.equal(resourceResponse.status, 200);
+    assert.equal(resourceResponse.headers.get(PDPP_REFERENCE_REVISION_HEADER), "pdpp-reference@server-one");
+  } finally {
+    await closeServer(serverOne);
+  }
+
+  const serverTwo = await startServer({
+    asPort: 0,
+    dbPath: ":memory:",
+    ownerAuthPassword: "",
+    quiet: true,
+    referenceRevision: "pdpp-reference@server-two",
+    rsPort: 0,
+  });
+  try {
+    const response = await fetch(`http://localhost:${serverTwo.asPort}/.well-known/oauth-authorization-server`);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get(PDPP_REFERENCE_REVISION_HEADER), "pdpp-reference@server-two");
+    const resourceResponse = await fetch(`http://localhost:${serverTwo.rsPort}/.well-known/oauth-protected-resource`);
+    assert.equal(resourceResponse.status, 200);
+    assert.equal(resourceResponse.headers.get(PDPP_REFERENCE_REVISION_HEADER), "pdpp-reference@server-two");
+  } finally {
+    await closeServer(serverTwo);
   }
 });
 

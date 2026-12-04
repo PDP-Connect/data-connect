@@ -23,6 +23,8 @@ interface ReporterEvent {
 
 const MAX_FAILURE_FIELD_LENGTH = 2000;
 const MAX_STARTUP_PROFILE_OUTPUT_BUFFER_LENGTH = 4096;
+const STARTUP_TIMING_LINE_PATTERN =
+  /^(PDPP_TEST_SERVER_BOOT|PDPP_TEST_STARTUP_PHASES|PDPP_TEST_ROUTE_REGISTRATION) (\{.*\})$/;
 // At most one progress event per this many milliseconds of test output.
 const PROGRESS_INTERVAL_MS = 1000;
 const MAX_FAILURE_DIAGNOSTIC_LENGTH = 4000;
@@ -621,8 +623,8 @@ function isFiniteNumber(value: unknown): value is number {
 }
 
 /** Only structured startup samples may cross the passing-test output boundary. */
-function isStartupProfileLine(line: string): boolean {
-  const match = /^(PDPP_TEST_STARTUP_PHASES|PDPP_TEST_ROUTE_REGISTRATION) (\{.*\})$/.exec(line);
+function isStartupTimingLine(line: string): boolean {
+  const match = STARTUP_TIMING_LINE_PATTERN.exec(line);
   if (!match) return false;
   let parsed: unknown;
   try {
@@ -631,6 +633,13 @@ function isStartupProfileLine(line: string): boolean {
     return false;
   }
   if (!isRecord(parsed)) return false;
+  if (match[1] === "PDPP_TEST_SERVER_BOOT") {
+    return (
+      hasExactKeys(parsed, ["file", "totalMs"]) &&
+      (parsed.file === null || typeof parsed.file === "string") &&
+      isFiniteNumber(parsed.totalMs)
+    );
+  }
   if (match[1] === "PDPP_TEST_ROUTE_REGISTRATION") {
     return (
       hasExactKeys(parsed, ["app", "fastifyRouteMs", "registrationMs", "routeCount", "setupMs"]) &&
@@ -689,7 +698,7 @@ export default async function* accountingReporter(source: AsyncIterable<Reporter
           startupProfileOutputBuffer = "";
         }
         for (const line of lines) {
-          if (isStartupProfileLine(line)) yield `${line}\n`;
+          if (isStartupTimingLine(line)) yield `${line}\n`;
         }
       }
     }

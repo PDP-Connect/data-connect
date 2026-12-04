@@ -8471,14 +8471,14 @@ function buildRsApp(opts: ServerOpts = {}) {
 
 // ─── Main ────────────────────────────────────────────────────────────────────
 
-function testStartupPhaseProfilingEnabled(): boolean {
-  // Both flags are test-only: PDPP_TEST_TIMING opts into diagnostics, while
-  // PDPP_TEST_STARTUP_PHASES limits the extra samples to a selected shard.
-  return (
-    process.env.NODE_TEST_CONTEXT !== undefined &&
-    process.env.PDPP_TEST_TIMING === "1" &&
-    process.env.PDPP_TEST_STARTUP_PHASES === "1"
-  );
+function testStartupTimingEnabled(): boolean {
+  return process.env.NODE_TEST_CONTEXT !== undefined && process.env.PDPP_TEST_TIMING === "1";
+}
+
+function testStartupPhaseProfilingEnabled(timingEnabled: boolean): boolean {
+  // PDPP_TEST_TIMING opts into diagnostics; the phase flag limits extra
+  // sampling to a selected shard.
+  return timingEnabled && process.env.PDPP_TEST_STARTUP_PHASES === "1";
 }
 
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
@@ -8486,9 +8486,10 @@ export async function startServer(
   opts: ServerOpts = {},
   dependencies: { connectorRegistry?: ConnectorRegistryDependencies } = {}
 ) {
-  const startupProfileEnabled = testStartupPhaseProfilingEnabled();
-  const startupProfileStartedAt = startupProfileEnabled ? performance.now() : 0;
-  let startupProfilePhaseStartedAt = startupProfileStartedAt;
+  const startupTimingEnabled = testStartupTimingEnabled();
+  const startupTimingStartedAt = startupTimingEnabled ? performance.now() : 0;
+  const startupProfileEnabled = testStartupPhaseProfilingEnabled(startupTimingEnabled);
+  let startupProfilePhaseStartedAt = startupTimingStartedAt;
   const startupProfilePhases: Record<string, number> = {};
   const markStartupProfilePhase = (name: string): void => {
     if (!startupProfileEnabled) return;
@@ -9860,13 +9861,27 @@ export async function startServer(
         }
       })();
   markStartupProfilePhase("post_listener_startup");
+  const startupTotalMs = startupTimingEnabled
+    ? Number((performance.now() - startupTimingStartedAt).toFixed(3))
+    : 0;
+  if (startupTimingEnabled) {
+    const event = {
+      file: process.argv[1] ? path.relative(process.cwd(), process.argv[1]) : null,
+      totalMs: startupTotalMs,
+    };
+    try {
+      process.stdout.write(`PDPP_TEST_SERVER_BOOT ${JSON.stringify(event)}\n`);
+    } catch {
+      // Diagnostic output must not change server startup behavior.
+    }
+  }
   if (startupProfileEnabled) {
     const event = {
       file: process.argv[1] ? path.relative(process.cwd(), process.argv[1]) : null,
       phases: startupProfilePhases,
       ports: { as: asPort, rs: rsPort },
       profile: process.env.PDPP_TEST_PROFILE ?? "unknown",
-      totalMs: Number((performance.now() - startupProfileStartedAt).toFixed(3)),
+      totalMs: startupTotalMs,
     };
     try {
       process.stdout.write(`PDPP_TEST_STARTUP_PHASES ${JSON.stringify(event)}\n`);

@@ -21,7 +21,11 @@ function readPackageVersion(): string {
   }
 }
 
-function gitOutput(args: string[]): string {
+// Git describes the source already loaded into this process. Keep that
+// snapshot for later servers; explicit per-server revisions remain dynamic.
+let cachedGitRevision: string | undefined;
+
+function gitOutput(args: string[]): string | null {
   try {
     return execFileSync("git", args, {
       cwd: REPO_ROOT,
@@ -31,18 +35,28 @@ function gitOutput(args: string[]): string {
       timeout: 500,
     }).trim();
   } catch {
-    return "";
+    return null;
   }
 }
 
 function readGitRevision(): string {
+  if (cachedGitRevision !== undefined) {
+    return cachedGitRevision;
+  }
+
   const sha = gitOutput(["rev-parse", "--short=12", "HEAD"]);
   if (!sha) {
     return "unknown";
   }
 
-  const dirty = gitOutput(["status", "--porcelain"]) ? ".dirty" : "";
-  return `${sha}${dirty}`;
+  const status = gitOutput(["status", "--porcelain"]);
+  if (status === null) {
+    // Preserve the best available value without caching a failed status read.
+    return sha;
+  }
+
+  cachedGitRevision = `${sha}${status ? ".dirty" : ""}`;
+  return cachedGitRevision;
 }
 
 function normalizeHeaderValue(value: unknown): string {
