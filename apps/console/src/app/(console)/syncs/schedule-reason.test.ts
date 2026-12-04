@@ -13,6 +13,10 @@ test("a known schedule reason gets its own sentence", () => {
     scheduleReasonSentence("manifest declares no capabilities"),
     "This connector did not provide the details DataConnect needs to set up an automatic schedule."
   );
+  assert.equal(
+    scheduleReasonSentence("manifest declares an unsupported auth requirement"),
+    "This connector needs a sign-in method that DataConnect does not support for automatic schedules."
+  );
 });
 
 test("an unknown schedule reason gets the neutral sentence, not a guess", () => {
