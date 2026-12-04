@@ -223,12 +223,15 @@ function rawHttp(port: number, head: string): Promise<{ body: string; status: nu
     const socket = connect({ host: "127.0.0.1", port });
     const requestTarget = /^GET ([^ ]+)/.exec(head)?.[1] ?? "<unknown>";
     const chunks: Buffer[] = [];
-    socket.setTimeout(HTTP_TIMEOUT_MS, () => {
+    // An absolute deadline: socket.setTimeout resets on activity, so a peer that keeps
+    // sending could hold the wait open indefinitely.
+    const deadline = setTimeout(() => {
       socket.destroy(new Error(`raw HTTP request ${requestTarget} did not close within ${HTTP_TIMEOUT_MS}ms`));
-    });
+    }, HTTP_TIMEOUT_MS);
     socket.on("data", (chunk: Buffer) => chunks.push(chunk));
     socket.on("error", reject);
     socket.on("close", () => {
+      clearTimeout(deadline);
       const text = Buffer.concat(chunks).toString("latin1");
       const status = Number(/^HTTP\/1\.1 (\d+)/.exec(text)?.[1]);
       resolve({ body: text.slice(text.indexOf("\r\n\r\n") + 4), status });
