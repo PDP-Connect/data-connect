@@ -316,6 +316,58 @@ test("the main device steps keep exactly the technical page's resolved commands"
   assert.equal(main.querySelector("details"), null);
 });
 
+test("saved upload progress claims activity only when the server confirms an active outbox", async () => {
+  const { ConnectionRecoverySummary } = await import("./connection-diagnostics.tsx");
+  const model = buildRecoveryDemoModel(16, true);
+  const health = model.connectionHealth;
+  const progress = model.overview.localDeviceProgress;
+  if (!health || !progress) throw new Error("recovery demo is missing local-device evidence");
+
+  const pendingProgress = (heartbeatAt: string | null, ingestAt: string | null) => ({
+    ...progress,
+    last_heartbeat_at: heartbeatAt,
+    last_heartbeat_status: heartbeatAt ? "healthy" : null,
+    last_ingest_at: ingestAt,
+    outbox_counts: { dead_letter: 0, pending: 5, stale_leases: 0, total: 5 },
+    records_pending: 5,
+  });
+  const render = (outbox: "active" | "unknown" | "stalled", localDeviceProgress: typeof progress) => {
+    const connectionHealth = {
+      ...health,
+      axes: { ...health.axes, outbox },
+      detail_gap_backlog: null,
+    };
+    return new JSDOM(renderToStaticMarkup(createElement(ConnectionRecoverySummary, {
+      connectionHealth,
+      localDeviceProgress,
+      now: NOW.toISOString(),
+      renderedVerdict: null,
+      sourceInstances: model.sourceInstances,
+    }))).window.document;
+  };
+
+  const active = render("active", pendingProgress(NOW.toISOString(), NOW.toISOString()));
+  const activeCopy = active.body.textContent ?? "";
+  assert.match(activeCopy, /Uploading from the computer that holds this data/);
+  assert.match(activeCopy, /is sending saved records in the background/);
+  assert.match(activeCopy, /Waiting to upload: 5/);
+  assert.doesNotMatch(activeCopy, /activity is unconfirmed/);
+
+  const yesterday = new Date(NOW.getTime() - 24 * 60 * 60 * 1000).toISOString();
+  const unconfirmed = [
+    render("unknown", pendingProgress(null, null)),
+    render("stalled", pendingProgress(yesterday, yesterday)),
+  ];
+  for (const document of unconfirmed) {
+    const copy = document.body.textContent ?? "";
+    assert.match(copy, /Saved records on the computer that holds this data/);
+    assert.match(copy, /Recent upload activity is unconfirmed/);
+    assert.match(copy, /Waiting to upload: 5/);
+    assert.doesNotMatch(copy, /is sending saved records in the background/);
+    assert.doesNotMatch(copy, /do not need to do anything while this count goes down/);
+  }
+});
+
 test("technical details explain when none of the recovery commands can be shown", async () => {
   const { SourceTechnicalDetails } = await import("./source-page.tsx");
   const model = { ...buildRecoveryDemoModel(16, true), sourceInstances: [] };

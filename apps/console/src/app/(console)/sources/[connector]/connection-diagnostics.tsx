@@ -196,6 +196,7 @@ export function ConnectionRecoverySummary(props: ConnectionRecoverySummaryProps)
   const { connectionHealth, localDeviceProgress, now, renderedVerdict, sourceInstances } = props;
   const hasDeviceLocalRemediation = hasPrimaryOwnerLocalDeviceRemediation(renderedVerdict);
   const backgroundDrain = summarizeBackgroundLocalDeviceDrain({
+    connectionHealth,
     hasDeviceLocalRemediation,
     localDeviceProgress,
     sourceInstances,
@@ -256,6 +257,7 @@ function recoveryTimeLabel(value: string | null): string | null {
 }
 
 interface BackgroundLocalDeviceDrain {
+  activityConfirmed: boolean;
   heartbeatAt: string | null;
   hostLabels: readonly string[];
   ingestAt: string | null;
@@ -264,10 +266,12 @@ interface BackgroundLocalDeviceDrain {
 }
 
 function summarizeBackgroundLocalDeviceDrain({
+  connectionHealth,
   hasDeviceLocalRemediation,
   localDeviceProgress,
   sourceInstances,
 }: {
+  connectionHealth: RefConnectionHealthSnapshot | null;
   hasDeviceLocalRemediation: boolean;
   localDeviceProgress: RefLocalDeviceProgress | null;
   sourceInstances: readonly DeviceSourceInstance[];
@@ -286,6 +290,7 @@ function summarizeBackgroundLocalDeviceDrain({
     return null;
   }
   return {
+    activityConfirmed: connectionHealth?.axes.outbox === "active",
     heartbeatAt: localDeviceProgress.last_heartbeat_at,
     hostLabels: boundHostLabels(sourceInstances),
     ingestAt: localDeviceProgress.last_ingest_at,
@@ -301,10 +306,22 @@ function BackgroundLocalDeviceDrainPanel({ summary }: { summary: BackgroundLocal
       : `the computer${summary.hostLabels.length === 1 ? "" : "s"} that hold${summary.hostLabels.length === 1 ? "s" : ""} this data (${summary.hostLabels.join(", ")})`;
   return (
     <div className="mb-3 flex flex-col gap-1.5 border-y border-border py-2" data-testid="diagnostics-background-drain">
-      <p className="pdpp-caption font-medium text-foreground">Uploading from the computer that holds this data</p>
+      <p className="pdpp-caption font-medium text-foreground">
+        {summary.activityConfirmed
+          ? "Uploading from the computer that holds this data"
+          : "Saved records on the computer that holds this data"}
+      </p>
       <p className="pdpp-caption text-muted-foreground">
-        DataConnect on {hostPhrase} is sending saved records in the background. You do not need to do anything while
-        this count goes down.
+        {summary.activityConfirmed ? (
+          <>
+            DataConnect on {hostPhrase} is sending saved records in the background. You do not need to do anything
+            while this count goes down.
+          </>
+        ) : (
+          <>
+            DataConnect on {hostPhrase} has saved records waiting to upload. Recent upload activity is unconfirmed.
+          </>
+        )}
       </p>
       <p className="pdpp-caption text-muted-foreground tabular-nums" data-testid="diagnostics-background-drain-scale">
         Waiting to upload: {summary.pending.toLocaleString()}
