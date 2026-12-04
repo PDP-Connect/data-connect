@@ -40,6 +40,7 @@ import {
   approvalPurpose,
   approvalDuration,
   approvalEndSentence,
+  HOSTED_SINGLE_USE_TTL_MS,
   approvalHeadline,
   approvalLabels,
   approvalPickerNeedsSource,
@@ -145,6 +146,19 @@ function humanDate(iso: string): string {
     return iso;
   }
   return HUMAN_DATE_FMT.format(new Date(Date.UTC(year, month - 1, day)));
+}
+
+function exactCutoffSentence(end: string | number, timeZone?: string): string {
+  const sentence = approvalEndSentence(end, { includeTime: true, timeZone: timeZone || "UTC" });
+  if (!sentence) return "";
+  const suffix = timeZone && timeZone !== "UTC" ? "" : " UTC";
+  return `${sentence.slice(0, -1)}${suffix}.`;
+}
+
+function prospectiveCutoffSentence(end: string | number, clock: { now: number; timeZone: string }): string {
+  const sentence = approvalEndSentence(end, clock);
+  if (!sentence) return "";
+  return `If you allow now, access ends ${sentence.slice("Until ".length).replace(/\.$/u, "")}.`;
 }
 
 
@@ -746,7 +760,19 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   const [clock, setClock] = useState<{ now: number; timeZone: string } | null>(null);
   useEffect(() => {
     setHydrated(true);
-    setClock({ now: Date.now(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+    const refreshClock = () => {
+      const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      setClock({ now: Date.now(), timeZone: timeZone || "" });
+    };
+    refreshClock();
+    const interval = window.setInterval(refreshClock, 60_000);
+    window.addEventListener("focus", refreshClock);
+    document.addEventListener("visibilitychange", refreshClock);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener("focus", refreshClock);
+      document.removeEventListener("visibilitychange", refreshClock);
+    };
   }, []);
 
   // The bar's height is the same pinned or not, so the answer holds until the window or the bar's words change.
@@ -975,17 +1001,26 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   const policyLinks = clientPublishedLinks(model.client.policyLinks);
   const reviewing = review !== undefined;
   const failure = review?.failed ?? submitError;
-  // Fixed windows start when the server issues the grant, so the preview says the length, not a deadline
-  // projected from page-load time. A custom date is resolved by the same rule the server stores.
+  // Fixed windows start when the server issues the grant, so the deadline is
+  // explicitly prospective and refreshed while the page stays open.
   const choiceLength = durationChoice === "once" ? approvalDurationChoiceLength["24h"]
     : durationChoice === "custom" ? undefined
       : approvalDurationChoiceLength[durationChoice as keyof typeof approvalDurationChoiceLength];
   const customExpiry = durationChoice === "custom" ? resolveGrantExpiry(expiry, "continuous", clock?.now) : null;
   const customEnd = customExpiry && "expiresAt" in customExpiry ? customExpiry.expiresAt : undefined;
+  const fixedExpiry = durationChoice === "once" || durationChoice === "custom"
+    ? null
+    : resolveGrantExpiry(durationChoice, "continuous", clock?.now);
+  const fixedEnd = durationChoice === "once"
+    ? clock ? clock.now + HOSTED_SINGLE_USE_TTL_MS : null
+    : fixedExpiry && "expiresAt" in fixedExpiry ? fixedExpiry.expiresAt : null;
   const durationSentence = review
-    ? clock && review.facts.expiresAt ? approvalEndSentence(review.facts.expiresAt, clock) : approvalDuration(review.facts.accessMode, review.facts.expiresAt)
-    : durationChoice === "custom" ? customEnd ? approvalEndSentence(customEnd, clock ?? {}) : ""
-      : choiceLength ? `${choiceLength.replace(/^./u, letter => letter.toUpperCase())}.` : approvalDuration(accessMode, noEndDate ? null : expiry);
+    ? review.facts.expiresAt
+      ? clock?.timeZone ? approvalEndSentence(review.facts.expiresAt, clock) : exactCutoffSentence(review.facts.expiresAt)
+      : approvalDuration(review.facts.accessMode, null)
+    : durationChoice === "custom" ? customEnd ? exactCutoffSentence(customEnd, clock?.timeZone || undefined) : ""
+      : fixedEnd && clock?.timeZone ? prospectiveCutoffSentence(fixedEnd, clock)
+        : choiceLength ? `${choiceLength.replace(/^./u, letter => letter.toUpperCase())}.` : approvalDuration(accessMode, noEndDate ? null : expiry);
   const searchFrom = reviewing ? 12 : 8;
   let summary = "";
   if (model.sources.length) {
@@ -1262,7 +1297,10 @@ function GrantExpiryControls({ choice, setChoice, expiry, setExpiry, options }: 
         }}>
         {option.id === "custom" && choice === "custom" && expiry ? humanDate(expiry) : option.label}
       </Button>)}
-    {choice === "custom" ? <CalendarDateInput aria-label="Access end date" className={styles.dateInput} min={grantExpiryDateBounds().min} max={grantExpiryDateBounds().max} value={expiry} onChange={event => setExpiry(event.target.value)} /> : null}
+    {choice === "custom" ? <label className={styles.dateControl}>
+      <span>End date (UTC)</span>
+      <CalendarDateInput aria-label="End date (UTC)" className={styles.dateInput} min={grantExpiryDateBounds().min} max={grantExpiryDateBounds().max} value={expiry} onChange={event => setExpiry(event.target.value)} />
+    </label> : null}
   </div>;
 }
 

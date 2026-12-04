@@ -24,7 +24,7 @@
 //   issueOAuthAuthorizationCodeForPackageDeviceCode — issue code for package
 
 import { randomBytes } from "node:crypto";
-import { approvalCopies, approvalDuration, approvalDurationChoiceLength, approvalPickerNeedsSource } from "@pdpp/display";
+import { approvalCopies, approvalDuration, approvalEndSentence, approvalPickerNeedsSource } from "@pdpp/display";
 import type { MiddlewareHandler, RouteArg } from "./_route-contract.ts";
 import type {
   ConsentPickerBinding,
@@ -1049,6 +1049,14 @@ interface NativeMcpDecision {
   sessionIdHash: string | null;
 }
 
+function nativeReviewDuration(accessMode: string, expiresAt: string | null): string {
+  if (expiresAt) {
+    const sentence = approvalEndSentence(expiresAt, { includeTime: true, timeZone: "UTC" });
+    if (sentence) return `${sentence.slice(0, -1)} UTC.`;
+  }
+  return approvalDuration(accessMode, expiresAt);
+}
+
 async function renderNativeMcpConfirmation(
   req: RouteRequest,
   res: RouteResponse,
@@ -1059,12 +1067,7 @@ async function renderNativeMcpConfirmation(
   saveNativeReview: NonNullable<HostedMcpApprovalLifecycle["saveNativeReview"]>
 ): Promise<unknown> {
   const body = req.body ?? {};
-  const expiryOption = HOSTED_MCP_GRANT_EXPIRY_OPTIONS.find(option => option.id === (decision.grantExpiry || HOSTED_MCP_DEFAULT_GRANT_EXPIRY_ID));
-  const duration = decision.accessMode === "continuous" && expiryOption?.days
-    ? `For ${expiryOption.label}.`
-    : decision.accessMode === "single_use"
-      ? `${approvalDurationChoiceLength["24h"].replace(/^./u, letter => letter.toUpperCase())}.`
-      : approvalDuration(decision.accessMode, decision.grant.opts.grantExpiresAt ?? null);
+  const duration = nativeReviewDuration(decision.accessMode, decision.grant.opts.grantExpiresAt ?? null);
   const clientDisplay = buildConsentClientDisplay(toPendingGrantRequestClient(client), ctx.consentUi);
   const keep = approvalCopies(clientDisplay.displayName);
   const confirmation: NativeMcpDecision = {

@@ -23,6 +23,7 @@ import {
   approvalConfirmation,
   approvalCopies,
   approvalDurationChoiceLength,
+  approvalEnd,
   humanizeFieldLabel,
   approvalDuration,
   approvalDurationWords,
@@ -38,6 +39,7 @@ import {
   approvalSelectionLimits,
   approvalSummaryLine,
   approvalSummaryWords,
+  HOSTED_SINGLE_USE_TTL_MS,
   approvalTypeLabel,
   recordIdentifierDisclosure,
   unverifiedAppWarning,
@@ -3658,8 +3660,8 @@ export async function renderHostedMcpSourceSelection(
   //
   // The visible refusal stays plain while its existing posted value remains
   // `decision=cancel`; formaction keeps it on the same form without nesting.
-  // A fixed window starts when the server issues the grant. Before Allow, show the chosen length rather than a deadline
-  // projected from page-load time; the decision page can show the issued cutoff.
+  // The no-script fallback cannot know the owner's time zone. The page script
+  // replaces these lengths with prospective local end dates when it can.
   const noScriptLength = `<noscript> Access lasts ${HOSTED_MCP_GRANT_DURATION_CHOICES.map(
     (choice) => `<span data-length-for="${ui.escapeHtml(choice.id)}" hidden>${ui.escapeHtml(approvalDurationChoiceLength[choice.id])}</span>`
   ).join("")}.</noscript>`;
@@ -3732,8 +3734,10 @@ export async function renderHostedMcpSourceSelection(
   // server will resolve; the server reads only `grant_duration`.
   const durationOptions = HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => {
     const checked = choice.id === HOSTED_MCP_DEFAULT_GRANT_DURATION_ID ? " checked" : "";
+    const days = HOSTED_MCP_GRANT_EXPIRY_OPTIONS.find((option) => option.id === choice.expiryId)?.days;
+    const durationMs = choice.accessMode === "single_use" ? HOSTED_SINGLE_USE_TTL_MS : typeof days === "number" ? days * 86_400_000 : "";
     return `<label class="hosted-ui-access-mode-option">
-            <input type="radio" name="grant_duration" value="${ui.escapeHtml(choice.id)}" data-access-mode="${ui.escapeHtml(choice.accessMode)}" data-grant-expiry="${ui.escapeHtml(choice.expiryId)}" data-length="${ui.escapeHtml(approvalDurationChoiceLength[choice.id])}"${checked} />
+            <input type="radio" name="grant_duration" value="${ui.escapeHtml(choice.id)}" data-access-mode="${ui.escapeHtml(choice.accessMode)}" data-grant-expiry="${ui.escapeHtml(choice.expiryId)}" data-length="${ui.escapeHtml(approvalDurationChoiceLength[choice.id])}" data-duration-ms="${durationMs}"${checked} />
             <span class="hosted-ui-access-mode-body">
               <span class="hosted-ui-access-mode-label"><bdi>${ui.escapeHtml(choice.label)}</bdi></span>
             </span>
@@ -4035,9 +4039,8 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
   const allow = form.querySelector('button[name="decision"][value="allow"]');
   const summary = form.querySelector("[data-hosted-mcp-picker-selection-note]");
   const lengthSentence = form.querySelector("[data-hosted-approval-duration]");
-  // Fixed windows start when the server issues the grant, so the bar repeats the chosen length instead of projecting an end time
-  // from when the page loaded or the choice changed.
   ${approvalBarPinned.toString()}
+  ${approvalEnd.toString()}
   const needsSource = ${JSON.stringify(approvalPickerNeedsSource)};
   const words = ${JSON.stringify(approvalSummaryWords)};
   const formatDate = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC", year: "numeric" });
@@ -4053,6 +4056,35 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
   };
 
   const clientId = form.querySelector('input[name="client_id"]')?.value || "";
+  let currentSelection = { count: 0, hasSelection: false };
+
+  const durationSentenceFor = (chosen) => {
+    const length = chosen?.dataset.length || "";
+    if (!length) return "";
+    const durationMs = Number(chosen.dataset.durationMs);
+    let timeZone = "";
+    try { timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch {}
+    if (!timeZone || !(durationMs > 0)) return length.replace(/^./u, letter => letter.toUpperCase()) + ".";
+    const now = Date.now();
+    const end = approvalEnd(now + durationMs, { now, timeZone });
+    const cutoff = end.startsWith("until ") ? end.slice("until ".length) : "";
+    return cutoff ? `If you allow now, access ends ${cutoff}.` : length.replace(/^./u, letter => letter.toUpperCase()) + ".";
+  };
+
+  const refreshDurationPreview = () => {
+    const chosen = form.querySelector('input[name="grant_duration"]:checked');
+    const sentence = durationSentenceFor(chosen);
+    if (lengthSentence) {
+      lengthSentence.textContent = sentence;
+      lengthSentence.hidden = !sentence;
+    }
+    if (summary) {
+      const summarySentence = sentence.endsWith(".") ? sentence.slice(0, -1) : sentence;
+      summary.textContent = currentSelection.hasSelection && sentence
+        ? currentSelection.count + " " + (currentSelection.count === 1 ? words.source.one : words.source.other) + words.separator + summarySentence.replace(/^./u, letter => letter.toLowerCase())
+        : needsSource;
+    }
+  };
 
   const normalizeDateBound = (value, bound) => {
     if (!value || !value.trim()) return null;
@@ -4138,18 +4170,8 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
     const total = decision.sources.reduce((sum, source) => sum + source.streams.length, 0);
     const hasSelection = total > 0;
     if (allow) allow.disabled = !hasSelection;
-    const chosen = form.querySelector('input[name="grant_duration"]:checked');
-    const length = chosen?.dataset.length || "";
-    if (summary) {
-      const count = decision.sources.length;
-      summary.textContent = hasSelection && length
-        ? count + " " + (count === 1 ? words.source.one : words.source.other) + words.separator + length
-        : needsSource;
-    }
-    if (lengthSentence) {
-      lengthSentence.textContent = length ? length.replace(/^./u, letter => letter.toUpperCase()) + "." : "";
-      lengthSentence.hidden = !lengthSentence.textContent;
-    }
+    currentSelection = { count: decision.sources.length, hasSelection };
+    refreshDurationPreview();
     if (reviewScope) {
       reviewScope.replaceChildren();
       for (const selected of decision.sources) {
@@ -4217,6 +4239,9 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
     delete form.dataset.decisionRetried;
     refreshDecision();
   });
+  setInterval(refreshDurationPreview, 60_000);
+  addEventListener("focus", refreshDurationPreview);
+  document.addEventListener("visibilitychange", refreshDurationPreview);
 
   // Enter in a field (the search box, a date) must never decide. Browsers
   // submit a form on Enter through its first submit button, which is Allow;

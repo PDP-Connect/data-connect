@@ -39,7 +39,7 @@ type RestoreWindow = Window & { __approvalDecisionRestore?: RestoreState }
  *    and both buttons can be reached by scrolling;
  *  - the duration the bar shows is the one "For how long" says, and a duration is shown at all;
  *  - a picker marked actionable has a known duration before Allow is enabled;
- *  - no error alert sits inside the bar, and one in the page's state line is whole once scrolled to.
+ *  - no error alert sits inside the bar, and a visible page error is whole once scrolled to.
  * The case it exists to catch is a summary that is cut off, sampled as occluded or wrong next to an Allow button that
  * can be pressed. Five hit samples check for pointer occlusion; they do not prove that every pixel is clear.
  * The sweep restores the page's viewport, scroll positions and focus.
@@ -198,14 +198,14 @@ async function measure({ allow: allowLabel, deny: denyLabel, duration: durationL
   const bodyParagraphs = section ? [...section.querySelectorAll("p")].filter(element => visible(element) && element.getAttribute("role") !== "alert") : []
   const bodyDuration = bodyParagraphs.length ? read(bodyParagraphs[bodyParagraphs.length - 1]!) : ""
 
-  // An error belongs to the page, never to the bar; one in the page's state line must be whole once scrolled to.
+  // An error belongs to the page, never to the bar; check it wherever the page renders it.
   for (const alert of [...document.querySelectorAll('[role="alert"]')].filter(visible)) {
     if (bar.contains(alert)) problems.push(`The error "${read(alert)}" is inside the decision bar`)
-    else if (step === "top" && alert.closest(".rr-g-page__state")) {
+    else if (step === "top") {
       // The page moves focus to its error, which scrolls it into view; the error must then be whole.
       alert.scrollIntoView({ block: "center" })
       await frame()
-      whole(alert, `The error "${read(alert)}"`)
+      whole(alert, `The error "${read(alert)}"`, true)
     }
   }
 

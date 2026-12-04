@@ -250,6 +250,8 @@ export interface ApprovalClock {
   timeZone?: string;
   /** Minutes east of UTC, for a person whose zone name is not known. */
   offsetMinutes?: number;
+  /** Include the exact cutoff time even when it is more than two days away. */
+  includeTime?: boolean;
 }
 
 /**
@@ -268,10 +270,12 @@ export function approvalEnd(end: string | number | null | undefined, clock: Appr
   const now = clock.now ?? Date.now();
   const offset = clock.timeZone === undefined && typeof clock.offsetMinutes === "number" ? clock.offsetMinutes : null;
   const soon = endMs - now < 2 * 24 * 60 * 60 * 1000;
+  const showTime = soon || clock.includeTime === true;
   const shown = new Intl.DateTimeFormat("en-GB", {
     day: "numeric",
     month: "short",
-    ...(soon ? { hour: "2-digit", hourCycle: "h23", minute: "2-digit" } : { year: "numeric" }),
+    ...(showTime ? { hour: "2-digit", hourCycle: "h23", minute: "2-digit" } : {}),
+    ...(!soon || clock.includeTime === true ? { year: "numeric" } : {}),
     ...(offset === null ? (clock.timeZone === undefined ? {} : { timeZone: clock.timeZone }) : { timeZone: "UTC" }),
   } as Intl.DateTimeFormatOptions).format(new Date(offset === null ? endMs : endMs + offset * 60_000));
   return `until ${shown}`;

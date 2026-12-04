@@ -23,7 +23,7 @@
 
 import assert from "node:assert/strict";
 import "./helpers/configured-console-origin.ts";
-import { approvalCopies, approvalLabels, approvalPickerNeedsSource, unverifiedAppWarning } from "@pdpp/display";
+import { approvalCopies, approvalEnd, approvalLabels, approvalPickerNeedsSource, HOSTED_SINGLE_USE_TTL_MS, unverifiedAppWarning } from "@pdpp/display";
 import { createHash, randomBytes, webcrypto } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -46,6 +46,12 @@ interface JsdomModule {
       runScripts?: "dangerously";
     }
   ) => { readonly window: unknown };
+}
+
+interface PickerClockOverride {
+  now: () => number;
+  onInterval?: (callback: () => void) => void;
+  timeZone?: string | null;
 }
 
 const { JSDOM } = createRequire(import.meta.url)("jsdom") as JsdomModule;
@@ -177,7 +183,7 @@ function mustExist<T>(value: T | null | undefined, description: string): T {
 // verify GET /oauth/authorize hands off to the console, then open the server
 // picker for the same challenge. The unheld third catalog entry proves the
 // picker filters registered sources through owner holdings.
-async function openPickerDom(spotifyAccounts = 1, runPickerScript = true, clientName?: string) {
+async function openPickerDom(spotifyAccounts = 1, runPickerScript = true, clientName?: string, clock?: PickerClockOverride) {
   const server = await startOpenTestServer();
   try {
     const asUrl = `http://localhost:${server.asPort}`;
@@ -214,6 +220,28 @@ async function openPickerDom(spotifyAccounts = 1, runPickerScript = true, client
     const dom = new JSDOM(html, {
       beforeParse(window) {
         Object.defineProperty(window, "crypto", { configurable: true, value: webcrypto });
+        if (clock) {
+          Object.defineProperty(window, "Date", {
+            configurable: true,
+            value: class PickerDate extends Date { static now() { return clock.now(); } },
+          });
+          if (clock.onInterval) {
+            Object.defineProperty(window, "setInterval", {
+              configurable: true,
+              value: (callback: () => void) => { clock.onInterval?.(callback); return 1; },
+            });
+          }
+          if (clock.timeZone === null) {
+            const browserIntl = (window as { Intl?: typeof Intl }).Intl;
+            if (browserIntl) {
+              const resolvedOptions = browserIntl.DateTimeFormat.prototype.resolvedOptions;
+              Object.defineProperty(browserIntl.DateTimeFormat.prototype, "resolvedOptions", {
+                configurable: true,
+                value(this: Intl.DateTimeFormat) { return { ...resolvedOptions.call(this), timeZone: "" }; },
+              });
+            }
+          }
+        }
       },
       ...(runPickerScript ? { pretendToBeVisual: true, runScripts: "dangerously" } : {}),
     });
@@ -412,8 +440,10 @@ test("with scripts on, each of the four lengths is covered by the page's digest 
   assert.equal(digests.size, 4, "each length gives a different digest");
 });
 
-test("the bar and duration sentence keep fixed choices relative until grant issuance", async () => {
-  const p = await openPickerDom();
+test("fixed choices show a local prospective cutoff and refresh while the owner waits", async () => {
+  let now = Date.parse("2026-12-03T12:34:00.000Z");
+  let refreshClock: (() => void) | undefined;
+  const p = await openPickerDom(1, true, undefined, { now: () => now, onInterval: (callback) => { refreshClock = callback; } });
   try {
     const source = mustExist(p.sources()[0], "source");
     const sourceBox = mustExist(p.sourceBoxIn(source), "source checkbox");
@@ -421,18 +451,46 @@ test("the bar and duration sentence keep fixed choices relative until grant issu
     p.fire(sourceBox, "change");
     const summary = mustExist(p.form.querySelector("[data-hosted-mcp-picker-selection-note]"), "selection summary");
     const sentence = mustExist(p.form.querySelector("[data-hosted-approval-duration]"), "duration sentence");
-    for (const [choice, length, expectedSentence] of [
-      ["24h", "for 24 hours", "For 24 hours."],
-      ["90d", "for 90 days", "For 90 days."],
-      ["1y", "for 1 year", "For 1 year."],
-      ["never", "until you remove it", "Until you remove it."],
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    for (const [choice, durationMs, fallback] of [
+      ["24h", HOSTED_SINGLE_USE_TTL_MS, "For 24 hours."],
+      ["90d", 90 * 86_400_000, "For 90 days."],
+      ["1y", 365 * 86_400_000, "For 1 year."],
+      ["never", 0, "Until you remove it."],
     ] as const) {
       const radio = mustExist(p.form.querySelector('input[name="grant_duration"][value="' + choice + '"]'), choice + " radio");
       radio.checked = true;
       p.fire(radio, "change");
+      const expectedSentence = durationMs
+        ? `If you allow now, access ends ${approvalEnd(now + durationMs, { now, timeZone }).slice("until ".length)}.`
+        : fallback;
       assert.equal(sentence.textContent, expectedSentence, choice + " duration sentence");
-      assert.ok(summary.textContent?.endsWith(length), choice + " summary says the selected length");
+      assert.ok(summary.textContent?.endsWith(expectedSentence.slice(0, -1).replace(/^./u, letter => letter.toLowerCase())), choice + " summary matches the duration sentence");
     }
+    const radio = mustExist(p.form.querySelector('input[name="grant_duration"][value="24h"]'), "24-hour radio");
+    radio.checked = true;
+    p.fire(radio, "change");
+    const before = sentence.textContent;
+    now += 60_000;
+    refreshClock?.();
+    assert.notEqual(sentence.textContent, before, "the prospective deadline moves forward while the page stays open");
+  } finally {
+    await p.close();
+  }
+});
+
+test("the hosted picker falls back to the chosen length when the browser has no time zone", async () => {
+  const p = await openPickerDom(1, true, undefined, { now: () => Date.parse("2026-12-03T12:34:00.000Z"), timeZone: null });
+  try {
+    const source = mustExist(p.sources()[0], "source");
+    const sourceBox = mustExist(p.sourceBoxIn(source), "source checkbox");
+    sourceBox.checked = true;
+    p.fire(sourceBox, "change");
+    const radio = mustExist(p.form.querySelector('input[name="grant_duration"][value="90d"]'), "90-day radio");
+    radio.checked = true;
+    p.fire(radio, "change");
+    assert.equal(p.form.querySelector("[data-hosted-approval-duration]")?.textContent, "For 90 days.");
+    assert.ok(p.form.querySelector("[data-hosted-mcp-picker-selection-note]")?.textContent?.endsWith("for 90 days"));
   } finally {
     await p.close();
   }

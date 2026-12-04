@@ -12,9 +12,9 @@ test("the scope names real scenes and every skip has a reason", () => {
   assert.deepEqual(ciScopeProblems(scenes), [])
 })
 
-test("the job runs large-account and the Home scenes, less the skipped ones", () => {
+test("the job runs the 34-source approval picker, large-account and Home scenes", () => {
   const expected = scenes.map(scene => scene.id)
-    .filter(id => (id === "large-account" || id.startsWith("home-")) && !(id in ciScope.skip))
+    .filter(id => (id === "approval-order-picker-large" || id === "large-account" || id.startsWith("home-")) && !(id in ciScope.skip))
   assert.deepEqual(ciScenes(scenes).map(scene => scene.id), expected)
 })
 

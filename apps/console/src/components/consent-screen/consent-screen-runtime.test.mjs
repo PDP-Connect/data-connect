@@ -1275,7 +1275,8 @@ test("every duration posts the displayed terms and custom dates enforce server b
   fireEvent.click(v.getByRole("button",{name:label}));
   let date;
   if(expiry==="custom") {
-   const input=v.getByLabelText("Access end date");
+   const input=v.getByLabelText("End date (UTC)");
+   assert.ok(v.getByText("End date (UTC)"));
    const tomorrow=new Date();tomorrow.setUTCDate(tomorrow.getUTCDate()+1);
    assert.equal(input.min,tomorrow.toISOString().slice(0,10));
    const max=new Date();max.setUTCDate(max.getUTCDate()+1824);assert.equal(input.max,max.toISOString().slice(0,10));
@@ -1283,12 +1284,12 @@ test("every duration posts the displayed terms and custom dates enforce server b
    date=tomorrow.toISOString().slice(0,10);fireEvent.change(input,{target:{value:date}});
   }
   if (mode === "single_use") {
-   assert.ok(v.getByText("For 24 hours."), "the preview does not promise a deadline before the grant is issued");
+   assert.ok(v.getByText(/^If you allow now, access ends \d/u), "the preview names a prospective deadline");
    assert.equal(v.queryByText(/has to ask again|can read for up to|renew/iu),null);
   }
   else if (expiry === "never") assert.ok(v.getByText("Until you remove it."));
-  else if (expiry === "custom") assert.ok(v.getByText(/^Until \d/u));
-  else assert.ok(v.getByText("For " + label.toLowerCase() + "."));
+  else if (expiry === "custom") assert.ok(v.getByText(/^Until \d.+, \d{2}:\d{2}\./u));
+  else assert.ok(v.getByText(/^If you allow now, access ends \d/u));
   await act(async()=>fireEvent.click(v.getByRole("button",{name:"Allow"})));
   assert.equal(sent.accessMode,mode);assert.equal(sent.grantExpiry,expiry==="custom"?date:expiry);cleanup();
  }
@@ -1480,7 +1481,7 @@ test("picker shows the facts it states before Allow even when the selected data 
   for (const fact of [fixture.client.name, source.name, "may keep what it has already read"]) {
     assert.ok(visible.includes(fact), `Missing before Allow: ${fact}`);
   }
-  assert.match(visible, /For 24 hours\./);
+  assert.match(visible, /If you allow now, access ends \d/);
 });
 
 // ─── A review of a request that cannot be changed ──────────────────────────
@@ -1594,20 +1595,25 @@ test("a purpose shows only when the app declared it, worded as the app's claim",
 });
 
 // ─── Fixed lengths and custom cutoffs stay truthful before Allow ─────────────
-test("fixed duration previews stay relative in any time zone", () => {
+test("fixed duration previews show prospective local end dates in any time zone", () => {
   const savedZone = process.env.TZ;
   try {
     for (const [timeZone, nowIso] of [["UTC", "2026-12-03T12:00:00Z"], ["Pacific/Auckland", "2026-12-03T23:30:00Z"], ["America/Chicago", "2026-12-03T01:00:00Z"]]) {
       process.env.TZ = timeZone;
       mock.timers.enable({ apis: ["Date"], now: Date.parse(nowIso) });
-      for (const [button, length] of [["24 hours", "for 24 hours"], ["90 days", "for 90 days"], ["1 year", "for 1 year"], ["Until I remove it", "until you remove it"]]) {
+      for (const [button, durationMs, fallback] of [["24 hours", 24 * 60 * 60 * 1000, "For 24 hours."], ["90 days", 90 * 24 * 60 * 60 * 1000, "For 90 days."], ["1 year", 365 * 24 * 60 * 60 * 1000, "For 1 year."], ["Until I remove it", 0, "Until you remove it."]]) {
         const view = pickerRegressionView(buildConsentDemoModel("one"));
         fireEvent.click(view.getByRole("button", { name: "Select all" }));
         fireEvent.click(view.getByRole("button", { name: button }));
-        const sentence = button === "Until I remove it" ? "Until you remove it." : "For " + length.slice(4) + ".";
-        assert.ok(view.getByText(sentence), timeZone + " " + button + ": relative sentence " + sentence);
+        const sentence = durationMs
+          ? "If you allow now, access ends " + new Intl.DateTimeFormat("en-GB", {
+            day: "numeric", month: "short", ...(durationMs < 2 * 24 * 60 * 60 * 1000 ? { hour: "2-digit", hourCycle: "h23", minute: "2-digit" } : { year: "numeric" }), timeZone,
+          }).format(new Date(Date.now() + durationMs)) + "."
+          : fallback;
+        assert.ok(view.getByText(sentence), timeZone + " " + button + ": prospective sentence " + sentence);
         const bar = view.container.querySelector(".rr-g-page__submit[data-sticky]");
-        assert.ok(bar?.textContent?.includes(length), timeZone + " " + button + ": bar says " + length);
+        const summarySentence = sentence.slice(0, -1).replace(/^./u, letter => letter.toLowerCase());
+        assert.ok(bar?.textContent?.includes(summarySentence), timeZone + " " + button + ": bar matches the selected duration");
         cleanup();
       }
       mock.timers.reset();
@@ -1619,6 +1625,51 @@ test("fixed duration previews stay relative in any time zone", () => {
   }
 });
 
+test("fixed duration previews keep the stated length when the browser time zone is unavailable", () => {
+  const resolvedOptions = Object.getOwnPropertyDescriptor(Intl.DateTimeFormat.prototype, "resolvedOptions");
+  const originalNow = Date.now;
+  let now = Date.parse("2026-12-03T12:00:00Z");
+  let view;
+  try {
+    Object.defineProperty(Intl.DateTimeFormat.prototype, "resolvedOptions", {
+      configurable: true,
+      value: function () { return { ...resolvedOptions.value.call(this), timeZone: "" }; },
+    });
+    Date.now = () => now;
+    view = pickerRegressionView(buildConsentDemoModel("one"));
+    fireEvent.click(view.getByRole("button", { name: "Select all" }));
+    fireEvent.click(view.getByRole("button", { name: "24 hours" }));
+    assert.ok(view.getByText("For 24 hours."));
+    assert.ok(view.container.querySelector(".rr-g-page__submit")?.textContent?.includes("for 24 hours"));
+    now += 60_000;
+    act(() => window.dispatchEvent(new window.Event("focus")));
+    assert.ok(view.getByText("For 24 hours."), "without a known zone the page does not invent a date");
+  } finally {
+    if (view) cleanup();
+    if (resolvedOptions) Object.defineProperty(Intl.DateTimeFormat.prototype, "resolvedOptions", resolvedOptions);
+    Date.now = originalNow;
+  }
+});
+
+test("a focused Console approval refreshes its prospective cutoff", () => {
+  const originalNow = Date.now;
+  let now = Date.parse("2026-12-03T12:00:00Z");
+  let view;
+  Date.now = () => now;
+  try {
+    view = pickerRegressionView(buildConsentDemoModel("one"));
+    fireEvent.click(view.getByRole("button", { name: "Select all" }));
+    fireEvent.click(view.getByRole("button", { name: "24 hours" }));
+    const before = view.container.querySelector(".rr-g-page__submit")?.textContent;
+    now += 60_000;
+    act(() => window.dispatchEvent(new window.Event("focus")));
+    assert.notEqual(view.container.querySelector(".rr-g-page__submit")?.textContent, before);
+  } finally {
+    if (view) cleanup();
+    Date.now = originalNow;
+  }
+});
+
 test("a custom date preview uses the saved end instant in the owner's time zone", () => {
   const savedZone = process.env.TZ;
   try {
@@ -1627,10 +1678,11 @@ test("a custom date preview uses the saved end instant in the owner's time zone"
     const view = pickerRegressionView(buildConsentDemoModel("one"));
     fireEvent.click(view.getByRole("button", { name: "Select all" }));
     fireEvent.click(view.getByRole("button", { name: "Pick a date" }));
-    fireEvent.change(view.getByLabelText("Access end date"), { target: { value: "2027-03-03" } });
-    assert.ok(view.getByText("Until 4 Mar 2027."));
+    fireEvent.change(view.getByLabelText("End date (UTC)"), { target: { value: "2027-03-03" } });
+    assert.ok(view.getByText("End date (UTC)"));
+    assert.ok(view.getByText("Until 4 Mar 2027, 12:59."));
     const bar = view.container.querySelector(".rr-g-page__submit[data-sticky]");
-    assert.ok(bar?.textContent?.includes("until 4 Mar 2027"));
+    assert.ok(bar?.textContent?.includes("until 4 Mar 2027, 12:59"));
   } finally {
     mock.timers.reset();
     if (savedZone === undefined) delete process.env.TZ;

@@ -143,7 +143,7 @@ type BarOptions = {
   allowDisabled?: boolean
   noSummary?: boolean
   /** Where an error sits: in the page's state line, or inside the bar. */
-  alert?: "page" | "bar"
+  alert?: "page" | "body" | "bar"
   /** Style on the box that holds the scroller and bar, to cut a flow bar off. */
   wrapStyle?: string
 }
@@ -169,6 +169,7 @@ const decisionPage = (options: BarOptions = {}) => {
   <div class="wrap" style="${options.wrapStyle ?? ""}"><div class="rr-g-page">
     <div class="rr-g-page__scroll">
       <header><h1>Scene Assistant wants to read Steam</h1>${options.alert === "page" ? `<div class="rr-g-page__state"><p role="alert">${alertText}</p></div>` : ""}</header>
+      ${options.alert === "body" ? `<p role="alert" style="height:8px;overflow:hidden">${alertText}</p>` : ""}
       <section><h2>For how long</h2>${duration === null ? "" : `<p>${duration}</p>`}</section>
       ${Array.from({ length: 60 }, (_, i) => `<div style="height:60px">Source row ${i}</div>`).join("")}
     </div>
@@ -343,6 +344,8 @@ test("decision bar keeps an error out of the bar and on screen in the page", asy
   const inBar = await decisionProblemsFor({ alert: "bar" })
   assert.ok(inBar.some(problem => /^as shot .*The error ".*" is inside the decision bar/.test(problem)), inBar.join("\n"))
   assert.deepEqual(await decisionProblemsFor({ alert: "page" }), [])
+  const clippedBodyError = await decisionProblemsFor({ alert: "body" })
+  assert.ok(clippedBodyError.some(problem => /The error ".*" is cut short/.test(problem)), clippedBodyError.join("\n"))
 })
 
 test("decision bar finds an Allow that can be pressed with no summary, and leaves a disabled Allow alone", async () => {

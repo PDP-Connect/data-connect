@@ -99,6 +99,7 @@ test("the Allow bar's summary line is one shared sentence", async () => {
   assert.equal(approvalSummaryLine(1, approvalEndSentence(now + 90 * day, clock)), "1 data source · until 3 Mar 2027");
   assert.equal(approvalSummaryLine(1, approvalEndSentence(null, clock)), "1 data source · until you remove it");
   assert.equal(approvalSummaryLine(1, approvalEndSentence(now + day, clock)), "1 data source · until 4 Dec, 06:00");
+  assert.equal(approvalEndSentence("2027-03-03T23:59:59.999Z", { timeZone: "UTC", includeTime: true }), "Until 3 Mar 2027, 23:59.");
 });
 
 test("approval purpose displays known codes, prefers free text and omits unknown codes and addresses", async () => {

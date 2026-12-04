@@ -795,6 +795,10 @@ test("an app without a verified domain says so, with a monogram and no logo", as
 
   assert.ok(html.includes(unverifiedAppWarning), "an app without a domain remains unverified");
   assert.doesNotMatch(html, /class="hosted-ui-client-trust"><bdi>[^<]*not verified/i);
+  const identity = html.match(/<section class="[^"]*hosted-ui-consent-identity[^"]*">[\s\S]*?<\/section>/)?.[0];
+  assert.ok(identity, "the app identity section is present");
+  assert.match(identity, /Sends you back to client\.example/, "the return host stays with the app identity");
+  assert.equal(identity.split(unverifiedAppWarning).length - 1, 1, "the app identity shows one verification warning");
   assert.equal(html.includes("Verified domain"), false, "nothing was verified, so nothing is claimed");
   // spec-core.md:676 — never a remote logo for a client with no positive
   // trust signal. The monogram is the safe stand-in.
@@ -1004,6 +1008,9 @@ test("picker asks how long as one list, with the same four words as the console"
   assert.equal((html.match(/<input type="radio" name="grant_duration"[^>]*checked/g) ?? []).length, 1);
   // The 24 hours is the grant's real length, so it is read off the length the server issues, not typed again.
   assert.equal(labels[0], `${HOSTED_SINGLE_USE_TTL_MS / 3_600_000} hours`);
+  for (const [choice, durationMs] of [["24h", HOSTED_SINGLE_USE_TTL_MS], ["90d", 90 * 86_400_000], ["1y", 365 * 86_400_000], ["never", ""]] as const) {
+    assert.match(html, new RegExp(`name="grant_duration" value="${choice}"[^>]*data-duration-ms="${durationMs}"`), `${choice} uses its issued duration`);
+  }
   // The choice stands alone: no extra line under it about what the app can or cannot do after 24 hours.
   assert.doesNotMatch(html, /has to ask again|can read for up to|renew/i);
   const durationIndex = html.indexOf('id="picker-duration-heading"');
