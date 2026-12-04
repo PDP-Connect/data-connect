@@ -516,7 +516,7 @@ function wordedStopAnswer(source: RefConnectorSummary, run: RefConnectorRunSumma
   const { now } = options;
   if (stop.needsUpdate) return needsUpdateAnswer(source, stop, name, options);
   const copied = recordCount(run.records_accepted);
-  const retryByItself = scheduleArmed(source, now) && startedBySchedule(run.trigger_kind);
+  const retryByItself = scheduleArmed(source, now) && (stop.retryWhenArmed === true || startedBySchedule(run.trigger_kind));
   const sentence = stopSentence(stop, name, { copied, retryByItself });
   const syncAgain = offersSyncAgain(stop, retryByItself) && canStartSync(source) ? action("sync_now", syncAgainLabel(stop.kept ? copied : null), false) : null;
   return saysSyncStopped({ row: retryByItself ? 12 : 16, words: sentence, tone: "plain", action: syncAgain, sentence: { text: sentence, slot: null }, problem: stop.failure }, isUnknownStop(stop) ? "unexplained" : "explained");
@@ -553,7 +553,7 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
     const schedule = source.schedule;
     const next = schedule?.scheduler_backoff?.next_run_at ?? schedule?.next_due_at;
     const scheduled = schedule?.enabled === true && schedule.effective_mode === "automatic" && !schedule.human_attention_needed && !schedule.ineligibility_reason && Date.parse(next ?? "") > options.now.getTime();
-    const needsOwner = source.source_work === "needs_owner";
+    const needsOwner = source.source_work === "needs_owner" && !cause.noAction;
     // The third failed scheduled check: the schedule is still armed, so the row says what happened
     // instead of promising another check. With no successful sync there is no time to name.
     const armed = scheduleArmed(source, options.now);
@@ -565,19 +565,20 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
       : thirdFailure
         ? `${name} has not synced yet. The last 3 checks did not finish.`
         : `${cause.sentence}${scheduled ? ` ${TRY_AGAIN_AT_NEXT_CHECK}` : ""}`;
-    return saysSyncStopped({ needsOwner, row: 16, words: sentence, tone: "plain", action: canStartSync(source) ? action("sync_now", RETRY_AFTER_FAILURE_LABEL, needsOwner) : null, sentence: { text: sentence, slot: null }, problem: true }, cause.known ? "explained" : "unexplained");
+    return saysSyncStopped({ needsOwner, row: 16, words: sentence, tone: "plain", action: canStartSync(source) && !cause.noAction ? action("sync_now", RETRY_AFTER_FAILURE_LABEL, needsOwner) : null, sentence: { text: sentence, slot: null }, problem: true }, cause.known ? "explained" : "unexplained");
   }
-  if (!(failed && any || cause.needsPerson || cause.unavailable)) {
+  // A cause the connector's own hint rules out retrying is still the row for a failed run: the generic retry row below would offer one.
+  if (!(failed && any || cause.needsPerson || cause.unavailable || (failed && cause.noAction))) {
     return null;
   }
   const savedKey = savedKeyRejected(source, options, cause);
   const sentence = savedKey ? `${name} no longer accepts the saved key.` : cause.sentence;
   // A slow-down has no authored action; its retry is offered but optional and never needs the person.
-  const label = savedKey ? "Enter the key again" : cause.action ?? (cause.slowDown ? RETRY_AFTER_FAILURE_LABEL : null);
+  const label = savedKey ? "Enter the key again" : cause.action ?? (cause.slowDown && !cause.noAction ? RETRY_AFTER_FAILURE_LABEL : null);
   if (!cause.needsPerson && automaticRetry(source)) {
     return retryingStatus(source, options, name, false, cause.known ? sentence : undefined);
   }
-  return { needsOwner: cause.needsPerson || (failed && canStartSync(source) && !cause.slowDown) ? true : undefined, row: 16, words: sentence, tone: cause.action === "Sign in again" ? "attention" : "plain", action: label && canStartSync(source) ? action(cause.action === "Sign in again" ? "repair_sign_in" : "sync_now", label, !cause.slowDown) : null, sentence: { text: sentence, slot: null }, problem: true };
+  return { needsOwner: cause.needsPerson || (failed && canStartSync(source) && !cause.slowDown && !cause.noAction) ? true : undefined, row: 16, words: sentence, tone: cause.action === "Sign in again" ? "attention" : "plain", action: label && canStartSync(source) ? action(cause.action === "Sign in again" ? "repair_sign_in" : "sync_now", label, !cause.slowDown) : null, sentence: { text: sentence, slot: null }, problem: true };
 }
 
 const GAP_CONDITIONS = ["retryable_gap", "terminal_gap", "gaps", "partial"];

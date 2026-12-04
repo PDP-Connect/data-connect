@@ -233,7 +233,7 @@ test("technical page keeps the two acknowledgement journeys and original evidenc
 test("the technical page labels a reason the data source gave and DataConnect does not recognise, inside the folded sync details", async () => {
   const { SourceTechnicalDetails } = await import("./source-page.tsx");
   const model = buildRecoveryDemoModel(16, true);
-  const failed = { ...model.source.last_run!, status: "failed", failure_reason: null, terminal_reason: "connector_reported_failed", connector_error: { message: "some_new_source_code", retryable: false } };
+  const failed = { ...model.source.last_run!, status: "failed", failure_reason: null, terminal_reason: "connector_reported_failed", connector_error: { code: "some_new_source_code", retryable: false } };
   const withReason = { ...model, source: { ...model.source, last_run: failed } };
   const dom = new JSDOM(renderToStaticMarkup(createElement(SourceTechnicalDetails, { model: withReason, now: NOW.toISOString() })));
   const line = dom.window.document.querySelector('details[data-testid="sync-details"] [data-testid="unrecognised-reason"]');
