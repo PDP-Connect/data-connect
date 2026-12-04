@@ -6,6 +6,7 @@ import { EventEmitter } from "node:events"
 import { join, resolve } from "node:path"
 import test from "node:test"
 import {
+  assertConsoleFavicon,
   createConsoleRequester,
   observeConsoleChild,
   resolveConsoleNodeBinary,
@@ -22,6 +23,33 @@ test("relative Console sidecars resolve from the caller before the staged child 
     resolveConsoleNodeBinary(relativeSidecar),
     resolve(stagedChildCwd, relativeSidecar)
   )
+})
+
+test("favicon follows the relative /icon redirect and checks its SVG response", async () => {
+  const requests = []
+  const request = async (url, options) => {
+    const parsedUrl = new URL(url)
+    requests.push({ url: parsedUrl.href, redirect: options.redirect })
+    if (parsedUrl.pathname === "/favicon.ico") {
+      return {
+        status: 307,
+        headers: new Headers({ location: "/icon" }),
+        body: Buffer.alloc(0),
+      }
+    }
+    return {
+      status: 200,
+      headers: new Headers({ "content-type": "image/svg+xml" }),
+      body: Buffer.from("<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>"),
+    }
+  }
+
+  await assertConsoleFavicon(request, 43210)
+
+  assert.deepEqual(requests, [
+    { url: "http://127.0.0.1:43210/favicon.ico", redirect: "manual" },
+    { url: "http://127.0.0.1:43210/icon", redirect: "manual" },
+  ])
 })
 
 test("a stalled Console request is aborted within its request deadline", async () => {
@@ -76,4 +104,58 @@ test("a child that ignores shutdown signals fails with a bounded, clear result",
     /did not exit after SIGKILL.*shutdown is unconfirmed/
   )
   assert.ok(performance.now() - started < 250, "shutdown waits must remain bounded")
+})
+
+test("a lifeline SIGTERM exit with code 143 is a confirmed Console shutdown", async () => {
+  const child = Object.assign(new EventEmitter(), {
+    exitCode: null,
+    signalCode: null,
+    stdin: {
+      on() {},
+      end() {
+        queueMicrotask(() => child.emit("exit", 143, null))
+      },
+    },
+    kill() {},
+  })
+  const observed = observeConsoleChild(child)
+
+  await assert.doesNotReject(stopConsoleChild(child, observed, { lifelineMs: 20 }))
+})
+
+test("a child terminated by SIGTERM is a confirmed Console shutdown", async () => {
+  const child = Object.assign(new EventEmitter(), {
+    exitCode: null,
+    signalCode: null,
+    stdin: {
+      on() {},
+      end() {
+        queueMicrotask(() => child.emit("exit", null, "SIGTERM"))
+      },
+    },
+    kill() {},
+  })
+  const observed = observeConsoleChild(child)
+
+  await assert.doesNotReject(stopConsoleChild(child, observed, { lifelineMs: 20 }))
+})
+
+test("an unexpected Console exit code remains a shutdown failure", async () => {
+  const child = Object.assign(new EventEmitter(), {
+    exitCode: null,
+    signalCode: null,
+    stdin: {
+      on() {},
+      end() {
+        queueMicrotask(() => child.emit("exit", 1, null))
+      },
+    },
+    kill() {},
+  })
+  const observed = observeConsoleChild(child)
+
+  await assert.rejects(
+    stopConsoleChild(child, observed, { lifelineMs: 20 }),
+    /exited unexpectedly after lifeline shutdown \(code 1/
+  )
 })

@@ -3,10 +3,24 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
 import { EventEmitter } from "node:events"
-import { readFileSync } from "node:fs"
-import { join, resolve } from "node:path"
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+} from "node:fs"
+import { dirname, join, resolve } from "node:path"
+import { tmpdir } from "node:os"
 import test from "node:test"
-import { observeChild, smokeEnv, stopSmokeChild, waitForHealth } from "./reference-stack-smoke.mjs"
+import {
+  createSmokeDataDirectory,
+  observeChild,
+  smokeEnv,
+  stopSmokeChild,
+  waitForHealth,
+} from "./reference-stack-smoke.mjs"
 import { resolveNodeBinary } from "./resolve-node-binary.mjs"
 
 function child(props = {}) {
@@ -73,6 +87,34 @@ test("relative sidecars resolve from the caller before the staged child cwd", ()
 
   assert.equal(absoluteSidecar, resolve(callerCwd, relativeSidecar))
   assert.notEqual(absoluteSidecar, resolve(stagedChildCwd, relativeSidecar))
+})
+
+test("temporary smoke data resolves a symbolic-link parent", t => {
+  const fixtureRoot = mkdtempSync(
+    join(realpathSync(tmpdir()), "pdpp-smoke-symlink-parent-")
+  )
+  const realTempRoot = join(fixtureRoot, "real")
+  const linkedTempRoot = join(fixtureRoot, "linked")
+  mkdirSync(realTempRoot)
+  try {
+    symlinkSync(realTempRoot, linkedTempRoot, "dir")
+  } catch (error) {
+    rmSync(fixtureRoot, { force: true, recursive: true })
+    if (["EACCES", "EPERM", "ENOTSUP"].includes(error.code)) {
+      t.skip(`directory symlinks are unavailable: ${error.code}`)
+      return
+    }
+    throw error
+  }
+
+  try {
+    const dataDirectory = createSmokeDataDirectory(linkedTempRoot)
+    assert.notEqual(realpathSync(linkedTempRoot), linkedTempRoot)
+    assert.equal(dirname(dataDirectory), realTempRoot)
+    assert.equal(realpathSync(dataDirectory), dataDirectory)
+  } finally {
+    rmSync(fixtureRoot, { force: true, recursive: true })
+  }
 })
 
 test("already-exited and failed-spawn children never start a health request", async () => {

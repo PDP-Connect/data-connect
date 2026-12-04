@@ -2,7 +2,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, realpathSync, rmSync } from "node:fs"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
@@ -50,6 +50,10 @@ export function smokeEnv(env, dataDir, asPort, rsPort) {
     PATCHRIGHT_SKIP_BROWSER_DOWNLOAD: "1",
     PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1",
   }
+}
+
+export function createSmokeDataDirectory(tempRoot = tmpdir()) {
+  return mkdtempSync(join(realpathSync(tempRoot), "pdpp-reference-smoke-"))
 }
 
 export function observeChild(child) {
@@ -158,7 +162,7 @@ async function runSmoke(root) {
   const asPort = await freePort()
   const rsPort = await freePort()
   // If shutdown fails, keep this directory outside the verified desktop artifact.
-  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-reference-smoke-"))
+  const dataDir = createSmokeDataDirectory()
   const nodeBinary = resolveNodeBinary(process.env.PDPP_NODE_BINARY || process.execPath)
   let child
   try {

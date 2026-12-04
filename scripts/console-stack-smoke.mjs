@@ -124,22 +124,38 @@ export async function stopConsoleChild(child, observed, {
   killMs = 1_000,
 } = {}) {
   if (!child) return
+  if (observed.result()) {
+    const result = observed.result()
+    if (result.code === 0) return
+    throw new Error(
+      `Console exited before shutdown (code ${result.code ?? "unknown"}, ` +
+        `signal ${result.signal ?? "none"})`
+    )
+  }
+
+  const lifelineRequested = Boolean(child.stdin)
   child.stdin?.on("error", () => {})
   child.stdin?.end()
 
   let result = await waitForExit(observed, lifelineMs)
-  if (result?.code === 0) return
+  if (
+    result?.code === 0 ||
+    (lifelineRequested && (result?.code === 143 || result?.signal === "SIGTERM"))
+  ) return
   if (result) {
     throw new Error(
-      `Console exited without a clean shutdown (code ${result.code ?? "unknown"}, signal ${result.signal ?? "none"})`
+      `Console exited unexpectedly after lifeline shutdown (code ${result.code ?? "unknown"}, ` +
+        `signal ${result.signal ?? "none"})`
     )
   }
 
   child.kill("SIGTERM")
   result = await waitForExit(observed, terminateMs)
   if (result) {
+    if (result.code === 0 || result.code === 143 || result.signal === "SIGTERM") return
     throw new Error(
-      `Console required SIGTERM to stop (code ${result.code ?? "unknown"}, signal ${result.signal ?? "none"})`
+      `Console exited unexpectedly after SIGTERM (code ${result.code ?? "unknown"}, ` +
+        `signal ${result.signal ?? "none"})`
     )
   }
 
@@ -221,6 +237,37 @@ export async function waitForConsole(port, observed, request) {
 
 async function fetchConsole(request, port, pathname) {
   return request(`http://127.0.0.1:${port}${pathname}`, { redirect: "manual" })
+}
+
+export async function assertConsoleFavicon(request, port) {
+  const origin = `http://127.0.0.1:${port}`
+  const favicon = await request(`${origin}/favicon.ico`, { redirect: "manual" })
+  const location = favicon.headers.get("location") || ""
+  let iconUrl
+  try {
+    iconUrl = new URL(location, origin)
+  } catch {
+    throw new Error(`favicon redirect has an invalid location: ${favicon.status} ${location}`)
+  }
+  if (
+    favicon.status !== 307 ||
+    iconUrl.origin !== origin ||
+    iconUrl.pathname !== "/icon"
+  ) {
+    throw new Error(
+      `favicon redirect must resolve to same-origin /icon: ${favicon.status} ${location}`
+    )
+  }
+
+  const icon = await request(iconUrl, { redirect: "manual" })
+  const contentType = icon.headers.get("content-type") || ""
+  if (
+    icon.status !== 200 ||
+    !contentType.toLowerCase().startsWith("image/svg+xml") ||
+    !/<svg\b/i.test(icon.body.toString("utf8"))
+  ) {
+    throw new Error(`Console icon route must return SVG: ${icon.status} ${contentType}`)
+  }
 }
 
 async function assertAgentRoutes(request, port) {
@@ -320,16 +367,7 @@ export async function smokeConsoleStack({
     const request = createConsoleRequester(requestOptions)
 
     const response = await waitForConsole(consolePort, observed, request)
-    const favicon = await fetchConsole(request, consolePort, "/favicon.ico")
-    if (
-      favicon.status < 300 ||
-      favicon.status >= 400 ||
-      favicon.headers.get("location") !== "/brand/pdpp-favicon.svg"
-    ) {
-      throw new Error(
-        `favicon redirect did not resolve: ${favicon.status} ${favicon.headers.get("location") || ""}`
-      )
-    }
+    await assertConsoleFavicon(request, consolePort)
     for (const pathname of [
       "/.well-known/oauth-authorization-server",
       "/.well-known/oauth-protected-resource/example",

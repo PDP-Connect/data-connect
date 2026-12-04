@@ -54,6 +54,16 @@ async function closeStartedServer(server: Awaited<ReturnType<typeof startServer>
   await closePostgresStorage();
 }
 
+function settleBefore<T>(name: string, operation: Promise<T>, timeoutMs: number): Promise<T> {
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timeout = setTimeout(() => reject(new Error(`${name} did not settle within ${timeoutMs}ms`)), timeoutMs);
+  });
+  return Promise.race([operation, deadline]).finally(() => {
+    if (timeout) clearTimeout(timeout);
+  });
+}
+
 if (POSTGRES_URL) {
   test("Postgres listeners bind while the optional HNSW builder is still running", async () => {
     await withTempDatabase(async (url) => {
@@ -68,15 +78,19 @@ if (POSTGRES_URL) {
         builderStarted = true;
         return builderGate;
       };
-      const server = await startServer({
-        asPort: 0,
-        autoEnrollEligibleSchedules: false,
-        databaseUrl: url,
-        postgresSemanticHnswMaintenanceImpl,
-        reconcilePolyfillManifests: false,
-        rsPort: 0,
-        storageBackend: "postgres",
-      });
+      const server = await settleBefore(
+        "PostgreSQL startServer() startup",
+        startServer({
+          asPort: 0,
+          autoEnrollEligibleSchedules: false,
+          databaseUrl: url,
+          postgresSemanticHnswMaintenanceImpl,
+          reconcilePolyfillManifests: false,
+          rsPort: 0,
+          storageBackend: "postgres",
+        }),
+        30_000
+      );
       try {
         assert.equal(builderStarted, true, "the optional builder is scheduled during post-listen startup");
         const [asResponse, rsResponse] = await Promise.all([
