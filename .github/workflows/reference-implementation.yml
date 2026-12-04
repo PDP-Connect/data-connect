@@ -175,28 +175,9 @@ jobs:
       - name: Typecheck reference implementation
         run: npm --prefix reference-implementation run typecheck
 
-      # Reuse this job's installed dependencies and workspace builds as the
-      # console artifact producer, instead of adding another setup job.
-      - name: Build console
-        env:
-          NEXT_TELEMETRY_DISABLED: "1"
-        run: npm --prefix apps/console run build
-
-      - name: Upload built console
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          # One name per run, not per attempt: re-running only a failed shard
-          # keeps the producer's earlier upload, and a re-run producer replaces it.
-          name: reference-console-${{ github.run_id }}
-          overwrite: true
-          path: apps/console/.next/**
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 1
-
   test-reference-shard:
     name: test reference implementation shard ${{ matrix.shard }}
-    needs: [classify, typecheck-reference]
+    needs: [classify]
     if: needs.classify.outputs.reference_impacting == 'true' && needs.classify.outputs.has_content == 'true'
     # Pinned to 24.04: Patchright publishes no Chromium build for 26.04, which
     # ubuntu-latest now resolves to. Return to ubuntu-latest once it does.
@@ -241,11 +222,16 @@ jobs:
           npm --prefix packages/collector-runtime run build
           npm --prefix reference-implementation/vendor/mcp-server run build
 
-      - name: Download built console
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: reference-console-${{ github.run_id }}
-          path: apps/console/.next
+      - name: Remove stale console build output
+        run: rm -rf apps/console/.next
+
+      # Only shards 0 and 3 contain tests that start the console's standalone
+      # server. Their assignment is checked against the runner's timing data.
+      - name: Build console for dependent tests
+        if: matrix.shard == 0 || matrix.shard == 3
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: npm --prefix apps/console run build
 
       - name: Report runner CPU admission
         run: |
