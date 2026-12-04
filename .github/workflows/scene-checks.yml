@@ -30,7 +30,7 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: Branch or commit to photograph (default: the branch the run starts from)
+        description: "Branch or commit to photograph (default: the branch the run starts from)"
         type: string
         default: ""
       all_scenes:
