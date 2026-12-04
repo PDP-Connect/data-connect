@@ -158,7 +158,10 @@ async function testDurationChoices(t: TestContext, postgresUrl?: string) {
         assert.deepEqual(reviewedAfter.grants, reviewedBefore.grants, "two-step: the same grant as the old two fields");
         assert.deepEqual(reviewedAfter.grants, after, "both paths issue the same grant");
         const text = reviewedAfter.page.replace(/<[^>]+>/g, " ");
-        if (reviewedAfter.expiresAt) {
+        if (choice.id === "24h") {
+          assert.ok(text.includes("For 24 hours."), "the no-script review states the duration before issuance");
+          assert.ok(reviewedAfter.expiresAt, "the 24-hour grant has a cutoff once issued");
+        } else if (reviewedAfter.expiresAt) {
           const cutoff = new Intl.DateTimeFormat("en-GB", {
             day: "numeric", hour: "2-digit", hourCycle: "h23", minute: "2-digit", month: "short", timeZone: "UTC", year: "numeric",
           }).format(new Date(reviewedAfter.expiresAt));

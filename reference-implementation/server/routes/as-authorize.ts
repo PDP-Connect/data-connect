@@ -24,7 +24,7 @@
 //   issueOAuthAuthorizationCodeForPackageDeviceCode — issue code for package
 
 import { randomBytes } from "node:crypto";
-import { approvalCopies, approvalDuration, approvalEndSentence, approvalPickerNeedsSource } from "@pdpp/display";
+import { approvalCopies, approvalDuration, approvalDurationChoiceLength, approvalEndSentence, approvalPickerNeedsSource } from "@pdpp/display";
 import type { MiddlewareHandler, RouteArg } from "./_route-contract.ts";
 import type {
   ConsentPickerBinding,
@@ -1053,6 +1053,9 @@ function nativeReviewDuration(accessMode: string, expiresAt: string | null): str
   if (expiresAt) {
     const sentence = approvalEndSentence(expiresAt, { includeTime: true, timeZone: "UTC" });
     if (sentence) return `${sentence.slice(0, -1)} UTC.`;
+  }
+  if (accessMode === "single_use" && !expiresAt) {
+    return approvalDurationChoiceLength["24h"].replace(/^./u, letter => letter.toUpperCase()) + ".";
   }
   return approvalDuration(accessMode, expiresAt);
 }

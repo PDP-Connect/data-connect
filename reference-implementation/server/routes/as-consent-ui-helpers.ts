@@ -4068,7 +4068,7 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
     const now = Date.now();
     const end = approvalEnd(now + durationMs, { now, timeZone });
     const cutoff = end.startsWith("until ") ? end.slice("until ".length) : "";
-    return cutoff ? `If you allow now, access ends ${cutoff}.` : length.replace(/^./u, letter => letter.toUpperCase()) + ".";
+    return cutoff ? "If you allow now, access ends " + cutoff + "." : length.replace(/^./u, letter => letter.toUpperCase()) + ".";
   };
 
   const refreshDurationPreview = () => {

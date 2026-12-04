@@ -752,23 +752,22 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   const [submitState, setSubmitState] = useState<ConsentSubmitState>("idle");
   const [completed, setCompleted] = useState<"accept" | "reject" | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
-  // Effects run only after hydration, so this marks the moment the inputs
-  // below have live React handlers. A toggle before that point changes only
-  // the DOM `checked` flag, and hydration keeps it without an onChange.
-  const [hydrated, setHydrated] = useState(false);
-  // The person's own clock, known only in the browser: the end date is theirs, so the server's render does not guess it.
+  // Read the browser's clock after hydration. Before then the page shows the known length.
   const [clock, setClock] = useState<{ now: number; timeZone: string } | null>(null);
   useEffect(() => {
-    setHydrated(true);
+    let cancelled = false;
     const refreshClock = () => {
       const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
       setClock({ now: Date.now(), timeZone: timeZone || "" });
     };
-    refreshClock();
+    queueMicrotask(() => {
+      if (!cancelled) refreshClock();
+    });
     const interval = window.setInterval(refreshClock, 60_000);
     window.addEventListener("focus", refreshClock);
     document.addEventListener("visibilitychange", refreshClock);
     return () => {
+      cancelled = true;
       window.clearInterval(interval);
       window.removeEventListener("focus", refreshClock);
       document.removeEventListener("visibilitychange", refreshClock);
@@ -1149,7 +1148,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   ) : null;
 
   return (
-    <div ref={pageRef} className={styles.page} data-review={review?.technicalHref ? "" : undefined} data-hydrated={hydrated ? "true" : "false"}>
+    <div ref={pageRef} className={styles.page} data-review={review?.technicalHref ? "" : undefined} data-hydrated={clock === null ? "false" : "true"}>
       {review?.technicalHref ? null : <DataConnectMark host={dataConnectHost} />}
       <TaskPage
         mark={<ClientMark client={model.client} />}

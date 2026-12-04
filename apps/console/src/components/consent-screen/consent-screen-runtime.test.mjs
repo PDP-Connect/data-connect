@@ -300,6 +300,7 @@ test("the screen begins with the decision controls in flow before hydration", as
   assert.equal(markup.querySelector("[data-hydrated]")?.getAttribute("data-hydrated"), "false");
   assert.equal(markup.querySelector("[data-bar]")?.getAttribute("data-bar"), "flow");
   const view = render(createElement(ConsentScreen, props));
+  await act(async () => {});
   assert.equal(view.container.querySelector("[data-hydrated]")?.getAttribute("data-hydrated"), "true");
 });
 
@@ -1271,6 +1272,7 @@ test("all parent selection actions preserve visible limits and explicit resets r
 test("every duration posts the displayed terms and custom dates enforce server bounds",async()=>{
  for(const [label,mode,expiry] of [["24 hours","single_use","never"],["90 days","continuous","90d"],["1 year","continuous","1y"],["Until I remove it","continuous","never"],["Pick a date","continuous","custom"]]) {
   let sent;const v=pickerRegressionView(buildConsentDemoModel("one"),async d=>{sent=d;return {ok:false,message:"Captured."}});
+  await act(async () => {});
   fireEvent.click(v.getByRole("button",{name:"Select all"}));
   fireEvent.click(v.getByRole("button",{name:label}));
   let date;
@@ -1456,7 +1458,7 @@ test("field search uses the shown label and its humanized fallback rather than a
   assert.ok(view.getByRole("checkbox", { name: "Receipt Identifier" }));
 });
 
-test("picker shows the facts it states before Allow even when the selected data source is closed", () => {
+test("picker shows the facts it states before Allow even when the selected data source is closed", async () => {
   const fixture = structuredClone(model);
   const source = fixture.sources[0];
   assert.ok(source && source.streams[0]);
@@ -1468,7 +1470,7 @@ test("picker shows the facts it states before Allow even when the selected data 
     model: fixture,
     rejectAction: async () => ({ ok: true, redirectUrl: "" }),
   }));
-
+  await act(async () => {});
   fireEvent.click(view.getByRole("button", { name: /^Hide kinds of data/ }));
   fireEvent.click(view.getByRole("button", { name: "24 hours" }));
   const allow = view.getByRole("button", { name: "Allow" });
@@ -1595,7 +1597,7 @@ test("a purpose shows only when the app declared it, worded as the app's claim",
 });
 
 // ─── Fixed lengths and custom cutoffs stay truthful before Allow ─────────────
-test("fixed duration previews show prospective local end dates in any time zone", () => {
+test("fixed duration previews show prospective local end dates in any time zone", async () => {
   const savedZone = process.env.TZ;
   try {
     for (const [timeZone, nowIso] of [["UTC", "2026-12-03T12:00:00Z"], ["Pacific/Auckland", "2026-12-03T23:30:00Z"], ["America/Chicago", "2026-12-03T01:00:00Z"]]) {
@@ -1603,6 +1605,7 @@ test("fixed duration previews show prospective local end dates in any time zone"
       mock.timers.enable({ apis: ["Date"], now: Date.parse(nowIso) });
       for (const [button, durationMs, fallback] of [["24 hours", 24 * 60 * 60 * 1000, "For 24 hours."], ["90 days", 90 * 24 * 60 * 60 * 1000, "For 90 days."], ["1 year", 365 * 24 * 60 * 60 * 1000, "For 1 year."], ["Until I remove it", 0, "Until you remove it."]]) {
         const view = pickerRegressionView(buildConsentDemoModel("one"));
+        await act(async () => {});
         fireEvent.click(view.getByRole("button", { name: "Select all" }));
         fireEvent.click(view.getByRole("button", { name: button }));
         const sentence = durationMs
@@ -1625,7 +1628,7 @@ test("fixed duration previews show prospective local end dates in any time zone"
   }
 });
 
-test("fixed duration previews keep the stated length when the browser time zone is unavailable", () => {
+test("fixed duration previews keep the stated length when the browser time zone is unavailable", async () => {
   const resolvedOptions = Object.getOwnPropertyDescriptor(Intl.DateTimeFormat.prototype, "resolvedOptions");
   const originalNow = Date.now;
   let now = Date.parse("2026-12-03T12:00:00Z");
@@ -1637,6 +1640,7 @@ test("fixed duration previews keep the stated length when the browser time zone 
     });
     Date.now = () => now;
     view = pickerRegressionView(buildConsentDemoModel("one"));
+    await act(async () => {});
     fireEvent.click(view.getByRole("button", { name: "Select all" }));
     fireEvent.click(view.getByRole("button", { name: "24 hours" }));
     assert.ok(view.getByText("For 24 hours."));
@@ -1651,13 +1655,14 @@ test("fixed duration previews keep the stated length when the browser time zone 
   }
 });
 
-test("a focused Console approval refreshes its prospective cutoff", () => {
+test("a focused Console approval refreshes its prospective cutoff", async () => {
   const originalNow = Date.now;
   let now = Date.parse("2026-12-03T12:00:00Z");
   let view;
   Date.now = () => now;
   try {
     view = pickerRegressionView(buildConsentDemoModel("one"));
+    await act(async () => {});
     fireEvent.click(view.getByRole("button", { name: "Select all" }));
     fireEvent.click(view.getByRole("button", { name: "24 hours" }));
     const before = view.container.querySelector(".rr-g-page__submit")?.textContent;
@@ -1670,12 +1675,13 @@ test("a focused Console approval refreshes its prospective cutoff", () => {
   }
 });
 
-test("a custom date preview uses the saved end instant in the owner's time zone", () => {
+test("a custom date preview uses the saved end instant in the owner's time zone", async () => {
   const savedZone = process.env.TZ;
   try {
     process.env.TZ = "Pacific/Auckland";
     mock.timers.enable({ apis: ["Date"], now: Date.parse("2027-03-01T12:00:00Z") });
     const view = pickerRegressionView(buildConsentDemoModel("one"));
+    await act(async () => {});
     fireEvent.click(view.getByRole("button", { name: "Select all" }));
     fireEvent.click(view.getByRole("button", { name: "Pick a date" }));
     fireEvent.change(view.getByLabelText("End date (UTC)"), { target: { value: "2027-03-03" } });
@@ -1690,12 +1696,13 @@ test("a custom date preview uses the saved end instant in the owner's time zone"
   }
 });
 
-test("a review says its end date in the person's time zone once the browser knows it", () => {
+test("a review says its end date in the person's time zone once the browser knows it", async () => {
   const savedZone = process.env.TZ;
   try {
     process.env.TZ = "Pacific/Auckland";
     mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-03T12:00:00Z") });
     const view = renderReview("review", (reviewModel) => reviewModel);
+    await act(async () => {});
     const sentence = [...view.container.querySelectorAll("section p")].map((node) => node.textContent).find((text) => /^Until /.test(text ?? ""));
     assert.ok(sentence, "a review states when access ends");
   } finally {
