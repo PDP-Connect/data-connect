@@ -7710,10 +7710,10 @@ function buildRsApp(opts: ServerOpts = {}) {
     resolveReadRequestBindings,
     resolveRegisteredConnectorManifest,
     validatePairwiseReadBindingOwnership: async ({
-      ownerSubjectId,
+      person,
       bindings,
     }: {
-      ownerSubjectId: string;
+      person: PersonScope;
       bindings: readonly { readonly source_id: string; readonly rs_instance: string }[];
     }) => {
       const store = createRequestConnectorInstanceStore();
@@ -7727,7 +7727,7 @@ function buildRsApp(opts: ServerOpts = {}) {
           !instance ||
           instance.status !== "active" ||
           instance.revokedAt !== null ||
-          instance.ownerSubjectId !== ownerSubjectId
+          instance.ownerSubjectId !== person.personId
         ) {
           throw Object.assign(new Error("Authenticated instance binding is outside the active owner scope"), {
             code: "grant_invalid",

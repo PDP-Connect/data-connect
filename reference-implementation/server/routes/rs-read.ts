@@ -501,7 +501,7 @@ export interface MountRsReadContext {
     ownerRead?: boolean;
   }) => Promise<ReadRequestBindingsResult>;
   validatePairwiseReadBindingOwnership: (args: {
-    ownerSubjectId: string;
+    person: PersonScope;
     bindings: readonly { readonly source_id: string; readonly rs_instance: string }[];
   }) => Promise<void>;
   resolveRegisteredConnectorManifest: (connectorId: string) => Promise<ManifestLike>;
@@ -663,14 +663,11 @@ async function preparePairwiseSingleRecordContext(
   ctx: MountRsReadContext,
   req: RouteRequest,
   tokenInfo: TokenInfo,
+  person: PersonScope,
   queryContext: QueryContext,
   streamName: string
 ): Promise<PairwiseSingleRecordContext> {
   const ownerRead = tokenInfo.pdpp_token_kind === "owner";
-  const ownerSubjectId = ctx.ownerSubjectIdForBindings(tokenInfo);
-  if (!ownerSubjectId) {
-    throw Object.assign(new Error("Authenticated instance subject is unavailable"), { code: "grant_invalid" });
-  }
   const ownerMap = ownerRead ? pairwiseOwnerReadMap(tokenInfo) : null;
   let readMap = ownerMap;
   let selection: ReturnType<typeof parsePairwiseReadSelector> | null = null;
@@ -678,7 +675,7 @@ async function preparePairwiseSingleRecordContext(
 
   // Validate every authenticated mapping before deriving its effective source scope.
   if (ownerMap) {
-    await ctx.validatePairwiseReadBindingOwnership({ ownerSubjectId, bindings: ownerMap.bindings });
+    await ctx.validatePairwiseReadBindingOwnership({ person, bindings: ownerMap.bindings });
     const sourceId = await ownerDetailSourceId(ctx, req);
     readMap = sourceId ? pairwiseOwnerReadMapForSource(ownerMap, sourceId) : ownerMap;
     selection = parsePairwiseReadSelector(req.query, readMap);
@@ -689,7 +686,7 @@ async function preparePairwiseSingleRecordContext(
 
   if (!ownerMap) {
     readMap = pairwiseClientReadMap(tokenInfo, sourceDescriptor?.id ?? "", streamName);
-    await ctx.validatePairwiseReadBindingOwnership({ ownerSubjectId, bindings: readMap.bindings });
+    await ctx.validatePairwiseReadBindingOwnership({ person, bindings: readMap.bindings });
     selection = parsePairwiseReadSelector(req.query, readMap);
   }
   if (!readMap || !selection) {
@@ -2399,6 +2396,7 @@ export function mountRsRecordDetail(app: AppLike, ctx: MountRsReadContext): void
       let queryContext: QueryContext | null = null;
       try {
         const { tokenInfo } = req;
+        const person = personScopeFromBearer(tokenInfo);
         const queryId = ctx.ensureRequestId(res);
         const { actorType, actorId, traceId, scenarioId } = ctx.buildQueryActorContext(tokenInfo);
         ctx.setReferenceTraceId(res, traceId);
@@ -2430,7 +2428,14 @@ export function mountRsRecordDetail(app: AppLike, ctx: MountRsReadContext): void
 
         rejectUnsupportedClientQuery(tokenInfo.pdpp_token_kind, req.query);
 
-        const pairwiseContext = await preparePairwiseSingleRecordContext(ctx, req, tokenInfo, queryContext, streamName);
+        const pairwiseContext = await preparePairwiseSingleRecordContext(
+          ctx,
+          req,
+          tokenInfo,
+          person,
+          queryContext,
+          streamName
+        );
         const { manifest } = pairwiseContext;
         ({ sourceDescriptor, storageBinding } = pairwiseContext);
         const { grant: detailGrant, ownerRead, readMap, requestParams, selection } = pairwiseContext;
@@ -2463,7 +2468,7 @@ export function mountRsRecordDetail(app: AppLike, ctx: MountRsReadContext): void
             const { bindings, warnings: resolverWarnings } = await ctx.resolveReadRequestBindings({
               grant,
               ownerRead,
-              person: personScopeFromBearer(tokenInfo),
+              person,
               requestParams: mergedParams,
               storageBinding: storageBinding as StorageBindingLike,
               streamName: stream,
