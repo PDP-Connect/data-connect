@@ -283,7 +283,7 @@ jobs:
           # suite, the package list and APT's signature checks are unchanged.
           for list in /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
             [ -f "$list" ] || continue
-            sudo sed -i 's|http://azure.archive.ubuntu.com/ubuntu|http://archive.ubuntu.com/ubuntu|g' "$list"
+            sudo sed -i 's|http://azure\.archive\.ubuntu\.com/ubuntu|http://archive.ubuntu.com/ubuntu|g' "$list"
           done
           grep -rh '^deb \|^URIs:' /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null | sort -u || true
 
