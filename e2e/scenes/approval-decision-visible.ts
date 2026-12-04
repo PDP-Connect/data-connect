@@ -38,6 +38,7 @@ type RestoreWindow = Window & { __approvalDecisionRestore?: RestoreState }
  *  - a bar in the page flow ("flow": no pin) has its summary and focused Allow whole in the same viewport,
  *    and both buttons can be reached by scrolling;
  *  - the duration the bar shows is the one "For how long" says, and a duration is shown at all;
+ *  - a picker marked actionable has a known duration before Allow is enabled;
  *  - no error alert sits inside the bar, and one in the page's state line is whole once scrolled to.
  * The case it exists to catch is a summary that is cut off, sampled as occluded or wrong next to an Allow button that
  * can be pressed. Five hit samples check for pointer occlusion; they do not prove that every pixel is clear.
@@ -81,6 +82,7 @@ export async function decisionVisibleProblems(page: Page, { checkPinRule = true,
         }
         const wanted = approvalSummaryLine(1, found.bodyDuration).slice("1 data source".length)
         if (!found.bodyDuration) problems.push(`${label}: "${approvalLabels.duration}" has no duration sentence`)
+        else if (requireAllowEnabled && !wanted) problems.push(`${label}: Allow is enabled before the duration is known`)
         else if (wanted && !found.summary.endsWith(wanted)) {
           problems.push(found.summary.includes(" · ")
             ? `${label}: The bar says "${found.summary}" but "${approvalLabels.duration}" says "${found.bodyDuration}"`

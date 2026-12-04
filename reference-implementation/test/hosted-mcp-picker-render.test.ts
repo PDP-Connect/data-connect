@@ -791,9 +791,8 @@ test("an app without a verified domain says so, with a monogram and no logo", as
   // about it has been verified and the surface must say so plainly.
   const html = await renderPicker(makeCaps(), { client: PREREGISTERED_CLIENT });
 
-  // server-consent.md item 1: the trust line is the domain and its state.
-  assert.match(html, /not verified/, "an app without a domain remains unverified");
-  assert.doesNotMatch(html, /Website \(not verified\)/, "trust wording matches the console");
+  assert.ok(html.includes(unverifiedAppWarning), "an app without a domain remains unverified");
+  assert.doesNotMatch(html, /class="hosted-ui-client-trust"><bdi>[^<]*not verified/i);
   assert.equal(html.includes("Verified domain"), false, "nothing was verified, so nothing is claimed");
   // spec-core.md:676 — never a remote logo for a client with no positive
   // trust signal. The monogram is the safe stand-in.

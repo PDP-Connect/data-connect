@@ -155,6 +155,7 @@
 }
 .recordsSection {
   min-width: 0;
+  position: relative; /* Keep the clipped live region inside the picker scroller. */
 }
 .recordsSection > h2 {
   margin: 0 0 var(--scale-12);

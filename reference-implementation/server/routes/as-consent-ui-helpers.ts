@@ -1438,12 +1438,13 @@ export function renderSingleConsentIdentity(
   returnTo = "",
 ): string {
   const trust = client.isUnverified
-    ? [client.domainLabel, approvalLabels.unverified]
+    ? [client.domainLabel]
     : client.verifiedDomain
       ? [client.verifiedDomain, "Verified domain"]
       : ["Verified by this server"];
   const facts = [returnTo, ...trust].filter(Boolean).join(" · ");
-  return `<section class="hosted-ui-surface hosted-ui-consent-identity"><h2 class="pdpp-title">${approvalLabels.identity}</h2><p><bdi>${ui.escapeHtml(client.displayName)}</bdi></p><p class="hosted-ui-client-trust"><bdi>${ui.escapeHtml(facts)}</bdi></p>${renderClientNameNotice(client, ui)}${client.isUnverified ? `<p class="hosted-ui-approval-attention">${unverifiedAppWarning}</p>` : ""}${claims ? `<div class="hosted-ui-authorship" data-authorship="client" aria-label="What the app says">${claims}</div>` : ""}</section>`;
+  const factsLine = facts ? `<p class="hosted-ui-client-trust"><bdi>${ui.escapeHtml(facts)}</bdi></p>` : "";
+  return `<section class="hosted-ui-surface hosted-ui-consent-identity"><h2 class="pdpp-title">${approvalLabels.identity}</h2><p><bdi>${ui.escapeHtml(client.displayName)}</bdi></p>${factsLine}${renderClientNameNotice(client, ui)}${client.isUnverified ? `<p class="hosted-ui-approval-attention">${unverifiedAppWarning}</p>` : ""}${claims ? `<div class="hosted-ui-authorship" data-authorship="client" aria-label="What the app says">${claims}</div>` : ""}</section>`;
 }
 
 export { approvalDuration as consentAccessWords } from "@pdpp/display";

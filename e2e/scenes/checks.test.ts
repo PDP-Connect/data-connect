@@ -10,7 +10,7 @@
 import assert from "node:assert/strict"
 import { after, before, test } from "node:test"
 import { type Browser, chromium } from "playwright"
-import { approvalBarPinned } from "../../reference-implementation/vendor/display/src/identity/approval-words.ts"
+import { approvalBarPinned, approvalDurationWords } from "../../reference-implementation/vendor/display/src/identity/approval-words.ts"
 import { decisionVisibleProblems } from "./approval-decision-visible.ts"
 import { approvalOrderProblems } from "./approval-order.ts"
 import { outlineCheck, pageChecks, textChecks, unexpectedConsoleErrors } from "./checks.ts"
@@ -221,6 +221,13 @@ test("decision bar applies the one-third rule on the narrow phone too", async ()
 test("an actionable picker scene fails if Allow remains disabled", async () => {
   const problems = await decisionProblemsFor({ allowDisabled: true }, true)
   assert.ok(problems.some(problem => /Allow is disabled after selecting a data source/.test(problem)), problems.join("\n"))
+})
+
+test("an actionable picker scene fails if Allow is enabled before the duration is known", async () => {
+  const options = { bodyDuration: approvalDurationWords.unknown, summary: "34 data sources" }
+  assert.deepEqual(await decisionProblemsFor(options), [])
+  const problems = await decisionProblemsFor(options, true)
+  assert.ok(problems.some(problem => /Allow is enabled before the duration is known/.test(problem)), problems.join("\n"))
 })
 
 test("approval facts return to the first screen without unchecking the selected source", async () => {
