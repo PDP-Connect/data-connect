@@ -12637,7 +12637,13 @@ async function approveOwnerDevicePending(
   const traceContext = ownerDeviceTraceContext(pending);
   const token = generateToken();
   const now = Date.now();
-  const ownerSessionIdHash = insertPending ? (opts.authorizationFence?.sessionIdHash ?? null) : null;
+  // Console bearers follow the approving session for both self-issued and
+  // device-flow approvals. Other client families stay independently usable,
+  // and local-open approval has no session fence to bind.
+  const ownerSessionIdHash =
+    pending.client_id === CONSOLE_OWNER_CLIENT_ID
+      ? (opts.authorizationFence?.sessionIdHash ?? null)
+      : null;
   const tokenExpiresAt = new Date(now + OWNER_TOKEN_TTL_MS).toISOString();
   // An independent credential must have at least half its lifetime left to
   // be reused. A console credential shares its session's earlier end, so it
