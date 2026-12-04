@@ -274,16 +274,49 @@ async function boundedSummary<T>(result: Promise<T>, stage: string): Promise<T> 
   }
 }
 
-async function waitForHeldHomeRows(page: Page) {
-  const visible = { state: "visible", timeout: 15_000 } as const
-  const row = (heading: string, name: string) =>
-    page.getByRole("heading", { exact: true, name: heading }).first()
-      .locator("xpath=ancestor::section[1]").getByText(name, { exact: true }).first()
-  await Promise.all([
-    page.getByRole("heading", { exact: true, name: "Today" }).first().waitFor(visible),
-    row("Data sources", "Steam").waitFor(visible),
-    row("Apps that can read your data", "Scene Assistant").waitFor(visible),
+function heldHomeRowTargets(page: Page) {
+  const section = (name: string) =>
+    page.getByRole("heading", { exact: true, name }).first()
+      .locator("xpath=ancestor::section[1]")
+  const dataSources = section("Data sources")
+  const apps = section("Apps that can read your data")
+  return {
+    today: page.getByRole("heading", { exact: true, name: "Today" }).first(),
+    dataSources,
+    steam: dataSources.getByRole("link", { name: /^Steam\b/ }).first(),
+    apps,
+    assistant: apps.getByRole("link", { name: /^Scene Assistant\b/ }).first(),
+  }
+}
+
+async function heldHomeRowsStatus(page: Page) {
+  const targets = heldHomeRowTargets(page)
+  const [today, dataSources, steamLinks, steamVisible, apps, assistantLinks, assistantVisible] = await Promise.all([
+    targets.today.isVisible().catch(() => false),
+    targets.dataSources.isVisible().catch(() => false),
+    targets.dataSources.getByRole("link", { name: /^Steam\b/ }).count(),
+    targets.steam.isVisible().catch(() => false),
+    targets.apps.isVisible().catch(() => false),
+    targets.apps.getByRole("link", { name: /^Scene Assistant\b/ }).count(),
+    targets.assistant.isVisible().catch(() => false),
   ])
+  return { today, dataSources, steamLinks, steamVisible, apps, assistantLinks, assistantVisible }
+}
+
+async function waitForHeldHomeRows(page: Page, stage: string, summaryAnswered: boolean) {
+  const visible = { state: "visible", timeout: 15_000 } as const
+  const targets = heldHomeRowTargets(page)
+  try {
+    await Promise.all([
+      targets.today.waitFor(visible),
+      targets.steam.waitFor(visible),
+      targets.assistant.waitFor(visible),
+    ])
+  } catch (error) {
+    const status = await heldHomeRowsStatus(page)
+    const firstLine = String(error).split("\n", 1)[0].slice(0, 180)
+    throw new Error(`Home rows ${stage}; summaryAnswered=${summaryAnswered}; ${JSON.stringify(status)}; ${firstLine}`)
+  }
 }
 
 async function captureHeldHome(
@@ -301,7 +334,7 @@ async function captureHeldHome(
       boundedSummary(hold.entered, "the authorization-server proxy to receive the summary read"),
     ])
     if (!response?.ok() || page.url() !== href) throw new Error("The held-summary navigation did not open Home")
-    await waitForHeldHomeRows(page)
+    await waitForHeldHomeRows(page, "before response", responseFinished)
     if (responseFinished) throw new Error("The summary request stopped waiting before the Home rows were ready")
     if (await warning.isVisible())
       throw new Error("Home displayed a summary error before the held response was answered")
@@ -323,7 +356,7 @@ async function captureHeldHome(
       if (retryUrl.origin !== new URL(href).origin || retryUrl.pathname !== "/")
         throw new Error("Home summary retry link does not point back to Home")
     }
-    await waitForHeldHomeRows(page)
+    await waitForHeldHomeRows(page, "after response", responseFinished)
     return { status: response.status(), observations: { readyBeforeResponse: true, responseStatus: status } }
   } finally {
     hold.clear()
