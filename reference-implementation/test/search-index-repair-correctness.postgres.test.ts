@@ -405,21 +405,20 @@ if (POSTGRES_URL) {
     const t0 = performance.now();
     const pool = getPostgresPool();
     const originalQuery = pool.query;
-    const scopedContentQueries: unknown[][] = [];
+    const recordTableQueries: Array<{ sql: string; params: unknown[] }> = [];
+    const readsRecordsTable =
+      /\b(?:FROM|JOIN)\s+(?:(?:[a-z_][\w$]*|"[^"]+")\s*\.\s*)?"?records"?(?=\W|$)/i;
     pool.query = new Proxy(originalQuery, {
       apply(target, thisArg, args) {
-        const sql = typeof args[0] === "string" ? args[0] : args[0]?.text;
-        const params = args[1];
-        if (
-          typeof sql === "string" &&
-          sql.includes("FROM records") &&
-          sql.includes("connector_instance_id = $1") &&
-          sql.includes("stream = $2") &&
-          sql.includes("deleted = FALSE") &&
-          sql.includes("id > $3") &&
-          sql.includes("ORDER BY id ASC")
-        ) {
-          scopedContentQueries.push(Array.isArray(params) ? params.slice(0, 2) : []);
+        const query = args[0] as string | { text?: string; values?: unknown[] } | undefined;
+        const sql = typeof query === "string" ? query : query?.text;
+        const params = Array.isArray(args[1])
+          ? args[1]
+          : query && typeof query === "object"
+            ? query.values
+            : undefined;
+        if (typeof sql === "string" && readsRecordsTable.test(sql)) {
+          recordTableQueries.push({ sql, params: Array.isArray(params) ? params.slice() : [] });
         }
         return Reflect.apply(target, thisArg, args);
       },
@@ -431,8 +430,35 @@ if (POSTGRES_URL) {
     }
     const ms = performance.now() - t0;
     assert.equal(JSON.stringify((await rows(instance)).map((r) => r.xmin)), before, "no row rewritten");
+    const expectedContentPageQuery =
+      "select id, record_key, record_json::text as record_json, version from records where connector_instance_id = $1 and stream = $2 and deleted = false and id > $3 order by id asc limit $4";
+    const expectedMaxVersionQuery =
+      "select coalesce(max(version), 0)::text as max_version from records where connector_instance_id = $1 and stream = $2";
+    const expectedLiveRecordKeysQuery =
+      "select record_key from records where connector_instance_id = $1 and stream = $2 and deleted = false and record_key = any($3::text[])";
+    const normalizeSql = (sql: string) => sql.replace(/\s+/g, " ").trim().toLowerCase();
+    const expectedRecordQueries = [
+      { sql: expectedMaxVersionQuery, parameterCount: 2 },
+      ...Array.from({ length: 4 }, () => ({ sql: expectedContentPageQuery, parameterCount: 4 })),
+      ...Array.from({ length: 3 }, () => ({ sql: expectedLiveRecordKeysQuery, parameterCount: 3 })),
+    ]
+      .map(({ sql, parameterCount }) => ({ sql, scope: [instance, "alpha"], parameterCount }))
+      .sort((left, right) => left.sql.localeCompare(right.sql));
     assert.deepEqual(
-      scopedContentQueries,
+      recordTableQueries
+        .map(({ sql, params }) => ({
+          sql: normalizeSql(sql),
+          scope: params.slice(0, 2),
+          parameterCount: params.length,
+        }))
+        .sort((left, right) => left.sql.localeCompare(right.sql)),
+      expectedRecordQueries,
+      "every records read uses an expected query shape scoped to this instance and stream"
+    );
+    assert.deepEqual(
+      recordTableQueries
+        .filter(({ sql }) => normalizeSql(sql) === expectedContentPageQuery)
+        .map(({ params }) => params.slice(0, 2)),
       Array.from({ length: 4 }, () => [instance, "alpha"]),
       "one scoped content scan reads three full pages and one final empty page"
     );
