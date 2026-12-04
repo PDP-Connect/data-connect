@@ -285,7 +285,7 @@ jobs:
             [ -f "$list" ] || continue
             sudo sed -i 's|http://azure.archive.ubuntu.com/ubuntu|http://archive.ubuntu.com/ubuntu|g' "$list"
           done
-          grep -rh '^deb \|^URIs:' /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null | sort -u
+          grep -rh '^deb \|^URIs:' /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null | sort -u || true
 
           packages=(libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf)
           apt_options=(-o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20)
