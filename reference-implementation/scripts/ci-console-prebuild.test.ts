@@ -131,7 +131,11 @@ test("each reference lane builds only in shards that read console output and cle
       "each shard job must have one inline console build step guarded by its dependent shard condition"
     );
     assert.doesNotMatch(workflow, /build-console:/, "the serialized console producer job must be removed");
-    assert.doesNotMatch(workflow, /reference-console-/, "the shared console artifact must be removed");
+    assert.doesNotMatch(
+      workflow,
+      /name: reference-console-\$\{\{ github\.run_id \}\}/,
+      "the removed shared console artifact must not return"
+    );
     assert.doesNotMatch(workflow, /actions\/(?:cache|download-artifact)[^\n]*\n(?:[^\n]*\n){0,12}[^\n]*apps\/console\/\.next/);
     for (const stepName of lane.preservedSteps ?? []) {
       assert.ok(shard.includes(`- name: ${stepName}\n`), `${stepName} must remain in ${lane.shardJob}`);
@@ -185,4 +189,27 @@ test("the mutation job builds the console before Stryker's dry run", async () =>
   const strykerIndex = workflow.indexOf("npx stryker run");
   assert.notEqual(strykerIndex, -1, "expected the workflow to run stryker");
   assert.ok(buildIndex < strykerIndex, "the console build must come before stryker");
+});
+
+test("PostgreSQL shard 0 publishes the retained console build for the People browser run", async () => {
+  const workflow = await readFile(POSTGRES_WORKFLOW_PATH, "utf8");
+  const shard = workflowJob(workflow, "test-postgres-shard");
+  const build = workflowStep(shard, "Build console for dependent tests");
+  const testIndex = shard.indexOf("- name: Test reference implementation (postgres)");
+  const publish = workflowStep(shard, "Publish retained console build for People browser run");
+
+  assert.match(build, /id: build-console/);
+  assert.match(publish, /if: always\(\) && matrix\.shard == 0 && steps\.build-console\.outcome == 'success'/);
+  assert.match(publish, /uses: actions\/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7\.0\.2/);
+  assert.match(publish, /name: reference-console-next-\$\{\{ github\.run_id \}\}/);
+  assert.match(publish, /overwrite: true/);
+  assert.match(publish, /path: apps\/console\/\.next\/\*\*/);
+  assert.match(publish, /include-hidden-files: true/);
+  assert.match(publish, /if-no-files-found: error/);
+  assert.match(publish, /retention-days: 3/);
+  assert.ok(testIndex < shard.indexOf(publish), "upload runs after shard 0 has used the build");
+  assert.equal((workflow.match(/name: reference-console-next-/g) ?? []).length, 1);
+
+  const defaultWorkflow = await readFile(WORKFLOW_PATH, "utf8");
+  assert.doesNotMatch(defaultWorkflow, /reference-console-next-/);
 });
