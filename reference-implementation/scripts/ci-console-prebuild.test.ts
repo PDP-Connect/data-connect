@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { requireConsoleBuild } from "../test/helpers/console-build.ts";
 import { discoverTestFiles } from "./run-tests-discovery.ts";
 import { readShardTimings, selectTestShard, shardSetupForProfile } from "./run-tests-shard.ts";
 import { predictShardSeconds } from "./update-shard-timings.ts";
@@ -65,6 +67,32 @@ const REFERENCE_LANES: ReferenceLane[] = [
     preservedSteps: ["Check the skip gate", "Install PostgreSQL server tools and pgvector"],
   },
 ];
+
+test("missing console build output explains how to build it locally", async () => {
+  const emptyRepoRoot = await mkdtemp(join(tmpdir(), "console-build-missing-"));
+  const previousShard = process.env.PDPP_TEST_SHARD_INDEX;
+  process.env.PDPP_TEST_SHARD_INDEX = "test-missing-build";
+  try {
+    assert.throws(() => requireConsoleBuild(emptyRepoRoot), (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, /Console build output is missing/);
+      assert.match(error.message, /BUILD_ID/);
+      assert.match(error.message, /prerender-manifest\.json/);
+      assert.ok(error.message.includes("standalone"));
+      assert.ok(error.message.includes("server.js"));
+      assert.match(error.message, /in shard test-missing-build/);
+      assert.match(error.message, /npm --prefix apps\/console run build.*locally/);
+      return true;
+    });
+  } finally {
+    if (previousShard === undefined) {
+      delete process.env.PDPP_TEST_SHARD_INDEX;
+    } else {
+      process.env.PDPP_TEST_SHARD_INDEX = previousShard;
+    }
+    await rm(emptyRepoRoot, { recursive: true, force: true });
+  }
+});
 
 function workflowJob(workflow: string, jobName: string): string {
   const jobsStart = workflow.indexOf("\njobs:\n");
