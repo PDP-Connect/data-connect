@@ -13,7 +13,7 @@ import { buildSourcesDemoSummaries } from "../sources/sources-demo-data.ts";
 import type { RefConnectorSummary, SyncDay, SyncEntry } from "./ref-client.ts";
 import { sourceAnswer, sourceStatusWords } from "./source-status-words.ts";
 import { updateMayFixLastSync } from "./source-update-offer.ts";
-import { resolveSyncCause, startedByHandWords } from "./sync-cause.ts";
+import { resolveSyncCause, startedByHandWords, UNRECOGNISED_REASON_STOP } from "./sync-cause.ts";
 
 (globalThis as typeof globalThis & { React: typeof React }).React = React;
 
@@ -117,11 +117,11 @@ test("an interruption and the person's Stop are not drawn as problems", () => {
   assert.equal(page({ code: "owner_cancel_forced", status: "cancelled", trigger: "manual" }).problem, false);
 });
 
-test("the connector's own error text stays out of the sentence for a failure it reports without a reason", () => {
+test("the connector's own error text stays out of the sentence; a reason it gave is called unrecognised, not unknown", () => {
   const secret = "the upstream said: boom-7731";
   for (const [code, status] of [["connector_reported_failed", "failed"], ["connector_reported_cancelled", "cancelled"]] as const) {
     const answer = page({ code, status, trigger: "scheduled", accepted: 5, connectorError: { message: secret } });
-    assert.equal(answer.words, `${DOESNT_KNOW_WHY} ${ON_ITS_OWN}`, code);
+    assert.equal(answer.words, `${UNRECOGNISED_REASON_STOP} ${ON_ITS_OWN}`, code);
     assert.doesNotMatch(answer.words, /boom|upstream/, code);
   }
   // A cause the connector does name still gets its own authored words.

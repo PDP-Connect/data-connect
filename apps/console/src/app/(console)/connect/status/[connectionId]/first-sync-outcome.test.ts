@@ -284,7 +284,8 @@ test("the run's typed reason wins over a stale status reason and over text that 
   assert.notEqual(typed.note, staleOnly.note);
   // Free text from the connector that names a typed-only code cannot stand in for it.
   const spoof = firstSyncOutcome(failed, "Amazon", { ...noCounts, failureReason: "connector_reported_failed", connectorError: { code: "authentication_error", message: "authentication_error" } });
-  assert.equal(spoof.note, "The last sync stopped and DataConnect doesn’t know why. Your records are kept.");
+  // The connector did give a reason, and the table has no words for it: the page says that, not that nothing is known.
+  assert.equal(spoof.note, "The last sync stopped. DataConnect doesn’t recognise the reason this data source gave.");
 });
 
 test("a structured service error survives a generic terminal reason without exposing it", async () => {

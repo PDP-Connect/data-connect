@@ -6,7 +6,8 @@ import test from "node:test";
 import { toSourceInstanceView, sourceRowMenuItems } from "../sources/sources-view-model.ts";
 import type { RefConnectionHealthSnapshot, RefConnectorSummary, RefRenderedVerdict, RefRequiredAction } from "./ref-client.ts";
 import { formatLocalTime } from "../settings/plain-text.ts";
-import { CUT_OFF_BY_CLOSE, isUpToDateRow, manifestCredentialKind, sourceAnswer, sourceStateSentence, sourceStatusWords, type SourceStatusRow } from "./source-status-words.ts";
+import { CUT_OFF_BY_CLOSE, isUpToDateRow, manifestCredentialKind, sourceAnswer, sourceStateSentence, sourceStatusWords, unrecognisedStopReason, type SourceStatusRow } from "./source-status-words.ts";
+import { resolveSyncCause, UNRECOGNISED_REASON_STOP } from "./sync-cause.ts";
 
 const NOW = new Date("2026-11-24T12:00:00.000Z");
 const SUCCESS = "2026-11-24T10:00:00.000Z";
@@ -1180,4 +1181,70 @@ test("no resolver, verdict and newest-succeeded combination ever shows a stop li
     const text = sourceAnswer(candidate, { now: NOW }).sentence.text;
     assert.doesNotMatch(text, STOP_WORDS, `${resolver} / ${label} / ${status}`);
   }
+});
+
+// Live failures, exact shapes with the source's own words (ids invented): both are sign-in problems.
+const JELLYFIN_FAILURE = { code: null, message: "jellyfin_auth_failed", retryable: false };
+const CHALLENGE_FAILURE = { message: "amazon_empty_list_page_source_auth_or_challenge", retryable: false };
+
+function failedAfterSource(connector_error: unknown, overrides: Partial<RefConnectorSummary> = {}): RefConnectorSummary {
+  return source({ ...fixture(13), last_run: failedRun(connector_error), rendered_verdict: verdict("Can't collect", [maintainerAction]), owner_state: blockedByMaintainer, ...overrides });
+}
+
+test("a source that reports a refused sign-in, with its own prefix on the code, shows Sign in again", () => {
+  const cause = resolveSyncCause({ reason: "connector_reported_failed", connector_error: JELLYFIN_FAILURE }, "Jellyfin");
+  assert.equal(cause.sentence, "Jellyfin didn't accept the sign-in.");
+  assert.equal(cause.action, "Sign in again");
+  assert.equal(cause.credentialRejected, true);
+  const row = sourceStatusWords(failedAfterSource(JELLYFIN_FAILURE), { now: NOW });
+  assert.equal(row.action?.label, "Sign in again");
+  assert.equal(row.needsYou, true);
+});
+
+test("a source that cannot tell a refused sign-in from a check to finish shows Sign in again, not a password claim", () => {
+  const cause = resolveSyncCause({ reason: "connector_reported_failed", connector_error: CHALLENGE_FAILURE }, "Amazon");
+  assert.equal(cause.sentence, "Amazon asked for a new sign-in.");
+  assert.equal(cause.action, "Sign in again");
+  assert.equal(cause.credentialRejected, undefined);
+  assert.equal(sourceStatusWords(failedAfterSource(CHALLENGE_FAILURE), { now: NOW }).action?.label, "Sign in again");
+});
+
+test("the sign-in patterns are bounded: near-miss codes stay unrecognised", () => {
+  for (const message of ["oauth_failed", "auth_failed_twice", "xsource_auth_or_challenge", "source_auth_or_challenge_later", "author_failed"]) {
+    const cause = resolveSyncCause({ reason: "connector_reported_failed", connector_error: { message } }, "Example");
+    assert.equal(cause.action === "Sign in again", false, message);
+    assert.equal(cause.reasonGiven, message);
+  }
+});
+
+test("a connector's declared recovery hint to sign in or finish a step shows Sign in again", () => {
+  for (const hint of ["refresh_credentials", { action: "manual_action_required" }]) {
+    const cause = resolveSyncCause({ reason: "connector_reported_failed", connector_error: { message: "something unlisted", recovery_hint: hint } }, "Example");
+    assert.equal(cause.action, "Sign in again", JSON.stringify(hint));
+  }
+  assert.equal(resolveSyncCause({ reason: "connector_reported_failed", connector_error: { message: "x", recovery_hint: "not_retriable" } }, "Example").needsPerson, false);
+});
+
+test("a reason the source gave and DataConnect does not recognise is called that, and is labelled in the details", () => {
+  const given = { message: "some_new_source_code", retryable: false };
+  const answer = sourceAnswer(failedAfterSource(given), { now: NOW });
+  assert.match(answer.sentence.text, /^The last sync stopped\. DataConnect doesn’t recognise the reason this data source gave\./);
+  assert.doesNotMatch(answer.sentence.text, /know why|some_new_source_code/);
+  assert.equal(unrecognisedStopReason(failedAfterSource(given)), "some_new_source_code");
+  assert.equal(resolveSyncCause({ reason: "connector_reported_failed", connector_error: given }, "Example").sentence, UNRECOGNISED_REASON_STOP);
+});
+
+test("'doesn't know why' is for a stop with no reason at all", () => {
+  for (const connector_error of [null, undefined, {}, { code: null, message: "  " }]) {
+    const answer = sourceAnswer(failedAfterSource(connector_error), { now: NOW });
+    assert.match(answer.sentence.text, /doesn’t know why/);
+    assert.equal(unrecognisedStopReason(failedAfterSource(connector_error)), null);
+  }
+});
+
+test("a sync cut off by a restart while it waited for the person says so and offers to start it again", () => {
+  const run = { ...(failedRun(null, "controller_terminated_while_awaiting_owner_interaction") as object), status: "abandoned" } as never;
+  const answer = sourceAnswer(source({ ...fixture(13), last_run: run, owner_state: { ...healthyState, resolver: "healthy" } }), { now: NOW });
+  assert.equal(answer.sentence.text, "DataConnect restarted while this sync was waiting for you. Start it again.");
+  assert.equal(answer.action?.kind, "sync_now");
 });

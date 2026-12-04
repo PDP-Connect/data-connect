@@ -230,6 +230,18 @@ test("technical page keeps the two acknowledgement journeys and original evidenc
   assert.ok(dom.window.document.querySelector('[data-testid="diagnostics-details"]'));
 });
 
+test("the technical page labels a reason the data source gave and DataConnect does not recognise, inside the folded sync details", async () => {
+  const { SourceTechnicalDetails } = await import("./source-page.tsx");
+  const model = buildRecoveryDemoModel(16, true);
+  const failed = { ...model.source.last_run!, status: "failed", failure_reason: null, terminal_reason: "connector_reported_failed", connector_error: { message: "some_new_source_code", retryable: false } };
+  const withReason = { ...model, source: { ...model.source, last_run: failed } };
+  const dom = new JSDOM(renderToStaticMarkup(createElement(SourceTechnicalDetails, { model: withReason, now: NOW.toISOString() })));
+  const line = dom.window.document.querySelector('details[data-testid="sync-details"] [data-testid="unrecognised-reason"]');
+  assert.equal(line?.textContent, "Reason this data source gave: some_new_source_code");
+  const none = new JSDOM(renderToStaticMarkup(createElement(SourceTechnicalDetails, { model, now: NOW.toISOString() })));
+  assert.equal(none.window.document.querySelector('[data-testid="unrecognised-reason"]'), null);
+});
+
 test("a source without recent syncs has no history section", async () => {
   for (const state of ["status-19", "status-20", "status-22", "status-22-failed-last-run"]) {
     const dom = await renderDemo(state);

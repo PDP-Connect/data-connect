@@ -4,7 +4,7 @@
 import { recordCountLabel } from "./record-count-label.ts";
 import { substituteCommandTemplate } from "../../../lib/pdpp-cli-command.ts";
 import { keptSecretWord, savedSecretNoun, savedSecretUpdateLabel } from "./saved-secret-words.ts";
-import { EMPTY_FIRST_SYNC_CHECK, offersSyncAgain, RETRY_AFTER_FAILURE_LABEL, recordCount, resolveSyncCause, startedBySchedule, stopSentence, syncAgainLabel, TRY_AGAIN_AT_NEXT_CHECK, tryAgainOnItsOwn, unknownSyncStop, type SyncCause, type WordedStop } from "./sync-cause.ts";
+import { EMPTY_FIRST_SYNC_CHECK, offersSyncAgain, RETRY_AFTER_FAILURE_LABEL, isUnexplainedStop, recordCount, resolveSyncCause, startedBySchedule, stopSentence, syncAgainLabel, TRY_AGAIN_AT_NEXT_CHECK, tryAgainOnItsOwn, unknownSyncStop, type SyncCause, type WordedStop } from "./sync-cause.ts";
 import { formatSourceRowSchedule, isScheduled, lastSuccessfulSync, sourceHasSynced } from "./schedule-words.ts";
 import { personDay } from "../history/day-cut.ts";
 import { formatLocalTime } from "../settings/plain-text.ts";
@@ -744,7 +744,7 @@ export function sourceAnswer(source: RefConnectorSummary, options: SourceStatusO
   const matchedStatus = matchSourceStatus(options.scheduleConfirmed === false ? { ...source, schedule: null } : source, options);
   // The one place that decides whether a stop line may show: not when the newest sync finished. Every branch of
   // `matchSourceStatus`, including one added later, ends here.
-  const falseStop = newestSyncFinished(source) && matchedStatus.sentence.text === unknownSyncStop(stripConnectorPackageSuffix(source.connector_display_name || formatConnectorKeyForDisplay(source.connector_id)));
+  const falseStop = newestSyncFinished(source) && isUnexplainedStop(matchedStatus.sentence.text);
   const matched = falseStop ? { ...matchedStatus, words: finishedSyncWords(source, options), sentence: { text: finishedSyncWords(source, options), slot: null } } : matchedStatus;
   const { needsOwner: _needsOwner, ...rest } = matched;
   const answer = { ...rest, needsYou: sourceNeedsYou(matched) };
@@ -752,6 +752,12 @@ export function sourceAnswer(source: RefConnectorSummary, options: SourceStatusO
   // The cause is known. Name the step only when the page offers it: a sync button, or a file import for a manual source.
   const text = cutOffWords(Boolean(answer.action), source.source_kind === "manual");
   return { ...answer, words: text, sentence: { text, slot: null } };
+}
+/** The reason the data source gave for its newest failed sync when DataConnect has no words for it: shown only in the source page's folded details. */
+export function unrecognisedStopReason(source: Pick<RefConnectorSummary, "last_run">): string | null {
+  const run = source.last_run;
+  if (run?.status !== "failed") return null;
+  return resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, "").reasonGiven ?? null;
 }
 export function sourceStatusWords(source: RefConnectorSummary, options: SourceStatusOptions): SourceStatusWords {
   const {sentence: _sentence, problem: _problem, ...status} = sourceAnswer(source, options);

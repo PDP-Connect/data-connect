@@ -102,7 +102,7 @@ import {
 } from "../../lib/source-actionability.ts";
 import { gapReasonSentence, gapSentence, setAsideItemsSentence } from "../../lib/gap-reason-sentence.ts";
 import { setAsideGaps } from "../../lib/run-gaps.ts";
-import { DEVICE_STEPS_LABEL, UNMEASURED_CAVEAT, type SourceStatusAction, manifestCredentialKind, sourceStateSentence, sourceStatusWords, sourceNeverConnected } from "../../lib/source-status-words.ts";
+import { DEVICE_STEPS_LABEL, UNMEASURED_CAVEAT, type SourceStatusAction, manifestCredentialKind, sourceStateSentence, sourceStatusWords, sourceNeverConnected, unrecognisedStopReason } from "../../lib/source-status-words.ts";
 import { resolveSyncCause } from "../../lib/sync-cause.ts";
 import { connectorInstanceIdForConnection, resolveConnectionForRecordsRoute } from "../connection-route.ts";
 import { findManifestForConnectorId } from "../lib/relationships.ts";
@@ -1119,6 +1119,7 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage 
   ));
   const otherKnownGaps = recordedGaps.filter((gap) => !setAside.some((item) => item === gap));
   const rawKnownGaps = otherKnownGaps.length ? otherKnownGaps : setAside;
+  const unrecognisedReason = unrecognisedStopReason(model.source);
   return <>
     <OlderSourceRecords kinds={model.source.older_record_kinds} />
     {rawKnownGaps.length ? <div className="mb-4 min-w-0 max-w-full" data-testid="raw-source-errors">
@@ -1155,10 +1156,11 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage 
                 <p className="mt-2 text-sm text-muted-foreground">Connector: {formatConnectorKeyForDisplay(connectorId)}</p>
                 {model.source.manifest_version ? <p className="mt-2 text-sm text-muted-foreground">Version {model.source.manifest_version}</p> : null}
               </RowGroup>
-              {recentRuns.some((sync) => sync.failure_reason || typeof sync.event_count === "number") ? (
+              {unrecognisedReason || recentRuns.some((sync) => sync.failure_reason || typeof sync.event_count === "number") ? (
                 <details className="mt-4 border-t border-border pt-3" data-testid="sync-details">
                   <summary className="cursor-pointer text-sm text-muted-foreground">Sync details</summary>
                   <ul className="mt-2 flex flex-col gap-2">
+                    {unrecognisedReason ? <li className="text-sm" data-testid="unrecognised-reason">Reason this data source gave: <code className="break-words font-mono text-xs">{unrecognisedReason}</code></li> : null}
                     {recentRuns.filter((sync) => sync.failure_reason || typeof sync.event_count === "number").map((sync) => (
                       <li className="text-sm" key={sync.run_id}>
                         <span>{sourceTimeLabel(sync.first_at) ?? "Time unavailable"}: </span>

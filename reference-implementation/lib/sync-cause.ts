@@ -4,10 +4,20 @@
 /** The one label for running a sync again after a failure, on every page that offers it. */
 export const RETRY_AFTER_FAILURE_LABEL = "Try again";
 
-const REJECTED_SIGN_IN = /\b(auth_failed|invalid_credentials|authentication_failed|login_failed|credential_rejected|credential_invalid|credentials_invalid|stored_credential_rejected)\b/;
+/**
+ * A code, alone or with a source's own prefix words ("jellyfin_auth_failed"): the code must start at a word boundary of
+ * its own and end where the code ends. `\b` fails here because "_" is a word character, so a prefixed code never matched.
+ * Neither side may run on into more letters, digits or underscores, so "oauth_failed" and "auth_failed_x" stay unmatched.
+ */
+const prefixedCode = (codes: string) => new RegExp(`(?<![a-z0-9])(?:[a-z0-9]+_)*(?:${codes})(?![a-z0-9_])`);
+const REJECTED_SIGN_IN = prefixedCode("auth_failed|invalid_credentials|authentication_failed|login_failed|credential_rejected|credential_invalid|credentials_invalid|stored_credential_rejected");
+/** The source could not tell a refused sign-in from a check it wants the person to finish: either way the person signs in again. */
+const SIGN_IN_OR_CHALLENGE = prefixedCode("source_auth_or_challenge");
+/** `DONE.error.recovery_hint` actions of the collection profile that ask the person to sign in or finish a step in the source. */
+const SIGN_IN_RECOVERY_ACTIONS = ["refresh_credentials", "manual_action_required"];
 
 export interface SyncCauseEvidence { reason?: string | null; error?: string | null; connector_error?: unknown }
-export interface SyncCause { /** A sync that stopped with its own worded entry: its words depend on who started it and what was copied, see stopSentence. */ stop?: WordedStop; sentence: string; action: "Sign in again" | "Try again" | null; known: boolean; needsPerson: boolean; /** The service itself did not answer (retryable). Not a fault in DataConnect's program. */ unavailable?: boolean; /** The service refused the saved credential. */ credentialRejected?: boolean; /** The service asked DataConnect to slow down: waiting is the remedy, not another try now. */ slowDown?: boolean }
+export interface SyncCause { /** What the data source itself reported as the reason, when DataConnect has no words for it. Shown only in the folded details. */ reasonGiven?: string; /** A sync that stopped with its own worded entry: its words depend on who started it and what was copied, see stopSentence. */ stop?: WordedStop; sentence: string; action: "Sign in again" | "Try again" | null; known: boolean; needsPerson: boolean; /** The service itself did not answer (retryable). Not a fault in DataConnect's program. */ unavailable?: boolean; /** The service refused the saved credential. */ credentialRejected?: boolean; /** The service asked DataConnect to slow down: waiting is the remedy, not another try now. */ slowDown?: boolean }
 /** Said after a failure when the next scheduled check will run the sync again. One wording for every page. */
 export const TRY_AGAIN_AT_NEXT_CHECK = "DataConnect will try again at the next check.";
 /** Said when a failed or paused sync retries by itself; `coming` is an optional " in 20 minutes". One wording for the backed-off row and the busy-sync words. */
@@ -79,6 +89,10 @@ const STOPS = {
   startFault: { head: (name) => `This sync could not start because of a fault in DataConnect, not in ${name}.`, list: () => "Did not start: a fault in DataConnect.", label: () => "Did not start", kept: false, retry: true, button: true, failure: true },
   /** The connector's own status carries the cause, which only the technical details show. */
   unknown: { head: (name) => unknownSyncStop(name), list: () => unknownSyncStop(""), kept: false, retry: true, button: true, failure: true },
+  /** The data source gave a reason and DataConnect has no words for it. Not the same as no reason at all. */
+  unrecognised: { head: () => UNRECOGNISED_REASON_STOP, list: () => UNRECOGNISED_REASON_STOP, kept: false, retry: true, button: true, failure: true },
+  /** DataConnect restarted while the sync waited for the person: the person starts it again. */
+  restartedWhileWaiting: { head: () => "DataConnect restarted while this sync was waiting for you. Start it again.", list: () => "Interrupted: DataConnect restarted.", label: () => "Interrupted", kept: false, retry: false, button: true, failure: false },
   /** The person pressed Stop, and the viewer is the run's owner: only the run's owner can stop it. */
   stoppedByYou: { head: () => "You stopped this sync.", list: () => "Stopped by you.", kept: true, retry: false, button: true, failure: false },
   /** Anyone else reading the history, or a stop no person asked for. */
@@ -100,6 +114,7 @@ const TYPED_ONLY_CODES = ["authentication_error", "permission_error", "owner_can
 const STOP_CODES: Record<string, WordedStop> = {
   ingest_endpoint_saturated: STOPS.busy,
   controller_terminated_before_run_finished: STOPS.closed,
+  controller_terminated_while_awaiting_owner_interaction: STOPS.restartedWhileWaiting,
   ingest_envelope_contract_violation: STOPS.saveFault,
   ingest_response_invalid: STOPS.saveFault,
   // DataConnect's own access was refused: the scheduler renews it and tries again by itself (#1053), so the sentence promises
@@ -159,8 +174,26 @@ export function recordCount(value: unknown): number | null {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
+/** For a stop that gave no reason at all. */
 export function unknownSyncStop(_name: string): string {
   return "The last sync stopped and DataConnect doesn’t know why. Your records are kept.";
+}
+
+/** For a stop where the data source gave a reason DataConnect has no words for. The reason itself is shown in the folded details. */
+export const UNRECOGNISED_REASON_STOP = "The last sync stopped. DataConnect doesn’t recognise the reason this data source gave.";
+
+/** True for either sentence a stop with no recognised cause is shown with. */
+export function isUnexplainedStop(text: string): boolean {
+  return text === unknownSyncStop("") || text === UNRECOGNISED_REASON_STOP;
+}
+
+/** The `recovery_hint` actions a connector's error (or the gaps passed as its error) declares: a bare string or `{ action }`. */
+function recoveryActionsOf(value: unknown, depth = 0): string[] {
+  if (depth > 4 || !value || typeof value !== "object") return [];
+  if (Array.isArray(value)) return value.flatMap((item) => recoveryActionsOf(item, depth + 1));
+  const hint = (value as Record<string, unknown>).recovery_hint;
+  const action = typeof hint === "string" ? hint : hint && typeof hint === "object" ? (hint as { action?: unknown }).action : undefined;
+  return typeof action === "string" ? [action] : [];
 }
 
 /** Stored evidence only. Raw text selects an authored sentence; it is never displayed. */
@@ -173,11 +206,22 @@ export function resolveSyncCause(evidence: SyncCauseEvidence, name: string, { vi
     else if (typeof value === "object") for (const key of ["code","reason","message","cause","cause_chain"]) visit((value as Record<string,unknown>)[key],depth+1);
   }
   visit(evidence.connector_error,0);
+  // What the data source itself said: its own error, never DataConnect's typed reason, which says only that the source reported a failure.
+  const given: string[] = [];
+  function collectGiven(value: unknown, depth: number) {
+    if (depth > 4 || !value) return;
+    if (typeof value === "string") { const trimmed = value.trim(); if (trimmed) given.push(trimmed); }
+    else if (Array.isArray(value)) for (const item of value) collectGiven(item, depth+1);
+    else if (typeof value === "object") for (const key of ["code","message"]) collectGiven((value as Record<string,unknown>)[key], depth+1);
+  }
+  collectGiven(evidence.connector_error,0);
+  const reasonGiven = given[0];
   const text = values.join("\n").toLowerCase();
   // A recognized typed reason decides alone, before any free text: the runtime's own record outranks what a connector said.
   const typedReason = (evidence.reason ?? "").trim().toLowerCase();
   const typedStop = Object.hasOwn(STOP_CODES, typedReason) && !CONNECTOR_REPORTED_CODES.includes(typedReason) ? STOP_CODES[typedReason] : undefined;
   if (typedStop) return stopCause(typedStop === STOPS.stoppedByYou && !viewerIsRunOwner ? STOPS.stopped : typedStop, name);
+  if (SIGN_IN_OR_CHALLENGE.test(text) || recoveryActionsOf(evidence.connector_error).some((action) => SIGN_IN_RECOVERY_ACTIONS.includes(action))) return { sentence: `${name} asked for a new sign-in.`, action: "Sign in again", known: true, needsPerson: true };
   if (/(?:^|[^a-z])(?:[a-z]+_)*session_(?:expired|inactive|required|failed)(?:$|[^a-z])|(?:session|sign-in) (?:is |was )?(?:no longer|not) active/.test(text)) return { sentence: `${name} asked for a new sign-in.`, action: "Sign in again", known: true, needsPerson: true };
   if (REJECTED_SIGN_IN.test(text)) {
     return { sentence: `${name} didn't accept the sign-in.`, action: "Sign in again", known: true, needsPerson: true, credentialRejected: true };
@@ -199,8 +243,10 @@ export function resolveSyncCause(evidence: SyncCauseEvidence, name: string, { vi
   if (/\bcontroller_restarted\b/.test(text)) return { sentence: "DataConnect restarted before the sync finished.", action: null, known: true, needsPerson: false };
   if (/\bqueued_before_upgrade\b/.test(text)) return { sentence: "DataConnect was updated while this sync was waiting, so it did not run.", action: "Try again", known: true, needsPerson: false };
   if (/\brun_timed_out\b/.test(text)) return { sentence: "DataConnect stopped the sync because it took too long.", action: null, known: true, needsPerson: false };
-  for (const code of CONNECTOR_REPORTED_CODES) if (new RegExp(`\\b${code}\\b`).test(text)) return stopCause(STOP_CODES[code]!, name);
-  return { sentence: unknownSyncStop(name), action: "Try again", known: false, needsPerson: false };
+  for (const code of CONNECTOR_REPORTED_CODES) if (new RegExp(`\\b${code}\\b`).test(text)) return { ...stopCause(reasonGiven ? STOPS.unrecognised : STOP_CODES[code]!, name), ...(reasonGiven ? { reasonGiven } : {}) };
+  return reasonGiven
+    ? { sentence: UNRECOGNISED_REASON_STOP, action: "Try again", known: false, needsPerson: false, reasonGiven }
+    : { sentence: unknownSyncStop(name), action: "Try again", known: false, needsPerson: false };
 }
 
 export function copiedRecords(count: number): string {
