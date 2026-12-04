@@ -473,7 +473,7 @@ test(
 );
 
 test(
-  "upgrading retires pre-session console bearers once and preserves independent credentials",
+  "authenticated upgrade rejects pre-session Console bearers and preserves independent credentials",
   withDataDir(async (dataDir) => {
     const dbPath = join(dataDir, "pdpp.sqlite");
     const original = await start(dbPath);
@@ -495,7 +495,7 @@ test(
     const upgraded = await start(dbPath);
     let replacement: string;
     try {
-      assert.equal(await isActive(oldConsole), false);
+      assert.equal((await introspectFromServer(upgraded.asUrl, oldConsole)).active, false);
       assert.equal(await isActive(runtime), true);
       assert.equal(await isActive(cli), true);
       const cookie = await desktopSignIn(upgraded.asUrl, "Console after upgrade");
@@ -511,6 +511,32 @@ test(
       assert.equal(await isActive(cli), true);
     } finally {
       await stop(restarted.server);
+    }
+  })
+);
+
+test(
+  "local-open upgrade preserves a pre-session Console bearer",
+  withDataDir(async (dataDir) => {
+    const dbPath = join(dataDir, "pdpp.sqlite");
+    const original = await start(dbPath, undefined, "");
+    let oldConsole: string;
+    try {
+      oldConsole = await issueOwnerToken(SUBJECT, { clientId: CONSOLE_CLIENT });
+      assert.equal(await ownerSessionHash(oldConsole, false), null);
+    } finally {
+      await stop(original.server);
+    }
+    await initDb(dbPath);
+    getDb().exec("DROP INDEX idx_tokens_live_owner_session");
+    getDb().exec("ALTER TABLE tokens DROP COLUMN owner_session_id_hash");
+    closeDb();
+
+    const upgraded = await start(dbPath, undefined, "");
+    try {
+      assert.equal((await introspectFromServer(upgraded.asUrl, oldConsole)).active, true);
+    } finally {
+      await stop(upgraded.server);
     }
   })
 );
@@ -922,7 +948,39 @@ if (POSTGRES_URL) {
   );
 
   test(
-    "Postgres: console bearers follow their own session and historical unbound bearers retire at upgrade",
+    "Postgres: local-open upgrade preserves a pre-session Console bearer",
+    withDataDir(async (dataDir) => {
+      await withTemporaryPostgresDatabase(
+        {
+          closeConnections: closePostgresStorage,
+          connectionString: POSTGRES_URL,
+          databaseName: `pdpp_console_open_local_upgrade_${process.pid}`,
+        },
+        async (databaseUrl) => {
+          await initPostgresStorage({ backend: "postgres", databaseUrl });
+          let oldConsole: string;
+          try {
+            oldConsole = await issueOwnerToken(SUBJECT, { clientId: CONSOLE_CLIENT });
+            assert.equal(await ownerSessionHash(oldConsole, true), null);
+            await postgresQuery("DROP INDEX idx_pg_tokens_live_owner_session");
+            await postgresQuery("ALTER TABLE tokens DROP COLUMN owner_session_id_hash");
+          } finally {
+            await closePostgresStorage();
+          }
+
+          const upgraded = await start(join(dataDir, "pdpp.sqlite"), databaseUrl, "");
+          try {
+            assert.equal((await introspectFromServer(upgraded.asUrl, oldConsole)).active, true);
+          } finally {
+            await stop(upgraded.server);
+          }
+        }
+      );
+    })
+  );
+
+  test(
+    "Postgres: console bearers follow their own session and authenticated upgrade rejects historical unbound bearers",
     withDataDir(async (dataDir) => {
       await withTemporaryPostgresDatabase(
         {
@@ -944,7 +1002,7 @@ if (POSTGRES_URL) {
           }
           const { server, asUrl } = await start(join(dataDir, "pdpp.sqlite"), databaseUrl);
           try {
-            assert.equal(await isActive(oldConsole), false);
+            assert.equal((await introspectFromServer(asUrl, oldConsole)).active, false);
             assert.equal(await isActive(runtimeBearer), true);
             const firstCookie = await desktopSignIn(asUrl, "First session");
             const secondCookie = await desktopSignIn(asUrl, "Second session");

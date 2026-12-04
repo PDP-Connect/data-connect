@@ -46,7 +46,6 @@ import {
 } from "./sqlite-encryption.ts";
 import { PRE_UPGRADE_SCHEDULE_GENERATION, QUEUED_LEASE_STATUSES_SQL } from "./schedule-generation.ts";
 import { bumpStorageGeneration } from "./storage-generation.ts";
-import { CONSOLE_OWNER_CLIENT_ID } from "./reference-local-defaults.ts";
 
 const DEFAULT_SQLITE_BUSY_TIMEOUT_MS = 30_000;
 const LEGACY_SYNC_STATE_OWNER_SUBJECT_ID = "owner_local";
@@ -6759,13 +6758,9 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
   addColumnIfMissing(raw, "oauth_refresh_tokens", "parent_generation", "INTEGER");
   addColumnIfMissing(raw, "oauth_refresh_tokens", "superseded_at", "TEXT");
   addColumnIfMissing(raw, "tokens", "refresh_family_id", "TEXT");
-  if (addColumnIfMissing(raw, "tokens", "owner_session_id_hash", "TEXT")) {
-    // Before this migration, the reserved console client also used the same
-    // approval/reuse path as device flow. These bearers have no reliable
-    // session to attach to, so let the console obtain one on its next read.
-    raw.prepare("UPDATE tokens SET revoked = 1 WHERE token_kind = 'owner' AND client_id = ? AND revoked = 0")
-      .run(CONSOLE_OWNER_CLIENT_ID);
-  }
+  // Preserve unbound Console bearers for local-open mode; authenticated
+  // introspection rejects this credential family without a session.
+  addColumnIfMissing(raw, "tokens", "owner_session_id_hash", "TEXT");
   raw.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_tokens_live_owner_session
     ON tokens(owner_session_id_hash) WHERE owner_session_id_hash IS NOT NULL AND revoked = 0`);
   raw.exec(

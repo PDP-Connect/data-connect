@@ -244,6 +244,12 @@ docker pull ghcr.io/pdp-connect/data-connect/core:<version> && docker rm -f pdpp
 docker compose pull && docker compose up -d
 ```
 
+If Console and AS/RS are deployed separately, restart the Console after
+upgrading the server to clear its cached bearer. Older Console versions keep
+one bearer across browser sessions; update the Console to get per-session
+bearer caching and independent sign-out. The bundled Core image restarts both
+parts together.
+
 `:latest` is the released channel: it moves only when a stable release
 succeeds, and it always resolves to the same image as that release's own
 version tag. It does not exist until the first stable release; after that,
