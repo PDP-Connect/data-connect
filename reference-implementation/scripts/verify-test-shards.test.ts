@@ -104,7 +104,7 @@ test("receipt selection covers discovered files and agrees across shards", () =>
     "reference-implementation/test/backend.test.ts",
     "reference-implementation/test/pure.test.ts",
   ];
-  const skippedBackendIndependent = [
+  const skippedBackendIndependent: ShardReceipt["skippedBackendIndependent"] = [
     { file: "reference-implementation/test/pure.test.ts", reason: backendIndependentReason },
   ];
   const receipt: ShardReceipt = {
