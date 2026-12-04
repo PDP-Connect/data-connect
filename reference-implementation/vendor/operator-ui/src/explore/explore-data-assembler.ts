@@ -44,6 +44,7 @@ import {
   parseExplorerPeekParam,
   type RecordsExplorerData,
 } from "../components/views/records-explorer-view.tsx";
+import { hasFieldCapabilities, isFieldGranted, omitWithheldFields } from "../components/views/explorer-utils.ts";
 import type { DashboardDataSource } from "../lib/data-source.ts";
 import type { ExploreTimelinePage, RefConnectorIdentitySummary } from "../lib/ref-client.ts";
 import type { RecordsWindowMeta, SearchRecallMeta, SearchResultPage, StreamMetadata } from "../lib/rs-client.ts";
@@ -555,7 +556,7 @@ export function fieldCapabilitiesFromMetadata(metadata: StreamMetadata | null): 
     // Declared presentation ROLE (field_capabilities[].role), additive + optional.
     const rawRole = (cap as { role?: unknown } | null | undefined)?.role;
     const role = typeof rawRole === "string" && rawRole.length > 0 ? rawRole : undefined;
-    const granted = cap?.granted !== false && cap?.usable !== false;
+    const granted = isFieldGranted(cap);
     return {
       granted,
       name,
@@ -2648,7 +2649,7 @@ function resolvePeekConnection(
   return matches.length === 1 ? (matches[0] ?? null) : null;
 }
 
-async function buildPeek(
+export async function buildPeek(
   raw: string | undefined,
   byConnectionId: ReadonlyMap<string, RefConnectorIdentitySummary>,
   dataSource: DashboardDataSource,
@@ -2674,12 +2675,13 @@ async function buildPeek(
     const record = await dataSource.getRecord(parsed.connectorId, parsed.stream, parsed.recordId, {
       connectorInstanceId,
     });
-    const data = recordData(record.data);
-    let fieldCapabilities: ExplorerFieldCapability[] = [];
+    const rawData = recordData(record.data);
+    // `null` means the field policy could not be read; the body is then never sent.
+    let fieldCapabilities: ExplorerFieldCapability[] | null = null;
     let peekStreamMetadata: { consent_time_field?: string | null; cursor_field?: string | null } | null = null;
     try {
       const metadata = await dataSource.getStreamMetadata(parsed.connectorId, parsed.stream, { connectorInstanceId });
-      fieldCapabilities = fieldCapabilitiesFromMetadata(metadata);
+      fieldCapabilities = hasFieldCapabilities(metadata) ? fieldCapabilitiesFromMetadata(metadata) : null;
       peekStreamMetadata = {
         consent_time_field:
           typeof (metadata as Record<string, unknown>).consent_time_field === "string"
@@ -2691,7 +2693,25 @@ async function buildPeek(
             : null,
       };
     } catch {
-      fieldCapabilities = [];
+      fieldCapabilities = null;
+    }
+    // Drop withheld fields before deriving anything from the body or serializing it to the client.
+    const data = omitWithheldFields(rawData, fieldCapabilities);
+    if (data === null || fieldCapabilities === null) {
+      return {
+        bodyJson: null,
+        connectionDisplayName: connection ? connectorSummaryDisplayName(connection) : null,
+        // biome-ignore lint/suspicious/noUnnecessaryConditions: The declared public input remains defensive at this boundary; removing the guard would reduce runtime tolerance.
+        connectionId: connection?.connection_id ?? null,
+        connectorId: parsed.connectorId,
+        emittedAt: record.emitted_at,
+        error: "Field permissions could not be read, so this record is not shown.",
+        fields: [],
+        readUrl,
+        recordId: parsed.recordId,
+        semanticTimestamp: null,
+        stream: parsed.stream,
+      };
     }
     const peekSemantic = pickSearchDisplayTimestamp({
       data,
@@ -2700,7 +2720,10 @@ async function buildPeek(
     });
     // Structural check, not value-equality: an authored time can legitimately
     // equal the ingest time, and we must still show it as the authored date.
-    const semanticTimestamp = peekSemantic.isSemantic ? { label: peekSemantic.label, value: peekSemantic.value } : null;
+    const semanticTimestamp =
+      peekSemantic.isSemantic && peekSemantic.field !== null
+        ? { field: peekSemantic.field, label: peekSemantic.label, value: peekSemantic.value }
+        : null;
     return {
       bodyJson: JSON.stringify(data, null, 2),
       connectionDisplayName: connection ? connectorSummaryDisplayName(connection) : null,

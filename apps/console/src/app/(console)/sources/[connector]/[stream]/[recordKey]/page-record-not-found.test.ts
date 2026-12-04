@@ -38,6 +38,9 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { buildPeekFields, omitWithheldFields } from "@pdpp/operator-ui/components/views/explorer-utils";
+import { pickSearchDisplayTimestamp, recordEventTime } from "@pdpp/operator-ui/lib/search-record-timestamps";
+import { pickSemanticTimestamp } from "../../../../lib/semantic-timestamp.ts";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const PAGE_FILE = `${HERE}page.tsx`;
@@ -57,7 +60,7 @@ const KIND_TITLE_FALLBACK_RE = /const detailPreview = recordTitlePreview\(/;
 const OMITS_REDUNDANT_KIND_CRUMB_RE = /\.\.\.\(recordCrumb \? \[\{ label: recordCrumb \}\] : \[\]\)/;
 const SHARED_CONNECTION_NAME_RE = /connectionDisplayName\(\s*connection\.display_name,\s*connection\.connector_display_name,\s*connection\.connector_id\s*\)/;
 const UPDATED_TIME_RE = /Updated \{updatedAt\}/;
-const SOURCE_TIME_FALLBACK_RE = /const displayAt = exploreRecordCalendarDate\(display\.value\) \? display\.value : record\.emitted_at;\s*const sourceUpdatedAt = recordEventTime\(displayAt, record\.data, declaredRoles\);\s*const updatedAt = <RecordDate initialOffset=\{initialOffset\} value=\{sourceUpdatedAt\} \/>;/;
+const SOURCE_TIME_FALLBACK_RE = /const displayAt = exploreRecordCalendarDate\(display\.value\) \? display\.value : record\.emitted_at;\s*const sourceUpdatedAt = recordEventTime\(displayAt, recordData, declaredRoles\);\s*const updatedAt = <RecordDate initialOffset=\{initialOffset\} value=\{sourceUpdatedAt\} \/>;/;
 const HIDDEN_KIND_GLYPH_RE = /<RecordIdentity[^>]*showGlyph=\{false\}/;
 const SCHEMA_TYPES_TO_INSPECTOR_RE = /<RecordInspector[\s\S]*?fieldSchemaTypes=\{deriveFieldSchemaTypes\(recordMetadata\)\}/;
 const HIDDEN_SOURCE_TIME_FIELD_RE = /<RecordInspector[\s\S]*?hiddenBodyFields=\{semanticTs \? \[semanticTs\.field\] : undefined\}/;
@@ -112,4 +115,35 @@ test("the record page humanizes the kind breadcrumb and uses the kind name when 
   assert.match(src, SCHEMA_TYPES_TO_INSPECTOR_RE);
   assert.match(src, SOURCE_TIME_FALLBACK_RE);
   assert.ok(src.includes("{updatedAt}"));
+});
+
+const RECORD_DATA_USES_RE = /record\.data/g;
+const WITHHELD_FILTER_RE = /const filteredRecordData = omitWithheldFields\(record\.data, hasFieldCapabilities\(recordMetadata\) \? fieldCapabilities : null\);\s*if \(filteredRecordData === null\) \{[^}]*throw new Error\(/;
+
+test("record detail page derives every value and client prop from the body with withheld fields removed", async () => {
+  const src = await readFile(PAGE_FILE, "utf8");
+  assert.match(src, WITHHELD_FILTER_RE);
+  // The filter call is the only place the raw body is read; header date, title, links and inspector props use `recordData`.
+  assert.equal(src.match(RECORD_DATA_USES_RE)?.length, 1);
+});
+
+test("header time and inspector props built from the filtered body carry no withheld value", () => {
+  const SECRET = "SECRET-2026-03-04T09:00:00Z";
+  const capabilities = [
+    { granted: false, name: "diagnosed_at", type: "timestamp" },
+    { granted: true, name: "subject", type: "text" },
+  ];
+  const metadata = { consent_time_field: "diagnosed_at", cursor_field: null };
+  const emittedAt = "2026-12-01T00:00:00Z";
+  for (const raw of [{ diagnosed_at: SECRET, subject: "Re: lunch" }, { subject: "Re: lunch" }]) {
+    const recordData = omitWithheldFields(raw, capabilities);
+    assert.ok(recordData);
+    const display = pickSearchDisplayTimestamp({ data: recordData, emittedAt, metadata });
+    const headerTime = recordEventTime(display.value, recordData, undefined);
+    assert.equal(headerTime, emittedAt);
+    assert.equal(pickSemanticTimestamp(metadata, recordData), null);
+    const props = JSON.stringify({ bodyJson: JSON.stringify(recordData), fields: buildPeekFields(recordData, capabilities), headerTime });
+    assert.doesNotMatch(props, /SECRET/);
+    assert.match(props, /Re: lunch/);
+  }
 });

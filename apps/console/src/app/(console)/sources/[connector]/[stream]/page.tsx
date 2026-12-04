@@ -23,7 +23,7 @@ import {
 import { formatStreamPageCount } from "./stream-page-count.ts";
 import { DataList, Pager, Section } from "@pdpp/operator-ui/components/primitives";
 import { ThingPage } from "../../../components/page-kinds.tsx";
-import type { ExplorerFieldCapability } from "@pdpp/operator-ui/components/views/explorer-utils";
+import { type ExplorerFieldCapability, isFieldGranted } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { declaredRolesFromCapabilities } from "@pdpp/operator-ui/explore/explore-data-assembler";
 import Link from "next/link";
 import { notFound, unstable_rethrow } from "next/navigation";
@@ -205,7 +205,7 @@ export default async function StreamPage({
     declaredFieldTypes = deriveDeclaredFieldTypes(streamMetadata);
     fieldSchemaTypes = deriveFieldSchemaTypes(streamMetadata);
     fieldCapabilities = Object.entries(streamMetadata?.field_capabilities ?? {}).map(([name, capability]) => ({
-      granted: capability.granted !== false,
+      granted: isFieldGranted(capability),
       name,
       role: typeof capability.role === "string" ? capability.role : undefined,
       type: typeof capability.type === "string" ? capability.type : undefined,
