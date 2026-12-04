@@ -445,8 +445,20 @@ async function runNodeTest(filePath: string, extraArgs: string[]): Promise<NodeT
   // pre-guard run (guard-absent parity).
   const childEnv: ProcessEnvLike = hermeticGuardEnabled ? { ...childEnvBase, PDPP_HERMETIC_GUARD: "1" } : childEnvBase;
 
+  // Capture one scoped CPU profile for startup diagnosis. The selected file
+  // exercises many starts in one test process; profiling any other worker
+  // would add noise and produce hundreds of profile files.
+  const cpuProfileArgs =
+    process.env.PDPP_TEST_TIMING === "1" &&
+    process.env.PDPP_TEST_STARTUP_PHASES === "1" &&
+    process.env.PDPP_TEST_ROUTE_CPU_PROFILE === "1" &&
+    filePath.endsWith("test/detail-coverage-shortfall-severity.test.ts") &&
+    process.env.RUNNER_TEMP
+      ? ["--cpu-prof", `--cpu-prof-dir=${process.env.RUNNER_TEMP}`]
+      : [];
+
   return new Promise<NodeTestResult>((resolve) => {
-    const child = spawn(process.execPath, ["--test", ...extraArgs, filePath], {
+    const child = spawn(process.execPath, [...cpuProfileArgs, "--test", ...extraArgs, filePath], {
       cwd: repoRoot,
       env: childEnv,
       // Own process group: `node --test` runs the file in a descendant, so a
