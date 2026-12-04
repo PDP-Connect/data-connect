@@ -33,7 +33,7 @@ import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 interface JsonObject {
   // biome-ignore lint/suspicious/noExplicitAny: HTTP JSON test boundary.
-  [key: string]: any;
+  [key: string]: any; // eslint-disable-line @typescript-eslint/no-explicit-any
 }
 
 type Server = Awaited<ReturnType<typeof startServer>>;
