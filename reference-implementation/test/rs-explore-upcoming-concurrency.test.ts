@@ -26,6 +26,10 @@ import {
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { ingestRecord } from "../server/records.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { personScopeFromOwnerToken } from "../server/person-scope.ts";
+
+// The install's one owner: what the explore reads see on an install with one person.
+const INSTALL_OWNER = personScopeFromOwnerToken({});
 
 const POSTGRES_URL = configuredPostgresTestUrl;
 const SUFFIX = `${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
@@ -89,7 +93,7 @@ test("postgresFetchUpcoming: live Postgres in-flight partition workers never exc
       }
     };
 
-    const postgresDeps = buildPostgresExploreTimelineDeps();
+    const postgresDeps = buildPostgresExploreTimelineDeps(INSTALL_OWNER);
 
     const input: UpcomingFetchInput = {
       afterPositions: null,
@@ -131,7 +135,7 @@ test("sqliteFetchUpcoming & postgresFetchUpcoming: output is bit-identical and d
       );
     }
 
-    const sqliteDeps = buildSqliteExploreTimelineDeps();
+    const sqliteDeps = buildSqliteExploreTimelineDeps(INSTALL_OWNER);
     assert.ok(sqliteDeps.fetchUpcoming);
 
     const input: UpcomingFetchInput = {
@@ -152,7 +156,7 @@ test("sqliteFetchUpcoming & postgresFetchUpcoming: output is bit-identical and d
 
     await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
     try {
-      const pgDeps = buildPostgresExploreTimelineDeps();
+      const pgDeps = buildPostgresExploreTimelineDeps(INSTALL_OWNER);
       assert.ok(pgDeps.fetchUpcoming);
 
       // Seed Postgres with identical records
