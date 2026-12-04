@@ -131,6 +131,17 @@ jobs:
           NEXT_TELEMETRY_DISABLED: "1"
         run: npm --prefix apps/console run build
 
+      - name: Publish retained console build for People browser run
+        if: matrix.shard == 0 && steps.build-console.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reference-console-next-${{ github.run_id }}
+          overwrite: true
+          path: apps/console/.next/**
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 3
+
       - name: Test reference implementation (postgres)
         env:
           PDPP_OWNER_PASSWORD: reference-implementation-ci
@@ -154,17 +165,6 @@ jobs:
           rm -f "${RUNNER_TEMP}/postgres-lane.success"
           npm --prefix reference-implementation run test:postgres 2>&1 | tee "${RUNNER_TEMP}/postgres-lane.log"
           printf '%s\n' success > "${RUNNER_TEMP}/postgres-lane.success"
-
-      - name: Publish retained console build for People browser run
-        if: always() && matrix.shard == 0 && steps.build-console.outcome == 'success'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: reference-console-next-${{ github.run_id }}
-          overwrite: true
-          path: apps/console/.next/**
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 3
 
       # Runs even when the tests failed, so the skip table is always in the
       # summary. Fails the job when a test skipped for want of the PostgreSQL

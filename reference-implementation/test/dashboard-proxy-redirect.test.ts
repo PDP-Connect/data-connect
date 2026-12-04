@@ -59,7 +59,6 @@ interface StartServerOptions {
 
 const startServer = startServerUntyped as unknown as (opts: StartServerOptions) => Promise<ClosableServer>;
 
-const { standaloneServerPath: CONSOLE_STANDALONE_SERVER_PATH } = requireConsoleBuild();
 const OWNER_PASSWORD = "pdpp-owner-dev-password";
 
 async function closeServer(server: ClosableServer): Promise<void> {
@@ -153,6 +152,7 @@ async function startWebServer({
   rsUrl: string;
   ownerPassword: string;
 }): Promise<{ child: ChildProcessByStdio<null, Readable, Readable>; getOutput: () => string }> {
+  const { standaloneServerPath } = requireConsoleBuild();
   const webUrl = new URL(webOrigin);
   const port = Number.parseInt(webUrl.port, 10);
   const host = webUrl.hostname;
@@ -175,8 +175,8 @@ async function startWebServer({
     childEnv.PDPP_OWNER_PASSWORD = ownerPassword;
   }
 
-  const child = spawn(process.execPath, [CONSOLE_STANDALONE_SERVER_PATH], {
-    cwd: dirname(CONSOLE_STANDALONE_SERVER_PATH),
+  const child = spawn(process.execPath, [standaloneServerPath], {
+    cwd: dirname(standaloneServerPath),
     env: childEnv,
     stdio: ["ignore", "pipe", "pipe"],
   });

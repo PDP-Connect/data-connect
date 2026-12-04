@@ -9,6 +9,7 @@ import {
   readShardTimings,
   selectTestShard,
   shardSetupForProfile,
+  type ShardSetup,
   type ShardTimings,
 } from "./run-tests-shard.ts";
 import { compareStrings } from "./test-accounting/inventory.ts";
@@ -31,7 +32,8 @@ export function verifyShardReceipts(
   receipts: readonly ShardReceipt[],
   expectedCount: number,
   configuredMappings: readonly string[],
-  timings: ShardTimings = {}
+  timings: ShardTimings = {},
+  setup: ShardSetup = { secondsByShard: [], requiredShardByFile: {} }
 ): void {
   if (receipts.length !== expectedCount) {
     throw new Error(`missing shard receipt: expected ${expectedCount}, got ${receipts.length}`);
@@ -54,7 +56,7 @@ export function verifyShardReceipts(
       receipt.index,
       expectedCount,
       timings,
-      shardSetupForProfile("memory-default", expectedCount)
+      setup
     ).sort(compareStrings);
     if (JSON.stringify(receipt.files) !== JSON.stringify(expectedFiles)) {
       throw new Error(`shard ${receipt.index} file selection differs from the full suite`);
@@ -91,6 +93,13 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const timings = Object.fromEntries(
     Object.entries(readShardTimings("memory-default")).map(([file, seconds]) => [`reference-implementation/${file}`, seconds])
   );
-  verifyShardReceipts(fullFiles, receipts, count, riConfiguredNamedSkipMappingIdentities("memory-default"), timings);
+  verifyShardReceipts(
+    fullFiles,
+    receipts,
+    count,
+    riConfiguredNamedSkipMappingIdentities("memory-default"),
+    timings,
+    shardSetupForProfile("memory-default", count)
+  );
   process.stdout.write(`Verified ${count} shards cover ${fullFiles.length} files and all named skip mappings.\n`);
 }

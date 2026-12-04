@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { readFile, readdir } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -17,6 +17,7 @@ const WORKFLOW_PATH = join(REPO_ROOT, ".github/workflows/reference-implementatio
 const POSTGRES_WORKFLOW_PATH = join(REPO_ROOT, ".github/workflows/reference-implementation-postgres.yml");
 const MUTATION_WORKFLOW_PATH = join(REPO_ROOT, ".github/workflows/mutation.yml");
 const CONSOLE_BUILD_HELPER = "test/helpers/console-build.ts";
+const CONSOLE_BUILD_STRUCTURE_TEST = "scripts/ci-console-prebuild.test.ts";
 const CONSOLE_BUILD_SEGMENT = "." + "next";
 const CONSOLE_BUILD_HELPER_EXPORT = ["requireConsole", "Build"].join("");
 const CONSOLE_BUILD_PATH_MARKERS = [
@@ -90,22 +91,9 @@ function workflowStep(job: string, stepName: string): string {
   return job.slice(start, nextStep === -1 ? job.length : nextStep);
 }
 
-async function testSourceFiles(directory: string, root = directory): Promise<string[]> {
-  const files: string[] = [];
-  for (const entry of await readdir(directory, { withFileTypes: true })) {
-    const path = join(directory, entry.name);
-    if (entry.isDirectory()) {
-      files.push(...(await testSourceFiles(path, root)));
-    } else if (/\.(?:[cm]?[jt]sx?)$/.test(entry.name)) {
-      files.push(path.slice(root.length + 1));
-    }
-  }
-  return files.sort();
-}
-
 test("console build paths have one helper and every reader uses it", async () => {
-  const directory = join(REFERENCE_IMPL_DIR, "test");
-  const sourcePaths = await testSourceFiles(directory, REFERENCE_IMPL_DIR);
+  const testFiles = await discoverTestFiles(REFERENCE_IMPL_DIR, join(REFERENCE_IMPL_DIR, "test"));
+  const sourcePaths = [...testFiles, CONSOLE_BUILD_HELPER].sort();
   const sources = new Map(
     await Promise.all(
       sourcePaths.map(async (file) => [file, await readFile(join(REFERENCE_IMPL_DIR, file), "utf8")] as const)
@@ -116,14 +104,30 @@ test("console build paths have one helper and every reader uses it", async () =>
     .map(([file]) => file);
   assert.deepEqual(buildPathReferences, [CONSOLE_BUILD_HELPER]);
   const helperUsers = [...sources]
-    .filter(([file, source]) => file !== CONSOLE_BUILD_HELPER && source.includes(CONSOLE_BUILD_HELPER_EXPORT))
+    .filter(
+      ([file, source]) =>
+        file !== CONSOLE_BUILD_HELPER &&
+        file !== CONSOLE_BUILD_STRUCTURE_TEST &&
+        source.includes(CONSOLE_BUILD_HELPER_EXPORT)
+    )
     .map(([file]) => file);
   assert.deepEqual(helperUsers, CONSOLE_OUTPUT_READERS);
+  for (const reader of CONSOLE_OUTPUT_READERS) {
+    const source = sources.get(reader) ?? "";
+    const startServer = source.indexOf("async function startWebServer");
+    assert.notEqual(startServer, -1, `${reader} must keep console startup in startWebServer`);
+    assert.doesNotMatch(source.slice(0, startServer), /requireConsoleBuild\s*\(/);
+    assert.match(source.slice(startServer), /requireConsoleBuild\s*\(/);
+  }
   const helper = sources.get(CONSOLE_BUILD_HELPER) ?? "";
+  assert.deepEqual(
+    [...helper.matchAll(/^export function ([A-Za-z_$][\w$]*)/gm)].map((match) => match[1]),
+    [CONSOLE_BUILD_HELPER_EXPORT],
+    "console build lookup must have one exported function"
+  );
   assert.match(helper, /Console build output is missing/);
-  assert.match(helper, /schedule this test in a shard that builds apps\/console/);
+  assert.match(helper, /npm --prefix apps\/console run build/);
 
-  const testFiles = await discoverTestFiles(REFERENCE_IMPL_DIR, join(REFERENCE_IMPL_DIR, "test"));
   for (const lane of REFERENCE_LANES) {
     const timings = readShardTimings(lane.profile);
     const setup = shardSetupForProfile(lane.profile, lane.shardCount);
@@ -158,7 +162,8 @@ test("each reference lane builds only in shards that read console output and cle
     assert.match(clear, /run: rm -rf apps\/console\/\.next/);
     assert.match(build, /run: npm --prefix apps\/console run build/);
     assert.match(build, /NEXT_TELEMETRY_DISABLED: "1"/);
-    assert.match(build, new RegExp(`if: matrix\\.shard == ${lane.consoleShards.join(" || matrix.shard == ")}`));
+    const expectedBuildCondition = `if: matrix.shard == ${lane.consoleShards.join(" || matrix.shard == ")}`;
+    assert.equal(build.match(/^ {8}if:.*$/m)?.[0]?.trim(), expectedBuildCondition);
     assert.ok(shard.indexOf(clear) < shard.indexOf(build), "stale output must be removed before the scoped build");
     assert.ok(shard.indexOf(build) < testIndex, "the selected shard must build before its tests start");
     assert.equal(
@@ -179,6 +184,14 @@ test("each reference lane builds only in shards that read console output and cle
     if (lane.profile === "postgres") {
       assert.ok(shard.includes("uses: ./.github/actions/pgvector-cache"), "keep the shared PostgreSQL setup");
       assert.ok(shard.includes("scripts/ci/postgres-skip-gate-test.sh"), "keep the PostgreSQL shard preflight");
+      const skipGate = workflowStep(shard, "Check the skip gate");
+      const pgvector = workflowStep(shard, "Install PostgreSQL server tools and pgvector");
+      assert.match(skipGate, /run: bash scripts\/ci\/postgres-skip-gate-test\.sh/);
+      assert.match(pgvector, /uses: \.\/\.github\/actions\/pgvector-cache/);
+      assert.doesNotMatch(skipGate, /^ {8}if:/m, "the skip-gate preflight must always run");
+      assert.doesNotMatch(pgvector, /^ {8}if:/m, "PostgreSQL setup must always run");
+      assert.ok(shard.indexOf(skipGate) < shard.indexOf(pgvector));
+      assert.ok(shard.indexOf(pgvector) < testIndex);
     }
   }
 });
@@ -238,9 +251,11 @@ test("PostgreSQL shard 0 publishes the retained console build for the People bro
   const build = workflowStep(shard, "Build console for dependent tests");
   const testIndex = shard.indexOf("- name: Test reference implementation (postgres)");
   const publish = workflowStep(shard, "Publish retained console build for People browser run");
+  const buildIndex = shard.indexOf(build);
+  const publishIndex = shard.indexOf(publish);
 
   assert.match(build, /id: build-console/);
-  assert.match(publish, /if: always\(\) && matrix\.shard == 0 && steps\.build-console\.outcome == 'success'/);
+  assert.match(publish, /if: matrix\.shard == 0 && steps\.build-console\.outcome == 'success'/);
   assert.match(publish, /uses: actions\/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7\.0\.2/);
   assert.match(publish, /name: reference-console-next-\$\{\{ github\.run_id \}\}/);
   assert.match(publish, /overwrite: true/);
@@ -248,7 +263,8 @@ test("PostgreSQL shard 0 publishes the retained console build for the People bro
   assert.match(publish, /include-hidden-files: true/);
   assert.match(publish, /if-no-files-found: error/);
   assert.match(publish, /retention-days: 3/);
-  assert.ok(testIndex < shard.indexOf(publish), "upload runs after shard 0 has used the build");
+  assert.ok(buildIndex < publishIndex, "upload follows a successful console build");
+  assert.ok(publishIndex < testIndex, "upload preserves the console build before tests can modify it");
   assert.equal((workflow.match(/name: reference-console-next-/g) ?? []).length, 1);
 
   const defaultWorkflow = await readFile(WORKFLOW_PATH, "utf8");

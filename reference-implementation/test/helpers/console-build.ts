@@ -25,11 +25,17 @@ export function requireConsoleBuild(): ConsoleBuildPaths {
   if (missing.length > 0) {
     const shard = process.env.PDPP_TEST_SHARD_INDEX;
     const shardLabel = shard === undefined ? "" : " in shard " + shard;
+    const remedy =
+      shard === undefined
+        ? "run `npm --prefix apps/console run build` before this test"
+        : "the shard must build apps/console first (run `npm --prefix apps/console run build` locally)";
     throw new Error(
       "Console build output is missing " +
         missing.join(", ") +
         shardLabel +
-        "; schedule this test in a shard that builds apps/console."
+        "; " +
+        remedy +
+        "."
     );
   }
   return paths;

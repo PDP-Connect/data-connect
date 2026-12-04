@@ -74,7 +74,6 @@ const ingestRecord = ingestRecordUntyped as unknown as (
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REFERENCE_IMPL_DIR = join(__dirname, "..");
-const { standaloneServerPath: CONSOLE_STANDALONE_SERVER_PATH } = requireConsoleBuild();
 const OWNER_PASSWORD = "pdpp-owner-dev-password";
 const SPOTIFY_CONNECTOR_ID = "https://registry.pdpp.dev/connectors/spotify";
 const spotifyConnectorKeyLookup = canonicalConnectorKey(SPOTIFY_CONNECTOR_ID);
@@ -256,11 +255,12 @@ interface StartWebServerOptions {
 }
 
 async function startWebServer({ webOrigin, asUrl, rsUrl }: StartWebServerOptions) {
+  const { standaloneServerPath } = requireConsoleBuild();
   const webUrl = new URL(webOrigin);
   const port = Number.parseInt(webUrl.port, 10);
   const host = webUrl.hostname;
-  const child = spawn(process.execPath, [CONSOLE_STANDALONE_SERVER_PATH], {
-    cwd: dirname(CONSOLE_STANDALONE_SERVER_PATH),
+  const child = spawn(process.execPath, [standaloneServerPath], {
+    cwd: dirname(standaloneServerPath),
     env: {
       ...process.env,
       HOSTNAME: host,
