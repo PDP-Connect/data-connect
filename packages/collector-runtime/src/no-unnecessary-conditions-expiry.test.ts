@@ -28,7 +28,7 @@ test("the stale Biome override exits nonzero without leaving its temporary repro
     });
     assert.ifError(result.error);
     assert.equal(result.status, 1, result.stderr);
-    assert.match(result.stderr, /policy in biome\.jsonc is STALE/);
+    assert.match(result.stderr, /policy in biome\.jsonc is STALE/u);
     assert.deepEqual(readdirSync(scratch), []);
   } finally {
     rmSync(sandbox, { force: true, recursive: true });

@@ -21,7 +21,8 @@ import { pipeline } from "node:stream/promises";
 
 // Multiple spool instances may share a root in this process.
 const activeTempPaths = new Set<string>();
-const TEMP_OWNER = /^spool-([1-9]\d*)-(?:([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}_\d+)-)?\d+-[a-z0-9]+$/;
+const TEMP_OWNER =
+  /^spool-(?<pid>[1-9]\d*)-(?:(?<start>[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}_\d+)-)?\d+-[a-z0-9]+$/u;
 
 // Linux identifies a process incarnation by boot ID and start tick. On other
 // systems, a live PID is conservatively protected without detecting reuse.
@@ -168,7 +169,7 @@ export class LocalDeviceBlobSpoolMissingError extends Error {
   }
 }
 
-const SHA256_HEX = /^[0-9a-f]{64}$/;
+const SHA256_HEX = /^[0-9a-f]{64}$/u;
 
 /**
  * Whether a file's mtime is at least `ageMs` old, compared at whole-millisecond
@@ -192,6 +193,31 @@ const SHA256_HEX = /^[0-9a-f]{64}$/;
  */
 function isOlderThan(mtimeMs: number, ageMs: number, now: number): boolean {
   return Math.floor(mtimeMs) <= now - ageMs;
+}
+
+/**
+ * Flush a directory entry so the name of a just-renamed file is durable.
+ *
+ * Content `fsync` makes the bytes survive; it does not make the link that
+ * reaches them survive. Both are needed for power-loss durability. A failure
+ * here is surfaced by the caller rather than swallowed: an unsyncable
+ * directory means the commit cannot be claimed as durable.
+ */
+function syncDir(path: string): void {
+  const fd = openSync(path, "r");
+  try {
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function discardTemp(path: string): void {
+  try {
+    rmSync(path, { force: true });
+  } catch {
+    // Preserve the original failure that triggered the discard.
+  }
 }
 
 function assertSha256(sha256: string): void {
@@ -302,7 +328,7 @@ export class LocalDeviceBlobSpool {
    *
    *  1. `flush: true` on the write stream fsyncs the temp file's CONTENT
    *     before close resolves.
-   *  2. After the rename, {@link #syncDir} fsyncs the SHARD directory so the
+   *  2. After the rename, {@link syncDir} fsyncs the SHARD directory so the
    *     name that makes those bytes reachable is itself durable.
    *
    * New shard and objects entries are also synced in their parent directories.
@@ -345,7 +371,7 @@ export class LocalDeviceBlobSpool {
       // The sink's open() may still be in flight: an unlink that runs before it
       // lands finds nothing, and the file then appears with nothing to remove it.
       await waitForClose(sink);
-      this.#discardTemp(tempPath);
+      discardTemp(tempPath);
       throw error;
     }
     const sha256 = hash.digest("hex");
@@ -356,7 +382,7 @@ export class LocalDeviceBlobSpool {
       renameSync(tempPath, finalPath);
       // The content is already durable; make the shard's entry for it durable
       // too, followed by any newly created ancestor entries.
-      this.#syncDir(shardDir);
+      syncDir(shardDir);
       const identity = [shardDir, this.#objectsDir(), this.#root]
         .map((path) => {
           const { dev, ino } = statSync(path, { bigint: true });
@@ -364,12 +390,12 @@ export class LocalDeviceBlobSpool {
         })
         .join("/");
       if (this.#syncedShards.get(shardDir) !== identity) {
-        this.#syncDir(this.#objectsDir());
-        this.#syncDir(this.#root);
+        syncDir(this.#objectsDir());
+        syncDir(this.#root);
         this.#syncedShards.set(shardDir, identity);
       }
     } catch (error) {
-      this.#discardTemp(tempPath);
+      discardTemp(tempPath);
       throw error;
     }
     return { sha256, sizeBytes };
@@ -605,31 +631,6 @@ export class LocalDeviceBlobSpool {
       }
     }
     return swept;
-  }
-
-  /**
-   * Flush a directory entry so the name of a just-renamed file is durable.
-   *
-   * Content `fsync` makes the bytes survive; it does not make the link that
-   * reaches them survive. Both are needed for power-loss durability. A failure
-   * here is surfaced by the caller rather than swallowed: an unsyncable
-   * directory means the commit cannot be claimed as durable.
-   */
-  #syncDir(path: string): void {
-    const fd = openSync(path, "r");
-    try {
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
-  }
-
-  #discardTemp(path: string): void {
-    try {
-      rmSync(path, { force: true });
-    } catch {
-      // Preserve the original failure that triggered the discard.
-    }
   }
 
   #objectsDir(): string {
