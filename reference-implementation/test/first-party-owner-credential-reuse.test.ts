@@ -32,6 +32,7 @@ import {
   introspect,
   issueFirstPartyOwnerBearer,
   issueOwnerToken,
+  issueToken,
   seedPreRegisteredClients,
 } from "../server/auth.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
@@ -42,6 +43,8 @@ import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../ser
 import { DEFAULT_PRE_REGISTERED_PUBLIC_CLIENTS } from "../server/reference-local-defaults.ts";
 import { getOwnerSessionStore } from "../server/stores/owner-session-store.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
+import { introspectionHeaders } from "./helpers/introspection.ts";
+import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
@@ -49,6 +52,8 @@ const TEST_PASSWORD = "placeholder-test-password";
 const SUBJECT = "owner_local";
 const CONSOLE_CLIENT = "dataconnect-console";
 const RUNTIME_CLIENT = "dataconnect-connector-runtime";
+const STANDALONE_APP_CLIENT = "session-binding-test-app";
+const STANDALONE_APP_GRANT_ID = "grant_session_binding_test_app";
 
 interface CloseableServer {
   close: (callback?: (err?: Error) => void) => unknown;
@@ -74,13 +79,18 @@ async function stop(server: StartedServer): Promise<void> {
 }
 
 /** Starts the server with its default clients. */
-async function start(dbPath: string, databaseUrl?: string): Promise<{ server: StartedServer; asUrl: string }> {
+async function start(
+  dbPath: string,
+  databaseUrl?: string,
+  ownerAuthPassword = TEST_PASSWORD
+): Promise<{ server: StartedServer; asUrl: string }> {
   const server = (await startServer({
     asPort: 0,
     dbPath,
     logger: pino({ level: "silent" }),
-    ownerAuthPassword: TEST_PASSWORD,
+    ownerAuthPassword,
     rsPort: 0,
+    ...TEST_INTROSPECTION_SERVER_OPTS,
     ...(databaseUrl ? { databaseUrl, storageBackend: "postgres" } : {}),
   })) as StartedServer;
   return { server, asUrl: `http://localhost:${server.asPort}` };
@@ -159,6 +169,135 @@ async function isActive(token: string): Promise<boolean> {
   return (await introspect(token)).active === true;
 }
 
+async function introspectFromServer(asUrl: string, token: string): Promise<{ active: boolean }> {
+  const response = await fetch(`${asUrl}/introspect`, {
+    body: JSON.stringify({ token }),
+    headers: introspectionHeaders(),
+    method: "POST",
+  });
+  assert.equal(response.status, 200, "authenticated introspection succeeds");
+  return (await response.json()) as { active: boolean };
+}
+
+async function issueStandaloneAppBearer(isPostgres: boolean): Promise<string> {
+  await seedPreRegisteredClients([
+    {
+      client_id: STANDALONE_APP_CLIENT,
+      metadata: { client_name: "Session binding test app", token_endpoint_auth_method: "none" },
+    },
+  ]);
+  const issuedAt = new Date().toISOString();
+  const grant = {
+    access_mode: "continuous",
+    client: { client_id: STANDALONE_APP_CLIENT },
+    grant_id: STANDALONE_APP_GRANT_ID,
+    issued_at: issuedAt,
+    purpose_code: "https://pdpp.dev/purpose/personal_ai_assistant",
+    source: { id: "https://sources.example/records/test", kind: "connector" },
+    source_declaration: { version: "session-binding-test-v1" },
+    streams: [{ fields: ["id"], instance_ids: ["test-instance"], name: "records" }],
+    subject: { id: SUBJECT },
+    version: "0.1.0",
+  };
+  const columns = "grant_id, subject_id, client_id, grant_json, storage_binding_json, access_mode, status, issued_at";
+  if (isPostgres) {
+    await postgresQuery(
+      `INSERT INTO grants(${columns}) VALUES ($1, $2, $3, $4, $5, 'continuous', 'active', $6)`,
+      [
+        STANDALONE_APP_GRANT_ID,
+        SUBJECT,
+        STANDALONE_APP_CLIENT,
+        JSON.stringify(grant),
+        JSON.stringify({ connector_id: "session-binding-test" }),
+        issuedAt,
+      ]
+    );
+  } else {
+    getDb()
+      .prepare(`INSERT INTO grants(${columns}) VALUES (?, ?, ?, ?, ?, 'continuous', 'active', ?)`)
+      .run(
+        STANDALONE_APP_GRANT_ID,
+        SUBJECT,
+        STANDALONE_APP_CLIENT,
+        JSON.stringify(grant),
+        JSON.stringify({ connector_id: "session-binding-test" }),
+        issuedAt
+      );
+  }
+  return issueToken(STANDALONE_APP_GRANT_ID, SUBJECT, STANDALONE_APP_CLIENT, null);
+}
+
+async function ownerSessionHash(token: string, isPostgres: boolean): Promise<string | null> {
+  if (isPostgres) {
+    const row = (
+      await postgresQuery<{ owner_session_id_hash: string | null }>(
+        "SELECT owner_session_id_hash FROM tokens WHERE token_id = $1",
+        [token]
+      )
+    ).rows[0];
+    assert.ok(row, "the bearer row exists");
+    return row.owner_session_id_hash;
+  }
+  const row = getDb()
+    .prepare("SELECT owner_session_id_hash FROM tokens WHERE token_id = ?")
+    .get<{ owner_session_id_hash: string | null }>(token);
+  assert.ok(row, "the bearer row exists");
+  return row.owner_session_id_hash;
+}
+
+async function assertAuthenticatedConsoleBindingBoundary(asUrl: string, server: StartedServer, isPostgres: boolean) {
+  const cookie = await desktopSignIn(asUrl, "Older Console sign-in");
+  // The pre-session Console still sends this same request; the new server binds
+  // its bearer from the sign-in cookie without needing a new Console protocol.
+  const boundConsole = await mintLikeConsole(asUrl, cookie);
+  assert.notEqual(await ownerSessionHash(boundConsole, isPostgres), null);
+  assert.equal((await introspectFromServer(asUrl, boundConsole)).active, true);
+
+  // issueOwnerToken is the supported synthetic legacy writer fixture. It
+  // creates a Console owner row without a session hash after startup/migration.
+  const unboundConsole = await issueOwnerToken(SUBJECT, { clientId: CONSOLE_CLIENT });
+  assert.equal(await ownerSessionHash(unboundConsole, isPostgres), null);
+  assert.equal((await introspectFromServer(asUrl, unboundConsole)).active, false);
+
+  const appGrantBearer = await issueStandaloneAppBearer(isPostgres);
+  const revokeAttempt = await fetch(`${asUrl}/grants/${STANDALONE_APP_GRANT_ID}/revoke`, {
+    body: JSON.stringify({}),
+    headers: { Authorization: `Bearer ${unboundConsole}`, "Content-Type": "application/json" },
+    method: "POST",
+  });
+  assert.equal(revokeAttempt.status, 401, "an unbound Console bearer cannot revoke a grant");
+  assert.equal((await introspectFromServer(asUrl, appGrantBearer)).active, true, "the grant stays active");
+
+  const legacyDevice = await initiateOwnerDeviceAuthorization(CONSOLE_CLIENT);
+  const legacyApproval = (await approveOwnerDeviceAuthorization(legacyDevice.user_code, SUBJECT)) as {
+    access_token?: unknown;
+  };
+  assert.equal(typeof legacyApproval.access_token, "string");
+  const legacyDeviceBearer = legacyApproval.access_token as string;
+  assert.equal(await ownerSessionHash(legacyDeviceBearer, isPostgres), null);
+  const exchange = await fetch(`${asUrl}/oauth/token`, {
+    body: JSON.stringify({
+      client_id: CONSOLE_CLIENT,
+      device_code: legacyDevice.device_code,
+      grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+    }),
+    headers: { "Content-Type": "application/json" },
+    method: "POST",
+  });
+  assert.equal(exchange.status, 400, "device polling cannot return an unbound Console bearer");
+  assert.equal(typeof (await exchange.json()).access_token, "undefined");
+
+  const runtimeBearer = await server.controller.issueRuntimeOwnerToken(SUBJECT);
+  const cliBearer = await issueOwnerToken(SUBJECT, { clientId: "pdpp_cli" });
+  for (const [label, token] of [
+    ["connector runtime", runtimeBearer],
+    ["CLI", cliBearer],
+    ["ordinary Apps grant", appGrantBearer],
+  ] as const) {
+    assert.equal((await introspectFromServer(asUrl, token)).active, true, `${label} remains active`);
+  }
+}
+
 async function sessionStatus(asUrl: string, cookie: string): Promise<number> {
   return (
     await fetch(`${asUrl}/owner/session`, {
@@ -202,6 +341,32 @@ function withDataDir(run: (dataDir: string) => Promise<void>, env: Record<string
 }
 
 const PRODUCT_CLIENT_IDS = ["dataconnect-connector-runtime", "dataconnect-console", "pdpp-web-dashboard", "pdpp_cli"];
+
+test(
+  "authenticated introspection requires a Console session binding and preserves other credential families",
+  withDataDir(async (dataDir) => {
+    const { server, asUrl } = await start(join(dataDir, "pdpp.sqlite"));
+    try {
+      await assertAuthenticatedConsoleBindingBoundary(asUrl, server, false);
+    } finally {
+      await stop(server);
+    }
+  })
+);
+
+test(
+  "open local introspection continues to accept an unbound Console owner bearer",
+  withDataDir(async (dataDir) => {
+    const { server, asUrl } = await start(join(dataDir, "pdpp.sqlite"), undefined, "");
+    try {
+      const unboundConsole = await issueOwnerToken(SUBJECT, { clientId: CONSOLE_CLIENT });
+      assert.equal(await ownerSessionHash(unboundConsole, false), null);
+      assert.equal((await introspectFromServer(asUrl, unboundConsole)).active, true);
+    } finally {
+      await stop(server);
+    }
+  })
+);
 
 test(
   "signing out retires only that session's console bearer",
@@ -698,6 +863,28 @@ test(
 const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 
 if (POSTGRES_URL) {
+  test(
+    "Postgres: authenticated introspection requires a Console session binding and preserves other credential families",
+    withDataDir(async (dataDir) => {
+      await withTemporaryPostgresDatabase(
+        {
+          closeConnections: closePostgresStorage,
+          connectionString: POSTGRES_URL,
+          databaseName: `pdpp_console_binding_${process.pid}`,
+        },
+        async (databaseUrl) => {
+          await initPostgresStorage({ backend: "postgres", databaseUrl });
+          const { server, asUrl } = await start(join(dataDir, "pdpp.sqlite"), databaseUrl);
+          try {
+            await assertAuthenticatedConsoleBindingBoundary(asUrl, server, true);
+          } finally {
+            await stop(server);
+          }
+        }
+      );
+    })
+  );
+
   test(
     "Postgres: console bearers follow their own session and historical unbound bearers retire at upgrade",
     withDataDir(async (dataDir) => {

@@ -12930,9 +12930,11 @@ async function requireApprovedOwnerDeviceCode(row: OwnerDeviceAuthRow, deviceCod
 export async function exchangeOwnerDeviceCode({
   clientId,
   deviceCode,
+  requireConsoleOwnerSessionBinding = false,
 }: {
   clientId: unknown;
   deviceCode: unknown;
+  requireConsoleOwnerSessionBinding?: boolean;
 }): Promise<Record<string, unknown>> {
   if (!(isNonEmptyString(clientId) && isNonEmptyString(deviceCode))) {
     const err: AuthError = new Error("client_id and device_code are required");
@@ -12948,7 +12950,7 @@ export async function exchangeOwnerDeviceCode({
   }
   await requireOwnerDeviceClient(row, clientId);
   await requireApprovedOwnerDeviceCode(row, deviceCode);
-  const tokenInfo = await introspect(row.token_id);
+  const tokenInfo = await introspect(row.token_id, { requireConsoleOwnerSessionBinding });
   if (!(tokenInfo.active && tokenInfo.exp)) {
     throw attachOwnerDeviceTraceContext(
       Object.assign(new Error("Owner token is no longer active"), {
@@ -13321,7 +13323,10 @@ function enrichClientTokenIntrospection(
 /**
  * RFC 7662-style introspection with PDPP extensions
  */
-export async function introspect(token: unknown): Promise<TokenIntrospectionResult> {
+export async function introspect(
+  token: unknown,
+  opts: { requireConsoleOwnerSessionBinding?: boolean } = {}
+): Promise<TokenIntrospectionResult> {
   if (!isNonEmptyString(token)) {
     return { active: false };
   }
@@ -13343,6 +13348,19 @@ export async function introspect(token: unknown): Promise<TokenIntrospectionResu
     return {
       active: false,
       inactive_reason: "refresh_family_revoked",
+      ...getInactiveTokenBinding(row),
+    };
+  }
+
+  if (
+    opts.requireConsoleOwnerSessionBinding &&
+    row.token_kind === "owner" &&
+    row.client_id === CONSOLE_OWNER_CLIENT_ID &&
+    row.owner_session_id_hash === null
+  ) {
+    return {
+      active: false,
+      inactive_reason: "token_revoked",
       ...getInactiveTokenBinding(row),
     };
   }

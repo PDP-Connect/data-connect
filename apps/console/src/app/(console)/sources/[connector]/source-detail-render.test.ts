@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { mock, test } from "node:test";
+import * as navigation from "next/navigation";
 import type * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -86,6 +87,7 @@ function SourceStatusText({ status }: { status: { words: string } }) {
 mock.module("server-only", { namedExports: {} });
 mock.module("next/navigation", {
   namedExports: {
+    ...navigation,
     notFound: () => { throw new Error("unexpected notFound"); },
     redirect: (href: string) => { throw new Error(`unexpected redirect: ${href}`); },
     useRouter: () => ({ refresh() {} }),
