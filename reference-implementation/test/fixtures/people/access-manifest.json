@@ -842,6 +842,25 @@
 			"status": 404,
 			"readAuthority": "function"
 		},
+		"AS GET /owner/provider": {
+			"class": "public",
+			"evidence": "test",
+			"reason": "Shows only the enabled provider button label.",
+			"result": "not_applicable"
+		},
+		"AS GET /owner/provider/callback": {
+			"class": "public",
+			"evidence": "test",
+			"reason": "Requires the bound browser and verified provider identity. A setup callback also requires the initiating admin session.",
+			"result": "not_applicable"
+		},
+		"AS GET /owner/provider/config": {
+			"class": "admin",
+			"evidence": "test",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
+		},
 		"AS GET /owner/recover": {
 			"evidence": "read",
 			"reason": "Public form: the recovery page holds nothing of anyone's.",
@@ -1666,6 +1685,45 @@
 				"name": "a member leaving removes only that member: the admin and another member stay signed in, and the only admin is refused"
 			},
 			"readAuthority": "pending:S3"
+		},
+		"AS POST /owner/provider/config": {
+			"class": "admin",
+			"evidence": "test",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
+		},
+		"AS POST /owner/provider/confirm": {
+			"class": "public",
+			"evidence": "test",
+			"reason": "Admits only the identity and live invitation already bound to this browser.",
+			"result": "not_applicable"
+		},
+		"AS POST /owner/provider/enable": {
+			"class": "admin",
+			"evidence": "test",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
+		},
+		"AS POST /owner/provider/invite": {
+			"class": "public",
+			"evidence": "test",
+			"reason": "Starts a sign-in only for a live invitation in a signed-out browser.",
+			"result": "not_applicable"
+		},
+		"AS POST /owner/provider/login": {
+			"class": "public",
+			"evidence": "test",
+			"reason": "Starts sign-in; a valid token must match an existing linked identity to receive a session.",
+			"result": "not_applicable"
+		},
+		"AS POST /owner/provider/test": {
+			"class": "admin",
+			"evidence": "test",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
 		},
 		"AS POST /owner/recover": {
 			"evidence": "test",

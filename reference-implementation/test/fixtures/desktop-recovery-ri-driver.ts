@@ -25,14 +25,22 @@
  *   - `turn-on-remote-access`: evaluates the owner-password gate the desktop
  *     reachability host applies first, writes `{ status, code }` to argv[3]
  *     (`owner_password_required` while the password is unset), and exits.
+ *
+ * The desktop People startup test uses two modes on one encrypted database:
+ *   - `people-seed`: invites a second person and makes them an admin. An optional
+ *     argv[4] of `pause` or `remove` has them disable the original admin.
+ *   - `people-ready`: writes the bound AS port to argv[3] and prints READY.
  */
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { closeDb } from "../../server/db.ts";
 import { startServer } from "../../server/index.ts";
 import { ownerPasswordOwnerSet, requestOwnerPasswordWindow } from "../../server/owner-password-owner-set.ts";
+import { closeTestServer } from "../helpers/close-test-server.ts";
+import { disableDesktopInstallAdmin, seedSecondDesktopAdmin } from "../helpers/people/desktop-startup.ts";
 
-const [mode, outputPath, seedPath] = process.argv.slice(2);
+const [mode, outputPath, modeInput] = process.argv.slice(2);
 const password = process.env.PDPP_OWNER_PASSWORD ?? "";
 const dataDir = process.env.PDPP_DATA_DIR ?? "";
 if (!(mode && outputPath && password && dataDir && process.env.PDPP_DATABASE_ENCRYPTION_KEY)) {
@@ -127,15 +135,38 @@ if (mode === "request-password-window") {
   process.exit(0);
 }
 
+const peopleStartup = mode === "people-seed" || mode === "people-ready";
 const server = await startServer({
   asPort: Number(process.env.AS_PORT ?? 0),
   dbPath: join(dataDir, "pdpp.sqlite"),
   ownerAuthPassword: password,
   quiet: true,
   rsPort: Number(process.env.RS_PORT ?? 0),
+  ...(peopleStartup ? {
+    autoEnrollEligibleSchedules: false,
+    bindHost: "127.0.0.1",
+    ownerPasswordManagedByDesktop: true,
+    startClientEventDeliveryWorker: false,
+    storageBackend: "sqlite",
+  } : {}),
 });
 const asUrl = `http://127.0.0.1:${server.asPort}`;
 const rsUrl = `http://127.0.0.1:${server.rsPort}`;
+
+if (mode === "people-seed") {
+  try {
+    if (modeInput !== undefined && modeInput !== "pause" && modeInput !== "remove") {
+      throw new Error("people-seed accepts only pause or remove as its optional action.");
+    }
+    await seedSecondDesktopAdmin(asUrl, password);
+    if (modeInput) await disableDesktopInstallAdmin(asUrl, modeInput);
+  } finally {
+    await closeTestServer(server);
+    closeDb();
+  }
+  writeFileSync(outputPath, "{}");
+  process.exit(0);
+}
 
 if (mode === "seed") {
   const session = await login(asUrl);
@@ -161,14 +192,18 @@ if (mode === "turn-on-remote-access") {
   process.exit(0);
 }
 
-const seeded = JSON.parse(readFileSync(seedPath ?? "", "utf8")) as { bearer: string; session: string };
-const fresh = await login(asUrl);
-writeFileSync(
-  outputPath,
-  JSON.stringify({
-    freshSessionStatus: await sessionStatus(asUrl, fresh),
-    oldBearerStatus: await bearerStatus(rsUrl, seeded.bearer),
-    oldSessionStatus: await sessionStatus(asUrl, seeded.session),
-  })
-);
+if (mode === "people-ready") {
+  writeFileSync(outputPath, JSON.stringify({ asPort: server.asPort }));
+} else {
+  const seeded = JSON.parse(readFileSync(modeInput ?? "", "utf8")) as { bearer: string; session: string };
+  const fresh = await login(asUrl);
+  writeFileSync(
+    outputPath,
+    JSON.stringify({
+      freshSessionStatus: await sessionStatus(asUrl, fresh),
+      oldBearerStatus: await bearerStatus(rsUrl, seeded.bearer),
+      oldSessionStatus: await sessionStatus(asUrl, seeded.session),
+    })
+  );
+}
 console.log("READY");

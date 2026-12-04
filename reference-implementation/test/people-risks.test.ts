@@ -475,6 +475,7 @@ peopleTest("review-8-uninstall-does-not-disclose-foreign-run", async () => {
 		try {
 			const response = await uninstallAsAdmin(A().connectorId);
 			assert.equal(response.status, 409, `control: uninstall is refused while a run is active: ${response.text}`);
+			assert.equal((response.body as { error: { code: string } }).error.code, "connector_run_active");
 			assert.ok(!response.text.includes(run), "uninstall disclosed another person's active run");
 		} finally {
 			await sqlAll("DELETE FROM controller_active_runs WHERE run_id = ? RETURNING run_id", [run]);
@@ -486,7 +487,8 @@ peopleTest("review-8-uninstall-does-not-disclose-source-count", async () => {
 	await withInstalledGmail(async () => {
 		const response = await uninstallAsAdmin(A().connectorId);
 		assert.equal(response.status, 409, `control: uninstall is refused while sources exist: ${response.text}`);
-		assert.doesNotMatch(response.text, /\b\d+ sources? still use/, "uninstall disclosed the number of sources");
+		assert.equal((response.body as { error: { code: string } }).error.code, "connector_in_use");
+		assert.doesNotMatch(response.text, /\b\d+ (?:data )?sources?\b/, "uninstall disclosed the number of sources");
 	});
 });
 

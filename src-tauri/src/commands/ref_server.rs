@@ -644,7 +644,7 @@ pub(crate) async fn login_reference_server_with_password(
     origin: String,
     password: &str,
 ) -> Result<ReferenceServerLoginResult, String> {
-    login_reference_server_with_password_and_host(origin, password, None, None).await
+    login_reference_server_with_password_and_host(origin, password, None, None, None).await
 }
 
 /// Session label the reference server treats as the desktop shell's own
@@ -672,6 +672,7 @@ pub(crate) async fn login_reference_server_with_password_and_host(
     password: &str,
     trusted_host: Option<&str>,
     session_label: Option<&str>,
+    sign_in_name: Option<&str>,
 ) -> Result<ReferenceServerLoginResult, String> {
     // The server's own /owner/login handler answers a successful login with a
     // 302 redirect back to the login page (a browser-form-compatible shape),
@@ -686,7 +687,15 @@ pub(crate) async fn login_reference_server_with_password_and_host(
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| format!("Failed to build HTTP client: {e}"))?;
-    login_reference_server_with_client(&client, origin, password, trusted_host, session_label).await
+    login_reference_server_with_client(
+        &client,
+        origin,
+        password,
+        trusted_host,
+        session_label,
+        sign_in_name,
+    )
+    .await
 }
 
 /// `POST /owner/login` on the caller's `client`, which must not follow
@@ -698,13 +707,18 @@ pub(crate) async fn login_reference_server_with_client(
     password: &str,
     trusted_host: Option<&str>,
     session_label: Option<&str>,
+    sign_in_name: Option<&str>,
 ) -> Result<ReferenceServerLoginResult, String> {
     let login_url = format!("{}/owner/login", origin.trim_end_matches('/'));
+    let mut body = serde_json::json!({ "password": password });
+    if let Some(name) = sign_in_name {
+        body["signInName"] = serde_json::Value::String(name.to_string());
+    }
     let mut request = client
         .post(&login_url)
         .header("Accept", "application/json")
         .header("Content-Type", "application/json")
-        .json(&serde_json::json!({ "password": password }));
+        .json(&body);
     if let Some(host) = trusted_host {
         request = request.header(reqwest::header::HOST, host);
     }
@@ -934,7 +948,7 @@ mod tests {
                 }
             }
             stream.write_all(response).expect("answer request");
-            String::from_utf8_lossy(&request).to_ascii_lowercase()
+            String::from_utf8_lossy(&request).into_owned()
         });
         (origin, handle)
     }
@@ -947,13 +961,14 @@ mod tests {
             "pw",
             None,
             Some(DESKTOP_OWNER_SESSION_LABEL),
+            None,
         )
         .await
         .expect("login succeeds");
         assert_eq!(login.session_cookie, "fresh");
-        assert!(server
-            .join()
-            .unwrap()
+        let request = server.join().unwrap();
+        assert!(request
+            .to_ascii_lowercase()
             .contains("\r\nx-pdpp-owner-session-label: this computer\r\n"));
     }
 
@@ -963,10 +978,32 @@ mod tests {
         login_reference_server_with_password(origin, "pw")
             .await
             .expect("login succeeds");
-        assert!(!server
-            .join()
-            .unwrap()
+        let request = server.join().unwrap();
+        assert!(!request
+            .to_ascii_lowercase()
             .contains("x-pdpp-owner-session-label"));
+        assert_eq!(
+            request_body(&request),
+            serde_json::json!({ "password": "pw" })
+        );
+    }
+
+    #[tokio::test]
+    async fn named_login_sends_exact_camel_case_sign_in_name() {
+        let (origin, server) = serve_one_login();
+        login_reference_server_with_password_and_host(origin, "pw", None, None, Some("sam"))
+            .await
+            .expect("login succeeds");
+        let request = server.join().unwrap();
+        assert_eq!(
+            request_body(&request),
+            serde_json::json!({ "password": "pw", "signInName": "sam" })
+        );
+    }
+
+    fn request_body(request: &str) -> serde_json::Value {
+        let (_, body) = request.split_once("\r\n\r\n").expect("HTTP request body");
+        serde_json::from_str(body).expect("JSON request body")
     }
 
     fn json_ok(body: &str) -> &'static [u8] {
@@ -1003,7 +1040,9 @@ mod tests {
             .expect("query succeeds");
         assert_eq!(found, Some(true));
         let request = server.join().unwrap();
-        assert!(request.starts_with("get /_ref/connections?connector_id=amazon "));
+        assert!(request
+            .to_ascii_lowercase()
+            .starts_with("get /_ref/connections?connector_id=amazon "));
         assert!(request.contains("\r\ncookie: pdpp_owner_session=sess\r\n"));
     }
 

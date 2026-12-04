@@ -143,8 +143,8 @@ const SETTLED_BUDGET = {
 	claimed_not_tested: 14,
 
 	green_guard: 249,
-	not_applicable: 126,
-	refused: 180,
+	not_applicable: 131,
+	refused: 184,
 };
 
 /**
@@ -153,7 +153,7 @@ const SETTLED_BUDGET = {
  * this number; a new route cannot start as pending without a reviewer raising it.
  */
 
-const READ_AUTHORITY_BUDGET = { function: 153, "pending:S2": 86, "pending:S3": 4 };
+const READ_AUTHORITY_BUDGET = { function: 157, "pending:S2": 86, "pending:S3": 4 };
 
 
 let world: PeopleWorld;
@@ -541,6 +541,7 @@ test("a server route that reads a person's data goes through the read authority 
 		"AS GET /owner/people",
 		"AS GET /owner/people/first-invite",
 		"AS GET /owner/people/invites",
+		"AS GET /owner/provider/config",
 		"AS PATCH /_ref/connections/:connectorInstanceId",
 		"AS PATCH /oauth/register/:clientId",
 		"AS POST /_ref/cimd-client-documents",
@@ -587,6 +588,9 @@ test("a server route that reads a person's data goes through the read authority 
 		"AS POST /owner/people/first-invite",
 		"AS POST /owner/people/invites",
 		"AS POST /owner/people/invites/:inviteId/cancel",
+		"AS POST /owner/provider/config",
+		"AS POST /owner/provider/enable",
+		"AS POST /owner/provider/test",
 		"AS PUT /_ref/connections/:connectorInstanceId/schedule",
 		"AS PUT /_ref/connectors/:connectorId/schedule",
 		"RS GET /v1/owner/app-config",

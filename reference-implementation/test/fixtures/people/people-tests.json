@@ -1,5 +1,11 @@
 {
 	"tests": {
+		"provider-setup-and-invite-issue-person-sessions": {
+			"file": "people-provider-sign-in.test.ts",
+			"reason": "A no-email admin keeps their existing person, and a distinct provider identity needs a live invitation and its own session.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
 		"sign-out-removes-this-browsers-push-registration": {
 			"failsWith": "sign-out left this browser's push registration active",
 			"file": "people-risks.test.ts",
@@ -21,18 +27,16 @@
 			"status": "known_red"
 		},
 		"review-8-uninstall-does-not-disclose-foreign-run": {
-			"failsWith": "uninstall disclosed another person's active run",
 			"file": "people-risks.test.ts",
-			"reason": "Connector uninstall reports the ID of a run belonging to another person.",
+			"reason": "Connector uninstall refuses while a sync uses the connector, without reporting its run ID.",
 			"slice": "S3",
-			"status": "known_red"
+			"status": "green_guard"
 		},
 		"review-8-uninstall-does-not-disclose-source-count": {
-			"failsWith": "uninstall disclosed the number of sources",
 			"file": "people-risks.test.ts",
-			"reason": "Connector uninstall reports how many sources use the connector across all people.",
+			"reason": "Connector uninstall refuses while sources use the connector, without reporting how many.",
 			"slice": "S3",
-			"status": "known_red"
+			"status": "green_guard"
 		},
 		"review-8-deployment-requires-admin": {
 			"file": "people-risks.test.ts",
@@ -53,11 +57,10 @@
 			"status": "green_guard"
 		},
 		"review-9-unbound-source-webhook-does-not-choose-configured-owner": {
-			"failsWith": "unbound webhook chose the configured owner",
 			"file": "source-webhook-route-namespace.test.ts",
-			"reason": "A signed legacy webhook without a person binding falls back to the configured owner and ingests into their connection.",
+			"reason": "A source webhook with no person binding is refused before claiming a delivery or writing records.",
 			"slice": "S2",
-			"status": "known_red"
+			"status": "green_guard"
 		},
 		"P1-console-bearer-belongs-to-the-asking-person": {
 			"file": "people-risks.test.ts",
@@ -168,11 +171,10 @@
 			"status": "green_guard"
 		},
 		"hosted-open-mode-uses-the-only-active-person": {
-			"failsWith": "hosted picker omitted the custom sole owner's connection",
 			"file": "people-read-open-mode.test.ts",
-			"reason": "The hosted picker falls back to owner_local instead of the sole active person.",
+			"reason": "With sign-in off, the picker and resulting approval use the only active person, including a subject other than owner_local.",
 			"slice": "S2",
-			"status": "known_red"
+			"status": "green_guard"
 		},
 		"hosted-open-mode-refuses-ambiguous-people": {
 			"file": "people-read-open-mode.test.ts",
@@ -218,11 +220,10 @@
 			"status": "green_guard"
 		},
 		"webhook-transport-removal-window": {
-			"failsWith": "multiple workers sent the same delivery",
 			"file": "people-access-fence.test.ts",
-			"reason": "Two workers can select the same pending delivery before removal and send it twice because selecting does not claim the row.",
+			"reason": "Only one worker may send a queued delivery during a live claim, and removal prevents further transport.",
 			"slice": "S3",
-			"status": "known_red"
+			"status": "green_guard"
 		}
 	}
 }

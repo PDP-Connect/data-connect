@@ -1,0 +1,85 @@
+/* Copyright The PDP-Connect Contributors */
+/* SPDX-License-Identifier: Apache-2.0 */
+
+.account {
+  position: relative;
+  color: var(--foreground);
+  font-size: .875rem;
+}
+
+.summary {
+  display: flex;
+  max-width: 100%;
+  min-height: 2.25rem;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  padding: 0 .375rem;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+}
+
+.summary::-webkit-details-marker { display: none; }
+
+.summary::after {
+  width: .4rem;
+  height: .4rem;
+  flex: none;
+  content: "";
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: translateY(-.1rem) rotate(45deg);
+}
+
+.name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.headerSummary {
+  max-width: clamp(4rem, 24vw, 9rem);
+  min-height: 44px;
+  padding: 0 .25rem;
+}
+
+.menu {
+  min-width: 0;
+  padding: .25rem;
+}
+
+.headerAccount .menu {
+  position: absolute;
+  z-index: 80;
+  top: calc(100% + .25rem);
+  right: 0;
+  min-width: 9rem;
+  background: var(--sidebar);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 16%);
+}
+
+.menu form { margin: 0; }
+
+.signOut {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 .375rem;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--foreground);
+  text-align: left;
+  cursor: pointer;
+}
+
+.signOut:hover { background: var(--muted); }
+
+.summary:focus-visible,
+.signOut:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}

@@ -115,21 +115,21 @@ test("the shipped manifest is well formed", () => {
  * the red set.
  */
 const KNOWN_RED_BASELINE = [
-	"webhook-transport-removal-window",
 	"open-install-live-token-stops-when-a-second-person-joins",
-	"hosted-open-mode-uses-the-only-active-person",
 
 	"sign-out-removes-this-browsers-push-registration",
 	"review-12-saved-explore-views-do-not-survive-sign-out",
-	"review-8-uninstall-does-not-disclose-foreign-run",
-	"review-8-uninstall-does-not-disclose-source-count",
-	"review-9-unbound-source-webhook-does-not-choose-configured-owner",
 ];
 const GREEN_GUARD_BASELINE = [
+	"review-9-unbound-source-webhook-does-not-choose-configured-owner",
+	"webhook-transport-removal-window",
 	"P6-silent-collector-alert-goes-to-its-owner",
 	"review-13-semantic-query-cache-separates-people",
 	"review-8-deployment-requires-admin",
 	"review-8-provider-app-settings-require-admin",
+	"review-8-uninstall-does-not-disclose-foreign-run",
+	"review-8-uninstall-does-not-disclose-source-count",
+	"hosted-open-mode-uses-the-only-active-person",
 	"hosted-open-mode-refuses-ambiguous-people",
 	"P3-authorize-picker-offers-only-the-signed-in-persons-connections",
 	"console-app-config-requires-admin",
@@ -137,6 +137,7 @@ const GREEN_GUARD_BASELINE = [
 	"console-connector-install-requires-admin",
 	"console-credential-reveal-requires-admin",
 	"console-reachability-requires-admin",
+	"provider-setup-and-invite-issue-person-sessions",
 	"P12-resource-server-webhooks-belong-to-the-person-who-made-them",
 	"review-10-live-token-belongs-to-its-active-maker",
 	"P2-consent-approval-is-by-the-person-signed-in",

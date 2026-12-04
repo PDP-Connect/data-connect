@@ -269,6 +269,22 @@ async function assertCurrentPrivateView(page: Page, positive: string) {
     expect(text, `${path} leaked A marker ${marker}`).not.toContain(marker)
 }
 
+async function saveExploreView(page: Page, query: string, name: string) {
+  await page.goto(`${BASE}/explore?q=${encodeURIComponent(query)}`)
+  await page.getByRole("button", { name: "+ Save view", exact: true }).click()
+  const input = page.getByRole("textbox", { name: "Name this view", exact: true })
+  await input.fill(name)
+  await input.press("Enter")
+  await expect(page.getByRole("option", { name, exact: true })).toHaveCount(1)
+}
+
+async function signOutFromConsole(page: Page) {
+  await page.goto(`${BASE}/sources`)
+  await page.locator('details:visible:has(form[action="/owner/logout"]) > summary').click()
+  await page.getByRole("button", { name: "Sign out", exact: true }).click()
+  await page.waitForURL(/owner\/login/)
+}
+
 test("one household browser switches from A to B without retaining A's data or approval", async ({
   browser,
 }) => {
@@ -359,11 +375,53 @@ test("one household browser switches from A to B without retaining A's data or a
   const approvalPage = await context.newPage()
   await allowConsent(approvalPage, approvedA.path, approvedA.state)
   const originalAllow = await openConsent(approvalPage, requestA.path)
+  const savedViewPage = await context.newPage()
+  const aView = "Ada saved Explore view"
+  const bView = "Bea saved Explore view"
+  await saveExploreView(savedViewPage, "private to a", aView)
+  await savedViewPage.goto(`${BASE}/explore`)
+  await savedViewPage.getByRole("combobox", { name: "View", exact: true }).selectOption({ label: aView })
+  await expect(savedViewPage).toHaveURL(/saved_view_scope=/)
+  const rememberedAView = savedViewPage.url()
+  const filter = savedViewPage.getByRole("combobox", { name: "Search or filter", exact: true })
+  await filter.fill("private to a after:2025-01-01")
+  await filter.press("Enter")
+  await expect(savedViewPage).toHaveURL(/since=/)
+  expect(new URL(savedViewPage.url()).searchParams.get("saved_view_scope")).toBe(
+    new URL(rememberedAView).searchParams.get("saved_view_scope")
+  )
+  const derivedAView = savedViewPage.url()
+  await savedViewPage.evaluate(() => localStorage.setItem("household-test-unrelated", "retained"))
+  let accountCheckPending = false
+  let releaseAccountCheck = () => {}
+  const waitForRelease = new Promise<void>(resolve => { releaseAccountCheck = resolve })
+  await savedViewPage.route(url => url.pathname === "/owner/sessions" && url.searchParams.get("view") === "account", async route => {
+    accountCheckPending = true
+    await waitForRelease
+    await route.continue()
+  })
   const signOutPage = await context.newPage()
-  await signOutPage.goto(`${BASE}/owner/login`)
-  await signOutPage.getByRole("button", { name: "Sign out" }).click()
-  await signOutPage.waitForURL(/owner\/login/)
-  await browserLogin(signOutPage, "bea", PASSWORD_B)
+  try {
+    await signOutFromConsole(signOutPage)
+    await expect(savedViewPage.getByRole("option", { name: aView, exact: true })).toHaveCount(0)
+    await expect(savedViewPage).toHaveURL(`${BASE}/explore`)
+    await browserLogin(signOutPage, "bea", PASSWORD_B)
+    await savedViewPage.bringToFront()
+    await expect.poll(() => accountCheckPending).toBe(true)
+    await expect(savedViewPage.getByRole("option", { name: aView, exact: true })).toHaveCount(0)
+    await expect(savedViewPage.getByRole("link", { name: "Sign in", exact: true })).toBeVisible()
+  } finally {
+    releaseAccountCheck()
+  }
+  await expect(savedViewPage.locator('form[action="/owner/logout"]').first()).toBeAttached()
+  await expect(savedViewPage).toHaveURL(`${BASE}/explore`)
+  await expect(savedViewPage.getByRole("option", { name: aView, exact: true })).toHaveCount(0)
+  expect(await savedViewPage.evaluate(() => localStorage.getItem("household-test-unrelated"))).toBe("retained")
+  await savedViewPage.goto(rememberedAView)
+  await expect(savedViewPage).toHaveURL(`${BASE}/explore`)
+  await savedViewPage.goto(derivedAView)
+  await expect(savedViewPage).toHaveURL(`${BASE}/explore`)
+  await expect(savedViewPage.getByRole("option", { name: aView, exact: true })).toHaveCount(0)
   await pageA.goBack({ waitUntil: "networkidle" })
   await pageA.goForward({ waitUntil: "networkidle" })
   await assertCurrentPrivateView(pageA, "b mailbox")
@@ -389,5 +447,13 @@ test("one household browser switches from A to B without retaining A's data or a
   }
   await signOutPage.goBack({ waitUntil: "networkidle" })
   await assertCurrentPrivateView(signOutPage, "pending request of b")
+
+  await saveExploreView(signOutPage, "private to b", bView)
+  await expect(signOutPage.getByRole("option", { name: aView, exact: true })).toHaveCount(0)
+  await signOutFromConsole(signOutPage)
+  await browserLogin(signOutPage, "ada", PASSWORD_A)
+  await signOutPage.goto(`${BASE}/explore`)
+  await expect(signOutPage.getByRole("option", { name: aView, exact: true })).toHaveCount(1)
+  await expect(signOutPage.getByRole("option", { name: bView, exact: true })).toHaveCount(0)
   await context.close()
 })

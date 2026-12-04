@@ -2799,6 +2799,27 @@ async function bootstrapPostgresSchemaOnce({
         expires_at BIGINT NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS people_oidc_config (
+        slot TEXT PRIMARY KEY CHECK (slot IN ('draft', 'active')),
+        revision TEXT NOT NULL,
+        issuer TEXT NOT NULL,
+        client_id TEXT NOT NULL,
+        sealed_client_secret TEXT,
+        label TEXT NOT NULL,
+        tested_person_id TEXT REFERENCES people(person_id) ON DELETE CASCADE,
+        tested_oidc_subject TEXT,
+        tested_session_id_hash TEXT,
+        tested_until BIGINT
+      );
+
+      CREATE TABLE IF NOT EXISTS people_oidc_identities (
+        issuer TEXT NOT NULL,
+        oidc_subject TEXT NOT NULL,
+        person_id TEXT NOT NULL REFERENCES people(person_id) ON DELETE CASCADE,
+        PRIMARY KEY (issuer, oidc_subject),
+        UNIQUE (issuer, person_id)
+      );
+
       CREATE TABLE IF NOT EXISTS web_push_subscriptions (
         id TEXT PRIMARY KEY,
         owner_subject_id TEXT NOT NULL,
@@ -4200,6 +4221,8 @@ async function bootstrapPostgresSchemaOnce({
         status          TEXT NOT NULL CHECK (status IN ('pending', 'delivered', 'final_failure', 'dropped')),
         last_error      TEXT
       );
+      ALTER TABLE client_event_queue ADD COLUMN IF NOT EXISTS delivery_claim_id TEXT;
+      ALTER TABLE client_event_queue ADD COLUMN IF NOT EXISTS delivery_claim_until TEXT;
       CREATE INDEX IF NOT EXISTS idx_pg_client_event_queue_due
         ON client_event_queue(status, next_attempt_at);
       CREATE INDEX IF NOT EXISTS idx_pg_client_event_queue_subscription

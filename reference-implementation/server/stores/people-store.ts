@@ -334,7 +334,8 @@ function accessEndOperations(person: PersonRecord, now: number): Array<[string, 
 	record("UPDATE web_push_subscriptions SET revoked_at = ?, updated_at = ? WHERE owner_subject_id = ? AND revoked_at IS NULL", [at, at, subject]);
 
 	record(
-		`UPDATE client_event_queue SET status = 'dropped', last_error = 'person_inactive'
+		`UPDATE client_event_queue SET status = 'dropped', last_error = 'person_inactive',
+		   delivery_claim_id = NULL, delivery_claim_until = NULL
 		 WHERE status = 'pending' AND subscription_id IN (SELECT subscription_id FROM client_event_subscriptions WHERE subject_id = ?)`,
 		[subject],
 	);
@@ -556,35 +557,63 @@ export async function previewPeopleInvite(token: string) {
 }
 
 type RedeemInviteResult =
-	| { readonly kind: "invalid" | "name_taken" }
+	| { readonly kind: "invalid" | "name_taken" | "identity_taken" | "stale_provider" }
 	| { readonly kind: "joined"; readonly person: PersonRecord };
 
-export async function redeemPeopleInvite(input: {
-	readonly token: string;
-	readonly name: string;
-	readonly signInName: string;
-	readonly verifier: OwnerPasswordVerifier;
-	readonly recoveryCodeHash: string;
-}): Promise<RedeemInviteResult> {
+interface ProviderInviteIdentity {
+	issuer: string;
+	subject: string;
+	revision: string;
+}
+
+// Throw inside the transaction so a conflict never spends the invitation.
+class InviteProviderConflict extends Error {
+	readonly kind: "identity_taken" | "stale_provider";
+	constructor(kind: "identity_taken" | "stale_provider") {
+		super(kind);
+		this.kind = kind;
+	}
+}
+
+export async function redeemPeopleInvite(input: { readonly token: string } & (
+	| {
+		readonly name: string;
+		readonly signInName: string;
+		readonly verifier: OwnerPasswordVerifier;
+		readonly recoveryCodeHash: string;
+	}
+	| { readonly provider: ProviderInviteIdentity }
+)): Promise<RedeemInviteResult> {
 	if (!INVITE_TOKEN_PATTERN.test(input.token)) return { kind: "invalid" };
 	const personId = newPersonId();
 	const subjectId = `person_${randomBytes(16).toString("base64url")}`;
 	const tokenHash = hashInviteToken(input.token);
 	const insert = `${INSERT_PERSON} RETURNING ${PERSON_COLUMNS}`;
+	const provider = "provider" in input ? input.provider : null;
 	const values = (invitedName: string) =>
 		personValues(personId, {
 			isAdmin: false,
-			name: input.name || invitedName,
-			signInName: input.signInName,
+			name: "name" in input ? input.name || invitedName : invitedName,
+			signInName: "signInName" in input ? input.signInName : null,
 			subjectId,
-			verifier: input.verifier,
-		}, nowSeconds(), input.recoveryCodeHash);
+			verifier: "verifier" in input ? input.verifier : null,
+		}, nowSeconds(), "recoveryCodeHash" in input ? input.recoveryCodeHash : null);
+	const providerCurrent = `SELECT 1 FROM people_oidc_config
+		WHERE slot = 'active' AND revision = ? AND issuer = ?
+		AND EXISTS (SELECT 1 FROM people_install_state WHERE inviting_allowed_at IS NOT NULL)`;
+	const linkIdentity = `INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id) VALUES (?, ?, ?)
+		ON CONFLICT(issuer, oidc_subject) DO NOTHING`;
 
 	try {
-		// Claim and insert commit together. If the chosen sign-in name is taken,
-		// the insert rolls back the claim and the same invite can be retried.
+		// Claim, insert and (for provider sign-in) link commit together.
 		const row = isPostgresStorageBackend()
 			? await withPostgresTransaction(async (client) => {
+				if (provider) {
+					// Exclude activation before taking any invite or People locks.
+					await client.query("LOCK TABLE people_oidc_config IN ROW EXCLUSIVE MODE");
+					const config = await client.query(forPostgres(`${providerCurrent} FOR SHARE`), [provider.revision, provider.issuer]);
+					if (!config.rowCount) throw new InviteProviderConflict("stale_provider");
+				}
 				// Evaluate the clock on the locked row. A DELETE predicate on
 				// the target row can run before a wait for its row lock.
 				const claimed = (await client.query<{ name: string }>(
@@ -598,18 +627,30 @@ export async function redeemPeopleInvite(input: {
 					[tokenHash],
 				)).rows[0];
 				if (!claimed) return undefined;
-				return (await client.query<PersonRow>(forPostgres(insert), values(claimed.name))).rows[0];
+				const person = (await client.query<PersonRow>(forPostgres(insert), values(claimed.name))).rows[0];
+				if (provider && !(await client.query(forPostgres(linkIdentity),
+					[provider.issuer, provider.subject, personId])).rowCount) throw new InviteProviderConflict("identity_taken");
+				return person;
 			})
 			: getDb().transaction(() => {
+				const db = getDb();
+				if (provider && !db.prepare(providerCurrent).get(provider.revision, provider.issuer)) {
+					throw new InviteProviderConflict("stale_provider");
+				}
 				// BEGIN IMMEDIATE has acquired the writer lock before SQLite reads its clock.
-				const claimed = getDb().prepare(
+				const claimed = db.prepare(
 					"DELETE FROM people_invites WHERE token_hash = ? AND expires_at > unixepoch() RETURNING name",
 				).get<{ name: string }>(tokenHash);
 				if (!claimed) return undefined;
-				return getDb().prepare(insert).get<PersonRow>(...values(claimed.name));
+				const person = db.prepare(insert).get<PersonRow>(...values(claimed.name));
+				if (provider && !db.prepare(linkIdentity).run(provider.issuer, provider.subject, personId).changes) {
+					throw new InviteProviderConflict("identity_taken");
+				}
+				return person;
 			}).immediate();
 		return row ? { kind: "joined", person: toPerson(row) } : { kind: "invalid" };
 	} catch (error) {
+		if (error instanceof InviteProviderConflict) return { kind: error.kind };
 		if (isUniqueViolation(error)) return { kind: "name_taken" };
 		throw error;
 	}

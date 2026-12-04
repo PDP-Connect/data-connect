@@ -230,6 +230,7 @@ import {
   probeDiskHeadroom,
   runtimeBrowserCapabilityFromEnv,
 } from "./deployment-diagnostics.ts";
+import { writeDesktopStartupIdentity } from "./desktop-startup-identity.ts";
 import { composeFleetHealthVerdict } from "./fleet-health.ts";
 import {
   type PinnedLocalCollectorManifestResult,
@@ -286,6 +287,7 @@ import {
   isTrustedMetadataRequestOrigin,
   protectedResourceMetadataUrlForResource,
   resolvePublicUrl,
+  resolveRequestPublicUrl,
   resolveSiblingPublicUrl,
   shouldUseDirectRequestOrigin,
   stripTrailingSlash,
@@ -297,6 +299,7 @@ import { personalDatasetReads } from "./personal-dataset.ts";
 import { READS_THROUGH_READ_AUTHORITY, type ReadAuthority, type ReadAuthorityDeps, type ReadAuthorityRequest, installAdminRefusalMessage, openInstanceSession, ownDataOwner, readAuthorityMiddleware } from "./read-authority.ts";
 import { purgeExpiredPeople } from "./people-purge.ts";
 import { createPeopleStore, isPersonDisabled } from "./stores/people-store.ts";
+import { readOidcConfig } from "./stores/people-oidc-store.ts";
 import { resolvePushRecipients } from "./push-recipients.ts";
 import { mountOwnerSetupRoutes } from "./owner-setup.ts";
 import { resolveOwnerExposurePosture } from "./owner-exposure-posture.ts";
@@ -924,6 +927,7 @@ interface ServerOpts {
 
   cancelScheduledRun?: ((runId: string, ownerSubjectId: string) => unknown) | null;
   hasOtherPersonPassword?: boolean;
+  hasActiveHouseholdProvider?: boolean;
   onPersonAccessChanged?: import("./owner-auth.ts").OwnerAuthPlaceholderOptions["onPersonAccessChanged"];
 
   cimdEnabled?: boolean;
@@ -4731,6 +4735,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
         }),
     allowUnauthenticatedWhenDisabled: allowUnauthenticatedOwnerWhenDisabled,
     hasOtherPersonPassword: opts.hasOtherPersonPassword ?? false,
+    hasActiveHouseholdProvider: opts.hasActiveHouseholdProvider ?? false,
     loginRateLimit: ownerAuthConfig.loginRateLimit,
     ...(opts.onPersonAccessChanged ? { onPersonAccessChanged: opts.onPersonAccessChanged } : {}),
     providerName,
@@ -4741,6 +4746,13 @@ export function buildAsApp(opts: ServerOpts = {}) {
         req as unknown as Parameters<typeof resolvePublicUrl>[0],
         configuredAsUrl
       ),
+    ...(outsideAddress && (outsideAddress.protocol === "https:" ||
+      (outsideAddress.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(outsideAddress.hostname)))
+      ? { householdProviderOrigin: {
+          configured: outsideAddress.origin,
+          request: (req) => resolveRequestPublicUrl(req as unknown as Parameters<typeof resolveRequestPublicUrl>[0]),
+        } }
+      : {}),
     hasOutsideAddress,
     // Created on first use under PDPP_DATA_DIR, so a server that never pairs a desktop writes nothing.
     instanceIdentity: createInstanceIdentityProvider(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data")),
@@ -7325,31 +7337,30 @@ function createOwnerConnectorInstallService(
     removeActivation: removeConnectorActivation,
     assertUninstallAllowed: async (connectorId) => {
       const activeRun = isPostgresStorageBackend()
-        ? (await postgresQuery<{ run_id: string }>(
-            "SELECT run_id FROM controller_active_runs WHERE connector_id=$1 ORDER BY started_at LIMIT 1",
+        ? (await postgresQuery(
+            "SELECT 1 FROM controller_active_runs WHERE connector_id=$1 LIMIT 1",
             [connectorId]
           )).rows[0]
         : getDb()
-            .prepare("SELECT run_id FROM controller_active_runs WHERE connector_id=? ORDER BY started_at LIMIT 1")
-            .get<{ run_id: string }>(connectorId);
+            .prepare("SELECT 1 FROM controller_active_runs WHERE connector_id=? LIMIT 1")
+            .get(connectorId);
       if (activeRun) {
-        throw Object.assign(new Error(`Cannot uninstall ${connectorId} while run ${activeRun.run_id} is active.`), {
+        throw Object.assign(new Error("A sync is using this connector. Wait for the sync to finish before uninstalling."), {
           code: "connector_run_active",
         });
       }
-      const ids = isPostgresStorageBackend()
-        ? (await postgresQuery<{ connector_instance_id: string }>(
-            "SELECT connector_instance_id FROM connector_instances WHERE connector_id=$1 ORDER BY connector_instance_id",
+      const source = isPostgresStorageBackend()
+        ? (await postgresQuery(
+            "SELECT 1 FROM connector_instances WHERE connector_id=$1 LIMIT 1",
             [connectorId]
-          )).rows.map((row) => row.connector_instance_id)
-        : getDb().prepare(
-            "SELECT connector_instance_id FROM connector_instances WHERE connector_id=? ORDER BY connector_instance_id"
-          ).all<{ connector_instance_id: string }>(connectorId).map((row) => row.connector_instance_id);
-      if (ids.length) {
-        const error = new Error(`Cannot uninstall ${connectorId}: ${ids.length} source${ids.length === 1 ? "" : "s"} still use this connector.`) as Error & { code: string; connection_ids: string[] };
-        error.code = "connector_in_use";
-        error.connection_ids = ids;
-        throw error;
+          )).rows[0]
+        : getDb()
+            .prepare("SELECT 1 FROM connector_instances WHERE connector_id=? LIMIT 1")
+            .get(connectorId);
+      if (source) {
+        throw Object.assign(new Error("Some data sources still use this connector."), {
+          code: "connector_in_use",
+        });
       }
     },
   });
@@ -7406,7 +7417,6 @@ function buildRsApp(opts: ServerOpts = {}) {
   // Spec: openspec/changes/route-hosted-mcp-adapter-self-calls-internally/
   const internalResource = opts.rsInternalUrl ?? null;
   const rsOwnerAuthConfig = resolveOwnerAuthPlaceholderConfig(opts);
-  const rsOwnerSubjectId = rsOwnerAuthConfig.subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID;
   // Pure accessor for GET /v1/owner/credential/reveal (routes/owner-credential-reveal.ts):
   // the password this process was started with, or null when owner auth is
   // disabled. Never mints or mutates a credential.
@@ -8688,7 +8698,6 @@ function buildRsApp(opts: ServerOpts = {}) {
           record as Parameters<typeof ingestRecord>[1],
           options as Parameters<typeof ingestRecord>[2]
         ),
-      ownerSubjectId: rsOwnerSubjectId,
       parseSourceWebhookSecrets,
       pdppError,
       projectRunAutomationPolicy,
@@ -8825,6 +8834,8 @@ export async function startServer(
 
   const people = createPeopleStore();
   const originalOwner = await people.adoptInstallOwner(installOwnerSubjectId);
+  const desktopIdentityPath = process.env.PDPP_DESKTOP_STARTUP_IDENTITY_PATH;
+  if (desktopIdentityPath !== undefined) writeDesktopStartupIdentity(desktopIdentityPath, originalOwner);
   await adoptLegacyCimdDocuments(installOwnerSubjectId);
 
   const ownerPasswordStore = createOwnerPasswordVerifierStore(installOwnerSubjectId);
@@ -8854,6 +8865,7 @@ export async function startServer(
       person.removedAt === null && person.pausedAt === null && person.hasVerifier
   );
   const hasOwnerPassword = configuredOwnerPassword || ownerPasswordVerifier !== null || hasOtherPersonPassword;
+  const hasActiveHouseholdProvider = Boolean(await readOidcConfig("active"));
   const ownerExposurePosture = resolveOwnerExposurePosture({
     bindHost: reachabilityContract.bindHost,
     env: process.env,
@@ -8862,7 +8874,7 @@ export async function startServer(
   });
   const ownerAuthRequired = ownerExposurePosture.ownerAuthRequired ?? ownerExposurePosture.hosted === true;
   const ownerSetupToken =
-    ownerAuthRequired && !hasOwnerPassword
+    ownerAuthRequired && !hasOwnerPassword && !hasActiveHouseholdProvider
       ? (opts.ownerSetupToken ?? randomBytes(32).toString("base64url"))
       : null;
   if (ownerSetupToken) {
@@ -9547,6 +9559,7 @@ export async function startServer(
     ownerPasswordManagedByDesktop: opts.ownerPasswordManagedByDesktop,
     ownerAuthPasswordVerifier: ownerPasswordVerifier,
     hasOtherPersonPassword,
+    hasActiveHouseholdProvider,
     ownerDeviceApprovalBeforeDecision: opts.ownerDeviceApprovalBeforeDecision,
     ownerSetupToken: ownerSetupToken ?? undefined,
     ownerPasswordVerifierStore: ownerPasswordStore,

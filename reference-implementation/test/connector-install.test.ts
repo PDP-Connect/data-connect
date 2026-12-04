@@ -2864,13 +2864,14 @@ test("owner update route reports an implementation change only after the update 
   assert.equal(changes, 1, "a failed update leaves the cached summaries alone");
 });
 
-test("owner uninstall route returns the source count refusal", async () => {
+test("owner uninstall route forwards an in-use refusal", async () => {
   type RegisteredHandler = (
     req: { body?: Record<string, unknown> },
     res: { json: (body: unknown) => unknown; status: (code: number) => unknown }
   ) => Promise<void>;
   let handler: RegisteredHandler | undefined;
   let seenError: unknown;
+  const refusal = Object.assign(new Error("Connector in use."), { code: "connector_in_use" });
   const app = {
     get() {
       return this;
@@ -2896,10 +2897,7 @@ test("owner uninstall route returns the source count refusal", async () => {
       catalog: async () => [],
       install: async () => assert.fail("unexpected install"),
       uninstall: async () => {
-        throw Object.assign(new Error("Cannot uninstall github: 3 sources still use this connector."), {
-          code: "connector_in_use",
-          connection_ids: ["source-1", "source-2", "source-3"],
-        });
+        throw refusal;
       },
       status: async () => [],
       update: async () => assert.fail("unexpected update"),
@@ -2917,8 +2915,7 @@ test("owner uninstall route returns the source count refusal", async () => {
       },
     }
   );
-  assert.equal((seenError as { code: string }).code, "connector_in_use");
-  assert.match((seenError as Error).message, /3 sources still use this connector/);
+  assert.equal(seenError, refusal);
 });
 
 test("owner catalog route returns the verified catalog projection", async () => {

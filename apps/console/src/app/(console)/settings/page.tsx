@@ -64,9 +64,14 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
           <Row external href="https://github.com/PDP-Connect/data-connect/releases" name={`DataConnect ${identity.version}`} second="See the latest version" />
           {ownerSessions.isAdmin ? <Row href="/settings/packages" name="Data source updates" second={summary.updates === null ? "Could not check" : summary.updates ? `${summary.updates} available` : "All up to date"} /> : null}
         </RowGroup>
+        {ownerSessions.isAdmin ? (
+          <RowGroup label="Server">
+            <Row href="/settings/how-people-sign-in" name="How people sign in" second="Set up a sign-in service for invited people" />
+          </RowGroup>
+        ) : null}
         <RowGroup label="More">
           <Row href="/settings/developers" name="For developers" second={developersSecond(ownerSessions.isAdmin)} />
-          {ownerSessions.isAdmin ? <Row href="/owner/people" name="People" second="Who can sign in to this server" /> : null}
+          {ownerSessions.isAdmin ? <Row href="/settings/people" name="People" second="Who can sign in to this server" /> : null}
         </RowGroup>
         {managedDesktopHost && hasLocalRevealProof && ownerSessions.isAdmin ? (
           <RowGroup label="This computer" note="Control how DataConnect starts on the computer that runs it.">

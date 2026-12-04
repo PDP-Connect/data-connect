@@ -108,6 +108,15 @@ test("a person cannot promote themself and simultaneous demotions leave one acti
   const loser = winner === A ? B : A;
   assert.equal((await request(path, winner.sessionCookie)).status, 200);
   assert.equal((await request(path, loser.sessionCookie)).status, 404);
+
+  // This world is shared by the following test. Restore its original admin
+  // roles so the Pause-form test does not depend on which concurrent demotion won.
+  if (winner !== A) {
+    assert.equal((await request(role(a.personId), winner.sessionCookie, { role: "admin" })).status, 204);
+  }
+  assert.equal((await request(role(b.personId), A.sessionCookie, { role: "person" })).status, 204);
+  assert.equal((await people.findBySubject(A.subject))?.isAdmin, true);
+  assert.equal((await people.findBySubject(B.subject))?.isAdmin, false);
 });
 
 test("hosted People actions submit the CSRF field the server validates", async () => {

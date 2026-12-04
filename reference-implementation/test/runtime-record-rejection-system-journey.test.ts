@@ -1216,7 +1216,7 @@ test("runtime/server SQLite response loss replays the same durable rejection rec
   }
 });
 
-test("runtime cancellation after a committed rejection response preserves the receipt but not the cursor", async () => {
+test("runtime cancellation after a committed rejection response preserves the receipt but not the cursor", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "pdpp-runtime-record-rejection-cancellation-"));
   const dbPath = join(dir, "store.sqlite");
   const connectorId = "runtime-record-rejection-cancellation";
@@ -1345,6 +1345,10 @@ test("runtime cancellation after a committed rejection response preserves the re
       assert.equal(receiptBeforeCancellation.receipt_id, responseBody.rejections[0]?.receipt_id);
       assert.equal(receiptBeforeCancellation.payload.toString("utf8"), rejectedPayloadLine);
 
+      // This case asserts graceful cancellation at the committed-response
+      // boundary. Keep the runtime's 250 ms SIGKILL escalation from turning
+      // host load into a different, valid terminal reason.
+      t.mock.timers.enable({ apis: ["setTimeout"] });
       cancellation.abort();
       releaseResponse();
       const result = await runPromise;

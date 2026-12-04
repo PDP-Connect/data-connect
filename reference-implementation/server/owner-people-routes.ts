@@ -57,6 +57,7 @@ interface Req {
 	readonly body?: Record<string, unknown>;
 	readonly headers: Record<string, string | undefined>;
 	readonly params?: Record<string, string | undefined>;
+	readonly query?: Record<string, unknown>;
 	readAuthority?: ReadAuthority;
 }
 interface Res {
@@ -357,8 +358,14 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			listPeopleRetainedBytes(),
 			listPeopleInvites(),
 		]);
+		const actor = people.find((person) => person.subjectId === adminSubject(req));
+		const now = Math.floor(Date.now() / 1000);
 		const entries = people.filter((person) => person.purgedAt === null).map((person) => ({
 			id: person.personId,
+			current: person.personId === actor?.personId,
+			canRestore: person.removedAt === null
+				? person.pausedAt !== null
+				: person.removedAt + PERSON_REMOVAL_RETENTION_SECONDS > now,
 			name: person.name,
 			signInName: person.signInName,
 			signInMethod: "Password",
@@ -369,8 +376,10 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		}));
 		res.setHeader("Cache-Control", "no-store");
 		if (!wantsHtml(req)) {
+			const management = req.query?.view === "management";
 			res.status(200).json({
 				people: entries.map((person) => ({
+					...(management ? { id: person.id, current: person.current, canRestore: person.canRestore } : {}),
 					name: person.name,
 					signInName: person.signInName,
 					signInMethod: person.signInMethod,
@@ -378,18 +387,24 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 					state: person.removedAt !== null ? "being removed" : person.pausedAt !== null ? "paused" : "active",
 					storageBytes: person.storageBytes,
 				})),
-				invites: invites.map((invite) => ({ name: invite.name, signInName: null, signInMethod: null, role: "person", state: "invited", storageBytes: 0 })),
+				invites: invites.map((invite) => ({
+					...(management ? { id: invite.id, expiresAt: invite.expiresAt } : {}),
+					name: invite.name,
+					signInName: null,
+					signInMethod: null,
+					role: "person",
+					state: "invited",
+					storageBytes: 0,
+				})),
 			});
 			return;
 		}
-		const actor = people.find((person) => person.subjectId === adminSubject(req));
 		const csrf = deps.ensureCsrfToken(req, res);
 		const numbers = new Intl.NumberFormat("en");
-		const now = Math.floor(Date.now() / 1000);
 		const rows = entries.map((person) => {
 			const role = person.isAdmin ? "person" : "admin";
 			const action = person.isAdmin ? "Remove admin" : "Make admin";
-			const self = person.id === actor?.personId;
+			const self = person.current;
 			const inactive = person.removedAt !== null || person.pausedAt !== null;
 			const roleForm = self || inactive ? "" :
 				`<form method="POST" action="/owner/people/${encodeURIComponent(person.id)}/role">
@@ -401,10 +416,8 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 					${renderCsrfHiddenField(csrf)}
 					<button type="submit" name="action" value="${action}" class="hosted-ui-button">${label}</button>
 				</form>`;
-			const canRestore = inactive &&
-				(person.removedAt === null || person.removedAt + PERSON_REMOVAL_RETENTION_SECONDS > now);
 			const inactiveActions = self ? "" : [
-				canRestore ? accessForm("restore", person.removedAt === null ? "Let back in" : "Bring back") : "",
+				person.canRestore ? accessForm("restore", person.removedAt === null ? "Let back in" : "Bring back") : "",
 				inactive ? "" :
 					`<details><summary>Pause</summary><p>They lose access now. Nothing is deleted.</p>${accessForm("pause", "Pause access")}</details>`,
 				person.removedAt === null ?
