@@ -309,6 +309,17 @@ test("formatSourceOutboxState distinguishes granular local collector states", ()
   assert.equal(formatSourceOutboxState({ outbox_diagnostics: null, outbox_state: undefined }).tone, "neutral");
 });
 
+test("saved upload details distinguish an explicit zero from unreported counts", () => {
+  const outbox = formatSourceOutboxState({
+    outbox_diagnostics: { pending: 0, dead_letter: 2 },
+    outbox_state: "dead_letter",
+  });
+  assert.equal(
+    outbox.title,
+    "waiting 0 · trying again not reported · not finished not reported · failed 2 · details to copy not reported"
+  );
+});
+
 test("summarizeAxisChips omits attention when none and always includes coverage/freshness/outbox", () => {
   const out = summarizeAxisChips(
     snapshot({ axes: { attention: "none", coverage: "complete", freshness: "fresh", outbox: "idle" } }).axes
@@ -1083,8 +1094,22 @@ test("deriveAutoPausedBanner returns null when no schedule", () => {
   assert.equal(deriveAutoPausedBanner(undefined), null);
 });
 
+test("deriveAutoPausedBanner ignores retained backoff for manual or paused schedules", () => {
+  const backoff = {
+    backoff_applied: true,
+    consecutive_failures: 2,
+    next_run_at: "2026-05-15T15:36:00Z",
+    reason_class: "retry",
+    recommended_health_state: "cooling_off" as const,
+  };
+  assert.equal(deriveAutoPausedBanner({ effective_mode: "manual", enabled: false, scheduler_backoff: backoff }), null);
+  assert.equal(deriveAutoPausedBanner({ effective_mode: "paused", enabled: false, scheduler_backoff: backoff }), null);
+});
+
 test("deriveAutoPausedBanner returns null when backoff not applied", () => {
   const schedule = {
+    effective_mode: "automatic" as const,
+    enabled: true,
     scheduler_backoff: {
       backoff_applied: false,
       consecutive_failures: 0,
@@ -1097,11 +1122,13 @@ test("deriveAutoPausedBanner returns null when backoff not applied", () => {
 });
 
 test("deriveAutoPausedBanner returns null when scheduler_backoff is null", () => {
-  assert.equal(deriveAutoPausedBanner({ scheduler_backoff: null }), null);
+  assert.equal(deriveAutoPausedBanner({ effective_mode: "automatic", enabled: true, scheduler_backoff: null }), null);
 });
 
 test("deriveAutoPausedBanner returns banner with consecutive failures and reason", () => {
   const schedule = {
+    effective_mode: "automatic" as const,
+    enabled: true,
     scheduler_backoff: {
       backoff_applied: true,
       consecutive_failures: 5,
@@ -1120,6 +1147,8 @@ test("deriveAutoPausedBanner returns banner with consecutive failures and reason
 
 test("deriveAutoPausedBanner marks terminal when recommended_health_state is blocked", () => {
   const schedule = {
+    effective_mode: "automatic" as const,
+    enabled: true,
     scheduler_backoff: {
       backoff_applied: true,
       consecutive_failures: 47,
@@ -1135,6 +1164,8 @@ test("deriveAutoPausedBanner marks terminal when recommended_health_state is blo
 
 test("deriveAutoPausedBanner handles null reason_class gracefully", () => {
   const schedule = {
+    effective_mode: "automatic" as const,
+    enabled: true,
     scheduler_backoff: {
       backoff_applied: true,
       consecutive_failures: 3,
@@ -1165,7 +1196,7 @@ test("formatCollectionRateReadout surfaces current rate, ceiling, and last back-
   assert.match(readout.currentLabel, /120\/min/);
   assert.match(readout.currentLabel, /500ms/);
   assert.match(readout.ceilingLabel, /240\/min/);
-  assert.equal(readout.backoffLabel, "DataConnect slowed down its requests to this source after it pushed back. Code: throttle");
+  assert.equal(readout.backoffLabel, "DataConnect slowed down its requests to this source after it pushed back. Code: throttle. Interval at slowdown: 1,000ms.");
 });
 
 test("formatCollectionRateReadout omits the back-off line when none has fired", () => {
