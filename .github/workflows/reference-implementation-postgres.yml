@@ -65,7 +65,7 @@ jobs:
             run=true
           else
             changes="$(git diff --name-only HEAD^1 HEAD)"
-            if grep -qE '^(\.github/(workflows/reference-implementation-postgres\.yml|actions/(reference-dependencies|pgvector-cache)/action\.yml)|reference-implementation/scripts/test-postgres-private\.sh|reference-implementation/scripts/test-sandboxed\.sh|scripts/test-sandbox/|scripts/ci/postgres-skip-gate)' <<<"$changes"; then
+            if grep -qE '^(\.github/(workflows/reference-implementation-postgres\.yml|actions/(reference-dependencies|pgvector-cache)/action\.yml)|reference-implementation/scripts/test-postgres-private\.sh|reference-implementation/scripts/test-sandboxed\.sh|reference-implementation/(package\.json$|scripts/(run-pr89-seam|check-pr89-seam-receipt(\.test)?|pr89-seam-evidence-contract)\.ts$|test/seam-spike/)|scripts/test-sandbox/|scripts/ci/postgres-skip-gate)' <<<"$changes"; then
               run=true
             fi
           fi
@@ -193,6 +193,14 @@ jobs:
           rm -f "${RUNNER_TEMP}/postgres-lane.success"
           npm --prefix reference-implementation run test:postgres 2>&1 | tee "${RUNNER_TEMP}/postgres-lane.log"
           printf '%s\n' success > "${RUNNER_TEMP}/postgres-lane.success"
+
+      - name: Verify the PR89 PostgreSQL receipt
+        if: matrix.shard == 0
+        working-directory: reference-implementation
+        timeout-minutes: 10
+        env:
+          TEST_SANDBOX_PG_UNSAFE_HOST: "1"
+        run: npm run test:seam:pr89 -- --backend postgresql
 
       # Runs even when the tests failed, so the skip table is always in the
       # summary. Fails the job when a test skipped for want of the PostgreSQL
