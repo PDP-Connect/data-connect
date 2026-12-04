@@ -177,6 +177,16 @@ function finishedSyncWords(source: RefConnectorSummary, options: SourceStatusOpt
   return `Synced${when ? ` ${when}` : ""}.`;
 }
 
+/**
+ * What replaces a stop row when the newest sync finished: the words, and also the control, tone and Needs-you group of a
+ * source that synced. The stopped row's retry, problem badge and Needs-you entry go with it. A repair a gap itself supports
+ * ("Sign in again") is not a stop row, so it never comes through here.
+ */
+function finishedAnswer(source: RefConnectorSummary, options: SourceStatusOptions, stopped: MatchedStatus): MatchedStatus {
+  const words = finishedSyncWords(source, options);
+  return { row: stopped.row, words, tone: "plain", action: null, needsOwner: false, sentence: { text: words, slot: null }, problem: notCopiedKinds(source).length > 0 };
+}
+
 export function sourceNeverConnected(source: RefConnectorSummary): boolean {
   return source.source_visibility === "setup_failed";
 }
@@ -806,7 +816,7 @@ export function sourceAnswer(source: RefConnectorSummary, options: SourceStatusO
   const matchedStatus = matchSourceStatus(options.scheduleConfirmed === false ? { ...source, schedule: null } : source, options);
   // The one place that decides whether a row may speak for the whole run: not when the newest sync finished. The row says
   // whether it does (`saysSyncStopped`) before any wording is chosen, so a new branch or new words cannot get past this.
-  const matched = newestSyncFinished(source) && matchedStatus.stop ? { ...matchedStatus, stop: undefined, words: finishedSyncWords(source, options), sentence: { text: finishedSyncWords(source, options), slot: null } } : matchedStatus;
+  const matched = newestSyncFinished(source) && matchedStatus.stop ? finishedAnswer(source, options, matchedStatus) : matchedStatus;
   const { needsOwner, stop, ...rest } = matched;
   const answer = { ...rest, needsYou: sourceNeedsYou({ needsOwner, action: rest.action }) };
   if (!cutOffByClose(source) || stop !== "unexplained") return answer;
