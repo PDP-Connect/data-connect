@@ -1578,16 +1578,24 @@ test("a need is recent for exactly seven days, and a request is dated by when it
   assert.deepEqual(requestOnly.olderNeeds, { href: "/apps", line: "1 request has been waiting more than a week" });
 });
 
-test("a failure that is still retried is dated by the last success, never by the latest attempt", () => {
-  const retried = (streak: number) => needSince(ago(0.04), "Library", {
-    connection_health: health({ last_success_at: ago(95) }),
-    scheduled_failure_streak: streak,
+test("a failure streak is dated by when the streak began, not by the last success or the latest attempt", () => {
+  const streak = (since: string | null, lastSuccess: string | null, count = 3) => needSince(ago(0.04), "Library", {
+    connection_health: health({ last_success_at: lastSuccess }),
+    scheduled_failure_streak: count,
+    ...(since === null ? {} : { scheduled_failure_streak_since: since }),
   });
-  assert.ok(homeOf([retried(3)]).olderNeeds, "three failed retries since a sync 95 days ago is an old need, though the last attempt was an hour ago");
-  assert.equal(homeOf([retried(3)]).needsVisible, false);
-  assert.equal(homeOf([retried(1)]).olderNeeds, null, "one failure, not retried: the failure itself is when it began");
-  const neverSynced = needSince(ago(0.04), "Library", { connection_added_at: ago(40), connection_health: health({ last_success_at: null }), scheduled_failure_streak: 4 });
-  assert.ok(homeOf([neverSynced]).olderNeeds, "a source that never synced is dated by the day it was added");
+  // Idle for a month after the last success, then two failures today: a need that is hours old, not a month old.
+  assert.equal(homeOf([streak(ago(0.05), ago(30), 2)]).olderNeeds, null);
+  assert.deepEqual(homeOf([streak(ago(0.05), ago(30), 2)]).needs.map((need) => need.name), ["Library"]);
+  // Failing since 95 days ago, though the last attempt was an hour ago: old.
+  assert.ok(homeOf([streak(ago(95), ago(96))]).olderNeeds);
+  assert.equal(homeOf([streak(ago(95), ago(96))]).needsVisible, false);
+  // A reference that does not say when the streak began: two or more failures are of unknown age and stay a row.
+  assert.equal(homeOf([streak(null, ago(95))]).olderNeeds, null);
+  assert.equal(homeOf([streak(null, ago(95))]).needsVisible, true);
+  // One failure that is not a streak is dated by the failed run itself.
+  assert.equal(homeOf([streak(null, ago(95), 1)]).olderNeeds, null);
+  assert.ok(homeOf([needSince(ago(40), "Library", { scheduled_failure_streak: 1 })]).olderNeeds);
 });
 
 test("an older need is still a need: Home is not first run or empty while one waits", () => {

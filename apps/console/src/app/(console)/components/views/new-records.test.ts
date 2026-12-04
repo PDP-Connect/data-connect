@@ -172,18 +172,16 @@ test("Home groups an 08:00 Chicago ride by its event time and gives date-only re
   assert.doesNotMatch(html, />Thu 26 Nov<|>Tue 24 Nov<|>18:00</);
 });
 
-test("the subtitle's count of today's records is exact once the page reaches past today, and a floor when it may not have", () => {
+test("the subtitle's count of today's records is exact only when the read returned every record", () => {
   const todays = (count: number, source = "Library") => Array.from({ length: count }, (_, index) => named(`${source}-${index}`, "10:00", source));
   const count = (entries: ExplorerFeedEntry[], extra: Partial<Parameters<typeof homeTodayRecords>[1]> = {}) =>
     homeTodayRecords(entries, { hasMore: false, now: NOW, offset: 0, ...extra });
-  // Records from two sources today, one from yesterday: the older one shows nothing was cut off.
+  // Records from two sources today and one from yesterday.
   const mixed = [...todays(3), ...todays(2, "Pay"), named("old", "23:00", "Library", "2026-11-29")];
-  assert.deepEqual(count(mixed, { hasMore: true }), { partial: false, records: 5, sources: 2 });
-  // A page that ends inside today and has more behind it is only a floor.
+  assert.deepEqual(count(mixed), { partial: false, records: 5, sources: 2 });
+  // With more behind the page, an older row proves nothing about where today ended: it is a floor.
+  assert.deepEqual(count(mixed, { hasMore: true }), { partial: true, records: 5, sources: 2 });
   assert.deepEqual(count(todays(4), { hasMore: true }), { partial: true, records: 4, sources: 1 });
-  assert.deepEqual(count(todays(4)), { partial: false, records: 4, sources: 1 });
-  // More than the sample cannot be called complete even when the flag is absent.
-  assert.equal(count(todays(33))?.partial, true);
   // A kind the person hid from Today is not counted, as it is not listed.
   assert.equal(count(mixed, { hiddenKinds: [{ connectionId: "Pay", stream: "owned_games" }] })?.records, 3);
   // Without the person's day, "today" is not known.

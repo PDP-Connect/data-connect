@@ -831,14 +831,20 @@ test("scheduled failure streak ignores manual runs and resets on scheduled succe
     add("reset", 1, "failed"); add("reset", 2, "failed"); add("reset", 3, "succeeded"); add("reset", 4, "failed");
     add("three", 1, "failed"); add("three", 2, "failed"); add("three", 3, "failed");
     add("manual", 1, "failed"); add("manual", 2, "failed", 0); add("manual", 3, "succeeded", 0); add("manual", 4, "failed");
-    const rows = await (store as SchedulerStore & { listScheduledFailureStreaks(ids: string[]): Promise<Array<{ connectionId: string; failures: number }>> }).listScheduledFailureStreaks(["reset", "three", "manual"]);
-    assert.deepEqual(Object.fromEntries(rows.map(row => [row.connectionId, row.failures])), { reset: 1, three: 3, manual: 2 });
+    // A source idle for a month after its last success, then two failures today: the streak began today, not a month ago.
+    insert.run("idle", SEMANTIC_CONNECTOR, "idle-0", "succeeded", "2026-10-24T12:00:00.000Z", "2026-10-24T12:00:00.000Z", 1);
+    add("idle", 1, "failed"); add("idle", 2, "failed");
+    const rows = await (store as SchedulerStore & { listScheduledFailureStreaks(ids: string[]): Promise<Array<{ connectionId: string; failures: number; since: string | null }>> }).listScheduledFailureStreaks(["reset", "three", "manual", "idle"]);
+    assert.deepEqual(Object.fromEntries(rows.map(row => [row.connectionId, row.failures])), { reset: 1, three: 3, manual: 2, idle: 2 });
+    assert.deepEqual(Object.fromEntries(rows.map(row => [row.connectionId, row.since])), {
+      reset: "2026-11-24T12:00:04.000Z", three: "2026-11-24T12:00:01.000Z", manual: "2026-11-24T12:00:01.000Z", idle: "2026-11-24T12:00:01.000Z",
+    });
   });
 });
 
 test("PostgreSQL scheduled failure streak ignores manual runs and resets on success", { skip: POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset" }, async () => {
   assert.ok(POSTGRES_URL);
-  const ids = ["cin_streak_reset", "cin_streak_three", "cin_streak_manual"];
+  const ids = ["cin_streak_reset", "cin_streak_three", "cin_streak_manual", "cin_streak_idle"];
   await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
   try {
     await postgresQuery("DELETE FROM run_history WHERE connector_instance_id = ANY($1::text[])", [ids]);
@@ -849,10 +855,15 @@ test("PostgreSQL scheduled failure streak ignores manual runs and resets on succ
     await add(ids[0]!, 1, "failed"); await add(ids[0]!, 2, "failed"); await add(ids[0]!, 3, "succeeded"); await add(ids[0]!, 4, "failed");
     await add(ids[1]!, 1, "failed"); await add(ids[1]!, 2, "failed"); await add(ids[1]!, 3, "failed");
     await add(ids[2]!, 1, "failed"); await add(ids[2]!, 2, "failed", false); await add(ids[2]!, 3, "succeeded", false); await add(ids[2]!, 4, "failed");
+    await postgresQuery("INSERT INTO run_history (connector_instance_id, connector_id, run_id, source_json, status, started_at, completed_at, scheduler_managed) VALUES ($1, $2, $3, '{}', 'succeeded', '2026-10-24T12:00:00.000Z', '2026-10-24T12:00:00.000Z', true)", [ids[3]!, SEMANTIC_CONNECTOR, `${ids[3]}-0`]);
+    await add(ids[3]!, 1, "failed"); await add(ids[3]!, 2, "failed");
     const read = createPostgresSchedulerStore().listScheduledFailureStreaks;
     assert.ok(read);
     const rows = await read(ids);
-    assert.deepEqual(Object.fromEntries(rows.map(row => [row.connectionId, row.failures])), { cin_streak_reset: 1, cin_streak_three: 3, cin_streak_manual: 2 });
+    assert.deepEqual(Object.fromEntries(rows.map(row => [row.connectionId, row.failures])), { cin_streak_reset: 1, cin_streak_three: 3, cin_streak_manual: 2, cin_streak_idle: 2 });
+    assert.deepEqual(Object.fromEntries(rows.map(row => [row.connectionId, row.since])), {
+      cin_streak_reset: "2026-11-24T12:00:04.000Z", cin_streak_three: "2026-11-24T12:00:01.000Z", cin_streak_manual: "2026-11-24T12:00:01.000Z", cin_streak_idle: "2026-11-24T12:00:01.000Z",
+    });
   } finally {
     await postgresQuery("DELETE FROM run_history WHERE connector_instance_id = ANY($1::text[])", [ids]);
     await closePostgresStorage();

@@ -29,18 +29,17 @@ function eligibleHomeEntries(entries: ExplorerFeedEntry[], hiddenKinds: HiddenKi
 }
 
 /**
- * How many of the newest records are dated today, and from how many data sources. The read is one page,
- * newest first: the count is exact once a record older than today shows the page reached past today, or
- * the page was not cut short; otherwise it is a floor (`partial`). Null when the person's day is not known.
+ * How many of the newest records are dated today, and from how many data sources. The count is exact only when
+ * the read returned every record (`hasMore` false); with more behind the page it is a floor (`partial`), because
+ * the page is not known to be ordered by the timestamp counted here, so an older row on it does not prove today's
+ * records ended. Null when the person's day is not known.
  */
 export function homeTodayRecords(entries: ExplorerFeedEntry[], { offset, timeZone, hiddenKinds = [], hasMore, now }: { offset: number | null; timeZone?: string; hiddenKinds?: HiddenKinds; hasMore: boolean; now: number }): { records: number; sources: number; partial: boolean } | null {
   if (offset === null) return null;
-  const eligible = eligibleHomeEntries(entries, hiddenKinds);
   const today = personDay(now, offset);
-  const days = eligible.map(entry => entryDay(entry, timeZone ?? offset));
-  const todays = eligible.filter((_, index) => days[index] === today);
+  const todays = eligibleHomeEntries(entries, hiddenKinds).filter(entry => entryDay(entry, timeZone ?? offset) === today);
   return {
-    partial: (hasMore || eligible.length > HOME_RECORD_SAMPLE) && !days.some(day => day !== "" && day < today),
+    partial: hasMore,
     records: todays.length,
     sources: new Set(todays.map(entry => entry.connectionId ?? entry.connectorId)).size,
   };

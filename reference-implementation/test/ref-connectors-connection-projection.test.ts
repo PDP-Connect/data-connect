@@ -2651,6 +2651,8 @@ test("source summaries project the scheduler failure streak", withTmpDb(async ()
   seedConnector();
   await seedInstances({ sourceKind: "account" });
   const insert = getDb().prepare("INSERT INTO run_history (connector_instance_id, connector_id, run_id, source_json, status, started_at, completed_at, scheduler_managed) VALUES (?, ?, ?, '{}', ?, ?, ?, ?)");
+  // The source sat idle for a month after its last scheduled success: the streak began with its first failure after it.
+  insert.run(WORK_INSTANCE_ID, CONNECTOR_ID, "scheduled-ok", "succeeded", "2026-04-20T12:00:00.000Z", "2026-04-20T12:00:00.000Z", 1);
   for (let i = 0; i < 3; i++) {
     const at = `2026-05-20T12:00:0${i}.000Z`;
     insert.run(WORK_INSTANCE_ID, CONNECTOR_ID, `scheduled-${i}`, "failed", at, at, 1);
@@ -2658,6 +2660,7 @@ test("source summaries project the scheduler failure streak", withTmpDb(async ()
   const rows = await listConnectorSummaries();
   const work = rows.find(row => row.connection_id === WORK_INSTANCE_ID);
   assert.equal(work?.scheduled_failure_streak, 3);
+  assert.equal(work?.scheduled_failure_streak_since, "2026-05-20T12:00:00.000Z");
   assert.equal(work?.source_work, "needs_owner", "a failed source without a scheduled check needs the owner");
   const detail = await getConnectorSummaryForRoute(WORK_INSTANCE_ID);
   assert.equal(detail?.scheduled_failure_streak, 3);
