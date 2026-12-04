@@ -187,7 +187,7 @@ fit_browser_windows_to_screen() {
   done
 }
 
-trap 'kill "${CHROME_PID}" 2>/dev/null || true; wait "${CHROME_PID}"; exit 0' INT TERM
+trap 'kill "${CHROME_PID}" 2>/dev/null || true; wait "${CHROME_PID}" || true; exit 0' INT TERM
 while kill -0 "${CHROME_PID}" 2>/dev/null; do
   fit_browser_windows_to_screen
   sleep 1
