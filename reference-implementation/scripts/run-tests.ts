@@ -36,7 +36,7 @@ import {
 } from "./postgres-test-template.ts";
 import { needsOuterPostgresDatabase, needsPostgresRestoreDatabase } from "./run-tests-db-requirements.ts";
 import { discoverSelectedTestFiles } from "./run-tests-discovery.ts";
-import { selectTestShard, withoutShardEnvironment } from "./run-tests-shard.ts";
+import { readShardTimings, selectTestShard, withoutShardEnvironment } from "./run-tests-shard.ts";
 import { RUN_AUTHORITY_SCHEMA } from "./test-accounting/inventory.ts";
 import { type StructuredSummary, StructuredSummaryError } from "./test-accounting/receipt.ts";
 import {
@@ -493,7 +493,7 @@ if (shardIndex !== undefined || shardCount !== undefined) {
   if (shardIndex === undefined || shardCount === undefined || !shardReceiptPath || accountingAuthority) {
     throw new Error("sharded runs require index, count, receipt path, and no accounting authority");
   }
-  testFiles = selectTestShard(testFiles, Number(shardIndex), Number(shardCount));
+  testFiles = selectTestShard(testFiles, Number(shardIndex), Number(shardCount), readShardTimings(selectedProfile));
 } else if (shardReceiptPath !== undefined) {
   throw new Error("PDPP_TEST_SHARD_RECEIPT requires a test shard");
 }
@@ -566,6 +566,8 @@ try {
       onResult: (result) => {
         results.push(result);
         process.stdout.write(result.output);
+        // Read by scripts/update-shard-timings.ts to keep the shard split balanced.
+        process.stdout.write(`PDPP_TEST_FILE_TIMING ${JSON.stringify({ file: result.filePath, ms: result.durationMs })}\n`);
       },
       queue,
       runFile: (file) => runNodeTest(file, effectiveArgs),

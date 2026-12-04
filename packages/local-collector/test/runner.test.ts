@@ -463,6 +463,7 @@ test("local collector doctor flags missing db, expired leases, and dead letters"
     // biome-ignore lint/performance/useTopLevelRegex: inline assertion literal scoped to this test case; hoisting would separate the pattern from the single call site it documents.
     const deadLetterHint = doctor.remediation.find((line) => /recover --source-instance-id <id>/.test(line));
     assert.ok(deadLetterHint, "expected a dead-letter remediation hint");
+    assert.ok(deadLetterHint.startsWith("1 saved item needs recovery."));
     // biome-ignore lint/performance/useTopLevelRegex: inline assertion literal scoped to this test case; hoisting would separate the pattern from the single call site it documents.
     assert.match(deadLetterHint, /--apply/);
     // biome-ignore lint/performance/useTopLevelRegex: inline assertion literal scoped to this test case; hoisting would separate the pattern from the single call site it documents.
@@ -888,7 +889,7 @@ test("local collector retry-dead-letters is dry-run by default and backs up befo
   // Dry run previews the cause and points at the next step.
   assert.equal(dryRun.dead_letter_error_summary.top_classes[0].error_class, "terminal");
   // biome-ignore lint/performance/useTopLevelRegex: inline assertion literal scoped to this test case; hoisting would separate the pattern from the single call site it documents.
-  assert.match(dryRun.note, /dry run/);
+  assert.match(dryRun.note, /preview/);
   // biome-ignore lint/performance/useTopLevelRegex: inline assertion literal scoped to this test case; hoisting would separate the pattern from the single call site it documents.
   assert.match(dryRun.note, /--apply/);
 
@@ -905,7 +906,7 @@ test("local collector retry-dead-letters is dry-run by default and backs up befo
   // biome-ignore lint/performance/useTopLevelRegex: inline assertion literal scoped to this test case; hoisting would separate the pattern from the single call site it documents.
   assert.match(applied.note, /recover --source-instance-id <id> --apply/);
   // biome-ignore lint/performance/useTopLevelRegex: inline assertion literal scoped to this test case; hoisting would separate the pattern from the single call site it documents.
-  assert.match(applied.note, /does not ingest/);
+  assert.match(applied.note, /does not send them/);
 
   // Payloads and ids never leak; the redacted error class ("terminal") is
   // intentionally surfaced as the recovery cause.
@@ -931,7 +932,7 @@ test("local collector retry-dead-letters directs unmatched work to profile recov
   assert.equal(result.dead_letter_error_summary, undefined);
   // Nothing retryable matched, so the command points at source-profile
   // recovery rather than claiming it requeued the outstanding work.
-  assert.match(result.note, /No retryable non-terminal dead-letter rows matched/);
+  assert.match(result.note, /No failed uploads that can be sent again were found/);
   // biome-ignore lint/performance/useTopLevelRegex: inline assertion literal scoped to this test case; hoisting would separate the pattern from the single call site it documents.
   assert.match(result.note, /recover --source-instance-id <id> --apply/);
 });
@@ -2668,12 +2669,11 @@ function drainOnlyRunResult(outboxSummary) {
 }
 
 test("run summary reports drained:true and healthy_idle on a fully drained outbox", () => {
-  const output = summarizeRunResultForCli(baseRunResult({ ready: 0, succeeded: 5, total: 5 }));
+  const output = summarizeRunResultForCli({ ...drainOnlyRunResult({ succeeded: 0, total: 0 }), sentBatches: 0 });
   assert.equal(output.drained, true);
   assert.equal(output.lifecycle_state, "healthy_idle");
   assert.equal(output.residual_backlog.total_open, 0);
-  // biome-ignore lint/performance/useTopLevelRegex: inline assertion literal scoped to this test case; hoisting would separate the pattern from the single call site it documents.
-  assert.match(output.drain_note, /Outbox fully drained/);
+  assert.equal(output.drain_note, "No saved work is waiting to be sent or needs recovery.");
 });
 
 test("a succeeded run that leaves a ready backlog is NOT reported as fully drained", () => {
@@ -2686,8 +2686,7 @@ test("a succeeded run that leaves a ready backlog is NOT reported as fully drain
   assert.equal(output.residual_backlog.total_open, 1203);
   // The note must assert the negative ("NOT fully drained"); it must never
   // claim the lane is drained.
-  // biome-ignore lint/performance/useTopLevelRegex: inline assertion literal scoped to this test case; hoisting would separate the pattern from the single call site it documents.
-  assert.doesNotMatch(output.drain_note, /Outbox fully drained/);
+  assert.notEqual(output.drain_note, "No saved work is waiting to be sent or needs recovery.");
   // biome-ignore lint/performance/useTopLevelRegex: inline assertion literal scoped to this test case; hoisting would separate the pattern from the single call site it documents.
   assert.match(output.drain_note, /NOT fully drained/);
   // biome-ignore lint/performance/useTopLevelRegex: inline assertion literal scoped to this test case; hoisting would separate the pattern from the single call site it documents.
