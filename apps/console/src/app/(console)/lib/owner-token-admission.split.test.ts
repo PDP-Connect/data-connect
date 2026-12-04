@@ -45,7 +45,7 @@ let saveAppConfigAction: SettingsActions["saveAppConfigAction"];
 let verifyDashboardSession: VerifyModule["verifyDashboardSession"];
 
 test.before(async () => {
-  installNextRequestMocks(test);
+  installNextRequestMocks(test, { renderCache: true });
   delete process.env.PDPP_OWNER_PASSWORD;
   reference = await startReference({ ownerAuthPassword: OWNER_PASSWORD });
   ({ clearOwnerToken, getOwnerToken, isOwnerSessionGateEnabled } = await import("./owner-token.ts"));
@@ -314,6 +314,47 @@ test("split: revoking a console credential leaves the browser session usable", a
   assert.equal(mintCalls().length, mintCount + 1);
 });
 
+
+for (const failRefresh of [false, true]) {
+  test(`split: a ${failRefresh ? "failed" : "successful"} forced refresh is followed by the replacement bearer`, async () => {
+    clearOwnerToken();
+    const cookie = await issueSessionCookie(reference.asUrl, OWNER_PASSWORD);
+    const original = await asRequest(cookie, () => getOwnerToken());
+    const otherCookie = await issueSessionCookie(reference.asUrl, OWNER_PASSWORD);
+    const otherBearer = await asRequest(otherCookie, () => getOwnerToken());
+    const admissionsBefore = asCalls().filter((url) => url.endsWith("/owner/session")).length;
+    await asRequest(cookie, async () => {
+      assert.ok((await getOwnerToken()) === original, "the render starts with the warm bearer");
+      const publicId = `tok_${createHash("sha256").update(original).digest("base64url")}`;
+      const revoked = await fetch(`${reference.asUrl}/owner/bearers/${publicId}/revoke`, {
+        headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: `${OWNER_AUTH_COOKIE_NAME}=${cookie}` },
+        method: "POST",
+      });
+      assert.equal(revoked.status, 204);
+
+      let refreshed: string | undefined;
+      if (failRefresh) {
+        const originalFetch = globalThis.fetch;
+        try {
+          globalThis.fetch = (input, init) => String(input) === `${reference.asUrl}/oauth/owner_bearer`
+            ? Promise.resolve(new Response("Temporarily unavailable", { status: 503 }))
+            : originalFetch(input, init);
+          await assert.rejects(getOwnerToken(true), /owner_bearer failed \(503\)/);
+        } finally {
+          globalThis.fetch = originalFetch;
+        }
+      } else {
+        refreshed = await getOwnerToken(true);
+      }
+
+      const next = await getOwnerToken();
+      assert.ok(next !== original, "the render no longer uses the revoked bearer");
+      if (refreshed) assert.ok(next === refreshed, "the render uses its replacement bearer");
+      assert.equal(asCalls().filter((url) => url.endsWith("/owner/session")).length, admissionsBefore + 1);
+      assert.ok((await asRequest(otherCookie, () => getOwnerToken())) === otherBearer);
+    });
+  });
+}
 
 test("split: an older authorization server still admits and renews the console credential", async () => {
   const original = await warmCache();

@@ -359,10 +359,24 @@ async function readOwnerToken(force: boolean): Promise<string> {
   return minting;
 }
 
-const requestOwnerToken = cache(() => readOwnerToken(false));
+// One render can recover an RS read by refreshing its bearer. Later reads in
+// that render must use the replacement while keeping the same AS admission.
+const requestOwnerToken = cache((): { promise?: Promise<string>; refreshRequested: boolean } => ({
+  refreshRequested: false,
+}));
 
 export async function getOwnerToken(force = false): Promise<string> {
-  return force ? readOwnerToken(true) : requestOwnerToken();
+  const request = requestOwnerToken();
+  if (!force && request.promise) return request.promise;
+
+  // A failed refresh must not reuse the earlier session check's bearer.
+  request.refreshRequested ||= force;
+  const promise: Promise<string> = readOwnerToken(request.refreshRequested).catch((error: unknown) => {
+    if (request.promise === promise) delete request.promise;
+    throw error;
+  });
+  request.promise = promise;
+  return promise;
 }
 
 export function clearOwnerToken(): void {
