@@ -140,9 +140,9 @@ async function loadHomeInputs(params: Record<string, string | string[] | undefin
 
   const sourceResult = sourcePage.value;
   const sourceRead: HomeReads["sourcePage"] =
-    sourcePage.issue !== null || sourceResult.kind === "error"
+    sourcePage.issue !== null || sourceResult.kind !== "ok"
       ? {
-          error: sourceResult.kind === "error" ? sourceResult.message : undefined,
+          error: sourceResult.kind !== "ok" ? sourceResult.message : undefined,
           hasMore: false,
           kind: "error",
           sources: [],
@@ -162,7 +162,8 @@ async function loadHomeInputs(params: Record<string, string | string[] | undefin
     sourcePage: sourceRead,
     summary: summary.value,
     summaryFailed: summary.issue !== null,
-    serverUnreachable: summary.unreachable === true && approvals.unreachable === true && sourcePage.unreachable === true,
+    // The source read reports "unreachable" as a result, not a throw: the loader catches the failed read.
+    serverUnreachable: summary.unreachable === true && approvals.unreachable === true && (sourcePage.unreachable === true || sourceResult.kind === "unreachable"),
   };
 
   return {

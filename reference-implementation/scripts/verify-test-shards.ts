@@ -5,7 +5,8 @@ import { readFile, readdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { discoverSelectedTestFiles } from "./run-tests-discovery.ts";
-import { selectTestShard } from "./run-tests-shard.ts";
+import { readShardTimings, selectTestShard, type ShardTimings } from "./run-tests-shard.ts";
+import { compareStrings } from "./test-accounting/inventory.ts";
 import {
   assertNamedSkipMappingsFullyConsumed,
   repositoryPaths,
@@ -24,7 +25,8 @@ export function verifyShardReceipts(
   fullFiles: readonly string[],
   receipts: readonly ShardReceipt[],
   expectedCount: number,
-  configuredMappings: readonly string[]
+  configuredMappings: readonly string[],
+  timings: ShardTimings = {}
 ): void {
   if (receipts.length !== expectedCount) {
     throw new Error(`missing shard receipt: expected ${expectedCount}, got ${receipts.length}`);
@@ -41,7 +43,8 @@ export function verifyShardReceipts(
       throw new Error("invalid or duplicate shard receipt");
     }
     seen.add(receipt.index);
-    const expectedFiles = selectTestShard(fullFiles, receipt.index, expectedCount);
+    // A receipt lists its files in sorted order; the shard's run order is longest first.
+    const expectedFiles = selectTestShard(fullFiles, receipt.index, expectedCount, timings).sort(compareStrings);
     if (JSON.stringify(receipt.files) !== JSON.stringify(expectedFiles)) {
       throw new Error(`shard ${receipt.index} file selection differs from the full suite`);
     }
@@ -73,6 +76,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const receipts = await Promise.all(
     receiptNames.map(async (name) => JSON.parse(await readFile(join(receiptDir, name), "utf8")) as ShardReceipt)
   );
-  verifyShardReceipts(fullFiles, receipts, count, riConfiguredNamedSkipMappingIdentities("memory-default"));
+  // The runner keyed its timings by RI-relative path; the receipts name files from the repository root.
+  const timings = Object.fromEntries(
+    Object.entries(readShardTimings("memory-default")).map(([file, seconds]) => [`reference-implementation/${file}`, seconds])
+  );
+  verifyShardReceipts(fullFiles, receipts, count, riConfiguredNamedSkipMappingIdentities("memory-default"), timings);
   process.stdout.write(`Verified ${count} shards cover ${fullFiles.length} files and all named skip mappings.\n`);
 }

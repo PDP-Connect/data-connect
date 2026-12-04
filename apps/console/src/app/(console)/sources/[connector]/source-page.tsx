@@ -101,7 +101,7 @@ import {
   type SourceStreamOwnerActionAvailability,
 } from "../../lib/source-actionability.ts";
 import { gapReasonSentence, gapSentence } from "../../lib/gap-reason-sentence.ts";
-import { DEVICE_STEPS_LABEL, UNMEASURED_CAVEAT, type SourceStatusAction, manifestCredentialKind, slowDownSentence, sourceStateSentence, sourceStatusWords, sourceNeverConnected } from "../../lib/source-status-words.ts";
+import { DEVICE_STEPS_LABEL, UNMEASURED_CAVEAT, type SourceStatusAction, manifestCredentialKind, sourceStateSentence, sourceStatusWords, sourceNeverConnected } from "../../lib/source-status-words.ts";
 import { resolveSyncCause } from "../../lib/sync-cause.ts";
 import { connectorInstanceIdForConnection, resolveConnectionForRecordsRoute } from "../connection-route.ts";
 import { findManifestForConnectorId } from "../lib/relationships.ts";
@@ -927,13 +927,12 @@ export function ConnectorPageView({
       <Suspense fallback={null}>
         <SourceUpdateSlot demoModel={updateDemo} displayName={serviceName} updates={updates} version={null} />
       </Suspense>
-      {!neverConnected ? <RowGroup action={browseRecords} label="What is here">
-        <SourceRecords model={model} />
+      {!neverConnected ? <SourceRecords action={browseRecords} model={model}>
         {manualUploadHref ? <div className="rr-g-buttons">
           <Link className={buttonClass({ tone: "outlined" })} href={manualUploadHref}>{source.acquisition_coverage?.latest_batch || source.last_successful_run ? "Add another export" : "Add an export"}</Link>
           {!restoring ? <SyncNowButton connectionId={connectorInstanceId ?? connectionId} connectorId={connectorId} displayName={displayName} installPromptShown={installPromptShown} idleLabel="Read the files again" initialRunning={running} runningLabel="Reading the files" title="Reads the files already uploaded for this data source again." variant="outline" /> : null}
         </div> : null}
-      </RowGroup> : null}
+      </SourceRecords> : null}
       {!neverConnected && (model.newestRecordsFailed || model.newestRecords !== undefined) ? <RowGroup label="Newest records">{model.newestRecordsFailed ? <p role="alert"><StateMark tone="attention">Could not load the newest records. Reload this page to try again.</StateMark></p> : model.newestRecords?.length ? model.newestRecords.map(entry => <RecordRow key={`${entry.stream}/${entry.recordId}`} entry={entry} now={renderedAt.getTime()} />) : <p>No records yet.</p>}</RowGroup> : null}
       {!neverConnected ? apps : null}
 
@@ -1016,7 +1015,7 @@ function SourceManage({ neverConnected, children }: { neverConnected: boolean; c
   return neverConnected ? children : <RowGroup label="Manage">{children}</RowGroup>;
 }
 
-function SourceRecords({ model }: { model: ConnectorPageModel }) {
+function SourceRecords({ action, children, model }: { action?: ReactNode; children?: ReactNode; model: ConnectorPageModel }) {
   const { connectionId, source, manifest } = model;
   const uniqueStreams = model.streams.filter((stream,index,all) => all.findIndex(candidate=>candidate.name===stream.name)===index);
   const declarations = manifest.streams as FeedStream[];
@@ -1034,11 +1033,13 @@ function SourceRecords({ model }: { model: ConnectorPageModel }) {
   const emptyLine = emptyKindsLine(lines.filter(isEmpty).map(({ stream }) => label(stream.name)));
   const own = rows(uniqueStreams.filter(stream => !account(stream.name)));
   const aboutAccount = rows(uniqueStreams.filter(stream => account(stream.name)));
-  return <>
+  if (!(own.length || aboutAccount.length || emptyLine || action || children)) return null;
+  return <RowGroup action={action} label="What is here">
     {own}
     {aboutAccount.length ? <RowGroup label="About this account">{aboutAccount}</RowGroup> : null}
     {emptyLine ? <p className="rr-g-second" data-testid="empty-kinds">{emptyLine}</p> : null}
-  </>;
+    {children}
+  </RowGroup>;
 }
 
 function recordDateLabel(value: string | null): string | null {
@@ -1103,8 +1104,16 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage 
     {latestKnownGaps?.length ? <div className="mb-4 min-w-0 max-w-full" data-testid="raw-source-errors">
       <ul className="flex flex-col gap-1 text-sm text-muted-foreground">
         {latestKnownGaps.map((gap, index) => {
-          const reason = typeof (gap as { reason?: unknown })?.reason === "string" ? (gap as { reason: string }).reason : undefined;
-          return <li key={index}>{gapSentence(reason, displayName)}{reason ? <> Code: <code className="break-words font-mono text-xs">{reason}</code></> : null}</li>;
+          const record =
+            gap && typeof gap === "object" && !Array.isArray(gap) ? (gap as Record<string, unknown>) : null;
+          const reason = typeof record?.reason === "string" ? record.reason : undefined;
+          const severity = record?.severity === "informational" ? "informational" : undefined;
+          return (
+            <li key={index}>
+              {gapSentence(reason, displayName, severity)}
+              {reason ? <> Code: <code className="break-words font-mono text-xs">{reason}</code></> : null}
+            </li>
+          );
         })}
       </ul>
       <details>
@@ -1142,7 +1151,9 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage 
               ) : null}
               {schedule?.scheduler_backoff?.reason_class ? (
                 <p className="mt-3 text-sm text-muted-foreground" data-testid="auto-pause-reason">
-                  {schedule.scheduler_backoff.reason_class === "source_pressure" ? slowDownSentence(displayName) : "The last sync did not finish. DataConnect will try again on its own."} Code: <code className="break-words font-mono text-xs">{schedule.scheduler_backoff.reason_class}</code>
+                  {schedule.scheduler_backoff.reason_class === "source_pressure"
+                    ? "The last sync slowed down after the source pushed back."
+                    : "The last sync did not finish."} Open More detail under Diagnostics to see the schedule. Code: <code className="break-words font-mono text-xs">{schedule.scheduler_backoff.reason_class}</code>
                 </p>
               ) : null}
               <ConnectionRecoverySummary

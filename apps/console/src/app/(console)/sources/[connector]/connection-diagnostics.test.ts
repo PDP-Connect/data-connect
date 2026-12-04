@@ -135,8 +135,6 @@ const BACKGROUND_DRAIN_PANEL = /function BackgroundLocalDeviceDrainPanel/;
 const BACKGROUND_DRAIN_TESTID = /data-testid="diagnostics-background-drain"/;
 const BACKGROUND_DRAIN_SCALE_TESTID = /data-testid="diagnostics-background-drain-scale"/;
 const BACKGROUND_DRAIN_PROGRESS_TESTID = /data-testid="diagnostics-background-drain-progress"/;
-const BACKGROUND_DRAIN_HOST_COPY = /DataConnect on \{hostPhrase\} is sending saved records in the background/;
-const BACKGROUND_DRAIN_NO_ACTION_COPY = /You do not need to do anything while[\s\S]{0,80}count goes down/;
 const BACKGROUND_DRAIN_PENDING = /const pending = localDeviceProgress\.records_pending \?\? counts\?\.pending \?\? 0/;
 const BACKGROUND_DRAIN_DEADLETTER_GUARD = /\(counts\?\.dead_letter \?\? 0\) > 0/;
 const BACKGROUND_DRAIN_STALE_LEASE_GUARD = /\(counts\?\.stale_leases \?\? 0\) > 0/;
@@ -411,7 +409,7 @@ test("device-local recovery opens Diagnostics so commands are immediately visibl
   assert.match(src, DIAGNOSTICS_OPENS_FOR_DEVICE_LOCAL_RECOVERY);
 });
 
-test("active local-device drain renders calm background upload progress, not recovery commands", async () => {
+test("saved local-device records render progress only when no remediation applies", async () => {
   const src = await readFile(DIAG_FILE, "utf8");
   const page = await readFile(PAGE_FILE, "utf8");
   assert.match(src, BACKGROUND_DRAIN_SUMMARY_HELPER);
@@ -419,8 +417,6 @@ test("active local-device drain renders calm background upload progress, not rec
   assert.match(src, BACKGROUND_DRAIN_TESTID);
   assert.match(src, BACKGROUND_DRAIN_SCALE_TESTID);
   assert.match(src, BACKGROUND_DRAIN_PROGRESS_TESTID);
-  assert.match(src, BACKGROUND_DRAIN_HOST_COPY);
-  assert.match(src, BACKGROUND_DRAIN_NO_ACTION_COPY);
   assert.match(src, BACKGROUND_DRAIN_PENDING);
   assert.match(src, BACKGROUND_DRAIN_REMEDIATION_GUARD);
   assert.match(src, BACKGROUND_DRAIN_DEADLETTER_GUARD);
@@ -526,8 +522,6 @@ const REMEDIATION_THREADS_HOST_LABELS =
 const REMEDIATION_HOST_TESTID = /data-testid="diagnostics-outbox-remediation-host"/;
 const REMEDIATION_NAMES_BOUND_DEVICE = /Computer\{hostLabels\.length/;
 const BOUND_HOST_LABELS_PREFERS_DISPLAY_NAME = /source\.device_display_name \?\? source\.local_binding_name/;
-const SOURCE_ERROR_RENDERS_MESSAGE = /Last error: \{formatSourceLastError\(source\.last_error\)\}/;
-const SOURCE_ERROR_FORMATTER_PICKS_MESSAGE = /pick\("message"\) \?\? pick\("reason"\)/;
 const BOUND_HOST_LABELS_NO_DEVICE_ID = /device_id/;
 const SOURCE_ERROR_RAW_JSON_TITLE = /title=\{JSON\.stringify\(source\.last_error\)\}/;
 
@@ -548,11 +542,15 @@ test("bound host labels prefer the owner-meaningful display name over the opaque
   assert.doesNotMatch(helperSlice, BOUND_HOST_LABELS_NO_DEVICE_ID);
 });
 
-test("source last_error renders an inline human message, not just a hidden title", async () => {
+test("source: computer error details stay inside Raw report", async () => {
   const src = await readFile(DIAG_FILE, "utf8");
-  assert.match(src, SOURCE_ERROR_RENDERS_MESSAGE);
-  assert.match(src, SOURCE_ERROR_FORMATTER_PICKS_MESSAGE);
-  // The full error object stays out of the hover title; the Raw report fold is its only home.
+  const error = src.slice(src.indexOf("function SourceLastError"), src.indexOf("function LocalCollectorGapDiagnostics"));
+  assert.match(src, /<SourceLastError error=\{source\.last_error\} \/>/);
+  assert.match(error, /enumReading\(code\)/);
+  assert.match(error, /Code: <code/);
+  const reading = error.slice(0, error.indexOf("<TechnicalDisclosure"));
+  assert.doesNotMatch(reading, /\{message\}/);
+  assert.match(error, /<TechnicalDisclosure label="Raw report">[\s\S]*?\{message\}[\s\S]*?<\/TechnicalDisclosure>/);
   assert.doesNotMatch(src, SOURCE_ERROR_RAW_JSON_TITLE);
 });
 

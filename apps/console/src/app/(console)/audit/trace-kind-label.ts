@@ -56,4 +56,3 @@ export function traceKindLabel(kinds: string[] | null | undefined): string {
   }
   return (Object.hasOwn(TRACE_KIND_LABELS, firstKind) ? TRACE_KIND_LABELS[firstKind] : undefined) ?? UNKNOWN_VALUE_SENTENCE;
 }
-

@@ -16,6 +16,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { formatForwardDisposition } from "./connection-evidence.ts";
+import { UNKNOWN_VALUE_SENTENCE } from "./enum-labels.ts";
 import type { RefForwardDisposition } from "./ref-client.ts";
 
 const ALL_DISPOSITIONS: RefForwardDisposition[] = [
@@ -39,11 +40,11 @@ const NOT_MEASURED_COPY = /not measured/i;
 const NOT_ACTIVE_CHECKING_COPY = /cannot tell yet/i;
 const OWNER_ATTENTION_COPY = /owner attention|you act/i;
 const RECORDS_STAY_VALID_COPY = /stay valid/i;
-const UNRECOGNIZED_COPY = /does not know this next step/i;
 
 test("returns null when the reference supplied no disposition", () => {
   assert.equal(formatForwardDisposition(null), null);
   assert.equal(formatForwardDisposition(undefined), null);
+  assert.equal(formatForwardDisposition("  "), null);
 });
 
 test("every known disposition maps to a non-empty label, title, and value", () => {
@@ -129,11 +130,13 @@ test("terminal keeps already-collected records valid and points at the run for d
 });
 
 test("an unrecognized disposition is surfaced honestly, not dropped", () => {
-  const summary = formatForwardDisposition("future_value_from_a_newer_reference");
-  assert.ok(summary);
-  assert.equal(summary.tone, "neutral");
-  assert.equal(summary.ownerActionNeeded, false);
-  assert.match(summary.title, UNRECOGNIZED_COPY);
+  for (const code of ["future_value_from_a_newer_reference", "failed"]) {
+    const summary = formatForwardDisposition(code);
+    assert.ok(summary);
+    assert.equal(summary.tone, "neutral");
+    assert.equal(summary.ownerActionNeeded, false);
+    assert.equal(summary.title, `${UNKNOWN_VALUE_SENTENCE} Code: ${code}`);
+  }
 });
 
 test("no disposition copy promises a hosted sync service or names a connector", () => {
