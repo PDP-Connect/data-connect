@@ -6,6 +6,7 @@ on:
     branches: [ci/console-output-cache-1204]
     paths:
       - .github/workflows/console-build-determinism.yml
+      - apps/console/next.config.mjs
       - scripts/ci/console-build-output-manifest.mjs
       - scripts/ci/console-build-output-manifest.test.mjs
   workflow_dispatch: {}
@@ -48,12 +49,21 @@ jobs:
       - name: Remove stale Console build output
         run: rm -rf apps/console/.next
 
+      - name: Hash Console build inputs
+        id: console-build-inputs
+        env:
+          INPUTS_HASH: ${{ hashFiles('package-lock.json', 'apps/console/**/*', '!apps/console/node_modules/**', '!apps/console/.next/**', 'packages/**/*', '!packages/**/node_modules/**', '!packages/**/dist/**', 'reference-implementation/**/*', '!reference-implementation/**/node_modules/**', '!reference-implementation/**/dist/**', '!reference-implementation/**/coverage/**', 'src/lib/open-resource.ts', 'public/**/*', 'docs/agent-skills/**/*.md', 'scripts/dev-origins.ts', 'package.json', '.npmrc', 'tsconfig*.json') }}
+        run: |
+          test -n "$INPUTS_HASH"
+          echo "hash=$INPUTS_HASH" >> "$GITHUB_OUTPUT"
+
       - name: Build Console
         id: build
         env:
           NEXT_TELEMETRY_DISABLED: "1"
           PDPP_WEB_BUILD_WORKERS: "1"
           NEXT_PUBLIC_ASK_E2E: ""
+          PDPP_CONSOLE_BUILD_ID: ${{ steps.console-build-inputs.outputs.hash }}
         run: |
           echo "workspace=${GITHUB_WORKSPACE}" >> "$GITHUB_OUTPUT"
           npm --prefix apps/console run build
@@ -61,11 +71,25 @@ jobs:
       - name: Write full Console output manifest
         run: node scripts/ci/console-build-output-manifest.mjs write apps/console/.next "$RUNNER_TEMP/console-next-manifest.json"
 
+      - name: Archive Console runtime output for difference diagnosis
+        run: >-
+          tar -C apps/console/.next -czf "$RUNNER_TEMP/console-next-runtime.tar.gz"
+          BUILD_ID app-path-routes-manifest.json build-manifest.json
+          prerender-manifest.json server static
+
       - name: Upload Console output manifest
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: console-next-manifest-first-${{ github.run_id }}
           path: ${{ runner.temp }}/console-next-manifest.json
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Upload Console runtime output for diagnosis
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: console-next-runtime-first-${{ github.run_id }}
+          path: ${{ runner.temp }}/console-next-runtime.tar.gz
           if-no-files-found: error
           retention-days: 3
 
@@ -103,12 +127,21 @@ jobs:
       - name: Remove stale Console build output
         run: rm -rf apps/console/.next
 
+      - name: Hash Console build inputs
+        id: console-build-inputs
+        env:
+          INPUTS_HASH: ${{ hashFiles('package-lock.json', 'apps/console/**/*', '!apps/console/node_modules/**', '!apps/console/.next/**', 'packages/**/*', '!packages/**/node_modules/**', '!packages/**/dist/**', 'reference-implementation/**/*', '!reference-implementation/**/node_modules/**', '!reference-implementation/**/dist/**', '!reference-implementation/**/coverage/**', 'src/lib/open-resource.ts', 'public/**/*', 'docs/agent-skills/**/*.md', 'scripts/dev-origins.ts', 'package.json', '.npmrc', 'tsconfig*.json') }}
+        run: |
+          test -n "$INPUTS_HASH"
+          echo "hash=$INPUTS_HASH" >> "$GITHUB_OUTPUT"
+
       - name: Build Console
         id: build
         env:
           NEXT_TELEMETRY_DISABLED: "1"
           PDPP_WEB_BUILD_WORKERS: "1"
           NEXT_PUBLIC_ASK_E2E: ""
+          PDPP_CONSOLE_BUILD_ID: ${{ steps.console-build-inputs.outputs.hash }}
         run: |
           echo "workspace=${GITHUB_WORKSPACE}" >> "$GITHUB_OUTPUT"
           npm --prefix apps/console run build
@@ -116,11 +149,25 @@ jobs:
       - name: Write full Console output manifest
         run: node scripts/ci/console-build-output-manifest.mjs write apps/console/.next "$RUNNER_TEMP/console-next-manifest.json"
 
+      - name: Archive Console runtime output for difference diagnosis
+        run: >-
+          tar -C apps/console/.next -czf "$RUNNER_TEMP/console-next-runtime.tar.gz"
+          BUILD_ID app-path-routes-manifest.json build-manifest.json
+          prerender-manifest.json server static
+
       - name: Upload Console output manifest
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: console-next-manifest-second-${{ github.run_id }}
           path: ${{ runner.temp }}/console-next-manifest.json
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Upload Console runtime output for diagnosis
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: console-next-runtime-second-${{ github.run_id }}
+          path: ${{ runner.temp }}/console-next-runtime.tar.gz
           if-no-files-found: error
           retention-days: 3
 
@@ -141,6 +188,12 @@ jobs:
           pattern: console-next-manifest-*
           path: ${{ runner.temp }}/console-next-manifests
 
+      - name: Download both runtime output archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: console-next-runtime-*
+          path: ${{ runner.temp }}/console-next-runtime-archives
+
       - name: Compare file lists, hashes, modes, and timestamps
         env:
           FIRST_WORKSPACE: ${{ needs.build-first.outputs.workspace }}
@@ -154,6 +207,20 @@ jobs:
             "$RUNNER_TEMP/console-next-manifests/console-next-manifest-first-${GITHUB_RUN_ID}/console-next-manifest.json" \
             "$RUNNER_TEMP/console-next-manifests/console-next-manifest-second-${GITHUB_RUN_ID}/console-next-manifest.json" \
             "$RUNNER_TEMP/console-next-diff.json"
+
+      - name: List runtime output files that differ
+        if: always()
+        run: |
+          set -euo pipefail
+          first="$RUNNER_TEMP/console-next-runtime-first"
+          second="$RUNNER_TEMP/console-next-runtime-second"
+          mkdir -p "$first" "$second"
+          tar -xzf "$RUNNER_TEMP/console-next-runtime-archives/console-next-runtime-first-${GITHUB_RUN_ID}/console-next-runtime.tar.gz" -C "$first"
+          tar -xzf "$RUNNER_TEMP/console-next-runtime-archives/console-next-runtime-second-${GITHUB_RUN_ID}/console-next-runtime.tar.gz" -C "$second"
+          diff -qr "$first" "$second" > "$RUNNER_TEMP/console-next-runtime-diff.txt" || true
+          count=$(wc -l < "$RUNNER_TEMP/console-next-runtime-diff.txt")
+          echo "runtime output differing paths: $count"
+          sed -n '1,100p' "$RUNNER_TEMP/console-next-runtime-diff.txt"
 
       - name: Upload full comparison report
         if: always()

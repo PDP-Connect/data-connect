@@ -113,10 +113,13 @@ test("full Console output determinism is measured in two separate proof-only CI 
   const compare = workflowJob(workflow, "compare");
   const firstBuild = workflowStep(first, "Build Console");
   const secondBuild = workflowStep(second, "Build Console");
+  const firstInputHash = workflowStep(first, "Hash Console build inputs");
+  const secondInputHash = workflowStep(second, "Hash Console build inputs");
 
   assert.deepEqual(triggerNames, ["push", "workflow_dispatch"], "the expensive proof must not add PR work");
   assert.match(triggers, /branches: \[ci\/console-output-cache-1204\]/);
   assert.match(triggers, /paths:\n\s+- \.github\/workflows\/console-build-determinism\.yml/);
+  assert.match(triggers, /- apps\/console\/next\.config\.mjs/);
   assert.doesNotMatch(triggers, /^  pull_request:/m);
   assert.match(first, /runs-on: ubuntu-24\.04/);
   assert.match(second, /runs-on: ubuntu-24\.04/);
@@ -128,8 +131,32 @@ test("full Console output determinism is measured in two separate proof-only CI 
     assert.match(job, /if: steps\.reference-dependencies\.outputs\.cache-hit == 'true'/);
     assert.match(job, /run: rm -rf apps\/console\/\.next/);
     assert.match(job, /console-build-output-manifest\.mjs write apps\/console\/\.next/);
+    assert.match(job, /Archive Console runtime output for difference diagnosis/);
+    assert.match(job, /console-next-runtime\.tar\.gz/);
+    assert.match(job, /name: console-next-runtime-(?:first|second)-\$\{\{ github\.run_id \}\}/);
     assert.match(job, /uses: actions\/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9/);
   }
+  for (const hashStep of [firstInputHash, secondInputHash]) {
+    assert.match(hashStep, /hashFiles\('package-lock\.json'/);
+    for (const input of [
+      "apps/console/**/*",
+      "packages/**/*",
+      "reference-implementation/**/*",
+      "src/lib/open-resource.ts",
+      "public/**/*",
+      "docs/agent-skills/**/*.md",
+      "scripts/dev-origins.ts",
+      "package.json",
+      ".npmrc",
+      "tsconfig*.json",
+    ]) {
+      assert.ok(hashStep.includes(input), `build input hash must cover ${input}`);
+    }
+  }
+  assert.equal(
+    firstInputHash.match(/hashFiles\(([^\n]+)\)/)?.[1],
+    secondInputHash.match(/hashFiles\(([^\n]+)\)/)?.[1]
+  );
   assert.match(firstBuild, /run: \|\n\s+echo "workspace=\$\{GITHUB_WORKSPACE\}"/);
   assert.match(firstBuild, /npm --prefix apps\/console run build/);
   assert.match(secondBuild, /npm --prefix apps\/console run build/);
@@ -141,10 +168,18 @@ test("full Console output determinism is measured in two separate proof-only CI 
     assert.ok(firstBuild.includes(variable), `first build must set ${variable}`);
     assert.ok(secondBuild.includes(variable), `second build must set ${variable}`);
   }
+  assert.match(firstBuild, /PDPP_CONSOLE_BUILD_ID: \$\{\{ steps\.console-build-inputs\.outputs\.hash \}\}/);
+  assert.match(secondBuild, /PDPP_CONSOLE_BUILD_ID: \$\{\{ steps\.console-build-inputs\.outputs\.hash \}\}/);
+  const nextConfig = await readFile(join(REPO_ROOT, "apps/console/next.config.mjs"), "utf8");
+  assert.match(nextConfig, /generateBuildId: async \(\) => consoleBuildId/);
+  assert.match(nextConfig, /PDPP_CONSOLE_BUILD_ID must be a SHA-256 hex digest/);
   assert.match(compare, /needs: \[build-first, build-second\]/);
   assert.match(compare, /FIRST_WORKSPACE: \$\{\{ needs\.build-first\.outputs\.workspace \}\}/);
   assert.match(compare, /SECOND_WORKSPACE: \$\{\{ needs\.build-second\.outputs\.workspace \}\}/);
   assert.match(compare, /console-build-output-manifest\.mjs compare/);
+  assert.match(compare, /diff -qr/);
+  assert.match(compare, /console-next-runtime-first-\$\{GITHUB_RUN_ID\}/);
+  assert.match(compare, /console-next-runtime-second-\$\{GITHUB_RUN_ID\}/);
   assert.match(compare, /upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9/);
 });
 

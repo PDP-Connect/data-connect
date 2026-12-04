@@ -19,6 +19,10 @@ function parseBuildWorkers(value) {
 }
 
 const buildWorkers = parseBuildWorkers(process.env.PDPP_WEB_BUILD_WORKERS);
+const consoleBuildId = process.env.PDPP_CONSOLE_BUILD_ID;
+if (consoleBuildId && !/^[a-f0-9]{64}$/.test(consoleBuildId)) {
+  throw new Error("PDPP_CONSOLE_BUILD_ID must be a SHA-256 hex digest");
+}
 // Shared with the RI route's own bodyLimit (server/manual-upload-limits.ts) —
 // both read the SAME module so this ceiling cannot silently diverge into two
 // independently-maintained literals.
@@ -28,6 +32,7 @@ const manualUploadBodyLimit = manualUploadMaxBytesAsNextBodySizeString();
 const nextConfig = {
   distDir: process.env.PDPP_TEST_NEXT_DIST_DIR ?? ".next",
   ...(allowedDevOrigins.length > 0 ? { allowedDevOrigins } : {}),
+  ...(consoleBuildId ? { generateBuildId: async () => consoleBuildId } : {}),
   experimental: {
     cpus: buildWorkers,
     proxyClientMaxBodySize: manualUploadBodyLimit,
