@@ -10,6 +10,7 @@ import { resolvePersistentWebPushConfig } from "./web-push-key-config.ts";
  * Starts on port 7662 (AS/introspection) and 7663 (RS query API).
  */
 import { manifestDeclaresSemanticFields, queueStartupSearchIndexRetry } from "./startup-search-index-retry.ts";
+import { STARTUP_PROFILE_PHASE, startupTestProfileName } from "./startup-profile.ts";
 import { unknownFieldMessage } from "./readable-fields.ts";
 import { currentStorageGeneration, isCurrentStorageGeneration } from "./storage-generation.ts";
 import { createHash, randomBytes } from "node:crypto";
@@ -4596,6 +4597,7 @@ export async function evaluateOwnerStreamCoverageAuthority({
 export function buildAsApp(opts: ServerOpts = {}) {
   const app = createApp({
     ...(opts.logger === null ? {} : { logger: opts.logger }),
+    ...(testStartupPhaseProfilingEnabled() ? { __startupProfileNameForTest: "as" as const } : {}),
   });
   const reachabilityContract = opts.reachabilityContract ?? parseReachabilityContract();
   const hosted = opts.ownerExposurePosture?.hosted ?? reachabilityContractIsHosted(reachabilityContract);
@@ -7187,6 +7189,7 @@ function buildRsApp(opts: ServerOpts = {}) {
   const rsPurgeBrowserProfile = createOwnerBrowserProfilePurger(opts);
   const app = createApp({
     ...(opts.logger === null ? {} : { logger: opts.logger }),
+    ...(testStartupPhaseProfilingEnabled() ? { __startupProfileNameForTest: "rs" as const } : {}),
   });
   const reachabilityContract = opts.reachabilityContract ?? parseReachabilityContract();
   const hosted = opts.ownerExposurePosture?.hosted ?? reachabilityContractIsHosted(reachabilityContract);
@@ -8470,13 +8473,46 @@ function buildRsApp(opts: ServerOpts = {}) {
 
 // ─── Main ────────────────────────────────────────────────────────────────────
 
+function testStartupTimingEnabled(): boolean {
+  const testFile = process.argv[1] ?? "";
+  return (
+    process.env.NODE_TEST_CONTEXT !== undefined &&
+    process.env.PDPP_TEST_TIMING === "1" &&
+    /\.test\.[cm]?[jt]s$/.test(testFile)
+  );
+}
+
+function testStartupPhaseProfilingEnabled(timingEnabled = testStartupTimingEnabled()): boolean {
+  // PDPP_TEST_TIMING opts into diagnostics; the phase flag limits extra
+  // sampling to a selected shard.
+  return timingEnabled && process.env.PDPP_TEST_STARTUP_PHASES === "1";
+}
+
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
 export async function startServer(
   opts: ServerOpts = {},
   dependencies: { connectorRegistry?: ConnectorRegistryDependencies } = {}
 ) {
-  const testTiming = currentTestTimingContext();
+  let testTiming: ReturnType<typeof currentTestTimingContext>;
+  try {
+    testTiming = currentTestTimingContext();
+  } catch {
+    // Diagnostic context must not change server startup behavior.
+    testTiming = undefined;
+  }
   const testBootStartedAt = testTiming ? Date.now() : undefined;
+  const startupProfileEnabled = testStartupPhaseProfilingEnabled(
+    testTiming !== undefined && testStartupTimingEnabled()
+  );
+  const startupTimingStartedAt = startupProfileEnabled ? performance.now() : 0;
+  let startupProfilePhaseStartedAt = startupTimingStartedAt;
+  const startupProfilePhases: Record<string, number> = {};
+  const markStartupProfilePhase = (name: string): void => {
+    if (!startupProfileEnabled) return;
+    const now = performance.now();
+    startupProfilePhases[name] = Number((now - startupProfilePhaseStartedAt).toFixed(3));
+    startupProfilePhaseStartedAt = now;
+  };
   const introspectionCredentials = resolveIntrospectionCredentials(opts);
   const logger = opts.logger ?? buildLogger({ quiet: !!opts.quiet });
   const requestedAsPort = opts.asPort ?? AS_PORT;
@@ -8523,6 +8559,7 @@ export async function startServer(
   // on shutdown. See openspec/changes/exclude-persistent-sqlite-from-postgres-boot
   // and design-notes/postgres-runtime-boundary-sqlite-classification-2026-05-28.md.
   const sqliteInitPath = storageBackend.backend === "postgres" ? ":memory:" : opts.dbPath || DB_PATH;
+  markStartupProfilePhase(STARTUP_PROFILE_PHASE.configAndLogger);
   await initDb(sqliteInitPath, {
     ...(opts.sqliteBusyTimeoutMs === null ? {} : { busyTimeoutMs: opts.sqliteBusyTimeoutMs }),
     onSchemaRetry: ({ attempt, delay, err }: { attempt: number; delay: number; err: unknown }) => {
@@ -8559,6 +8596,7 @@ export async function startServer(
       : { testOnlyAlreadyAdmittedChildAttachment: opts.testOnlyAlreadyAdmittedPostgresChildAttachment }),
     log: (msg: string) => logger.info(msg),
   });
+  markStartupProfilePhase(STARTUP_PROFILE_PHASE.storageOpenAndBootstrap);
   const uninstallRecoveryStore = createConnectorInstallStore();
   const uninstallDataDir = connectorLifecycleDataDir();
   await reconcileConnectorUninstalls(uninstallDataDir, uninstallRecoveryStore, removeConnectorActivation);
@@ -8628,6 +8666,7 @@ export async function startServer(
     },
   });
   logger.info("database initialized");
+  markStartupProfilePhase(STARTUP_PROFILE_PHASE.databaseSeedingAndOwnerAuth);
 
   const runtimeDataDir = process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data");
   await applyCredentialKeyLostRecoveryState({
@@ -8720,6 +8759,7 @@ export async function startServer(
   const sweepManualUploadStaging = () =>
     cleanExpiredManualUploadStaging(importBaseDir, createRequestManualUploadArtifactStore());
   await sweepManualUploadStaging();
+  markStartupProfilePhase(STARTUP_PROFILE_PHASE.recoveryAndReconciliation);
 
   (configureNativeManifest as (m: ConnectorManifest | null) => void)(nativeConfig?.nativeManifest || null);
 
@@ -9226,6 +9266,7 @@ export async function startServer(
   const providerAuthExchanger =
     opts.providerAuthExchanger ?? buildGenericProviderAuthExchanger(createRequestConnectorInstanceCredentialStore);
 
+  markStartupProfilePhase(STARTUP_PROFILE_PHASE.serviceAndRegistrySetup);
   const asApp = buildAsApp({
     acceptedCollectorProtocolVersions: opts.acceptedCollectorProtocolVersions,
     acceptedProviderNativeRevision: opts.acceptedProviderNativeRevision,
@@ -9294,6 +9335,7 @@ export async function startServer(
     runTargetRegistry,
     staticSecretAutoResume: opts.staticSecretAutoResume,
   } as unknown as ServerOpts);
+  markStartupProfilePhase(STARTUP_PROFILE_PHASE.asRouteRegistration);
 
   // The normalized contract always supplies a bind host. The loopback default
   // keeps the server off the LAN/public internet unless an operator opts in.
@@ -9301,6 +9343,7 @@ export async function startServer(
   const bindHost = reachabilityContract.bindHost;
 
   const asServer = await asApp.listen(requestedAsPort, bindHost);
+  markStartupProfilePhase(STARTUP_PROFILE_PHASE.asListenerBind);
   if (typeof (asApp as unknown as Record<string, unknown>).__pdppStreamingUpgradeHandler === "function") {
     asServer.on("upgrade", (req, socket, head) => {
       const handled = (
@@ -9364,6 +9407,7 @@ export async function startServer(
       }
     })
     .catch(() => logger.warn("reachability restart reconcile failed"));
+  markStartupProfilePhase(STARTUP_PROFILE_PHASE.reachabilitySetup);
   const rsApp = buildRsApp({
     connectorInstallService,
     agentDiscoveryOrigin: referenceTopology.browserOrigin,
@@ -9417,7 +9461,9 @@ export async function startServer(
     sourceDeclarationUri: opts.sourceDeclarationUri,
     trustedMetadataHosts,
   } as unknown as ServerOpts);
+  markStartupProfilePhase(STARTUP_PROFILE_PHASE.rsRouteRegistration);
   const rsServer = await rsApp.listen(requestedRsPort, bindHost);
+  markStartupProfilePhase(STARTUP_PROFILE_PHASE.rsListenerBind);
   const rsPort = (rsServer.address() as import("net").AddressInfo).port;
   // Controller-managed runs are server-side work. Even in composed mode, they
   // should post ingest/state traffic directly to the local RS listener rather
@@ -9832,8 +9878,36 @@ export async function startServer(
           }
         }
       })();
+  markStartupProfilePhase(STARTUP_PROFILE_PHASE.postListenerStartup);
+  const startupTotalMs = startupProfileEnabled
+    ? Number((performance.now() - startupTimingStartedAt).toFixed(3))
+    : 0;
   if (testTiming && testBootStartedAt !== undefined) {
-    writeTestTimingLine(`PDPP_TEST_SERVER_BOOT ${JSON.stringify({ file: testTiming.file, ms: Date.now() - testBootStartedAt, bootstrapSkipped: postgresBootstrapSkipped, runId: testTiming.runId })}\n`);
+    try {
+      const event = {
+        file: testTiming.file,
+        ms: Date.now() - testBootStartedAt,
+        bootstrapSkipped: postgresBootstrapSkipped,
+        runId: testTiming.runId,
+      };
+      writeTestTimingLine(`PDPP_TEST_SERVER_BOOT ${JSON.stringify(event)}\n`);
+    } catch {
+      // Diagnostic output must not change server startup behavior.
+    }
+  }
+  if (startupProfileEnabled) {
+    try {
+      const event = {
+        file: process.argv[1] ? path.relative(process.cwd(), process.argv[1]) : null,
+        phases: startupProfilePhases,
+        ports: { as: asPort, rs: rsPort },
+        profile: startupTestProfileName(process.env.PDPP_TEST_PROFILE),
+        totalMs: startupTotalMs,
+      };
+      process.stdout.write(`PDPP_TEST_STARTUP_PHASES ${JSON.stringify(event)}\n`);
+    } catch {
+      // Diagnostic output must not change server startup behavior.
+    }
   }
   return {
     abortStartupBackfill: (reason: unknown) => startupBackfillAbortController.abort(reason),

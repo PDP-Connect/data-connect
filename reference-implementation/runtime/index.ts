@@ -640,6 +640,8 @@ export interface RuntimeRunConnectorOptions {
   onInteractionTerminal?: ((info: { interactionId: string; status: string }) => unknown) | null;
   onProgress?: (message: unknown) => void;
   onStarted?: ((info: { run_id: string; scenario_id?: string; trace_id: string }) => void) | null;
+  /** Test-only notification when Node reports that the connector child spawned. */
+  onConnectorSpawnedForTest?: (pid: number) => void;
   /**
    * Run-scoped credential for `POST /v1/blobs`, minted by the controller.
    * Forwarded to the child as `PDPP_BLOB_UPLOAD_TOKEN`, and as
@@ -3268,6 +3270,18 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       }),
       stdio: ["pipe", "pipe", "pipe"],
     });
+
+    if (opts.onConnectorSpawnedForTest) {
+      proc.once("spawn", () => {
+        const { pid } = proc;
+        if (typeof pid !== "number") return;
+        try {
+          opts.onConnectorSpawnedForTest?.(pid);
+        } catch {
+          // A test observer must not change the run's outcome.
+        }
+      });
+    }
 
     // Register terminal observation immediately after spawn, before any of the
     // asynchronous pre-START work below. A fast connector can consume START,

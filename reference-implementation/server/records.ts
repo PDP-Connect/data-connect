@@ -17,10 +17,20 @@ import type { ComputedSemanticEntries } from "./search-semantic.ts";
 // records module stays decoupled from the subscriptions store; the host
 // adapter installs the real implementation in `startServer`.
 let __clientEventEnqueueHook: ClientEventEnqueueHook | null = null;
+let __recordIngestedObserverForTest: ((change: ClientEventChange) => void) | null = null;
 export function setClientEventEnqueueHook(fn: unknown): void {
   __clientEventEnqueueHook = isClientEventEnqueueHook(fn) ? fn : null;
 }
+/** Observe a durable record ingest from a test without polling the database. */
+export function __setRecordIngestedObserverForTest(observer: unknown): void {
+  __recordIngestedObserverForTest = typeof observer === "function" ? (observer as (change: ClientEventChange) => void) : null;
+}
 function __invokeClientEventEnqueueHook(change: ClientEventChange): void {
+  try {
+    __recordIngestedObserverForTest?.(change);
+  } catch {
+    /* A test observer must not change the committed ingest result. */
+  }
   if (!__clientEventEnqueueHook) {
     return;
   }

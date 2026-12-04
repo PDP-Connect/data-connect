@@ -43,6 +43,8 @@ on:
       - pdpp-runtime/**
       - scripts/check-staged-console-connectors.mjs
       - scripts/check-startup-asset.mjs
+      - scripts/console-stack-smoke.mjs
+      - scripts/console-stack-smoke.test.mjs
       - scripts/create-macos-dmg.mjs
       - scripts/desktop-release.mjs
       - scripts/ensure-connectors.js
@@ -58,6 +60,9 @@ on:
       - scripts/package-macos-node-helper.mjs
       - scripts/parent-lifeline.mjs
       - scripts/resolve-connectors.js
+      - scripts/reference-stack-smoke.test.mjs
+      - scripts/reference-stack-smoke.mjs
+      - scripts/resolve-node-binary.mjs
       - scripts/stage-generations.js
       - scripts/stage-pdpp-node.mjs
       - scripts/sync-skills.js
@@ -344,6 +349,22 @@ jobs:
             --target "${{ matrix.target }}" \
             --profile release
           node scripts/ensure-console-stack.js --profile release
+
+      - name: Smoke staged reference and Console stacks
+        shell: bash
+        run: |
+          set -euo pipefail
+          node_binary="${GITHUB_WORKSPACE}/src-tauri/binaries/pdpp-node-${{ matrix.target }}"
+          if [ "${{ matrix.os_family }}" = "windows" ]; then
+            node_binary="${node_binary}.exe"
+          fi
+          PDPP_NODE_BINARY="$node_binary" node scripts/reference-stack-smoke.mjs --profile release
+          node scripts/console-stack-smoke.mjs --profile release --node-binary "$node_binary"
+
+      - name: Test staged stack smoke helpers
+        run: |
+          node --test scripts/reference-stack-smoke.test.mjs
+          node --test scripts/console-stack-smoke.test.mjs
 
       - name: Save dependency download caches
         if: github.event_name == 'push'
