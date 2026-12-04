@@ -1248,3 +1248,14 @@ test("a finished sync keeps a gap's own sign-in step, because the gap supports i
   assert.equal(answer.action?.label, "Sign in again");
   assert.equal(answer.needsYou, true);
 });
+
+test("a finished sync keeps the server's own owner step: the words say it synced, the step and Needs you stay", async () => {
+  const { buildSourcesDemoSummaries } = await import("../sources/sources-demo-data.ts");
+  const owner = buildSourcesDemoSummaries("attention").find((row) => row.connector_id === "chatgpt")!;
+  assert.equal(owner.last_run?.status, "succeeded");
+  assert.equal(owner.owner_state?.resolver, "needs_owner");
+  const answer = sourceAnswer(owner, { now: NOW });
+  assert.doesNotMatch(answer.sentence.text, STOP_WORDS);
+  assert.equal(answer.needsYou, true);
+  assert.ok(answer.action, "the owner's step is still offered");
+});
