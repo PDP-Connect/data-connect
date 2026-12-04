@@ -17,6 +17,7 @@ import { existsSync, readFileSync, renameSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { isMainModule } from "../scripts/is-main-module.js";
+import { currentTestTimingContext, writeTestTimingLine } from "../scripts/test-timing-context.ts";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 import type { BrowserSurfaceAllocator, BrowserSurfaceLeaseManager } from "@opendatalabs/remote-surface/leases";
 import { handleStreamableHttpRequest } from "@pdpp/mcp-server/server";
@@ -8474,6 +8475,8 @@ export async function startServer(
   opts: ServerOpts = {},
   dependencies: { connectorRegistry?: ConnectorRegistryDependencies } = {}
 ) {
+  const testTiming = currentTestTimingContext();
+  const testBootStartedAt = testTiming ? Date.now() : undefined;
   const introspectionCredentials = resolveIntrospectionCredentials(opts);
   const logger = opts.logger ?? buildLogger({ quiet: !!opts.quiet });
   const requestedAsPort = opts.asPort ?? AS_PORT;
@@ -8542,6 +8545,7 @@ export async function startServer(
     process.env.PDPP_TEST_POSTGRES_PREBOOTSTRAPPED_SCHEMA_VERSION
       ? process.env.PDPP_TEST_POSTGRES_PREBOOTSTRAPPED_SCHEMA_VERSION
       : undefined;
+  let postgresBootstrapSkipped = false;
   await initPostgresStorage(storageBackend as unknown as Parameters<typeof initPostgresStorage>[0], {
     ...(opts.postgresBootstrapLockTimeoutMs === undefined
       ? {}
@@ -8549,6 +8553,7 @@ export async function startServer(
     ...(testOnlyExpectedPostgresSchemaVersion === undefined
       ? {}
       : { testOnlyExpectedSchemaVersion: testOnlyExpectedPostgresSchemaVersion }),
+    onBootstrapComplete: (skipped) => { postgresBootstrapSkipped = skipped; },
     ...(opts.testOnlyAlreadyAdmittedPostgresChildAttachment === undefined
       ? {}
       : { testOnlyAlreadyAdmittedChildAttachment: opts.testOnlyAlreadyAdmittedPostgresChildAttachment }),
@@ -9827,6 +9832,9 @@ export async function startServer(
           }
         }
       })();
+  if (testTiming && testBootStartedAt !== undefined) {
+    writeTestTimingLine(`PDPP_TEST_SERVER_BOOT ${JSON.stringify({ file: testTiming.file, ms: Date.now() - testBootStartedAt, bootstrapSkipped: postgresBootstrapSkipped, runId: testTiming.runId })}\n`);
+  }
   return {
     abortStartupBackfill: (reason: unknown) => startupBackfillAbortController.abort(reason),
     asPort,

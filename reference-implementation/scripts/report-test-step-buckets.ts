@@ -1,0 +1,195 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// Print runner-time buckets from completed reference-implementation CI shard logs.
+// Usage: node --import tsx scripts/report-test-step-buckets.ts RUN_ID [RUN_ID ...]
+import { execFile } from "node:child_process";
+import { pathToFileURL } from "node:url";
+import { resolve } from "node:path";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
+const REPO = "PDP-Connect/data-connect";
+const BUCKETS = ["fixed", "provision-cold", "provision-clone", "drop", "server-fast", "server-full", "temp-db", "remainder"] as const;
+type Bucket = (typeof BUCKETS)[number];
+type Totals = { counts: Record<Bucket, number>; ms: Record<Bucket, number>; files: Record<Bucket, Map<string, number>> };
+
+function totals(): Totals {
+  return { counts: Object.fromEntries(BUCKETS.map((bucket) => [bucket, 0])) as Record<Bucket, number>, ms: Object.fromEntries(BUCKETS.map((bucket) => [bucket, 0])) as Record<Bucket, number>, files: Object.fromEntries(BUCKETS.map((bucket) => [bucket, new Map()])) as Record<Bucket, Map<string, number>> };
+}
+
+async function gh(args: string[]): Promise<string> {
+  return (await execFileAsync("gh", ["api", "--allow-escape-sequences", ...args], { maxBuffer: 256 * 1024 * 1024 })).stdout;
+}
+
+function add(target: Totals, bucket: Bucket, file: string, ms: number, count = 1): void {
+  target.counts[bucket] += count;
+  target.ms[bucket] += ms;
+  target.files[bucket].set(file, (target.files[bucket].get(file) ?? 0) + ms);
+}
+
+function validMs(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+export function parseShardLog(log: string, lane: string): Totals {
+  const cleanLog = log.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "");
+  const workersLine = cleanLog.split(/\r?\n/).find((line) => line.includes("PDPP_TEST_FILE_WORKERS "));
+  if (!workersLine) throw new Error(`${lane}: missing worker record`);
+  let workers: Record<string, unknown>;
+  try {
+    workers = JSON.parse(workersLine.slice(workersLine.indexOf("PDPP_TEST_FILE_WORKERS ") + "PDPP_TEST_FILE_WORKERS ".length)) as Record<string, unknown>;
+  } catch {
+    throw new Error(`${lane}: invalid worker record`);
+  }
+  const runId = workers.runId;
+  const selectedFiles = workers.selectedFiles;
+  if (typeof runId !== "string" || !/^[a-f0-9]+$/.test(runId) || typeof selectedFiles !== "number" || !Number.isInteger(selectedFiles) || selectedFiles < 1) {
+    throw new Error(`${lane}: worker record has invalid run id or selected file count`);
+  }
+  const result = totals();
+  const fileTotal = new Map<string, number>();
+  const perFileBuckets = new Map<string, number>();
+  const childFiles = new Set<string>();
+  const lines = cleanLog.split(/\r?\n/);
+  for (const line of lines) {
+    const fileTiming = /PDPP_TEST_FILE_TIMING (\{.*\})$/.exec(line);
+    if (fileTiming) {
+      const data = JSON.parse(fileTiming[1] as string) as { file?: unknown; ms?: unknown; runId?: unknown };
+      if (data.runId !== runId) continue;
+      if (typeof data.file !== "string" || validMs(data.ms) === undefined) throw new Error(`${lane}: invalid file timing record`);
+      if (fileTotal.has(data.file)) throw new Error(`${lane}: duplicate file timing record for ${data.file}`);
+      fileTotal.set(data.file, data.ms as number);
+      continue;
+    }
+    const match = /PDPP_TEST_(CHILD_TIMING|DB_PROVISION|DB_DROP|SERVER_BOOT|TEMP_DB) (\{.*\})$/.exec(line);
+    if (!match) continue;
+    const event = match[1] as string;
+    const data = JSON.parse(match[2] as string) as Record<string, unknown>;
+    if (data.runId !== runId) continue;
+    const file = data.file;
+    if (typeof file !== "string") throw new Error(`${lane}: ${event} record has no file`);
+    const ms = validMs(event === "CHILD_TIMING" ? data.firstTestEventMs : data.ms);
+    if (event === "CHILD_TIMING") {
+      const childMs = validMs(data.totalMs);
+      if (ms === undefined || childMs === undefined) throw new Error(`${lane}: invalid child timing record for ${file}`);
+      if (childFiles.has(file)) throw new Error(`${lane}: duplicate child timing record for ${file}`);
+      childFiles.add(file);
+      add(result, "fixed", file, ms);
+      perFileBuckets.set(file, (perFileBuckets.get(file) ?? 0) + ms);
+      continue;
+    }
+    if (ms === undefined) throw new Error(`${lane}: invalid ${event} duration for ${file}`);
+    const bucket: Bucket | undefined = event === "DB_PROVISION"
+      ? data.path === "template-clone" ? "provision-clone" : data.path === "cold-bootstrap" ? "provision-cold" : undefined
+      : event === "DB_DROP" ? "drop"
+      : event === "SERVER_BOOT" && typeof data.bootstrapSkipped === "boolean"
+        ? data.bootstrapSkipped ? "server-fast" : "server-full"
+        : event === "SERVER_BOOT" ? undefined : "temp-db";
+    if (!bucket) throw new Error(`${lane}: invalid database provision path for ${file}`);
+    add(result, bucket, file, ms);
+    perFileBuckets.set(file, (perFileBuckets.get(file) ?? 0) + ms);
+  }
+  if (fileTotal.size !== selectedFiles) throw new Error(`${lane}: expected ${selectedFiles} file timing records, found ${fileTotal.size}`);
+  if (childFiles.size !== selectedFiles) throw new Error(`${lane}: expected ${selectedFiles} child timing records, found ${childFiles.size}`);
+  for (const file of childFiles) {
+    if (!fileTotal.has(file)) throw new Error(`${lane}: child timing record has no file timing record for ${file}`);
+  }
+  for (const bucket of BUCKETS.filter((bucket) => bucket !== "fixed" && bucket !== "remainder")) {
+    for (const [file, ms] of [...result.files[bucket]]) {
+      if (fileTotal.has(file)) continue;
+      // Restore databases are allocated for a selected test file but carry a
+      // `.restore` suffix in their timing records.
+      const ownerFile = file.endsWith(".restore") ? file.slice(0, -".restore".length) : undefined;
+      if (!ownerFile || !fileTotal.has(ownerFile)) {
+        throw new Error(`${lane}: ${bucket} record references unknown file ${file}`);
+      }
+      result.files[bucket].delete(file);
+      result.files[bucket].set(ownerFile, (result.files[bucket].get(ownerFile) ?? 0) + ms);
+      perFileBuckets.set(ownerFile, (perFileBuckets.get(ownerFile) ?? 0) + (perFileBuckets.get(file) ?? 0));
+      perFileBuckets.delete(file);
+    }
+  }
+  for (const [file, fileMs] of fileTotal) {
+    const remainder = Math.max(0, fileMs - (perFileBuckets.get(file) ?? 0));
+    add(result, "remainder", file, remainder);
+  }
+  return result;
+}
+
+export function sumLaneTotals(lanes: Totals[]): Totals {
+  const result = totals();
+  for (const lane of lanes) {
+    for (const bucket of BUCKETS) {
+      result.counts[bucket] += lane.counts[bucket];
+      result.ms[bucket] += lane.ms[bucket];
+      for (const [file, ms] of lane.files[bucket]) {
+        result.files[bucket].set(file, (result.files[bucket].get(file) ?? 0) + ms);
+      }
+    }
+  }
+  return result;
+}
+
+async function main(runIds: string[]): Promise<void> {
+  if (runIds.length === 0 || runIds.some((id) => !/^\d+$/.test(id))) throw new Error("usage: report-test-step-buckets.ts RUN_ID [RUN_ID ...]");
+  const lanes = new Map<string, Totals>();
+  const unavailable = new Map<string, string>();
+  for (const runId of runIds) {
+    const listing = await gh([`repos/${REPO}/actions/runs/${runId}/jobs?per_page=100`]);
+    const jobs = (JSON.parse(listing) as { jobs: { id: number; name: string; conclusion: string | null }[] }).jobs
+      .filter((job) => /shard \d+$/.test(job.name));
+    if (jobs.length === 0 || jobs.some((job) => job.conclusion !== "success")) throw new Error(`run ${runId}: missing or unsuccessful shard jobs`);
+    const byLane = new Map<string, typeof jobs>();
+    for (const job of jobs) {
+      const lane = job.name.includes("postgres") ? "postgres" : "memory-default";
+      byLane.set(lane, [...(byLane.get(lane) ?? []), job]);
+    }
+    for (const [lane, laneJobs] of byLane) {
+      if (unavailable.has(lane)) continue;
+      const laneTotal = lanes.get(lane) ?? totals(); lanes.set(lane, laneTotal);
+      for (const job of laneJobs) {
+        try {
+          const shard = parseShardLog(await gh([`repos/${REPO}/actions/jobs/${job.id}/logs`]), lane);
+          for (const bucket of BUCKETS) {
+            laneTotal.counts[bucket] += shard.counts[bucket];
+            laneTotal.ms[bucket] += shard.ms[bucket];
+            for (const [file, ms] of shard.files[bucket]) {
+              laneTotal.files[bucket].set(file, (laneTotal.files[bucket].get(file) ?? 0) + ms);
+            }
+          }
+        } catch (error) {
+          unavailable.set(lane, error instanceof Error ? error.message : String(error));
+          break;
+        }
+      }
+    }
+  }
+  for (const [lane, result] of lanes) {
+    if (unavailable.has(lane)) {
+      process.stdout.write(`\n${lane} unavailable: ${unavailable.get(lane)}\n`);
+      continue;
+    }
+    process.stdout.write(`\n${lane}\n| Bucket | Count | Runner seconds |\n|---|---:|---:|\n`);
+    for (const bucket of BUCKETS) process.stdout.write(`| ${bucket} | ${result.counts[bucket]} | ${(result.ms[bucket] / 1000).toFixed(1)} |\n`);
+    for (const bucket of BUCKETS) {
+      process.stdout.write(`\nTop 30 ${bucket} files\n`);
+      const top = [...result.files[bucket]].sort((a, b) => b[1] - a[1]).slice(0, 30);
+      for (const [file, ms] of top) process.stdout.write(`${(ms / 1000).toFixed(2)}\t${file}\n`);
+    }
+  }
+  if (unavailable.size > 0) {
+    process.stdout.write(`\nsummed unavailable: ${[...unavailable].map(([lane, reason]) => `${lane}: ${reason}`).join("; ")}\n`);
+  } else {
+    const summed = sumLaneTotals([...lanes.values()]);
+    process.stdout.write(`\nsummed\n| Bucket | Count | Runner seconds |\n|---|---:|---:|\n`);
+    for (const bucket of BUCKETS) process.stdout.write(`| ${bucket} | ${summed.counts[bucket]} | ${(summed.ms[bucket] / 1000).toFixed(1)} |\n`);
+    for (const bucket of BUCKETS) {
+      process.stdout.write(`\nTop 30 ${bucket} files\n`);
+      const top = [...summed.files[bucket]].sort((a, b) => b[1] - a[1]).slice(0, 30);
+      for (const [file, ms] of top) process.stdout.write(`${(ms / 1000).toFixed(2)}\t${file}\n`);
+    }
+  }
+}
+
+if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) await main(process.argv.slice(2));
