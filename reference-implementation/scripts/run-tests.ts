@@ -577,6 +577,25 @@ if (filesFromIndex !== -1) {
   const requested = (await readFile(path, "utf8")).split(/\r?\n/).filter(Boolean);
   testFiles = await validateFilesFrom(requested, await discoverTestFiles(repoRoot, testDir));
 }
+// This flag can reach nested memory-profile runners from PostgreSQL CI tests.
+// It controls file selection only for PostgreSQL, so ignore it in memory runs.
+const fullPostgresMatrixValue =
+  selectedProfile === "postgres" ? process.env.PDPP_TEST_POSTGRES_FULL_MATRIX : undefined;
+const fullPostgresMatrix = fullPostgresMatrixValue === "1";
+if (fullPostgresMatrixValue !== undefined && !["0", "1"].includes(fullPostgresMatrixValue)) {
+  throw new Error("PDPP_TEST_POSTGRES_FULL_MATRIX must be 0 or 1");
+}
+let selectionMode = "all";
+let skippedBackendIndependent: { file: string; reason: string }[] = [];
+if (selectedProfile === "postgres" && filesFromIndex === -1) {
+  const { selectPostgresTestFiles } = await import("./postgres-test-selection.ts");
+  const selection = await selectPostgresTestFiles(repoRoot, testFiles, fullPostgresMatrix);
+  testFiles = selection.files;
+  selectionMode = selection.mode;
+  skippedBackendIndependent = selection.skippedBackendIndependent;
+} else if (selectedProfile === "postgres") {
+  selectionMode = "explicit-files";
+}
 const shardIndex = process.env.PDPP_TEST_SHARD_INDEX;
 const shardCount = process.env.PDPP_TEST_SHARD_COUNT;
 const shardReceiptPath = process.env.PDPP_TEST_SHARD_RECEIPT;
@@ -605,6 +624,14 @@ const fileConcurrency = resolveFileConcurrency({
 const fileWorkersEvent: Record<string, unknown> = { availableCpus, workers: fileConcurrency, selectedFiles: testFiles.length };
 if (reportRunnerTimings) fileWorkersEvent.runId = testTimingRunId;
 writeTestTimingLine(`PDPP_TEST_FILE_WORKERS ${JSON.stringify(fileWorkersEvent)}\n`);
+writeTestTimingLine(
+  `PDPP_TEST_FILE_SELECTION ${JSON.stringify({
+    profile: selectedProfile,
+    mode: selectionMode,
+    selectedFiles: testFiles.length,
+    skippedBackendIndependent: skippedBackendIndependent.length,
+  })}\n`
+);
 
 const queue = [...testFiles];
 const results: NodeTestResult[] = [];
@@ -766,7 +793,13 @@ if (
       JSON.stringify({
         index: Number(shardIndex),
         count: Number(shardCount),
+        profile: selectedProfile,
+        selectionMode,
         files: selectedFiles,
+        skippedBackendIndependent: skippedBackendIndependent.map(({ file, reason }) => ({
+          file: `reference-implementation/${file}`,
+          reason,
+        })),
         consumedMappingIdentities,
       }),
       { flag: "wx", mode: 0o600 }
