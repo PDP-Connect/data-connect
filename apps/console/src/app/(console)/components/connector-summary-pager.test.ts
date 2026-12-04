@@ -335,3 +335,15 @@ test("browser Back still works after Next: Next never mutates history, it is an 
   assert.equal(typeof nextHref, "string");
   assert.equal(typeof restartHref, "string");
 });
+
+test("loadConnectorSummaryPage: a server that did not answer is 'unreachable', not a failure with a response", async () => {
+  const { ReferenceServerUnreachableError } = await import("../lib/reference-server-unreachable.ts");
+  const down = await loadConnectorSummaryPage({ cursor: undefined }, async () => {
+    throw new ReferenceServerUnreachableError("Cannot reach authorization server", new Error("ECONNREFUSED"));
+  });
+  assert.equal(down.kind, "unreachable");
+  const refused = await loadConnectorSummaryPage({ cursor: undefined }, async () => {
+    throw new Error("500 Internal Server Error");
+  });
+  assert.equal(refused.kind, "error", "a server that answered with a failure is still 'error'");
+});

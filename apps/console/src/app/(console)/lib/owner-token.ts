@@ -28,6 +28,7 @@ import {
 } from "pdpp-reference-implementation/reference-topology";
 import { isOwnerSessionRequiredBody } from "./auth-errors.ts";
 import { redirectToOwnerLogin } from "./login-redirect.ts";
+import { ReferenceServerUnreachableError } from "./reference-server-unreachable.ts";
 
 const CLIENT_ID = "dataconnect-console";
 
@@ -184,12 +185,7 @@ export async function readDashboardOwnerSession(): Promise<boolean> {
   throw new Error(`owner session check failed (${res.status}): ${body}`);
 }
 
-export class ReferenceServerUnreachableError extends Error {
-  constructor(message: string, cause: unknown) {
-    super(message, { cause });
-    this.name = "ReferenceServerUnreachableError";
-  }
-}
+export { ReferenceServerUnreachableError };
 
 /**
  * Thrown by `authedFetch` and friends when the resource server returns a
