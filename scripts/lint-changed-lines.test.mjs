@@ -62,7 +62,7 @@ function withLintRepo(run) {
   const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" })
   const write = (file, body) => writeFileSync(join(root, file), body)
   const commit = (...files) => {
-    git("add", "--", ...files)
+    if (files.length) git("add", "--", ...files)
     git("-c", "user.name=Lint fixture", "-c", "user.email=fixture@example.test", "-c", "commit.gpgsign=false", "commit", "-qm", "Fixture state")
   }
   const lint = () => spawnSync(process.execPath, [fileURLToPath(new URL("./lint-changed-lines.mjs", import.meta.url)), "HEAD^"], {
@@ -115,5 +115,26 @@ it("reports a TypeScript file that ESLint excludes from its configuration", () =
     expect(result.status, result.stdout + result.stderr).toBe(0)
     expect(result.stdout).toContain("0 file(s) linted")
     expect(result.stdout).toContain("ignored.ts")
+  })
+})
+
+it("checks TypeScript when a symbolic link becomes a regular file with the same blob", () => {
+  withLintRepo(({ git, write, commit, lint }) => {
+    const file = "type-changed.ts"
+    write(file, "const unused = 1;\n")
+    commit(file, "eslint.config.mjs")
+
+    // Record the link mode in Git without requiring platform-specific symlink permissions.
+    const blob = git("rev-parse", `HEAD:${file}`).trim()
+    git("update-index", "--cacheinfo", `120000,${blob},${file}`)
+    commit()
+    const link = lint()
+    expect(link.status, link.stdout + link.stderr).toBe(0)
+    expect(link.stdout).toContain("no TypeScript files changed")
+
+    commit(file)
+    const regular = lint()
+    expect(regular.status, regular.stdout + regular.stderr).toBe(1)
+    expect(regular.stdout).toContain("type-changed.ts:1")
   })
 })

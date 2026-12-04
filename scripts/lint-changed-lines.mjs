@@ -59,14 +59,15 @@ function git(args) {
 function changedTypeScriptRanges(mergeBase) {
   // Each raw record has blob ids and NUL-delimited paths. A rename adds a second path.
   // Diff the blobs to preserve the old contents across a rename and avoid decoding patch headers.
-  const records = git(["diff", "--raw", "-z", "--no-abbrev", "--find-renames", "--diff-filter=ACMR", mergeBase, "HEAD"]).split("\0")
+  const records = git(["diff", "--raw", "-z", "--no-abbrev", "--find-renames", "--diff-filter=ACMRT", mergeBase, "HEAD"]).split("\0")
   const ranges = new Map()
   for (let index = 0; index < records.length - 1;) {
-    const [, , before, after, status] = records[index++].split(" ")
+    const [, afterMode, before, after, status] = records[index++].split(" ")
     const firstPath = records[index++]
     const path = /^[RC]/.test(status) ? records[index++] : firstPath
-    if (!LINTED_FILE.test(path)) continue
-    if (status === "A") ranges.set(path, [[1, Infinity]])
+    if (!afterMode.startsWith("100") || !LINTED_FILE.test(path)) continue
+    // A former symlink has no old source lines, even if its blob matches the new file.
+    if (status === "A" || status === "T") ranges.set(path, [[1, Infinity]])
     else if (before === after) ranges.set(path, [])
     else ranges.set(path, parseChangedRanges(git(["diff", "-U0", "--text", "--no-ext-diff", "--no-color", before, after])))
   }
