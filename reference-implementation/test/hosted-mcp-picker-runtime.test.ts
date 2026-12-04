@@ -40,7 +40,11 @@ import { createSqliteConnectorInstanceStore } from "../server/stores/connector-i
 interface JsdomModule {
   JSDOM: new (
     html: string,
-    options?: { beforeParse?: (window: Record<string, unknown>) => void; runScripts?: "dangerously" }
+    options?: {
+      beforeParse?: (window: Record<string, unknown>) => void;
+      pretendToBeVisual?: boolean;
+      runScripts?: "dangerously";
+    }
   ) => { readonly window: unknown };
 }
 
@@ -205,13 +209,13 @@ async function openPickerDom(spotifyAccounts = 1, runPickerScript = true, client
     const html = await pickerResp.text();
 
     // runScripts: 'dangerously' executes the inline picker <script>, wiring the
-    // real event listeners the browser would. The IIFE also runs its initial
-    // syncSource pass on load, exactly as in a browser.
+    // real event listeners the browser would. pretendToBeVisual provides the
+    // requestAnimationFrame API the picker uses to finish its initial sync.
     const dom = new JSDOM(html, {
       beforeParse(window) {
         Object.defineProperty(window, "crypto", { configurable: true, value: webcrypto });
       },
-      ...(runPickerScript ? { runScripts: "dangerously" } : {}),
+      ...(runPickerScript ? { pretendToBeVisual: true, runScripts: "dangerously" } : {}),
     });
     const window = dom.window as MinimalWindow;
     const { document } = window;
