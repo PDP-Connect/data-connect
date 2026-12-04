@@ -41,6 +41,7 @@ import { emitControllerBootedAndStashEpoch, reconcileOrphanedRunsAtBoot } from "
 import { exec, getOne, referenceQueries, transaction } from "../lib/db.ts";
 import { checkOrphanedRecordsAtBoot } from "../lib/orphaned-record-check.ts";
 import {
+  connectionIdFromEventData,
   createTraceContext,
   emitSpineEvent,
   generateSpineId,
@@ -50,6 +51,7 @@ import {
   getRunTerminalStatus,
   listSpineCorrelations,
   listAppAccess,
+  listRunLifecycleConnectionIds,
   listSpineEventsPage,
   type RunKey,
   searchSpine,
@@ -5569,18 +5571,22 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // See openspec/changes/surface-run-handle-resolvability.
   mountRefRunStatus(app, {
     controller,
-    getLatestRunEvent: async (runId: string) => {
+    getLatestRunEvent: async (runId: string, connectionId: string | null) => {
       const page = await listSpineEventsPage("run", runId, { limit: 20 });
-      return (page.events.at(-1) ?? null) as unknown as Parameters<
+      const ownEvents = connectionId
+        ? page.events.filter((event) => connectionIdFromEventData(event) === connectionId)
+        : page.events;
+      return (ownEvents.at(-1) ?? null) as unknown as Parameters<
         typeof mountRefRunStatus
-      >[1]["getLatestRunEvent"] extends (id: string) => Promise<infer R>
+      >[1]["getLatestRunEvent"] extends (id: string, connectionId: string | null) => Promise<infer R>
         ? R
         : never;
     },
     getRunRecordOutcomes: (key: RunKey) => getRunRecordOutcomes(key),
-    getRunStartedEvent: (runId: string) => getRunStartedEvent(runId),
-    getRunTerminalEvent: (runId: string) => getRunTerminalEvent(runId),
+    getRunStartedEvent: (runId: string, connectionId: string | null) => getRunStartedEvent(runId, connectionId),
+    getRunTerminalEvent: (runId: string, connectionId: string | null) => getRunTerminalEvent(runId, connectionId),
     handleError,
+    listRunConnectionIds: (runId: string) => listRunLifecycleConnectionIds(runId),
     pdppError,
     requireOwnerSession: ownerAuth.requireOwnerSession,
   } as unknown as Parameters<typeof mountRefRunStatus>[1]);

@@ -106,9 +106,24 @@ export interface MountRefRunStatusContext {
   readonly controller: RunStatusController | null | undefined;
   /** Whole-run batch/evidence sums over every event of one run (never a timeline page). */
   getRunRecordOutcomes: (key: RunStatusRunKey) => Promise<RunStatusBatchOutcomes> | RunStatusBatchOutcomes;
-  getLatestRunEvent?: (runId: string) => Promise<RunStatusLifecycleEvent | null> | RunStatusLifecycleEvent | null;
-  getRunStartedEvent: (runId: string) => Promise<RunStatusLifecycleEvent | null> | RunStatusLifecycleEvent | null;
-  getRunTerminalEvent: (runId: string) => Promise<RunStatusTerminalEvent | null> | RunStatusTerminalEvent | null;
+  /**
+   * Every lifecycle read below takes the connection the route resolved for the run
+   * (`null` only when no lifecycle event names one): a run is its id plus its connection.
+   */
+  getLatestRunEvent?: (
+    runId: string,
+    connectionId: string | null
+  ) => Promise<RunStatusLifecycleEvent | null> | RunStatusLifecycleEvent | null;
+  getRunStartedEvent: (
+    runId: string,
+    connectionId: string | null
+  ) => Promise<RunStatusLifecycleEvent | null> | RunStatusLifecycleEvent | null;
+  getRunTerminalEvent: (
+    runId: string,
+    connectionId: string | null
+  ) => Promise<RunStatusTerminalEvent | null> | RunStatusTerminalEvent | null;
+  /** The distinct connections with a lifecycle event for a run id (`lib/spine.ts` `listRunLifecycleConnectionIds`). */
+  listRunConnectionIds: (runId: string) => Promise<readonly string[]> | readonly string[];
   handleError: (res: unknown, err: unknown) => void;
   pdppError: PdppErrorFn;
   requireOwnerSession: MiddlewareHandler;
@@ -179,19 +194,6 @@ export function buildRecordOutcomes(
 
 /** The run's connection is unknown, so no batch sum can be proven its own. */
 const UNKNOWN_BATCH_OUTCOMES: RunStatusBatchOutcomes = { rejected_in_batches: null, unaccounted_by_stream: {} };
-
-// The owning connection of a run, read from its own lifecycle record (the
-// connection identity `run.started` is required to carry), never from the
-// caller or the bare run id.
-function readConnectionId(...events: readonly (RunStatusLifecycleEvent | null)[]): string | null {
-  for (const event of events) {
-    const id = readString(event?.data ?? null, "connector_instance_id") ?? readString(event?.data ?? null, "connection_id");
-    if (id) {
-      return id;
-    }
-  }
-  return null;
-}
 
 async function loadRecordOutcomes(
   ctx: MountRefRunStatusContext,
@@ -401,33 +403,54 @@ export function mountRefRunStatus(app: AppLike, ctx: MountRefRunStatusContext): 
     try {
       const runId = decodeURIComponent(req.params.runId as string);
 
+      // A run is its id plus its owning connection. Pick that pair once, from the run's
+      // own lifecycle records and the controller's flight state, before any lifecycle or
+      // outcome read, so every part of the answer is about the same run. More than one
+      // connection under the bare id is ambiguous and is reported, never guessed.
+      // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
+      const active = ctx.controller?.findActiveRunByRunId?.(runId) ?? null;
+      const connections = new Set(await ctx.listRunConnectionIds(runId));
+      if (active?.connector_instance_id) {
+        connections.add(active.connector_instance_id);
+      }
+      if (connections.size > 1) {
+        return ctx.pdppError(
+          res,
+          409,
+          "run_ambiguous",
+          `Run id ${runId} belongs to more than one connection; it cannot be resolved by id alone`,
+          "run_id"
+        );
+      }
+      // With no connection on record (older runs), lifecycle reads are by id and
+      // the batch outcomes are unknown rather than a guess.
+      const connectionId = [...connections][0] ?? null;
+
       // Durable truth first: once a terminal event exists it wins over any
       // not-yet-finalized in-memory flight state.
-      const terminal = await ctx.getRunTerminalEvent(runId);
+      const terminal = await ctx.getRunTerminalEvent(runId, connectionId);
       if (terminal) {
         const browserSurfaceStatus = buildBrowserSurfaceRunStatusBody(runId, terminal);
         if (browserSurfaceStatus) {
           return res.json(browserSurfaceStatus);
         }
-        const started = await ctx.getRunStartedEvent(runId);
-        const recordOutcomes = await loadRecordOutcomes(ctx, runId, readConnectionId(started, terminal), terminal);
+        const started = await ctx.getRunStartedEvent(runId, connectionId);
+        const recordOutcomes = await loadRecordOutcomes(ctx, runId, connectionId, terminal);
         return res.json(buildTerminalRunStatusBody(runId, terminal, started, recordOutcomes));
       }
 
-      // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
-      const active = ctx.controller?.findActiveRunByRunId?.(runId) ?? null;
       if (active) {
-        const recordOutcomes = await loadRecordOutcomes(ctx, runId, active.connector_instance_id, null);
+        const recordOutcomes = await loadRecordOutcomes(ctx, runId, connectionId, null);
         return res.json(buildActiveRunStatusBody(active, recordOutcomes));
       }
 
-      const started = await ctx.getRunStartedEvent(runId);
+      const started = await ctx.getRunStartedEvent(runId, connectionId);
       if (started) {
-        const recordOutcomes = await loadRecordOutcomes(ctx, runId, readConnectionId(started), null);
+        const recordOutcomes = await loadRecordOutcomes(ctx, runId, connectionId, null);
         return res.json(buildStartedOnlyRunStatusBody(runId, started, recordOutcomes));
       }
 
-      const latest = (await ctx.getLatestRunEvent?.(runId)) ?? null;
+      const latest = (await ctx.getLatestRunEvent?.(runId, connectionId)) ?? null;
       const browserSurfaceStatus = latest ? buildBrowserSurfaceRunStatusBody(runId, latest) : null;
       if (browserSurfaceStatus) {
         return res.json(browserSurfaceStatus);

@@ -17,7 +17,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { emitSpineEvent, getRunRecordOutcomes } from "../lib/spine.ts";
+import {
+	emitSpineEvent,
+	getRunRecordOutcomes,
+	getRunStartedEvent,
+	getRunTerminalEvent,
+	listRunLifecycleConnectionIds,
+} from "../lib/spine.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import {
 	closePostgresStorage,
@@ -139,6 +145,30 @@ async function evidence(
 	});
 }
 
+async function lifecycle(
+	runId: string,
+	eventType: "run.completed" | "run.failed" | "run.started",
+	connectionId: string | null,
+	traceId: string,
+	minute: number,
+): Promise<void> {
+	await emitSpineEvent({
+		actor_id: "connector_scoping",
+		actor_type: "runtime",
+		data: {
+			...(connectionId ? { connector_instance_id: connectionId } : {}),
+			...(eventType === "run.started" ? { boot_epoch: "boot_scoping", seq: 1 } : {}),
+		},
+		event_type: eventType,
+		object_id: runId,
+		object_type: "run",
+		occurred_at: `2026-06-10T19:${String(minute).padStart(2, "0")}:00.000Z`,
+		run_id: runId,
+		status: eventType === "run.started" ? "started" : eventType === "run.completed" ? "succeeded" : "failed",
+		trace_id: traceId,
+	});
+}
+
 for (const backend of BACKENDS) {
 	const skip =
 		backend.name === "postgres" && !POSTGRES_URL
@@ -252,4 +282,45 @@ for (const backend of BACKENDS) {
 			);
 		},
 	);
+
+	withBackend("a count that is not a nonnegative integer is not a count", async () => {
+		await batch(RUN, MINE, 2);
+		await batch(RUN, MINE, 1.5);
+		await evidence(RUN, MINE, "orders", 4);
+		await evidence(RUN, MINE, "orders", 2.5);
+		await evidence(RUN, MINE, "photos", -3);
+
+		assert.deepEqual(await getRunRecordOutcomes({ connectionId: MINE, runId: RUN }), {
+			rejected_in_batches: null,
+			unaccounted_by_stream: { orders: 4 },
+		});
+	});
+
+	withBackend("a negative rejected count is not a count", async () => {
+		await batch(RUN, MINE, 2);
+		await batch(RUN, MINE, -1);
+
+		assert.equal((await getRunRecordOutcomes({ connectionId: MINE, runId: RUN })).rejected_in_batches, null);
+	});
+
+	withBackend("lifecycle reads for a run id are scoped to one connection", async () => {
+		await lifecycle(RUN, "run.started", MINE, "trace_mine", 1);
+		await lifecycle(RUN, "run.completed", MINE, "trace_mine", 2);
+		await lifecycle(RUN, "run.started", OTHER, "trace_other", 3);
+		await lifecycle(RUN, "run.failed", OTHER, "trace_other", 4);
+
+		assert.deepEqual([...(await listRunLifecycleConnectionIds(RUN))].sort(), [MINE, OTHER]);
+		assert.equal((await getRunStartedEvent(RUN, MINE))?.trace_id, "trace_mine");
+		assert.equal((await getRunStartedEvent(RUN, OTHER))?.trace_id, "trace_other");
+		assert.equal((await getRunTerminalEvent(RUN, MINE))?.status, "completed");
+		assert.equal((await getRunTerminalEvent(RUN, OTHER))?.status, "failed");
+		assert.equal(await getRunTerminalEvent(RUN, "cin_scoping_nobody"), null);
+	});
+
+	withBackend("a run id whose lifecycle events name no connection has no connection to resolve", async () => {
+		await lifecycle(RUN, "run.completed", null, "trace_none", 2);
+
+		assert.deepEqual(await listRunLifecycleConnectionIds(RUN), []);
+		assert.equal((await getRunTerminalEvent(RUN))?.status, "completed");
+	});
 }

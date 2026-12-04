@@ -33,6 +33,7 @@ import {
   normalizeDeviceAuditFields,
   postgresEmitSpineEvent,
   postgresGetRunRecordOutcomes,
+  postgresGetRunLifecycleConnections,
   postgresGetRunStartedEvent,
   postgresGetRunTerminalEvent,
   postgresListAppAccess,
@@ -903,13 +904,16 @@ function summarizeRunLifecycleRow(row: RunLifecycleEventRow | null | undefined):
   };
 }
 
-async function fetchRunTerminalEventRow(runId: string): Promise<RunLifecycleEventRow | null> {
+async function fetchRunTerminalEventRow(
+  runId: string,
+  connectionId: string | null = null
+): Promise<RunLifecycleEventRow | null> {
   if (!runId) {
     return null;
   }
   const row = isPostgresStorageBackend()
-    ? ((await postgresGetRunTerminalEvent(runId)) as RunLifecycleEventRow | null | undefined)
-    : getOne<RunLifecycleEventRow>(referenceQueries.spineGetRunTerminalEvent, [runId]);
+    ? ((await postgresGetRunTerminalEvent(runId, connectionId)) as RunLifecycleEventRow | null | undefined)
+    : getOne<RunLifecycleEventRow>(referenceQueries.spineGetRunTerminalEvent, [runId, connectionId, connectionId]);
   return row ?? null;
 }
 
@@ -937,9 +941,10 @@ export async function getRunTerminalStatus(runId: string): Promise<RunTerminalSt
  * the run has no terminal event yet.
  */
 export async function getRunTerminalEvent(
-  runId: string
+  runId: string,
+  connectionId: string | null = null
 ): Promise<(RunLifecycleEventSummary & { readonly status: RunTerminalStatus }) | null> {
-  const summary = summarizeRunLifecycleRow(await fetchRunTerminalEventRow(runId));
+  const summary = summarizeRunLifecycleRow(await fetchRunTerminalEventRow(runId, connectionId));
   if (!summary) {
     return null;
   }
@@ -957,14 +962,34 @@ export async function getRunTerminalEvent(
  * LIMIT 1`). Returns `null` when the run never reached the runtime's
  * start emit — e.g. a launch failure before the connector child spawned.
  */
-export async function getRunStartedEvent(runId: string): Promise<RunLifecycleEventSummary | null> {
+export async function getRunStartedEvent(
+  runId: string,
+  connectionId: string | null = null
+): Promise<RunLifecycleEventSummary | null> {
   if (!runId) {
     return null;
   }
   const row = isPostgresStorageBackend()
-    ? ((await postgresGetRunStartedEvent(runId)) as RunLifecycleEventRow | null | undefined)
-    : getOne<RunLifecycleEventRow>(referenceQueries.spineGetRunStartedEvent, [runId]);
+    ? ((await postgresGetRunStartedEvent(runId, connectionId)) as RunLifecycleEventRow | null | undefined)
+    : getOne<RunLifecycleEventRow>(referenceQueries.spineGetRunStartedEvent, [runId, connectionId, connectionId]);
   return summarizeRunLifecycleRow(row);
+}
+
+/**
+ * The distinct connections that have a lifecycle event (`run.started` or a
+ * terminal event) for `runId`. `run_id` alone is not a unique identity: more
+ * than one connection here means the bare id is ambiguous, and a caller must
+ * not pick one. Empty when no lifecycle event names a connection.
+ */
+export async function listRunLifecycleConnectionIds(runId: string): Promise<string[]> {
+  if (!runId) {
+    return [];
+  }
+  if (isPostgresStorageBackend()) {
+    return await postgresGetRunLifecycleConnections(runId);
+  }
+  const row = getOne<{ connection_ids_json: string | null }>(referenceQueries.spineGetRunLifecycleConnections, [runId]);
+  return row?.connection_ids_json ? (JSON.parse(row.connection_ids_json) as string[]) : [];
 }
 
 /**

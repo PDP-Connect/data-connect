@@ -17,30 +17,35 @@
 --   unaccounted_json     JSON object { stream: unaccounted }, summed over the
 --                        stream's `run.stream_evidence_declared` events,
 --                        streams with a positive count only
+-- A reported count counts only when it is a nonnegative integer, on both stores.
 -- Postgres mirror: `postgresGetRunRecordOutcomes` in lib/postgres-spine.ts.
 WITH scoped AS (
-  SELECT event_type, stream_id, data_json,
+  SELECT event_type, stream_id,
          COALESCE(connector_instance_id,
                   json_extract(data_json, '$.connector_instance_id'),
-                  json_extract(data_json, '$.connection_id')) AS owner_id
+                  json_extract(data_json, '$.connection_id')) AS owner_id,
+         -- A count is a nonnegative integer, or it is not reported (NULL).
+         CASE WHEN json_type(data_json, '$.records_permanently_rejected') = 'integer'
+                   AND json_extract(data_json, '$.records_permanently_rejected') >= 0
+              THEN json_extract(data_json, '$.records_permanently_rejected') END AS rejected_n,
+         CASE WHEN json_type(data_json, '$.outcomes.unaccounted') = 'integer'
+                   AND json_extract(data_json, '$.outcomes.unaccounted') >= 0
+              THEN json_extract(data_json, '$.outcomes.unaccounted') END AS unaccounted_n
   FROM spine_events
   WHERE run_id = ?
     AND event_type IN ('run.batch_ingested', 'run.stream_evidence_declared')
 ),
 batches AS (
   SELECT
-    COALESCE(SUM(CASE WHEN owner_id = ? AND json_type(data_json, '$.records_permanently_rejected') = 'integer'
-                      THEN json_extract(data_json, '$.records_permanently_rejected') ELSE 0 END), 0) AS rejected_in_batches,
+    COALESCE(SUM(CASE WHEN owner_id = ? THEN COALESCE(rejected_n, 0) ELSE 0 END), 0) AS rejected_in_batches,
     COALESCE(SUM(CASE WHEN owner_id IS NULL THEN 1
-                      WHEN owner_id = ? AND json_type(data_json, '$.records_permanently_rejected') IS NOT 'integer' THEN 1
+                      WHEN owner_id = ? AND rejected_n IS NULL THEN 1
                       ELSE 0 END), 0) AS unreported_batches
   FROM scoped
   WHERE event_type = 'run.batch_ingested'
 ),
 evidence AS (
-  SELECT stream_id,
-         SUM(CASE WHEN json_type(data_json, '$.outcomes.unaccounted') = 'integer'
-                  THEN json_extract(data_json, '$.outcomes.unaccounted') ELSE 0 END) AS unaccounted
+  SELECT stream_id, SUM(COALESCE(unaccounted_n, 0)) AS unaccounted
   FROM scoped
   WHERE event_type = 'run.stream_evidence_declared'
     AND owner_id = ?

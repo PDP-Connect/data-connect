@@ -712,6 +712,9 @@ function encodeSummaryCursor(summary: Summary | null | undefined): string | null
 // RUN_TERMINAL_EVENT_TYPES. Reference: docs/run-reconciliation-design-brief.md §3.7.
 const RUN_TERMINAL_EVENT_TYPES = new Set(["run.completed", "run.failed", "run.cancelled", "run.abandoned"]);
 const RUN_TERMINAL_EVENT_TYPE_LIST = [...RUN_TERMINAL_EVENT_TYPES];
+// The connection an event belongs to: its column, else the same id in its data
+// (older rows have a NULL column). Mirrors the SQLite run-lifecycle queries.
+const RUN_EVENT_OWNER_SQL = `COALESCE(connector_instance_id, data_json->>'connector_instance_id', data_json->>'connection_id')`;
 const SUMMARY_EVENT_HEAD_LIMIT = 5000;
 const SUMMARY_EVENT_TAIL_LIMIT = 200;
 const RECENT_CORRELATION_SCAN_CHUNK = 1000;
@@ -731,7 +734,10 @@ async function hasPostgresActiveRunLease(runId: string | null): Promise<boolean>
 // terminal event types, or `null` when the run has no terminal event. The
 // `LIMIT 1` keeps this independent of the run's event count — it never
 // scans the full event list and never depends on a timeline page window.
-export async function postgresGetRunTerminalEvent(runId: string | null): Promise<LifecycleEventRow | null> {
+export async function postgresGetRunTerminalEvent(
+  runId: string | null,
+  connectionId: string | null = null
+): Promise<LifecycleEventRow | null> {
   if (!runId) {
     return null;
   }
@@ -739,9 +745,10 @@ export async function postgresGetRunTerminalEvent(runId: string | null): Promise
     `SELECT event_type, status, data_json::text AS data_json, occurred_at, trace_id, actor_id
      FROM spine_events
      WHERE run_id = $1 AND event_type = ANY($2::text[])
+       AND ($3::text IS NULL OR ${RUN_EVENT_OWNER_SQL} = $3)
      ORDER BY event_seq DESC
      LIMIT 1`,
-    [runId, RUN_TERMINAL_EVENT_TYPE_LIST]
+    [runId, RUN_TERMINAL_EVENT_TYPE_LIST, connectionId]
   );
   return result.rows[0] ?? null;
 }
@@ -750,7 +757,10 @@ export async function postgresGetRunTerminalEvent(runId: string | null): Promise
 // `run.started` event (`ORDER BY event_seq ASC LIMIT 1`), or `null` when
 // the run never reached the runtime's start emit (e.g. a launch failure
 // before spawn). Bounded by `LIMIT 1` like the terminal lookup above.
-export async function postgresGetRunStartedEvent(runId: string | null): Promise<LifecycleEventRow | null> {
+export async function postgresGetRunStartedEvent(
+  runId: string | null,
+  connectionId: string | null = null
+): Promise<LifecycleEventRow | null> {
   if (!runId) {
     return null;
   }
@@ -758,11 +768,30 @@ export async function postgresGetRunStartedEvent(runId: string | null): Promise<
     `SELECT event_type, status, data_json::text AS data_json, occurred_at, trace_id, actor_id
      FROM spine_events
      WHERE run_id = $1 AND event_type = 'run.started'
+       AND ($2::text IS NULL OR ${RUN_EVENT_OWNER_SQL} = $2)
      ORDER BY event_seq ASC
      LIMIT 1`,
-    [runId]
+    [runId, connectionId]
   );
   return result.rows[0] ?? null;
+}
+
+// Postgres mirror of `queries/spine/get-run-lifecycle-connections.sql`: the
+// distinct connections with a lifecycle event for a run id.
+export async function postgresGetRunLifecycleConnections(runId: string): Promise<string[]> {
+  const result = await postgresQuery<{ connection_ids_json: string }>(
+    `SELECT COALESCE(jsonb_agg(DISTINCT owner_id), '[]'::jsonb)::text AS connection_ids_json
+     FROM (
+       SELECT ${RUN_EVENT_OWNER_SQL} AS owner_id
+       FROM spine_events
+       WHERE run_id = $1
+         AND event_type IN ('run.started', 'run.completed', 'run.failed', 'run.browser_surface_failed',
+                            'run.cancelled', 'run.abandoned')
+     ) owners
+     WHERE owner_id IS NOT NULL`,
+    [runId]
+  );
+  return JSON.parse(result.rows[0]?.connection_ids_json ?? "[]") as string[];
 }
 
 // Postgres mirror of `queries/spine/get-run-record-outcomes.sql`: whole-run
@@ -782,35 +811,33 @@ export async function postgresGetRunRecordOutcomes(
   // how an event's connection is read and what an unattributed event does.
   const result = await postgresQuery<RunRecordOutcomesRow>(
     `WITH scoped AS (
-       SELECT event_type, stream_id, data_json,
+       SELECT event_type, stream_id,
               COALESCE(connector_instance_id,
                        data_json->>'connector_instance_id',
-                       data_json->>'connection_id') AS owner_id
+                       data_json->>'connection_id') AS owner_id,
+              -- A count is a nonnegative integer, or it is not reported (NULL).
+              CASE WHEN jsonb_typeof(data_json->'records_permanently_rejected') = 'number'
+                        AND data_json->>'records_permanently_rejected' ~ '^[0-9]+$'
+                   THEN (data_json->>'records_permanently_rejected')::numeric END AS rejected_n,
+              CASE WHEN jsonb_typeof(data_json#>'{outcomes,unaccounted}') = 'number'
+                        AND data_json#>>'{outcomes,unaccounted}' ~ '^[0-9]+$'
+                   THEN (data_json#>>'{outcomes,unaccounted}')::numeric END AS unaccounted_n
        FROM spine_events
        WHERE run_id = $1 AND event_type IN ('run.batch_ingested', 'run.stream_evidence_declared')
      ),
      batches AS (
        SELECT
-         COALESCE(SUM((data_json->>'records_permanently_rejected')::numeric)
-                  FILTER (WHERE owner_id = $2
-                            AND jsonb_typeof(data_json->'records_permanently_rejected') = 'number'), 0)::text
-           AS rejected_in_batches,
-         COUNT(*) FILTER (WHERE owner_id IS NULL
-                            OR (owner_id = $2
-                                AND jsonb_typeof(data_json->'records_permanently_rejected') IS DISTINCT FROM 'number'))::text
-           AS unreported_batches
+         COALESCE(SUM(COALESCE(rejected_n, 0)) FILTER (WHERE owner_id = $2), 0)::text AS rejected_in_batches,
+         COUNT(*) FILTER (WHERE owner_id IS NULL OR (owner_id = $2 AND rejected_n IS NULL))::text AS unreported_batches
        FROM scoped
        WHERE event_type = 'run.batch_ingested'
      ),
      evidence AS (
-       SELECT stream_id,
-              SUM((data_json#>>'{outcomes,unaccounted}')::numeric)
-                FILTER (WHERE jsonb_typeof(data_json#>'{outcomes,unaccounted}') = 'number') AS unaccounted
+       SELECT stream_id, SUM(COALESCE(unaccounted_n, 0)) AS unaccounted
        FROM scoped
        WHERE event_type = 'run.stream_evidence_declared' AND owner_id = $2 AND stream_id IS NOT NULL
        GROUP BY stream_id
-       HAVING SUM((data_json#>>'{outcomes,unaccounted}')::numeric)
-                FILTER (WHERE jsonb_typeof(data_json#>'{outcomes,unaccounted}') = 'number') > 0
+       HAVING SUM(COALESCE(unaccounted_n, 0)) > 0
      )
      SELECT rejected_in_batches,
             unreported_batches,

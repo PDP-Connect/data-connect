@@ -30,10 +30,12 @@ const TOP_LEVEL_REGEX_2 = /spine exploded/;
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  connectionIdFromEventData,
   emitSpineEvent,
   getRunRecordOutcomes,
   getRunStartedEvent,
   getRunTerminalEvent,
+  listRunLifecycleConnectionIds,
   listSpineEventsPage,
 } from "../lib/spine.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
@@ -116,6 +118,7 @@ function makeCtx(overrides: Partial<MountRefRunStatusContext> = {}): MountRefRun
     getRunRecordOutcomes: () => ({ rejected_in_batches: 0, unaccounted_by_stream: {} }),
     getRunStartedEvent: () => null,
     getRunTerminalEvent: () => null,
+    listRunConnectionIds: () => [],
     handleError: (_res: unknown, err: unknown) => {
       throw err;
     },
@@ -136,9 +139,11 @@ function makeCtx(overrides: Partial<MountRefRunStatusContext> = {}): MountRefRun
 // Real-spine ctx: terminal + started lookups hit the SQLite fixture db.
 function makeSpineCtx(overrides: Partial<MountRefRunStatusContext> = {}): MountRefRunStatusContext {
   return makeCtx({
-    getLatestRunEvent: async (runId) => {
+    getLatestRunEvent: async (runId, connectionId) => {
       const page = await listSpineEventsPage("run", runId, { limit: 20 });
-      const event = page.events.at(-1);
+      const event = page.events
+        .filter((candidate) => connectionId === null || connectionIdFromEventData(candidate) === connectionId)
+        .at(-1);
       if (!event) {
         return null;
       }
@@ -156,8 +161,9 @@ function makeSpineCtx(overrides: Partial<MountRefRunStatusContext> = {}): MountR
       };
     },
     getRunRecordOutcomes: (key) => getRunRecordOutcomes(key),
-    getRunStartedEvent: (runId) => getRunStartedEvent(runId),
-    getRunTerminalEvent: (runId) => getRunTerminalEvent(runId),
+    getRunStartedEvent: (runId, connectionId) => getRunStartedEvent(runId, connectionId),
+    getRunTerminalEvent: (runId, connectionId) => getRunTerminalEvent(runId, connectionId),
+    listRunConnectionIds: (runId) => listRunLifecycleConnectionIds(runId),
     ...overrides,
   });
 }
@@ -217,6 +223,7 @@ async function emitFailed(
     actor_type: "runtime",
     data: {
       connector_error_message: connectorErrorMessage,
+      connector_instance_id: CONNECTION_ID,
       failure_origin: "connector",
       reason: "connector_reported_failed",
       records_emitted: 0,
@@ -323,7 +330,7 @@ test("run-status route: completed run has no failure summary", async (t) => {
   await emitSpineEvent({
     actor_id: CONNECTOR_ID,
     actor_type: "runtime",
-    data: { records_emitted: 12, source: { id: CONNECTOR_ID, kind: "connector" } },
+    data: { connector_instance_id: CONNECTION_ID, records_emitted: 12, source: { id: CONNECTOR_ID, kind: "connector" } },
     event_type: "run.completed",
     object_id: "run_ok",
     object_type: "run",
@@ -374,6 +381,7 @@ test("run-status route: known_gaps passes through from the terminal event, windo
     actor_id: CONNECTOR_ID,
     actor_type: "runtime",
     data: {
+      connector_instance_id: CONNECTION_ID,
       known_gaps: knownGaps,
       known_gaps_summary: { by_reason: { manifest_stream_unresolved: 1 }, count: 1, truncated: false },
       records_emitted: 12,
@@ -458,7 +466,7 @@ async function emitCompleted(runId: string, data: Record<string, unknown> = {}):
   await emitSpineEvent({
     actor_id: CONNECTOR_ID,
     actor_type: "runtime",
-    data: { ...data, source: { id: CONNECTOR_ID, kind: "connector" } },
+    data: { connector_instance_id: CONNECTION_ID, ...data, source: { id: CONNECTOR_ID, kind: "connector" } },
     event_type: "run.completed",
     object_id: runId,
     object_type: "run",
@@ -566,15 +574,14 @@ test("run-status route: totals cover a run whose events span more than one timel
   });
 });
 
-test("run-status route: two connections sharing a run id never combine their record outcomes", async (t) => {
+test("run-status route: another connection's events under the same run id never reach this run's outcomes", async (t) => {
   freshDb(t);
   const runId = "run_outcomes_shared_id";
   await emitStarted(runId, { connectionId: "cin_mine" });
   await emitBatch(runId, "orders", 2, "cin_mine");
   await emitBatch(runId, "orders", 1, "cin_mine");
   await emitEvidence(runId, "orders", 4, "cin_mine");
-  // Another connection's run happens to use the same run id.
-  await emitStarted(runId, { connectionId: "cin_other", occurredAt: "2026-06-10T19:05:41.000Z" });
+  // Another connection used the same run id for batches and evidence, but has no lifecycle event of its own.
   await emitBatch(runId, "orders", 50, "cin_other");
   await emitEvidence(runId, "orders", 7, "cin_other");
   await emitEvidence(runId, "photos", 9, "cin_other");
@@ -585,6 +592,63 @@ test("run-status route: two connections sharing a run id never combine their rec
     permanently_rejected: 3,
     unaccounted_by_stream: { orders: 4 },
   });
+});
+
+test("run-status route: one run id on two connections is reported ambiguous, never answered from a mix of them", async (t) => {
+  freshDb(t);
+  const runId = "run_two_connections";
+  // A finished (completed, 3 rejected); B started later and is still going (50 rejected so far).
+  await emitStarted(runId, { connectionId: "cin_a", occurredAt: "2026-06-10T19:05:40.000Z", traceId: "trace_a" });
+  await emitBatch(runId, "orders", 3, "cin_a");
+  await emitSpineEvent({
+    actor_id: CONNECTOR_ID,
+    actor_type: "runtime",
+    data: { connector_instance_id: "cin_a", source: { id: CONNECTOR_ID, kind: "connector" } },
+    event_type: "run.completed",
+    object_id: runId,
+    object_type: "run",
+    occurred_at: "2026-06-10T19:06:00.000Z",
+    run_id: runId,
+    status: "succeeded",
+    trace_id: "trace_a",
+  });
+  await emitStarted(runId, { connectionId: "cin_b", occurredAt: "2026-06-10T19:07:00.000Z", traceId: "trace_b" });
+  await emitBatch(runId, "orders", 50, "cin_b");
+
+  const res = await fetchRunStatus(runId);
+
+  assert.equal(res._status, 409);
+  assert.equal(res._body.error.code, "run_ambiguous");
+  assert.equal(res._body.error.param, "run_id");
+  assert.equal("record_outcomes" in res._body, false);
+  assert.equal("status" in res._body, false);
+});
+
+test("run-status route: a run id the controller owns for one connection and the spine records for another is ambiguous", async (t) => {
+  freshDb(t);
+  await emitStarted("run_split_owner", { connectionId: "cin_spine" });
+  await emitBatch("run_split_owner", "orders", 4, "cin_spine");
+  const app = makeApp();
+  mountRefRunStatus(
+    app,
+    makeSpineCtx({
+      controller: {
+        findActiveRunByRunId: () => ({
+          connector_id: CONNECTOR_ID,
+          connector_instance_id: "cin_flight",
+          run_id: "run_split_owner",
+          started_at: "2026-06-10T19:05:40.278Z",
+          trace_id: "trace_status_1",
+        }),
+      },
+    })
+  );
+  const res = makeRes();
+
+  await getRoute(app, ROUTE)({ params: { runId: "run_split_owner" } }, res);
+
+  assert.equal(res._status, 409);
+  assert.equal(res._body.error.code, "run_ambiguous");
 });
 
 test("run-status route: a batch event naming no connection makes the rejected total absent; unattributed evidence is left out", async (t) => {
@@ -621,7 +685,7 @@ test("run-status route: a run whose connection cannot be read reports no rejecte
   freshDb(t);
   await emitBatch("run_outcomes_no_owner", "orders", 5);
   await emitEvidence("run_outcomes_no_owner", "orders", 3);
-  await emitCompleted("run_outcomes_no_owner");
+  await emitCompleted("run_outcomes_no_owner", { connector_instance_id: undefined });
 
   const res = await fetchRunStatus("run_outcomes_no_owner");
 
@@ -642,7 +706,7 @@ test("run-status route: terminal event wins over not-yet-finalized flight state"
       controller: {
         findActiveRunByRunId: () => ({
           connector_id: CONNECTOR_ID,
-          connector_instance_id: "cin_a",
+          connector_instance_id: CONNECTION_ID,
           run_id: "run_racing",
           started_at: "2026-06-10T19:05:40.000Z",
           trace_id: "trace_status_1",
