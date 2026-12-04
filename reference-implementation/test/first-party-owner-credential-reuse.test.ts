@@ -4,7 +4,7 @@
 /**
  * On every app start the desktop starts the reference server, signs in as the
  * owner (`finish_bootstrap` in src-tauri/src/unified.rs), and starts the
- * console. The console mints an owner bearer through the device flow
+ * console. The console mints an owner bearer through `/oauth/owner_bearer`
  * (`apps/console/src/app/(console)/lib/owner-token.ts`, client
  * `dataconnect-console`), and the connector runtime mints one for every
  * connector run (`issueRuntimeOwnerToken` in runtime/controller.ts). Earlier
@@ -259,6 +259,42 @@ async function assertAuthenticatedConsoleBindingBoundary(asUrl: string, server: 
   assert.equal(await ownerSessionHash(unboundConsole, isPostgres), null);
   assert.equal((await introspectFromServer(asUrl, unboundConsole)).active, false);
 
+  const cliDevice = await initiateOwnerDeviceAuthorization("pdpp_cli");
+  await approveOwnerDeviceAuthorization(cliDevice.user_code, SUBJECT);
+  const cliExchange = await fetch(`${asUrl}/oauth/token`, {
+    body: JSON.stringify({
+      client_id: "pdpp_cli",
+      device_code: cliDevice.device_code,
+      grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+    }),
+    headers: { "Content-Type": "application/json" },
+    method: "POST",
+  });
+  assert.equal(cliExchange.status, 200, "the ordinary CLI device flow still returns a valid owner bearer");
+  const cliExchangeBody = (await cliExchange.json()) as { access_token?: unknown };
+  assert.equal(typeof cliExchangeBody.access_token, "string");
+  const cliBearer = cliExchangeBody.access_token as string;
+  assert.equal(await ownerSessionHash(cliBearer, isPostgres), null);
+
+  const inventoryResponse = await fetch(`${asUrl}/owner/sessions`, { headers: { Cookie: cookie } });
+  assert.equal(inventoryResponse.status, 200);
+  const inventory = (await inventoryResponse.json()) as { bearers: Array<{ id: string }> };
+  const bearerIds = inventory.bearers.map((bearer) => bearer.id);
+  const publicBearerId = (token: string) =>
+    `tok_${createHash("sha256").update(token).digest("base64url")}`;
+  assert.ok(
+    bearerIds.includes(publicBearerId(boundConsole)),
+    "the signed-in browser sees its bound bearer"
+  );
+  assert.ok(
+    bearerIds.includes(publicBearerId(cliBearer)),
+    "the inventory keeps standalone CLI bearers"
+  );
+  assert.ok(
+    !bearerIds.includes(publicBearerId(unboundConsole)),
+    "an unbound legacy Console bearer is not listed as live"
+  );
+
   const appGrantBearer = await issueStandaloneAppBearer(isPostgres);
   const revokeAttempt = await fetch(`${asUrl}/grants/${STANDALONE_APP_GRANT_ID}/revoke`, {
     body: JSON.stringify({}),
@@ -289,7 +325,6 @@ async function assertAuthenticatedConsoleBindingBoundary(asUrl: string, server: 
   assert.equal(typeof exchangeBody.access_token, "undefined");
 
   const runtimeBearer = await server.controller.issueRuntimeOwnerToken(SUBJECT);
-  const cliBearer = await issueOwnerToken(SUBJECT, { clientId: "pdpp_cli" });
   for (const [label, token] of [
     ["connector runtime", runtimeBearer],
     ["CLI", cliBearer],

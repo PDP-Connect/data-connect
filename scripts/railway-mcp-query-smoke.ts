@@ -25,7 +25,7 @@
 //
 // Seed path (in-contract, owner-authenticated, no connector run):
 //   1. POST /owner/login          → owner session cookie (when a password is set)
-//   2. device flow under that session → owner access token
+//   2. /oauth/owner_bearer under that session → session-bound Console bearer
 //   3. POST /connectors           → register a fixture connector manifest
 //   4. POST /v1/ingest/:stream    → NDJSON records (owner-gated ingest)
 //
@@ -47,7 +47,7 @@
 // When the deploy follows the documented security posture, PDPP_OWNER_PASSWORD
 // is set; pass it via --owner-password or the env var so the seed step can
 // establish an owner session. Against an open local-dev server (no password)
-// the login step is a no-op and the device flow mints a token directly.
+// the login step is a no-op and the open-local path uses CLI device approval.
 //
 // Exit codes: 0 = the seed + MCP query gate passed; 1 = a check failed or the
 // origin was unreachable; 2 = usage error.
@@ -329,8 +329,8 @@ type LogFn = (message: string) => void;
 // (scripts/lib/owner-session.ts — the one place that drives the
 // CSRF-protected /owner/login form). When the deploy has no owner password
 // (open local-dev), GET /owner/login still returns a usable form or a
-// redirect and we proceed with no cookie; the device flow then mints a
-// token directly.
+// redirect and we proceed with no cookie; the open-local path then uses the
+// CLI device flow to mint for the requested subject.
 async function establishOwnerSession(origin: string, ownerPassword: string, log: LogFn): Promise<string> {
   if (!ownerPassword) {
     log("owner-login: no --owner-password given; assuming open local-dev owner auth");
@@ -350,15 +350,36 @@ async function establishOwnerSession(origin: string, ownerPassword: string, log:
   return sessionCookie ?? "";
 }
 
-// Mint an owner access token via the device flow. /device/approve is owner-
-// session gated when a password is set, so we carry the session cookie.
+// Authenticated smoke runs mint the Console bearer from the owner session.
+// Open-local runs use the CLI device flow, which can still target --subject.
 export async function mintOwnerToken(
   origin: string,
   sessionCookie: string,
   subjectId: string,
   log: LogFn
 ): Promise<string> {
-  const clientId = "dataconnect-console";
+  if (sessionCookie) {
+    const tokenResp = await fetch(`${origin}/oauth/owner_bearer`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: sessionCookie,
+      },
+      body: JSON.stringify({ client_id: "dataconnect-console" }),
+    });
+    if (tokenResp.status !== 200) {
+      const { text } = await readBody(tokenResp);
+      throw new SmokeError(`/oauth/owner_bearer failed ${tokenResp.status}: ${text}`);
+    }
+    const token = (await readBody(tokenResp)).json as { access_token?: unknown };
+    if (typeof token.access_token !== "string") {
+      throw new SmokeError("/oauth/owner_bearer answered without an access token");
+    }
+    log("owner-token: minted session-bound Console bearer");
+    return token.access_token;
+  }
+
+  const clientId = "pdpp_cli";
   const deviceResp = await fetch(`${origin}/oauth/device_authorization`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
