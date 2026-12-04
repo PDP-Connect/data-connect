@@ -143,7 +143,7 @@ async function proveCustomDistDir() {
   }
 
   try {
-    await runOwnedHarness(async ({ root, launch, ownCleanup, signal }) => {
+    const harnessExitCode = await runOwnedHarness(async ({ root, launch, ownCleanup, signal }) => {
       const dataDir = join(root, "data")
       mkdirSync(dataDir, { mode: 0o700 })
       const [asPort, rsPort, consolePort] = await freePorts(3)
@@ -189,7 +189,7 @@ async function proveCustomDistDir() {
         )
 
         const serverPath = join(customRoot, "standalone/apps/console/server.js")
-        const console = launch([serverPath], {
+        const consoleServer = launch([serverPath], {
           cwd: dirname(serverPath),
           extraEnv: {
             ...shared,
@@ -200,10 +200,10 @@ async function proveCustomDistDir() {
           },
           output: true,
         })
-        const consoleExit = observeChild(console)
+        const consoleExit = observeChild(consoleServer)
         await waitForResponse(
           `${consoleUrl}/owner/login`,
-          console,
+          consoleServer,
           consoleExit,
           signal,
           (response, body) => {
@@ -220,6 +220,7 @@ async function proveCustomDistDir() {
         throw error
       }
     }, { timeoutMs: 300_000 })
+    assert.equal(harnessExitCode, 0, "Console process cleanup must complete successfully")
   } catch (error) {
     copyFailureEvidence(customRoot, evidenceRoot)
     throw error

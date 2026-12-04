@@ -131,22 +131,6 @@ jobs:
           NEXT_TELEMETRY_DISABLED: "1"
         run: npm --prefix apps/console run build
 
-      - name: Verify custom Console distDir at runtime
-        if: matrix.shard == 0
-        env:
-          PDPP_TEST_NEXT_DIST_DIR: .next-test-ci-${{ github.run_id }}
-        run: node scripts/console-custom-distdir-proof.mjs
-
-      - name: Upload custom Console distDir failure evidence
-        if: failure() && matrix.shard == 0
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: reference-console-distdir-proof-${{ github.run_id }}
-          path: ${{ runner.temp }}/reference-console-custom-distdir-${{ github.run_id }}
-          include-hidden-files: true
-          if-no-files-found: warn
-          retention-days: 3
-
       - name: Publish retained console build for People browser run
         if: matrix.shard == 0 && steps.build-console.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -211,11 +195,62 @@ jobs:
           if-no-files-found: warn
           retention-days: 1
 
+  verify-console-distdir:
+    name: verify custom Console distDir
+    needs: [gate]
+    if: needs.gate.outputs.run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.22.1"
+          package-manager-cache: false
+
+      - name: Install reference dependencies
+        uses: ./.github/actions/reference-dependencies
+
+      - name: Build workspace packages
+        run: |
+          npm --prefix packages/connector-protocol run build
+          npm --prefix packages/collector-runtime run build
+          npm --prefix reference-implementation/vendor/mcp-server run build
+
+      - name: Remove stale console build output
+        run: rm -rf apps/console/.next
+
+      - name: Build default Console output for comparison
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: npm --prefix apps/console run build
+
+      - name: Verify custom Console distDir at runtime
+        env:
+          PDPP_TEST_NEXT_DIST_DIR: .next-test-ci-${{ github.run_id }}
+        run: node scripts/console-custom-distdir-proof.mjs
+
+      - name: Upload custom Console distDir failure evidence
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reference-console-distdir-proof-${{ github.run_id }}
+          path: ${{ runner.temp }}/reference-console-custom-distdir-${{ github.run_id }}
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 3
+
   # One check for the lane, whatever the shard count: the name a branch rule
   # would require. A skipped lane (the gate decided not to run it) passes.
   test-postgres:
     name: test reference implementation (postgres)
-    needs: [gate, test-postgres-shard]
+    needs: [gate, test-postgres-shard, verify-console-distdir]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -263,11 +298,13 @@ jobs:
           echo "PostgreSQL lane: ${total} URL-dependent PostgreSQL cases passed in 6 slices" >> "$GITHUB_STEP_SUMMARY"
           [[ "$total" -ge 20 ]] || { echo "::error::PostgreSQL execution evidence is insufficient: ${total} cases, expected at least 20"; exit 1; }
 
-      - name: Require every shard to pass
+      - name: Require the PostgreSQL lane checks to pass
+        if: always()
         env:
           GATE_RESULT: ${{ needs.gate.result }}
           RUN_LANE: ${{ needs.gate.outputs.run }}
           SHARD_RESULT: ${{ needs.test-postgres-shard.result }}
+          DISTDIR_RESULT: ${{ needs.verify-console-distdir.result }}
         run: |
           set -euo pipefail
           if [[ "$GATE_RESULT" != success ]]; then
@@ -276,6 +313,8 @@ jobs:
           fi
           if [[ "$RUN_LANE" != true ]]; then
             [[ "$SHARD_RESULT" == skipped ]] || { echo "::error::unexpected shard result: $SHARD_RESULT"; exit 1; }
+            [[ "$DISTDIR_RESULT" == skipped ]] || { echo "::error::unexpected Console proof result: $DISTDIR_RESULT"; exit 1; }
             exit 0
           fi
           [[ "$SHARD_RESULT" == success ]] || { echo "::error::one or more shards reported $SHARD_RESULT"; exit 1; }
+          [[ "$DISTDIR_RESULT" == success ]] || { echo "::error::custom Console distDir proof reported $DISTDIR_RESULT"; exit 1; }

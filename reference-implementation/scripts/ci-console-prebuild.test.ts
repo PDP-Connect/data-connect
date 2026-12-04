@@ -273,24 +273,31 @@ test("the mutation job builds the console before Stryker's dry run", async () =>
   assert.ok(buildIndex < strykerIndex, "the console build must come before stryker");
 });
 
-test("PostgreSQL shard 0 publishes the retained console build for the People browser run", async () => {
+test("PostgreSQL shard 0 publishes the retained console build and the parallel proof gates the lane", async () => {
   const workflow = await readFile(POSTGRES_WORKFLOW_PATH, "utf8");
   const shard = workflowJob(workflow, "test-postgres-shard");
   const build = workflowStep(shard, "Build console for dependent tests");
-  const proof = workflowStep(shard, "Verify custom Console distDir at runtime");
-  const failureEvidence = workflowStep(shard, "Upload custom Console distDir failure evidence");
+  const proofJob = workflowJob(workflow, "verify-console-distdir");
+  const baselineBuild = workflowStep(proofJob, "Build default Console output for comparison");
+  const proof = workflowStep(proofJob, "Verify custom Console distDir at runtime");
+  const failureEvidence = workflowStep(proofJob, "Upload custom Console distDir failure evidence");
   const testIndex = shard.indexOf("- name: Test reference implementation (postgres)");
   const publish = workflowStep(shard, "Publish retained console build for People browser run");
   const buildIndex = shard.indexOf(build);
-  const proofIndex = shard.indexOf(proof);
   const publishIndex = shard.indexOf(publish);
 
   assert.match(build, /id: build-console/);
-  assert.match(proof, /if: matrix\.shard == 0/);
+  assert.match(shard, /needs: \[gate\]/);
+  assert.match(proofJob, /needs: \[gate\]/);
+  assert.match(proofJob, /if: needs\.gate\.outputs\.run == 'true'/);
+  assert.match(baselineBuild, /run: npm --prefix apps\/console run build/);
   assert.match(proof, /PDPP_TEST_NEXT_DIST_DIR: \.next-test-ci-\$\{\{ github\.run_id \}\}/);
   assert.match(proof, /run: node scripts\/console-custom-distdir-proof\.mjs/);
-  assert.match(failureEvidence, /if: failure\(\) && matrix\.shard == 0/);
+  assert.match(failureEvidence, /if: failure\(\)/);
   assert.match(failureEvidence, /name: reference-console-distdir-proof-\$\{\{ github\.run_id \}\}/);
+  assert.ok(proofJob.indexOf(baselineBuild) < proofJob.indexOf(proof));
+  assert.ok(!shard.includes("Verify custom Console distDir at runtime"));
+  assert.ok(!shard.includes("Upload custom Console distDir failure evidence"));
   assert.match(publish, /if: matrix\.shard == 0 && steps\.build-console\.outcome == 'success'/);
   assert.match(publish, /uses: actions\/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7\.0\.2/);
   assert.match(publish, /name: reference-console-next-\$\{\{ github\.run_id \}\}/);
@@ -299,10 +306,23 @@ test("PostgreSQL shard 0 publishes the retained console build for the People bro
   assert.match(publish, /include-hidden-files: true/);
   assert.match(publish, /if-no-files-found: error/);
   assert.match(publish, /retention-days: 3/);
-  assert.ok(buildIndex < proofIndex, "runtime proof follows the default console build");
-  assert.ok(proofIndex < publishIndex, "runtime proof leaves the default console build intact before upload");
+  assert.ok(buildIndex < publishIndex, "upload follows the selected shard's successful console build");
   assert.ok(publishIndex < testIndex, "upload preserves the console build before tests can modify it");
   assert.equal((workflow.match(/name: reference-console-next-/g) ?? []).length, 1);
+
+  const aggregate = workflowJob(workflow, "test-postgres");
+  assert.match(aggregate, /needs: \[gate, test-postgres-shard, verify-console-distdir\]/);
+  const laneGate = workflowStep(aggregate, "Require the PostgreSQL lane checks to pass");
+  assert.match(laneGate, /if: always\(\)/);
+  assert.match(laneGate, /DISTDIR_RESULT: \$\{\{ needs\.verify-console-distdir\.result \}\}/);
+  assert.match(laneGate, /DISTDIR_RESULT.*== success/);
+  assert.match(laneGate, /DISTDIR_RESULT.*== skipped/);
+
+  const proofSource = await readFile(join(REPO_ROOT, "scripts/console-custom-distdir-proof.mjs"), "utf8");
+  assert.match(proofSource, /const consoleServer = launch\(/);
+  assert.match(proofSource, /observeChild\(consoleServer\)/);
+  assert.match(proofSource, /const harnessExitCode = await runOwnedHarness\(/);
+  assert.match(proofSource, /assert\.equal\(harnessExitCode, 0/);
 
   const defaultWorkflow = await readFile(WORKFLOW_PATH, "utf8");
   assert.doesNotMatch(defaultWorkflow, /reference-console-next-/);
