@@ -573,13 +573,13 @@ if (filesFromIndex !== -1) {
   const requested = (await readFile(path, "utf8")).split(/\r?\n/).filter(Boolean);
   testFiles = await validateFilesFrom(requested, await discoverTestFiles(repoRoot, testDir));
 }
-const fullPostgresMatrixValue = process.env.PDPP_TEST_POSTGRES_FULL_MATRIX;
+// This flag can reach nested memory-profile runners from PostgreSQL CI tests.
+// It controls file selection only for PostgreSQL, so ignore it in memory runs.
+const fullPostgresMatrixValue =
+  selectedProfile === "postgres" ? process.env.PDPP_TEST_POSTGRES_FULL_MATRIX : undefined;
 const fullPostgresMatrix = fullPostgresMatrixValue === "1";
 if (fullPostgresMatrixValue !== undefined && !["0", "1"].includes(fullPostgresMatrixValue)) {
   throw new Error("PDPP_TEST_POSTGRES_FULL_MATRIX must be 0 or 1");
-}
-if (fullPostgresMatrix && selectedProfile !== "postgres") {
-  throw new Error("PDPP_TEST_POSTGRES_FULL_MATRIX requires the postgres profile");
 }
 let selectionMode = "all";
 let skippedBackendIndependent: { file: string; reason: string }[] = [];
