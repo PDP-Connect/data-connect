@@ -194,11 +194,6 @@ export function unknownSyncStop(_name: string): string {
 /** For a stop where the data source gave a reason DataConnect has no words for. The reason itself is shown in the folded details. */
 export const UNRECOGNISED_REASON_STOP = "The last sync stopped. DataConnect doesn’t recognise the reason this data source gave.";
 
-/** True for either sentence a stop with no recognised cause is shown with. */
-export function isUnexplainedStop(text: string): boolean {
-  return text === unknownSyncStop("") || text === UNRECOGNISED_REASON_STOP;
-}
-
 /** The `recovery_hint` actions a connector's error (or the gaps passed as its error) declares, from the closed vocabulary: a bare string or `{ action }`. */
 function recoveryActionsOf(value: unknown, depth = 0): string[] {
   if (depth > 4 || !value || typeof value !== "object") return [];
@@ -295,6 +290,11 @@ export function resolveSyncCause(evidence: SyncCauseEvidence, name: string, { vi
   return gaveReason
     ? { sentence: UNRECOGNISED_REASON_STOP, action: "Try again", known: false, needsPerson: false, unrecognised: true, ...(reasonGiven ? { reasonGiven } : {}) }
     : { sentence: unknownSyncStop(name), action: "Try again", known: false, needsPerson: false };
+}
+
+/** True for the entry a stop with no recognised cause is worded with. A fact about the stop, not about its words. */
+export function isUnknownStop(stop: WordedStop): boolean {
+  return stop === STOPS.unknown || stop === STOPS.unrecognised;
 }
 
 export function copiedRecords(count: number): string {
