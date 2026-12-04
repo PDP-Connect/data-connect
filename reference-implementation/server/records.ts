@@ -85,6 +85,7 @@ import {
 import { markConnectorSummaryEvidenceDirty } from "./connector-summary-read-model.ts";
 import { applyDatasetSummaryRecordDelta, markDatasetSummaryProjectionStale } from "./dataset-summary-read-model.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
+import { type PersonScope, requirePersonScope } from "./person-scope.ts";
 import { validateReadQueryKeys } from "./read-query-params.ts";
 import {
   postgresDeleteAllRecords,
@@ -637,7 +638,8 @@ interface ReadRequestBindingsArgs {
   grant: ReadGrant | null;
   nativeProviderStorage?: boolean;
   ownerRead?: boolean;
-  ownerSubjectId?: string;
+  /** The person whose connections an owner read may span (server/person-scope.ts). */
+  person: PersonScope;
   requestParams: RequestParams;
   storageBinding?: StorageBinding | null;
   streamName: string | null;
@@ -8878,7 +8880,7 @@ export async function getStreamDetailAcrossBindings(
  * constraint preserves cross-connection (fan-in) semantics.
  */
 export async function resolveReadRequestBindings({
-  ownerSubjectId,
+  person,
   storageBinding,
   grant,
   requestParams,
@@ -8895,6 +8897,7 @@ export async function resolveReadRequestBindings({
   // getConnectorManifestRow, which already accepts the URL alias at the
   // boundary and resolves canonically. See canonicalize-connector-keys
   // Decision 1: storage bindings and grants key by connector_key.
+  const { personId: ownerSubjectId } = requirePersonScope(person);
   const rawConnectorId = storageBinding?.connector_id || null;
   const connectorId = rawConnectorId ? (canonicalConnectorKey(rawConnectorId) ?? rawConnectorId) : null;
   if (nativeProviderStorage && connectorId) {
@@ -8930,7 +8933,7 @@ export async function resolveReadRequestBindings({
   const connectorInstanceIdHint = storageBinding?.connector_instance_id || null;
   const streamGrant = streamName ? (grant?.streams?.find((s) => s.name === streamName) ?? null) : null;
   const authorizedInstanceIds = ownerRead
-    ? (await listActiveBindingsForGrant({ connectorId, ownerSubjectId: ownerSubjectId ?? null })).map(
+    ? (await listActiveBindingsForGrant({ connectorId, ownerSubjectId })).map(
         (binding) => binding.connectorInstanceId
       )
     : streamName
