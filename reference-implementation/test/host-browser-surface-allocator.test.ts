@@ -827,7 +827,10 @@ test("stopping an unanswered start releases its run, so the host drops the brows
 		allocator,
 		leaseId: acquired.lease.lease_id,
 	});
-	assert.equal(retried.lease.status, "surface_failed");
+	// The host answers a released run with `surface_start_failed`, which it also answers after a browser it
+	// could not terminate (src-tauri browser_surface_host.rs), so the allocator cannot read it as "nothing
+	// was created": the retry waits, and it never leases.
+	assert.equal(retried.lease.status, "starting_surface");
 	assert.equal(host.heldRunIds.size, 0);
 	assert.deepEqual(host.startedRunIds, ["run-abandoned"]);
 });
@@ -1254,7 +1257,7 @@ test("an answer cut off after the host accepted the lease leaves the surface sta
 	assert.equal(host.calls.filter((call) => call.method === "POST").length, 2);
 });
 
-test("cancelling after an answer was cut off releases the run, and a late retry of it is refused", async () => {
+test("cancelling after an answer was cut off releases the run, and a late retry of it leases nothing", async () => {
 	const host = createCutOffAnswerHost({ cutOffReads: 1 });
 	const allocator = hostAllocator(host.fetchImpl);
 	allocator.bindRunToSurface({ runId: "run-cut-off-cancel", surfaceId: "surface_1" });
@@ -1266,7 +1269,7 @@ test("cancelling after an answer was cut off releases the run, and a late retry 
 	assert.equal(stopped?.health, "stopping");
 	assert.equal(host.liveHostSurfaceIdsByRunId.size, 0, "the host's lease for the run is released");
 	allocator.bindRunToSurface({ runId: "run-cut-off-cancel", surfaceId: "surface_1" });
-	await assert.rejects(allocator.ensureSurface(CHASE_SURFACE_REQUEST), /returned HTTP 500/);
+	assert.equal((await allocator.ensureSurface(CHASE_SURFACE_REQUEST)).health, "starting");
 	assert.equal(host.liveHostSurfaceIdsByRunId.size, 0, "a released run is never leased again");
 });
 
@@ -1339,6 +1342,16 @@ for (const [label, errorAnswer] of [
 	[
 		"a 503 with an unrecognised error code",
 		{ json: async () => ({ error: "upstream_unavailable" }), status: 503 },
+	],
+	[
+		"a surface_start_failed answer from a host whose browser could not be terminated",
+		{
+			json: async () => ({
+				error: "surface_start_failed",
+				message: "Timed out waiting for host browser CDP endpoint; termination failed",
+			}),
+			status: 500,
+		},
 	],
 	[
 		"an error whose body read is cut",

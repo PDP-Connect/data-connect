@@ -687,10 +687,11 @@ test("a host start that fails after an unanswered lease POST is released by its 
       });
     }
     if (method === "POST") {
+      // The host's own refusal: the first start still holds this connection's profile.
       return {
-        json: async () => ({ error: "surface_start_failed", message: "Browser exited before DevTools was ready" }),
+        json: async () => ({ error: "browser_profile_in_use" }),
         ok: false,
-        status: 500,
+        status: 409,
       } as Response;
     }
     return { json: async () => ({}), ok: true, status: 204 } as Response;
