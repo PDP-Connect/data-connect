@@ -1181,3 +1181,32 @@ test("no resolver, verdict and newest-succeeded combination ever shows a stop li
     assert.doesNotMatch(text, STOP_WORDS, `${resolver} / ${label} / ${status}`);
   }
 });
+
+// A finished sync with a gap that names a whole-run cause (a timeout) says what was not copied, never that a sync stopped.
+// The same gap on a sync that did fail still says it stopped. Invented ids.
+const timeoutGap = { kind: "skip_result", stream: "friends", reason: "run_timed_out", message: "run_timed_out" };
+
+function timeoutGapSource(status: string): RefConnectorSummary {
+  return source({
+    connector_display_name: "Steam",
+    collection_report: [reportEntry("friends", "retryable_gap")],
+    last_run: succeededRun({ status, known_gaps: [timeoutGap] }),
+    last_successful_run: succeededRun(),
+    owner_state: { ...healthyState, resolver: "system_degraded" },
+    rendered_verdict: verdict("Missing data"),
+  });
+}
+
+test("a finished sync with a known timeout gap says what was not copied and names no stop", () => {
+  for (const status of ["succeeded", "succeeded_with_gaps"]) {
+    const answer = sourceAnswer(timeoutGapSource(status), { now: NOW });
+    assert.match(answer.sentence.text, /^Not copied: friends\./, status);
+    assert.doesNotMatch(answer.sentence.text, /stop|took too long|did not finish|know why/i, status);
+    assert.equal(answer.words, answer.sentence.text, status);
+  }
+});
+
+test("a failed sync with the same timeout gap still says it stopped", () => {
+  const answer = sourceAnswer(timeoutGapSource("failed"), { now: NOW });
+  assert.match(answer.sentence.text, /stopped/);
+});
