@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -24,9 +24,8 @@ function grepPathsWithEventTriggerSetting(
 	paths: string[],
 	{
 		cwd,
-		noIndex = false,
 		includeUntracked = false,
-	}: { cwd: string; noIndex?: boolean; includeUntracked?: boolean },
+	}: { cwd: string; includeUntracked?: boolean },
 ): string[] {
 	try {
 		const output = execFileSync(
@@ -36,7 +35,6 @@ function grepPathsWithEventTriggerSetting(
 				"-l",
 				"-I",
 				"-i",
-				...(noIndex ? ["--no-index"] : []),
 				...(includeUntracked ? ["--untracked", "--exclude-standard"] : []),
 				"-e",
 				eventTriggerSetting,
@@ -78,22 +76,35 @@ test("the repository forbids disabling PostgreSQL event triggers outside the boo
 	);
 });
 
-test("the repository guard detects a new reference outside the startup probe", () => {
+test("the repository scan reports untracked uses outside the bootstrap allowlist", () => {
 	const directory = mkdtempSync(join(tmpdir(), "pdpp-event-trigger-guard-"));
-	const unexpectedPath = "unexpected-schema-test.test.ts";
-	const filePath = join(directory, unexpectedPath);
-	const sampleSetting = ["event", "triggers"].join("_");
-	assert.equal(eventTriggerSetting, sampleSetting);
+	const allowedPath =
+		"reference-implementation/scripts/postgres-test-template.ts";
+	const unexpectedPath =
+		"reference-implementation/test/unexpected-schema-test.test.ts";
+	const allowedFilePath = join(directory, allowedPath);
+	const unexpectedFilePath = join(directory, unexpectedPath);
 	try {
+		execFileSync("git", ["init", "--quiet", "--initial-branch=main"], {
+			cwd: directory,
+		});
+		mkdirSync(join(directory, "reference-implementation/scripts"), {
+			recursive: true,
+		});
+		mkdirSync(join(directory, "reference-implementation/test"), {
+			recursive: true,
+		});
+		writeFileSync(allowedFilePath, `const setting = "${eventTriggerSetting}";`);
 		writeFileSync(
-			filePath,
-			`await client.query("SET ${sampleSetting} = off");`,
+			unexpectedFilePath,
+			`await client.query("SET ${eventTriggerSetting} = off");`,
 		);
+		execFileSync("git", ["add", allowedPath], { cwd: directory });
 		assert.deepEqual(
 			findForbiddenEventTriggerReferences(
-				grepPathsWithEventTriggerSetting([unexpectedPath], {
+				grepPathsWithEventTriggerSetting(["."], {
 					cwd: directory,
-					noIndex: true,
+					includeUntracked: true,
 				}),
 			),
 			[unexpectedPath],
