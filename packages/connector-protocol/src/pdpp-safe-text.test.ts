@@ -14,8 +14,8 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-
-import { nullablePdppSafeText, type PdppSafeText, pdppSafeText } from "./pdpp-safe-text.ts";
+import type { PdppSafeText } from "./pdpp-safe-text.ts";
+import { nullablePdppSafeText, pdppSafeText } from "./pdpp-safe-text.ts";
 
 test("pdppSafeText accepts ordinary printable text", () => {
   const result = pdppSafeText.safeParse("Hello, world!");
@@ -46,7 +46,7 @@ test("pdppSafeText rejects U+0000", () => {
   if (!result.success) {
     const [issue] = result.error.issues;
     assert.ok(issue);
-    assert.match(issue.message, /PDPP-safe Unicode text/);
+    assert.match(issue.message, /PDPP-safe Unicode text/u);
   }
 });
 
@@ -142,7 +142,7 @@ test("error message references blobs table for caller remediation", () => {
   if (!result.success) {
     const [issue] = result.error.issues;
     assert.ok(issue);
-    assert.match(issue.message, /blobs table/);
+    assert.match(issue.message, /blobs table/u);
   }
 });
 
