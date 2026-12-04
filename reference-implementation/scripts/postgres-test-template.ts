@@ -33,6 +33,14 @@ import {
   computePostgresBootstrapSchemaVersion,
   initPostgresStorage,
 } from "../server/postgres-storage.ts";
+import {
+  POSTGRES_TEST_TEMPLATE_INITIAL_SCHEMA_GENERATION,
+  POSTGRES_TEST_TEMPLATE_MIGRATION_LEDGER_FUNCTION,
+  POSTGRES_TEST_TEMPLATE_MIGRATION_LEDGER_TRIGGER,
+  POSTGRES_TEST_TEMPLATE_SCHEMA_GENERATION_FUNCTION,
+  POSTGRES_TEST_TEMPLATE_SCHEMA_GENERATION_EVENT_TRIGGER,
+  POSTGRES_TEST_TEMPLATE_SCHEMA_GENERATION_TABLE,
+} from "../server/postgres-bootstrap-fingerprint.ts";
 import { assertTestDatabaseMarker, isDedicatedPostgresTestDatabaseName, provisionTestDatabase } from "../server/postgres-test-database-guard.ts";
 
 const { Client } = pg;
@@ -267,10 +275,142 @@ async function writeTemplateCloneState(
        VALUES (true, $1, $2)`,
       [schemaVersion, identityDigest]
     );
+    await installPostgresTestTemplateSchemaGenerationTracker(client);
     return { identityDigest, schemaVersion };
   } finally {
     await client.end().catch(() => undefined);
   }
+}
+
+/**
+ * Clones keep this test-only counter at zero until schema DDL or a migration
+ * receipt changes. Catalog identities in the row also make tracker changes
+ * fail closed, including ALTER EVENT TRIGGER commands and handler replacement,
+ * which could otherwise stop the event trigger from counting.
+ */
+async function installPostgresTestTemplateSchemaGenerationTracker(
+  client: InstanceType<typeof Client>,
+): Promise<void> {
+  await client.query(`
+    CREATE TABLE ${POSTGRES_TEST_TEMPLATE_SCHEMA_GENERATION_TABLE} (
+      singleton BOOLEAN PRIMARY KEY DEFAULT true CHECK (singleton),
+      generation BIGINT NOT NULL,
+      ddl_tracker_oid OID,
+      ddl_tracker_xmin TEXT,
+      ddl_function_oid OID,
+      ddl_function_xmin TEXT,
+      ledger_tracker_oid OID,
+      ledger_tracker_xmin TEXT,
+      ledger_function_oid OID,
+      ledger_function_xmin TEXT
+    )
+  `);
+  await client.query(
+    `INSERT INTO ${POSTGRES_TEST_TEMPLATE_SCHEMA_GENERATION_TABLE} (singleton, generation)
+     VALUES (true, $1)`,
+    [POSTGRES_TEST_TEMPLATE_INITIAL_SCHEMA_GENERATION],
+  );
+  await client.query(`
+    CREATE FUNCTION pdpp_test_guard.${POSTGRES_TEST_TEMPLATE_SCHEMA_GENERATION_FUNCTION}()
+    RETURNS event_trigger
+    LANGUAGE plpgsql
+    AS $function$
+    BEGIN
+      IF to_regclass('${POSTGRES_TEST_TEMPLATE_SCHEMA_GENERATION_TABLE}') IS NOT NULL THEN
+        UPDATE ${POSTGRES_TEST_TEMPLATE_SCHEMA_GENERATION_TABLE}
+           SET generation = generation + 1
+         WHERE singleton = true;
+      END IF;
+    END;
+    $function$
+  `);
+  await client.query(`
+    CREATE EVENT TRIGGER ${POSTGRES_TEST_TEMPLATE_SCHEMA_GENERATION_EVENT_TRIGGER}
+      ON ddl_command_end
+      EXECUTE FUNCTION pdpp_test_guard.${POSTGRES_TEST_TEMPLATE_SCHEMA_GENERATION_FUNCTION}()
+  `);
+  await client.query(`
+    CREATE FUNCTION pdpp_test_guard.${POSTGRES_TEST_TEMPLATE_MIGRATION_LEDGER_FUNCTION}()
+    RETURNS trigger
+    LANGUAGE plpgsql
+    AS $function$
+    BEGIN
+      IF to_regclass('${POSTGRES_TEST_TEMPLATE_SCHEMA_GENERATION_TABLE}') IS NOT NULL THEN
+        UPDATE ${POSTGRES_TEST_TEMPLATE_SCHEMA_GENERATION_TABLE}
+           SET generation = generation + 1
+         WHERE singleton = true;
+      END IF;
+      RETURN NULL;
+    END;
+    $function$
+  `);
+  await client.query(`
+    CREATE TRIGGER ${POSTGRES_TEST_TEMPLATE_MIGRATION_LEDGER_TRIGGER}
+      AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE
+      ON public.storage_migration_ledger
+      FOR EACH STATEMENT
+      EXECUTE FUNCTION pdpp_test_guard.${POSTGRES_TEST_TEMPLATE_MIGRATION_LEDGER_FUNCTION}()
+  `);
+  // A test can set session_replication_role=replica; keep receipt changes
+  // observable under that setting as well.
+  await client.query(
+    `ALTER TABLE public.storage_migration_ledger
+       ENABLE ALWAYS TRIGGER ${POSTGRES_TEST_TEMPLATE_MIGRATION_LEDGER_TRIGGER}`,
+  );
+  await client.query(
+    `UPDATE ${POSTGRES_TEST_TEMPLATE_SCHEMA_GENERATION_TABLE}
+        SET generation = $1,
+            ddl_tracker_oid = (
+              SELECT oid FROM pg_event_trigger WHERE evtname = $2
+            ),
+            ddl_tracker_xmin = (
+              SELECT xmin::text FROM pg_event_trigger WHERE evtname = $2
+            ),
+            ddl_function_oid = (
+              SELECT oid FROM pg_proc
+              WHERE pronamespace = to_regnamespace('pdpp_test_guard')
+                AND proname = $4
+                AND pronargs = 0
+            ),
+            ddl_function_xmin = (
+              SELECT xmin::text FROM pg_proc
+              WHERE pronamespace = to_regnamespace('pdpp_test_guard')
+                AND proname = $4
+                AND pronargs = 0
+            ),
+            ledger_tracker_oid = (
+              SELECT oid FROM pg_trigger
+              WHERE tgrelid = to_regclass('public.storage_migration_ledger')
+                AND tgname = $3
+                AND NOT tgisinternal
+            ),
+            ledger_tracker_xmin = (
+              SELECT xmin::text FROM pg_trigger
+              WHERE tgrelid = to_regclass('public.storage_migration_ledger')
+                AND tgname = $3
+                AND NOT tgisinternal
+            ),
+            ledger_function_oid = (
+              SELECT oid FROM pg_proc
+              WHERE pronamespace = to_regnamespace('pdpp_test_guard')
+                AND proname = $5
+                AND pronargs = 0
+            ),
+            ledger_function_xmin = (
+              SELECT xmin::text FROM pg_proc
+              WHERE pronamespace = to_regnamespace('pdpp_test_guard')
+                AND proname = $5
+                AND pronargs = 0
+            )
+      WHERE singleton = true`,
+    [
+      POSTGRES_TEST_TEMPLATE_INITIAL_SCHEMA_GENERATION,
+      POSTGRES_TEST_TEMPLATE_SCHEMA_GENERATION_EVENT_TRIGGER,
+      POSTGRES_TEST_TEMPLATE_MIGRATION_LEDGER_TRIGGER,
+      POSTGRES_TEST_TEMPLATE_SCHEMA_GENERATION_FUNCTION,
+      POSTGRES_TEST_TEMPLATE_MIGRATION_LEDGER_FUNCTION,
+    ],
+  );
 }
 
 /**

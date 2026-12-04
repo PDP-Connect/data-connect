@@ -352,7 +352,10 @@ async function allocateTestDb(
       );
       return testUrl.toString();
     },
-    provision: provisionTestDatabase,
+    // The verified template clone already carries the sentinel. Provision only
+    // cold databases; re-running CREATE IF NOT EXISTS on a clone would count as
+    // schema DDL for its startup-generation tracker.
+    ...(useTemplate ? {} : { provision: provisionTestDatabase }),
     destroy: async () => {
       const client = new pg.Client({ connectionString: adminUrl });
       try {

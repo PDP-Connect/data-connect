@@ -10,6 +10,18 @@ export interface PostgresCatalogQueryable {
 	) => Promise<{ rows: unknown[] }>;
 }
 
+export const POSTGRES_TEST_TEMPLATE_INITIAL_SCHEMA_GENERATION = "0";
+export const POSTGRES_TEST_TEMPLATE_SCHEMA_GENERATION_TABLE =
+	"pdpp_test_guard.pdpp_test_template_schema_generation";
+export const POSTGRES_TEST_TEMPLATE_SCHEMA_GENERATION_EVENT_TRIGGER =
+	"pdpp_test_template_schema_generation";
+export const POSTGRES_TEST_TEMPLATE_MIGRATION_LEDGER_TRIGGER =
+	"pdpp_test_template_migration_ledger";
+export const POSTGRES_TEST_TEMPLATE_SCHEMA_GENERATION_FUNCTION =
+	"bump_template_schema_generation_for_ddl";
+export const POSTGRES_TEST_TEMPLATE_MIGRATION_LEDGER_FUNCTION =
+	"bump_template_schema_generation_for_migration_ledger";
+
 const BOOTSTRAP_CATALOG_QUERY = `
 SELECT
   COALESCE((
@@ -123,6 +135,7 @@ SELECT
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE n.nspname = 'public'
       AND c.relname <> 'pdpp_test_template_clone_state'
+      AND t.tgname <> 'pdpp_test_template_migration_ledger'
       AND NOT t.tgisinternal
   ), '[]'::jsonb) AS triggers,
   COALESCE((
@@ -188,15 +201,96 @@ SELECT
   ), '[]'::jsonb) AS migrations
 `;
 
+// Keep this check to one small query per boot. Saved trigger and handler
+// OID/xmin values catch disable/re-enable or replacement. Commands that target
+// event triggers do not fire them, and a replaced handler could stop counting.
 const TEMPLATE_CLONE_STATE_QUERY = `
-SELECT schema_version, template_identity_digest
-FROM public.pdpp_test_template_clone_state
-WHERE singleton = true
+SELECT
+  state.schema_version,
+  state.template_identity_digest,
+  generation.generation::text AS schema_generation,
+  EXISTS (
+    SELECT 1
+    FROM pg_event_trigger
+    WHERE evtname = '${POSTGRES_TEST_TEMPLATE_SCHEMA_GENERATION_EVENT_TRIGGER}'
+      AND evtenabled = 'O'
+  ) AS schema_ddl_tracker_active,
+  generation.ddl_tracker_oid::text = (
+    SELECT oid::text
+    FROM pg_event_trigger
+    WHERE evtname = '${POSTGRES_TEST_TEMPLATE_SCHEMA_GENERATION_EVENT_TRIGGER}'
+  )
+    AND generation.ddl_tracker_xmin = (
+      SELECT xmin::text
+      FROM pg_event_trigger
+      WHERE evtname = '${POSTGRES_TEST_TEMPLATE_SCHEMA_GENERATION_EVENT_TRIGGER}'
+    ) AS schema_ddl_tracker_unchanged,
+  generation.ddl_function_oid::text = (
+    SELECT oid::text
+    FROM pg_proc
+    WHERE pronamespace = to_regnamespace('pdpp_test_guard')
+      AND proname = '${POSTGRES_TEST_TEMPLATE_SCHEMA_GENERATION_FUNCTION}'
+      AND pronargs = 0
+  )
+    AND generation.ddl_function_xmin = (
+      SELECT xmin::text
+      FROM pg_proc
+      WHERE pronamespace = to_regnamespace('pdpp_test_guard')
+        AND proname = '${POSTGRES_TEST_TEMPLATE_SCHEMA_GENERATION_FUNCTION}'
+        AND pronargs = 0
+    ) AS schema_ddl_function_unchanged,
+  EXISTS (
+    SELECT 1
+    FROM pg_trigger ledger_trigger
+    WHERE ledger_trigger.tgrelid = to_regclass('public.storage_migration_ledger')
+      AND ledger_trigger.tgname = '${POSTGRES_TEST_TEMPLATE_MIGRATION_LEDGER_TRIGGER}'
+      AND ledger_trigger.tgenabled = 'A'
+      AND NOT ledger_trigger.tgisinternal
+  ) AS migration_ledger_tracker_active,
+  generation.ledger_tracker_oid::text = (
+    SELECT oid::text
+    FROM pg_trigger
+    WHERE tgrelid = to_regclass('public.storage_migration_ledger')
+      AND tgname = '${POSTGRES_TEST_TEMPLATE_MIGRATION_LEDGER_TRIGGER}'
+      AND NOT tgisinternal
+  )
+    AND generation.ledger_tracker_xmin = (
+      SELECT xmin::text
+      FROM pg_trigger
+      WHERE tgrelid = to_regclass('public.storage_migration_ledger')
+        AND tgname = '${POSTGRES_TEST_TEMPLATE_MIGRATION_LEDGER_TRIGGER}'
+        AND NOT tgisinternal
+  ) AS migration_ledger_tracker_unchanged,
+  generation.ledger_function_oid::text = (
+    SELECT oid::text
+    FROM pg_proc
+    WHERE pronamespace = to_regnamespace('pdpp_test_guard')
+      AND proname = '${POSTGRES_TEST_TEMPLATE_MIGRATION_LEDGER_FUNCTION}'
+      AND pronargs = 0
+  )
+    AND generation.ledger_function_xmin = (
+      SELECT xmin::text
+      FROM pg_proc
+      WHERE pronamespace = to_regnamespace('pdpp_test_guard')
+        AND proname = '${POSTGRES_TEST_TEMPLATE_MIGRATION_LEDGER_FUNCTION}'
+        AND pronargs = 0
+    ) AS migration_ledger_function_unchanged
+FROM public.pdpp_test_template_clone_state state
+LEFT JOIN ${POSTGRES_TEST_TEMPLATE_SCHEMA_GENERATION_TABLE} generation
+  ON generation.singleton = true
+WHERE state.singleton = true
 `;
 
 export interface PostgresTemplateCloneState {
+	schema_ddl_tracker_active: boolean;
+	schema_ddl_tracker_unchanged: boolean;
+	schema_ddl_function_unchanged: boolean;
+	schema_generation: string | null;
 	schema_version: string;
 	template_identity_digest: string;
+	migration_ledger_tracker_active: boolean;
+	migration_ledger_tracker_unchanged: boolean;
+	migration_ledger_function_unchanged: boolean;
 }
 
 export interface PostgresBootstrapSchemaState {
@@ -232,26 +326,47 @@ export async function readPostgresBootstrapSchemaState(
 		);
 	}
 	const catalog = rows[0] as Record<string, unknown>;
-	let templateCloneState: PostgresTemplateCloneState | null = null;
-	try {
-		const state = await queryable.query(TEMPLATE_CLONE_STATE_QUERY);
-		const row = state.rows[0] as Record<string, unknown> | undefined;
-		if (
-			typeof row?.schema_version === "string" &&
-			typeof row.template_identity_digest === "string"
-		) {
-			templateCloneState = {
-				schema_version: row.schema_version,
-				template_identity_digest: row.template_identity_digest,
-			};
-		}
-	} catch (error) {
-		if ((error as { code?: unknown } | null)?.code !== "42P01") throw error;
-	}
+	const templateCloneState = await readPostgresTemplateCloneState(queryable);
 	const schemaVersion = createHash("sha256")
-		.update(JSON.stringify({ version: 4, catalog }))
+		.update(JSON.stringify({ version: 5, catalog }))
 		.digest("hex");
 	return { schemaVersion, templateCloneState };
+}
+
+export async function readPostgresTemplateCloneState(
+	queryable: PostgresCatalogQueryable,
+): Promise<PostgresTemplateCloneState | null> {
+	try {
+		const { rows } = await queryable.query(TEMPLATE_CLONE_STATE_QUERY);
+		const row = rows[0] as Record<string, unknown> | undefined;
+		if (
+			typeof row?.schema_version !== "string" ||
+			typeof row.template_identity_digest !== "string"
+		) {
+			return null;
+		}
+		return {
+			schema_ddl_tracker_active: row.schema_ddl_tracker_active === true,
+			schema_ddl_tracker_unchanged: row.schema_ddl_tracker_unchanged === true,
+			schema_ddl_function_unchanged: row.schema_ddl_function_unchanged === true,
+			schema_generation:
+				typeof row.schema_generation === "string"
+					? row.schema_generation
+					: null,
+			schema_version: row.schema_version,
+			template_identity_digest: row.template_identity_digest,
+			migration_ledger_tracker_active:
+				row.migration_ledger_tracker_active === true,
+			migration_ledger_tracker_unchanged:
+				row.migration_ledger_tracker_unchanged === true,
+			migration_ledger_function_unchanged:
+				row.migration_ledger_function_unchanged === true,
+		};
+	} catch (error) {
+		const code = (error as { code?: unknown } | null)?.code;
+		if (code === "42P01" || code === "42703" || code === "3F000") return null;
+		throw error;
+	}
 }
 
 export async function computePostgresBootstrapSchemaFingerprint(
