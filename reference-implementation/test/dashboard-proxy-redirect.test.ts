@@ -25,14 +25,13 @@
 
 import assert from "node:assert/strict";
 import { type ChildProcessByStdio, spawn } from "node:child_process";
-import { access } from "node:fs/promises";
 import http from "node:http";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 import type { Readable } from "node:stream";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
 import { registerEphemeralOrigin, unregisterEphemeralOrigin } from "../scripts/hermetic/guard.ts";
 import { startServer as startServerUntyped } from "../server/index.ts";
+import { requireConsoleBuild } from "./helpers/console-build.ts";
 
 /**
  * `server/index.js` (startServer) is untyped JS (allowJs, checkJs:false)
@@ -60,16 +59,8 @@ interface StartServerOptions {
 
 const startServer = startServerUntyped as unknown as (opts: StartServerOptions) => Promise<ClosableServer>;
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const REFERENCE_IMPL_DIR = join(__dirname, "..");
-const REPO_ROOT = join(REFERENCE_IMPL_DIR, "..");
-const CONSOLE_DIR = join(REPO_ROOT, "apps/console");
-const CONSOLE_BUILD_ID_PATH = join(CONSOLE_DIR, ".next/BUILD_ID");
-const CONSOLE_PRERENDER_MANIFEST_PATH = join(CONSOLE_DIR, ".next/prerender-manifest.json");
-const CONSOLE_STANDALONE_SERVER_PATH = join(CONSOLE_DIR, ".next/standalone/apps/console/server.js");
+const { standaloneServerPath: CONSOLE_STANDALONE_SERVER_PATH } = requireConsoleBuild();
 const OWNER_PASSWORD = "pdpp-owner-dev-password";
-
-let consoleBuildPromise: Promise<void> | undefined;
 
 async function closeServer(server: ClosableServer): Promise<void> {
   server.asServer.closeAllConnections();
@@ -97,97 +88,6 @@ async function closeServer(server: ClosableServer): Promise<void> {
     });
 
   await Promise.allSettled([closeWithTimeout(server.asServer), closeWithTimeout(server.rsServer)]);
-}
-
-function runCommand(
-  command: string,
-  args: readonly string[],
-  opts: { cwd?: string; env?: NodeJS.ProcessEnv } = {}
-): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, args, {
-      ...opts,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    let output = "";
-
-    child.stdout.on("data", (chunk) => {
-      output += chunk.toString();
-    });
-    child.stderr.on("data", (chunk) => {
-      output += chunk.toString();
-    });
-
-    child.on("error", reject);
-    child.on("exit", (code, signal) => {
-      if (code === 0) {
-        resolve(output);
-        return;
-      }
-      reject(
-        new Error(
-          `Command failed: ${command} ${args.join(" ")}\n` +
-            `exit=${code ?? "null"} signal=${signal ?? "none"}\n${output}`
-        )
-      );
-    });
-  });
-}
-
-async function ensureConsoleBuild() {
-  if (!consoleBuildPromise) {
-    consoleBuildPromise = (async () => {
-      try {
-        await assertCompleteConsoleBuild();
-        return;
-        // biome-ignore lint/suspicious/noEmptyBlockStatements: intentional no-op test double represents an optional side effect.
-      } catch {}
-
-      try {
-        // This repo's package manager is npm (root package.json declares
-        // "workspaces", not a pnpm-workspace.yaml), which already wires
-        // apps/console's @pdpp/brand /-brand-react/-operator-ui/
-        // pdpp-reference-implementation deps to reference-implementation/
-        // vendor/* via workspace symlinks in the root node_modules/. `pnpm
-        // --dir` ignores that entirely and tries (and fails) to fetch those
-        // private, never-published packages from the public npm registry.
-        await runCommand("npm", ["--prefix", "apps/console", "run", "build"], {
-          cwd: REPO_ROOT,
-          env: {
-            ...process.env,
-            NEXT_TELEMETRY_DISABLED: "1",
-          },
-        });
-      } catch (error) {
-        if (error instanceof Error && error.message.includes("Another next build process is already running")) {
-          await waitForExistingConsoleBuild();
-          return;
-        }
-        throw error;
-      }
-    })();
-  }
-  await consoleBuildPromise;
-}
-
-async function waitForExistingConsoleBuild(timeoutMs = 120_000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      // biome-ignore lint/performance/noAwaitInLoops: ordered setup is intentionally sequential because each iteration advances shared test state.
-      await assertCompleteConsoleBuild();
-      return;
-      // biome-ignore lint/suspicious/noEmptyBlockStatements: intentional no-op test double represents an optional side effect.
-    } catch {}
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  }
-  throw new Error("Timed out waiting for another next build process to finish");
-}
-
-async function assertCompleteConsoleBuild() {
-  await access(CONSOLE_BUILD_ID_PATH);
-  await access(CONSOLE_PRERENDER_MANIFEST_PATH);
-  await access(CONSOLE_STANDALONE_SERVER_PATH);
 }
 
 async function allocatePort(): Promise<number> {
@@ -350,7 +250,6 @@ async function stopChildProcess(child: ChildProcessByStdio<null, Readable, Reada
 }
 
 test("proxy redirects unauthenticated clean owner-console hits to /owner/login when owner-auth is enabled", async (t) => {
-  await ensureConsoleBuild();
   const webPort = await allocatePort();
   const webOrigin = `http://127.0.0.1:${webPort}`;
 

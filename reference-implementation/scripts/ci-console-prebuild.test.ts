@@ -2,12 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { discoverTestFiles } from "./run-tests-discovery.ts";
-import { readShardTimings, selectTestShard } from "./run-tests-shard.ts";
+import { readShardTimings, selectTestShard, shardSetupForProfile } from "./run-tests-shard.ts";
+import { predictShardSeconds } from "./update-shard-timings.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REFERENCE_IMPL_DIR = join(__dirname, "..");
@@ -15,6 +16,17 @@ const REPO_ROOT = join(REFERENCE_IMPL_DIR, "..");
 const WORKFLOW_PATH = join(REPO_ROOT, ".github/workflows/reference-implementation.yml");
 const POSTGRES_WORKFLOW_PATH = join(REPO_ROOT, ".github/workflows/reference-implementation-postgres.yml");
 const MUTATION_WORKFLOW_PATH = join(REPO_ROOT, ".github/workflows/mutation.yml");
+const CONSOLE_BUILD_HELPER = "test/helpers/console-build.ts";
+const CONSOLE_BUILD_SEGMENT = "." + "next";
+const CONSOLE_BUILD_HELPER_EXPORT = ["requireConsole", "Build"].join("");
+const CONSOLE_BUILD_PATH_MARKERS = [
+  `/${CONSOLE_BUILD_SEGMENT}/`,
+  `/${CONSOLE_BUILD_SEGMENT}"`,
+  `/${CONSOLE_BUILD_SEGMENT}'`,
+  `"${CONSOLE_BUILD_SEGMENT}"`,
+  `'${CONSOLE_BUILD_SEGMENT}'`,
+  `\`${CONSOLE_BUILD_SEGMENT}\``,
+];
 
 const CONSOLE_OUTPUT_READERS = [
   "test/composed-origin.test.ts",
@@ -63,7 +75,7 @@ function workflowJob(workflow: string, jobName: string): string {
 
   const jobStart = markerIndex + 1;
   const bodyStart = jobStart + marker.length - 1;
-  const followingJob = /^  [a-zA-Z0-9_-]+:\s*$/m.exec(workflow.slice(bodyStart));
+  const followingJob = /^ {2}[a-zA-Z0-9_-]+:\s*$/m.exec(workflow.slice(bodyStart));
   const jobEnd = followingJob ? bodyStart + followingJob.index : workflow.length;
   return workflow.slice(jobStart, jobEnd);
 }
@@ -78,35 +90,59 @@ function workflowStep(job: string, stepName: string): string {
   return job.slice(start, nextStep === -1 ? job.length : nextStep);
 }
 
-async function consoleOutputReaderFiles() {
-  const files = await discoverTestFiles(REFERENCE_IMPL_DIR, join(REFERENCE_IMPL_DIR, "test"));
-  const readers: string[] = [];
-  for (const file of files.filter((candidate) => candidate.startsWith("test/"))) {
-    const source = await readFile(join(REFERENCE_IMPL_DIR, file), "utf8");
-    if ([`".next/`, `'.next/`, "`.next/"].some((marker) => source.includes(marker))) {
-      readers.push(file);
+async function testSourceFiles(directory: string, root = directory): Promise<string[]> {
+  const files: string[] = [];
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    const path = join(directory, entry.name);
+    if (entry.isDirectory()) {
+      files.push(...(await testSourceFiles(path, root)));
+    } else if (/\.(?:[cm]?[jt]sx?)$/.test(entry.name)) {
+      files.push(path.slice(root.length + 1));
     }
   }
-  return readers.sort();
+  return files.sort();
 }
 
-test("console output readers are explicit and match the existing shard timings", async () => {
-  assert.deepEqual(
-    await consoleOutputReaderFiles(),
-    CONSOLE_OUTPUT_READERS,
-    "add every reference test that reads apps/console/.next to the scoped build contract"
+test("console build paths have one helper and every reader uses it", async () => {
+  const directory = join(REFERENCE_IMPL_DIR, "test");
+  const sourcePaths = await testSourceFiles(directory, REFERENCE_IMPL_DIR);
+  const sources = new Map(
+    await Promise.all(
+      sourcePaths.map(async (file) => [file, await readFile(join(REFERENCE_IMPL_DIR, file), "utf8")] as const)
+    )
   );
+  const buildPathReferences = [...sources]
+    .filter(([, source]) => CONSOLE_BUILD_PATH_MARKERS.some((marker) => source.includes(marker)))
+    .map(([file]) => file);
+  assert.deepEqual(buildPathReferences, [CONSOLE_BUILD_HELPER]);
+  const helperUsers = [...sources]
+    .filter(([file, source]) => file !== CONSOLE_BUILD_HELPER && source.includes(CONSOLE_BUILD_HELPER_EXPORT))
+    .map(([file]) => file);
+  assert.deepEqual(helperUsers, CONSOLE_OUTPUT_READERS);
+  const helper = sources.get(CONSOLE_BUILD_HELPER) ?? "";
+  assert.match(helper, /Console build output is missing/);
+  assert.match(helper, /schedule this test in a shard that builds apps\/console/);
 
-  const files = await discoverTestFiles(REFERENCE_IMPL_DIR, join(REFERENCE_IMPL_DIR, "test"));
+  const testFiles = await discoverTestFiles(REFERENCE_IMPL_DIR, join(REFERENCE_IMPL_DIR, "test"));
   for (const lane of REFERENCE_LANES) {
     const timings = readShardTimings(lane.profile);
+    const setup = shardSetupForProfile(lane.profile, lane.shardCount);
     const selected = Array.from({ length: lane.shardCount }, (_, index) =>
-      selectTestShard(files, index, lane.shardCount, timings)
+      selectTestShard(testFiles, index, lane.shardCount, timings, setup)
     );
     const assignedShards = selected.flatMap((shardFiles, index) =>
       shardFiles.some((file) => CONSOLE_OUTPUT_READERS.includes(file)) ? [index] : []
     );
     assert.deepEqual(assignedShards, lane.consoleShards, `${lane.profile} console reader shard assignment changed`);
+
+    const baselineLoads = predictShardSeconds(timings, lane.shardCount, 4).map(
+      (seconds, index) => seconds + (setup.secondsByShard[index] ?? 0)
+    );
+    const adjustedLoads = predictShardSeconds(timings, lane.shardCount, 4, setup);
+    assert.ok(
+      Math.max(...adjustedLoads) < Math.max(...baselineLoads),
+      `${lane.profile} setup-aware assignment must lower the predicted slowest shard`
+    );
   }
 });
 
@@ -152,12 +188,17 @@ test("typecheck runs beside default shards and remains required by the aggregate
   const shard = workflowJob(workflow, "test-reference-shard");
   const typecheck = workflowJob(workflow, "typecheck-reference");
   const gate = workflowJob(workflow, "gate");
-  const shardNeeds = shard.match(/^    needs:.*$/m)?.[0] ?? "";
+  const shardNeeds = shard.match(/^ {4}needs:.*$/m)?.[0] ?? "";
 
   assert.equal(shardNeeds, "    needs: [classify]");
   assert.ok(typecheck.includes("- name: Typecheck reference implementation"));
   assert.ok(gate.includes("typecheck-reference"), "the aggregate gate must depend on typecheck");
-  assert.ok(gate.includes('"typecheck-reference:${{ needs.typecheck-reference.result }}"'));
+  assert.ok(gate.includes('TYPECHECK_RESULT="${{ needs.typecheck-reference.result }}"'));
+  assert.ok(gate.includes('if [[ "${TYPECHECK_RESULT}" == "skipped" ]]'));
+  assert.ok(
+    gate.includes('if [[ "${REFERENCE_IMPACTING}" != "false" && "${HAS_CONTENT}" != "false" ]]'),
+    "typecheck may be skipped only when the classifier skips the whole lane"
+  );
   assert.ok(!typecheck.includes("actions/upload-artifact@"), "typecheck must not export build outputs to shards");
   assert.ok(!shard.includes("actions/download-artifact@"), "shards must not consume typecheck artifacts");
 

@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { type ChildProcessByStdio, spawn } from "node:child_process";
-import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -20,6 +20,7 @@ import {
   makeDefaultAccountConnectorInstanceId,
 } from "../server/stores/connector-instance-store.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
+import { requireConsoleBuild } from "./helpers/console-build.ts";
 
 const TOP_REGEX_0 = /<input type="hidden" name="_csrf" value="([^"]+)"\s*\/>/;
 const TOP_REGEX_1 = /Longview/;
@@ -73,11 +74,7 @@ const ingestRecord = ingestRecordUntyped as unknown as (
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REFERENCE_IMPL_DIR = join(__dirname, "..");
-const REPO_ROOT = join(REFERENCE_IMPL_DIR, "..");
-const CONSOLE_DIR = join(REPO_ROOT, "apps/console");
-const CONSOLE_BUILD_ID_PATH = join(CONSOLE_DIR, ".next/BUILD_ID");
-const CONSOLE_PRERENDER_MANIFEST_PATH = join(CONSOLE_DIR, ".next/prerender-manifest.json");
-const CONSOLE_STANDALONE_SERVER_PATH = join(CONSOLE_DIR, ".next/standalone/apps/console/server.js");
+const { standaloneServerPath: CONSOLE_STANDALONE_SERVER_PATH } = requireConsoleBuild();
 const OWNER_PASSWORD = "pdpp-owner-dev-password";
 const SPOTIFY_CONNECTOR_ID = "https://registry.pdpp.dev/connectors/spotify";
 const spotifyConnectorKeyLookup = canonicalConnectorKey(SPOTIFY_CONNECTOR_ID);
@@ -92,8 +89,6 @@ const COMPOSED_EXPLORE_RECORD_ID = "artist_owner/top#1";
 const HREF_ATTRIBUTE_PATTERN = /href="([^"]+)"/g;
 const WORK_RECORD_NAME_RE = /Nils Frahm \(work\)/;
 const PERSONAL_RECORD_NAME_RE = /Nils Frahm \(personal\)/;
-
-let consoleBuildPromise: Promise<void> | null = null;
 
 async function closeServer(server: ClosableServer) {
   server.asServer.closeAllConnections?.();
@@ -121,74 +116,6 @@ async function closeServer(server: ClosableServer) {
     });
 
   await Promise.allSettled([closeWithTimeout(server.asServer), closeWithTimeout(server.rsServer)]);
-}
-
-function runCommand(command: string, args: string[], opts: Record<string, unknown> = {}) {
-  return new Promise<string>((resolve, reject) => {
-    const child = spawn(command, args, {
-      ...opts,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    let output = "";
-
-    child.stdout.on("data", (chunk) => {
-      output += chunk.toString();
-    });
-    child.stderr.on("data", (chunk) => {
-      output += chunk.toString();
-    });
-
-    child.on("error", reject);
-    child.on("exit", (code, signal) => {
-      if (code === 0) {
-        resolve(output);
-        return;
-      }
-      reject(
-        new Error(
-          `Command failed: ${command} ${args.join(" ")}\n` +
-            `exit=${code ?? "null"} signal=${signal ?? "none"}\n${output}`
-        )
-      );
-    });
-  });
-}
-
-async function ensureConsoleBuild() {
-  if (!consoleBuildPromise) {
-    consoleBuildPromise = (async () => {
-      try {
-        await assertCompleteConsoleBuild();
-        return;
-      } catch {
-        // Build artifacts are absent or incomplete; build them below.
-      }
-
-      try {
-        // This repo's package manager is npm (root package.json declares
-        // "workspaces", not a pnpm-workspace.yaml), which already wires
-        // apps/console's @pdpp/brand /-brand-react/-operator-ui/
-        // pdpp-reference-implementation deps to reference-implementation/
-        // vendor/* via workspace symlinks in the root node_modules/. `pnpm
-        // --dir` ignores that entirely and tries (and fails) to fetch those
-        // private, never-published packages from the public npm registry.
-        await runCommand("npm", ["--prefix", "apps/console", "run", "build"], {
-          cwd: REPO_ROOT,
-          env: {
-            ...process.env,
-            NEXT_TELEMETRY_DISABLED: "1",
-          },
-        });
-      } catch (error) {
-        if (error instanceof Error && error.message.includes("Another next build process is already running")) {
-          await waitForExistingConsoleBuild();
-          return;
-        }
-        throw error;
-      }
-    })();
-  }
-  await consoleBuildPromise;
 }
 
 async function materializeDefaultSpotifyConnection() {
@@ -233,27 +160,6 @@ function emittedHrefsForPath(html: string, origin: string, expectedPath: string)
         return false;
       }
     });
-}
-
-async function waitForExistingConsoleBuild(timeoutMs = 120_000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      // biome-ignore lint/performance/noAwaitInLoops: polling must observe one filesystem state at a time.
-      await assertCompleteConsoleBuild();
-      return;
-    } catch {
-      // Keep polling until the other build completes or the deadline expires.
-    }
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  }
-  throw new Error("Timed out waiting for another next build process to finish");
-}
-
-async function assertCompleteConsoleBuild() {
-  await access(CONSOLE_BUILD_ID_PATH);
-  await access(CONSOLE_PRERENDER_MANIFEST_PATH);
-  await access(CONSOLE_STANDALONE_SERVER_PATH);
 }
 
 async function allocatePort() {
@@ -637,7 +543,6 @@ interface ApprovedGrantBody {
 }
 
 test("composed browser origin carries metadata, owner session, console, device flow, and consent end to end", async () => {
-  await ensureConsoleBuild();
   const webPort = await allocatePort();
   const webOrigin = `http://127.0.0.1:${webPort}`;
   const spotifyManifest = JSON.parse(

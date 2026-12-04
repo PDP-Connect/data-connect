@@ -226,7 +226,7 @@ jobs:
         run: rm -rf apps/console/.next
 
       # Only shards 0 and 3 contain tests that start the console's standalone
-      # server. Their assignment is checked against the runner's timing data.
+      # server. Their assignment is checked against test timings and setup cost.
       - name: Build console for dependent tests
         if: matrix.shard == 0 || matrix.shard == 3
         env:
@@ -369,8 +369,20 @@ jobs:
           set -euo pipefail
 
           fail=0
+          TYPECHECK_RESULT="${{ needs.typecheck-reference.result }}"
+          REFERENCE_IMPACTING="${{ needs.classify.outputs.reference_impacting }}"
+          HAS_CONTENT="${{ needs.classify.outputs.has_content }}"
+          if [[ "${TYPECHECK_RESULT}" == "skipped" ]]; then
+            if [[ "${REFERENCE_IMPACTING}" != "false" && "${HAS_CONTENT}" != "false" ]]; then
+              echo "::error::typecheck-reference was skipped although the classifier selected the lane"
+              fail=1
+            fi
+          elif [[ "${TYPECHECK_RESULT}" != "success" ]]; then
+            echo "::error::typecheck-reference reported ${TYPECHECK_RESULT}"
+            fail=1
+          fi
+
           for job_result in \
-            "typecheck-reference:${{ needs.typecheck-reference.result }}" \
             "test-reference-implementation:${{ needs.test-reference-implementation.result }}" \
             "check-vendor-freshness:${{ needs.check-vendor-freshness.result }}" \
             "check-patchright-version:${{ needs.check-patchright-version.result }}"

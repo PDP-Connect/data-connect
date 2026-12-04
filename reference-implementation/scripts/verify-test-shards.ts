@@ -5,7 +5,12 @@ import { readFile, readdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { discoverSelectedTestFiles } from "./run-tests-discovery.ts";
-import { readShardTimings, selectTestShard, type ShardTimings } from "./run-tests-shard.ts";
+import {
+  readShardTimings,
+  selectTestShard,
+  shardSetupForProfile,
+  type ShardTimings,
+} from "./run-tests-shard.ts";
 import { compareStrings } from "./test-accounting/inventory.ts";
 import {
   assertNamedSkipMappingsFullyConsumed,
@@ -44,7 +49,13 @@ export function verifyShardReceipts(
     }
     seen.add(receipt.index);
     // A receipt lists its files in sorted order; the shard's run order is longest first.
-    const expectedFiles = selectTestShard(fullFiles, receipt.index, expectedCount, timings).sort(compareStrings);
+    const expectedFiles = selectTestShard(
+      fullFiles,
+      receipt.index,
+      expectedCount,
+      timings,
+      shardSetupForProfile("memory-default", expectedCount)
+    ).sort(compareStrings);
     if (JSON.stringify(receipt.files) !== JSON.stringify(expectedFiles)) {
       throw new Error(`shard ${receipt.index} file selection differs from the full suite`);
     }
