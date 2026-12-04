@@ -5,12 +5,8 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
 import { inspect } from "node:util";
-import {
-  BlobCaptureError,
-  type CaptureBlobArtifactInput,
-  captureBlobArtifact,
-  isBlobUploadPayload,
-} from "./local-device-blob-capture.ts";
+import type { CaptureBlobArtifactInput } from "./local-device-blob-capture.ts";
+import { BlobCaptureError, captureBlobArtifact, isBlobUploadPayload } from "./local-device-blob-capture.ts";
 import { hashCanonicalJson } from "./local-device-envelope.ts";
 import { LocalDeviceOutbox } from "./local-device-outbox.ts";
 
@@ -125,7 +121,7 @@ test("capture rejects a legacy field path before spooling or queue admission", a
   const input = fixture(outbox);
   const spoolWrites = t.mock.method(input.spool, "put");
 
-  await assert.rejects(captureBlobArtifact({ ...input, jsonPath: "legacy.field" }), /RFC 6901 JSON pointer/);
+  await assert.rejects(captureBlobArtifact({ ...input, jsonPath: "legacy.field" }), /RFC 6901 JSON pointer/u);
   assert.equal(spoolWrites.mock.callCount(), 0);
   assert.deepEqual(outbox.list(), []);
 });
@@ -204,11 +200,11 @@ test("a spool failure names the connector, stream, stage and a safe code, and no
 
   assert.equal(failure.stage, "spool");
   assert.equal(failure.errorCode, "ENOSPC");
-  assert.match(failure.message, /spool/);
-  assert.match(failure.message, /connector test-connector/);
-  assert.match(failure.message, /stream test-stream/);
-  assert.match(failure.message, /ENOSPC/);
-  assert.match(failure.message, /correlation [0-9a-f]{12}\b/);
+  assert.match(failure.message, /spool/u);
+  assert.match(failure.message, /connector test-connector/u);
+  assert.match(failure.message, /stream test-stream/u);
+  assert.match(failure.message, /ENOSPC/u);
+  assert.match(failure.message, /correlation [0-9a-f]{12}\b/u);
   assert.equal(failure.sha256, undefined, "nothing was spooled, so there is no digest");
   assert.equal(failure.cause, undefined, "the dependency's error is not kept");
   assertNoSentinels(failure);
@@ -228,9 +224,9 @@ test("an enqueue failure adds the digest of the spooled body and still names not
   assert.equal(failure.stage, "enqueue");
   assert.equal(failure.errorCode, "SQLITE_FULL");
   assert.equal(failure.sha256, sha256);
-  assert.match(failure.message, /outbox/);
-  assert.match(failure.message, /connector test-connector/);
-  assert.match(failure.message, /stream test-stream/);
+  assert.match(failure.message, /outbox/u);
+  assert.match(failure.message, /connector test-connector/u);
+  assert.match(failure.message, /stream test-stream/u);
   assert.ok(failure.message.includes(sha256), "the digest of the spooled body is named");
   assert.equal(failure.cause, undefined);
   assertNoSentinels(failure);
