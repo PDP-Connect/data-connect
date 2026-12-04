@@ -32,6 +32,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/collection-profile-owner-journey.test.ts",
   "test/accepted-provider-native-consent.test.ts",
   "test/acknowledged-loss-store-postgres.test.ts",
+  // Seeds connections and records as a fixture for the person filter on explore reads, not schema bootstrap.
+  "test/person-scope.test.ts",
   // Uses PostgreSQL as a fixture for commit-before-spawn of the authority record, not for schema bootstrap.
   "test/effective-authority-postgres.test.ts",
   "test/active-run-summary-zero-spine.test.ts",
@@ -265,6 +267,8 @@ export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
   "test/search-index-dirty-mark-behavior.postgres.test.ts",
   "test/absent-only-grant-expiry-postgres.test.ts",
   "test/backup-table-inventory-postgres.test.ts",
+  // Reads the bootstrapped schema to check the person-scope table classification.
+  "test/person-scope-ratchet.test.ts",
   "test/browser-surface-lease-store.test.ts",
   "test/connector-detail-gap-permanent-store.test.ts",
   "test/connector-detail-gap-store.test.ts",

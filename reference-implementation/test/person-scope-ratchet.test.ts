@@ -1,0 +1,283 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * Ratchet: storage code must say whose data it touches.
+ *
+ * A store takes a `PersonScope` (or a `SystemScope` for install-wide work)
+ * from server/person-scope.ts, never a raw subject id or a scope that may be
+ * missing, and its SQL on a person's tables carries the person filter. Today's
+ * exceptions are listed in fixtures/person-scope-ratchet.json, by file and
+ * function (see helpers/person-scope-guard.ts for what counts). A new
+ * exception, or one more in the same function, fails here. Converting a store
+ * removes its lines: regenerate the listing with
+ *   node --import tsx test/helpers/person-scope-guard.ts --write
+ * and check that the diff only removes lines.
+ *
+ * The table classification the scan uses (server/person-scope-tables.ts) is
+ * checked against the live SQLite schema here, and against the live PostgreSQL
+ * schema when the PostgreSQL profile runs.
+ */
+
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+import { closeDb, getDb, initDb } from "../server/db.ts";
+import {
+	closePostgresStorage,
+	initPostgresStorage,
+	postgresQuery,
+} from "../server/postgres-storage.ts";
+import {
+	BY_CONNECTION,
+	BY_OTHER_KEY,
+	BY_OWNER_COLUMN,
+	INSTALL_WIDE,
+	NEEDS_OWNER_PATH,
+} from "../server/person-scope-tables.ts";
+import {
+	BASELINE_PATH,
+	type PersonScopeListing,
+	scanPersonScope,
+	scanTypeScript,
+	totals,
+	unfilteredPersonalTables,
+} from "./helpers/person-scope-guard.ts";
+import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+
+const POSTGRES_URL = configuredPostgresTestUrl;
+const baseline = JSON.parse(
+	readFileSync(BASELINE_PATH, "utf8"),
+) as PersonScopeListing;
+
+function grown(
+	current: Record<string, number>,
+	allowed: Record<string, number>,
+): string[] {
+	return Object.entries(current)
+		.filter(([key, count]) => count > (allowed[key] ?? 0))
+		.map(([key, count]) => `${key}: ${allowed[key] ?? 0} -> ${count}`);
+}
+
+test("no store gains a raw subject id, an optional scope, unscoped personal SQL or a new scope maker", () => {
+	const current = scanPersonScope();
+	for (const category of [
+		"rawSubjectParameters",
+		"unscopedPersonalSql",
+		"scopeMakers",
+	] as const) {
+		assert.deepEqual(
+			grown(current[category], baseline[category]),
+			[],
+			`${category} grew. Take a PersonScope from server/person-scope.ts (or a SystemScope for install-wide work) and filter by it; a new scope maker needs review`,
+		);
+	}
+});
+
+test("the listing is exact: a converted store removes its lines", () => {
+	const current = scanPersonScope();
+	for (const category of [
+		"rawSubjectParameters",
+		"unscopedPersonalSql",
+		"scopeMakers",
+	] as const) {
+		const shrunk = Object.entries(baseline[category])
+			.filter(([key, count]) => (current[category][key] ?? 0) < count)
+			.map(
+				([key, count]) => `${key}: ${count} -> ${current[category][key] ?? 0}`,
+			);
+		assert.deepEqual(
+			shrunk,
+			[],
+			`${category} shrank; lower fixtures/person-scope-ratchet.json with: node --import tsx test/helpers/person-scope-guard.ts --write`,
+		);
+	}
+	assert.ok(
+		totals(current).unscopedPersonalSql > 0,
+		"the scan found no personal SQL at all: it is broken",
+	);
+});
+
+test("the scan finds a raw subject id, a destructured one, an inline one and an optional scope", () => {
+	const listing = scanTypeScript(
+		"server/x.ts",
+		`export function a(subjectId: string) { return subjectId; }
+     export function b({ ownerSubjectId }: { ownerSubjectId: string | null }) { return ownerSubjectId; }
+     export const c = (input: { owner_subject_id?: string }) => input;
+     export function d(scope?: PersonScope) { return scope; }
+     export function e(scope: PersonScope | undefined) { return scope; }
+     export function fine(scope: PersonScope, connectorInstanceId: string) { return [scope, connectorInstanceId]; }`,
+	);
+	assert.deepEqual(listing.rawSubjectParameters, {
+		"server/x.ts#a": 1,
+		"server/x.ts#b": 1,
+		"server/x.ts#c": 1,
+		"server/x.ts#d": 1,
+		"server/x.ts#e": 1,
+	});
+});
+
+test("the scan reports personal SQL with no person filter, and accepts the three ways to scope it", () => {
+	const listing = scanTypeScript(
+		"server/x.ts",
+		`function unscoped(id: string) { return db.prepare("SELECT * FROM records WHERE connector_instance_id = ?").all(id); }
+     function joined(scope: PersonScope) {
+       return db.prepare(\`SELECT r.* FROM records r JOIN connector_instances c USING (connector_instance_id) WHERE c.owner_subject_id = ?\`).all(scope.personId);
+     }
+     function owned(scope: PersonScope) { return db.prepare("SELECT * FROM grants WHERE subject_id = ?").all(scope.personId); }
+     function where(scope: PersonScope, parts: string[]) {
+       parts.push(sqlitePersonConnectionFilter(scope).sql);
+     }
+     function helped(scope: PersonScope) {
+       const parts: string[] = [];
+       where(scope, parts);
+       return db.prepare(\`SELECT COUNT(*) FROM records WHERE \${parts.join(" AND ")}\`).get();
+     }
+     function sweep(scope: SystemScope) { return db.prepare("DELETE FROM run_history WHERE started_at < ?").run(scope.purpose); }
+     const fragment = "NOT EXISTS (SELECT 1 FROM connector_instances AS c WHERE c.connector_instance_id = records.connector_instance_id)";
+     function ownerless() { return db.prepare("SELECT * FROM grants WHERE grant_id = ?").get(); }`,
+	);
+	assert.deepEqual(listing.unscopedPersonalSql, {
+		"server/x.ts#ownerless": 1,
+		"server/x.ts#unscoped": 1,
+	});
+	assert.deepEqual(
+		unfilteredPersonalTables("CREATE TABLE IF NOT EXISTS records (id INTEGER)"),
+		[],
+	);
+	assert.deepEqual(
+		unfilteredPersonalTables(
+			"INSERT INTO record_changes (connector_instance_id) VALUES (?)",
+		),
+		["record_changes"],
+	);
+});
+
+test("the scan lists every call of a scope maker", () => {
+	const listing = scanTypeScript(
+		"server/x.ts",
+		`function route(req) { return read(personScopeFromOwnerSession(req, null)); }
+     function job() { return sweep(systemScope("nightly sweep")); }`,
+	);
+	assert.deepEqual(listing.scopeMakers, {
+		"server/x.ts#job": 1,
+		"server/x.ts#route": 1,
+	});
+});
+
+const CLASSES = {
+	BY_CONNECTION,
+	BY_OTHER_KEY,
+	BY_OWNER_COLUMN,
+	INSTALL_WIDE,
+	NEEDS_OWNER_PATH,
+};
+
+test("each table is in exactly one class", () => {
+	const seen = new Map<string, string[]>();
+	for (const [name, tables] of Object.entries(CLASSES)) {
+		for (const table of Object.keys(tables)) {
+			seen.set(table, [...(seen.get(table) ?? []), name]);
+		}
+	}
+	assert.deepEqual(
+		[...seen].filter(([, classes]) => classes.length > 1),
+		[],
+	);
+});
+
+function classificationGaps(
+	columnsByTable: ReadonlyMap<string, ReadonlySet<string>>,
+): string[] {
+	const gaps: string[] = [];
+	for (const [table, columns] of columnsByTable) {
+		const classes = Object.entries(CLASSES).filter(
+			([, tables]) => table in tables,
+		);
+		if (classes.length === 0) {
+			gaps.push(`${table}: not classified in server/person-scope-tables.ts`);
+		}
+		const ownerColumn = BY_OWNER_COLUMN[table];
+		if (ownerColumn && !columns.has(ownerColumn)) {
+			gaps.push(`${table}: has no ${ownerColumn} column`);
+		}
+		const connectionColumn = BY_CONNECTION[table];
+		if (connectionColumn && !columns.has(connectionColumn)) {
+			gaps.push(`${table}: has no ${connectionColumn} column`);
+		}
+	}
+	return gaps;
+}
+
+test("the classification matches the SQLite schema", () => {
+	initDb(":memory:");
+	try {
+		const db = getDb();
+		const tables = db
+			.prepare(
+				"SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+			)
+			.all() as { name: string }[];
+		const columnsByTable = new Map(
+			tables.map(({ name }) => [
+				name,
+				new Set(
+					(
+						db.prepare(`PRAGMA table_info("${name}")`).all() as {
+							name: string;
+						}[]
+					).map((column) => column.name),
+				),
+			]),
+		);
+		assert.ok(
+			columnsByTable.has("records") &&
+				columnsByTable.has("connector_instances"),
+		);
+		assert.deepEqual(classificationGaps(columnsByTable), []);
+	} finally {
+		closeDb();
+	}
+});
+
+test("the classification matches the PostgreSQL schema", {
+	skip: POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL is unset",
+}, async () => {
+	assert.ok(POSTGRES_URL);
+	await withTemporaryPostgresDatabase(
+		{
+			closeConnections: closePostgresStorage,
+			connectionString: POSTGRES_URL,
+			databaseName: "person_scope_tables",
+		},
+		async (databaseUrl) => {
+			await initPostgresStorage({ backend: "postgres", databaseUrl });
+			const result = await postgresQuery<{
+				table_name: string;
+				column_name: string;
+			}>(
+				`SELECT c.table_name, c.column_name
+             FROM information_schema.columns AS c
+             JOIN information_schema.tables AS t USING (table_schema, table_name)
+            WHERE c.table_schema = current_schema() AND t.table_type = 'BASE TABLE'`,
+				[],
+			);
+			const columnsByTable = new Map<string, Set<string>>();
+			for (const row of result.rows) {
+				columnsByTable.set(
+					row.table_name,
+					(columnsByTable.get(row.table_name) ?? new Set()).add(
+						row.column_name,
+					),
+				);
+			}
+			assert.ok(
+				columnsByTable.has("records") &&
+					columnsByTable.has("connector_instances"),
+			);
+			assert.deepEqual(classificationGaps(columnsByTable), []);
+		},
+	);
+});
