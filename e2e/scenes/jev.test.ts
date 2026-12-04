@@ -13,7 +13,7 @@ import { pageState } from "./jev/page-state.ts"
 import { findJob } from "./jobs/index.ts"
 import { chooseReveals, stableText } from "./reveal.ts"
 
-const SEE = `page /deployment
+const SEE = `page /server-checks
 
 [1] DataConnect
 [2] Open navigation (no visible label)

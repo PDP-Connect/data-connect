@@ -228,7 +228,7 @@ test("silent-faults: a control seen using a dependency on one page says nothing 
     writeFileSync(join(dir, "manifest.json"), JSON.stringify({ shots: [shot("p", "/settings/data-source-updates"), shot("p~catalogue-down~x", "/settings/data-source-updates"), shot("p", "/data-sources"), shot("p~catalogue-down~x", "/data-sources")] }))
     writeFileSync(
       join(dir, "trace.jsonl"),
-      `${JSON.stringify({ before: '4 button "Other"\n', calls: [{ dependency: "catalogue", operation: "download-artifact" }], change: "the page changed", command: "act press 4", delivered: '4 button "Update"\n', route: "http://h/settings/packages" })}\n`
+      `${JSON.stringify({ before: '4 button "Other"\n', calls: [{ dependency: "catalogue", operation: "download-artifact" }], change: "the page changed", command: "act press 4", delivered: '4 button "Update"\n', route: "http://h/settings/data-source-updates" })}\n`
     )
     const needs = controlsNeeding([join(dir, "trace.jsonl")])
     const result = silentCheck(join(dir, "manifest.json"), needs)
@@ -283,7 +283,7 @@ test("a judged page must be the page asked for: placeholders match one segment; 
 
 test("silent-faults: a scene page with a placeholder and the seeded page it opened are one page", () => {
   assert.equal(routeKey("/data-sources/{conn:a}"), "/data-sources/[id]")
-  assert.equal(routeKey("http://h/sources/cin_abc123?x=1"), "/data-sources/[id]")
+  assert.equal(routeKey("http://h/data-sources/cin_abc123?x=1"), "/data-sources/[id]")
   assert.equal(routeKey("/sync-history/{run:a}/stream?auto_open=1"), "/sync-history/[id]/stream")
 })
 

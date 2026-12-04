@@ -184,6 +184,7 @@ test("the grant-revoke protocol endpoint is not redirected, and unrelated addres
 });
 
 test("renamed Console pages and existing aliases redirect directly to the new page", async () => {
+  assert.ok(nextConfig.redirects, "next.config.mjs must declare redirects()");
   const redirects = await nextConfig.redirects();
   const cases = [
     ["/syncs", "/sync-history"],
@@ -217,6 +218,7 @@ test("renamed Console pages and existing aliases redirect directly to the new pa
 });
 
 test("the Next destination keeps escaped paths, repeated values and empty filters", async () => {
+  assert.ok(nextConfig.redirects, "next.config.mjs must declare redirects()");
   const redirects = await nextConfig.redirects();
   const suffix = "?state=a%2Fb&tag=x&tag=y&label=a%20b&plus=%2B&empty=";
   const result = resolveLikeNext(redirects, `/sources/fixture/owned_games/key%2Fpart%3A1${suffix}`);

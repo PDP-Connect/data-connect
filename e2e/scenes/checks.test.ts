@@ -538,6 +538,8 @@ test("a clipped record preview needs a record link or a visible same-page full b
   const preview = (href: string) => `<a class="rr-g-row" href="${href}"><span class="rr-g-record-name" style="${clip}">${name}</span></a>`
   assert.equal((await rules(preview(path))).has("cut-off"), false)
   assert.equal((await rules(preview("/data-sources/inbox"))).has("cut-off"), true)
+  assert.equal((await rules(preview("/sources/inbox/messages/one"))).has("cut-off"), false)
+  assert.equal((await rules(preview("/sources/inbox"))).has("cut-off"), true)
   const record = (body: string) => `<main><h1 class="rr-g-page__title" style="${clip}">${name}</h1><p class="rr-g-record-text">${body}</p></main>`
   assert.equal((await rules(record(`${name} and the rest of the body`), true, 390, path)).has("cut-off"), false)
   assert.equal((await rules(record("Unrelated body text"), true, 390, path)).has("cut-off"), true)
