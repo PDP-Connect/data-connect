@@ -35,7 +35,10 @@ mock.module(new URL("./sources/add/add-source-catalog-read.ts", import.meta.url)
 mock.module(new URL("./history/day-cut-client.tsx", import.meta.url).href, { exports: { DayCut: () => null } });
 mock.module(new URL("./lib/owner-token.ts", import.meta.url).href, { exports: { getReferencePublicOrigin: async () => "https://console.example", ReferenceServerUnreachableError: class extends Error {} } });
 mock.module(new URL("./lib/show-on-today.ts", import.meta.url).href, { exports: { readTodayKindChoices: async () => ({ hidden: [], state: "ready" }) } });
-mock.module(new URL("./components/views/standing-view-model.ts", import.meta.url).href, { exports: { buildHomeViewModel: () => ({ firstRun: false, noSources: false, activeTokenCount: 1, recordPlaceholderRows: placeholderRows, dataSourceError: false, appError: false, summaryError: false }) } });
+mock.module(new URL("./components/views/standing-view-model.ts", import.meta.url).href, { exports: {
+  buildHomeViewModel: () => ({ firstRun: false, noSources: false, activeTokenCount: 1, recordPlaceholderRows: placeholderRows, dataSourceError: false, appError: false, summaryError: false }),
+  homeHasVisibleSource: (sources: readonly unknown[]) => sources.length > 0,
+} });
 mock.module("@pdpp/operator-ui/explore/explore-data-assembler", { exports: {
   presentTimelineRecords: async (_rows: unknown[], sources: { connection_id: string }[]) => { presentations++; if (blocked === "presentation") await gate; assert.equal(sources[0]?.connection_id, "account-1"); return _rows.length ? [{ recordId: "record-1", connectorId: "steam", connectionId: "account-1", stream: "owned_games", displayAt: "2026-11-29T12:00:00Z", emittedAt: "2026-11-29T12:00:00Z", displayIsSemantic: false, feedRole: "row", preview: { author: "Practice author" } }] : []; },
 } });

@@ -8,6 +8,12 @@ import { failedDone, steam, steamRun, venmo, venmoSecurityCheck } from "./kit.ts
 
 const auto = (key: string, as: string): SceneStep => ({ as, connect: key, first: "auto" })
 
+const homeReadyRows = [
+  { in: "Data sources", text: "Steam" },
+  { in: "Apps that can read your data", text: "Scene Assistant" },
+] as const
+const homeFalseEmpty = ["Set up DataConnect", "No data sources yet", "No app can read your data yet."] as const
+
 export const pageScenes = [
   defineScene({
     id: "home-nothing-connected",
@@ -20,7 +26,11 @@ export const pageScenes = [
   defineScene({
     id: "home-one-healthy",
     journey: "home",
-    pages: [{ expect: "Nothing needs you", path: "/" }],
+    pages: [
+      { expect: "Nothing needs you", path: "/" },
+      { absent: homeFalseEmpty, also: homeReadyRows, expect: "Scene Assistant", heading: "Today", holdHomeSummary: "release", name: "home-summary-released", path: "/" },
+      { absent: homeFalseEmpty, also: homeReadyRows, expect: "Couldn’t load the Home summary.", heading: "Today", holdHomeSummary: "reject", name: "home-summary-rejected", path: "/" },
+    ],
     step: 2,
     steps: [
       { clock: "-2d" },

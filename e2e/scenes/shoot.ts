@@ -104,6 +104,8 @@ export interface ShotRecord {
   reveal?: { kind: RevealCandidate["kind"]; role: string; name: string }
   /** On a page's base shot: the revealing controls found, opened, and left closed (and why). */
   reveals?: { found: number; opened: string[]; skipped: { alike: number; cap: number; shell: number; stale: number } }
+  /** Verified summary response order for the held Home fixture. */
+  homeSummary?: { readyBeforeResponse: true; responseStatus: number }
   codeRev: string
   seed: { connections: Record<string, string>; runs: Record<string, string>; runStatus: Record<string, string> }
 }
@@ -258,6 +260,120 @@ async function describeState(page: Page, viewport: { width: number; height: numb
   return { hash: { picture, text: hashOf(stableText(whole)) } }
 }
 
+async function boundedSummary<T>(result: Promise<T>, stage: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      result,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error(`Home summary: timed out waiting for ${stage}`)), 15_000)
+      }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+function heldHomeRowTargets(page: Page) {
+  const section = (name: string) =>
+    page.getByRole("heading", { exact: true, name }).first()
+      .locator("xpath=ancestor::section[1]")
+  const dataSources = section("Data sources")
+  const apps = section("Apps that can read your data")
+  return {
+    today: page.getByRole("heading", { exact: true, name: "Today" }).first(),
+    dataSources,
+    steam: dataSources.getByRole("link", { name: /^Steam\b/ }).first(),
+    apps,
+    assistant: apps.getByRole("link", { name: /^Scene Assistant\b/ }).first(),
+  }
+}
+
+async function heldHomeRowsStatus(page: Page) {
+  const targets = heldHomeRowTargets(page)
+  const [today, dataSources, steamLinks, steamVisible, apps, assistantLinks, assistantVisible] = await Promise.all([
+    targets.today.isVisible().catch(() => false),
+    targets.dataSources.isVisible().catch(() => false),
+    targets.dataSources.getByRole("link", { name: /^Steam\b/ }).count(),
+    targets.steam.isVisible().catch(() => false),
+    targets.apps.isVisible().catch(() => false),
+    targets.apps.getByRole("link", { name: /^Scene Assistant\b/ }).count(),
+    targets.assistant.isVisible().catch(() => false),
+  ])
+  return { today, dataSources, steamLinks, steamVisible, apps, assistantLinks, assistantVisible }
+}
+
+async function waitForHeldHomeRows(page: Page, stage: string, summaryAnswered: boolean) {
+  const visible = { state: "visible", timeout: 15_000 } as const
+  const targets = heldHomeRowTargets(page)
+  try {
+    await Promise.all([
+      targets.today.waitFor(visible),
+      targets.steam.waitFor(visible),
+      targets.assistant.waitFor(visible),
+    ])
+  } catch (error) {
+    const status = await heldHomeRowsStatus(page)
+    const firstLine = String(error).split("\n", 1)[0].slice(0, 180)
+    throw new Error(`Home rows ${stage}; summaryAnswered=${summaryAnswered}; ${JSON.stringify(status)}; ${firstLine}`, { cause: error })
+  }
+}
+
+async function waitForHeldHomeSummary(page: Page, summaryStatus: number | null) {
+  const visible = { state: "visible", timeout: 15_000 } as const
+  try {
+    await page.getByText(/^Nothing needs you · \d+ data sources?$/).first().waitFor(visible)
+  } catch (error) {
+    const status = await heldHomeRowsStatus(page)
+    const firstLine = String(error).split("\n", 1)[0].slice(0, 180)
+    throw new Error(`Home summary after response; summaryStatus=${summaryStatus}; ${JSON.stringify(status)}; ${firstLine}`, { cause: error })
+  }
+}
+
+async function captureHeldHome(
+  page: Page, href: string, proxy: DelayProxy, outcome: NonNullable<ScenePage["holdHomeSummary"]>,
+): Promise<{ status: number; observations: NonNullable<ShotRecord["homeSummary"]> }> {
+  const hold = proxy.holdSummaryRead()
+  const visible = { state: "visible", timeout: 15_000 } as const
+  const warning = page.locator("p").filter({ hasText: "Couldn’t load the Home summary." }).first()
+  let responseFinished = false
+  const answered = hold.answered.then(status => { responseFinished = true; return status })
+  try {
+    // Network-idle would wait for the very response this test is holding.
+    const [response] = await Promise.all([
+      page.goto(href, { timeout: 15_000, waitUntil: "commit" }),
+      boundedSummary(hold.entered, "the authorization-server proxy to receive the summary read"),
+    ])
+    if (!response?.ok() || page.url() !== href) throw new Error("The held-summary navigation did not open Home")
+    await waitForHeldHomeRows(page, "before response", responseFinished)
+    if (responseFinished) throw new Error("The summary request stopped waiting before the Home rows were ready")
+    if (await warning.isVisible())
+      throw new Error("Home displayed a summary error before the held response was answered")
+    if (outcome === "release") hold.release()
+    else hold.reject()
+    const status = await boundedSummary(answered, "the controlled summary HTTP response")
+    if (outcome === "release") {
+      if (status === null || status < 200 || status >= 300) throw new Error(`Expected a successful summary response, got ${status}`)
+      await waitForHeldHomeSummary(page, status)
+      if (await warning.isVisible()) throw new Error("Home displayed an error after a successful summary response")
+    } else {
+      if (status !== 503) throw new Error(`Expected a scoped summary 503, got ${status}`)
+      await warning.waitFor(visible)
+      const retry = warning.getByRole("link", { name: "Try again", exact: true })
+      await retry.waitFor(visible)
+      const target = await retry.getAttribute("href")
+      if (!target) throw new Error("Home summary retry link is missing its destination")
+      const retryUrl = new URL(target, href)
+      if (retryUrl.origin !== new URL(href).origin || retryUrl.pathname !== "/")
+        throw new Error("Home summary retry link does not point back to Home")
+    }
+    await waitForHeldHomeRows(page, "after response", responseFinished)
+    return { status: response.status(), observations: { readyBeforeResponse: true, responseStatus: status } }
+  } finally {
+    hold.clear()
+  }
+}
+
 async function capture(
   browser: Browser,
   owner: BrowserContext,
@@ -296,7 +412,7 @@ async function capture(
         const serverUnavailable = scenePage.captureFault === "server-unavailable"
         const backendProxies = stack.proxies.slice(0, 2)
         for (const proxy of backendProxies) proxy.unavailable = serverUnavailable
-        for (const loading of options.loading && !scenePage.captureFault ? [true, false] : [prolongedLoading]) {
+        for (const loading of options.loading && !scenePage.captureFault && !scenePage.holdHomeSummary ? [true, false] : [prolongedLoading]) {
           const page = await context.newPage()
           // Sample forbidden text during rendering as well as checking the settled page.
           if (scenePage.absent?.length) await page.addInitScript(watchForbiddenText, scenePage.absent)
@@ -310,6 +426,7 @@ async function capture(
           // Stand-in calls made while this page loads: which outside dependencies it touches.
           const callsBefore = readCalls(stack.worldDir).length
           let status: number | null = null
+          let homeSummary: ShotRecord["homeSummary"]
           const rejectCapture = async (candidate: Page, consoleErrors: string[], isLoading: boolean) => {
             const code = await capturePageFailure(candidate, isLoading)
             if (!code || (code === "error_page" && (scenePage.captureFault === "error" || serverUnavailable))) return false
@@ -323,7 +440,19 @@ async function capture(
             })
             return true
           }
-          if (loading) {
+          if (scenePage.holdHomeSummary) {
+            try {
+              if (!asProxy) throw new Error("The authorization-server proxy is missing")
+              const observed = await captureHeldHome(page, `${stack.baseUrl}${path}`, asProxy, scenePage.holdHomeSummary)
+              status = observed.status
+              homeSummary = observed.observations
+              options.log(`${scene.id} ${pageName} ${sizeName}/${theme} readyBeforeResponse=${homeSummary.readyBeforeResponse} summaryStatus=${homeSummary.responseStatus}`)
+            } catch (error) {
+              failures.push({ code: "expectation", hint: "Check the held Home summary and owner rows", message: `${path} (${sizeName}, ${theme}): ${String(error)}`, scene: scene.id })
+              await page.close().catch(() => null)
+              continue
+            }
+          } else if (loading) {
             for (const proxy of backendProxies) proxy.delayMs = prolongedLoading ? 12_000 : 6_000
             await page.goto(`${stack.baseUrl}${path}`, { waitUntil: "commit" }).catch(() => null)
             await delay(prolongedLoading ? 8_000 : 1500)
@@ -432,6 +561,7 @@ async function capture(
             consoleErrors: errors,
             expect,
             journey: scene.journey ?? null,
+            ...(homeSummary ? { homeSummary } : {}),
             loading,
             ms: Date.now() - started,
             page: scenePage.path,
@@ -531,7 +661,7 @@ async function capture(
         }
         // Compare each loading shot with the page that followed it.
         const pair = records.slice(-2)
-        if (pair.length === 2 && options.loading && !scenePage.captureFault && pair[0].loading && !pair[1].loading) {
+        if (pair.length === 2 && options.loading && !scenePage.captureFault && !scenePage.holdHomeSummary && pair[0].loading && !pair[1].loading) {
           const loadingFacts = (pair[0] as ShotRecord & { outline?: PageFacts }).outline
           const loadedFacts = await (async () => {
             // The fresh navigation compares the same state as the loading shot.

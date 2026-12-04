@@ -21,10 +21,13 @@ import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { parseConnectorSummaryPageState } from "./components/connector-summary-pager.ts";
 import { ListPage } from "./components/page-kinds.tsx";
-import { AppsBlock, AppsPending, StandingOverview } from "./components/views/standing-overview.tsx";
+import { AppsBlock, AppsPending, HomeSummaryFeedback, StandingOverview } from "./components/views/standing-overview.tsx";
 import {
   buildHomeViewModel,
   APPS_NOT_READ,
+  homeHasVisibleSource,
+  homeSummaryFeedback,
+  type HomeSummaryRead,
   type HomeAppsReads,
   type HomeHrefs,
   type HomeInputs,
@@ -120,14 +123,26 @@ async function readHomeApps(
   };
 }
 
-async function loadHomeInputs(params: Record<string, string | string[] | undefined>): Promise<{ inputs: HomeInputs; apps: Promise<HomeAppsReads> }> {
+type DatasetRead = SafeRead<DatasetSummary | null>;
+type HomeContext = {
+  inputs: HomeInputs;
+  notice?: string;
+  apps: Promise<HomeAppsReads> | null;
+  summaryRead?: Promise<DatasetRead>;
+};
+
+async function loadHomeInputs(params: Record<string, string | string[] | undefined>): Promise<HomeContext> {
   const ds = liveDashboardDataSource;
   const pageState = parseConnectorSummaryPageState(params);
   const approvalsRead = ds.listPendingApprovals();
   // Started with the reads below, awaited only where a statement needs it.
   const apps = readHomeApps(ds, approvalsRead);
-  const [summary, approvals, sourcePage] = await Promise.all([
-    safeRead<DatasetSummary | null>("dataset_summary", () => ds.getDatasetSummary(), null),
+  void apps.catch(() => {});
+  const summaryRead = safeRead<DatasetSummary | null>("dataset_summary", () => ds.getDatasetSummary(), null);
+  // Observe errors while waiting on other reads, but leave the original rejection
+  // for the server boundary that eventually awaits it (including Next control flow).
+  void summaryRead.catch(() => {});
+  const [approvals, sourcePage] = await Promise.all([
     safeRead("approvals", () => approvalsRead, listFallback<PendingApproval>()),
     safeRead(
       "source_page",
@@ -155,24 +170,30 @@ async function loadHomeInputs(params: Record<string, string | string[] | undefin
           sources: [...sourceResult.items] as RefConnectorSummary[],
         };
 
-  const reads: HomeReads = {
+  const common = {
     apps: APPS_NOT_READ,
     approvals: approvals.value.data,
     approvalsFailed: approvals.issue !== null,
     approvalsHaveMore: approvals.value.has_more,
     sourcePage: sourceRead,
+  };
+  const now = new Date();
+  const deferSummary = approvals.issue === null && sourceRead.kind === "ok" && homeHasVisibleSource(sourceRead.sources, now.getTime());
+  const reads: HomeReads = deferSummary ? { ...common, summaryState: "not-read" } : await summaryRead.then((summary) => ({
+    ...common,
     summary: summary.value,
     summaryFailed: summary.issue !== null,
     // The source read reports "unreachable" as a result, not a throw: the loader catches the failed read.
     serverUnreachable: summary.unreachable === true && approvals.unreachable === true && (sourcePage.unreachable === true || sourceResult.kind === "unreachable"),
-  };
+  }));
 
   return {
     apps,
+    ...(deferSummary ? { summaryRead } : {}),
     inputs: {
       ...reads,
       hrefs: HREFS,
-      now: new Date(),
+      now,
       reloadHref: reloadHref(params),
     },
   };
@@ -207,7 +228,18 @@ async function HomeOfferedSources() {
   return <div className="rr-g-buttons">{offered.value.map((source) => <ConnectorMark key={source.connectorKey} connectorId={source.connectorKey} name={source.displayName} />)}</div>;
 }
 
-type HomeContext = { inputs: HomeInputs; notice?: string; apps: Promise<HomeAppsReads> | null };
+async function HomeSummaryRegion({ read, hasRecordTotal, deploymentHref, reloadHref }: {
+  read: Promise<DatasetRead>;
+  hasRecordTotal: boolean;
+  deploymentHref: string;
+  reloadHref: string;
+}) {
+  const result = await read;
+  const summary: HomeSummaryRead = result.issue === null
+    ? { status: "read", value: result.value }
+    : { status: "failed" };
+  return <HomeSummaryFeedback data={{ ...homeSummaryFeedback(summary, hasRecordTotal), deploymentHref, reloadHref }} />;
+}
 
 function HomePending() {
   return <ListPage title="Today" summary={<span aria-busy="true" className="rr-g-second">Checking today’s overview…</span>}>
@@ -253,7 +285,7 @@ async function HomeBody({ contextRead, timeline, day, timeZone, skipped }: {
   timeZone?: string;
   skipped: boolean;
 }) {
-  const { inputs: standingInputs, notice, apps: appsRead } = await contextRead;
+  const { inputs: standingInputs, notice, apps: appsRead, summaryRead } = await contextRead;
   const clock = reportedPersonClock(day, timeZone);
   const offset = clock ? personOffsetAt(standingInputs.now.getTime(), clock) : null;
   const timezoneOffset = offset === null ? null : -offset;
@@ -279,7 +311,7 @@ async function HomeBody({ contextRead, timeline, day, timeZone, skipped }: {
   );
   return <>
     <DayCut />
-    {setup ? <HomeSetup data={data} offeredSourcesSlot={notice ? undefined : <Suspense fallback={null}><HomeOfferedSources /></Suspense>} /> : <StandingOverview data={data} notice={notice} recordsSlot={recordsSlot} appsSlot={appsAfterPaint ? <Suspense fallback={<AppsPending appsHref={data.appsHref} />}><HomeApps apps={appsRead!} inputs={inputs} offset={offset} clock={clock} /></Suspense> : undefined} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} />}
+    {setup ? <HomeSetup data={data} offeredSourcesSlot={notice ? undefined : <Suspense fallback={null}><HomeOfferedSources /></Suspense>} /> : <StandingOverview data={data} notice={notice} recordsSlot={recordsSlot} summarySlot={summaryRead ? <Suspense fallback={null}><HomeSummaryRegion read={summaryRead} hasRecordTotal={data.recordCount !== null} deploymentHref={data.deploymentHref} reloadHref={data.reloadHref} /></Suspense> : undefined} appsSlot={appsAfterPaint ? <Suspense fallback={<AppsPending appsHref={data.appsHref} />}><HomeApps apps={appsRead!} inputs={inputs} offset={offset} clock={clock} /></Suspense> : undefined} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} />}
   </>;
 }
 
