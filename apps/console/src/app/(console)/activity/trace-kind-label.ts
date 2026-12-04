@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { UNKNOWN_VALUE_SENTENCE } from "../lib/enum-labels.ts";
+
 /**
  * Trace kind → human "Type" label.
  *
@@ -11,11 +13,10 @@
  * human label, same spirit as `traceEndorseStatus` turning a raw status into
  * an `Endorse` chip.
  *
- * A kind with no entry below has no human label yet, so it MUST surface the
- * raw kind string itself (bounded) rather than a blank "Unclassified" or a
- * guessed definite label — an unmapped kind stays visible as a coverage gap
- * instead of disappearing into an indistinguishable bucket. Only an entirely
- * missing/empty `kinds` array is truly Unclassified.
+ * A kind with no entry below has no human label yet. It reads with the shared
+ * unknown sentence and the page prints the kind beside it as a labelled code,
+ * so an unmapped kind stays visible as a coverage gap and no label is guessed.
+ * A trace with no kind at all reads "Unclassified".
  */
 const TRACE_KIND_LABELS: Record<string, string> = {
   "cimd.transport_failure": "Transport error",
@@ -38,26 +39,20 @@ const TRACE_KIND_LABELS: Record<string, string> = {
   "query.rejected": "Data read rejected",
   "request.rejected": "Request rejected",
   "request.submitted": "App connection",
-  "token.issued": "Session started",
-  "token.revoked": "Session ended",
+  "token.issued": "Credential issued",
+  "token.revoked": "Credential revoked",
 };
 
-/** Cap on a surfaced-raw-kind fallback label so a pathological kind string can't blow out the column. */
-const RAW_KIND_LABEL_MAX_LENGTH = 40;
 
+function firstKindOf(kinds: string[] | null | undefined): string | undefined {
+  return (kinds ?? []).map((k) => (typeof k === "string" ? k.trim() : "")).find(Boolean);
+}
+
+/** The label for the first kind. A kind with no entry reads the shared unknown sentence; the page prints the kind beside it as a labelled code. */
 export function traceKindLabel(kinds: string[] | null | undefined): string {
-  const firstKind = (kinds ?? []).map((k) => (typeof k === "string" ? k.trim() : "")).find(Boolean);
+  const firstKind = firstKindOf(kinds);
   if (!firstKind) {
     return "Unclassified";
   }
-  const known = TRACE_KIND_LABELS[firstKind];
-  if (known) {
-    return known;
-  }
-  // Genuinely unmapped: surface the raw kind (bounded) instead of a blank
-  // "Unclassified" so the next coverage gap is visible on the page instead
-  // of silently collapsing into one indistinguishable bucket.
-  return firstKind.length > RAW_KIND_LABEL_MAX_LENGTH
-    ? `${firstKind.slice(0, RAW_KIND_LABEL_MAX_LENGTH - 1)}…`
-    : firstKind;
+  return (Object.hasOwn(TRACE_KIND_LABELS, firstKind) ? TRACE_KIND_LABELS[firstKind] : undefined) ?? UNKNOWN_VALUE_SENTENCE;
 }

@@ -150,6 +150,9 @@ const FACTS_JSON_KEYS = [
   "records_permanently_rejected",
   "records_unresolved_retryable",
   "records_flushed",
+  // What started the run (manual, scheduled, retry, webhook), so a reader can
+  // tell a sync the person pressed from one the schedule ran.
+  "trigger_kind",
   "browser_surface_lease_id",
   "browser_surface_profile_key",
   "browser_surface_status",

@@ -7,6 +7,7 @@ import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { RecordroomShellWithPalette } from "../../../components/recordroom-shell-with-palette.tsx";
+import { UNKNOWN_VALUE_SENTENCE } from "../../../lib/enum-labels.ts";
 import { getAsInternalUrl } from "../../../lib/owner-token.ts";
 import { getGrantTimeline, listAppAccess } from "../../../lib/ref-client.ts";
 import { groupGrantAccessByApp } from "../../app-access.ts";
@@ -59,14 +60,15 @@ export default async function AppTechnicalPage({
                 {app.sourceAccess
                   .flatMap((source) => (source.grant_ids.includes(id) ? source.package_ids : []))
                   .map((packageId) => (
-                    <Link key={packageId} href={`/apps/packages/${encodeURIComponent(packageId)}`}>
+                    <Link key={packageId} href={`/apps/grant-packages/${encodeURIComponent(packageId)}`}>
                       Parent access package → {packageId}
                     </Link>
                   ))}
-                <Link href={`/event-subscriptions?grant_id=${encodeURIComponent(id)}`}>Event subscriptions →</Link>
+                <Link href={`/webhooks?grant_id=${encodeURIComponent(id)}`}>Event subscriptions →</Link>
               </div>
             }
             breadcrumbs={navTrail("/apps", { label: app.name })}
+            unknownValueSentence={UNKNOWN_VALUE_SENTENCE}
             cliCommand={`pdpp ref grant timeline ${id}`}
             count={`${envelope.events.length} events`}
             envelope={envelope}

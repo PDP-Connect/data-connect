@@ -17,7 +17,7 @@ const PAGE_FILE = `${HERE}technical-page.tsx`;
 test("all run source links share the encoded resolved connection route", async () => {
   const src = await readFile(PAGE_FILE, "utf8");
   assert.ok(src.includes("const connectionId = resolveRunConnectionId(runStatus, events);"));
-  assert.ok(src.includes('const sourceHref = connectionId ? `/sources/${encodeURIComponent(connectionId)}` : null;'));
+  assert.ok(src.includes('const sourceHref = connectionId ? `/data-sources/${encodeURIComponent(connectionId)}` : null;'));
   // DIRECTION.md, “What must stay true” #4: keep the source path but show one source breadcrumb.
   assert.equal((src.match(/href: sourceHref/g) ?? []).length, 1);
   assert.ok(src.includes("{ href: sourceHref, label: connectorName }"));
@@ -31,7 +31,7 @@ test("the header no longer duplicates the source breadcrumb in its description",
   const headerEnd = src.indexOf("<CurrentAssistanceSection", headerStart);
   const header = src.slice(headerStart, headerEnd);
   // GRAMMAR.md 2: the page kind's head takes the trail and the intro.
-  assert.match(header, /trail=\{navTrail\("\/syncs"/);
+  assert.match(header, /trail=\{navTrail\("\/sync-history"/);
   assert.match(header, /intro=\{/);
   assert.doesNotMatch(header, /href=\{sourceHref\}|connectorLabel/);
 });
@@ -39,8 +39,8 @@ test("the header no longer duplicates the source breadcrumb in its description",
 test("breadcrumbs include a source only when its connection route is known", async () => {
   const src = await readFile(PAGE_FILE, "utf8");
   // DIRECTION.md, “What must stay true” #4: the source breadcrumb remains conditional and singular.
-  assert.match(src, /trail=\{navTrail\("\/syncs"[\s\S]*?\.\.\.\(sourceHref \? \[\{ href: sourceHref, label: connectorName \}\] : \[\]\)/);
-  assert.match(src, /navTrail\("\/syncs"/);
+  assert.match(src, /trail=\{navTrail\("\/sync-history"[\s\S]*?\.\.\.\(sourceHref \? \[\{ href: sourceHref, label: connectorName \}\] : \[\]\)/);
+  assert.match(src, /navTrail\("\/sync-history"/);
   assert.match(src, /label: `\$\{connectorName\} sync`/);
 });
 

@@ -6301,7 +6301,7 @@ function PopupToast({ message }: { message: string }) {
  * satisfied. Quiet and declarative; never promises browser-controlled tab
  * closing because browsers block scripted tab closing for normal navigations.
  */
-export function ResolvedSurface({ connector, statusHref = "/sources", preview = false }: { connector: ConnectorContext | null; runId: string; statusHref?: string; preview?: boolean }) {
+export function ResolvedSurface({ connector, statusHref = "/data-sources", preview = false }: { connector: ConnectorContext | null; runId: string; statusHref?: string; preview?: boolean }) {
   const router = useRouter();
   useEffect(() => {
     if (preview) return;

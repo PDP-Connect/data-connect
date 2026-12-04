@@ -17,16 +17,18 @@ test("the app page asks before removing all registrations or one source", () => 
   assert.match(source, /removal.remove\("all"\)/); assert.match(source, /removal.remove\(key, source.source\)/);
   assert.match(source, /source.name \|\| appSourceName\(source.source\)/);
 });
-test("the per-row Remove control on an app's page is 44px tall on a coarse pointer", () => {
+test("the per-row menu item on an app's page says what its dialog says", () => {
   const source = read("./app-page.tsx");
-  // GRAMMAR.md 3 (round 2): the row's button says "Remove"; its name is for a screen reader.
-  const at = source.indexOf("aria-label={`Remove ${name}`}");
+  // The page-level "Remove access" removes the whole app; this row item stops one source, in the dialog's words.
+  const at = source.indexOf("aria-label={`Stop reading ${name}`}");
   assert.ok(at > 0);
   // GRAMMAR.md 5 (round 2): it is the row's one outlined Button, drawn 36px; the coarse-pointer
   // rule in globals.css gives every button a 44px press area (touch-targets.test.ts).
   const button = source.slice(source.lastIndexOf("<", at), source.indexOf(">", at));
   // round-5.md moves this action into the row menu.
   assert.match(button, /<Menu.Item/);
+  assert.match(source.slice(at, source.indexOf("</Menu.Item>", at)), />Stop reading this source$/);
+  assert.match(source, /`Stop \$\{app.name\} reading \$\{name\}\?`/);
 });
 // Round 8 B2: a source the owner just removed leaves "What it can read" at once; the rule is deriveAppReadingView (app-access.test.ts).
 test("the app page lists the rows deriveAppReadingView returns, not its own filter", () => {

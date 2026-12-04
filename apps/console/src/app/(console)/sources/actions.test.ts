@@ -41,7 +41,7 @@ test("run-now action sends force and setup admission through the connection help
     trace_id: "trace_1",
   });
   assert.deepEqual(calls, [["cin/1", { force: true, runAdmission: "setup" }]]);
-  assert.deepEqual(revalidated, ["/sources", "/sources/cin%2F1"]);
+  assert.deepEqual(revalidated, ["/data-sources", "/data-sources/cin%2F1"]);
 });
 
 test("run-now distinguishes transport failure from a server rejection", async () => {

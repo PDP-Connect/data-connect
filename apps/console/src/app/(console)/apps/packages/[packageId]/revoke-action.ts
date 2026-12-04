@@ -26,7 +26,7 @@ import { getGrantPackage, GrantPackageRevokePartialFailureError, revokeGrantPack
 function detailHref(packageId: string, params: Record<string, string> = {}): string {
   const sp = new URLSearchParams(params);
   const qs = sp.toString();
-  const base = `/apps/packages/${encodeURIComponent(packageId)}`;
+  const base = `/apps/grant-packages/${encodeURIComponent(packageId)}`;
   return qs ? `${base}?${qs}` : base;
 }
 
@@ -44,7 +44,7 @@ export async function revokePackageAction(formData: FormData): Promise<void | { 
   const packageIdRaw = formData.get("package_id");
   const packageId = typeof packageIdRaw === "string" ? packageIdRaw.trim() : "";
   if (!packageId) {
-    redirect("/apps/packages");
+    redirect("/apps/grant-packages");
   }
 
   await requireDashboardAccess(detailHref(packageId));

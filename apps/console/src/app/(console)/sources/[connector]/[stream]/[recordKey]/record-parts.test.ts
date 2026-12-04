@@ -118,7 +118,7 @@ test("missing, failed or ungranted expansion falls back without disclosing text"
 
 test("the shared record row truncates names while the detail page orders text before context and fields", async () => {
 	const { readFileSync } = await import("node:fs");
-	const source = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
+	const source = readFileSync(new URL("../../../../data-sources/[connector]/[stream]/[recordKey]/page.tsx", import.meta.url), "utf8");
 	const rows = readFileSync(
 		new URL("../../../../components/record-row.tsx", import.meta.url),
 		"utf8",

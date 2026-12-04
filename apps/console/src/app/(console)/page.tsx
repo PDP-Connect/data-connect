@@ -20,10 +20,14 @@ import { DAY_COOKIE, TIME_ZONE_COOKIE, personOffsetAt, reportedPersonClock } fro
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { parseConnectorSummaryPageState } from "./components/connector-summary-pager.ts";
-import { AppsBlock, AppsPending, StandingOverview } from "./components/views/standing-overview.tsx";
+import { ListPage } from "./components/page-kinds.tsx";
+import { AppsBlock, AppsPending, HomeSummaryFeedback, StandingOverview } from "./components/views/standing-overview.tsx";
 import {
   buildHomeViewModel,
   APPS_NOT_READ,
+  homeHasVisibleSource,
+  homeSummaryFeedback,
+  type HomeSummaryRead,
   type HomeAppsReads,
   type HomeHrefs,
   type HomeInputs,
@@ -33,9 +37,9 @@ import { rethrowControlFlow } from "./lib/control-flow.ts";
 import { liveDashboardDataSource } from "./lib/data-source.ts";
 import { readAddSourceCatalog } from "./sources/add/add-source-catalog-read.ts";
 import { buildAddSourceList } from "./sources/add/add-source-list-model.ts";
-import { getReferencePublicOrigin, ReferenceServerUnreachableError } from "./lib/owner-token.ts";
+import { ReferenceServerUnreachableError } from "./lib/owner-token.ts";
 import { readTodayKindChoices } from "./lib/show-on-today.ts";
-import { todayHomeInputs, type TodayKindChoices } from "./lib/today-choices.ts";
+import { todayHomeInputs } from "./lib/today-choices.ts";
 import {
   type DatasetSummary,
   type AppAccess,
@@ -119,14 +123,26 @@ async function readHomeApps(
   };
 }
 
-async function loadHomeInputs(params: Record<string, string | string[] | undefined>): Promise<{ inputs: HomeInputs; apps: Promise<HomeAppsReads> }> {
+type DatasetRead = SafeRead<DatasetSummary | null>;
+type HomeContext = {
+  inputs: HomeInputs;
+  notice?: string;
+  apps: Promise<HomeAppsReads> | null;
+  summaryRead?: Promise<DatasetRead>;
+};
+
+async function loadHomeInputs(params: Record<string, string | string[] | undefined>): Promise<HomeContext> {
   const ds = liveDashboardDataSource;
   const pageState = parseConnectorSummaryPageState(params);
   const approvalsRead = ds.listPendingApprovals();
   // Started with the reads below, awaited only where a statement needs it.
   const apps = readHomeApps(ds, approvalsRead);
-  const [summary, approvals, sourcePage] = await Promise.all([
-    safeRead<DatasetSummary | null>("dataset_summary", () => ds.getDatasetSummary(), null),
+  void apps.catch(() => {});
+  const summaryRead = safeRead<DatasetSummary | null>("dataset_summary", () => ds.getDatasetSummary(), null);
+  // Observe errors while waiting on other reads, but leave the original rejection
+  // for the server boundary that eventually awaits it (including Next control flow).
+  void summaryRead.catch(() => {});
+  const [approvals, sourcePage] = await Promise.all([
     safeRead("approvals", () => approvalsRead, listFallback<PendingApproval>()),
     safeRead(
       "source_page",
@@ -140,9 +156,9 @@ async function loadHomeInputs(params: Record<string, string | string[] | undefin
 
   const sourceResult = sourcePage.value;
   const sourceRead: HomeReads["sourcePage"] =
-    sourcePage.issue !== null || sourceResult.kind === "error"
+    sourcePage.issue !== null || sourceResult.kind !== "ok"
       ? {
-          error: sourceResult.kind === "error" ? sourceResult.message : undefined,
+          error: sourceResult.kind !== "ok" ? sourceResult.message : undefined,
           hasMore: false,
           kind: "error",
           sources: [],
@@ -154,30 +170,33 @@ async function loadHomeInputs(params: Record<string, string | string[] | undefin
           sources: [...sourceResult.items] as RefConnectorSummary[],
         };
 
-  const reads: HomeReads = {
+  const common = {
     apps: APPS_NOT_READ,
     approvals: approvals.value.data,
     approvalsFailed: approvals.issue !== null,
     approvalsHaveMore: approvals.value.has_more,
     sourcePage: sourceRead,
+  };
+  const now = new Date();
+  const deferSummary = approvals.issue === null && sourceRead.kind === "ok" && homeHasVisibleSource(sourceRead.sources, now.getTime());
+  const reads: HomeReads = deferSummary ? { ...common, summaryState: "not-read" } : await summaryRead.then((summary) => ({
+    ...common,
     summary: summary.value,
     summaryFailed: summary.issue !== null,
-    serverUnreachable: summary.unreachable === true && approvals.unreachable === true && sourcePage.unreachable === true,
-  };
+    // The source read reports "unreachable" as a result, not a throw: the loader catches the failed read.
+    serverUnreachable: summary.unreachable === true && approvals.unreachable === true && (sourcePage.unreachable === true || sourceResult.kind === "unreachable"),
+  }));
 
   return {
     apps,
+    ...(deferSummary ? { summaryRead } : {}),
     inputs: {
       ...reads,
       hrefs: HREFS,
-      now: new Date(),
+      now,
       reloadHref: reloadHref(params),
     },
   };
-}
-
-function stripScheme(url: string): string {
-  return url.replace(/^https?:\/\//, "");
 }
 
 type HomeTimeline = { kind: "data"; read: SafeRead<Awaited<ReturnType<typeof liveDashboardDataSource.listExploreTimeline>> | null> } | { kind: "error"; error: unknown };
@@ -209,6 +228,93 @@ async function HomeOfferedSources() {
   return <div className="rr-g-buttons">{offered.value.map((source) => <ConnectorMark key={source.connectorKey} connectorId={source.connectorKey} name={source.displayName} />)}</div>;
 }
 
+async function HomeSummaryRegion({ read, hasRecordTotal, deploymentHref, reloadHref }: {
+  read: Promise<DatasetRead>;
+  hasRecordTotal: boolean;
+  deploymentHref: string;
+  reloadHref: string;
+}) {
+  const result = await read;
+  const summary: HomeSummaryRead = result.issue === null
+    ? { status: "read", value: result.value }
+    : { status: "failed" };
+  return <HomeSummaryFeedback data={{ ...homeSummaryFeedback(summary, hasRecordTotal), deploymentHref, reloadHref }} />;
+}
+
+function HomePending() {
+  return <ListPage title="Today" summary={<span aria-busy="true" className="rr-g-second">Checking today’s overview…</span>}>
+    <div className="rr-g-split">
+      <div className="min-w-0">
+        <RowGroup label="Needs you"><p aria-busy="true" className="rr-g-group__note">Checking what needs your attention…</p></RowGroup>
+        <RowGroup label="New in your data"><p aria-busy="true" className="rr-g-group__note">Checking recent records…</p></RowGroup>
+        <RowGroup label="Data sources"><p aria-busy="true" className="rr-g-group__note">Checking data sources…</p></RowGroup>
+      </div>
+      <div className="min-w-0">
+        <RowGroup label="Apps that can read your data"><p aria-busy="true" className="rr-g-group__note">Checking app access…</p></RowGroup>
+      </div>
+    </div>
+  </ListPage>;
+}
+
+function RecordsPending({ rows }: { rows: number }) {
+  return <div aria-busy="true" className={rows > 0 ? "rr-home-records__pending" : undefined} style={{ "--home-record-rows": rows } as CSSProperties}>
+    <RowGroup label="New in your data" action={<a href="/explore">Explore</a>}>
+      {rows === 0 ? <p className="rr-g-second">Loading recent records…</p> : null}
+    </RowGroup>
+  </div>;
+}
+
+async function HomeRecordsRegion({ timeline, inputs, now, timezoneOffset, timeZone }: {
+  timeline: Promise<HomeTimeline>;
+  inputs: HomeInputs;
+  now: number;
+  timezoneOffset: number | null;
+  timeZone?: string;
+}) {
+  const today = todayHomeInputs(await readTodayKindChoices());
+  if (today.todayChoicesUnavailable) {
+    return <RowGroup><p className="rr-g-group__note">Couldn't load your Today choices.</p></RowGroup>;
+  }
+  return <HomeRecentRecords timeline={timeline} hiddenKinds={today.hiddenTodayKinds} sources={inputs.sourcePage.sources} now={now} timezoneOffset={timezoneOffset} timeZone={timeZone} />;
+}
+
+async function HomeBody({ contextRead, timeline, day, timeZone, skipped }: {
+  contextRead: Promise<HomeContext>;
+  timeline: Promise<HomeTimeline>;
+  day?: string;
+  timeZone?: string;
+  skipped: boolean;
+}) {
+  const { inputs: standingInputs, notice, apps: appsRead, summaryRead } = await contextRead;
+  const clock = reportedPersonClock(day, timeZone);
+  const offset = clock ? personOffsetAt(standingInputs.now.getTime(), clock) : null;
+  const timezoneOffset = offset === null ? null : -offset;
+  let inputs = standingInputs;
+  let data = buildHomeViewModel({ ...inputs, offset, clock });
+  // Apps arrive after the first paint unless what Home says about first run or setup depends on them.
+  const appsAfterPaint = appsRead !== null && !data.needsApps;
+  if (appsRead !== null && !appsAfterPaint) {
+    inputs = { ...inputs, apps: { status: "read", reads: await appsRead } };
+    data = buildHomeViewModel({ ...inputs, offset, clock });
+  }
+  // Decided from what is known at first paint: with a data source Home is Today, whether or not apps have been read.
+  const setup = !skipped && needsHomeSetup({
+    noSources: data.firstRun || data.noSources,
+    known: !data.dataSourceError && data.appsState !== "failed" && !data.summaryError,
+  });
+  const recordsSlot = notice || data.firstRun || data.noSources ? undefined : (
+    <div className="rr-g-group rr-home-records">
+      <Suspense fallback={<RecordsPending rows={data.recordPlaceholderRows} />}>
+        <HomeRecordsRegion timeline={timeline} inputs={inputs} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} timeZone={clock?.timeZone} />
+      </Suspense>
+    </div>
+  );
+  return <>
+    <DayCut />
+    {setup ? <HomeSetup data={data} offeredSourcesSlot={notice ? undefined : <Suspense fallback={null}><HomeOfferedSources /></Suspense>} /> : <StandingOverview data={data} notice={notice} recordsSlot={recordsSlot} summarySlot={summaryRead ? <Suspense fallback={null}><HomeSummaryRegion read={summaryRead} hasRecordTotal={data.recordCount !== null} deploymentHref={data.deploymentHref} reloadHref={data.reloadHref} /></Suspense> : undefined} appsSlot={appsAfterPaint ? <Suspense fallback={<AppsPending appsHref={data.appsHref} />}><HomeApps apps={appsRead!} inputs={inputs} offset={offset} clock={clock} /></Suspense> : undefined} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} />}
+  </>;
+}
+
 export default async function DashboardPage({
   searchParams,
 }: {
@@ -227,56 +333,17 @@ export default async function DashboardPage({
       return { inputs: buildDemoInputs(scenario, HREFS), notice: `Seeded demo · ${scenario} state · fictional data`, apps: null };
     }
     return { ...(await loadHomeInputs(params)), notice: undefined };
-  })();
-  const [{ inputs: standingInputs, notice, apps: appsRead }, origin, cookieStore] = await Promise.all([
-    contextRead,
-    (async () => {
-      try {
-        return await getReferencePublicOrigin();
-      } catch (err) {
-        rethrowControlFlow(err);
-        return "this server";
-      }
-    })(),
-    cookies(),
-  ]);
-  const clock = reportedPersonClock(cookieStore.get(DAY_COOKIE)?.value, cookieStore.get(TIME_ZONE_COOKIE)?.value);
-  const offset = clock ? personOffsetAt(standingInputs.now.getTime(), clock) : null;
-  const timezoneOffset = offset === null ? null : -offset;
-  let inputs = standingInputs;
-  let data = buildHomeViewModel({ ...inputs, offset, clock });
-  // Apps arrive after the first paint unless what Home says about first run or setup depends on them.
-  const appsAfterPaint = appsRead !== null && !data.needsApps;
-  if (appsRead !== null && !appsAfterPaint) {
-    inputs = { ...inputs, apps: { status: "read", reads: await appsRead } };
-    data = buildHomeViewModel({ ...inputs, offset, clock });
-  }
-  const host = stripScheme(origin);
-  const skipped = cookieStore.get("dc-setup-skipped")?.value === "1";
-  // Decided from what is known at first paint: with a data source Home is Today, whether or not apps have been read.
-  const setup = !skipped && needsHomeSetup({
-    noSources: data.firstRun || data.noSources,
-    known: !data.dataSourceError && data.appsState !== "failed" && !data.summaryError,
-  });
-  const todayChoices: TodayKindChoices = setup ? { hidden: [], state: "ready" } : await readTodayKindChoices();
-  const today = todayHomeInputs(todayChoices);
-  const recordsSlot = demo || data.firstRun || data.noSources ? undefined : (
-    <div className="rr-g-group rr-home-records">
-      <Suspense fallback={
-        <div aria-busy="true" className={data.recordPlaceholderRows > 0 ? "rr-home-records__pending" : undefined} style={{ "--home-record-rows": data.recordPlaceholderRows } as CSSProperties}>
-          <RowGroup label="New in your data" action={<a href="/explore">Explore</a>}>
-            {data.recordPlaceholderRows === 0 ? <p className="rr-g-second">Loading recent records…</p> : null}
-          </RowGroup>
-        </div>
-      }>
-        <HomeRecentRecords timeline={timeline} hiddenKinds={today.hiddenTodayKinds} sources={inputs.sourcePage.sources} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} timeZone={clock?.timeZone} />
-      </Suspense>
-    </div>
-  );
-  return (
-    <RecordroomShellWithPalette host={host}>
-      <DayCut />
-      {setup ? <HomeSetup data={data} offeredSourcesSlot={demo ? undefined : <Suspense fallback={null}><HomeOfferedSources /></Suspense>} /> : <StandingOverview data={data} notice={notice} recordsSlot={recordsSlot} appsSlot={appsAfterPaint ? <Suspense fallback={<AppsPending appsHref={data.appsHref} />}><HomeApps apps={appsRead} inputs={inputs} offset={offset} clock={clock} /></Suspense> : undefined} hiddenTodayKinds={today.hiddenTodayKinds} todayChoicesUnavailable={today.todayChoicesUnavailable} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} />}
-    </RecordroomShellWithPalette>
-  );
+  })() as Promise<HomeContext>;
+  const cookieStore = await cookies();
+  return <RecordroomShellWithPalette>
+    <Suspense fallback={<HomePending />}>
+      <HomeBody
+        contextRead={contextRead}
+        day={cookieStore.get(DAY_COOKIE)?.value}
+        timeZone={cookieStore.get(TIME_ZONE_COOKIE)?.value}
+        skipped={cookieStore.get("dc-setup-skipped")?.value === "1"}
+        timeline={timeline}
+      />
+    </Suspense>
+  </RecordroomShellWithPalette>;
 }

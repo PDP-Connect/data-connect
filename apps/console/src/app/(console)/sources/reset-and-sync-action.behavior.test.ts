@@ -72,7 +72,7 @@ test("reset action admits one full sync through the reset request", async () => 
   });
   assert.equal(resetCalls, 1);
   assert.equal(runCalls, 0);
-  assert.deepEqual(revalidated, ["/sources/source-1"]);
+  assert.deepEqual(revalidated, ["/data-sources/source-1"]);
 });
 
 test("reset refusal stays visible and does not start a run", async () => {

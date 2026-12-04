@@ -15,7 +15,7 @@ for (const [state, words] of [["approved", "Example can read your data now"], ["
     assert.ok(html.includes(words), html);
     if (state !== "approved") {
       assert.match(html, /Start again/);
-      assert.match(html, /href="\/connect\?app=claude-code"/);
+      assert.match(html, /href="\/connect-an-app\?app=claude-code"/);
     }
   });
 }

@@ -41,8 +41,8 @@ export function WebhookList({
         <Row
           href={
             practice
-              ? `/event-subscriptions?demo=states&peek=${encodeURIComponent(row.subscription_id)}`
-              : `/event-subscriptions/${encodeURIComponent(row.subscription_id)}`
+              ? `/webhooks?demo=states&peek=${encodeURIComponent(row.subscription_id)}`
+              : `/webhooks/${encodeURIComponent(row.subscription_id)}`
           }
           key={row.subscription_id}
           label="webhook"

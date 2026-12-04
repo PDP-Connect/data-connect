@@ -86,7 +86,7 @@ test("the page keeps the seeded demos and route-level loading skeleton", async (
   // DIRECTION.md, PAGE-RULES 8 (seeded demos): demos remain gated to non-production requests.
   assert.match(page, /process\.env\.NODE_ENV !== "production"/);
   // DIRECTION.md, PAGE-RULES 8 (seeded demos): calm, alarm and decide fixtures share the live Home input shape.
-  assert.match(model, /export interface HomeInputs/);
+  assert.match(model, /export (?:interface|type) HomeInputs\b/);
   // DIRECTION.md, Home: Home uses the shared shell and route skeleton.
   // Every other route now has its own loading file, so the root one is Home's: a title bar and rows with a logo each.
   assert.match(loading, /RecordroomShellWithPalette[\s\S]*<h1[\s\S]*<Bar/);

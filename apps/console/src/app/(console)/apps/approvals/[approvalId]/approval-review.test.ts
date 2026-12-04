@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import React from "react";
-import { approvalCopies, approvalDuration, approvalLabels, unverifiedAppWarning } from "@pdpp/display";
+import { approvalCopies, approvalLabels, unverifiedAppWarning } from "@pdpp/display";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ApprovalReview, ConsentApprovalReview, PendingApprovalClient, SingleConsentApprovalArtifact } from "../../../lib/ref-client.ts";
 import { ApprovalReview as ApprovalReviewView } from "./approval-review.tsx";
@@ -244,7 +244,8 @@ test("a request from an app that gave no name says who it is on the review page 
     })
   );
   assert.match(html, /Sends you back to tools\.example/);
-  assert.match(html, /not verified · registered 3 minutes ago/);
+  assert.match(html, />Registered 3 minutes ago</);
+  assert.doesNotMatch(html, /not verified/);
   assert.doesNotMatch(html, /\/cb|code=|state=/);
 });
 
@@ -275,7 +276,7 @@ test("a verified domain the server sends is not shown when the request's own cli
   const html = visibleMarkup(render(dynamic, false, claimed));
   assert.doesNotMatch(html, /verified domain/);
   assert.match(html, /Sends you back to tools\.example/);
-  assert.match(html, /not verified/);
+  assert.match(html, /could not confirm who runs this app/);
 });
 
 test("an HTTPS display id without verification evidence retains the identity warning", () => {
@@ -283,7 +284,7 @@ test("an HTTPS display id without verification evidence retains the identity war
   const detail = consent({ approval_review: artifact({ client: { ...original.client, client_id: "https://app.example/client.json" } }) });
   for (const confirm of [false, true]) {
     const visible = visibleMarkup(render(detail, confirm));
-    assert.match(visible, /not verified/);
+    assert.doesNotMatch(visible, /not verified/);
     assert.match(visible, /DataConnect could not confirm who runs this app/);
   }
 });
@@ -301,7 +302,7 @@ test("the Allow control follows the facts the owner is deciding on", () => {
   const beforeAllow = visibleMarkup(render(consent())).split(/<button[^>]*>Allow<\/button>/);
   assert.equal(beforeAllow.length, 2);
   const visible = beforeAllow[0]!.replace(/<[^>]*>/g, " ");
-  for (const fact of [/Concert Finder/, /Spotify/, /Top artists/, /Until 11 Aug 2026\./, /may keep what it has already read/]) {
+  for (const fact of [/Concert Finder/, /Spotify/, /Top artists/, /Until 11 Aug 2026, 12:10 UTC\./, /may keep what it has already read/]) {
     assert.match(visible, fact, `${fact}`);
   }
   assert.match(visible, /2 specific records/);
@@ -309,7 +310,6 @@ test("the Allow control follows the facts the owner is deciding on", () => {
   assert.match(visible, /1 Jan 2026/);
   assert.ok(visible.includes("What it can read"));
   assert.ok(visible.includes(approvalLabels.duration));
-  assert.ok(visible.includes(approvalDuration("continuous", "2026-08-11")));
   assert.ok(visible.includes(approvalCopies("Concert Finder")));
   assert.ok(visible.includes(unverifiedAppWarning));
 });
@@ -318,9 +318,10 @@ test("review mode shows the choices as made: no ticks, no select-all, no filter 
   const html = visibleMarkup(render(consent()));
   assert.doesNotMatch(html, /type="checkbox"|Select all|Find a data source/);
   assert.match(html, /What it can read/);
-  assert.ok(html.indexOf("What it can read") < html.indexOf("For how long"));
+  // The terms come before the sources, so the pinned Allow never comes before them.
   assert.ok(html.indexOf("For how long") < html.indexOf("After you allow"));
-  assert.ok(html.indexOf("After you allow") < html.indexOf("Allow</button>"));
+  assert.ok(html.indexOf("After you allow") < html.indexOf("What it can read"));
+  assert.ok(html.indexOf("What it can read") < html.indexOf("Allow</button>"));
 });
 
 test("a review of more than 12 data sources gets a filter box and still no ticks", () => {

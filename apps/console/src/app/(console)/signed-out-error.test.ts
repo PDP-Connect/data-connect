@@ -13,7 +13,7 @@ import { createReadErrorBoundary } from "./components/read-error-boundary.tsx";
 import { isAuthFailure } from "./lib/auth-failure.ts";
 import SettingsError from "./settings/error.tsx";
 
-function rig(t: test.TestContext, url = "http://localhost/sources/abc") {
+function rig(t: test.TestContext, url = "http://localhost/data-sources/abc") {
   const { window } = new JSDOM("<div id='root'></div>", { url });
   const globals = {
     Element: window.Element,

@@ -13,7 +13,7 @@ mock.module(new URL("../../../lib/operator-bootstrap.ts", import.meta.url).href,
   buildOwnerBootstrapExamples: async (flow: { userCode: string; deviceCode: string; token: string }) => ({ approveCurl: flow.userCode, exchangeCurl: flow.deviceCode, introspectCurl: flow.token, introspectCli: flow.token }),
 } });
 test("technical token HTML redacts challenges, examples, errors and introspection secrets", async () => {
-  const { default: Page } = await import("./page.tsx");
+  const { default: Page } = await import("../../../server-checks/access-for-scripts-and-tools/technical/page.tsx");
   const html = renderToStaticMarkup(await Page({ searchParams: Promise.resolve({ flow: "flow", error: "QUERY_SENTINEL" }) }));
   assert.doesNotMatch(html, /USER_SENTINEL|DEVICE_SENTINEL|TOKEN_SENTINEL|ERROR_SENTINEL|INTROSPECTION_SENTINEL|QUERY_SENTINEL/);
   assert.match(html, /&lt;user-code&gt;/);

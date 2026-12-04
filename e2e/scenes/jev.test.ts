@@ -36,7 +36,7 @@ the whole page is in view`
 
 test("a see text becomes named fields: lines in order, controls with the heading they sit under", () => {
   const page = pageState(SEE)
-  assert.equal(page.address, "/deployment")
+  assert.equal(page.address, "/server-checks")
   assert.equal(page.title, "Server")
   assert.ok(page.lines.includes("[How to restart DataConnect]"))
   const restart = page.controls.find(control => control.says === "How to restart DataConnect")!

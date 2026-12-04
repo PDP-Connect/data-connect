@@ -19,10 +19,10 @@ for (const external of [false, true]) {
       const root = createRoot(container);
       try {
         const action = trailingLink ? React.createElement("a", { href: "/remove" }, "Remove") : React.createElement(Button, null, "Remove");
-        await act(async () => root.render(React.createElement(Row, { name: "Work archive", href: "/sources/account-1", external, action })));
+        await act(async () => root.render(React.createElement(Row, { name: "Work archive", href: "/data-sources/account-1", external, action })));
         assert.equal(Boolean(container.querySelector("a button, a a")), false, "navigation must not contain a second interactive target");
         assert.equal(container.querySelectorAll("a, button").length, 2);
-        assert.equal(container.querySelector('a[href="/sources/account-1"]')?.textContent, "Work archive");
+        assert.equal(container.querySelector('a[href="/data-sources/account-1"]')?.textContent, "Work archive");
       } finally { await act(async () => root.unmount()); container.remove(); }
     });
   }

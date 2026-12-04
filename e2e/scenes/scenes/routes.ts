@@ -15,11 +15,11 @@ export const routeScenes = [
     id: "routes-technical",
     pages: [
       { expect: "Scene Assistant", name: "audit-technical", path: "/activity/technical" },
-      { expect: "Technical details for connecting an app", name: "connect-technical", path: "/connect/technical" },
-      { expect: "Technical details", name: "deployment-technical", path: "/deployment/technical" },
-      { expect: "Access for scripts and tools", name: "tokens-technical", path: "/deployment/tokens/technical" },
+      { expect: "Technical details for connecting an app", name: "connect-technical", path: "/connect-an-app/technical" },
+      { expect: "Technical details", name: "deployment-technical", path: "/server-checks/technical" },
+      { expect: "Access for scripts and tools", name: "tokens-technical", path: "/server-checks/access-for-scripts-and-tools/technical" },
       { expect: "Technical details for apps", name: "grants-technical", path: "/apps/technical" },
-      { expect: "Technical details for data sources", name: "sources-history-technical", path: "/sources/technical/history" },
+      { expect: "Technical details for data sources", name: "sources-history-technical", path: "/data-sources/technical/history" },
     ],
     steps: [steam("a", steamRun(2)), { grant: { as: "g", client: "Scene Assistant", source: "steam", streams: ["owned_games", "profile"] } }],
     title: "Routes: the technical pages of the server, tokens, apps and history",
@@ -30,10 +30,10 @@ export const routeScenes = [
       { expect: "Technical details for this activity", name: "audit-trace", path: "/activity/{trace:g}" },
       { expect: "Scene Assistant, today", name: "audit-day", path: "/activity/day?app={grant:g}&day={date}" },
       { expect: "Technical details for Scene Assistant", name: "grant-technical", path: "/apps/{grant:g}/technical" },
-      { expect: "Technical details for Steam", name: "source-technical", path: "/sources/{conn:a}/technical" },
-      { expect: "Technical details for Owned games", name: "stream-health", path: "/sources/{conn:a}/owned_games/health" },
-      { expect: "Technical details for this sync", name: "sync-technical", path: "/syncs/{run:a}/technical" },
-      { expect: "Steam, today", name: "sync-day", path: "/syncs/day?connection_id={conn:a}&day={date}" },
+      { expect: "Technical details for Steam", name: "source-technical", path: "/data-sources/{conn:a}/technical" },
+      { expect: "Technical details for Owned games", name: "stream-health", path: "/data-sources/{conn:a}/owned_games/health" },
+      { expect: "Technical details for this sync", name: "sync-technical", path: "/sync-history/{run:a}/technical" },
+      { expect: "Finished · copied 3 records", name: "sync-day", path: "/sync-history/day?connection_id={conn:a}&day={date}" },
     ],
     steps: [steam("a", steamRun(2)), { grant: { as: "g", client: "Scene Assistant", source: "steam", streams: ["owned_games", "profile"] } }],
     title: "Routes: one Steam source and one app in detail (trace, day views, technical pages, stream health)",
@@ -41,7 +41,7 @@ export const routeScenes = [
   defineScene({
     id: "routes-tools",
     pages: [
-      { expect: "No grant packages yet", name: "grant-packages", path: "/apps/packages" },
+      { expect: "No grant packages yet", name: "grant-packages", path: "/apps/grant-packages" },
       { expect: "Access for scripts and tools", name: "grant-bootstrap", path: "/apps/bootstrap" },
       { expect: "Turn on Developer mode", name: "grant-request", path: "/apps/request" },
       { expect: "Server", name: "sources-deployment", path: "/sources/deployment" },
@@ -72,10 +72,12 @@ export const routeScenes = [
     pages: [
       { expect: "Scene Assistant", name: "consent", path: "/consent?request_uri={request:r}" },
       { expect: "What it can read", name: "server-review", path: "/consent?request_uri={request:reviewed}", approvalOrder: { mode: "review", sources: 1 } },
-      { expect: "Scene Assistant wants to read Steam", name: "approval", path: "/apps/approvals/{approval:reviewed}", approvalOrder: { mode: "review", sources: 1 } },
+      { expect: "Scene Assistant wants to read Steam", name: "approval", path: "/apps/approvals/{approval:reviewed}", approvalOrder: { mode: "pinned-review", sources: 1 } },
+      { expect: "This request could not be updated", name: "approval-submit-failure", path: "/apps/approvals/{approval:reviewed}?approval_error=1", approvalOrder: { mode: "pinned-review", sources: 1 } },
       { expect: "Exact reviewed artifact", name: "approval-technical", path: "/apps/approvals/{approval:reviewed}?technical=1" },
       { expect: "Scene Assistant wants to read Steam", name: "console-confirmation", path: "/apps/approvals/{approval:reviewed}?confirm=1" },
       { expect: "For how long", name: "console-picker", path: "/oauth/authorize?{picker:p}", approvalOrder: { mode: "picker", sources: 1 } },
+      { expect: "This request could not be completed", name: "console-picker-submit-failure", path: "/oauth/authorize?{picker:p}", actions: [{ role: "checkbox", name: "Steam" }], press: "Allow", failSubmit: true, approvalOrder: { mode: "picker", sources: 1 } },
       { expect: "For how long", name: "server-picker", path: "/oauth/authorize/mcp-package?{picker:p}", pickerForm: true, approvalOrder: { mode: "picker", sources: 1 } },
     ],
     steps: [
@@ -113,7 +115,7 @@ export const routeScenes = [
     pages: [
       { expect: "Personal · Account", name: "server-review", path: "/consent?request_uri={request:reviewed}" },
       { expect: "Personal · Account", name: "console-review", path: "/apps/approvals/{approval:reviewed}" },
-      { expect: "Personal · Account", name: "sources", path: "/sources" },
+      { expect: "Personal · Account", name: "sources", path: "/data-sources" },
     ],
   }),
   defineScene({
@@ -129,7 +131,7 @@ export const routeScenes = [
     pages: [
       { expect: "Scene Assistant", name: "server-request", path: "/consent?request_uri={request:r}" },
       { expect: "What it can read", name: "server-review", path: "/consent?request_uri={request:reviewed}" },
-      { expect: "Scene Assistant wants to read Steam", name: "console-review", path: "/apps/approvals/{approval:reviewed}", approvalOrder: { mode: "review", sources: 2 } },
+      { expect: "Scene Assistant wants to read Steam", name: "console-review", path: "/apps/approvals/{approval:reviewed}", approvalOrder: { mode: "pinned-review", sources: 2 } },
       { expect: "Scene Assistant", name: "console-picker", path: "/oauth/authorize?{picker:p}", actions: [{ role: "checkbox", name: "Personal" }, { role: "checkbox", name: "Work" }] },
       { expect: "Scene Assistant", name: "server-picker", pickerForm: true, path: "/oauth/authorize/mcp-package?{picker:p}", actions: [{ role: "checkbox", name: "Personal" }, { role: "checkbox", name: "Work" }] },
     ],
@@ -144,8 +146,8 @@ export const routeScenes = [
       { picker: { as: "p", client: "Scene Assistant" } },
     ],
     pages: [
-      { expect: "For how long", name: "console-picker", path: "/oauth/authorize?{picker:p}", approvalOrder: { mode: "picker", sources: 34 } },
-      { expect: "For how long", name: "server-picker", path: "/oauth/authorize/mcp-package?{picker:p}", pickerForm: true, approvalOrder: { mode: "picker", sources: 34 } },
+      { expect: "For how long", name: "console-picker", path: "/oauth/authorize?{picker:p}", actions: [{ role: "checkbox", name: "Library 34" }], approvalOrder: { mode: "picker", sources: 34, requireAllowEnabled: true } },
+      { expect: "For how long", name: "server-picker", path: "/oauth/authorize/mcp-package?{picker:p}", pickerForm: true, actions: [{ role: "checkbox", name: "Library 34" }], approvalOrder: { mode: "picker", sources: 34, requireAllowEnabled: true } },
     ],
   }),
 ]

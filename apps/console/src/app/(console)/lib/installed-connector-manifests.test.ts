@@ -371,7 +371,7 @@ for (const scenario of manifestCases) {
       }
     });
 
-    const { default: StreamPage } = await import("../sources/[connector]/[stream]/page.tsx");
+    const { default: StreamPage } = await import("../data-sources/[connector]/[stream]/page.tsx");
     const shell = await StreamPage({
       params: Promise.resolve({ connector: "mail-fixture", stream: "messages" }),
       searchParams: Promise.resolve({ order: "asc" }),
@@ -384,10 +384,10 @@ for (const scenario of manifestCases) {
     // Bare Node's transform expects React in scope for the vendor icon JSX.
     Object.assign(globalThis, { React });
     const html = renderToStaticMarkup(content);
-    assert.ok(html.includes('href="/sources/mail-fixture/messages/message"'));
+    assert.ok(html.includes('href="/data-sources/mail-fixture/messages/message"'));
     assert.equal(html.includes("Record display details are unavailable"), scenario.showNotice);
     if (scenario.showNotice) {
-      assert.ok(html.includes('href="/sources/mail-fixture/messages?order=asc">Try again'));
+      assert.ok(html.includes('href="/data-sources/mail-fixture/messages?order=asc">Try again'));
     }
   });
 }

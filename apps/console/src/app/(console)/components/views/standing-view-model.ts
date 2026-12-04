@@ -63,7 +63,12 @@ export type AppsRead = { status: "not-read" } | { status: "read"; reads: HomeApp
 /** The apps reads have not finished (or not started). */
 export const APPS_NOT_READ: AppsRead = { status: "not-read" };
 
-export interface HomeReads {
+export type HomeSummaryRead =
+  | { status: "not-read" }
+  | { status: "failed" }
+  | { status: "read"; value: DatasetSummary | null };
+
+export type HomeReads = {
   apps: AppsRead;
   approvals: PendingApproval[];
   approvalsFailed: boolean;
@@ -76,10 +81,11 @@ export interface HomeReads {
     kind: "error" | "ok";
     sources: RefConnectorSummary[];
   };
-  summary: DatasetSummary | null;
-  summaryFailed: boolean;
   serverUnreachable?: boolean;
-}
+} & (
+  | { summaryState: "not-read"; summary?: never; summaryFailed?: never }
+  | { summaryState?: never; summary: DatasetSummary | null; summaryFailed: boolean }
+);
 
 export interface HomeSourceRow {
   href: string;
@@ -166,11 +172,13 @@ export interface HomeData {
   setupSourceCount: number;
   needsVisible: boolean;
   /**
-   * True when what Home says about first run, setup or an empty install depends on the apps reads: no data source
-   * is shown. Otherwise those statements cannot depend on apps, and the Apps section may arrive after the first paint.
+   * True when what Home says about first run, setup or an empty install depends on the apps reads: the source read
+   * succeeded and shows no data source. Otherwise those statements cannot depend on apps (a failed source read rules
+   * setup out by itself), and the Apps section may arrive after the first paint.
    */
   needsApps: boolean;
   noSources: boolean;
+  now: number;
   /** "34 data sources · 22 synced today": the one line that replaces the sources list while something needs the person. Counts only what was read in full. */
   sourcesSummary: string | null;
   /** The one sentence for an empty Data sources list; null when the list is shown or the section needs none. */
@@ -194,13 +202,13 @@ export interface HomeData {
   warning: boolean;
 }
 
-export interface HomeInputs extends HomeReads {
+export type HomeInputs = HomeReads & {
   hrefs: HomeHrefs;
   now: Date;
   reloadHref: string;
   offset?: number | null;
   clock?: PersonClock | null;
-}
+};
 
 interface PreparedSource extends HomeSourceRow {
   actionSurface: string | null;
@@ -243,8 +251,17 @@ function sourceSortTime(source: RefConnectorSummary): string | null {
   return source.owner_state?.evidence_as_of ?? source.last_run?.started_at ?? null;
 }
 
+function visibleInHome(source: RefConnectorSummary, observedAt: number): boolean {
+  return setupAttemptVisibility(source, observedAt) !== "hide";
+}
+
+export function homeHasVisibleSource(sources: readonly RefConnectorSummary[], observedAt: number): boolean {
+  return sources.some((source) => visibleInHome(source, observedAt));
+}
+
 function prepareSources(sources: readonly RefConnectorSummary[], now: Date, hrefs: HomeHrefs, offset?:number): PreparedSource[] {
-  const visible = sources.filter((source) => setupAttemptVisibility(source) !== "hide");
+  const observedAt = now.getTime();
+  const visible = sources.filter((source) => visibleInHome(source, observedAt));
   const labels = sourceAccountLabels(visible);
   return visible.map((source) => ({
     actionSurface: sourceActionSurface(source),
@@ -345,6 +362,16 @@ function number(value: number): string {
 
 function counted(value: number, one: string, many: string): string {
   return `${number(value)} ${value === 1 ? one : many}`;
+}
+
+export function homeSummaryFeedback(summary: HomeSummaryRead, hasRecordTotal: boolean): { warning: boolean; summaryError: boolean } {
+  const projection = summary.status === "read" ? summary.value?.projection : undefined;
+  const summaryError = summary.status === "failed";
+  return {
+    warning: (summaryError && !hasRecordTotal) ||
+      projection?.state === "failed" || (projection?.state === "stale" && Boolean(projection.last_error)),
+    summaryError,
+  };
 }
 
 export function buildHomeViewModel(input: HomeInputs): HomeData {
@@ -480,10 +507,12 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
   // A stale total with no error is the ordinary state after a sync: nothing
   // failed, and Home counts the source list itself. Only a failed rebuild, or a
   // stale total that carries an error, means the totals could not be checked.
-  const projection = input.summary?.projection;
-  const warning =
-    (input.summaryFailed && recordTotal === null) ||
-    projection?.state === "failed" || (projection?.state === "stale" && Boolean(projection.last_error));
+  const summaryRead: HomeSummaryRead = input.summaryState === "not-read"
+    ? { status: "not-read" }
+    : input.summaryFailed
+      ? { status: "failed" }
+      : { status: "read", value: input.summary };
+  const { warning, summaryError } = homeSummaryFeedback(summaryRead, recordTotal !== null);
 
   const showMoreSources = !sourceReadFailed && (input.sourcePage.hasMore || sortedDataSources.length > HOME_SOURCE_LIMIT);
   const sourceTotalLink =
@@ -512,8 +541,9 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
     needingSources,
     setupSourceCount: sortedDataSources.length + needingSources.length,
     needsVisible: needs.length > 0 || needsReadIncomplete,
-    needsApps: sourceReadFailed || preparedSources.length === 0,
+    needsApps: !sourceReadFailed && preparedSources.length === 0,
     noSources,
+    now: input.now.getTime(),
     sourcesSummary: sourceReadComplete
       ? homeSourcesSummary(preparedSources.length, syncedTodayCount)
       : null,
@@ -530,7 +560,7 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
     shownSourceCount: dataSources.length + needingSources.length,
     sourceTotalLink,
     subtitle,
-    summaryError: input.summaryFailed,
+    summaryError,
     serverUnreachable: input.serverUnreachable,
     title,
     tokensHref: input.hrefs.deploymentTokens,

@@ -30,7 +30,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
-const PAGE_FILE = `${HERE}page.tsx`;
+const PAGE_FILE = `${HERE}../../grant-packages/[packageId]/page.tsx`;
 const ACTION_FILE = `${HERE}revoke-action.ts`;
 const REF_CLIENT_FILE = fileURLToPath(new URL("../../../lib/ref-client.ts", import.meta.url));
 
@@ -55,8 +55,8 @@ const PARTIAL_FAILURE_COPY_RE = /Access remains active/;
 const CUMULATIVE_FETCH_RE = /getCumulativeClientAccess\(packageId\)/;
 const CUMULATIVE_SECTION_RE = /title="Cumulative client access"/;
 const CUMULATIVE_EXPERIMENTAL_RE = /Reference-experimental/;
-const CUMULATIVE_LINEAGE_LINK_RE = /\/apps\/packages\/\$\{encodeURIComponent\(member\.package_id\)\}/;
-const PARENT_LINK_RE = /\/apps\/packages\/\$\{encodeURIComponent\(pkg\.parent_package_id\)\}/;
+const CUMULATIVE_LINEAGE_LINK_RE = /\/apps\/grant-packages\/\$\{encodeURIComponent\(member\.package_id\)\}/;
+const PARENT_LINK_RE = /\/apps\/grant-packages\/\$\{encodeURIComponent\(pkg\.parent_package_id\)\}/;
 const CUMULATIVE_IFACE_RE = /export interface CumulativeClientAccess/;
 const CUMULATIVE_FN_RE = /export async function getCumulativeClientAccess/;
 const PARENT_FIELD_RE = /parent_package_id: string \| null/;

@@ -70,7 +70,7 @@ const CALLS_ACTION_RE = /cancelRunAction/;
 const COPY_STOPS_CURRENT_RUN_RE = /stops only the current run/i;
 const COPY_RECORDS_RE = /records/i;
 const COPY_SCHEDULE_RE = /schedule/i;
-const COPY_GRANTS_RE = /apps/i;
+const COPY_GRANTS_RE = /grants/i;
 const COPY_CONFIGURATION_RE = /configuration/i;
 const COPY_REVOKING_RE = /revoking/i;
 const COPY_DELETING_RE = /deleting/i;
@@ -146,7 +146,7 @@ const ACTION_UNION_RE =
   /\{ ok: true; status: CancelRunOutcome \}\s*\|\s*\{\s*ok: false;\s*kind: "already_terminal" \| "no_active_run" \| "unreachable" \| "error";\s*message: string;\s*\}/;
 const ACTION_REQUIRES_ACCESS_RE = /await requireDashboardAccess\(/;
 const ACTION_CALLS_CANCEL_RE = /await cancelRun\(trimmed\)/;
-const ACTION_REVALIDATES_RE = /revalidatePath\(`\/syncs\/\$\{trimmed\}`\)/;
+const ACTION_REVALIDATES_RE = /revalidatePath\(`\/sync-history\/\$\{trimmed\}`\)/;
 const ACTION_HANDLES_UNREACHABLE_RE =
   /if \(err instanceof ReferenceServerUnreachableError\) \{\s*return \{ ok: false, kind: "unreachable"/;
 

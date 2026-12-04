@@ -7,7 +7,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
-const ERROR_FILE = `${HERE}error.tsx`;
+const ERROR_FILE = `${HERE}../data-sources/error.tsx`;
 const POLLER_FILE = `${HERE}records-page-poller.tsx`;
 const REFRESH_FILE = `${HERE}../components/use-visible-route-refresh.ts`;
 const MARKER_FILE = `${HERE}last-known-read.ts`;

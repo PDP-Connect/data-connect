@@ -74,6 +74,37 @@ const nextConfig = {
         permanent: false,
         source: "/favicon.ico",
       },
+      // Retire the old Console page addresses. The source aliases and renamed
+      // children must win before their parent families. The interaction pages
+      // and handlers under /connect still use their original addresses.
+      { source: "/sources/deployment", destination: "/server-checks", permanent: true },
+      { source: "/sources/schedules", destination: "/schedules", permanent: true },
+      { source: "/sources/stream-playground", destination: "/stream-playground", permanent: true },
+      { source: "/sources/:rest*", destination: "/data-sources/:rest*", permanent: true },
+      { source: "/syncs/:rest*", destination: "/sync-history/:rest*", permanent: true },
+      { source: "/connect", destination: "/connect-an-app", permanent: true },
+      { source: "/connect/technical", destination: "/connect-an-app/technical", permanent: true },
+      {
+        source: "/deployment/tokens/:rest*",
+        destination: "/server-checks/access-for-scripts-and-tools/:rest*",
+        permanent: true,
+      },
+      {
+        source: "/deployment/provider-apps",
+        destination: "/server-checks/sign-in-apps-for-data-sources",
+        permanent: true,
+      },
+      { source: "/deployment/:rest*", destination: "/server-checks/:rest*", permanent: true },
+      { source: "/event-subscriptions/:rest*", destination: "/webhooks/:rest*", permanent: true },
+      { source: "/settings/packages", destination: "/settings/data-source-updates", permanent: true },
+      { source: "/settings/sign-in", destination: "/settings/password-and-sign-in", permanent: true },
+      { source: "/settings/developers", destination: "/settings/for-developers", permanent: true },
+      { source: "/apps/packages/:rest*", destination: "/apps/grant-packages/:rest*", permanent: true },
+      {
+        source: "/apps/bootstrap",
+        destination: "/server-checks/access-for-scripts-and-tools",
+        permanent: true,
+      },
       // Apps and Activity used to live at /grants and /audit. Old links and
       // bookmarks keep working: the redirect is permanent and keeps sub-paths and
       // the query string. `POST /grants/:grantId/revoke` is the authorization
@@ -84,6 +115,17 @@ const nextConfig = {
         destination: "/apps",
         permanent: true,
         source: "/grants",
+      },
+      { source: "/grants/packages", destination: "/apps/grant-packages", permanent: true },
+      {
+        source: "/grants/packages/:rest((?!(?:.*/)?revoke$).+)",
+        destination: "/apps/grant-packages/:rest",
+        permanent: true,
+      },
+      {
+        source: "/grants/bootstrap",
+        destination: "/server-checks/access-for-scripts-and-tools",
+        permanent: true,
       },
       {
         destination: "/apps/:rest",

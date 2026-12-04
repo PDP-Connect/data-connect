@@ -50,6 +50,9 @@ import { ServerUnreachableView } from "../../components/server-unreachable-view.
 import { getProductIdentity } from "../../lib/product-identity.ts";
 import { getTraceTimeline, refSearch, type SpineEvent, type TimelineEnvelope, type TraceSummary } from "../../lib/ref-client.ts";
 import { eventEndorseStatus, traceOverall } from "../trace-timeline-status.ts";
+import { enumReading } from "../../lib/enum-labels.ts";
+import { UnknownValueCode } from "../enum-value.tsx";
+import { traceKindLabel } from "../trace-kind-label.ts";
 import { traceAppName, traceEntryReadFacts, traceEntryTitle } from "../trace-entry-title.ts";
 
 export const dynamic = "force-dynamic";
@@ -169,17 +172,19 @@ function EventTableRow({ event, index }: { event: SpineEvent; index: number }) {
         <TypedSm className="text-muted-foreground">{padIndex(index)}</TypedSm>
       </TableCell>
       <TableCell>
+        {traceKindLabel([event.event_type])} · Code:{" "}
         <Typed as="code" id={event.event_id}>
           {event.event_type}
         </Typed>
         <br />
         <TypedSm className="text-muted-foreground">
-          {event.actor_type}/{event.actor_id}
+          {enumReading(event.actor_type).text}<UnknownValueCode value={event.actor_type} /> · {event.actor_id}
           {event.stream_id ? ` · ${event.stream_id}` : ""}
         </TypedSm>
       </TableCell>
       <TableCell>
-        <Endorse label={event.status ?? "—"} status={endorseStatus} />
+        <Endorse label={enumReading(event.status).text} status={endorseStatus} />
+        <UnknownValueCode value={event.status} />
       </TableCell>
       <TableCell>
         <TypedSm className="text-muted-foreground">
@@ -189,7 +194,7 @@ function EventTableRow({ event, index }: { event: SpineEvent; index: number }) {
       <TableCell>
         <details>
           <summary className="pdpp-caption cursor-pointer text-muted-foreground">
-            Event data
+            Raw report
           </summary>
           {/* Capped to the screen so a long payload scrolls inside its own box at 390px. */}
           <pre
@@ -222,7 +227,7 @@ function ProgressGroupTableRow({ events, startIndex }: { events: SpineEvent[]; s
         </TypedSm>
       </TableCell>
       <TableCell>
-        <Typed as="code">run.progress_reported</Typed>
+        Progress reports · Code: <Typed as="code">run.progress_reported</Typed>
         <br />
         <TypedSm className="text-muted-foreground">
           {events.length.toLocaleString()} reports · {typeof last.data?.message === "string" ? last.data.message : "—"}
@@ -296,7 +301,8 @@ export default async function TraceDetailPage({
 
   const { events } = envelope;
   const first = events[0] ?? null;
-  const actorLabel = first ? `${first.actor_type}/${first.actor_id}` : null;
+  const actorReading = first ? enumReading(first.actor_type) : null;
+  const actorLabel = first && actorReading ? `${actorReading.text}${actorReading.code ? ` Code: ${actorReading.code}` : ""} · ${first.actor_id}` : null;
 
   // Unique grant and run pivots from the event set
   const grantIds = collectPivotIds(envelope, "grant_id");
@@ -371,7 +377,7 @@ export default async function TraceDetailPage({
               <KVRow k="run">
                 <a
                   className="pdpp-typed text-foreground"
-                  href={`/syncs/${encodeURIComponent(first.run_id)}`}
+                  href={`/sync-history/${encodeURIComponent(first.run_id)}`}
                 >
                   {first.run_id} →
                 </a>
@@ -414,7 +420,7 @@ export default async function TraceDetailPage({
           {runIds.map((id) => (
             <a
               className="pdpp-caption border border-border text-foreground"
-              href={`/syncs/${encodeURIComponent(id)}`}
+              href={`/sync-history/${encodeURIComponent(id)}`}
               key={`run:${id}`}
               style={{
                 alignItems: "center",
@@ -476,7 +482,7 @@ export default async function TraceDetailPage({
       {/* ─── CLI reference ─── */}
       <ProtocolSurface className="mb-6">
         <Eyebrow as="h2" className="mb-3">
-          Reference CLI
+          Command line
         </Eyebrow>
         <Sheet>
           <SheetBody>
@@ -486,14 +492,14 @@ export default async function TraceDetailPage({
           </SheetBody>
         </Sheet>
         <Caption className="mt-2 text-muted-foreground">
-          Requires{" "}
+          Needs{" "}
           <OpenExternalLink
             href="https://www.npmjs.com/package/@pdpp/cli"
             className="underline underline-offset-2"
           >
             @pdpp/cli
           </OpenExternalLink>{" "}
-          on PATH. Set <Typed as="code">PDPP_OWNER_SESSION_COOKIE</Typed> when owner auth is enabled.
+          installed. If sign-in is on, set <Typed as="code">PDPP_OWNER_SESSION_COOKIE</Typed>.
         </Caption>
         <Caption className="mt-1 break-all text-muted-foreground">
           raw: <Typed as="code">{rsUrl}</Typed>

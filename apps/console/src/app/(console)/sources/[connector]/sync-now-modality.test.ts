@@ -52,10 +52,10 @@ const RENDERED_OWNER_ACTION_GUARD =
 const NON_OWNER_HEADER_ACTIONS_RETURN_NULL =
   /if \(action\.audience !== "owner" \|\| action\.satisfied_when\.kind === "none"\) \{\s*return null;\s*\}/;
 const EXACT_SYNC_TARGET_GUARD = /action\.target\?\.kind !== "sync"/;
-const EXACT_SYNC_RUN_HREF = /href=\{`\/syncs\/\$\{encodeURIComponent\(action\.target\.run_id\)\}`\}/;
+const EXACT_SYNC_RUN_HREF = /href=\{`\/sync-history\/\$\{encodeURIComponent\(action\.target\.run_id\)\}`\}/;
 const EXACT_SYNC_LINK_LABEL = /\{label \?\? action\.cta\}/;
 const EXACT_SYNC_LINK_NO_TITLE = /title="Open the exact sync that needs owner input\."/;
-const EXACT_SYNC_LINK_NO_GENERIC_FALLBACK = /href=\{syncDetailHref \?\? "\/syncs"\}/;
+const EXACT_SYNC_LINK_NO_GENERIC_FALLBACK = /href=\{syncDetailHref \?\? "\/sync-history"\}/;
 // A device-local add_info recovery is NOT navigable — it must render as
 // non-clickable guidance pointing to the Diagnostics commands, never a <Link>
 // to /runs (which sent the owner in a hero→panel→runs→panel circle).
@@ -114,8 +114,8 @@ test("detail page links the latest-sync section to the active sync and full sync
   assert.match(src, ACTIVE_SUMMARY_STATUS_HELPER_IMPORT);
   assert.match(src, ACTIVE_SUMMARY_STATUS_HELPER_CALL);
   assert.match(src, ACTIVE_RUN_ID_FROM_SUMMARY);
-  assert.match(src, /href=\{`\/syncs\//);
-  assert.match(src, /href=\{`\/syncs\//);
+  assert.match(src, /href=\{`\/sync-history\//);
+  assert.match(src, /href=\{`\/sync-history\//);
   assert.match(src, ALL_SYNCS_LINK);
   // DIRECTION.md: Latest syncs links to the active sync and to /syncs.
 });

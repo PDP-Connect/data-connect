@@ -55,12 +55,13 @@ export const coverage = {
   Home: {
     "nothing connected": ["home-nothing-connected"],
     "one source healthy": ["home-one-healthy"],
+    "one source and no app yet": ["home-one-source-no-apps"],
     "one needs attention": ["home-one-needs-attention", "home-source-failed"],
     "many sources": ["home-many-sources"],
     "source check failed with a pending request": ["home-source-check-failed"],
     "sources grouped by required action": ["sources-reinstall-group"],
     "today with records and amounts": ["home-today-three-sources"],
-    "setup needs attention": ["home-setup-needs-attention"],
+    "needs attention with no app yet": ["home-setup-needs-attention"],
     "setup skipped": ["home-setup-skipped"],
   } satisfies Record<string, Entry>,
   AssistantHandoff: {
@@ -309,9 +310,7 @@ export const routesWithoutScene: Readonly<Record<string, { readonly none: string
   "/connect/provider-auth/[connectorId]": {
     none: "No world reaches it: the setup plan ignores saved shared sign-in details (F4 in ~/.tmp/dc-design/world/B/FOUND.md), so every provider sign-in connector stays deployment-blocked and the page answers not found",
   },
-  "/chat": { none: "Experimental, served only with PDPP_ENABLE_CHAT, which no world sets; it answers with a model that runs in the browser" },
-  "/event-subscriptions/[subscriptionId]": notYet("an app creates a client event subscription with its token; the scene format has no step for it"),
-  "/apps/packages/[packageId]": notYet("a hosted-MCP approval of several sources makes a package; the scene format has no step for it"),
+  "/webhooks/[subscriptionId]": notYet("an app creates a client event subscription with its token; the scene format has no step for it"),
+  "/apps/grant-packages/[packageId]": notYet("a hosted-MCP approval of several sources makes a package; the scene format has no step for it"),
   "/stream-playground": { none: "Developer tool, served only with PDPP_ENABLE_STREAM_PLAYGROUND, which no world sets" },
-  "/sources/stream-playground": { none: "Moves on to /stream-playground (developer tool, off in every world)" },
 }

@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-02T06:01:26.901Z",
+  "generatedAt": "2026-12-04T05:28:38.000Z",
   "inventory": [
     {
       "pages": [
@@ -81,138 +81,138 @@
     },
     {
       "pages": [
-        "/sources",
-        "/sources/{conn:a}",
+        "/data-sources",
+        "/data-sources/{conn:a}",
         "/connect/status/{conn:a}"
       ],
       "scene": "manifest-not-installed-venmo"
     },
     {
       "pages": [
-        "/sources",
-        "/sources/{conn:a}"
+        "/data-sources",
+        "/data-sources/{conn:a}"
       ],
       "scene": "row-3-disconnected"
     },
     {
       "pages": [
-        "/sources",
-        "/sources/{conn:a}"
+        "/data-sources",
+        "/data-sources/{conn:a}"
       ],
       "scene": "row-4-not-installed"
     },
     {
       "pages": [
-        "/sources",
-        "/sources/{conn:a}"
+        "/data-sources",
+        "/data-sources/{conn:a}"
       ],
       "scene": "row-6-first-sync-zero"
     },
     {
       "pages": [
-        "/sources",
-        "/sources/{conn:a}",
-        "/syncs/{run:a}"
+        "/data-sources",
+        "/data-sources/{conn:a}",
+        "/sync-history/{run:a}"
       ],
       "scene": "row-8-waiting-for-code"
     },
     {
       "pages": [
-        "/sources",
-        "/sources/{conn:a}"
+        "/data-sources",
+        "/data-sources/{conn:a}"
       ],
       "scene": "row-9-setup-in-progress"
     },
     {
       "pages": [
-        "/sources",
-        "/sources/{conn:a}"
+        "/data-sources",
+        "/data-sources/{conn:a}"
       ],
       "scene": "row-10-paused"
     },
     {
       "pages": [
-        "/sources",
-        "/sources/{conn:a}"
+        "/data-sources",
+        "/data-sources/{conn:a}"
       ],
       "scene": "row-11-syncing"
     },
     {
       "pages": [
-        "/sources",
-        "/sources/{conn:a}"
+        "/data-sources",
+        "/data-sources/{conn:a}"
       ],
       "scene": "row-13-count-mismatch"
     },
     {
       "pages": [
-        "/sources",
-        "/sources/{conn:a}"
+        "/data-sources",
+        "/data-sources/{conn:a}"
       ],
       "scene": "row-16-first-sync-503"
     },
     {
       "pages": [
-        "/sources",
-        "/sources/{conn:a}"
+        "/data-sources",
+        "/data-sources/{conn:a}"
       ],
       "scene": "row-12-scheduled-503"
     },
     {
       "pages": [
-        "/sources",
-        "/sources/{conn:a}"
+        "/data-sources",
+        "/data-sources/{conn:a}"
       ],
       "scene": "row-16-key-rejected"
     },
     {
       "pages": [
-        "/sources",
-        "/sources/{conn:a}"
+        "/data-sources",
+        "/data-sources/{conn:a}"
       ],
       "scene": "row-16-some-did-not-come"
     },
     {
       "pages": [
-        "/sources",
-        "/sources/{conn:a}"
+        "/data-sources",
+        "/data-sources/{conn:a}"
       ],
       "scene": "row-17-idle-ten-days"
     },
     {
       "pages": [
-        "/sources",
-        "/sources/{conn:a}"
+        "/data-sources",
+        "/data-sources/{conn:a}"
       ],
       "scene": "row-21-not-compared"
     },
     {
       "pages": [
-        "/sources"
+        "/data-sources"
       ],
       "scene": "sources-one"
     },
     {
       "pages": [
-        "/sources"
+        "/data-sources"
       ],
       "scene": "sources-mixed-six"
     },
     {
       "pages": [
-        "/sources"
+        "/data-sources"
       ],
       "scene": "sources-seventeen-two-same-name"
     },
     {
       "pages": [
-        "/sources"
+        "/data-sources"
       ],
       "scene": "sources-needs-install"
     },
     {
       "pages": [
-        "/syncs"
+        "/sync-history"
       ],
       "scene": "history-empty"
     },
@@ -230,52 +230,52 @@
     },
     {
       "pages": [
-        "/syncs"
+        "/sync-history"
       ],
       "scene": "history-today"
     },
     {
       "pages": [
-        "/syncs"
+        "/sync-history"
       ],
       "scene": "history-mixed-week"
     },
     {
       "pages": [
-        "/sources",
-        "/settings/packages"
+        "/data-sources",
+        "/settings/data-source-updates"
       ],
       "scene": "updates-ready-same-name"
     },
     {
       "pages": [
-        "/sources",
-        "/settings/packages"
+        "/data-sources",
+        "/settings/data-source-updates"
       ],
       "scene": "updates-ready-four-sources"
     },
     {
       "pages": [
-        "/syncs/{run:a}/stream?auto_open=1"
+        "/sync-history/{run:a}/stream?auto_open=1"
       ],
       "scene": "helper-waiting-for-password"
     },
     {
       "pages": [
-        "/syncs/{run:a}/stream?auto_open=1"
+        "/sync-history/{run:a}/stream?auto_open=1"
       ],
       "scene": "helper-waiting-for-security-code"
     },
     {
       "pages": [
-        "/syncs/{run:a}/stream?auto_open=1"
+        "/sync-history/{run:a}/stream?auto_open=1"
       ],
       "scene": "helper-browser-lost"
     },
     {
       "pages": [
         "/",
-        "/sources/add"
+        "/data-sources/add"
       ],
       "scene": "home-nothing-connected"
     },
@@ -305,79 +305,79 @@
     },
     {
       "pages": [
-        "/sources/add",
-        "/sources/add?source_q=unlisted-service",
-        "/sources/add?source_q=GitHub",
-        "/sources/add?source_q=Twitter%2FX%20Archive"
+        "/data-sources/add",
+        "/data-sources/add?source_q=unlisted-service",
+        "/data-sources/add?source_q=GitHub",
+        "/data-sources/add?source_q=Twitter%2FX%20Archive"
       ],
       "scene": "add-catalog"
     },
     {
       "pages": [
-        "/sources/add/steam"
+        "/data-sources/add/steam"
       ],
       "scene": "add-key-form"
     },
     {
       "pages": [
-        "/sources/add/github_browser"
+        "/data-sources/add/github_browser"
       ],
       "scene": "add-source-blocked"
     },
     {
       "pages": [
-        "/sources/add"
+        "/data-sources/add"
       ],
       "scene": "add-picker-empty"
     },
     {
       "pages": [
-        "/sources/add?source_q=Steam",
-        "/sources/add/steam"
+        "/data-sources/add?source_q=Steam",
+        "/data-sources/add/steam"
       ],
       "scene": "add-picker-key-storage"
     },
     {
       "pages": [
-        "/sources/add?source_q=Steam"
+        "/data-sources/add?source_q=Steam"
       ],
       "scene": "add-picker-existing"
     },
     {
       "pages": [
-        "/sources/add",
-        "/sources/add?source_q=unlisted-service"
+        "/data-sources/add",
+        "/data-sources/add?source_q=unlisted-service"
       ],
       "scene": "add-picker-catalog-down"
     },
     {
       "pages": [
-        "/sources/add"
+        "/data-sources/add"
       ],
       "scene": "add-picker-kept-catalog"
     },
     {
       "pages": [
-        "/sources/add/claude-code"
+        "/data-sources/add/claude-code"
       ],
       "scene": "add-picker-installing"
     },
     {
       "pages": [
-        "/sources/add/claude-code"
+        "/data-sources/add/claude-code"
       ],
       "scene": "add-picker-download-failed"
     },
     {
       "pages": [
-        "/sources/add?source_q=Twitter%2FX%20Archive",
-        "/sources/add/google-calendar"
+        "/data-sources/add?source_q=Twitter%2FX%20Archive",
+        "/data-sources/add/google-calendar"
       ],
       "scene": "add-picker-developer-mode"
     },
     {
       "pages": [
-        "/sources/add/twitter-archive"
+        "/data-sources/add/twitter-archive"
       ],
       "scene": "add-picker-development-direct"
     },
@@ -395,13 +395,13 @@
     },
     {
       "pages": [
-        "/sources/add/venmo"
+        "/data-sources/add/venmo"
       ],
       "scene": "add-signin-form"
     },
     {
       "pages": [
-        "/syncs/{run:a}/stream?auto_open=1"
+        "/sync-history/{run:a}/stream?auto_open=1"
       ],
       "scene": "add-signin-form-submitted"
     },
@@ -420,22 +420,22 @@
     },
     {
       "pages": [
-        "/settings/sign-in",
-        "/settings/packages",
-        "/deployment/tokens",
+        "/settings/password-and-sign-in",
+        "/settings/data-source-updates",
+        "/server-checks/access-for-scripts-and-tools",
         "/notifications",
         "/privacy",
         "/settings/technical",
         "/device-exporters",
-        "/event-subscriptions",
-        "/deployment",
-        "/deployment/provider-apps"
+        "/webhooks",
+        "/server-checks",
+        "/server-checks/sign-in-apps-for-data-sources"
       ],
       "scene": "settings-sections"
     },
     {
       "pages": [
-        "/connect"
+        "/connect-an-app"
       ],
       "scene": "apps-connect-an-app"
     },
@@ -459,8 +459,8 @@
     },
     {
       "pages": [
-        "/sources/{conn:a}/owned_games",
-        "/sources/{conn:a}/owned_games/76561190000000001%3A1",
+        "/data-sources/{conn:a}/owned_games",
+        "/data-sources/{conn:a}/owned_games/76561190000000001%3A1",
         "/search?q=Portal",
         "/explore",
         "/schedules",
@@ -470,19 +470,19 @@
     },
     {
       "pages": [
-        "/syncs/{run:a}"
+        "/sync-history/{run:a}"
       ],
       "scene": "sync-detail-succeeded"
     },
     {
       "pages": [
-        "/syncs/{run:a}"
+        "/sync-history/{run:a}"
       ],
       "scene": "sync-detail-failed"
     },
     {
       "pages": [
-        "/syncs/{run:a}"
+        "/sync-history/{run:a}"
       ],
       "scene": "sync-detail-running"
     },
@@ -501,7 +501,7 @@
     {
       "pages": [
         "/explore",
-        "/sources/{conn:mail}/messages/mail-1",
+        "/data-sources/{conn:mail}/messages/mail-1",
         "/explore?connection={conn:mail}&stream=message_bodies"
       ],
       "scene": "records-gmail-parts"
@@ -509,15 +509,15 @@
     {
       "pages": [
         "/explore?q=Autumn",
-        "/sources/{conn:mail}/message_bodies/body-1"
+        "/data-sources/{conn:mail}/message_bodies/body-1"
       ],
       "scene": "explore-mail-long-message"
     },
     {
       "pages": [
         "/explore?connection={conn:a}&stream=owned_games",
-        "/sources/{conn:a}/owned_games",
-        "/sources/{conn:a}/owned_games/health"
+        "/data-sources/{conn:a}/owned_games",
+        "/data-sources/{conn:a}/owned_games/health"
       ],
       "scene": "explore-kind-thousands"
     },
@@ -530,11 +530,11 @@
     {
       "pages": [
         "/activity/technical",
-        "/connect/technical",
-        "/deployment/technical",
-        "/deployment/tokens/technical",
+        "/connect-an-app/technical",
+        "/server-checks/technical",
+        "/server-checks/access-for-scripts-and-tools/technical",
         "/apps/technical",
-        "/sources/technical/history"
+        "/data-sources/technical/history"
       ],
       "scene": "routes-technical"
     },
@@ -543,16 +543,16 @@
         "/activity/{trace:g}",
         "/activity/day?app={grant:g}&day={date}",
         "/apps/{grant:g}/technical",
-        "/sources/{conn:a}/technical",
-        "/sources/{conn:a}/owned_games/health",
-        "/syncs/{run:a}/technical",
-        "/syncs/day?connection_id={conn:a}&day={date}"
+        "/data-sources/{conn:a}/technical",
+        "/data-sources/{conn:a}/owned_games/health",
+        "/sync-history/{run:a}/technical",
+        "/sync-history/day?connection_id={conn:a}&day={date}"
       ],
       "scene": "routes-one-source-detail"
     },
     {
       "pages": [
-        "/apps/packages",
+        "/apps/grant-packages",
         "/apps/bootstrap",
         "/apps/request",
         "/sources/deployment",
@@ -576,6 +576,7 @@
         "/consent?request_uri={request:r}",
         "/consent?request_uri={request:reviewed}",
         "/apps/approvals/{approval:reviewed}",
+        "/apps/approvals/{approval:reviewed}?approval_error=1",
         "/apps/approvals/{approval:reviewed}?technical=1",
         "/apps/approvals/{approval:reviewed}?confirm=1",
         "/oauth/authorize?{picker:p}",
@@ -609,111 +610,111 @@
     },
     {
       "pages": [
-        "/settings/packages"
+        "/settings/data-source-updates"
       ],
       "scene": "packages-batch"
     },
     {
       "pages": [
-        "/settings/packages"
+        "/settings/data-source-updates"
       ],
       "scene": "packages-batch-partial"
     },
     {
       "pages": [
-        "/sources/{conn:a}"
+        "/data-sources/{conn:a}"
       ],
       "scene": "packages-install-verification"
     },
     {
       "pages": [
-        "/settings/packages"
+        "/settings/data-source-updates"
       ],
       "scene": "packages-mixed"
     },
     {
       "pages": [
-        "/settings/packages"
+        "/settings/data-source-updates"
       ],
       "scene": "packages-catalogue-down"
     },
     {
       "pages": [
-        "/deployment"
+        "/server-checks"
       ],
       "scene": "deployment-search-stale"
     },
     {
       "pages": [
         "/settings",
-        "/settings/sign-in"
+        "/settings/password-and-sign-in"
       ],
       "scene": "settings-password-desktop"
     },
     {
       "pages": [
-        "/deployment/provider-apps"
+        "/server-checks/sign-in-apps-for-data-sources"
       ],
       "scene": "sign-in-apps-none-listed"
     },
     {
       "pages": [
-        "/deployment/provider-apps",
-        "/sources/add/google-calendar"
+        "/server-checks/sign-in-apps-for-data-sources",
+        "/data-sources/add/google-calendar"
       ],
       "scene": "sign-in-apps-google"
     },
     {
       "pages": [
-        "/connect?app=chatgpt"
+        "/connect-an-app?app=chatgpt"
       ],
       "scene": "assistant-address-unreachable"
     },
     {
       "pages": [
-        "/connect?app=chatgpt"
+        "/connect-an-app?app=chatgpt"
       ],
       "scene": "assistant-waiting"
     },
     {
       "pages": [
-        "/connect?app=chatgpt"
+        "/connect-an-app?app=chatgpt"
       ],
       "scene": "assistant-request-pending"
     },
     {
       "pages": [
-        "/connect?app=chatgpt&request={approval:r}"
+        "/connect-an-app?app=chatgpt&request={approval:r}"
       ],
       "scene": "assistant-outcome-approved"
     },
     {
       "pages": [
-        "/connect?app=chatgpt&request={approval:r}"
+        "/connect-an-app?app=chatgpt&request={approval:r}"
       ],
       "scene": "assistant-outcome-refused"
     },
     {
       "pages": [
-        "/connect?app=chatgpt&request={approval:r}"
+        "/connect-an-app?app=chatgpt&request={approval:r}"
       ],
       "scene": "assistant-outcome-expired"
     },
     {
       "pages": [
-        "/connect?app=chatgpt"
+        "/connect-an-app?app=chatgpt"
       ],
       "scene": "assistant-existing-grant"
     },
     {
       "pages": [
-        "/connect?app=chatgpt"
+        "/connect-an-app?app=chatgpt"
       ],
       "scene": "assistant-connected-questions"
     },
     {
       "pages": [
-        "/connect?app=chatgpt"
+        "/connect-an-app?app=chatgpt"
       ],
       "scene": "assistant-first-read"
     },
@@ -738,14 +739,14 @@
     {
       "pages": [
         "/",
-        "/sources"
+        "/data-sources"
       ],
       "scene": "unknown-first-scheduled"
     },
     {
       "pages": [
         "/",
-        "/sources"
+        "/data-sources"
       ],
       "scene": "unknown-third-scheduled"
     },
@@ -811,8 +812,8 @@
     },
     {
       "pages": [
-        "/sources/{conn:a}",
-        "/sources/{conn:a}"
+        "/data-sources/{conn:a}",
+        "/data-sources/{conn:a}"
       ],
       "scene": "source-remove-confirm"
     },
@@ -825,13 +826,21 @@
     {
       "pages": [
         "/",
-        "/sources",
+        "/data-sources",
         "/apps",
         "/activity",
+        "/sync-history",
         "/apps/{grant:app-0}",
         "/explore"
       ],
       "scene": "large-account"
+    },
+    {
+      "pages": [
+        "/apps/approvals/{approval:pics}",
+        "/chat"
+      ],
+      "scene": "large-account-request"
     },
     {
       "pages": [
@@ -841,20 +850,20 @@
     },
     {
       "pages": [
-        "/syncs/{run:a}",
-        "/syncs/{run:a}/technical"
+        "/sync-history/{run:a}",
+        "/sync-history/{run:a}/technical"
       ],
       "scene": "sync-detail-stopped"
     },
     {
       "pages": [
-        "/syncs/{run:a}"
+        "/sync-history/{run:a}"
       ],
       "scene": "sync-detail-with-gaps"
     },
     {
       "pages": [
-        "/sources/{conn:a}"
+        "/data-sources/{conn:a}"
       ],
       "scene": "source-sign-in-expired"
     }
@@ -865,84 +874,84 @@
       "dependency": "catalogue",
       "dial": "down",
       "id": "add-picker-catalog-down~catalogue-down~sources-add",
-      "page": "/sources/add",
+      "page": "/data-sources/add",
       "scene": "add-picker-catalog-down"
     },
     {
       "dependency": "catalogue",
       "dial": "down",
       "id": "add-picker-catalog-down~catalogue-down~sources-add-source_q-unlisted-service",
-      "page": "/sources/add?source_q=unlisted-service",
+      "page": "/data-sources/add?source_q=unlisted-service",
       "scene": "add-picker-catalog-down"
     },
     {
       "dependency": "catalogue",
       "dial": "slow",
       "id": "add-picker-catalog-down~catalogue-slow~sources-add",
-      "page": "/sources/add",
+      "page": "/data-sources/add",
       "scene": "add-picker-catalog-down"
     },
     {
       "dependency": "catalogue",
       "dial": "slow",
       "id": "add-picker-catalog-down~catalogue-slow~sources-add-source_q-unlisted-service",
-      "page": "/sources/add?source_q=unlisted-service",
+      "page": "/data-sources/add?source_q=unlisted-service",
       "scene": "add-picker-catalog-down"
     },
     {
       "dependency": "catalogue",
       "dial": "down",
       "id": "add-picker-download-failed~catalogue-down~sources-add-claude-code",
-      "page": "/sources/add/claude-code",
+      "page": "/data-sources/add/claude-code",
       "scene": "add-picker-download-failed"
     },
     {
       "dependency": "catalogue",
       "dial": "slow",
       "id": "add-picker-download-failed~catalogue-slow~sources-add-claude-code",
-      "page": "/sources/add/claude-code",
+      "page": "/data-sources/add/claude-code",
       "scene": "add-picker-download-failed"
     },
     {
       "dependency": "browser",
       "dial": "down",
       "id": "add-signin-form-submitted~browser-down~syncs-run-a-stream-auto_open-1",
-      "page": "/syncs/{run:a}/stream?auto_open=1",
+      "page": "/sync-history/{run:a}/stream?auto_open=1",
       "scene": "add-signin-form-submitted"
     },
     {
       "dependency": "browser",
       "dial": "down",
       "id": "helper-browser-lost~browser-down~syncs-run-a-stream-auto_open-1",
-      "page": "/syncs/{run:a}/stream?auto_open=1",
+      "page": "/sync-history/{run:a}/stream?auto_open=1",
       "scene": "helper-browser-lost"
     },
     {
       "dependency": "browser",
       "dial": "down",
       "id": "helper-waiting-for-password~browser-down~syncs-run-a-stream-auto_open-1",
-      "page": "/syncs/{run:a}/stream?auto_open=1",
+      "page": "/sync-history/{run:a}/stream?auto_open=1",
       "scene": "helper-waiting-for-password"
     },
     {
       "dependency": "browser",
       "dial": "down",
       "id": "helper-waiting-for-security-code~browser-down~syncs-run-a-stream-auto_open-1",
-      "page": "/syncs/{run:a}/stream?auto_open=1",
+      "page": "/sync-history/{run:a}/stream?auto_open=1",
       "scene": "helper-waiting-for-security-code"
     },
     {
       "dependency": "catalogue",
       "dial": "down",
       "id": "packages-batch-partial~catalogue-down~settings-packages",
-      "page": "/settings/packages",
+      "page": "/settings/data-source-updates",
       "scene": "packages-batch-partial"
     },
     {
       "dependency": "catalogue",
       "dial": "slow",
       "id": "packages-batch-partial~catalogue-slow~settings-packages",
-      "page": "/settings/packages",
+      "page": "/settings/data-source-updates",
       "scene": "packages-batch-partial"
     }
   ]

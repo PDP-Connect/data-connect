@@ -17,7 +17,7 @@ const WRITES_ORDER_PARAMETER = /params\.set\("order", order\)/;
 
 test("changing record order keeps column and field-filter choices and starts at the first page", () => {
   const href = recordOrderHref(
-    "/sources/spotify/artists",
+    "/data-sources/spotify/artists",
     "columns=name%2Cfollowers&filter%5Bowner_id%5D=tim&cursors=cursor-2&order=asc",
     "desc"
   );
@@ -30,7 +30,7 @@ test("changing record order keeps column and field-filter choices and starts at 
 });
 
 test("the kind page exposes newest-first and oldest-first through the existing order query", async () => {
-  const page = await readFile(`${HERE}page.tsx`, "utf8");
+  const page = await readFile(`${HERE}../../../data-sources/[connector]/[stream]/page.tsx`, "utf8");
   const orderUrl = await readFile(`${HERE}record-order-url.ts`, "utf8");
 
   // data-pages.md, decision 2: the sort pill drives the existing order parameter.

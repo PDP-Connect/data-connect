@@ -10,10 +10,13 @@ import { ThingPage } from "../../components/page-kinds.tsx";
 import { Row, RowGroup } from "../../components/row.tsx";
 import { StateMark } from "../../components/state-mark.tsx";
 import { type AppAccess, appSourceName, deriveAppReadingView, formatAppLastRead } from "../app-access.ts";
+import { approvalEnd } from "@pdpp/display";
 import { personDate } from "../../history/day-cut.ts";
 import { RecentReading, recentReadingEmptyLine } from "./recent-reading.tsx";
 import { useAppRemoval } from "./use-app-removal.ts";
 import { Button, buttonClass } from "../../components/button.tsx";
+// The source rows' "…" menu is drawn by the sources stylesheet; a page opened directly (not from Data sources) must load it too.
+import "../../sources/sources-view.css";
 
 export const LAST_SOURCE_REMOVED = "The data sources this app could read were removed.";
 
@@ -42,6 +45,11 @@ export function AppPage({
     demo === "app-remove-failed"
   );
   const { reading, visibleRows, showRemoveAll, justRemoved, lastSourceRemoved } = deriveAppReadingView(app, removal.removed);
+  // When access ends, in the same words as the Allow bar the person agreed from. Said once when every source the app
+  // can read ends at the same time (or none ends); the source rows say the rest.
+  const ends = new Set(visibleRows.filter((row) => row.in_force).map((row) => row.expires_at ?? null));
+  const [onlyEnd] = ends;
+  const until = reading && ends.size === 1 ? approvalEnd(onlyEnd ?? null, { offsetMinutes: offset, timeZone: recent?.timeZone }) : "";
   const question = (key: string, title: string, sentence: string, submit: () => void, label: string) =>
     removal.question === key ? (
       <div aria-label={title} className="rr-g-stack" role="alertdialog">
@@ -84,7 +92,7 @@ export function AppPage({
       </>
     ) : reading ? (
       <span>
-        Can read your data{app.since ? ` since ${date(app.since)}` : ""}.
+        Can read your data{until ? ` ${until}` : app.since ? ` since ${date(app.since)}` : ""}.
       </span>
     ) : (
       <span>
@@ -96,9 +104,32 @@ export function AppPage({
             : ""}
       </span>
     );
+  // The remove-access question and its failure are one pair, shown by whichever "Remove access" the page draws.
+  const removeAllQuestion = (
+    <>
+      {question(
+        "all",
+        `Remove ${app.name}'s access?`,
+        `${app.name} will no longer be able to read your data. It keeps anything it already read.`,
+        () => void removal.remove("all"),
+        "Remove access"
+      )}
+      {failure("all", () => void removal.remove("all"))}
+    </>
+  );
+  // An app DataConnect could not confirm says "remove its access" first, so the action sits right under that sentence.
+  const unrecognized = reading && !app.verified;
   return (
     <ThingPage
-      state={<>{state}{app.verified || !reading ? null : <span className="rr-g-second">DataConnect couldn’t confirm who runs this app. If you don’t recognize it, remove its access.</span>}</>}
+      state={<>{state}{unrecognized ? (
+        <>
+          <span className="rr-g-second">DataConnect couldn’t confirm who runs this app. If you don’t recognize it, remove its access.</span>
+          <Button tone="danger" aria-expanded={removal.question === "all"} onClick={() => removal.setQuestion("all")}>
+            Remove access
+          </Button>
+          {removeAllQuestion}
+        </>
+      ) : null}</>}
       technical={`/apps/${encodeURIComponent(app.hrefId)}/technical${demo ? `?demo=${encodeURIComponent(demo)}` : ""}`}
       title={app.name}
       trail={navTrail("/apps", { label: app.name })}
@@ -114,7 +145,7 @@ export function AppPage({
             const key = JSON.stringify(source.source);
             const connectionId = source.source.connection_id;
             const retired = recent?.sources.find((candidate) => candidate.id === connectionId)?.setupFailed === true;
-            const sourceHref = retired ? undefined : connectionId ? `/sources/${encodeURIComponent(connectionId)}` : "/sources";
+            const sourceHref = retired ? undefined : connectionId ? `/data-sources/${encodeURIComponent(connectionId)}` : "/data-sources";
             const name = source.name || appSourceName(source.source) || "Data source";
             const canRead = reading;
             return (
@@ -123,7 +154,7 @@ export function AppPage({
                   <Menu.Root>
                     <Menu.Trigger aria-label={`More actions for ${name}`} className="rr-s-menu-trigger" type="button">…</Menu.Trigger>
                     <Menu.Portal><Menu.Positioner className="rr-s-menu-positioner" sideOffset={6}><Menu.Popup className="rr-s-menu">
-                      <Menu.Item aria-label={`Remove ${name}`} className="rr-s-menu__item" onClick={() => removal.setQuestion(key)}>Remove</Menu.Item>
+                      <Menu.Item aria-label={`Stop reading ${name}`} className="rr-s-menu__item" onClick={() => removal.setQuestion(key)}>Stop reading this source</Menu.Item>
                     </Menu.Popup></Menu.Positioner></Menu.Portal>
                   </Menu.Root>
                 ) : undefined}
@@ -147,19 +178,12 @@ export function AppPage({
           {recent && !hasRecentReading ? <p className="rr-g-second">{recentReadingEmptyLine(app)}</p> : null}
         </RowGroup>
       )}
-      {hasSeparateAccess ? <RowGroup><Row href="/deployment/tokens" name="Separate access for scripts and tools" /></RowGroup> : null}
+      {hasSeparateAccess ? <RowGroup><Row href="/server-checks/access-for-scripts-and-tools" name="Separate access for scripts and tools" /></RowGroup> : null}
       {recent && hasRecentReading ? <RecentReading {...recent} app={app} demo={demo} /> : null}
-      {showRemoveAll ? (
+      {showRemoveAll && !unrecognized ? (
         <RowGroup label="Remove">
           <Row expanded={removal.question === "all"} label="action" name="Remove access" onClick={() => removal.setQuestion("all")} tone="danger">
-            {question(
-              "all",
-              `Remove ${app.name}'s access?`,
-              `${app.name} will no longer be able to read your data. It keeps anything it already read.`,
-              () => void removal.remove("all"),
-              "Remove access"
-            )}
-            {failure("all", () => void removal.remove("all"))}
+            {removeAllQuestion}
           </Row>
         </RowGroup>
       ) : null}

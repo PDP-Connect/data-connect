@@ -25,21 +25,21 @@ test("source list uses the shared row and breadcrumb keeps its full trail", () =
 const ZERO_TOTALS = /\b0 (data sources|records)\b/;
 
 const homeHrefs = {
-  addSource: "/sources/add",
+  addSource: "/data-sources/add",
   approval: (id: string) => `/apps/approvals/${id}`,
-  connect: "/connect",
-  deployment: "/deployment",
-  deploymentTokens: "/deployment/tokens",
+  connect: "/connect-an-app",
+  deployment: "/server-checks",
+  deploymentTokens: "/server-checks/access-for-scripts-and-tools",
   grant: (id: string) => `/apps/${id}`,
   grants: "/apps",
-  source: (id: string) => `/sources/${id}`,
-  sources: "/sources",
+  source: (id: string) => `/data-sources/${id}`,
+  sources: "/data-sources",
 };
 
 for (const { sources, apps, primaryHref, primaryLabel } of [
-  { sources: false, apps: false, primaryHref: "/sources/add", primaryLabel: "Add a data source" },
-  { sources: false, apps: true, primaryHref: "/sources/add", primaryLabel: "Add a data source" },
-  { sources: true, apps: false, primaryHref: "/connect", primaryLabel: "Connect your assistant" },
+  { sources: false, apps: false, primaryHref: "/data-sources/add", primaryLabel: "Add a data source" },
+  { sources: false, apps: true, primaryHref: "/data-sources/add", primaryLabel: "Add a data source" },
+  { sources: true, apps: false, primaryHref: "/connect-an-app", primaryLabel: "Connect your assistant" },
   { sources: true, apps: true, primaryHref: null, primaryLabel: null },
 ]) {
   test(`Today message order with sources=${sources} and apps=${apps}`, async () => {
@@ -83,10 +83,10 @@ for (const { sources, apps, primaryHref, primaryLabel } of [
       assert.doesNotMatch(text, ZERO_TOTALS);
       assert.ok(!text.includes("DataConnect keeps a copy of your own data"));
       assert.ok(text.includes("No data sources yet."));
-      assert.equal(document.querySelector('header a[href="/sources/add"]')?.textContent, "Add a data source");
+      assert.equal(document.querySelector('header a[href="/data-sources/add"]')?.textContent, "Add a data source");
       if (!apps) {
         assert.ok(text.includes("No app can read your data yet."));
-        assert.equal(document.querySelector('a.rr-g-row[href="/connect"]'), null, "no lone Connect an app row");
+        assert.equal(document.querySelector('a.rr-g-row[href="/connect-an-app"]'), null, "no lone Connect an app row");
       }
     }
     if (sources) {
@@ -103,6 +103,6 @@ test("Today reports an unavailable app read instead of prompting as if there wer
   const html = renderToStaticMarkup(React.createElement(StandingOverview, { data }));
   const { document } = new JSDOM(html).window;
 
-  assert.equal(document.querySelector('header a[href="/connect"]'), null);
+  assert.equal(document.querySelector('header a[href="/connect-an-app"]'), null);
   assert.ok(document.body.textContent?.includes("Couldn’t check app access"));
 });

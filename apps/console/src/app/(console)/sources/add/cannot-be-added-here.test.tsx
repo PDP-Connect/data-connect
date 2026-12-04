@@ -15,7 +15,7 @@ test("a service with a blocked browser shows one reason and a way back to the pi
   const html = renderToStaticMarkup(<CannotBeAddedHere block={browserSetupBlock("Example", "host_requirement_unmet")} connectorKey="example" name="Example" />);
   assert.match(html, /<h1[^>]*>.*Example/);
   assert.match(html, /This server can&#x27;t open the browser Example needs\./);
-  assert.match(html, /href="\/sources\/add"[^>]*>Choose another service/);
+  assert.match(html, /href="\/data-sources\/add"[^>]*>Choose another service/);
   assert.doesNotMatch(html, />Check again</);
 });
 

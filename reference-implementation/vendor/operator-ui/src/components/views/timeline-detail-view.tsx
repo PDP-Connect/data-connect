@@ -98,6 +98,22 @@ interface PivotKind {
   kind: TimelineSubject;
 }
 
+const PIVOT_KIND_LABELS: Record<string, string> = {
+  grant: "Access grant",
+  run: "Sync",
+  trace: "Activity trace",
+};
+
+/**
+ * A known kind gets its name and no code. An unknown one gets the caller's
+ * neutral sentence (this package does not write it; the console owns it) and
+ * the kind as a code the view labels.
+ */
+export function pivotKindLabel(kind: string, unknownValueSentence: string): { code: string | null; text: string } {
+  const label = Object.hasOwn(PIVOT_KIND_LABELS, kind) ? PIVOT_KIND_LABELS[kind] : undefined;
+  return label ? { code: null, text: label } : { code: kind, text: unknownValueSentence };
+}
+
 function pivotsForSubject(envelope: TimelineEnvelope, subject: TimelineSubject): PivotKind[] {
   const collect = (key: "trace_id" | "grant_id" | "run_id"): string[] =>
     Array.from(new Set(envelope.events.flatMap((e) => (e[key] ? [e[key] as string] : []))));
@@ -120,6 +136,7 @@ export function TimelineDetailView({
   count,
   description,
   breadcrumbs,
+  unknownValueSentence,
   // Slot-named props (`…Content` suffix) so the Fast-Refresh/perf linter
   // recognises them as legitimate JSX-bearing slots rather than accidental
   // inline-JSX props.
@@ -136,6 +153,8 @@ export function TimelineDetailView({
   count?: string;
   description?: React.ReactNode;
   breadcrumbs: { label: string; href?: string }[];
+  /** What to say about a pivot kind this view has no name for; the console supplies the shared sentence. */
+  unknownValueSentence: string;
   beforeTimelineContent?: React.ReactNode;
   metaContent?: React.ReactNode;
 }) {
@@ -176,7 +195,14 @@ export function TimelineDetailView({
                       href={pivotHref(p.kind, pivotId)}
                       key={`${p.kind}:${pivotId}`}
                     >
-                      {p.kind} <code className="ml-1 font-sans tabular-nums">{pivotId}</code> →
+                      {pivotKindLabel(p.kind, unknownValueSentence).text}
+                      {Object.hasOwn(PIVOT_KIND_LABELS, p.kind) ? null : (
+                        <>
+                          {" "}
+                          Code: <code className="font-mono">{p.kind}</code>
+                        </>
+                      )}{" "}
+                      <code className="ml-1 font-sans tabular-nums">{pivotId}</code> →
                     </Link>
                   ))
                 )
@@ -199,38 +225,44 @@ export function TimelineDetailView({
         <TimelineView events={envelope.events} loadMoreHref={loadMoreHref} />
       </Section>
 
-      <Section title="Reference CLI">
-        <pre className="pdpp-caption overflow-x-auto rounded-md border border-border/80 bg-muted/30 p-3 font-mono">
-          {cliCommand}
-        </pre>
-        {(() => {
-          const noInstall = pdppCliNoInstallCommand(cliCommand);
-          return noInstall ? (
-            <pre
-              className="pdpp-caption mt-2 overflow-x-auto rounded-md border border-border/80 bg-muted/20 p-3 font-mono"
-              data-testid="cli-no-install-command"
+      <Section title="Command line">
+        <p className="pdpp-caption text-muted-foreground">
+          This is the same activity as a command you can run in a terminal, for example to save it to a file or to give
+          it to someone who is helping you.
+        </p>
+        <details className="mt-2">
+          <summary className="pdpp-caption cursor-pointer text-muted-foreground">Show the command</summary>
+          <pre className="pdpp-caption mt-2 overflow-x-auto rounded-md border border-border/80 bg-muted/30 p-3 font-mono">
+            {cliCommand}
+          </pre>
+          {(() => {
+            const noInstall = pdppCliNoInstallCommand(cliCommand);
+            return noInstall ? (
+              <pre
+                className="pdpp-caption mt-2 overflow-x-auto rounded-md border border-border/80 bg-muted/20 p-3 font-mono"
+                data-testid="cli-no-install-command"
+              >
+                {noInstall}
+              </pre>
+            ) : null;
+          })()}
+          <p className="pdpp-caption mt-2 text-muted-foreground">
+            The first command needs{" "}
+            <a
+              className="underline underline-offset-2 hover:text-foreground"
+              href="https://www.npmjs.com/package/@pdpp/cli"
+              rel="noreferrer"
+              target="_blank"
             >
-              {noInstall}
-            </pre>
-          ) : null;
-        })()}
-        <p className="pdpp-caption mt-2 text-muted-foreground">
-          The top form requires{" "}
-          <a
-            className="underline underline-offset-2 hover:text-foreground"
-            href="https://www.npmjs.com/package/@pdpp/cli"
-            rel="noreferrer"
-            target="_blank"
-          >
-            @pdpp/cli
-          </a>{" "}
-          on PATH (or <code className="font-mono">pnpm exec</code> in this monorepo). The bottom form runs without an
-          install via <code className="font-mono">npx</code>. Set{" "}
-          <code className="font-mono">PDPP_OWNER_SESSION_COOKIE</code> when owner auth is enabled.
-        </p>
-        <p className="pdpp-caption mt-1 break-all text-muted-foreground">
-          raw: <code>{rawUrl}</code>
-        </p>
+              @pdpp/cli
+            </a>{" "}
+            installed. The second runs without installing it. If sign-in is on, the command also needs your signed-in
+            session, passed in the <code className="font-mono">PDPP_OWNER_SESSION_COOKIE</code> setting.
+          </p>
+          <p className="pdpp-caption mt-1 break-all text-muted-foreground">
+            Address this command reads: <code>{rawUrl}</code>
+          </p>
+        </details>
       </Section>
     </>
   );

@@ -118,7 +118,7 @@ function GrammarSpecimens() {
           state={<><StateMark tone="attention">Needs you: sign in again</StateMark><a className={buttonClass({ tone: "filled" })} href="#sign-in">Sign in again</a></>}
           technical="#technical"
           title="Thing page"
-          trail={navTrail("/sources", { label: "Venmo" })}
+          trail={navTrail("/data-sources", { label: "Venmo" })}
         >
           <RowGroup label="Manage">
             <Row href="#rename" name="Rename" second="The name shown in DataConnect" />
@@ -258,7 +258,7 @@ function ThemePanel({ theme, label }: { theme: "dark" | "light"; label: string }
       {/* ─── Grammar: the shapes every page is made of (GRAMMAR.md) ─── */}
       <Section title="Grammar — page kinds">
         <GrammarSpecimens />
-        <RowGroup label="Steps"><Steps steps={[{ title: "Add a data source", state: "done" }, { title: "Connect your assistant", state: "current", content: <Row name="ChatGPT" href="/connect?app=chatgpt" /> }, { title: "Ask it something", state: "later" }]} /></RowGroup>
+        <RowGroup label="Steps"><Steps steps={[{ title: "Add a data source", state: "done" }, { title: "Connect your assistant", state: "current", content: <Row name="ChatGPT" href="/connect-an-app?app=chatgpt" /> }, { title: "Ask it something", state: "later" }]} /></RowGroup>
         <RowGroup label="Record row"><RecordRow now={Date.parse("2026-11-28T12:00:00Z")} entry={{connectorId:"steam",connectionId:"example",connectionDisplayName:"Steam",recordId:"example",stream:"owned_games",kind:"titled",displayIsSemantic:true,displayAt:"2026-11-28T11:58:00Z",emittedAt:"2026-11-28T11:58:00Z",preview:{kind:"titled",title:"Portal 2"}}} /></RowGroup>
       </Section>
 

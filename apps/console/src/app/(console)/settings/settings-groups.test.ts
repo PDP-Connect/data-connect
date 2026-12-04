@@ -31,7 +31,7 @@ function group(label: string) {
 test("Settings places pairing under its task and keeps the pages for someone who runs a server behind one row", () => {
   assert.equal(page.includes('label="Advanced"'), false);
   assert.ok(group("Access and alerts").includes("<DesktopPairingSetting"));
-  assert.ok(group("More").includes('href="/settings/developers" name="For developers"'));
+  assert.ok(group("More").includes('href="/settings/for-developers" name="For developers"'));
   // None of the developer pages, nor the experimental switch, is on Settings itself.
   for (const gone of ["SCRIPT_ACCESS_LABEL", "Collectors on your devices", "Webhooks", "Sign-in apps for data sources", 'name="Server checks"', "<DeveloperModeSetting", "Tools and integrations", "Help and checks"]) {
     assert.equal(page.includes(gone), false, gone);
@@ -41,8 +41,8 @@ test("Settings places pairing under its task and keeps the pages for someone who
 });
 
 test("For developers lists every page for someone who runs a server, with one line each", () => {
-  const developers = readFileSync(new URL("./developers/page.tsx", import.meta.url), "utf8");
-  for (const href of ["/deployment/tokens", "/deployment/provider-apps", "/event-subscriptions", "/deployment\"", "/device-exporters"]) {
+  const developers = readFileSync(new URL("./for-developers/page.tsx", import.meta.url), "utf8");
+  for (const href of ["/server-checks/access-for-scripts-and-tools", "/server-checks/sign-in-apps-for-data-sources", "/webhooks", "/deployment\"", "/device-exporters"]) {
     assert.ok(developers.includes(`href="${href.replace('\\"', "")}`) || developers.includes(`href="${href}`), href);
   }
   assert.equal((developers.match(/<Row href=/g) ?? []).length, 5);

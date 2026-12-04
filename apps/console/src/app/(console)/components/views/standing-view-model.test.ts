@@ -314,7 +314,7 @@ const SUMMARY: DatasetSummary = {
 
 const APPS_READ_KEYS = ["projectedApps", "appRegistrations", "grantsFailed", "grantsHaveMore", "ownerClients", "ownerClientsFailed", "ownerClientsHaveMore", "traces", "tracesFailed", "tracesHaveMore"] as const;
 /** Apps overrides are the reads' own fields; `grants` is shorthand for registrations derived from grant summaries. */
-type BaseOverrides = Partial<HomeInputs> & Partial<HomeAppsReads> & { grants?: GrantSummary[] };
+type BaseOverrides = Partial<Extract<HomeInputs, { summaryFailed: boolean }>> & Partial<HomeAppsReads> & { grants?: GrantSummary[] };
 
 /** Inputs for a person whose apps were read and are none, with the given overrides; apps overrides are the reads' own fields. */
 function base(overrides: BaseOverrides = {}): HomeInputs {
@@ -1549,13 +1549,14 @@ test("Home and Apps show active service access and omit removed connections", as
   assert.equal(buildHomeViewModel(withApps(inputs, { projectedApps })).apps.length, 0);
 });
 
-test("Home waits for the apps reads only when no data source is shown", () => {
+test("Home waits for the apps reads only when the source read succeeded and shows no data source", () => {
   const some = buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources: [statusSource(20, "Fine one")] } }));
   assert.equal(some.needsApps, false);
   assert.equal(some.firstRun, false);
   assert.equal(some.noSources, false);
   assert.equal(buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources: [] } })).needsApps, true);
-  assert.equal(buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "error", sources: [] } })).needsApps, true);
+  // A failed source read rules setup out by itself, so Home does not wait on the apps for it.
+  assert.equal(buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "error", sources: [] } })).needsApps, false);
 });
 
 test("the stand-in for unread apps changes nothing Home says about sources, needs or its title", () => {

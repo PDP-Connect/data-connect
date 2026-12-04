@@ -264,7 +264,7 @@ test("On shows the address, Copy, the check age, the server's end time, the way 
     // The next step names the apps; the link to them sits on its right.
     assert.ok(visible.includes("Next: connect ChatGPT or Claude"), visible);
     const link = [...container.querySelectorAll("a")].find((node) => node.textContent === "Connect apps ›");
-    assert.equal(link?.getAttribute("href"), "/connect");
+    assert.equal(link?.getAttribute("href"), "/connect-an-app");
     // Details is a footer row: what was checked on the left, the toggle on the right.
     const footer = onCard.querySelector("[data-diagnostics]");
     assert.ok(footer, "the On card carries one Details");
