@@ -25,7 +25,6 @@
 			"fn buildAsApp | getOwnerSubjectId @ mountRefStaticSecretSetupStatus ( app , { canonicalConnectorKey , createRequestAcquisitionBatchStore": 1,
 			"fn buildAsApp | getOwnerSubjectId @ providerAuthCtx = { canonicalConnectorKey , configuredProviderAuthConnectorKeys : opts": 1,
 			"fn buildAsApp | getOwnerSubjectId @ refDeviceExportersContext = { acceptedCollectorProtocolVersions , canonicalConnectorKey , createRequestConnectorInstanceStore": 1,
-			"fn buildRsApp | rsOwnerSubjectId = rsOwnerAuthConfig . subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID": 1,
 			"fn buildRsApp | getOwnerTokenSubjectId @ rsMutationContext = { activateDraftConnection : ( connectorInstanceId :": 1,
 			"fn buildRsApp | getOwnerTokenSubjectId @ rsReadContext = { AmbiguousConnectionError , aggregateRecordsAcrossBindings , buildClientSourceDescriptor": 1,
 			"fn buildRsApp | ownerSubjectIdForBindings @ rsReadContext = { AmbiguousConnectionError , aggregateRecordsAcrossBindings , buildClientSourceDescriptor": 1,

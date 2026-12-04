@@ -106,6 +106,7 @@ test("keeps every new PostgreSQL manifest, connector, and owner-auth skip title 
     "Postgres stores app-managed owner password verifiers",
     "Postgres fences owner login session issuance against password rotation",
     "Postgres owner-session store supports device replacement, revocation, and bearer inventory",
+    "owner preferences scope uses the active person on Postgres",
   ];
   assert.deepEqual(names.filter((name) => POSTGRES_UNNAMED_SKIP_TEST_NAME_ROWS.includes(name)), names);
 });

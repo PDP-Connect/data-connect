@@ -80,7 +80,7 @@ test("the stacked People PRs run the PostgreSQL shards", async (t) => {
     ["people/session-isolation-group4-1203", "run=true"],
     ["feat/people", "run=true"],
     ["feature/unrelated", "run=false"],
-  ]) {
+  ] as const) {
     await writeFile(output, "");
     execFileSync("bash", ["-c", "git() { printf '%s\\n' reference-implementation/server/owner-auth.ts; }\n" + decision], {
       env: { ...process.env, EVENT: "pull_request", BASE_REF: base, GITHUB_OUTPUT: output },
@@ -94,17 +94,19 @@ test("the reference workflow keeps the existing shard-0 Console build for a Peop
   const buildIndex = workflow.indexOf("npm --prefix apps/console run build");
   const step = workflow.match(/      - name: Upload built People Console\n([\s\S]*?)(?=^      - name:)/m);
   assert.ok(step && step.index !== undefined && buildIndex >= 0 && buildIndex < step.index);
-  assert.match(step[1], /matrix\.shard == 0/);
-  assert.match(step[1], /github\.event_name == 'pull_request'/);
-  assert.match(step[1], /github\.base_ref == 'feat\/people'/);
-  assert.match(step[1], /startsWith\(github\.base_ref, 'people\/'\)/);
-  assert.match(step[1], /actions\/upload-artifact@/);
-  assert.match(step[1], /name: reference-console-next-\$\{\{ github\.run_id \}\}/);
-  assert.match(step[1], /apps\/console\/\.next\/\*\*/);
-  assert.match(step[1], /overwrite: true/);
-  assert.match(step[1], /include-hidden-files: true/);
-  assert.match(step[1], /if-no-files-found: error/);
-  assert.match(step[1], /retention-days: 3/);
+  const upload = step[1];
+  assert.ok(upload);
+  assert.match(upload, /matrix\.shard == 0/);
+  assert.match(upload, /github\.event_name == 'pull_request'/);
+  assert.match(upload, /github\.base_ref == 'feat\/people'/);
+  assert.match(upload, /startsWith\(github\.base_ref, 'people\/'\)/);
+  assert.match(upload, /actions\/upload-artifact@/);
+  assert.match(upload, /name: reference-console-next-\$\{\{ github\.run_id \}\}/);
+  assert.match(upload, /apps\/console\/\.next\/\*\*/);
+  assert.match(upload, /overwrite: true/);
+  assert.match(upload, /include-hidden-files: true/);
+  assert.match(upload, /if-no-files-found: error/);
+  assert.match(upload, /retention-days: 3/);
 });
 
 test("the mutation job builds the console before Stryker's dry run", async () => {
