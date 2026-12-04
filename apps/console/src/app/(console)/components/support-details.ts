@@ -15,8 +15,8 @@ export type SupportKind = "load_failed" | "action_failed" | "technical_details";
 const ROUTE_LABELS: readonly (readonly [string, string])[] = [
   ["/sources", "Data sources"],
   ["/explore", "Explore"],
-  ["/grants", "Apps"],
-  ["/audit", "Activity"],
+  ["/apps", "Apps"],
+  ["/activity", "Activity"],
   ["/syncs", "Sync history"],
   ["/schedules", "Schedules"],
   ["/settings", "Settings"],

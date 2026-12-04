@@ -24,7 +24,7 @@
 //   issueOAuthAuthorizationCodeForPackageDeviceCode — issue code for package
 
 import { randomBytes } from "node:crypto";
-import { approvalCopies, approvalDuration, approvalHostedSingleUseDetail, approvalPickerNeedsSource } from "@pdpp/display";
+import { approvalCopies, approvalDuration, approvalDurationChoiceLength, approvalPickerNeedsSource } from "@pdpp/display";
 import type { MiddlewareHandler, RouteArg } from "./_route-contract.ts";
 import type {
   ConsentPickerBinding,
@@ -1063,7 +1063,7 @@ async function renderNativeMcpConfirmation(
   const duration = decision.accessMode === "continuous" && expiryOption?.days
     ? `For ${expiryOption.label}.`
     : decision.accessMode === "single_use"
-      ? approvalHostedSingleUseDetail
+      ? `${approvalDurationChoiceLength["24h"].replace(/^./u, letter => letter.toUpperCase())}.`
       : approvalDuration(decision.accessMode, decision.grant.opts.grantExpiresAt ?? null);
   const clientDisplay = buildConsentClientDisplay(toPendingGrantRequestClient(client), ctx.consentUi);
   const keep = approvalCopies(clientDisplay.displayName);

@@ -15,8 +15,8 @@ const homeHrefs = {
   connect: "/connect",
   deployment: "/deployment",
   deploymentTokens: "/deployment/tokens",
-  grant: (id: string) => `/grants/${id}`,
-  approval: (id: string) => `/grants/approvals/${id}`, grants: "/grants",
+  grant: (id: string) => `/apps/${id}`,
+  approval: (id: string) => `/apps/approvals/${id}`, grants: "/apps",
   source: (id: string) => `/sources/${id}`,
   sources: "/sources",
 };

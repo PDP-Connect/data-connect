@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { after, afterEach, test } from "node:test";
+import { after, afterEach, mock, test } from "node:test";
 import { JSDOM } from "jsdom";
-import { approvalCopies, approvalDurationWords, approvalHostedSingleUseDetail, approvalHeadline, approvalLabels, recordIdentifierDisclosure, unverifiedAppWarning } from "@pdpp/display";
+import { approvalCopies, approvalDurationWords, approvalEnd, approvalEndSentence, approvalHeadline, approvalLabels, recordIdentifierDisclosure, unverifiedAppWarning } from "@pdpp/display";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", {
   url: "http://localhost/consent?challenge=example",
@@ -141,8 +141,10 @@ test("not verified state names the website without a trust chip", () => {
       rejectAction: async () => ({ ok: true, redirectUrl: "" }),
     })
   );
-  // The domain stays visible next to "not verified", as on the hosted consent page.
-  assert.ok(view.getByText((_, node) => node?.tagName === "P" && node.textContent === `spotify.example · ${approvalLabels.unverified}`));
+  // The domain stays visible so a name that does not match it stands out. "not verified" is not said twice:
+  // the orange sentence below already says DataConnect could not confirm the app.
+  assert.ok(view.getByText((_, node) => node?.tagName === "P" && node.textContent === "spotify.example"));
+  assert.doesNotMatch(view.container.textContent ?? "", new RegExp(approvalLabels.unverified, "i"));
   assert.doesNotMatch(view.container.textContent ?? "", /Verified domain/);
   assert.ok(view.getByText(unverifiedAppWarning));
   assertPlainCopy(view.container);
@@ -287,14 +289,16 @@ test("normal state renders Spotify's declared record label and description", asy
   assertPlainCopy(view.container);
 });
 
-test("the screen marks itself hydrated only once effects run", async () => {
+test("the screen begins with the decision controls in flow before hydration", async () => {
   const { renderToString } = await import("react-dom/server");
   const props = {
     acceptAction: async () => ({ ok: true, redirectUrl: "" }),
     model,
     rejectAction: async () => ({ ok: true, redirectUrl: "" }),
   };
-  assert.match(renderToString(createElement(ConsentScreen, props)), /data-hydrated="false"/);
+  const markup = JSDOM.fragment(renderToString(createElement(ConsentScreen, props)));
+  assert.equal(markup.querySelector("[data-hydrated]")?.getAttribute("data-hydrated"), "false");
+  assert.equal(markup.querySelector("[data-bar]")?.getAttribute("data-bar"), "flow");
   const view = render(createElement(ConsentScreen, props));
   assert.equal(view.container.querySelector("[data-hydrated]")?.getAttribute("data-hydrated"), "true");
 });
@@ -1155,8 +1159,8 @@ test("an unknown client trust value stays unverified", () => {
     acceptAction: async () => ({ ok: true, redirectUrl: "" }),
     rejectAction: async () => ({ ok: true, redirectUrl: "" }),
   }));
-  assert.ok(view.getByText((_, node) => node?.tagName === "P" && (node.textContent ?? "").endsWith(approvalLabels.unverified)));
   assert.ok(view.getByText(unverifiedAppWarning));
+  assert.doesNotMatch(view.container.textContent ?? "", new RegExp(approvalLabels.unverified, "i"));
   assert.match(view.container.textContent ?? "", /could not confirm/);
   assert.doesNotMatch(view.container.textContent ?? "", /Verified by this server|Verified domain/);
 });
@@ -1184,6 +1188,39 @@ test("B3 missing retention statement stays visible",()=>{
 test("B4 owner-safe server rejection stays visible",async()=>{
  const v=pickerRegressionView();await act(async()=>fireEvent.click(v.getByRole("button",{name:"Don't allow"})));
  assert.equal(v.getByRole("alert").textContent,"This request has expired.");
+});
+test("a failed approval is said in the page, above the bar, never inside it",async()=>{
+ const v=pickerRegressionView();await act(async()=>fireEvent.click(v.getByRole("button",{name:"Don't allow"})));
+ const alert=v.getByRole("alert");
+ const bar=v.container.querySelector(".rr-g-page__submit");
+ assert.ok(bar&&!bar.contains(alert),"the error is outside the pinned bar");
+ assert.ok(alert.compareDocumentPosition(bar)&Node.DOCUMENT_POSITION_FOLLOWING,"the error comes before the bar");
+ assert.ok(alert.closest(".rr-g-page__scroll"),"the error is in the page's own content");
+});
+test("the bar is pinned only while it takes at most a third of the window, and the same summary stays in it",()=>{
+ const v=pickerRegressionView();fireEvent.click(v.getByRole("checkbox",{name:"Spotify"}));
+ const bar=()=>v.container.querySelector(".rr-g-page__submit");
+ assert.equal(bar().dataset.bar,"pinned");assert.equal(bar().hasAttribute("data-sticky"),true);
+ const summary=bar().querySelector("p").textContent;
+ const was=window.innerHeight;
+ // A window so short that the bar would be more than a third of it.
+ const box=bar().getBoundingClientRect.bind(bar());
+ bar().getBoundingClientRect=()=>({...box(),height:was/3+1});
+ act(()=>{window.dispatchEvent(new window.Event("resize"))});
+ assert.equal(bar().dataset.bar,"flow");assert.equal(bar().hasAttribute("data-sticky"),false);
+ // Same bar: the same summary and both buttons, now in the page's flow.
+ assert.equal(bar().querySelector("p").textContent,summary);
+ assert.ok(bar().contains(v.getByRole("button",{name:"Allow"}))&&bar().contains(v.getByRole("button",{name:"Don't allow"})));
+ bar().getBoundingClientRect=()=>({...box(),height:was/3});
+ act(()=>{window.dispatchEvent(new window.Event("resize"))});
+ assert.equal(bar().dataset.bar,"pinned");
+});
+test("no word on the picker says the grant is one use, single use or one time",()=>{
+ const v=pickerRegressionView();fireEvent.click(v.getByRole("checkbox",{name:"Spotify"}));
+ fireEvent.click(v.getByRole("button",{name:"24 hours"}));
+ const text=[...v.container.querySelectorAll("*")].filter(e=>!e.closest("details:not([open]), script, style")).map(e=>[...e.childNodes].filter(n=>n.nodeType===3).map(n=>n.textContent).join(" ")).join(" ");
+ assert.match("For one use only. Single use. One-time.",/one use.*single use.*one-time/i);
+ assert.doesNotMatch(text,/one[- ]use|single[- ]use|one[- ]time/i);
 });
 test("B5 required fields are locked and optional identifiers are selectable",()=>{
  const v=pickerRegressionView();fireEvent.click(v.getByRole("checkbox",{name:/Your saved tracks/}));
@@ -1245,7 +1282,11 @@ test("every duration posts the displayed terms and custom dates enforce server b
    fireEvent.change(input,{target:{value:"2000-01-01"}});assert.equal(v.getByRole("button",{name:"Allow"}).disabled,true);
    date=tomorrow.toISOString().slice(0,10);fireEvent.change(input,{target:{value:date}});
   }
-  if (mode === "single_use") assert.ok(v.getByText(approvalHostedSingleUseDetail));
+  if (mode === "single_use") {
+   // The end is fixed at approval, so it is said as a date and time, and nothing more is said about the 24 hours.
+   assert.ok(v.getByText(/^Until \d{1,2} \w{3}, \d{2}:\d{2}\.$/));
+   assert.equal(v.queryByText(/has to ask again|can read for up to|renew/i),null);
+  }
   else if (expiry === "never") assert.ok(v.getByText(approvalDurationWords.ongoing));
   else assert.ok(v.getByText(/^Until \d/));
   await act(async()=>fireEvent.click(v.getByRole("button",{name:"Allow"})));
@@ -1260,9 +1301,12 @@ test("N1 verified domain never describes a different return host",()=>{
  assert.ok(v.getByText("Sends you back to return.example"));
  assert.equal(v.queryByText(/return.example · Verified domain/),null);
 });
-test("N2 hosted purpose is shown even without a requester declaration",()=>{
- const m=buildConsentDemoModel("one");m.purpose={code:"personal-assistant",description:"Read your data to answer your questions."};
+test("N2 a purpose shows only when the requester declared it",()=>{
+ const m=buildConsentDemoModel("one");m.purpose={code:"personal-assistant",declared:true,description:"Read your data to answer your questions."};
  const v=pickerRegressionView(m);assert.ok(v.getByText("ChatGPT says this is for: Read your data to answer your questions."));
+ cleanup();
+ m.purpose={code:"personal-assistant",description:"Read your data to answer your questions."};
+ assert.equal(pickerRegressionView(m).queryByText(/says this is for/),null);
 });
 test("N3 server-built held-data disclosure is complete on the console",()=>{
  assert.ok(model.afterGrant);
@@ -1433,7 +1477,167 @@ test("picker shows the facts it states before Allow even when the selected data 
     if (!node.parentElement.closest("[hidden], details:not([open]), script, style")) visible += node.textContent + " ";
   }
   assert.match(visible.replace(/\s+/g, " "), /1 of 7 kinds/);
-  for (const fact of [fixture.client.name, source.name, approvalHostedSingleUseDetail, "may keep what it has already read"]) {
+  for (const fact of [fixture.client.name, source.name, "may keep what it has already read"]) {
     assert.ok(visible.includes(fact), `Missing before Allow: ${fact}`);
+  }
+  assert.match(visible, /Until \d{1,2} \w{3}, \d{2}:\d{2}\./);
+});
+
+// ─── A review of a request that cannot be changed ──────────────────────────
+const { buildConsentDemoReviewFacts } = await import("./consent-screen-demo.ts");
+
+function renderReview(state, edit = (reviewModel) => reviewModel) {
+  const reviewModel = edit(structuredClone(buildConsentDemoModel(state)));
+  const form = async () => {};
+  return render(
+    createElement(ConsentScreen, {
+      model: reviewModel,
+      review: { approveAction: form, denyAction: form, facts: buildConsentDemoReviewFacts(reviewModel), technical: null },
+    })
+  );
+}
+
+test("a review pins the same decision bar as the picker, with the duration in its one-line summary", () => {
+  const view = renderReview("review");
+  const bar = view.container.querySelector(".rr-g-page__submit[data-sticky]");
+  assert.ok(bar, "the bar is pinned");
+  assert.ok(within(bar).getByRole("button", { name: /^Allow/ }));
+  assert.ok(within(bar).getByRole("button", { name: "Don't allow" }));
+  const picker = render(
+    createElement(ConsentScreen, {
+      acceptAction: async () => ({ ok: true, redirectUrl: "" }),
+      model: buildConsentDemoModel("some"),
+      rejectAction: async () => ({ ok: true, redirectUrl: "" }),
+    })
+  );
+  const pickerBar = picker.container.querySelector(".rr-g-page__submit[data-sticky]");
+  assert.ok(pickerBar);
+  // Both bars say how long, in the words of the "For how long" sentence.
+  assert.match(bar.textContent ?? "", /1 data source · .+/);
+  assert.match(pickerBar.textContent ?? "", /· /);
+});
+
+test("a review puts the terms above the sources, so a pinned Allow never comes before them", () => {
+  const view = renderReview("review");
+  const headings = [...view.container.querySelectorAll("h2")].map((heading) => heading.textContent);
+  assert.ok(headings.indexOf(approvalLabels.duration) !== -1);
+  assert.ok(headings.indexOf(approvalLabels.duration) < headings.indexOf(approvalLabels.read));
+  assert.ok(headings.indexOf(approvalLabels.after) !== -1);
+  assert.ok(headings.indexOf(approvalLabels.after) < headings.indexOf(approvalLabels.read));
+});
+
+test("an unverified app's grey line says when it registered, not 'not verified' beside the warning", () => {
+  const view = renderReview("review-unverified");
+  const grey = [...view.container.querySelectorAll("p.rr-g-second")].map((node) => node.textContent);
+  assert.ok(grey.some((line) => /Registered 2 days ago$/.test(line ?? "")), grey.join(" | "));
+  assert.ok(!grey.some((line) => /not verified/i.test(line ?? "")));
+  assert.ok(view.getByText(unverifiedAppWarning));
+});
+
+test("a review of one data source with one kind shows no kind count", () => {
+  const view = renderReview("review", (reviewModel) => {
+    reviewModel.sources[0].streams = reviewModel.sources[0].streams.slice(0, 1);
+    return reviewModel;
+  });
+  assert.doesNotMatch(view.container.textContent ?? "", /\b1 kind\b/);
+  const two = renderReview("review");
+  assert.match(two.container.textContent ?? "", /2 kinds/);
+});
+
+test("one service with two data sources says '2 data sources' once", () => {
+  const view = renderReview("review", (reviewModel) => {
+    const second = { ...structuredClone(reviewModel.sources[0]), id: "demo:second", selectionValue: "demo:second", account: "Spotify - sam@example.com" };
+    reviewModel.sources.push(second);
+    return reviewModel;
+  });
+  const matches = (view.container.textContent ?? "").match(/2 data sources/g) ?? [];
+  // The service head names the count; the bar's summary is the only other place.
+  const outsideBar = view.container.cloneNode(true);
+  outsideBar.querySelector(".rr-g-page__submit")?.remove();
+  assert.equal((outsideBar.textContent.match(/2 data sources/g) ?? []).length, 1, `${matches.length} in all`);
+});
+
+test("the editable and the fixed request draw the same who-is-asking block, with no 'not verified' line", () => {
+  const picker = render(createElement(ConsentScreen, {
+    acceptAction: async () => ({ ok: true, redirectUrl: "" }),
+    model: buildConsentDemoModel("not-verified"),
+    rejectAction: async () => ({ ok: true, redirectUrl: "" }),
+  }));
+  const review = renderReview("review-unverified");
+  for (const view of [picker, review]) {
+    const block = within(view.container).getByText("Who is asking").closest("section");
+    assert.ok(block, "the block");
+    assert.doesNotMatch(block.textContent ?? "", /not verified/i);
+    assert.match(block.textContent ?? "", /could not confirm who runs this app/);
+  }
+});
+
+test("a purpose shows only when the app declared it, worded as the app's claim", () => {
+  const shown = (view) => {
+    const root = view.container.cloneNode(true);
+    for (const details of root.querySelectorAll("details")) details.remove();
+    return root.textContent ?? "";
+  };
+  const declared = renderReview("review");
+  assert.match(shown(declared), /says this is for: /);
+  assert.doesNotMatch(shown(declared), /Used for:/);
+  cleanup();
+  const assigned = render(createElement(ConsentScreen, {
+    acceptAction: async () => ({ ok: true, redirectUrl: "" }),
+    model: {
+      ...structuredClone(model),
+      purpose: { authorship: "server", code: "x", description: "use the data you select as context for your AI assistant", statement: "Used for: use the data you select as context for your AI assistant." },
+    },
+    rejectAction: async () => ({ ok: true, redirectUrl: "" }),
+  }));
+  assert.doesNotMatch(shown(assigned), /Used for:|says this is for|context for your AI assistant/);
+});
+
+// ─── When access ends: one phrase, in the person's own time ──────────────────
+test("the bar and the sentence under the lengths say the shared end phrase, in the person's time zone", () => {
+  const day = 24 * 60 * 60 * 1000;
+  const savedZone = process.env.TZ;
+  try {
+    for (const [timeZone, nowIso] of [["UTC", "2026-12-03T12:00:00Z"], ["Pacific/Auckland", "2026-12-03T23:30:00Z"], ["America/Chicago", "2026-12-03T01:00:00Z"]]) {
+      process.env.TZ = timeZone;
+      const now = Date.parse(nowIso);
+      mock.timers.enable({ apis: ["Date"], now });
+      for (const [button, end] of [["24 hours", now + day], ["90 days", now + 90 * day], ["1 year", now + 365 * day], ["Until I remove it", null]]) {
+        const view = pickerRegressionView(buildConsentDemoModel("one"));
+        fireEvent.click(view.getByRole("button", { name: "Select all" }));
+        fireEvent.click(view.getByRole("button", { name: button }));
+        const expected = approvalEndSentence(end, { now, timeZone });
+        assert.ok(view.getByText(expected), `${timeZone} ${button}: sentence ${expected}`);
+        const bar = view.container.querySelector(".rr-g-page__submit[data-sticky]");
+        assert.ok(bar?.textContent?.includes(`· ${approvalEnd(end, { now, timeZone })}`), `${timeZone} ${button}: bar says ${approvalEnd(end, { now, timeZone })}, has ${bar?.textContent}`);
+        cleanup();
+      }
+      mock.timers.reset();
+    }
+    // The cases the rule names, in words.
+    process.env.TZ = "UTC";
+    const now = Date.parse("2026-12-03T12:00:00Z");
+    assert.equal(approvalEnd(now + 90 * day, { now, timeZone: "UTC" }), "until 3 Mar 2027");
+    assert.equal(approvalEnd(null, { now, timeZone: "UTC" }), "until you remove it");
+    assert.equal(approvalEnd(Date.parse("2026-12-04T14:05:00Z"), { now, timeZone: "UTC" }), "until 4 Dec, 14:05");
+  } finally {
+    mock.timers.reset();
+    if (savedZone === undefined) delete process.env.TZ;
+    else process.env.TZ = savedZone;
+  }
+});
+
+test("a review says its end date in the person's time zone once the browser knows it", () => {
+  const savedZone = process.env.TZ;
+  try {
+    process.env.TZ = "Pacific/Auckland";
+    mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-03T12:00:00Z") });
+    const view = renderReview("review", (reviewModel) => reviewModel);
+    const sentence = [...view.container.querySelectorAll("section p")].map((node) => node.textContent).find((text) => /^Until /.test(text ?? ""));
+    assert.ok(sentence, "a review states when access ends");
+  } finally {
+    mock.timers.reset();
+    if (savedZone === undefined) delete process.env.TZ;
+    else process.env.TZ = savedZone;
   }
 });

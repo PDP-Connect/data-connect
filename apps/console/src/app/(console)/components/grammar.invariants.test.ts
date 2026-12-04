@@ -39,13 +39,13 @@ import { APP, appFiles, PATTERNS, pageCounts, pages, SRC, sourceFiles, usesPageK
 /** Pages no kind draws, and why. */
 const EXEMPT: Record<string, string> = {
   "(console)/connect/static-secret/[connectorId]/status/[connectionId]/page.tsx": "redirect",
-  "(console)/grants/bootstrap/page.tsx": "redirect",
+  "(console)/apps/bootstrap/page.tsx": "redirect",
   "(console)/sources/deployment/page.tsx": "redirect",
   "(console)/sources/schedules/page.tsx": "redirect",
   "(console)/sources/stream-playground/page.tsx": "redirect",
   "(console)/stream-playground/page.tsx": "developer playground for the remote browser surface",
   "(console)/syncs/[runId]/stream/page.tsx": "live remote browser of a running sync: a full-bleed tool surface",
-  "(console)/grants/request/page.tsx": "operator workbench with several forms, not a person's task",
+  "(console)/apps/request/page.tsx": "operator workbench with several forms, not a person's task",
 };
 
 /** Pages not moved onto a kind yet. Remove a page from here when it moves; never add one. */
@@ -89,7 +89,7 @@ const INLINE_STYLE_EXCEPTIONS: Record<string, readonly string[]> = {
 		'4844:textarea|"absolute h-px w-px overflow-hidden opacity-0"|left,top',
 		'5029:canvas|"absolute inset-0 m-auto block max-h-full max-w-full select-none"|height,width',
 	],
-	"app/(console)/audit/[traceId]/page.tsx": [
+	"app/(console)/activity/[traceId]/page.tsx": [
 		'197:pre|"pdpp-caption mt-1 max-w-[calc(100vw-3rem)] overflow-x-auto font-mono"|background,border,padding',
 		'244:ol|"mt-2"|listStyle,padding',
 		'395:div|"mb-6"|display,flexWrap,gap',
@@ -97,7 +97,7 @@ const INLINE_STYLE_EXCEPTIONS: Record<string, readonly string[]> = {
 		'419:a|"pdpp-caption border border-border text-foreground"|alignItems,display,padding',
 		'465:div|"pdpp-caption mt-4"|display,justifyContent',
 	],
-	"app/(console)/audit/technical-page.tsx": [
+	"app/(console)/activity/technical-page.tsx": [
 		'279:ul|"rr-traces-cards sm:hidden"|listStyle,margin,padding',
 		'304:li|"border-border border-b"|padding',
 		'309:TypedSm|"block truncate text-muted-foreground"|marginTop',
@@ -121,8 +121,8 @@ const INLINE_STYLE_EXCEPTION_REASONS: Record<string, string> = {
 	"app/design-system/page.tsx": "The design-system page shows illustrative samples.",
 	"app/apple-icon.tsx": "Satori requires inline layout styles to render the app icon.",
 	"app/(console)/syncs/[runId]/stream/stream-viewer.tsx": "The hidden editor and canvas need fixed positioning and intrinsic sizing.",
-	"app/(console)/audit/[traceId]/page.tsx": "Trace tables and pivots retain tokenized inline layout properties.",
-	"app/(console)/audit/technical-page.tsx": "Trace cards and pagination retain structural inline geometry.",
+	"app/(console)/activity/[traceId]/page.tsx": "Trace tables and pivots retain tokenized inline layout properties.",
+	"app/(console)/activity/technical-page.tsx": "Trace cards and pagination retain structural inline geometry.",
 	"app/(console)/components/connector-summary-page.tsx": "The shared pager and failure banner retain tokenized layout properties.",
 	"components/ask/ask-thread.tsx": "The message scroll target uses a tokenized browser scroll offset.",
 };
@@ -241,10 +241,10 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   "(console)/chat/page.tsx": [94, 35, 0, 5, 0],
   "(console)/connect/page.tsx": [115, 25, 0, 0, 24],
   // The page now reaches the shared outage component as well as its own timeline panels.
-  "(console)/audit/[traceId]/page.tsx": [18, 8, 1, 0, 0],
-  "(console)/audit/day/page.tsx": [4, 0, 1, 0, 1],
-  "(console)/audit/page.tsx": [1, 0, 0, 0, 1],
-  "(console)/audit/technical/page.tsx": [7, 3, 1, 0, 1],
+  "(console)/activity/[traceId]/page.tsx": [18, 8, 1, 0, 0],
+  "(console)/activity/day/page.tsx": [4, 0, 1, 0, 1],
+  "(console)/activity/page.tsx": [1, 0, 0, 0, 1],
+  "(console)/activity/technical/page.tsx": [7, 3, 1, 0, 1],
   "(console)/connect/browser-session/[connectorId]/launch/page.tsx": [8, 6, 0, 1, 1],
   "(console)/connect/browser-session/[connectorId]/page.tsx": [19, 10, 0, 1, 1],
   "(console)/connect/manual-upload/[connectorId]/page.tsx": [30, 17, 0, 1, 2],
@@ -261,16 +261,16 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   "(console)/event-subscriptions/[subscriptionId]/page.tsx": [1, 0, 0, 0, 1],
   "(console)/event-subscriptions/page.tsx": [1, 0, 0, 0, 1],
   "(console)/explore/page.tsx": [2, 0, 0, 2, 0],
-  "(console)/grants/[grantId]/page.tsx": [3, 0, 0, 0, 2],
-  "(console)/grants/[grantId]/technical/page.tsx": [3, 0, 0, 0, 0],
+  "(console)/apps/[grantId]/page.tsx": [3, 0, 0, 0, 2],
+  "(console)/apps/[grantId]/technical/page.tsx": [3, 0, 0, 0, 0],
   // The review is the consent screen in review mode, so this page now reaches that screen's counts
   // (consent/page.tsx below holds the same ones) on top of the facts it keeps in Technical details.
-  "(console)/grants/approvals/[approvalId]/page.tsx": [24, 22, 0, 1, 4],
-  "(console)/grants/packages/[packageId]/page.tsx": [25, 10, 2, 1, 0],
-  "(console)/grants/packages/page.tsx": [5, 3, 1, 0, 0],
-  "(console)/grants/page.tsx": [9, 1, 0, 0, 2],
-  "(console)/grants/request/page.tsx": [37, 23, 0, 3, 2],
-  "(console)/grants/technical/page.tsx": [26, 4, 1, 0, 0],
+  "(console)/apps/approvals/[approvalId]/page.tsx": [24, 22, 0, 1, 4],
+  "(console)/apps/packages/[packageId]/page.tsx": [25, 10, 2, 1, 0],
+  "(console)/apps/packages/page.tsx": [5, 3, 1, 0, 0],
+  "(console)/apps/page.tsx": [9, 1, 0, 0, 2],
+  "(console)/apps/request/page.tsx": [37, 23, 0, 3, 2],
+  "(console)/apps/technical/page.tsx": [26, 4, 1, 0, 0],
   "(console)/notifications/page.tsx": [42, 10, 2, 1, 3],
   // Home's filled buttons are in source three times, never drawn together: the first-run setup button, the head's Add a data source, and the Apps section's Connect your assistant (sources and no apps).
   "(console)/page.tsx": [9, 0, 0, 0, 3],
@@ -319,11 +319,11 @@ test("the not-yet-moved list only shrinks: a page that now uses a kind leaves it
 const PAGE_FILE_NOT_CLEAN: Record<string, string> = {
   "(console)/deployment/tokens/technical/page.tsx": "a technical page whose file holds its own panels (setup card, flow inspector); not split yet",
   "(console)/connect/technical/page.tsx": "a technical page whose file holds its own tables of clients and ids; not split yet",
-  "(console)/grants/[grantId]/technical/page.tsx": "a technical page whose file holds its own record list; not split yet",
-  "(console)/grants/technical/page.tsx": "a technical page whose file holds its own grant table; not split yet",
-  "(console)/audit/[traceId]/page.tsx": "a technical page whose file holds its own timeline panels; not split yet",
-  "(console)/grants/packages/[packageId]/page.tsx": "a developer page whose file holds its own package panels; not split yet",
-  "(console)/grants/packages/page.tsx": "a developer page whose file holds its own package list; not split yet",
+  "(console)/apps/[grantId]/technical/page.tsx": "a technical page whose file holds its own record list; not split yet",
+  "(console)/apps/technical/page.tsx": "a technical page whose file holds its own grant table; not split yet",
+  "(console)/activity/[traceId]/page.tsx": "a technical page whose file holds its own timeline panels; not split yet",
+  "(console)/apps/packages/[packageId]/page.tsx": "a developer page whose file holds its own package panels; not split yet",
+  "(console)/apps/packages/page.tsx": "a developer page whose file holds its own package list; not split yet",
   "(console)/search/page.tsx": "the page file holds its own ID search form and result lists; not split yet",
   "(console)/sources/[connector]/[stream]/health/page.tsx": "the source mark and unavailable state set their own spacing",
   "(console)/sources/[connector]/[stream]/page.tsx": "the page file holds the record list and pager; not split yet",

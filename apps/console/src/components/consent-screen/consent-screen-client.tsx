@@ -39,10 +39,13 @@ import {
   connectionAccountLabels,
   approvalPurpose,
   approvalDuration,
+  approvalEndSentence,
   approvalHeadline,
+  HOSTED_SINGLE_USE_TTL_MS,
   approvalLabels,
   approvalPickerNeedsSource,
-  approvalHostedSingleUseDetail,
+  approvalBarPinned,
+  approvalDurationChoiceLength,
   approvalDurationChoiceLabels,
   approvalPickerNote,
   approvalReturnTo,
@@ -214,15 +217,19 @@ function ClientMark({ client }: { client: ConsentScreenModel["client"] }) {
 /** Who is asking (GRAMMAR.md 7): the app, where it sends you back, and whether DataConnect could confirm who runs it. */
 function WhoIsAsking({ client, purpose, note }: { client: ConsentScreenModel["client"]; note?: string; purpose?: string }) {
   const verified = client.trust === "domain" || client.trust === "verified";
-  const registeredTrust = client.trust === "verified" ? "Verified by this server" : approvalLabels.unverified;
-  const trustLabel = client.trust === "domain" ? "Verified domain" : registeredTrust;
+  const trustLabel = client.trust === "verified" ? "Verified by this server" : client.trust === "domain" ? "Verified domain" : null;
+  // An unverified app already has the orange sentence below, so its grey line never says "not verified" a
+  // second time: only its website (so a name that does not match it stands out) and when it registered.
+  const standing = [
+    client.trust !== "verified" && client.domain ? <bdi key="domain">{client.domain}</bdi> : null,
+    trustLabel ? `${trustLabel}${note ? ` · ${note}` : ""}` : note ? note.replace(/^./u, letter => letter.toUpperCase()) : null,
+  ].filter(Boolean);
   return (
     <RowGroup label={approvalLabels.identity}>
       <div className={styles.identity}>
         <Row name={client.name} second={client.returnTo ? <bdi>{approvalReturnTo(client.returnTo)}</bdi> : undefined} />
         {client.nameNotice ? <p className="rr-g-second"><bdi>{client.nameNotice}</bdi></p> : null}
-        {/* An unverified app still shows its domain, so a name that does not match its website stands out. */}
-        <p className="rr-g-second">{client.trust !== "verified" && client.domain ? <><bdi>{client.domain}</bdi> · </> : null}{trustLabel}{note ? ` · ${note}` : ""}</p>
+        {standing.length ? <p className="rr-g-second">{standing.flatMap((part, index) => (index ? [" · ", part] : [part]))}</p> : null}
         {verified ? null : <p><StateMark tone="attention" className="rr-g-state--sentence">{unverifiedAppWarning}</StateMark></p>}
         {purpose ? <p className="rr-g-second"><bdi>{purpose}</bdi></p> : null}
       </div>
@@ -582,9 +589,10 @@ function ReviewSourceRow({
   const expanded = isOpen || Boolean(searchQuery);
   const limited = source.streams.some(stream => limits[stream.id]);
   const label = grouped ? shownAccount || "Account" : source.name;
-  const count = `${source.streams.length} ${source.streams.length === 1 ? "kind" : "kinds"}${limited ? " · some limited" : ""}`;
+  // One kind needs no count: the ticked kind below it is the whole list.
+  const count = source.streams.length === 1 ? "" : `${source.streams.length} kinds${limited ? " · some limited" : ""}`;
   return (
-    <section className={styles.sourceRow} data-grouped={grouped} hidden={hidden}>
+    <section className={styles.sourceRow} data-grouped={grouped} data-review-row="" hidden={hidden}>
       <div className={styles.sourceHead} data-account-head>
         {!grouped ? <span className={styles.sourceIcon}>
           <ConnectorMark connectorId={source.connectorId ?? ""} icon={source.icon ?? null} name={source.name} />
@@ -593,7 +601,7 @@ function ReviewSourceRow({
           <span className={styles.sourceLabel}>
             <span className={`pdpp-body ${styles.sourceName}`}><bdi>{label}</bdi></span>
             {!grouped && shownAccount ? <span className={styles.sourceAccount}><bdi>{shownAccount}</bdi></span> : null}
-            <span className={styles.sourceCount}>{count}</span>
+            {count ? <span className={styles.sourceCount}>{count}</span> : null}
           </span>
         </span>
         {collapsible ? (
@@ -639,7 +647,7 @@ export function ConsentUnavailable({
         intro={expiredReview ? <span className="wrap-anywhere">Ask {expiredReview.appName} to try again.</span> : kind === "expired" ? "Go back to the app and connect again." : undefined}
         submit={
           expiredReview ? <BackToApps /> : kind === "answered" ? (
-            <a className={buttonClass({ tone: "outlined" })} href="/grants">See your apps</a>
+            <a className={buttonClass({ tone: "outlined" })} href="/apps">See your apps</a>
           ) : kind === "error" ? (
             <Button tone="outlined" onClick={retry} type="button">
               Try again
@@ -690,14 +698,14 @@ type ConsentScreenProps = {
   | { acceptAction?: undefined; rejectAction?: undefined; review: ConsentReviewProps }
 );
 
-/** The app's stated purpose, kept apart from what DataConnect itself states: an app's words are its claim. */
+/**
+ * What the app said the request is for, worded as its claim (`approvalPurpose`). Only a purpose the
+ * app declared shows: a request that declared none (the hosted picker assigns its own default) shows nothing.
+ */
 function purposeLine(model: ConsentScreenModel): string | undefined {
   const { purpose } = model;
-  if (purpose.authorship === "server" && purpose.statement) {
-    return purpose.statement;
-  }
-  if (purpose.statement) {
-    return purpose.statement;
+  if (!purpose.declared) {
+    return undefined;
   }
   return approvalPurpose(model.client.name, plainCopy(purpose.description), purpose.code) || undefined;
 }
@@ -713,6 +721,11 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   const [showHeldData, setShowHeldData] = useState(false);
   const [search, setSearch] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
+  const pageRef = useRef<HTMLDivElement>(null);
+  const failureRef = useRef<HTMLParagraphElement>(null);
+  // Whether the decision bar is pinned to the window: only while it takes at most a third of the window's height.
+  // The bar measures the same pinned or not, so this never flips itself back.
+  const [barPinned, setBarPinned] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
   const [expiry, setExpiry] = useState(() => {
     const preset = model.grantExpiry.options.find((option) => option.id === model.grantExpiry.defaultId);
@@ -730,7 +743,31 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   // below have live React handlers. A toggle before that point changes only
   // the DOM `checked` flag, and hydration keeps it without an onChange.
   const [hydrated, setHydrated] = useState(false);
-  useEffect(() => setHydrated(true), []);
+  // The person's own clock, known only in the browser: the end date is theirs, so the server's render does not guess it.
+  const [clock, setClock] = useState<{ now: number; timeZone: string } | null>(null);
+  useEffect(() => {
+    setHydrated(true);
+    setClock({ now: Date.now(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+  }, []);
+
+  // The bar's height is the same pinned or not, so the answer holds until the window or the bar's words change.
+  useEffect(() => {
+    const bar = pageRef.current?.querySelector<HTMLElement>(".rr-g-page__submit[data-bar]");
+    if (!bar) return;
+    const measure = () => setBarPinned(approvalBarPinned(bar.getBoundingClientRect().height, window.innerHeight));
+    measure();
+    window.addEventListener("resize", measure);
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
+    observer?.observe(bar);
+    return () => {
+      window.removeEventListener("resize", measure);
+      observer?.disconnect();
+    };
+  }, [completed]);
+  // A failed approval is said in the page, so bring it into view rather than into the bar.
+  useEffect(() => {
+    failureRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [submitError, review?.failed]);
 
   const accountLabels = useMemo(() => displayedAccounts(inputModel.sources), [inputModel.sources]);
   const chosenSources = model.sources.flatMap(source => {
@@ -939,11 +976,16 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   const policyLinks = clientPublishedLinks(model.client.policyLinks);
   const reviewing = review !== undefined;
   const failure = review?.failed ?? submitError;
+  // When access ends, in the person's own time: the same phrase the server-drawn page and the app's page say. A date the
+  // person picked is a calendar date, said as picked. Before the clock is known the sentence says the server's best.
+  const presetDays = model.grantExpiry.options.find(option => option.id === durationChoice)?.days ?? null;
+  const personEnd = !clock || durationChoice === "custom" ? undefined
+    : durationChoice === "once" ? clock.now + HOSTED_SINGLE_USE_TTL_MS
+      : noEndDate ? null : presetDays ? clock.now + presetDays * 86_400_000 : undefined;
   const durationSentence = review
-    ? approvalDuration(review.facts.accessMode, review.facts.expiresAt)
-    : accessMode === "single_use"
-      ? approvalHostedSingleUseDetail
-      : approvalDuration(accessMode, noEndDate ? null : expiry);
+    ? clock && review.facts.expiresAt ? approvalEndSentence(review.facts.expiresAt, clock) : approvalDuration(review.facts.accessMode, review.facts.expiresAt)
+    : personEnd !== undefined ? approvalEndSentence(personEnd, clock!)
+      : accessMode === "single_use" ? `${approvalDurationChoiceLength["24h"].replace(/^./u, letter => letter.toUpperCase())}.` : approvalDuration(accessMode, noEndDate ? null : expiry);
   const searchFrom = reviewing ? 12 : 8;
   let summary = "";
   if (model.sources.length) {
@@ -979,11 +1021,6 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   );
   const decision = (
     <aside aria-label="Your choice" className={styles.decision}>
-      {failure && (
-        <p role="alert">
-          <StateMark tone="attention">{failure}</StateMark>
-        </p>
-      )}
       {summary ? <p>{summary}</p> : null}
       <div className="rr-g-buttons">
         {review ? (
@@ -1064,7 +1101,9 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
       </div> : null}
     </>
   ) : null;
-  const dataSourceCount = `${model.sources.length} data source${model.sources.length === 1 ? "" : "s"}`;
+  // One service with several data sources already says its count beside its name; a second line would repeat it.
+  const singleService = services.length === 1 && services[0]![1].length > 1;
+  const dataSourceCount = singleService ? null : `${model.sources.length} data source${model.sources.length === 1 ? "" : "s"}`;
   const serviceHead = (accounts: readonly ConsentSourceModel[]) => (
     <div className={styles.serviceHead}><ConnectorMark connectorId={accounts[0]!.connectorId || ""} icon={accounts[0]!.icon} name={accounts[0]!.name} /><span><bdi>{accounts[0]!.name}</bdi></span><span className="pdpp-caption">{accounts.length} data sources</span></div>
   );
@@ -1075,24 +1114,30 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   ) : null;
 
   return (
-    <div className={styles.page} data-review={review?.technicalHref ? "" : undefined} data-hydrated={hydrated ? "true" : "false"}>
+    <div ref={pageRef} className={styles.page} data-review={review?.technicalHref ? "" : undefined} data-hydrated={hydrated ? "true" : "false"}>
       {review?.technicalHref ? null : <DataConnectMark host={dataConnectHost} />}
       <TaskPage
         mark={<ClientMark client={model.client} />}
-        stickySubmit={!reviewing}
+        stickySubmit
+        submitPinned={barPinned}
         submit={decision}
         technical={review?.technicalHref}
         technicalFold={review ? review.technical : <pre>{JSON.stringify(model, null, 2)}</pre>}
         title={approvalHeadline(model.client.name, services.length === 1 ? [services[0]![1][0]!.name] : model.sources.map(source => source.name))}
       >
+        {failure ? (
+          <p role="alert" ref={failureRef}>
+            <StateMark tone="attention">{failure}</StateMark>
+          </p>
+        ) : null}
         <WhoIsAsking
           client={model.client}
           note={review?.facts.askingNote}
           purpose={purposeLine(model)}
         />
         <fieldset disabled={busy} className={styles.controls}>
-        {!reviewing && model.sources.length ? duration : null}
-        {!reviewing ? afterYouAllow : null}
+        {model.sources.length ? duration : null}
+        {afterYouAllow}
         <RowGroup
           label={model.sources.length ? approvalLabels.read : undefined}
           note={model.sources.length ? (reviewing ? approvalReviewNote : approvalPickerNote) : undefined}
@@ -1109,7 +1154,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
               <>
                 {search_}
                 {review.facts.breadth ? <p className="rr-g-second">{review.facts.breadth}</p> : null}
-                <div className={styles.listHeading}><span>{dataSourceCount}</span></div>
+                {dataSourceCount ? <div className={styles.listHeading}><span>{dataSourceCount}</span></div> : null}
                 {noMatch}
                 {services.map(([service, accounts]) => (
                   <section key={service} className={styles.serviceGroup} hidden={!accounts.some(source => visibleSources.includes(source))}>
@@ -1133,7 +1178,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
               <>
                 {search_}
                 <div className={styles.listHeading}>
-                  <span>{dataSourceCount}</span>
+                  {dataSourceCount ? <span>{dataSourceCount}</span> : null}
                     <div className={styles.fieldBulkActions}>
                     <Button tone="link" onClick={() => selectShown(true)} disabled={!visibleSources.length}>{query ? "Select shown" : "Select all"}</Button>
                     <span aria-hidden="true">·</span>
@@ -1178,9 +1223,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
             )}
           </section>
         </RowGroup>
-        {reviewing && model.sources.length ? duration : null}
         </fieldset>
-        {reviewing ? afterYouAllow : null}
         {policyLinks.length > 0 ? (
           <div className={`rr-g-links ${styles.endNotes}`}>
             {policyLinks.map((link) => (
@@ -1224,7 +1267,7 @@ function GrantExpiryControls({ choice, setChoice, expiry, setExpiry, options }: 
 }
 
 function BackToApps() {
-  return <a className={buttonClass({ tone: "outlined" })} href="/grants">Apps</a>;
+  return <a className={buttonClass({ tone: "outlined" })} href="/apps">Apps</a>;
 }
 
 export function ConsentFinished({ appName, allowed, reopened }: {

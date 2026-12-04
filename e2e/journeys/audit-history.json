@@ -5,7 +5,7 @@
   "steps": [
     {
       "id": "route",
-      "open": "/audit",
+      "open": "/activity",
       "readyText": "Activity",
       "desktopReadyHeading": "Activity",
       "phoneReadyHeading": "Activity",

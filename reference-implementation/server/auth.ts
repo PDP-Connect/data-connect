@@ -9719,8 +9719,8 @@ function prepareChildGrantForPackage({
    * date, or the surface offered no choice — both resolve to a grant with no
    * expiry, which is the pre-existing behavior for `continuous`.
    *
-   * Only consulted for `continuous`: a `single_use` grant is consumed at first
-   * token issuance (spec-core.md:920), and keeps its existing 24h backstop.
+   * Only consulted for `continuous`: a `single_use` grant ends 24 hours after
+   * approval (HOSTED_SINGLE_USE_TTL_MS), whatever the owner chose.
    */
   grantExpiresAt?: string | null;
   /**
@@ -9745,11 +9745,12 @@ function prepareChildGrantForPackage({
 
   const grantId = generateId("grt");
   const issuedAt = nowIso();
-  // single_use keeps its 24h backstop: the grant is consumed at first token
-  // issuance (spec-core.md:920), so a longer window would only widen the
-  // period in which an unused code stays live. continuous now honors the
-  // owner's choice, defaulting to no expiry when none was made — which is
-  // what this flow always did before the control existed.
+  // single_use ends 24 hours after approval. Its one token is inserted in this
+  // same approval for a hosted package (persistHostedPackageAtomically), so the
+  // grant is marked consumed now, and the 24 hours bound how long that one
+  // token can read. continuous honors the owner's choice, defaulting to no
+  // expiry when none was made — which is what this flow always did before the
+  // control existed.
   const expiresAt =
     selection.access_mode === "single_use"
       ? new Date(Date.now() + HOSTED_SINGLE_USE_TTL_MS).toISOString()

@@ -357,7 +357,9 @@ export function pageChecks(input: boolean | { phone: boolean; inspectControlBord
     else if (el.scrollWidth > el.clientWidth + 2 && /hidden|clip/.test(cs.overflowX)) add("control-text-clipped", "high", "G5", el, `the words are cut off inside the control: "${text(el).slice(0, 60)}"`)
   }
   // One row-height family per list: wrapping only makes a row taller, so a row shorter than its list's usual row is another family.
-  const rowsOf = (list: Element) => [...list.children].filter(child => visible(child) && rectOf(child).height > 0)
+  // A real list's children are its rows. A block that merely holds a row among paragraphs ("Who is asking") is not a list.
+  const rowsOf = (list: Element) => [...list.children].filter(child =>
+    visible(child) && rectOf(child).height > 0 && (list.matches("ul, ol, [role=list]") || child.matches(".rr-g-row")))
   const lists = all.filter(el => el.matches("ul, ol, [role=list]") || (el.querySelector(":scope > .rr-g-row") !== null))
   for (const list of lists) {
     const rows = rowsOf(list)

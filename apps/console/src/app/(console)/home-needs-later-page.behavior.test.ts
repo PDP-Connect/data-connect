@@ -27,7 +27,7 @@ mock.module(new URL("./lib/data-source.ts", import.meta.url).href, { exports: { 
   },
 } } });
 mock.module(new URL("./lib/ref-client.ts", import.meta.url).href, { exports: { listAppAccess: async () => list(), listAppLastReads: async () => [], listOwnerIssuedClients: async () => list() } });
-mock.module(new URL("./grants/load-apps.ts", import.meta.url).href, { exports: { loadApps: async () => ({ apps: [] }) } });
+mock.module(new URL("./apps/load-apps.ts", import.meta.url).href, { exports: { loadApps: async () => ({ apps: [] }) } });
 mock.module(new URL("./sources/add/add-source-catalog-read.ts", import.meta.url).href, { exports: { readAddSourceCatalog: async () => ({ catalog: [], catalogTransientlyUnavailable: false, existingConnectionIds: {}, lifecycleFor: () => null }) } });
 mock.module(new URL("./history/day-cut-client.tsx", import.meta.url).href, { exports: { DayCut: () => null } });
 mock.module(new URL("./lib/owner-token.ts", import.meta.url).href, { exports: { getReferencePublicOrigin: async () => "https://console.example", ReferenceServerUnreachableError: class extends Error {} } });
@@ -38,7 +38,7 @@ mock.module(new URL("./components/recordroom-shell-with-palette.tsx", import.met
 const demo = import("./components/views/standing-demo-data.ts");
 const model = import("./components/views/standing-view-model.ts");
 const page = import("./page.tsx");
-const HREFS = { addSource: "/sources/add", approval: (id: string) => `/a/${id}`, connect: "/connect", deployment: "/d", deploymentTokens: "/d/t", grant: (id: string) => `/grants/${id}`, grants: "/grants", source: (id: string) => `/sources/${id}`, sources: "/sources" };
+const HREFS = { addSource: "/sources/add", approval: (id: string) => `/a/${id}`, connect: "/connect", deployment: "/d", deploymentTokens: "/d/t", grant: (id: string) => `/apps/${id}`, grants: "/apps", source: (id: string) => `/sources/${id}`, sources: "/sources" };
 
 async function install(quietCount: number) {
   const { buildDemoInputs } = await demo;

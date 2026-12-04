@@ -14,8 +14,8 @@ import { emptyKindsLine, kindPlacement, sourceKindLine } from "../../lib/source-
 import { sourceRecordCount } from "../../lib/source-record-count.ts";
 import { sourceRecordLabel } from "../../lib/source-record-label.ts";
 import { SourceApps, SourceAppsList } from "./source-apps.tsx";
-import { groupGrantAccessByApp } from "../../grants/app-access.ts";
-import { buildAppPractice } from "../../grants/app-practice.ts";
+import { groupGrantAccessByApp } from "../../apps/app-access.ts";
+import { buildAppPractice } from "../../apps/app-practice.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
