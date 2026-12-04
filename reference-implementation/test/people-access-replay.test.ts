@@ -17,6 +17,11 @@
  * route that stops leaking fails here until its entry is flipped. A route the
  * replay cannot send is `cannot_drive` with a code and a reason.
  *
+ * Passing this file does not mean the routes are safe. The test skips
+ * `cannot_drive` entries because it cannot send them, and expects `known_red`
+ * ones to leak. Both are open work: the report names them and `openWork` says
+ * whether anything remains.
+ *
  * Runs on whichever database the world picks (SQLite, or PostgreSQL when
  * PDPP_TEST_POSTGRES_URL is set). When PEOPLE_REPLAY_OUT names a file, the
  * judged result of every driven route is written there, so a run on each
@@ -36,6 +41,7 @@ import {
 	type RouteClass,
 	driveRoutes,
 	judge,
+	openWork,
 } from "./helpers/people/generic-replay.ts";
 import { type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
 
@@ -95,7 +101,7 @@ function describeProblem(key: string, entry: Entry, judged: Judgement): string |
 	}
 }
 
-test("every driven route behaves as its manifest entry says", () => {
+test("every driven route behaves as its manifest entry says", (t) => {
 	const problems: string[] = [];
 	const out: Record<string, unknown> = {};
 	for (const [key, entry] of Object.entries(manifest.entries)) {
@@ -110,8 +116,13 @@ test("every driven route behaves as its manifest entry says", () => {
 		const problem = describeProblem(key, entry, judged);
 		if (problem) problems.push(problem);
 	}
+	const open = openWork(manifest.entries);
+	t.diagnostic(open.summary);
 	if (process.env.PEOPLE_REPLAY_OUT)
-		writeFileSync(process.env.PEOPLE_REPLAY_OUT, `${JSON.stringify(out, null, "\t")}\n`);
+		writeFileSync(
+			process.env.PEOPLE_REPLAY_OUT,
+			`${JSON.stringify({ ...out, _open: open }, null, "\t")}\n`,
+		);
 	assert.deepEqual(problems, []);
 });
 
@@ -208,3 +219,56 @@ test("the judge: what counts as a leak, a refusal and a green", () => {
 	assert.equal(judge("public", key, observation({ anonLeaked: ["a"] })).kind, "leak");
 	assert.equal(judge("public", key, observation({})).kind, "public_clean");
 });
+
+test("the judge reads the body and A's state before the status, for every class", () => {
+	const key = "AS GET /example";
+	// A refusal status does not clear a body that carries A's name.
+	for (const status of [401, 403, 404]) {
+		assert.equal(judge("admin", key, observation({ leaked: ["a"], status })).kind, "leak", `admin ${status}`);
+		assert.equal(judge("person", key, observation({ leaked: ["a"], status })).kind, "leak", `person ${status}`);
+		assert.equal(judge("public", key, observation({ leaked: ["a"], status })).kind, "leak", `public ${status}`);
+	}
+	// Nor does it clear a change to A's state.
+	for (const cls of ["admin", "person"] as const)
+		for (const status of [403, 404])
+			assert.equal(
+				judge(cls, "AS POST /example", observation({ changedA: true, status })).kind,
+				"leak",
+				`${cls} ${status} changed A`,
+			);
+	// A refusal that holds nothing of A's and changes nothing is still a refusal.
+	assert.equal(judge("admin", key, observation({ status: 403 })).kind, "refused");
+	assert.equal(judge("person", key, observation({ status: 404 })).kind, "refused");
+});
+
+test("the judge never calls an answer green when A's own control saw none of A's data", () => {
+	const key = "AS GET /example";
+	// An empty 200 and a different 200, both with a control that saw nothing of A's.
+	assert.deepEqual(
+		judge("person", key, observation({ bodyEmpty: true, ownSaw: [] })),
+		{
+			detail: "A's own answer holds none of A's names, so B's holding none proves nothing",
+			kind: "undriven",
+		},
+	);
+	assert.equal(judge("person", key, observation({ bodyDiffers: true, ownSaw: [] })).kind, "undriven");
+	// With a control that saw A's data, the same answers are green.
+	assert.equal(judge("person", key, observation({ bodyEmpty: true })).kind, "green");
+	// A count route proves its scope from the amounts, so a differing answer is green and an equal one leaks.
+	const count = "AS GET /_ref/dataset/summary";
+	assert.equal(judge("person", count, observation({ bodyDiffers: true, ownSaw: [] })).kind, "green");
+	assert.equal(judge("person", count, observation({ bodyDiffers: false, ownSaw: [] })).kind, "leak");
+});
+
+test("a replay with anything undriven or known to leak is not reported complete", () => {
+	assert.equal(openWork({ a: { result: "refused" }, b: { result: "green_guard" } }).complete, true);
+	const withUndriven = openWork({ a: { result: "refused" }, b: { result: "cannot_drive" } });
+	assert.equal(withUndriven.complete, false);
+	assert.match(withUndriven.summary, /NOT COMPLETE.*1 cannot_drive/);
+	const withRed = openWork({ a: { result: "known_red" } });
+	assert.equal(withRed.complete, false);
+	assert.match(withRed.summary, /1 known_red/);
+	// The checked-in manifest still holds both kinds.
+	assert.equal(openWork(manifest.entries).complete, false);
+});
+
