@@ -102,7 +102,7 @@ import {
 } from "../../lib/source-actionability.ts";
 import { gapReasonSentence, gapSentence, setAsideItemsSentence } from "../../lib/gap-reason-sentence.ts";
 import { setAsideGaps } from "../../lib/run-gaps.ts";
-import { DEVICE_STEPS_LABEL, UNMEASURED_CAVEAT, type SourceStatusAction, manifestCredentialKind, sourceStateSentence, sourceStatusWords, sourceNeverConnected, unrecognisedStopReason } from "../../lib/source-status-words.ts";
+import { DEVICE_STEPS_LABEL, UNMEASURED_CAVEAT, type SourceStatusAction, manifestCredentialKind, sourceStateSentence, sourceStatusWords, sourceNeverConnected, stopNeedsUpdate, unrecognisedStopReason } from "../../lib/source-status-words.ts";
 import { resolveSyncCause } from "../../lib/sync-cause.ts";
 import { connectorInstanceIdForConnection, resolveConnectionForRecordsRoute } from "../connection-route.ts";
 import { findManifestForConnectorId } from "../lib/relationships.ts";
@@ -520,6 +520,9 @@ export default async function ConnectorPage({
         connectionDisplayName(model.source.display_name, model.source.connector_display_name, model.source.connector_id),
         readConnectorUpdates
       );
+  // Read only when the newest stop needs an update: the row's words and its one control depend on whether one is ready.
+  const updateRead = updates && stopNeedsUpdate(model.source) ? await updates : undefined;
+  const updateReady = updateRead === undefined || updateRead === "unavailable" ? undefined : updateRead !== null;
   return (
     <ConnectorPageView
       addAnotherAccountAction={addAnotherAccountAction}
@@ -533,6 +536,7 @@ export default async function ConnectorPage({
       offset={practiceModel ? 0 : await readPersonOffset()}
       updateDemo={updateDemo}
       updates={updates}
+      updateReady={updateReady}
       practiceState={practiceModel ? sp.demo : undefined}
     />
   );
@@ -771,6 +775,7 @@ export function ConnectorPageView({
   now,
   updateDemo,
   updates,
+  updateReady,
   practiceState,
   offset=0,
 }: {
@@ -786,6 +791,8 @@ export function ConnectorPageView({
   now: string;
   updateDemo: SourceUpdateModel | null;
   updates?: Promise<SourceUpdateModel | null | "unavailable">;
+  /** An update is ready for this source's connector, when its newest stop needs one. Absent when not read. */
+  updateReady?: boolean;
   practiceState?: string;
   offset?:number;
 }) {
@@ -874,7 +881,7 @@ export function ConnectorPageView({
   // The Schedule section reads this page's own schedule; do not promise cadence when that read failed.
   const answerSource = model.scheduleError ? source : { ...source, schedule: model.schedule };
   // One input for the status words and the sentence above the sections, so both read the same schedule fact.
-  const statusOptions = { now: renderedAt, offset, scheduleConfirmed: model.scheduleError === null, signInRepairAvailable, streams: manifest.streams as StreamManifestEntry[], credentialKind: manifestCredentialKind(manifest) };
+  const statusOptions = { now: renderedAt, offset, updateReady, scheduleConfirmed: model.scheduleError === null, signInRepairAvailable, streams: manifest.streams as StreamManifestEntry[], credentialKind: manifestCredentialKind(manifest) };
   const sourceStatus = sourceStatusWords(answerSource, statusOptions);
   const stateSentence = sourceStateSentence(answerSource, { ...statusOptions, name: serviceName });
   // The open set-aside rows per stream, read with the source's collection report (one read for
@@ -892,7 +899,7 @@ export function ConnectorPageView({
   const browseRecords = hasBrowseableRecords ? <Link className="text-primary hover:underline" href="/explore">Browse records</Link> : undefined;
   const visibleTotal = recordTotal.count === null ? undefined : `${recordTotal.count.toLocaleString()} record${recordTotal.count === 1 ? "" : "s"}`;
 
-  const recoveryAction = pageStatusAction !== null || scheduleSyncAvailable || hasDeviceLocalRemediation;
+  const recoveryAction = (pageStatusAction !== null && pageStatusAction.kind !== "update_connector") || scheduleSyncAvailable || hasDeviceLocalRemediation;
   const runningRunId = running ? overview.lastRun?.run_id ?? null : null;
   const headerActions = (
           hasDeviceLocalRemediation ? deviceStepsAvailable ? <DeviceSteps panelTargetId="source-device-steps">

@@ -81,6 +81,7 @@ test("Home, data sources, and data source pages use the shared status wording", 
     "sourceNeverConnected",
     "sourceStateSentence",
     "sourceStatusWords",
+    "stopNeedsUpdate",
     "unrecognisedStopReason",
   ]);
   assert.match(detail, /SourceStateSentenceText/);

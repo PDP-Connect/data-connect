@@ -59,6 +59,8 @@ export interface WordedStop {
   failure: boolean;
   /** A newer version of the source's connector may fix it, so the page offers the update when one is really available. */
   updateMayFix?: true;
+  /** Only an update of the data source fixes it: the words and the one control depend on whether an update is ready and on who may apply it. */
+  needsUpdate?: true;
 }
 
 /** KEPT: what was copied before the sync stopped. */
@@ -97,6 +99,12 @@ const STOPS = {
   unrecognised: { head: () => UNRECOGNISED_REASON_STOP, list: () => UNRECOGNISED_REASON_STOP, kept: false, retry: true, button: true, failure: true },
   /** DataConnect restarted while the sync waited for the person: the person starts it again. */
   restartedWhileWaiting: { head: () => "DataConnect restarted while this sync was waiting for you. Start it again.", list: () => "Interrupted: DataConnect restarted.", label: () => "Interrupted", kept: false, retry: false, button: true, failure: false },
+  /** The data source says the site blocked the sync (recovery_hint upstream_unblock). A retry may work, so it says so only while one is armed. */
+  blocked: { head: (name) => `${name} blocked this sync.`, list: () => "Blocked by the site.", kept: false, retry: true, button: true, failure: true },
+  /** The data source says the site changed and its selectors no longer read it (recovery_hint update_selector). */
+  siteChanged: { head: (name) => `${name} changed its site, and this data source can't read it yet.`, list: () => "Can't read the site.", kept: false, retry: false, button: false, failure: true, needsUpdate: true },
+  /** The data source says it needs a newer connector (recovery_hint retry_on_connector_upgrade). */
+  needsConnectorUpdate: { head: () => "This data source needs an update before it can sync again.", list: () => "Needs an update.", kept: false, retry: false, button: false, failure: true, needsUpdate: true },
   /** The person pressed Stop, and the viewer is the run's owner: only the run's owner can stop it. */
   stoppedByYou: { head: () => "You stopped this sync.", list: () => "Stopped by you.", kept: true, retry: false, button: true, failure: false },
   /** Anyone else reading the history, or a stop no person asked for. */
@@ -254,6 +262,9 @@ export function resolveSyncCause(evidence: SyncCauseEvidence, name: string, { vi
   if (hints.includes("refresh_credentials")) return { sentence: `${name} asked for a new sign-in.`, action: "Sign in again", known: true, needsPerson: true };
   // The action is the source's to name and the hint does not name it, so this is a step for the person, not a sign-in.
   if (hints.includes("manual_action_required")) return { sentence: `${name} is waiting for you to finish a step.`, action: "Try again", known: true, needsPerson: true };
+  // The three hints with their own words: the words are shared, never per source. A retry is promised only where the stop's entry allows it.
+  const hintStop = hints.includes("upstream_unblock") ? STOPS.blocked : hints.includes("update_selector") ? STOPS.siteChanged : hints.includes("retry_on_connector_upgrade") ? STOPS.needsConnectorUpdate : undefined;
+  if (hintStop) return stopCause(hintStop, name);
   // Text that names a sign-in problem is a fallback for an error with no hint at all.
   const noHint = hints.length === 0;
   // The prefixed codes match only the code the connector gave for a failure it does not call retryable.

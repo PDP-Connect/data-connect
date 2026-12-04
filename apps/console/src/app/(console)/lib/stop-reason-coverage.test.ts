@@ -19,6 +19,7 @@ const DELIBERATELY_UNKNOWN: Record<string, string> = {
   // Test-only words standing for "a reason nothing recognises".
   some_new_source_code: "the unrecognised-reason test in source-status-words.test.ts",
   unclassified_failure: "stands for an unrecognised reason in tests",
+  some_source_code: "stands for an unrecognised code in the recovery-hint tests (the hint, not the code, decides there)",
   unexpected_error: "scripted connector failure with no recognised cause",
   failed: "a bare status word used as a reason in tests",
   browser_timeout: "stands for an unrecognised reason in a connection-evidence test",

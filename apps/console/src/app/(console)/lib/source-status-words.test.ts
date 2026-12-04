@@ -3,10 +3,10 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { toSourceInstanceView, sourceRowMenuItems } from "../sources/sources-view-model.ts";
+import { toSourceInstanceView, toSourcesView, sourceRowMenuItems } from "../sources/sources-view-model.ts";
 import type { RefConnectionHealthSnapshot, RefConnectorSummary, RefRenderedVerdict, RefRequiredAction } from "./ref-client.ts";
 import { formatLocalTime } from "../settings/plain-text.ts";
-import { CUT_OFF_BY_CLOSE, isUpToDateRow, manifestCredentialKind, sourceAnswer, sourceStateSentence, sourceStatusWords, unrecognisedStopReason, type SourceStatusRow } from "./source-status-words.ts";
+import { ASK_TO_UPDATE, CUT_OFF_BY_CLOSE, NO_UPDATE_READY, stopNeedsUpdate, isUpToDateRow, manifestCredentialKind, sourceAnswer, sourceStateSentence, sourceStatusWords, unrecognisedStopReason, type SourceStatusRow } from "./source-status-words.ts";
 import { resolveSyncCause, UNRECOGNISED_REASON_STOP } from "./sync-cause.ts";
 
 const NOW = new Date("2026-11-24T12:00:00.000Z");
@@ -1280,4 +1280,85 @@ test("a sync cut off by a restart while it waited for the person says so and off
   const answer = sourceAnswer(source({ ...fixture(13), last_run: run, owner_state: { ...healthyState, resolver: "healthy" } }), { now: NOW });
   assert.equal(answer.sentence.text, "DataConnect restarted while this sync was waiting for you. Start it again.");
   assert.equal(answer.action?.kind, "sync_now");
+});
+
+// The three recovery hints with their own words. {Source} is the source's own display name, passed in, never in code.
+const NAME = "Example source";
+function stoppedWithHint(recovery_hint: string, run: Record<string, unknown> = {}, overrides: Partial<RefConnectorSummary> = {}): RefConnectorSummary {
+  const base = failedAfterSource({ message: "some_source_code", retryable: false, recovery_hint });
+  return { ...base, last_run: { ...(base.last_run as object), ...run } as never, ...overrides };
+}
+const ARMED = { ...(automaticSchedule as object), next_due_at: "2026-11-24T13:00:00Z" } as never;
+const HINT_OPTIONS = { now: NOW };
+const RETRY_BY_ITSELF = "DataConnect will try again on its own.";
+
+test("upstream_unblock says the source blocked the sync, then either the armed retry or one button, never both", () => {
+  const armed = sourceAnswer(stoppedWithHint("upstream_unblock", { trigger_kind: "scheduled" }, { schedule: ARMED }), HINT_OPTIONS);
+  assert.equal(armed.sentence.text, `${NAME} blocked this sync. ${RETRY_BY_ITSELF}`);
+  assert.equal(armed.action, null);
+  const manual = sourceAnswer(stoppedWithHint("upstream_unblock", { trigger_kind: "manual" }, { schedule: ARMED }), HINT_OPTIONS);
+  assert.equal(manual.sentence.text, `${NAME} blocked this sync.`);
+  assert.equal(manual.action?.label, "Sync again");
+  const noSchedule = sourceAnswer(stoppedWithHint("upstream_unblock", { trigger_kind: "scheduled" }), HINT_OPTIONS);
+  assert.equal(noSchedule.sentence.text, `${NAME} blocked this sync.`);
+  assert.equal(noSchedule.action?.label, "Sync again");
+  for (const answer of [armed, manual, noSchedule]) assert.equal(answer.sentence.text.includes(RETRY_BY_ITSELF) && answer.action !== null, false);
+});
+
+const UPDATE_STOPS = [
+  ["update_selector", `${NAME} changed its site, and this data source can't read it yet.`],
+  ["retry_on_connector_upgrade", "This data source needs an update before it can sync again."],
+] as const;
+
+test("a stop only an update fixes, with an update ready: the sentence and one Update button, under Needs you", () => {
+  for (const [hint, head] of UPDATE_STOPS) {
+    const answer = sourceAnswer(stoppedWithHint(hint), { ...HINT_OPTIONS, updateReady: true });
+    assert.equal(answer.sentence.text, head, hint);
+    assert.deepEqual(answer.action, { kind: "update_connector", label: "Update", filled: true }, hint);
+    assert.equal(answer.needsYou, true, hint);
+    assert.doesNotMatch(answer.sentence.text, /try again|Nothing for you to do/i, hint);
+  }
+});
+
+test("a stop only an update fixes, with none ready: says so, offers nothing, is not under Needs you, promises no retry", () => {
+  for (const [hint, head] of UPDATE_STOPS) {
+    for (const schedule of [null, ARMED]) {
+      const answer = sourceAnswer(stoppedWithHint(hint, { trigger_kind: "scheduled" }, { schedule }), { ...HINT_OPTIONS, updateReady: false });
+      assert.equal(answer.sentence.text, `${head} ${NO_UPDATE_READY}`, hint);
+      assert.equal(answer.action, null, hint);
+      assert.equal(answer.needsYou, false, hint);
+      assert.doesNotMatch(answer.sentence.text, /try again/i, hint);
+    }
+  }
+});
+
+test("a stop only an update fixes, when the page did not read updates, says only the stop", () => {
+  for (const [hint, head] of UPDATE_STOPS) {
+    const answer = sourceAnswer(stoppedWithHint(hint), HINT_OPTIONS);
+    assert.equal(answer.sentence.text, head);
+    assert.equal(answer.action, null);
+    assert.equal(answer.needsYou, false);
+  }
+});
+
+test("someone who may not update sees the ask line and no Update button, and the row is not under Needs you", () => {
+  for (const [hint, head] of UPDATE_STOPS) {
+    const answer = sourceAnswer(stoppedWithHint(hint), { ...HINT_OPTIONS, updateReady: true, viewerCanUpdateConnectors: false });
+    assert.equal(answer.sentence.text, `${head} ${ASK_TO_UPDATE}`, hint);
+    assert.equal(answer.sentence.text.endsWith("Ask the person who runs this server to update it."), true);
+    assert.equal(answer.action, null, hint);
+    assert.equal(answer.needsYou, false, hint);
+  }
+});
+
+test("the Data sources list puts the row under Needs you only when an update is ready and the viewer may apply it", () => {
+  const stopped = stoppedWithHint("update_selector");
+  const row = (updateReadyFor?: (id: string) => boolean | undefined) => toSourcesView([stopped], { now: NOW, updateReadyFor })[0]!.statusWords;
+  assert.equal(row(() => true).needsYou, true);
+  assert.equal(row(() => true).action?.label, "Update");
+  assert.equal(row(() => false).needsYou, false);
+  assert.equal(row().needsYou, false);
+  assert.equal(stopNeedsUpdate(stopped), true);
+  assert.equal(stopNeedsUpdate(stoppedWithHint("upstream_unblock")), false);
+  assert.equal(stopNeedsUpdate(source({ last_run: succeededRun() })), false);
 });
