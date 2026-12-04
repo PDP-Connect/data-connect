@@ -631,10 +631,14 @@ test("run-status route: a run id the controller owns for one connection and the 
   assert.equal(res._body.error.code, "run_ambiguous");
 });
 
-async function emitUnattributedCompleted(runId: string, traceId: string): Promise<void> {
+async function emitUnattributedCompleted(
+  runId: string,
+  traceId: string,
+  connectorId: string = CONNECTOR_ID
+): Promise<void> {
   // An older terminal event: no connection anywhere in it.
   await emitSpineEvent({
-    actor_id: CONNECTOR_ID,
+    actor_id: connectorId,
     actor_type: "runtime",
     data: { records_emitted: 12, source: { id: CONNECTOR_ID, kind: "connector" } },
     event_type: "run.completed",
@@ -675,6 +679,34 @@ test("run-status route: an older terminal event with no connection and no trace 
   assert.equal(res._body.terminal_reason, null);
   assert.equal(res._body.started_at, "2026-06-10T19:05:40.278Z");
   assert.equal(res._body.record_outcomes.permanently_rejected, 3);
+});
+
+test("run-status route: an unknown status never takes its connector from the terminal event it declined to borrow", async (t) => {
+  freshDb(t);
+  // No attributed run.started. The controller knows the run's connection and connector; the older terminal
+  // event that names no connection is attributed to some other connector.
+  await emitUnattributedCompleted("run_unknown_no_start", "trace_somewhere_else", "https://registry.pdpp.dev/connectors/someone-else");
+  const app = makeApp();
+  mountRefRunStatus(
+    app,
+    makeSpineCtx({
+      controller: {
+        findActiveRunByRunId: () => ({
+          connector_id: CONNECTOR_ID,
+          connector_instance_id: CONNECTION_ID,
+          run_id: "run_unknown_no_start",
+          started_at: "2026-06-10T19:05:40.000Z",
+          trace_id: "trace_status_1",
+        }),
+      },
+    })
+  );
+  const res = makeRes();
+  await getRoute(app, ROUTE)({ params: { runId: "run_unknown_no_start" } }, res);
+
+  assert.equal(res._status, 200);
+  assert.equal(res._body.status, "unknown");
+  assert.equal(res._body.connector_id, CONNECTOR_ID, "the connector comes from the controller's own record of the run");
 });
 
 test("run-status route: a batch event naming no connection makes the rejected total absent; unattributed evidence is left out", async (t) => {

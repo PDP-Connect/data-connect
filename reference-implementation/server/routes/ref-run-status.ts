@@ -365,12 +365,14 @@ function buildStartedOnlyRunStatusBody(
 function buildUnknownRunStatusBody(
   runId: string,
   started: RunStatusLifecycleEvent | null,
-  unclaimedTerminal: RunStatusLifecycleEvent,
+  active: RunStatusActiveRun | null,
   recordOutcomes: RunStatusRecordOutcomes
 ): RunStatusBody {
   return {
     completed_at: null,
-    connector_id: readConnectorId(started) ?? readConnectorId(unclaimedTerminal),
+    // Only from what is confirmed for this run: its attributed start, or the controller's own
+    // record of it. Never from the terminal event the route declined to borrow.
+    connector_id: readConnectorId(started) ?? active?.connector_id ?? null,
     connector_instance_id: null,
     failure: null,
     links: timelineLink(runId),
@@ -470,11 +472,10 @@ export function mountRefRunStatus(app: AppLike, ctx: MountRefRunStatusContext): 
       // connection and has no unique trace link to this connection's start (older runs).
       // The run is neither finished nor known to be running, so say that. Never borrow it.
       if (connectionId) {
-        const unclaimed = await ctx.getRunTerminalEvent(runId, null);
-        if (unclaimed) {
+        if (await ctx.getRunTerminalEvent(runId, null)) {
           const started = await ctx.getRunStartedEvent(runId, connectionId);
           const recordOutcomes = await loadRecordOutcomes(ctx, runId, connectionId, null);
-          return res.json(buildUnknownRunStatusBody(runId, started, unclaimed, recordOutcomes));
+          return res.json(buildUnknownRunStatusBody(runId, started, active, recordOutcomes));
         }
       }
 
