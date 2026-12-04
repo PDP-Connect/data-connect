@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 import pg from "pg";
 import { provisionTestDatabase } from "../server/postgres-test-database-guard.ts";
+import { resolveReferenceRevision } from "../server/reference-revision.ts";
 import {
   dedicatedPostgresTestUrl,
   isDedicatedPostgresTestDatabaseName,
@@ -184,6 +185,11 @@ const testHarnessEnv: NodeJS.ProcessEnv = {
   PDPP_SKIP_AUTO_SCHEDULE_ENROLLMENT: "1",
   ...process.env,
 };
+// Test files run in separate processes; resolve their identical default once
+// here so each first server start avoids spawning Git twice.
+if (!testHarnessEnv.PDPP_TEST_REFERENCE_REVISION?.trim()) {
+  testHarnessEnv.PDPP_TEST_REFERENCE_REVISION = resolveReferenceRevision();
+}
 const scrubbedBaseEnv = storageProfileEnvironment(selectedProfile, buildScrubbedTestEnv(testHarnessEnv));
 const configuredPostgresTestUrl = scrubbedBaseEnv.PDPP_TEST_POSTGRES_URL;
 const configuredPostgresRestoreUrl = scrubbedBaseEnv.PDPP_TEST_POSTGRES_RESTORE_URL;

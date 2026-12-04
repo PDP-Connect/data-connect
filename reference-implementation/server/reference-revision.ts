@@ -75,6 +75,18 @@ export function resolveReferenceRevision(opts: { referenceRevision?: string } = 
     }
   }
 
+  // The suite runner computes this once per shard and passes it to isolated
+  // test-file processes. Production ignores this test-only snapshot.
+  if (process.env.NODE_TEST_CONTEXT !== undefined) {
+    const testRevision = process.env.PDPP_TEST_REFERENCE_REVISION;
+    if (typeof testRevision === "string" && testRevision.trim()) {
+      const normalized = normalizeHeaderValue(testRevision);
+      if (normalized) {
+        return normalized;
+      }
+    }
+  }
+
   const packageVersion = readPackageVersion();
   const gitRevision = readGitRevision();
   return `pdpp-reference@${packageVersion}+${gitRevision}`;

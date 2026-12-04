@@ -37,6 +37,31 @@ test("resolveReferenceRevision preserves the printable ASCII range", () => {
   assert.equal(resolveReferenceRevision({ referenceRevision: "pdpp@1.0.0+abcdef" }), "pdpp@1.0.0+abcdef");
 });
 
+test("resolveReferenceRevision uses the runner snapshot after explicit revisions", () => {
+  const savedEnv = {
+    NODE_TEST_CONTEXT: process.env.NODE_TEST_CONTEXT,
+    PDPP_REFERENCE_REVISION: process.env.PDPP_REFERENCE_REVISION,
+    PDPP_TEST_REFERENCE_REVISION: process.env.PDPP_TEST_REFERENCE_REVISION,
+  };
+  try {
+    process.env.NODE_TEST_CONTEXT = "1";
+    process.env.PDPP_REFERENCE_REVISION = "pdpp-reference@environment";
+    process.env.PDPP_TEST_REFERENCE_REVISION = "pdpp-reference@runner-snapshot";
+    assert.equal(resolveReferenceRevision(), "pdpp-reference@environment");
+    delete process.env.PDPP_REFERENCE_REVISION;
+    assert.equal(resolveReferenceRevision(), "pdpp-reference@runner-snapshot");
+    assert.equal(
+      resolveReferenceRevision({ referenceRevision: "pdpp-reference@server-option" }),
+      "pdpp-reference@server-option"
+    );
+  } finally {
+    for (const [key, value] of Object.entries(savedEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
 test("PDPP_REFERENCE_REVISION_HEADER is the canonical header name", () => {
   assert.equal(PDPP_REFERENCE_REVISION_HEADER, "PDPP-Reference-Revision");
 });
@@ -54,7 +79,9 @@ test("resolveReferenceRevision retries failed Git reads and caches a successful 
   const directory = mkdtempSync(join(tmpdir(), "reference-revision-"));
   const savedEnv = {
     PATH: process.env.PATH,
+    NODE_TEST_CONTEXT: process.env.NODE_TEST_CONTEXT,
     PDPP_REFERENCE_REVISION: process.env.PDPP_REFERENCE_REVISION,
+    PDPP_TEST_REFERENCE_REVISION: process.env.PDPP_TEST_REFERENCE_REVISION,
     GIT_OPTIONAL_LOCKS: process.env.GIT_OPTIONAL_LOCKS,
   };
   const sha = "0123456789abcdef0123456789abcdef01234567";
@@ -67,7 +94,11 @@ test("resolveReferenceRevision retries failed Git reads and caches a successful 
       "",
     ].join("\n"), { mode: 0o755 });
     process.env.PATH = `${directory}${delimiter}${savedEnv.PATH ?? ""}`;
+    // Simulate a server process outside the Node test worker. The test-only
+    // snapshot must not change its Git-derived revision.
+    delete process.env.NODE_TEST_CONTEXT;
     delete process.env.PDPP_REFERENCE_REVISION;
+    process.env.PDPP_TEST_REFERENCE_REVISION = "pdpp-reference@test-only-sentinel";
     process.env.GIT_OPTIONAL_LOCKS = "1";
 
     const firstRevision = resolveReferenceRevision();

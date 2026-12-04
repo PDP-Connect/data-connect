@@ -1189,12 +1189,16 @@ test("reference revision header is distinct reference metadata across AS, RS, an
 
 test("server reference revision options stay isolated after the default revision is cached", async () => {
   const previousReferenceRevision = process.env.PDPP_REFERENCE_REVISION;
+  const previousTestReferenceRevision = process.env.PDPP_TEST_REFERENCE_REVISION;
   delete process.env.PDPP_REFERENCE_REVISION;
+  delete process.env.PDPP_TEST_REFERENCE_REVISION;
   try {
     resolveReferenceRevision();
   } finally {
     if (previousReferenceRevision === undefined) delete process.env.PDPP_REFERENCE_REVISION;
     else process.env.PDPP_REFERENCE_REVISION = previousReferenceRevision;
+    if (previousTestReferenceRevision === undefined) delete process.env.PDPP_TEST_REFERENCE_REVISION;
+    else process.env.PDPP_TEST_REFERENCE_REVISION = previousTestReferenceRevision;
   }
 
   const serverOne = await startServer({
