@@ -35,12 +35,18 @@ mock.module(new URL("./components/recordroom-shell-with-palette.tsx", import.met
 
 const page = import("./page.tsx");
 
+async function standing(result: Awaited<ReturnType<Awaited<typeof page>["default"]>>) {
+  const home = result.props.children.props.children;
+  const fragment = await home.type(home.props);
+  return fragment.props.children[1];
+}
+
 async function homeData(failures: Record<string, "down" | "refused">) {
   for (const key of Object.keys(failing)) delete failing[key];
   Object.assign(failing, failures);
   const { default: Page } = await page;
   const result: any = await Page({ searchParams: Promise.resolve({}) });
-  return result.props.children[1].props.data;
+  return (await standing(result)).props.data;
 }
 
 test("Home says it could not reach the server when its reads got no answer at all", async () => {

@@ -40,6 +40,12 @@ const model = import("./components/views/standing-view-model.ts");
 const page = import("./page.tsx");
 const HREFS = { addSource: "/sources/add", approval: (id: string) => `/a/${id}`, connect: "/connect", deployment: "/d", deploymentTokens: "/d/t", grant: (id: string) => `/apps/${id}`, grants: "/apps", source: (id: string) => `/sources/${id}`, sources: "/sources" };
 
+async function standing(result: Awaited<ReturnType<Awaited<typeof page>["default"]>>) {
+  const home = result.props.children.props.children;
+  const fragment = await home.type(home.props);
+  return fragment.props.children[1];
+}
+
 async function install(quietCount: number) {
   const { buildDemoInputs } = await demo;
   const { buildHomeViewModel } = await model;
@@ -59,7 +65,7 @@ test("a source that needs you on the last page of the summary read is in Needs y
   const { default: Page } = await page;
   const { lateName } = await install(250);
   const result: any = await Page({ searchParams: Promise.resolve({}) });
-  const data = result.props.children[1].props.data;
+  const data = (await standing(result)).props.data;
   assert.equal(pagesRead, 3, "251 sources are 3 pages of 100: Home reads all of them");
   assert.ok(requestedLimits.every((limit) => limit === PAGE_LIMIT));
   assert.equal(data.needingSources.length, 1);
@@ -76,7 +82,7 @@ test("when the install is larger than Home's page cap, Home says it checked only
   const { default: Page } = await page;
   await install(1100);
   const result: any = await Page({ searchParams: Promise.resolve({}) });
-  const data = result.props.children[1].props.data;
+  const data = (await standing(result)).props.data;
   assert.equal(pagesRead, 10, "Home stops at its cap of 10 pages");
   assert.equal(data.partialSourceCount, 1000);
   assert.equal(data.dataSourceCount, null, "a count of a cut-short read is not stated");
