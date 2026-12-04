@@ -248,20 +248,9 @@ function digestSkipDiagnostics(raw: unknown): SkipDiagnosticsDigest | null {
   return null;
 }
 
-export function formatGapReason(reason: string): string {
-  return reason.replace(/_/g, " ");
-}
-
+/** The hint's action code, printed as labelled data. */
 export function formatRecoveryHint(gap: KnownGap): string {
-  const action = gap.recovery_hint?.action;
-  if (!action) {
-    return "unknown";
-  }
-  const retryable =
-    typeof gap.recovery_hint?.retryable === "boolean"
-      ? ` · ${gap.recovery_hint.retryable ? "retryable" : "not retryable"}`
-      : "";
-  return `${formatGapReason(action)}${retryable}`;
+  return gap.recovery_hint?.action || "unknown";
 }
 
 /**
@@ -277,9 +266,9 @@ const CONNECTOR_HINT_GAP_KINDS: ReadonlySet<string> = new Set(["run_failed", "sk
  * labelled as the connector's. A connector that sent no hint suggested
  * nothing, so its gap shows no hint at all.
  */
-export function recoveryHintLabel(gap: KnownGap): "connector suggests" | "recovery" | null {
+export function recoveryHintLabel(gap: KnownGap): "connector suggests" | "Next step" | null {
   if (!CONNECTOR_HINT_GAP_KINDS.has(gap.kind)) {
-    return "recovery";
+    return "Next step";
   }
   const action = gap.recovery_hint?.action;
   return action && action !== "unknown" ? "connector suggests" : null;
