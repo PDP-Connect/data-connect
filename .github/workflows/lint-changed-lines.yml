@@ -1,15 +1,19 @@
 name: lint changed lines
 
 # Runs eslint on the TypeScript files a pull request changes and fails only on findings that sit on lines the pull request
-# added or changed (scripts/lint-changed-lines.mjs). The repository has a large backlog of older findings; this gate keeps
-# new ones out without a mass fix. Findings that were already in a touched file are counted and ignored.
+# added or changed (scripts/lint-changed-lines.mjs). Findings on other lines are counted and ignored.
 #
 # NOT YET A REQUIRED CHECK.
 
 on:
   pull_request: {}
   merge_group: {}
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      base_ref:
+        description: Git ref or commit to compare against
+        default: origin/integration
+        type: string
 
 concurrency:
   group: lint-changed-lines-${{ github.ref }}
@@ -37,9 +41,9 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "22.23.1"
+          node-version: "24.22.1"
           cache: npm
 
       - name: Install dependencies
@@ -47,6 +51,5 @@ jobs:
 
       - name: Lint the lines this pull request changed
         env:
-          # Empty outside a pull request; the script then compares with origin/integration.
-          GITHUB_BASE_REF: ${{ github.base_ref }}
-        run: node scripts/lint-changed-lines.mjs
+          LINT_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || inputs.base_ref }}
+        run: node scripts/lint-changed-lines.mjs "${LINT_BASE_REF:?Missing target ref}"

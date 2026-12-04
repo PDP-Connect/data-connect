@@ -2,36 +2,29 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-// Runs eslint on the TypeScript files a pull request changes and fails only on findings that sit on lines the
-// pull request added or changed. Findings that were already in those files are listed as a count and never fail the job,
-// so the existing backlog does not block anyone while new findings cannot be added.
+// Runs eslint on the TypeScript files a pull request changes. The lint gate fails on findings that
+// overlap added or changed lines. It counts findings on other lines and reports files the configuration excludes.
 //
 // Usage: node scripts/lint-changed-lines.mjs [base-ref]   (default: origin/$GITHUB_BASE_REF, else origin/integration)
 // The base is compared at the merge base with HEAD, so commits that landed on the base after the branch forked do not count.
 
 import { spawnSync } from "node:child_process"
+import { relative, sep } from "node:path"
+import { ESLint } from "eslint"
 import { isMainModule } from "./is-main-module.js"
 
 /** The files eslint.config.js lints. */
 export const LINTED_FILE = /\.(?:ts|tsx)$/
 
-/** New-side line ranges per file, from `git diff -U0` output. A pure deletion adds no lines. */
+/** New-side line ranges from a diff between two blobs. A pure deletion adds no lines. */
 export function parseChangedRanges(diffText) {
-  const ranges = new Map()
-  let file = null
+  const ranges = []
   for (const line of diffText.split("\n")) {
-    if (line.startsWith("+++ ")) {
-      const target = line.slice(4).trim()
-      file = target === "/dev/null" ? null : target.replace(/^b\//, "")
-      if (file && !ranges.has(file)) ranges.set(file, [])
-      continue
-    }
     const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(line)
-    if (hunk && file) {
-      const start = Number(hunk[1])
-      const count = hunk[2] === undefined ? 1 : Number(hunk[2])
-      if (count > 0) ranges.get(file).push([start, start + count - 1])
-    }
+    if (!hunk) continue
+    const start = Number(hunk[1])
+    const count = hunk[2] === undefined ? 1 : Number(hunk[2])
+    if (count > 0) ranges.push([start, start + count - 1])
   }
   return ranges
 }
@@ -41,12 +34,14 @@ export function findingsOnChangedLines(results, ranges, toRelative = path => pat
   const added = []
   let existing = 0
   for (const result of results) {
-    const spans = ranges.get(toRelative(result.filePath)) ?? []
+    const file = toRelative(result.filePath)
+    const spans = ranges.get(file) ?? []
     for (const message of result.messages) {
-      const first = message.line ?? 1
+      if (message.line === undefined) throw new Error(`ESLint diagnostic without a line in ${file}: ${message.message}`)
+      const first = message.line
       const last = message.endLine ?? first
       if (spans.some(([from, to]) => first <= to && last >= from)) {
-        added.push({ file: toRelative(result.filePath), line: first, ruleId: message.ruleId, severity: message.severity, message: message.message })
+        added.push({ file, line: first, ruleId: message.ruleId, severity: message.severity, message: message.message })
       } else {
         existing += 1
       }
@@ -61,43 +56,65 @@ function git(args) {
   return result.stdout
 }
 
-function main() {
-  const base = process.argv[2] ?? (process.env.GITHUB_BASE_REF ? `origin/${process.env.GITHUB_BASE_REF}` : "origin/integration")
-  const mergeBase = git(["merge-base", base, "HEAD"]).trim()
-  const files = git(["diff", "--name-only", "--diff-filter=ACMR", mergeBase, "HEAD"])
-    .split("\n")
-    .filter(name => LINTED_FILE.test(name))
+function changedTypeScriptRanges(mergeBase) {
+  // Each raw record has blob ids and NUL-delimited paths. A rename adds a second path.
+  // Diff the blobs to preserve the old contents across a rename and avoid decoding patch headers.
+  const records = git(["diff", "--raw", "-z", "--no-abbrev", "--find-renames", "--diff-filter=ACMR", mergeBase, "HEAD"]).split("\0")
+  const ranges = new Map()
+  for (let index = 0; index < records.length - 1;) {
+    const [, , before, after, status] = records[index++].split(" ")
+    const firstPath = records[index++]
+    const path = /^[RC]/.test(status) ? records[index++] : firstPath
+    if (!LINTED_FILE.test(path)) continue
+    if (status === "A") ranges.set(path, [[1, Infinity]])
+    else if (before === after) ranges.set(path, [])
+    else ranges.set(path, parseChangedRanges(git(["diff", "-U0", "--text", "--no-ext-diff", "--no-color", before, after])))
+  }
+  return ranges
+}
+
+const escapeAnnotation = (value) => value.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A")
+
+async function main() {
+  const base = process.argv[2] || process.env.LINT_BASE_REF || (process.env.GITHUB_BASE_REF ? `origin/${process.env.GITHUB_BASE_REF}` : "origin/integration")
+  const baseCommit = git(["rev-parse", "--verify", "--end-of-options", `${base}^{commit}`]).trim()
+  const mergeBase = git(["merge-base", baseCommit, "HEAD"]).trim()
+  const ranges = changedTypeScriptRanges(mergeBase)
+  const files = [...ranges.keys()]
   if (files.length === 0) {
     console.log("[lint-changed-lines] no TypeScript files changed; nothing to lint")
     return 0
   }
-  const ranges = parseChangedRanges(git(["diff", "-U0", "--no-color", "--diff-filter=ACMR", mergeBase, "HEAD", "--", ...files]))
   const root = git(["rev-parse", "--show-toplevel"]).trim()
-  const run = spawnSync("npx", ["eslint", "--format", "json", "--no-warn-ignored", ...files], {
-    cwd: root,
-    encoding: "utf8",
-    maxBuffer: 256 * 1024 * 1024,
-  })
-  let results
-  try {
-    results = JSON.parse(run.stdout)
-  } catch {
-    console.error(`[lint-changed-lines] eslint did not produce JSON (exit ${run.status}):\n${run.stderr}`)
-    return 2
-  }
-  const prefix = `${root}/`
-  const { added, existing } = findingsOnChangedLines(results, ranges, path => (path.startsWith(prefix) ? path.slice(prefix.length) : path))
+  const eslint = new ESLint({ cwd: root, globInputPaths: false, warnIgnored: false })
+  const ignored = await Promise.all(files.map(file => eslint.isPathIgnored(file)))
+  const selected = files.filter((_, index) => !ignored[index])
+  const excluded = files.filter((_, index) => ignored[index])
+  const results = selected.length ? await eslint.lintFiles(selected) : []
+  const toRelative = path => relative(root, path).split(sep).join("/")
+  const checked = new Set(results.map(result => toRelative(result.filePath)))
+  const missing = selected.filter(file => !checked.has(file))
+  if (missing.length) throw new Error(`ESLint returned no result for ${missing.map(file => JSON.stringify(file)).join(", ")}`)
+  const { added, existing } = findingsOnChangedLines(results, ranges, toRelative)
   for (const finding of added) {
     const level = finding.severity === 2 ? "error" : "warning"
-    console.log(`::${level} file=${finding.file},line=${finding.line}::${finding.ruleId ?? "parse error"}: ${finding.message}`)
+    const file = escapeAnnotation(finding.file).replaceAll(",", "%2C").replaceAll(":", "%3A")
+    const message = escapeAnnotation(`${finding.ruleId ?? "parse error"}: ${finding.message}`)
+    console.log(`::${level} file=${file},line=${finding.line}::${message}`)
     console.log(`${finding.file}:${finding.line}  ${finding.ruleId ?? "parse error"}  ${finding.message}`)
   }
+  if (excluded.length) console.log(`[lint-changed-lines] ESLint excludes ${excluded.map(file => JSON.stringify(file)).join(", ")}`)
   console.log(
-    `[lint-changed-lines] ${files.length} file(s) linted against ${mergeBase.slice(0, 10)}: ${added.length} finding(s) on changed lines, ${existing} older finding(s) ignored`
+    `[lint-changed-lines] ${checked.size} file(s) linted against ${mergeBase.slice(0, 10)}: ${added.length} finding(s) on changed lines, ${existing} older finding(s) ignored`
   )
   return added.length > 0 ? 1 : 0
 }
 
 if (isMainModule(import.meta.url, process.argv[1])) {
-  process.exit(main())
+  try {
+    process.exitCode = await main()
+  } catch (error) {
+    console.error(`[lint-changed-lines] ${error instanceof Error ? error.message : String(error)}`)
+    process.exitCode = 2
+  }
 }
