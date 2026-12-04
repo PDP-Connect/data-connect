@@ -276,7 +276,7 @@ for (const size of [
       assert.equal(facts.wholePage, true, "the page scrolls whole");
       // Scrolled to the end, the summary and both buttons are whole in the window.
       assert.deepEqual(facts.reached, { allow: true, deny: true, summary: true });
-      assert.match(facts.summary, /^1 data source · until /u, "the same summary, with the term, sits beside the buttons");
+      assert.match(facts.summary, /^1 data source · if you allow now, access ends \d/u, "the same summary, with the term, sits beside the buttons");
       const facts2 = await measure(page, { reach: false, top: false });
       assert.deepEqual(facts2.covered, [], "scrolled to, the terms sentences are in view");
     } finally {
@@ -348,12 +348,17 @@ for (const clock of CLOCKS) {
         await page.locator(`input[name="grant_duration"][value="${choice}"]`).check();
         const end = ttl === null ? null : clock.now + ttl;
         const person = { now: clock.now, timeZone: clock.timeZone };
+        const savedSentence = approvalEndSentence(end, person);
+        const expectedSentence = ttl === null
+          ? savedSentence
+          : savedSentence.replace(/^Until /u, "If you allow now, access ends ");
+        const expectedSummary = expectedSentence.slice(0, -1).replace(/^./u, letter => letter.toLowerCase());
         assert.equal(
           (await summary.textContent())?.trim(),
-          `1 ${approvalSummaryWords.source.one}${approvalSummaryWords.separator}${approvalEnd(end, person)}`,
+          `1 ${approvalSummaryWords.source.one}${approvalSummaryWords.separator}${expectedSummary}`,
           `bar, choice ${choice}`
         );
-        assert.equal((await sentence.textContent())?.trim(), approvalEndSentence(end, person), `sentence, choice ${choice}`);
+        assert.equal((await sentence.textContent())?.trim(), expectedSentence, `sentence, choice ${choice}`);
         assert.equal(await sentence.isVisible(), true);
       }
       await sources.nth(1).check();
@@ -380,8 +385,8 @@ test("each case says what it should: a fixed end, no end, under two days, and th
       return ((await summary.textContent()) ?? "").split(approvalSummaryWords.separator)[1];
     };
     // 12:30 on 4 Dec in Auckland: one day ahead of the UTC date, so the date and time are the person's.
-    assert.equal(await say("24h"), "until 5 Dec, 12:30");
-    assert.equal(await say("90d"), "until 4 Mar 2027");
+    assert.equal(await say("24h"), "if you allow now, access ends 5 Dec, 12:30");
+    assert.equal(await say("90d"), "if you allow now, access ends 4 Mar 2027");
     assert.equal(await say("never"), "until you remove it");
   } finally {
     await close(page);

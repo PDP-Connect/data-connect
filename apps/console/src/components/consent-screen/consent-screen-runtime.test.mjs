@@ -1290,7 +1290,13 @@ test("every duration posts the displayed terms and custom dates enforce server b
    assert.equal(v.queryByText(/has to ask again|can read for up to|renew/iu),null);
   }
   else if (expiry === "never") assert.ok(v.getByText("Until you remove it."));
-  else if (expiry === "custom") assert.ok(v.getByText(/^Until \d.+, \d{2}:\d{2}\./u));
+  else if (expiry === "custom") {
+   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+   const cutoff = new Intl.DateTimeFormat("en-GB", {
+    day: "numeric", hour: "2-digit", hourCycle: "h23", minute: "2-digit", month: "short", timeZone: zone, year: "numeric",
+   }).format(new Date(date + "T23:59:59.999Z"));
+   assert.ok(v.getByText(`Until ${cutoff}${zone === "UTC" ? " UTC" : ""}.`));
+  }
   else assert.ok(v.getByText(/^If you allow now, access ends \d/u));
   await act(async()=>fireEvent.click(v.getByRole("button",{name:"Allow"})));
   assert.equal(sent.accessMode,mode);assert.equal(sent.grantExpiry,expiry==="custom"?date:expiry);cleanup();

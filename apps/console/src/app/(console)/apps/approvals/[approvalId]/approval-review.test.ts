@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import React from "react";
-import { approvalCopies, approvalDuration, approvalLabels, unverifiedAppWarning } from "@pdpp/display";
+import { approvalCopies, approvalLabels, unverifiedAppWarning } from "@pdpp/display";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ApprovalReview, ConsentApprovalReview, PendingApprovalClient, SingleConsentApprovalArtifact } from "../../../lib/ref-client.ts";
 import { ApprovalReview as ApprovalReviewView } from "./approval-review.tsx";
@@ -302,7 +302,7 @@ test("the Allow control follows the facts the owner is deciding on", () => {
   const beforeAllow = visibleMarkup(render(consent())).split(/<button[^>]*>Allow<\/button>/);
   assert.equal(beforeAllow.length, 2);
   const visible = beforeAllow[0]!.replace(/<[^>]*>/g, " ");
-  for (const fact of [/Concert Finder/, /Spotify/, /Top artists/, /Until 11 Aug 2026\./, /may keep what it has already read/]) {
+  for (const fact of [/Concert Finder/, /Spotify/, /Top artists/, /Until 11 Aug 2026, 12:10 UTC\./, /may keep what it has already read/]) {
     assert.match(visible, fact, `${fact}`);
   }
   assert.match(visible, /2 specific records/);
@@ -310,7 +310,6 @@ test("the Allow control follows the facts the owner is deciding on", () => {
   assert.match(visible, /1 Jan 2026/);
   assert.ok(visible.includes("What it can read"));
   assert.ok(visible.includes(approvalLabels.duration));
-  assert.ok(visible.includes(approvalDuration("continuous", "2026-08-11")));
   assert.ok(visible.includes(approvalCopies("Concert Finder")));
   assert.ok(visible.includes(unverifiedAppWarning));
 });
