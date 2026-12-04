@@ -9299,14 +9299,16 @@ export async function startServer(
     context: pairwiseIdentity,
     declaredSource: (connectorId) => declaredSourceForConnector(connectorId, nativeConfig?.nativeManifest),
     getInstance: async (connectorInstanceId) => (await createRequestConnectorInstanceStore().get(connectorInstanceId)) ?? null,
-    listOwnerInstances: async (ownerSubjectId) => await createRequestConnectorInstanceStore().listByOwner(ownerSubjectId),
-    listOwnerSubjects: async () => {
+    listAllInstances: async () => {
       const sql = "SELECT DISTINCT owner_subject_id FROM connector_instances";
       const rows = isPostgresStorageBackend()
         ? (await postgresQuery<{ owner_subject_id: string }>(sql)).rows
         : getDb().prepare(sql).all<{ owner_subject_id: string }>();
-      return rows.map((row) => row.owner_subject_id);
+      const store = createRequestConnectorInstanceStore();
+      return (await Promise.all(rows.map((row) => store.listByOwner(row.owner_subject_id)))).flat();
     },
+    listOwnerInstances: async (token) =>
+      await createRequestConnectorInstanceStore().listByOwner(token.subject_id as string),
   }, {
     onBackfillError: ({ connectorId, connectorInstanceId }, err) => {
       logger.error?.(
