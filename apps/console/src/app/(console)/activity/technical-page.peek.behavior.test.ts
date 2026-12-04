@@ -21,7 +21,7 @@ mock.module(new URL("../components/server-unreachable.tsx", import.meta.url).hre
 
 async function unreachable(): Promise<Error> {
   const { ReferenceServerUnreachableError } = await import("../lib/owner-token.ts");
-  return new ReferenceServerUnreachableError("down");
+  return new ReferenceServerUnreachableError("down", new Error("connect ECONNREFUSED"));
 }
 let listFailure: Error | null = null;
 let peekFailure: Error | null = null;
