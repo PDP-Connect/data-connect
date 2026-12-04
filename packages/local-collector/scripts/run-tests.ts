@@ -37,10 +37,18 @@ if (tests.length === 0) {
   throw new Error(`No test files matched ${testFilePattern} under ${testRoot}`);
 }
 
+// Optional skip list for hosts where a named test cannot run (the Windows CI job). The workflow
+// states each name and its reason; a test that is not named still runs and still fails.
+const skipPatterns = (process.env.LOCAL_COLLECTOR_TEST_SKIP_PATTERNS ?? "")
+  .split("\n")
+  .map((pattern) => pattern.trim())
+  .filter((pattern) => pattern.length > 0)
+  .flatMap((pattern) => ["--test-skip-pattern", pattern]);
+
 await new Promise<void>((resolve, reject) => {
   // The same two-worker budget everywhere: CI=1 is also set by agents and
   // scripts on shared hosts, so it is not a signal that the host is dedicated.
-  const child = spawn(process.execPath, ["--test", "--test-concurrency=2", "--import", "tsx", ...tests], {
+  const child = spawn(process.execPath, ["--test", "--test-concurrency=2", "--import", "tsx", ...skipPatterns, ...tests], {
     cwd: packageRoot,
     stdio: "inherit",
   });
