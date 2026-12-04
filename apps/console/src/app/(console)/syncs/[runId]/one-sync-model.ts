@@ -4,6 +4,7 @@ import { humanizeFieldLabel } from "@pdpp/display";
 import type { SyncEntry } from "../../lib/ref-client.ts";
 import { historyKindName, type HistorySource } from "../../history/source-names.ts";
 import type { CurrentRunAssistance } from "../../lib/run-assistance.ts";
+import { CUT_OFF_BY_CLOSE } from "../../lib/source-status-words.ts";
 import { copiedRecords } from "../../lib/sync-cause.ts";
 export interface OneSyncModel {
   id: string; name: string; connector: string; connection: string | null;
@@ -15,6 +16,8 @@ export interface OneSyncModel {
   cause: string | null; rawError: string | null; trigger: string | null;
   total: number | null; kinds: { kind: string; count: number }[] | null;
   missing: { name: string; canRetry: boolean }[];
+  /** One plain-word label (or null) per item DataConnect set aside in this run. */
+  setAside?: (string | null)[];
   assistance: CurrentRunAssistance | null; retryHref: string | null;
 }
 export function durationWords(started: string | null, completed: string | null): string | null {
@@ -28,7 +31,7 @@ export function durationWords(started: string | null, completed: string | null):
 export function recordKindName(kind: string): string { return humanizeFieldLabel(kind); }
 export function oneSyncPractice(state: string, now = Date.now()): OneSyncModel {
   const outcomes: Record<string,OneSyncModel["outcome"]> = { "could-not-start": "could_not_start", stopped: "stopped", interrupted: "interrupted", syncing: "syncing", "needs-you": "needs_you", "auth-failed": "failed", blocked: "failed", unfinished: "failed", failed: "failed", "expired-sign-in":"failed" };
-  return { id: "practice-sync", name: "Northwind", connector: "northwind", connection: "practice-source-4", at: new Date(now-60_000).toISOString(), started: new Date(now-180_000).toISOString(), completed: ["syncing","needs-you"].includes(state) ? null : new Date(now-60_000).toISOString(), outcome: outcomes[state] ?? "finished", evidence:state==="expired-sign-in"?{reason:"connector_reported_failed",connector_error:{code:"session_expired"}}:undefined, cause: state === "auth-failed" ? "auth_failed" : state === "blocked" ? "auth_blocked" : state === "unfinished" ? "assistance_timed_out" : null, rawError: null, trigger: "scheduled", total: ["nothing","could-not-start"].includes(state) ? 0 : state==="recopied"?58_000:14, kinds: ["finished","missing","nothing"].includes(state) ? state === "nothing" ? [] : [{kind: "messages",count: 14}] : null, missing: state === "missing" ? [{ name: "Attachments", canRetry: true }] : [], assistance: null, retryHref: "/sources/practice-source-4" };
+  return { id: "practice-sync", name: "Northwind", connector: "northwind", connection: "practice-source-4", at: new Date(now-60_000).toISOString(), started: new Date(now-180_000).toISOString(), completed: ["syncing","needs-you"].includes(state) ? null : new Date(now-60_000).toISOString(), outcome: outcomes[state] ?? "finished", evidence:state==="expired-sign-in"?{reason:"connector_reported_failed",connector_error:{code:"session_expired"}}:undefined, cause: state === "auth-failed" ? "auth_failed" : state === "blocked" ? "auth_blocked" : state === "unfinished" ? "assistance_timed_out" : null, rawError: null, trigger: "scheduled", total: ["nothing","could-not-start"].includes(state) ? 0 : state==="recopied"?58_000:14, kinds: ["finished","missing","nothing"].includes(state) ? state === "nothing" ? [] : [{kind: "messages",count: 14}] : null, missing: state === "missing" ? [{ name: "Attachments", canRetry: true }] : [], assistance: null, retryHref: "/data-sources/practice-source-4" };
 }
 
 /** One name per kind of record, the same one the data source's own page uses. */
@@ -38,10 +41,11 @@ export function oneSyncKindNames(sources: HistorySource[], connection: string | 
 
 const SAYS_SYNCING_OR_SYNCED = /^(?:Now: )?(?:Syncing|Synced)\b/;
 
-/** A failed run says its cause once; the source's current line is shown only when it says something else. */
+/** A run says what happened once, in its headline: a failure its cause, a cut-off run the cut-off sentence. The source's current line is shown only when it says something else. */
 export function currentStateAddsToFailure(outcome: OneSyncModel["outcome"], causeSentence: string, currentState: string): boolean {
   if ((outcome === "syncing" || outcome === "finished") && SAYS_SYNCING_OR_SYNCED.test(currentState)) return false;
-  return !(outcome === "failed" && currentState.includes(causeSentence));
+  const saidAbove = outcome === "failed" ? causeSentence : outcome === "interrupted" ? CUT_OFF_BY_CLOSE : null;
+  return !(saidAbove && currentState.includes(saidAbove));
 }
 
 /** What a run copied, as a clause. A cut-off run's count is only what was reported before the cut, so it is a floor. */

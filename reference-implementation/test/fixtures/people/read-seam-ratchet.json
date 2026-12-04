@@ -7,10 +7,7 @@
 			"fn resolveOwnerConnectorNamespace | ownerSubjectId = authority ? ownDataOwner ( req ) : options . ownerSubjectId || getOwnerTokenSubjectId ( req )": 1,
 			"fn resolveOwnerReadScope | owner_subject_id : getOwnerTokenSubjectId ( req ) @ return { owner_subject_id : getOwnerTokenSubjectId ( req )": 1,
 			"fn resolveOwnerReadScope | ownerSubjectId = getOwnerTokenSubjectId ( req )": 1,
-			"fn ownerSubjectIdForBindings | function ownerSubjectIdForBindings ( tokenInfo : TokenInfo | null | undefined ) {…}": 1,
-			"fn ownerSubjectIdForBindings | return ( ( ( grant ?. subject as Record < string , unknown > ) ?. id as string | undefined ) || tokenInfo ?. subject_id || OWNER_AUTH_DEFAULT_SUBJECT_ID )": 1,
 			"fn resolveOwnerManifestFromScope | ownerSubjectId : ( ownerScope . owner_subject_id as string | undefined ) || OWNER_AUTH_DEFAULT_SUBJECT_ID @ namespace = await resolveOwnerConnectorInstanceNamespace ( { allowDefaultAccount :": 1,
-			"fn getVisibleStreamFreshness | ownerSubjectId = ownerSubjectIdForBindings ( tokenInfo )": 1,
 			"fn buildAsApp > fn getOwnerSubjectId | function getOwnerSubjectId ( req : ReqLike ) : string {…}": 1,
 			"fn buildAsApp | ownerSubjectId : getOwnerSubjectId @ mountRefAppHistory ( app , { requireOwnerSession : ownerAuth": 1,
 			"fn buildAsApp | ownerSubjectId : getOwnerSubjectId @ mountRefAppAccess ( app , { requireOwnerSession : ownerAuth": 1,
@@ -29,7 +26,6 @@
 			"fn buildRsApp | rsOwnerSubjectId = rsOwnerAuthConfig . subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID": 1,
 			"fn buildRsApp | getOwnerTokenSubjectId @ rsMutationContext = { activateDraftConnection : ( connectorInstanceId :": 1,
 			"fn buildRsApp | getOwnerTokenSubjectId @ rsReadContext = { AmbiguousConnectionError , aggregateRecordsAcrossBindings , buildClientSourceDescriptor": 1,
-			"fn buildRsApp | ownerSubjectIdForBindings @ rsReadContext = { AmbiguousConnectionError , aggregateRecordsAcrossBindings , buildClientSourceDescriptor": 1,
 			"fn buildRsApp | getOwnerTokenSubjectId @ ownerConnectionsContext = { buildOwnerConnectionSupportedActions , canonicalConnectorKey , createRequestConnectorInstanceStore": 1,
 			"fn buildRsApp | getOwnerTokenSubjectId @ mountOwnerConnectionSchedule ( app , { AmbiguousConnectionError , canonicalConnectorKey": 1,
 			"fn buildRsApp | getOwnerTokenSubjectId @ mountOwnerConnectionCollectionScope ( app as unknown as Parameters <": 1,
@@ -49,7 +45,7 @@
 			"fn startServer | subjectId : earlyOwnerAuthConfig . subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID @ await applyRecoveryOwnerSessionReset ( { dataDir : runtimeDataDir ,": 1,
 			"fn startServer | ownerAuthSubjectId = resolvedOwnerAuthConfig . subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID": 1,
 			"fn startServer > fn onDeviceSilenceOpened | ownerSubjectId : OWNER_AUTH_DEFAULT_SUBJECT_ID @ await notifyDeviceSilenceOpened ( result , { config :": 1,
-			"fn createReferenceSchedulerManager | { connectionScopedRunEnvResolver = buildConnectionScopedRunEnvResolver ( DB_PATH ) , controller , connectorEnvironmentPolicy , logger , runtimeContext , schedulerStore = getDefaultSchedulerStore (  ) , connectorPathResolver = resolveActiveInstallFirstConnectorPath , ownerSubjectId = OWNER_AUTH_DEFAULT_SUBJECT_ID , webPushConfig = resolveWebPushConfig (  ) , webPushSubscriptionStore = createWebPushSubscriptionStore (  ) } : { connectionScopedRunEnvResolver ? : ServerOpts [ \"connectionScopedRunEnvResolver\" ] ; controller : Controller ; connectorEnvironmentPolicy ? : ConnectorEnvironmentPolicy ; logger : LoggerLike ; runtimeContext : { rsUrl : string | null ; referenceBaseUrl : string | null ; selfCallRsUrl : string | null ; selfCallReferenceBaseUrl : string | null ; } ; schedulerStore ? : SchedulerStore ; connectorPathResolver ? : ( connectorId : string , manifest ? : ConnectorManifest , opts ? : Record < string , unknown > ) => string | null | Promise < string | null > ; ownerSubjectId ? : string ; webPushConfig ? : WebPushConfig ; webPushSubscriptionStore ? : WebPushSubscriptionStore ; } @ function createReferenceSchedulerManager ( { connectionScopedRunEnvResolver = buildConnectionScopedRunEnvResolver (": 1
+			"fn createReferenceSchedulerManager | { connectionScopedRunEnvResolver = buildConnectionScopedRunEnvResolver ( DB_PATH ) , controller , connectorEnvironmentPolicy , logger , runtimeContext , schedulerStore = getDefaultSchedulerStore (  ) , connectorPathResolver = resolveActiveInstallFirstConnectorPath , ownerSubjectId = OWNER_AUTH_DEFAULT_SUBJECT_ID , webPushConfig = resolveWebPushConfig (  ) , webPushSubscriptionStore = createWebPushSubscriptionStore (  ) } : { connectionScopedRunEnvResolver ? : ServerOpts [ \"connectionScopedRunEnvResolver\" ] ; controller : Controller ; connectorEnvironmentPolicy ? : ConnectorEnvironmentPolicy ; logger : LoggerLike ; runtimeContext : { rsUrl : string | null ; referenceBaseUrl : string | null ; selfCallRsUrl : string | null ; selfCallReferenceBaseUrl : string | null ; } ; schedulerStore ? : SchedulerStore ; connectorPathResolver ? : ( connectorId : string , manifest ? : ConnectorManifest , opts ? : Record < string , unknown > ) => string | null | Promise < string | null > ; ownerSubjectId ? : string ; webPushConfig ? : WebPushConfig ; webPushSubscriptionStore ? : WebPushSubscriptionStore ; } @ export function createReferenceSchedulerManager ( { connectionScopedRunEnvResolver = buildConnectionScopedRunEnvResolver": 1
 		},
 		"server/manifest-resolution.ts": {
 			"<top level> | import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"./owner-auth.ts\"": 1,
@@ -63,6 +59,12 @@
 		},
 		"server/owner-session.ts": {
 			"<top level> | OWNER_AUTH_DEFAULT_SUBJECT_ID": 1
+		},
+		"server/person-scope.ts": {
+			"<top level> | /**\n * Whose data a storage call may touch.\n *\n * A store that reads or changes a person's data takes a `PersonScope` as a\n * required argument and filters by it. Work that is install-wide on purpose\n * (a maintenance sweep, an admin-only total) takes a `SystemScope` instead,\n * which names its purpose. There is no optional form: a store cannot be\n * called \"for nobody in particular\" and so return everyone's rows.\n *\n * Only this module makes a scope. Each maker takes a credential that the\n * sign-in middleware has already checked, and resolves the person the same\n * way the request path always has. On an install with one owner every maker\n * returns that owner, so requiring a scope changes no result. A multi-person\n * read authority (one per signed-in person) adds its own maker here.\n *\n * A scope is frozen and recorded in a WeakSet when it is made, so a value\n * built by hand or cast with `as PersonScope` is refused at run time by\n * `requirePersonScope` / `requireStorageScope`. The type brand stops the same\n * mistake at compile time.\n */ import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"./owner-session-constants.ts\"": 1,
+			"fn personScopeFromOwnerSession | return personScope ( sessionSubject || configuredOwnerSubjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID , \"owner_session\" )": 1,
+			"fn personScopeFromBearer | return personScope ( grantSubject || tokenInfo ?. subject_id || OWNER_AUTH_DEFAULT_SUBJECT_ID , \"bearer\" )": 1,
+			"fn personScopeFromOwnerToken | return personScope ( req . tokenInfo ?. subject_id || OWNER_AUTH_DEFAULT_SUBJECT_ID , \"owner_token\" )": 1
 		},
 		"server/postgres-search.ts": {
 			"<top level> | /**\n * Postgres-backed retrieval index primitives.\n *\n * These primitives are intentionally narrow. Public search envelope semantics\n * remain in operations/rs-search-*; this module owns only Postgres persistence\n * for index rows.\n *\n * Spec: openspec/changes/add-postgres-runtime-storage/\n */ import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"./owner-auth.ts\"": 1,
@@ -203,24 +205,10 @@
 		},
 		"server/routes/rs-read.ts": {
 			"<top level> | getOwnerTokenSubjectId": 1,
-			"<top level> | ownerSubjectIdForBindings": 1,
-			"fn mountRsConnectors > app.get(\"/v1/connectors\") > fn <arg 4 of app.get> > fn listConnectorItems | ownerSubjectId : ctx . ownerSubjectIdForBindings ( tokenInfo ) @ item = await ctx . buildConnectorDiscoveryItem ( {": 2,
-			"fn mountRsConnectors > app.get(\"/v1/connectors\") > fn <arg 4 of app.get> > fn listConnectorItems > fn <arg 0 of connectorIds.map> | ownerSubjectId : ctx . ownerSubjectIdForBindings ( tokenInfo ) @ return ctx . buildConnectorDiscoveryItem ( { manifest ,": 1,
-			"fn buildOwnerSchemaGetPlan | ownerSubjectId = ctx . ownerSubjectIdForBindings ( tokenInfo )": 1,
-			"fn buildClientSchemaGetPlan | ownerSubjectId = ctx . ownerSubjectIdForBindings ( tokenInfo )": 1,
 			"fn buildPolyfillOwnerScope | owner_subject_id : ctx . getOwnerTokenSubjectId ( req ) @ return { owner_subject_id : ctx . getOwnerTokenSubjectId (": 1,
-			"fn listOwnerStreamsForConnector | ownerSubjectId = ctx . getOwnerTokenSubjectId ( req )": 1,
-			"fn listExplicitPolyfillOwnerStreams | ownerSubjectId = ctx . getOwnerTokenSubjectId ( req )": 1,
-			"fn buildStreamsListClientPlan | ownerSubjectId = ctx . ownerSubjectIdForBindings ( tokenInfo )": 1,
-			"fn buildStreamAggregateDeps > fn aggregate | ownerSubjectId : ctx . ownerSubjectIdForBindings ( tokenInfo ) @ { bindings , warnings : resolverWarnings } =": 1,
-			"fn buildRecordsListDeps > fn queryRecords | ownerSubjectId : ctx . ownerSubjectIdForBindings ( tokenInfo ) @ { bindings , warnings : resolverWarnings } =": 1,
-			"fn mountRsRecordDetail > app.get(\"/v1/streams/:stream/records/:id\") > fn <arg 4 of app.get> > fn getRecord | ownerSubjectId : ctx . ownerSubjectIdForBindings ( tokenInfo ) @ { bindings , warnings : resolverWarnings } =": 1,
-			"fn mountRsRecordFieldWindow > app.get(\"/v1/streams/:stream/records/:id/field-window\") > fn <arg 3 of app.get> | ownerSubjectId : ctx . ownerSubjectIdForBindings ( tokenInfo ) @ { bindings , warnings : resolverWarnings } =": 1,
 			"fn buildSearchHelpers | getOwnerSubjectId : (  ) => ctx . getOwnerTokenSubjectId ( req ) @ return { buildOwnerReadGrantForManifest : ( manifest : ManifestLike": 1,
 			"fn buildSearchHelpers > fn getOwnerSubjectId | ctx . getOwnerTokenSubjectId ( req )": 1,
-			"fn buildSearchHelpers > fn resolveOwnerScopeForConnector | owner_subject_id : ctx . getOwnerTokenSubjectId ( req ) @ ( { owner_subject_id : ctx . getOwnerTokenSubjectId (": 1,
-			"fn scanBlobBindingMatches > fn resolveAddressableForStream | ownerSubjectId : ctx . ownerSubjectIdForBindings ( tokenInfo ) @ { bindings : streamBindings } = await ctx": 1,
-			"fn mountRsBlobRead > app.get(\"/v1/blobs/:blob_id\") > fn <arg 4 of app.get> | ownerSubjectId : ctx . ownerSubjectIdForBindings ( tokenInfo ) @ { bindings : defaultBindings , requestConnectionId , warnings": 1
+			"fn buildSearchHelpers > fn resolveOwnerScopeForConnector | owner_subject_id : ctx . getOwnerTokenSubjectId ( req ) @ ( { owner_subject_id : ctx . getOwnerTokenSubjectId (": 1
 		},
 		"server/routes/web-push.ts": {
 			"<top level> | getOwnerSubjectId": 1,
@@ -260,11 +248,9 @@
 			"fn buildSnapshot | ownerSubjectId : OWNER_AUTH_DEFAULT_SUBJECT_ID @ canonicalIds = await resolveCanonicalConnectorInstanceIdsForBindings ( { connectorInstanceIds :": 1
 		},
 		"server/source-descriptor.ts": {
-			"<top level> | import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"./owner-auth.ts\"": 1,
 			"fn resolveOwnerReadScope | owner_subject_id : getOwnerTokenSubjectId ( req ) @ return { owner_subject_id : getOwnerTokenSubjectId ( req )": 1,
 			"fn resolveOwnerReadScope | ownerSubjectId = getOwnerTokenSubjectId ( req )": 1,
-			"fn getOwnerTokenSubjectId | export function getOwnerTokenSubjectId ( req : { tokenInfo ? : { subject_id ? : string } } ) : string {…}": 1,
-			"fn getOwnerTokenSubjectId | return req . tokenInfo ?. subject_id || OWNER_AUTH_DEFAULT_SUBJECT_ID": 1
+			"fn getOwnerTokenSubjectId | export function getOwnerTokenSubjectId ( req : { tokenInfo ? : { subject_id ? : string } } ) : string {…}": 1
 		},
 		"server/storage-utils.ts": {
 			"<top level> | import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"./owner-auth.ts\"": 1,

@@ -30,7 +30,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 import type { Controller } from "../runtime/controller.ts";
-import { createScheduler } from "../runtime/scheduler.ts";
+import { createScheduler } from "./helpers/bundled-launch-admission.ts";
 import type { RunRecord } from "../runtime/scheduler-domain-types.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { closeDb } from "../server/db.ts";
@@ -2756,7 +2756,7 @@ rl.on('line', (line) => {
   }
 });
 
-test("scheduler does not retry runtime authentication failures from ingest", async () => {
+test("scheduler does not retry a refused run token when it has no way to renew the token", async () => {
   const manifest = {
     connector_id: "scheduler-authentication-error",
     display_name: "Scheduler Authentication Error Connector",
@@ -2898,12 +2898,203 @@ rl.on('line', (line) => {
     assert.deepEqual(connectorStats.lastRun?.checkpointSummary, record.checkpointSummary);
 
     const attempts = readFileSync(attemptsPath, "utf8").trim().split("\n").filter(Boolean);
-    assert.equal(attempts.length, 1, "runtime authentication failures should not be retried");
+    assert.equal(attempts.length, 1, "a refused token is not retried when no new token can be had");
   } finally {
     rmSync(tmpDir, { force: true, recursive: true });
     await closeHttpServer(rsServer);
   }
 });
+
+// DataConnect's own server answers 401 to a request the run made: the run's token was refused. A new token can
+// fix that, so the scheduler renews the token and retries, within the same `maxRetries` bound as any retry.
+async function runWithRefusedRunToken(options: {
+  acceptedToken: string;
+  dispatchLivenessCeilingMs?: number;
+  maxRetries: number;
+  refreshOwnerToken: (ownerSubjectId: string) => Promise<string>;
+}): Promise<{ attempts: number; completedRuns: RunRecord[]; refreshedFor: string[]; tokensSeen: string[] }> {
+  const manifest = {
+    connector_id: "scheduler-auth-retry",
+    display_name: "Scheduler Auth Retry Connector",
+    protocol_version: "0.1.0",
+    streams: [
+      {
+        name: "items",
+        primary_key: ["id"],
+        schema: { properties: { id: { type: "string" } }, required: ["id"], type: "object" },
+        semantics: "append_only",
+      },
+    ],
+    version: "1.0.0",
+  };
+  const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-scheduler-auth-retry-"));
+  const connectorPath = join(tmpDir, "connector.mjs");
+  const attemptsPath = join(tmpDir, "attempts.log");
+  writeFileSync(
+    connectorPath,
+    `
+import { appendFileSync } from 'node:fs';
+import { createInterface } from 'readline';
+
+const rl = createInterface({ input: process.stdin, terminal: false });
+rl.on('line', (line) => {
+  const msg = JSON.parse(line);
+  if (msg.type !== 'START') return;
+  appendFileSync(${JSON.stringify(attemptsPath)}, 'attempt\\n', 'utf8');
+  process.stdout.write(JSON.stringify({ type: 'RECORD', stream: 'items', key: 'one', data: { id: 'one' }, emitted_at: new Date().toISOString() }) + '\\n');
+  process.stdout.write(JSON.stringify({ type: 'DONE', status: 'succeeded', records_emitted: 1 }) + '\\n');
+  rl.close();
+  process.exit(0);
+});
+`,
+    "utf8"
+  );
+  const completedRuns: RunRecord[] = [];
+  const tokensSeen: string[] = [];
+  const refreshedFor: string[] = [];
+  const rsServer = http.createServer((req, res) => {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    if (req.method === "POST" && url.pathname === "/v1/ingest/items") {
+      const bearer = String(req.headers.authorization ?? "").replace(/^Bearer /u, "");
+      tokensSeen.push(bearer);
+      if (bearer !== options.acceptedToken) {
+        res.writeHead(401, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: { code: "authentication_error", message: "Invalid or expired token" } }));
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ records_accepted: 1, records_attempted: 1, records_rejected: 0, rejections: [] }));
+      return;
+    }
+    res.writeHead(404, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: "not_found" }));
+  });
+  try {
+    await new Promise<void>((resolve) => rsServer.listen(0, () => resolve()));
+    const scheduler = createScheduler({
+      admitRunConnection: fakeAdmitRunConnection(),
+      connectors: [
+        {
+          connectorId: manifest.connector_id,
+          connectorInstanceId: manifest.connector_id,
+          connectorPath,
+          intervalMs: 60_000,
+          manifest,
+          maxRetries: options.maxRetries,
+          ownerSubjectId: "owner_local",
+          ownerToken: "stale_owner_token",
+        },
+      ],
+      ...(options.dispatchLivenessCeilingMs === undefined
+        ? {}
+        : { dispatchLivenessCeilingMs: options.dispatchLivenessCeilingMs }),
+      getState: async () => null,
+      onInteraction: async (interaction: unknown) => cancelledInteractionResponse(interaction),
+      onRunComplete: (record) => completedRuns.push(record),
+      refreshOwnerToken: (ownerSubjectId) => {
+        refreshedFor.push(ownerSubjectId);
+        return options.refreshOwnerToken(ownerSubjectId);
+      },
+      rsUrl: `http://localhost:${addressPort(rsServer)}`,
+      // biome-ignore lint/suspicious/noEmptyBlockStatements: the run writes no state
+      setState: async () => {},
+    });
+    scheduler.start();
+    await waitFor(() => completedRuns.length === 1, 15_000);
+    scheduler.stop();
+    const attempts = readFileSync(attemptsPath, "utf8").trim().split("\n").filter(Boolean).length;
+    return { attempts, completedRuns, refreshedFor, tokensSeen };
+  } finally {
+    rmSync(tmpDir, { force: true, recursive: true });
+    await closeHttpServer(rsServer);
+  }
+}
+
+test("scheduler starts each scheduled run with a live owner token, not the one minted when the schedule was built", async () => {
+  const { attempts, completedRuns, refreshedFor, tokensSeen } = await runWithRefusedRunToken({
+    acceptedToken: "live_owner_token",
+    maxRetries: 2,
+    refreshOwnerToken: async () => "live_owner_token",
+  });
+  const [record] = completedRuns;
+  assert.ok(record, "expected a completed run record");
+  assert.equal(record.status, "succeeded");
+  assert.equal(record.attempt, 1, "the schedule's stale token is never sent, so there is nothing to retry");
+  assert.equal(attempts, 1);
+  assert.deepEqual(tokensSeen, ["live_owner_token"]);
+  assert.deepEqual(refreshedFor, ["owner_local"], "one token request for the one run, for the schedule's owner");
+});
+
+test("scheduler renews a refused run token and the retry succeeds", async () => {
+  const tokens = ["first_owner_token", "second_owner_token"];
+  const { attempts, completedRuns, refreshedFor, tokensSeen } = await runWithRefusedRunToken({
+    acceptedToken: "second_owner_token",
+    maxRetries: 2,
+    refreshOwnerToken: async () => tokens.shift() ?? "second_owner_token",
+  });
+  const [record] = completedRuns;
+  assert.ok(record, "expected a completed run record");
+  assert.equal(record.status, "succeeded");
+  assert.equal(record.attempt, 2);
+  assert.equal(attempts, 2, "the refused attempt is retried once");
+  assert.deepEqual(tokensSeen, ["first_owner_token", "second_owner_token"], "the retry sends the renewed token");
+  assert.deepEqual(refreshedFor, ["owner_local", "owner_local"], "a token for the run, then a new one for the retry");
+});
+
+test("scheduler stops after its retry bound when the run token stays refused", async () => {
+  let renewals = 0;
+  const { attempts, completedRuns, refreshedFor } = await runWithRefusedRunToken({
+    acceptedToken: "no_token_is_accepted",
+    maxRetries: 1,
+    refreshOwnerToken: async () => `new_but_refused_token_${++renewals}`,
+  });
+  const [record] = completedRuns;
+  assert.ok(record, "expected a completed run record");
+  assert.equal(record.status, "failed");
+  assert.equal(record.failureReason, "authentication_error");
+  assert.equal(record.terminalReason, "authentication_error");
+  assert.equal(record.attempt, 2, "one attempt and one retry, then stop");
+  assert.equal(attempts, 2, "no attempt beyond maxRetries");
+  assert.equal(refreshedFor.length, 2, "a token for the run and one for the single retry, no more");
+});
+
+test("scheduler stops at once when the run token cannot be renewed", async () => {
+  const { attempts, completedRuns, tokensSeen } = await runWithRefusedRunToken({
+    acceptedToken: "fresh_owner_token",
+    maxRetries: 2,
+    refreshOwnerToken: async () => {
+      throw new Error("owner device approval failed");
+    },
+  });
+  const [record] = completedRuns;
+  assert.ok(record, "expected a completed run record");
+  assert.equal(record.status, "failed");
+  assert.equal(record.terminalReason, "authentication_error");
+  assert.equal(attempts, 1, "no retry without a new token");
+  assert.deepEqual(tokensSeen, ["stale_owner_token"], "with no live token to be had, the schedule's own is sent");
+});
+
+// A renewal that gives no new token ends the retries: sending the token the server just refused would only be refused again.
+for (const [name, refreshOwnerToken, dispatchLivenessCeilingMs] of [
+  ["comes back empty", async () => "", undefined],
+  ["comes back as the token already in use", async () => "stale_owner_token", undefined],
+  ["never settles", () => new Promise<string>(() => undefined), 50],
+] as const) {
+  test(`scheduler ends in one attempt and records the failure when the token renewal ${name}`, async () => {
+    const { attempts, completedRuns, tokensSeen } = await runWithRefusedRunToken({
+      acceptedToken: "fresh_owner_token",
+      ...(dispatchLivenessCeilingMs === undefined ? {} : { dispatchLivenessCeilingMs }),
+      maxRetries: 2,
+      refreshOwnerToken,
+    });
+    const [record] = completedRuns;
+    assert.ok(record, "expected a completed run record");
+    assert.equal(record.status, "failed");
+    assert.equal(record.terminalReason, "authentication_error");
+    assert.equal(attempts, 1, "no retry without a new token");
+    assert.deepEqual(tokensSeen, ["stale_owner_token"]);
+  });
+}
 
 test("scheduler does not retry runtime permission failures from state persistence", async () => {
   const manifest = {
@@ -3502,115 +3693,6 @@ rl.on('line', (line) => {
   }
 });
 
-test("scheduler treats single_use grants as one successful run followed by exhausted skips without persisting state", async () => {
-  const spotifyManifest = JSON.parse(
-    readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/spotify.json"), "utf8")
-  );
-  const server = await startServer({ ownerAuthSubjectId: "scheduler_single_use_user", asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
-  const asUrl = `http://localhost:${server.asPort}`;
-  const rsUrl = `http://localhost:${server.rsPort}`;
-  const completedRuns: RunRecord[] = [];
-  const persistedStates: unknown[] = [];
-
-  try {
-    const registerResp = await fetchJson(`${asUrl}/connectors`, {
-      body: JSON.stringify(spotifyManifest),
-      headers: { "Content-Type": "application/json" },
-      method: "POST",
-    });
-    assert.equal(registerResp.status, 201);
-
-    const ownerToken = await issueOwnerToken(asUrl, "scheduler_single_use_user");
-    const singleUseCanonicalKey = canonicalConnectorKey(spotifyManifest.connector_id);
-    assert.ok(singleUseCanonicalKey, "expected the spotify fixture connector_id to canonicalize");
-    await registerSchedulerFixtureConnectorInstance({
-      connectorId: singleUseCanonicalKey,
-      connectorInstanceId: spotifyManifest.connector_id,
-      displayName: spotifyManifest.display_name,
-      ownerSubjectId: "scheduler_single_use_user",
-      sourceBindingKey: "scheduler_single_use_fixture",
-      timestamp: "2026-04-29T02:00:00.000Z",
-    });
-    const scheduler = createScheduler({
-      admitRunConnection: fakeAdmitRunConnection(),
-      connectors: [
-        {
-          connectorId: spotifyManifest.connector_id,
-          connectorInstanceId: spotifyManifest.connector_id,
-          connectorPath: join(REFERENCE_IMPL_DIR, "connectors/seed/index.ts"),
-          grantAccessMode: "single_use",
-          intervalMs: 25,
-          manifest: spotifyManifest,
-          maxRetries: 0,
-          ownerSubjectId: "scheduler_single_use_user",
-          ownerToken,
-        },
-      ],
-      getState: async () => ({ top_artists: { cursor: "should_not_be_used" } }),
-      onInteraction: async (interaction: unknown) => cancelledInteractionResponse(interaction),
-      onRunComplete: (record) => completedRuns.push(record),
-      rsUrl,
-      // biome-ignore lint/suspicious/useAwait: mock preserves the production Promise contract and rejection timing
-      setState: async (_connectorId: string, state: unknown) => {
-        persistedStates.push(state);
-      },
-    });
-
-    scheduler.start();
-    await waitFor(() => completedRuns.length >= 2, 5000);
-    scheduler.stop();
-
-    const [first, second] = completedRuns;
-    assert.ok(first, "expected a first completed run record");
-    assert.ok(second, "expected a second completed run record");
-    assert.equal(first.status, "succeeded");
-    assert.equal(first.attempt, 1);
-    assert.equal(first.recordsEmitted, 21);
-    assert.deepEqual(first.checkpointSummary, {
-      buffered_records_dropped: 0,
-      commit_status: "disabled",
-      mode: "checkpointed_streaming",
-      records_accepted: 21,
-      records_attempted: 21,
-      records_flushed: 21,
-      records_permanently_rejected: 0,
-      records_unresolved_retryable: 0,
-      state_streams_committed: 0,
-      state_streams_staged: 2,
-    });
-
-    assert.equal(second.status, "skipped");
-    assert.equal(second.attempt, 0);
-    assert.equal(second.recordsEmitted, 0);
-    assert.equal(second.error, "single_use grant already consumed");
-    assert.equal(second.checkpointSummary, null);
-    assert.deepEqual(second.source, {
-      id: spotifyManifest.connector_id,
-      kind: "connector",
-    });
-
-    assert.deepEqual(persistedStates, [], "single_use scheduler runs should not persist connector state");
-
-    const history = scheduler.getHistory();
-    assert.equal(history.length >= 2, true);
-    const [firstHistoryRecord, secondHistoryRecord] = history;
-    assert.ok(firstHistoryRecord, "expected a first history record");
-    assert.ok(secondHistoryRecord, "expected a second history record");
-    assert.equal(firstHistoryRecord.status, "succeeded");
-    assert.equal(secondHistoryRecord.status, "skipped");
-
-    const stats = scheduler.getStats();
-    const connectorStats = stats[spotifyManifest.connector_id];
-    assert.ok(connectorStats, "expected stats for the connector");
-    assert.equal(connectorStats.succeeded, 1);
-    assert.equal(connectorStats.failed, 0);
-    assert.equal(connectorStats.totalRuns >= 2, true);
-    assert.equal(connectorStats.lastRun?.status, "skipped");
-  } finally {
-    await closeServer(server);
-  }
-});
-
 test("scheduler does not start overlapping runs for the same connector while a prior run is active", async () => {
   const spotifyManifest = JSON.parse(
     readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/spotify.json"), "utf8")
@@ -3690,151 +3772,6 @@ rl.on('line', (line) => {
     const attempts = readFileSync(attemptsPath, "utf8").trim().split("\n").filter(Boolean);
     assert.equal(attempts.length, 1, "scheduler should not start overlapping runs for the same connector");
     assert.equal(completedRuns.length, 1, "scheduler should only complete the original active run before stop");
-  } finally {
-    rmSync(tmpDir, { force: true, recursive: true });
-    await closeServer(server);
-  }
-});
-
-test("scheduler keeps single_use grants reusable after failed runs until a later success consumes them", async () => {
-  const spotifyManifest = JSON.parse(
-    readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/spotify.json"), "utf8")
-  );
-  const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-scheduler-single-use-retry-"));
-  const attemptsPath = join(tmpDir, "attempts.log");
-  const connectorPath = join(tmpDir, "flaky-single-use-connector.mjs");
-
-  writeFileSync(
-    connectorPath,
-    `
-import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
-import { createInterface } from 'node:readline';
-
-const attemptsPath = ${JSON.stringify(attemptsPath)};
-const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
-
-function getAttemptCount() {
-  try {
-    return readFileSync(attemptsPath, 'utf8').trim().split('\\n').filter(Boolean).length;
-  } catch {
-    return 0;
-  }
-}
-
-rl.on('line', (line) => {
-  const msg = JSON.parse(line);
-  if (msg.type !== 'START') return;
-  const attempt = getAttemptCount() + 1;
-  appendFileSync(attemptsPath, \`attempt-\${attempt}\\n\`, 'utf8');
-  if (attempt === 1) {
-    process.stdout.write(JSON.stringify({
-      type: 'DONE',
-      status: 'failed',
-      records_emitted: 0,
-      error: { message: 'Transient upstream failure', retryable: false },
-    }) + '\\n');
-    rl.close();
-    process.exit(1);
-  }
-
-  process.stdout.write(JSON.stringify({
-    type: 'DONE',
-    status: 'succeeded',
-    records_emitted: 0,
-  }) + '\\n');
-  rl.close();
-  process.exit(0);
-});
-`,
-    "utf8"
-  );
-
-  const server = await startServer({ ownerAuthSubjectId: "scheduler_single_use_retry_user", asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
-  const asUrl = `http://localhost:${server.asPort}`;
-  const rsUrl = `http://localhost:${server.rsPort}`;
-  const completedRuns: RunRecord[] = [];
-  const persistedStates: unknown[] = [];
-
-  try {
-    const registerResp = await fetchJson(`${asUrl}/connectors`, {
-      body: JSON.stringify(spotifyManifest),
-      headers: { "Content-Type": "application/json" },
-      method: "POST",
-    });
-    assert.equal(registerResp.status, 201);
-
-    const ownerToken = await issueOwnerToken(asUrl, "scheduler_single_use_retry_user");
-    const scheduler = createScheduler({
-      admitRunConnection: fakeAdmitRunConnection(),
-      connectors: [
-        {
-          connectorId: spotifyManifest.connector_id,
-          connectorInstanceId: spotifyManifest.connector_id,
-          connectorPath,
-          grantAccessMode: "single_use",
-          intervalMs: 50,
-          manifest: spotifyManifest,
-          maxRetries: 0,
-          ownerSubjectId: "scheduler_single_use_retry_user",
-          ownerToken,
-        },
-      ],
-      getState: async () => ({ top_artists: { cursor: "should_not_be_used" } }),
-      onInteraction: async (interaction: unknown) => cancelledInteractionResponse(interaction),
-      onRunComplete: (record) => completedRuns.push(record),
-      rsUrl,
-      // biome-ignore lint/suspicious/useAwait: mock preserves the production Promise contract and rejection timing
-      setState: async (_connectorId: string, state: unknown) => {
-        persistedStates.push(state);
-      },
-    });
-
-    scheduler.start();
-    await waitFor(() => completedRuns.length >= 3, 5000);
-    scheduler.stop();
-
-    const [first, second, third] = completedRuns;
-    assert.ok(first, "expected a first completed run record");
-    assert.ok(second, "expected a second completed run record");
-    assert.ok(third, "expected a third completed run record");
-    assert.equal(first.status, "failed");
-    assert.equal(first.attempt, 1);
-    assert.equal(first.terminalReason, "connector_reported_failed");
-    assert.deepEqual(first.connectorError, {
-      message: "Transient upstream failure",
-      retryable: false,
-    });
-
-    assert.equal(second.status, "succeeded");
-    assert.equal(second.attempt, 1);
-    assert.deepEqual(second.checkpointSummary, {
-      buffered_records_dropped: 0,
-      commit_status: "disabled",
-      mode: "checkpointed_streaming",
-      records_accepted: 0,
-      records_attempted: 0,
-      records_flushed: 0,
-      records_permanently_rejected: 0,
-      records_unresolved_retryable: 0,
-      state_streams_committed: 0,
-      state_streams_staged: 0,
-    });
-
-    assert.equal(third.status, "skipped");
-    assert.equal(third.attempt, 0);
-    assert.equal(third.error, "single_use grant already consumed");
-
-    const attempts = readFileSync(attemptsPath, "utf8").trim().split("\n").filter(Boolean);
-    assert.equal(
-      attempts.length,
-      2,
-      "single_use grants should remain usable after a failed run until a later success consumes them"
-    );
-    assert.deepEqual(
-      persistedStates,
-      [],
-      "single_use scheduler runs should not persist connector state even across failed-then-successful runs"
-    );
   } finally {
     rmSync(tmpDir, { force: true, recursive: true });
     await closeServer(server);
@@ -4009,7 +3946,7 @@ test("scheduler start is idempotent and does not launch a second immediate run",
   }
 });
 
-test("scheduler emits one disabled skip after deterministic grant lifecycle failures and then stays quiet", async () => {
+test("a grant-named refusal from the server is an ordinary failed run: nothing is disabled and the next scheduled run still starts", async () => {
   for (const terminalReason of ["grant_invalid", "grant_revoked", "grant_expired", "grant_consumed"]) {
     const manifest = {
       connector_id: `scheduler-${terminalReason}`,
@@ -4117,7 +4054,6 @@ rl.on('line', (line) => {
 
       scheduler.start();
       await waitFor(() => completedRuns.length >= 2, 5000);
-      await new Promise((resolve) => setTimeout(resolve, 180));
       scheduler.stop();
 
       const [first, second] = completedRuns;
@@ -4125,26 +4061,17 @@ rl.on('line', (line) => {
       assert.ok(second, "expected a second completed run record");
       assert.equal(first.status, "failed");
       assert.equal(first.attempt, 1);
-      assert.equal(first.failureReason, terminalReason);
-      assert.equal(first.terminalReason, terminalReason);
       assert.equal(first.error?.includes("403"), true);
-
-      assert.equal(second.status, "skipped");
-      assert.equal(second.attempt, 0);
-      assert.equal(second.terminalReason, terminalReason);
-      assert.equal(second.error, `${terminalReason} grant no longer usable`);
-      assert.equal(
-        completedRuns.length,
-        2,
-        `${terminalReason} should emit a single disabled skip before future intervals go quiet`
+      // The scheduler keeps no memory of an ended grant: the next scheduled run starts and fails the same way,
+      // instead of being skipped as "grant no longer usable".
+      assert.equal(second.status, "failed");
+      assert.equal(second.attempt, 1);
+      assert.ok(
+        completedRuns.every((record) => record.status !== "skipped"),
+        `${terminalReason} must not produce a skipped run`
       );
-
       const attempts = readFileSync(attemptsPath, "utf8").trim().split("\n").filter(Boolean);
-      assert.equal(
-        attempts.length,
-        1,
-        `${terminalReason} should disable future scheduled attempts after the first deterministic failure`
-      );
+      assert.ok(attempts.length >= 2, `${terminalReason} must not stop later scheduled attempts`);
     } finally {
       rmSync(tmpDir, { force: true, recursive: true });
       await closeHttpServer(rsServer);

@@ -116,6 +116,7 @@ export interface OperatorBootstrapModule {
 }
 
 export interface OwnerTokenModule {
+	/** Only the console before it stopped keeping a bearer between requests had one; now a no-op. */
 	clearOwnerToken(): void;
 	getOwnerToken(force?: boolean): Promise<string>;
 }
@@ -126,9 +127,13 @@ export async function startConsoleHarness(
 	process.env.PDPP_AS_URL = world.asUrl;
 	process.env.PDPP_RS_URL = world.rsUrl;
 	installShims();
-	const ownerToken: OwnerTokenModule = await import(
+	const ownerTokenModule: Partial<OwnerTokenModule> & Pick<OwnerTokenModule, "getOwnerToken"> = await import(
 		pathToFileURL(new URL("owner-token.ts", CONSOLE_LIB).pathname).href
 	);
+	const ownerToken: OwnerTokenModule = {
+		clearOwnerToken: ownerTokenModule.clearOwnerToken ?? (() => undefined),
+		getOwnerToken: ownerTokenModule.getOwnerToken,
+	};
 	const bootstrap: OperatorBootstrapModule = await import(
 		pathToFileURL(new URL("operator-bootstrap.ts", CONSOLE_LIB).pathname).href
 	);

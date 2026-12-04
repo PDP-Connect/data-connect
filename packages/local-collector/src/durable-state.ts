@@ -17,7 +17,7 @@ import {
   rmSync,
   statSync,
   unlinkSync,
-  writeSync,
+  writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative } from "node:path";
@@ -596,9 +596,11 @@ function migrateLegacyStore(
   const lockPath = `${canonicalPath}.handoff.lock`;
   let lock: MigrationLock | undefined;
   let source: DatabaseSync | undefined;
+  let fenced = false;
   try {
     ensureSameFilesystem(legacyPath, canonicalPath);
     lock = acquireMigrationLock(lockPath);
+    const priorSnapshot = settlePriorAttempt(legacyPath, canonicalPath, sourceInstanceId);
     source = new DatabaseSync(legacyPath, { readOnly: true });
     source.exec("PRAGMA busy_timeout = 5000");
     const escapedPath = temporaryPath.replaceAll("'", "''");
@@ -614,6 +616,12 @@ function migrateLegacyStore(
       // An earlier crashed attempt may have left this source fenced.
       liftRetirementFence(legacyPath, sourceInstanceId);
       return abandonMigrationForExistingCanonical(legacyPath, canonicalPath, sourceInstanceId, temporaryPath, lock);
+    }
+    fenced = true;
+    // The retirement row now names this attempt's snapshot, so the previous
+    // attempt's snapshot is no longer the only witness. Until this point it was.
+    if (priorSnapshot) {
+      rmSync(priorSnapshot, { force: true });
     }
 
     const snapshotFd = openSync(temporaryPath, "r");
@@ -633,7 +641,11 @@ function migrateLegacyStore(
     return canonicalPath;
   } catch (error) {
     source?.close();
-    rmSync(temporaryPath, { force: true });
+    // Once the fence names the snapshot, the snapshot is the record that the
+    // install has not happened: keep it, as a crash would, for the restart.
+    if (!fenced) {
+      rmSync(temporaryPath, { force: true });
+    }
     if (lock) {
       releaseMigrationLock(lock);
     }
@@ -762,8 +774,17 @@ function reconcileLegacyWrites(
       DROP TRIGGER IF EXISTS migrated.pdpp_retire_outbox_delete;
       DROP TABLE IF EXISTS migrated.pdpp_legacy_retirements;
     `);
+    // The snapshot was taken before this write lock. A row the legacy worker
+    // delivered, acknowledged, retried or pruned since then is in the snapshot in
+    // its earlier state, and the locked legacy file is the authority on it: take
+    // every column from it, and drop snapshot rows it no longer has, or the
+    // canonical queue delivers them again.
+    const sourceLiteral = sqlStringLiteral(sourceInstanceId);
     source.exec(`
-      INSERT OR IGNORE INTO migrated.local_device_outbox (
+      DELETE FROM migrated.local_device_outbox
+       WHERE source_instance_id = ${sourceLiteral}
+         AND id NOT IN (SELECT id FROM main.local_device_outbox WHERE source_instance_id = ${sourceLiteral});
+      INSERT INTO migrated.local_device_outbox (
         id, source_instance_id, kind, status, payload_json, body_hash,
         attempt_count, next_attempt_at, lease_holder, lease_epoch,
         lease_until, last_error, acknowledged_at, created_at, updated_at
@@ -772,7 +793,15 @@ function reconcileLegacyWrites(
              attempt_count, next_attempt_at, lease_holder, lease_epoch,
              lease_until, last_error, acknowledged_at, created_at, updated_at
         FROM main.local_device_outbox
-       WHERE source_instance_id = '${sourceInstanceId.replaceAll("'", "''")}'
+       WHERE source_instance_id = ${sourceLiteral}
+      ON CONFLICT(id) DO UPDATE SET
+        source_instance_id = excluded.source_instance_id, kind = excluded.kind, status = excluded.status,
+        payload_json = excluded.payload_json, body_hash = excluded.body_hash,
+        attempt_count = excluded.attempt_count, next_attempt_at = excluded.next_attempt_at,
+        lease_holder = excluded.lease_holder, lease_epoch = excluded.lease_epoch,
+        lease_until = excluded.lease_until, last_error = excluded.last_error,
+        acknowledged_at = excluded.acknowledged_at, created_at = excluded.created_at,
+        updated_at = excluded.updated_at;
     `);
     const hasObservedStreamTable = source
       .prepare(
@@ -781,13 +810,14 @@ function reconcileLegacyWrites(
       .get();
     if (hasObservedStreamTable) {
       source.exec(`
-        INSERT OR IGNORE INTO migrated.local_device_observed_stream (outbox_id, source_instance_id, stream)
+        DELETE FROM migrated.local_device_observed_stream WHERE source_instance_id = ${sourceLiteral};
+        INSERT INTO migrated.local_device_observed_stream (outbox_id, source_instance_id, stream)
         SELECT outbox_id, source_instance_id, stream
           FROM main.local_device_observed_stream
-         WHERE source_instance_id = '${sourceInstanceId.replaceAll("'", "''")}'
+         WHERE source_instance_id = ${sourceLiteral}
       `);
     }
-    installRetirementFence(source, sourceInstanceId, canonicalPath);
+    installRetirementFence(source, sourceInstanceId, canonicalPath, temporaryPath);
     source.exec("COMMIT");
     source.exec("DETACH DATABASE migrated");
     return "reconciled";
@@ -803,24 +833,64 @@ function reconcileLegacyWrites(
   }
 }
 
-/** A migration lock this process took. `content` identifies it, so release removes only this lock. */
+/**
+ * A migration lock has two parts, and both are needed while collectors that
+ * predate the kernel lock can still run against the same state root:
+ *
+ * - The kernel lock, an exclusive SQLite lock on `<path>.os-lock`. The operating
+ *   system drops it when its holder exits, however it exits, so a killed
+ *   collector cannot leave it behind. It excludes every collector that has this
+ *   code, and it is why a marker one of them left can be removed without a race.
+ * - The marker file `<path>`, created exclusively with the owner pid first.
+ *   Released collectors take only this and never take over a marker that exists.
+ *   Taking it as well makes old and new collectors exclude each other: whichever
+ *   holds it, the other stops with {@link MigrationLockHeldError}. A marker a
+ *   released collector left behind is never removed by this code: see
+ *   `publishMarker`.
+ *
+ * Drop the marker, and with it `publishMarker`, `describeMarkerOwner` and
+ * `KERNEL_LOCKED_MARKER_TAG`, when no collector that takes only the marker can still be run against a state
+ * root: when the oldest collector version the app and the published package
+ * still support is this change or later. There is no state-format version an
+ * old collector refuses, so that version floor is the only signal there is.
+ */
+const OS_LOCK_SUFFIX = ".os-lock";
+
+/**
+ * Written last in a marker published by a collector that holds the kernel lock.
+ * Once the kernel lock is ours, the collector that wrote such a marker has
+ * exited, and no released collector ever changes it.
+ */
+const KERNEL_LOCKED_MARKER_TAG = "os-lock";
+
+/** Test seams for the moments another collector can change the marker. */
+export interface MarkerRaceHooks {
+  afterMarkerExists?: (() => void) | undefined;
+  afterMarkerRead?: (() => void) | undefined;
+}
+
+/** A migration lock this process holds: the kernel lock's open connection and the marker it published. */
 export interface MigrationLock {
-  readonly content: string;
+  readonly database: DatabaseSync;
+  readonly marker: string;
+  readonly markerContent: string;
   readonly path: string;
 }
 
 /**
  * Another process holds a migration lock. This is the one message source for a
- * refused lock: it names the lock file and says what to do, and every migration
- * path lets it through unchanged.
+ * refused lock: it names the lock file, and every migration path lets it
+ * through unchanged.
  */
 export class MigrationLockHeldError extends CollectorStateResolutionError {
   readonly lockPath: string;
 
-  constructor(lockPath: string, options: ErrorOptions = {}) {
+  constructor(lockPath: string, options: ErrorOptions & { hint?: string } = {}) {
     super(
       "legacy_state_migration_failed",
-      `legacy state handoff is already in progress: ${lockPath} (${describeLockOwner(lockPath)})`,
+      `legacy state handoff is already in progress: another collector holds ${lockPath} (${
+        options.hint ?? "run again once it has finished"
+      })`,
       options
     );
     this.name = "MigrationLockHeldError";
@@ -829,86 +899,142 @@ export class MigrationLockHeldError extends CollectorStateResolutionError {
 }
 
 /**
- * Take the single-owner lock for a migration. Creation is exclusive, so exactly
- * one process wins. When the file exists the call throws {@link MigrationLockHeldError}.
- * There is deliberately no takeover of a lock whose owner has exited: two
- * processes that both read a dead owner could each remove the file and each take
- * a fresh one, or one could remove the other's fresh lock, and both would
- * enter. The error says whether the recorded owner is still running; if it is
- * not, the operator deletes the file.
- *
- * The file exists before its marker is written. If publishing the marker fails,
- * the file is still this call's own (it created it exclusively), so it is
- * removed before the error is rethrown; left behind it would refuse every later
- * run. `io` lets tests inject those failures.
+ * Take the single-owner lock for a migration: the kernel lock first, then the
+ * marker, held until {@link releaseMigrationLock}. A second holder gets
+ * {@link MigrationLockHeldError}; it does not wait. The kernel lock file stays on
+ * disk between holders: it is the thing the lock is on, and removing it would let
+ * two processes lock two different files. The marker is removed on release.
  */
-export function acquireMigrationLock(
-  path: string,
-  io: { fsyncSync?: typeof fsyncSync; writeSync?: typeof writeSync } = {}
-): MigrationLock {
-  const content = `${process.pid} ${randomUUID()}\n`;
-  let fd: number;
+export function acquireMigrationLock(path: string, hooks: MarkerRaceHooks = {}): MigrationLock {
+  const lockFile = `${path}${OS_LOCK_SUFFIX}`;
+  const database = new DatabaseSync(lockFile, { timeout: 0 });
   try {
-    fd = openSync(path, "wx", 0o600);
+    database.exec("PRAGMA locking_mode = EXCLUSIVE");
+    database.exec("BEGIN EXCLUSIVE");
   } catch (error) {
-    if (isAlreadyExistsError(error)) {
-      throw new MigrationLockHeldError(path, { cause: error });
+    database.close();
+    if (isSqliteBusy(error)) {
+      throw new MigrationLockHeldError(lockFile, { cause: error });
     }
     throw error;
   }
-  let published = false;
   try {
-    (io.writeSync ?? writeSync)(fd, content, undefined, "utf8");
-    (io.fsyncSync ?? fsyncSync)(fd);
-    closeSync(fd);
-    published = true;
-  } finally {
-    if (!published) {
+    return { database, marker: path, markerContent: publishMarker(path, hooks), path: lockFile };
+  } catch (error) {
+    database.close();
+    throw error;
+  }
+}
+
+/**
+ * Create the marker exclusively, with its content already in place: the content
+ * is written to a private file and linked to the marker name, so a collector
+ * killed here leaves either no marker or a complete one, never an empty one that
+ * nothing could tell from a live owner.
+ *
+ * Removing a marker is safe only for a marker that cannot change while it is
+ * read and then removed. Released collectors create the marker exclusively and
+ * remove only a marker holding their own content, so an untagged marker can be
+ * removed and replaced by a different one between any two steps: it is never
+ * removed here, whatever its owner appears to be doing. A tagged marker was
+ * written by a collector holding the kernel lock, which this one holds, so
+ * nobody else creates or removes it. Anything else is refused, and the error
+ * says what to do. A marker that is gone when read is not a reason to remove
+ * anything: the exclusive create is simply tried again. The protocol, with
+ * crashes and interleavings, is model-checked: see the PR description.
+ */
+function publishMarker(path: string, hooks: MarkerRaceHooks): string {
+  const content = `${process.pid} ${randomUUID()} ${KERNEL_LOCKED_MARKER_TAG}\n`;
+  const privatePath = `${path}.${process.pid}-${randomUUID()}.tmp`;
+  writeFileSync(privatePath, content, { flag: "wx", mode: 0o600 });
+  try {
+    for (let attempt = 0; attempt < MARKER_PUBLISH_ATTEMPTS; attempt++) {
       try {
-        closeSync(fd);
-      } catch {
-        // The descriptor may already be closed; the file is removed either way.
+        linkSync(privatePath, path);
+        return content;
+      } catch (error) {
+        if (!isAlreadyExistsError(error)) {
+          throw error;
+        }
+      }
+      hooks.afterMarkerExists?.();
+      const existing = readMarker(path);
+      hooks.afterMarkerRead?.();
+      if (existing === null) {
+        continue;
+      }
+      if (!isKernelLockedMarker(existing)) {
+        throw new MigrationLockHeldError(path, { hint: describeMarkerOwner(existing) });
       }
       rmSync(path, { force: true });
     }
+    throw new MigrationLockHeldError(path);
+  } finally {
+    rmSync(privatePath, { force: true });
   }
-  return { content, path };
 }
 
-function describeLockOwner(path: string): string {
-  let ownerPid: number;
+/** Enough tries for a marker that disappears once, and for a stale tagged one, without spinning on a busy root. */
+const MARKER_PUBLISH_ATTEMPTS = 4;
+
+/** The marker's content, or null when it is gone. An unreadable marker counts as held. */
+function readMarker(path: string): string | null {
   try {
-    ownerPid = Number(readFileSync(path, { encoding: "utf8" }).split(/\s+/)[0]);
-  } catch {
-    return "its owner could not be read";
+    return readFileSync(path, { encoding: "utf8" });
+  } catch (error) {
+    if (isNotFoundError(error)) {
+      return null;
+    }
+    throw new MigrationLockHeldError(path, { cause: error });
   }
-  if (!(Number.isInteger(ownerPid) && ownerPid > 0)) {
+}
+
+function isKernelLockedMarker(content: string): boolean {
+  return content.trim().split(/\s+/)[2] === KERNEL_LOCKED_MARKER_TAG;
+}
+
+/**
+ * Words for the operator about a marker a released collector wrote. The pid
+ * probe only informs the message; nothing decides on it, because a pid that is
+ * gone cannot say whether another collector has since created a new marker.
+ */
+function describeMarkerOwner(content: string): string {
+  const pid = Number(content.trim().split(/\s+/)[0]);
+  if (!(Number.isInteger(pid) && pid > 0)) {
     return "its owner is not recorded; if no collector is running, delete this file and run again";
   }
   try {
-    process.kill(ownerPid, 0);
-    return `process ${ownerPid} holds it and is running`;
-  } catch (probeError) {
-    if (isNodeError(probeError) && probeError.code === "ESRCH") {
-      return `process ${ownerPid} held it and is no longer running; if no collector is running, delete this file and run again`;
+    process.kill(pid, 0);
+    return `process ${pid} holds it and is running`;
+  } catch (error) {
+    if (isNodeError(error) && error.code === "ESRCH") {
+      return `process ${pid} held it and is no longer running; if no collector is running, delete this file and run again`;
     }
-    return `process ${ownerPid} holds it`;
+    return `process ${pid} holds it`;
   }
 }
 
-/** Remove the lock only when the file still holds this process's own marker. */
+/** SQLite reports a lock held elsewhere as SQLITE_BUSY (5), possibly with extended bits above the low byte. */
+function isSqliteBusy(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "errcode" in error && Number(error.errcode) % 256 === 5;
+}
+
+/** Remove the marker only when it still holds this process's own content, then free the kernel lock. */
 export function releaseMigrationLock(lock: MigrationLock): void {
+  if (!lock.database.isOpen) {
+    return;
+  }
   try {
-    if (readFileSync(lock.path, { encoding: "utf8" }) !== lock.content) {
-      return;
+    if (readFileSync(lock.marker, { encoding: "utf8" }) === lock.markerContent) {
+      rmSync(lock.marker, { force: true });
     }
   } catch (error) {
-    if (isNotFoundError(error)) {
-      return;
+    if (!isNotFoundError(error)) {
+      throw error;
     }
-    throw error;
+  } finally {
+    lock.database.close();
   }
-  rmSync(lock.path, { force: true });
 }
 
 function installSnapshot(
@@ -984,15 +1110,28 @@ function ensureSameFilesystem(legacyPath: string, canonicalPath: string): void {
   }
 }
 
-function installRetirementFence(source: DatabaseSync, sourceInstanceId: string, canonicalPath: string): void {
+function installRetirementFence(
+  source: DatabaseSync,
+  sourceInstanceId: string,
+  canonicalPath: string,
+  snapshotPath: string
+): void {
   const sourceLiteral = sqlStringLiteral(sourceInstanceId);
   const canonicalLiteral = sqlStringLiteral(canonicalPath);
+  const snapshotLiteral = sqlStringLiteral(snapshotPath);
   source.exec(`
     CREATE TABLE IF NOT EXISTS pdpp_legacy_retirements (
       source_instance_id TEXT PRIMARY KEY,
       canonical_path TEXT NOT NULL,
-      retired_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      retired_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      snapshot_path TEXT
     );
+  `);
+  if (!retirementHasSnapshotColumn(source)) {
+    // A fence written before the snapshot was recorded.
+    source.exec("ALTER TABLE pdpp_legacy_retirements ADD COLUMN snapshot_path TEXT");
+  }
+  source.exec(`
     CREATE TRIGGER IF NOT EXISTS pdpp_retire_outbox_insert
       BEFORE INSERT ON local_device_outbox
       WHEN EXISTS (SELECT 1 FROM pdpp_legacy_retirements WHERE source_instance_id = NEW.source_instance_id)
@@ -1005,10 +1144,83 @@ function installRetirementFence(source: DatabaseSync, sourceInstanceId: string, 
       BEFORE DELETE ON local_device_outbox
       WHEN EXISTS (SELECT 1 FROM pdpp_legacy_retirements WHERE source_instance_id = OLD.source_instance_id)
       BEGIN SELECT RAISE(ABORT, 'legacy collector state retired; use canonical path'); END;
-    INSERT INTO pdpp_legacy_retirements (source_instance_id, canonical_path)
-      VALUES (${sourceLiteral}, ${canonicalLiteral})
-      ON CONFLICT(source_instance_id) DO UPDATE SET canonical_path = excluded.canonical_path;
+    INSERT INTO pdpp_legacy_retirements (source_instance_id, canonical_path, snapshot_path)
+      VALUES (${sourceLiteral}, ${canonicalLiteral}, ${snapshotLiteral})
+      ON CONFLICT(source_instance_id) DO UPDATE SET
+        canonical_path = excluded.canonical_path, snapshot_path = excluded.snapshot_path;
   `);
+}
+
+function retirementHasSnapshotColumn(db: DatabaseSync): boolean {
+  return Boolean(
+    db.prepare("SELECT 1 AS present FROM pragma_table_info('pdpp_legacy_retirements') WHERE name = 'snapshot_path'").get()
+  );
+}
+
+/**
+ * Decide what an earlier attempt left behind, from the legacy file's retirement
+ * row, never from whether the canonical file exists. The row is written in the
+ * transaction that fences the legacy writer and names the snapshot that will
+ * become the canonical file. Publishing is the rename that consumes that
+ * snapshot, so the snapshot still existing is the record that nothing was
+ * published, and there is no step between publishing and recording it.
+ *
+ * - No row: nothing was attempted. Migrate.
+ * - Row, and the named snapshot still exists: the attempt stopped before it
+ *   published, and the legacy file still holds every row. Migrate again, and
+ *   return the snapshot: it is the only witness until the new attempt's own
+ *   retirement row is committed, so the caller removes it only then. Removing it
+ *   first would let a second interruption leave a row naming nothing, which a
+ *   third start would read as "published".
+ * - Row, no snapshot and no canonical file: the snapshot was published and the
+ *   canonical file was lost afterwards. The legacy rows may already have been
+ *   delivered and acknowledged there, so migrating again would deliver them
+ *   twice. A row that names no snapshot (written before snapshots were named)
+ *   or one whose snapshot was removed by someone else cannot be told apart, so
+ *   they stop the same way. Stop and say what to do.
+ */
+function settlePriorAttempt(legacyPath: string, canonicalPath: string, sourceInstanceId: string): string | null {
+  if (existsSync(canonicalPath)) {
+    return null;
+  }
+  const recorded = readRetirement(legacyPath, sourceInstanceId);
+  if (!recorded) {
+    return null;
+  }
+  if (recorded.snapshotPath && existsSync(recorded.snapshotPath)) {
+    return recorded.snapshotPath;
+  }
+  throw new CollectorStateResolutionError(
+    "legacy_state_migration_failed",
+    `the legacy queue ${legacyPath} for source '${sourceInstanceId}' records a migration that has started, and the file it was migrating into (${canonicalPath}) is missing. This cannot prove that the migration did not already publish a queue that delivered rows, so the legacy queue was not migrated again: its pending rows may already have been delivered. Restore ${canonicalPath} from a backup, or accept that those rows may be delivered a second time by running with --queue ${shellQuote(legacyPath)}`
+  );
+}
+
+function readRetirement(legacyPath: string, sourceInstanceId: string): { snapshotPath: string | null } | null {
+  const db = new DatabaseSync(legacyPath, { readOnly: true });
+  try {
+    db.exec("PRAGMA busy_timeout = 5000");
+    const table = db
+      .prepare("SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = 'pdpp_legacy_retirements'")
+      .get();
+    if (!table) {
+      return null;
+    }
+    const snapshotColumn = retirementHasSnapshotColumn(db) ? "snapshot_path" : "NULL AS snapshot_path";
+    const row = db
+      .prepare(`SELECT ${snapshotColumn} FROM pdpp_legacy_retirements WHERE source_instance_id = ?`)
+      .get(sourceInstanceId);
+    if (!row) {
+      return null;
+    }
+    return { snapshotPath: typeof row.snapshot_path === "string" ? row.snapshot_path : null };
+  } finally {
+    db.close();
+  }
+}
+
+function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
 function sqlStringLiteral(value: string): string {

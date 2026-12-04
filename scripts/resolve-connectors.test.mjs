@@ -840,15 +840,17 @@ describe("resolved connector-installer archive acceptance", () => {
     expect(lockCommit).toBe(DATA_CONNECTORS_MAIN_ANCESTOR)
   })
 
-  it("pins the earlier installer core to one commit in package.json and the lockfile", () => {
+  it("uses the packed earlier installer core from its pinned upstream commit", () => {
     const dependency = "data-connectors-legacy-installer"
-    const packageCommit =
-      npmPackage.devDependencies[dependency]?.match(/#([0-9a-f]{40})$/)?.[1]
-    const lockCommit = npmLock.packages[`node_modules/${dependency}`]?.resolved?.match(
-      /#([0-9a-f]{40})$/
-    )?.[1]
-    expect(packageCommit).toBe(EARLIER_INSTALLER_CORE_ANCESTOR)
-    expect(lockCommit).toBe(EARLIER_INSTALLER_CORE_ANCESTOR)
+    const packageSpec = npmPackage.devDependencies[dependency]
+    const lockPackage = npmLock.packages[`node_modules/${dependency}`]
+    const upstreamCommit = packageSpec.match(/-([0-9a-f]{40})\.tgz$/)?.[1]
+
+    expect(upstreamCommit).toBe(EARLIER_INSTALLER_CORE_ANCESTOR)
+    expect(lockPackage.resolved).toBe(packageSpec)
+    expect(lockPackage.integrity).toBe(
+      "sha512-FOFkJkRFU173i9t1QFW4F5zcU2MwwM+4A9a6bnGnsuftCqF7p4xfmKxNI2Y0vRMB00V4hTItVjpWd/k8p5QtSQ=="
+    )
   })
 
   it("keeps one current-core pin across the root, reference implementation and collector packages", () => {

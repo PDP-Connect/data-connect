@@ -28,6 +28,7 @@ function fakeTestServer(overrides: Partial<TestServer> = {}) {
     abortStartupBackfill() {},
     asServer,
     manifestReconciliationDone: settled,
+    postgresRunHistoryIndexMaintenanceDone: settled,
     postgresSemanticHnswMaintenanceDone: settled,
     rsServer,
     schedulerManager: { refresh: async () => undefined, stop() {} },

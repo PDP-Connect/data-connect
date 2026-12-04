@@ -90,6 +90,7 @@ const PUBLISHED_POSTURE = Object.freeze({
   version: "0.1.0-beta.7",
 });
 
+import { acquireMigrationLock, releaseMigrationLock } from "../src/durable-state.ts";
 import { ALLOW_CUSTOM_COMMAND_ENV, CollectorCustomCommandRefusedError, CollectorUsageError } from "../src/errors.ts";
 import { COLLECTION_PROFILE_PINS } from "../src/generated/collection-profile-pins.generated.ts";
 
@@ -462,6 +463,7 @@ test("local collector doctor flags missing db, expired leases, and dead letters"
     // biome-ignore lint/performance/useTopLevelRegex: inline assertion literal scoped to this test case; hoisting would separate the pattern from the single call site it documents.
     const deadLetterHint = doctor.remediation.find((line) => /recover --source-instance-id <id>/.test(line));
     assert.ok(deadLetterHint, "expected a dead-letter remediation hint");
+    assert.ok(deadLetterHint.startsWith("1 saved item needs recovery."));
     // biome-ignore lint/performance/useTopLevelRegex: inline assertion literal scoped to this test case; hoisting would separate the pattern from the single call site it documents.
     assert.match(deadLetterHint, /--apply/);
     // biome-ignore lint/performance/useTopLevelRegex: inline assertion literal scoped to this test case; hoisting would separate the pattern from the single call site it documents.
@@ -887,7 +889,7 @@ test("local collector retry-dead-letters is dry-run by default and backs up befo
   // Dry run previews the cause and points at the next step.
   assert.equal(dryRun.dead_letter_error_summary.top_classes[0].error_class, "terminal");
   // biome-ignore lint/performance/useTopLevelRegex: inline assertion literal scoped to this test case; hoisting would separate the pattern from the single call site it documents.
-  assert.match(dryRun.note, /dry run/);
+  assert.match(dryRun.note, /preview/);
   // biome-ignore lint/performance/useTopLevelRegex: inline assertion literal scoped to this test case; hoisting would separate the pattern from the single call site it documents.
   assert.match(dryRun.note, /--apply/);
 
@@ -904,7 +906,7 @@ test("local collector retry-dead-letters is dry-run by default and backs up befo
   // biome-ignore lint/performance/useTopLevelRegex: inline assertion literal scoped to this test case; hoisting would separate the pattern from the single call site it documents.
   assert.match(applied.note, /recover --source-instance-id <id> --apply/);
   // biome-ignore lint/performance/useTopLevelRegex: inline assertion literal scoped to this test case; hoisting would separate the pattern from the single call site it documents.
-  assert.match(applied.note, /does not ingest/);
+  assert.match(applied.note, /does not send them/);
 
   // Payloads and ids never leak; the redacted error class ("terminal") is
   // intentionally surfaced as the recovery cause.
@@ -930,7 +932,7 @@ test("local collector retry-dead-letters directs unmatched work to profile recov
   assert.equal(result.dead_letter_error_summary, undefined);
   // Nothing retryable matched, so the command points at source-profile
   // recovery rather than claiming it requeued the outstanding work.
-  assert.match(result.note, /No retryable non-terminal dead-letter rows matched/);
+  assert.match(result.note, /No failed uploads that can be sent again were found/);
   // biome-ignore lint/performance/useTopLevelRegex: inline assertion literal scoped to this test case; hoisting would separate the pattern from the single call site it documents.
   assert.match(result.note, /recover --source-instance-id <id> --apply/);
 });
@@ -1268,37 +1270,46 @@ test("a second collector that finds the profile migration in progress stops with
   const profileDir = tempDirSync();
   const legacyPath = writeProfile(profileDir, "claude_code", "token-old", "dsrc_old");
   // This test process is a live owner of the migration lock.
-  writeFileSync(join(profileDir, ".profile-migration.lock"), `${process.pid}\n`);
-
-  assert.throws(() => migrateLegacyProfileFiles(profileDir), /already in progress.*is running/);
+  const held = acquireMigrationLock(join(profileDir, ".profile-migration.lock"));
+  try {
+    assert.throws(() => migrateLegacyProfileFiles(profileDir), /already in progress/);
+  } finally {
+    releaseMigrationLock(held);
+  }
   assert.equal(existsSync(legacyPath), true);
   assert.equal(existsSync(join(profileDir, "claude-code.env")), false);
 });
 
-test("a profile migration lock whose owner has exited is not taken over; the collector stops and the lock stays as it was", () => {
-  const profileDir = tempDirSync();
-  const legacyPath = writeProfile(profileDir, "claude_code", "token-old", "dsrc_old");
-  const lockPath = join(profileDir, ".profile-migration.lock");
-  const child = spawnSync(process.execPath, ["-e", ""]);
-  const staleLock = `${child.pid}\n`;
-  writeFileSync(lockPath, staleLock);
-
-  assert.throws(() => migrateLegacyProfileFiles(profileDir), (error: unknown) => String(error).includes(lockPath));
-  assert.equal(readFileSync(lockPath, "utf8"), staleLock);
-  assert.equal(existsSync(legacyPath), true);
-  assert.equal(existsSync(join(profileDir, "claude-code.env")), false);
-});
-
-test("a held profile migration lock stops the migration with the lock path and the remedy", () => {
+// Released collectors kept this lock as a marker file; one that was killed leaves
+// it behind. It is never removed from here: a collector that is still running, or
+// one that started after the killed one, may own the file now. The operator is told.
+test("a marker file left by a released collector that was killed refuses the profile migration and leaves the profile alone", () => {
   const profileDir = tempDirSync();
   writeProfile(profileDir, "claude_code", "token-old", "dsrc_old");
-  const lockPath = join(profileDir, ".profile-migration.lock");
-  writeFileSync(lockPath, `${spawnSync(process.execPath, ["-e", ""]).pid}\n`);
+  const markerPath = join(profileDir, ".profile-migration.lock");
+  writeFileSync(markerPath, `${spawnSync(process.execPath, ["-e", ""]).pid}\n`);
 
   assert.throws(
     () => migrateLegacyProfileFiles(profileDir),
-    (error: unknown) => String(error).includes(lockPath) && String(error).includes("delete this file")
+    (error: unknown) => error instanceof Error && error.message.includes(markerPath) && error.message.includes("delete")
   );
+
+  assert.equal(existsSync(join(profileDir, "claude_code.env")), true);
+  assert.equal(existsSync(markerPath), true);
+});
+
+test("a held profile migration lock stops the migration with the lock path", () => {
+  const profileDir = tempDirSync();
+  writeProfile(profileDir, "claude_code", "token-old", "dsrc_old");
+  const held = acquireMigrationLock(join(profileDir, ".profile-migration.lock"));
+  try {
+    assert.throws(
+      () => migrateLegacyProfileFiles(profileDir),
+      (error: unknown) => String(error).includes(held.path)
+    );
+  } finally {
+    releaseMigrationLock(held);
+  }
 });
 
 // A leftover lock may only block a migration that has something to do. Ordinary
@@ -1323,13 +1334,15 @@ test("a leftover profile migration lock does not block a source lookup with an u
 test("a source lookup still takes the migration lock for its own legacy file", () => {
   const profileDir = tempDirSync();
   writeProfile(profileDir, "claude_code", "token-old", "dsrc_old");
-  const lockPath = join(profileDir, ".profile-migration.lock");
-  writeFileSync(lockPath, `${spawnSync(process.execPath, ["-e", ""]).pid}\n`);
-
-  assert.throws(
-    () => findLocalCollectorProfiles({ profileDir, sourceInstanceId: "dsrc_old" }),
-    (error: unknown) => String(error).includes(lockPath)
-  );
+  const held = acquireMigrationLock(join(profileDir, ".profile-migration.lock"));
+  try {
+    assert.throws(
+      () => findLocalCollectorProfiles({ profileDir, sourceInstanceId: "dsrc_old" }),
+      (error: unknown) => String(error).includes(held.path)
+    );
+  } finally {
+    releaseMigrationLock(held);
+  }
 });
 
 test("a leftover profile migration lock does not block when every legacy file needs no rename", () => {
@@ -2656,12 +2669,11 @@ function drainOnlyRunResult(outboxSummary) {
 }
 
 test("run summary reports drained:true and healthy_idle on a fully drained outbox", () => {
-  const output = summarizeRunResultForCli(baseRunResult({ ready: 0, succeeded: 5, total: 5 }));
+  const output = summarizeRunResultForCli({ ...drainOnlyRunResult({ succeeded: 0, total: 0 }), sentBatches: 0 });
   assert.equal(output.drained, true);
   assert.equal(output.lifecycle_state, "healthy_idle");
   assert.equal(output.residual_backlog.total_open, 0);
-  // biome-ignore lint/performance/useTopLevelRegex: inline assertion literal scoped to this test case; hoisting would separate the pattern from the single call site it documents.
-  assert.match(output.drain_note, /Outbox fully drained/);
+  assert.equal(output.drain_note, "No saved work is waiting to be sent or needs recovery.");
 });
 
 test("a succeeded run that leaves a ready backlog is NOT reported as fully drained", () => {
@@ -2674,8 +2686,7 @@ test("a succeeded run that leaves a ready backlog is NOT reported as fully drain
   assert.equal(output.residual_backlog.total_open, 1203);
   // The note must assert the negative ("NOT fully drained"); it must never
   // claim the lane is drained.
-  // biome-ignore lint/performance/useTopLevelRegex: inline assertion literal scoped to this test case; hoisting would separate the pattern from the single call site it documents.
-  assert.doesNotMatch(output.drain_note, /Outbox fully drained/);
+  assert.notEqual(output.drain_note, "No saved work is waiting to be sent or needs recovery.");
   // biome-ignore lint/performance/useTopLevelRegex: inline assertion literal scoped to this test case; hoisting would separate the pattern from the single call site it documents.
   assert.match(output.drain_note, /NOT fully drained/);
   // biome-ignore lint/performance/useTopLevelRegex: inline assertion literal scoped to this test case; hoisting would separate the pattern from the single call site it documents.

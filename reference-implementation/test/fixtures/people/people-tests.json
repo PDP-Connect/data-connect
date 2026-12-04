@@ -64,11 +64,10 @@
 			"status": "known_red"
 		},
 		"P1-console-bearer-belongs-to-the-asking-person": {
-			"failsWith": "bearer that reads A's connections",
 			"file": "people-risks.test.ts",
-			"reason": "The console caches one owner bearer per process. B passes the session check, then receives the bearer A's request minted, and reads A's connections with it.",
+			"reason": "The console no longer keeps a bearer between requests: each request mints one from the caller's own session, so B is never handed A's bearer.",
 			"slice": "S2",
-			"status": "known_red"
+			"status": "green_guard"
 		},
 		"P2-consent-approval-is-by-the-person-signed-in": {
 			"file": "people-risks.test.ts",
@@ -146,39 +145,34 @@
 			"status": "green_guard"
 		},
 		"console-connection-config-bearer-belongs-to-caller": {
-			"failsWith": "connection config used another person's bearer",
 			"file": "people-risks.test.ts",
-			"reason": "The console connection config transport can send a bearer cached for another person.",
+			"reason": "The console no longer keeps a bearer between requests: each request mints one from the caller's own session, so B is never handed A's bearer.",
 			"slice": "S2",
-			"status": "known_red"
+			"status": "green_guard"
 		},
 		"console-stream-bearer-belongs-to-caller": {
-			"failsWith": "stream read used another person's bearer",
 			"file": "people-risks.test.ts",
-			"reason": "The console stream read transport can send a bearer cached for another person.",
+			"reason": "The console no longer keeps a bearer between requests: each request mints one from the caller's own session, so B is never handed A's bearer.",
 			"slice": "S2",
-			"status": "known_red"
+			"status": "green_guard"
 		},
 		"console-lexical-search-bearer-belongs-to-caller": {
-			"failsWith": "lexical search used another person's bearer",
 			"file": "people-risks.test.ts",
-			"reason": "The console lexical search transport can send a bearer cached for another person.",
+			"reason": "The console no longer keeps a bearer between requests: each request mints one from the caller's own session, so B is never handed A's bearer.",
 			"slice": "S2",
-			"status": "known_red"
+			"status": "green_guard"
 		},
 		"console-semantic-search-bearer-belongs-to-caller": {
-			"failsWith": "semantic search used another person's bearer",
 			"file": "people-risks.test.ts",
-			"reason": "The console semantic search transport can send a bearer cached for another person.",
+			"reason": "The console no longer keeps a bearer between requests: each request mints one from the caller's own session, so B is never handed A's bearer.",
 			"slice": "S2",
-			"status": "known_red"
+			"status": "green_guard"
 		},
 		"console-hybrid-search-bearer-belongs-to-caller": {
-			"failsWith": "hybrid search used another person's bearer",
 			"file": "people-risks.test.ts",
-			"reason": "The console hybrid search transport can send a bearer cached for another person.",
+			"reason": "The console no longer keeps a bearer between requests: each request mints one from the caller's own session, so B is never handed A's bearer.",
 			"slice": "S2",
-			"status": "known_red"
+			"status": "green_guard"
 		},
 		"hosted-open-mode-uses-the-only-active-person": {
 			"failsWith": "hosted picker omitted the custom sole owner's connection",

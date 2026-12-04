@@ -372,11 +372,15 @@ export interface RefConnectorRunSummary {
   first_at: string;
   known_gaps?: unknown[];
   last_at: string;
+  /** Records the server saved before the run ended; a floor for a run that stopped. */
+  records_accepted?: number;
   records_emitted?: number | null;
   reported_records_emitted?: number | null;
   run_id: string;
   started_at: string;
   status: string;
+  /** What started the run: manual, scheduled, retry or webhook. */
+  trigger_kind?: string;
   yield_counts_present?: boolean;
 }
 
@@ -606,6 +610,8 @@ export interface RefCollectionReportEntry {
     | null;
   /** Current durable retry state for older items, when measured. */
   detail_gap_retry?: "pending" | "exhausted";
+  /** Open items DataConnect set aside on this stream. Absent when none. Follows the open rows, not the latest run. */
+  set_aside_items?: number;
   /** Count of pending recoverable detail gaps for this stream. */
   pending_detail_gaps: number;
   /** True when the pending-gap count is a floor from a bounded read. */
@@ -1143,6 +1149,8 @@ export interface RefVerdictStreamRow {
   considered: number | null;
   coverage: RefCoverageAxis;
   disposition: RefForwardDisposition;
+  /** The reason code recorded on the stream's latest pending gap, only for a reason DataConnect retries itself. */
+  gap_reason?: string;
   statement: string;
   stream_id: string;
 }

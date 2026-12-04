@@ -248,6 +248,15 @@ for (const outcome of ["revoked", "store-error", "logout-during-read"] as const)
   })
 }
 
+function readBeforeTimeout(reader: ReadableStreamDefaultReader<Uint8Array>, timeoutMs: number) {
+  const read = reader.read()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const deadline = new Promise<null>(resolve => {
+    timer = setTimeout(() => resolve(null), timeoutMs)
+  })
+  return Promise.race([read, deadline]).finally(() => clearTimeout(timer))
+}
+
 async function readEvents(
   response: Response,
   until: (events: Array<{ event: string; data: unknown }>) => boolean,
@@ -259,7 +268,7 @@ async function readEvents(
   let buffer = ""
   const deadline = Date.now() + timeoutMs
   while (!until(events) && Date.now() < deadline) {
-    const next = await Promise.race([reader.read(), sleep(deadline - Date.now()).then(() => null)])
+    const next = await readBeforeTimeout(reader, deadline - Date.now())
     if (!next || next.done) break
     buffer += decoder.decode(next.value, { stream: true })
     let end = buffer.indexOf("\n\n")
@@ -415,7 +424,7 @@ test("owner logout closes already attached live streams sharing its server-side 
     assert.equal(anonymousLogout.status, 204)
     live.bump("desktop.autostart")
     for (const reader of readers) {
-      const next = await Promise.race([reader.read(), sleep(1500).then(() => null)])
+      const next = await readBeforeTimeout(reader, 1500)
       assert.ok(next && !next.done, "rejected or anonymous logout leaves authenticated streams open")
       assert.match(new TextDecoder().decode(next.value), /event: invalidate/)
     }
@@ -430,11 +439,11 @@ test("owner logout closes already attached live streams sharing its server-side 
     live.bump("desktop.autostart")
 
     for (const reader of readers.slice(0, 2)) {
-      const next = await Promise.race([reader.read(), sleep(1500).then(() => null)])
+      const next = await readBeforeTimeout(reader, 1500)
       assert.ok(next, "logout closes the same-session stream promptly")
       assert.equal(next.done, true, "a logged-out tab receives no later invalidation")
     }
-    const otherNext = await Promise.race([otherReader.read(), sleep(1500).then(() => null)])
+    const otherNext = await readBeforeTimeout(otherReader, 1500)
     assert.ok(otherNext && !otherNext.done, "a different owner session remains connected")
     assert.match(new TextDecoder().decode(otherNext.value), /event: invalidate/)
   } finally {
@@ -518,7 +527,7 @@ for (const revocation of ["revoke-all", "revoke-others", "session-id", "desktop-
         assert.equal(revoked.status, 204)
       }
       live.bump("desktop.autostart")
-      const next = await Promise.race([reader.read(), sleep(1500).then(() => null)])
+      const next = await readBeforeTimeout(reader, 1500)
       assert.ok(next, "the revoked stream must close promptly")
       assert.equal(next.done, true, "revocation must prevent another invalidation on the existing stream")
     } finally {

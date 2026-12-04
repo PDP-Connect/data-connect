@@ -3,7 +3,7 @@
 
 import { resolveRequestConnectionId } from "./connection-id-request.ts";
 import { canonicalConnectorKey } from "./connector-key.ts";
-import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
+import { personScopeFromOwnerToken } from "./person-scope.ts";
 import { createRequestConnectorInstanceStore, storageTargetForConnectorNamespace } from "./request-store-factories.ts";
 import { resolveOwnerConnectorInstanceNamespace } from "./stores/connector-instance-store.ts";
 
@@ -165,7 +165,7 @@ export async function resolveOwnerReadScope(req: RequestWithQuery, opts: SourceD
 }
 
 export function getOwnerTokenSubjectId(req: { tokenInfo?: { subject_id?: string } }): string {
-  return req.tokenInfo?.subject_id || OWNER_AUTH_DEFAULT_SUBJECT_ID;
+  return personScopeFromOwnerToken(req).personId;
 }
 
 export function resolveSingleConnectorIdQueryValue(rawConnectorId: unknown): string | null {

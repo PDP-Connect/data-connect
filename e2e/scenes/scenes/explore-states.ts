@@ -31,7 +31,7 @@ export const exploreStateScenes = [defineScene({
   ] } }],
   pages: [
     { path: "/explore?q=Autumn", name: "search-results", expect: "result" },
-    { path: "/sources/{conn:mail}/message_bodies/body-1", name: "long-record", expect: "autumn market stall" },
+    { path: "/data-sources/{conn:mail}/message_bodies/body-1", name: "long-record", expect: "autumn market stall" },
   ],
 }), defineScene({
   id: "explore-kind-thousands",
@@ -39,8 +39,8 @@ export const exploreStateScenes = [defineScene({
   steps: [steam("a", { messages: [steamProfile, ...Array.from({ length: PER_BATCH }, (_, i) => game(i + 1)), done(PER_BATCH + 1)] }), ...moreGames],
   pages: [
     { path: "/explore?connection={conn:a}&stream=owned_games", name: "chosen-kind", expect: "Portal" },
-    { path: "/sources/{conn:a}/owned_games", name: "kind-list", expect: "Your owned games" },
-    { path: "/sources/{conn:a}/owned_games/health", name: "what-arrived", expect: "Technical details" },
+    { path: "/data-sources/{conn:a}/owned_games", name: "kind-list", expect: "Your owned games" },
+    { path: "/data-sources/{conn:a}/owned_games/health", name: "what-arrived", expect: "Technical details" },
   ],
 }), defineScene({
   id: "explore-calendar-days",
@@ -60,8 +60,8 @@ export const exploreStateScenes = [defineScene({
   ] } }],
   pages: [
     { path: "/explore?connection={conn:ride}", name: "calendar-days", expect: "Ride" },
-    { path: "/sources/{conn:ride}/activities/1001", name: "written-day", expect: "Nov 25, 2026" },
-    { path: "/sources/{conn:ride}/activities/1002", name: "zoned-day", expect: "Ride" },
+    { path: "/data-sources/{conn:ride}/activities/1001", name: "written-day", expect: "Nov 25, 2026" },
+    { path: "/data-sources/{conn:ride}/activities/1002", name: "zoned-day", expect: "Ride" },
   ],
 }), defineScene({
   id: "explore-search-nothing",

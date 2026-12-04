@@ -252,11 +252,16 @@
   overflow-y: auto;
   scroll-padding-block: var(--pad-block);
 }
-.rr-g-page__submit[data-sticky] {
+/* The bar looks and measures the same pinned or not (data-bar), so deciding to pin never changes its own height. */
+.rr-g-page__submit[data-bar] {
   margin-top: 0;
   padding-block: var(--pad-block) var(--pad-sticky-end);
   background: var(--background);
   border-top: var(--hairline) solid var(--border);
+}
+/* A bar too tall to pin follows the end of the content, and the page scrolls whole. */
+.rr-g-page[data-page-kind="task"]:has(> .rr-g-page__submit[data-bar="flow"]) > .rr-g-page__scroll {
+  overflow: visible;
 }
 /* A block in the submit slot (a confirm sentence and its buttons) takes the full line; buttons keep their label width. */
 .rr-g-page__submit > :not(.pdpp-btn, a, button) {

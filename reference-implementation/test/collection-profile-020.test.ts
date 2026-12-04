@@ -17,7 +17,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, before, mock } from "node:test";
 import { listSpineEventsPage } from "../lib/spine.ts";
-import { runConnector } from "../runtime/index.ts";
+import { runConnector } from "./helpers/run-bundled-connector.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
@@ -39,8 +39,10 @@ const CAPABILITIES_MALFORMED = /protocol_capabilities must be an array/;
 const DESCRIPTORS_REJECTED = /diagnostic_descriptors rejected/;
 const MANIFEST_PREFIX = /^Connector manifest /;
 const UNDECLARED_STEP = /descriptor_undeclared_step/;
-// A refusal before spawn carries a stable code the scheduler and console can key on.
+// A refusal before spawn carries a stable code the scheduler and console can key on. The code names the side:
+// a version or capability this runtime lacks, or a declaration that is itself faulty.
 const CAPABILITY_REFUSAL_REASON = "protocol_capability_unsupported";
+const FAULTY_DECLARATION_REASON = "connector_declaration_faulty";
 const RETRYABLE_FIELD = /DONE\.error\.retryable/;
 // Backend under test. With the dedicated private PostgreSQL URL the runtime, the
 // admission store and the observation store all use Postgres. Without it the
@@ -532,7 +534,7 @@ test("OBSERVATION or diagnostic_descriptors without protocol_version 0.2.0 are r
       assert.equal(outcome.ok, false, "a 0.1.0 manifest may not declare OBSERVATION");
       if (!outcome.ok) {
         assert.match(outcome.message, OBSERVATION_NEEDS_020);
-        assert.equal(outcome.failureReason, CAPABILITY_REFUSAL_REASON);
+        assert.equal(outcome.failureReason, FAULTY_DECLARATION_REASON);
       }
       assert.equal(existsMarker(stub.markerPath), false, "the child must not execute");
     } finally {
@@ -690,6 +692,31 @@ for (const [index, row] of ADMISSION_MATRIX.entries()) {
       }
       assert.equal(existsMarker(stub.markerPath), false, "the child must not execute");
       assert.equal(await persistedRecord(runId), null, "no observation record may be opened");
+    } finally {
+      rmSync(stub.dir, { force: true, recursive: true });
+    }
+  });
+}
+
+// The side is typed by the runtime, so no reader has to sort refusals by their message text.
+const REFUSAL_SIDES: Array<{ name: string; overrides: Record<string, unknown>; reason: string }> = [
+  { name: "an unknown profile version", overrides: { protocol_version: "0.3.0" }, reason: CAPABILITY_REFUSAL_REASON },
+  { name: "a null version", overrides: { ...NO_DESCRIPTORS, ...NO_CAPABILITIES, protocol_version: null }, reason: CAPABILITY_REFUSAL_REASON },
+  { name: "a capability name this runtime does not know", overrides: { protocol_capabilities: ["NOT_A_CAPABILITY"] }, reason: CAPABILITY_REFUSAL_REASON },
+  { name: "capabilities that are not a list", overrides: { protocol_capabilities: "OBSERVATION" }, reason: FAULTY_DECLARATION_REASON },
+  { name: "capabilities with a non-string element", overrides: { protocol_capabilities: ["OBSERVATION", 7] }, reason: FAULTY_DECLARATION_REASON },
+  { name: "OBSERVATION on a 0.1.0 manifest", overrides: { ...NO_DESCRIPTORS, protocol_version: "0.1.0" }, reason: FAULTY_DECLARATION_REASON },
+  { name: "descriptors on a 0.1.0 manifest", overrides: { ...NO_CAPABILITIES, diagnostic_descriptors: {}, protocol_version: "0.1.0" }, reason: FAULTY_DECLARATION_REASON },
+  { name: "descriptors that are malformed", overrides: { diagnostic_descriptors: [] }, reason: FAULTY_DECLARATION_REASON },
+];
+for (const [index, row] of REFUSAL_SIDES.entries()) {
+  test(`a refused declaration records which side it is on: ${row.name}`, async () => {
+    const stub = makeStub([{ records_emitted: 0, status: "succeeded", type: "DONE" }], 0);
+    try {
+      const outcome = await runStub(stub, `run_c020_side_${index}`, manifest(row.overrides));
+      assert.equal(outcome.ok, false);
+      if (!outcome.ok) assert.equal(outcome.failureReason, row.reason);
+      assert.equal(existsMarker(stub.markerPath), false, "the child must not execute");
     } finally {
       rmSync(stub.dir, { force: true, recursive: true });
     }

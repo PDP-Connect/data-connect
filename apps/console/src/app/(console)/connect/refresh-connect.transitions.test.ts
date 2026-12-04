@@ -78,7 +78,7 @@ const connected: ConnectStatus = {
 test("an approval completed outside the page between polls updates the waiting page", async (t) => {
   const { RefreshConnect } = await component;
   const { LiveProvider } = await provider;
-  const dom = new JSDOM('<div id="root"></div>', { url: "https://public.example/connect?app=other", pretendToBeVisual: true });
+  const dom = new JSDOM('<div id="root"></div>', { url: "https://public.example/connect-an-app?app=other", pretendToBeVisual: true });
   Object.assign(globalThis, { React, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
   Object.assign(globalThis, { EventSource: class extends EventTarget { close() { this.dispatchEvent(new Event("close")); } } });
   const container = dom.window.document.getElementById("root");
@@ -91,7 +91,7 @@ test("an approval completed outside the page between polls updates the waiting p
     await act(async () => { root.render(React.createElement(LiveProvider, { mintAction: async () => ({ eventsPath: "/events" }), children: React.createElement(RefreshConnect, { initial, appId: "other" }) })); await Promise.resolve(); });
     await act(async () => { t.mock.timers.tick(5000); await Promise.resolve(); });
     assert.ok(dom.window.document.body.textContent?.includes("Practice assistant can read 1 data source."));
-    assert.equal(dom.window.document.querySelector('a[href="/grants"]')?.textContent, "See it in Apps");
+    assert.equal(dom.window.document.querySelector('a[href="/apps"]')?.textContent, "See it in Apps");
     assert.equal(dom.window.document.querySelectorAll('li[data-state="done"]').length, 3);
     assert.ok(!dom.window.document.body.textContent?.includes("Waiting for Another app"));
   } finally {
@@ -104,7 +104,7 @@ test("an approval completed outside the page between polls updates the waiting p
 test("approval and the first positive read update the open page without a refresh", async (t) => {
   const { RefreshConnect } = await component;
   const dom = new JSDOM('<div id="root"></div>', {
-    url: "https://public.example/connect?app=chatgpt",
+    url: "https://public.example/connect-an-app?app=chatgpt",
     pretendToBeVisual: true,
   });
   Object.assign(globalThis, {
@@ -150,7 +150,7 @@ test("approval and the first positive read update the open page without a refres
       await Promise.resolve();
     });
     assert.equal(
-      dom.window.document.querySelector('a[href="/grants/approvals/request-1"]')?.textContent,
+      dom.window.document.querySelector('a[href="/apps/approvals/request-1"]')?.textContent,
       "See what it wants to read"
     );
     await act(async () => {
@@ -242,7 +242,7 @@ test("a verified same-name grant of another app does not stop the wait", async (
   const { RefreshConnect } = await component;
   const { connectionApps } = await import("./connect-status.ts");
   const other = { ...connected, access: connected.access.map(app => ({ ...app, client_id: "someone-else", domain_control_verified: true })) };
-  const dom = new JSDOM('<div id="root"></div>', { url: "https://public.example/connect?app=chatgpt", pretendToBeVisual: true });
+  const dom = new JSDOM('<div id="root"></div>', { url: "https://public.example/connect-an-app?app=chatgpt", pretendToBeVisual: true });
   Object.assign(globalThis, { React, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
   const root = createRoot(dom.window.document.getElementById("root")!);
   const fetch = t.mock.method(globalThis, "fetch", () => Promise.resolve(Response.json(other)));
@@ -271,7 +271,7 @@ test("only an app approved from this page's wait supplies starter questions", as
 test("review saves the request in the current address before navigation", async () => {
   const { ConnectView } = await import("./connect-page.tsx");
   const { connectionApps } = await import("./connect-status.ts");
-  const dom = new JSDOM('<div id="root"></div>', { url: "https://public.example/connect?app=chatgpt" });
+  const dom = new JSDOM('<div id="root"></div>', { url: "https://public.example/connect-an-app?app=chatgpt" });
   Object.assign(globalThis, { React, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
   const root = createRoot(dom.window.document.getElementById("root")!);
   try {
@@ -281,14 +281,14 @@ test("review saves the request in the current address before navigation", async 
     link.addEventListener("click", (event) => event.preventDefault());
     await act(async () => { link.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true, cancelable: true })); });
     assert.equal(new URL(dom.window.location.href).searchParams.get("request"), "request-1");
-    assert.equal(link.getAttribute("href"), "/grants/approvals/request-1");
+    assert.equal(link.getAttribute("href"), "/apps/approvals/request-1");
   } finally { await act(async () => root.unmount()); dom.window.close(); }
 });
 
 test("returning with a request loads its outcome and start again clears it", async (t) => {
   const { RefreshConnect } = await component;
   const { LiveProvider } = await provider;
-  const dom = new JSDOM('<div id="root"></div>', { url: "https://public.example/connect?app=chatgpt&request=appr_0000000000000001" });
+  const dom = new JSDOM('<div id="root"></div>', { url: "https://public.example/connect-an-app?app=chatgpt&request=appr_0000000000000001" });
   Object.assign(globalThis, { React, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
   const container = dom.window.document.getElementById("root");
   assert.ok(container);
@@ -306,7 +306,7 @@ test("returning with a request loads its outcome and start again clears it", asy
     assert.match(dom.window.document.body.textContent ?? "", /You did not allow Example/);
     const link = [...dom.window.document.querySelectorAll("a")].find((item) => item.textContent === "Start again");
     assert.ok(link);
-    assert.equal(link.getAttribute("href"), "/connect?app=chatgpt");
+    assert.equal(link.getAttribute("href"), "/connect-an-app?app=chatgpt");
     link.addEventListener("click", (event) => event.preventDefault());
     await act(async () => { link.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true, cancelable: true })); });
     assert.doesNotMatch(dom.window.document.body.textContent!, /You did not allow Example/);
@@ -316,7 +316,7 @@ test("returning with a request loads its outcome and start again clears it", asy
 test("a waiting request refreshes its outcome after the existing status refresh", async (t) => {
   const { RefreshConnect } = await component;
   const { LiveProvider } = await provider;
-  const dom = new JSDOM('<div id="root"></div>', { url: "https://public.example/connect?app=chatgpt&request=appr_0000000000000001", pretendToBeVisual: true });
+  const dom = new JSDOM('<div id="root"></div>', { url: "https://public.example/connect-an-app?app=chatgpt&request=appr_0000000000000001", pretendToBeVisual: true });
   Object.assign(globalThis, { React, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
   const container = dom.window.document.getElementById("root");
   assert.ok(container);
@@ -357,14 +357,14 @@ test("a waiting request refreshes its outcome after the existing status refresh"
 test("an approved outcome reads only grants on the app bound to its client id", async (t) => {
   const { RefreshConnect } = await component;
   const { LiveProvider } = await provider;
-  const { buildAppPractice } = await import("../grants/app-practice.ts");
+  const { buildAppPractice } = await import("../apps/app-practice.ts");
   const base = buildAppPractice("several").apps.find((app) => app.state === "reading");
   assert.ok(base);
   const apps = [
     { ...base, name: "Example", clientIds: ["client-match"], grantIds: ["grant-match"] },
     { ...base, name: "Other", hrefId: "other", clientIds: ["client-other"], grantIds: ["grant-other"] },
   ];
-  const dom = new JSDOM('<div id="root"></div>', { url: "https://public.example/connect?app=chatgpt&request=appr_0000000000000001", pretendToBeVisual: true });
+  const dom = new JSDOM('<div id="root"></div>', { url: "https://public.example/connect-an-app?app=chatgpt&request=appr_0000000000000001", pretendToBeVisual: true });
   Object.assign(globalThis, { React, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
   const container = dom.window.document.getElementById("root");
   assert.ok(container);
@@ -402,7 +402,7 @@ test("redirected or non-JSON outcome responses do not become terminal outcomes",
     { ok: true, redirected: true, json: async () => ({ state: "refused", name: "Example", address: null }) },
     new Response("not json", { status: 200, headers: { "content-type": "text/html" } }),
   ]) {
-    const dom = new JSDOM('<div id="root"></div>', { url: "https://public.example/connect?app=chatgpt&request=appr_0000000000000001" });
+    const dom = new JSDOM('<div id="root"></div>', { url: "https://public.example/connect-an-app?app=chatgpt&request=appr_0000000000000001" });
     Object.assign(globalThis, { React, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
     const container = dom.window.document.getElementById("root");
     assert.ok(container);

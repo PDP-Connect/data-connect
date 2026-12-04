@@ -14,8 +14,8 @@ import { emptyKindsLine, kindPlacement, sourceKindLine } from "../../lib/source-
 import { sourceRecordCount } from "../../lib/source-record-count.ts";
 import { sourceRecordLabel } from "../../lib/source-record-label.ts";
 import { SourceApps, SourceAppsList } from "./source-apps.tsx";
-import { groupGrantAccessByApp } from "../../grants/app-access.ts";
-import { buildAppPractice } from "../../grants/app-practice.ts";
+import { groupGrantAccessByApp } from "../../apps/app-access.ts";
+import { buildAppPractice } from "../../apps/app-practice.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
@@ -100,7 +100,10 @@ import {
   projectSourceActionability,
   type SourceStreamOwnerActionAvailability,
 } from "../../lib/source-actionability.ts";
+import { gapReasonSentence, gapSentence, setAsideItemsSentence } from "../../lib/gap-reason-sentence.ts";
+import { setAsideGaps } from "../../lib/run-gaps.ts";
 import { DEVICE_STEPS_LABEL, UNMEASURED_CAVEAT, type SourceStatusAction, manifestCredentialKind, sourceStateSentence, sourceStatusWords, sourceNeverConnected } from "../../lib/source-status-words.ts";
+import { resolveSyncCause } from "../../lib/sync-cause.ts";
 import { connectorInstanceIdForConnection, resolveConnectionForRecordsRoute } from "../connection-route.ts";
 import { findManifestForConnectorId } from "../lib/relationships.ts";
 import { readConnectorUpdates } from "../connector-updates-read.ts";
@@ -121,6 +124,7 @@ import { ConnectionDeviceRecoverySteps, ConnectionDiagnostics, ConnectionRecover
 import { ConnectorInstallPrompt } from "./connector-install-prompt.tsx";
 import { AddAnotherAccount } from "./add-another-account.tsx";
 import { RenameConnection } from "./rename-connection.tsx";
+import { updateMayFixLastSync } from "../../lib/source-update-offer.ts";
 import { SourceStateSentenceText } from "./source-state-sentence.tsx";
 import { StreamCollectionFactsLine } from "./stream-collection-facts.tsx";
 import { savedSecretNoun, savedSecretUpdateLabel } from "../../lib/saved-secret-words.ts";
@@ -132,7 +136,7 @@ import { connectionDisplayName } from "../../lib/connection-display-name.ts";
 
 
 function addSourceHrefForConnector(connectorId: string): string {
-  return `/sources/add?source_q=${encodeURIComponent(connectorId)}`;
+  return `/data-sources/add?source_q=${encodeURIComponent(connectorId)}`;
 }
 
 function buildDemoSourceUpdate(shared: boolean): SourceUpdateModel {
@@ -300,7 +304,7 @@ function toRunSummaryForConnection(
   if (!runId) {
     return null;
   }
-  const status = runStatusWithCollectionReportGaps(summary.status, collectionReport);
+  const status = runStatusWithCollectionReportGaps(summary.status, collectionReport, summary.known_gaps);
   return {
     connection_id: connectionId,
     connector_id: connectorId,
@@ -318,6 +322,8 @@ function toRunSummaryForConnection(
   };
 }
 
+/** Exported for the test that gives the last run and the last successful run different ids. */
+export { connectionRecentRuns as connectionRecentRunsForTest };
 function connectionRecentRuns(summary: RefConnectorSummary): RunSummary[] {
   // biome-ignore lint/suspicious/noUnnecessaryConditions: the receiver here is a genuinely optional/nullable type per its declared interface; tsc rejects removing this guard.
   const reportRunId = summary.last_run?.run_id ?? null;
@@ -871,6 +877,13 @@ export function ConnectorPageView({
   const statusOptions = { now: renderedAt, offset, scheduleConfirmed: model.scheduleError === null, signInRepairAvailable, streams: manifest.streams as StreamManifestEntry[], credentialKind: manifestCredentialKind(manifest) };
   const sourceStatus = sourceStatusWords(answerSource, statusOptions);
   const stateSentence = sourceStateSentence(answerSource, { ...statusOptions, name: serviceName });
+  // The open set-aside rows per stream, read with the source's collection report (one read for
+  // the page), so the line stays while an item is missing and goes when its row recovers.
+  const setAsideLine = setAsideItemsSentence(
+    (source.collection_report ?? []).flatMap((entry) =>
+      Array.from({ length: entry.set_aside_items ?? 0 }, () => statusOptions.streams.find((stream) => stream.name === entry.stream)?.display?.label ?? null)
+    )
+  );
   const pageStatusAction = sourceStatus.action;
   const hasDeviceLocalRemediation = !archived && sourceStatus.action?.label === DEVICE_STEPS_LABEL;
   const deviceStepsAvailable = hasDeviceLocalRemediation;
@@ -911,27 +924,27 @@ export function ConnectorPageView({
           <>
             {listKindForDisplayName(displayName, serviceName) ? <p>{serviceName}</p> : null}
             <SourceStateSentenceText connectionId={connectionId} sentence={stateSentence} status={sourceStatus} />
+            {setAsideLine ? <p data-testid="set-aside-items">{setAsideLine}</p> : null}
             {headerActions || (running && runningRunId) ? <div className="rr-g-buttons rr-source-recovery" data-testid="source-actions">{recoveryAction ? headerActions : null}{running && runningRunId ? <StopCopying name={serviceName} preview={Boolean(practiceState)} runId={runningRunId} /> : null}</div> : null}
           </>
         }
-        technical={`/sources/${encodeURIComponent(connectionId)}/technical${practiceState ? `?demo=${encodeURIComponent(practiceState)}` : ""}`}
+        technical={`/data-sources/${encodeURIComponent(connectionId)}/technical${practiceState ? `?demo=${encodeURIComponent(practiceState)}` : ""}`}
         title={displayName}
-        trail={navTrail("/sources", { label: displayName })}
+        trail={navTrail("/data-sources", { label: displayName })}
       >
       {!neverConnected ? otherAccounts : null}
 
       <div className="min-w-0 max-w-full" id="source-device-steps" />
 
       <Suspense fallback={null}>
-        <SourceUpdateSlot demoModel={updateDemo} displayName={serviceName} updates={updates} version={null} />
+        <SourceUpdateSlot demoModel={updateDemo} displayName={serviceName} mayFix={updateMayFixLastSync(answerSource)} updates={updates} version={null} />
       </Suspense>
-      {!neverConnected ? <RowGroup action={browseRecords} label="What is here">
-        <SourceRecords model={model} />
+      {!neverConnected ? <SourceRecords action={browseRecords} model={model}>
         {manualUploadHref ? <div className="rr-g-buttons">
           <Link className={buttonClass({ tone: "outlined" })} href={manualUploadHref}>{source.acquisition_coverage?.latest_batch || source.last_successful_run ? "Add another export" : "Add an export"}</Link>
           {!restoring ? <SyncNowButton connectionId={connectorInstanceId ?? connectionId} connectorId={connectorId} displayName={displayName} installPromptShown={installPromptShown} idleLabel="Read the files again" initialRunning={running} runningLabel="Reading the files" title="Reads the files already uploaded for this data source again." variant="outline" /> : null}
         </div> : null}
-      </RowGroup> : null}
+      </SourceRecords> : null}
       {!neverConnected && (model.newestRecordsFailed || model.newestRecords !== undefined) ? <RowGroup label="Newest records">{model.newestRecordsFailed ? <p role="alert"><StateMark tone="attention">Could not load the newest records. Reload this page to try again.</StateMark></p> : model.newestRecords?.length ? model.newestRecords.map(entry => <RecordRow key={`${entry.stream}/${entry.recordId}`} entry={entry} now={renderedAt.getTime()} />) : <p>No records yet.</p>}</RowGroup> : null}
       {!neverConnected ? apps : null}
 
@@ -947,7 +960,7 @@ export function ConnectorPageView({
           ) : null}
           <SourceManage neverConnected={neverConnected}>
       {!neverConnected && !archived && !oneTime ? <ScheduleSummary asLink displayName={serviceName} lastSuccessfulAt={lastSuccessfulSync(source)} connectorImplementation={source.connector_implementation} schedule={schedule} scheduleError={model.scheduleError} sourceInstances={sourceInstances} now={renderedAt} disconnected={revoked} paused={paused} showDeviceLink={sourceStatus.action?.kind !== "view_device"} /> : null}
-            {!archived && !neverConnected && recentRuns.length > 0 ? <Row name="Recent syncs" href="/syncs" /> : null}
+            {!archived && !neverConnected && recentRuns.length > 0 ? <Row name="Recent syncs" href="/sync-history" /> : null}
             {!recoveryAction ? headerActions : null}
             {!neverConnected ? <RenameConnection
               connectionId={renameSelector}
@@ -1014,7 +1027,7 @@ function SourceManage({ neverConnected, children }: { neverConnected: boolean; c
   return neverConnected ? children : <RowGroup label="Manage">{children}</RowGroup>;
 }
 
-function SourceRecords({ model }: { model: ConnectorPageModel }) {
+function SourceRecords({ action, children, model }: { action?: ReactNode; children?: ReactNode; model: ConnectorPageModel }) {
   const { connectionId, source, manifest } = model;
   const uniqueStreams = model.streams.filter((stream,index,all) => all.findIndex(candidate=>candidate.name===stream.name)===index);
   const declarations = manifest.streams as FeedStream[];
@@ -1032,11 +1045,13 @@ function SourceRecords({ model }: { model: ConnectorPageModel }) {
   const emptyLine = emptyKindsLine(lines.filter(isEmpty).map(({ stream }) => label(stream.name)));
   const own = rows(uniqueStreams.filter(stream => !account(stream.name)));
   const aboutAccount = rows(uniqueStreams.filter(stream => account(stream.name)));
-  return <>
+  if (!(own.length || aboutAccount.length || emptyLine || action || children)) return null;
+  return <RowGroup action={action} label="What is here">
     {own}
     {aboutAccount.length ? <RowGroup label="About this account">{aboutAccount}</RowGroup> : null}
     {emptyLine ? <p className="rr-g-second" data-testid="empty-kinds">{emptyLine}</p> : null}
-  </>;
+    {children}
+  </RowGroup>;
 }
 
 function recordDateLabel(value: string | null): string | null {
@@ -1062,7 +1077,7 @@ function OtherAccountsLine({ accounts }: { accounts: readonly { connectionId: st
   accounts = accounts.filter((account) => account.displayName.trim() && account.displayName !== "this data source");
   if (accounts.length === 0) return null;
   return <p className="mb-6 text-sm text-muted-foreground">Also connected: {accounts.map((account, index) => <span key={account.connectionId}>
-    {index ? ", " : ""}<Link className="underline underline-offset-4 hover:text-foreground" href={`/sources/${encodeURIComponent(account.connectionId)}`}>{account.displayName}</Link>
+    {index ? ", " : ""}<Link className="underline underline-offset-4 hover:text-foreground" href={`/data-sources/${encodeURIComponent(account.connectionId)}`}>{account.displayName}</Link>
   </span>)}</p>;
 }
 
@@ -1096,12 +1111,36 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage 
   const running = overview.isRunning;
   const installPromptShown = connectorNotInstalled && !isRevokedConnection(overview) && !model.setupFailed;
   const autoPausedBanner = deriveAutoPausedBanner(schedule);
+  // The source-page sentence follows open set-aside rows. Here, when there are
+  // other gaps, show their original reports and keep set-aside details on the sync.
+  const recordedGaps = latestKnownGaps ?? [];
+  const setAside = setAsideGaps(recordedGaps.filter(
+    (gap): gap is { reason?: string } => gap !== null && typeof gap === "object" && !Array.isArray(gap)
+  ));
+  const otherKnownGaps = recordedGaps.filter((gap) => !setAside.some((item) => item === gap));
+  const rawKnownGaps = otherKnownGaps.length ? otherKnownGaps : setAside;
   return <>
     <OlderSourceRecords kinds={model.source.older_record_kinds} />
-    {latestKnownGaps?.length ? <details className="mb-4 min-w-0 max-w-full" data-testid="raw-source-errors">
-      <summary className="cursor-pointer text-sm text-muted-foreground">What went wrong</summary>
-      <pre className="mt-2 overflow-x-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(latestKnownGaps, null, 2)}</pre>
-    </details> : null}
+    {rawKnownGaps.length ? <div className="mb-4 min-w-0 max-w-full" data-testid="raw-source-errors">
+      {otherKnownGaps.length ? <ul className="flex flex-col gap-1 text-sm text-muted-foreground">
+        {otherKnownGaps.map((gap, index) => {
+          const record =
+            gap && typeof gap === "object" && !Array.isArray(gap) ? (gap as Record<string, unknown>) : null;
+          const reason = typeof record?.reason === "string" ? record.reason : undefined;
+          const severity = record?.severity === "informational" ? "informational" : undefined;
+          return (
+            <li key={index}>
+              {gapSentence(reason, displayName, severity)}
+              {reason ? <> Code: <code className="break-words font-mono text-xs">{reason}</code></> : null}
+            </li>
+          );
+        })}
+      </ul> : null}
+      <details>
+        <summary className="cursor-pointer text-sm text-muted-foreground">{otherKnownGaps.length ? "Raw report" : "Items set aside"}</summary>
+        <pre className="overflow-x-auto whitespace-pre-wrap break-words">{JSON.stringify(rawKnownGaps, null, 2)}</pre>
+      </details>
+    </div> : null}
     {autoPausedBanner ? <div data-testid="auto-paused-banner"><AutoPausedBannerRow banner={autoPausedBanner} connectorId={connectorId} /></div> : null}
             <div className="pt-4">
               <RowGroup label="Ids and versions">
@@ -1124,7 +1163,7 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage 
                       <li className="text-sm" key={sync.run_id}>
                         <span>{sourceTimeLabel(sync.first_at) ?? "Time unavailable"}: </span>
                         {typeof sync.event_count === "number" ? <span>{sync.event_count.toLocaleString()} events. </span> : null}
-                        {sync.failure_reason ? <code className="break-words font-mono text-xs">{sync.failure_reason}</code> : null}
+                        {sync.failure_reason ? <>{resolveSyncCause({ reason: sync.failure_reason }, displayName).sentence} Code: <code className="break-words font-mono text-xs">{sync.failure_reason}</code></> : null}
                       </li>
                     ))}
                   </ul>
@@ -1132,7 +1171,9 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage 
               ) : null}
               {schedule?.scheduler_backoff?.reason_class ? (
                 <p className="mt-3 text-sm text-muted-foreground" data-testid="auto-pause-reason">
-                  <code className="break-words font-mono text-xs">{schedule.scheduler_backoff.reason_class}</code>
+                  {schedule.scheduler_backoff.reason_class === "source_pressure"
+                    ? "The last sync slowed down after the source pushed back."
+                    : "The last sync did not finish."} Open More detail under Diagnostics to see the schedule. Code: <code className="break-words font-mono text-xs">{schedule.scheduler_backoff.reason_class}</code>
                 </p>
               ) : null}
               <ConnectionRecoverySummary
@@ -1174,6 +1215,7 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage 
                 return facts ? (
                   <StreamCollectionFactsLine
                     facts={facts}
+                    gapReason={gapReasonSentence(connectionRenderedVerdict?.streams.find((row) => row.stream_id === stream.name)?.gap_reason, displayName)}
                     key={stream.name}
                     ownerActionAvailable={collectionOwnerActionByStream[stream.name] ?? true}
                   />
@@ -1418,7 +1460,7 @@ function reauthActionPresentation({
       return {
         href:
           action.target?.kind === "sync" && action.target.run_id
-            ? `/syncs/${encodeURIComponent(action.target.run_id)}/stream`
+            ? `/sync-history/${encodeURIComponent(action.target.run_id)}/stream`
             : fallbackHref,
         label: action.cta,
         title: "Open the active sync and complete the step this provider is waiting on.",
@@ -1541,7 +1583,7 @@ function RenderedVerdictHeaderAction({
       <Link
         className={buttonClass({ tone: filled ? "filled" : "outlined" })}
         data-testid="detail-action-rendered-verdict"
-        href={`/syncs/${encodeURIComponent(action.target.run_id)}`}
+        href={`/sync-history/${encodeURIComponent(action.target.run_id)}`}
       >
         {label ?? action.cta}
       </Link>
@@ -1658,7 +1700,7 @@ function acquisitionMethodLabel(method: string | null): string {
     case "browser_polyfill":
       return "Browser sync";
     case "provider_api":
-      return "Provider API window";
+      return "Service API window";
     default:
       return method ? method.replaceAll("_", " ") : "Acquisition batch";
   }
@@ -1729,27 +1771,18 @@ function acquisitionMediaCoverageLabel(mediaCoverage: unknown): string | null {
 function RecentRunsSection({ recentRuns }: { recentRuns: RunSummary[] }) {
   if (recentRuns.length === 0) return null;
   return (
-    <RowGroup action={<Link className="text-primary hover:underline" href="/syncs">All sync history</Link>} label="Recent syncs">
+    <RowGroup action={<Link className="text-primary hover:underline" href="/sync-history">All sync history</Link>} label="Recent syncs">
       {recentRuns.slice(0, 3).map((r) => (
         <Row
-          href={`/syncs/${encodeURIComponent(r.run_id)}`}
+          href={`/sync-history/${encodeURIComponent(r.run_id)}`}
           key={r.run_id}
           label="sync"
           name={syncOutcome(r)}
-          second={syncOutcome(r) === "Failed" ? syncFailureSentence(r.failure_reason) ?? undefined : undefined}
           time={sourceTimeLabel(r.first_at) ?? "Time unavailable"}
         />
       ))}
     </RowGroup>
   );
-}
-
-function syncFailureSentence(reason: string | null): string | null {
-  if (reason === "assistance_timed_out") return "The sign-in was not finished. Start again when you are ready.";
-  if (reason === "local collector outbox has dead-lettered rows") return "The computer that holds this data could not send some records.";
-  if (reason === "provider_unavailable") return "The service could not be reached.";
-  if (reason === "credential_invalid" || reason === "credentials_invalid") return "Sign in again to keep syncing.";
-  return null;
 }
 
 function isRunningSync(sync: RunSummary): boolean {
@@ -1848,7 +1881,7 @@ function ConnectionIdentityLine({
       {providerId ? (
         <>
           {" · "}
-          <span>Provider: {providerId}</span>
+          <span>Service id: {providerId}</span>
         </>
       ) : null}
       {deviceLabels.length > 0 ? (

@@ -11,8 +11,8 @@ import { DailySyncsView } from "../syncs/daily-syncs-view.tsx";
 import { SyncDayView } from "../syncs/day/sync-day-view.tsx";
 import { ACTIVITY_STATES, READ_STATES, readPractice, historyPracticeSources, SYNC_DETAIL_STATES, SYNC_STATES, SYNC_DAY_STATES, syncPractice, syncDayPractice } from "./practice.ts";
 import { oneSyncPractice } from "../syncs/[runId]/one-sync-model.ts";
-import { ActivityView } from "../audit/activity-view.tsx";
-import { ReadDayView } from "../audit/day/read-day-view.tsx";
+import { ActivityView } from "../activity/activity-view.tsx";
+import { ReadDayView } from "../activity/day/read-day-view.tsx";
 import { groupAppHistory, practiceAppHistory, practiceHistoryApps } from "./history-apps.ts";
 import { historyDayCount, personDay, visibleDays } from "./day-cut.ts";
 mock.module(new URL("../syncs/[runId]/actions.ts",import.meta.url).href, { exports: { cancelRunAction: async () => ({ok:true}), submitRunInteractionAction: async () => ({error:null,status:"success"}) } });
@@ -84,13 +84,13 @@ for (const state of READ_STATES) test(`app reading day ${state} describes each s
 });
 
 test("an app's recent reading uses the same day rows and stops at five", async () => {
-  const { RecentReading } = await import("../grants/[grantId]/recent-reading.tsx");
+  const { RecentReading } = await import("../apps/[grantId]/recent-reading.tsx");
   const {history,apps} = practiceAppHistory("mixed",120); if (history.mode !== "days") throw Error("wrong mode");
   const rows = groupAppHistory(history.data,apps).filter(row=>row.app.clientIds.includes("practice-app-0"));
   const eight = Array.from({length:8},(_,index)=>({...rows[0]!,day:personDay(Date.now()-index*86400000,120)}));
   const document = assertPlain(<RecentReading rows={eight} sources={historyPracticeSources()} offset={120} />);
   assert.match(document.body.textContent ?? "",/What it has read lately/);
-  assert.equal(document.querySelectorAll('a[href^="/audit/day"]').length,5);
+  assert.equal(document.querySelectorAll('a[href^="/activity/day"]').length,5);
 });
 test("practice sync rows stay inside their stated day just after midnight",()=>{
   const offset=120;const now=Date.parse("2026-11-25T22:02:00.000Z");

@@ -12,7 +12,8 @@
 import {
   COLLECTION_PROFILE_VERSIONS,
   HOST_BLOB_CAPABILITY,
-  collectionProfileDeclarationError,
+  type CollectionProfileProblem,
+  collectionProfileDeclarationProblem as collectionProfileProtocolProblem,
   OBSERVATION_CAPABILITY,
   STREAM_EVIDENCE_CAPABILITY,
 } from "@pdpp/connector-protocol/connector-runtime-protocol";
@@ -56,37 +57,54 @@ export const REFERENCE_COLLECTION_PROFILE_SUPPORT = Object.freeze({
  */
 export const PROTOCOL_CAPABILITY_UNSUPPORTED_FAILURE_REASON = "protocol_capability_unsupported";
 
+/**
+ * `failure_reason` of the same refusal when the declaration itself is faulty: it contradicts itself or is malformed.
+ * A newer runtime does not fix it, only a fixed connector. The console words the two reasons differently, and reads
+ * a missing or unknown reason as the version one, so this one is always written explicitly.
+ */
+export const CONNECTOR_DECLARATION_FAULTY_FAILURE_REASON = "connector_declaration_faulty";
+
+/** The `failure_reason` a declaration problem is recorded under. */
+export function declarationFailureReason(kind: CollectionProfileProblem["kind"]): string {
+  return kind === "faulty" ? CONNECTOR_DECLARATION_FAULTY_FAILURE_REASON : PROTOCOL_CAPABILITY_UNSUPPORTED_FAILURE_REASON;
+}
+
 export interface CollectionProfileDeclaration {
   readonly descriptors: DiagnosticDescriptors;
   readonly observationDeclared: boolean;
 }
 
 /**
- * Returns the first problem with the declaration, as a bounded message, or
+ * Returns the first problem with the declaration, with the side it is on, or
  * null when it is admissible. The message names the rule, never the
  * manifest's value.
  */
-export function collectionProfileDeclarationProblem(manifest: Record<string, unknown>): string | null {
+export function collectionProfileDeclarationRefusal(manifest: Record<string, unknown>): CollectionProfileProblem | null {
   const version = manifest.protocol_version === undefined ? "0.1.0" : manifest.protocol_version;
   if (!(COLLECTION_PROFILE_VERSIONS as readonly unknown[]).includes(version)) {
-    return "protocol_version must be one of 0.1.0, 0.2.0";
+    return { kind: "unsupported", message: "protocol_version must be one of 0.1.0, 0.2.0" };
   }
-  const capabilityProblem = collectionProfileDeclarationError(version, manifest.protocol_capabilities, Array.isArray(manifest.streams) && manifest.streams.some((stream: unknown) => stream !== null && typeof stream === "object" && Object.hasOwn(stream, "coverage_stores")));
+  const capabilityProblem = collectionProfileProtocolProblem(version, manifest.protocol_capabilities, Array.isArray(manifest.streams) && manifest.streams.some((stream: unknown) => stream !== null && typeof stream === "object" && Object.hasOwn(stream, "coverage_stores")));
   if (capabilityProblem !== null) {
     return capabilityProblem;
   }
   if (manifest.diagnostic_descriptors !== undefined && version !== "0.2.0") {
-    return "diagnostic_descriptors require protocol_version 0.2.0";
+    return { kind: "faulty", message: "diagnostic_descriptors require protocol_version 0.2.0" };
   }
   try {
     validateDiagnosticDescriptors(manifest.diagnostic_descriptors);
   } catch (error) {
     if (error instanceof ObservationContractError) {
-      return `diagnostic_descriptors rejected: ${error.code}`;
+      return { kind: "faulty", message: `diagnostic_descriptors rejected: ${error.code}` };
     }
     throw error;
   }
   return null;
+}
+
+/** The message of {@link collectionProfileDeclarationRefusal}, for the registration gate that says only what is wrong. */
+export function collectionProfileDeclarationProblem(manifest: Record<string, unknown>): string | null {
+  return collectionProfileDeclarationRefusal(manifest)?.message ?? null;
 }
 
 /**

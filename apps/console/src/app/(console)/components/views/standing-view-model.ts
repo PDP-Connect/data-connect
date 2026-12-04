@@ -4,11 +4,11 @@ import { sourceRecordCount } from "../../lib/source-record-count.ts";
 // SPDX-License-Identifier: Apache-2.0
 
 import { formatRelative, humanizeFieldLabel } from "@pdpp/display";
-import { appConnectionIds, appNamesByClientId, appSourceName, groupGrantAccessByApp, pendingApprovalAppName, UNKNOWN_APP_NAME } from "../../grants/app-access.ts";
-import { appAccessEndingSoon, appAccessLines, appReadableSourceCount, pendingClientLine } from "../../grants/app-access-words.ts";
-import { appReadsPhrase } from "../../grants/app-rows.tsx";
-import { formatAppLastRead, type AppAccess as ProjectedApp } from "../../grants/app-access.ts";
-import { DAMAGED_REQUEST_LINE } from "../../grants/damaged-request-words.ts";
+import { appConnectionIds, appNamesByClientId, appSourceName, groupGrantAccessByApp, pendingApprovalAppName, UNKNOWN_APP_NAME } from "../../apps/app-access.ts";
+import { appAccessEndingSoon, appAccessLines, appReadableSourceCount, pendingClientLine } from "../../apps/app-access-words.ts";
+import { appReadsPhrase } from "../../apps/app-rows.tsx";
+import { formatAppLastRead, type AppAccess as ProjectedApp } from "../../apps/app-access.ts";
+import { DAMAGED_REQUEST_LINE } from "../../apps/damaged-request-words.ts";
 import type {
   AppAccess,
   DatasetSummary,
@@ -40,33 +40,52 @@ export interface HomeHrefs {
   sources: string;
 }
 
-export interface HomeReads {
+/** The reads only the Apps section needs; Home paints before they finish, so they travel on their own. */
+export interface HomeAppsReads {
   projectedApps?: ProjectedApp[];
   appRegistrations?: AppAccess[];
-  approvals: PendingApproval[];
-  approvalsFailed: boolean;
-  approvalsHaveMore: boolean;
-  grants: GrantSummary[];
   grantsFailed: boolean;
   grantsHaveMore: boolean;
-  /** Services this install's catalog offers, A to Z; the first-run logo row shows the first five. */
-  offeredSources?: { connectorKey: string; displayName: string }[];
   ownerClients: OwnerIssuedClient[];
   ownerClientsFailed: boolean;
   ownerClientsHaveMore: boolean;
+  traces: TraceSummary[];
+  tracesFailed: boolean;
+  tracesHaveMore: boolean;
+}
+
+/**
+ * Where the apps reads stand. "not-read" is not "read, and there are none": nothing may state anything about apps
+ * from it, and the compiler refuses to read apps facts without first checking the tag.
+ */
+export type AppsRead = { status: "not-read" } | { status: "read"; reads: HomeAppsReads };
+
+/** The apps reads have not finished (or not started). */
+export const APPS_NOT_READ: AppsRead = { status: "not-read" };
+
+export type HomeSummaryRead =
+  | { status: "not-read" }
+  | { status: "failed" }
+  | { status: "read"; value: DatasetSummary | null };
+
+export type HomeReads = {
+  apps: AppsRead;
+  approvals: PendingApproval[];
+  approvalsFailed: boolean;
+  approvalsHaveMore: boolean;
+  /** Services this install's catalog offers, A to Z; the first-run logo row shows the first five. */
+  offeredSources?: { connectorKey: string; displayName: string }[];
   sourcePage: {
     error?: string;
     hasMore: boolean;
     kind: "error" | "ok";
     sources: RefConnectorSummary[];
   };
-  summary: DatasetSummary | null;
-  summaryFailed: boolean;
   serverUnreachable?: boolean;
-  traces: TraceSummary[];
-  tracesFailed: boolean;
-  tracesHaveMore: boolean;
-}
+} & (
+  | { summaryState: "not-read"; summary?: never; summaryFailed?: never }
+  | { summaryState?: never; summary: DatasetSummary | null; summaryFailed: boolean }
+);
 
 export interface HomeSourceRow {
   href: string;
@@ -127,16 +146,18 @@ export function sourcesEmptyLine(input: { needingSources: readonly { name: strin
   return "The rest are not active.";
 }
 
+export type HomeAppsState = "not-read" | "failed" | "empty" | "some";
+
 export interface HomeData {
   addSourceHref: string;
   activeTokenCount: number;
   allAppsHref: string;
   allAppsLink: string | null;
   allTokensLink: boolean;
-  appError: boolean;
   apps: HomeAppRow[];
-  appsEmpty: boolean;
   appsHref: string;
+  /** What the apps reads say: not read yet, failed, read and empty, or read and something to show. */
+  appsState: HomeAppsState;
   dataSourceCount: string | null;
   dataSourceError: boolean;
   partialSourceCount: number | null;
@@ -150,7 +171,14 @@ export interface HomeData {
   needingSources: HomeSourceRow[];
   setupSourceCount: number;
   needsVisible: boolean;
+  /**
+   * True when what Home says about first run, setup or an empty install depends on the apps reads: the source read
+   * succeeded and shows no data source. Otherwise those statements cannot depend on apps (a failed source read rules
+   * setup out by itself), and the Apps section may arrive after the first paint.
+   */
+  needsApps: boolean;
   noSources: boolean;
+  now: number;
   /** "34 data sources · 22 synced today": the one line that replaces the sources list while something needs the person. Counts only what was read in full. */
   sourcesSummary: string | null;
   /** The one sentence for an empty Data sources list; null when the list is shown or the section needs none. */
@@ -174,13 +202,13 @@ export interface HomeData {
   warning: boolean;
 }
 
-export interface HomeInputs extends HomeReads {
+export type HomeInputs = HomeReads & {
   hrefs: HomeHrefs;
   now: Date;
   reloadHref: string;
   offset?: number | null;
   clock?: PersonClock | null;
-}
+};
 
 interface PreparedSource extends HomeSourceRow {
   actionSurface: string | null;
@@ -223,8 +251,17 @@ function sourceSortTime(source: RefConnectorSummary): string | null {
   return source.owner_state?.evidence_as_of ?? source.last_run?.started_at ?? null;
 }
 
+function visibleInHome(source: RefConnectorSummary, observedAt: number): boolean {
+  return setupAttemptVisibility(source, observedAt) !== "hide";
+}
+
+export function homeHasVisibleSource(sources: readonly RefConnectorSummary[], observedAt: number): boolean {
+  return sources.some((source) => visibleInHome(source, observedAt));
+}
+
 function prepareSources(sources: readonly RefConnectorSummary[], now: Date, hrefs: HomeHrefs, offset?:number): PreparedSource[] {
-  const visible = sources.filter((source) => setupAttemptVisibility(source) !== "hide");
+  const observedAt = now.getTime();
+  const visible = sources.filter((source) => visibleInHome(source, observedAt));
   const labels = sourceAccountLabels(visible);
   return visible.map((source) => ({
     actionSurface: sourceActionSurface(source),
@@ -327,11 +364,23 @@ function counted(value: number, one: string, many: string): string {
   return `${number(value)} ${value === 1 ? one : many}`;
 }
 
+export function homeSummaryFeedback(summary: HomeSummaryRead, hasRecordTotal: boolean): { warning: boolean; summaryError: boolean } {
+  const projection = summary.status === "read" ? summary.value?.projection : undefined;
+  const summaryError = summary.status === "failed";
+  return {
+    warning: (summaryError && !hasRecordTotal) ||
+      projection?.state === "failed" || (projection?.state === "stale" && Boolean(projection.last_error)),
+    summaryError,
+  };
+}
+
 export function buildHomeViewModel(input: HomeInputs): HomeData {
   const sourceReadFailed = input.sourcePage.kind === "error";
   const preparedSources = sourceReadFailed ? [] : prepareSources(input.sourcePage.sources, input.now, input.hrefs, input.offset ?? undefined);
-  const appGroups = input.projectedApps ?? groupGrantAccessByApp(input.appRegistrations ?? [], input.now.getTime());
-  const knownNames = appNamesByClientId([], input.ownerClientsFailed ? [] : input.ownerClients);
+  const reads = input.apps.status === "read" ? input.apps.reads : null;
+  const appGroups = reads === null ? [] : reads.projectedApps ?? groupGrantAccessByApp(reads.appRegistrations ?? [], input.now.getTime());
+  const ownerClients = reads === null || reads.ownerClientsFailed ? [] : reads.ownerClients;
+  const knownNames = appNamesByClientId([], ownerClients);
   for (const app of appGroups) {
     for (const id of app.clientIds) {
       knownNames.set(id, app.name);
@@ -369,7 +418,7 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
   const dataSources = sortedDataSources.slice(0, HOME_SOURCE_LIMIT);
   const syncingSources = activeSources.filter((source) => source.status.row === 11);
   const sourceReadComplete = input.sourcePage.kind === "ok" && !input.sourcePage.hasMore;
-  const apps = input.grantsFailed ? [] : appGroups
+  const apps = reads === null || reads.grantsFailed ? [] : appGroups
     .filter((app) => app.state === "reading").map((app) => {
       const access = appAccessLines(app);
       const endSoon = appAccessEndingSoon(app, input.clock, input.now.getTime());
@@ -377,24 +426,26 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
         href: input.hrefs.grant(app.hrefId),
         id: app.hrefId,
         name: app.name,
-        reads: input.projectedApps ? appReadsPhrase(app) : access.length === 1 ? access[0]! : appReadableSourceCount(appConnectionIds(app).size),
-        lastRead: input.projectedApps && app.lastRead ? formatAppLastRead(app.lastRead, input.now.getTime()) : relativeWhen(app.lastRead, input.now),
+        reads: reads?.projectedApps ? appReadsPhrase(app) : access.length === 1 ? access[0]! : appReadableSourceCount(appConnectionIds(app).size),
+        lastRead: reads?.projectedApps && app.lastRead ? formatAppLastRead(app.lastRead, input.now.getTime()) : relativeWhen(app.lastRead, input.now),
         ...(endSoon ? { endSoon } : {}),
       };
     });
-  const activeTokenCount = input.ownerClients.reduce((sum, client) => sum + Math.max(0, client.active_token_count), 0);
+  const activeTokenCount = (reads?.ownerClients ?? []).reduce((sum, client) => sum + Math.max(0, client.active_token_count), 0);
   // More owner-made clients than one page is not a failure: show what was read
   // and link to the full list instead of a count that may be short.
-  const tokenReadIncomplete = input.ownerClientsFailed || input.ownerClientsHaveMore;
-  const appError = input.grantsFailed || input.tracesFailed || input.ownerClientsFailed;
+  const tokenReadIncomplete = reads !== null && (reads.ownerClientsFailed || reads.ownerClientsHaveMore);
+  const appError = reads !== null && (reads.grantsFailed || reads.tracesFailed || reads.ownerClientsFailed);
   // More Activity rows do not make the app-access list incomplete.
   const appsEmpty =
+    reads !== null &&
     apps.length === 0 &&
     activeTokenCount === 0 &&
-    !input.grantsFailed &&
-    !input.grantsHaveMore &&
-    !input.tracesFailed &&
+    !reads.grantsFailed &&
+    !reads.grantsHaveMore &&
+    !reads.tracesFailed &&
     !tokenReadIncomplete;
+  const appsState: HomeAppsState = reads === null ? "not-read" : appError ? "failed" : appsEmpty ? "empty" : "some";
   const needsReadFailed = input.approvalsFailed;
   const needsReadIncomplete = needsReadFailed || input.approvalsHaveMore;
   const firstRun =
@@ -402,11 +453,12 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
     preparedSources.length === 0 &&
     needs.length === 0 &&
     !needsReadIncomplete &&
+    reads !== null &&
     apps.length === 0 &&
     activeTokenCount === 0 &&
     !appError &&
-    !input.grantsHaveMore &&
-    !input.tracesHaveMore;
+    !reads.grantsHaveMore &&
+    !reads.tracesHaveMore;
   // A confirmed empty source list gets the add action on Today unless something needs attention.
   const noSources =
     !firstRun && sourceReadComplete && preparedSources.length === 0 && needs.length === 0 && !needsReadIncomplete;
@@ -455,10 +507,12 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
   // A stale total with no error is the ordinary state after a sync: nothing
   // failed, and Home counts the source list itself. Only a failed rebuild, or a
   // stale total that carries an error, means the totals could not be checked.
-  const projection = input.summary?.projection;
-  const warning =
-    (input.summaryFailed && recordTotal === null) ||
-    projection?.state === "failed" || (projection?.state === "stale" && Boolean(projection.last_error));
+  const summaryRead: HomeSummaryRead = input.summaryState === "not-read"
+    ? { status: "not-read" }
+    : input.summaryFailed
+      ? { status: "failed" }
+      : { status: "read", value: input.summary };
+  const { warning, summaryError } = homeSummaryFeedback(summaryRead, recordTotal !== null);
 
   const showMoreSources = !sourceReadFailed && (input.sourcePage.hasMore || sortedDataSources.length > HOME_SOURCE_LIMIT);
   const sourceTotalLink =
@@ -468,12 +522,11 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
   return {
     activeTokenCount: tokenReadIncomplete ? 0 : activeTokenCount,
     allAppsHref: input.hrefs.grants,
-    allAppsLink: !input.grantsFailed && (input.grantsHaveMore || apps.length > HOME_APP_LIMIT)
-      ? homeAllApps(input.grantsHaveMore ? null : apps.length) : null,
-    allTokensLink: !input.ownerClientsFailed && input.ownerClientsHaveMore,
-    appError,
+    allAppsLink: reads !== null && !reads.grantsFailed && (reads.grantsHaveMore || apps.length > HOME_APP_LIMIT)
+      ? homeAllApps(reads.grantsHaveMore ? null : apps.length) : null,
+    allTokensLink: reads !== null && !reads.ownerClientsFailed && reads.ownerClientsHaveMore,
     apps,
-    appsEmpty,
+    appsState,
     appsHref: input.hrefs.connect,
     dataSourceCount,
     dataSourceError: sourceReadFailed,
@@ -488,7 +541,9 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
     needingSources,
     setupSourceCount: sortedDataSources.length + needingSources.length,
     needsVisible: needs.length > 0 || needsReadIncomplete,
+    needsApps: !sourceReadFailed && preparedSources.length === 0,
     noSources,
+    now: input.now.getTime(),
     sourcesSummary: sourceReadComplete
       ? homeSourcesSummary(preparedSources.length, syncedTodayCount)
       : null,
@@ -505,7 +560,7 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
     shownSourceCount: dataSources.length + needingSources.length,
     sourceTotalLink,
     subtitle,
-    summaryError: input.summaryFailed,
+    summaryError,
     serverUnreachable: input.serverUnreachable,
     title,
     tokensHref: input.hrefs.deploymentTokens,

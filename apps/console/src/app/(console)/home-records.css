@@ -7,3 +7,7 @@
 .rr-home-records__pending {
   min-height: calc(var(--home-record-rows, 8) * var(--row-min) + 2 * var(--row-mark) + var(--row-gap));
 }
+.rr-home-apps__pending {
+  /* Room for the most apps Home shows, so the section keeps its height when the apps arrive. */
+  min-height: calc(3 * var(--row-min) + var(--row-mark) + var(--row-gap));
+}

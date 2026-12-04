@@ -1756,7 +1756,7 @@ test("recent syncs list every run newest-first and links each to its run detail 
   );
   assert.deepEqual(
     model.recentSyncs.map((entry) => entry.href),
-    ["/syncs/run_new", "/syncs/run_old"]
+    ["/sync-history/run_new", "/sync-history/run_old"]
   );
   assert.equal(model.recentSyncs[0]?.connectionName, "Gmail — personal");
 });

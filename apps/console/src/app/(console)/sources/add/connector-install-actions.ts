@@ -8,6 +8,8 @@ import {
   addConnectorLocalSource,
   ConnectorAddReleaseChangedError,
   ConnectorDownloadError,
+  ConnectorUpdateSourceCollisionError,
+  ConnectorUpdateSourceIdentityError,
   installConnectorForAdd,
   reloadConnectorLocalSource,
   removeConnectorLocalSource,
@@ -30,7 +32,7 @@ export async function installConnectorAction(
   connectorId: string,
   digest: string
 ): Promise<ConnectorInstallActionResult | { diskSpace?: true; downloadFailed?: true; releaseChanged?: true; message: string; ok: false }> {
-  await requireDashboardAccess("/sources/add");
+  await requireDashboardAccess("/data-sources/add");
   const normalizedConnectorId = connectorId.trim();
   const normalizedDigest = digest.trim();
   if (!(normalizedConnectorId && normalizedDigest)) {
@@ -44,7 +46,7 @@ export async function installConnectorAction(
       connectorId: normalizedConnectorId,
       digest: normalizedDigest,
     });
-    revalidatePath("/sources/add");
+    revalidatePath("/data-sources/add");
     return { ok: true };
   } catch (err) {
     if (err instanceof ConnectorAddReleaseChangedError) {
@@ -61,7 +63,7 @@ export async function installConnectorAction(
 }
 
 export async function updateConnectorAction(connectorId: string): Promise<ConnectorUpdateResult> {
-  await requireDashboardAccess("/settings/packages");
+  await requireDashboardAccess("/settings/data-source-updates");
   const normalizedConnectorId = connectorId.trim();
   if (!normalizedConnectorId) {
     return {
@@ -72,20 +74,26 @@ export async function updateConnectorAction(connectorId: string): Promise<Connec
   }
   try {
     const installed = await updateConnector(normalizedConnectorId);
-    revalidatePath("/sources/add");
+    revalidatePath("/data-sources/add");
     return { ok: true, version: installed.version };
   } catch (err) {
+    if (err instanceof ConnectorUpdateSourceIdentityError) {
+      return { message: actionMessage(err), ok: false, reason: "source_identity" };
+    }
+    if (err instanceof ConnectorUpdateSourceCollisionError) {
+      return { message: actionMessage(err), ok: false, reason: "source_collision" };
+    }
     return { message: actionMessage(err), ok: false, reason: connectorUpdateFailure(err) };
   }
 }
 
 export async function uninstallConnectorAction(connectorKey: string): Promise<ConnectorInstallActionResult> {
-  await requireDashboardAccess("/sources/add");
+  await requireDashboardAccess("/data-sources/add");
   const normalizedKey = connectorKey.trim();
   if (!normalizedKey) return { message: "The connector package target is incomplete.", ok: false };
   try {
     await uninstallConnector(normalizedKey);
-    revalidatePath("/sources/add");
+    revalidatePath("/data-sources/add");
     return { ok: true };
   } catch (err) {
     return { message: actionMessage(err), ok: false };
@@ -93,13 +101,13 @@ export async function uninstallConnectorAction(connectorKey: string): Promise<Co
 }
 
 export async function addConnectorLocalSourceAction(sourcePath: string): Promise<ConnectorInstallActionResult> {
-  await requireDashboardAccess("/sources/add");
+  await requireDashboardAccess("/data-sources/add");
   if (!sourcePath.trim()) {
     return { message: "Enter the absolute path to a built Collection Profile.", ok: false };
   }
   try {
     await addConnectorLocalSource(sourcePath.trim());
-    revalidatePath("/sources/add");
+    revalidatePath("/data-sources/add");
     return { ok: true };
   } catch (err) {
     return { message: actionMessage(err), ok: false };
@@ -107,10 +115,10 @@ export async function addConnectorLocalSourceAction(sourcePath: string): Promise
 }
 
 export async function reloadConnectorLocalSourceAction(sourceId: string): Promise<ConnectorInstallActionResult> {
-  await requireDashboardAccess("/sources/add");
+  await requireDashboardAccess("/data-sources/add");
   try {
     await reloadConnectorLocalSource(sourceId.trim());
-    revalidatePath("/sources/add");
+    revalidatePath("/data-sources/add");
     return { ok: true };
   } catch (err) {
     return { message: actionMessage(err), ok: false };
@@ -118,10 +126,10 @@ export async function reloadConnectorLocalSourceAction(sourceId: string): Promis
 }
 
 export async function removeConnectorLocalSourceAction(sourceId: string): Promise<ConnectorInstallActionResult> {
-  await requireDashboardAccess("/sources/add");
+  await requireDashboardAccess("/data-sources/add");
   try {
     await removeConnectorLocalSource(sourceId.trim());
-    revalidatePath("/sources/add");
+    revalidatePath("/data-sources/add");
     return { ok: true };
   } catch (err) {
     return { message: actionMessage(err), ok: false };
@@ -132,10 +140,10 @@ export async function selectConnectorLocalSourceAction(
   connectorKey: string,
   sourceId: string | null
 ): Promise<ConnectorInstallActionResult> {
-  await requireDashboardAccess("/sources/add");
+  await requireDashboardAccess("/data-sources/add");
   try {
     await selectConnectorLocalSource({ connectorKey: connectorKey.trim(), sourceId });
-    revalidatePath("/sources/add");
+    revalidatePath("/data-sources/add");
     return { ok: true };
   } catch (err) {
     return { message: actionMessage(err), ok: false };

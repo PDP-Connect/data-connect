@@ -24,13 +24,15 @@
 // rather than racing a wall-clock budget against process startup. What it
 // proves: the timed-out result carries the durable counts and gaps. What it
 // does not prove: that a real timer elapses. The production default timer path
-// is covered only by the single real-timer test at the end of this file.
+// is exercised with a mocked timer at the end of this file; wall-clock delivery
+// is not measured.
 
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import test from "node:test";
+import { basename, dirname, join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import test, { type TestContext } from "node:test";
 import { projectRunAutomationPolicy } from "../runtime/run-automation-policy.ts";
 import {
   createRunExecutor,
@@ -40,9 +42,11 @@ import {
 } from "../runtime/scheduler/run-executor.ts";
 import type { ConnectorSchedule } from "../runtime/scheduler-domain-types.ts";
 import { getDb } from "../server/db.ts";
+import { __setRecordIngestedObserverForTest } from "../server/records.ts";
 import { startServer } from "../server/index.ts";
 import { makeDefaultAccountConnectorInstanceId } from "../server/stores/connector-instance-store.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+import { bundledLaunchAdmission } from "./helpers/bundled-launch-admission.ts";
 
 interface DeviceAuthorization {
   device_code: string;
@@ -97,26 +101,10 @@ type TestServer = Awaited<ReturnType<typeof startServer>> & {
 async function closeServer(server: TestServer) {
   server.asServer.closeAllConnections();
   server.rsServer.closeAllConnections();
-  const closeWithTimeout = (srv: TestServer["asServer"]) =>
-    new Promise<void>((resolve) => {
-      let settled = false;
-      const timer = setTimeout(() => {
-        if (settled) {
-          return;
-        }
-        settled = true;
-        resolve();
-      }, 2000);
-      srv.close(() => {
-        if (settled) {
-          return;
-        }
-        settled = true;
-        clearTimeout(timer);
-        resolve();
-      });
-    });
-  await Promise.allSettled([closeWithTimeout(server.asServer), closeWithTimeout(server.rsServer)]);
+  await Promise.allSettled([
+    new Promise<void>((resolve) => server.asServer.close(() => resolve())),
+    new Promise<void>((resolve) => server.rsServer.close(() => resolve())),
+  ]);
 }
 
 const CONNECTOR_ID = "timeout-honesty";
@@ -166,7 +154,6 @@ const WALL_CLOCK_BUDGET_MS = 400;
 const LOCAL_ONLY_CEILING_MS = WALL_CLOCK_BUDGET_MS * 4;
 const CONNECTOR_SENT_MARKER = "connector-sent";
 const CONNECTOR_RELEASE_MARKER = "connector-release";
-const WAIT_FOR_TIMEOUT_MS = 30_000;
 
 interface ManualWatchdogTimers {
   /** Delay of the single armed timer, or null when none is armed. */
@@ -220,15 +207,66 @@ function manualWatchdogTimers(): ManualWatchdogTimers {
   };
 }
 
-async function waitFor(condition: () => boolean, what: string, timeoutMs = WAIT_FOR_TIMEOUT_MS): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!condition()) {
-    if (Date.now() > deadline) {
-      assert.fail(`timed out waiting for ${what}`);
-    }
-    // biome-ignore lint/performance/noAwaitInLoops: Polling is sequential by nature.
-    await new Promise<void>((resolve) => setTimeout(resolve, 10));
+async function waitFor(
+  signal: Promise<void>,
+  what: string,
+  onUnsettled: () => void = () => {},
+  terminal?: Promise<unknown>
+): Promise<void> {
+  const readiness = signal.then(() => true);
+  const endedBeforeReady = terminal?.then(
+    () => false,
+    () => false
+  );
+  if (!(await (endedBeforeReady ? Promise.race([readiness, endedBeforeReady]) : readiness))) {
+    onUnsettled();
+    assert.fail(`run ended before ${what}`);
   }
+}
+
+function waitForFile(filePath: string): Promise<void> & { cancel: () => void } {
+  if (existsSync(filePath)) return Object.assign(Promise.resolve(), { cancel: () => undefined });
+  let watcher: ReturnType<typeof watch> | undefined;
+  const promise = new Promise<void>((resolve, reject) => {
+    watcher = watch(dirname(filePath), (_event, filename) => {
+      if (filename?.toString() === basename(filePath) && existsSync(filePath)) {
+        watcher?.close();
+        resolve();
+      }
+    });
+    watcher.on("error", (error) => {
+      watcher?.close();
+      reject(error);
+    });
+    if (existsSync(filePath)) {
+      watcher.close();
+      resolve();
+    }
+  });
+  return Object.assign(promise, { cancel: () => watcher?.close() });
+}
+
+// Exception: this real timer fails only if the OS spawn signal never arrives; success follows the signal.
+async function waitForSignal<T>(signal: Promise<T>, label: string, timeoutMs = 5_000): Promise<T> {
+  const bound = new AbortController();
+  try {
+    return await Promise.race([
+      signal,
+      delay(timeoutMs, undefined, { signal: bound.signal }).then(() => {
+        throw new Error(`Timed out waiting for ${label} after ${timeoutMs}ms`);
+      }),
+    ]);
+  } finally {
+    bound.abort();
+  }
+}
+
+function completionSignal(): { promise: Promise<void>; resolve: () => void } {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
 }
 
 /**
@@ -240,6 +278,7 @@ async function waitFor(condition: () => boolean, what: string, timeoutMs = WAIT_
  */
 function writeConnector(tmpDir: string, recordCount: number, hang: boolean): string {
   const sentMarker = join(tmpDir, CONNECTOR_SENT_MARKER);
+  const tempSentMarker = `${sentMarker}.tmp`;
   const connectorPath = join(tmpDir, "connector.mjs");
   const records = Array.from({ length: recordCount }, (_, i) => ({
     data: { id: `i${i}` },
@@ -251,7 +290,7 @@ function writeConnector(tmpDir: string, recordCount: number, hang: boolean): str
   writeFileSync(
     connectorPath,
     `
-import { writeFileSync } from "node:fs";
+import { renameSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
 rl.on("line", (line) => {
@@ -269,8 +308,9 @@ rl.on("line", (line) => {
   if (${hang ? "true" : "false"}) {
     // Never send DONE, never exit — only the scheduler watchdog can end this
     // run. The marker tells the test every message has been written.
-    writeFileSync(${JSON.stringify(sentMarker)}, String(process.pid));
-    setInterval(() => {}, 1000);
+    writeFileSync(${JSON.stringify(tempSentMarker)}, String(process.pid));
+    renameSync(${JSON.stringify(tempSentMarker)}, ${JSON.stringify(sentMarker)});
+    process.stdin.resume();
   } else {
     process.stdout.write(JSON.stringify({ records_emitted: records.length, status: "succeeded", type: "DONE" }) + "\\n");
     rl.close();
@@ -304,7 +344,8 @@ function writeConnectorWithPhaseBoundary(tmpDir: string, recordCount: number, ha
   writeFileSync(
     connectorPath,
     `
-import { existsSync } from "node:fs";
+import { basename, dirname } from "node:path";
+import { existsSync, watch } from "node:fs";
 import { createInterface } from "node:readline";
 const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
 rl.on("line", async (line) => {
@@ -323,13 +364,25 @@ rl.on("line", async (line) => {
   if (${hangAfterBoundary ? "true" : "false"}) {
     // Deliberately make no further progress. The local-only secondary ceiling
     // must end this attempt; the pre-fix watchdog disarmed itself forever.
-    setInterval(() => {}, 1000);
+    process.stdin.resume();
     return;
   }
   // Local-only work: finish when the test releases it, not after a wall-clock sleep.
-  while (!existsSync(${JSON.stringify(releaseMarker)})) {
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
+  await new Promise((resolve, reject) => {
+    const marker = ${JSON.stringify(releaseMarker)};
+    if (existsSync(marker)) return resolve();
+    const watcher = watch(dirname(marker), (_event, filename) => {
+      if (filename?.toString() === basename(marker) && existsSync(marker)) {
+        watcher.close();
+        resolve();
+      }
+    });
+    watcher.on("error", reject);
+    if (existsSync(marker)) {
+      watcher.close();
+      resolve();
+    }
+  });
   process.stdout.write(JSON.stringify({ records_emitted: records.length, status: "succeeded", type: "DONE" }) + "\\n");
   rl.close();
   process.exit(0);
@@ -359,7 +412,6 @@ function freshRuntime(): RunExecutorRuntimeState {
   return {
     announcedBackoffClass: new Map<string, string>(),
     announcedBlockedClass: new Map<string, string>(),
-    exhaustedGrants: new Set<string>(),
     history: [],
     running: true,
   };
@@ -383,18 +435,18 @@ function makeHarness(
   rsUrl: string,
   maxRunWallClockMs: number,
   watchdogTimers?: WatchdogTimers,
-  overrides?: Pick<RunExecutorDeps, "schedulerStore" | "runConnectorImpl">
+  overrides?: Partial<
+    Pick<RunExecutorDeps, "onConnectorSpawnedForTest" | "onLocalOnlyPhaseLatchedForTest" | "schedulerStore" | "runConnectorImpl">
+  >
 ): ReturnType<typeof createRunExecutor>["launchRun"] {
   const deps: RunExecutorDeps = {
+    admitLaunch: bundledLaunchAdmission,
     admitRunConnection: async ({ connectorId, connectorInstanceId, ownerSubjectId }) => ({
       connectorId,
       connectorInstanceId: connectorInstanceId ?? CONNECTOR_INSTANCE_ID,
       ownerSubjectId: ownerSubjectId ?? OWNER_SUBJECT_ID,
     }),
     getState: async () => null,
-    handleGrantFailureDisable: () => {
-      // Grant-disable side effects are out of scope for this oracle.
-    },
     isManagedConnector: () => false,
     markNeedsHuman: () => {
       // Needs-human escalation is out of scope for this oracle.
@@ -436,9 +488,9 @@ async function setupConnectorManifest(asUrl: string): Promise<void> {
 }
 
 function withServerAndTmpDir(
-  fn: (ctx: { ownerToken: string; rsUrl: string; tmpDir: string }) => Promise<void>
-): () => Promise<void> {
-  return async () => {
+  fn: (ctx: { ownerToken: string; rsUrl: string; tmpDir: string }, t: TestContext) => Promise<void>
+): (t: TestContext) => Promise<void> {
+  return async (t) => {
     const server = (await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 })) as TestServer;
     const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-timeout-honesty-"));
     try {
@@ -446,7 +498,7 @@ function withServerAndTmpDir(
       const rsUrl = `http://localhost:${server.rsPort}`;
       await setupConnectorManifest(asUrl);
       const ownerToken = await issueOwnerToken(asUrl);
-      await fn({ ownerToken, rsUrl, tmpDir });
+      await fn({ ownerToken, rsUrl, tmpDir }, t);
     } finally {
       rmSync(tmpDir, { force: true, recursive: true });
       await closeServer(server);
@@ -461,11 +513,21 @@ function ingestedRecordCount(): number {
   return Number(row.n);
 }
 
-function localOnlyPhaseLatched(): boolean {
-  const row = getDb()
-    .prepare("SELECT count(*) AS n FROM spine_events WHERE event_type = 'run.local_only_phase_started'")
-    .get() as { n: number };
-  return Number(row.n) > 0;
+function waitForIngestedRecordCount(expected: number): Promise<void> {
+  if (ingestedRecordCount() >= expected) return Promise.resolve();
+  return new Promise((resolve) => {
+    const finish = () => {
+      __setRecordIngestedObserverForTest(null);
+      resolve();
+    };
+    __setRecordIngestedObserverForTest((change: { connectorId: string }) => {
+      if (change.connectorId === CONNECTOR_ID && ingestedRecordCount() >= expected) {
+        finish();
+      }
+    });
+    // Close the gap between the initial count and observer registration.
+    if (ingestedRecordCount() >= expected) finish();
+  });
 }
 
 /**
@@ -478,24 +540,36 @@ async function runHangingConnectorUntilWatchdogFires(
   recordCount: number,
   options: {
     watchdog?: ManualWatchdogTimers;
-    wait?: typeof waitFor;
+    wait?: (
+      signal: Promise<void>,
+      what: string,
+      onUnsettled?: () => void,
+      terminal?: Promise<unknown>
+    ) => Promise<void>;
     onLaunch?: (pending: ReturnType<ReturnType<typeof makeHarness>>) => void;
+    onConnectorSpawnedForTest?: (pid: number) => void;
   } = {}
 ) {
   const watchdog = options.watchdog ?? manualWatchdogTimers();
   const wait = options.wait ?? waitFor;
-  const launchRun = makeHarness(freshRuntime(), ctx.rsUrl, WALL_CLOCK_BUDGET_MS, watchdog.timers);
+  const ingested = waitForIngestedRecordCount(recordCount);
+  const launchRun = makeHarness(freshRuntime(), ctx.rsUrl, WALL_CLOCK_BUDGET_MS, watchdog.timers, {
+    ...(options.onConnectorSpawnedForTest
+      ? { onConnectorSpawnedForTest: options.onConnectorSpawnedForTest }
+      : {}),
+  });
   const pending = launchRun(
     schedule(writeConnector(ctx.tmpDir, recordCount, true), ctx.ownerToken),
     false,
     SCHEDULED_POLICY
   );
-  // Observe early rejection while readiness is still being polled.
+  // Observe early rejection while the connector starts.
   void pending.catch(() => {});
   try {
     options.onLaunch?.(pending);
-    await wait(() => existsSync(join(ctx.tmpDir, CONNECTOR_SENT_MARKER)), "the connector to write all its messages");
-    await wait(() => ingestedRecordCount() === recordCount, `${recordCount} records to be durably ingested`);
+    const marker = waitForFile(join(ctx.tmpDir, CONNECTOR_SENT_MARKER));
+    await wait(marker, "the connector to write all its messages", marker.cancel, pending);
+    await wait(ingested, `${recordCount} records to be durably ingested`, undefined, pending);
     const armedDelayMs = watchdog.armedDelayMs();
     watchdog.fire();
     return { armedDelayMs, record: await pending };
@@ -504,6 +578,7 @@ async function runHangingConnectorUntilWatchdogFires(
     // Termination is latched even if launch has not armed its watchdog yet.
     watchdog.terminate();
     await pending.catch(() => {});
+    __setRecordIngestedObserverForTest(null);
   }
 }
 
@@ -652,7 +727,10 @@ test(
     // connector keeps working until released, so the only thing that could end
     // the run is the armed timer, which this test asserts is the ceiling.
     const watchdog = manualWatchdogTimers();
-    const launchRun = makeHarness(freshRuntime(), rsUrl, WALL_CLOCK_BUDGET_MS, watchdog.timers);
+    const phaseLatched = completionSignal();
+    const launchRun = makeHarness(freshRuntime(), rsUrl, WALL_CLOCK_BUDGET_MS, watchdog.timers, {
+      onLocalOnlyPhaseLatchedForTest: phaseLatched.resolve,
+    });
 
     const pending = launchRun(
       schedule(writeConnectorWithPhaseBoundary(tmpDir, 5), ownerToken),
@@ -660,7 +738,7 @@ test(
       SCHEDULED_POLICY
     );
     try {
-      await waitFor(localOnlyPhaseLatched, "the local-only phase boundary to be latched");
+      await phaseLatched.promise;
       assert.equal(
         watchdog.armedDelayMs(),
         LOCAL_ONLY_CEILING_MS,
@@ -755,7 +833,10 @@ test(
   "a connector that hangs after the local-only phase boundary is still killed by the secondary ceiling",
   withServerAndTmpDir(async ({ ownerToken, rsUrl, tmpDir }) => {
     const watchdog = manualWatchdogTimers();
-    const launchRun = makeHarness(freshRuntime(), rsUrl, WALL_CLOCK_BUDGET_MS, watchdog.timers);
+    const phaseLatched = completionSignal();
+    const launchRun = makeHarness(freshRuntime(), rsUrl, WALL_CLOCK_BUDGET_MS, watchdog.timers, {
+      onLocalOnlyPhaseLatchedForTest: phaseLatched.resolve,
+    });
 
     // hangAfterBoundary=true, so the connector never completes — the secondary
     // ceiling (WALL_CLOCK_BUDGET_MS * 4, see createAttemptWatchdog) is what must
@@ -766,7 +847,7 @@ test(
       SCHEDULED_POLICY
     );
     try {
-      await waitFor(localOnlyPhaseLatched, "the local-only phase boundary to be latched");
+      await phaseLatched.promise;
       assert.equal(watchdog.armedDelayMs(), LOCAL_ONLY_CEILING_MS);
     } finally {
       // Fire even when an assertion above failed, so a failure reports instead
@@ -784,37 +865,49 @@ test(
 
 test(
   "the production default timers arm a real timer that kills a hanging connector with run_timed_out",
-  withServerAndTmpDir(async (ctx) => {
-    // No injected timers: this exercises GLOBAL_WATCHDOG_TIMERS. The budget is
-    // tiny, and the assertion waits on the run's own terminal event, so it does
-    // not depend on how long startup takes. Only the classification is asserted
-    // (the record count depends on how far the connector got before the kill).
-    const launchRun = makeHarness(freshRuntime(), ctx.rsUrl, 20);
-    const record = await launchRun(
-      schedule(writeConnector(ctx.tmpDir, 0, true), ctx.ownerToken),
-      false,
-      SCHEDULED_POLICY
-    );
+  withServerAndTmpDir(async (ctx, t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    try {
+      // No injected timers: this exercises GLOBAL_WATCHDOG_TIMERS. Wait for
+      // the connector's marker, then advance the production timer explicitly.
+      const launchRun = makeHarness(freshRuntime(), ctx.rsUrl, 20);
+      const running = launchRun(
+        schedule(writeConnector(ctx.tmpDir, 0, true), ctx.ownerToken),
+        false,
+        SCHEDULED_POLICY
+      );
+      const marker = waitForFile(join(ctx.tmpDir, CONNECTOR_SENT_MARKER));
+      await waitFor(marker, "the connector to write all its messages", marker.cancel, running);
+      await t.mock.timers.tick(20);
+      const record = await running;
 
-    assert.equal(record.status, "failed");
-    assert.equal(record.terminalReason, "run_timed_out");
+      assert.equal(record.status, "failed");
+      assert.equal(record.terminalReason, "run_timed_out");
+    } finally {
+      t.mock.timers.reset();
+    }
   })
 );
 
 for (const failingWait of [1, 2]) {
   test(
     `hanging helper settles and reaps its child when wait ${failingWait} fails`,
-    // A helper that never settles is bounded by the runner's timeout, not a timer here.
-    { timeout: 30_000 },
+    // Exception: Node's 10 s deadline is a final guard against a leaked real connector child.
+    { timeout: 10_000 },
     withServerAndTmpDir(async (ctx) => {
       const watchdog = manualWatchdogTimers();
       let pending: ReturnType<ReturnType<typeof makeHarness>> | undefined;
       let settled = false;
       let originalError: unknown;
       let waits = 0;
+      let resolveChildSpawn!: (pid: number) => void;
+      const childSpawned = new Promise<number>((resolve) => {
+        resolveChildSpawn = resolve;
+      });
       try {
         const result = runHangingConnectorUntilWatchdogFires(ctx, 1, {
           watchdog,
+          onConnectorSpawnedForTest: resolveChildSpawn,
           onLaunch: (launch) => {
             pending = launch;
             void launch.then(
@@ -826,17 +919,14 @@ for (const failingWait of [1, 2]) {
               }
             );
           },
-          wait: async (condition, what) => {
+          wait: async (signal) => {
             waits += 1;
-            if (waits !== failingWait) return waitFor(condition, what);
+            if (waits !== failingWait) return signal;
             // Ensure the failure exercises a live child, not merely startup.
-            await waitFor(() => existsSync(join(ctx.tmpDir, CONNECTOR_SENT_MARKER)), "the child PID marker");
-            try {
-              await waitFor(() => false, "an intentionally unmet condition", 20);
-            } catch (error) {
-              originalError = error;
-              throw error;
-            }
+            const marker = waitForFile(join(ctx.tmpDir, CONNECTOR_SENT_MARKER));
+            await waitFor(marker, "the connector to write all its messages", marker.cancel, pending);
+            originalError = new Error("timed out waiting for an intentionally unmet condition");
+            throw originalError;
           },
         });
         await assert.rejects(result, (error: unknown) => {
@@ -845,8 +935,9 @@ for (const failingWait of [1, 2]) {
           return true;
         });
         assert.equal(settled, true, "the launch must settle before the helper rejects");
+        const spawnedPid = await waitForSignal(childSpawned, `connector child spawn while wait ${failingWait} fails`);
         const pid = Number(readFileSync(join(ctx.tmpDir, CONNECTOR_SENT_MARKER), "utf8"));
-        assert.ok(Number.isSafeInteger(pid) && pid > 0);
+        assert.ok(Number.isSafeInteger(pid) && pid > 0 && pid === spawnedPid, "marker pid must match the spawn event");
         assert.throws(() => process.kill(pid, 0), { code: "ESRCH" }, "the connector child must no longer exist");
       } finally {
         // Keep the regression safe even when run against the broken helper.

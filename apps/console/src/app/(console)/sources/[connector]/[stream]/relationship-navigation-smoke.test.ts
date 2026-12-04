@@ -48,8 +48,8 @@ import {
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const CHASE_MANIFEST = `${resolveCommittedManifestsDirForTests()}/chase.json`;
-const DETAIL_PAGE = fileURLToPath(new URL("[recordKey]/page.tsx", `file://${HERE}`));
-const LIST_PAGE = `${HERE}page.tsx`;
+const DETAIL_PAGE = fileURLToPath(new URL("../../../data-sources/[connector]/[stream]/[recordKey]/page.tsx", `file://${HERE}`));
+const LIST_PAGE = `${HERE}../../../data-sources/[connector]/[stream]/page.tsx`;
 
 // A reference connection reports the SHORT connector key, not the URL-form id.
 const CONNECTION_CONNECTOR_ID = "chase";
@@ -126,7 +126,7 @@ test("DIRECTION 1 transaction -> account: detail-page chain yields the parent ac
   assert.equal(link?.childParentKeyField, "account_id");
   assert.equal(
     link?.href,
-    `/sources/${CONNECTION_ID}/accounts/${ACCOUNT_KEY}`,
+    `/data-sources/${CONNECTION_ID}/accounts/${ACCOUNT_KEY}`,
     "transaction -> account must link to the parent account's detail page"
   );
 });
@@ -154,7 +154,7 @@ test("DIRECTION 2 account -> transactions: record-page chain yields the filtered
   assert.equal(toTransactions?.foreignKey, "account_id");
   assert.equal(
     toTransactions?.href,
-    `/sources/${CONNECTION_ID}/transactions?filter[account_id]=${ACCOUNT_KEY}`,
+    `/data-sources/${CONNECTION_ID}/transactions?filter[account_id]=${ACCOUNT_KEY}`,
     "account -> transactions must be the filtered child list, never a child-detail URL"
   );
 });

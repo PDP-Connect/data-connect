@@ -44,7 +44,7 @@ const manifest = loadManifest();
  * entry, or turning one into something else, changes these counts and fails
  * `the reviewed red budget holds` until a reviewer changes the numbers here.
  */
-const RED_BUDGET = { conflict: 0, known_red: 141, needs_decision: 0 };
+const RED_BUDGET = { conflict: 0, known_red: 36, needs_decision: 0 };
 
 /**
  * Entries that hold today. A route moves between these and the red budget only
@@ -52,13 +52,13 @@ const RED_BUDGET = { conflict: 0, known_red: 141, needs_decision: 0 };
  */
 const SETTLED_BUDGET = {
 	cannot_drive: 130,
-	green_guard: 74,
-	not_applicable: 87,
+	green_guard: 179,
+	not_applicable: 85,
 	refused: 153,
 };
 
 /** How many entries each class holds. A route cannot change class without a reviewer changing this. */
-const CLASS_BUDGET = { admin: 77, person: 442, public: 66 };
+const CLASS_BUDGET = { admin: 77, person: 442, public: 64 };
 
 /**
  * Entries the generic replay could not send a request to, by reason code. The
@@ -166,11 +166,13 @@ test("every entry has a class, and states its result with the field that result 
 				assert.notEqual(entry.class, "public", `${key}: a route that leaks is not public`);
 				break;
 			case "green_guard":
-				assert.equal(
-					entry.class,
-					"person",
-					`${key}: a green guard is a person route`,
-				);
+				// A console entry proved at the seam may be an admin one: the server routes it calls are replayed under their own class.
+				if (entry.evidence !== "seam")
+					assert.equal(
+						entry.class,
+						"person",
+						`${key}: a green guard is a person route`,
+					);
 				assert.ok(
 					entry.reason.length > 10,
 					`${key}: green_guard needs the reason it answers only the caller's own rows`,
@@ -562,9 +564,9 @@ test("a green entry names a test that asserts a request to its route", () => {
 		if (entry.result !== "green_guard") continue;
 		const named = (entry as { test?: { file?: string; name?: string } }).test;
 		// A replayed green needs no named test: people-access-replay.test.ts sends
-		// the request. Only a green that names a test is held to that test.
+		// the request, and people-access-replay.test.ts checks the console seam. Only a green that names a test is held to that test.
 		if (!named?.file || !named.name) {
-			if ((entry as { evidence?: string }).evidence !== "replayed")
+			if (!["replayed", "seam"].includes((entry as { evidence?: string }).evidence ?? ""))
 				problems.push(`${key}: green names no test and is not replayed`);
 			continue;
 		}

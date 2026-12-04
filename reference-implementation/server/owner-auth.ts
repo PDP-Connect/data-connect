@@ -72,7 +72,7 @@ import {
 import { OWNER_SESSION_ABSOLUTE_MAX_SECONDS } from "./owner-session-constants.ts";
 import { attachPeopleRoutes, type PeopleRouteApp } from "./owner-people-routes.ts";
 import { ownerCredentialRevealPeopleAllowed } from "./routes/owner-credential-reveal.ts";
-import type { ReadAuthority } from "./read-authority.ts";
+import { openInstanceSession, type ReadAuthority } from "./read-authority.ts";
 import { isBlockedOwnerPassword, OWNER_PASSWORD_TOO_COMMON_MESSAGE } from "./owner-password-blocklist.ts";
 import {
   createOwnerPasswordVerifier,
@@ -83,7 +83,8 @@ import {
 import type { OwnerPasswordVerifierStore } from "./stores/owner-password-verifier-store.ts";
 import type { OwnerPasswordCheckResult } from "./owner-password-check.ts";
 import { createPeopleStore, type PeopleStore, type PersonRecord } from "./stores/people-store.ts";
-import { getOwnerSessionStore } from "./stores/owner-session-store.ts";
+import { OWNER_BEARER_CACHE_ID_HEADER } from "./owner-session-constants.ts";
+import { getOwnerSessionStore, isCurrentConsoleBearer } from "./stores/owner-session-store.ts";
 
 const DEFAULT_RETURN_TO = "/owner/login";
 
@@ -102,6 +103,7 @@ type AuthRequestHeaders = {
   readonly "x-forwarded-proto"?: string;
   readonly "user-agent"?: string;
   readonly "x-pdpp-owner-session-label"?: string;
+  readonly [OWNER_BEARER_CACHE_ID_HEADER]?: string;
 };
 
 interface AuthRequest {
@@ -1810,9 +1812,21 @@ export function createOwnerAuthPlaceholder({
     // route: 204 when `requireOwnerSession` admits the request (a valid
     // session, or the open local-dev posture), otherwise its 401/redirect.
     app.get("/owner/session", async (req, res) => {
-      await requireOwnerSession(req, res, () => {
-        res.status(204).end();
-      });
+      res.setHeader("Cache-Control", "no-store");
+      let admitted = false;
+      let current: OwnerSessionRecord | undefined;
+      await requireOwnerSession(req, res, () => { admitted = true; }, record => { current = record; });
+      if (!admitted) return;
+      const candidate = req.headers[OWNER_BEARER_CACHE_ID_HEADER];
+      if (typeof candidate === "string" && /^tok_[A-Za-z0-9_-]{43}$/u.test(candidate)) {
+        const candidateSubject = enabled
+          ? current?.sub ?? null
+          : (await openInstanceSession(people, () => {}))?.sub ?? null;
+        if (candidateSubject && await isCurrentConsoleBearer(candidateSubject, current?.idHash ?? null, candidate)) {
+          res.setHeader(OWNER_BEARER_CACHE_ID_HEADER, candidate);
+        }
+      }
+      res.status(204).end();
     });
 
     app.get("/owner/sessions", async (req, res) => {
@@ -1928,7 +1942,12 @@ export function createOwnerAuthPlaceholder({
     }
   }
 
-  async function requireOwnerSession(req: AuthRequest, res: AuthResponse, next: AuthNextFunction): Promise<void> {
+  async function requireOwnerSession(
+    req: AuthRequest,
+    res: AuthResponse,
+    next: AuthNextFunction,
+    onSession: ((record: OwnerSessionRecord) => void) | undefined = undefined,
+  ): Promise<void> {
     if (!enabled) {
       // Owner auth is disabled (no PDPP_OWNER_PASSWORD). Whether that means
       // "open" depends on the deployment posture the host computed:
@@ -1941,9 +1960,10 @@ export function createOwnerAuthPlaceholder({
       return;
     }
 
-    const current = await session.readSession(req);
+    const current = await session.readSessionRecord(req);
     if (current) {
-      req.ownerSession = current;
+      req.ownerSession = { sub: current.sub, iat: current.iat, exp: current.exp };
+      onSession?.(current);
       next();
       return;
     }

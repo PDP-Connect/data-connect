@@ -21,7 +21,7 @@ import { stringifyForJsonl } from "@pdpp/connector-protocol";
 import {
   type ConnectorProtocolCapability,
   HOST_BLOB_CAPABILITY,
-  isConnectorProtocolCapabilityArray,
+  capabilityListProblem,
   PERMANENT_DETAIL_GAP_REASON,
   RETRYABLE_DETAIL_GAP_REASONS,
   unsupportedRequiredProtocolCapabilities,
@@ -98,7 +98,8 @@ import { declaredReasonTokensFor } from "./declared-reason-tokens.ts";
 import { createDetailGapPageReader, validateDetailGapsPageRequest } from "./detail-gap-paging.ts";
 import { normalizeBindingDeclarations, planBindingPlacement, startBindingsFor } from "./binding-declarations.ts";
 import {
-  collectionProfileDeclarationProblem,
+  collectionProfileDeclarationRefusal,
+  declarationFailureReason,
   PROTOCOL_CAPABILITY_UNSUPPORTED_FAILURE_REASON,
   readCollectionProfileDeclaration,
   REFERENCE_COLLECTION_PROFILE_SUPPORT,
@@ -118,6 +119,7 @@ import {
   readHostBlobWriteDeclaration,
   readVerifiedSpoolBlob,
 } from "./host-blob-spool.ts";
+import { buildEffectiveAuthorityRecord } from "./effective-authority.ts";
 import type { IngestResult as StrictIngestResult } from "./ingest-failure.ts";
 import { readIngestResponse as strictReadIngestResponse } from "./ingest-failure.ts";
 import { createObservationRun, type ObservationSnapshot, type RecoveryHintOrigin, type WireParse } from "./observations.ts";
@@ -521,6 +523,16 @@ export interface RuntimeBrowserSurfaceEnv {
   readonly PDPP_BROWSER_SURFACE_STREAM_BASE_URL?: string | null;
 }
 
+/** Runs `launch` once, or throws without calling it. */
+export type LaunchAuthority = <T>(launch: () => T) => Promise<T>;
+
+/**
+ * The launch authority for connector code that ships inside this repository
+ * (the seed fixtures). It has no install record, so no update can replace it
+ * between admission and spawn, and there is nothing to check.
+ */
+export const launchBundledFixture: LaunchAuthority = async (launch) => launch();
+
 export interface RuntimeRunConnectorOptions {
   /**
    * Trusted run-creation admission. It must validate or materialize one exact
@@ -531,6 +543,17 @@ export interface RuntimeRunConnectorOptions {
     connectorInstanceId: string | null;
     ownerSubjectId: string | null;
   }) => Promise<{ connectorId: string; connectorInstanceId: string; ownerSubjectId: string }>;
+  /**
+   * Required: `runConnector` throws without it, so no launch can skip the
+   * caller's check. (Optional in the type only so test option objects can be
+   * built in pieces.) It wraps the one step that starts the connector
+   * executable. `launch` spawns synchronously and attaches the child's terminal
+   * observers before it returns, so a caller may hold a lock across it and
+   * refuse by throwing: nothing has started when it does. A caller that runs
+   * code shipped in this repository, with no install record to go stale, passes
+   * `launchBundledFixture`.
+   */
+  withLaunchAuthority?: LaunchAuthority;
   /** Operator-owned logical connector-input bindings. */
   approvedEnvironmentBindings?: readonly ConnectorEnvironmentBinding[];
   /** Operator-authorized connector IDs that may receive ambient proxy aliases. */
@@ -617,6 +640,8 @@ export interface RuntimeRunConnectorOptions {
   onInteractionTerminal?: ((info: { interactionId: string; status: string }) => unknown) | null;
   onProgress?: (message: unknown) => void;
   onStarted?: ((info: { run_id: string; scenario_id?: string; trace_id: string }) => void) | null;
+  /** Test-only notification when Node reports that the connector child spawned. */
+  onConnectorSpawnedForTest?: (pid: number) => void;
   /**
    * Run-scoped credential for `POST /v1/blobs`, minted by the controller.
    * Forwarded to the child as `PDPP_BLOB_UPLOAD_TOKEN`, and as
@@ -2599,16 +2624,20 @@ function isObservationMessage(value: unknown): boolean {
  * name fails closed, and so does a required capability this runtime does not
  * implement. An advisory capability never blocks the run.
  */
-function protocolCapabilityRefusal(message: string): Error {
-  return Object.assign(new Error(message), { failure_reason: PROTOCOL_CAPABILITY_UNSUPPORTED_FAILURE_REASON });
+function protocolCapabilityRefusal(
+  message: string,
+  failureReason: string = PROTOCOL_CAPABILITY_UNSUPPORTED_FAILURE_REASON
+): Error {
+  return Object.assign(new Error(message), { failure_reason: failureReason });
 }
 
 function validateRequiredProtocolCapabilities(manifest: ConnectorManifest): void {
   const declared = manifest.protocol_capabilities === undefined ? [] : manifest.protocol_capabilities;
-  if (!isConnectorProtocolCapabilityArray(declared)) {
-    throw protocolCapabilityRefusal("Connector manifest protocol_capabilities must be an array of known capability names");
+  const listProblem = capabilityListProblem(declared);
+  if (listProblem !== null) {
+    throw protocolCapabilityRefusal(`Connector manifest ${listProblem.message}`, declarationFailureReason(listProblem.kind));
   }
-  const unsupported = unsupportedRequiredProtocolCapabilities(declared, RUNTIME_PROTOCOL_CAPABILITIES);
+  const unsupported = unsupportedRequiredProtocolCapabilities(declared as readonly ConnectorProtocolCapability[], RUNTIME_PROTOCOL_CAPABILITIES);
   if (unsupported.length > 0) {
     throw protocolCapabilityRefusal(
       `Connector requires protocol capabilities this runtime does not support: ${unsupported.join(", ")}`
@@ -2933,6 +2962,11 @@ function resolveStreamEvidenceRunRegistryStore(
 }
 
 export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<RuntimeRunConnectorResult> {
+  // Checked before anything is created, so a refused call leaves nothing behind.
+  const { withLaunchAuthority } = opts;
+  if (typeof withLaunchAuthority !== "function") {
+    throw new Error("runConnector: withLaunchAuthority is required; no launch may skip the caller's check.");
+  }
   const defaultOnProgress =
     process.env.PDPP_RUNTIME_QUIET === "1"
       ? () => {
@@ -3019,16 +3053,17 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
 
   // Section 3.3: a required binding this runtime cannot supply is refused before spawn.
   const bindingInstances = normalizeBindingDeclarations(manifest.runtime_requirements?.bindings);
-  const availableBindings = startBindingsFor(bindingInstances, planBindingPlacement(bindingInstances));
+  const bindingPlan = planBindingPlacement(bindingInstances);
+  const availableBindings = startBindingsFor(bindingInstances, bindingPlan);
   // Section 3.4: an INTERACTION.kind must be declared in capabilities.human_interaction.
   const declaredHumanInteractionValues = (manifest as { capabilities?: { human_interaction?: unknown } }).capabilities
     ?.human_interaction;
   const declaredHumanInteraction: ReadonlySet<unknown> = new Set(
     Array.isArray(declaredHumanInteractionValues) ? declaredHumanInteractionValues : []
   );
-  const declarationProblem = collectionProfileDeclarationProblem(manifest as unknown as Record<string, unknown>);
+  const declarationProblem = collectionProfileDeclarationRefusal(manifest as unknown as Record<string, unknown>);
   if (declarationProblem !== null) {
-    throw protocolCapabilityRefusal(`Connector manifest ${declarationProblem}`);
+    throw protocolCapabilityRefusal(`Connector manifest ${declarationProblem.message}`, declarationFailureReason(declarationProblem.kind));
   }
   validateRequiredProtocolCapabilities(manifest);
   const profileDeclaration = readCollectionProfileDeclaration(manifest as unknown as Record<string, unknown>);
@@ -3101,6 +3136,38 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
   // can collide across unrelated concurrent runs.
   const spawnRunId = opts.runId || `run_${randomUUID()}`;
 
+  // Section 3.3.9: the effective-authority record is durable before the child
+  // exists, because a child can egress from top-level code before START. If it
+  // cannot be written, placement is refused; the caller records the launch failure.
+  // `scenarioId` is spread in only when present: under `exactOptionalPropertyTypes`
+  // an explicit `undefined` is not the same as an omitted optional property.
+  const traceContext = opts.traceContext || createTraceContext(opts.scenarioId ? { scenarioId: opts.scenarioId } : {});
+  const authorityEvent = await emitSpineEvent({
+    actor_id: connectorId,
+    actor_type: "runtime",
+    data: {
+      ...buildRunConnectionIdentity(resolvedConnectorInstanceId),
+      effective_authority: buildEffectiveAuthorityRecord({
+        connectorId,
+        connectorInstanceId: resolvedConnectorInstanceId,
+        plan: bindingPlan,
+        runId: spawnRunId,
+      }),
+      source: buildRunSourceDescriptor(connectorId, requestedRunSource),
+    },
+    event_type: "run.effective_authority",
+    object_id: spawnRunId,
+    object_type: "run",
+    run_id: spawnRunId,
+    scenario_id: traceContext.scenario_id,
+    status: "pending",
+    subject_id: admittedConnection.ownerSubjectId,
+    trace_id: traceContext.trace_id,
+  });
+  if (!authorityEvent) {
+    throw new Error("Runtime cannot persist the effective authority record before spawn");
+  }
+
   // Read at each spawn, so a run sees the connectors installed when it starts.
   const installedConnectorKeys = opts.installedConnectorKeys ?? (await listInstalledConnectorKeys());
 
@@ -3166,58 +3233,91 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
   // as before. `detached` here only changes the process-GROUP topology, not
   // ownership of the handle. This is a Linux/Docker runtime (no Windows
   // support anywhere in the tree), so the POSIX process-group semantics hold.
-  const proc = spawn(process.execPath, args, {
-    detached: true,
-    env: composeConnectorChildEnvironment({
-      ...(approvedEnvironmentBindings ? { approvedBindings: approvedEnvironmentBindings } : {}),
-      approvedProxyConnectorIds: approvedProxyConnectorIds ?? [],
-      connectionEnv: {
-        allowedKeys: Object.keys(staticSecretLaunchEnv),
-        connectorId,
-        kind: "connection",
-        values: staticSecretLaunchEnv,
-      } satisfies ConnectorConnectionEnvironment,
-      connectorId,
-      installedConnectorKeys,
-      explicitRunEnv: {
-        PDPP_CONNECTOR_ID: connectorId,
-        ...connectorInstanceEnv,
-        // Connectors built before PDPP_BLOB_UPLOAD_TOKEN read the blob upload
-        // credential from PDPP_OWNER_TOKEN. They get the same run-scoped
-        // credential under that name, never the owner bearer.
-        ...(blobUploadToken ? { PDPP_BLOB_UPLOAD_TOKEN: blobUploadToken, PDPP_OWNER_TOKEN: blobUploadToken } : {}),
-        PDPP_RS_URL: rsUrl,
-        ...streamingRegistrationEnv,
-        ...browserSurfaceLaunchEnv,
-        ...runAutomationEnv,
-        ...(hostBlobSpool ? { [HOST_BLOB_SPOOL_ENV]: hostBlobSpool.dir } : {}),
-      },
-      manifest,
-    }),
-    stdio: ["pipe", "pipe", "pipe"],
-  });
-
-  // Register terminal observation immediately after spawn, before any of the
-  // asynchronous pre-START work below. A fast connector can consume START,
-  // emit DONE, and exit before runConnector reaches its terminal handlers;
-  // listening only at the end of setup loses Node's one-shot `close` event and
-  // leaves the run pending forever. Buffer the first terminal event now and
-  // process it once the run-scoped state machine is ready.
+  // The spawn, its terminal observers and the process-group registration are
+  // one synchronous unit, so a caller holding a lock across `withLaunchAuthority`
+  // never leaves a started child without them.
   type ConnectorChildTerminalEvent =
     | { readonly code: number | null; readonly kind: "close" }
     | { readonly error: Error; readonly kind: "error" };
-  const childTerminalEvent = new Promise<ConnectorChildTerminalEvent>((resolve) => {
-    let observed = false;
-    const observe = (event: ConnectorChildTerminalEvent) => {
-      if (observed) {
-        return;
-      }
-      observed = true;
-      resolve(event);
-    };
-    proc.once("error", (error) => observe({ error, kind: "error" }));
-    proc.once("close", (code) => observe({ code, kind: "close" }));
-  });
+  const launchChild = () => {
+    const proc = spawn(process.execPath, args, {
+      detached: true,
+      env: composeConnectorChildEnvironment({
+        ...(approvedEnvironmentBindings ? { approvedBindings: approvedEnvironmentBindings } : {}),
+        approvedProxyConnectorIds: approvedProxyConnectorIds ?? [],
+        connectionEnv: {
+          allowedKeys: Object.keys(staticSecretLaunchEnv),
+          connectorId,
+          kind: "connection",
+          values: staticSecretLaunchEnv,
+        } satisfies ConnectorConnectionEnvironment,
+        connectorId,
+        installedConnectorKeys,
+        explicitRunEnv: {
+          PDPP_CONNECTOR_ID: connectorId,
+          ...connectorInstanceEnv,
+          // Connectors built before PDPP_BLOB_UPLOAD_TOKEN read the blob upload
+          // credential from PDPP_OWNER_TOKEN. They get the same run-scoped
+          // credential under that name, never the owner bearer.
+          ...(blobUploadToken ? { PDPP_BLOB_UPLOAD_TOKEN: blobUploadToken, PDPP_OWNER_TOKEN: blobUploadToken } : {}),
+          PDPP_RS_URL: rsUrl,
+          ...streamingRegistrationEnv,
+          ...browserSurfaceLaunchEnv,
+          ...runAutomationEnv,
+          ...(hostBlobSpool ? { [HOST_BLOB_SPOOL_ENV]: hostBlobSpool.dir } : {}),
+        },
+        manifest,
+      }),
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+
+    if (opts.onConnectorSpawnedForTest) {
+      proc.once("spawn", () => {
+        const { pid } = proc;
+        if (typeof pid !== "number") return;
+        try {
+          opts.onConnectorSpawnedForTest?.(pid);
+        } catch {
+          // A test observer must not change the run's outcome.
+        }
+      });
+    }
+
+    // Register terminal observation immediately after spawn, before any of the
+    // asynchronous pre-START work below. A fast connector can consume START,
+    // emit DONE, and exit before runConnector reaches its terminal handlers;
+    // listening only at the end of setup loses Node's one-shot `close` event and
+    // leaves the run pending forever. Buffer the first terminal event now and
+    // process it once the run-scoped state machine is ready.
+    const childTerminalEvent = new Promise<ConnectorChildTerminalEvent>((resolve) => {
+      let observed = false;
+      const observe = (event: ConnectorChildTerminalEvent) => {
+        if (observed) {
+          return;
+        }
+        observed = true;
+        resolve(event);
+      };
+      proc.once("error", (error) => observe({ error, kind: "error" }));
+      proc.once("close", (code) => observe({ code, kind: "close" }));
+    });
+
+    // Track this child's process group for the parent-exit sweep (see the
+    // `ownedConnectorChildPids` registry near the top of this module). The PID
+    // is the group leader because the child was spawned `detached`. It is
+    // removed again in `cleanupChildHandles` on every terminal path.
+    registerOwnedConnectorChild(proc.pid);
+
+    return { childTerminalEvent, proc };
+  };
+  let launched: ReturnType<typeof launchChild>;
+  try {
+    launched = await withLaunchAuthority(launchChild);
+  } catch (error) {
+    hostBlobSpool?.dispose();
+    throw error;
+  }
+  const { childTerminalEvent, proc } = launched;
 
   // Group-aware termination. Because the child leads its own process group
   // (see `detached: true` above), signalling the NEGATIVE pid delivers to
@@ -3246,12 +3346,6 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       // Best-effort termination: the child may already have exited.
     }
   };
-
-  // Track this child's process group for the parent-exit sweep (see the
-  // `ownedConnectorChildPids` registry near the top of this module). The PID
-  // is the group leader because the child was spawned `detached`. It is
-  // removed again in `cleanupChildHandles` on every terminal path.
-  registerOwnedConnectorChild(proc.pid);
 
   // Closed-pipe defenses on the connector child stdio we own. Without
   // these, an EPIPE on `proc.stdin.write(...)` (child exited early) or on
@@ -3328,10 +3422,6 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     }
   }
 
-  // `scenarioId` is spread in only when present: under
-  // `exactOptionalPropertyTypes` an explicit `undefined` is not the same as an
-  // omitted optional property, and `createTraceContext` defaults on absence.
-  const traceContext = opts.traceContext || createTraceContext(opts.scenarioId ? { scenarioId: opts.scenarioId } : {});
   const runId = spawnRunId;
   const runSource = buildRunSourceDescriptor(connectorId, requestedRunSource);
   const runConnectionIdentity = buildRunConnectionIdentity(normalizedConnectorInstanceId);

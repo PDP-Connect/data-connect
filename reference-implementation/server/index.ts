@@ -10,6 +10,7 @@ import { resolvePersistentWebPushConfig } from "./web-push-key-config.ts";
  * Starts on port 7662 (AS/introspection) and 7663 (RS query API).
  */
 import { manifestDeclaresSemanticFields, queueStartupSearchIndexRetry } from "./startup-search-index-retry.ts";
+import { STARTUP_PROFILE_PHASE, startupTestProfileName } from "./startup-profile.ts";
 import { unknownFieldMessage } from "./readable-fields.ts";
 import { currentStorageGeneration, isCurrentStorageGeneration } from "./storage-generation.ts";
 import { createHash, randomBytes } from "node:crypto";
@@ -17,6 +18,7 @@ import { existsSync, readFileSync, renameSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { isMainModule } from "../scripts/is-main-module.js";
+import { currentTestTimingContext, writeTestTimingLine } from "../scripts/test-timing-context.ts";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 import type { BrowserSurfaceAllocator, BrowserSurfaceLeaseManager } from "@opendatalabs/remote-surface/leases";
 import { handleStreamableHttpRequest } from "@pdpp/mcp-server/server";
@@ -121,6 +123,7 @@ import { createLiveRevisions, type LiveRevisions, registerDefaultLiveTopics } fr
 import { createInstanceIdentityProvider } from "./instance-identity.ts";
 import { createRecoveryKeyStore } from "./recovery-key-store.ts";
 import {
+  createEscalationDelivery,
   probeNonPressureRecoverableCount,
   probeSourcePressureGaps,
   projectManagedRuntimeFailure,
@@ -130,7 +133,7 @@ import { NekoSurfaceAllocatorClient } from "../runtime/neko-surface-allocator.ts
 import { isClosedPipeWriteError } from "../runtime/pipe-errors.ts";
 import { hasForwardEvidenceDebt } from "../runtime/recovery-decision.ts";
 import { projectRunAutomationPolicy } from "../runtime/run-automation-policy.ts";
-import { createScheduler } from "../runtime/scheduler.ts";
+import { createProductionScheduler } from "../runtime/scheduler.ts";
 import { isVendoredUndiciParserAssertion } from "../runtime/undici-parser-errors.ts";
 import {
   getPersonalPendingConsent,
@@ -243,6 +246,7 @@ import {
   buildConnectorSchemaItem,
   buildStreamMetadataEntry,
   getConnectorFreshnessEvidence,
+  getStreamFreshnessEvidenceByStream,
   listSubjectVisibleStreamSummaries,
 } from "./connector-schema-builder.ts";
 import {
@@ -290,7 +294,12 @@ import {
 } from "./metadata.ts";
 import { unresolvedOwnerActionEvidenceFromSummary } from "./owner-action-gate.ts";
 import { createOwnerAuthPlaceholder, OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
-
+import {
+  type PersonScope,
+  personScopeFromBearer,
+  personScopeFromCheckedSubject,
+  personScopeFromReadAuthority,
+} from "./person-scope.ts";
 import { personalDatasetReads } from "./personal-dataset.ts";
 import { type ReadAuthority, type ReadAuthorityDeps, type ReadAuthorityRequest, installAdminRefusalMessage, openInstanceSession, ownDataOwner, readAuthorityMiddleware } from "./read-authority.ts";
 import { purgeExpiredPeople } from "./people-purge.ts";
@@ -330,6 +339,7 @@ import {
   isPostgresStorageBackend,
   postgresQuery,
   resolveStorageBackend,
+  schedulePostgresRunHistoryIndexMaintenance,
   schedulePostgresSemanticHnswMaintenance,
 } from "./postgres-storage.ts";
 import { createGenericProviderAuthDispatch } from "./provider-auth/generic-dispatch.ts";
@@ -593,6 +603,7 @@ import {
   mountRsRoot,
 } from "./routes/root-and-discovery.ts";
 import { mountRsHostedMcp } from "./routes/rs-hosted-mcp.ts";
+import { introspectOncePerScope } from "./request-introspection-scope.ts";
 import { createRunBlobUploadCredentialRegistry } from "./run-blob-upload-credentials.ts";
 import { mountRsBlobsUpload, mountRsEventSubscriptions, mountRsMutation } from "./routes/rs-mutation.ts";
 import { mountRsBlobRead, mountRsReadQueries } from "./routes/rs-read.ts";
@@ -711,7 +722,7 @@ import {
   createResumableRunHistoryBackfillStage,
   runStartupRunHistoryBackfillToCompletion,
 } from "./stores/run-history-backfill-stage.ts";
-import { getDefaultSchedulerStore, type SchedulerStore } from "./stores/scheduler-store.ts";
+import { getDefaultSchedulerStore, invalidateAdmittedWorkAtBoot, type SchedulerStore } from "./stores/scheduler-store.ts";
 import {
   connectorHasRetainedSemanticState,
   countDirtySearchIndexScopes,
@@ -734,7 +745,6 @@ import { createStreamingSessionStore } from "./streaming/sessions.ts";
 import { buildLogger, createApp } from "./transport.ts";
 import {
   createWebPushSubscriptionStore,
-  fanoutEscalationWebPush,
   fanoutPendingInteractionWebPush,
   fanoutTestWebPush,
   resolveWebPushConfig,
@@ -1010,6 +1020,7 @@ interface ServerOpts {
   testOnlyAlreadyAdmittedPostgresChildAttachment?: string;
   postgresBootstrapLockTimeoutMs?: number;
   postgresSemanticHnswMaintenanceImpl?: typeof schedulePostgresSemanticHnswMaintenance;
+  postgresRunHistoryIndexMaintenanceImpl?: typeof schedulePostgresRunHistoryIndexMaintenance;
   preRegisteredPublicClients?: unknown;
   presentationScreenStateStore?: PresentationScreenStateStore | null;
   presentationTerminalBarrier?: {
@@ -1041,7 +1052,6 @@ interface ServerOpts {
    */
   resolveTrustedResourceBase?: (() => string | null) | null;
   resolveIntrospectionIssuer?: (() => string | null) | null;
-  rsInternalUrl?: string | null;
   rsIntrospectionCredentials?: IntrospectionCallerCredentials;
   rsIntrospectionEndpoint?: string | null;
   rsPort?: number;
@@ -2341,7 +2351,7 @@ async function requireTokenWithIntrospection(
     return pdppError(res, 401, "authentication_error", "Missing Bearer token");
   }
   const token = auth.slice(7);
-  const info = await introspectToken(token);
+  const info = await introspectOncePerScope(token, introspectToken);
   if (info.active && info.pdpp_token_kind === "client" && req.params?.stream) {
     const requestedConnection = resolveRequestConnectionId(req.query ?? {}).connectionId;
     try {
@@ -3718,16 +3728,6 @@ function resolveGrantStorageBinding(tokenInfo: TokenInfo | null | undefined) {
   return null;
 }
 
-function ownerSubjectIdForBindings(tokenInfo: TokenInfo | null | undefined) {
-  const grant = tokenInfo?.grant as Record<string, unknown> | null | undefined;
-  return (
-    // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
-    ((grant?.subject as Record<string, unknown>)?.id as string | undefined) ||
-    tokenInfo?.subject_id ||
-    OWNER_AUTH_DEFAULT_SUBJECT_ID
-  );
-}
-
 function buildClientSourceDescriptor(tokenInfo: TokenInfo | null | undefined) {
   const grant = tokenInfo?.grant as Record<string, unknown> | null | undefined;
   return buildSourceDescriptor((grant?.source as { kind?: string; id?: string } | null) ?? null);
@@ -4434,12 +4434,6 @@ async function getVisibleStreamFreshness({
   stream: string;
   manifest: Record<string, unknown>;
 }) {
-  const ownerSubjectId = ownerSubjectIdForBindings(tokenInfo);
-  const freshnessEvidence = await getConnectorFreshnessEvidence({
-    manifest,
-    ownerSubjectId,
-    storageBinding,
-  });
   const grant =
     tokenInfo?.pdpp_token_kind === "owner"
       ? null
@@ -4458,12 +4452,18 @@ async function getVisibleStreamFreshness({
         }
       : null,
     manifest,
-    ownerSubjectId,
+    person: personScopeFromBearer(tokenInfo),
     source,
     storageBinding,
   });
   const summary = summaries.find((entry) => entry.name === stream);
-  return buildConnectorAwareFreshness(freshnessEvidence, (summary?.last_updated as string | null | undefined) || null);
+  const freshnessFor = await getStreamFreshnessEvidenceByStream({
+    grant: grant ? { ...grant, streams: grantStreams.filter((entry) => entry.name === stream) } : null,
+    manifest,
+    person: personScopeFromBearer(tokenInfo),
+    storageBinding,
+  });
+  return buildConnectorAwareFreshness(freshnessFor(stream), (summary?.last_updated as string | null | undefined) || null);
 }
 
 // ─── AS App ─────────────────────────────────────────────────────────────────
@@ -4654,6 +4654,7 @@ export async function evaluateOwnerStreamCoverageAuthority({
 export function buildAsApp(opts: ServerOpts = {}) {
   const app = createApp({
     ...(opts.logger === null ? {} : { logger: opts.logger }),
+    ...(testStartupPhaseProfilingEnabled() ? { __startupProfileNameForTest: "as" as const } : {}),
   });
   const reachabilityContract = opts.reachabilityContract ?? parseReachabilityContract();
   const hosted = opts.ownerExposurePosture?.hosted ?? reachabilityContractIsHosted(reachabilityContract);
@@ -4684,7 +4685,6 @@ export function buildAsApp(opts: ServerOpts = {}) {
       : SUPPORTED_COLLECTOR_PROTOCOL_VERSIONS;
   const controller = opts.controller || null;
   const consentStore = createConsentStore();
-  const ownerDeviceAuthStore = createOwnerDeviceAuthStore() as unknown as OwnerDeviceAuthStore;
   const deviceExporterStore = opts.deviceExporterStore || createDeviceExporterStore();
   const webPushStore = opts.webPushSubscriptionStore || createWebPushSubscriptionStore();
   const webPushConfig = opts.webPushConfig || resolveWebPushConfig();
@@ -4742,6 +4742,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
     instanceIdentity: createInstanceIdentityProvider(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data")),
   });
   opts.onOwnerAuthReady?.(ownerAuth);
+  const tokenIntrospectionOptions = { requireConsoleOwnerSessionBinding: ownerAuth.enabled };
+  const ownerDeviceAuthStore = createOwnerDeviceAuthStore(tokenIntrospectionOptions) as unknown as OwnerDeviceAuthStore;
   app.use((..._args: never[]) => {
     const [req, res, next] = _args as unknown as [ReqLike, ResLike, () => void];
     (res as ResLike).setHeader("Request-Id", (req as ReqLike).get("Request-Id") || generateSpineId("req"));
@@ -4855,7 +4857,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     }
   }
 
-  function getOwnerSubjectId(req: ReqLike): string {
+  function legacyOwnerSubjectId(req: ReqLike): string {
     const subjectId = (req.ownerSession as { sub?: string } | null | undefined)?.sub || req.tokenInfo?.subject_id;
     if (!subjectId && !ownerAuth.enabled) {
       if (req.openInstanceError) throw req.openInstanceError;
@@ -4865,6 +4867,23 @@ export function buildAsApp(opts: ServerOpts = {}) {
       throw Object.assign(new Error("Authentication required"), { code: "authentication_error" });
     }
     return subjectId;
+  }
+
+  /**
+   * The signed-in person as a storage scope. A request the read authority
+   * resolved carries it; the rest (admin pages, sign-in-less open installs)
+   * resolve the same person the legacy way. Neither falls back to a default owner.
+   */
+  function ownerPersonScope(req: ReqLike): PersonScope {
+    const authority = req.readAuthority;
+    if (authority?.access === "own_data") {
+      return personScopeFromReadAuthority(authority);
+    }
+    return personScopeFromCheckedSubject(legacyOwnerSubjectId(req), "owner_session");
+  }
+
+  function getOwnerSubjectId(req: ReqLike): string {
+    return ownerPersonScope(req).personId;
   }
 
   // `resolveRefConnectorNamespace`, `resolveRefConnectionNamespace`,
@@ -5449,7 +5468,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
   mountAsIntrospect(app, {
     authenticateCaller: (authorization) =>
       authenticateIntrospectionCaller(authorization, introspectionCallerCredentials),
-    introspect: async (token) => projectSourceIntrospectionWireContext(await introspect(token)),
+    introspect: async (token) =>
+      projectSourceIntrospectionWireContext(await introspect(token, tokenIntrospectionOptions)),
     pdppError,
     resolveAudience: () => {
       const trustedBase = trustedResourceBase();
@@ -5668,6 +5688,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
       (deleteCimdDocument as (d: string, o: unknown) => unknown)(documentId, options),
     getCimdDocument,
     getOwnerSubjectId,
+    ownerPersonScope,
     getPendingApprovalDetail: (approvalId: string, subjectId: string) =>
       getPendingApprovalDetail(approvalId, subjectId, "single-person"),
     getConsentRequestOutcome: (approvalId: string, subjectId: string) =>
@@ -7139,7 +7160,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     }),
     ensureRequestId,
     handleError,
-    introspect,
+    introspect: (token: string) => introspect(token, tokenIntrospectionOptions),
     logger: opts.logger,
     pdppError,
     revokeGrant,
@@ -7340,6 +7361,7 @@ function buildRsApp(opts: ServerOpts = {}) {
   const rsPurgeBrowserProfile = createOwnerBrowserProfilePurger(opts);
   const app = createApp({
     ...(opts.logger === null ? {} : { logger: opts.logger }),
+    ...(testStartupPhaseProfilingEnabled() ? { __startupProfileNameForTest: "rs" as const } : {}),
   });
   const reachabilityContract = opts.reachabilityContract ?? parseReachabilityContract();
   const hosted = opts.ownerExposurePosture?.hosted ?? reachabilityContractIsHosted(reachabilityContract);
@@ -7378,14 +7400,6 @@ function buildRsApp(opts: ServerOpts = {}) {
     }
     return trustedRsResource(trustedBase);
   };
-  // Trusted INTERNAL resource-server base for the hosted-MCP adapter's own
-  // child-grant self-calls, plumbed in via `opts.rsInternalUrl` from startServer
-  // (which sources it from the explicit `PDPP_RS_URL` / opt — no new env). It is
-  // an operator-configured loopback/cluster address, never request-derived. When
-  // absent the adapter falls back to the advertised public resource (current
-  // behavior). startServer intentionally does NOT pass the bare default here.
-  // Spec: openspec/changes/route-hosted-mcp-adapter-self-calls-internally/
-  const internalResource = opts.rsInternalUrl ?? null;
   const rsOwnerAuthConfig = resolveOwnerAuthPlaceholderConfig(opts);
   const rsOwnerSubjectId = rsOwnerAuthConfig.subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID;
   // Pure accessor for GET /v1/owner/credential/reveal (routes/owner-credential-reveal.ts):
@@ -7497,7 +7511,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     createRsClient,
     getGrantPackageAccess,
     handleStreamableHttpRequest,
-    internalResource,
+    inject: app.inject,
     pdppError,
     reachabilityContract,
     referenceRevision,
@@ -7813,7 +7827,6 @@ function buildRsApp(opts: ServerOpts = {}) {
     listRegisteredConnectorIds,
     listStreamsAcrossBindings,
     opts,
-    ownerSubjectIdForBindings,
     projectBindingForWire,
     queryRecordsAcrossBindings,
     rejectQuery,
@@ -8711,11 +8724,46 @@ function buildRsApp(opts: ServerOpts = {}) {
 
 // ─── Main ────────────────────────────────────────────────────────────────────
 
+function testStartupTimingEnabled(): boolean {
+  const testFile = process.argv[1] ?? "";
+  return (
+    process.env.NODE_TEST_CONTEXT !== undefined &&
+    process.env.PDPP_TEST_TIMING === "1" &&
+    /\.test\.[cm]?[jt]s$/.test(testFile)
+  );
+}
+
+function testStartupPhaseProfilingEnabled(timingEnabled = testStartupTimingEnabled()): boolean {
+  // PDPP_TEST_TIMING opts into diagnostics; the phase flag limits extra
+  // sampling to a selected shard.
+  return timingEnabled && process.env.PDPP_TEST_STARTUP_PHASES === "1";
+}
+
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
 export async function startServer(
   opts: ServerOpts = {},
   dependencies: { connectorRegistry?: ConnectorRegistryDependencies } = {}
 ) {
+  let testTiming: ReturnType<typeof currentTestTimingContext>;
+  try {
+    testTiming = currentTestTimingContext();
+  } catch {
+    // Diagnostic context must not change server startup behavior.
+    testTiming = undefined;
+  }
+  const testBootStartedAt = testTiming ? Date.now() : undefined;
+  const startupProfileEnabled = testStartupPhaseProfilingEnabled(
+    testTiming !== undefined && testStartupTimingEnabled()
+  );
+  const startupTimingStartedAt = startupProfileEnabled ? performance.now() : 0;
+  let startupProfilePhaseStartedAt = startupTimingStartedAt;
+  const startupProfilePhases: Record<string, number> = {};
+  const markStartupProfilePhase = (name: string): void => {
+    if (!startupProfileEnabled) return;
+    const now = performance.now();
+    startupProfilePhases[name] = Number((now - startupProfilePhaseStartedAt).toFixed(3));
+    startupProfilePhaseStartedAt = now;
+  };
   const introspectionCredentials = resolveIntrospectionCredentials(opts);
   const logger = opts.logger ?? buildLogger({ quiet: !!opts.quiet });
   const requestedAsPort = opts.asPort ?? AS_PORT;
@@ -8762,6 +8810,7 @@ export async function startServer(
   // on shutdown. See openspec/changes/exclude-persistent-sqlite-from-postgres-boot
   // and design-notes/postgres-runtime-boundary-sqlite-classification-2026-05-28.md.
   const sqliteInitPath = storageBackend.backend === "postgres" ? ":memory:" : opts.dbPath || DB_PATH;
+  markStartupProfilePhase(STARTUP_PROFILE_PHASE.configAndLogger);
   await initDb(sqliteInitPath, {
     ...(opts.sqliteBusyTimeoutMs === null ? {} : { busyTimeoutMs: opts.sqliteBusyTimeoutMs }),
     onSchemaRetry: ({ attempt, delay, err }: { attempt: number; delay: number; err: unknown }) => {
@@ -8777,15 +8826,28 @@ export async function startServer(
   // which only reports `postgres` once `initPostgresStorage` has run; seeding
   // before this point would persist pre-registered clients to SQLite even in
   // Postgres mode.
+  const testOnlyExpectedPostgresSchemaVersion =
+    storageBackend.backend === "postgres" &&
+    process.env.PDPP_TEST_POSTGRES_URL &&
+    process.env.PDPP_TEST_POSTGRES_TEMPLATE_IDENTITY &&
+    process.env.PDPP_TEST_POSTGRES_PREBOOTSTRAPPED_SCHEMA_VERSION
+      ? process.env.PDPP_TEST_POSTGRES_PREBOOTSTRAPPED_SCHEMA_VERSION
+      : undefined;
+  let postgresBootstrapSkipped = false;
   await initPostgresStorage(storageBackend as unknown as Parameters<typeof initPostgresStorage>[0], {
     ...(opts.postgresBootstrapLockTimeoutMs === undefined
       ? {}
       : { bootstrapLockTimeoutMs: opts.postgresBootstrapLockTimeoutMs }),
+    ...(testOnlyExpectedPostgresSchemaVersion === undefined
+      ? {}
+      : { testOnlyExpectedSchemaVersion: testOnlyExpectedPostgresSchemaVersion }),
+    onBootstrapComplete: (skipped) => { postgresBootstrapSkipped = skipped; },
     ...(opts.testOnlyAlreadyAdmittedPostgresChildAttachment === undefined
       ? {}
       : { testOnlyAlreadyAdmittedChildAttachment: opts.testOnlyAlreadyAdmittedPostgresChildAttachment }),
     log: (msg: string) => logger.info(msg),
   });
+  markStartupProfilePhase(STARTUP_PROFILE_PHASE.storageOpenAndBootstrap);
   const uninstallRecoveryStore = createConnectorInstallStore();
   const uninstallDataDir = connectorLifecycleDataDir();
   await reconcileConnectorUninstalls(uninstallDataDir, uninstallRecoveryStore, removeConnectorActivation);
@@ -8866,6 +8928,7 @@ export async function startServer(
     },
   });
   logger.info("database initialized");
+  markStartupProfilePhase(STARTUP_PROFILE_PHASE.databaseSeedingAndOwnerAuth);
 
   const runtimeDataDir = process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data");
   await applyCredentialKeyLostRecoveryState({
@@ -8958,6 +9021,7 @@ export async function startServer(
   const sweepManualUploadStaging = () =>
     cleanExpiredManualUploadStaging(importBaseDir, createRequestManualUploadArtifactStore());
   await sweepManualUploadStaging();
+  markStartupProfilePhase(STARTUP_PROFILE_PHASE.recoveryAndReconciliation);
 
   (configureNativeManifest as (m: ConnectorManifest | null) => void)(nativeConfig?.nativeManifest || null);
 
@@ -9044,19 +9108,6 @@ export async function startServer(
     null;
   let asPublicUrl = configuredAsPublicUrl || configuredAsIssuer;
   const configuredRsPublicUrl = referenceTopology.rsPublicUrl || null;
-  // Internal RS base for the hosted-MCP adapter's own child-grant self-calls
-  // (F1: avoid hairpinning PATCH self-calls through the public edge that 405s
-  // PATCH). Only honor an EXPLICITLY configured internal base — `opts.rsInternalUrl`
-  // or the operator's `PDPP_RS_URL` — because that is the only value known to
-  // point at the live RS. The bare `DEFAULT_RS_INTERNAL_URL` (127.0.0.1:7663) is
-  // deliberately NOT used as an implicit internal base: in ephemeral-port
-  // harnesses (rsPort:0) and any deployment where the default does not match the
-  // realized listener it would misroute self-calls. When no explicit internal
-  // base is configured the adapter falls back to the advertised public resource,
-  // preserving current behavior.
-  // Spec: openspec/changes/route-hosted-mcp-adapter-self-calls-internally/
-  const explicitRsInternalUrl =
-    opts.rsInternalUrl ?? (ignoreAmbientPublicUrls ? null : process.env.PDPP_RS_URL?.trim() || null);
   const trustedMetadataHosts = opts.trustedMetadataHosts ?? process.env.PDPP_TRUSTED_HOSTS ?? null;
   // A loopback explicit public URL whose port disagrees with the port this
   // listener actually bound to is exactly how the RS/AS's own
@@ -9232,6 +9283,9 @@ export async function startServer(
       registerNonce: (args) => runTargetRegistry.registerNonce(args),
     },
   });
+  // Runs queued by a previous process must not start in this one: no generation a
+  // dead process admitted work under may match once this process promotes or dispatches.
+  await invalidateAdmittedWorkAtBoot(getDefaultSchedulerStore());
   await controller.reconcileBrowserSurfaceLeasesAfterBoot();
   await reconcileUnrestoredPresentationScreens({
     browserSurfaceAllocator: (browserSurfaceControllerOptions as Record<string, unknown>)
@@ -9484,6 +9538,7 @@ export async function startServer(
     opts.providerAuthExchanger ?? buildGenericProviderAuthExchanger(createRequestConnectorInstanceCredentialStore);
 
   const recoveryAuthBridge: { current: ReturnType<typeof createOwnerAuthPlaceholder> | null } = { current: null };
+  markStartupProfilePhase(STARTUP_PROFILE_PHASE.serviceAndRegistrySetup);
   const asApp = buildAsApp({
     onOwnerAuthReady: (auth: ReturnType<typeof createOwnerAuthPlaceholder>) => { recoveryAuthBridge.current = auth; },
     acceptedCollectorProtocolVersions: opts.acceptedCollectorProtocolVersions,
@@ -9564,6 +9619,7 @@ export async function startServer(
     runTargetRegistry,
     staticSecretAutoResume: opts.staticSecretAutoResume,
   } as unknown as ServerOpts);
+  markStartupProfilePhase(STARTUP_PROFILE_PHASE.asRouteRegistration);
 
   // The normalized contract always supplies a bind host. The loopback default
   // keeps the server off the LAN/public internet unless an operator opts in.
@@ -9571,6 +9627,7 @@ export async function startServer(
   const bindHost = reachabilityContract.bindHost;
 
   const asServer = await asApp.listen(requestedAsPort, bindHost);
+  markStartupProfilePhase(STARTUP_PROFILE_PHASE.asListenerBind);
   if (typeof (asApp as unknown as Record<string, unknown>).__pdppStreamingUpgradeHandler === "function") {
     asServer.on("upgrade", (req, socket, head) => {
       const handled = (
@@ -9634,6 +9691,7 @@ export async function startServer(
       }
     })
     .catch(() => logger.warn("reachability restart reconcile failed"));
+  markStartupProfilePhase(STARTUP_PROFILE_PHASE.reachabilitySetup);
   const rsApp = buildRsApp({
     recoveryOwnerAuth: recoveryAuthBridge.current,
     connectorInstallService,
@@ -9678,11 +9736,6 @@ export async function startServer(
     reachabilityContract,
     resolveIntrospectionIssuer: () => configuredAsIssuer || asPublicUrl,
     resolveTrustedResourceBase: resolveRuntimeTrustedResourceBase,
-    // Explicitly-configured internal RS base for the hosted-MCP adapter's
-    // child-grant self-calls (null when only the bare default would apply, so
-    // the adapter falls back to the public resource). See explicitRsInternalUrl.
-    // Spec: openspec/changes/route-hosted-mcp-adapter-self-calls-internally/
-    rsInternalUrl: explicitRsInternalUrl,
     rsIntrospectionCredentials: introspectionCredentials,
     rsIntrospectionEndpoint: opts.rsIntrospectionEndpoint ?? `http://${selfCallUrlHost}:${asPort}/introspect`,
     rsPublicUrl: configuredRsPublicUrl,
@@ -9695,7 +9748,9 @@ export async function startServer(
     sourceDeclarationUri: opts.sourceDeclarationUri,
     trustedMetadataHosts,
   } as unknown as ServerOpts);
+  markStartupProfilePhase(STARTUP_PROFILE_PHASE.rsRouteRegistration);
   const rsServer = await rsApp.listen(requestedRsPort, bindHost);
+  markStartupProfilePhase(STARTUP_PROFILE_PHASE.rsListenerBind);
   const rsPort = (rsServer.address() as import("net").AddressInfo).port;
   // Controller-managed runs are server-side work. Even in composed mode, they
   // should post ingest/state traffic directly to the local RS listener rather
@@ -9715,6 +9770,15 @@ export async function startServer(
   const postgresSemanticHnswMaintenanceDone =
     storageBackend.backend === "postgres"
       ? (opts.postgresSemanticHnswMaintenanceImpl ?? schedulePostgresSemanticHnswMaintenance)({
+          log: (message) => logger.info(message),
+        })
+      : Promise.resolve();
+
+  // The run_history read indexes are built CONCURRENTLY after listen, never
+  // in schema setup, so a large existing history never blocks writes or start-up.
+  const postgresRunHistoryIndexMaintenanceDone =
+    storageBackend.backend === "postgres"
+      ? (opts.postgresRunHistoryIndexMaintenanceImpl ?? schedulePostgresRunHistoryIndexMaintenance)({
           log: (message) => logger.info(message),
         })
       : Promise.resolve();
@@ -10101,6 +10165,37 @@ export async function startServer(
           }
         }
       })();
+  markStartupProfilePhase(STARTUP_PROFILE_PHASE.postListenerStartup);
+  const startupTotalMs = startupProfileEnabled
+    ? Number((performance.now() - startupTimingStartedAt).toFixed(3))
+    : 0;
+  if (testTiming && testBootStartedAt !== undefined) {
+    try {
+      const event = {
+        file: testTiming.file,
+        ms: Date.now() - testBootStartedAt,
+        bootstrapSkipped: postgresBootstrapSkipped,
+        runId: testTiming.runId,
+      };
+      writeTestTimingLine(`PDPP_TEST_SERVER_BOOT ${JSON.stringify(event)}\n`);
+    } catch {
+      // Diagnostic output must not change server startup behavior.
+    }
+  }
+  if (startupProfileEnabled) {
+    try {
+      const event = {
+        file: process.argv[1] ? path.relative(process.cwd(), process.argv[1]) : null,
+        phases: startupProfilePhases,
+        ports: { as: asPort, rs: rsPort },
+        profile: startupTestProfileName(process.env.PDPP_TEST_PROFILE),
+        totalMs: startupTotalMs,
+      };
+      process.stdout.write(`PDPP_TEST_STARTUP_PHASES ${JSON.stringify(event)}\n`);
+    } catch {
+      // Diagnostic output must not change server startup behavior.
+    }
+  }
   return {
     abortStartupBackfill: (reason: unknown) => startupBackfillAbortController.abort(reason),
     asPort,
@@ -10117,6 +10212,7 @@ export async function startServer(
     controller,
     logger,
     manifestReconciliationDone,
+    postgresRunHistoryIndexMaintenanceDone,
     postgresSemanticHnswMaintenanceDone,
     rsPort,
     rsServer,
@@ -10449,7 +10545,7 @@ function logScheduleRefreshSkip(
   );
 }
 
-function createReferenceSchedulerManager({
+export function createReferenceSchedulerManager({
   connectionScopedRunEnvResolver = buildConnectionScopedRunEnvResolver(DB_PATH),
   controller,
   connectorEnvironmentPolicy,
@@ -10619,7 +10715,9 @@ function createReferenceSchedulerManager({
     if (stopped) {
       return;
     }
-    scheduler?.stop();
+    // The new scheduler takes over the same schedules, so what the old one queued
+    // for a browser surface stays valid; only an explicit stop() invalidates it.
+    scheduler?.retire();
     scheduler = null;
     const connectors = await buildConnectors();
     if (stopped || connectors.length === 0) {
@@ -10640,6 +10738,7 @@ function createReferenceSchedulerManager({
             return null;
           }
           const handle = await controller.runNow(connectorId, {
+            ...(opts.scheduleGeneration === undefined ? {} : { scheduleGeneration: opts.scheduleGeneration }),
             connectorInstanceId: opts.connectorInstanceId,
             ownerSubjectId: opts.ownerSubjectId,
             ownerToken: opts.ownerToken,
@@ -10649,6 +10748,7 @@ function createReferenceSchedulerManager({
             triggerKind: opts.triggerKind,
           } as import("../runtime/controller.ts").RunNowOptions);
           const surfaceUnavailableStatuses = new Set([
+            "not_started",
             "run_browser_surface_queued",
             "browser_surface_probe_failed",
             "browser_surface_lost",
@@ -10657,6 +10757,8 @@ function createReferenceSchedulerManager({
           if (handle.status && surfaceUnavailableStatuses.has(handle.status)) {
             return handle as unknown as Awaited<ReturnType<RunManagedFn>>;
           }
+          // From here the run exists: whatever ends it is the outcome of an attempt.
+          opts.onStarted?.();
           const terminalStatus = await controller.awaitRun(handle.run_id);
           const terminalEvent = await getRunTerminalEvent(handle.run_id, opts.ownerSubjectId);
           const terminalData =
@@ -10703,8 +10805,14 @@ function createReferenceSchedulerManager({
           } as unknown as Awaited<ReturnType<RunManagedFn>>;
         }) as RunManagedFn)
       : null;
-    scheduler = createScheduler({
+    scheduler = createProductionScheduler({
       ...(controller?.blobUploadCredentialHooks ? { blobUploadCredentialHooks: controller.blobUploadCredentialHooks } : {}),
+      // Every direct (non-managed) scheduled launch starts the implementation
+      // installed at that moment, under the connector lifecycle lock.
+      admitLaunch: ({ connectorId, connectorInstanceId = connectorId }) =>
+        controller.admitLaunch(connectorId, { connectorInstanceId }),
+      // A refused run token is replaced before the retry; see `SchedulerOptions.refreshOwnerToken`.
+      refreshOwnerToken: (subjectId) => controller.issueRuntimeOwnerToken(subjectId),
       connectors,
       ...(connectorEnvironmentPolicy?.approvedBindings.length
         ? {
@@ -10919,51 +11027,16 @@ function createReferenceSchedulerManager({
       // §10-F: push escalation on transition into human-required state.
       // Fires ONCE per streak/flag (dedup lives in the scheduler runtime maps
       // announcedBlockedClass + notifiedNeedsHumanSkips). Errors are swallowed
-      // so a push delivery failure never crashes the scheduler loop.
-      // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
-      onHumanRequiredStateEscalation: async ({ connectorId, connectorInstanceId, reason }) => {
-        const { ownerSubjectId: instanceOwner, recipients } = await resolvePushRecipients({ connectorId, instanceId: connectorInstanceId ?? null, store: createRequestConnectorInstanceStore(), log: logger });
-        if (!recipients.length) return;
-        let connectorDisplayName = connectorId;
-        let connectionUrl = "/deployment";
-        // biome-ignore lint/suspicious/noEvolvingTypes: This runtime-untyped boundary requires staged type narrowing.
-        let renderedVerdict = null;
-        const routeId = connectorInstanceId || connectorId;
-        try {
-          const summary = instanceOwner ? await getConnectorSummaryForRoute(routeId, controller) : null;
-          if (summary) {
-            connectorDisplayName = summary.connector_display_name?.trim() || connectorId;
-            connectionUrl = `/sources/${encodeURIComponent(summary.connection_id || routeId)}`;
-            renderedVerdict = summary.rendered_verdict;
-          }
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          logger?.warn?.(
-            `[scheduler] verdict projection failed for escalation ${connectorId}/${routeId}; suppressing push: ${message}`
-          );
-        }
-        try {
-          await Promise.all(recipients.map((ownerSubjectId) => fanoutEscalationWebPush({
-            config: webPushConfig,
-            connectionUrl,
-            connectorDisplayName,
-            ownerSubjectId,
-            reason,
-            shared: !instanceOwner,
-            store: webPushSubscriptionStore,
-            ...(renderedVerdict === null
-              ? {}
-              : {
-                  renderedVerdict:
-                    renderedVerdict as unknown as import("../server/web-push-notifications.ts").EscalationRenderedVerdict,
-                }),
-            log: logger,
-          })));
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          logger?.warn?.(`[scheduler] §10-F escalation push failed for ${connectorId} (${reason}): ${message}`);
-        }
-      },
+      // so a push delivery failure never crashes the scheduler loop. The shared
+      // consumer re-checks `shouldDeliver` after its verdict projection, so an
+      // escalation from a stopped scheduler or a disabled schedule sends no push.
+      onHumanRequiredStateEscalation: createEscalationDelivery({
+        controller,
+        logger,
+        ownerSubjectId,
+        webPushConfig,
+        webPushSubscriptionStore,
+      }),
       // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
       onInteraction: async (...args: unknown[]) => {
         const interaction = args[0] as Record<string, unknown>;
@@ -11092,8 +11165,14 @@ function createReferenceSchedulerManager({
 
   function stop() {
     stopped = true;
-    scheduler?.stop();
+    const stopping = scheduler?.stop();
     scheduler = null;
+    void stopping?.then((result) => {
+      if (!result.invalidated) {
+        // Not durable: the store refuses these schedules until a later start lands it.
+        logger.error({ err: result.error }, "scheduler stop did not invalidate the work it had admitted");
+      }
+    });
   }
 
   return { cancelRun, cancelRunsForPerson, refresh, start: refresh, stop };

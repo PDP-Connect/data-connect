@@ -2636,21 +2636,17 @@
 			"existence": "discloses",
 			"readAuthority": "pending:S2"
 		},
-		"console action (console)/audit/day/load-more-reads.tsx#loadMoreReads": {
+		"console action (console)/activity/day/load-more-reads.tsx#loadMoreReads": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
-		"console action (console)/audit/load-earlier-activity.tsx#loadEarlierActivity": {
+		"console action (console)/activity/load-earlier-activity.tsx#loadEarlierActivity": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/connect/actions.ts#createCimdClientIdentityAction": {
 			"class": "person",
@@ -2669,26 +2665,20 @@
 		"console action (console)/connect/static-secret/[connectorId]/actions.ts#createStaticSecretConnectionAction": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/connect/static-secret/[connectorId]/actions.ts#replaceStaticSecretCredentialAction": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/connect/status/[connectionId]/page.tsx#retryAction": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/deployment/actions.ts#rebuildDatasetSummaryAction": {
 			"class": "person",
@@ -2735,26 +2725,20 @@
 		"console action (console)/device-exporters/actions.ts#createEnrollmentCodeAction": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/device-exporters/actions.ts#revokeDeviceExporterAction": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/device-exporters/actions.ts#revokeUnusedDeviceExportersAction": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/event-subscriptions/disable-action.ts#disableSubscriptionAction": {
 			"class": "person",
@@ -2766,91 +2750,85 @@
 		"console action (console)/explore/actions.ts#loadExploreBuckets": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
-		"console action (console)/grants/[grantId]/revoke-action.ts#revokeGrantAccessAction": {
+		"console action (console)/apps/[grantId]/revoke-action.ts#revokeGrantAccessAction": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
-		"console action (console)/grants/deny-pending-group-action.ts#denyPendingGroupAction": {
+		"console action (console)/apps/deny-pending-group-action.ts#denyPendingGroupAction": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
 			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
 		},
-		"console action (console)/grants/packages/[packageId]/revoke-action.ts#revokePackageAction": {
+		"console action (console)/apps/packages/[packageId]/revoke-action.ts#revokePackageAction": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
 			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
 		},
-		"console action (console)/grants/page.tsx#denyPracticeAction": {
+		"console action (console)/apps/page.tsx#denyPracticeAction": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
-		"console action (console)/grants/pending-actions.ts#approveReviewedPendingApprovalAction": {
+		"console action (console)/apps/pending-actions.ts#approveReviewedPendingApprovalAction": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
 			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
 		},
-		"console action (console)/grants/pending-actions.ts#denyPendingApprovalAction": {
+		"console action (console)/apps/pending-actions.ts#denyPendingApprovalAction": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
 			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
 		},
-		"console action (console)/grants/remove-app-action.ts#removeAppAction": {
+		"console action (console)/apps/remove-app-action.ts#removeAppAction": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
 			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
 		},
-		"console action (console)/grants/request/actions.ts#approveGrantRequestAction": {
+		"console action (console)/apps/request/actions.ts#approveGrantRequestAction": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
 			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
 		},
-		"console action (console)/grants/request/actions.ts#denyGrantRequestAction": {
+		"console action (console)/apps/request/actions.ts#denyGrantRequestAction": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
 			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
 		},
-		"console action (console)/grants/request/actions.ts#registerGrantRequestClientAction": {
+		"console action (console)/apps/request/actions.ts#registerGrantRequestClientAction": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
 			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
 		},
-		"console action (console)/grants/request/actions.ts#saveGrantRequestDraftAction": {
+		"console action (console)/apps/request/actions.ts#saveGrantRequestDraftAction": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
 			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
 		},
-		"console action (console)/grants/request/actions.ts#stageGrantRequestAction": {
+		"console action (console)/apps/request/actions.ts#stageGrantRequestAction": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
@@ -2867,34 +2845,26 @@
 		"console action (console)/schedules/actions.ts#deleteScheduleAction": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/schedules/actions.ts#pauseScheduleAction": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/schedules/actions.ts#resumeScheduleAction": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/schedules/actions.ts#upsertScheduleAction": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/settings/desktop-pairing-actions.ts#createDesktopPairingAction": {
 			"class": "person",
@@ -2906,42 +2876,32 @@
 		"console action (console)/settings/desktop-settings-actions.ts#loadAppConfigAction": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/settings/desktop-settings-actions.ts#loadAutostartAction": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/settings/desktop-settings-actions.ts#saveAppConfigAction": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/settings/desktop-settings-actions.ts#saveAppConfigFieldAction": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/settings/desktop-settings-actions.ts#setAutostartAction": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/settings/owner-credential-actions.ts#revealOwnerCredentialAction": {
 			"class": "person",
@@ -3030,10 +2990,8 @@
 		"console action (console)/settings/quit-desktop-actions.ts#readRunningSyncs": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/settings/recovery-key-actions.ts#exportRecoveryKitAction": {
 			"class": "person",
@@ -3045,306 +3003,230 @@
 		"console action (console)/sources/[connector]/[stream]/today-preference-action.ts#saveTodayKindVisibility": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/sources/[connector]/actions.ts#deleteConnectionAction": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/sources/[connector]/actions.ts#deleteConnectorScheduleAction": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/sources/[connector]/actions.ts#pauseConnectionAction": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/sources/[connector]/actions.ts#pauseConnectorScheduleAction": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/sources/[connector]/actions.ts#purgeBrowserProfileAction": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/sources/[connector]/actions.ts#reactivateConnectionAction": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/sources/[connector]/actions.ts#removeConnectionInPlaceAction": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/sources/[connector]/actions.ts#renameConnectionAction": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/sources/[connector]/actions.ts#resetAndSyncConnectionAction": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/sources/[connector]/actions.ts#resumeConnectionAction": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/sources/[connector]/actions.ts#resumeConnectorScheduleAction": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/sources/[connector]/actions.ts#resumeSetupConnectionAction": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/sources/[connector]/actions.ts#revokeConnectionAction": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/sources/[connector]/actions.ts#runConnectorNowAction": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/sources/[connector]/actions.ts#saveConnectorScheduleAction": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/sources/[connector]/config-actions.ts#confirmConfigAction": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/sources/[connector]/config-actions.ts#proposeConfigAction": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/sources/[connector]/confirmation-actions.ts#acknowledgeConnectionLossAction": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/sources/[connector]/confirmation-actions.ts#confirmCoverageHorizonAction": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/sources/[connector]/install-connector-action.ts#installConnectorForSourceAction": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/sources/actions.ts#runConnectorNowAction": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/sources/add/connector-install-actions.ts#addConnectorLocalSourceAction": {
 			"class": "admin",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/sources/add/connector-install-actions.ts#installConnectorAction": {
 			"class": "admin",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/sources/add/connector-install-actions.ts#reloadConnectorLocalSourceAction": {
 			"class": "admin",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/sources/add/connector-install-actions.ts#removeConnectorLocalSourceAction": {
 			"class": "admin",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/sources/add/connector-install-actions.ts#selectConnectorLocalSourceAction": {
 			"class": "admin",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/sources/add/connector-install-actions.ts#uninstallConnectorAction": {
 			"class": "admin",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/sources/add/connector-install-actions.ts#updateConnectorAction": {
 			"class": "admin",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/sources/add/program-actions.ts#createProgramCommandAction": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/sources/add/program-actions.ts#readProgramProgressAction": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/sources/add/service-ready-actions.ts#serviceReadinessAction": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/syncs/[runId]/actions.ts#cancelRunAction": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/syncs/[runId]/actions.ts#submitRunInteractionAction": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/syncs/[runId]/stream/actions.ts#mintStreamSessionAction": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/syncs/[runId]/stream/actions.ts#reportStreamReachFailureAction": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/syncs/day/load-more-syncs.tsx#loadMoreSyncs": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action (console)/syncs/load-earlier-sync-days.tsx#loadEarlierSyncDays": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console action consent/actions.ts#acceptConsentChallenge": {
 			"class": "person",
@@ -3398,35 +3280,29 @@
 		"console page /": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
-		"console page /audit": {
+		"console page /activity": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
-		"console page /audit/:traceId": {
+		"console page /activity/:traceId": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
 			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
 		},
-		"console page /audit/day": {
+		"console page /activity/day": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
-		"console page /audit/technical": {
+		"console page /activity/technical": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
@@ -3440,53 +3316,41 @@
 			"code": "console_session_forward",
 			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
 		},
-		"console page /connect": {
+		"console page /connect-an-app": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console page /connect/browser-session/:connectorId": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console page /connect/browser-session/:connectorId/launch": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console page /connect/manual-upload/:connectorId": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console page /connect/provider-auth/:connectorId": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console page /connect/static-secret/:connectorId": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console page /connect/static-secret/:connectorId/status/:connectionId": {
 			"class": "public",
@@ -3497,18 +3361,14 @@
 		"console page /connect/status/:connectionId": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
-		"console page /connect/technical": {
+		"console page /connect-an-app/technical": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console page /consent": {
 			"class": "person",
@@ -3517,35 +3377,35 @@
 			"code": "console_session_forward",
 			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
 		},
-		"console page /deployment": {
+		"console page /server-checks": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
 			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
 		},
-		"console page /deployment/provider-apps": {
+		"console page /server-checks/sign-in-apps-for-data-sources": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
 			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
 		},
-		"console page /deployment/technical": {
+		"console page /server-checks/technical": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
 			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
 		},
-		"console page /deployment/tokens": {
+		"console page /server-checks/access-for-scripts-and-tools": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
 			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
 		},
-		"console page /deployment/tokens/technical": {
+		"console page /server-checks/access-for-scripts-and-tools/technical": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
@@ -3561,19 +3421,17 @@
 		"console page /device-exporters": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
-		"console page /event-subscriptions": {
+		"console page /webhooks": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
 			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
 		},
-		"console page /event-subscriptions/:subscriptionId": {
+		"console page /webhooks/:subscriptionId": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
@@ -3583,78 +3441,58 @@
 		"console page /explore": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
-		"console page /grants": {
+		"console page /apps": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
-		"console page /grants/:grantId": {
+		"console page /apps/:grantId": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
-		"console page /grants/:grantId/technical": {
+		"console page /apps/:grantId/technical": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
-		"console page /grants/approvals/:approvalId": {
+		"console page /apps/approvals/:approvalId": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
-		"console page /grants/bootstrap": {
-			"class": "public",
-			"evidence": "graph",
-			"result": "not_applicable",
-			"reason": "Its import graph names no call to a server listener (console-reach.ts): no person's data to reach."
-		},
-		"console page /grants/packages": {
+		"console page /apps/grant-packages": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
 			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
 		},
-		"console page /grants/packages/:packageId": {
+		"console page /apps/grant-packages/:packageId": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
-		"console page /grants/request": {
+		"console page /apps/request": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
 			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
 		},
-		"console page /grants/technical": {
+		"console page /apps/technical": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console page /notifications": {
 			"class": "person",
@@ -3673,10 +3511,8 @@
 		"console page /schedules": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console page /search": {
 			"class": "person",
@@ -3688,24 +3524,20 @@
 		"console page /settings": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
-		"console page /settings/developers": {
+		"console page /settings/for-developers": {
 			"class": "public",
 			"evidence": "graph",
 			"result": "not_applicable",
 			"reason": "Its import graph names no call to a server listener (console-reach.ts): no person's data to reach."
 		},
-		"console page /settings/packages": {
+		"console page /settings/data-source-updates": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console page /settings/remote-access": {
 			"class": "person",
@@ -3714,7 +3546,7 @@
 			"code": "console_session_forward",
 			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
 		},
-		"console page /settings/sign-in": {
+		"console page /settings/password-and-sign-in": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
@@ -3728,151 +3560,101 @@
 			"code": "console_session_forward",
 			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
 		},
-		"console page /sources": {
+		"console page /data-sources": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
-		"console page /sources/:connector": {
+		"console page /data-sources/:connector": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
-		"console page /sources/:connector/:stream": {
+		"console page /data-sources/:connector/:stream": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
-		"console page /sources/:connector/:stream/:recordKey": {
+		"console page /data-sources/:connector/:stream/:recordKey": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
-		"console page /sources/:connector/:stream/health": {
+		"console page /data-sources/:connector/:stream/health": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
-		"console page /sources/:connector/technical": {
+		"console page /data-sources/:connector/technical": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
-		"console page /sources/add": {
+		"console page /data-sources/add": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
-		"console page /sources/add/:connector": {
+		"console page /data-sources/add/:connector": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
-		"console page /sources/deployment": {
-			"class": "public",
-			"evidence": "graph",
-			"result": "not_applicable",
-			"reason": "Its import graph names no call to a server listener (console-reach.ts): no person's data to reach."
-		},
-		"console page /sources/schedules": {
-			"class": "public",
-			"evidence": "graph",
-			"result": "not_applicable",
-			"reason": "Its import graph names no call to a server listener (console-reach.ts): no person's data to reach."
-		},
-		"console page /sources/stream-playground": {
-			"class": "public",
-			"evidence": "graph",
-			"result": "not_applicable",
-			"reason": "Its import graph names no call to a server listener (console-reach.ts): no person's data to reach."
-		},
-		"console page /sources/technical/history": {
+		"console page /data-sources/technical/history": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console page /stream-playground": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
-		"console page /syncs": {
+		"console page /sync-history": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
-		"console page /syncs/:runId": {
+		"console page /sync-history/:runId": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
-		"console page /syncs/:runId/stream": {
+		"console page /sync-history/:runId/stream": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
-		"console page /syncs/:runId/technical": {
+		"console page /sync-history/:runId/technical": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
-		"console page /syncs/day": {
+		"console page /sync-history/day": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console route DELETE /api/chat/mcp": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console route DELETE /mcp": {
 			"class": "person",
@@ -3898,10 +3680,8 @@
 		"console route GET /api/chat/mcp": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console route GET /api/connect-outcome": {
 			"class": "person",
@@ -3913,10 +3693,8 @@
 		"console route GET /api/connect-read": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console route GET /api/connect-status": {
 			"class": "person",
@@ -3934,10 +3712,8 @@
 		"console route GET /api/reachability/*path": {
 			"class": "admin",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S3",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console route GET /api/reachability/console-proof": {
 			"class": "public",
@@ -3948,10 +3724,8 @@
 		"console route GET /connect/browser-session/:connectorId/launch/recover": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console route GET /consent/*path": {
 			"class": "person",
@@ -4057,18 +3831,14 @@
 		"console route POST /api/chat/mcp": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console route POST /api/reachability/*path": {
 			"class": "admin",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S3",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console route POST /api/stream-debug": {
 			"class": "public",
@@ -4079,18 +3849,14 @@
 		"console route POST /connect/browser-session/:connectorId/launch/start": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console route POST /connect/browser-session/:connectorId/start": {
 			"class": "person",
 			"evidence": "seam",
-			"result": "known_red",
-			"note": "Its import graph reaches getOwnerToken, and the console holds one owner bearer for the whole process: observed at the seam, B's console request is handed A's bearer and reads A's records.",
-			"slice": "S2",
-			"reads": "console owner-bearer cache (owner-token.ts cachedToken)"
+			"result": "green_guard",
+			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console route POST /connect/provider-auth/:connectorId/start": {
 			"class": "person",
@@ -4405,6 +4171,20 @@
 			"evidence": "read",
 			"result": "not_applicable",
 			"reason": "Database maintenance window; no person's data.",
+			"kind": "install_maintenance"
+		},
+		"job handle postgresRunHistoryIndexMaintenanceDone": {
+			"class": "public",
+			"evidence": "read",
+			"result": "not_applicable",
+			"reason": "Database maintenance over derived run-history indexes; no person's data.",
+			"kind": "install_maintenance"
+		},
+		"job interval server/routes/as-consent-ui-helpers.ts#pinBar": {
+			"class": "public",
+			"evidence": "read",
+			"result": "not_applicable",
+			"reason": "A timer in the approval page's own browser script, not a server job; it reads nothing.",
 			"kind": "install_maintenance"
 		}
 	}

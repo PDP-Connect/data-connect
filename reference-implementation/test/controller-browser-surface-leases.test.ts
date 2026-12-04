@@ -29,7 +29,8 @@ import {
   type ConnectorPathResolver,
   createController,
 } from "../runtime/controller.ts";
-import { type RuntimeRunConnectorOptions, type RuntimeRunConnectorResult, runConnector } from "../runtime/index.ts";
+import type { RuntimeRunConnectorOptions, RuntimeRunConnectorResult } from "../runtime/index.ts";
+import { runConnector } from "./helpers/run-bundled-connector.ts";
 import { createHostBrowserSurfaceAllocator } from "../runtime/host-browser-surface-allocator.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import type {
