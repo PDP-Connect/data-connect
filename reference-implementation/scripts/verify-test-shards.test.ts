@@ -82,7 +82,7 @@ test("aggregate verifies PostgreSQL file and skipped-file receipt metadata", () 
     profile: "postgres",
     selectionMode: "postgres-sensitive-only",
     files,
-    skippedBackendIndependent: expectedSelection.skippedBackendIndependent,
+    skippedBackendIndependent: [...expectedSelection.skippedBackendIndependent],
     consumedMappingIdentities: [],
   };
   const setup = { secondsByShard: [], requiredShardByFile: {} };
