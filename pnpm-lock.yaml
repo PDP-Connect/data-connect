@@ -865,6 +865,9 @@ importers:
 
   reference-implementation/vendor/cli:
     devDependencies:
+      '@pdpp/local-collector':
+        specifier: '*'
+        version: link:../../../packages/local-collector
       '@types/node':
         specifier: ^26.6.4
         version: 26.6.5

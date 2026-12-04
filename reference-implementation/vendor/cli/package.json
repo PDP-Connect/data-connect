@@ -42,6 +42,7 @@
     "cli"
   ],
   "devDependencies": {
+    "@pdpp/local-collector": "*",
     "@types/node": "^26.6.4"
   },
   "license": "Apache-2.0",
