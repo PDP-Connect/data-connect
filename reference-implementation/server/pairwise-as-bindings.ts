@@ -4,6 +4,7 @@
 import {
   buildPairwiseInstanceBindings,
   type PairwiseAsIdentityContextSlot,
+  readPairwiseAsInstanceAuthority,
   recordPairwiseAsInstanceAuthority,
 } from "./pairwise-as-context.ts";
 import {
@@ -83,6 +84,10 @@ export function createPairwiseBindingProducer(
   /**
    * Authority is derived from the instance store and the registered manifest, never from a grant. A grant only
    * names the declaration version it was issued under, and only when its source is still this instance's.
+   *
+   * An authority already recorded for that exact version is kept, not rewritten: it may carry accepted legacy
+   * source aliases this code does not know, and recording the same version again with none would conflict with
+   * them. It is only checked to name the source the instance declares; a different source is a conflict.
    */
   async function recordAuthority(
     instance: PairwiseBindingInstance,
@@ -92,9 +97,21 @@ export function createPairwiseBindingProducer(
     if (!declared) {
       return;
     }
+    const declarationVersion = grant?.sourceId === declared.sourceId ? grant.version : declared.declarationVersion;
+    const retained = await readPairwiseAsInstanceAuthority(
+      instance.connectorInstanceId,
+      instance.ownerSubjectId,
+      declarationVersion
+    );
+    if (retained) {
+      if (retained.canonicalSourceId !== declared.sourceId) {
+        throw new PairwiseIdentityContextError("Retained instance source authority conflicts with accepted declaration");
+      }
+      return;
+    }
     await recordPairwiseAsInstanceAuthority({
       canonicalSourceId: declared.sourceId,
-      declarationVersion: grant?.sourceId === declared.sourceId ? grant.version : declared.declarationVersion,
+      declarationVersion,
       internalInstanceId: instance.connectorInstanceId,
       subjectId: instance.ownerSubjectId,
     });
