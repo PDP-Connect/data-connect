@@ -82,7 +82,7 @@ export async function startHostReachability(input: ReachabilityHostInput): Promi
       dataDir: input.dataDir,
       owner: input.owner,
       passwordConfigured: input.passwordConfigured,
-      recoveryRetry: input.recoveryRetry,
+      ...(input.recoveryRetry !== undefined ? { recoveryRetry: input.recoveryRetry } : {}),
     });
   }
   return input.profile === "server" ? startServerReachability(input) : undefined;
@@ -135,7 +135,7 @@ export async function startServerReachability(input: ReachabilityHostInput): Pro
       // A route change never rebinds this server's own listener, so there is no
       // connection of the owner's for it to cut off.
       recoverAtBoot: true,
-      recoveryRetry: input.recoveryRetry,
+      ...(input.recoveryRetry !== undefined ? { recoveryRetry: input.recoveryRetry } : {}),
       acknowledgeDisconnect: async () => undefined,
       prepare: async () => requireUsableSocketHome(home),
       query: {

@@ -137,7 +137,7 @@ export async function startDesktopReachability(input: {
       requirements: { reach: "this-device", transport: "any", payloadAccess: "allow-provider", address: "any", setup: "allow", protocols: [] },
       target: "",
     },
-    recoveryRetry: input.recoveryRetry,
+    ...(input.recoveryRetry !== undefined ? { recoveryRetry: input.recoveryRetry } : {}),
     prepare: async () => {
       requireUsableSocketHome(home);
       if (!await passwordReady()) throw new ReachabilityError("owner_password_required");
