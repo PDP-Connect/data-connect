@@ -33,25 +33,26 @@ async function assertDatabaseDropped(targetDatabaseName) {
   }
 }
 
-async function databaseShape(connectionString) {
+async function databaseShape(connectionString, pools) {
   const pool = new Pool({ connectionString });
-  try {
-    const database = await pool.query(
-      `SELECT pg_encoding_to_char(encoding) AS encoding, datcollate, datctype
-         FROM pg_database
-        WHERE datname = current_database()`
-    );
-    const extensions = await pool.query("SELECT extname, extversion FROM pg_extension ORDER BY extname");
-    const migrations = await pool.query("SELECT migration_id FROM storage_migration_ledger ORDER BY migration_id");
-    return {
-      collation: database.rows[0],
-      extensions: extensions.rows,
-      migrations: migrations.rows.map((row) => row.migration_id),
-      schemaVersion: await computePostgresSchemaCatalogDigest(connectionString),
-    };
-  } finally {
-    await pool.end();
-  }
+  pools.push(pool);
+  const database = await pool.query(
+    `SELECT pg_encoding_to_char(encoding) AS encoding, datcollate, datctype
+       FROM pg_database
+      WHERE datname = current_database()`
+  );
+  const extensions = await pool.query("SELECT extname, extversion FROM pg_extension ORDER BY extname");
+  const migrations = await pool.query("SELECT migration_id FROM storage_migration_ledger ORDER BY migration_id");
+  return {
+    collation: database.rows[0],
+    extensions: extensions.rows,
+    migrations: migrations.rows.map((row) => row.migration_id),
+    schemaVersion: await computePostgresSchemaCatalogDigest(connectionString),
+  };
+}
+
+async function closePools(pools) {
+  await Promise.all(pools.map((pool) => pool.end()));
 }
 
 function databaseName(suffix) {
@@ -67,39 +68,45 @@ if (POSTGRES_URL) {
     const secondClone = databaseName("clone_isolation_b");
 
     try {
+      const coldPools = [];
       const coldShape = await withTemporaryPostgresDatabase(
-        { connectionString: POSTGRES_URL, databaseName: coldDatabase, templateName: null },
+        {
+          closeConnections: async () => {
+            await closePostgresStorage();
+            await closePools(coldPools);
+          },
+          connectionString: POSTGRES_URL,
+          databaseName: coldDatabase,
+          templateName: null,
+        },
         async (connectionString) => {
           await initPostgresStorage({ backend: "postgres", databaseUrl: connectionString });
-          try {
-            return await databaseShape(connectionString);
-          } finally {
-            await closePostgresStorage();
-          }
+          return databaseShape(connectionString, coldPools);
         }
       );
       let firstCloneShape;
+      const firstClonePools = [];
       await withTemporaryPostgresDatabase(
         {
+          closeConnections: () => closePools(firstClonePools),
           connectionString: POSTGRES_URL,
           databaseName: firstClone,
           templateName,
           templateIdentity: identityDigest,
         },
         async (connectionString) => {
-          firstCloneShape = await databaseShape(connectionString);
+          firstCloneShape = await databaseShape(connectionString, firstClonePools);
           const pool = new Pool({ connectionString });
-          try {
-            await pool.query("CREATE TABLE clone_isolation_probe (value text NOT NULL)");
-            await pool.query("INSERT INTO clone_isolation_probe VALUES ('first clone only')");
-          } finally {
-            await pool.end();
-          }
+          firstClonePools.push(pool);
+          await pool.query("CREATE TABLE clone_isolation_probe (value text NOT NULL)");
+          await pool.query("INSERT INTO clone_isolation_probe VALUES ('first clone only')");
         }
       );
       let secondCloneProbe;
+      const secondClonePools = [];
       await withTemporaryPostgresDatabase(
         {
+          closeConnections: () => closePools(secondClonePools),
           connectionString: POSTGRES_URL,
           databaseName: secondClone,
           templateName,
@@ -107,12 +114,9 @@ if (POSTGRES_URL) {
         },
         async (connectionString) => {
           const pool = new Pool({ connectionString });
-          try {
-            const { rows } = await pool.query("SELECT to_regclass('public.clone_isolation_probe') AS relation");
-            secondCloneProbe = rows[0]?.relation;
-          } finally {
-            await pool.end();
-          }
+          secondClonePools.push(pool);
+          const { rows } = await pool.query("SELECT to_regclass('public.clone_isolation_probe') AS relation");
+          secondCloneProbe = rows[0]?.relation;
         }
       );
 
