@@ -121,6 +121,8 @@ export interface RunExecutorDeps {
   markNeedsHuman: NeedsHumanHandler;
   maxRunWallClockMs: number;
   onInteraction: InteractionHandler;
+  /** Test-only completion signal for the durable local-only phase event. */
+  onLocalOnlyPhaseLatchedForTest?: () => void;
   onRunComplete: RunCompleteHandler;
   persistLastRunTime: (connectorId: string, connectorInstanceId: string, lastRunTimeMs: number) => void;
   recordAndNotify: (record: RunRecord) => RunRecord;
@@ -1075,8 +1077,16 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     connectorInstanceId: string,
     runId: string,
     traceContext: SpineTraceContext,
-    startedAt: string
+    startedAt: string,
+    onAttemptSettled?: () => void
   ): void {
+    const notifyAttemptSettled = () => {
+      try {
+        onAttemptSettled?.();
+      } catch {
+        // The test observer must not affect the run's outcome.
+      }
+    };
     emitSpineEvent({
       actor_id: connectorId,
       actor_type: "runtime",
@@ -1094,14 +1104,18 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       source_id: connectorId,
       source_kind: "connector",
       trace_id: traceContext.trace_id,
-    }).catch((err: unknown) => {
-      const message = err instanceof Error ? err.message : String(err);
-      console.error(`[scheduler] failed to emit local_only_phase_started spine event for ${connectorId}: ${message}`);
-      createRunLogger(baseLogger, { connectorId, connectorInstanceId, runId }).error(
-        `failed to emit local_only_phase_started spine event: ${message}`,
-        { phase: "local_only_phase_started" }
-      );
-    });
+    }).then(
+      notifyAttemptSettled,
+      (err: unknown) => {
+        const message = err instanceof Error ? err.message : String(err);
+        console.error(`[scheduler] failed to emit local_only_phase_started spine event for ${connectorId}: ${message}`);
+        createRunLogger(baseLogger, { connectorId, connectorInstanceId, runId }).error(
+          `failed to emit local_only_phase_started spine event: ${message}`,
+          { phase: "local_only_phase_started" }
+        );
+        notifyAttemptSettled();
+      }
+    );
   }
 
   // Per-attempt blob upload credential for runs this scheduler launches through
@@ -1186,7 +1200,14 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       onProgress: (msg) => {
         const suppressedWallClock = watchdog.markProgress(extractPhaseBoundary(msg));
         if (suppressedWallClock) {
-          emitLocalOnlyPhaseLatchedEvent(connectorId, connectorInstanceId, runId, traceContext, startedAt);
+          emitLocalOnlyPhaseLatchedEvent(
+            connectorId,
+            connectorInstanceId,
+            runId,
+            traceContext,
+            startedAt,
+            deps.onLocalOnlyPhaseLatchedForTest
+          );
         }
         originalOnProgress(msg);
         if (suppressedWallClock) {
