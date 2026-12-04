@@ -1,7 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict"
+import { spawnSync } from "node:child_process"
 import { EventEmitter } from "node:events"
+import { readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import test from "node:test"
 import { observeChild, smokeEnv, stopSmokeChild, waitForHealth } from "./reference-stack-smoke.mjs"
@@ -12,7 +14,14 @@ function child(props = {}) {
 }
 
 test("smoke owns SQLite, loopback and the launcher lifeline", () => {
-  const ambient = { PDPP_DATABASE_URL: "bogus", DATABASE_URL: "bogus", PDPP_STORAGE_BACKEND: "postgres" }
+  const ambient = {
+    DATABASE_URL: "bogus",
+    PDPP_DATABASE_URL: "bogus",
+    PDPP_STORAGE_BACKEND: "postgres",
+    PDPP_REFERENCE_OPERATIONAL_DEFAULTS: "1",
+    PDPP_SEMANTIC_EMBEDDING_BACKEND: "local",
+    PDPP_LOCAL_TRANSFORMER_SUPERVISOR_RESTART_CONTRACT: "1",
+  }
   const env = smokeEnv(ambient, "scratch", 5001, 5002)
   assert.equal(env.PDPP_STORAGE_BACKEND, "sqlite")
   assert.equal(env.PDPP_DB_PATH, join("scratch", "pdpp.sqlite"))
@@ -20,7 +29,40 @@ test("smoke owns SQLite, loopback and the launcher lifeline", () => {
   assert.equal(env.PDPP_PARENT_LIFELINE, "stdin")
   assert.equal(Object.hasOwn(env, "PDPP_DATABASE_URL"), false)
   assert.equal(Object.hasOwn(env, "DATABASE_URL"), false)
+  assert.equal(Object.hasOwn(env, "PDPP_REFERENCE_OPERATIONAL_DEFAULTS"), false)
+  assert.equal(Object.hasOwn(env, "PDPP_SEMANTIC_EMBEDDING_BACKEND"), false)
+  assert.equal(Object.hasOwn(env, "PDPP_LOCAL_TRANSFORMER_SUPERVISOR_RESTART_CONTRACT"), false)
   assert.equal(ambient.DATABASE_URL, "bogus")
+})
+
+test("production launcher fixture keeps the semantic backend on its desktop default", () => {
+  const launcherSource = readFileSync(new URL("./ensure-reference-stack.js", import.meta.url), "utf8")
+  assert.match(launcherSource, /const serverEnv = \{\s*\.\.\.process\.env,[\s\S]*?NODE_ENV: "production"/)
+
+  const smokeEnvironment = smokeEnv({
+    NODE_ENV: "development",
+    PDPP_REFERENCE_OPERATIONAL_DEFAULTS: "1",
+    PDPP_SEMANTIC_EMBEDDING_BACKEND: "local",
+    PDPP_LOCAL_TRANSFORMER_SUPERVISOR_RESTART_CONTRACT: "1",
+  }, "scratch", 5001, 5002)
+  const fixture = `
+    const serverEnv = { ...process.env, NODE_ENV: "production" };
+    const keys = [
+      "PDPP_REFERENCE_OPERATIONAL_DEFAULTS",
+      "PDPP_SEMANTIC_EMBEDDING_BACKEND",
+      "PDPP_LOCAL_TRANSFORMER_SUPERVISOR_RESTART_CONTRACT",
+    ];
+    process.stdout.write(JSON.stringify({
+      nodeEnv: serverEnv.NODE_ENV,
+      semanticOverrides: keys.filter(key => Object.hasOwn(serverEnv, key)),
+    }));
+  `
+  const launched = spawnSync(process.execPath, ["-e", fixture], {
+    encoding: "utf8",
+    env: smokeEnvironment,
+  })
+  assert.equal(launched.status, 0, launched.stderr)
+  assert.deepEqual(JSON.parse(launched.stdout), { nodeEnv: "production", semanticOverrides: [] })
 })
 
 test("relative sidecars resolve from the caller before the staged child cwd", () => {

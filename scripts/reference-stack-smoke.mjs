@@ -29,7 +29,14 @@ function freePort() {
 }
 
 export function smokeEnv(env, dataDir, asPort, rsPort) {
-  const { DATABASE_URL: _databaseUrl, PDPP_DATABASE_URL: _pdppDatabaseUrl, ...clean } = env
+  const {
+    DATABASE_URL: _databaseUrl,
+    PDPP_DATABASE_URL: _pdppDatabaseUrl,
+    PDPP_REFERENCE_OPERATIONAL_DEFAULTS: _referenceOperationalDefaults,
+    PDPP_SEMANTIC_EMBEDDING_BACKEND: _semanticEmbeddingBackend,
+    PDPP_LOCAL_TRANSFORMER_SUPERVISOR_RESTART_CONTRACT: _restartContract,
+    ...clean
+  } = env
   return {
     ...clean,
     AS_PORT: String(asPort),
@@ -40,7 +47,6 @@ export function smokeEnv(env, dataDir, asPort, rsPort) {
     PDPP_BIND_HOST: "127.0.0.1",
     PDPP_PARENT_LIFELINE: "stdin",
     PDPP_EMBEDDING_DOWNLOAD_ALLOWED: "0",
-    PDPP_REFERENCE_OPERATIONAL_DEFAULTS: "1",
     PATCHRIGHT_SKIP_BROWSER_DOWNLOAD: "1",
     PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1",
   }
