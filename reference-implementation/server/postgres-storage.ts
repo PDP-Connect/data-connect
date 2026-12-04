@@ -52,6 +52,11 @@ import {
 } from "./postgres-test-database-guard.ts";
 import { RECORD_REJECTION_GENERATION, recordRejectionReplayKey } from "./record-rejection-replay-key.ts";
 import { PRE_UPGRADE_SCHEDULE_GENERATION, QUEUED_LEASE_STATUSES_SQL } from "./schedule-generation.ts";
+import {
+  computePostgresBootstrapSchemaFingerprint,
+  readPostgresBootstrapSchemaState as readPostgresBootstrapSchemaStateFromCatalog,
+  type PostgresCatalogQueryable,
+} from "./postgres-bootstrap-fingerprint.ts";
 import { bumpStorageGeneration, currentStorageGeneration, isCurrentStorageGeneration } from "./storage-generation.ts";
 
 const VALID_BACKENDS = new Set(["sqlite", "postgres"]);
@@ -466,6 +471,19 @@ export const SPINE_HOME_READ_INDEXES = [
 ] as const satisfies readonly ReadPathIndex[];
 
 const READ_PATH_INDEXES: readonly ReadPathIndex[] = [...RUN_HISTORY_INSTANCE_INDEXES, ...SPINE_HOME_READ_INDEXES];
+const POSTGRES_BOOTSTRAP_FINGERPRINT_OPTIONS = {
+  ignoredIndexNames: [...READ_PATH_INDEXES.map((index) => index.name), SEMANTIC_HNSW_INDEX_NAME],
+  ignoredIndexLikePatterns: [`${SEMANTIC_HOT_HNSW_INDEX_PREFIX}%`],
+};
+
+/** Fingerprint the schema bootstrap owns, excluding indexes built by later maintenance jobs. */
+export async function computePostgresBootstrapSchemaVersion(queryable: PostgresCatalogQueryable): Promise<string> {
+  return computePostgresBootstrapSchemaFingerprint(queryable, POSTGRES_BOOTSTRAP_FINGERPRINT_OPTIONS);
+}
+
+async function readPostgresBootstrapSchemaState(queryable: PostgresCatalogQueryable) {
+  return readPostgresBootstrapSchemaStateFromCatalog(queryable, POSTGRES_BOOTSTRAP_FINGERPRINT_OPTIONS);
+}
 
 const POSTGRES_SEMANTIC_HNSW_BUILD_TIMEOUT_ENV = "PDPP_PG_SEMANTIC_HNSW_BUILD_TIMEOUT_MS";
 const POSTGRES_SEMANTIC_HNSW_BUILD_DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
@@ -1755,12 +1773,12 @@ export async function initPostgresStorage(
     },
     bootstrapLockTimeoutMs,
     testOnlyAlreadyAdmittedChildAttachment,
-    testOnlySkipSchemaBootstrapForTemplateClone = false,
+    testOnlyExpectedSchemaVersion,
   }: {
     log?: StorageLog;
     bootstrapLockTimeoutMs?: number;
     testOnlyAlreadyAdmittedChildAttachment?: string;
-    testOnlySkipSchemaBootstrapForTemplateClone?: boolean;
+    testOnlyExpectedSchemaVersion?: string;
   } = {}
 ) {
   if (config?.backend !== "postgres") {
@@ -1785,18 +1803,21 @@ export async function initPostgresStorage(
     }
   }
 
-  if (testOnlySkipSchemaBootstrapForTemplateClone) {
-    // This can only be enabled by startServer for the current runner-created
-    // template clone. The runner verifies the template identity before clone;
-    // requiring the exact database name here keeps cold/helper databases on
-    // the normal migration path.
+  let testOnlyExpectedTemplateSchemaVersion: string | null = null;
+  if (testOnlyExpectedSchemaVersion !== undefined) {
     const databaseName = decodeURIComponent(new URL(config.databaseUrl).pathname.slice(1));
+    const expectedVersion = process.env.PDPP_TEST_POSTGRES_PREBOOTSTRAPPED_SCHEMA_VERSION;
+    const identity = process.env.PDPP_TEST_POSTGRES_TEMPLATE_IDENTITY;
     if (
-      !testDatabaseGuardActive() ||
-      !process.env.PDPP_TEST_POSTGRES_TEMPLATE_IDENTITY ||
-      process.env.PDPP_TEST_POSTGRES_PREBOOTSTRAPPED_DB_NAME !== databaseName
+      testDatabaseGuardActive() &&
+      /^[a-f0-9]{64}$/.test(identity ?? "") &&
+      /^[a-f0-9]{64}$/.test(expectedVersion ?? "") &&
+      expectedVersion === testOnlyExpectedSchemaVersion &&
+      process.env.PDPP_TEST_POSTGRES_PREBOOTSTRAPPED_DB_NAME === databaseName
     ) {
-      throw new Error("test-only PostgreSQL schema bootstrap skip requires this runner's verified template clone");
+      testOnlyExpectedTemplateSchemaVersion = expectedVersion;
+    } else {
+      log("test-only PostgreSQL template check is not eligible; running full schema bootstrap");
     }
   }
 
@@ -1817,14 +1838,32 @@ export async function initPostgresStorage(
   // never touch this new one.
   bumpStorageGeneration();
 
-  if (testOnlySkipSchemaBootstrapForTemplateClone) {
-    const client = await getPostgresPool().connect();
+  let skippedBootstrap = false;
+  if (testOnlyExpectedTemplateSchemaVersion !== null) {
     try {
-      await initializePostgresRuntimeCapabilitiesFromCurrentSchema(client);
-    } finally {
-      client.release();
+      const state = await readPostgresBootstrapSchemaState(getPostgresPool());
+      const identity = process.env.PDPP_TEST_POSTGRES_TEMPLATE_IDENTITY;
+      if (
+        state.schemaVersion === testOnlyExpectedTemplateSchemaVersion &&
+        state.templateCloneState?.schema_version === testOnlyExpectedTemplateSchemaVersion &&
+        state.templateCloneState.template_identity_digest === identity
+      ) {
+        const client = await getPostgresPool().connect();
+        try {
+          await initializePostgresRuntimeCapabilitiesFromCurrentSchema(client);
+        } finally {
+          client.release();
+        }
+        skippedBootstrap = true;
+        log("test-only PostgreSQL template schema matched; skipped schema bootstrap");
+      } else {
+        log("test-only PostgreSQL template schema changed; running full schema bootstrap");
+      }
+    } catch (error) {
+      log(`test-only PostgreSQL template schema could not be verified; running full schema bootstrap: ${String(error)}`);
     }
-  } else {
+  }
+  if (!skippedBootstrap) {
     await bootstrapPostgresSchema({ log, ...(bootstrapLockTimeoutMs === undefined ? {} : { bootstrapLockTimeoutMs }) });
   }
   return pool;

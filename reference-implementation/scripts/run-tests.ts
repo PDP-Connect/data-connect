@@ -233,6 +233,7 @@ let postgresTestTemplateName: string | null = null;
 // child's clone-time check accepts only this exact build, not any template that
 // happens to carry the same name.
 let postgresTestTemplateIdentity: string | null = null;
+let postgresTestTemplateSchemaVersion: string | null = null;
 
 /**
  * Derive the admin connection URL from a per-test URL by replacing the
@@ -268,6 +269,7 @@ interface TestDbAllocation {
   // True only when the runner cloned this per-file database from its verified
   // schema template. Cold databases retain the full bootstrap path.
   schemaBootstrappedFromTemplate: boolean;
+  schemaVersion: string | null;
   url: string;
 }
 
@@ -323,7 +325,7 @@ async function allocateTestDb(
       if (useTemplate) {
         const templateName = postgresTestTemplateName;
         const identity = postgresTestTemplateIdentity;
-        if (!(templateName && identity)) {
+        if (!(templateName && identity && postgresTestTemplateSchemaVersion)) {
           throw new Error("missing runner-bound template identity");
         }
         await clonePostgresTestDatabaseFromTemplate(baseUrl, dbName, templateName, identity, onCreated);
@@ -361,7 +363,12 @@ async function allocateTestDb(
       }
     },
   });
-  return { url: allocation.value, release: allocation.release, schemaBootstrappedFromTemplate: useTemplate };
+  return {
+    url: allocation.value,
+    release: allocation.release,
+    schemaBootstrappedFromTemplate: useTemplate,
+    schemaVersion: useTemplate ? postgresTestTemplateSchemaVersion : null,
+  };
 }
 
 async function runNodeTest(filePath: string, extraArgs: string[]): Promise<NodeTestResult> {
@@ -404,13 +411,18 @@ async function runNodeTest(filePath: string, extraArgs: string[]): Promise<NodeT
   // Do not let a caller-provided marker authorize a different allocation.
   // Only the template-clone branch below binds this to the current database.
   delete childEnvBase.PDPP_TEST_POSTGRES_PREBOOTSTRAPPED_DB_NAME;
+  delete childEnvBase.PDPP_TEST_POSTGRES_PREBOOTSTRAPPED_SCHEMA_VERSION;
   if (allocation) {
     childEnvBase.PDPP_TEST_POSTGRES_URL = allocation.url;
     if (allocation.schemaBootstrappedFromTemplate) {
       // The child may skip only the bootstrap already completed in this exact
-      // cloned database. The name binding prevents this opt-in from applying
-      // to a cold temporary or restore database in the same test process.
+      // clone. Its database name, expected schema version and in-database
+      // clone state bind the fast path to the current database contents.
       childEnvBase.PDPP_TEST_POSTGRES_PREBOOTSTRAPPED_DB_NAME = new URL(allocation.url).pathname.slice(1);
+      if (!allocation.schemaVersion) {
+        throw new Error("template clone allocation has no verified bootstrap schema version");
+      }
+      childEnvBase.PDPP_TEST_POSTGRES_PREBOOTSTRAPPED_SCHEMA_VERSION = allocation.schemaVersion;
     }
   }
   if (postgresTestTemplateName && postgresTestTemplateIdentity) {
@@ -571,6 +583,7 @@ try {
     });
     postgresTestTemplateName = template.value.templateName;
     postgresTestTemplateIdentity = template.value.identityDigest;
+    postgresTestTemplateSchemaVersion = template.value.schemaVersion;
   }
 
   const worker = () =>
