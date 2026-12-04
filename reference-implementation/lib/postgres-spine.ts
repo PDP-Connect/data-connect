@@ -774,24 +774,40 @@ export interface RunRecordOutcomesRow {
   readonly unreported_batches: number | string;
 }
 
-export async function postgresGetRunRecordOutcomes(runId: string): Promise<RunRecordOutcomesRow | null> {
+export async function postgresGetRunRecordOutcomes(
+  runId: string,
+  connectionId: string
+): Promise<RunRecordOutcomesRow | null> {
+  // The run is the pair ($1 run id, $2 connection id); see the SQLite mirror for
+  // how an event's connection is read and what an unattributed event does.
   const result = await postgresQuery<RunRecordOutcomesRow>(
-    `WITH batches AS (
+    `WITH scoped AS (
+       SELECT event_type, stream_id, data_json,
+              COALESCE(connector_instance_id,
+                       data_json->>'connector_instance_id',
+                       data_json->>'connection_id') AS owner_id
+       FROM spine_events
+       WHERE run_id = $1 AND event_type IN ('run.batch_ingested', 'run.stream_evidence_declared')
+     ),
+     batches AS (
        SELECT
          COALESCE(SUM((data_json->>'records_permanently_rejected')::numeric)
-                  FILTER (WHERE jsonb_typeof(data_json->'records_permanently_rejected') = 'number'), 0)::text
+                  FILTER (WHERE owner_id = $2
+                            AND jsonb_typeof(data_json->'records_permanently_rejected') = 'number'), 0)::text
            AS rejected_in_batches,
-         COUNT(*) FILTER (WHERE jsonb_typeof(data_json->'records_permanently_rejected') IS DISTINCT FROM 'number')::text
+         COUNT(*) FILTER (WHERE owner_id IS NULL
+                            OR (owner_id = $2
+                                AND jsonb_typeof(data_json->'records_permanently_rejected') IS DISTINCT FROM 'number'))::text
            AS unreported_batches
-       FROM spine_events
-       WHERE run_id = $1 AND event_type = 'run.batch_ingested'
+       FROM scoped
+       WHERE event_type = 'run.batch_ingested'
      ),
      evidence AS (
        SELECT stream_id,
               SUM((data_json#>>'{outcomes,unaccounted}')::numeric)
                 FILTER (WHERE jsonb_typeof(data_json#>'{outcomes,unaccounted}') = 'number') AS unaccounted
-       FROM spine_events
-       WHERE run_id = $1 AND event_type = 'run.stream_evidence_declared' AND stream_id IS NOT NULL
+       FROM scoped
+       WHERE event_type = 'run.stream_evidence_declared' AND owner_id = $2 AND stream_id IS NOT NULL
        GROUP BY stream_id
        HAVING SUM((data_json#>>'{outcomes,unaccounted}')::numeric)
                 FILTER (WHERE jsonb_typeof(data_json#>'{outcomes,unaccounted}') = 'number') > 0
@@ -801,7 +817,7 @@ export async function postgresGetRunRecordOutcomes(runId: string): Promise<RunRe
             (SELECT COALESCE(jsonb_object_agg(stream_id, unaccounted), '{}'::jsonb)::text FROM evidence)
               AS unaccounted_json
      FROM batches`,
-    [runId]
+    [runId, connectionId]
   );
   return result.rows[0] ?? null;
 }

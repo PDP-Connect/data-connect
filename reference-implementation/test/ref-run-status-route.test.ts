@@ -36,7 +36,8 @@ import {
   getRunTerminalEvent,
   listSpineEventsPage,
 } from "../lib/spine.ts";
-import { closeDb, initDb } from "../server/db.ts";
+import { closeDb, getDb, initDb } from "../server/db.ts";
+import { isPostgresStorageBackend } from "../server/postgres-storage.ts";
 import type { MountRefRunStatusContext, RunStatusBody } from "../server/routes/ref-run-status.ts";
 import { mountRefRunStatus } from "../server/routes/ref-run-status.ts";
 import { makeTemporaryDbPath } from "./helpers/temp-dir.ts";
@@ -154,7 +155,7 @@ function makeSpineCtx(overrides: Partial<MountRefRunStatusContext> = {}): MountR
         trace_id: event.trace_id ?? null,
       };
     },
-    getRunRecordOutcomes: (runId) => getRunRecordOutcomes(runId),
+    getRunRecordOutcomes: (key) => getRunRecordOutcomes(key),
     getRunStartedEvent: (runId) => getRunStartedEvent(runId),
     getRunTerminalEvent: (runId) => getRunTerminalEvent(runId),
     ...overrides,
@@ -178,16 +179,17 @@ function freshDb(t: { after: (callback: () => void) => void }): void {
 async function emitStarted(
   runId: string,
   {
+    connectionId = "cin_run_status_test",
     occurredAt = "2026-06-10T19:05:40.278Z",
     traceId = "trace_status_1",
-  }: { occurredAt?: string; traceId?: string } = {}
+  }: { connectionId?: string; occurredAt?: string; traceId?: string } = {}
 ): Promise<void> {
   await emitSpineEvent({
     actor_id: CONNECTOR_ID,
     actor_type: "runtime",
     data: {
       boot_epoch: "boot_1",
-      connector_instance_id: "cin_run_status_test",
+      connector_instance_id: connectionId,
       controller_id: "ctrl_test",
       seq: 1,
       source: { id: CONNECTOR_ID, kind: "connector" },
@@ -400,12 +402,22 @@ test("run-status route: known_gaps passes through from the terminal event, windo
   });
 });
 
-async function emitBatch(runId: string, stream: string, recordsPermanentlyRejected?: number): Promise<void> {
+// The runtime stamps the run's connection on every event it emits for the run
+// (`addRunConnectionIdentity`); `connectionId: null` models an event that names none.
+const CONNECTION_ID = "cin_run_status_test";
+
+async function emitBatch(
+  runId: string,
+  stream: string,
+  recordsPermanentlyRejected?: number,
+  connectionId: string | null = CONNECTION_ID
+): Promise<void> {
   await emitSpineEvent({
     actor_id: CONNECTOR_ID,
     actor_type: "runtime",
     data: {
       batch_size: 5,
+      ...(connectionId ? { connector_instance_id: connectionId } : {}),
       ...(recordsPermanentlyRejected === undefined ? {} : { records_permanently_rejected: recordsPermanentlyRejected }),
     },
     event_type: "run.batch_ingested",
@@ -418,11 +430,20 @@ async function emitBatch(runId: string, stream: string, recordsPermanentlyReject
   });
 }
 
-async function emitEvidence(runId: string, stream: string, unaccounted: number): Promise<void> {
+async function emitEvidence(
+  runId: string,
+  stream: string,
+  unaccounted: number,
+  connectionId: string | null = CONNECTION_ID
+): Promise<void> {
   await emitSpineEvent({
     actor_id: CONNECTOR_ID,
     actor_type: "runtime",
-    data: { considered: unaccounted, outcomes: { emitted: 0, gapped: 0, unaccounted, unchanged: 0 } },
+    data: {
+      considered: unaccounted,
+      ...(connectionId ? { connector_instance_id: connectionId } : {}),
+      outcomes: { emitted: 0, gapped: 0, unaccounted, unchanged: 0 },
+    },
     event_type: "run.stream_evidence_declared",
     object_id: runId,
     object_type: "run",
@@ -543,6 +564,70 @@ test("run-status route: totals cover a run whose events span more than one timel
     permanently_rejected: 250,
     unaccounted_by_stream: { orders: 9 },
   });
+});
+
+test("run-status route: two connections sharing a run id never combine their record outcomes", async (t) => {
+  freshDb(t);
+  const runId = "run_outcomes_shared_id";
+  await emitStarted(runId, { connectionId: "cin_mine" });
+  await emitBatch(runId, "orders", 2, "cin_mine");
+  await emitBatch(runId, "orders", 1, "cin_mine");
+  await emitEvidence(runId, "orders", 4, "cin_mine");
+  // Another connection's run happens to use the same run id.
+  await emitStarted(runId, { connectionId: "cin_other", occurredAt: "2026-06-10T19:05:41.000Z" });
+  await emitBatch(runId, "orders", 50, "cin_other");
+  await emitEvidence(runId, "orders", 7, "cin_other");
+  await emitEvidence(runId, "photos", 9, "cin_other");
+
+  const res = await fetchRunStatus(runId);
+
+  assert.deepEqual(res._body.record_outcomes, {
+    permanently_rejected: 3,
+    unaccounted_by_stream: { orders: 4 },
+  });
+});
+
+test("run-status route: a batch event naming no connection makes the rejected total absent; unattributed evidence is left out", async (t) => {
+  freshDb(t);
+  await emitStarted("run_outcomes_unattributed");
+  await emitBatch("run_outcomes_unattributed", "orders", 2);
+  await emitBatch("run_outcomes_unattributed", "orders", 40, null);
+  await emitEvidence("run_outcomes_unattributed", "orders", 3);
+  await emitEvidence("run_outcomes_unattributed", "photos", 8, null);
+
+  const res = await fetchRunStatus("run_outcomes_unattributed");
+
+  assert.equal("permanently_rejected" in res._body.record_outcomes, false);
+  assert.deepEqual(res._body.record_outcomes.unaccounted_by_stream, { orders: 3 });
+});
+
+test("run-status route: an older event that names its connection only in its data still counts", async (t) => {
+  freshDb(t);
+  if (isPostgresStorageBackend()) {
+    t.skip("rewrites the SQLite column directly");
+    return;
+  }
+  await emitStarted("run_outcomes_old_rows");
+  await emitBatch("run_outcomes_old_rows", "orders", 2);
+  await emitEvidence("run_outcomes_old_rows", "orders", 3);
+  getDb().prepare("UPDATE spine_events SET connector_instance_id = NULL WHERE run_id = ?").run("run_outcomes_old_rows");
+
+  const res = await fetchRunStatus("run_outcomes_old_rows");
+
+  assert.deepEqual(res._body.record_outcomes, { permanently_rejected: 2, unaccounted_by_stream: { orders: 3 } });
+});
+
+test("run-status route: a run whose connection cannot be read reports no rejected total from batch events", async (t) => {
+  freshDb(t);
+  await emitBatch("run_outcomes_no_owner", "orders", 5);
+  await emitEvidence("run_outcomes_no_owner", "orders", 3);
+  await emitCompleted("run_outcomes_no_owner");
+
+  const res = await fetchRunStatus("run_outcomes_no_owner");
+
+  assert.equal(res._body.status, "completed");
+  assert.equal("permanently_rejected" in res._body.record_outcomes, false);
+  assert.deepEqual(res._body.record_outcomes.unaccounted_by_stream, {});
 });
 
 test("run-status route: terminal event wins over not-yet-finalized flight state", async (t) => {

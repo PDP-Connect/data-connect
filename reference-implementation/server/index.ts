@@ -51,6 +51,7 @@ import {
   listSpineCorrelations,
   listAppAccess,
   listSpineEventsPage,
+  type RunKey,
   searchSpine,
 } from "../lib/spine.ts";
 import { buildEventPayload } from "../operations/as-client-event-subscriptions/index.ts";
@@ -5576,7 +5577,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
         ? R
         : never;
     },
-    getRunRecordOutcomes: (runId: string) => getRunRecordOutcomes(runId),
+    getRunRecordOutcomes: (key: RunKey) => getRunRecordOutcomes(key),
     getRunStartedEvent: (runId: string) => getRunStartedEvent(runId),
     getRunTerminalEvent: (runId: string) => getRunTerminalEvent(runId),
     handleError,

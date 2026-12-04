@@ -96,10 +96,16 @@ export interface RunStatusBatchOutcomes {
   readonly unaccounted_by_stream: Readonly<Record<string, number>>;
 }
 
+/** Structural slice of `lib/spine.ts` `RunKey`: a run is its id plus its owning connection. */
+export interface RunStatusRunKey {
+  readonly connectionId: string;
+  readonly runId: string;
+}
+
 export interface MountRefRunStatusContext {
   readonly controller: RunStatusController | null | undefined;
-  /** Whole-run batch/evidence sums over every event of the run (never a timeline page). */
-  getRunRecordOutcomes: (runId: string) => Promise<RunStatusBatchOutcomes> | RunStatusBatchOutcomes;
+  /** Whole-run batch/evidence sums over every event of one run (never a timeline page). */
+  getRunRecordOutcomes: (key: RunStatusRunKey) => Promise<RunStatusBatchOutcomes> | RunStatusBatchOutcomes;
   getLatestRunEvent?: (runId: string) => Promise<RunStatusLifecycleEvent | null> | RunStatusLifecycleEvent | null;
   getRunStartedEvent: (runId: string) => Promise<RunStatusLifecycleEvent | null> | RunStatusLifecycleEvent | null;
   getRunTerminalEvent: (runId: string) => Promise<RunStatusTerminalEvent | null> | RunStatusTerminalEvent | null;
@@ -169,6 +175,32 @@ export function buildRecordOutcomes(
     ...(permanentlyRejected === null ? {} : { permanently_rejected: permanentlyRejected }),
     unaccounted_by_stream: batch.unaccounted_by_stream,
   };
+}
+
+/** The run's connection is unknown, so no batch sum can be proven its own. */
+const UNKNOWN_BATCH_OUTCOMES: RunStatusBatchOutcomes = { rejected_in_batches: null, unaccounted_by_stream: {} };
+
+// The owning connection of a run, read from its own lifecycle record (the
+// connection identity `run.started` is required to carry), never from the
+// caller or the bare run id.
+function readConnectionId(...events: readonly (RunStatusLifecycleEvent | null)[]): string | null {
+  for (const event of events) {
+    const id = readString(event?.data ?? null, "connector_instance_id") ?? readString(event?.data ?? null, "connection_id");
+    if (id) {
+      return id;
+    }
+  }
+  return null;
+}
+
+async function loadRecordOutcomes(
+  ctx: MountRefRunStatusContext,
+  runId: string,
+  connectionId: string | null,
+  terminal: RunStatusLifecycleEvent | null
+): Promise<RunStatusRecordOutcomes> {
+  const batch = connectionId ? await ctx.getRunRecordOutcomes({ connectionId, runId }) : UNKNOWN_BATCH_OUTCOMES;
+  return buildRecordOutcomes(batch, terminal);
 }
 
 function timelineLink(runId: string): { timeline: string } {
@@ -378,20 +410,20 @@ export function mountRefRunStatus(app: AppLike, ctx: MountRefRunStatusContext): 
           return res.json(browserSurfaceStatus);
         }
         const started = await ctx.getRunStartedEvent(runId);
-        const recordOutcomes = buildRecordOutcomes(await ctx.getRunRecordOutcomes(runId), terminal);
+        const recordOutcomes = await loadRecordOutcomes(ctx, runId, readConnectionId(started, terminal), terminal);
         return res.json(buildTerminalRunStatusBody(runId, terminal, started, recordOutcomes));
       }
 
       // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
       const active = ctx.controller?.findActiveRunByRunId?.(runId) ?? null;
       if (active) {
-        const recordOutcomes = buildRecordOutcomes(await ctx.getRunRecordOutcomes(runId), null);
+        const recordOutcomes = await loadRecordOutcomes(ctx, runId, active.connector_instance_id, null);
         return res.json(buildActiveRunStatusBody(active, recordOutcomes));
       }
 
       const started = await ctx.getRunStartedEvent(runId);
       if (started) {
-        const recordOutcomes = buildRecordOutcomes(await ctx.getRunRecordOutcomes(runId), null);
+        const recordOutcomes = await loadRecordOutcomes(ctx, runId, readConnectionId(started), null);
         return res.json(buildStartedOnlyRunStatusBody(runId, started, recordOutcomes));
       }
 

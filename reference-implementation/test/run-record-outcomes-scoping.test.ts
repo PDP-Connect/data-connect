@@ -1,0 +1,255 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * `getRunRecordOutcomes` sums one run of one connection, on both stores.
+ *
+ * A run is the pair (run id, connection), never the bare run id: two
+ * connections can share a run id, and one connection's rejected and
+ * unaccounted records must not show up on the other's run page. An event that
+ * names no connection cannot be proven this run's, so a batch event like that
+ * makes the rejected total unknown and an evidence event like that is left out.
+ *
+ * The same scenarios run on SQLite always, and on PostgreSQL when
+ * PDPP_TEST_POSTGRES_URL names a dedicated test database.
+ */
+
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { emitSpineEvent, getRunRecordOutcomes } from "../lib/spine.ts";
+import { closeDb, getDb, initDb } from "../server/db.ts";
+import {
+	closePostgresStorage,
+	initPostgresStorage,
+	postgresQuery,
+} from "../server/postgres-storage.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { makeTemporaryDbPath } from "./helpers/temp-dir.ts";
+
+const POSTGRES_URL = configuredPostgresTestUrl;
+const RUN = `run_scoping_${Date.now().toString(36)}`;
+const MINE = "cin_scoping_mine";
+const OTHER = "cin_scoping_other";
+
+interface Backend {
+	readonly clearConnectionColumn: (runId: string) => Promise<void>;
+	readonly close: () => Promise<void>;
+	readonly name: string;
+	readonly open: () => Promise<void>;
+}
+
+const BACKENDS: readonly Backend[] = [
+	{
+		clearConnectionColumn: (runId) => {
+			getDb()
+				.prepare(
+					"UPDATE spine_events SET connector_instance_id = NULL WHERE run_id = ?",
+				)
+				.run(runId);
+			return Promise.resolve();
+		},
+		close: () => {
+			closeDb();
+			return Promise.resolve();
+		},
+		name: "sqlite",
+		open: () => {
+			closeDb();
+			initDb(makeTemporaryDbPath("pdpp-run-scoping-"));
+			return Promise.resolve();
+		},
+	},
+	{
+		clearConnectionColumn: async (runId) => {
+			await postgresQuery(
+				"UPDATE spine_events SET connector_instance_id = NULL WHERE run_id = $1",
+				[runId],
+			);
+		},
+		close: async () => {
+			await postgresQuery("DELETE FROM spine_events WHERE run_id LIKE $1", [
+				`${RUN}%`,
+			]).catch(() => undefined);
+			await closePostgresStorage();
+		},
+		name: "postgres",
+		open: async () => {
+			assert.ok(
+				POSTGRES_URL,
+				"PDPP_TEST_POSTGRES_URL is configured when this backend runs",
+			);
+			await initPostgresStorage({
+				backend: "postgres",
+				databaseUrl: POSTGRES_URL,
+			});
+			await postgresQuery("DELETE FROM spine_events WHERE run_id LIKE $1", [
+				`${RUN}%`,
+			]);
+		},
+	},
+];
+
+async function batch(
+	runId: string,
+	connectionId: string | null,
+	rejected?: number,
+	stream = "orders",
+): Promise<void> {
+	await emitSpineEvent({
+		actor_id: "connector_scoping",
+		actor_type: "runtime",
+		data: {
+			batch_size: 5,
+			...(connectionId ? { connector_instance_id: connectionId } : {}),
+			...(rejected === undefined
+				? {}
+				: { records_permanently_rejected: rejected }),
+		},
+		event_type: "run.batch_ingested",
+		object_id: runId,
+		object_type: "run",
+		run_id: runId,
+		status: "succeeded",
+		stream_id: stream,
+		trace_id: "trace_scoping",
+	});
+}
+
+async function evidence(
+	runId: string,
+	connectionId: string | null,
+	stream: string,
+	unaccounted: number,
+): Promise<void> {
+	await emitSpineEvent({
+		actor_id: "connector_scoping",
+		actor_type: "runtime",
+		data: {
+			...(connectionId ? { connector_instance_id: connectionId } : {}),
+			outcomes: { emitted: 0, gapped: 0, unaccounted, unchanged: 0 },
+		},
+		event_type: "run.stream_evidence_declared",
+		object_id: runId,
+		object_type: "run",
+		run_id: runId,
+		status: "succeeded",
+		stream_id: stream,
+		trace_id: "trace_scoping",
+	});
+}
+
+for (const backend of BACKENDS) {
+	const skip =
+		backend.name === "postgres" && !POSTGRES_URL
+			? "PDPP_TEST_POSTGRES_URL is required for PostgreSQL"
+			: false;
+	const withBackend = (name: string, run: () => Promise<void>) =>
+		test(`${backend.name}: ${name}`, { skip }, async () => {
+			await backend.open();
+			try {
+				await run();
+			} finally {
+				await backend.close();
+			}
+		});
+
+	withBackend(
+		"two connections sharing a run id never combine their outcomes",
+		async () => {
+			await batch(RUN, MINE, 2);
+			await batch(RUN, MINE, 1);
+			await evidence(RUN, MINE, "orders", 4);
+			await batch(RUN, OTHER, 50);
+			await evidence(RUN, OTHER, "orders", 7);
+			await evidence(RUN, OTHER, "photos", 9);
+
+			assert.deepEqual(
+				await getRunRecordOutcomes({ connectionId: MINE, runId: RUN }),
+				{
+					rejected_in_batches: 3,
+					unaccounted_by_stream: { orders: 4 },
+				},
+			);
+			assert.deepEqual(
+				await getRunRecordOutcomes({ connectionId: OTHER, runId: RUN }),
+				{
+					rejected_in_batches: 50,
+					unaccounted_by_stream: { orders: 7, photos: 9 },
+				},
+			);
+		},
+	);
+
+	withBackend(
+		"a connection with no events on the run reports zero, not another connection's total",
+		async () => {
+			await batch(RUN, OTHER, 50);
+			await evidence(RUN, OTHER, "orders", 7);
+
+			assert.deepEqual(
+				await getRunRecordOutcomes({ connectionId: MINE, runId: RUN }),
+				{
+					rejected_in_batches: 0,
+					unaccounted_by_stream: {},
+				},
+			);
+		},
+	);
+
+	withBackend(
+		"a batch event naming no connection makes the rejected total unknown; unattributed evidence is left out",
+		async () => {
+			await batch(RUN, MINE, 2);
+			await batch(RUN, null, 40);
+			await evidence(RUN, MINE, "orders", 3);
+			await evidence(RUN, null, "photos", 8);
+
+			assert.deepEqual(
+				await getRunRecordOutcomes({ connectionId: MINE, runId: RUN }),
+				{
+					rejected_in_batches: null,
+					unaccounted_by_stream: { orders: 3 },
+				},
+			);
+		},
+	);
+
+	withBackend(
+		"a batch event without a count still makes the rejected total unknown",
+		async () => {
+			await batch(RUN, MINE, 2);
+			await batch(RUN, MINE);
+
+			assert.equal(
+				(await getRunRecordOutcomes({ connectionId: MINE, runId: RUN }))
+					.rejected_in_batches,
+				null,
+			);
+		},
+	);
+
+	withBackend(
+		"an older event that names its connection only in its data still counts",
+		async () => {
+			await batch(RUN, MINE, 2);
+			await evidence(RUN, MINE, "orders", 3);
+			await backend.clearConnectionColumn(RUN);
+
+			assert.deepEqual(
+				await getRunRecordOutcomes({ connectionId: MINE, runId: RUN }),
+				{
+					rejected_in_batches: 2,
+					unaccounted_by_stream: { orders: 3 },
+				},
+			);
+			assert.deepEqual(
+				await getRunRecordOutcomes({ connectionId: OTHER, runId: RUN }),
+				{
+					rejected_in_batches: 0,
+					unaccounted_by_stream: {},
+				},
+			);
+		},
+	);
+}

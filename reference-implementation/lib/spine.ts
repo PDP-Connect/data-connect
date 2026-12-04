@@ -969,12 +969,15 @@ export async function getRunStartedEvent(runId: string): Promise<RunLifecycleEve
 
 /**
  * Whole-run record outcomes the connector reported through spine events,
- * summed over ALL of the run's events (never a timeline page).
+ * summed over ALL of the run's events (never a timeline page), for one run of
+ * one connection (`RunKey`).
  *
  * `rejected_in_batches` is the sum of `records_permanently_rejected` over the
  * run's `run.batch_ingested` events, or `null` when some batch event carries
  * no such count (events from before the field existed): that sum would be a
- * guess, so it is absent rather than a smaller number. `unaccounted_by_stream`
+ * guess, so it is absent rather than a smaller number. A batch event that
+ * names no connection cannot be proven this run's, so it counts as unreported
+ * too. `unaccounted_by_stream`
  * merges `run.stream_evidence_declared` `outcomes.unaccounted` per stream and
  * lists only streams with a positive count.
  */
@@ -983,10 +986,25 @@ export interface RunRecordOutcomes {
   readonly unaccounted_by_stream: Readonly<Record<string, number>>;
 }
 
-export async function getRunRecordOutcomes(runId: string): Promise<RunRecordOutcomes> {
+/**
+ * A run's identity: its id AND the connection that owns it. `run_id` alone is
+ * not unique across connections (see `connectionIdFromEventData`), so any read
+ * keyed by a run takes this pair, never the bare id.
+ */
+export interface RunKey {
+  readonly connectionId: string;
+  readonly runId: string;
+}
+
+export async function getRunRecordOutcomes({ connectionId, runId }: RunKey): Promise<RunRecordOutcomes> {
   const row = isPostgresStorageBackend()
-    ? await postgresGetRunRecordOutcomes(runId)
-    : getOne<RunRecordOutcomesRow>(referenceQueries.spineGetRunRecordOutcomes, [runId, runId]);
+    ? await postgresGetRunRecordOutcomes(runId, connectionId)
+    : getOne<RunRecordOutcomesRow>(referenceQueries.spineGetRunRecordOutcomes, [
+        runId,
+        connectionId,
+        connectionId,
+        connectionId,
+      ]);
   const unaccounted = row?.unaccounted_json ? (JSON.parse(row.unaccounted_json) as Record<string, number>) : {};
   return {
     rejected_in_batches: Number(row?.unreported_batches ?? 0) > 0 ? null : Number(row?.rejected_in_batches ?? 0),
