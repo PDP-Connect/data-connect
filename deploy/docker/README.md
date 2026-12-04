@@ -244,11 +244,15 @@ docker pull ghcr.io/pdp-connect/data-connect/core:<version> && docker rm -f pdpp
 docker compose pull && docker compose up -d
 ```
 
-If Console and AS/RS are deployed separately, restart the Console after
-upgrading the server to clear its cached bearer. Older Console versions keep
-one bearer across browser sessions; update the Console to get per-session
-bearer caching and independent sign-out. The bundled Core image restarts both
-parts together.
+When upgrading to per-session sign-out, take all old Authorization Server
+and Resource Server instances out of rotation, let in-flight requests finish,
+and stop those instances before the upgraded services accept traffic. Old
+instances can keep accepting a browser's bearer after that browser signs out.
+Upgrade and restart any separately deployed Console to clear the bearer that
+older Console versions cache across browser sessions. Put the Console,
+Authorization Server, and Resource Server back into rotation on the same
+release. Replacing a single bundled Core container stops its old services and
+starts the matched versions together.
 
 `:latest` is the released channel: it moves only when a stable release
 succeeds, and it always resolves to the same image as that release's own
