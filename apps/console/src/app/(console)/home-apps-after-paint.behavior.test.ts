@@ -7,8 +7,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { JSDOM } from "jsdom";
 Object.assign(globalThis, { React });
 mock.module("server-only", { exports: {} });
-// Most tests run as a person who skipped setup. The setup tests below run as one who never did, which is what an owner who just opened Home is.
-let setupSkipped = true;
+// Every test runs as a person who never skipped setup, which is what an owner who just opened Home is: the skip cookie hides the first-paint state under test. Only the test of the skip itself sets it.
+let setupSkipped = false;
 mock.module("next/headers", { exports: { cookies: async () => ({ get: (name: string) => name === "dc-setup-skipped" && setupSkipped ? { value: "1" } : undefined }) } });
 
 // Each test sets what the server answers and which apps read stays open until `release()`.
@@ -58,7 +58,7 @@ async function reset() {
   const { buildDemoInputs } = await demoInputs;
   sources = buildDemoInputs("calm", HREFS).sourcePage.sources;
   appsFail = false; appAccessReads = 0; approvalReads = 0; appNames = [];
-  appsGate = Promise.resolve(); setupSkipped = true; sourceReadFails = false;
+  appsGate = Promise.resolve(); setupSkipped = false; sourceReadFails = false;
 }
 function gateApps() {
   let release!: () => void;
@@ -204,7 +204,7 @@ test("a failed apps read offers no primary button", async () => {
 // Home is the "Set up DataConnect" page only for a person with no data source: with one it is Today, apps or none.
 async function homeBody(options: { apps: number; fail?: boolean }) {
   const { default: Page } = await page;
-  await reset(); setupSkipped = false;
+  await reset();
   appNames = Array.from({ length: options.apps }, (_, index) => `Assistant ${index}`);
   appsFail = options.fail === true;
   const result: any = await Page({ searchParams: Promise.resolve({}) });
@@ -229,7 +229,7 @@ test("a person with data sources and no apps sees Today; the connect button wait
 
 test("while the apps read is pending, a person with data sources sees Today and only the Apps section's reserved space", async () => {
   const { default: Page } = await page;
-  await reset(); setupSkipped = false; appNames = ["Atlas"];
+  await reset(); appNames = ["Atlas"];
   const release = gateApps();
   const result = await Page({ searchParams: Promise.resolve({}) });
   try {
@@ -249,14 +249,22 @@ test("a failed apps read, for a person with data sources, is Today with the coul
 
 test("with no data source the setup page still shows, with the apps read first", async () => {
   const { default: Page } = await page;
-  await reset(); setupSkipped = false; sources = [];
+  await reset(); sources = [];
   const result: any = await Page({ searchParams: Promise.resolve({}) });
   assert.equal(standing(result).type, await homeSetupType());
 });
 
+test("a person with no data source who skipped setup sees Today with the add-source action", async () => {
+  const { default: Page } = await page;
+  await reset(); setupSkipped = true; sources = [];
+  const result: any = await Page({ searchParams: Promise.resolve({}) });
+  assert.equal(standing(result).type, await standingOverviewType());
+  assert.equal(standing(result).props.data.firstRun || standing(result).props.data.noSources, true);
+});
+
 test("a failed data source read shows Today and the source error without waiting for the slow apps read", async () => {
   const { default: Page } = await page;
-  await reset(); setupSkipped = false; sourceReadFails = true; appNames = ["Atlas"];
+  await reset(); sourceReadFails = true; appNames = ["Atlas"];
   const release = gateApps();
   let settled = false;
   const pending = Page({ searchParams: Promise.resolve({}) }).then((value) => { settled = true; return value; });
