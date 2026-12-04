@@ -46,12 +46,13 @@ export interface PairwiseAsIdentityContext
 
 /**
  * Everything the AS does after it binds and before startup completes: read the recorded issuer, initialise the
- * identity context, backfill the bindings. It is one block, so a failure in any step closes the listener (the half
- * started AS must not stay bound while startup fails) and the error goes on. Returns the issuer.
+ * identity context, backfill the bindings. It is one block, so a failure in any step closes the listener when the
+ * caller gave one (a half started AS must not stay bound while startup fails) and the error goes on. A caller that
+ * wants the AS to keep serving through a failed step gives no listener and catches the error. Returns the issuer.
  */
 export async function startPairwiseAfterListen(steps: {
 	backfill: () => Promise<void>;
-	closeListener: () => Promise<void>;
+	closeListener?: () => Promise<void>;
 	context: { initializeFromStorage(issuer: string): Promise<void> };
 	resolveIssuer: () => Promise<string>;
 }): Promise<string> {
@@ -61,7 +62,7 @@ export async function startPairwiseAfterListen(steps: {
 		await steps.backfill();
 		return issuer;
 	} catch (error) {
-		await steps.closeListener().catch(() => undefined);
+		await steps.closeListener?.().catch(() => undefined);
 		throw error;
 	}
 }

@@ -9345,6 +9345,12 @@ export async function startServer(
     listOwnerInstances: async (token) =>
       await createRequestConnectorInstanceStore().listByOwner(token.subject_id as string),
   }, {
+    onAttachError: (info, err) => {
+      logger.error?.(
+        { err, grantId: info.grant_id },
+        "pairwise bindings: could not build them for a token check; it was answered without them"
+      );
+    },
     onBackfillError: ({ connectorId, connectorInstanceId }, err) => {
       logger.error?.(
         { connectorId, connectorInstanceId, err },
