@@ -204,7 +204,8 @@ test("each reference lane builds only in shards that read console output and cle
     const testIndex = shard.indexOf(`- name: ${lane.testStep}`);
 
     assert.ok(shard.includes(`shard: [${Array.from({ length: lane.shardCount }, (_, index) => index).join(", ")}]`));
-    assert.match(checkout, /fetch-depth: 1/);
+    assert.match(checkout, /fetch-depth: 0/);
+    assert.match(checkout, /pinned historical commit/);
     assert.match(dependencyInstall, /id: reference-dependencies/);
     assert.match(workspaceBuild, /if: steps\.reference-dependencies\.outputs\.cache-hit == 'true'/);
     assert.match(clear, /run: rm -rf apps\/console\/\.next/);
