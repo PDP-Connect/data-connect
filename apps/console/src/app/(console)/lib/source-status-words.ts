@@ -143,11 +143,19 @@ const FINISHED_SYNC_STATUSES = ["succeeded", "success", "completed", "succeeded_
 
 /**
  * The one fact "the last sync stopped" rests on, read from the newest run. A source whose newest sync finished never
- * says a sync stopped, whatever else the server reports about it (a gap no later run can fill, stale data). Every
- * branch of `matchSourceStatus` that words a stop asks this first. No run at all proves nothing either way.
+ * says a sync stopped, whatever else the server reports about it (a gap no later run can fill, stale data).
+ * `sourceAnswer` asks it once, at the single exit every page reads. No run at all proves nothing either way.
  */
 export function newestSyncFinished(source: Pick<RefConnectorSummary, "last_run">): boolean {
   return FINISHED_SYNC_STATUSES.includes(source.last_run?.status ?? "");
+}
+
+/** What is true of a source whose newest sync finished but that the server marks as having a problem: which kinds were not copied, else only when it last synced. Existing wording only. */
+function finishedSyncWords(source: RefConnectorSummary, options: SourceStatusOptions): string {
+  const when = formatWhen(lastSuccessfulSync(source), options.now, options.offset);
+  const kinds = notCopiedKinds(source).map(kind => sourceRecordLabelInSentence(kind, options.streams));
+  if (kinds.length > 0) return `Not copied: ${joinNames(kinds)}.${when ? ` Last synced ${when}.` : ""}`;
+  return `Synced${when ? ` ${when}` : ""}.`;
 }
 
 export function sourceNeverConnected(source: RefConnectorSummary): boolean {
@@ -327,8 +335,7 @@ function lifecycleRow(
       words = typeof devicePending === "number" && devicePending > 0
         ? deviceText.replace(FINAL_STOP, "") : "Needs attention on your device";
     } else if (unknownStep || !requiredAction) {
-      // Nothing stopped when the newest sync finished: the server wants a step it did not name.
-      sentence = newestSyncFinished(source) ? `${name} is waiting for you to finish a step.` : unknownSyncStop(name);
+      sentence = unknownSyncStop(name);
       words = sentence;
     } else if (surface === "browser_session") {
       sentence = `${name} needs you to sign in again.`;
@@ -586,18 +593,6 @@ function olderItemsStatus(source: RefConnectorSummary, options: SourceStatusOpti
   return null;
 }
 
-/**
- * The server reports a problem with the data, yet the newest sync finished: nothing stopped, so the words say what is
- * missing. The step is the server's own owner step when it names one; a problem only a maintainer can fix offers none.
- */
-function missingDataAfterFinishedSync(source: RefConnectorSummary, options: SourceStatusOptions, when: string | null): MatchedStatus {
-  const kinds = notCopiedKinds(source).map(kind => sourceRecordLabelInSentence(kind, options.streams));
-  const head = kinds.length > 0 ? `Not copied: ${joinNames(kinds)}.` : "Some data is missing.";
-  const text = `${head}${when ? ` Last synced ${when}.` : ""}`;
-  const maintainerOnly = Boolean(source.rendered_verdict?.required_actions.some(item => item.audience !== "owner")) && !ownerAction(source);
-  return { row: 16, words: text, tone: "plain", action: maintainerOnly ? null : syncAction(source), sentence: { text, slot: null }, problem: true };
-}
-
 function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOptions): MatchedStatus {
   const name = stripConnectorPackageSuffix(source.connector_display_name || formatConnectorKeyForDisplay(source.connector_id));
   const projection = projectSourceActionability(source);
@@ -641,9 +636,6 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
     if (source.last_run?.status === "failed" && automaticRetry(source)) {
       return retryingStatus(source, options, name);
     }
-    if (newestSyncFinished(source)) {
-      return missingDataAfterFinishedSync(source, options, when);
-    }
     const stopped = unknownSyncStop(name);
     return { row: 13, words: stopped, tone: "plain", action: source.last_run?.status !== "failed" && source.rendered_verdict?.required_actions.some(item => item.audience !== "owner") ? null : retryAfterFailure(source), sentence: { text: stopped, slot: null }, problem: true };
   }
@@ -679,9 +671,6 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
     // A recognized partial cause (for example a slow-down) outranks the generic degraded words and their filled retry.
     if (gap && partialCause(source, name)) {
       return gap;
-    }
-    if (label !== "Missing optional data" && label !== "Some records stuck" && newestSyncFinished(source)) {
-      return missingDataAfterFinishedSync(source, options, when);
     }
     let base = unknownSyncStop(name);
     if (label === "Missing optional data") {
@@ -752,7 +741,11 @@ export function cutOffWords(offersStep: boolean, manual: boolean): string {
   return offersStep ? "Sync again to copy the rest." : CUT_OFF_BY_CLOSE;
 }
 export function sourceAnswer(source: RefConnectorSummary, options: SourceStatusOptions): SourceAnswer {
-  const matched = matchSourceStatus(options.scheduleConfirmed === false ? { ...source, schedule: null } : source, options);
+  const matchedStatus = matchSourceStatus(options.scheduleConfirmed === false ? { ...source, schedule: null } : source, options);
+  // The one place that decides whether a stop line may show: not when the newest sync finished. Every branch of
+  // `matchSourceStatus`, including one added later, ends here.
+  const falseStop = newestSyncFinished(source) && matchedStatus.sentence.text === unknownSyncStop(stripConnectorPackageSuffix(source.connector_display_name || formatConnectorKeyForDisplay(source.connector_id)));
+  const matched = falseStop ? { ...matchedStatus, words: finishedSyncWords(source, options), sentence: { text: finishedSyncWords(source, options), slot: null } } : matchedStatus;
   const { needsOwner: _needsOwner, ...rest } = matched;
   const answer = { ...rest, needsYou: sourceNeedsYou(matched) };
   if (!cutOffByClose(source) || answer.sentence.text !== unknownSyncStop(stripConnectorPackageSuffix(source.connector_display_name || formatConnectorKeyForDisplay(source.connector_id)))) return answer;

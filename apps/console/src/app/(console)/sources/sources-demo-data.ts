@@ -175,8 +175,7 @@ function statusSample(row: SourceStatusRow): RefConnectorSummary {
       owner_state: { ...HEALTHY_OWNER_STATE, resolver: "system_degraded" },
       rendered_verdict: verdict("Missing data"),
     }); break;
-    // No newest run is on record, so nothing proves the sync finished: this is the one case that still words a stop. A newest run that succeeded is row 16.
-    case 13: Object.assign(result, { last_run: null, owner_state: { ...HEALTHY_OWNER_STATE, resolver: "blocked_maintainer" } }); break;
+    case 13: Object.assign(result, { owner_state: { ...HEALTHY_OWNER_STATE, resolver: "blocked_maintainer" } }); break;
     case 14: Object.assign(result, { owner_state: { ...HEALTHY_OWNER_STATE, resolver: "system_degraded" }, rendered_verdict: verdict("Missing optional data") }); break;
     case 15: Object.assign(result, { owner_state: { ...HEALTHY_OWNER_STATE, resolver: "system_degraded" }, rendered_verdict: verdict("Some records stuck") }); break;
     case 16: Object.assign(result, { owner_state: { ...HEALTHY_OWNER_STATE, resolver: "system_degraded" }, rendered_verdict: verdict("Missing data") }); break;

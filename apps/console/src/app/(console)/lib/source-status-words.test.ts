@@ -670,10 +670,10 @@ test("a partial sync with a known cause gives that cause and next step, as the f
   assert.equal(result.action?.label, "Sign in again");
 });
 
-test("a partial sync with no known cause says that data is missing and gives no cause", () => {
+test("a partial sync with no known cause gives no cause and does not say it stopped", () => {
   const result = sourceStatusWords(source({ connector_display_name: "Venmo", owner_state: blockedByMaintainer, last_run: partialRun([{ kind: "skip_result", stream: "transactions", reason: "unknown_thing" }]), rendered_verdict: verdict("Can't collect", [maintainerAction]) }), { now: NOW });
-  assert.equal(result.row, 16);
-  assert.equal(result.words, "Some data is missing. Last synced 2 hours ago.");
+  assert.equal(result.row, 13);
+  assert.equal(result.words, "Synced 2 hours ago.");
 });
 
 test("a partial sync with a known cause reads it when the server says only that something stopped", () => {
@@ -1161,14 +1161,15 @@ test("a source whose newest sync succeeded with a permanent gap says what was no
     assert.doesNotMatch(answer.sentence.text, STOP_WORDS, resolver);
     assert.doesNotMatch(answer.words, STOP_WORDS, resolver);
     assert.equal(answer.sentence.text, "Not copied: attachments. Last synced 2 hours ago.", resolver);
+    assert.equal(answer.words, answer.sentence.text, resolver);
     assert.equal(answer.action, null, `${resolver}: the fix belongs to a maintainer, so no filled step is offered`);
     assert.equal(answer.needsYou, false, resolver);
   }
 });
 
-test("a source whose newest sync succeeded names a missing-data problem without kinds in general words", () => {
+test("a source whose newest sync succeeded, with no kind named as not copied, says only when it last synced", () => {
   const answer = sourceAnswer(missingDataAfterSuccess("blocked_maintainer", { collection_report: [] }), { now: NOW });
-  assert.equal(answer.sentence.text, "Some data is missing. Last synced 2 hours ago.");
+  assert.equal(answer.sentence.text, "Synced 2 hours ago.");
 });
 
 test("no resolver, verdict and newest-succeeded combination ever shows a stop line", () => {
