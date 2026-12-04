@@ -61,6 +61,6 @@ export async function loadOneSync(id: string, params: Record<string,string | und
       ...gaps.map(gap => ({ name: historyKindName(sources,connection,gap.stream ?? null), canRetry: gap.recovery_hint?.retryable === true })),
       ...(persisted?.missing ?? []).map(gap => ({ name: historyKindName(sources,connection,gap.stream), canRetry: gap.retryable })),
     ].map(row => [row.name, row])).values()], setAside, assistance,
-    retryHref: setup ? setupHref(setup) : connection ? `/sources/${encodeURIComponent(connection)}` : null,
+    retryHref: setup ? setupHref(setup) : connection ? `/data-sources/${encodeURIComponent(connection)}` : null,
   } };
 }

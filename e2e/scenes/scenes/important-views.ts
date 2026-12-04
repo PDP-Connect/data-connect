@@ -5,7 +5,7 @@ import { defineScene, done, record } from "../scene-types.ts"
 import { failedDone, hold, skip, steam, steamProfile, steamRun, venmo, venmoSecurityCheck } from "./kit.ts"
 import { largeAccountConnections } from "./large-account.ts"
 
-const removePath = "/sources/{conn:a}"
+const removePath = "/data-sources/{conn:a}"
 const openRemove = {
   role: "button",
   name: "Remove Steam Stops syncing Steam. You choose whether its saved records stay.",
@@ -45,8 +45,8 @@ export const importantViewScenes = [
       { cancelRun: "a" },
     ],
     pages: [
-      { path: "/syncs/{run:a}", expect: "You stopped this." },
-      { path: "/syncs/{run:a}/technical", expect: "This sync was cancelled." },
+      { path: "/sync-history/{run:a}", expect: "You stopped this." },
+      { path: "/sync-history/{run:a}/technical", expect: "This sync was cancelled." },
     ],
   }),
   defineScene({
@@ -56,7 +56,7 @@ export const importantViewScenes = [
       steam("a", steamRun(2)),
       { run: "a", via: "owner", script: steamRun(2, [skip("friends", "rate_limited", "Steam asked to slow down")]) },
     ],
-    pages: [{ path: "/syncs/{run:a}", expect: "Not copied: your Steam friends." }],
+    pages: [{ path: "/sync-history/{run:a}", expect: "Not copied: your Steam friends." }],
   }),
   defineScene({
     id: "source-sign-in-expired",
@@ -65,7 +65,7 @@ export const importantViewScenes = [
       venmo("a", { messages: [venmoSecurityCheck, record("profile", "u_scene_owner", { id: "u_scene_owner", username: "cedar-studio" }), done(1)] }),
       { run: "a", via: "owner", script: { messages: [failedDone("session_expired", "Venmo ended the session")] } },
     ],
-    pages: [{ path: "/sources/{conn:a}", expect: "Venmo asked for a new sign-in." }],
+    pages: [{ path: "/data-sources/{conn:a}", expect: "Venmo asked for a new sign-in." }],
   }),
   defineScene({
     id: "approval-review-unverified",

@@ -148,7 +148,7 @@ export function ActivityView({ rows, changes, apps, sources, offset, days = 7, p
     ) : (
       <RowGroup>
         <EmptyRows
-          add={hasConnectedApp ? undefined : { href: "/connect", label: "Connect an app" }}
+          add={hasConnectedApp ? undefined : { href: "/connect-an-app", label: "Connect an app" }}
           note="No app has read your data yet. When an app reads, it shows here."
         />
       </RowGroup>

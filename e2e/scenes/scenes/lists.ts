@@ -16,7 +16,7 @@ export const listScenes = [
   defineScene({
     id: "sources-one",
     journey: "data-sources",
-    pages: [{ expect: "Steam", path: "/sources" }],
+    pages: [{ expect: "Steam", path: "/data-sources" }],
     step: 1,
     steps: [steam("a", steamRun(2))],
     title: "Data sources: one source",
@@ -24,7 +24,7 @@ export const listScenes = [
   defineScene({
     id: "sources-mixed-six",
     journey: "data-sources",
-    pages: [{ expect: "Paused", path: "/sources" }],
+    pages: [{ expect: "Paused", path: "/data-sources" }],
     step: 2,
     steps: [
       steam("a", steamRun(2)),
@@ -41,7 +41,7 @@ export const listScenes = [
   defineScene({
     id: "sources-seventeen-two-same-name",
     journey: "data-sources",
-    pages: [{ expect: "Steam", path: "/sources" }],
+    pages: [{ expect: "Steam", path: "/data-sources" }],
     step: 3,
     steps: [steam("a", steamRun(2)), steam("b", steamRun(1)), ...FIFTEEN.map((key, i) => auto(key, `s${i}`))],
     title: "Data sources: seventeen sources, two Steam accounts with the same name",
@@ -49,7 +49,7 @@ export const listScenes = [
   defineScene({
     id: "sources-needs-install",
     journey: "data-sources",
-    pages: [{ expect: "Reinstall", path: "/sources" }],
+    pages: [{ expect: "Reinstall", path: "/data-sources" }],
     step: 4,
     steps: [steam("a", steamRun(2)), auto("github", "b"), { uninstall: "b" }],
     title: "Data sources: one source needs its program installed again",
@@ -60,13 +60,13 @@ export const listScenes = [
     steps: [steam("a", steamRun(2)), auto("github", "b"), { uninstall: "a" }, { uninstall: "b" }],
     pages: [
       { expect: "2 data sources need installing again.", name: "home", path: "/" },
-      { expect: "2 data sources need installing again.", name: "sources", path: "/sources" },
+      { expect: "2 data sources need installing again.", name: "sources", path: "/data-sources" },
     ],
   }),
   defineScene({
     id: "history-empty",
     journey: "sync-history",
-    pages: [{ expect: "Sync history", path: "/syncs" }],
+    pages: [{ expect: "Sync history", path: "/sync-history" }],
     step: 1,
     steps: [],
     title: "Sync history: nothing yet",
@@ -90,7 +90,7 @@ export const listScenes = [
   defineScene({
     id: "history-today",
     journey: "sync-history",
-    pages: [{ expect: "Steam", path: "/syncs" }],
+    pages: [{ expect: "Steam", path: "/sync-history" }],
     step: 2,
     steps: [steam("a", steamRun(3)), { run: "a", script: steamRun(1, [], "failed"), via: "owner" }],
     title: "Sync history: two syncs today, one failed",
@@ -98,7 +98,7 @@ export const listScenes = [
   defineScene({
     id: "history-mixed-week",
     journey: "sync-history",
-    pages: [{ expect: "Steam", path: "/syncs" }],
+    pages: [{ expect: "Steam", path: "/sync-history" }],
     step: 3,
     steps: [
       { clock: "-6d" },
@@ -122,8 +122,8 @@ export const listScenes = [
     id: "updates-ready-same-name",
     journey: "data-sources",
     pages: [
-      { expect: "You have two Steam accounts", name: "sources", path: "/sources" },
-      { expect: "1.0.0 → 2.0.0", name: "updates", path: "/settings/packages" },
+      { expect: "You have two Steam accounts", name: "sources", path: "/data-sources" },
+      { expect: "1.0.0 → 2.0.0", name: "updates", path: "/settings/data-source-updates" },
     ],
     steps: [
       steam("a", steamRun(2)),
@@ -136,8 +136,8 @@ export const listScenes = [
     id: "updates-ready-four-sources",
     journey: "data-sources",
     pages: [
-      { expect: "You have four Steam accounts", name: "sources", path: "/sources" },
-      { expect: "1.0.0 → 2.0.0", name: "updates", path: "/settings/packages" },
+      { expect: "You have four Steam accounts", name: "sources", path: "/data-sources" },
+      { expect: "1.0.0 → 2.0.0", name: "updates", path: "/settings/data-source-updates" },
     ],
     steps: [
       steam("a", steamRun(2)),

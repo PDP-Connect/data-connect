@@ -25,9 +25,9 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
-const PAGE_FILE = `${HERE}page.tsx`;
+const PAGE_FILE = `${HERE}../grant-packages/page.tsx`;
 
-const DETAIL_HREF_RE = /\/apps\/packages\/\$\{encodeURIComponent\(pkg\.package_id\)\}/;
+const DETAIL_HREF_RE = /\/apps\/grant-packages\/\$\{encodeURIComponent\(pkg\.package_id\)\}/;
 const TYPED_HELPER_RE = /listGrantPackages\(\)/;
 const NO_FETCH_RE = /\bfetch\s*\(/;
 const FORBIDDEN_FIELDS_RE = /\b(access_token|refresh_token|token_hash|package_secret|client_secret)\b/;

@@ -23,7 +23,7 @@ function render({ origin, serverAddress, ...props }: Omit<ViewProps, "serverAddr
 }
 test("chooser puts assistant selection in the URL and does not offer an address", () => {
   const html = render({ origin: "bad", apps: [] });
-  for (const app of assistants) assert.ok(html.includes(`/connect?app=${app.id}`));
+  for (const app of assistants) assert.ok(html.includes(`/connect-an-app?app=${app.id}`));
   assert.doesNotMatch(html, /Server address|Waiting for/);
   assert.doesNotMatch(render({ origin: "bad", apps: [], appId: "invalid" }), /Server address/);
 });
@@ -63,7 +63,7 @@ test("the same-computer chooser identifies the assistant that can use the addres
   const html = render({ origin: "http://localhost:18700", apps: [], serverAddress: loopbackDesktop });
   assert.ok(render({ origin: "http://localhost:18700", apps: [], serverAddress: loopbackServer }).includes("Works with this address"));
   for (const assistant of assistants) {
-    const row = html.match(new RegExp(`<a[^>]+href="/connect\\?app=${assistant.id}"[^>]*>[\\s\\S]+?</a>`))?.[0];
+    const row = html.match(new RegExp(`<a[^>]+href="/connect-an-app\\?app=${assistant.id}"[^>]*>[\\s\\S]+?</a>`))?.[0];
     assert.ok(row);
     assert.equal(row.includes("Works with this address"), !assistantNeedsAddress(assistant.id, "http://localhost:18700"));
   }
@@ -149,7 +149,7 @@ test("pending requests link to approval; failed reads are distinct from waiting"
   );
   const failure = render({ origin: "https://data.example", apps: [], appId: "chatgpt", readFailed: true });
   assert.ok(failure.includes('Couldn’t load app requests'));
-  assert.ok(failure.includes('<form action="/connect" method="get">'));
+  assert.ok(failure.includes('<form action="/connect-an-app" method="get">'));
   assert.ok(failure.includes('name="app" value="chatgpt"'));
   assert.ok(failure.includes('>Reload</button>'));
   assert.ok(!failure.includes("This page updates when"));
@@ -448,7 +448,7 @@ test("an internet assistant keeps its address guidance and links to the local ch
   assert.match(named, /To use ChatGPT, give this server an address the internet can reach\. The server setup guide shows how\. If someone else runs this server, ask them\./);
   assert.match(named, /An address does not open your data\./);
   assert.match(named, /Server setup guide<\//);
-  assert.ok(named.includes('href="/connect">Claude Code and other apps on this computer can connect now.</a>'));
+  assert.ok(named.includes('href="/connect-an-app">Claude Code and other apps on this computer can connect now.</a>'));
   assert.doesNotMatch(named, /localhost:18700|aria-label="Server address"/);
   assert.doesNotMatch(named, /Other ways/);
 });

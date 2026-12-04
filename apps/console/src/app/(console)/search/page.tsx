@@ -34,7 +34,7 @@ function exactMatchRedirectTarget(exact: { id: string; kind: "trace" | "grant" |
   if (kind === "grant") {
     return `/apps/${encodeURIComponent(id)}`;
   }
-  return `/syncs/${encodeURIComponent(id)}`;
+  return `/sync-history/${encodeURIComponent(id)}`;
 }
 
 interface LoadSearchOutput {

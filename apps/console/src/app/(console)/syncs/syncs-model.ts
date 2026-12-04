@@ -492,7 +492,7 @@ export function buildRecentSyncs(input: {
         nameConnectorId
       ),
       duration: describeDuration(run.first_at, run.last_at),
-      href: `/syncs/${encodeURIComponent(run.run_id)}`,
+      href: `/sync-history/${encodeURIComponent(run.run_id)}`,
       live: !isTerminalRunStatus(run.status),
       outcome,
       runId: run.run_id,

@@ -11,9 +11,10 @@
 // server component renders.
 //
 // What this test pins for the production standalone server:
-//   1. GET /                  (no cookie) -> 307 to /owner/login?return_to=%2F
-//   2. GET /sources/spotify   (no cookie) -> 307 to ...?return_to=%2Fsources%2Fspotify
-//   3. The redirect carries X-Robots-Tag: noindex, nofollow
+//   1. GET /                            (no cookie) -> 307 to /owner/login?return_to=%2F
+//   2. GET /data-sources/spotify       (no cookie) -> 307 to ...?return_to=%2Fdata-sources%2Fspotify
+//   3. GET /sources/spotify?tab=owned  (no cookie) -> 308 to /data-sources/spotify?tab=owned
+//   4. The auth redirect carries X-Robots-Tag: noindex, nofollow
 // The production standalone server defaults the operator console to redirecting
 // unauthenticated owner-console navigations even when the password is only held
 // by the AS. Local-dev opt-out policy is covered by apps/console's pure proxy
@@ -346,10 +347,20 @@ test("proxy redirects unauthenticated clean owner-console hits to /owner/login w
       assert.equal(resp.headers.get("location"), "/owner/login?return_to=%2F");
     });
 
-    await t.test("GET /sources/spotify with no cookie -> 307 with deep return_to", async () => {
-      const resp = await fetch(`${webOrigin}/sources/spotify`, { redirect: "manual" });
+    await t.test("GET /data-sources/spotify with no cookie -> 307 with deep return_to", async () => {
+      const resp = await fetch(`${webOrigin}/data-sources/spotify`, { redirect: "manual" });
       assert.equal(resp.status, 307);
-      assert.equal(resp.headers.get("location"), "/owner/login?return_to=%2Fsources%2Fspotify");
+      assert.equal(resp.headers.get("location"), "/owner/login?return_to=%2Fdata-sources%2Fspotify");
+    });
+
+    await t.test("legacy /sources address redirects permanently and keeps its query", async () => {
+      const resp = await fetch(`${webOrigin}/sources/spotify?tab=owned`, { redirect: "manual" });
+      assert.equal(resp.status, 308);
+      const location = resp.headers.get("location");
+      assert.ok(location, "expected Next's permanent page-address redirect");
+      const destination = new URL(location, webOrigin);
+      assert.equal(destination.pathname, "/data-sources/spotify");
+      assert.equal(destination.search, "?tab=owned");
     });
 
     await t.test("redirect carries X-Robots-Tag: noindex, nofollow", async () => {

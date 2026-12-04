@@ -43,10 +43,10 @@ test("round-6: Gmail parts leave mixed feeds but remain in explicitly chosen kin
 test("round-6: a parent's part links retain the exact parent filter, including a has_one reverse link", async () => {
   const {partLinksForRecord} = await import("./explore-peek-relationships.ts");
   const streams = [{name: "messages"}, {name: "message_bodies", parent_streams: ["messages"]}];
-  const links = partLinksForRecord(streams, {relatedLinks: [], reverseChildListLinks: [{childStream: "message_bodies", foreignKey: "message_id", href: "/sources/mail/message_bodies?filter[message_id]=Mail%20A%2F1"}]});
+  const links = partLinksForRecord(streams, {relatedLinks: [], reverseChildListLinks: [{childStream: "message_bodies", foreignKey: "message_id", href: "/data-sources/mail/message_bodies?filter[message_id]=Mail%20A%2F1"}]});
   assert.equal(links.length, 1);
   const url = new URL(links[0]!.href, "http://local");
-  assert.equal(url.pathname, "/sources/mail/message_bodies");
+  assert.equal(url.pathname, "/data-sources/mail/message_bodies");
   assert.equal(url.searchParams.get("filter[message_id]"), "Mail A/1");
   assert.deepEqual(partLinksForRecord(streams, {relatedLinks: [{targetStream: "message_bodies", relation: "body", cardinality: "has_one", navigable: false}], reverseChildListLinks: []}), []);
 });
@@ -77,7 +77,7 @@ test("part links preserve two declared relations to the same stream", async () =
  const links = partLinksForRecord([{name: "bodies", display: {feed_role: "part"}}], {
   relatedLinks: ["archive", "current"].map(relation => ({
    relation, targetStream: "bodies", cardinality: "has_many" as const, navigable: true,
-   href: "/sources/mail/bodies?filter[message_id]=mail-1"
+   href: "/data-sources/mail/bodies?filter[message_id]=mail-1"
   })), reverseChildListLinks: []
  });
  assert.deepEqual(links.map(link => link.relation), ["archive", "current"]);
@@ -88,7 +88,7 @@ test("a has_one expansion keeps its relation name on the existing reverse link",
  const {buildRelatedLinks} = await import("../sources/lib/relationships.ts");
  const links = partLinksForRecord([{name: "bodies", display: {feed_role: "part"}}], {
   relatedLinks: buildRelatedLinks([{name: "body", target_stream: "bodies", cardinality: "has_one", child_parent_key_field: "message_id", usable: true}], {connectionId: "mail", parentRecordKey: "mail-1"}),
-  reverseChildListLinks: [{childStream: "bodies", foreignKey: "message_id", href: "/sources/mail/bodies?filter[message_id]=mail-1"}]
+  reverseChildListLinks: [{childStream: "bodies", foreignKey: "message_id", href: "/data-sources/mail/bodies?filter[message_id]=mail-1"}]
  });
  assert.equal(links.length, 1);
  assert.equal(links[0]?.relation, "body");

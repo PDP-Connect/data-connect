@@ -5,7 +5,7 @@ import { formatConnectorKeyForDisplay, humanizeFieldLabel, streamDisplayLabel } 
 import { connectionDisplayName, sourceAccountLabels, sourceConnectionDisplayName } from "../lib/connection-display-name.ts";
 export interface HistorySource { interruptedRunId?: string; /** The source has a schedule that will run it again by itself. */ retryArmed?: boolean; /** The newest run of the source: only its row may promise a retry. */ lastRunId?: string | null; /** The person reading is the owner of the runs listed. False for anyone else, such as an admin reading a member's history. Absent means not the owner: the words stay neutral until the page says it is. */ viewerIsRunOwner?: boolean; setupFailed?: boolean; currentKinds?: Record<string,ReturnType<typeof import("../lib/source-kind-line.ts").sourceKindLine>>; currentAnswer?: import("../lib/source-status-words.ts").SourceAnswer; currentState?: string; currentProblem?: boolean; id: string; connector: string; name: string; serviceName?:string; kinds?: { name:string; display?: {label?:string} }[] }
 export function historySourceDetailHref(source?: HistorySource): string | undefined {
-  return source && !source.setupFailed ? `/sources/${encodeURIComponent(source.id)}` : undefined;
+  return source && !source.setupFailed ? `/data-sources/${encodeURIComponent(source.id)}` : undefined;
 }
 
 export function sourceName(sources: HistorySource[], id: string | null, connector?: string | null): string {

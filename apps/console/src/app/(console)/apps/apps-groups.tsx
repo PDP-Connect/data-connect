@@ -150,7 +150,7 @@ export function AppsGroups({
       ) : (
         <RowGroup>
           <p>
-            No app can read your data {stopped.length ? "now" : "yet"}. <Link href="/connect">Connect an app</Link> to let one read it.
+            No app can read your data {stopped.length ? "now" : "yet"}. <Link href="/connect-an-app">Connect an app</Link> to let one read it.
           </p>
         </RowGroup>
       )}

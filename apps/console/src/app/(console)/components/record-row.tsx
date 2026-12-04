@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { formatRelative } from "@pdpp/display";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
+import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import { recordTimeValue, writtenRecordDay } from "../explore/record-calendar-day.ts";
 import { exploreRecordRow, exploreRecordSecond, isBareKindTitle } from "../explore/explore-presentation.ts";
 import { Row } from "./row.tsx";
@@ -33,7 +34,7 @@ export function RecordRow({ entry, now, underDayHeading = false, timeLabel, deta
       second={second === undefined ? undefined : <span className="rr-g-record-second" title={second}>{second}</span>}
       oneLine
       mark={<ConnectorMark connectorId={entry.connectorId} name={row.source} />}
-      href={`/sources/${encodeURIComponent(entry.connectionId ?? entry.connectorId)}/${encodeURIComponent(entry.stream)}/${encodeURIComponent(entry.recordId)}`}
+      href={dashboardRoutes.record(entry.connectionId ?? entry.connectorId, entry.stream, entry.recordId)}
       time={
         <span>
           {entry.preview?.amount && entry.preview.amountHasCurrency !== false ? <span className="rr-g-record-figure">{entry.preview.amount}</span> : null}

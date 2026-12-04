@@ -46,11 +46,11 @@ test("shows the server's rejected total and each receipt's stream and reason", (
 
 test("shows a show-more link to the next receipt page when the server has one", () => {
   const html = render({
-    moreReceiptsHref: "/syncs/run_1?receipts_cursor=abc",
+    moreReceiptsHref: "/sync-history/run_1?receipts_cursor=abc",
     outcomes: { ...clean, permanently_rejected: 30 },
     receipts: { nextCursor: "abc", receipts: [receipt] },
   });
-  assert.match(html, /href="\/syncs\/run_1\?receipts_cursor=abc"/);
+  assert.match(html, /href="\/sync-history\/run_1\?receipts_cursor=abc"/);
   assert.match(html, /show more receipts/);
 });
 

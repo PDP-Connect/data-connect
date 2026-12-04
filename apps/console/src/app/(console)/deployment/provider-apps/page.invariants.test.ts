@@ -23,7 +23,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
-const PAGE_FILE = `${HERE}page.tsx`;
+const PAGE_FILE = `${HERE}../../server-checks/sign-in-apps-for-data-sources/page.tsx`;
 const ACTIONS_FILE = `${HERE}actions.ts`;
 const REF_CLIENT_FILE = `${HERE}../../lib/ref-client.ts`;
 
@@ -85,5 +85,5 @@ test("provider-app config page has one way back, the Settings trail, and no seco
   // RAISE-RULES.md 2 and 4: /deployment is "Server" in the menu and breadcrumb; no "Deployment overview".
   assert.doesNotMatch(src, /Deployment overview/);
   assert.match(src, /developersTrail\(\{ label: "Sign-in apps for data sources" \}\)/);
-  assert.doesNotMatch(src, /href="\/deployment">\s*Server\s*</);
+  assert.doesNotMatch(src, /href="\/server-checks">\s*Server\s*</);
 });

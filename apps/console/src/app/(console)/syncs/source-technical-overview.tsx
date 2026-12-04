@@ -48,7 +48,7 @@ import { buildSyncsViewModel } from "./syncs-model.ts";
 import { loadSourceFilterOptions } from "./source-filter-options.ts";
 import { SyncsView } from "./syncs-view.tsx";
 
-const SYNCS_PATH = "/syncs";
+const SYNCS_PATH = "/sync-history";
 
 export const dynamic = "force-dynamic";
 const SYNCS_OVERVIEW_RUN_LIMIT = 25;
@@ -132,7 +132,7 @@ export default async function RunsPage({ searchParams }: { searchParams: Promise
         <RecordroomShellWithPalette>
           <TechnicalPage intro="Details for someone helping you with a problem." title="Technical details for sync history">
             <p className="rr-g-text-body text-muted-foreground">
-              This could not be loaded. <a className="text-primary underline" href={historyHref("/sources/technical/history", params, {})}>Try again</a>.
+              This could not be loaded. <a className="text-primary underline" href={historyHref("/data-sources/technical/history", params, {})}>Try again</a>.
             </p>
             <details className="mt-4">
               <summary className="rr-g-text-small min-h-11 cursor-pointer py-2 text-muted-foreground">Server connection help</summary>
