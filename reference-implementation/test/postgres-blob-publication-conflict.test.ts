@@ -3,7 +3,6 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
 import pg from "pg";
 import { closeDb, initDb } from "../server/db.ts";
 import { postgresPersistContentAddressedBlob } from "../server/postgres-records.ts";
@@ -78,20 +77,22 @@ test("blob publication reports a retryable conflict when reclamation wins the pr
           connectorInstanceId: "cin_blob_prebind_survivor",
         });
         publication.catch(() => undefined);
+        let publicationSettled = false;
+        void publication.then(
+          () => (publicationSettled = true),
+          () => (publicationSettled = true)
+        );
         let blocked = false;
-        const deadline = Date.now() + 3000;
-        while (!blocked && Date.now() < deadline) {
+        for (let attempt = 0; attempt < 3000 && !blocked && !publicationSettled; attempt += 1) {
           // biome-ignore lint/performance/noAwaitInLoops: observe the parked INSERT before allowing reclamation to commit.
-          const observed = await postgresQuery<{ blocked: boolean }>(
+          const observed = await cleanup.query<{ blocked: boolean }>(
             `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
              WHERE datname = current_database() AND $1::int = ANY(pg_blocking_pids(pid))
                AND query LIKE 'INSERT INTO blobs%') AS blocked`,
             [gatePid]
           );
           blocked = observed.rows[0]?.blocked ?? false;
-          if (!blocked) {
-            await delay(10);
-          }
+          if (!blocked && !publicationSettled) await new Promise<void>((resolve) => setImmediate(resolve));
         }
         assert.ok(blocked, "publication must park after its blobs INSERT, before the read-back");
 
@@ -175,20 +176,22 @@ test("blob publication reports a retryable conflict when reclamation wins its FK
           connectorInstanceId: "cin_blob_publication_survivor",
         });
         publication.catch(() => undefined);
+        let publicationSettled = false;
+        void publication.then(
+          () => (publicationSettled = true),
+          () => (publicationSettled = true)
+        );
         let blocked = false;
-        const deadline = Date.now() + 2000;
-        while (!blocked && Date.now() < deadline) {
+        for (let attempt = 0; attempt < 3000 && !blocked && !publicationSettled; attempt += 1) {
           // biome-ignore lint/performance/noAwaitInLoops: observe the FK lock before allowing deletion to commit.
-          const result = await postgresQuery<{ blocked: boolean }>(
+          const result = await cleanup.query<{ blocked: boolean }>(
             `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
              WHERE datname = current_database() AND $1::int = ANY(pg_blocking_pids(pid))
                AND query LIKE 'INSERT INTO blob_bindings%') AS blocked`,
             [pid.rows[0]?.pid]
           );
           blocked = result.rows[0]?.blocked ?? false;
-          if (!blocked) {
-            await delay(10);
-          }
+          if (!blocked && !publicationSettled) await new Promise<void>((resolve) => setImmediate(resolve));
         }
         assert.ok(blocked, "publication must wait on the reclaimed blob's FK lock");
         await cleanup.query("DELETE FROM blob_bindings WHERE blob_id = $1", [original.blob_id]);
