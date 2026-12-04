@@ -314,7 +314,7 @@ const SUMMARY: DatasetSummary = {
 
 const APPS_READ_KEYS = ["projectedApps", "appRegistrations", "grantsFailed", "grantsHaveMore", "ownerClients", "ownerClientsFailed", "ownerClientsHaveMore", "traces", "tracesFailed", "tracesHaveMore"] as const;
 /** Apps overrides are the reads' own fields; `grants` is shorthand for registrations derived from grant summaries. */
-type BaseOverrides = Partial<HomeInputs> & Partial<HomeAppsReads> & { grants?: GrantSummary[] };
+type BaseOverrides = Partial<Extract<HomeInputs, { summaryFailed: boolean }>> & Partial<HomeAppsReads> & { grants?: GrantSummary[] };
 
 /** Inputs for a person whose apps were read and are none, with the given overrides; apps overrides are the reads' own fields. */
 function base(overrides: BaseOverrides = {}): HomeInputs {

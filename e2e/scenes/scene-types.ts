@@ -167,6 +167,8 @@ export interface ScenePage {
   readonly file?: SceneFile
   /** Fail this reference-server read with HTTP 503 while photographing the page. */
   readonly failRead?: string
+  /** Check Home sections while only the owner summary read is deliberately pending. */
+  readonly holdHomeSummary?: "release" | "reject"
   /** Fail this reference-server read only once the page is ready to submit. */
   readonly failReadBeforePress?: string
   /** Expected fault states are photographed and still checked for their expected text. */

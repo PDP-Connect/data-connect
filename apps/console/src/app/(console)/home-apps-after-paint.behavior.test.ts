@@ -20,10 +20,19 @@ let approvalReads = 0;
 let appNames: string[] = [];
 let sourceReadFails = false;
 let summaryGate: Promise<void> = Promise.resolve();
+let summaryFail = false;
+let summaryReads = 0;
+let markSummaryStarted = () => {};
 let todayChoicesGate: Promise<void> = Promise.resolve();
 const list = () => ({ data: [], has_more: false });
 const liveSource = {
-  getDatasetSummary: async () => { await summaryGate; return null; },
+  getDatasetSummary: async () => {
+    summaryReads++;
+    markSummaryStarted();
+    await summaryGate;
+    if (summaryFail) throw new Error("summary unavailable");
+    return null;
+  },
   listTraces: async () => { await appsGate; return list(); },
   listPendingApprovals: async () => { approvalReads++; return list(); },
   listExploreTimeline: async () => ({ data: [], has_more: false }),
@@ -61,11 +70,19 @@ async function reset() {
   sources = buildDemoInputs("calm", HREFS).sourcePage.sources;
   appsFail = false; appAccessReads = 0; approvalReads = 0; appNames = [];
   appsGate = Promise.resolve(); summaryGate = Promise.resolve(); todayChoicesGate = Promise.resolve(); setupSkipped = false; sourceReadFails = false;
+  summaryFail = false;
+  summaryReads = 0;
+  markSummaryStarted = () => {};
 }
 function gateSummary() {
   let release!: () => void;
+  const started = new Promise<void>((resolve) => { markSummaryStarted = resolve; });
   summaryGate = new Promise<void>((resolve) => { release = resolve; });
-  return release;
+  const waitForStart = () => Promise.race([
+    started,
+    new Promise<never>((_resolve, reject) => setImmediate(() => reject(new Error("the summary read never started")))),
+  ]);
+  return { release, waitForStart };
 }
 function gateTodayChoices() {
   let release!: () => void;
@@ -114,18 +131,138 @@ test("Home paints while the apps reads are still open, and the Apps place is hel
 test("Home returns Today and labelled reserved regions before the summary read finishes", async () => {
   const { default: Page } = await page;
   await reset();
-  const release = gateSummary();
+  const { release, waitForStart } = gateSummary();
   let settled = false;
   const pending = Page({ searchParams: Promise.resolve({}) }).then((value) => { settled = true; return value; });
-  await new Promise((resolve) => setImmediate(resolve));
   try {
-    assert.equal(settled, true, "the Home shell waits for the summary read");
+    await waitForStart();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(settled, true, "the Home shell must paint while the summary read is pending");
     const html = renderToStaticMarkup(await pending);
     assert.match(html, /Today/);
     assert.match(html, /Needs you/);
     assert.match(html, /Data sources/);
     assert.match(html, /Apps that can read your data/);
-    assert.match(html, /Checking/);
+    assert.match(html, /Checking today’s overview…/);
+    assert.doesNotMatch(html, /No app can read your data yet|Set up DataConnect/);
+  } finally {
+    release();
+  }
+  assert.match(await appsHtml(await pending), /No app can read your data yet/);
+  assert.equal(summaryReads, 1);
+});
+
+test("known source and app rows do not wait for the dataset summary", async () => {
+  const { default: Page } = await page;
+  for (const fail of [false, true]) {
+    await reset();
+    const { buildDemoInputs } = await demoInputs;
+    const named = buildDemoInputs("calm", HREFS).sourcePage.sources.find((source) => source.display_name === "Spotify");
+    assert.ok(named);
+    sources = [named]; appNames = ["Atlas"];
+    summaryFail = fail;
+    const { release, waitForStart } = gateSummary();
+    const result = await Page({ searchParams: Promise.resolve({}) });
+    const pending = standing(result);
+    let settled = false;
+    void pending.then(() => { settled = true; }, () => {});
+    try {
+      await waitForStart();
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(summaryReads, 1);
+      assert.equal(approvalReads, 1);
+      assert.equal(appAccessReads, 1);
+      assert.equal(settled, true, "known Today rows waited for dataset summary");
+      const body = await pending;
+      assert.equal(body.type, await standingOverviewType());
+      const apps = body.props.appsSlot.props.children;
+      const appsContent = await apps.type(apps.props);
+      const summarySlot = body.props.summarySlot;
+      assert.ok(summarySlot, "the summary has its own render boundary");
+      const before = renderToStaticMarkup(React.createElement(body.type, {
+        ...body.props, appsSlot: appsContent, summarySlot: summarySlot.props.fallback, recordsSlot: null,
+      }));
+      assert.match(before, /Spotify/);
+      assert.match(before, /Atlas/);
+      assert.doesNotMatch(before, /Set up DataConnect|No app can read your data yet|No data sources yet|Couldn.t load the Home summary/);
+      const feedback = summarySlot.props.children;
+      release();
+      const summaryContent = await feedback.type(feedback.props);
+      const after = renderToStaticMarkup(React.createElement(body.type, {
+        ...body.props, appsSlot: appsContent, summarySlot: summaryContent, recordsSlot: null,
+      }));
+      assert.match(after, /Spotify/);
+      assert.match(after, /Atlas/);
+      if (fail) {
+        assert.match(after, /Couldn’t load the Home summary\./);
+        assert.match(after, /href="\/"[^>]*>Try again/);
+      } else {
+        assert.doesNotMatch(after, /Couldn’t load the Home summary/);
+      }
+      assert.equal(summaryReads, 1);
+    } finally {
+      release();
+      await pending.catch(() => {});
+    }
+  }
+});
+
+test("a page containing only hidden setup attempts still waits for the summary", async () => {
+  const { default: Page } = await page;
+  await reset();
+  const { buildDemoInputs } = await demoInputs;
+  const source = buildDemoInputs("calm", HREFS).sourcePage.sources[0]!;
+  const hidden = { ...source, revoked_at: "2026-11-24T00:00:00Z", source_visibility: "setup_failed" as const };
+  sources = [hidden];
+  const { release, waitForStart } = gateSummary();
+  let settled = false;
+  const pending = standing(await Page({ searchParams: Promise.resolve({}) }));
+  void pending.then(() => { settled = true; }, () => {});
+  try {
+    await waitForStart();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(summaryReads, 1);
+    assert.equal(settled, false);
+  } finally {
+    release();
+    await pending.catch(() => {});
+  }
+  assert.equal((await pending).type, await homeSetupType());
+});
+
+test("a setup source keeps the same visibility while the summary is held", async (t) => {
+  const { default: Page } = await page;
+  await reset();
+  const { buildDemoInputs } = await demoInputs;
+  const source = buildDemoInputs("calm", HREFS).sourcePage.sources[0]!;
+  assert.ok(source.owner_state);
+  const observedAt = Date.parse("2026-11-24T12:00:00Z");
+  const expiresAt = observedAt + 1_000;
+  t.mock.timers.enable({ apis: ["Date"], now: observedAt });
+  sources = [{
+    ...source,
+    connection_health: {
+      ...source.connection_health,
+      conditions: [{ type: "CredentialsValid", status: "true", current: true, expires_at: new Date(expiresAt).toISOString() }],
+    },
+    last_run: null,
+    last_successful_run: null,
+    owner_state: { ...source.owner_state, resolver: "setup_in_progress" },
+    stream_records: [],
+    total_records: 0,
+    total_records_state: "known_zero",
+  }];
+  const { release, waitForStart } = gateSummary();
+  try {
+    const result = await Page({ searchParams: Promise.resolve({}) });
+    await waitForStart();
+    const home = result.props.children.props.children;
+    const context = await home.props.contextRead;
+    assert.ok(context.summaryRead, "the source has valid credentials when Home observes it");
+    t.mock.timers.setTime(expiresAt + 1);
+    const body = await standing(result);
+    assert.equal(body.type, await standingOverviewType(), "Home showed setup after rechecking the source at a different time");
+    assert.ok(body.props.summarySlot, "the summary remains pending");
   } finally {
     release();
   }
