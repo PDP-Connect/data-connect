@@ -19,7 +19,8 @@ function parseArgs(argv) {
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index]
     if (argument === "--profile") profile = argv[++index]
-    else if (argument === "--node") nodeBinary = argv[++index]
+    else if (argument === "--node-binary" || argument === "--node")
+      nodeBinary = argv[++index]
     else throw new Error(`unknown argument: ${argument}`)
   }
   return { nodeBinary, profile }

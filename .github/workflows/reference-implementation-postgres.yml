@@ -131,6 +131,22 @@ jobs:
           NEXT_TELEMETRY_DISABLED: "1"
         run: npm --prefix apps/console run build
 
+      - name: Verify custom Console distDir at runtime
+        if: matrix.shard == 0
+        env:
+          PDPP_TEST_NEXT_DIST_DIR: .next-test-ci-${{ github.run_id }}
+        run: node scripts/console-custom-distdir-proof.mjs
+
+      - name: Upload custom Console distDir failure evidence
+        if: failure() && matrix.shard == 0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reference-console-distdir-proof-${{ github.run_id }}
+          path: ${{ runner.temp }}/reference-console-custom-distdir-${{ github.run_id }}
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 3
+
       - name: Publish retained console build for People browser run
         if: matrix.shard == 0 && steps.build-console.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

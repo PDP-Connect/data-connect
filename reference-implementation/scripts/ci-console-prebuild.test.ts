@@ -277,12 +277,20 @@ test("PostgreSQL shard 0 publishes the retained console build for the People bro
   const workflow = await readFile(POSTGRES_WORKFLOW_PATH, "utf8");
   const shard = workflowJob(workflow, "test-postgres-shard");
   const build = workflowStep(shard, "Build console for dependent tests");
+  const proof = workflowStep(shard, "Verify custom Console distDir at runtime");
+  const failureEvidence = workflowStep(shard, "Upload custom Console distDir failure evidence");
   const testIndex = shard.indexOf("- name: Test reference implementation (postgres)");
   const publish = workflowStep(shard, "Publish retained console build for People browser run");
   const buildIndex = shard.indexOf(build);
+  const proofIndex = shard.indexOf(proof);
   const publishIndex = shard.indexOf(publish);
 
   assert.match(build, /id: build-console/);
+  assert.match(proof, /if: matrix\.shard == 0/);
+  assert.match(proof, /PDPP_TEST_NEXT_DIST_DIR: \.next-test-ci-\$\{\{ github\.run_id \}\}/);
+  assert.match(proof, /run: node scripts\/console-custom-distdir-proof\.mjs/);
+  assert.match(failureEvidence, /if: failure\(\) && matrix\.shard == 0/);
+  assert.match(failureEvidence, /name: reference-console-distdir-proof-\$\{\{ github\.run_id \}\}/);
   assert.match(publish, /if: matrix\.shard == 0 && steps\.build-console\.outcome == 'success'/);
   assert.match(publish, /uses: actions\/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7\.0\.2/);
   assert.match(publish, /name: reference-console-next-\$\{\{ github\.run_id \}\}/);
@@ -291,7 +299,8 @@ test("PostgreSQL shard 0 publishes the retained console build for the People bro
   assert.match(publish, /include-hidden-files: true/);
   assert.match(publish, /if-no-files-found: error/);
   assert.match(publish, /retention-days: 3/);
-  assert.ok(buildIndex < publishIndex, "upload follows a successful console build");
+  assert.ok(buildIndex < proofIndex, "runtime proof follows the default console build");
+  assert.ok(proofIndex < publishIndex, "runtime proof leaves the default console build intact before upload");
   assert.ok(publishIndex < testIndex, "upload preserves the console build before tests can modify it");
   assert.equal((workflow.match(/name: reference-console-next-/g) ?? []).length, 1);
 

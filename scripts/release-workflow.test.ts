@@ -454,6 +454,9 @@ describe("release workflow", () => {
     // A command, an import, an npm script, an install hook, a child process
     // and a type-checked file, each reached a different way.
     expect(files).toContain("scripts/ensure-reference-stack.js")
+    expect(files).toContain("scripts/reference-stack-smoke.mjs")
+    expect(files).toContain("scripts/reference-stack-smoke.test.mjs")
+    expect(files).toContain("scripts/console-stack-smoke.mjs")
     expect(files).toContain("scripts/is-main-module.js")
     expect(files).toContain(
       "personal-server/scripts/verify-artifact-relocatable.js"
@@ -592,6 +595,31 @@ describe("release workflow", () => {
     expect(workflow).toContain("Install PDPP runtime dependencies")
     expect(workflow).toContain("node scripts/ensure-pdpp-runtime.js")
     expect(workflow).toContain("Stage reference-stack roots")
+    const stackSmoke = readWorkflowStep(
+      workflow,
+      "Smoke staged reference and Console stacks"
+    )
+    const stackSmokeTests = readWorkflowStep(
+      workflow,
+      "Test staged reference smoke helpers"
+    )
+    expect(workflow.indexOf("Stage reference-stack roots")).toBeLessThan(
+      workflow.indexOf("Smoke staged reference and Console stacks")
+    )
+    expect(workflow.indexOf("Smoke staged reference and Console stacks")).toBeLessThan(
+      workflow.indexOf("Verify staged reference implementation")
+    )
+    expect(stackSmoke).toContain(
+      `PDPP_NODE_BINARY="$node_binary" node scripts/reference-stack-smoke.mjs --profile release`
+    )
+    expect(stackSmoke).toContain(
+      `node scripts/console-stack-smoke.mjs --profile release --node-binary "$node_binary"`
+    )
+    expect(stackSmoke).toContain(`node_binary="\${node_binary}.exe"`)
+    expect(stackSmokeTests).toContain("node scripts/reference-stack-smoke.test.mjs")
+    expect(
+      readFileSync(resolve(process.cwd(), "scripts/console-stack-smoke.mjs"), "utf8")
+    ).toContain(`argument === "--node-binary"`)
     expect(workflow).toContain(
       "node scripts/ensure-console-stack.js --profile release"
     )

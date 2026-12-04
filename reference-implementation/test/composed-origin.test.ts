@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { type ChildProcessByStdio, spawn } from "node:child_process";
-import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -21,7 +21,7 @@ import {
   makeDefaultAccountConnectorInstanceId,
 } from "../server/stores/connector-instance-store.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
-import { consoleBuildPathsForDistDir, requireConsoleBuild } from "./helpers/console-build.ts";
+import { requireConsoleBuild } from "./helpers/console-build.ts";
 
 const TOP_REGEX_0 = /<input type="hidden" name="_csrf" value="([^"]+)"\s*\/>/;
 const TOP_REGEX_1 = /Longview/;
@@ -77,7 +77,6 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const REFERENCE_IMPL_DIR = join(__dirname, "..");
 const REPO_ROOT = join(REFERENCE_IMPL_DIR, "..");
 const CONSOLE_DIR = join(REPO_ROOT, "apps/console");
-let consoleBuildPaths = consoleBuildPathsForDistDir(REPO_ROOT);
 let ownedConsoleBuild: Awaited<ReturnType<typeof createOwnedConsoleBuild>> | null = null;
 const OWNER_PASSWORD = "pdpp-owner-dev-password";
 const SPOTIFY_CONNECTOR_ID = "https://registry.pdpp.dev/connectors/spotify";
@@ -94,7 +93,7 @@ const HREF_ATTRIBUTE_PATTERN = /href="([^"]+)"/g;
 const WORK_RECORD_NAME_RE = /Nils Frahm \(work\)/;
 const PERSONAL_RECORD_NAME_RE = /Nils Frahm \(personal\)/;
 
-let consoleBuildPromise: Promise<void> | null = null;
+let consoleBuildPromise: Promise<ReturnType<typeof requireConsoleBuild>> | null = null;
 let consoleConsumerExitObserved = true;
 
 after(async () => {
@@ -158,45 +157,6 @@ function runCommand(command: string, args: string[], opts: Record<string, unknow
       );
     });
   });
-}
-
-async function ensureConsoleBuild() {
-  if (consoleBuildPromise) {
-    await consoleBuildPromise;
-    return;
-  }
-
-  consoleBuildPromise = (async () => {
-    // CI's shard runner owns the shared build. Let the test's required lookup
-    // report a missing build instead of silently building in an unassigned shard.
-    if (process.env.CI === "true") return;
-
-    try {
-      await assertCompleteConsoleBuild(consoleBuildPaths);
-      return;
-    } catch {
-      // Reuse the shared/developer build when it is complete; otherwise build privately.
-    }
-
-    ownedConsoleBuild = await createOwnedConsoleBuild(CONSOLE_DIR);
-    consoleBuildPaths = consoleBuildPathsForDistDir(REPO_ROOT, ownedConsoleBuild.distDir);
-    await runCommand("npm", ["--prefix", "apps/console", "run", "build"], {
-      cwd: REPO_ROOT,
-      env: {
-        ...process.env,
-        PDPP_TEST_NEXT_DIST_DIR: ownedConsoleBuild.distDir,
-        NEXT_TELEMETRY_DISABLED: "1",
-      },
-    });
-    await assertCompleteConsoleBuild(consoleBuildPaths);
-  })();
-  await consoleBuildPromise;
-}
-
-async function assertCompleteConsoleBuild(paths: ReturnType<typeof consoleBuildPathsForDistDir>) {
-  await access(paths.buildIdPath);
-  await access(paths.prerenderManifestPath);
-  await access(paths.standaloneServerPath);
 }
 
 async function materializeDefaultSpotifyConnection() {
@@ -337,8 +297,7 @@ interface StartWebServerOptions {
 }
 
 async function startWebServer({ webOrigin, asUrl, rsUrl }: StartWebServerOptions) {
-  await ensureConsoleBuild();
-  consoleBuildPaths = requireConsoleBuild(REPO_ROOT, ownedConsoleBuild?.distDir);
+  const consoleBuildPaths = await ensureConsoleBuild();
   const webUrl = new URL(webOrigin);
   const port = Number.parseInt(webUrl.port, 10);
   const host = webUrl.hostname;
@@ -411,6 +370,35 @@ async function stopChildProcess(child: ChildProcessByStdio<null, Readable, Reada
     killTimer = setTimeout(() => child.kill("SIGKILL"), 3000);
     child.kill("SIGTERM");
   });
+}
+
+async function ensureConsoleBuild(): Promise<ReturnType<typeof requireConsoleBuild>> {
+  if (!consoleBuildPromise) {
+    consoleBuildPromise = (async () => {
+      if (process.env.CI === "true") {
+        // CI's shard runner owns the shared build. Keep the helper's shard-specific error.
+        return requireConsoleBuild(REPO_ROOT);
+      }
+
+      try {
+        return requireConsoleBuild(REPO_ROOT);
+      } catch {
+        // Reuse a complete shared/developer build; otherwise build privately.
+      }
+
+      ownedConsoleBuild = await createOwnedConsoleBuild(CONSOLE_DIR);
+      await runCommand("npm", ["--prefix", "apps/console", "run", "build"], {
+        cwd: REPO_ROOT,
+        env: {
+          ...process.env,
+          PDPP_TEST_NEXT_DIST_DIR: ownedConsoleBuild.distDir,
+          NEXT_TELEMETRY_DISABLED: "1",
+        },
+      });
+      return requireConsoleBuild(REPO_ROOT, ownedConsoleBuild.distDir);
+    })();
+  }
+  return consoleBuildPromise;
 }
 
 function extractCookie(resp: Response) {
