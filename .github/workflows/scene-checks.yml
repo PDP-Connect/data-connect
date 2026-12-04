@@ -25,7 +25,23 @@ on:
   merge_group: {}
   push:
     branches: [integration]
-  workflow_dispatch: {}
+  # A manual run can also produce a picture set: keep the pictures on a pass, run every scene
+  # instead of the CI scope, and add the dark theme.
+  workflow_dispatch:
+    inputs:
+      pictures:
+        description: Upload the pictures even when every check passes
+        type: boolean
+        default: false
+      all_scenes:
+        description: Run every scene, not only the ones in ci-scope.ts
+        type: boolean
+        default: false
+      theme:
+        description: Themes to photograph
+        type: choice
+        options: [light, dark, "light,dark"]
+        default: light
 
 concurrency:
   # A push to integration is judged on its own commit; every other ref supersedes its earlier run.
@@ -105,7 +121,7 @@ jobs:
     # Pinned to 24.04 like the reference-implementation jobs, so the browser and native modules
     # stay on one ABI.
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: ${{ inputs.all_scenes && 120 || 25 }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -219,10 +235,16 @@ jobs:
         run: node --import tsx --test --test-concurrency=2 e2e/scenes/*.test.ts
 
       - name: Check the scenes
-        run: npm --prefix e2e run -s scenes -- shoot --ci --size phone,desktop --theme light --jobs 2 --out "$RUNNER_TEMP/scenes"
+        env:
+          SCOPE: ${{ inputs.all_scenes && 'all' || 'ci' }}
+          THEME: ${{ inputs.theme || 'light' }}
+        run: |
+          scope=(--ci)
+          if [[ "$SCOPE" == "all" ]]; then scope=(); fi
+          npm --prefix e2e run -s scenes -- shoot "${scope[@]}" --size phone,desktop --theme "$THEME" --jobs 2 --out "$RUNNER_TEMP/scenes"
 
       - name: Upload the scene manifest and pictures
-        if: failure()
+        if: failure() || inputs.pictures
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: scene-checks-output
