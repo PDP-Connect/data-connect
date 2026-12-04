@@ -39,7 +39,7 @@ id_ed25519
 credentials.json
 service-account*.json
 
-# Local dev databases (`npm run dev` writes .pdpp-data/pdpp.sqlite) hold
+# Local dev databases (`pnpm run dev` writes .pdpp-data/pdpp.sqlite) hold
 # personal data.
 .pdpp-data/
 *.sqlite

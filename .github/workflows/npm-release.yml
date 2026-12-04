@@ -27,7 +27,7 @@ name: npm-release
 env:
   # onnxruntime-node's install script downloads the CUDA 12 provider binaries
   # from nuget.org on linux/x64 even on CPU-only runners; that download is the
-  # ETIMEDOUT flake that fails `npm ci`. No job here requests the CUDA execution
+  # ETIMEDOUT flake that fails `pnpm install`. No job here requests the CUDA execution
   # provider and the CPU binding ships in the package tarball, so skip it.
   # scripts/ci-onnxruntime-install.test.ts guards this setting.
   ONNXRUNTIME_NODE_INSTALL: "skip"
@@ -88,7 +88,10 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24.22.1"
-          cache: npm
+          package-manager-cache: false
+
+      - name: Setup pnpm
+        uses: ./.github/actions/setup-pnpm
 
       - name: Restore connector release archives
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -97,7 +100,7 @@ jobs:
           key: connector-release-archives-v2-${{ runner.os }}-${{ hashFiles('connectors/lock.json') }}
 
       - name: Install dependencies
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
       # Reads what the registry holds for the newest release tag, so a
       # partially-published prior version is REPORTED rather than discovered
@@ -141,7 +144,7 @@ jobs:
           if [ -n "$RELEASE_TYPE" ] && [ "$RELEASE_TYPE" != "none" ]; then
             node --import tsx scripts/forced-release.ts "$RELEASE_TYPE" "$REASON" 2>&1 | tee "$RUNNER_TEMP/semantic-release-dry-run.log"
           else
-            npm run release:npm:dry-run 2>&1 | tee "$RUNNER_TEMP/semantic-release-dry-run.log"
+            pnpm run release:npm:dry-run 2>&1 | tee "$RUNNER_TEMP/semantic-release-dry-run.log"
           fi
           node --import tsx scripts/semantic-release-github-output.ts dry-run "$RUNNER_TEMP/semantic-release-dry-run.log"
 
@@ -174,7 +177,10 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24.22.1"
-          cache: npm
+          package-manager-cache: false
+
+      - name: Setup pnpm
+        uses: ./.github/actions/setup-pnpm
 
       - name: Restore connector release archives
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -183,17 +189,17 @@ jobs:
           key: connector-release-archives-v2-${{ runner.os }}-${{ hashFiles('connectors/lock.json') }}
 
       - name: Install dependencies
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
       - name: Verify connector-protocol package
         env:
           TEST_SANDBOX_DISABLE: "1"
-        run: npm run --workspace packages/connector-protocol verify
+        run: pnpm --dir packages/connector-protocol run verify
 
       - name: Verify collector-runtime package
         env:
           TEST_SANDBOX_DISABLE: "1"
-        run: npm run --workspace packages/collector-runtime verify
+        run: pnpm --dir packages/collector-runtime run verify
 
       # @pdpp/local-collector is published by this workflow as of the change
       # that added it to .releaserc.yaml, and it is also the largest consumer
@@ -219,7 +225,7 @@ jobs:
       - name: Verify local-collector package
         env:
           TEST_SANDBOX_DISABLE: "1"
-        run: npm run --workspace packages/local-collector verify
+        run: pnpm --dir packages/local-collector run verify
 
       # The three packages that moved here from PDP-Connect/pdpp. mcp-server's
       # `verify` builds the cli it depends on; package-verify.yml also runs
@@ -228,23 +234,23 @@ jobs:
       - name: Verify read-core package
         env:
           TEST_SANDBOX_DISABLE: "1"
-        run: npm run --workspace reference-implementation/vendor/read-core verify
+        run: pnpm --dir reference-implementation/vendor/read-core run verify
 
       - name: Verify cli package
         env:
           TEST_SANDBOX_DISABLE: "1"
-        run: npm run --workspace reference-implementation/vendor/cli verify
+        run: pnpm --dir reference-implementation/vendor/cli run verify
 
       - name: Verify mcp-server package
         env:
           TEST_SANDBOX_DISABLE: "1"
-        run: npm run --workspace reference-implementation/vendor/mcp-server verify
+        run: pnpm --dir reference-implementation/vendor/mcp-server run verify
 
       - name: Test commit-analyzer scope gate
-        run: npx vitest run scripts/npm-release-commit-analyzer.test.ts
+        run: pnpm exec vitest run scripts/npm-release-commit-analyzer.test.ts
 
       - name: Test attestation signer-workflow binding
-        run: npx vitest run scripts/npm-release-signer-workflow.test.ts
+        run: pnpm exec vitest run scripts/npm-release-signer-workflow.test.ts
 
   release:
     name: publish to npm and GitHub
@@ -267,7 +273,10 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24.22.1"
-          cache: npm
+          package-manager-cache: false
+
+      - name: Setup pnpm
+        uses: ./.github/actions/setup-pnpm
 
       - name: Restore connector release archives
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -276,7 +285,7 @@ jobs:
           key: connector-release-archives-v2-${{ runner.os }}-${{ hashFiles('connectors/lock.json') }}
 
       - name: Install dependencies
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
       # Publishes through the same plugin chain either way. The forced path
       # must re-apply the forced rules here: this job runs a fresh
@@ -292,7 +301,7 @@ jobs:
           if [ -n "$RELEASE_TYPE" ] && [ "$RELEASE_TYPE" != "none" ]; then
             node --import tsx scripts/forced-release.ts "$RELEASE_TYPE" "$REASON"
           else
-            npm run release:npm
+            pnpm run release:npm
           fi
 
       # Proves the npm-provenance binding claimed in
@@ -377,7 +386,10 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24.22.1"
-          cache: npm
+          package-manager-cache: false
+
+      - name: Setup pnpm
+        uses: ./.github/actions/setup-pnpm
 
       - name: Restore connector release archives
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -386,7 +398,7 @@ jobs:
           key: connector-release-archives-v2-${{ runner.os }}-${{ hashFiles('connectors/lock.json') }}
 
       - name: Install dependencies
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
       - name: Assert every lockstep package is live at this version
         run: |

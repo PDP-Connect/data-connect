@@ -113,7 +113,8 @@ jobs:
               .github/workflows/reference-implementation.yml|\
               .github/actions/reference-dependencies/action.yml|\
               package.json|\
-              package-lock.json|\
+              pnpm-lock.yaml|\
+              pnpm-workspace.yaml|\
               apps/console/src/styles/ink-carbon.css|\
               apps/console/src/styles/grammar-tokens.css|\
               public/desktop-ui-tokens.generated.css|\
@@ -162,18 +163,18 @@ jobs:
 
       - name: Build workspace packages
         # The root tsconfig.json's project references only cover the app
-        # (tsconfig.app.json/tsconfig.node.json) -- `npx tsc -b` never
+        # (tsconfig.app.json/tsconfig.node.json) -- `pnpm exec tsc -b` never
         # touches packages/connector-protocol, packages/collector-runtime,
         # or the vendored reference-implementation/vendor/cli+mcp-server,
         # all of which reference-implementation depends on as `dist/`-built
         # workspace packages (not source-resolved). Build each directly.
         run: |
-          npm --prefix packages/connector-protocol run build
-          npm --prefix packages/collector-runtime run build
-          npm --prefix reference-implementation/vendor/mcp-server run build
+          pnpm --dir packages/connector-protocol run build
+          pnpm --dir packages/collector-runtime run build
+          pnpm --dir reference-implementation/vendor/mcp-server run build
 
       - name: Typecheck reference implementation
-        run: npm --prefix reference-implementation run typecheck
+        run: pnpm --dir reference-implementation run typecheck
 
   test-reference-shard:
     name: test reference implementation shard ${{ matrix.shard }}
@@ -208,19 +209,19 @@ jobs:
       # saved without it must not leave the tests with no browser. This is a
       # no-op when the cache already holds the right revision.
       - name: Install Patchright Chromium
-        run: npx --no-install patchright install chromium
+        run: pnpm exec patchright install chromium
 
       - name: Build workspace packages
         # The root tsconfig.json's project references only cover the app
-        # (tsconfig.app.json/tsconfig.node.json) -- `npx tsc -b` never
+        # (tsconfig.app.json/tsconfig.node.json) -- `pnpm exec tsc -b` never
         # touches packages/connector-protocol, packages/collector-runtime,
         # or the vendored reference-implementation/vendor/cli+mcp-server,
         # all of which reference-implementation depends on as `dist/`-built
         # workspace packages (not source-resolved). Build each directly.
         run: |
-          npm --prefix packages/connector-protocol run build
-          npm --prefix packages/collector-runtime run build
-          npm --prefix reference-implementation/vendor/mcp-server run build
+          pnpm --dir packages/connector-protocol run build
+          pnpm --dir packages/collector-runtime run build
+          pnpm --dir reference-implementation/vendor/mcp-server run build
 
       - name: Remove stale console build output
         run: rm -rf apps/console/.next
@@ -231,7 +232,7 @@ jobs:
         if: matrix.shard == 0 || matrix.shard == 3
         env:
           NEXT_TELEMETRY_DISABLED: "1"
-        run: npm --prefix apps/console run build
+        run: pnpm --dir apps/console run build
 
       - name: Report runner CPU admission
         run: |
@@ -247,7 +248,7 @@ jobs:
           # The hosted runner is a disposable VM, which is the isolation
           # boundary here; test-sandbox runs the command directly.
           TEST_SANDBOX_DISABLE: "1"
-        run: npm --prefix reference-implementation run test
+        run: pnpm --dir reference-implementation run test
 
       - name: Upload shard accounting receipt
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -275,6 +276,7 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24.22.1"
+          package-manager-cache: false
 
       - name: Download shard accounting receipts
         if: needs.test-reference-shard.result == 'success'
@@ -323,6 +325,7 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24.22.1"
+          package-manager-cache: false
 
       - name: Check vendored connector-manifests tarball matches its pin
         run: node scripts/check-polyfill-connectors-tarball-freshness.mjs
@@ -347,6 +350,7 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24.22.1"
+          package-manager-cache: false
 
       # CI, the Docker image and the desktop app must launch one Chromium revision.
       - name: Check that the lock files resolve one Patchright version

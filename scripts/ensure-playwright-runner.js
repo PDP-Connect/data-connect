@@ -10,7 +10,7 @@
 import { existsSync, statSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { spawnSync } from "node:child_process";
+import { spawnPnpm } from "./pnpm-command.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = dirname(here);
@@ -40,7 +40,7 @@ function isStale() {
   // Check key input files
   const inputs = [
     join(runnerDir, "package.json"),
-    join(runnerDir, "package-lock.json"),
+    join(runnerDir, "pnpm-lock.yaml"),
   ];
 
   // Check all source files in src/ if it exists
@@ -72,7 +72,7 @@ if (!isStale()) {
 // --- Ensure deps are installed ---
 if (!existsSync(nodeModulesDir)) {
   console.log("[ensure-playwright-runner] Installing playwright-runner deps...");
-  const install = spawnSync("npm", ["install"], {
+  const install = spawnPnpm(["install", "--frozen-lockfile"], {
     cwd: runnerDir,
     stdio: "inherit",
   });
@@ -83,7 +83,7 @@ if (!existsSync(nodeModulesDir)) {
 
 // --- Build ---
 console.log("[ensure-playwright-runner] Building playwright-runner...");
-const build = spawnSync("npm", ["run", "build"], {
+const build = spawnPnpm(["run", "build"], {
   cwd: runnerDir,
   stdio: "inherit",
 });

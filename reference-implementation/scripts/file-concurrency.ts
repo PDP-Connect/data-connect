@@ -27,7 +27,7 @@ export interface FileConcurrencyInput {
  * Per-profile ceiling before the clamps. Both profiles cap at 8. Postgres was
  * held at 2 while files shared one restore database and one test dropped every
  * test database on the cluster; the runner now owns a restore database per
- * file and each run can use its own cluster (`npm run test:postgres`). The
+ * file and each run can use its own cluster (`pnpm run test:postgres`). The
  * measurements are in reference-implementation/docs/gate-concurrency.md.
  */
 const PROFILE_CAPS: Record<TestProfile, number> = {

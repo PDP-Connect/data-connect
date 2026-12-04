@@ -39,7 +39,7 @@
  * its package's public export (`strykerPlugins`) rather than a deep import of
  * its `dist` -- that path is not in the package's `exports` map. Nothing under
  * `node_modules` is modified, so a reinstall cannot silently drop the repair,
- * and `npm ci` needs no lifecycle script for it to hold.
+ * and `pnpm install --frozen-lockfile` needs no lifecycle script for it to hold.
  *
  * Registered by the scripts and client Stryker configurations as
  * `testRunner: "vitest-6210"`.

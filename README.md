@@ -85,18 +85,19 @@ Use this path if a binary is not available for your platform.
 ```bash
 git clone https://github.com/PDP-Connect/data-connect.git
 cd data-connect
-npm install
-npm run tauri:dev
+corepack enable
+pnpm install
+pnpm run tauri:dev
 ```
 
-`npm run tauri:dev` builds required local helper programs when needed. It also
+`pnpm run tauri:dev` builds required local helper programs when needed. It also
 resolves the bundled connectors from the signed connector index when they are
 not already present.
 
 ### Create a package
 
 ```bash
-npm run tauri:build
+pnpm run tauri:build
 ```
 
 The command builds the frontend, the Personal Server, and the Playwright
@@ -111,8 +112,8 @@ public release.
 From the repository folder, run:
 
 ```bash
-npm install
-npm run dev --prefix apps/console
+pnpm install
+pnpm --dir apps/console run dev
 ```
 
 Open <http://localhost:3000/?demo=calm>. This development-only demo uses
@@ -205,8 +206,8 @@ Connector versions use two pinned files: `connectors/connector-dependencies.json
 and `connectors/lock.json`.
 
 ```bash
-npm run connectors:resolve
-npm run connectors:check
+pnpm run connectors:resolve
+pnpm run connectors:check
 ```
 
 `connectors:resolve` resolves the pinned versions from the signed connector
@@ -220,12 +221,12 @@ part of those lock entries.
 Use the release script to create releases:
 
 ```bash
-npm run release:github -- --show-versions
-npm run release:github -- --version X.Y.Z --dry-run
-npm run release:github -- --version X.Y.Z
+pnpm run release:github --show-versions
+pnpm run release:github --version X.Y.Z --dry-run
+pnpm run release:github --version X.Y.Z
 ```
 
-If AI helped with the release commit, run `npm run release:github -- --version X.Y.Z --assisted-by-ai`.
+If AI helped with the release commit, run `pnpm run release:github --version X.Y.Z --assisted-by-ai`.
 
 Do not create releases manually with `gh release create` or the GitHub UI. The
 CI workflow checks that `tauri.conf.json` matches the release tag.

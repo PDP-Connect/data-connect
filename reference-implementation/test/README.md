@@ -3,7 +3,7 @@
 Run the hosted MCP existing-client compatibility gate from a fresh shell with:
 
 ```sh
-npm --prefix reference-implementation run test:mcp-existing-client-gate
+pnpm --dir reference-implementation run test:mcp-existing-client-gate
 ```
 
 The gate starts the real reference AS and RS, obtains a client token and a
@@ -74,7 +74,7 @@ export GATE_SOURCE="$HOME/.tmp/wt-g0"
 export BASE_WORKTREE="$HOME/.tmp/wt-g0-contract-base"
 git -C "$GATE_SOURCE" worktree add --detach "$BASE_WORKTREE" 3282ac2f5e4687419bf391c2294d2118dd63fd7c
 "$GATE_SOURCE/reference-implementation/test/scripts/apply-mcp-existing-client-gate.sh" "$BASE_WORKTREE"
-npm --prefix "$BASE_WORKTREE/reference-implementation" run refresh:mcp-existing-client-contract
+pnpm --dir "$BASE_WORKTREE/reference-implementation" run refresh:mcp-existing-client-contract
 cp "$BASE_WORKTREE/reference-implementation/test/fixtures/mcp-existing-client-contract.json" \
   "$GATE_SOURCE/reference-implementation/test/fixtures/mcp-existing-client-contract.json"
 ```
@@ -92,7 +92,7 @@ does not commit candidate changes.
 export GATE_SOURCE="$HOME/.tmp/wt-g0"
 export CANDIDATE_WORKTREE="$HOME/.tmp/wt-candidate"
 "$GATE_SOURCE/reference-implementation/test/scripts/apply-mcp-existing-client-gate.sh" "$CANDIDATE_WORKTREE"
-npm --prefix "$CANDIDATE_WORKTREE/reference-implementation" run test:mcp-existing-client-gate
+pnpm --dir "$CANDIDATE_WORKTREE/reference-implementation" run test:mcp-existing-client-gate
 ```
 
 ## Audience migration gate (waiting for identity-lane P2)
@@ -117,7 +117,7 @@ before using them:
 export MCP_AUDIENCE_MIGRATION_WORKTREE="$HOME/.tmp/wt-identity-p2"
 export MCP_AUDIENCE_MIGRATION_BASE_WORKTREE="$HOME/.tmp/wt-g0-base"
 export MCP_AUDIENCE_MIGRATION_STAGE=P2
-npm --prefix "$MCP_AUDIENCE_MIGRATION_WORKTREE/reference-implementation" run test:mcp-audience-migration
+pnpm --dir "$MCP_AUDIENCE_MIGRATION_WORKTREE/reference-implementation" run test:mcp-audience-migration
 ```
 
 `MCP_AUDIENCE_MIGRATION_WORKTREE` names the identity-lane candidate checkout;
@@ -156,7 +156,7 @@ Run it from that worktree with absolute worktree paths:
 export MCP_STORED_ID_WORKTREE="$HOME/.tmp/wt-identity-p4"
 export MCP_STORED_ID_BASE_WORKTREE="$HOME/.tmp/wt-g0-base"
 export MCP_STORED_ID_BASE_REV=3282ac2f5e4687419bf391c2294d2118dd63fd7c
-npm --prefix "$HOME/.tmp/wt-identity-p4/reference-implementation" run test:mcp-existing-client-gate
+pnpm --dir "$HOME/.tmp/wt-identity-p4/reference-implementation" run test:mcp-existing-client-gate
 ```
 
 The scenario verifies that the seeder is exactly

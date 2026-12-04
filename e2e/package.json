@@ -16,5 +16,6 @@
     "@types/node": "^26.6.1",
     "playwright": "^1.51.1",
     "typescript": "^7.0.2"
-  }
+  },
+  "packageManager": "pnpm@12.26.0"
 }

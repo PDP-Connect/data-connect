@@ -21,15 +21,15 @@
     "README.md"
   ],
   "scripts": {
-    "build": "npm --prefix ../cli run build && node --import tsx scripts/build.ts",
-    "prepare": "npm run build",
-    "prepack": "npm run build",
-    "test": "npm run build && node --import tsx ../../../scripts/test-scratch/run-command.ts -- node ../../../scripts/run-node-tests.mjs --test --import tsx \"test/*.test.ts\" test/smoke-stdio.ts",
+    "build": "pnpm --dir ../cli run build && node --import tsx scripts/build.ts",
+    "prepare": "pnpm run build",
+    "prepack": "pnpm run build",
+    "test": "pnpm run build && node --import tsx ../../../scripts/test-scratch/run-command.ts -- node ../../../scripts/run-node-tests.mjs --test --import tsx \"test/*.test.ts\" test/smoke-stdio.ts",
     "test:read-surface": "node --import tsx ../../../scripts/test-scratch/run-command.ts -- node ../../../scripts/run-node-tests.mjs --test --import tsx \"test/*.test.ts\" test/smoke-stdio.ts",
-    "validate:package": "npm run build && node --import tsx scripts/package-contract.ts",
-    "verify:artifact": "npm run build && node --import tsx scripts/pack-install-run.ts",
-    "verify": "npm test && npm run validate:package && npm run verify:artifact",
-    "pack:dry-run": "npm run build && npm pack --dry-run --ignore-scripts"
+    "validate:package": "pnpm run build && node --import tsx scripts/package-contract.ts",
+    "verify:artifact": "pnpm run build && node --import tsx scripts/pack-install-run.ts",
+    "verify": "pnpm test && pnpm run validate:package && pnpm run verify:artifact",
+    "pack:dry-run": "pnpm run build && npm pack --dry-run --ignore-scripts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.0",

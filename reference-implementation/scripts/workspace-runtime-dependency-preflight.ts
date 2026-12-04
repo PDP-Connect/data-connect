@@ -118,14 +118,26 @@ async function packageManifestForDirectory(
   };
 }
 
+async function childDirectories(workspaceRoot: string, parent: string, optional: boolean): Promise<string[]> {
+  try {
+    return (await readdir(join(workspaceRoot, parent), { withFileTypes: true }))
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => join(parent, entry.name));
+  } catch (error) {
+    if (optional && (error as NodeJS.ErrnoException).code === "ENOENT") {
+      return [];
+    }
+    throw error;
+  }
+}
+
+/** Directories of pnpm-workspace.yaml's `packages` globs; the vendored packages are optional in test fixtures. */
 async function workspaceDirectories(workspaceRoot: string): Promise<string[]> {
-  const workspaceChildren = await Promise.all(
-    ["apps", "packages"].map(async (parent) =>
-      (await readdir(join(workspaceRoot, parent), { withFileTypes: true }))
-        .filter((entry) => entry.isDirectory())
-        .map((entry) => join(parent, entry.name))
-    )
-  );
+  const workspaceChildren = await Promise.all([
+    childDirectories(workspaceRoot, "apps", false),
+    childDirectories(workspaceRoot, "packages", false),
+    childDirectories(workspaceRoot, join("reference-implementation", "vendor"), true),
+  ]);
   return ["reference-implementation", ...workspaceChildren.flat()].sort();
 }
 

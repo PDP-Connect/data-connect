@@ -31,7 +31,7 @@
  * intercept an ESM named export). Self-skips under the default `pnpm test`
  * sweep, matching the established pattern in
  * manual-upload-whatsapp-no-whole-file-read.test.ts. Run directly via:
- *   npm run test:run-generation-fencing-terminal-write-failure
+ *   pnpm run test:run-generation-fencing-terminal-write-failure
  */
 
 import assert from "node:assert/strict";
@@ -43,7 +43,7 @@ import { makeTemporaryDbPath } from "./helpers/temp-dir.ts";
 // biome-ignore lint/suspicious/noExplicitAny: node:test's MockTracker.module is only present with --experimental-test-module-mocks; the base @types/node signature doesn't expose it unconditionally.
 const MODULE_MOCKS_AVAILABLE = typeof (test.mock as any).module === "function";
 const SKIP_REASON =
-  "requires --experimental-test-module-mocks (npm run test:run-generation-fencing-terminal-write-failure)";
+  "requires --experimental-test-module-mocks (pnpm run test:run-generation-fencing-terminal-write-failure)";
 
 const CONNECTOR_ID = "https://registry.pdpp.dev/connectors/generation-fence-emit-failure-test";
 const MANIFEST = {

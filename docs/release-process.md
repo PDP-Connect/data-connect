@@ -41,7 +41,7 @@ Automation never selects 1.0.0 from a 0.x baseline; going to 1.0.0 is an owner d
 
 `npm-release.yml` publishes `@pdpp/connector-protocol`, `@pdpp/collector-runtime`, `@pdpp/local-collector`, `@pdpp/read-core`, `@pdpp/cli` and `@pdpp/mcp-server` in lockstep, with scope rules, quality checks, OIDC trusted publishing, dependency pins and registry/provenance verification. The `pkgRoot` of each `@semantic-release/npm` step in `.releaserc.yaml` is the list of packages (`scripts/lockstep-packages.ts` reads it); the pin, the publish barriers, the provenance check and the postcondition derive from it. Its tags are now `npm-vX.Y.Z`. The GitHub release plugin is removed, so npm no longer creates empty releases or competes for Latest. Desktop uses `v*` from this change onward; historical tags and releases remain untouched.
 
-On the first npm run with no reachable `npm-v*` tag, `npm-release-tags.mjs` reads the registry `latest` versions of the three packages the stream had then, chooses the highest (including partial lockstep publication), requires a reachable legacy `v<version>` tag, and creates the matching `npm-v<version>` alias at the same commit. It fetches the alias before semantic-release computes the next version. Subsequent runs skip migration. Unknown registry state or a missing legacy tag fails rather than restarting npm at 1.0.0. The npm workflow's existing serialization protects migration against another npm run.
+On the first pnpm run with no reachable `npm-v*` tag, `npm-release-tags.mjs` reads the registry `latest` versions of the three packages the stream had then, chooses the highest (including partial lockstep publication), requires a reachable legacy `v<version>` tag, and creates the matching `npm-v<version>` alias at the same commit. It fetches the alias before semantic-release computes the next version. Subsequent runs skip migration. Unknown registry state or a missing legacy tag fails rather than restarting npm at 1.0.0. The npm workflow's existing serialization protects migration against another npm run.
 
 ## Manual runs and recovery
 
@@ -50,10 +50,10 @@ Re-run the failed automatic workflow in Actions, or dispatch `desktop-release.ym
 Existing manual commands remain available:
 
 ```bash
-npm run release:github -- --version <version> --dry-run
-npm run release:github -- --version <version>
-npm run release:versions
-npm run release:github -- --version <version> --check-version
+pnpm run release:github --version <version> --dry-run
+pnpm run release:github --version <version>
+pnpm run release:versions
+pnpm run release:github --version <version> --check-version
 ```
 
 `release:github` requires a clean target branch (default `main`), bumps and commits `tauri.conf.json`, pushes it, and creates the release. Human-created releases still trigger `release.yml` through `release: created`. Unlike the automatic path, that manual command publishes the release before assets finish. Manual release and automatic release creation should not run concurrently; they can reserve the same version.

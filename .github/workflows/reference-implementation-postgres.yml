@@ -65,7 +65,7 @@ jobs:
             run=true
           else
             changes="$(git diff --name-only HEAD^1 HEAD)"
-            if grep -qE '^(\.github/(workflows/reference-implementation-postgres\.yml|actions/(reference-dependencies|pgvector-cache)/action\.yml)|reference-implementation/scripts/(test-(postgres-private|sandboxed)\.sh|run-tests(-discovery|-shard)?\.ts|verify-test-shards(\.test)?\.ts|shard-timings/postgres\.json|test-accounting/)|scripts/(test-sandbox/|console-custom-distdir-proof\.mjs|test-scratch/console-build-output\.mjs|reachability/disk-floor\.mjs)|e2e/harness(-safety)?\.mjs|apps/console/(next\.config\.mjs|package\.json)|package-lock\.json|scripts/ci/postgres-skip-gate)' <<<"$changes"; then
+            if grep -qE '^(\.github/(workflows/reference-implementation-postgres\.yml|actions/(reference-dependencies|pgvector-cache)/action\.yml)|reference-implementation/scripts/(test-(postgres-private|sandboxed)\.sh|run-tests(-discovery|-shard)?\.ts|verify-test-shards(\.test)?\.ts|shard-timings/postgres\.json|test-accounting/)|scripts/(test-sandbox/|console-custom-distdir-proof\.mjs|test-scratch/console-build-output\.mjs|reachability/disk-floor\.mjs)|e2e/harness(-safety)?\.mjs|apps/console/(next\.config\.mjs|package\.json)|pnpm-lock\.yaml|pnpm-workspace\.yaml|scripts/ci/postgres-skip-gate)' <<<"$changes"; then
               run=true
             fi
           fi
@@ -111,13 +111,13 @@ jobs:
 
       # The browser tests launch Patchright's bundled Chromium, as the app does.
       - name: Install Patchright Chromium
-        run: npx --no-install patchright install chromium
+        run: pnpm exec patchright install chromium
 
       - name: Build workspace packages
         run: |
-          npm --prefix packages/connector-protocol run build
-          npm --prefix packages/collector-runtime run build
-          npm --prefix reference-implementation/vendor/mcp-server run build
+          pnpm --dir packages/connector-protocol run build
+          pnpm --dir packages/collector-runtime run build
+          pnpm --dir reference-implementation/vendor/mcp-server run build
 
       - name: Remove stale console build output
         run: rm -rf apps/console/.next
@@ -129,7 +129,7 @@ jobs:
         if: matrix.shard == 0 || matrix.shard == 4
         env:
           NEXT_TELEMETRY_DISABLED: "1"
-        run: npm --prefix apps/console run build
+        run: pnpm --dir apps/console run build
 
       - name: Publish retained console build for People browser run
         if: matrix.shard == 0 && steps.build-console.outcome == 'success'
@@ -163,7 +163,7 @@ jobs:
           TEST_SANDBOX_SLICE_MEM=$(awk '/^MemTotal:/ { print int($2 * 1024 * 0.9) }' /proc/meminfo)
           export TEST_SANDBOX_SLICE_CPU TEST_SANDBOX_SLICE_MEM
           rm -f "${RUNNER_TEMP}/postgres-lane.success"
-          npm --prefix reference-implementation run test:postgres 2>&1 | tee "${RUNNER_TEMP}/postgres-lane.log"
+          pnpm --dir reference-implementation run test:postgres 2>&1 | tee "${RUNNER_TEMP}/postgres-lane.log"
           printf '%s\n' success > "${RUNNER_TEMP}/postgres-lane.success"
 
       - name: Upload shard accounting receipt
@@ -221,9 +221,9 @@ jobs:
 
       - name: Build workspace packages
         run: |
-          npm --prefix packages/connector-protocol run build
-          npm --prefix packages/collector-runtime run build
-          npm --prefix reference-implementation/vendor/mcp-server run build
+          pnpm --dir packages/connector-protocol run build
+          pnpm --dir packages/collector-runtime run build
+          pnpm --dir reference-implementation/vendor/mcp-server run build
 
       - name: Remove stale console build output
         run: rm -rf apps/console/.next
@@ -231,7 +231,7 @@ jobs:
       - name: Build default Console output for comparison
         env:
           NEXT_TELEMETRY_DISABLED: "1"
-        run: npm --prefix apps/console run build
+        run: pnpm --dir apps/console run build
 
       - name: Verify custom Console distDir at runtime
         env:

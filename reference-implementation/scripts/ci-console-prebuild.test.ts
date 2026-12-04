@@ -81,7 +81,7 @@ test("missing console build output explains how to build it locally", async () =
       assert.ok(error.message.includes("standalone"));
       assert.ok(error.message.includes("server.js"));
       assert.match(error.message, /in shard test-missing-build/);
-      assert.match(error.message, /npm --prefix apps\/console run build.*locally/);
+      assert.match(error.message, /pnpm --dir apps\/console run build.*locally/);
       return true;
     });
   } finally {
@@ -154,7 +154,7 @@ test("console build paths have one helper and every reader uses it", async () =>
     "console build lookup must have one exported function"
   );
   assert.match(helper, /Console build output is missing/);
-  assert.match(helper, /npm --prefix apps\/console run build/);
+  assert.match(helper, /pnpm --dir apps\/console run build/);
 
   for (const lane of REFERENCE_LANES) {
     const timings = readShardTimings(lane.profile);
@@ -188,14 +188,14 @@ test("each reference lane builds only in shards that read console output and cle
 
     assert.ok(shard.includes(`shard: [${Array.from({ length: lane.shardCount }, (_, index) => index).join(", ")}]`));
     assert.match(clear, /run: rm -rf apps\/console\/\.next/);
-    assert.match(build, /run: npm --prefix apps\/console run build/);
+    assert.match(build, /run: pnpm --dir apps\/console run build/);
     assert.match(build, /NEXT_TELEMETRY_DISABLED: "1"/);
     const expectedBuildCondition = `if: matrix.shard == ${lane.consoleShards.join(" || matrix.shard == ")}`;
     assert.equal(build.match(/^ {8}if:.*$/m)?.[0]?.trim(), expectedBuildCondition);
     assert.ok(shard.indexOf(clear) < shard.indexOf(build), "stale output must be removed before the scoped build");
     assert.ok(shard.indexOf(build) < testIndex, "the selected shard must build before its tests start");
     assert.equal(
-      (shard.match(/^\s*run: npm --prefix apps\/console run build\s*$/gm) ?? []).length,
+      (shard.match(/^\s*run: pnpm --dir apps\/console run build\s*$/gm) ?? []).length,
       1,
       "each shard job must have one inline console build step guarded by its dependent shard condition"
     );
@@ -244,9 +244,9 @@ test("typecheck runs beside default shards and remains required by the aggregate
   assert.ok(!shard.includes("actions/download-artifact@"), "shards must not consume typecheck artifacts");
 
   const packageBuildCommands = [
-    "npm --prefix packages/connector-protocol run build",
-    "npm --prefix packages/collector-runtime run build",
-    "npm --prefix reference-implementation/vendor/mcp-server run build",
+    "pnpm --dir packages/connector-protocol run build",
+    "pnpm --dir packages/collector-runtime run build",
+    "pnpm --dir reference-implementation/vendor/mcp-server run build",
   ];
   for (const command of packageBuildCommands) {
     assert.ok(typecheck.includes(command), `typecheck must build its own ${command}`);
@@ -265,7 +265,7 @@ test("the mutation job builds the console before Stryker's dry run", async () =>
   // baseline. It is not a sharded test lane, so its one build remains in the job.
   const workflow = await readFile(MUTATION_WORKFLOW_PATH, "utf8");
 
-  const buildIndex = workflow.indexOf("npm --prefix apps/console run build");
+  const buildIndex = workflow.indexOf("pnpm --dir apps/console run build");
   assert.notEqual(buildIndex, -1, "the mutation workflow must build apps/console before the dry run");
 
   const strykerIndex = workflow.indexOf("npx stryker run");
@@ -290,7 +290,7 @@ test("PostgreSQL shard 0 publishes the retained console build and the parallel p
   assert.match(shard, /needs: \[gate\]/);
   assert.match(proofJob, /needs: \[gate\]/);
   assert.match(proofJob, /if: needs\.gate\.outputs\.run == 'true'/);
-  assert.match(baselineBuild, /run: npm --prefix apps\/console run build/);
+  assert.match(baselineBuild, /run: pnpm --dir apps\/console run build/);
   assert.match(proof, /PDPP_TEST_NEXT_DIST_DIR: \.next-test-ci-\$\{\{ github\.run_id \}\}/);
   assert.match(proof, /run: node scripts\/console-custom-distdir-proof\.mjs/);
   assert.match(failureEvidence, /if: failure\(\)/);
@@ -344,7 +344,7 @@ test("PostgreSQL lane runs on isolated custom Console proof inputs for a main-bo
     "e2e/harness-safety.mjs",
     "apps/console/next.config.mjs",
     "apps/console/package.json",
-    "package-lock.json",
+    "pnpm-lock.yaml",
   ];
   for (const changedPath of isolatedChanges) {
     assert.equal(

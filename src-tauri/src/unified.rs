@@ -8375,7 +8375,7 @@ setInterval(() => {}, 1000);
         let message = format!(
             "real-RI prerequisite missing: tsx or the SQLCipher binding \
              (better-sqlite3-multiple-ciphers) cannot load in reference-implementation/. \
-             Provide them with the \"Install connector tooling\" (`npm ci --ignore-scripts`) \
+             Provide them with the \"Install connector tooling\" (`pnpm install --frozen-lockfile --ignore-scripts`) \
              and \"Build workspace packages\" steps of \
              .github/workflows/rust-unit-tests.yml.\nnode said: {reason}"
         );

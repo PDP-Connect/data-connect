@@ -28,9 +28,11 @@ on:
     paths:
       - .github/workflows/release.yml
       - .github/actions/dependency-download-cache/action.yml
+      - .github/actions/setup-pnpm/action.yml
       - .github/workflows/desktop-release.yml
       - package.json
-      - package-lock.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
       - index.html
       - public/**
       - tsconfig*.json
@@ -59,6 +61,7 @@ on:
       - scripts/lockstep-packages.ts
       - scripts/package-macos-node-helper.mjs
       - scripts/parent-lifeline.mjs
+      - scripts/pnpm-command.js
       - scripts/resolve-connectors.js
       - scripts/reference-stack-smoke.test.mjs
       - scripts/reference-stack-smoke.mjs
@@ -80,9 +83,11 @@ on:
     paths:
       - .github/workflows/release.yml
       - .github/actions/dependency-download-cache/action.yml
+      - .github/actions/setup-pnpm/action.yml
       - .github/workflows/desktop-release.yml
       - package.json
-      - package-lock.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
       - index.html
       - public/**
       - tsconfig*.json
@@ -125,7 +130,7 @@ env:
   CARGO_TERM_COLOR: always
   # onnxruntime-node's install script downloads the CUDA 12 provider binaries
   # from nuget.org on linux/x64 even on CPU-only runners; that download is the
-  # ETIMEDOUT flake that fails `npm ci`. No job here requests the CUDA execution
+  # ETIMEDOUT flake that fails `pnpm install`. No job here requests the CUDA execution
   # provider and the CPU binding ships in the package tarball, so skip it.
   # scripts/ci-onnxruntime-install.test.ts guards this setting.
   ONNXRUNTIME_NODE_INSTALL: "skip"
@@ -239,7 +244,6 @@ jobs:
             CARGO_HOME,{{ DEV_DRIVE }}\cargo
             CARGO_TARGET_DIR,{{ DEV_DRIVE }}\target
             CARGO_BUILD_BUILD_DIR,{{ DEV_DRIVE }}\t
-            NPM_CONFIG_CACHE,{{ DEV_DRIVE }}\npm-cache
 
       - name: Link Windows Cargo target to Dev Drive
         if: matrix.os_family == 'windows'
@@ -256,6 +260,7 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24.22.1"
+          package-manager-cache: false
           architecture: ${{ matrix.node_arch }}
 
       - name: Restore dependency download caches
@@ -308,20 +313,20 @@ jobs:
           echo "apt install (no download): $((SECONDS - started)) s"
 
       - name: Install frontend dependencies
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
       - name: Install and build playwright-runner
         working-directory: playwright-runner
         run: |
-          npm ci
-          npm run build -- --require-browser --target ${{ matrix.pkg_target }} --output dist/${{ matrix.binary_name }}
+          pnpm install --frozen-lockfile
+          pnpm run build --require-browser --target ${{ matrix.pkg_target }} --output dist/${{ matrix.binary_name }}
 
       - name: Install, test, and build personal-server
         working-directory: personal-server
         run: |
-          npm ci
-          npm run test:security
-          npm run build
+          pnpm install --frozen-lockfile
+          pnpm run test:security
+          pnpm run build
 
       # Boot the artifact where it has never been. Building it and running it in
       # place proves nothing about the sidecar we ship: in its own tree it can
@@ -513,6 +518,7 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24.22.1"
+          package-manager-cache: false
 
       - name: Download branch-built Windows installer
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -897,6 +903,7 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24.22.1"
+          package-manager-cache: false
 
       - name: Download release installer
         shell: bash

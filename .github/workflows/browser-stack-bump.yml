@@ -7,7 +7,7 @@ name: Browser stack bump
 #
 # Pull requests opened with GITHUB_TOKEN do not start pull_request workflows,
 # so the version check runs here before the pull request is opened.
-# A Patchright-only release makes npm install fail, which stops the job before any pull request.
+# A Patchright-only release makes the lock file update fail, which stops the job before any pull request.
 
 on:
   schedule:
@@ -31,6 +31,10 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24.22.1"
+          package-manager-cache: false
+
+      - name: Setup pnpm
+        uses: ./.github/actions/setup-pnpm
 
       - name: Find the latest Patchright version
         id: latest
@@ -42,7 +46,7 @@ jobs:
         run: |
           node scripts/bump-browser-stack.mjs "$VERSION"
           for dir in . pdpp-runtime playwright-runner; do
-            npm install --package-lock-only --ignore-scripts --prefix "$dir"
+            pnpm --dir "$dir" install --lockfile-only --ignore-scripts
           done
 
       - name: Check that the lock files resolve one Patchright version

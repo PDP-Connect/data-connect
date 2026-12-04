@@ -50,7 +50,7 @@ DataConnect has two connector locations in dev:
 
 Use:
 
-- `npm run tauri:dev`
+- `pnpm run tauri:dev`
 
 That fetches missing required connectors and syncs the repo copy into the runtime copy.
 

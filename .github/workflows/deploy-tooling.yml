@@ -17,7 +17,7 @@ name: deploy-tooling
 env:
   # onnxruntime-node's install script downloads the CUDA 12 provider binaries
   # from nuget.org on linux/x64 even on CPU-only runners; that download is the
-  # ETIMEDOUT flake that fails `npm ci`. No job here requests the CUDA execution
+  # ETIMEDOUT flake that fails `pnpm install`. No job here requests the CUDA execution
   # provider and the CPU binding ships in the package tarball, so skip it.
   # scripts/ci-onnxruntime-install.test.ts guards this setting.
   ONNXRUNTIME_NODE_INSTALL: "skip"
@@ -35,7 +35,8 @@ on:
       - "docker-compose.dev.yml"
       - "docker-compose.neko.yml"
       - "package.json"
-      - "package-lock.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
       - "scripts/check-railway-deploy-env.ts"
       - "scripts/check-railway-deploy-env.test.ts"
       - "scripts/check-railway-template-artifacts.test.ts"
@@ -92,13 +93,13 @@ jobs:
           node-version: "24.22.1"
           package-manager-cache: false
 
-      - name: Restore npm downloads and connector release archives
+      - name: Restore pnpm store downloads and connector release archives
         uses: ./.github/actions/dependency-download-cache
 
       - name: Install dependencies
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
-      - name: Save missing npm downloads and connector release archives
+      - name: Save missing pnpm store downloads and connector release archives
         if: github.event_name == 'push'
         uses: ./.github/actions/dependency-download-cache
         with:
@@ -121,9 +122,9 @@ jobs:
 
       - name: Run railway check-script unit tests
         run: |
-          npm run railway:template:test
-          npx vitest run scripts/check-railway-template-artifacts.test.ts scripts/check-flyio-deploy-env.test.ts
-          npx --yes ajv-cli@5.0.0 validate --spec=draft2020 --all-errors \
+          pnpm run railway:template:test
+          pnpm exec vitest run scripts/check-railway-template-artifacts.test.ts scripts/check-flyio-deploy-env.test.ts
+          pnpm dlx ajv-cli@5.0.0 validate --spec=draft2020 --all-errors \
             -s .github/schemas/railway.schema.json \
             -d deploy/railway/railway.console.json \
             -d deploy/railway/railway.reference.json

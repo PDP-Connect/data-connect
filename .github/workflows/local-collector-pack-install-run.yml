@@ -3,7 +3,7 @@ name: local-collector pack-install-run
 env:
   # onnxruntime-node's install script downloads the CUDA 12 provider binaries
   # from nuget.org on linux/x64 even on CPU-only runners; that download is the
-  # ETIMEDOUT flake that fails `npm ci`. No job here requests the CUDA execution
+  # ETIMEDOUT flake that fails `pnpm install`. No job here requests the CUDA execution
   # provider and the CPU binding ships in the package tarball, so skip it.
   # scripts/ci-onnxruntime-install.test.ts guards this setting.
   ONNXRUNTIME_NODE_INSTALL: "skip"
@@ -34,13 +34,13 @@ jobs:
           node-version: "24.22.1"
           package-manager-cache: false
 
-      - name: Restore npm downloads and connector release archives
+      - name: Restore pnpm store downloads and connector release archives
         uses: ./.github/actions/dependency-download-cache
 
       - name: Install workspace dependencies
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
-      - name: Save missing npm downloads and connector release archives
+      - name: Save missing pnpm store downloads and connector release archives
         if: github.event_name == 'push'
         uses: ./.github/actions/dependency-download-cache
         with:
@@ -50,8 +50,8 @@ jobs:
       # guard that names it rather than as an opaque resolution error at install.
       - name: Validate @pdpp/local-collector package manifest
         working-directory: packages/local-collector
-        run: npm run validate:package
+        run: pnpm run validate:package
 
       - name: Pack, install, and run @pdpp/local-collector in a clean project
         working-directory: packages/local-collector
-        run: npm run pack-install-run
+        run: pnpm run pack-install-run

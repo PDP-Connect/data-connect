@@ -20,13 +20,13 @@
   ],
   "scripts": {
     "build": "node --experimental-strip-types scripts/build.ts",
-    "prepare": "npm run build",
-    "prepack": "npm run build",
+    "prepare": "pnpm run build",
+    "prepack": "pnpm run build",
     "test": "node --import tsx ../../../scripts/test-scratch/run-command.ts -- node --experimental-strip-types scripts/run-tests.ts",
-    "validate-package": "npm run build && node --experimental-strip-types scripts/validate-package.ts",
-    "pack-install-test": "npm run build && node --experimental-strip-types scripts/pack-install-test.ts",
-    "verify:node-22.14": "npm run build && node --experimental-strip-types scripts/verify-node-22.14.ts",
-    "verify": "npm test && npm run validate-package && npm run pack-install-test"
+    "validate-package": "pnpm run build && node --experimental-strip-types scripts/validate-package.ts",
+    "pack-install-test": "pnpm run build && node --experimental-strip-types scripts/pack-install-test.ts",
+    "verify:node-22.14": "pnpm run build && node --experimental-strip-types scripts/verify-node-22.14.ts",
+    "verify": "pnpm test && pnpm run validate-package && pnpm run pack-install-test"
   },
   "keywords": [
     "pdpp",

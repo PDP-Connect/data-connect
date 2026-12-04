@@ -33,7 +33,7 @@
  * if it's missing) -- checked at runtime via feature detection, same
  * pattern as manual-upload-whatsapp-no-whole-file-read.test.ts, so this
  * file loads and skips cleanly under a plain `pnpm test` run instead of
- * crashing at import time. Use `npm run test:whatsapp-no-whole-file-read`-style
+ * crashing at import time. Use `pnpm run test:whatsapp-no-whole-file-read`-style
  * invocation (see package.json's dedicated script) to actually run it.
  */
 

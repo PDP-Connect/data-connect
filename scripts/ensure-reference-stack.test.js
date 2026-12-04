@@ -9,16 +9,19 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
-import { dirname, join, sep } from "node:path"
+import { basename, dirname, join, sep } from "node:path"
 import { fileURLToPath } from "node:url"
+import { load } from "js-yaml"
 import { afterEach, describe, expect, it } from "vitest"
 import {
   assertBundledNgrok,
+  assertStageUsesWorkspaceLock,
   buildManifest,
   ensureHostDependencies,
   installStagedDependencies,
@@ -29,6 +32,7 @@ import {
   pruneForeignPlatformPrebuilds,
   referenceGenerationId,
   referenceStackRoot,
+  removePnpmInstallState,
   sourceInputHash,
   stageReferenceStack,
   verifyReferenceStackRoot,
@@ -98,6 +102,7 @@ function fixtureRoot(parent = tmpdir()) {
   )
   mkdirSync(join(root, "scripts"), { recursive: true })
   writeFileSync(join(root, "package.json"), '{"dependencies":{}}\n')
+  writeFileSync(join(root, "pnpm-workspace.yaml"), "packages:\n  - .\n")
   writeFileSync(join(root, "scripts", "ensure-reference-stack.js"), "// recipe v1\n")
   writeFileSync(join(root, "scripts", "is-main-module.js"), "// helper v1\n")
   writeFileSync(join(root, "scripts", "stage-generations.js"), "// helper v1\n")
@@ -128,7 +133,7 @@ function tauriHookFixture() {
     join(root, "package.json"),
     JSON.stringify({ devDependencies: { tsx: "4.0.0" } })
   )
-  writeFileSync(join(root, "package-lock.json"), '{"lockfileVersion":3}\n')
+  writeFileSync(join(root, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
   writeFileSync(
     join(root, "reference-implementation", "package.json"),
     JSON.stringify({ dependencies: {} })
@@ -158,7 +163,7 @@ function tauriHookFixture() {
     writeFileSync(join(root, path), "fixture tarball")
   }
 
-  const fakeNpm = join(root, "fake-npm.mjs")
+  const fakePnpm = join(root, "fake-pnpm.mjs")
   const nativeExtension =
     process.platform === "darwin"
       ? "dylib"
@@ -166,8 +171,8 @@ function tauriHookFixture() {
         ? "dll"
         : "so"
   writeFileSync(
-    fakeNpm,
-    `import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"\nimport { join } from "node:path"\n\nif (process.argv[2] === "install") {\n  const files = [\n    ["node_modules/tsx/package.json", "{}\\n"],\n    ["node_modules/patchright/package.json", "{}\\n"],\n    ["node_modules/@ngrok/ngrok/package.json", '{"name": "@ngrok/ngrok", "version": "1.7.0", "main": "fixture.node"}'],\n    ["node_modules/@ngrok/ngrok/fixture.node", "inert fixture"],\n    ["node_modules/@ngrok/ngrok-linux-x64-gnu/package.json", '{"name": "@ngrok/ngrok-linux-x64-gnu", "version": "1.7.0", "main": "fixture.node"}'],\n    ["node_modules/@ngrok/ngrok-linux-x64-gnu/fixture.node", "inert fixture"],\n    ["node_modules/better-sqlite3/build/Release/better_sqlite3.node", "sqlite\\n"],\n    ["node_modules/sqlite-vec/build/Release/vec0.${nativeExtension}", "vec\\n"],\n  ]\n  for (const [path, content] of files) {\n    const filePath = join(process.cwd(), path)\n    mkdirSync(join(filePath, ".."), { recursive: true })\n    writeFileSync(filePath, content)\n  }\n  rmSync(join(process.cwd(), "node_modules", "tsx"), { force: true, recursive: true })\n  cpSync(${JSON.stringify(join(projectRoot, "node_modules", "tsx"))}, join(process.cwd(), "node_modules", "tsx"), { recursive: true, filter: source => !source.endsWith("/.bin") })\n  const { dependencies } = JSON.parse(readFileSync("package.json", "utf8"))
+    fakePnpm,
+    `import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"\nimport { join } from "node:path"\n\nif (process.argv[2] === "install") {\n  const files = [\n    ["node_modules/tsx/package.json", "{}\\n"],\n    ["node_modules/patchright/package.json", "{}\\n"],\n    ["node_modules/@ngrok/ngrok/package.json", '{"name": "@ngrok/ngrok", "version": "1.7.0", "main": "fixture.node"}'],\n    ["node_modules/@ngrok/ngrok/fixture.node", "inert fixture"],\n    ["node_modules/@ngrok/ngrok-linux-x64-gnu/package.json", '{"name": "@ngrok/ngrok-linux-x64-gnu", "version": "1.7.0", "main": "fixture.node"}'],\n    ["node_modules/@ngrok/ngrok-linux-x64-gnu/fixture.node", "inert fixture"],\n    ["node_modules/better-sqlite3/build/Release/better_sqlite3.node", "sqlite\\n"],\n    ["node_modules/sqlite-vec/build/Release/vec0.${nativeExtension}", "vec\\n"],\n  ]\n  for (const [path, content] of files) {\n    const filePath = join(process.cwd(), path)\n    mkdirSync(join(filePath, ".."), { recursive: true })\n    writeFileSync(filePath, content)\n  }\n  rmSync(join(process.cwd(), "node_modules", "tsx"), { force: true, recursive: true })\n  for (const [name, directory] of ${JSON.stringify(realTsxWithDependencies())}) cpSync(directory, join(process.cwd(), "node_modules", name), { recursive: true, dereference: true, filter: source => !source.endsWith("/.bin") })\n  const { dependencies } = JSON.parse(readFileSync("package.json", "utf8"))
   for (const [name, specifier] of Object.entries(dependencies)) {
     if (!specifier.startsWith("file:vendor-packages/")) continue
     const packageRoot = join(process.cwd(), "node_modules", name)
@@ -178,7 +183,7 @@ function tauriHookFixture() {
 }\n`
   )
 
-  return { fakeNpm, nodeBinary, root, target }
+  return { fakePnpm, nodeBinary, root, target }
 }
 
 afterEach(() => {
@@ -187,15 +192,52 @@ afterEach(() => {
 })
 
 // The shipped launcher loads the server with `--import tsx`, so the staged
-// tree needs a real tsx, not the stub fixtureRoot writes. `.bin` holds
-// symlinks, which staging refuses.
+// tree needs a real tsx, not the stub fixtureRoot writes. Staging refuses
+// symlinks, so the packages are copied, not linked.
 function installRealTsx(root) {
-  const target = join(root, "node_modules", "tsx")
-  rmSync(target, { force: true, recursive: true })
-  cpSync(join(projectRoot, "node_modules", "tsx"), target, {
-    recursive: true,
-    filter: source => !source.endsWith(`${sep}.bin`),
-  })
+  rmSync(join(root, "node_modules", "tsx"), { force: true, recursive: true })
+  for (const [name, directory] of realTsxWithDependencies()) {
+    cpSync(directory, join(root, "node_modules", name), {
+      dereference: true,
+      recursive: true,
+      filter: source => !source.endsWith(`${sep}.bin`),
+    })
+  }
+}
+
+// tsx and everything it needs, as [name, directory] pairs for a flat
+// node_modules. Under pnpm a package's dependencies are not inside it: they sit
+// beside its real directory in the virtual store, so find each the way Node
+// would from that real directory.
+function realTsxWithDependencies() {
+  const found = new Map()
+  const find = (name, from) => {
+    for (let dir = from; dirname(dir) !== dir; dir = dirname(dir)) {
+      const candidate =
+        basename(dir) === "node_modules"
+          ? join(dir, name)
+          : join(dir, "node_modules", name)
+      if (existsSync(join(candidate, "package.json"))) {
+        return realpathSync(candidate)
+      }
+    }
+    return undefined
+  }
+  const visit = (name, from) => {
+    if (found.has(name)) return
+    const directory = find(name, from)
+    if (!directory) return
+    found.set(name, directory)
+    const manifest = JSON.parse(readFileSync(join(directory, "package.json"), "utf8"))
+    for (const dependency of Object.keys({
+      ...manifest.dependencies,
+      ...manifest.optionalDependencies,
+    })) {
+      visit(dependency, directory)
+    }
+  }
+  visit("tsx", projectRoot)
+  return [...found]
 }
 
 function vendoredPackageFixture({
@@ -229,7 +271,7 @@ function vendoredPackageFixture({
     }
   }
   if (transitive) writeDependency(root)
-  writeFileSync(join(root, "package-lock.json"), '{"lockfileVersion":3}\n')
+  writeFileSync(join(root, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
   writeLaunchScript(root)
   const manifest = buildManifest({
     nodeBinary: process.execPath,
@@ -328,25 +370,25 @@ describe("reference stack staging contract", () => {
     )
   })
 
-  it("refuses missing host dependencies outside CI without running npm", () => {
+  it("refuses missing host dependencies outside CI without running pnpm", () => {
     const root = fixtureRoot()
-    const marker = join(root, "npm-ran")
+    const marker = join(root, "pnpm-ran")
     const fakeNode = join(root, "fake-node")
-    const fakeNpm = join(root, "fake-npm")
+    const fakePnpm = join(root, "fake-pnpm")
     writeFileSync(fakeNode, `#!/bin/sh\ntouch "${marker}"\n`, { mode: 0o755 })
-    writeFileSync(fakeNpm, "")
+    writeFileSync(fakePnpm, "")
     const oldCi = process.env.CI
-    const oldNpm = process.env.npm_execpath
+    const oldExecpath = process.env.npm_execpath
     delete process.env.CI
-    process.env.npm_execpath = fakeNpm
+    process.env.npm_execpath = fakePnpm
     try {
       expect(() => ensureHostDependencies(root, fakeNode)).toThrow(/provision/i)
       expect(existsSync(marker)).toBe(false)
     } finally {
       if (oldCi === undefined) delete process.env.CI
       else process.env.CI = oldCi
-      if (oldNpm === undefined) delete process.env.npm_execpath
-      else process.env.npm_execpath = oldNpm
+      if (oldExecpath === undefined) delete process.env.npm_execpath
+      else process.env.npm_execpath = oldExecpath
     }
   })
   it("derives a profile-scoped output root", () => {
@@ -425,7 +467,7 @@ describe("reference stack staging contract", () => {
     const first = fixtureRoot()
     const second = fixtureRoot()
     for (const root of [first, second]) {
-      writeFileSync(join(root, "package-lock.json"), '{"lockfileVersion":3}\n')
+      writeFileSync(join(root, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
       writeLaunchScript(root)
     }
     const firstManifest = buildManifest({
@@ -455,7 +497,7 @@ describe("reference stack staging contract", () => {
 
   it("records the Tauri target triple when beforeBuildCommand omits --target", () => {
     const root = fixtureRoot()
-    writeFileSync(join(root, "package-lock.json"), '{"lockfileVersion":3}\n')
+    writeFileSync(join(root, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
     writeLaunchScript(root)
     const previous = process.env.TAURI_ENV_TARGET_TRIPLE
     process.env.TAURI_ENV_TARGET_TRIPLE = "x86_64-unknown-linux-gnu"
@@ -477,7 +519,7 @@ describe("reference stack staging contract", () => {
 
   it("rejects a changed staged file", () => {
     const root = fixtureRoot()
-    writeFileSync(join(root, "package-lock.json"), '{"lockfileVersion":3}\n')
+    writeFileSync(join(root, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
     writeLaunchScript(root)
     const manifest = buildManifest({
       nodeBinary: process.execPath,
@@ -640,7 +682,7 @@ describe("reference stack staging contract", () => {
 
   it("reuses a valid staged root whose manifest matches the current build", () => {
     const root = fixtureRoot()
-    writeFileSync(join(root, "package-lock.json"), '{"lockfileVersion":3}\n')
+    writeFileSync(join(root, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
     writeLaunchScript(root)
     const manifest = buildManifest({
       nodeBinary: process.execPath,
@@ -668,7 +710,7 @@ describe("reference stack staging contract", () => {
   it.skipIf(process.platform !== "linux")(
     "reuses the explicit release stage from Tauri's target-triple hook",
     () => {
-      const { fakeNpm, nodeBinary, root, target } = tauriHookFixture()
+      const { fakePnpm, nodeBinary, root, target } = tauriHookFixture()
       const environmentKeys = [
         "PDPP_NODE_BINARY",
         "TARGET",
@@ -681,7 +723,7 @@ describe("reference stack staging contract", () => {
       )
       try {
         for (const key of environmentKeys) delete process.env[key]
-        process.env.npm_execpath = fakeNpm
+        process.env.npm_execpath = fakePnpm
         const explicitStage = stageReferenceStack({
           projectRoot: root,
           nodeBinary,
@@ -725,7 +767,7 @@ describe("reference stack staging contract", () => {
     // publish, partial disk write, external deletion of one file). Cache
     // reuse must reject it instead of trusting metadata alone.
     const root = fixtureRoot()
-    writeFileSync(join(root, "package-lock.json"), '{"lockfileVersion":3}\n')
+    writeFileSync(join(root, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
     writeLaunchScript(root)
     const manifest = buildManifest({
       nodeBinary: process.execPath,
@@ -762,7 +804,7 @@ describe("reference stack staging contract", () => {
   for (const recipeFile of ["ensure-reference-stack.js", "stage-generations.js"]) {
     it(`invalidates the cache when ${recipeFile} changes`, () => {
       const root = fixtureRoot()
-      writeFileSync(join(root, "package-lock.json"), '{"lockfileVersion":3}\n')
+      writeFileSync(join(root, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
       const before = buildManifest({
         nodeBinary: process.execPath,
         projectRoot: root,
@@ -818,9 +860,9 @@ describe("reference stack staging contract", () => {
     const project = fixtureRoot()
     const cyclePath = join(project, "reference-implementation", "node_modules")
     symlinkSync(project, cyclePath, process.platform === "win32" ? "junction" : "dir")
-    writeFileSync(join(project, "package-lock.json"), '{"lockfileVersion":3}\n')
+    writeFileSync(join(project, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
     const stage = fixtureRoot()
-    writeFileSync(join(stage, "package-lock.json"), '{"lockfileVersion":3}\n')
+    writeFileSync(join(stage, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
     writeLaunchScript(stage)
 
     const manifest = buildManifest({
@@ -839,14 +881,14 @@ describe("reference stack staging contract", () => {
     expect(() => verifyReferenceStackRoot(stage)).toThrow(/manifest file hashes/)
   })
 
-  it("pins the staged install to the project's resolved lockfile instead of re-resolving ranges", () => {
-    // Regression for F4: staging used to run `npm install --no-package-lock`
-    // against a synthetic package.json, so a transitive dependency could
-    // resolve to a newer version at build time without the cached stage's
-    // source-input hash (which never reads package-lock.json contents for
-    // resolution purposes here) reflecting that drift. The fix must (a)
-    // carry the project's exact resolved lock into the stage, and (b) stop
-    // telling npm to ignore it.
+  it("seeds the staged install with the project's resolved lockfile instead of re-resolving ranges", () => {
+    // Regression for F4: staging used to resolve a synthetic package.json
+    // against the live registry, so a transitive dependency could resolve to a
+    // newer version at build time without the cached stage's source-input hash
+    // (which never reads the lockfile's contents for resolution purposes here)
+    // reflecting that drift. The stage must (a) start from the project's exact
+    // resolved lock, (b) not be a frozen install, which that lock cannot satisfy
+    // for a different project, and (c) lay out a flat node_modules.
     const project = mkdtempSync(join(tmpdir(), "reference-stack-project-"))
     temporaryRoots.push(project)
     mkdirSync(join(project, "reference-implementation"), { recursive: true })
@@ -866,45 +908,57 @@ describe("reference stack staging contract", () => {
       join(project, "package.json"),
       JSON.stringify({ devDependencies: { tsx: "^4.23.13" } })
     )
-    const resolvedLock = JSON.stringify({
-      name: "pdpp-reference-implementation",
-      lockfileVersion: 3,
-      packages: {
-        "node_modules/tsx": { version: "4.23.13", resolved: "https://registry.npmjs.org/tsx/-/tsx-4.23.13.tgz" },
-      },
-    })
-    writeFileSync(join(project, "package-lock.json"), resolvedLock)
+    writeFileSync(
+      join(project, "pnpm-workspace.yaml"),
+      [
+        "packages:",
+        "  - reference-implementation",
+        "linkWorkspacePackages: deep",
+        "overrides:",
+        "  qs: ^6.16.1",
+        "",
+      ].join("\n")
+    )
+    const resolvedLock = [
+      "lockfileVersion: '9.0'",
+      "packages:",
+      "  tsx@4.23.13:",
+      "    resolution: {integrity: sha512-fixture}",
+      "",
+    ].join("\n")
+    writeFileSync(join(project, "pnpm-lock.yaml"), resolvedLock)
 
     const stage = mkdtempSync(join(tmpdir(), "reference-stack-stage-"))
     temporaryRoots.push(stage)
 
-    const npmRecorderDir = mkdtempSync(join(tmpdir(), "reference-stack-npm-"))
-    temporaryRoots.push(npmRecorderDir)
-    const invocationsPath = join(npmRecorderDir, "invocations.json")
+    const recorderDir = mkdtempSync(join(tmpdir(), "reference-stack-pnpm-"))
+    temporaryRoots.push(recorderDir)
+    const invocationsPath = join(recorderDir, "invocations.json")
     writeFileSync(invocationsPath, "[]")
-    const npmRecorderPath = join(npmRecorderDir, "npm-recorder.cjs")
+    const recorderPath = join(recorderDir, "pnpm-recorder.cjs")
     writeFileSync(
-      npmRecorderPath,
+      recorderPath,
       `const fs = require("node:fs")
 const invocations = JSON.parse(fs.readFileSync(${JSON.stringify(invocationsPath)}, "utf8"))
 invocations.push({
   args: process.argv.slice(2),
   packageJson: JSON.parse(fs.readFileSync("package.json", "utf8")),
+  workspaceYaml: fs.readFileSync("pnpm-workspace.yaml", "utf8"),
 })
 fs.writeFileSync(${JSON.stringify(invocationsPath)}, JSON.stringify(invocations))
 `
     )
 
-    const previousNpmExecpath = process.env.npm_execpath
-    process.env.npm_execpath = npmRecorderPath
+    const previousExecpath = process.env.npm_execpath
+    process.env.npm_execpath = recorderPath
     try {
       installStagedDependencies(project, stage, process.execPath)
     } finally {
-      if (previousNpmExecpath === undefined) delete process.env.npm_execpath
-      else process.env.npm_execpath = previousNpmExecpath
+      if (previousExecpath === undefined) delete process.env.npm_execpath
+      else process.env.npm_execpath = previousExecpath
     }
 
-    expect(readFileSync(join(stage, "package-lock.json"), "utf8")).toBe(
+    expect(readFileSync(join(stage, "pnpm-lock.yaml"), "utf8")).toBe(
       resolvedLock
     )
 
@@ -919,12 +973,74 @@ fs.writeFileSync(${JSON.stringify(invocationsPath)}, JSON.stringify(invocations)
     expect(install.packageJson.dependencies["@pdpp/polyfill-connectors"]).toBe(
       "file:reference-implementation/vendor/pdpp-polyfill-connectors-0.0.1.tgz"
     )
-    expect(install.args).not.toContain("--omit=optional")
-    expect(install.args).toContain("--allow-git=all")
-    expect(install.args).not.toContain("--no-package-lock")
+    expect(install.args).not.toContain("--no-optional")
+    expect(install.args).toContain("--prod")
+    expect(install.args).toContain("--ignore-scripts")
+    expect(install.args).toContain("--no-frozen-lockfile")
+    expect(install.args).not.toContain("--frozen-lockfile")
     expect(install.packageJson.dependencies["@opendatalabs/remote-surface"]).toBe(
       "^1.5.2"
     )
+    // Flat layout, the workspace's overrides, and every local package pinned to
+    // its staged copy so a loose `*` never reaches the registry's same-named one.
+    const stageWorkspace = load(install.workspaceYaml)
+    expect(stageWorkspace.nodeLinker).toBe("hoisted")
+    expect(stageWorkspace.overrides.qs).toBe("^6.16.1")
+    expect(stageWorkspace.overrides["@pdpp/connector-protocol"]).toBe(
+      "file:vendor-packages/connector-protocol"
+    )
+    expect(stageWorkspace.overrides["@pdpp/mcp-server"]).toBe(
+      "file:vendor-packages/mcp-server"
+    )
+    // The rebuild runs the install scripts of the native packages on purpose.
+    const rebuild = invocations.find(
+      invocation => invocation.args[0] === "rebuild"
+    )
+    expect(rebuild.args.slice(1)).toEqual([
+      "better-sqlite3",
+      "sqlite-vec",
+      "patchright",
+      "patchright-core",
+    ])
+  })
+
+  it("refuses a staged install that resolved a package the workspace lock does not pin", () => {
+    const project = mkdtempSync(join(tmpdir(), "reference-stack-project-"))
+    temporaryRoots.push(project)
+    const stage = mkdtempSync(join(tmpdir(), "reference-stack-stage-"))
+    temporaryRoots.push(stage)
+    const lock = packages =>
+      `---\nlockfileVersion: '9.0'\n---\nlockfileVersion: '9.0'\npackages:\n${packages
+        .map(key => `  '${key}':\n    resolution: {integrity: sha512-fixture}\n`)
+        .join("")}`
+    writeFileSync(join(project, "pnpm-lock.yaml"), lock(["tsx@4.23.13", "zod@4.6.7"]))
+
+    writeFileSync(
+      join(stage, "pnpm-lock.yaml"),
+      lock(["tsx@4.23.13", "@pdpp/cli@file:vendor-packages/cli"])
+    )
+    expect(() => assertStageUsesWorkspaceLock(project, stage)).not.toThrow()
+
+    writeFileSync(
+      join(stage, "pnpm-lock.yaml"),
+      lock(["tsx@4.23.13", "zod@4.6.8", "@pdpp/cli@file:vendor-packages/cli"])
+    )
+    expect(() => assertStageUsesWorkspaceLock(project, stage)).toThrow(
+      /does not pin: zod@4\.6\.8/
+    )
+  })
+
+  it("removes the pnpm bookkeeping that would ship the store path and an install timestamp", () => {
+    const stage = mkdtempSync(join(tmpdir(), "reference-stack-stage-"))
+    temporaryRoots.push(stage)
+    const nodeModules = join(stage, "node_modules")
+    mkdirSync(join(nodeModules, ".pnpm"), { recursive: true })
+    mkdirSync(join(nodeModules, "tsx"), { recursive: true })
+    writeFileSync(join(nodeModules, ".modules.yaml"), "storeDir: /somewhere\n")
+    writeFileSync(join(nodeModules, ".pnpm-workspace-state-v1.json"), "{}\n")
+    writeFileSync(join(nodeModules, "tsx", "package.json"), "{}\n")
+    removePnpmInstallState(stage)
+    expect(readdirSync(nodeModules)).toEqual(["tsx"])
   })
 })
 

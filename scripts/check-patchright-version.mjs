@@ -6,12 +6,12 @@
 // Each Patchright or Playwright version fixes one Chromium revision, and three
 // lock files decide which version each target gets:
 //
-//   package-lock.json                patchright, patchright-core: CI and the
+//   pnpm-lock.yaml                   patchright, patchright-core: CI and the
 //                                    Docker image (which installs the
 //                                    reference implementation's exact pin)
-//   pdpp-runtime/package-lock.json   patchright, patchright-core: the desktop
+//   pdpp-runtime/pnpm-lock.yaml      patchright, patchright-core: the desktop
 //                                    connector runtime
-//   playwright-runner/package-lock.json
+//   playwright-runner/pnpm-lock.yaml
 //                                    playwright-core: the Chromium the desktop
 //                                    release bundles
 //
@@ -21,27 +21,44 @@
 import { readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { loadAll } from "js-yaml"
 import { isMainModule } from "./is-main-module.js"
 
 export const LOCKS = [
-  { path: "package-lock.json", packages: ["patchright", "patchright-core"] },
+  { path: "pnpm-lock.yaml", packages: ["patchright", "patchright-core"] },
   {
-    path: "pdpp-runtime/package-lock.json",
+    path: "pdpp-runtime/pnpm-lock.yaml",
     packages: ["patchright", "patchright-core"],
   },
   {
-    path: "playwright-runner/package-lock.json",
+    path: "playwright-runner/pnpm-lock.yaml",
     packages: ["playwright-core"],
   },
 ]
 
-/** Every `<lock>: <entry path> <version>` row for the named packages, at any depth. */
+/**
+ * The lock's `packages` map. pnpm writes the lock as two YAML documents (the
+ * pinned pnpm itself, then the project), so read the last one.
+ */
+export function parseLock(text) {
+  return loadAll(text).at(-1) ?? {}
+}
+
+/**
+ * Every `<lock>: <name>@<version>` row for the named packages. The lock lists
+ * each resolved version once, so a second copy at any depth is a second row.
+ */
 export function lockEntries(lockPath, lock, packageNames) {
   const rows = []
-  for (const [entryPath, entry] of Object.entries(lock.packages ?? {})) {
-    const name = entryPath.split("node_modules/").at(-1)
+  for (const key of Object.keys(lock.packages ?? {})) {
+    const separator = key.indexOf("@", 1)
+    const name = key.slice(0, separator)
     if (packageNames.includes(name)) {
-      rows.push({ lock: lockPath, entry: entryPath, version: entry.version })
+      rows.push({
+        lock: lockPath,
+        entry: `${name}@${key.slice(separator + 1)}`,
+        version: key.slice(separator + 1),
+      })
     }
   }
   return rows
@@ -60,7 +77,7 @@ export function checkPatchrightVersion(readLock) {
   const versions = new Set(rows.map(row => row.version))
   if (versions.size === 1) return null
   const listing = rows
-    .map(row => `  ${row.lock}: ${row.entry} ${row.version}`)
+    .map(row => `  ${row.lock}: ${row.entry}`)
     .join("\n")
   return `Patchright and the desktop's bundled Playwright must resolve to one version, so CI tests the Chromium that ships. Found ${[...versions].join(", ")}:\n${listing}`
 }
@@ -68,7 +85,7 @@ export function checkPatchrightVersion(readLock) {
 if (isMainModule(import.meta.url, process.argv[1])) {
   const root = dirname(dirname(fileURLToPath(import.meta.url)))
   const error = checkPatchrightVersion(path =>
-    JSON.parse(readFileSync(join(root, path), "utf8"))
+    parseLock(readFileSync(join(root, path), "utf8"))
   )
   if (error) {
     console.error(error)

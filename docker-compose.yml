@@ -181,8 +181,8 @@ services:
       # This browser-free reference service cannot run browser-backed
       # collection inside the container. Run them via the workspace collector
       # on a host that can render a visible Chromium:
-      #   npm exec pdpp collector enroll --base-url <url> --code <code>
-      #   npm exec pdpp collector run    --base-url <url> --connector <id> ...
+      #   pnpm exec pdpp collector enroll --base-url <url> --code <code>
+      #   pnpm exec pdpp collector run    --base-url <url> --connector <id> ...
       # The public @pdpp/local-collector package currently ships the
       # filesystem-class Claude Code / Codex collectors, not browser-backed
       # Patchright connectors.

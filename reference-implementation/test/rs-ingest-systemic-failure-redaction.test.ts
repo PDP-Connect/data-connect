@@ -43,7 +43,7 @@ import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declarati
 // The reference owner-auth placeholder gate (server/owner-auth.ts) activates
 // whenever PDPP_OWNER_PASSWORD is set in the process environment, requiring
 // a real /device/approve login before /oauth/token issues a bearer. The real
-// `npm test` runner (scripts/test-env.ts's buildScrubbedTestEnv) strips this
+// `pnpm test` runner (scripts/test-env.ts's buildScrubbedTestEnv) strips this
 // var before spawning; a direct `node --test` invocation does not. Clearing
 // it locally around this one test keeps the OAuth device flow open in
 // either invocation, without touching global env for any other test file.

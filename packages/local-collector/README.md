@@ -31,7 +31,7 @@ Collection Profile for it yet, and the collector refuses it by name.
 To move the pins to the catalog's latest releases (network required):
 
 ```bash
-npm run pin:collection-profiles --workspace @pdpp/local-collector
+pnpm --dir packages/local-collector run pin:collection-profiles
 ```
 
 This also rewrites the reference server's copy of the pinned profiles in

@@ -125,7 +125,7 @@ const executionInputs: ExecutionInputs = {
     readFileSync("node_modules/@stryker-mutator/core/package.json", "utf8")
   ).version,
   runtimeVersion: process.version,
-  lockfileDigests: [{ path: "package-lock.json", digest: digestOfFile("package-lock.json") }],
+  lockfileDigests: [{ path: "pnpm-lock.yaml", digest: digestOfFile("pnpm-lock.yaml") }],
 }
 
 /**

@@ -3,7 +3,7 @@
 
 /**
  * scenes: make every console state appear on demand, photograph it, check it.
- * Usage: npm --prefix e2e run scenes -- <list|states|doctor|serve|shoot|check|judge-set|facts|catalogue|dial|up|see|act|trace|down|ls> [flags]
+ * Usage: pnpm --dir e2e run scenes <list|states|doctor|serve|shoot|check|judge-set|facts|catalogue|dial|up|see|act|trace|down|ls> [flags]
  * Output is JSON when stdout is not a terminal (or with --json); --human forces text.
  * Exit: 0 ok, 1 findings or uncovered states, 2 usage, 3 environment, 4 scene failed,
  * 5 no such running world, 6 a control is gone (see again), 7 an action failed.
@@ -118,7 +118,7 @@ function withThen(scene: Scene): Scene {
 /** The generated fault variants (`scenes faults`), as scenes. */
 function faultScenes(root: string): Scene[] {
   const table = readFaults(root)
-  if (!table) fail("usage", `No fault table at ${FAULTS_FILE}`, "Make it: npm --prefix e2e run scenes -- faults")
+  if (!table) fail("usage", `No fault table at ${FAULTS_FILE}`, "Make it: pnpm --dir e2e run scenes faults")
   return table.variants.flatMap(variant => {
     const original = findScene(variant.scene, root)
     return original ? [variantScene(variant, original)] : []
@@ -139,7 +139,7 @@ function pickScenes(): Scene[] {
   const variants = flags.has("faults") && wanted.some(id => id.includes("~")) ? faultScenes(codeRoot()) : []
   const found = wanted.map(id => variants.find(scene => scene.id === id) ?? findScene(id))
   const unknown = wanted.filter((_, index) => !found[index])
-  if (unknown.length) fail("usage", `Unknown scene: ${unknown.join(", ")}`, `List them: npm --prefix e2e run scenes -- list (worlds: ${WORLD_IDS.join(", ")})`)
+  if (unknown.length) fail("usage", `Unknown scene: ${unknown.join(", ")}`, `List them: pnpm --dir e2e run scenes list (worlds: ${WORLD_IDS.join(", ")})`)
   return found as Scene[]
 }
 
@@ -158,10 +158,10 @@ function codeRoot(): string {
   if (flag("product")) {
     const build = productBuildDir(resolve(process.env.INIT_CWD ?? process.cwd(), flag("product") as string))
     if (!existsSync(join(build, "apps/console/.next/BUILD_ID")))
-      fail("environment", `No build of that product yet (${build})`, `Build it first: npm --prefix e2e run scenes -- product --product ${flag("product")}`)
+      fail("environment", `No build of that product yet (${build})`, `Build it first: pnpm --dir e2e run scenes product --product ${flag("product")}`)
     return build
   }
-  // npm --prefix runs this in e2e/; a relative --code is taken from where npm was started.
+  // pnpm --dir runs this in e2e/; a relative --code is taken from where pnpm was started.
   const root = resolve(process.env.INIT_CWD ?? process.cwd(), flag("code") ?? repoRoot)
   if (!existsSync(join(root, "apps/console"))) fail("usage", `No checkout at ${root}`, "Give --code an absolute path to a repository checkout")
   return root
@@ -213,8 +213,8 @@ async function doctor() {
   for (const dir of WORKSPACE_DIST) {
     if (!existsSync(join(root, dir))) continue
     if (existsSync(join(root, dir, "dist"))) continue
-    const result = spawnSync("npm", ["run", "build"], { cwd: join(root, dir), encoding: "utf8" })
-    if (result.status !== 0) fail("environment", `Building ${dir} failed:\n${(result.stderr || result.stdout).slice(-800)}`, `Build it by hand: (cd ${dir} && npm run build)`)
+    const result = spawnSync("pnpm", ["run", "build"], { cwd: join(root, dir), encoding: "utf8" })
+    if (result.status !== 0) fail("environment", `Building ${dir} failed:\n${(result.stderr || result.stdout).slice(-800)}`, `Build it by hand: (cd ${dir} && pnpm run build)`)
     built.push(dir)
   }
   report.builtWorkspaceDist = built
@@ -225,12 +225,12 @@ async function doctor() {
       encoding: "utf8",
       env: { HOME: process.env.HOME, NEXT_TELEMETRY_DISABLED: "1", PATH: process.env.PATH },
     })
-    if (result.status !== 0) fail("environment", `Console build failed:\n${`${result.error ?? ""}${result.stdout ?? ""}${result.stderr ?? ""}`.slice(-1200)}`, "Fix the build, then: npm --prefix e2e run scenes -- doctor --build")
+    if (result.status !== 0) fail("environment", `Console build failed:\n${`${result.error ?? ""}${result.stdout ?? ""}${result.stderr ?? ""}`.slice(-1200)}`, "Fix the build, then: pnpm --dir e2e run scenes doctor --build")
     report.consoleBuildSeconds = Math.round((Date.now() - started) / 1000)
   }
   report.consoleBuild = consoleBuildId(root)
   report.chromium = findChromium() ?? null
-  if (!report.chromium) fail("environment", "No Chromium headless shell under ~/.cache/ms-playwright", "Install it once with network access: npm --prefix e2e exec -- playwright install chromium")
+  if (!report.chromium) fail("environment", "No Chromium headless shell under ~/.cache/ms-playwright", "Install it once with network access: pnpm --dir e2e exec playwright install chromium")
   const free = await takePorts(5).then(
     ports => {
       releasePorts(ports)
@@ -297,7 +297,7 @@ function states() {
 }
 
 function checkStaleOrExit(root: string) {
-  if (buildIsStale(root)) fail("environment", "The console build is older than apps/console/src", `Rebuild: npm --prefix e2e run scenes -- doctor --build${flag("code") ? ` --code ${flag("code")}` : ""}`)
+  if (buildIsStale(root)) fail("environment", "The console build is older than apps/console/src", `Rebuild: pnpm --dir e2e run scenes doctor --build${flag("code") ? ` --code ${flag("code")}` : ""}`)
 }
 
 async function runShoot() {
@@ -341,7 +341,7 @@ async function runShoot() {
 
 function check() {
   const manifestPath = resolve(flag("manifest") ?? join(DEFAULT_OUT, "manifest.json"))
-  if (!existsSync(manifestPath)) fail("usage", `No manifest at ${manifestPath}`, "Make one: npm --prefix e2e run scenes -- shoot")
+  if (!existsSync(manifestPath)) fail("usage", `No manifest at ${manifestPath}`, "Make one: pnpm --dir e2e run scenes shoot")
   const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as { shots: ShotRecord[]; failures: SceneFailure[] }
   const min = { high: 3, low: 1, medium: 2 }[flag("min-severity") ?? "low"] ?? 1
   const rank = { high: 3, low: 1, medium: 2 }
@@ -362,7 +362,7 @@ async function serve() {
   const id = positional[0]
   const root = codeRoot()
   const scene = findScene(id, root)
-  if (!scene) fail("usage", `Unknown scene: ${id ?? "(none)"}`, `List them: npm --prefix e2e run scenes -- list (worlds: ${WORLD_IDS.join(", ")})`)
+  if (!scene) fail("usage", `Unknown scene: ${id ?? "(none)"}`, `List them: pnpm --dir e2e run scenes list (worlds: ${WORLD_IDS.join(", ")})`)
   checkStaleOrExit(root)
   const { chromium } = await import("playwright")
   const browser = await chromium.launch({ executablePath: findChromium() })
@@ -453,7 +453,7 @@ async function facts() {
   if (positional[0] && /^w\d+$/.test(positional[0])) return factsOf(cli, positional[0])
   const root = codeRoot()
   const scene = findScene(positional[0], root)
-  if (!scene) fail("usage", `Unknown scene: ${positional[0] ?? "(none)"}`, `List them: npm --prefix e2e run scenes -- list (worlds: ${WORLD_IDS.join(", ")})`)
+  if (!scene) fail("usage", `Unknown scene: ${positional[0] ?? "(none)"}`, `List them: pnpm --dir e2e run scenes list (worlds: ${WORLD_IDS.join(", ")})`)
   checkStaleOrExit(root)
   const { chromium } = await import("playwright")
   const browser = await chromium.launch({ executablePath: findChromium() })
@@ -676,7 +676,7 @@ const cli: Cli = { emit, fail: fail as Cli["fail"], flag, flags, json, positiona
 function upWorld() {
   const root = codeRoot()
   const scene = findScene(positional[0], root)
-  if (!scene) fail("usage", `Unknown scene: ${positional[0] ?? "(none)"}`, `List them: npm --prefix e2e run scenes -- list (worlds: ${WORLD_IDS.join(", ")})`)
+  if (!scene) fail("usage", `Unknown scene: ${positional[0] ?? "(none)"}`, `List them: pnpm --dir e2e run scenes list (worlds: ${WORLD_IDS.join(", ")})`)
   checkStaleOrExit(root)
   return up(cli, { codeRoot: root, dials: dialsFor(scene), scene: positional[0] as string })
 }
@@ -717,5 +717,5 @@ try {
   await commands[command]()
 } catch (error) {
   if (error instanceof SceneError) fail(error.code === "environment" ? "environment" : error.code === "usage" ? "usage" : "scene", error.message, error.hint)
-  fail("environment", (error as Error).stack ?? String(error), "Run: npm --prefix e2e run scenes -- doctor")
+  fail("environment", (error as Error).stack ?? String(error), "Run: pnpm --dir e2e run scenes doctor")
 }

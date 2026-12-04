@@ -11,7 +11,7 @@ test("the server pages' tokens are generated from the console's current token fi
   assert.equal(
     readFileSync(HOSTED_UI_TOKENS_OUTPUT, "utf8"),
     buildHostedUiTokensCss(),
-    "server/hosted-ui-tokens.generated.css is out of date: run npm --prefix reference-implementation run refresh:hosted-ui-tokens"
+    "server/hosted-ui-tokens.generated.css is out of date: run pnpm --dir reference-implementation run refresh:hosted-ui-tokens"
   );
 });
 

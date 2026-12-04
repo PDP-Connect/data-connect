@@ -184,6 +184,7 @@ jobs:
           # 24.22.1 is the version the reference-implementation job runs its tests on, and the
           # install-path journey below is one of those tests. The producer's engines pin node 24 too.
           node-version: "24.22.1"
+          package-manager-cache: false
 
       - name: Restore connector release archives
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -191,13 +192,17 @@ jobs:
           path: .connector-release-cache
           key: connector-release-archives-v2-${{ runner.os }}-${{ hashFiles('connectors/lock.json') }}
 
+      - name: Setup pnpm
+        uses: ./.github/actions/setup-pnpm
+
       - name: Install this repository's dependencies
-        run: npm ci --ignore-scripts
+        run: pnpm install --frozen-lockfile --ignore-scripts
 
       - name: Install the producer's dependencies
         working-directory: data-connectors
-        # The root workspace install only, as data-connectors' own publish workflow does. The root
-        # `workspaces` list names packages/polyfill-connectors, so this one install supplies the connector
+        # data-connectors is an npm repository, so this install stays npm. It is the root workspace install
+        # only, as data-connectors' own publish workflow does. The root `workspaces` list names
+        # packages/polyfill-connectors, so this one install supplies the connector
         # runtime and the dependencies the connector bundle leaves external. The steps below resolve those
         # from this root node_modules. packages/polyfill-connectors is NOT installed on its own: its
         # package-lock.json does not match its package.json at the pinned revision, so `npm ci` there
@@ -476,17 +481,17 @@ jobs:
           rm -f proxied.txt
 
       - name: Build the workspace packages the reference server loads
-        # The reference-implementation job builds these after `npm ci` (reference-implementation.yml). The
+        # The reference-implementation job builds these after `pnpm install` (reference-implementation.yml). The
         # install-path journey imports the server, which loads their dist/ output. This job runs
-        # `npm ci --ignore-scripts`, so nothing has built them yet. The root postinstall is not needed here:
+        # `pnpm install --frozen-lockfile --ignore-scripts`, so nothing has built them yet. The root postinstall is not needed here:
         # it fetches connector packages, and this journey runs none.
         run: |
           set -euo pipefail
-          npm --prefix packages/connector-protocol run build
-          npm --prefix packages/collector-runtime run build
-          npm --prefix reference-implementation/vendor/read-core run build
-          npm --prefix reference-implementation/vendor/cli run build
-          npm --prefix reference-implementation/vendor/mcp-server run build
+          pnpm --dir packages/connector-protocol run build
+          pnpm --dir packages/collector-runtime run build
+          pnpm --dir reference-implementation/vendor/read-core run build
+          pnpm --dir reference-implementation/vendor/cli run build
+          pnpm --dir reference-implementation/vendor/mcp-server run build
 
       - name: Build and push the install-path releases A and B with the producer's builder
         # Two releases of one connector (install-path-fixture.ts): the same manifest and different code layers,

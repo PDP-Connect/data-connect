@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { createHash, generateKeyPairSync, sign, verify } from "node:crypto"
+import { loadAll } from "js-yaml"
 import { execFileSync, spawnSync } from "node:child_process"
 import { createRequire } from "node:module"
 import { createServer } from "node:http"
@@ -52,7 +53,15 @@ const { buildSourceDeclaration, serializeSourceDeclaration } = await import(
 
 const lock = JSON.parse(readFileSync("connectors/lock.json", "utf8"))
 const npmPackage = JSON.parse(readFileSync("package.json", "utf8"))
-const npmLock = JSON.parse(readFileSync("package-lock.json", "utf8"))
+// pnpm writes two YAML documents (the pinned pnpm, then the project); the
+// project is last. `lockPackage(prefix)` returns the one `packages` entry whose
+// key starts with `prefix`, as `{ key, resolution }`.
+const pnpmLock = loadAll(readFileSync("pnpm-lock.yaml", "utf8")).at(-1)
+function lockPackage(prefix) {
+  const keys = Object.keys(pnpmLock.packages).filter(key => key.startsWith(prefix))
+  expect(keys).toHaveLength(1)
+  return { key: keys[0], resolution: pnpmLock.packages[keys[0]].resolution }
+}
 const legacyArtifacts = lock.connectors.filter(connector =>
   connector.artifactUrl?.startsWith("https://github.com/vana-com/")
 )
@@ -828,10 +837,10 @@ describe("resolved connector-installer archive acceptance", () => {
   it("requires package and lock commits to be a data-connectors-main ancestor without git ls-remote", () => {
     const dependency = "@opendatalabs/data-connectors-tools"
     const packageSpec = npmPackage.devDependencies[dependency]
-    const lockResolution =
-      npmLock.packages[`node_modules/${dependency}`].resolved
     const packageCommit = packageSpec.match(/#([0-9a-f]{40})$/)?.[1]
-    const lockCommit = lockResolution.match(/#([0-9a-f]{40})$/)?.[1]
+    const lockCommit = lockPackage(`${dependency}@https://codeload.github.com/`).key.match(
+      /\/([0-9a-f]{40})$/
+    )?.[1]
 
     expect(installerCorePath).toContain(
       join("node_modules", "@opendatalabs", "data-connectors-tools")
@@ -843,12 +852,14 @@ describe("resolved connector-installer archive acceptance", () => {
   it("uses the packed earlier installer core from its pinned upstream commit", () => {
     const dependency = "data-connectors-legacy-installer"
     const packageSpec = npmPackage.devDependencies[dependency]
-    const lockPackage = npmLock.packages[`node_modules/${dependency}`]
+    const { resolution } = lockPackage(
+      "@opendatalabs/data-connectors-tools@file:vendor/data-connectors-legacy-installer-"
+    )
     const upstreamCommit = packageSpec.match(/-([0-9a-f]{40})\.tgz$/)?.[1]
 
     expect(upstreamCommit).toBe(EARLIER_INSTALLER_CORE_ANCESTOR)
-    expect(lockPackage.resolved).toBe(packageSpec)
-    expect(lockPackage.integrity).toBe(
+    expect(resolution.tarball).toBe(packageSpec)
+    expect(resolution.integrity).toBe(
       "sha512-FOFkJkRFU173i9t1QFW4F5zcU2MwwM+4A9a6bnGnsuftCqF7p4xfmKxNI2Y0vRMB00V4hTItVjpWd/k8p5QtSQ=="
     )
   })

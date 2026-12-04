@@ -68,15 +68,15 @@ This feature is the complete user flow below. The source map's steps, branches, 
    The slower source-build path uses `fly launch --from https://github.com/PDP-Connect/data-connect --config deploy/flyio/fly.toml --name "$APP" --region iad --copy-config --build-target core --db --env "PDPP_REFERENCE_ORIGIN=https://$APP.fly.dev" --no-github-workflow --no-object-storage --no-redis --now --yes`, then prints the origin and follows logs. [deploy/flyio/README.md:42-83]
 
 8. [V] **Railway.** Click the published “Deploy on Railway” template button, or create the documented Core + Postgres services. The published template uses the bundled `core:latest` image. Generate the public domain; first deployment logs contain the setup token; open the resulting origin at `/setup`. An operator can set `PDPP_OWNER_PASSWORD` as a Railway secret to bypass setup. [deploy/railway/README.md:16-38,73-89,136-145,169-182]
-9. [V] **From source.** Clone, install, run Tauri dev. To package, run `npm run tauri:build`. Requirements: Node.js 24.15+, Rust stable, Tauri OS prerequisites, network. [README.md:47-82]
+9. [V] **From source.** Clone, install, run Tauri dev. To package, run `pnpm run tauri:build`. Requirements: Node.js 24.15+, Rust stable, Tauri OS prerequisites, network. [README.md:47-82]
 
 The deployment guides found under `deploy/` document Docker, Fly.io, and Railway. No other hosted-provider guide or one-click template appears in this branch’s deployment tree. [deploy/docker/README.md:5-18,288-294; deploy/flyio/README.md:1; deploy/railway/README.md:1]
 
 ```sh
 git clone https://github.com/PDP-Connect/data-connect.git
 cd data-connect
-npm install
-npm run tauri:dev
+pnpm install
+pnpm run tauri:dev
 ```
 
 **What appears first:** for Docker/Fly/Railway first boot it is `/setup` after the startup page; for source/desktop it is the app console after sidecars start (details in Basecheck). **Rough edges:** the Docker README pins Core `0.7.62`, while `tauri.conf.json` in this branch says desktop `0.7.63`. The public README says current release artifacts may not be available. No exact OS warning copy is owned by the repository.

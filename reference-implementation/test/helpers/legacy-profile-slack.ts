@@ -66,7 +66,7 @@ export const SLACK_BUNDLES = {
 		// data-connectors 21e0386d7be16fbaae6e3a4de03d9db84860729f, the revision of the c82718d4 image's vendored
 		// tarball. The live image's shipped compiled connectors/slack/index.js (and the rest of connectors/slack/* and
 		// manifests/slack.json) equal that tarball's (image sha256:11b82170559cd6f04ff4e32ba073a146121909f75c2c7e15a0993344ce8ebe1f),
-		// and this bundle is built from that same source revision with its own npm ci. Its slack manifest is
+		// and this bundle is built from that same source revision with its own pnpm install --frozen-lockfile. Its slack manifest is
 		// byte-identical to fixtures/legacy-upgrade/slack.json (0.6.0). 97536ad49 differs only by a 5-line
 		// observeProgress() call in runSlackdump.
 		file: "slack-0.6.0-21e0386d7b.collection-profile.mjs.gz",

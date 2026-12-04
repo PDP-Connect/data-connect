@@ -3,7 +3,7 @@ name: SPDX headers
 # Guards the Apache-2.0 SPDX header sweep from PR #4 (chore: add Apache-2.0 SPDX
 # license headers): fails when a first-party source file is missing its header.
 # scripts/check-spdx-headers.mjs only reads scripts/spdx-header-config.mjs and
-# `git ls-files` output, so this job needs neither `npm ci` nor a working build —
+# `git ls-files` output, so this job needs neither `pnpm install` nor a working build —
 # a bare checkout and Node are enough.
 
 on:
@@ -30,6 +30,7 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24.22.1"
+          package-manager-cache: false
 
       - name: Check SPDX headers on first-party source files
-        run: npm run spdx-headers:check
+        run: node scripts/check-spdx-headers.mjs

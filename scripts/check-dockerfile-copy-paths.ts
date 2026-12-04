@@ -7,7 +7,7 @@
 // individual files from apps/**, packages/**, and reference-implementation/**
 // by literal path (for Docker layer caching) — a rename in those trees
 // without a matching Dockerfile update silently breaks the image build only
-// at `docker build` time, not at `npm install`/`tsc`/lint time. This is the
+// at `docker build` time, not at `pnpm install`/`tsc`/lint time. This is the
 // class of drift a cross-branch rename integration can introduce.
 //
 // Ported from PDP-Connect/pdpp's own scripts/check-dockerfile-copy-paths.ts
@@ -72,7 +72,8 @@ export function checkDockerfile(relativePath: string, repoRoot = REPO_ROOT): Vio
   return violations;
 }
 
-const ROOT_INSTALL_PATTERN = /^RUN\s+(?:--\S+\s+)*npm\s+(?:install|ci)\b/;
+const ROOT_INSTALL_PATTERN = /^RUN\s+(?:--\S+\s+)*pnpm\s+install\b/;
+const PRODUCTION_ONLY_PATTERN = /\s(?:--prod|--production|-P)(?:\s|$)/;
 const FROM_INSTRUCTION_PATTERN = /^FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?/i;
 
 function globToRegExp(glob: string): RegExp {
@@ -81,9 +82,9 @@ function globToRegExp(glob: string): RegExp {
 }
 
 /**
- * The first root `npm install`/`npm ci` in a Dockerfile resolves the root
+ * The first root `pnpm install` in a Dockerfile resolves the root
  * package.json's `file:` dependencies (dev ones too, unless it passes
- * `--omit=dev`), so each must be COPY'd into that install's stage before it.
+ * `--prod`), so each must be COPY'd into that install's stage before it.
  * Copies are tracked per build stage: a stage starts with what its base stage
  * had (`FROM deps AS source`) and nothing from unrelated stages.
  */
@@ -122,7 +123,7 @@ export function checkLocalFileDependencies(relativePath: string, repoRoot = REPO
     if (!install) {
       continue;
     }
-    const devIncluded = !line.includes("--omit=dev");
+    const devIncluded = !PRODUCTION_ONLY_PATTERN.test(line);
     const specs = { ...manifest.dependencies, ...(devIncluded ? manifest.devDependencies : {}) };
     return Object.values(specs)
       .filter((spec) => spec.startsWith("file:"))

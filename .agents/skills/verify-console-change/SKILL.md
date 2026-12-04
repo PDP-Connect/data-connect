@@ -8,7 +8,7 @@ description: Run the model-free scenes check before opening or updating a PR wit
 Run from the repository root after setting up the repo and the scenes browser.
 
 ```sh
-npm --prefix e2e run -s verify-console-change
+pnpm --dir e2e run -s verify-console-change
 ```
 
 The command uses changes since the merge base with `origin/integration`, including local edits and untracked console files. Route-local changes select the corresponding views. Shared files and unknown routes select all important views. Append `-- --all` to run the full list or `-- <repo-relative-file> ...` to select files explicitly. If a build needs refreshing, the command runs the scenes doctor. Append `-- --build` to force a rebuild.

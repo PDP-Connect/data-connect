@@ -16,7 +16,7 @@ these transformations to align with the design system.
 
 - The console imports its theme in `apps/console/src/app/globals.css`. Brand scales and aliases come from `reference-implementation/vendor/brand/styles/tokens/`.
 - Edit `apps/console/src/styles/ink-carbon.css` for console theme values and `apps/console/src/styles/grammar-tokens.css` for console layout and typography roles. The desktop console renders the same styles.
-- Server-hosted screens load `reference-implementation/server/hosted-ui-tokens.generated.css`. Regenerate it from the two console token sheets with `npm --prefix reference-implementation run refresh:hosted-ui-tokens`. The native startup, attach, recovery and password pages are separate static assets under `public/`.
+- Server-hosted screens load `reference-implementation/server/hosted-ui-tokens.generated.css`. Regenerate it from the two console token sheets with `pnpm --dir reference-implementation run refresh:hosted-ui-tokens`. The native startup, attach, recovery and password pages are separate static assets under `public/`.
 - `reference-implementation/vendor/brand/lib/tw-merge.ts` registers the brand scales that need custom class merging. It does not define the CSS values.
 
 ## Adapt a primitive

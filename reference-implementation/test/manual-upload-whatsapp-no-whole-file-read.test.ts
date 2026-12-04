@@ -72,7 +72,7 @@
  * opt-in-only live proof) rather than crashing at module-import time under
  * a plain `pnpm test` run, which has no per-file way to forward these
  * flags (scripts/run-tests.ts's `effectiveArgs` is shared across every
- * discovered file). Use `npm run test:whatsapp-no-whole-file-read` (which
+ * discovered file). Use `pnpm run test:whatsapp-no-whole-file-read` (which
  * does pass both flags) to actually exercise both proofs.
  */
 
@@ -292,7 +292,7 @@ async function waitForArtifact(
 test("production staged WhatsApp .txt upload never calls fs/promises.readFile on the staged artifact path", {
   skip: MODULE_MOCKS_AVAILABLE
     ? false
-    : "requires --experimental-test-module-mocks (npm run test:whatsapp-no-whole-file-read)",
+    : "requires --experimental-test-module-mocks (pnpm run test:whatsapp-no-whole-file-read)",
 }, async () => {
   await withServer(async ({ asUrl }) => {
     await registerConnector(asUrl, "whatsapp");
@@ -346,7 +346,7 @@ test("production staged WhatsApp .txt upload never calls fs/promises.readFile on
 });
 
 test("outcome proof (H3): a 1.9 GiB staged WhatsApp .txt upload with realistic message density does not raise server external memory anywhere near the file size", {
-  skip: typeof global.gc === "function" ? false : "requires --expose-gc (npm run test:whatsapp-no-whole-file-read)",
+  skip: typeof global.gc === "function" ? false : "requires --expose-gc (pnpm run test:whatsapp-no-whole-file-read)",
 }, async () => {
   const originalCap = process.env.WHATSAPP_MAX_MESSAGE_COUNT;
   // Realistic message DENSITY (not the pathological single-multi-line-
@@ -455,7 +455,7 @@ function largeWhatsAppBodyStream(targetBytes: number): Readable {
 test("manual-upload-final-redteam-0810 #1: production validation-preview never calls fs/promises.readFile on the staged artifact path", {
   skip: MODULE_MOCKS_AVAILABLE
     ? false
-    : "requires --experimental-test-module-mocks (npm run test:whatsapp-no-whole-file-read)",
+    : "requires --experimental-test-module-mocks (pnpm run test:whatsapp-no-whole-file-read)",
 }, async () => {
   await withServer(async ({ asUrl }) => {
     await registerConnector(asUrl, "whatsapp");
@@ -497,7 +497,7 @@ test("manual-upload-final-redteam-0810 #1: production validation-preview never c
 });
 
 test("manual-upload-final-redteam-0810 #1: outcome proof, a 150 MiB validation-preview upload does not raise server external memory anywhere near the file size", {
-  skip: typeof global.gc === "function" ? false : "requires --expose-gc (npm run test:whatsapp-no-whole-file-read)",
+  skip: typeof global.gc === "function" ? false : "requires --expose-gc (pnpm run test:whatsapp-no-whole-file-read)",
 }, async () => {
   await withServer(async ({ asUrl }) => {
     await registerConnector(asUrl, "whatsapp");
@@ -538,7 +538,7 @@ test("manual-upload-final-redteam-0810 #1: outcome proof, a 150 MiB validation-p
 });
 
 test("manual-upload-final-redteam-0810 #1: outcome proof, a 150 MiB legacy manual-upload-draft-connection upload does not raise server external memory anywhere near the file size", {
-  skip: typeof global.gc === "function" ? false : "requires --expose-gc (npm run test:whatsapp-no-whole-file-read)",
+  skip: typeof global.gc === "function" ? false : "requires --expose-gc (pnpm run test:whatsapp-no-whole-file-read)",
 }, async () => {
   await withServer(async ({ asUrl }) => {
     await registerConnector(asUrl, "whatsapp");

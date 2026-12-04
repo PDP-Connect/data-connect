@@ -27,7 +27,7 @@ export interface CommandResult {
 
 function parseCommand(argv: string[]): string[] {
   if (argv[0] !== "--" || argv.length < 2) {
-    throw new ScratchOwnershipError("usage", "usage: pnpm test:scratch -- <command> [args...]");
+    throw new ScratchOwnershipError("usage", "usage: pnpm test:scratch <command> [args...]");
   }
   return argv.slice(1);
 }

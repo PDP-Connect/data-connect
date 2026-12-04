@@ -15,7 +15,7 @@
 // here and in the client mutation configuration.
 //
 // Everything else comes from the root configuration by extension, so the test
-// inventory this cohort mutates against is the same one `npm test` runs.
+// inventory this cohort mutates against is the same one `pnpm test` runs.
 //
 // `sequence.setupFiles: "list"` is load-bearing, not tidiness. The repair needs
 // the runner's own sandbox setup file to be imported before ours: its hook

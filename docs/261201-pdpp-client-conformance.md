@@ -15,20 +15,20 @@ cd ../pdpp-client-suite
 pnpm install --frozen-lockfile
 ```
 
-Build the DataConnect client from the DataConnect checkout using Node `24.22.1` and npm:
+Build the DataConnect client from the DataConnect checkout using Node `24.22.1` and pnpm (`corepack enable` provides the version `package.json` pins):
 
 ```sh
-npm ci --allow-git=root --no-audit --no-fund --ignore-scripts \
-  --workspace @pdpp/cli --workspace @pdpp/read-core --workspace @pdpp/mcp-server
-npm run build --workspace @pdpp/read-core
-npm run build --workspace @pdpp/mcp-server
+pnpm install --frozen-lockfile --ignore-scripts
+pnpm --dir reference-implementation/vendor/cli run build
+pnpm --dir reference-implementation/vendor/read-core run build
+pnpm --dir reference-implementation/vendor/mcp-server run build
 dataconnect_checkout="$PWD"
 ```
 
 From the PDPP checkout, run the suite with the DataConnect adapter:
 
 ```sh
-PDPP_CORE_CHECKOUT="$PWD" pnpm test:scratch -- node --import tsx \
+PDPP_CORE_CHECKOUT="$PWD" pnpm test:scratch node --import tsx \
   packages/conformance-suite/src/cli.ts \
   --target "$dataconnect_checkout/reference-implementation/examples/core-conformance-client.mjs" \
   --json client-conformance.json --requirements-json client-requirements.json
@@ -45,7 +45,7 @@ The pinned implementation and the client built at `ae7496e3274770e8cce33a60b246f
 All three failures concern version negotiation. The outgoing request omits `PDPP-Version`. The client delivers records when the response omits confirmation or names a different version identifier. To inspect all four version responses through the same executable, including the matching control, use:
 
 ```sh
-PDPP_CORE_CHECKOUT="$PWD" pnpm test:scratch -- node --import tsx \
+PDPP_CORE_CHECKOUT="$PWD" pnpm test:scratch node --import tsx \
   --input-type=module -e '
     const { observeReadVersion } = await import(process.argv[1]);
     console.log(JSON.stringify(await observeReadVersion(), null, 2));
