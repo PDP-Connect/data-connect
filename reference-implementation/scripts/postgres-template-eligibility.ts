@@ -101,6 +101,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/connector-summary-fold-fleet-scope-contamination.test.ts",
   "test/connector-summary-fold-page-scope-zero-history-reproduction.test.ts",
   "test/connector-summary-read-model.test.ts",
+  // Recount mark after a connector update: Postgres is a fixture for the evidence row it marks and clears, not schema bootstrap.
+  "test/connector-summary-recount-after-update-postgres.test.ts",
   "test/connector-summary-repair-backoff-postgres.test.ts",
   "test/connector-summary-repair-prescan-ordering-postgres.test.ts",
   "test/connector-summary-stream-facts-monotonic-postgres.test.ts",

@@ -3279,6 +3279,9 @@ function ensureConnectorSummaryEvidenceColumns(raw: SqliteDatabase): void {
   addColumnIfMissing(raw, "connector_summary_evidence", "schedule_checkpoint", "TEXT NOT NULL DEFAULT 'unobserved'");
   addColumnIfMissing(raw, "connector_summary_evidence", "run_lifecycle_event_seq", "INTEGER");
   addColumnIfMissing(raw, "connector_summary_evidence", "list_summary_projection_reason_code", "TEXT");
+  // When a manifest publication marked this row for a recount (ISO time). The row is recounting while its
+  // manifest_generation is behind the connection's; the time only ages a recount that stays pending.
+  addColumnIfMissing(raw, "connector_summary_evidence", "recount_marked_at", "TEXT");
   // Drop the unreachable list-summary projection cache (2026-08-28). The
   // payload was gated on `list_summary_projection_state = 'current'`, a value
   // no code path ever wrote — every write set 'stale' — so the cache could not

@@ -856,6 +856,11 @@ export interface RefConnectorSummary {
    * prior behavior) rather than inventing a state.
    */
   total_records_state?: RefCountState;
+  /**
+   * Set while the counts are being recounted after an update: the time the recount was marked. The last counts
+   * stay in `total_records` and `stream_records` meanwhile. Null or absent when no recount is pending.
+   */
+  recount_pending_since?: string | null;
   total_retained_bytes?: number | null;
 }
 

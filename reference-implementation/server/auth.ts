@@ -49,6 +49,7 @@ import {
   validateConnectorManifest,
 } from "./connector-manifest-validation.ts";
 import { lockConnectorManifestPublication } from "./connector-manifest-write-fence.ts";
+import { MARK_RECOUNT_PENDING_POSTGRES, MARK_RECOUNT_PENDING_SQLITE } from "./connector-recount-overdue.ts";
 import { crashPoint } from "./crash-point.ts";
 import {
   projectResolvedCoreGrantStreams as coreProjectResolvedGrantStreams,
@@ -3847,15 +3848,11 @@ async function persistManifestAndAdvanceGenerations(
       if (changed.rowCount === 0) {
         return false;
       }
+      // Mark before advancing: the mark keeps an earlier pending recount's time only while the row is still behind.
+      await client.query(MARK_RECOUNT_PENDING_POSTGRES, [connectorId, markedAt]);
       await client.query(
         `UPDATE connector_instances
             SET manifest_generation = manifest_generation + 1
-          WHERE connector_id = $1`,
-        [connectorId]
-      );
-      await client.query(
-        `UPDATE connector_summary_evidence
-            SET dirty = 1, state = 'stale'
           WHERE connector_id = $1`,
         [connectorId]
       );
@@ -3952,12 +3949,10 @@ async function persistManifestAndAdvanceGenerations(
        ON CONFLICT(connector_id) DO UPDATE SET manifest = excluded.manifest`,
       [connectorId, persistedManifestJson]
     );
+    // Mark before advancing: the mark keeps an earlier pending recount's time only while the row is still behind.
+    execDynamicSqlAcknowledged(MARK_RECOUNT_PENDING_SQLITE, [markedAt, connectorId]);
     execDynamicSqlAcknowledged(
       "UPDATE connector_instances SET manifest_generation = manifest_generation + 1 WHERE connector_id = ?",
-      [connectorId]
-    );
-    execDynamicSqlAcknowledged(
-      "UPDATE connector_summary_evidence SET dirty = 1, state = 'stale' WHERE connector_id = ?",
       [connectorId]
     );
     return true;
