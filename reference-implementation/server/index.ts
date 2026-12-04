@@ -17,6 +17,7 @@ import { existsSync, readFileSync, renameSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { isMainModule } from "../scripts/is-main-module.js";
+import { currentTestTimingContext, writeTestTimingLine } from "../scripts/test-timing-context.ts";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 import type { BrowserSurfaceAllocator, BrowserSurfaceLeaseManager } from "@opendatalabs/remote-surface/leases";
 import { handleStreamableHttpRequest } from "@pdpp/mcp-server/server";
@@ -8491,9 +8492,18 @@ export async function startServer(
   opts: ServerOpts = {},
   dependencies: { connectorRegistry?: ConnectorRegistryDependencies } = {}
 ) {
-  const startupTimingEnabled = testStartupTimingEnabled();
-  const startupTimingStartedAt = startupTimingEnabled ? performance.now() : 0;
-  const startupProfileEnabled = testStartupPhaseProfilingEnabled(startupTimingEnabled);
+  let testTiming: ReturnType<typeof currentTestTimingContext>;
+  try {
+    testTiming = currentTestTimingContext();
+  } catch {
+    // Diagnostic context must not change server startup behavior.
+    testTiming = undefined;
+  }
+  const testBootStartedAt = testTiming ? Date.now() : undefined;
+  const startupProfileEnabled = testStartupPhaseProfilingEnabled(
+    testTiming !== undefined && testStartupTimingEnabled()
+  );
+  const startupTimingStartedAt = startupProfileEnabled ? performance.now() : 0;
   let startupProfilePhaseStartedAt = startupTimingStartedAt;
   const startupProfilePhases: Record<string, number> = {};
   const markStartupProfilePhase = (name: string): void => {
@@ -8571,6 +8581,7 @@ export async function startServer(
     process.env.PDPP_TEST_POSTGRES_PREBOOTSTRAPPED_SCHEMA_VERSION
       ? process.env.PDPP_TEST_POSTGRES_PREBOOTSTRAPPED_SCHEMA_VERSION
       : undefined;
+  let postgresBootstrapSkipped = false;
   await initPostgresStorage(storageBackend as unknown as Parameters<typeof initPostgresStorage>[0], {
     ...(opts.postgresBootstrapLockTimeoutMs === undefined
       ? {}
@@ -8578,6 +8589,7 @@ export async function startServer(
     ...(testOnlyExpectedPostgresSchemaVersion === undefined
       ? {}
       : { testOnlyExpectedSchemaVersion: testOnlyExpectedPostgresSchemaVersion }),
+    onBootstrapComplete: (skipped) => { postgresBootstrapSkipped = skipped; },
     ...(opts.testOnlyAlreadyAdmittedPostgresChildAttachment === undefined
       ? {}
       : { testOnlyAlreadyAdmittedChildAttachment: opts.testOnlyAlreadyAdmittedPostgresChildAttachment }),
@@ -9866,29 +9878,31 @@ export async function startServer(
         }
       })();
   markStartupProfilePhase("post_listener_startup");
-  const startupTotalMs = startupTimingEnabled
+  const startupTotalMs = startupProfileEnabled
     ? Number((performance.now() - startupTimingStartedAt).toFixed(3))
     : 0;
-  if (startupTimingEnabled) {
-    const event = {
-      file: process.argv[1] ? path.relative(process.cwd(), process.argv[1]) : null,
-      totalMs: startupTotalMs,
-    };
+  if (testTiming && testBootStartedAt !== undefined) {
     try {
-      process.stdout.write(`PDPP_TEST_SERVER_BOOT ${JSON.stringify(event)}\n`);
+      const event = {
+        file: testTiming.file,
+        ms: Date.now() - testBootStartedAt,
+        bootstrapSkipped: postgresBootstrapSkipped,
+        runId: testTiming.runId,
+      };
+      writeTestTimingLine(`PDPP_TEST_SERVER_BOOT ${JSON.stringify(event)}\n`);
     } catch {
       // Diagnostic output must not change server startup behavior.
     }
   }
   if (startupProfileEnabled) {
-    const event = {
-      file: process.argv[1] ? path.relative(process.cwd(), process.argv[1]) : null,
-      phases: startupProfilePhases,
-      ports: { as: asPort, rs: rsPort },
-      profile: process.env.PDPP_TEST_PROFILE ?? "unknown",
-      totalMs: startupTotalMs,
-    };
     try {
+      const event = {
+        file: process.argv[1] ? path.relative(process.cwd(), process.argv[1]) : null,
+        phases: startupProfilePhases,
+        ports: { as: asPort, rs: rsPort },
+        profile: process.env.PDPP_TEST_PROFILE ?? "unknown",
+        totalMs: startupTotalMs,
+      };
       process.stdout.write(`PDPP_TEST_STARTUP_PHASES ${JSON.stringify(event)}\n`);
     } catch {
       // Diagnostic output must not change server startup behavior.

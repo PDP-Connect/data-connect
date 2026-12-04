@@ -21,15 +21,15 @@ const SERVICE_WORKER_PENDING_TYPE_ALLOWED_PATTERN = /pdpp\.pending_interaction/;
 const SERVICE_WORKER_TEST_TYPE_ALLOWED_PATTERN = /pdpp\.test_notification/;
 const SERVICE_WORKER_SKIP_WAITING_PATTERN = /self\.skipWaiting\(\)/;
 const SERVICE_WORKER_CLIENTS_CLAIM_PATTERN = /self\.clients\.claim\(\)/;
-// The SW allows the overview root plus clean owner-section prefixes at segment
-// boundaries.
+// The SW rejects paths outside the overview root and clean owner-section
+// prefixes at segment boundaries.
 const SERVICE_WORKER_DASHBOARD_URL_ALLOWLIST_PATTERN =
-  /url === "\/"[\s\S]*PDPP_ALLOWED_URL_PREFIXES\.some\(\(prefix\) => url === prefix \|\| url\.startsWith\(`\$\{prefix\}\/`\)\)/;
+  /path !== "\/"[\s\S]*!PDPP_ALLOWED_URL_PREFIXES\.some\(\(prefix\) => path === prefix \|\| path\.startsWith\(`\$\{prefix\}\/`\)\)/;
 const SERVICE_WORKER_ALLOWLIST_HAS_SOURCES = /"\/sources"/;
 const SERVICE_WORKER_ALLOWLIST_HAS_SYNCS = /"\/syncs"/;
 const SERVICE_WORKER_ALLOWLIST_HAS_NOTIFICATIONS = /"\/notifications"/;
-const SERVICE_WORKER_DASHBOARD_URL_HELPER_USE_PATTERN = /pdppIsAllowedDashboardUrl\(rawUrl\)/;
-const SERVICE_WORKER_DASHBOARD_PREFIX_TRAVERSAL_PATTERN = /rawUrl\.startsWith\("\/"\)/;
+const SERVICE_WORKER_DASHBOARD_URL_HELPER_USE_PATTERN = /pdppAllowedDashboardUrl\(rawUrl\)/;
+const SERVICE_WORKER_DASHBOARD_PREFIX_TRAVERSAL_PATTERN = /path\.startsWith\(prefix\)/;
 const SERVICE_WORKER_UNIQUE_TEST_TAG_PATTERN = /pdpp-test-notification-\$\{suffix\}/;
 const SERVICE_WORKER_TEST_RENOTIFY_PATTERN = /renotify:\s*isTestNotification/;
 const SERVICE_WORKER_MATCH_CLIENTS_PATTERN = /clients\.matchAll/;
@@ -150,7 +150,7 @@ test("notification server environment is hidden when the server is ready", () =>
   assert.doesNotMatch(markup, /Server setting:|PDPP_WEB_PUSH_VAPID_(?:PUBLIC|PRIVATE)_KEY|PDPP_CREDENTIAL_ENCRYPTION_KEY/);
 });
 
-test("dashboard service worker fails closed and click-through targets clean owner URLs", async () => {
+test("source: dashboard service worker fails closed and click-through targets clean owner URLs", async () => {
   const src = await readFile(join(APP_ROOT, "public", "pdpp-dashboard-sw.js"), "utf8");
   assert.match(src, SERVICE_WORKER_KNOWN_TYPES_PATTERN);
   assert.match(src, SERVICE_WORKER_ASSISTANCE_TYPE_ALLOWED_PATTERN);

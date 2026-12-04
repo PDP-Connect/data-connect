@@ -51,6 +51,7 @@ import type { ProcessEnvLike } from "./test-env.ts";
 import { buildScrubbedTestEnv } from "./test-env.ts";
 import { requireExplicitTestProfile, storageProfileEnvironment } from "./test-profile-env.ts";
 import { assertWorkspaceRuntimeDependencies } from "./workspace-runtime-dependency-preflight.ts";
+import { writeTestTimingLine } from "./test-timing-context.ts";
 
 /** The `run-authority` JSON file shape accepted via `--accounting-authority`. */
 interface AccountingAuthority {
@@ -218,6 +219,12 @@ await assertPostgresProfilePreflight({
 
 let fileCounter = 0;
 const runnerId = randomBytes(4).toString("hex");
+const testTimingRunId = randomBytes(8).toString("hex");
+// Test files can start a nested runner (for example, the signal-cleanup test).
+// It inherits the selected outer file's environment, but its captured output
+// is part of that test's behavior, so only the top-level CI runner reports
+// runner-boundary timings.
+const reportRunnerTimings = process.env.PDPP_TEST_FILE === undefined;
 // A separate, wider nonce names the run's TEMPLATE. It is not the same value
 // as `runnerId` above because the two have different jobs: `runnerId` is
 // embedded in per-file database names, whose authorization grammar
@@ -325,6 +332,8 @@ async function allocateTestDb(
   // is fail-closed, not an opt-out; an eligible file must fail if its template
   // is missing or unusable rather than silently taking the cold path.
   const useTemplate = !cold && isPostgresTemplateEligibleFilePath(filePath);
+  const coldReason = cold ? (label === "restore" ? "restore-database" : "forced-cold") : useTemplate ? undefined : "file-not-template-eligible";
+  const provisionStartedAt = reportRunnerTimings ? Date.now() : undefined;
   const allocation = await createOwnedTestResource({
     registry: activeAllocations,
     create: async (onCreated) => {
@@ -346,29 +355,37 @@ async function allocateTestDb(
           await client.end().catch(() => undefined);
         }
       }
-      // This event makes the cold-vs-template eligibility decision assertable
-      // by external reviews and integration tests (external review P1-1).
-      process.stdout.write(
-        `PDPP_TEST_DB_PROVISION ${JSON.stringify({
+      return testUrl.toString();
+    },
+    provision: async (url) => {
+      try {
+        if (!useTemplate) await provisionTestDatabase(url);
+      } finally {
+        const event: Record<string, unknown> = {
           database: dbName,
           file: label ? `${filePath}.${label}` : filePath,
           path: useTemplate ? "template-clone" : "cold-bootstrap",
           startupSchema: useTemplate ? "prebootstrapped" : "cold",
-        })}\n`
-      );
-      return testUrl.toString();
+        };
+        if (reportRunnerTimings) {
+          event.ms = Date.now() - (provisionStartedAt as number);
+          event.runId = testTimingRunId;
+          if (coldReason) event.reason = coldReason;
+        }
+        writeTestTimingLine(`PDPP_TEST_DB_PROVISION ${JSON.stringify(event)}\n`);
+      }
     },
-    // The verified template clone already carries the sentinel. Provision only
-    // cold databases; re-running CREATE IF NOT EXISTS on a clone would count as
-    // schema DDL for its startup-generation tracker.
-    ...(useTemplate ? {} : { provision: provisionTestDatabase }),
     destroy: async () => {
+      const dropStartedAt = reportRunnerTimings ? Date.now() : undefined;
       const client = new pg.Client({ connectionString: adminUrl });
       try {
         await client.connect();
         await client.query(`DROP DATABASE IF EXISTS "${dbName}" WITH (FORCE)`);
       } finally {
         await client.end().catch(() => undefined);
+        if (reportRunnerTimings) {
+          writeTestTimingLine(`PDPP_TEST_DB_DROP ${JSON.stringify({ database: dbName, file: label ? `${filePath}.${label}` : filePath, ms: Date.now() - (dropStartedAt as number), runId: testTimingRunId })}\n`);
+        }
       }
     },
   });
@@ -446,25 +463,23 @@ async function runNodeTest(filePath: string, extraArgs: string[]): Promise<NodeT
   if (KILLED_FILE_RAW_TAIL_DIR !== undefined) {
     childEnvBase[NESTED_DIAGNOSTICS_ROOT_ENV] = join(KILLED_FILE_RAW_TAIL_DIR, "nested");
   }
+  if (reportRunnerTimings) {
+    childEnvBase.PDPP_TEST_TIMING = "1";
+    childEnvBase.PDPP_TEST_FILE = filePath;
+    childEnvBase.PDPP_TEST_TIMING_RUN_ID = testTimingRunId;
+  } else {
+    delete childEnvBase.PDPP_TEST_TIMING;
+    delete childEnvBase.PDPP_TEST_FILE;
+    delete childEnvBase.PDPP_TEST_TIMING_RUN_ID;
+  }
   // Turn the preload (appended to effectiveArgs above) live in the child. Left
   // unset when the guard is disabled so the child is byte-identical to a
   // pre-guard run (guard-absent parity).
   const childEnv: ProcessEnvLike = hermeticGuardEnabled ? { ...childEnvBase, PDPP_HERMETIC_GUARD: "1" } : childEnvBase;
 
-  // Capture one scoped CPU profile for startup diagnosis. The selected file
-  // exercises many starts in one test process; profiling any other worker
-  // would add noise and produce hundreds of profile files.
-  const cpuProfileArgs =
-    process.env.PDPP_TEST_TIMING === "1" &&
-    process.env.PDPP_TEST_STARTUP_PHASES === "1" &&
-    process.env.PDPP_TEST_ROUTE_CPU_PROFILE === "1" &&
-    filePath.endsWith("test/detail-coverage-shortfall-severity.test.ts") &&
-    process.env.RUNNER_TEMP
-      ? ["--cpu-prof", `--cpu-prof-dir=${process.env.RUNNER_TEMP}`]
-      : [];
-
   return new Promise<NodeTestResult>((resolve) => {
-    const child = spawn(process.execPath, [...cpuProfileArgs, "--test", ...extraArgs, filePath], {
+    const childStartedAt = reportRunnerTimings ? Date.now() : undefined;
+    const child = spawn(process.execPath, ["--test", ...extraArgs, filePath], {
       cwd: repoRoot,
       env: childEnv,
       // Own process group: `node --test` runs the file in a descendant, so a
@@ -473,6 +488,19 @@ async function runNodeTest(filePath: string, extraArgs: string[]): Promise<NodeT
       stdio: ["ignore", "pipe", "pipe"],
     });
     activeChildren.add(child);
+    let outputLine = "";
+    let firstTestEventMs: number | undefined;
+    if (reportRunnerTimings) {
+      child.stdout?.on("data", (chunk: Buffer | string) => {
+        if (firstTestEventMs !== undefined) return;
+        outputLine += chunk.toString();
+        const lines = outputLine.split(/\r?\n/);
+        outputLine = lines.pop() ?? "";
+        if (lines.some((line) => /^PDPP_TEST_ACCOUNTING_EVENT \{"type":"test:(?:running|pass|fail)"/.test(line))) {
+          firstTestEventMs = Date.now() - (childStartedAt as number);
+        }
+      });
+    }
     if (process.env.PDPP_TEST_SIGNAL_CLEANUP_HANDSHAKE_FOR_TEST === "1") {
       process.stdout.write(
         `PDPP_TEST_SIGNAL_CLEANUP_FILE_STARTED ${JSON.stringify({ file: filePath })}\n`
@@ -489,6 +517,9 @@ async function runNodeTest(filePath: string, extraArgs: string[]): Promise<NodeT
         rawTailDir: KILLED_FILE_RAW_TAIL_DIR,
         startedAt,
       }).then(async (outcome) => {
+        if (reportRunnerTimings) {
+          writeTestTimingLine(`PDPP_TEST_CHILD_TIMING ${JSON.stringify({ file: filePath, firstTestEventMs: firstTestEventMs ?? null, totalMs: Date.now() - (childStartedAt as number), runId: testTimingRunId })}\n`);
+        }
         // The file's slot is released only when nothing it started is alive,
         // including after a runner signal, where only the SIGTERM went out.
         if (processGroupAlive(child)) {
@@ -555,9 +586,9 @@ const fileConcurrency = resolveFileConcurrency({
   requestedConcurrency,
   selectedFileCount: testFiles.length,
 });
-process.stdout.write(
-  `PDPP_TEST_FILE_WORKERS ${JSON.stringify({ availableCpus, workers: fileConcurrency, selectedFiles: testFiles.length })}\n`
-);
+const fileWorkersEvent: Record<string, unknown> = { availableCpus, workers: fileConcurrency, selectedFiles: testFiles.length };
+if (reportRunnerTimings) fileWorkersEvent.runId = testTimingRunId;
+writeTestTimingLine(`PDPP_TEST_FILE_WORKERS ${JSON.stringify(fileWorkersEvent)}\n`);
 
 const queue = [...testFiles];
 const results: NodeTestResult[] = [];
@@ -619,7 +650,9 @@ try {
         results.push(result);
         process.stdout.write(result.output);
         // Read by scripts/update-shard-timings.ts to keep the shard split balanced.
-        process.stdout.write(`PDPP_TEST_FILE_TIMING ${JSON.stringify({ file: result.filePath, ms: result.durationMs })}\n`);
+        const fileTimingEvent: Record<string, unknown> = { file: result.filePath, ms: result.durationMs };
+        if (reportRunnerTimings) fileTimingEvent.runId = testTimingRunId;
+        writeTestTimingLine(`PDPP_TEST_FILE_TIMING ${JSON.stringify(fileTimingEvent)}\n`);
       },
       queue,
       runFile: (file) => runNodeTest(file, effectiveArgs),

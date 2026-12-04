@@ -135,7 +135,7 @@ function GrammarSpecimens() {
           intro="One sentence about the task."
           submit={<><Button size="large" tone="filled">Allow</Button><Button size="large" tone="outlined">Don't allow</Button></>}
           title="Task page"
-          trail={navTrail("/grants")}
+          trail={navTrail("/apps")}
         >
           <RowGroup label="What will be shared">
             <Row mark={<Tile letter="G" />} name="Gmail" second="Messages, labels" />

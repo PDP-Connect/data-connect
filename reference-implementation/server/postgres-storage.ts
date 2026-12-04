@@ -1771,11 +1771,13 @@ export async function initPostgresStorage(
     bootstrapLockTimeoutMs,
     testOnlyAlreadyAdmittedChildAttachment,
     testOnlyExpectedSchemaVersion,
+    onBootstrapComplete,
   }: {
     log?: StorageLog;
     bootstrapLockTimeoutMs?: number;
     testOnlyAlreadyAdmittedChildAttachment?: string;
     testOnlyExpectedSchemaVersion?: string;
+    onBootstrapComplete?: (skipped: boolean) => void;
   } = {}
 ) {
   if (config?.backend !== "postgres") {
@@ -1883,6 +1885,7 @@ export async function initPostgresStorage(
   if (!skippedBootstrap) {
     await bootstrapPostgresSchema({ log, ...(bootstrapLockTimeoutMs === undefined ? {} : { bootstrapLockTimeoutMs }) });
   }
+  onBootstrapComplete?.(skippedBootstrap);
   return pool;
 }
 

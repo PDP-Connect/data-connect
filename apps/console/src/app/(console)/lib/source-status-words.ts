@@ -4,12 +4,12 @@
 import { recordCountLabel } from "./record-count-label.ts";
 import { substituteCommandTemplate } from "../../../lib/pdpp-cli-command.ts";
 import { keptSecretWord, savedSecretNoun, savedSecretUpdateLabel } from "./saved-secret-words.ts";
-import { EMPTY_FIRST_SYNC_CHECK, RETRY_AFTER_FAILURE_LABEL, resolveSyncCause, unknownSyncStop, type SyncCause } from "./sync-cause.ts";
+import { EMPTY_FIRST_SYNC_CHECK, offersSyncAgain, RETRY_AFTER_FAILURE_LABEL, recordCount, resolveSyncCause, startedBySchedule, stopSentence, syncAgainLabel, TRY_AGAIN_AT_NEXT_CHECK, tryAgainOnItsOwn, unknownSyncStop, type SyncCause, type WordedStop } from "./sync-cause.ts";
 import { formatSourceRowSchedule, isScheduled, lastSuccessfulSync, sourceHasSynced } from "./schedule-words.ts";
 import { personDay } from "../history/day-cut.ts";
 import { formatLocalTime } from "../settings/plain-text.ts";
 import { formatConnectorKeyForDisplay, formatRelative, stripConnectorPackageSuffix } from "@pdpp/display";
-import type { RefConnectorSummary, RefRequiredAction } from "./ref-client.ts";
+import type { RefConnectorRunSummary, RefConnectorSummary, RefRequiredAction } from "./ref-client.ts";
 import type { StreamManifestEntry } from "@pdpp/display";
 import { sourceRecordLabel, sourceRecordLabelInSentence } from "./source-record-label.ts";
 import { summarizeOutboxStallRemediation } from "./connection-evidence.ts";
@@ -76,6 +76,8 @@ export interface SourceStatusOptions {
    * links to the page, which then decides.
    */
   offset?: number;
+  /** Whoever is reading is not the owner of the runs (an admin reading a member's source). Absent means they are. Decides "You stopped this sync." versus "This sync was stopped." */
+  viewerIsRunOwner?: boolean;
   pendingDetails?: boolean;
   signInRepairAvailable?: boolean;
   /** The manifest's credential kind: a saved username and password is signed in with again; any other saved secret is a key. */
@@ -414,6 +416,37 @@ function retryingStatus(source: RefConnectorSummary, options: SourceStatusOption
   return { row: 12, words, tone: "plain", action: null, sentence: { text: sentence, slot: null }, problem: true };
 }
 
+/** A schedule that will run the source again by itself: on, automatic, and not waiting on the person. */
+export function scheduleArmed(source: RefConnectorSummary, now: Date): boolean {
+  const { schedule } = source;
+  // A schedule the back-off has blocked no longer dispatches automatic runs, so nothing will try again on its own.
+  // Nor does one with no next run ahead of it: the promise needs a time that has not passed.
+  const next = schedule?.scheduler_backoff?.next_run_at ?? schedule?.next_due_at;
+  return schedule?.enabled === true && schedule.effective_mode === "automatic" && !schedule.human_attention_needed && !schedule.ineligibility_reason && schedule.scheduler_backoff?.recommended_health_state !== "blocked" && Date.parse(next ?? "") > now.getTime();
+}
+
+/**
+ * The last sync stopped and the cause has its own worded entry (see `WordedStop`). What the person can expect depends
+ * on who started it: a scheduled check runs again by itself, a sync the person pressed does not.
+ */
+function wordedStopAnswer(source: RefConnectorSummary, run: RefConnectorRunSummary, stop: WordedStop, name: string, now: Date): MatchedStatus {
+  const copied = recordCount(run.records_accepted);
+  const retryByItself = scheduleArmed(source, now) && startedBySchedule(run.trigger_kind);
+  const sentence = stopSentence(stop, name, { copied, retryByItself });
+  const syncAgain = offersSyncAgain(stop, retryByItself) && canStartSync(source) ? action("sync_now", syncAgainLabel(stop.kept ? copied : null), false) : null;
+  return { row: retryByItself ? 12 : 16, words: sentence, tone: "plain", action: syncAgain, sentence: { text: sentence, slot: null }, problem: stop.failure };
+}
+
+/** A run the person stopped, or that DataConnect closing cut off: neither is a failure, and each has its own words. */
+function endedRunAnswer(source: RefConnectorSummary, name: string, options: SourceStatusOptions): MatchedStatus | null {
+  const run = source.last_run;
+  if (!run || (run.status !== "cancelled" && run.status !== "abandoned")) {
+    return null;
+  }
+  const { stop } = resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, name, { viewerIsRunOwner: options.viewerIsRunOwner ?? false });
+  return stop ? wordedStopAnswer(source, run, stop, name, options.now) : null;
+}
+
 function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptions, name: string, any = false): MatchedStatus | null {
   const run = source.last_run;
   if (!run) {
@@ -426,8 +459,11 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
     return null;
   }
   const cause = failed
-    ? resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, name)
+    ? resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, name, { viewerIsRunOwner: options.viewerIsRunOwner ?? false })
     : resolveSyncCause({ connector_error: gaps }, name);
+  if (failed && cause.stop) {
+    return wordedStopAnswer(source, run, cause.stop, name, options.now);
+  }
   if (failed && !cause.known) {
     const schedule = source.schedule;
     const next = schedule?.scheduler_backoff?.next_run_at ?? schedule?.next_due_at;
@@ -435,7 +471,7 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
     const needsOwner = source.source_work === "needs_owner";
     // The third failed scheduled check: the schedule is still armed, so the row says what happened
     // instead of promising another check. With no successful sync there is no time to name.
-    const armed = schedule?.enabled === true && schedule.effective_mode === "automatic" && !schedule.human_attention_needed && !schedule.ineligibility_reason;
+    const armed = scheduleArmed(source, options.now);
     const thirdFailure = armed && (source.scheduled_failure_streak ?? 0) >= 3;
     const lastSynced = lastSuccessfulSync(source);
     const synced = lastSynced !== null && !Number.isNaN(Date.parse(lastSynced));
@@ -443,7 +479,7 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
       ? `${name} has not synced since ${formatLocalTime(lastSynced, { now: options.now.getTime() })}. The last 3 checks did not finish.`
       : thirdFailure
         ? `${name} has not synced yet. The last 3 checks did not finish.`
-        : `${cause.sentence}${scheduled ? " DataConnect will try again at the next check." : ""}`;
+        : `${cause.sentence}${scheduled ? ` ${TRY_AGAIN_AT_NEXT_CHECK}` : ""}`;
     return { needsOwner, row: 16, words: sentence, tone: "plain", action: canStartSync(source) ? action("sync_now", RETRY_AFTER_FAILURE_LABEL, needsOwner) : null, sentence: { text: sentence, slot: null }, problem: true };
   }
   if (!(failed && any || cause.needsPerson || cause.unavailable)) {
@@ -557,6 +593,10 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
         ? action("server_cta", reattachAction.cta, false)
         : null;
     return { row: 10, words: withWhen(AUTOMATIC_SYNC_OFF), tone: "faint", action: ownerPausedAction , sentence: { text: source.source_kind === "local_device" ? `Paused on ${source.local_device_progress?.device_name ?? "the computer that holds this data"}. Resume it there.` : source.status === "paused" ? `Paused. Your records${options.signInRepairAvailable ? ` and ${keptSecretWord(options.credentialKind)}` : ""} are kept.${when ? ` Last synced ${when}.` : ""}` : `${AUTOMATIC_SYNC_OFF}.${when ? ` Last synced ${when}.` : ""}`, slot: null }, problem: false };
+  }
+  const ended = endedRunAnswer(source, name, options);
+  if (ended) {
+    return ended;
   }
   if (resolver === "blocked_maintainer") {
     if (onlyUnmeasuredCompleteness(source)) {
@@ -697,8 +737,8 @@ export function isUpToDateRow(row: SourceStatusRow): boolean { return row === 19
 function backoffSentence(source: RefConnectorSummary, options: SourceStatusOptions, name: string, cause?: string): string {
   const backoff = source.schedule?.scheduler_backoff;
   const coming = backoff?.next_run_at && Date.parse(backoff.next_run_at) > options.now.getTime()+45_000 ? ` ${formatRelative(new Date(backoff.next_run_at), options.now.getTime())}` : "";
-  if (cause) return `${cause} DataConnect will try again on its own${coming}.`;
-  return backoff?.reason_class === "source_pressure" || backoff?.consecutive_failures === 0 ? slowDownSentence(name, coming) : `The last sync did not finish. DataConnect will try again on its own${coming}.`;
+  if (cause) return `${cause} ${tryAgainOnItsOwn(coming)}`;
+  return backoff?.reason_class === "source_pressure" || backoff?.consecutive_failures === 0 ? slowDownSentence(name, coming) : `The last sync did not finish. ${tryAgainOnItsOwn(coming)}`;
 }
 
 export function slowDownCause(name: string): string {
@@ -731,8 +771,7 @@ export const firstSyncWords = {
   signInStep: "Step 1 of 2: sign in",
   copying: (name: string | null) => name ? `Syncing ${name}.` : "Syncing.",
   queued: (name: string | null) => name ? `Getting ready to sync ${name}.` : "Getting ready to sync.",
-  copiedBeforeStop: (count: number) => `${recordCountLabel(count)} ${count === 1 ? "was" : "were"} copied before you stopped.`,
-  noneConfirmedBeforeStop: "No records were confirmed before you stopped.",
+  noneConfirmedBeforeStop: "No records were confirmed before the sync stopped.",
   leave: "You can leave this page. DataConnect will keep syncing.",
   runningFor: (duration: string) => `Running for ${duration}.`,
   soFar: "So far",
@@ -747,7 +786,6 @@ export const firstSyncWords = {
   unavailableNote: "Your data source may still have synced.",
   browserFailed: (name: string | null) => name ? `Couldn’t open the sign-in page for ${name}.` : "Couldn’t open the sign-in page.",
   copyFailed: (name: string | null) => name ? `Couldn’t sync ${name}.` : "Couldn’t sync.",
-  stopped: (name: string | null) => name ? `You stopped syncing ${name}.` : "You stopped the sync.",
   paused: (name: string | null) => name ? `${name} is paused.` : "Syncing is paused.",
   disconnected: (name: string | null) => name ? `${name} was disconnected.` : "This data source was disconnected.",
   serviceUnavailable: (name: string | null) => name ? `${name} didn’t respond.` : "The service didn’t respond.",

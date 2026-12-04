@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-02T06:01:26.901Z",
+  "generatedAt": "2026-12-04T05:28:38.000Z",
   "inventory": [
     {
       "pages": [
@@ -218,13 +218,13 @@
     },
     {
       "pages": [
-        "/audit"
+        "/activity"
       ],
       "scene": "activity-empty"
     },
     {
       "pages": [
-        "/audit"
+        "/activity"
       ],
       "scene": "activity-no-sources"
     },
@@ -441,19 +441,19 @@
     },
     {
       "pages": [
-        "/grants"
+        "/apps"
       ],
       "scene": "apps-none"
     },
     {
       "pages": [
-        "/grants"
+        "/apps"
       ],
       "scene": "apps-one-app"
     },
     {
       "pages": [
-        "/grants"
+        "/apps"
       ],
       "scene": "apps-access-revoked"
     },
@@ -464,7 +464,7 @@
         "/search?q=Portal",
         "/explore",
         "/schedules",
-        "/audit"
+        "/activity"
       ],
       "scene": "records-browse"
     },
@@ -488,13 +488,13 @@
     },
     {
       "pages": [
-        "/grants/{grant:g}"
+        "/apps/{grant:g}"
       ],
       "scene": "app-access-detail"
     },
     {
       "pages": [
-        "/grants/{grant:g}"
+        "/apps/{grant:g}"
       ],
       "scene": "app-remove-confirm"
     },
@@ -529,20 +529,20 @@
     },
     {
       "pages": [
-        "/audit/technical",
+        "/activity/technical",
         "/connect/technical",
         "/deployment/technical",
         "/deployment/tokens/technical",
-        "/grants/technical",
+        "/apps/technical",
         "/sources/technical/history"
       ],
       "scene": "routes-technical"
     },
     {
       "pages": [
-        "/audit/{trace:g}",
-        "/audit/day?app={grant:g}&day={date}",
-        "/grants/{grant:g}/technical",
+        "/activity/{trace:g}",
+        "/activity/day?app={grant:g}&day={date}",
+        "/apps/{grant:g}/technical",
         "/sources/{conn:a}/technical",
         "/sources/{conn:a}/owned_games/health",
         "/syncs/{run:a}/technical",
@@ -552,9 +552,9 @@
     },
     {
       "pages": [
-        "/grants/packages",
-        "/grants/bootstrap",
-        "/grants/request",
+        "/apps/packages",
+        "/apps/bootstrap",
+        "/apps/request",
         "/sources/deployment",
         "/sources/schedules",
         "/design-system"
@@ -575,9 +575,10 @@
       "pages": [
         "/consent?request_uri={request:r}",
         "/consent?request_uri={request:reviewed}",
-        "/grants/approvals/{approval:reviewed}",
-        "/grants/approvals/{approval:reviewed}?technical=1",
-        "/grants/approvals/{approval:reviewed}?confirm=1",
+        "/apps/approvals/{approval:reviewed}",
+        "/apps/approvals/{approval:reviewed}?approval_error=1",
+        "/apps/approvals/{approval:reviewed}?technical=1",
+        "/apps/approvals/{approval:reviewed}?confirm=1",
         "/oauth/authorize?{picker:p}",
         "/oauth/authorize/mcp-package?{picker:p}"
       ],
@@ -596,7 +597,7 @@
         "/consent?request_uri={request:reviewed}",
         "/oauth/authorize?{picker:p}",
         "/oauth/authorize/mcp-package?{picker:p}",
-        "/grants/approvals/{approval:reviewed}"
+        "/apps/approvals/{approval:reviewed}"
       ],
       "scene": "approval-two-accounts"
     },
@@ -719,7 +720,7 @@
     },
     {
       "pages": [
-        "/grants/{grant:g}"
+        "/apps/{grant:g}"
       ],
       "scene": "app-latest-records"
     },
@@ -763,7 +764,7 @@
     },
     {
       "pages": [
-        "/grants/approvals/{approval:r}"
+        "/apps/approvals/{approval:r}"
       ],
       "scene": "approval-review-unverified"
     },
@@ -818,7 +819,7 @@
     },
     {
       "pages": [
-        "/audit"
+        "/activity"
       ],
       "scene": "activity-long-account-names"
     },
@@ -826,12 +827,20 @@
       "pages": [
         "/",
         "/sources",
-        "/grants",
-        "/audit",
-        "/grants/{grant:app-0}",
+        "/apps",
+        "/activity",
+        "/syncs",
+        "/apps/{grant:app-0}",
         "/explore"
       ],
       "scene": "large-account"
+    },
+    {
+      "pages": [
+        "/apps/approvals/{approval:pics}",
+        "/chat"
+      ],
+      "scene": "large-account-request"
     },
     {
       "pages": [

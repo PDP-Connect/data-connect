@@ -22,7 +22,6 @@ interface ReporterEvent {
 }
 
 const MAX_FAILURE_FIELD_LENGTH = 2000;
-const MAX_STARTUP_PROFILE_OUTPUT_BUFFER_LENGTH = 4096;
 const STARTUP_TIMING_LINE_PATTERN =
   /^(PDPP_TEST_SERVER_BOOT|PDPP_TEST_STARTUP_PHASES|PDPP_TEST_ROUTE_REGISTRATION) (\{.*\})$/;
 // At most one progress event per this many milliseconds of test output.
@@ -38,6 +37,7 @@ const MAX_DIAGNOSTIC_BUFFER_LENGTH = 16_000;
 // gets truncated-then-redacted (a credential could sit past the truncation
 // point and leak); it is replaced wholesale by a safe overflow marker.
 const MAX_RAW_SCAN_LENGTH = 20_000;
+const MAX_TIMING_OUTPUT_BUFFER_LENGTH = 4096;
 const OVERSIZED_INPUT_MARKER = "[REDACTED oversized diagnostic input]";
 // Fixed linear multiple of (bounded) input length used to size each field's
 // scan budget. The scanner's own character-inspection accounting (see
@@ -635,9 +635,12 @@ function isStartupTimingLine(line: string): boolean {
   if (!isRecord(parsed)) return false;
   if (match[1] === "PDPP_TEST_SERVER_BOOT") {
     return (
-      hasExactKeys(parsed, ["file", "totalMs"]) &&
-      (parsed.file === null || typeof parsed.file === "string") &&
-      isFiniteNumber(parsed.totalMs)
+      hasExactKeys(parsed, ["file", "ms", "bootstrapSkipped", "runId"]) &&
+      typeof parsed.file === "string" &&
+      typeof parsed.runId === "string" &&
+      typeof parsed.bootstrapSkipped === "boolean" &&
+      isFiniteNumber(parsed.ms) &&
+      parsed.ms >= 0
     );
   }
   if (match[1] === "PDPP_TEST_ROUTE_REGISTRATION") {
@@ -673,14 +676,14 @@ function isStartupTimingLine(line: string): boolean {
 export default async function* accountingReporter(source: AsyncIterable<ReporterEvent>): AsyncGenerator<string> {
   const diagnostic = new DiagnosticBuffer();
   let lastProgressAt = Number.NEGATIVE_INFINITY;
-  let startupProfileOutputBuffer = "";
+  let timingOutputBuffer = "";
   for await (const event of source) {
     const data = event.data ?? {};
     const details = data.details ?? {};
     if (event.type === "test:stdout" || event.type === "test:stderr" || event.type === "test:diagnostic") {
       // Arbitrary test output stays hidden but proves the file is alive:
       // without a sign of it, the runner's idle watchdog would kill a healthy
-      // test that only logs. Only schema-checked startup timing records cross
+      // test that only logs. Only schema-checked timing records cross
       // this boundary below.
       const now = Date.now();
       if (now - lastProgressAt >= PROGRESS_INTERVAL_MS) {
@@ -692,13 +695,25 @@ export default async function* accountingReporter(source: AsyncIterable<Reporter
         process.env.PDPP_TEST_TIMING === "1" &&
         typeof data.message === "string"
       ) {
-        const lines = `${startupProfileOutputBuffer}${data.message}`.split(/\r?\n/);
-        startupProfileOutputBuffer = lines.pop() ?? "";
-        if (startupProfileOutputBuffer.length > MAX_STARTUP_PROFILE_OUTPUT_BUFFER_LENGTH) {
-          startupProfileOutputBuffer = "";
+        timingOutputBuffer += data.message;
+        if (timingOutputBuffer.length > MAX_TIMING_OUTPUT_BUFFER_LENGTH) {
+          timingOutputBuffer = timingOutputBuffer.slice(-MAX_TIMING_OUTPUT_BUFFER_LENGTH);
         }
+        const lines = timingOutputBuffer.split(/\r?\n/);
+        timingOutputBuffer = lines.pop() ?? "";
         for (const line of lines) {
-          if (isStartupTimingLine(line)) yield `${line}\n`;
+          if (isTestTimingLine(line)) {
+            yield `${line}\n`;
+            continue;
+          }
+          if (!isStartupTimingLine(line)) continue;
+          if (
+            (line.startsWith("PDPP_TEST_STARTUP_PHASES ") || line.startsWith("PDPP_TEST_ROUTE_REGISTRATION ")) &&
+            process.env.PDPP_TEST_STARTUP_PHASES !== "1"
+          ) {
+            continue;
+          }
+          yield `${line}\n`;
         }
       }
     }
@@ -734,5 +749,22 @@ export default async function* accountingReporter(source: AsyncIterable<Reporter
     };
     yield `${accountingEventLine({ type: event.type, details: eventDetails })}\n`;
     diagnostic.take();
+  }
+}
+
+function isTestTimingLine(line: string): boolean {
+  const match = /^PDPP_TEST_(?:TEMP_DB|DB_DROP) (\{.*\})$/.exec(line);
+  if (!match) return false;
+  try {
+    const payload = JSON.parse(match[1] as string) as { file?: unknown; ms?: unknown; runId?: unknown };
+    return (
+      typeof payload.file === "string" &&
+      typeof payload.runId === "string" &&
+      typeof payload.ms === "number" &&
+      Number.isFinite(payload.ms) &&
+      payload.ms >= 0
+    );
+  } catch {
+    return false;
   }
 }

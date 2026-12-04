@@ -7,7 +7,7 @@
  * Node strips the TS types and runs the helper directly; it imports only the
  * dependency-free shared connector-display labeler (the same one the records
  * list and the grant pin use), so these are real behavior assertions. This
- * mirrors `grants/request/connection-pin.test.ts`.
+ * mirrors `apps/request/connection-pin.test.ts`.
  *
  * The invariant under test: a fallback connector-type label ("Amazon") is only
  * "label needed" when it is AMBIGUOUS — two or more unnamed connections of the
