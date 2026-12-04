@@ -179,7 +179,9 @@ test("the first Home response shows relative time until the browser reports its 
   assert.doesNotMatch(local, /46 minutes ago|12:00/);
 });
 
-async function activityText(overview: any) {
+type AsyncSlot = React.ReactElement<Record<string, unknown>, (props: Record<string, unknown>) => Promise<React.ReactElement>>;
+
+async function activityText(overview: React.ReactElement<{ activitySlot: React.ReactElement<{ children: AsyncSlot }> }>) {
   const slot = overview.props.activitySlot.props.children;
   return renderToStaticMarkup(await slot.type(slot.props));
 }

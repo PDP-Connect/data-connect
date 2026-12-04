@@ -1063,10 +1063,12 @@ export function createSqliteSchedulerStore(): SchedulerStore {
       const rows: ScheduledFailureStreak[] = [];
       for (const ids of connectionIdChunks(connectorInstanceIds)) {
         // REVIEWED-DYNAMIC: bound connection IDs scope this history query to the page.
+        // Newest first with an undated settled run ahead of every dated one, the order PostgreSQL's DESC gives and the
+        // PostgreSQL streak query spells out, so both engines read the same streak from the same history.
         const result = iterateDynamicSqlAcknowledged<{ connector_instance_id: string; failures: number; since: string | null; latest_run_id: string | null }>(`WITH ranked AS (
               SELECT connector_instance_id, status, started_at, run_id,
-                ROW_NUMBER() OVER (PARTITION BY connector_instance_id ORDER BY completed_at DESC, id DESC) AS position,
-                SUM(CASE WHEN status = 'succeeded' THEN 1 ELSE 0 END) OVER (PARTITION BY connector_instance_id ORDER BY completed_at DESC, id DESC ROWS UNBOUNDED PRECEDING) AS successes
+                ROW_NUMBER() OVER (PARTITION BY connector_instance_id ORDER BY completed_at DESC NULLS FIRST, id DESC) AS position,
+                SUM(CASE WHEN status = 'succeeded' THEN 1 ELSE 0 END) OVER (PARTITION BY connector_instance_id ORDER BY completed_at DESC NULLS FIRST, id DESC ROWS UNBOUNDED PRECEDING) AS successes
               FROM run_history WHERE connector_instance_id IN (${sqliteMembershipPlaceholders(ids)}) AND scheduler_managed AND status <> 'running'
             ), streak AS (SELECT * FROM ranked WHERE successes = 0 AND status = 'failed')
             SELECT connector_instance_id, COUNT(*) AS failures, MIN(started_at) AS since,

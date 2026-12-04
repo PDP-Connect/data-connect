@@ -843,6 +843,17 @@ test("scheduled failure streak ignores manual runs and resets on scheduled succe
   });
 });
 
+// An undated settled run is the newest on both engines (SQLite sorts NULL last under DESC unless told otherwise).
+test("scheduled failure streak counts an undated failure as newer than a dated success", async () => {
+  await withFreshStore(async (store) => {
+    const insert = getDb().prepare("INSERT INTO run_history (connector_instance_id, connector_id, run_id, source_json, status, started_at, completed_at, scheduler_managed) VALUES (?, ?, ?, '{}', ?, ?, ?, 1)");
+    insert.run("undated", SEMANTIC_CONNECTOR, "undated-1", "succeeded", "2026-11-24T12:00:01.000Z", "2026-11-24T12:00:01.000Z");
+    insert.run("undated", SEMANTIC_CONNECTOR, "undated-2", "failed", "2026-11-24T12:00:02.000Z", null);
+    const rows = await (store as SchedulerStore & { listScheduledFailureStreaks(ids: string[]): Promise<Array<{ connectionId: string; failures: number; since: string | null; latestRunId: string | null }>> }).listScheduledFailureStreaks(["undated"]);
+    assert.deepEqual(rows, [{ connectionId: "undated", failures: 1, since: "2026-11-24T12:00:02.000Z", latestRunId: "undated-2" }]);
+  });
+});
+
 test("PostgreSQL scheduled failure streak ignores manual runs and resets on success", { skip: POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset" }, async () => {
   assert.ok(POSTGRES_URL);
   const ids = ["cin_streak_reset", "cin_streak_three", "cin_streak_manual", "cin_streak_idle"];
@@ -868,6 +879,23 @@ test("PostgreSQL scheduled failure streak ignores manual runs and resets on succ
     assert.deepEqual(Object.fromEntries(rows.map(row => [row.connectionId, row.latestRunId])), { cin_streak_reset: "cin_streak_reset-4", cin_streak_three: "cin_streak_three-3", cin_streak_manual: "cin_streak_manual-4", cin_streak_idle: "cin_streak_idle-2" });
   } finally {
     await postgresQuery("DELETE FROM run_history WHERE connector_instance_id = ANY($1::text[])", [ids]);
+    await closePostgresStorage();
+  }
+});
+
+test("PostgreSQL scheduled failure streak counts an undated failure as newer than a dated success", { skip: POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset" }, async () => {
+  assert.ok(POSTGRES_URL);
+  const id = "cin_streak_undated";
+  await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
+  try {
+    await postgresQuery("DELETE FROM run_history WHERE connector_instance_id = $1", [id]);
+    await postgresQuery("INSERT INTO run_history (connector_instance_id, connector_id, run_id, source_json, status, started_at, completed_at, scheduler_managed) VALUES ($1, $2, $3, '{}', 'succeeded', '2026-11-24T12:00:01.000Z', '2026-11-24T12:00:01.000Z', true)", [id, SEMANTIC_CONNECTOR, `${id}-1`]);
+    await postgresQuery("INSERT INTO run_history (connector_instance_id, connector_id, run_id, source_json, status, started_at, completed_at, scheduler_managed) VALUES ($1, $2, $3, '{}', 'failed', '2026-11-24T12:00:02.000Z', NULL, true)", [id, SEMANTIC_CONNECTOR, `${id}-2`]);
+    const read = createPostgresSchedulerStore().listScheduledFailureStreaks;
+    assert.ok(read);
+    assert.deepEqual(await read([id]), [{ connectionId: id, failures: 1, since: "2026-11-24T12:00:02.000Z", latestRunId: `${id}-2` }]);
+  } finally {
+    await postgresQuery("DELETE FROM run_history WHERE connector_instance_id = $1", [id]);
     await closePostgresStorage();
   }
 });
