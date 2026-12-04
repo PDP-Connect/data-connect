@@ -18,9 +18,9 @@ import {
   listCimdClientDocuments,
   listAppAccess,
 } from "../../lib/ref-client.ts";
-import { AppAccessList } from "../../grants/app-access-list.tsx";
-import { groupGrantAccessByApp } from "../../grants/app-access.ts";
-import { loadSourceNames } from "../../grants/load-source-names.ts";
+import { AppAccessList } from "../../apps/app-access-list.tsx";
+import { groupGrantAccessByApp } from "../../apps/app-access.ts";
+import { loadSourceNames } from "../../apps/load-source-names.ts";
 import { optionalServerData, readServerData } from "../../lib/server-read.ts";
 import { Row } from "../../components/row.tsx";
 import { keyStorageSetupGuide } from "../../sources/add/connect-copy.ts";
@@ -260,7 +260,7 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
     serverAddress = { kind: "public", address, mcpUrl: mcpEndpoint(address) };
     if (params.demo === "atlas") {
       registrations = (
-        await (await import("../../grants/grants-demo-data.ts")).createAppAccessDemoDataSource().listAppAccess()
+        await (await import("../../apps/grants-demo-data.ts")).createAppAccessDemoDataSource().listAppAccess()
       ).data;
       identities = [
         {

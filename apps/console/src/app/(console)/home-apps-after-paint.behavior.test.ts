@@ -18,9 +18,12 @@ let appsFail = false;
 let appAccessReads = 0;
 let approvalReads = 0;
 let appNames: string[] = [];
+let sourceReadFails = false;
+let summaryGate: Promise<void> = Promise.resolve();
+let todayChoicesGate: Promise<void> = Promise.resolve();
 const list = () => ({ data: [], has_more: false });
 const liveSource = {
-  getDatasetSummary: async () => null,
+  getDatasetSummary: async () => { await summaryGate; return null; },
   listTraces: async () => { await appsGate; return list(); },
   listPendingApprovals: async () => { approvalReads++; return list(); },
   listExploreTimeline: async () => ({ data: [], has_more: false }),
@@ -32,7 +35,7 @@ const refClient = {
   listOwnerIssuedClients: async () => list(),
 };
 mock.module(new URL("./lib/ref-client.ts", import.meta.url).href, { exports: refClient });
-mock.module(new URL("./grants/load-apps.ts", import.meta.url).href, { exports: {
+mock.module(new URL("./apps/load-apps.ts", import.meta.url).href, { exports: {
   loadApps: async (_demo: unknown, reads: { appAccess?: Promise<unknown>; approvals?: Promise<unknown> }) => {
     // Mirrors the real loadApps: it reads for itself only what the caller did not hand it.
     await (reads.appAccess ?? refClient.listAppAccess()); await (reads.approvals ?? liveSource.listPendingApprovals());
@@ -40,34 +43,50 @@ mock.module(new URL("./grants/load-apps.ts", import.meta.url).href, { exports: {
   },
 } });
 mock.module(new URL("./components/connector-summary-page.tsx", import.meta.url).href, { exports: {
-  loadConnectorSummaryPage: async () => ({ kind: "ok", items: sources, hasMore: false }),
+  loadConnectorSummaryPage: async () => sourceReadFails ? { kind: "error", message: "Could not load this page." } : { kind: "ok", items: sources, hasMore: false },
 } });
 mock.module(new URL("./sources/add/add-source-catalog-read.ts", import.meta.url).href, { exports: { readAddSourceCatalog: async () => ({ catalog: [], catalogTransientlyUnavailable: false, existingConnectionIds: {}, lifecycleFor: () => null }) } });
 mock.module(new URL("./history/day-cut-client.tsx", import.meta.url).href, { exports: { DayCut: () => null } });
 mock.module(new URL("./lib/owner-token.ts", import.meta.url).href, { exports: { getReferencePublicOrigin: async () => "https://console.example", ReferenceServerUnreachableError: class extends Error {} } });
-mock.module(new URL("./lib/show-on-today.ts", import.meta.url).href, { exports: { readTodayKindChoices: async () => ({ hidden: [], state: "ready" }) } });
+mock.module(new URL("./lib/show-on-today.ts", import.meta.url).href, { exports: { readTodayKindChoices: async () => { await todayChoicesGate; return { hidden: [], state: "ready" }; } } });
 mock.module("@pdpp/operator-ui/explore/explore-data-assembler", { exports: { presentTimelineRecords: async () => [] } });
 mock.module(new URL("./components/recordroom-shell-with-palette.tsx", import.meta.url).href, { exports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) } });
 
 const demoInputs = import("./components/views/standing-demo-data.ts");
-const HREFS = { addSource: "/sources/add", approval: (id: string) => `/a/${id}`, connect: "/connect", deployment: "/d", deploymentTokens: "/d/t", grant: (id: string) => `/grants/${id}`, grants: "/grants", source: (id: string) => `/sources/${id}`, sources: "/sources" };
+const HREFS = { addSource: "/sources/add", approval: (id: string) => `/a/${id}`, connect: "/connect", deployment: "/d", deploymentTokens: "/d/t", grant: (id: string) => `/apps/${id}`, grants: "/apps", source: (id: string) => `/sources/${id}`, sources: "/sources" };
 const page = import("./page.tsx");
 
 async function reset() {
   const { buildDemoInputs } = await demoInputs;
   sources = buildDemoInputs("calm", HREFS).sourcePage.sources;
   appsFail = false; appAccessReads = 0; approvalReads = 0; appNames = [];
-  appsGate = Promise.resolve(); setupSkipped = false;
+  appsGate = Promise.resolve(); summaryGate = Promise.resolve(); todayChoicesGate = Promise.resolve(); setupSkipped = false; sourceReadFails = false;
+}
+function gateSummary() {
+  let release!: () => void;
+  summaryGate = new Promise<void>((resolve) => { release = resolve; });
+  return release;
+}
+function gateTodayChoices() {
+  let release!: () => void;
+  todayChoicesGate = new Promise<void>((resolve) => { release = resolve; });
+  return release;
 }
 function gateApps() {
   let release!: () => void;
   appsGate = new Promise<void>((resolve) => { release = resolve; });
   return release;
 }
-// The Standing overview is the second child of the shell; its appsSlot is the Suspense around the Apps section.
-function standing(result: any) { return result.props.children[1]; }
+// Resolve Home's server boundary and return its overview or setup page.
+async function standing(result: any) {
+  const suspense = result.props.children;
+  const home = suspense.props.children;
+  const fragment = await home.type(home.props);
+  const children = fragment.props.children;
+  return Array.isArray(children) ? children[1] : children;
+}
 async function appsHtml(result: any) {
-  const slot = standing(result).props.appsSlot;
+  const slot = (await standing(result)).props.appsSlot;
   const section = slot.props.children;
   return renderToStaticMarkup(await section.type(section.props));
 }
@@ -81,7 +100,7 @@ test("Home paints while the apps reads are still open, and the Apps place is hel
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(settled, true, "Home must not wait for the apps reads");
   const result = await pending;
-  const slot = standing(result).props.appsSlot;
+  const slot = (await standing(result)).props.appsSlot;
   assert.ok(slot, "the Apps section has its own render boundary");
   const fallback = renderToStaticMarkup(slot.props.fallback);
   assert.match(fallback, /aria-busy="true"/);
@@ -90,6 +109,57 @@ test("Home paints while the apps reads are still open, and the Apps place is hel
   assert.doesNotMatch(fallback, /No app can read your data yet/, "never says there are no apps while it is loading");
   release();
   await slot.props.children.props.apps;
+});
+
+test("Home returns Today and labelled reserved regions before the summary read finishes", async () => {
+  const { default: Page } = await page;
+  await reset();
+  const release = gateSummary();
+  let settled = false;
+  const pending = Page({ searchParams: Promise.resolve({}) }).then((value) => { settled = true; return value; });
+  await new Promise((resolve) => setImmediate(resolve));
+  try {
+    assert.equal(settled, true, "the Home shell waits for the summary read");
+    const html = renderToStaticMarkup(await pending);
+    assert.match(html, /Today/);
+    assert.match(html, /Needs you/);
+    assert.match(html, /Data sources/);
+    assert.match(html, /Apps that can read your data/);
+    assert.match(html, /Checking/);
+  } finally {
+    release();
+  }
+});
+
+test("Apps fills while the Today records region waits for its own choices read", async () => {
+  const { default: Page } = await page;
+  await reset(); appNames = ["Atlas"];
+  const release = gateTodayChoices();
+  let choices: Promise<unknown> | undefined;
+  try {
+    const result = await Page({ searchParams: Promise.resolve({}) });
+    const body = await standing(result);
+    assert.ok(body.props.recordsSlot, "records stay pending while Today choices are unread");
+    const recordsRegion = body.props.recordsSlot.props.children.props.children;
+    let choicesSettled = false;
+    choices = recordsRegion.type(recordsRegion.props).then((value: unknown) => { choicesSettled = true; return value; });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(choicesSettled, false, "the preferences read reached its held response");
+    const apps = body.props.appsSlot.props.children.props.apps;
+    await apps;
+    const appsSection = body.props.appsSlot.props.children;
+    const appsMarkup = renderToStaticMarkup(await appsSection.type(appsSection.props));
+    assert.match(appsMarkup, /Atlas/, "Apps renders while the Today preferences read is still held");
+    assert.equal(choicesSettled, false);
+    const fallback = renderToStaticMarkup(body.props.recordsSlot.props.children.props.fallback);
+    assert.match(fallback, /New in your data/);
+    assert.match(fallback, /aria-busy="true"/);
+    assert.doesNotMatch(fallback, /Your newest records will appear here\./);
+    assert.doesNotMatch(fallback, /Nothing new to show today\./);
+  } finally {
+    release();
+  }
+  await choices;
 });
 
 test("the access list and the approvals are each read once for the whole of Home", async () => {
@@ -112,7 +182,7 @@ test("a failed apps read says so in the Apps section and leaves the rest of Home
   const { default: Page } = await page;
   await await reset(); appsFail = true;
   const result = await Page({ searchParams: Promise.resolve({}) });
-  const overview = standing(result).props.data;
+  const overview = (await standing(result)).props.data;
   assert.equal(overview.dataSourceError, false);
   assert.ok(overview.dataSources.length > 0, "data sources are still shown");
   const html = await appsHtml(result);
@@ -124,14 +194,15 @@ test("an install with no data source waits for the apps reads, since first run d
   const { default: Page } = await page;
   await await reset(); sources = []; appNames = ["Atlas"];
   const release = gateApps();
+  const result = await Page({ searchParams: Promise.resolve({}) });
   let settled = false;
-  const pending = Page({ searchParams: Promise.resolve({}) }).then((value) => { settled = true; return value; });
+  const pending = standing(result).then((value) => { settled = true; return value; });
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(settled, false, "with no data source, what Home says depends on the apps reads");
   release();
-  const result = await pending;
-  assert.equal(standing(result).props.appsSlot, undefined);
-  assert.equal(standing(result).props.data.firstRun, false, "an app exists, so this is not a first run");
+  const body = await pending;
+  assert.equal(body.props.appsSlot, undefined);
+  assert.equal(body.props.data.firstRun, false, "an app exists, so this is not a first run");
 });
 
 test("each person's Home shows only that person's apps", async () => {
@@ -181,7 +252,7 @@ test("with no apps, the sentence comes first and the primary button under it, in
   const heading = html.slice(0, html.indexOf("rr-g-group__body"));
   assert.doesNotMatch(heading, /Connect your assistant/, "the button is not in the heading row");
   assert.doesNotMatch(heading, />Connect an app</, "no quiet link in the heading row for the no-apps state");
-  const fallback = renderToStaticMarkup(standing(result).props.appsSlot.props.fallback);
+  const fallback = renderToStaticMarkup((await standing(result)).props.appsSlot.props.fallback);
   assert.equal(placeOf(html, "No app can read your data yet."), placeOf(fallback, "Checking app access…"), "the line does not move when the answer arrives");
 });
 
@@ -207,7 +278,7 @@ async function homeBody(options: { apps: number; fail?: boolean }) {
   appNames = Array.from({ length: options.apps }, (_, index) => `Assistant ${index}`);
   appsFail = options.fail === true;
   const result: any = await Page({ searchParams: Promise.resolve({}) });
-  return { result, body: standing(result) };
+  return { result, body: await standing(result) };
 }
 async function homeSetupType() { return (await import("./components/views/home-setup.tsx")).HomeSetup; }
 async function standingOverviewType() { return (await import("./components/views/standing-overview.tsx")).StandingOverview; }
@@ -232,7 +303,7 @@ test("while the apps read is pending, a person with data sources sees Today and 
   const release = gateApps();
   const result = await Page({ searchParams: Promise.resolve({}) });
   try {
-    const body = standing(result);
+    const body = await standing(result);
     assert.notEqual(body.type, await homeSetupType());
     const pending = renderToStaticMarkup(body.props.appsSlot.props.fallback);
     assert.match(pending, /Checking app access…/);
@@ -250,13 +321,33 @@ test("with no data source the setup page still shows, with the apps read first",
   const { default: Page } = await page;
   await reset(); sources = [];
   const result: any = await Page({ searchParams: Promise.resolve({}) });
-  assert.equal(standing(result).type, await homeSetupType());
+  assert.equal((await standing(result)).type, await homeSetupType());
 });
 
 test("a person with no data source who skipped setup sees Today with the add-source action", async () => {
   const { default: Page } = await page;
   await reset(); setupSkipped = true; sources = [];
   const result: any = await Page({ searchParams: Promise.resolve({}) });
-  assert.equal(standing(result).type, await standingOverviewType());
-  assert.equal(standing(result).props.data.firstRun || standing(result).props.data.noSources, true);
+  assert.equal((await standing(result)).type, await standingOverviewType());
+  assert.equal((await standing(result)).props.data.firstRun || (await standing(result)).props.data.noSources, true);
+});
+
+test("a failed data source read shows Today and the source error without waiting for the slow apps read", async () => {
+  const { default: Page } = await page;
+  await reset(); sourceReadFails = true; appNames = ["Atlas"];
+  const release = gateApps();
+  let settled = false;
+  const pending = Page({ searchParams: Promise.resolve({}) }).then((value) => { settled = true; return value; });
+  await new Promise((resolve) => setImmediate(resolve));
+  try {
+    assert.equal(settled, true, "the source error waited for the apps reads");
+    const body = await standing(await pending);
+    assert.equal(body.type, await standingOverviewType());
+    assert.ok(body.props.appsSlot, "the Apps section streams after the first paint");
+    assert.equal(body.props.data.dataSourceError, true);
+    // The part of Today that is ready: its heading and the source error, with the streamed parts left out.
+    const html = renderToStaticMarkup(React.createElement(body.type, { ...body.props, appsSlot: undefined, recordsSlot: undefined }));
+    assert.match(html, /Today/);
+    assert.match(html, /Couldn’t load data sources\./);
+  } finally { release(); }
 });

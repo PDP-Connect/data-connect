@@ -28,7 +28,7 @@ export const importantViewScenes = [
     steps: [...largeAccountConnections, { picker: { as: "p", client: "Scene Assistant" } }],
     pages: [
       { path: "/oauth/authorize?{picker:p}", name: "approval-picker", expect: "34 data sources" },
-      { path: "/oauth/authorize?{picker:p}", name: "24-hours", actions: [{ role: "button", name: "24 hours" }], expect: "It can read for up to 24 hours. After that it has to ask again." },
+      { path: "/oauth/authorize?{picker:p}", name: "24-hours", actions: [{ role: "button", name: "24 hours" }], expect: "If you allow now, access ends" },
     ],
   }),
   defineScene({
@@ -74,7 +74,7 @@ export const importantViewScenes = [
       steam("a", steamRun(2)),
       { request: { as: "r", client: "Scene Assistant", source: "steam", streams: ["owned_games"], review: true } },
     ],
-    pages: [{ path: "/grants/approvals/{approval:r}", expect: "Scene Assistant wants to read Steam" }],
+    pages: [{ path: "/apps/approvals/{approval:r}", expect: "Scene Assistant wants to read Steam" }],
   }),
   defineScene({
     id: "approval-server-single-request",
@@ -182,6 +182,6 @@ export const importantViewScenes = [
           FROM grants g`),
       },
     ],
-    pages: [{ path: "/audit", expect: longAccountNames[1] }],
+    pages: [{ path: "/activity", expect: longAccountNames[1] }],
   }),
 ] as const

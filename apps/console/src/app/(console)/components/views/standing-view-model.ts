@@ -4,11 +4,11 @@ import { sourceRecordCount } from "../../lib/source-record-count.ts";
 // SPDX-License-Identifier: Apache-2.0
 
 import { formatRelative, humanizeFieldLabel } from "@pdpp/display";
-import { appConnectionIds, appNamesByClientId, appSourceName, groupGrantAccessByApp, pendingApprovalAppName, UNKNOWN_APP_NAME } from "../../grants/app-access.ts";
-import { appAccessEndingSoon, appAccessLines, appReadableSourceCount, pendingClientLine } from "../../grants/app-access-words.ts";
-import { appReadsPhrase } from "../../grants/app-rows.tsx";
-import { formatAppLastRead, type AppAccess as ProjectedApp } from "../../grants/app-access.ts";
-import { DAMAGED_REQUEST_LINE } from "../../grants/damaged-request-words.ts";
+import { appConnectionIds, appNamesByClientId, appSourceName, groupGrantAccessByApp, pendingApprovalAppName, UNKNOWN_APP_NAME } from "../../apps/app-access.ts";
+import { appAccessEndingSoon, appAccessLines, appReadableSourceCount, pendingClientLine } from "../../apps/app-access-words.ts";
+import { appReadsPhrase } from "../../apps/app-rows.tsx";
+import { formatAppLastRead, type AppAccess as ProjectedApp } from "../../apps/app-access.ts";
+import { DAMAGED_REQUEST_LINE } from "../../apps/damaged-request-words.ts";
 import type {
   AppAccess,
   DatasetSummary,
@@ -166,8 +166,9 @@ export interface HomeData {
   setupSourceCount: number;
   needsVisible: boolean;
   /**
-   * True when what Home says about first run, setup or an empty install depends on the apps reads: no data source
-   * is shown. Otherwise those statements cannot depend on apps, and the Apps section may arrive after the first paint.
+   * True when what Home says about first run, setup or an empty install depends on the apps reads: the source read
+   * succeeded and shows no data source. Otherwise those statements cannot depend on apps (a failed source read rules
+   * setup out by itself), and the Apps section may arrive after the first paint.
    */
   needsApps: boolean;
   noSources: boolean;
@@ -512,7 +513,7 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
     needingSources,
     setupSourceCount: sortedDataSources.length + needingSources.length,
     needsVisible: needs.length > 0 || needsReadIncomplete,
-    needsApps: sourceReadFailed || preparedSources.length === 0,
+    needsApps: !sourceReadFailed && preparedSources.length === 0,
     noSources,
     sourcesSummary: sourceReadComplete
       ? homeSourcesSummary(preparedSources.length, syncedTodayCount)

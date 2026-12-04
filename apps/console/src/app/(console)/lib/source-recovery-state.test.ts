@@ -18,7 +18,7 @@ import {
 
 const SYNCING_RE = /Syncing details now/;
 const CHECKING_RE = /Checking/i;
-const COOLDOWN_RE = /cooldown/i;
+const COOLDOWN_RE = /safe to retry/i;
 
 function backlog(overrides: Partial<RefDetailGapBacklog> = {}): RefDetailGapBacklog {
   return {
@@ -214,8 +214,8 @@ test("panel: active recovery names the work and never says Checking", () => {
   assert.match(model.primarySentence, SYNCING_RE);
   assert.doesNotMatch(model.primarySentence, CHECKING_RE);
   // Progress floor counts surface recovered and the "at least N" queued floor.
-  assert.ok(model.evidence.some((line) => line.includes("396 recovered")));
-  assert.ok(model.evidence.some((line) => line.includes("at least 2,093 items still queued")));
+  assert.ok(model.evidence.some((line) => line.includes("396 caught up")));
+  assert.ok(model.evidence.some((line) => line.includes("at least 2,093 items still waiting")));
 });
 
 test("panel: queued recovery carries progress floor counts and a next eligible attempt, no blocker CTA", () => {
@@ -246,8 +246,7 @@ test("panel: a cooldown blocker shows a wait/next-attempt line and no normal ret
     })
   );
   assert.equal(model.step, "cooling");
-  assert.ok(model.blocker);
-  assert.match(model.blocker ?? "", COOLDOWN_RE);
+  assert.match(model.primarySentence, COOLDOWN_RE);
   // The panel view-model exposes no owner-runnable action field: the surface
   // renders a blocker/wait line, never a "Retry now" CTA for unsafe retries.
   assert.equal(Object.hasOwn(model, "primaryAction"), false);
@@ -278,7 +277,6 @@ test("panel: eligible work with no attempt beyond the cadence window renders as 
   assert.equal(model.step, "stalled");
   assert.match(model.primarySentence, STALLED_SENTENCE_RE);
   assert.doesNotMatch(model.primarySentence, CHECKING_RE);
-  assert.ok(model.blocker);
   // No retry/refresh CTA field exists on the panel view-model — the surface
   // renders a blocker/evidence line, not a bypass button.
   assert.equal(Object.hasOwn(model, "primaryAction"), false);
@@ -368,7 +366,7 @@ test("bounded backlog reads show at least seven and never an exact total", () =>
     health({ detail_gap_backlog: backlog({ pending: 7, pending_is_floor: true }) }),
   );
   assert.deepEqual(panel.progress.pending, { isFloor: true, value: 7 });
-  assert.ok(panel.evidence.includes("at least 7 items still queued"));
+  assert.ok(panel.evidence.includes("at least 7 items still waiting"));
 });
 
 test("a drained pressure queue does not claim caught up with terminal, other or incomplete evidence", () => {

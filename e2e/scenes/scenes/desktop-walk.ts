@@ -31,10 +31,10 @@ export const desktopWalkScenes = [
     title: "The collector checked in and sent only retired diagnostics",
     steps: [],
     pages: [
-      { actions: localSetup, enrollCollector: { as: "device", records: [retiredKind] }, expect: "Waiting for the first sync", path: collectorPage },
+      { actions: localSetup, enrollCollector: { as: "a", records: [retiredKind] }, expect: "Waiting for the first sync", path: collectorPage },
       { expect: "Not synced yet", path: "/" },
       { expect: "Not synced yet", path: "/sources" },
-      { expect: "Not synced yet", path: "/sources/{conn:device}" },
+      { expect: "Not synced yet", path: "/sources/{conn:a}" },
     ],
   }),
   defineScene({
@@ -45,7 +45,7 @@ export const desktopWalkScenes = [
       {
         actions: localSetup,
         enrollCollector: {
-          as: "device",
+          as: "a",
           waitForSyncTime: true,
           records: [
             retiredKind,
@@ -58,8 +58,8 @@ export const desktopWalkScenes = [
       { expect: practiceMessage, path: "/" },
       { expect: practiceMessage, path: "/explore" },
       { expect: "Synced ", path: "/sources" },
-      { expect: "Synced ", path: "/sources/{conn:device}" },
-      { expect: "1 older record of a kind this source no longer provides", path: "/sources/{conn:device}/technical" },
+      { expect: "Synced ", path: "/sources/{conn:a}" },
+      { expect: "1 older record of a kind this source no longer provides", path: "/sources/{conn:a}/technical" },
       { expect: "Practice reader", path: "/oauth/authorize?{picker:reader}" },
     ],
   }),

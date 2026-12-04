@@ -746,7 +746,7 @@ test("tone: active local-device outbox renders Syncing without owner action", ()
   assert.equal(v.pill.label, "Syncing");
   assert.equal(v.channel, "calm");
   assert.equal(v.required_actions.length, 0);
-  assert.equal(v.forward_statement, "The local collector is uploading saved records.");
+  assert.equal(v.forward_statement, "DataConnect on that computer is uploading saved records.");
 });
 
 test("tone: degraded evidence wins over active local-device outbox label", () => {
@@ -1069,11 +1069,11 @@ test("channel: stalled outbox state-read block asks for re-run, not dead-letter 
   assert.equal(v.channel, "attention");
   assert.equal(
     v.forward_statement,
-    "The server cannot read the collector's last state from that host. Run the local collector again there."
+    "The server cannot read what DataConnect on that computer last saved. Run DataConnect there again."
   );
   assert.equal(action.kind, "add_info");
   assert.equal(action.audience, "owner");
-  assert.equal(action.cta, "Run the local collector again");
+  assert.equal(action.cta, "Run DataConnect on that computer again");
   assert.deepEqual(action.satisfied_when, { kind: "attention_resolved" });
   assert.equal(action.remediation?.kind, "local_collector_recovery");
   assert.equal(action.remediation?.cause, "state_read_failed");
@@ -1181,7 +1181,7 @@ test("channel: dead-letter stalled outbox includes recover preview before apply"
   assert.equal(v.channel, "attention");
   assert.equal(
     v.forward_statement,
-    "The local collector has records on its host that failed to upload and will not retry on their own. Recovering them is a manual step."
+    "Some records on the computer that holds this data failed to upload and will not try again on their own. Sending them is a manual step."
   );
   assert.equal(action.cta, "Upload records stuck on your computer");
   assert.equal(action.remediation?.cause, "dead_letter_backlog");
@@ -1195,7 +1195,7 @@ test("channel: dead-letter stalled outbox includes recover preview before apply"
   );
   assert.deepEqual(
     action.remediation?.commands.map((command) => command.label),
-    ["Preview recovery", "Recover and run the collector"]
+    ["Preview what catching up would do", "Catch up and run DataConnect on that computer"]
   );
   assert.deepEqual(
     action.remediation?.commands.map((command) => command.command_template),
@@ -1242,13 +1242,13 @@ test("dead-letter summary bounds the magnitude with thousands separators", () =>
   assert.ok(action, "primary required action exists");
   assert.equal(
     action.remediation?.summary,
-    "1 of 10,001 records on the local collector's host failed to upload and will not retry on their own. Recovering them is a manual step."
+    "1 of 10,001 records on the computer that holds this data failed to upload and will not try again on their own. Sending them is a manual step."
   );
   // The permanence wording is the load-bearing half; the count only sizes it.
   // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
-  assert.match(action.remediation?.summary ?? "", /will not retry on their own/);
+  assert.match(action.remediation?.summary ?? "", /will not try again on their own/);
   // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
-  assert.match(action.remediation?.summary ?? "", /Recovering them is a manual step\./);
+  assert.match(action.remediation?.summary ?? "", /Sending them is a manual step\./);
   assert.equal(action.cta, "Upload records stuck on your computer");
 });
 
@@ -1258,7 +1258,7 @@ test("dead-letter summary pluralizes a multi-record backlog", () => {
   const action = v.required_actions[0];
   assert.equal(
     action?.remediation?.summary,
-    "8,432 of 10,001 records on the local collector's host failed to upload and will not retry on their own. Recovering them is a manual step."
+    "8,432 of 10,001 records on the computer that holds this data failed to upload and will not try again on their own. Sending them is a manual step."
   );
   assert.equal(action?.cta, "Upload records stuck on your computer");
 });
@@ -1270,7 +1270,7 @@ test("dead-letter summary reads 'record' in the singular when the total is one",
   // "1 of 1 records" is exactly the sloppiness the owner notices.
   assert.equal(
     action?.remediation?.summary,
-    "1 of 1 record on the local collector's host failed to upload and will not retry on their own. Recovering them is a manual step."
+    "1 of 1 record on the computer that holds this data failed to upload and will not try again on their own. Sending them is a manual step."
   );
   assert.equal(action?.cta, "Upload records stuck on your computer");
 });
@@ -1280,7 +1280,7 @@ test("dead-letter summary falls back to the uncounted sentence when counts are u
   // counts, no partial counts, and no zeroed counts may the sentence invent a
   // magnitude — it must read exactly as it did before counts were plumbed.
   const uncounted =
-    "The local collector has records on its host that failed to upload and will not retry on their own. Recovering them is a manual step.";
+    "Some records on the computer that holds this data failed to upload and will not try again on their own. Sending them is a manual step.";
   for (const counts of [
     null,
     {},
@@ -1403,12 +1403,12 @@ test("channel: transient upload failures do not ask the owner to recover local u
   assert.equal(action.satisfied_when.kind, "none");
   assert.equal(
     v.forward_statement,
-    "The local collector hit temporary server or network errors while uploading. It will retry without owner action."
+    "DataConnect on that computer hit temporary server or network errors while uploading. It tries again on its own."
   );
   // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
   assert.doesNotMatch(JSON.stringify(v), /Upload records stuck on your computer/);
   // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
-  assert.doesNotMatch(JSON.stringify(v), /Preview recovery/);
+  assert.doesNotMatch(JSON.stringify(v), /Preview what catching up would do/);
 });
 
 test("channel: stale-pending stalled outbox asks for collector re-run only", () => {
@@ -1433,9 +1433,9 @@ test("channel: stale-pending stalled outbox asks for collector re-run only", () 
   assert.equal(v.channel, "attention");
   assert.equal(
     v.forward_statement,
-    "The local collector has queued work that stopped moving. Run it again on that host."
+    "DataConnect on that computer has saved records that stopped uploading. Run it there again."
   );
-  assert.equal(action.cta, "Run the local collector again");
+  assert.equal(action.cta, "Run DataConnect on that computer again");
   assert.equal(action.remediation?.cause, "stale_pending");
   assert.deepEqual(
     action.remediation?.commands.map((command) => command.kind),

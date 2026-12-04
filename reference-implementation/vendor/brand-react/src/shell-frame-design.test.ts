@@ -64,10 +64,10 @@ async function pageRoutes(directory: string, segments: string[] = []): Promise<s
 
 const EXPECTED_SECTION_BY_ROUTE: Record<string, "data-sources" | "apps" | "settings" | null> = {
   "/": null,
-  "/audit": "apps",
-  "/audit/[traceId]": "apps",
-  "/audit/day": "apps",
-  "/audit/technical": "apps",
+  "/activity": "apps",
+  "/activity/[traceId]": "apps",
+  "/activity/day": "apps",
+  "/activity/technical": "apps",
   "/chat": null,
   "/connect": "apps",
   "/connect/technical": "apps",
@@ -87,15 +87,15 @@ const EXPECTED_SECTION_BY_ROUTE: Record<string, "data-sources" | "apps" | "setti
   "/event-subscriptions": "settings",
   "/event-subscriptions/[subscriptionId]": "settings",
   "/explore": null,
-  "/grants": "apps",
-  "/grants/[grantId]": "apps",
-  "/grants/[grantId]/technical": "apps",
-  "/grants/approvals/[approvalId]": "apps",
-  "/grants/bootstrap": "apps",
-  "/grants/packages": "apps",
-  "/grants/packages/[packageId]": "apps",
-  "/grants/request": "apps",
-  "/grants/technical": "apps",
+  "/apps": "apps",
+  "/apps/[grantId]": "apps",
+  "/apps/[grantId]/technical": "apps",
+  "/apps/approvals/[approvalId]": "apps",
+  "/apps/bootstrap": "apps",
+  "/apps/packages": "apps",
+  "/apps/packages/[packageId]": "apps",
+  "/apps/request": "apps",
+  "/apps/technical": "apps",
   "/notifications": "settings",
   // Linked from Settings > About only, not from the menu (set5 brief), so no menu section lights up.
   "/privacy": null,
@@ -207,7 +207,8 @@ test("Ink Carbon assigns each direction value in light and dark", async () => {
   assert.equal(declaration(light, "--text-title--font-weight"), "600");
   assert.equal(declaration(light, "--text-title--letter-spacing"), "-0.022em");
   assert.match(css, /@media \(max-width: 860px\)\s*\{\s*:root\s*\{\s*--text-title:\s*23px;\s*--text-body:\s*16px/s);
-  assert.match(light, /--text-eyebrow:\s*13px/);
+  // The eyebrow size is the shared small-text token (b7f89e817d moved it off a literal 13px), so it follows that token.
+  assert.match(light, /--text-eyebrow:\s*var\(--text-small\)/);
   assert.match(light, /--text-eyebrow--font-weight:\s*500/);
   assert.match(light, /--text-eyebrow--letter-spacing:\s*0/);
   assert.equal(declaration(light, "--font-eyebrow"), "var(--font-sans)");

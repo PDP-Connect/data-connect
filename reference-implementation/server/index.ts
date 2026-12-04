@@ -17,6 +17,7 @@ import { existsSync, readFileSync, renameSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { isMainModule } from "../scripts/is-main-module.js";
+import { currentTestTimingContext, writeTestTimingLine } from "../scripts/test-timing-context.ts";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 import type { BrowserSurfaceAllocator, BrowserSurfaceLeaseManager } from "@opendatalabs/remote-surface/leases";
 import { handleStreamableHttpRequest } from "@pdpp/mcp-server/server";
@@ -599,6 +600,7 @@ import {
   mountRsRoot,
 } from "./routes/root-and-discovery.ts";
 import { mountRsHostedMcp } from "./routes/rs-hosted-mcp.ts";
+import { introspectOncePerScope } from "./request-introspection-scope.ts";
 import { createRunBlobUploadCredentialRegistry } from "./run-blob-upload-credentials.ts";
 import { mountRsBlobsUpload, mountRsEventSubscriptions, mountRsMutation } from "./routes/rs-mutation.ts";
 import { mountRsBlobRead, mountRsReadQueries } from "./routes/rs-read.ts";
@@ -1036,7 +1038,6 @@ interface ServerOpts {
    */
   resolveTrustedResourceBase?: (() => string | null) | null;
   resolveIntrospectionIssuer?: (() => string | null) | null;
-  rsInternalUrl?: string | null;
   rsIntrospectionCredentials?: IntrospectionCallerCredentials;
   rsIntrospectionEndpoint?: string | null;
   rsPort?: number;
@@ -2336,7 +2337,7 @@ async function requireTokenWithIntrospection(
     return pdppError(res, 401, "authentication_error", "Missing Bearer token");
   }
   const token = auth.slice(7);
-  const info = await introspectToken(token);
+  const info = await introspectOncePerScope(token, introspectToken);
   if (info.active && info.pdpp_token_kind === "client" && req.params?.stream) {
     const requestedConnection = resolveRequestConnectionId(req.query ?? {}).connectionId;
     try {
@@ -4625,7 +4626,6 @@ export function buildAsApp(opts: ServerOpts = {}) {
       : SUPPORTED_COLLECTOR_PROTOCOL_VERSIONS;
   const controller = opts.controller || null;
   const consentStore = createConsentStore();
-  const ownerDeviceAuthStore = createOwnerDeviceAuthStore() as unknown as OwnerDeviceAuthStore;
   const deviceExporterStore = opts.deviceExporterStore || createDeviceExporterStore();
   const webPushStore = opts.webPushSubscriptionStore || createWebPushSubscriptionStore();
   const webPushConfig = opts.webPushConfig || resolveWebPushConfig();
@@ -4671,6 +4671,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
     // Created on first use under PDPP_DATA_DIR, so a server that never pairs a desktop writes nothing.
     instanceIdentity: createInstanceIdentityProvider(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data")),
   });
+  const tokenIntrospectionOptions = { requireConsoleOwnerSessionBinding: ownerAuth.enabled };
+  const ownerDeviceAuthStore = createOwnerDeviceAuthStore(tokenIntrospectionOptions) as unknown as OwnerDeviceAuthStore;
   app.use((..._args: never[]) => {
     const [req, res, next] = _args as unknown as [ReqLike, ResLike, () => void];
     (res as ResLike).setHeader("Request-Id", (req as ReqLike).get("Request-Id") || generateSpineId("req"));
@@ -5288,7 +5290,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
   mountAsIntrospect(app, {
     authenticateCaller: (authorization) =>
       authenticateIntrospectionCaller(authorization, introspectionCallerCredentials),
-    introspect: async (token) => projectSourceIntrospectionWireContext(await introspect(token)),
+    introspect: async (token) =>
+      projectSourceIntrospectionWireContext(await introspect(token, tokenIntrospectionOptions)),
     pdppError,
     resolveAudience: () => {
       const trustedBase = trustedResourceBase();
@@ -6983,7 +6986,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     }),
     ensureRequestId,
     handleError,
-    introspect,
+    introspect: (token: string) => introspect(token, tokenIntrospectionOptions),
     logger: opts.logger,
     pdppError,
     revokeGrant,
@@ -7222,14 +7225,6 @@ function buildRsApp(opts: ServerOpts = {}) {
     }
     return trustedRsResource(trustedBase);
   };
-  // Trusted INTERNAL resource-server base for the hosted-MCP adapter's own
-  // child-grant self-calls, plumbed in via `opts.rsInternalUrl` from startServer
-  // (which sources it from the explicit `PDPP_RS_URL` / opt — no new env). It is
-  // an operator-configured loopback/cluster address, never request-derived. When
-  // absent the adapter falls back to the advertised public resource (current
-  // behavior). startServer intentionally does NOT pass the bare default here.
-  // Spec: openspec/changes/route-hosted-mcp-adapter-self-calls-internally/
-  const internalResource = opts.rsInternalUrl ?? null;
   const rsOwnerAuthConfig = resolveOwnerAuthPlaceholderConfig(opts);
   const rsOwnerSubjectId = rsOwnerAuthConfig.subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID;
   // Pure accessor for GET /v1/owner/credential/reveal (routes/owner-credential-reveal.ts):
@@ -7338,7 +7333,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     createRsClient,
     getGrantPackageAccess,
     handleStreamableHttpRequest,
-    internalResource,
+    inject: app.inject,
     pdppError,
     reachabilityContract,
     referenceRevision,
@@ -8480,6 +8475,8 @@ export async function startServer(
   opts: ServerOpts = {},
   dependencies: { connectorRegistry?: ConnectorRegistryDependencies } = {}
 ) {
+  const testTiming = currentTestTimingContext();
+  const testBootStartedAt = testTiming ? Date.now() : undefined;
   const introspectionCredentials = resolveIntrospectionCredentials(opts);
   const logger = opts.logger ?? buildLogger({ quiet: !!opts.quiet });
   const requestedAsPort = opts.asPort ?? AS_PORT;
@@ -8541,10 +8538,22 @@ export async function startServer(
   // which only reports `postgres` once `initPostgresStorage` has run; seeding
   // before this point would persist pre-registered clients to SQLite even in
   // Postgres mode.
+  const testOnlyExpectedPostgresSchemaVersion =
+    storageBackend.backend === "postgres" &&
+    process.env.PDPP_TEST_POSTGRES_URL &&
+    process.env.PDPP_TEST_POSTGRES_TEMPLATE_IDENTITY &&
+    process.env.PDPP_TEST_POSTGRES_PREBOOTSTRAPPED_SCHEMA_VERSION
+      ? process.env.PDPP_TEST_POSTGRES_PREBOOTSTRAPPED_SCHEMA_VERSION
+      : undefined;
+  let postgresBootstrapSkipped = false;
   await initPostgresStorage(storageBackend as unknown as Parameters<typeof initPostgresStorage>[0], {
     ...(opts.postgresBootstrapLockTimeoutMs === undefined
       ? {}
       : { bootstrapLockTimeoutMs: opts.postgresBootstrapLockTimeoutMs }),
+    ...(testOnlyExpectedPostgresSchemaVersion === undefined
+      ? {}
+      : { testOnlyExpectedSchemaVersion: testOnlyExpectedPostgresSchemaVersion }),
+    onBootstrapComplete: (skipped) => { postgresBootstrapSkipped = skipped; },
     ...(opts.testOnlyAlreadyAdmittedPostgresChildAttachment === undefined
       ? {}
       : { testOnlyAlreadyAdmittedChildAttachment: opts.testOnlyAlreadyAdmittedPostgresChildAttachment }),
@@ -8797,19 +8806,6 @@ export async function startServer(
     null;
   let asPublicUrl = configuredAsPublicUrl || configuredAsIssuer;
   const configuredRsPublicUrl = referenceTopology.rsPublicUrl || null;
-  // Internal RS base for the hosted-MCP adapter's own child-grant self-calls
-  // (F1: avoid hairpinning PATCH self-calls through the public edge that 405s
-  // PATCH). Only honor an EXPLICITLY configured internal base — `opts.rsInternalUrl`
-  // or the operator's `PDPP_RS_URL` — because that is the only value known to
-  // point at the live RS. The bare `DEFAULT_RS_INTERNAL_URL` (127.0.0.1:7663) is
-  // deliberately NOT used as an implicit internal base: in ephemeral-port
-  // harnesses (rsPort:0) and any deployment where the default does not match the
-  // realized listener it would misroute self-calls. When no explicit internal
-  // base is configured the adapter falls back to the advertised public resource,
-  // preserving current behavior.
-  // Spec: openspec/changes/route-hosted-mcp-adapter-self-calls-internally/
-  const explicitRsInternalUrl =
-    opts.rsInternalUrl ?? (ignoreAmbientPublicUrls ? null : process.env.PDPP_RS_URL?.trim() || null);
   const trustedMetadataHosts = opts.trustedMetadataHosts ?? process.env.PDPP_TRUSTED_HOSTS ?? null;
   // A loopback explicit public URL whose port disagrees with the port this
   // listener actually bound to is exactly how the RS/AS's own
@@ -9409,11 +9405,6 @@ export async function startServer(
     reachabilityContract,
     resolveIntrospectionIssuer: () => configuredAsIssuer || asPublicUrl,
     resolveTrustedResourceBase: resolveRuntimeTrustedResourceBase,
-    // Explicitly-configured internal RS base for the hosted-MCP adapter's
-    // child-grant self-calls (null when only the bare default would apply, so
-    // the adapter falls back to the public resource). See explicitRsInternalUrl.
-    // Spec: openspec/changes/route-hosted-mcp-adapter-self-calls-internally/
-    rsInternalUrl: explicitRsInternalUrl,
     rsIntrospectionCredentials: introspectionCredentials,
     rsIntrospectionEndpoint: opts.rsIntrospectionEndpoint ?? `http://${selfCallUrlHost}:${asPort}/introspect`,
     rsPublicUrl: configuredRsPublicUrl,
@@ -9841,6 +9832,9 @@ export async function startServer(
           }
         }
       })();
+  if (testTiming && testBootStartedAt !== undefined) {
+    writeTestTimingLine(`PDPP_TEST_SERVER_BOOT ${JSON.stringify({ file: testTiming.file, ms: Date.now() - testBootStartedAt, bootstrapSkipped: postgresBootstrapSkipped, runId: testTiming.runId })}\n`);
+  }
   return {
     abortStartupBackfill: (reason: unknown) => startupBackfillAbortController.abort(reason),
     asPort,

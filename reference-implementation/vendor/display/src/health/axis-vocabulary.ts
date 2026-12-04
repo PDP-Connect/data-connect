@@ -72,7 +72,7 @@ const COVERAGE_LABELS: Record<CoverageAxis, AxisChip> = {
     dimension: "Coverage",
     label: "Coverage · optional, not collected",
     title:
-      "The manifest declares this coverage out of scope. This is an accepted, settled state — not a queued task — and does not block connection health.",
+      "The connector says this data is not part of what it copies. This is expected and does not affect health.",
     tone: "neutral",
     // The underlying axis key stays "deferred" (durable manifest/runtime
     // contract — see AcceptedCoveragePolicy in connector-coverage-policy.ts).
@@ -93,7 +93,7 @@ const COVERAGE_LABELS: Record<CoverageAxis, AxisChip> = {
     dimension: "Coverage",
     label: "Coverage · complete (list only, by design)",
     title:
-      "The manifest declares that this stream only ever lists what exists, rather than downloading each item's full detail. Everything it is designed to collect has been collected, so nothing is missing and nothing is owed. This is a settled, finished state — not partial progress.",
+      "This type of data only copies a list, by design. The whole list was copied. Nothing is missing.",
     tone: "neutral",
     // B4 (owner ledger 2026-08-22): the owner asked whether the green/neutral
     // tone here was intentional. It is, and it is honest: `inventory_only` is an
@@ -117,7 +117,7 @@ const COVERAGE_LABELS: Record<CoverageAxis, AxisChip> = {
     dimension: "Coverage",
     label: "Coverage · retryable gap",
     title:
-      "Some required detail is missing, but the runtime expects to fill it on a later run. Records already collected stay valid; no owner action is needed yet.",
+      "Some details are missing. DataConnect expects to copy them in a later sync. Records already copied stay valid. You do not need to do anything yet.",
     tone: "warning",
     value: "retryable gap",
   },
@@ -125,7 +125,7 @@ const COVERAGE_LABELS: Record<CoverageAxis, AxisChip> = {
     dimension: "Coverage",
     label: "Coverage · won't backfill",
     title:
-      "Some required detail will not backfill on its own — the connector or source cannot recover it without a change. Records already collected stay valid and usable; this is not current data loss. Open the connection's latest run to see which streams are affected and the recovery step.",
+      "Some details will not be copied on their own. The connector or source needs a change first. Records already copied stay valid. This is not data loss. Open the latest sync to see which types of data are affected and what to do.",
     tone: "danger",
     // "terminal gap" is jargon. The value stays short for the chip; the title
     // carries the three things the owner actually needs (per design-notes/
@@ -141,7 +141,7 @@ const COVERAGE_LABELS: Record<CoverageAxis, AxisChip> = {
     dimension: "Coverage",
     label: "Coverage · unavailable",
     title:
-      "The manifest accepts that the source does not expose this coverage. This is a settled state, not a temporary gap awaiting a retry.",
+      "The source does not offer this data. This is expected. It will not be tried again.",
     tone: "neutral",
     value: "unavailable",
   },
@@ -165,7 +165,7 @@ const COVERAGE_LABELS: Record<CoverageAxis, AxisChip> = {
     dimension: "Coverage",
     label: "Coverage · unsupported",
     title:
-      "The manifest accepts that the connector cannot collect this coverage. This is a settled state, not a temporary gap awaiting a retry.",
+      "The connector cannot copy this data. This is expected. It will not be tried again.",
     tone: "neutral",
     value: "unsupported",
   },
@@ -199,9 +199,9 @@ const FRESHNESS_LABELS: Record<FreshnessAxis, AxisChip> = {
 
 const OUTBOX_LABELS: Record<OutboxAxis, AxisChip> = {
   active: {
-    dimension: "Outbox",
-    label: "Outbox · active",
-    title: "Outbound work is making progress.",
+    dimension: "Saved uploads",
+    label: "Saved uploads · sending",
+    title: "Saved uploads are being sent.",
     // `active` means the local-device outbox is draining — a healthy,
     // progressing state. It previously shared `neutral` (muted grey) with
     // `unknown`, so an operator could not tell a draining outbox from one
@@ -213,22 +213,22 @@ const OUTBOX_LABELS: Record<OutboxAxis, AxisChip> = {
     value: "active",
   },
   idle: {
-    dimension: "Outbox",
-    label: "Outbox · idle",
-    title: "No retryable outbound work is pending.",
+    dimension: "Saved uploads",
+    label: "Saved uploads · none waiting",
+    title: "No saved uploads are waiting.",
     tone: "success",
     value: "idle",
   },
   stalled: {
-    dimension: "Outbox",
-    label: "Outbox · stalled",
-    title: "Retryable outbound work is stalled and not progressing.",
+    dimension: "Saved uploads",
+    label: "Saved uploads · stuck",
+    title: "Saved uploads are stuck and not moving.",
     tone: "danger",
     value: "stalled",
   },
   unknown: {
-    dimension: "Outbox",
-    label: "Outbox · not measured",
+    dimension: "Saved uploads",
+    label: "Saved uploads · not measured",
     title: "Nothing has measured the upload queue on this device, so we can't say whether it is keeping up.",
     tone: "neutral",
     // B2: one word for "no evidence taken" across every axis.
@@ -240,14 +240,14 @@ const ATTENTION_LABELS: Record<AttentionAxis, AxisChip | null> = {
   acknowledged: {
     dimension: "Attention",
     label: "Attention · acknowledged",
-    title: "Owner action is acknowledged but not yet resolved.",
+    title: "Waiting on you; seen, not done yet.",
     tone: "warning",
     value: "acknowledged",
   },
   in_progress: {
     dimension: "Attention",
     label: "Attention · in progress",
-    title: "Owner action is in progress.",
+    title: "You are working on it.",
     tone: "warning",
     value: "in progress",
   },
@@ -255,7 +255,7 @@ const ATTENTION_LABELS: Record<AttentionAxis, AxisChip | null> = {
   open: {
     dimension: "Attention",
     label: "Attention · open",
-    title: "Owner action is open.",
+    title: "Waiting on you.",
     tone: "warning",
     value: "open",
   },

@@ -30,6 +30,7 @@ export const OWNER_SESSION_COOKIE = "pdpp_owner_session";
 
 interface RequestContext {
   readonly cookie: string | null;
+  readonly renderCache: Map<unknown, unknown>;
 }
 
 const requestStore = new AsyncLocalStorage<RequestContext>();
@@ -44,15 +45,31 @@ export class RedirectSignal extends Error {
 
 /** Run `fn` as one incoming browser request carrying `cookie` (or none). */
 export function asRequest<T>(cookie: string | null, fn: () => Promise<T>): Promise<T> {
-  return requestStore.run({ cookie }, fn);
+  return requestStore.run({ cookie, renderCache: new Map() }, fn);
 }
 
-export function installNextRequestMocks(t: typeof test): void {
+export function installNextRequestMocks(t: typeof test, { renderCache = false } = {}): void {
   assert.equal(
     typeof t.mock.module,
     "function",
     "run with --experimental-test-module-mocks (npm --prefix apps/console test passes it)"
   );
+  if (renderCache) {
+    // React's cache is a passthrough outside an RSC render. Give zero-argument
+    // cache calls the same request lifetime as the mocked Next headers.
+    t.mock.module("react", {
+      namedExports: {
+        cache(fn: (...args: unknown[]) => unknown) {
+          return (...args: unknown[]) => {
+            const requestCache = requestStore.getStore()?.renderCache;
+            if (!requestCache || args.length > 0) return fn(...args);
+            if (!requestCache.has(fn)) requestCache.set(fn, fn());
+            return requestCache.get(fn);
+          };
+        },
+      },
+    });
+  }
   t.mock.module("server-only", { namedExports: {} });
   t.mock.module("next/headers", {
     namedExports: {

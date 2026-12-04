@@ -203,7 +203,7 @@ test("grant-scope: the dead-letter magnitude reaches grant scope (incompleteness
   assert.equal(deadLetter.audience, "owner", "the dead-letter action is owner-audience, so it survives scoping");
   assert.equal(
     deadLetter.remediation?.summary,
-    "1 of 10,001 records on the local collector's host failed to upload and will not retry on their own. Recovering them is a manual step."
+    "1 of 10,001 records on the computer that holds this data failed to upload and will not try again on their own. Sending them is a manual step."
   );
 
   const scoped = toGrantScopedVerdict(owner);
@@ -212,12 +212,12 @@ test("grant-scope: the dead-letter magnitude reaches grant scope (incompleteness
   assert.ok(serialized.includes("1 of 10,001 records"), "the magnitude reaches grant scope through the remediation");
   assert.equal(
     scoped.forward_statement,
-    "1 of 10,001 records on the local collector's host failed to upload and will not retry on their own. Recovering them is a manual step.",
+    "1 of 10,001 records on the computer that holds this data failed to upload and will not try again on their own. Sending them is a manual step.",
     "and through forward_statement, which mirrors the remediation summary"
   );
   // The permanence warning is the load-bearing half: a consumer must never be told
   // only that a count exists, without being told the records will not drain.
-  assert.ok(serialized.includes("will not retry on their own"), "the permanence warning crosses the boundary too");
+  assert.ok(serialized.includes("will not try again on their own"), "the permanence warning crosses the boundary too");
 
   // Still no inspection-layer material: the counts field itself is snapshot INPUT,
   // never a projected key on any wire surface.

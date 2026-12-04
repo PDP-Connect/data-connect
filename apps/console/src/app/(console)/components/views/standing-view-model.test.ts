@@ -36,12 +36,12 @@ const SUCCESS = "2026-11-24T10:00:00.000Z";
 
 const HREFS: HomeHrefs = {
   addSource: "/sources/add",
-  approval: (id) => `/grants/approvals/${id}`,
+  approval: (id) => `/apps/approvals/${id}`,
   connect: "/connect",
   deployment: "/deployment",
   deploymentTokens: "/deployment/tokens",
-  grant: (id) => `/grants/${id}`,
-  grants: "/grants",
+  grant: (id) => `/apps/${id}`,
+  grants: "/apps",
   source: (id) => `/sources/${id}`,
   sources: "/sources",
 };
@@ -739,7 +739,7 @@ test("a waiting request from an app that gave no name says who it is, and Review
   const approvalRows = rows.filter((need) => need.kind !== "group");
   const byId = (id: string) => approvalRows.find((need) => need.id === `approval:${id}`);
   assert.equal(byId("a9")?.name, "An app that gave no name");
-  assert.equal(byId("a9")?.href, "/grants/approvals/a9");
+  assert.equal(byId("a9")?.href, "/apps/approvals/a9");
   assert.equal(byId("a9")?.who, "Sends you back to tools.example · not verified · registered 3 minutes ago");
   assert.equal(byId("a8")?.who, "claude.ai · verified domain · registered 2 minutes ago");
   assert.equal(byId("a7")?.name, "Acme Notes");
@@ -1289,9 +1289,9 @@ test("Home uses the successful app-scoped read time and gives denied-only apps n
   assert.equal(data.apps.find((app) => app.name === "Beacon")?.lastRead, null);
 });
 test("Home uses the same later client-attributed read as Apps even without a grant on that read", async () => {
-  const { groupGrantAccessByApp, formatAppLastRead } = await import("../../grants/app-access.ts");
-  const { applyAppReading } = await import("../../grants/app-reading.ts");
-  const { appReadsPhrase } = await import("../../grants/app-rows.tsx");
+  const { groupGrantAccessByApp, formatAppLastRead } = await import("../../apps/app-access.ts");
+  const { applyAppReading } = await import("../../apps/app-reading.ts");
+  const { appReadsPhrase } = await import("../../apps/app-rows.tsx");
   const inputs = base({grants:[grant("a","Atlas")]});
   const lastReads = [{client_id:"Atlas",last_at:"2026-11-24T11:30:00.000Z",sources:[]}];
   const projectedApps = groupGrantAccessByApp(appsReadsOf(inputs).appRegistrations!,NOW.getTime()).map(app=>applyAppReading(app,lastReads));
@@ -1435,9 +1435,9 @@ test("Home counts distinct readable data sources, including overlap with an all-
 });
 
 test("Home uses the same app projection as Apps for counts and last read", async () => {
-  const { buildAppPractice } = await import("../../grants/app-practice.ts");
-  const { appReadsPhrase } = await import("../../grants/app-rows.tsx");
-  const { formatAppLastRead } = await import("../../grants/app-access.ts");
+  const { buildAppPractice } = await import("../../apps/app-practice.ts");
+  const { appReadsPhrase } = await import("../../apps/app-rows.tsx");
+  const { formatAppLastRead } = await import("../../apps/app-access.ts");
   const app = buildAppPractice("five").apps[0]!;
   app.lastRead = "2026-11-21T00:00:00Z";
   const home = buildHomeViewModel(base({ projectedApps: [app] }));
@@ -1521,9 +1521,9 @@ test("a source that needs you on a later page of the read is in Needs you, not l
 
 
 test("Home and Apps show active service access and omit removed connections", async () => {
-  const { groupGrantAccessByApp } = await import("../../grants/app-access.ts");
-  const { appReadsPhrase, appRowData } = await import("../../grants/app-rows.tsx");
-  const { appSourceCount } = await import("../../grants/unused-apps.ts");
+  const { groupGrantAccessByApp } = await import("../../apps/app-access.ts");
+  const { appReadsPhrase, appRowData } = await import("../../apps/app-rows.tsx");
+  const { appSourceCount } = await import("../../apps/unused-apps.ts");
   const inputs = base({ grants: [grant("a", "Atlas")] });
   const [registration] = appsReadsOf(inputs).appRegistrations ?? [];
   assert.ok(registration);
@@ -1549,13 +1549,14 @@ test("Home and Apps show active service access and omit removed connections", as
   assert.equal(buildHomeViewModel(withApps(inputs, { projectedApps })).apps.length, 0);
 });
 
-test("Home waits for the apps reads only when no data source is shown", () => {
+test("Home waits for the apps reads only when the source read succeeded and shows no data source", () => {
   const some = buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources: [statusSource(20, "Fine one")] } }));
   assert.equal(some.needsApps, false);
   assert.equal(some.firstRun, false);
   assert.equal(some.noSources, false);
   assert.equal(buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources: [] } })).needsApps, true);
-  assert.equal(buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "error", sources: [] } })).needsApps, true);
+  // A failed source read rules setup out by itself, so Home does not wait on the apps for it.
+  assert.equal(buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "error", sources: [] } })).needsApps, false);
 });
 
 test("the stand-in for unread apps changes nothing Home says about sources, needs or its title", () => {

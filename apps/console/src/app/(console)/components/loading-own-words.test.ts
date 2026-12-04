@@ -36,13 +36,13 @@ test("Schedules and Search loading screens draw the title the finished page ends
 test("pages with a title never load behind an untitled skeleton", () => {
   const untitled = /\b(ListLoadingSkeleton|TableLoadingSkeleton|DetailLoadingSkeleton)\b/;
   for (const rel of [
-    "audit/loading.tsx",
+    "activity/loading.tsx",
     "explore/loading.tsx",
     "schedules/loading.tsx",
     "search/loading.tsx",
     "sources/[connector]/[stream]/loading.tsx",
     "sources/[connector]/[stream]/[recordKey]/loading.tsx",
-    "grants/[grantId]/loading.tsx",
+    "apps/[grantId]/loading.tsx",
   ]) {
     assert.doesNotMatch(readFileSync(join(ROOT, rel), "utf8"), untitled, rel);
   }
@@ -66,7 +66,7 @@ test("the sign-in helper route has its own loading screen: a full-screen helper 
 });
 
 test("the Apps loading screen draws rows without right-hand buttons, as the loaded rows have none", async () => {
-  const src = readFileSync(join(ROOT, "grants/loading.tsx"), "utf8");
+  const src = readFileSync(join(ROOT, "apps/loading.tsx"), "utf8");
   assert.match(src, /rowAction=\{false\}/);
   const { renderToStaticMarkup } = await import("react-dom/server");
   const React = await import("react");

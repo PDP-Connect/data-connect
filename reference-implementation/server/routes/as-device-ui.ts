@@ -411,7 +411,7 @@ ${ui.renderKeyValueList(detailRows)}
     // is accepted, so a body naming one is refused below.
     const subjectId = ctx.ownerAuthEnabled ? ctx.ownerSubjectId : ctx.ownerAuthDefaultSubjectId;
     const authorizationFence = ctx.ownerAuthEnabled ? await ctx.readOwnerAuthorizationFence(req) : null;
-    if (ctx.ownerAuthEnabled && !authorizationFence) {
+    if (ctx.ownerAuthEnabled && !authorizationFence?.sessionIdHash) {
       ctx.oauthError(res, 401, "owner_session_required", "Sign in again to issue an owner bearer.");
       return;
     }

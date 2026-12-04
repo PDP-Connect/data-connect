@@ -1,36 +1,71 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict"
-import test from "node:test"
-import { JSDOM } from "jsdom"
+import { after, before, test, type TestContext } from "node:test"
+import { chromium, type Browser } from "playwright"
 import { forbiddenSeenScript, watchForbiddenText } from "./first-paint.ts"
+import { captureExpectation, findChromium } from "./shoot.ts"
 
-/** A page that has the watcher installed before its own content, as `addInitScript` does. */
-function pageWatching(forbidden: string[]) {
-  const dom = new JSDOM("<!doctype html><html><body></body></html>", { runScripts: "outside-only" })
-  // The test runner's transpiler wraps functions in __name; the scene runner installs the same stand-in in each page.
-  dom.window.eval("window.__name = (fn) => fn")
-  dom.window.eval(`(${watchForbiddenText.toString()})(${JSON.stringify(forbidden)})`)
-  const seen = () => [...(dom.window.eval(`(${forbiddenSeenScript.toString()})()`) as string[])]
-  const show = (html: string) => { dom.window.document.body.innerHTML = html }
-  const tick = () => new Promise<void>(resolve => setTimeout(resolve, 0))
-  return { seen, show, tick }
+const FORBIDDEN = "Set up DataConnect"
+const documentWith = (body: string) => `data:text/html,${encodeURIComponent(`<!doctype html><body>${body}</body>`)}`
+let browser: Browser
+before(async () => { browser = await chromium.launch({ executablePath: findChromium() }) })
+after(async () => { await browser?.close() })
+
+async function pageWatching(t: TestContext) {
+  const page = await browser.newPage()
+  t.after(() => page.close())
+  await page.addInitScript("globalThis.__name = (fn) => fn")
+  await page.clock.setFixedTime(new Date("2026-12-03T12:00:00Z"))
+  await page.addInitScript(watchForbiddenText, [FORBIDDEN])
+  await page.goto(documentWith(`<h1>Today</h1><p id="prompt" hidden>${FORBIDDEN}</p>`))
+  return page
 }
 
-test("a page that paints setup and then settles on Today fails the first-paint check", async () => {
-  const page = pageWatching(["Set up DataConnect"])
-  page.show("<h1>Set up DataConnect</h1>")
-  await page.tick()
-  page.show("<h1>Today</h1>")
-  await page.tick()
-  assert.deepEqual(page.seen(), ["Set up DataConnect"], "the old flash is seen even though the settled page is Today")
+test("a prompt shown across a frame by an attribute change is remembered after it is hidden", async (t) => {
+  const page = await pageWatching(t)
+  await page.evaluate(async () => {
+    const prompt = document.querySelector<HTMLElement>("#prompt")!
+    prompt.hidden = false
+    await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+    prompt.hidden = true
+  })
+  assert.equal(await page.innerText("body"), "Today")
+  assert.deepEqual(await page.evaluate(forbiddenSeenScript), [FORBIDDEN])
+  const scenePage = { path: "/", expect: "Today", absent: [FORBIDDEN] }
+  for (const checkPositive of [false, true]) {
+    const result = await captureExpectation(page, "Today", scenePage, checkPositive)
+    assert.equal(result.found, false)
+    assert.deepEqual(result.problems, [`"${FORBIDDEN}" must not be shown, and was shown while the page loaded`])
+  }
+
+  await page.goto(documentWith("<h1>Today</h1>"))
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+  assert.deepEqual(await page.evaluate(forbiddenSeenScript), [], "a new document starts with a new witness")
 })
 
-test("a page that never paints the forbidden text passes", async () => {
-  const page = pageWatching(["Set up DataConnect"])
-  page.show("<h1>Today</h1>")
-  await page.tick()
-  page.show("<h1>Today</h1><p>Apps</p>")
-  await page.tick()
-  assert.deepEqual(page.seen(), [])
+test("a delayed capture can omit settled text but cannot show a forbidden prompt", async (t) => {
+  const page = await pageWatching(t)
+  await page.goto(documentWith("<p>Loading</p>"))
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+  const scenePage = { path: "/", expect: "Records", heading: "Today", also: ["Apps"], absent: [FORBIDDEN] }
+  assert.equal((await captureExpectation(page, "Loading", scenePage, false)).found, true)
+  assert.equal((await captureExpectation(page, "Loading", scenePage, true)).found, false)
+
+  await page.goto(documentWith(`<p>${FORBIDDEN}</p>`))
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+  const result = await captureExpectation(page, FORBIDDEN, scenePage, false)
+  assert.equal(result.found, false)
+  assert.deepEqual(result.problems, [`"${FORBIDDEN}" must not be shown`])
+})
+
+test("a hidden prompt stays unseen, and a missing watcher cannot pass as clean", async (t) => {
+  const watched = await pageWatching(t)
+  await watched.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+  assert.deepEqual(await watched.evaluate(forbiddenSeenScript), [])
+
+  const unwatched = await browser.newPage()
+  t.after(() => unwatched.close())
+  await unwatched.goto(documentWith("<h1>Today</h1>"))
+  assert.equal(await unwatched.evaluate(forbiddenSeenScript), null)
 })

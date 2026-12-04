@@ -24,10 +24,10 @@ mock.module("../lib/data-source.ts", {
 });
 mock.module("../lib/rs-client.ts", { namedExports: { listConnectorManifests: () => Promise.resolve([]) } });
 mock.module("../history/server-day.ts", { namedExports: { readPersonOffset: () => Promise.resolve(0) } });
-mock.module("../grants/load-source-names.ts", {
+mock.module("../apps/load-source-names.ts", {
   namedExports: { loadSourceNames: () => Promise.resolve(new Map()) },
 });
-mock.module("../grants/app-access.ts", { namedExports: { groupGrantAccessByApp: () => [] } });
+mock.module("../apps/app-access.ts", { namedExports: { groupGrantAccessByApp: () => [] } });
 const loader = import("./load-connect.ts");
 
 test("connect approval refreshes do not repeat an all-time app-history scan", async (t) => {

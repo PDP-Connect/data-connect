@@ -27,12 +27,14 @@ mock.module(new URL("./lib/data-source.ts", import.meta.url).href, { exports: { 
   },
 } } });
 mock.module(new URL("./lib/ref-client.ts", import.meta.url).href, { exports: { listAppAccess: async () => list(), listAppLastReads: async () => [], listOwnerIssuedClients: async () => list() } });
+mock.module(new URL("./apps/load-apps.ts", import.meta.url).href, { exports: { loadApps: async () => ({ apps: [] }) } });
 mock.module(new URL("./components/connector-summary-page.tsx", import.meta.url).href, { exports: {
   loadConnectorSummaryPage: async () => { if (blocked === "sources") await gate; return { kind: "ok", items: [{ connection_id: "account-1" }], hasMore: false }; },
 } });
 mock.module(new URL("./sources/add/add-source-catalog-read.ts", import.meta.url).href, { exports: { readAddSourceCatalog: async () => { if (blocked === "catalog") { await gate; } return { catalog: [], catalogTransientlyUnavailable: false, existingConnectionIds: {}, lifecycleFor: () => null }; } } });
 mock.module(new URL("./history/day-cut-client.tsx", import.meta.url).href, { exports: { DayCut: () => null } });
 mock.module(new URL("./lib/owner-token.ts", import.meta.url).href, { exports: { getReferencePublicOrigin: async () => "https://console.example", ReferenceServerUnreachableError: class extends Error {} } });
+mock.module(new URL("./lib/show-on-today.ts", import.meta.url).href, { exports: { readTodayKindChoices: async () => ({ hidden: [], state: "ready" }) } });
 mock.module(new URL("./components/views/standing-view-model.ts", import.meta.url).href, { exports: { buildHomeViewModel: () => ({ firstRun: false, noSources: false, activeTokenCount: 1, recordPlaceholderRows: placeholderRows, dataSourceError: false, appError: false, summaryError: false }) } });
 mock.module("@pdpp/operator-ui/explore/explore-data-assembler", { exports: {
   presentTimelineRecords: async (_rows: unknown[], sources: { connection_id: string }[]) => { presentations++; if (blocked === "presentation") await gate; assert.equal(sources[0]?.connection_id, "account-1"); return _rows.length ? [{ recordId: "record-1", connectorId: "steam", connectionId: "account-1", stream: "owned_games", displayAt: "2026-11-29T12:00:00Z", emittedAt: "2026-11-29T12:00:00Z", displayIsSemantic: false, feedRole: "row", preview: { author: "Practice author" } }] : []; },
@@ -40,11 +42,19 @@ mock.module("@pdpp/operator-ui/explore/explore-data-assembler", { exports: {
 mock.module(new URL("./components/views/standing-overview.tsx", import.meta.url).href, { exports: { StandingOverview: ({ records = [], recordsFailed, recordsSlot }: { records?: unknown[]; recordsFailed: boolean; recordsSlot?: React.ReactNode }) => React.createElement("div", { "data-records": records.length, "data-failed": recordsFailed }, recordsSlot) } });
 mock.module(new URL("./components/views/home-setup.tsx", import.meta.url).href, { exports: { HomeSetup: () => React.createElement("p", null, "Setup") } });
 mock.module(new URL("./components/recordroom-shell-with-palette.tsx", import.meta.url).href, { exports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) } });
+async function homeOverview(result: any) {
+  const home = result.props.children.props.children;
+  const fragment = await home.type(home.props);
+  return fragment.props.children[1];
+}
+
 async function recordsHtml(result: any) {
-  const slot = result.props.children[1].props.recordsSlot;
+  const overview = await homeOverview(result);
+  const slot = overview.props.recordsSlot;
   if (!slot) return renderToStaticMarkup(result);
-  const recordComponent = slot.props.children.props.children;
-  return renderToStaticMarkup(await recordComponent.type(recordComponent.props));
+  const region = slot.props.children.props.children;
+  const records = await region.type(region.props);
+  return renderToStaticMarkup(await records.type(records.props));
 }
 const page = import("./page.tsx");
 for (const delayed of ["summary", "sources"]) {
@@ -100,11 +110,11 @@ test("Home returns its standing sections while newest records remain pending", a
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(settled, true, "standing Home must render before the timeline resolves");
     const result = await pending;
-    const standing = result.props.children[1];
+    const standing = await homeOverview(result);
     assert.ok(standing.props.recordsSlot, "the timeline has its own render boundary");
     assert.match(renderToStaticMarkup(standing.props.recordsSlot.props.children.props.fallback), /aria-busy="true"/);
     assert.equal(presentations, 0);
-    assert.equal(standing.props.recordsSlot.props.children.props.fallback.props.className, "rr-home-records__pending");
+    assert.match(renderToStaticMarkup(standing.props.recordsSlot.props.children.props.fallback), /class="rr-home-records__pending"/);
   } finally { release(); await pending; blocked = ""; }
 });
 
@@ -126,14 +136,15 @@ for (const count of [0, 3]) {
     gate = new Promise<void>(resolve => { release = resolve; });
     try {
       const result = await Page({ searchParams: Promise.resolve({}) });
-      const fallback = result.props.children[1].props.recordsSlot.props.children.props.fallback;
+      const fallback = (await homeOverview(result)).props.recordsSlot.props.children.props.fallback;
       if (count === 0) {
-        assert.equal(fallback.props.className, undefined);
-        assert.match(renderToStaticMarkup(fallback), /Loading recent records/);
-        assert.doesNotMatch(renderToStaticMarkup(fallback), /Your newest records will appear here/);
+        const html = renderToStaticMarkup(fallback);
+        assert.doesNotMatch(html, /class="rr-home-records__pending"/);
+        assert.match(html, /Loading recent records/);
+        assert.doesNotMatch(html, /Your newest records will appear here/);
         release();
         assert.match(await recordsHtml(result), /Couldn’t load new records/);
-      } else assert.equal(fallback.props.style["--home-record-rows"], 3);
+      } else assert.match(renderToStaticMarkup(fallback), /--home-record-rows:3/);
     } finally { release(); placeholderRows = 8; blocked = ""; timelineFails = false; }
   });
 }

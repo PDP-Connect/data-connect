@@ -36,7 +36,7 @@ import {
 } from "./postgres-test-template.ts";
 import { needsOuterPostgresDatabase, needsPostgresRestoreDatabase } from "./run-tests-db-requirements.ts";
 import { discoverSelectedTestFiles } from "./run-tests-discovery.ts";
-import { selectTestShard, withoutShardEnvironment } from "./run-tests-shard.ts";
+import { readShardTimings, selectTestShard, withoutShardEnvironment } from "./run-tests-shard.ts";
 import { RUN_AUTHORITY_SCHEMA } from "./test-accounting/inventory.ts";
 import { type StructuredSummary, StructuredSummaryError } from "./test-accounting/receipt.ts";
 import {
@@ -50,6 +50,7 @@ import type { ProcessEnvLike } from "./test-env.ts";
 import { buildScrubbedTestEnv } from "./test-env.ts";
 import { requireExplicitTestProfile, storageProfileEnvironment } from "./test-profile-env.ts";
 import { assertWorkspaceRuntimeDependencies } from "./workspace-runtime-dependency-preflight.ts";
+import { writeTestTimingLine } from "./test-timing-context.ts";
 
 /** The `run-authority` JSON file shape accepted via `--accounting-authority`. */
 interface AccountingAuthority {
@@ -212,6 +213,12 @@ await assertPostgresProfilePreflight({
 
 let fileCounter = 0;
 const runnerId = randomBytes(4).toString("hex");
+const testTimingRunId = randomBytes(8).toString("hex");
+// Test files can start a nested runner (for example, the signal-cleanup test).
+// It inherits the selected outer file's environment, but its captured output
+// is part of that test's behavior, so only the top-level CI runner reports
+// runner-boundary timings.
+const reportRunnerTimings = process.env.PDPP_TEST_FILE === undefined;
 // A separate, wider nonce names the run's TEMPLATE. It is not the same value
 // as `runnerId` above because the two have different jobs: `runnerId` is
 // embedded in per-file database names, whose authorization grammar
@@ -233,6 +240,7 @@ let postgresTestTemplateName: string | null = null;
 // child's clone-time check accepts only this exact build, not any template that
 // happens to carry the same name.
 let postgresTestTemplateIdentity: string | null = null;
+let postgresTestTemplateSchemaVersion: string | null = null;
 
 /**
  * Derive the admin connection URL from a per-test URL by replacing the
@@ -265,6 +273,10 @@ function deriveDbName(filePath: string, label?: "restore"): string {
 
 interface TestDbAllocation {
   release: () => Promise<void>;
+  // True only when the runner cloned this per-file database from its verified
+  // schema template. Cold databases retain the full bootstrap path.
+  schemaBootstrappedFromTemplate: boolean;
+  schemaVersion: string | null;
   url: string;
 }
 
@@ -314,13 +326,15 @@ async function allocateTestDb(
   // is fail-closed, not an opt-out; an eligible file must fail if its template
   // is missing or unusable rather than silently taking the cold path.
   const useTemplate = !cold && isPostgresTemplateEligibleFilePath(filePath);
+  const coldReason = cold ? (label === "restore" ? "restore-database" : "forced-cold") : useTemplate ? undefined : "file-not-template-eligible";
+  const provisionStartedAt = reportRunnerTimings ? Date.now() : undefined;
   const allocation = await createOwnedTestResource({
     registry: activeAllocations,
     create: async (onCreated) => {
       if (useTemplate) {
         const templateName = postgresTestTemplateName;
         const identity = postgresTestTemplateIdentity;
-        if (!(templateName && identity)) {
+        if (!(templateName && identity && postgresTestTemplateSchemaVersion)) {
           throw new Error("missing runner-bound template identity");
         }
         await clonePostgresTestDatabaseFromTemplate(baseUrl, dbName, templateName, identity, onCreated);
@@ -335,29 +349,46 @@ async function allocateTestDb(
           await client.end().catch(() => undefined);
         }
       }
-      // This event makes the cold-vs-template eligibility decision assertable
-      // by external reviews and integration tests (external review P1-1).
-      process.stdout.write(
-        `PDPP_TEST_DB_PROVISION ${JSON.stringify({
+      return testUrl.toString();
+    },
+    provision: async (url) => {
+      try {
+        if (!useTemplate) await provisionTestDatabase(url);
+      } finally {
+        const event: Record<string, unknown> = {
           database: dbName,
           file: label ? `${filePath}.${label}` : filePath,
           path: useTemplate ? "template-clone" : "cold-bootstrap",
-        })}\n`
-      );
-      return testUrl.toString();
+          startupSchema: useTemplate ? "prebootstrapped" : "cold",
+        };
+        if (reportRunnerTimings) {
+          event.ms = Date.now() - (provisionStartedAt as number);
+          event.runId = testTimingRunId;
+          if (coldReason) event.reason = coldReason;
+        }
+        writeTestTimingLine(`PDPP_TEST_DB_PROVISION ${JSON.stringify(event)}\n`);
+      }
     },
-    provision: provisionTestDatabase,
     destroy: async () => {
+      const dropStartedAt = reportRunnerTimings ? Date.now() : undefined;
       const client = new pg.Client({ connectionString: adminUrl });
       try {
         await client.connect();
         await client.query(`DROP DATABASE IF EXISTS "${dbName}" WITH (FORCE)`);
       } finally {
         await client.end().catch(() => undefined);
+        if (reportRunnerTimings) {
+          writeTestTimingLine(`PDPP_TEST_DB_DROP ${JSON.stringify({ database: dbName, file: label ? `${filePath}.${label}` : filePath, ms: Date.now() - (dropStartedAt as number), runId: testTimingRunId })}\n`);
+        }
       }
     },
   });
-  return { url: allocation.value, release: allocation.release };
+  return {
+    url: allocation.value,
+    release: allocation.release,
+    schemaBootstrappedFromTemplate: useTemplate,
+    schemaVersion: useTemplate ? postgresTestTemplateSchemaVersion : null,
+  };
 }
 
 async function runNodeTest(filePath: string, extraArgs: string[]): Promise<NodeTestResult> {
@@ -397,8 +428,22 @@ async function runNodeTest(filePath: string, extraArgs: string[]): Promise<NodeT
   }
 
   const childEnvBase: ProcessEnvLike = withoutShardEnvironment(baseEnv);
+  // Do not let a caller-provided marker authorize a different allocation.
+  // Only the template-clone branch below binds this to the current database.
+  delete childEnvBase.PDPP_TEST_POSTGRES_PREBOOTSTRAPPED_DB_NAME;
+  delete childEnvBase.PDPP_TEST_POSTGRES_PREBOOTSTRAPPED_SCHEMA_VERSION;
   if (allocation) {
     childEnvBase.PDPP_TEST_POSTGRES_URL = allocation.url;
+    if (allocation.schemaBootstrappedFromTemplate) {
+      // The child may skip only the bootstrap already completed in this exact
+      // clone. Its database name, expected schema version and in-database
+      // clone state bind the fast path to the current database contents.
+      childEnvBase.PDPP_TEST_POSTGRES_PREBOOTSTRAPPED_DB_NAME = new URL(allocation.url).pathname.slice(1);
+      if (!allocation.schemaVersion) {
+        throw new Error("template clone allocation has no verified bootstrap schema version");
+      }
+      childEnvBase.PDPP_TEST_POSTGRES_PREBOOTSTRAPPED_SCHEMA_VERSION = allocation.schemaVersion;
+    }
   }
   if (postgresTestTemplateName && postgresTestTemplateIdentity) {
     // Passed to every child: helper-owned databases use the same explicit
@@ -412,12 +457,22 @@ async function runNodeTest(filePath: string, extraArgs: string[]): Promise<NodeT
   if (KILLED_FILE_RAW_TAIL_DIR !== undefined) {
     childEnvBase[NESTED_DIAGNOSTICS_ROOT_ENV] = join(KILLED_FILE_RAW_TAIL_DIR, "nested");
   }
+  if (reportRunnerTimings) {
+    childEnvBase.PDPP_TEST_TIMING = "1";
+    childEnvBase.PDPP_TEST_FILE = filePath;
+    childEnvBase.PDPP_TEST_TIMING_RUN_ID = testTimingRunId;
+  } else {
+    delete childEnvBase.PDPP_TEST_TIMING;
+    delete childEnvBase.PDPP_TEST_FILE;
+    delete childEnvBase.PDPP_TEST_TIMING_RUN_ID;
+  }
   // Turn the preload (appended to effectiveArgs above) live in the child. Left
   // unset when the guard is disabled so the child is byte-identical to a
   // pre-guard run (guard-absent parity).
   const childEnv: ProcessEnvLike = hermeticGuardEnabled ? { ...childEnvBase, PDPP_HERMETIC_GUARD: "1" } : childEnvBase;
 
   return new Promise<NodeTestResult>((resolve) => {
+    const childStartedAt = reportRunnerTimings ? Date.now() : undefined;
     const child = spawn(process.execPath, ["--test", ...extraArgs, filePath], {
       cwd: repoRoot,
       env: childEnv,
@@ -427,6 +482,24 @@ async function runNodeTest(filePath: string, extraArgs: string[]): Promise<NodeT
       stdio: ["ignore", "pipe", "pipe"],
     });
     activeChildren.add(child);
+    let outputLine = "";
+    let firstTestEventMs: number | undefined;
+    if (reportRunnerTimings) {
+      child.stdout?.on("data", (chunk: Buffer | string) => {
+        if (firstTestEventMs !== undefined) return;
+        outputLine += chunk.toString();
+        const lines = outputLine.split(/\r?\n/);
+        outputLine = lines.pop() ?? "";
+        if (lines.some((line) => /^PDPP_TEST_ACCOUNTING_EVENT \{"type":"test:(?:running|pass|fail)"/.test(line))) {
+          firstTestEventMs = Date.now() - (childStartedAt as number);
+        }
+      });
+    }
+    if (process.env.PDPP_TEST_SIGNAL_CLEANUP_HANDSHAKE_FOR_TEST === "1") {
+      process.stdout.write(
+        `PDPP_TEST_SIGNAL_CLEANUP_FILE_STARTED ${JSON.stringify({ file: filePath })}\n`
+      );
+    }
     child.once("close", () => activeChildren.delete(child));
     // A watchdog kill or a signal death is a failed file, not a runner error.
     resolve(
@@ -438,6 +511,9 @@ async function runNodeTest(filePath: string, extraArgs: string[]): Promise<NodeT
         rawTailDir: KILLED_FILE_RAW_TAIL_DIR,
         startedAt,
       }).then(async (outcome) => {
+        if (reportRunnerTimings) {
+          writeTestTimingLine(`PDPP_TEST_CHILD_TIMING ${JSON.stringify({ file: filePath, firstTestEventMs: firstTestEventMs ?? null, totalMs: Date.now() - (childStartedAt as number), runId: testTimingRunId })}\n`);
+        }
         // The file's slot is released only when nothing it started is alive,
         // including after a runner signal, where only the SIGTERM went out.
         if (processGroupAlive(child)) {
@@ -493,7 +569,7 @@ if (shardIndex !== undefined || shardCount !== undefined) {
   if (shardIndex === undefined || shardCount === undefined || !shardReceiptPath || accountingAuthority) {
     throw new Error("sharded runs require index, count, receipt path, and no accounting authority");
   }
-  testFiles = selectTestShard(testFiles, Number(shardIndex), Number(shardCount));
+  testFiles = selectTestShard(testFiles, Number(shardIndex), Number(shardCount), readShardTimings(selectedProfile));
 } else if (shardReceiptPath !== undefined) {
   throw new Error("PDPP_TEST_SHARD_RECEIPT requires a test shard");
 }
@@ -504,9 +580,9 @@ const fileConcurrency = resolveFileConcurrency({
   requestedConcurrency,
   selectedFileCount: testFiles.length,
 });
-process.stdout.write(
-  `PDPP_TEST_FILE_WORKERS ${JSON.stringify({ availableCpus, workers: fileConcurrency, selectedFiles: testFiles.length })}\n`
-);
+const fileWorkersEvent: Record<string, unknown> = { availableCpus, workers: fileConcurrency, selectedFiles: testFiles.length };
+if (reportRunnerTimings) fileWorkersEvent.runId = testTimingRunId;
+writeTestTimingLine(`PDPP_TEST_FILE_WORKERS ${JSON.stringify(fileWorkersEvent)}\n`);
 
 const queue = [...testFiles];
 const results: NodeTestResult[] = [];
@@ -558,6 +634,7 @@ try {
     });
     postgresTestTemplateName = template.value.templateName;
     postgresTestTemplateIdentity = template.value.identityDigest;
+    postgresTestTemplateSchemaVersion = template.value.schemaVersion;
   }
 
   const worker = () =>
@@ -566,6 +643,10 @@ try {
       onResult: (result) => {
         results.push(result);
         process.stdout.write(result.output);
+        // Read by scripts/update-shard-timings.ts to keep the shard split balanced.
+        const fileTimingEvent: Record<string, unknown> = { file: result.filePath, ms: result.durationMs };
+        if (reportRunnerTimings) fileTimingEvent.runId = testTimingRunId;
+        writeTestTimingLine(`PDPP_TEST_FILE_TIMING ${JSON.stringify(fileTimingEvent)}\n`);
       },
       queue,
       runFile: (file) => runNodeTest(file, effectiveArgs),
