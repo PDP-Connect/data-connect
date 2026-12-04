@@ -123,6 +123,8 @@ export interface RunExecutorDeps {
   onInteraction: InteractionHandler;
   /** Test-only completion signal for the durable local-only phase event. */
   onLocalOnlyPhaseLatchedForTest?: () => void;
+  /** Test-only observer for the actual connector-child spawn event. */
+  onConnectorSpawnedForTest?: (pid: number) => void;
   onRunComplete: RunCompleteHandler;
   persistLastRunTime: (connectorId: string, connectorInstanceId: string, lastRunTimeMs: number) => void;
   recordAndNotify: (record: RunRecord) => RunRecord;
@@ -358,6 +360,7 @@ interface RunConnectorCall {
   // which narrows before use.
   onProgress: (msg?: unknown) => void;
   onStarted?: (run: { run_id?: string | null; scenario_id?: string | null; trace_id?: string | null }) => void;
+  onConnectorSpawnedForTest?: (pid: number) => void;
   ownerSubjectId: string;
   ownerToken: string;
   recoveryOnly?: boolean;
@@ -854,6 +857,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     markNeedsHuman,
     maxRunWallClockMs,
     onInteraction,
+    onConnectorSpawnedForTest,
     onRunComplete,
     persistLastRunTime,
     recordAndNotify,
@@ -1983,6 +1987,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       onStarted: (run) => {
         currentRunIdBox.value = typeof run?.run_id === "string" ? run.run_id : null;
       },
+      ...(onConnectorSpawnedForTest ? { onConnectorSpawnedForTest } : {}),
       ownerSubjectId,
       ownerToken,
       recoveryOnly,
