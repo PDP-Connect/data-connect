@@ -83,11 +83,11 @@ const HEAD_CRUMB_CLASS_RE = /rr-head__crumb/;
 const BLOCK_COMMENT_RE = /\/\*[\s\S]*?\*\//g;
 const LINE_COMMENT_RE = /^\s*\/\/.*$/gm;
 const PALETTE_IMPL_FILE_RE = /command-palette.*\.tsx$/;
-const CLEAN_SANDBOX_SEGMENT_LEAK_RE = /\/(sources|syncs|audit)(\b|\/|\?|#)/;
+const CLEAN_SANDBOX_SEGMENT_LEAK_RE = /\/(apps|sources|syncs|activity)(\b|\/|\?|#)/;
 const NAV_HREF_RE = (href: string) => new RegExp(`href:\\s*["']${href.replaceAll("/", "\\/")}["']`);
 
 const BANNED_VISIBLE_COMMAND_WORDS_RE = /\b(?:trace|grant|run|connector|manifest|cursor|projection)\b/i;
-const APPS_NAV_LINK_RE = /label:\s*["']Apps["'],\s*href:\s*["']\/grants["']/;
+const APPS_NAV_LINK_RE = /label:\s*["']Apps["'],\s*href:\s*["']\/apps["']/;
 const SHELL_JUMP_BUTTON_RE = /<span>Search or jump to…<\/span>/;
 const SHELL_JUMP_KEY_LABEL_RE = /<span className="rr-kbd">\{label\}<\/span>/;
 const SECTION_CHILDREN_RE = /item\.children && item\.section === section/;
@@ -102,8 +102,8 @@ const TODAY_MENU_HREFS = [
   "/syncs",
   "/schedules",
   "/connect",
-  "/grants",
-  "/audit",
+  "/apps",
+  "/activity",
   "/notifications",
   "/deployment",
   "/device-exporters",
@@ -284,10 +284,10 @@ test("every current shell address stays in the menu and the jump dialog", async 
 
 test("live command hrefs are clean top-level routes", () => {
   const live = listDashboardCommands({ basePath: "", mode: "live", segments: CONSOLE_SEGMENTS });
-  // Sources/Syncs/Audit resolve to their clean segments, not the legacy ones.
+  // Apps/Sources/Syncs/Activity resolve to their clean segments, not the legacy ones.
   assert.equal(live.find((c) => c.id === "nav-records")?.href, "/sources");
   assert.equal(live.find((c) => c.id === "nav-runs")?.href, "/syncs");
-  assert.equal(live.find((c) => c.id === "nav-traces")?.href, "/audit");
+  assert.equal(live.find((c) => c.id === "nav-traces")?.href, "/activity");
   assert.equal(live.find((c) => c.id === "nav-notifications")?.href, "/notifications");
   // Overview is the clean root.
   assert.equal(live.find((c) => c.id === "nav-overview")?.href, "/");
@@ -386,7 +386,7 @@ test("traces route is labeled Activity in the command palette to match the menu"
   const audit = all.find((c) => c.id === "nav-traces");
   assert.ok(audit, "nav-traces command must exist");
   assert.equal(audit.title, "Activity");
-  assert.equal(audit.href, "/audit");
+  assert.equal(audit.href, "/activity");
   assert.equal(
     all.some((c) => c.title === "Traces"),
     false,
@@ -436,8 +436,8 @@ test("Connect nav command is present in live mode", () => {
 //
 // These model the REAL sandbox caller (`apps/site/src/app/dashboard/components/
 // shell.tsx`), which passes `basePath: "/sandbox"` AND `segments:
-// LEGACY_SEGMENTS` so the sandbox keeps its legacy `records`/`runs`/`traces`
-// folder routes. Passing the legacy segments here (rather than relying on the
+// LEGACY_SEGMENTS` so the sandbox keeps its legacy `grants`/`records`/`runs`/
+// `traces` folder routes. Passing the legacy segments here (rather than relying on the
 // clean-console default) keeps the tests faithful to what the sandbox renders.
 const SANDBOX_OPTS = { basePath: "/sandbox", mode: "mock-owner", segments: LEGACY_SEGMENTS } as const;
 
@@ -450,7 +450,9 @@ test("quick-owner-token is absent in mock-owner mode", () => {
 test("sandbox commands keep the legacy folder segments, not the clean console ones", () => {
   const all = listDashboardCommands(SANDBOX_OPTS);
   // The sandbox's physical routes are still /sandbox/records, /sandbox/runs,
-  // /sandbox/traces — the clean Sources/Syncs/Audit segments must NOT leak here.
+  // /sandbox/traces, /sandbox/grants — the clean Apps/Sources/Syncs/Activity
+  // segments must NOT leak here.
+  assert.equal(all.find((c) => c.id === "nav-grants")?.href, "/sandbox/grants");
   assert.equal(all.find((c) => c.id === "nav-records")?.href, "/sandbox/records");
   assert.equal(all.find((c) => c.id === "nav-runs")?.href, "/sandbox/runs");
   assert.equal(all.find((c) => c.id === "nav-traces")?.href, "/sandbox/traces");

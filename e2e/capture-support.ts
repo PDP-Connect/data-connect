@@ -211,8 +211,8 @@ export async function resolveBaselineRoutes<T extends { path: string }>(
         .first()
         .getAttribute("href")) ?? undefined
   }
-  await page.goto(`${BASE_URL}/audit`, { waitUntil: "domcontentloaded" })
-  const traceLinks = page.locator('a[href^="/audit/"]')
+  await page.goto(`${BASE_URL}/activity`, { waitUntil: "domcontentloaded" })
+  const traceLinks = page.locator('a[href^="/activity/"]')
   const traceHref =
     (await traceLinks.count()) > 0
       ? ((await traceLinks.first().getAttribute("href")) ?? undefined)
@@ -236,7 +236,7 @@ export async function resolveBaselineRoutes<T extends { path: string }>(
     if (traceHref)
       path = path.replace(
         "baseline-missing-trace",
-        traceHref.slice("/audit/".length)
+        traceHref.slice("/activity/".length)
       )
     return { ...route, path }
   })

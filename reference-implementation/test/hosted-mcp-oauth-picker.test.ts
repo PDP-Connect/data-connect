@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { approvalDurationChoiceLabels, HOSTED_SINGLE_USE_TTL_MS } from "@pdpp/display";
+import { HOSTED_SINGLE_USE_TTL_MS } from "@pdpp/display";
 import "./helpers/configured-console-origin.ts";
 import { randomBytes } from "node:crypto";
 import test, { type TestContext } from "node:test";
@@ -133,7 +133,8 @@ async function approveReviewed(asUrl: string, client: RegisteredClient, spotify:
     redirect: "manual",
   });
   assert.equal(confirmed.status, 302);
-  return { grants: (await grantsFromCode(asUrl, client, verifier, confirmed.headers.get("location"))).map((grant) => grantShape(grant, approvedAt)), page };
+  const issued = await grantsFromCode(asUrl, client, verifier, confirmed.headers.get("location"));
+  return { expiresAt: issued[0]?.expires_at, grants: issued.map((grant) => grantShape(grant, approvedAt)), page };
 }
 
 async function testDurationChoices(t: TestContext, postgresUrl?: string) {
@@ -157,7 +158,18 @@ async function testDurationChoices(t: TestContext, postgresUrl?: string) {
         assert.deepEqual(reviewedAfter.grants, reviewedBefore.grants, "two-step: the same grant as the old two fields");
         assert.deepEqual(reviewedAfter.grants, after, "both paths issue the same grant");
         const text = reviewedAfter.page.replace(/<[^>]+>/g, " ");
-        assert.equal(text.includes(approvalDurationChoiceLabels["24h"]) || choice.id !== "24h", true, "the review states the 24-hour length");
+        if (choice.id === "24h") {
+          assert.ok(text.includes("For 24 hours."), "the no-script review states the duration before issuance");
+          assert.ok(typeof reviewedAfter.expiresAt === "string", "the 24-hour grant has a cutoff once issued");
+        } else if (choice.expiresInMs !== null) {
+          assert.ok(typeof reviewedAfter.expiresAt === "string", "the continuous grant has a stored cutoff");
+          const cutoff = new Intl.DateTimeFormat("en-GB", {
+            day: "numeric", hour: "2-digit", hourCycle: "h23", minute: "2-digit", month: "short", timeZone: "UTC", year: "numeric",
+          }).format(new Date(reviewedAfter.expiresAt));
+          assert.ok(text.includes(`Until ${cutoff} UTC.`), `the review states the stored cutoff ${cutoff} in UTC`);
+        } else {
+          assert.ok(text.includes("Until you remove it."), "the review states the open-ended grant");
+        }
       });
     }
 

@@ -3,8 +3,8 @@
 
 /**
  * Shared detail-with-timeline view used by:
- *   - /grants/[grantId] and /sandbox/grants/[grantId]
- *   - /audit/[traceId] and /sandbox/traces/[traceId]
+ *   - /apps/[grantId] and /sandbox/grants/[grantId]
+ *   - /activity/[traceId] and /sandbox/traces/[traceId]
  *
  * This is the structural body for "show one envelope, surface pivot
  * links to the related artifacts, embed the spine timeline, show the

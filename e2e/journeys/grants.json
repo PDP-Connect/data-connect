@@ -4,7 +4,7 @@
   "steps": [
     {
       "id": "grants-list",
-      "open": "/grants",
+      "open": "/apps",
       "readyText": "Apps",
       "desktopReadyHeading": "Apps",
       "phoneReadyHeading": "Apps",
