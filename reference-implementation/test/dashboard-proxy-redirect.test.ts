@@ -276,7 +276,7 @@ async function stopChildProcess(child: ChildProcessByStdio<null, Readable, Reada
   }
 
   return new Promise<boolean>((resolve) => {
-    let killTimer: NodeJS.Timeout | undefined;
+    const killTimer: NodeJS.Timeout | undefined = setTimeout(() => child.kill("SIGKILL"), 3000);
     const exitTimer = setTimeout(() => finish(false), 6000);
     const finish = (observed: boolean) => {
       if (killTimer) clearTimeout(killTimer);
@@ -284,7 +284,6 @@ async function stopChildProcess(child: ChildProcessByStdio<null, Readable, Reada
       resolve(observed);
     };
     child.once("exit", () => finish(true));
-    killTimer = setTimeout(() => child.kill("SIGKILL"), 3000);
     child.kill("SIGTERM");
   });
 }

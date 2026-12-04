@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict"
 import { EventEmitter } from "node:events"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 import test from "node:test"
 import { observeChild, smokeEnv, stopSmokeChild, waitForHealth } from "./reference-stack-smoke.mjs"
+import { resolveNodeBinary } from "./resolve-node-binary.mjs"
 
 function child(props = {}) {
   return Object.assign(new EventEmitter(), { exitCode: null, signalCode: null }, props)
@@ -20,6 +21,16 @@ test("smoke owns SQLite, loopback and the launcher lifeline", () => {
   assert.equal(Object.hasOwn(env, "PDPP_DATABASE_URL"), false)
   assert.equal(Object.hasOwn(env, "DATABASE_URL"), false)
   assert.equal(ambient.DATABASE_URL, "bogus")
+})
+
+test("relative sidecars resolve from the caller before the staged child cwd", () => {
+  const relativeSidecar = "src-tauri/binaries/pdpp-node-test"
+  const callerCwd = process.cwd()
+  const stagedChildCwd = join(callerCwd, "src-tauri/target/release/reference-stack")
+  const absoluteSidecar = resolveNodeBinary(relativeSidecar)
+
+  assert.equal(absoluteSidecar, resolve(callerCwd, relativeSidecar))
+  assert.notEqual(absoluteSidecar, resolve(stagedChildCwd, relativeSidecar))
 })
 
 test("already-exited and failed-spawn children never start a health request", async () => {

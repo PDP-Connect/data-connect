@@ -138,7 +138,7 @@ function filesRunByInstallerBuild() {
   const workflow = load(readReleaseWorkflow()) as ReleaseWorkflow
   const pending = commandsRunByInstallerBuild(workflow).flatMap(
     ({ dir, text }) =>
-      [...text.matchAll(/\b(?:node|bash)\s+(scripts\/[\w./-]+)/g)].map(match =>
+      [...text.matchAll(/\b(?:node|bash)\s+(?:--test\s+)?(scripts\/[\w./-]+)/g)].map(match =>
         join(dir, match[1])
       )
   )
@@ -457,6 +457,8 @@ describe("release workflow", () => {
     expect(files).toContain("scripts/reference-stack-smoke.mjs")
     expect(files).toContain("scripts/reference-stack-smoke.test.mjs")
     expect(files).toContain("scripts/console-stack-smoke.mjs")
+    expect(files).toContain("scripts/console-stack-smoke.test.mjs")
+    expect(files).toContain("scripts/resolve-node-binary.mjs")
     expect(files).toContain("scripts/is-main-module.js")
     expect(files).toContain(
       "personal-server/scripts/verify-artifact-relocatable.js"
@@ -599,13 +601,16 @@ describe("release workflow", () => {
       workflow,
       "Smoke staged reference and Console stacks"
     )
+    const stageRoots = readWorkflowStep(workflow, "Stage reference-stack roots")
     const stackSmokeTests = readWorkflowStep(
       workflow,
-      "Test staged reference smoke helpers"
+      "Test staged stack smoke helpers"
     )
     expect(workflow.indexOf("Stage reference-stack roots")).toBeLessThan(
       workflow.indexOf("Smoke staged reference and Console stacks")
     )
+    expect(stageRoots).toContain("node scripts/ensure-reference-stack.js \\")
+    expect(stageRoots).toContain("node scripts/ensure-console-stack.js --profile release")
     expect(workflow.indexOf("Smoke staged reference and Console stacks")).toBeLessThan(
       workflow.indexOf("Verify staged reference implementation")
     )
@@ -615,8 +620,12 @@ describe("release workflow", () => {
     expect(stackSmoke).toContain(
       `node scripts/console-stack-smoke.mjs --profile release --node-binary "$node_binary"`
     )
+    expect(stackSmoke).toContain(
+      `node_binary="\${GITHUB_WORKSPACE}/src-tauri/binaries/pdpp-node-${{ matrix.target }}"`
+    )
     expect(stackSmoke).toContain(`node_binary="\${node_binary}.exe"`)
-    expect(stackSmokeTests).toContain("node scripts/reference-stack-smoke.test.mjs")
+    expect(stackSmokeTests).toContain("node --test scripts/reference-stack-smoke.test.mjs")
+    expect(stackSmokeTests).toContain("node --test scripts/console-stack-smoke.test.mjs")
     expect(
       readFileSync(resolve(process.cwd(), "scripts/console-stack-smoke.mjs"), "utf8")
     ).toContain(`argument === "--node-binary"`)

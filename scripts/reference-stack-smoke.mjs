@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url"
 import { spawn } from "node:child_process"
 import { parseArgs as parseVerifyArgs } from "./verify-reference-stack.mjs"
 import { verifyReferenceStackRoot } from "./ensure-reference-stack.js"
+import { resolveNodeBinary } from "./resolve-node-binary.mjs"
 
 function freePort() {
   return new Promise((resolvePort, reject) => {
@@ -152,7 +153,7 @@ async function runSmoke(root) {
   const rsPort = await freePort()
   // If shutdown fails, keep this directory outside the verified desktop artifact.
   const dataDir = mkdtempSync(join(tmpdir(), "pdpp-reference-smoke-"))
-  const nodeBinary = process.env.PDPP_NODE_BINARY || process.execPath
+  const nodeBinary = resolveNodeBinary(process.env.PDPP_NODE_BINARY || process.execPath)
   let child
   try {
     child = spawn(nodeBinary, ["launch.mjs"], {

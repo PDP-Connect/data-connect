@@ -124,14 +124,15 @@ describe("clean-install acceptance", () => {
 
   it("keeps polling when the console port file is missing or incomplete", () => {
     const portFile = path.join(dir, CONSOLE_PORT_FILE)
+    const validPort = 43210
     rmSync(portFile, { force: true })
     expect(readConsolePort(dir)).toBeNull()
     for (const content of ["{\"port\":", "null", "{}", "{\"port\":0}"]) {
       writeFileSync(portFile, content)
       expect(readConsolePort(dir)).toBeNull()
     }
-    writeFileSync(portFile, JSON.stringify({ port: server.address().port }))
-    expect(readConsolePort(dir)).toBe(server.address().port)
+    writeFileSync(portFile, JSON.stringify({ port: validPort }))
+    expect(readConsolePort(dir)).toBe(validPort)
   })
 
   it("keeps unrelated port metadata I/O errors", () => {

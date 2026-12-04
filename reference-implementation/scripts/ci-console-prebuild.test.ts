@@ -327,3 +327,34 @@ test("PostgreSQL shard 0 publishes the retained console build and the parallel p
   const defaultWorkflow = await readFile(WORKFLOW_PATH, "utf8");
   assert.doesNotMatch(defaultWorkflow, /reference-console-next-/);
 });
+
+test("PostgreSQL lane runs on isolated custom Console proof inputs for a main-bound PR", async () => {
+  const workflow = await readFile(POSTGRES_WORKFLOW_PATH, "utf8");
+  const gate = workflowJob(workflow, "gate");
+  const decide = workflowStep(gate, "Decide");
+  const changeFilter = decide.match(/grep -qE '([^']+)'/)?.[1];
+  assert.ok(changeFilter, "the lane decision must keep its changed-file filter in the Decide step");
+
+  const mainBoundPullRequestRunsLane = new RegExp(changeFilter);
+  const isolatedChanges = [
+    "scripts/console-custom-distdir-proof.mjs",
+    "scripts/test-scratch/console-build-output.mjs",
+    "scripts/reachability/disk-floor.mjs",
+    "e2e/harness.mjs",
+    "e2e/harness-safety.mjs",
+    "apps/console/next.config.mjs",
+    "apps/console/package.json",
+    "package-lock.json",
+  ];
+  for (const changedPath of isolatedChanges) {
+    assert.equal(
+      mainBoundPullRequestRunsLane.test(changedPath),
+      true,
+      `a main-bound PR changing only ${changedPath} must run the PostgreSQL proof lane`
+    );
+  }
+
+  const shard = workflowJob(workflow, "test-postgres-shard");
+  assert.match(workflowStep(shard, "Upload shard accounting receipt"), /overwrite: true/);
+  assert.match(workflowStep(shard, "Upload the slice's PostgreSQL case count"), /overwrite: true/);
+});

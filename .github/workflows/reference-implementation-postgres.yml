@@ -65,7 +65,7 @@ jobs:
             run=true
           else
             changes="$(git diff --name-only HEAD^1 HEAD)"
-            if grep -qE '^(\.github/(workflows/reference-implementation-postgres\.yml|actions/(reference-dependencies|pgvector-cache)/action\.yml)|reference-implementation/scripts/(test-(postgres-private|sandboxed)\.sh|run-tests(-discovery|-shard)?\.ts|verify-test-shards(\.test)?\.ts|shard-timings/postgres\.json|test-accounting/)|scripts/test-sandbox/|scripts/ci/postgres-skip-gate)' <<<"$changes"; then
+            if grep -qE '^(\.github/(workflows/reference-implementation-postgres\.yml|actions/(reference-dependencies|pgvector-cache)/action\.yml)|reference-implementation/scripts/(test-(postgres-private|sandboxed)\.sh|run-tests(-discovery|-shard)?\.ts|verify-test-shards(\.test)?\.ts|shard-timings/postgres\.json|test-accounting/)|scripts/(test-sandbox/|console-custom-distdir-proof\.mjs|test-scratch/console-build-output\.mjs|reachability/disk-floor\.mjs)|e2e/harness(-safety)?\.mjs|apps/console/(next\.config\.mjs|package\.json)|package-lock\.json|scripts/ci/postgres-skip-gate)' <<<"$changes"; then
               run=true
             fi
           fi
@@ -171,6 +171,7 @@ jobs:
         with:
           name: postgres-test-shard-${{ matrix.shard }}
           path: ${{ runner.temp }}/postgres-test-shard-${{ matrix.shard }}.json
+          overwrite: true
           if-no-files-found: error
           retention-days: 1
 
@@ -192,6 +193,7 @@ jobs:
         with:
           name: postgres-count-${{ matrix.shard }}
           path: ${{ runner.temp }}/postgres-count-${{ matrix.shard }}.txt
+          overwrite: true
           if-no-files-found: warn
           retention-days: 1
 
