@@ -7,7 +7,6 @@ import test, { mock } from "node:test";
 import { JSDOM } from "jsdom";
 import * as React from "react";
 import { act, createElement } from "react";
-import { createRoot } from "react-dom/client";
 import type { requestReachability } from "./reachability-client.ts";
 import { publicError } from "./reachability-errors.ts";
 
@@ -100,7 +99,9 @@ async function withScreen<T>(
   props: Record<string, unknown> = {}
 ): Promise<T> {
   const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost" });
-  Object.assign(globalThis, { React, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true, Element: dom.window.Element, HTMLElement: dom.window.HTMLElement, HTMLButtonElement: dom.window.HTMLButtonElement });
+  Object.assign(globalThis, { React, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true, Element: dom.window.Element, HTMLElement: dom.window.HTMLElement, HTMLButtonElement: dom.window.HTMLButtonElement, HTMLInputElement: dom.window.HTMLInputElement });
+  // Loaded after the window exists: React DOM reads `window` when it loads, and without one it never listens for typing.
+  const { createRoot } = await import("react-dom/client");
   const { RemoteAccessSetting } = await import("./remote-access-setting.tsx");
   const container = dom.window.document.querySelector("#root")!;
   const root = createRoot(container);
@@ -270,6 +271,63 @@ test("turning on waits for a platform the host confirmed: missing, unknown, malf
     assert.match(text(), /Checking this computer/);
     assert.equal(calls.filter((call) => call.url === "/drafts").length, 0, "nothing is prepared before the host says what it runs on");
     assert.ok(![...container.querySelectorAll("button")].some((node) => /Turn on remote access|^Allow$/.test(node.textContent ?? "")));
+  });
+});
+
+function typeInto(input: HTMLInputElement, value: string) {
+  const view = input.ownerDocument.defaultView!;
+  Object.getOwnPropertyDescriptor(view.HTMLInputElement.prototype, "value")!.set!.call(input, value);
+  input.dispatchEvent(new view.Event("input", { bubbles: true }));
+}
+
+test("Check and turn on never carries over: a check that failed leaves the next ready review waiting for a click", async () => {
+  let drafts = 0;
+  const handler = host({
+    "/drafts": () => {
+      drafts += 1;
+      if (drafts === 1) return ok(draftWith([effectful], [originInput]));
+      return drafts === 2 ? fail("provider_unavailable") : ok(draftWith([]));
+    },
+    "/drafts/d-1/actions/act-1": ok(draftWith([]).configuration),
+    "/operations": ok({ operationId: "op-1" }),
+  });
+  await withScreen(handler, async ({ container, calls, settle, text }) => {
+    const form = container.querySelector("[aria-label='Your own address']")!;
+    await act(async () => typeInto(form.querySelector("input")!, "https://example.test"));
+    const check = [...container.querySelectorAll("button")].find((node) => node.textContent === "Check and turn on")!;
+    await act(async () => check.click());
+    await settle();
+    assert.equal(drafts, 2, "the check ran and its preparation failed");
+    const retry = [...container.querySelectorAll("button")].find((node) => node.textContent === "Try again")!;
+    await act(async () => retry.click());
+    await settle();
+    assert.equal(drafts, 3, "the next preparation is ready");
+    assert.match(text(), /Turn on remote access/);
+    assert.equal(calls.filter((call) => call.url === "/operations").length, 0, "nothing turned on without a click");
+  });
+});
+
+test("a folder the fix reports as still fixable ends in a failure the person can retry, not in a wait with no end", async () => {
+  const still = ok({ paths: [{ path: "/data/parent", fixable: true }] });
+  const handler = host({ "/drafts": fail("unsafe_state_path"), "/state-paths": still, "/state-paths/fix": still });
+  await withScreen(handler, async ({ container, calls, settle, text }) => {
+    assert.doesNotMatch(text(), /Repairing folder permissions/);
+    assert.match(text(), /Couldn't change the permissions\./);
+    const retry = [...container.querySelectorAll("button")].find((node) => node.textContent === "Try again")!;
+    assert.ok(retry, "the person can try again");
+    const fixes = () => calls.filter((call) => call.url === "/state-paths/fix").length;
+    assert.equal(fixes(), 1);
+    await act(async () => retry.click());
+    await settle();
+    assert.equal(fixes(), 2, "Try again repairs again");
+  });
+});
+
+test("Choose another way is not shown when no other way can be chosen", async () => {
+  await withScreen(host({ "/drafts": ok(draftWith([effectful])) }), async ({ container }) => {
+    const labels = [...container.querySelectorAll("button")].map((node) => node.textContent);
+    assert.ok(labels.includes("Allow"), labels.join(" | "));
+    assert.ok(!labels.includes("Choose another way"), "a button that leads nowhere is not shown");
   });
 });
 

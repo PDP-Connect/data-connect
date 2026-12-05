@@ -177,7 +177,8 @@ export function AllowCard({
   busy: boolean;
   /** May return a promise; the card ignores a second click until it settles. */
   onAllow: (action: Action, input: { value?: string; secret?: string }) => void;
-  onOther: () => void;
+  /** Absent when no other way can be chosen: the button is then not shown. */
+  onOther?: () => void;
 }) {
   const [value, setValue] = useState("");
   // A second click can arrive before `busy` renders; the ref closes that gap.
@@ -233,9 +234,11 @@ export function AllowCard({
         >
           Allow
         </Button>
-        <Button tone="outlined" disabled={busy} onClick={onOther} type="button">
-          Choose another way
-        </Button>
+        {onOther ? (
+          <Button tone="outlined" disabled={busy} onClick={onOther} type="button">
+            Choose another way
+          </Button>
+        ) : null}
       </div>
     </section>
   );

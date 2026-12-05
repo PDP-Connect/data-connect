@@ -755,6 +755,7 @@ export function RemoteAccessSetting({
       end();
       selection.current += 1;
       refreshing.current = null;
+      turnOnAfterCheck.current = null;
       setPrep({ status: "idle" });
       setPrepError(toDisplayError(new ReachabilityFailure(publicError("prepare_timed_out")), "action", wayLabel, "prepare"));
     }, prepareDeadlineMs);
@@ -818,6 +819,8 @@ export function RemoteAccessSetting({
         if (!isCurrent()) return;
         clearTimeout(deadline);
         refreshing.current = null;
+        // "Check and turn on" turns on only from the ready result of its own check, never from a later one.
+        if (result.kind !== "ready") turnOnAfterCheck.current = null;
         if (result.kind === "ready") {
           const before = shownReview.current;
           if (before && before.candidate.consentFactsDigest !== result.review.candidate.consentFactsDigest) {
@@ -832,6 +835,7 @@ export function RemoteAccessSetting({
         if (!isCurrent()) return;
         clearTimeout(deadline);
         refreshing.current = null;
+        turnOnAfterCheck.current = null;
         setPrep({ status: "idle" });
         if (failure instanceof PreparationStopped) return;
         setPrepError(toDisplayError(failure, "action", wayLabel, "prepare"));
@@ -984,6 +988,8 @@ export function RemoteAccessSetting({
     // The radios are disabled while a change is in flight; this is the same rule at the handler.
     if (mutationBlocked) return;
     selection.current += 1;
+    // "Check and turn on" belongs to the way it was pressed on.
+    turnOnAfterCheck.current = null;
     setConfirmTurnOn(null);
     setPinned(providerId);
     setChanged(null);
@@ -992,11 +998,13 @@ export function RemoteAccessSetting({
     setPrepRun((n) => n + 1);
   }
   // "Try another way" selects the next listed way this computer can run, so a way is never left selected with nothing under it.
-  function chooseAnotherWay() {
-    if (!inventory) return;
+  const anotherWay = (() => {
+    if (!inventory) return undefined;
     const { featured, more } = wayList(inventory, capabilities, { blocks, home, assistantReach });
-    const next = [...featured, ...more].find((row) => row.usable && row.providerId !== wayId);
-    if (next) pickWay(next.providerId);
+    return [...featured, ...more].find((row) => row.usable && row.providerId !== wayId);
+  })();
+  function chooseAnotherWay() {
+    if (anotherWay) pickWay(anotherWay.providerId);
   }
   async function stopOperation(current: Operation) {
     setCancel("stopping");
@@ -1255,10 +1263,14 @@ export function RemoteAccessSetting({
     onTryAgain: refresh,
     onRefresh: refresh,
     ...(restart && canRestartDesktop(restart) ? { onRestart: () => restartDataConnect(restart.launchId) } : {}),
-    onTryAnotherWay: () => {
-      setError(null);
-      chooseAnotherWay();
-    },
+    ...(anotherWay
+      ? {
+          onTryAnotherWay: () => {
+            setError(null);
+            chooseAnotherWay();
+          },
+        }
+      : {}),
   };
   const desktopControlsAbsent = !host.known && host.reason === "host-supervisor-unavailable";
   const hostReasonShown = !host.known && host.reason !== "loading" && !desktopControlsAbsent;
@@ -1436,7 +1448,7 @@ export function RemoteAccessSetting({
                   busy={mutationBlocked}
                   draft={done.draft}
                   onAllow={(action, input) => allow(done.draft, action, input)}
-                  onOther={chooseAnotherWay}
+                  {...(anotherWay ? { onOther: chooseAnotherWay } : {})}
                 />
               ) : null}
               {done?.kind === "sign-in" && !reservations.some((item) => item.providerId === wayId) ? (
