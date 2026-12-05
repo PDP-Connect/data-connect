@@ -50,7 +50,24 @@ test("a peek that cannot be read leaves the loaded trace list in place", async (
     const html = await render({ peek: "trace_1" });
     assert.doesNotMatch(html, /UNREACHABLE-MARKER/);
     assert.match(html, /Nothing has happened yet/);
+    // The failed peek is said, not silently dropped; both links keep the page's other filters.
+    assert.match(html, /That activity couldn’t be read/);
   }
+});
+
+test("a peek that is not found says so too, with a way to retry and a way to close it", async () => {
+  listFailure = null;
+  peekFailure = null; // the double returns null: the activity is not there
+  const html = await render({ peek: "trace_1", status: "succeeded" });
+  assert.match(html, /That activity couldn’t be read/);
+  assert.match(html, /href="\/activity\/technical\?peek=trace_1&amp;status=succeeded"[^>]*>Try again/);
+  assert.match(html, /href="\/activity\/technical\?status=succeeded"[^>]*>close it/);
+});
+
+test("no peek asked, no failure line", async () => {
+  listFailure = null;
+  peekFailure = null;
+  assert.doesNotMatch(await render({}), /couldn’t be read/);
 });
 
 test("an unreachable list still shows the unreachable page", async () => {
