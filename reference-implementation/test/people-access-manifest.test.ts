@@ -65,14 +65,14 @@ const RED_BUDGET = { conflict: 0, known_red: 0, needs_decision: 0 };
  * with a reviewer's change to both numbers.
  */
 const SETTLED_BUDGET = {
-	cannot_drive: 145,
-	green_guard: 174,
-	not_applicable: 99,
-	refused: 181,
+	cannot_drive: 131,
+	green_guard: 180,
+	not_applicable: 103,
+	refused: 185,
 };
 
 /** How many entries each class holds. A route cannot change class without a reviewer changing this. */
-const CLASS_BUDGET = { admin: 83, person: 445, public: 71 };
+const CLASS_BUDGET = { admin: 83, person: 441, public: 75 };
 
 /**
  * Entries the generic replay could not send a request to, by reason code. The
@@ -82,7 +82,6 @@ const CLASS_BUDGET = { admin: 83, person: 445, public: 71 };
 const CANNOT_DRIVE_BUDGET: Record<string, number> = {
  "capability_token": 24,
  "console_session_forward": 71,
- "control_sees_no_seed": 7,
  "needs_app_managed_password": 2,
  "needs_credential_key": 1,
  "needs_csrf_form_token": 1,
@@ -90,8 +89,7 @@ const CANNOT_DRIVE_BUDGET: Record<string, number> = {
  "needs_installed_connector": 1,
  "needs_live_interaction": 10,
  "needs_mcp_session": 2,
- "needs_other_connector_kind": 7,
- "needs_read_audit_events": 2,
+ "needs_other_connector_kind": 2,
  "needs_unclaimed_install": 2,
  "protocol_credential": 10,
  "webhook_signature": 1
@@ -103,7 +101,7 @@ const CANNOT_DRIVE_BUDGET: Record<string, number> = {
  * this number; a new route cannot start as pending without a reviewer raising it.
  */
 
-const READ_AUTHORITY_BUDGET = { function: 158, "pending:S2": 159, "pending:S3": 4 };
+const READ_AUTHORITY_BUDGET = { function: 158, "pending:S2": 155, "pending:S3": 4 };
 
 
 let world: PeopleWorld;

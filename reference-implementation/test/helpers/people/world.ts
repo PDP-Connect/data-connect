@@ -33,6 +33,7 @@ import {
 	issueOwnerToken,
 	parsePendingConsentRequestUri,
 	registerConnector,
+	seedPreRegisteredClients,
 } from "../../../server/auth.ts";
 import { COLLECTOR_PROTOCOL_VERSION } from "../../../server/collector-protocol.ts";
 import { canonicalConnectorKey } from "../../../server/connector-key.ts";
@@ -52,7 +53,7 @@ import {
 	createOwnerPasswordVerifierStore,
 	setOwnerPassword,
 } from "../../../server/stores/owner-password-verifier-store.ts";
-import { createPeopleStore } from "../../../server/stores/people-store.ts";
+import { createPeopleStore, sqlAll } from "../../../server/stores/people-store.ts";
 import type { WebPushSubscriptionStore } from "../../../server/web-push-notifications.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "../../fixtures/demo-clients.ts";
 import { closeTestServer, type TestServer } from "../close-test-server.ts";
@@ -81,6 +82,17 @@ export interface Person {
 		readonly grantId: string;
 	};
 	readonly blobId: string;
+	/** A connection of a connector that takes manual uploads, so the upload routes get past their setup check. */
+	readonly upload: { readonly connectionId: string; readonly connectorId: string };
+	/**
+	 * Names only this person's audit trail holds: the ids of the events about the app's grant, and when its read
+	 * was served. App history and last-read carry no other string that is the person's alone.
+	 */
+	readonly appAudit: {
+		readonly eventIds: readonly string[];
+		readonly readAts: readonly string[];
+		readonly traceIds: readonly string[];
+	};
 	readonly collector: {
 		readonly connectorInstanceId: string;
 		readonly deviceId: string;
@@ -160,6 +172,21 @@ export function gmailManifest(): {
 	} & Record<string, unknown>;
 }
 
+/** A shipped connector that takes manual uploads (WhatsApp chat exports). */
+export function uploadManifest(): {
+	connector_id: string;
+	source: { id: string };
+} & Record<string, unknown> {
+	const entry = readShippedManifests().find(
+		(candidate) => candidate.file === "whatsapp.json",
+	);
+	assert.ok(entry, "shipped whatsapp manifest");
+	return entry.manifest as {
+		connector_id: string;
+		source: { id: string };
+	} & Record<string, unknown>;
+}
+
 /** Sign in through the real route; the cookie is whatever the server issued. */
 export async function signInAs(
 	asUrl: string,
@@ -202,9 +229,11 @@ async function connectionFor(
 	subject: string,
 	connectorId: string,
 	label: string,
+	idPrefix = "cin_people",
+	importDir?: string,
 ): Promise<string> {
 	const connectorKey = canonicalConnectorKey(connectorId) ?? connectorId;
-	const connectionId = `cin_people_${label}`;
+	const connectionId = `${idPrefix}_${label}`;
 	const now = new Date().toISOString();
 	await createRequestConnectorInstanceStore().upsert({
 		connectorId: connectorKey,
@@ -212,9 +241,11 @@ async function connectionFor(
 		createdAt: now,
 		displayName: `${label} mailbox`,
 		ownerSubjectId: subject,
-		sourceBinding: { kind: "test_account", label: `${label}@example.invalid` },
-		sourceBindingKey: `${label}@example.invalid`,
-		sourceKind: "account",
+		sourceBinding: importDir
+			? { import_dir: importDir, kind: "manual_import" }
+			: { kind: "test_account", label: `${label}@example.invalid` },
+		sourceBindingKey: importDir ? `import:${label}` : `${label}@example.invalid`,
+		sourceKind: importDir ? "manual" : "account",
 		status: "active",
 		updatedAt: now,
 	});
@@ -270,6 +301,13 @@ async function seedPerson(
 		subject,
 		manifest.connector_id,
 		label,
+	);
+	const uploadConnectionId = await connectionFor(
+		subject,
+		uploadManifest().connector_id,
+		label,
+		"cin_people_upload",
+		join(process.env.PDPP_DATA_DIR ?? tmpdir(), "imports", label),
 	);
 	const recordKey = `msg_${label}_1`;
 	await ingest(world.rsUrl, ownerToken, connectorId, connectionId, "messages", [
@@ -327,6 +365,14 @@ async function seedPerson(
 		],
 	);
 
+	// Each person's app has its own client id, so the app lists name which person's app a read belongs to.
+	await seedPreRegisteredClients([
+		{
+			client_id: `longview-${label}`,
+			metadata: { client_name: `Longview of ${id}`, token_endpoint_auth_method: "none" },
+		},
+	]);
+
 	// An approved app with a grant and a token, and a second request left pending.
 	const grantRequest = (purpose: string) => ({
 		authorization_details: [
@@ -345,7 +391,7 @@ async function seedPerson(
 				type: "https://pdpp.dev/data-access",
 			},
 		],
-		client_id: "longview",
+		client_id: `longview-${label}`,
 	});
 	const approvedInit = await initiateGrant(
 		grantRequest(`approved app of ${label}`),
@@ -426,7 +472,7 @@ async function seedPerson(
 	await webhooks.insertSubscription({
 		authority_kind: "client_grant",
 		callback_url: `http://localhost:9/hook/${label}`,
-		client_id: "longview",
+		client_id: `longview-${label}`,
 		created_at: now,
 		disabled_at: null,
 		disabled_reason: null,
@@ -512,14 +558,38 @@ async function seedPerson(
 	await emitSpineEvent(runEvent(finished, "run.started", "started"));
 	await emitSpineEvent(runEvent(finished, "run.completed", "succeeded"));
 
+	// The app reads one record with its grant, so the read audit trail (what app history and last-read are built
+	// from) holds a read that names this person's connection.
+	const appRead = await call(
+		`${world.rsUrl}/v1/streams/messages/records?connection_id=${encodeURIComponent(connectionId)}&limit=1`,
+		{ headers: { Authorization: `Bearer ${approved.token}` } },
+	);
+	assert.equal(appRead.status, 200, `app read: ${JSON.stringify(appRead.body)}`);
+	const grantId = field(approved.grant, "grant_id");
+	const grantEvents = await sqlAll<{ event_id: string; event_type: string; occurred_at: string; trace_id: string }>(
+		"SELECT event_id, event_type, occurred_at, trace_id FROM spine_events WHERE grant_id = ?",
+		[grantId],
+	);
+	const read = grantEvents.find((event) => event.event_type === "disclosure.served");
+	assert.ok(read, "the app's read wrote a disclosure.served event");
+
 	return {
 		admin: id === "A",
 		app: {
 			accessToken: approved.token,
-			clientId: "longview",
+			clientId: `longview-${label}`,
 			grantId: field(approved.grant, "grant_id"),
 		},
+		appAudit: {
+			eventIds: grantEvents.map((event) => event.event_id),
+			readAts: grantEvents.map((event) => event.occurred_at),
+			traceIds: [...new Set(grantEvents.map((event) => event.trace_id))],
+		},
 		blobId,
+		upload: {
+			connectionId: uploadConnectionId,
+			connectorId: canonicalConnectorKey(uploadManifest().connector_id) ?? uploadManifest().connector_id,
+		},
 		collector: {
 			connectorInstanceId: field(enrolled.body, "connector_instance_id"),
 			deviceId,
@@ -741,6 +811,7 @@ export async function startPeopleWorld(
 		);
 		const manifest = gmailManifest();
 		await registerConnector(manifest);
+		await registerConnector(uploadManifest());
 		const urls = { asUrl, rsUrl };
 		if (options.soloOwner) {
 			const sessionA = await signInAs(asUrl, "", OWNER_PASSWORD);

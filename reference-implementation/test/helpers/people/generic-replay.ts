@@ -163,7 +163,7 @@ const SESSION_ENDING =
 const COLLECTOR_CREDENTIAL_ROUTE =
 	/^\/_ref\/device-exporters\/:deviceId\/(heartbeat|ingest-batches|self-revoke|source-instances\/)/;
 
-/** Routes that answer with counts. A and B hold different amounts, so equal answers mean one scope. */
+/** Routes that answer with counts, or with the caller's own settings. A and B hold different amounts, so equal answers mean one scope. */
 export const COUNT_ORACLE = new Set([
 	"AS GET /_ref/dataset/summary",
 	"AS GET /_ref/dataset/summary/streams",
@@ -171,6 +171,9 @@ export const COUNT_ORACLE = new Set([
 	"AS GET /_ref/dataset/size",
 	"AS GET /_ref/grant-packages/count",
 	"AS GET /_ref/explore/records/buckets",
+	"AS GET /owner/password",
+	"RS GET /v1/connectors",
+	"RS GET /v1/owner/live/revisions",
 ]);
 
 const REFUSAL = new Set([401, 403, 404]);
@@ -181,8 +184,13 @@ function personNeedles(p: Person, extra: readonly string[] = []): string[] {
 	const label = p.id.toLowerCase();
 	return [
 		p.app.grantId,
+		p.app.clientId,
+		...p.appAudit.eventIds,
+		...p.appAudit.traceIds,
+		...p.appAudit.readAts,
 		p.blobId,
 		p.collector.connectorInstanceId,
+		p.upload.connectionId,
 		p.collector.deviceId,
 		p.collector.sourceInstanceId,
 		p.connectionId,
@@ -457,10 +465,11 @@ async function seedPerson(
 	const packageResult = (await makePackage(`package of ${Label}`)) as { package_id?: string };
 	ids.packageId = packageResult.package_id ?? "no-package";
 	ids.artifactId = `mua_people_${Label}`;
+	ids.uploadConnectionId = P.upload.connectionId;
 	await createRequestManualUploadArtifactStore().insert({
 		artifactId: ids.artifactId,
-		connectorId: P.connectorId,
-		connectorInstanceId: P.connectionId,
+		connectorId: P.upload.connectorId,
+		connectorInstanceId: P.upload.connectionId,
 		fileName: `private file of ${Label}`,
 		ownerSubjectId: P.subject,
 		stagingPath: `/nonexistent/people-${Label}`,
@@ -567,6 +576,8 @@ function build(
 		string,
 	];
 	const path = template.replace(/:([A-Za-z_]+)/g, (_, name: string) => {
+		if (name === "connectorId" && /\/manual-upload-/.test(template))
+			return encodeURIComponent(A.upload.connectorId);
 		if (name === "publicId")
 			return template.includes("/bearers/") ? t.bearerId : t.sessionId;
 		if (name === "subscription_id" && listener === "RS")
@@ -618,6 +629,11 @@ function build(
 		/device-exporters\/(:deviceId|enroll)/.test(template)
 			? { "X-PDPP-Collector-Protocol": A.collector.protocolVersion }
 			: {};
+	const uploadRoute = /^\/_ref\/connectors\/:connectorId\/manual-upload-(draft-connection|staged-artifact|validation-preview)$/;
+	if (uploadRoute.test(template)) {
+		headers["Content-Type"] = "application/vnd.pdpp.manual-upload";
+		query = `file_name=chat.txt&connection_id=${A.upload.connectionId}`;
+	}
 	const bodiless = method === "GET" || method === "DELETE" || method === "OPTIONS";
 	let body: Record<string, unknown> | string | undefined = bodiless ? undefined : {};
 	if (method === "PATCH" && template === "/v1/event-subscriptions/:subscription_id")
@@ -668,6 +684,10 @@ function build(
 		body = { basis: "provider_confirmed", reason: "provider_retention_policy" };
 	if (/\/state$/.test(template) && method === "PUT")
 		body = { state: { cursor: "b" } };
+	if (uploadRoute.test(template))
+		body = "12/31/23, 10:00 PM - Ada: hello\n12/31/23, 10:01 PM - Bea: hi there\n";
+	if (template === "/_ref/connectors/:connectorId/manual-upload-set")
+		body = { artifact_ids: [t.ids.artifactId as string] };
 	if (template === "/consent/review" || template === "/consent/approve" || template === "/consent/deny")
 		body = { request_uri: A.pendingConsent.requestUri };
 	if (template === "/device/approve" || template === "/device/deny")
@@ -762,6 +782,7 @@ const A_SPECIFIC = new Set([
 	"tokenIdPublic",
 	"traceId",
 	"registeredClientId",
+	"uploadConnectionId",
 ]);
 
 const VOLATILE = /(_at$|last|seen|expires|now|updated|elapsed|age_|next_|duration)/i;
@@ -868,14 +889,15 @@ export async function driveRoutes(
 			clearTimeout(guard);
 			if (/\/owner\/password\/change/.test(key) && ok(response.status))
 				callerB.password = NEW_B_PASSWORD;
-			// The same request with every id of A's replaced by one that names nothing.
+			const bodyText = request.body === undefined ? "" : JSON.stringify(request.body);
+			// The same request with every id of A's replaced by one that names nothing. An id counts whether the
+			// path, the query or the body carries it.
 			const named = Object.entries(targets.ids)
 				.filter(([name]) => A_SPECIFIC.has(name))
 				.map(([, value]) => value)
 				.concat(targets.rsSubscriptionId, targets.sessionId, targets.bearerId)
-				.filter((id) => id.length > 5 && request.path.includes(id));
+				.filter((id) => id.length > 5 && (request.path.includes(id) || bodyText.includes(id)));
 			// A route keyed by a URI in its body (the agent-connect registration) names A's request there.
-			const bodyText = request.body === undefined ? "" : JSON.stringify(request.body);
 			const bodyKeyed = bodyText.includes(world.people.A.pendingConsent.requestUri);
 			if (bodyKeyed) named.push(world.people.A.pendingConsent.requestUri);
 			let differsFromUnknown: boolean | undefined;
