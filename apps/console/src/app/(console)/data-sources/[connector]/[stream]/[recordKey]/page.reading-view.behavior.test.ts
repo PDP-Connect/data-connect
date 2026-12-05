@@ -39,6 +39,21 @@ messages.push({
   data: { children_ids: [], content: "regenerated-reply-text", conversation_id: "conv-big", create_time: at(40), id: "conv-big:alt-1", node_id: "alt-1", on_current_branch: false, role: "assistant" },
   emitted_at: at(TOTAL), id: "conv-big:alt-1", object: "record", stream: "messages", warnings: [],
 });
+// A conversation whose opened message sits in a run of one timestamp longer than the scan reaches:
+// twenty earlier, four hundred at one time, then a hundred more.
+const tieConversation = { ...conversation, data: { ...conversation.data, id: "conv-tie", title: "Long tie" }, id: "conv-tie" };
+const tieTime = at(9000);
+const tieRows = [
+  ...Array.from({ length: 20 }, (_, n) => ({ id: `conv-tie:a-${String(n).padStart(3, "0")}`, time: at(8000 + n) })),
+  ...Array.from({ length: 400 }, (_, n) => ({ id: `conv-tie:b-${String(n).padStart(3, "0")}`, time: tieTime })),
+  ...Array.from({ length: 100 }, (_, n) => ({ id: `conv-tie:c-${String(n).padStart(3, "0")}`, time: at(9100 + n) })),
+];
+for (const [n, row] of tieRows.entries()) {
+  messages.push({
+    data: { children_ids: ["x"], content: `text-${row.id}`, conversation_id: "conv-tie", create_time: row.time, id: row.id, node_id: `tie-${n}`, on_current_branch: true, role: n % 2 ? "assistant" : "user" },
+    emitted_at: at(TOTAL), id: row.id, object: "record", stream: "messages", warnings: [],
+  });
+}
 const queries: { filter?: Record<string, string>; limit?: number; range?: unknown }[] = [];
 
 mock.module(new URL("../../../../sources/connection-route.ts", import.meta.url).href, {
@@ -50,7 +65,7 @@ mock.module(new URL("../../../../sources/connection-route.ts", import.meta.url).
 mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, {
   namedExports: {
     getRecord: async (_c: string, stream: string, id: string) => {
-      const found = (stream === "conversations" ? [conversation] : messages).find((record) => record.id === id);
+      const found = (stream === "conversations" ? [conversation, tieConversation] : messages).find((record) => record.id === id);
       if (!found) throw Object.assign(new Error("not found"), { name: "ResourceServerHttpError", status: 404 });
       return found;
     },
@@ -116,7 +131,11 @@ test("a conversation page reads the conversation, with the fields nobody named f
   assert.ok(fold > html.indexOf("message-number-37<"));
   assert.ok(html.indexOf(">Details<") > fold);
   assert.ok(!html.includes("Other details"));
-  assert.ok(html.indexOf("Current node") > fold);
+  // Details keeps dates and a yes/no value read as Yes or No; an identifier and a structured value are left to the technical details page.
+  assert.ok(html.indexOf("Create time") > fold && html.indexOf("Update time") > fold);
+  assert.ok(/Archived<[\s\S]*?>No</.test(html.slice(fold)) && !html.includes("Is archived") && !html.includes(">false<"));
+  assert.ok(!html.includes("Current node") && !html.includes("43ec1ea4") && !html.includes("Model counts") && !html.includes("gpt-x"));
+  assert.ok(html.indexOf("Technical details") > fold);
 });
 
 test("a manifest that declares no actor values names no author and hides no step", async () => {
@@ -172,4 +191,46 @@ test("a manifest with no reading-path field still reads the conversation, withou
   } finally {
     manifestStreams = manifest.streams;
   }
+});
+
+const texts = (html: string) => [...html.matchAll(/text-(conv-tie:[abc]-\d+)</g)].map((match) => match[1]);
+const laterParams = (html: string) => {
+  const href = /href="([^"]*cursor=[^"]*)"/.exec(html)?.[1]?.replaceAll("&amp;", "&");
+  assert.ok(href, "a later page is offered");
+  return Object.fromEntries(new URL(href, "http://x").searchParams);
+};
+
+test("a message past the scan is shown first and marked, then one line and a link to read from the start", async () => {
+  const target = "conv-tie:b-399";
+  const html = await render("conversations", "conv-tie", { around: target });
+  assert.deepEqual(texts(html), [target]);
+  assert.equal((html.match(/data-focus/g) ?? []).length, 1);
+  assert.ok(html.indexOf(`text-${target}<`) < html.indexOf("This message is far into a long conversation."));
+  assert.ok(html.indexOf("far into a long conversation") < html.indexOf("Read the conversation from the start"));
+  // Nothing else is offered: no cursor was issued for this query, so there is no earlier or later page.
+  assert.ok(!html.includes("Earlier messages") && !html.includes("Later messages"));
+  assert.match(html, /<a [^>]*href="\/data-sources\/cin_1\/conversations\/conv-tie"[^>]*>[\s\S]*?Read the conversation from the start/);
+});
+
+test("the link to read from the start is a plain first page, and its next page carries on from it with no gap", async () => {
+  const far = await render("conversations", "conv-tie", { around: "conv-tie:b-399" });
+  const href = /href="([^"]*)"[^>]*>[\s\S]*?Read the conversation from the start/.exec(far)?.[1] ?? "";
+  assert.equal(new URL(href, "http://x").search, "");
+  const first = await render("conversations", "conv-tie");
+  assert.equal(texts(first)[0], "conv-tie:a-000");
+  assert.ok(!first.includes("far into"));
+  const params = laterParams(first);
+  assert.equal(params.around, undefined);
+  const second = await render("conversations", "conv-tie", params);
+  assert.equal(texts(first).at(-1), "conv-tie:b-019");
+  assert.equal(texts(second)[0], "conv-tie:b-020", "the second page starts at the message after the first page's last");
+  assert.equal(texts(second).length, 40);
+});
+
+test("a message inside the scan is marked, with no notice, and its next page keeps the time bound", async () => {
+  const html = await render("conversations", "conv-tie", { around: "conv-tie:b-010" });
+  assert.ok(html.includes("text-conv-tie:b-010<"));
+  assert.equal((html.match(/data-focus/g) ?? []).length, 1);
+  assert.ok(!html.includes("is further in"));
+  assert.equal(laterParams(html).around, "conv-tie:b-010");
 });

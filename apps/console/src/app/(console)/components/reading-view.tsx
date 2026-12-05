@@ -1,6 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import type { ReadingItem } from "../sources/lib/reading-view.ts";
+import { type ReadingItem, singularKind } from "../sources/lib/reading-view.ts";
 import { TechnicalDisclosure } from "./page-kinds.tsx";
 import { ReadingFocus } from "./reading-focus.tsx";
 import { Row, RowGroup } from "./row.tsx";
@@ -12,12 +12,16 @@ import { Row, RowGroup } from "./row.tsx";
  * and later pages are links, so a long conversation is never one page. `kind` is the plural the links
  * name ("messages").
  */
-export function ReadingView({ items, focusId, earlierHref, laterHref, kind, sourceName }: {
+export function ReadingView({ items, focusId, earlierHref, laterHref, kind, fromStartHref, parentKind, sourceName }: {
   items: readonly ReadingItem[];
   focusId?: string | undefined;
   earlierHref?: string | undefined;
   laterHref?: string | undefined;
   kind: string;
+  /** Set when the opened message is past what the page could reach: it is shown alone, and this reads from the start. */
+  fromStartHref?: string | undefined;
+  /** What the record read in order is called, in the singular ("conversation"). */
+  parentKind?: string | undefined;
   /** What the service is called: the data source's own name. */
   sourceName: string;
 }) {
@@ -43,6 +47,12 @@ export function ReadingView({ items, focusId, earlierHref, laterHref, kind, sour
           ),
         )}
       </ol>
+      {fromStartHref ? (
+        <>
+          <p className="rr-g-reading__notice">{`This ${singularKind(kind)} is far into a long ${parentKind ?? "record"}.`}</p>
+          <RowGroup><Row href={fromStartHref} name={`Read the ${parentKind ?? "record"} from the start`} /></RowGroup>
+        </>
+      ) : null}
       {laterHref ? <RowGroup><Row href={laterHref} name={`Later ${kind}`} /></RowGroup> : null}
       {focusId ? <ReadingFocus /> : null}
     </section>

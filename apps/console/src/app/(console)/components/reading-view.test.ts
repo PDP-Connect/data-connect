@@ -73,3 +73,12 @@ test("earlier and later pages are links around the messages, only when there are
 test("a long unbroken string wraps inside the page", () => {
   assert.ok(render().includes("rr-g-record-text"));
 });
+
+test("a message past what the page could reach is shown, then one line and a link to read from the start", () => {
+  const html = render({ fromStartHref: "/c", items: [items[0]], focusId: "c:2", parentKind: "conversation" });
+  assert.ok(at(html, "Which whey") < at(html, "This message is far into a long conversation."));
+  assert.ok(at(html, "far into a long conversation") < at(html, "Read the conversation from the start"));
+  assert.ok(html.includes('href="/c"'));
+  assert.equal(html.match(/data-focus/g)?.length, 1);
+  assert.ok(!render().includes("far into") && !render().includes("from the start"));
+});

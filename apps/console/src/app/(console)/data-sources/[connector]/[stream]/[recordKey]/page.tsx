@@ -60,6 +60,7 @@ import { partLinksForRecord } from "../../../../explore/explore-peek-relationshi
 import { RecordPage } from "../../../../components/record-page.tsx";
 import { ReadingView } from "../../../../components/reading-view.tsx";
 import { type ReadingStream, readingParentOf, readingViewEdge, singularKind } from "../../../../sources/lib/reading-view.ts";
+import { declaredIdentifiers, fieldPlacement, yesNo, yesNoLabel } from "../../../../sources/lib/reading-details.ts";
 import { readReadingPage } from "../../../../sources/lib/reading-view-read.ts";
 import { recordTitlePreview } from "../../../../sources/[connector]/[stream]/[recordKey]/record-title.ts";
 
@@ -303,6 +304,10 @@ export default async function RecordDetailPage({
   const fieldProperties = (childManifestStream as { schema?: { properties?: Record<string, unknown> } } | undefined)?.schema?.properties;
   const fieldLabels = manifestFieldLabels(childManifestStream as Parameters<typeof manifestFieldLabels>[0]);
   const renderField = ([name, value]: readonly [string, unknown]) => {
+    // Read as a conversation, a true/false value reads Yes or No, under a label that does not start with "Is".
+    if (reading && typeof value === "boolean") {
+      return <Field key={name} label={yesNoLabel(fieldLabels[name] ?? humanizeFieldLabel(name))}><p className="rr-g-record-text">{yesNo(value)}</p></Field>;
+    }
     const date = recordDateText(value, recordMetadata?.field_capabilities?.[name]?.schema ?? fieldProperties?.[name], fieldCapabilities.find(field => field.name === name)?.role, now, initialOffset);
     return (
       <Field key={name} label={fieldLabels[name] ?? humanizeFieldLabel(name)}>
@@ -311,9 +316,15 @@ export default async function RecordDetailPage({
     );
   };
   const fieldEntries = recordFieldEntries(record.data, fieldCapabilities, fieldProperties, detailPreview.title, semanticTs?.field, streamName === "threads");
-  // Read as a conversation, only fields the manifest names show in the open; the rest sit under one fold.
-  const namedRows = reading ? fieldEntries.filter(([name]) => fieldLabels[name]).map(renderField) : [];
-  const fieldRows = (reading ? fieldEntries.filter(([name]) => !fieldLabels[name]) : fieldEntries).map(renderField);
+  // Read as a conversation, identifiers, structured values and fields with no plain label are left to the
+  // technical details page. Of the rest, the fields the manifest names show in the open; dates and yes/no
+  // values sit under one fold.
+  const identifiers = declaredIdentifiers(childManifestStream as Parameters<typeof declaredIdentifiers>[0]);
+  const readable = reading
+    ? fieldEntries.filter(([name, value]) => fieldPlacement({ identifiers, label: fieldLabels[name], name, role: fieldCapabilities.find(field => field.name === name)?.role, schema: recordMetadata?.field_capabilities?.[name]?.schema ?? fieldProperties?.[name], value }) !== "technical")
+    : fieldEntries;
+  const namedRows = reading ? readable.filter(([name]) => fieldLabels[name]).map(renderField) : [];
+  const fieldRows = (reading ? readable.filter(([name]) => !fieldLabels[name]) : readable).map(renderField);
   const recordPath = `${streamHref}/${encodeURIComponent(recordId)}`;
   const readingKind = readingEdge ? sourceRecordLabel(readingEdge.childStream, connectorStreams as never).replace(/^your\s+/i, "") : "";
   const readingNode = reading && readingEdge ? (
@@ -323,6 +334,8 @@ export default async function RecordDetailPage({
       earlierHref={reading.earlierId ? `${recordPath}?around=${encodeURIComponent(reading.earlierId)}` : undefined}
       focusId={reading.focusId}
       kind={readingKind.charAt(0).toLowerCase() + readingKind.slice(1)}
+      fromStartHref={reading.farIn ? recordPath : undefined}
+      parentKind={singularKind(sourceRecordLabel(streamName, connectorStreams as never))}
       laterHref={reading.nextCursor ? `${recordPath}?${query?.around ? `around=${encodeURIComponent(query.around)}&` : ""}cursor=${encodeURIComponent(reading.nextCursor)}` : undefined}
     />
   ) : null;

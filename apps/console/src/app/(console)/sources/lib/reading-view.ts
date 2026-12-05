@@ -223,9 +223,10 @@ export interface ReadingWindow<T> {
   records: T[];
   /** The server cursor for the next page, when there is one. */
   nextCursor: string | null;
+
   /** The record to read around to go further back, when there is anything earlier. */
   earlierId: string | null;
-  /** False when a record to read around was asked for and is not among the children read. */
+  /** False when a record to read around was asked for and is not among the children read; then nothing else is read. */
   found: boolean;
 }
 
@@ -270,9 +271,10 @@ export async function loadReadingWindow<T extends { id: string; data: Record<str
       from.push(...last.data);
       at = from.findIndex((record) => record.id === args.around?.id);
     }
+    // Past the scan: nothing is read for the child, and no cursor is offered, since a cursor belongs to the
+    // query that issued it. The caller shows the child it already holds and a link to a plain first page.
     if (at < 0) {
-      const start = await loadReadingWindow<T>({ edge, parentKey, query, size });
-      return { ...start, found: false };
+      return { earlierId: null, found: false, nextCursor: null, records: [] };
     }
     // Records before it that share its order value are already read; fewer earlier ones are needed.
     const shown = from.slice(Math.max(0, at - lead));

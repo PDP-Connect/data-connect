@@ -303,7 +303,7 @@ test("the page after a window around a message in a shared timestamp carries on 
   assert.equal(next.records[0]?.id, order[order.indexOf(first.records.at(-1)?.id ?? "") + 1]);
 });
 
-test("a message that is not among the children asked for is reported as not found, with the start of the conversation shown", async () => {
+test("a message that is not among the children asked for is reported as not found", async () => {
   const { query } = store(300);
   const window = await loadReadingWindow({
     around: { id: "conv-big:alt-00003", orderValue: new Date(Date.UTC(2026, 11, 4, 0, 0, 3, 500)).toISOString() },
@@ -313,7 +313,7 @@ test("a message that is not among the children asked for is reported as not foun
     size: 40,
   });
   assert.equal(window.found, false);
-  assert.equal(window.records[0]?.id, "conv-big:node-00000");
+  assert.deepEqual(window.records, []);
 });
 
 test("a message with no order value opens at the start of its conversation", async () => {
@@ -372,4 +372,15 @@ test("the kind of a parent is named in the singular for the link back to it", ()
   assert.equal(singularKind("Threads"), "thread");
   assert.equal(singularKind("Address"), "address");
   assert.equal(singularKind("Chat"), "chat");
+});
+
+test("a message past the scan reads no more, and offers no cursor and no earlier link", async () => {
+  const long = Array.from({ length: 400 }, (_, n) => record(`conv-big:b-long-${String(n).padStart(3, "0")}`, { conversation_id: "conv-big", create_time: TIE_TIME, on_current_branch: true }));
+  const { calls, query } = store(0, [...tied.slice(0, 20), ...long]);
+  const missed = await loadReadingWindow({ around: { id: "conv-big:b-long-399", orderValue: TIE_TIME }, edge: pathEdge, parentKey: "conv-big", query, size: 40 });
+  assert.equal(missed.found, false);
+  assert.deepEqual(missed.records, []);
+  assert.equal(missed.nextCursor, null);
+  assert.equal(missed.earlierId, null);
+  assert.ok(calls.length <= 8, `${calls.length} reads`);
 });

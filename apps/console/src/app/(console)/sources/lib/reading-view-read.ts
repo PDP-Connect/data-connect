@@ -11,6 +11,8 @@ export interface ReadingPage {
   focusId?: string;
   earlierId: string | null;
   nextCursor: string | null;
+  /** The opened message is past what the page could scan to: it is shown alone, with a way to the start. */
+  farIn: boolean;
 }
 
 /**
@@ -32,8 +34,8 @@ export async function readReadingPage(args: {
     const opened = args.around
       ? await optionalServerData(getRecord(connectorId, edge.childStream, args.around, scope))
       : null;
-    // Only a child of this record can be opened inside it.
-    const focus = opened && opened.data[edge.foreignKey] === parentKey ? opened : null;
+    // Only a child of this record, on the path read, can be opened inside it.
+    const focus = opened && opened.data[edge.foreignKey] === parentKey && (!edge.pathField || opened.data[edge.pathField] === true) ? opened : null;
     const orderValue = focus?.data[edge.orderField];
     const window = await loadReadingWindow<StreamRecord>({
       ...(args.cursor ? { cursor: args.cursor } : {}),
@@ -42,10 +44,12 @@ export async function readReadingPage(args: {
       parentKey,
       query: (options) => queryRecords(connectorId, edge.childStream, { ...scope, count: "none", ...options }),
     });
+    const farIn = Boolean(focus && !window.found);
     return {
       earlierId: window.earlierId,
-      items: readingEntries(window.records, edge),
-      ...(focus && window.found ? { focusId: focus.id } : {}),
+      farIn,
+      items: readingEntries(farIn && focus ? [focus] : window.records, edge),
+      ...(focus ? { focusId: focus.id } : {}),
       nextCursor: window.nextCursor,
     };
   } catch (error) {
