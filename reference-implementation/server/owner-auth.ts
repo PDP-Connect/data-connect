@@ -85,7 +85,7 @@ import {
 } from "./owner-password-verifier.ts";
 import type { OwnerPasswordVerifierStore } from "./stores/owner-password-verifier-store.ts";
 import type { OwnerPasswordCheckResult } from "./owner-password-check.ts";
-import { createPeopleStore, type PeopleStore, type PersonRecord } from "./stores/people-store.ts";
+import { createPeopleStore, type PeopleStore, type PersonRecord, serverOwnerName } from "./stores/people-store.ts";
 import { OWNER_BEARER_CACHE_ID_HEADER } from "./owner-session-constants.ts";
 import { getOwnerSessionStore, isCurrentConsoleBearer } from "./stores/owner-session-store.ts";
 
@@ -1933,11 +1933,8 @@ export function createOwnerAuthPlaceholder({
           denyOwnerAccess(req, res);
           return;
         }
-        // A member also learns who runs this server (the first active admin): the name their own invite page
-        // already gave them. An admin's own account carries no such line.
-        const serverOwner = person.isAdmin
-          ? null
-          : (await people.list()).find((candidate) => candidate.isAdmin && candidate.removedAt === null && candidate.pausedAt === null)?.name ?? null;
+        // A member also learns whose server this is (`serverOwnerName`); an admin's own account carries no such line.
+        const serverOwner = person.isAdmin ? null : serverOwnerName(await people.list());
         res.status(200).json({
           object: "owner_account",
           name: person.name,

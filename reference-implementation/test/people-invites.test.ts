@@ -5,6 +5,9 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { issueOwnerToken } from "../server/auth.ts";
 import { createPeopleStore, sqlAll } from "../server/stores/people-store.ts";
+import { CREDENTIAL_ENCRYPTION_KEY_ENV, CREDENTIAL_ENCRYPTION_KEY_FILE_ENV } from "../server/stores/credential-encryption.ts";
+import { DATABASE_ENCRYPTION_KEY_ENV } from "../server/sqlite-encryption.ts";
+import { getStorageBackendKind } from "../server/postgres-storage.ts";
 import { OWNER_SESSION_COOKIE_NAME } from "../server/owner-session.ts";
 import { beginStorageEpochAfterRestore } from "../server/stores/collection-revision-store.ts";
 import {
@@ -116,6 +119,38 @@ test("expired invites are absent from the list and their tokens are refused", as
   const madeUp = await request(previewPath, { token: "A".repeat(43) });
   assert.equal(madeUp.status, 404);
   assert.deepEqual(await expired.json(), await madeUp.json());
+});
+
+test("the preview says the recovery kit opens the stored data only when a kit can be exported and holds the database key", async () => {
+  const names = [CREDENTIAL_ENCRYPTION_KEY_ENV, CREDENTIAL_ENCRYPTION_KEY_FILE_ENV, DATABASE_ENCRYPTION_KEY_ENV];
+  const saved = names.map((name) => [name, process.env[name]] as const);
+  const { token } = await issue("Kit check");
+  async function opens(env: Record<string, string | undefined>) {
+    for (const name of names) {
+      if (env[name] === undefined) delete process.env[name];
+      else process.env[name] = env[name];
+    }
+    const response = await request(previewPath, { token });
+    assert.equal(response.status, 200, "the preview never fails because of the kit");
+    return (await response.json() as { recoveryKitOpensStoredData: unknown }).recoveryKitOpensStoredData;
+  }
+  const sqlite = getStorageBackendKind() === "sqlite";
+  try {
+    assert.equal(await opens({ [CREDENTIAL_ENCRYPTION_KEY_ENV]: "credential-key", [DATABASE_ENCRYPTION_KEY_ENV]: "database-key" }), sqlite);
+    assert.equal(await opens({ [CREDENTIAL_ENCRYPTION_KEY_ENV]: "credential-key" }), false);
+    assert.equal(await opens({ [DATABASE_ENCRYPTION_KEY_ENV]: "database-key" }), false, "no credential key: no kit can be exported");
+    assert.equal(await opens({}), false);
+    assert.equal(
+      await opens({ [CREDENTIAL_ENCRYPTION_KEY_FILE_ENV]: "/definitely/missing/credential-key-file", [DATABASE_ENCRYPTION_KEY_ENV]: "database-key" }),
+      false,
+      "an unreadable key file is a no, not an error",
+    );
+  } finally {
+    for (const [name, value] of saved) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
 });
 
 test("the restore step cancels invites present in the backup", async () => {

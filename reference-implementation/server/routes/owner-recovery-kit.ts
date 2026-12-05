@@ -39,15 +39,35 @@ export interface ServerRecoveryKitExporterOptions {
 }
 
 /**
- * The database key the server's recovery kit carries: the SQLite key when the server stores data in SQLite
- * with an encryption key set, otherwise none (PostgreSQL has no key in the kit). One rule for the kit itself
- * and for what an invite page may say about it.
+ * What this server's recovery kit would hold, or null when no kit can be exported (no credential encryption
+ * key). The credential key is always in it; the database key only on SQLite with an encryption key set
+ * (PostgreSQL has none). The one rule for the exporter and for what an invite page may say about the kit.
  */
-export function recoveryKitDatabaseKey(
+export function recoveryKitContents(
   env: NodeJS.ProcessEnv = process.env,
   getStorageBackend: () => string = getStorageBackendKind,
-): string | null {
-  return getStorageBackend() === "sqlite" ? resolveDatabaseEncryptionKey(env.PDPP_DATABASE_ENCRYPTION_KEY) : null
+): { credentialEncryptionKey: string; databaseEncryptionKey: string | null } | null {
+  const credentialEncryptionKey = resolveCredentialEncryptionKey(env)
+  if (!credentialEncryptionKey) return null
+  const databaseEncryptionKey =
+    getStorageBackend() === "sqlite" ? resolveDatabaseEncryptionKey(env.PDPP_DATABASE_ENCRYPTION_KEY) : null
+  return { credentialEncryptionKey, databaseEncryptionKey }
+}
+
+/**
+ * True when a kit can be exported and it holds the key that opens the stored data (a copy of the database).
+ * A credential key file that cannot be read means no kit can be exported, so it is false, never a throw:
+ * an invite page asks this and must not fail because of it.
+ */
+export function recoveryKitOpensStoredData(
+  env: NodeJS.ProcessEnv = process.env,
+  getStorageBackend: () => string = getStorageBackendKind,
+): boolean {
+  try {
+    return recoveryKitContents(env, getStorageBackend)?.databaseEncryptionKey != null
+  } catch {
+    return false
+  }
 }
 
 export function createServerRecoveryKitExporter({
@@ -56,12 +76,11 @@ export function createServerRecoveryKitExporter({
 }: ServerRecoveryKitExporterOptions = {}): ServerRecoveryKitExporter {
   return {
     exportCode() {
-      const credentialEncryptionKey = resolveCredentialEncryptionKey(env)
-      if (!credentialEncryptionKey) {
+      const contents = recoveryKitContents(env, getStorageBackend)
+      if (!contents) {
         throw new Error("Credential encryption key is not configured; no server recovery kit can be exported.")
       }
-      const databaseEncryptionKey = recoveryKitDatabaseKey(env, getStorageBackend)
-      return encodeRecoveryKitV2({ credentialEncryptionKey, databaseEncryptionKey })
+      return encodeRecoveryKitV2(contents)
     },
   }
 }
