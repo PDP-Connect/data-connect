@@ -66,6 +66,7 @@ interface SqliteStatement {
 interface SqliteDatabase {
   close: () => SqliteDatabase;
   exec: (source: string) => SqliteDatabase;
+  function: (name: string, options: { deterministic?: boolean }, fn: (...args: unknown[]) => unknown) => SqliteDatabase;
   loadExtension: (file: string, entrypoint?: string) => void;
   pragma: (source: string, options?: { simple?: boolean }) => unknown;
   prepare: (sql: string) => SqliteStatement;

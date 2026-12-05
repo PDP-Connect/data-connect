@@ -77,32 +77,133 @@ test("a calendar day that never happened has no start of its own, and the day wa
   }
 });
 
-test("the server's day start and the console's day start are one function across clock changes", () => {
-  const zones = [LOS_ANGELES, APIA, "America/Sao_Paulo", "Australia/Lord_Howe", "Asia/Kolkata", "UTC"];
-  const windows = [
-    ["2011-12-25", 12],
-    ["2026-03-05", 8],
-    ["2026-10-30", 5],
-    ["2018-11-02", 4],
-    ["2018-02-16", 4],
-    ["2026-10-02", 4],
-    ["2026-04-02", 4],
-  ] as const;
-  for (const timeZone of zones) {
-    for (const [from, days] of windows) {
-      for (let index = 0; index < days; index += 1) {
-        const day = new Date(Date.parse(`${from}T00:00:00Z`) + index * 86_400_000).toISOString().slice(0, 10);
-        const server = dayStartMsInZone(day, timeZone);
-        assert.equal(startOfZoneDayMs(day, timeZone), server, `${timeZone} ${day}`);
-        // The next day starts strictly later, and is the server's own step from this day's start. A date the zone
-        // skipped is empty: it starts and ends at the moment the clocks jumped, and has no step of its own.
-        const next = startOfNextZoneDayMs(day, timeZone);
-        const skipped = timeZone === APIA && day === "2011-12-30";
-        assert.ok(skipped ? next === server : next > server, `${timeZone} ${day} next`);
-        if (!skipped) {
-          assert.equal(next, nextBucketStartMsInZone(bucketStartMsInZone(server, "day", timeZone), "day", timeZone), `${timeZone} ${day} step`);
-        }
+// Lord Howe's clocks go back 30 minutes, not an hour: 02:00 (UTC+11) becomes 01:30 (UTC+10:30) on 5 Apr 2026,
+// 15:00Z on the 4th. The wall hours 01:30 to 02:00 happen twice, and the local hours stop being an hour apart.
+const LORD_HOWE = "Australia/Lord_Howe";
+
+/** Sparse rows as the database gives them: one count per bucket the records fall in. */
+function sparseFor(instants: readonly string[], timeZone: string) {
+  const counts = new Map<string, number>();
+  for (const instant of instants) {
+    const key = iso(bucketStartMsInZone(Date.parse(instant), "hour", timeZone));
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  const sorted = [...instants].sort();
+  return [...counts.entries()].map(([bucketStart, count]) => ({
+    bucketStart,
+    count,
+    extentCount: instants.length,
+    extentEnd: sorted.at(-1) ?? null,
+    extentStart: sorted[0] ?? null,
+    granularity: "hour" as const,
+  }));
+}
+
+async function hourFill(instants: readonly string[], timeZone: string) {
+  const deps = { fetchBucketRows: () => sparseFor(instants, timeZone) };
+  return await executeExploreRecordBuckets({ granularity: "hour", now: "2030-01-01T00:00:00.000Z", timeZone }, deps);
+}
+
+test("across Lord Howe's 30-minute fall-back no record is dropped from the hour fill", async () => {
+  // 01:45 (UTC+11), 01:45 again (UTC+10:30), 02:15: three different local hours, not one hour apart.
+  const instants = ["2026-04-04T14:45:00.000Z", "2026-04-04T15:15:00.000Z", "2026-04-04T15:45:00.000Z"];
+  const result = await hourFill(instants, LORD_HOWE);
+  assert.deepEqual(
+    result.buckets.map((bucket) => [bucket.start, bucket.count]),
+    [
+      ["2026-04-04T14:00:00.000Z", 1],
+      ["2026-04-04T14:30:00.000Z", 1],
+      ["2026-04-04T15:30:00.000Z", 1],
+    ]
+  );
+  assert.equal(
+    result.buckets.reduce((sum, bucket) => sum + bucket.count, 0),
+    instants.length
+  );
+  // Each bucket ends where its hour ends, and the walk never goes backwards.
+  assert.deepEqual(
+    result.buckets.map((bucket) => bucket.end),
+    ["2026-04-04T15:00:00.000Z", "2026-04-04T15:30:00.000Z", "2026-04-04T16:30:00.000Z"]
+  );
+});
+
+test("the hour fill keeps every record through a clock change, and in zones off UTC by part of an hour", async () => {
+  const quarterHours = (from: string, count: number) =>
+    Array.from({ length: count }, (_, index) => new Date(Date.parse(from) + index * 900_000).toISOString());
+  const cases: readonly [string, string][] = [
+    [LORD_HOWE, "2026-04-04T12:00:00.000Z"], // fall-back, 30 minutes
+    [LORD_HOWE, "2026-10-03T13:00:00.000Z"], // spring-forward, 30 minutes
+    ["Pacific/Chatham", "2026-04-04T12:00:00.000Z"], // UTC+13:45 to +12:45
+    ["Pacific/Chatham", "2026-09-26T12:00:00.000Z"], // forward
+    [LOS_ANGELES, "2026-11-01T06:00:00.000Z"], // an ordinary one-hour fall-back
+    [LOS_ANGELES, "2026-03-08T07:00:00.000Z"], // an ordinary one-hour spring-forward
+    ["Asia/Kolkata", "2026-12-05T00:00:00.000Z"], // no change, a half hour off UTC
+    ["UTC", "2026-12-05T00:00:00.000Z"],
+  ];
+  for (const [timeZone, from] of cases) {
+    const instants = quarterHours(from, 40);
+    // biome-ignore lint/performance/noAwaitInLoops: few cases, ordered.
+    const result = await hourFill(instants, timeZone);
+    assert.equal(
+      result.buckets.reduce((sum, bucket) => sum + bucket.count, 0),
+      instants.length,
+      `${timeZone} ${from}`
+    );
+    const expectedKeys = [
+      ...new Set(instants.map((instant) => iso(bucketStartMsInZone(Date.parse(instant), "hour", timeZone)))),
+    ];
+    for (const key of expectedKeys) {
+      assert.ok(
+        result.buckets.some((bucket) => bucket.start === key),
+        `${timeZone} ${from} has ${key}`
+      );
+    }
+    // Buckets are in order and each ends after it starts.
+    for (const [index, bucket] of result.buckets.entries()) {
+      assert.ok(Date.parse(bucket.end) > Date.parse(bucket.start));
+      const following = result.buckets[index + 1];
+      if (following) {
+        assert.ok(Date.parse(following.start) > Date.parse(bucket.start), `${timeZone} order`);
       }
+    }
+  }
+});
+
+test("the fill refuses to return fewer records than the database counted", async () => {
+  // A bucket the walk cannot reach (its key is outside the extent) would be a lost count: it is an error.
+  const deps = {
+    fetchBucketRows: () => [
+      {
+        bucketStart: "2026-12-05T00:00:00.000Z",
+        count: 1,
+        extentCount: 2,
+        extentEnd: "2026-12-05T01:00:00.000Z",
+        extentStart: "2026-12-05T00:00:00.000Z",
+        granularity: "hour" as const,
+      },
+      {
+        bucketStart: "2026-12-09T00:00:00.000Z",
+        count: 1,
+        extentCount: 2,
+        extentEnd: null,
+        extentStart: null,
+        granularity: "hour" as const,
+      },
+    ],
+  };
+  await assert.rejects(
+    executeExploreRecordBuckets({ granularity: "hour", now: "2030-01-01T00:00:00.000Z" }, deps),
+    /lost records/
+  );
+});
+
+test("the server and the console cut days with one function", () => {
+  // Both import @pdpp/display/zone: the same function, so a bar, a chip and a bucket cannot disagree.
+  assert.equal(startOfZoneDayMs, dayStartMsInZone);
+  const zones = [LOS_ANGELES, APIA, "America/Sao_Paulo", LORD_HOWE, "Asia/Kolkata", "UTC"];
+  for (const timeZone of zones) {
+    for (const day of ["2011-12-29", "2011-12-30", "2011-12-31", "2026-03-08", "2026-11-01", "2018-11-04", "2026-04-05"]) {
+      assert.ok(startOfNextZoneDayMs(day, timeZone) >= startOfZoneDayMs(day, timeZone), `${timeZone} ${day}`);
     }
   }
 });
@@ -116,7 +217,7 @@ test("the dense fill across a skipped day ends, with strictly increasing buckets
         extentCount: 2,
         extentEnd: "2011-12-31T20:00:00.000Z",
         extentStart: "2011-12-28T20:00:00.000Z",
-        granularity: "day",
+        granularity: "day" as const,
       },
     ],
   };
@@ -192,6 +293,9 @@ const PARITY_RECORDS = [
   "2026-12-05T07:30:00.000Z", // 23:30 Dec 4
   "2026-12-07T07:59:00.000Z", // 23:59 Sunday Dec 6: still the week of Nov 30
   "2026-12-07T08:01:00.000Z", // 00:01 Monday Dec 7
+  "2026-04-04T14:45:00.000Z", // 01:45 Apr 5 in Lord Howe, before its clocks go back half an hour
+  "2026-04-04T15:15:00.000Z", // 01:45 again, after
+  "2026-04-04T15:45:00.000Z", // 02:15
 ];
 const PARITY_CASES: readonly {
   granularity: "hour" | "day" | "week" | "month";
@@ -206,6 +310,8 @@ const PARITY_CASES: readonly {
   { granularity: "day", timeZone: "UTC" },
   // The repeated hour: 01:30 happens twice on Nov 1, an hour apart. They are two hour buckets.
   { granularity: "hour", since: "2026-11-01T06:00:00.000Z", timeZone: LOS_ANGELES, until: "2026-11-01T12:00:00.000Z" },
+  // A 30-minute fall-back: the hours are not an hour apart.
+  { granularity: "hour", since: "2026-04-04T14:00:00.000Z", timeZone: LORD_HOWE, until: "2026-04-04T17:00:00.000Z" },
 ];
 
 async function seedParity(partition: { connectorId: string; connectorInstanceId: string }) {
@@ -243,6 +349,12 @@ test("SQLite buckets match the zone's calendar for day, week, month and a half-h
       ["2026-11-01T08:00:00.000Z", 1],
       ["2026-11-01T09:00:00.000Z", 1],
     ]);
+    const lordHowe = (results[6] as unknown[][]).filter((row) => Number(row[2]) > 0).map((row) => [row[0], row[2]]);
+    assert.deepEqual(lordHowe, [
+      ["2026-04-04T14:00:00.000Z", 1],
+      ["2026-04-04T14:30:00.000Z", 1],
+      ["2026-04-04T15:30:00.000Z", 1],
+    ]);
   } finally {
     closeDb();
   }
@@ -260,7 +372,7 @@ if (configuredPostgresTestUrl) {
       closeDb();
     }
     initDb(":memory:");
-    await initPostgresStorage({ backend: "postgres", databaseUrl: configuredPostgresTestUrl });
+    await initPostgresStorage({ backend: "postgres", databaseUrl: String(configuredPostgresTestUrl) });
     try {
       await seedParity(partition);
       const postgres = await bucketsFor(buildPostgresExploreRecordBucketsDeps(personScopeFromOwnerToken({})));

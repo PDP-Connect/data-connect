@@ -12,6 +12,7 @@
 import {
   bucketStartMsInZone,
   dayStartMsInZone,
+  hourBucketEndMsInZone,
   isValidTimeZone,
   nextBucketStartMsInZone,
   parseStoredInstantMs,
@@ -167,26 +168,57 @@ function denseBuckets(
     }
   }
 
-  const startMs = bucketStartMsInZone(parseStoredInstantMs(first.extentStart), granularity, timeZone);
-  const endMs = bucketStartMsInZone(parseStoredInstantMs(first.extentEnd), granularity, timeZone);
+  const extentStartMs = parseStoredInstantMs(first.extentStart);
+  const extentEndMs = parseStoredInstantMs(first.extentEnd);
   const buckets: ExploreRecordBucket[] = [];
-  let cursor = startMs;
-  while (cursor <= endMs) {
+  const push = (startMsOfBucket: number, endMsOfBucket: number) => {
     if (buckets.length >= MAX_DENSE_BUCKETS) {
       throw new InvalidExploreRecordBucketsRequestError(`bucket response would exceed ${MAX_DENSE_BUCKETS} buckets`);
     }
-    const key = new Date(cursor).toISOString();
-    const next = nextBucketStartMsInZone(cursor, granularity, timeZone);
-    if (!(next > cursor)) {
-      // A step that does not move forward would never end: that is a bug in the boundary math, not a request.
+    const key = new Date(startMsOfBucket).toISOString();
+    const previous = buckets.at(-1);
+    if (previous && Date.parse(key) === Date.parse(previous.start)) {
+      // Two local hours the grouping cuts to one key (a 45-minute zone across its clock change): one bucket.
+      buckets[buckets.length - 1] = { ...previous, end: new Date(endMsOfBucket).toISOString() };
+      return;
+    }
+    if (previous && !(Date.parse(key) > Date.parse(previous.start))) {
       throw new Error(`bucket boundary did not advance in ${timeZone} at ${key} (${granularity})`);
     }
-    buckets.push({
-      count: counts.get(key) ?? 0,
-      end: new Date(next).toISOString(),
-      start: key,
-    });
-    cursor = next;
+    buckets.push({ count: counts.get(key) ?? 0, end: new Date(endMsOfBucket).toISOString(), start: key });
+  };
+
+  if (granularity === "hour") {
+    // A local hour ends at the next local :00 or at a clock change, whichever is first, so the hours are walked
+    // from instants with the same boundaries the grouping uses: they are not always one hour apart.
+    let cursor = extentStartMs;
+    while (cursor <= extentEndMs) {
+      const end = hourBucketEndMsInZone(cursor, timeZone);
+      if (!(end > cursor)) {
+        throw new Error(`bucket boundary did not advance in ${timeZone} at ${new Date(cursor).toISOString()} (hour)`);
+      }
+      push(bucketStartMsInZone(cursor, "hour", timeZone), end);
+      cursor = end;
+    }
+  } else {
+    const endMs = bucketStartMsInZone(extentEndMs, granularity, timeZone);
+    let cursor = bucketStartMsInZone(extentStartMs, granularity, timeZone);
+    while (cursor <= endMs) {
+      const next = nextBucketStartMsInZone(cursor, granularity, timeZone);
+      if (!(next > cursor)) {
+        // A step that does not move forward would never end: that is a bug in the boundary math, not a request.
+        throw new Error(`bucket boundary did not advance in ${timeZone} at ${new Date(cursor).toISOString()} (${granularity})`);
+      }
+      push(cursor, next);
+      cursor = next;
+    }
+  }
+
+  // No count may be lost by the fill: every bucket the database returned has to be one of the dense buckets.
+  const measured = [...counts.values()].reduce((sum, count) => sum + count, 0);
+  const filled = buckets.reduce((sum, bucket) => sum + bucket.count, 0);
+  if (filled !== measured) {
+    throw new Error(`bucket fill lost records in ${timeZone} (${granularity}): ${filled} of ${measured}`);
   }
   return buckets;
 }
