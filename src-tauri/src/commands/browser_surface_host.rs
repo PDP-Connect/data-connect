@@ -41,10 +41,12 @@ const SURFACE_START_FAILED: &str = "surface_start_failed";
 const BROWSER_PROFILE_IN_USE: &str = "browser_profile_in_use";
 /// The run was released, so the host refuses to start a browser for it again.
 const RUN_RELEASED: &str = "run_released";
-/// How many released run ids the host remembers. A late start arrives within
-/// seconds of its release, so older ids are forgotten instead of growing for
-/// as long as the app runs.
-const RELEASED_RUNS_CAPACITY: usize = 1024;
+/// How long a released run stays refused. The RI's host allocator gives each
+/// start request a 5 s timeout and sends no start for a run after it has
+/// released it, so no start of a released run can still be on its way 15
+/// minutes later. Only ids older than this are forgotten; a count cap would
+/// forget a run that could still arrive.
+const RELEASED_RUN_FENCE: Duration = Duration::from_secs(15 * 60);
 const BROWSER_PROFILE_IN_USE_MESSAGE: &str =
     "A DataConnect browser window for this account is still open. Close it and try again.";
 
@@ -138,29 +140,40 @@ pub(crate) fn sandbox_unavailable_message() -> String {
         .into()
 }
 
-/// The most recently released run ids, oldest first, bounded by
-/// `RELEASED_RUNS_CAPACITY`.
+/// Run ids the host released, each refused for `RELEASED_RUN_FENCE` after its
+/// latest release. The caller passes the time, so the fence is testable
+/// without waiting.
 #[derive(Default)]
 struct ReleasedRuns {
-    order: VecDeque<String>,
-    ids: HashSet<String>,
+    /// Oldest first. A run released again appears again; only its newest
+    /// entry counts.
+    order: VecDeque<(Instant, String)>,
+    released_at: HashMap<String, Instant>,
 }
 
 impl ReleasedRuns {
-    fn insert(&mut self, run_id: String) {
-        if !self.ids.insert(run_id.clone()) {
-            return;
-        }
-        self.order.push_back(run_id);
-        while self.order.len() > RELEASED_RUNS_CAPACITY {
-            if let Some(oldest) = self.order.pop_front() {
-                self.ids.remove(&oldest);
-            }
-        }
+    fn insert(&mut self, run_id: String, now: Instant) {
+        self.expire(now);
+        self.released_at.insert(run_id.clone(), now);
+        self.order.push_back((now, run_id));
     }
 
-    fn contains(&self, run_id: &str) -> bool {
-        self.ids.contains(run_id)
+    fn contains(&mut self, run_id: &str, now: Instant) -> bool {
+        self.expire(now);
+        self.released_at.contains_key(run_id)
+    }
+
+    fn expire(&mut self, now: Instant) {
+        while let Some((released, _)) = self.order.front() {
+            if now.saturating_duration_since(*released) < RELEASED_RUN_FENCE {
+                break;
+            }
+            if let Some((released, run_id)) = self.order.pop_front() {
+                if self.released_at.get(&run_id) == Some(&released) {
+                    self.released_at.remove(&run_id);
+                }
+            }
+        }
     }
 }
 
@@ -198,6 +211,9 @@ struct HostState {
     /// Prevent a late POST from recreating a lease after its run was released.
     cancelled_runs: Mutex<ReleasedRuns>,
     closed: AtomicBool,
+    /// Moves the fence clock forward in tests.
+    #[cfg(test)]
+    clock_skew: Mutex<Duration>,
 }
 
 impl HostState {
@@ -216,7 +232,25 @@ impl HostState {
             fail_termination: AtomicBool::new(false),
             cancelled_runs: Mutex::new(ReleasedRuns::default()),
             closed: AtomicBool::new(false),
+            #[cfg(test)]
+            clock_skew: Mutex::new(Duration::ZERO),
         }
+    }
+
+    fn now(&self) -> Instant {
+        #[cfg(test)]
+        {
+            Instant::now() + *self.clock_skew.lock().expect("test clock")
+        }
+        #[cfg(not(test))]
+        {
+            Instant::now()
+        }
+    }
+
+    #[cfg(test)]
+    fn advance_clock(&self, by: Duration) {
+        *self.clock_skew.lock().expect("test clock") += by;
     }
 
     fn acquire(&self, request: AcquireRequest) -> Result<AcquireResponse, BrowserLaunchError> {
@@ -238,7 +272,7 @@ impl HostState {
             .cancelled_runs
             .lock()
             .map_err(|_| "Browser surface lease state is unavailable".to_string())?
-            .contains(&request.run_id)
+            .contains(&request.run_id, self.now())
         {
             return Err(BrowserLaunchError::run_released());
         }
@@ -357,7 +391,7 @@ impl HostState {
             log::error!("Browser surface cancellation state is poisoned during release");
             return false;
         };
-        cancelled_runs.insert(run_id);
+        cancelled_runs.insert(run_id, self.now());
         drop(cancelled_runs);
         if self.terminate_tracked_browser(browser_pid) {
             leases.remove(surface_id);
@@ -385,7 +419,7 @@ impl HostState {
             log::error!("Browser surface cancellation state is poisoned during run release");
             return false;
         };
-        cancelled_runs.insert(run_id.to_string());
+        cancelled_runs.insert(run_id.to_string(), self.now());
         let surface_id = leases
             .iter()
             .find_map(|(surface_id, lease)| (lease.run_id == run_id).then(|| surface_id.clone()));
@@ -434,7 +468,7 @@ impl HostState {
         };
         leases.retain(|surface_id, lease| {
             if let Ok(mut cancelled_runs) = self.cancelled_runs.lock() {
-                cancelled_runs.insert(lease.run_id.clone());
+                cancelled_runs.insert(lease.run_id.clone(), self.now());
             }
             let terminated = self.terminate_tracked_browser(lease.browser_pid);
             if !terminated {
@@ -2069,19 +2103,70 @@ wait "$server_pid"
     }
 
     #[test]
-    fn the_released_run_list_forgets_the_oldest_ids_past_its_capacity() {
+    fn a_released_run_is_fenced_for_its_whole_window_however_many_runs_follow() {
+        let start = Instant::now();
         let mut released = ReleasedRuns::default();
-        for index in 0..RELEASED_RUNS_CAPACITY + 10 {
-            released.insert(format!("run-{index}"));
+        released.insert("run-first".into(), start);
+        for index in 0..5000 {
+            released.insert(format!("run-{index}"), start + Duration::from_secs(1));
         }
-        released.insert("run-1033".into());
+        let almost = start + RELEASED_RUN_FENCE - Duration::from_secs(1);
 
-        assert_eq!(released.order.len(), RELEASED_RUNS_CAPACITY);
-        assert_eq!(released.ids.len(), RELEASED_RUNS_CAPACITY);
-        assert!(!released.contains("run-0"), "the oldest id was forgotten");
-        assert!(!released.contains("run-9"), "the ten oldest ids were forgotten");
-        assert!(released.contains("run-10"), "the oldest id kept is still fenced");
-        assert!(released.contains("run-1033"), "the newest id is fenced");
+        assert!(released.contains("run-first", almost), "no count cap forgets a run inside its window");
+        assert!(released.contains("run-0", almost));
+        assert!(
+            !released.contains("run-first", start + RELEASED_RUN_FENCE),
+            "an id older than the window is forgotten"
+        );
+        assert!(
+            released.contains("run-0", start + RELEASED_RUN_FENCE),
+            "a later release keeps its own window"
+        );
+        assert!(!released.contains("run-0", start + RELEASED_RUN_FENCE + Duration::from_secs(1)));
+        assert!(released.order.is_empty() && released.released_at.is_empty(), "nothing is kept after every window ended");
+    }
+
+    #[test]
+    fn releasing_a_run_again_starts_its_window_again() {
+        let start = Instant::now();
+        let mut released = ReleasedRuns::default();
+        released.insert("run-x".into(), start);
+        released.insert("run-x".into(), start + RELEASED_RUN_FENCE - Duration::from_secs(1));
+
+        assert!(released.contains("run-x", start + RELEASED_RUN_FENCE + Duration::from_secs(60)));
+        assert!(!released.contains("run-x", start + RELEASED_RUN_FENCE * 2));
+    }
+
+    #[test]
+    fn a_delayed_acquire_for_a_released_run_is_refused_until_its_window_ends() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let host = start_test_host(&temp);
+        let request_for = |run_id: &str| AcquireRequest {
+            run_id: run_id.into(),
+            connector_id: "github".into(),
+            connection_id: "cin-github".into(),
+            migrate_connector_profile: false,
+            headless: true,
+        };
+
+        host.state.release_run("run-old");
+        let at_release = host.state.acquire(request_for("run-old"));
+        // Thousands of later releases do not push the older run out of its window.
+        host.state.advance_clock(RELEASED_RUN_FENCE - Duration::from_secs(1));
+        for index in 0..5000 {
+            host.state.release_run(&format!("run-other-{index}"));
+        }
+        let inside_window = host.state.acquire(request_for("run-old"));
+        host.state.advance_clock(Duration::from_secs(2));
+        let after_window = host.state.acquire(request_for("run-old"));
+        host.shutdown();
+
+        assert_eq!(at_release.expect_err("refused at release").code, RUN_RELEASED);
+        assert_eq!(
+            inside_window.expect_err("still refused one second before the window ends").code,
+            RUN_RELEASED
+        );
+        assert!(after_window.is_ok(), "an id whose window ended is let in");
     }
 
     #[test]
