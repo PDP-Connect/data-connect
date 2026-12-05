@@ -92,7 +92,7 @@ test("record detail page does not reintroduce the brittle message-substring 404 
   );
 });
 
-test("the record page humanizes the kind breadcrumb and uses the kind name when no declared title exists", async () => {
+test("the record page humanizes the kind breadcrumb and names a record without a declared title from its own text, never its kind", async () => {
   const src = await readFile(PAGE_FILE, "utf8");
   // DIRECTION.md, “One data source”: kind and record titles use human names.
   assert.match(src, HUMAN_KIND_RE);
@@ -104,7 +104,7 @@ test("the record page humanizes the kind breadcrumb and uses the kind name when 
   assert.ok(src.includes("connectionDisplayName: sourceLabel"));
   // DIRECTION.md, “What must stay true” #4: keep the existing detail address and align its title with the kind row.
   assert.match(src, KIND_TITLE_FALLBACK_RE);
-  assert.ok(src.includes("title={detailPreview.title}"));
+  assert.ok(src.includes('title={detailPreview.title ?? "Record"}'));
   // Round 4 items 2 and 3: no kind glyph before the record title; one relative Updated time.
   assert.ok(!src.includes("<RecordIdentity"));
   assert.match(src, HIDDEN_SOURCE_TIME_FIELD_RE);
