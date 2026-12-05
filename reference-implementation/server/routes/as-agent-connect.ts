@@ -65,7 +65,8 @@ export interface AgentConnectAttemptStore {
   /** Create and register a new pending attempt, if consent remains pending. */
   create: (opts: {
     id: string;
-    now: number;
+    /** Read inside the store, after it holds the request's row, so a request that expires while it waits is not registered. */
+    now: () => number;
     pollingCode: string;
     requestUri: string;
     clientId: string | null;
@@ -731,18 +732,22 @@ export function createAgentConnectAttemptStore(): AgentConnectAttemptStore {
                FROM pending_consents
               WHERE device_code = $1
                 AND status = 'pending'
-                AND expires_at > $2
               FOR UPDATE`,
-            [deviceCode, new Date(opts.now).toISOString()]
+            [deviceCode]
           );
           if (pending.rowCount !== 1 || pendingRowNamesPerson(pending.rows[0])) {
             return;
           }
-          await client.query(
+          // The clock is read now, with the row held, and the database enforces the deadline in the insert itself.
+          const inserted = await client.query(
             `INSERT INTO agent_connect_attempts(
              id, request_uri, client_id, polling_code_hash, status, approval_url, token_url,
              interval_seconds, created_at, expires_at_ms
-           ) VALUES($1, $2, $3, $4, 'pending', $5, $6, 2, $7, $8)`,
+           ) SELECT $1::text, $2::text, $3::text, $4::text, 'pending', $5::text, $6::text, 2, $7::text, $8::bigint
+              WHERE EXISTS (
+                SELECT 1 FROM pending_consents
+                 WHERE device_code = $9 AND status = 'pending' AND expires_at > $10
+              )`,
             [
               opts.id,
               opts.requestUri,
@@ -752,8 +757,13 @@ export function createAgentConnectAttemptStore(): AgentConnectAttemptStore {
               opts.tokenUrl,
               createdAt,
               opts.expiresAt,
+              deviceCode,
+              new Date(opts.now()).toISOString(),
             ]
           );
+          if (inserted.rowCount !== 1) {
+            return;
+          }
           return attempt;
         });
       }
@@ -774,7 +784,7 @@ export function createAgentConnectAttemptStore(): AgentConnectAttemptStore {
         createdAt,
         opts.expiresAt,
         deviceCode,
-        new Date(opts.now).toISOString(),
+        new Date(opts.now()).toISOString(),
       ]);
       if (result.changes !== 1) {
         return;
@@ -1041,7 +1051,7 @@ export function mountAsAgentConnect(app: AppLike, ctx: MountAsAgentConnectContex
         clientId: pendingClientId ?? clientId,
         expiresAt: now + ctx.agentConnectTtlMs,
         id,
-        now,
+        now: ctx.now,
         pollingCode,
         requestUri,
         tokenUrl: ctx.buildTokenUrl(baseUrl, id),
