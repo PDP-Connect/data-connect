@@ -28,11 +28,11 @@ interface RemovalDependencies {
   /** Looks the package up and checks it belongs to this owner and these apps; throws when it does not or cannot be read. */
   authorizePackage: (id: string) => Promise<void>;
   list: () => Promise<AppAccess[]>;
-  revokeGrant: (id: string) => Promise<unknown>;
-  revokePackage: (id: string) => Promise<unknown>;
+  /** Ends all of it in one store transaction: it returns only after everything ended, and throws having ended nothing. */
+  endAccess: (ids: { grantIds: string[]; packageIds: string[] }) => Promise<unknown>;
 }
 
-/** Authorize every registration before the first write; derive counts from persisted results, including partial cascades. */
+/** Authorize every registration, then end all selected access in one transaction: all of it ends or none of it does. */
 export async function removeAppAccess(
   input: RemoveAppAccessInput,
   deps: RemovalDependencies,
@@ -79,37 +79,16 @@ export async function removeAppAccess(
   for (const id of packageIds) {
     await deps.authorizePackage(id);
   }
-  // The package cascade owns its tokens and member rows. Scoped removal must never call it.
-  for (const id of packageIds) {
-    try {
-      await deps.revokePackage(id);
-    } catch {
-      /* inspect persisted state below; other registrations can still be ended */
-    }
+  // The package cascade owns its tokens and member rows. Scoped removal never reaches it (packageIds is empty).
+  const grantIds = [...targets];
+  if (grantIds.length || packageIds.size) {
+    await deps.endAccess({ grantIds, packageIds: [...packageIds] });
   }
-  const remainingAfterPackages = new Set(
-    (await deps.list()).flatMap((app) => app.sources.flatMap((source) => source.active_grant_ids)),
-  );
-  for (const id of targets) {
-    if (!remainingAfterPackages.has(id)) {
-      continue;
-    }
-    try {
-      await deps.revokeGrant(id);
-    } catch {
-      /* counted from the persisted state below */
-    }
-  }
-  const remaining = new Set(
-    (await deps.list()).flatMap((app) => app.sources.flatMap((source) => source.active_grant_ids)),
-  );
-  const ended = [...targets].filter((id) => !remaining.has(id));
-  const failed = [...targets].filter((id) => remaining.has(id));
   return {
     object: "app_access_remove_result",
-    ended_count: ended.length,
-    failed_count: failed.length,
-    ended_grant_ids: ended,
-    failed_grant_ids: failed,
+    ended_count: grantIds.length,
+    failed_count: 0,
+    ended_grant_ids: grantIds,
+    failed_grant_ids: [],
   };
 }

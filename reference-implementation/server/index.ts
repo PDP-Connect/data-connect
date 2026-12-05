@@ -176,6 +176,7 @@ import {
   requireResolvedPersistedGrantState,
   getRegisteredClient,
   resolveOAuthClient,
+  endAppAccess,
   revokeGrant,
   revokeGrantPackage,
   revokeOwnerClientTokenByPublicId,
@@ -5525,8 +5526,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     list: listAppAccess,
     listRegisteredConnectorManifests,
     warn: (err: unknown, message: string) => app.fastify.log.warn({ err }, message),
-    revokeGrant,
-    revokePackage: revokeGrantPackage,
+    endAccess: endAppAccess,
     getPackage: getGrantPackageForOwner,
     applyRevokeSideEffects: buildApplyGrantRevokeSideEffects({
       getDeliveryWorker: () => ({ tick: () => getDefaultDeliveryWorker().tick().then(() => undefined) }),

@@ -30,8 +30,11 @@ export interface AppAccessRouteContext {
   list: (subjectId: string) => AppAccess[] | Promise<AppAccess[]>;
   listRegisteredConnectorManifests: () => Promise<{ data: readonly { connector_id: string; display_name?: string | null }[] }>;
   warn: (error: unknown, message: string) => void;
-  revokeGrant: (id: string, context: { request_id?: string }) => Promise<unknown>;
-  revokePackage: (id: string, context: { request_id?: string }) => Promise<unknown>;
+  endAccess: (
+    scope: PersonScope,
+    ids: { grantIds: string[]; packageIds: string[] },
+    context: { request_id?: string },
+  ) => Promise<{ event_failures?: unknown[] } | undefined>;
   getPackage: (id: string, scope: PersonScope) => Promise<Record<string, unknown> | null>;
   applyRevokeSideEffects: (id: string) => Promise<void>;
   pdppError: PdppErrorFn;
@@ -122,13 +125,18 @@ export function mountRefAppAccess(app: App, ctx: AppAccessRouteContext): void {
               throw new AppAccessRemovalError("Package contains permissions outside this owner", 403);
             }
           },
-          revokePackage: (id) => ctx.revokePackage(id, context),
-          revokeGrant: async (id) => {
-            await ctx.revokeGrant(id, context);
-            try {
-              await ctx.applyRevokeSideEffects(id);
-            } catch {
-              /* matches the single-grant route's best-effort hook */
+          endAccess: async (ids) => {
+            const ended = await ctx.endAccess(personScope, ids, context);
+            // The access has ended; a failed audit write or hook is logged, never reported as a failed removal.
+            for (const failure of ended?.event_failures ?? []) {
+              ctx.warn(failure, "app removal ended access but an audit event was not written");
+            }
+            for (const id of ids.grantIds) {
+              try {
+                await ctx.applyRevokeSideEffects(id);
+              } catch {
+                /* matches the single-grant route's best-effort hook */
+              }
             }
           },
         }),
