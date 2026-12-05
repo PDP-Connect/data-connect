@@ -283,8 +283,11 @@ jobs:
         run: |
           sudo -E env "PATH=$PATH" unshare --net -- bash -euo pipefail -c '
             ip link set lo up
-            ip -brief link show
-            [ "$(ls /sys/class/net)" = "lo" ] || { echo "::error::the private network has an interface besides lo"; exit 1; }
+            # `unshare --net` does not remount sysfs, so /sys/class/net would still describe the host
+            # network. Ask the kernel through netlink, as `ip` does, from inside this namespace.
+            ip -o link show
+            [ "$(ip -o link show | wc -l)" = 1 ] && ip -o link show | grep -qE "^[0-9]+: lo[:@]" \
+              || { echo "::error::the private network must have lo and nothing else"; exit 1; }
             exec setpriv --reuid="$SUDO_UID" --regid="$SUDO_GID" --init-groups --inh-caps=-all --bounding-set=-all --no-new-privs \
               npm --prefix reference-implementation run test:private-network
           '
