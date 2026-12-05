@@ -11,6 +11,7 @@ import {
   PAIRWISE_START_CLEANUP_STILL_RUNNING_MESSAGE,
   PAIRWISE_START_FAILED_INCOMPLETE_MESSAGE,
   PAIRWISE_START_FAILED_MESSAGE,
+  StartupFailed,
   startCleanupOf,
 } from "../server/start-cancellation.ts";
 
@@ -417,26 +418,56 @@ test("the failed start's error carries a clean-up promise that settles only when
   assert.equal(caught, failure, "the rejection is the original error");
   const cleanup = startCleanupOf(caught);
   assert.ok(cleanup);
-  assert.equal(Object.keys(caught as object).includes("cleanup"), false, "the property does not show up when the error is listed");
   assert.equal(await awaitStartCleanup(caught, 20), false, "still running after the wait");
   finishRelease();
   assert.equal(await awaitStartCleanup(caught, 1000), true, "finished once the release did");
   await cleanup;
 });
 
-test("an error that cannot carry the promise is still rethrown as it is, and one without it needs no wait", async () => {
-  const { owner } = setup();
+// Object identity survives freezing and a thrown string has no identity, so neither may lose the promise.
+test("a frozen error still carries the clean-up promise, and a stuck release keeps it unsettled", async () => {
+  let finishRelease: () => void = () => undefined;
+  const { owner } = setup({ cleanupDeadlineMs: 20 });
   const frozen = Object.freeze(new Error("frozen"));
   let caught: unknown;
   try {
     await owner.run(async () => {
+      owner.own("scheduler", () => new Promise<void>((resolve) => (finishRelease = resolve)));
       throw frozen;
     });
   } catch (error) {
     caught = error;
   }
-  assert.equal(caught, frozen);
-  assert.equal(startCleanupOf(caught), undefined);
-  assert.equal(await awaitStartCleanup(caught, 10), true);
+  assert.equal(caught, frozen, "the rejection is the frozen error itself");
+  assert.ok(startCleanupOf(caught));
+  assert.equal(await awaitStartCleanup(caught, 20), false, "the release is still running");
+  finishRelease();
+  assert.equal(await awaitStartCleanup(caught, 1000), true);
+});
+
+test("a thrown string is wrapped once, with the original as its cause, and carries the clean-up promise", async () => {
+  let finishRelease: () => void = () => undefined;
+  const { owner } = setup({ cleanupDeadlineMs: 20 });
+  let caught: unknown;
+  try {
+    await owner.run(async () => {
+      owner.own("scheduler", () => new Promise<void>((resolve) => (finishRelease = resolve)));
+      throw "listen failed";
+    });
+  } catch (error) {
+    caught = error;
+  }
+  assert.ok(caught instanceof StartupFailed);
+  assert.equal((caught as Error).cause, "listen failed");
+  assert.equal(await awaitStartCleanup(caught, 20), false);
+  finishRelease();
+  assert.equal(await awaitStartCleanup(caught, 1000), true);
+});
+
+test("an error that did not come out of a start under the owner owes nothing to wait for", async () => {
+  assert.equal(startCleanupOf(new Error("plain")), undefined);
+  assert.equal(startCleanupOf("a string"), undefined);
+  assert.equal(await awaitStartCleanup(new Error("plain"), 10), true);
   assert.equal(await awaitStartCleanup("a string", 10), true);
+  assert.equal(await awaitStartCleanup(undefined, 10), true);
 });

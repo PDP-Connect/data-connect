@@ -11,35 +11,47 @@ export const PAIRWISE_START_FAILED_INCOMPLETE_MESSAGE =
 export const PAIRWISE_START_CLEANUP_STILL_RUNNING_MESSAGE =
   "pairwise identity: start did not finish; some clean-up ran out of time and is still running";
 
-/** The name of the property a failed start's error carries: a promise that settles when its clean-up has finished. */
-const START_CLEANUP = "cleanup";
-
 /**
- * The promise that settles, and never rejects, when everything the failed start had begun to stop has finished
- * stopping, or undefined when the error carries none (the start did not fail through the owner, or the error is not
- * an object). A host that reopens or closes storage after a failed start waits for it first: a clean-up that ran out
- * of time is still running until this settles. Never throws.
+ * The clean-up promise of each failed start, keyed by the error the start rejects with. A WeakMap, not a property:
+ * object identity survives `Object.freeze`, a property cannot be added to a frozen error, and the entry goes with the
+ * error.
  */
-export function startCleanupOf(error: unknown): Promise<void> | undefined {
-  try {
-    const cleanup = (error as { [START_CLEANUP]?: unknown } | null)?.[START_CLEANUP];
-    return cleanup instanceof Promise ? (cleanup as Promise<void>) : undefined;
-  } catch {
-    return undefined;
+const startCleanups = new WeakMap<object, Promise<void>>();
+
+/** What a start rejects with when the value thrown was not an object, which cannot be keyed: the original is `cause`. */
+export class StartupFailed extends Error {
+  constructor(cause: unknown) {
+    super("the server failed to start", { cause });
+    this.name = "StartupFailed";
   }
 }
 
+function isObject(value: unknown): value is object {
+  return (typeof value === "object" && value !== null) || typeof value === "function";
+}
+
 /**
- * Waits for a failed start's clean-up for at most `limitMs`. True when it finished (or there is none to wait for),
- * false when it is still running, so the caller leaves storage as it is.
+ * The promise that settles, and never rejects, when everything the failed start had begun to stop has finished
+ * stopping, or undefined when the error did not come out of a start that ran under the owner. A host that reopens or
+ * closes storage after a failed start waits for it first: a clean-up that ran out of time is still running until this
+ * settles. Never throws.
+ */
+export function startCleanupOf(error: unknown): Promise<void> | undefined {
+  return isObject(error) ? startCleanups.get(error) : undefined;
+}
+
+/**
+ * Waits for a failed start's clean-up for at most `limitMs`. True when it finished, or when the error did not come
+ * out of a start under the owner and so owes nothing; false when it is still running or when this cannot tell, so the
+ * caller leaves storage as it is.
  */
 export async function awaitStartCleanup(error: unknown, limitMs: number): Promise<boolean> {
-  const cleanup = startCleanupOf(error);
-  if (!cleanup) {
-    return true;
-  }
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
+    const cleanup = startCleanupOf(error);
+    if (!cleanup) {
+      return true;
+    }
     return await Promise.race([
       cleanup.then(() => true),
       new Promise<boolean>((resolve) => {
@@ -47,18 +59,10 @@ export async function awaitStartCleanup(error: unknown, limitMs: number): Promis
         timer.unref();
       }),
     ]);
+  } catch {
+    return false;
   } finally {
     clearTimeout(timer);
-  }
-}
-
-function attachStartCleanup(error: unknown, cleanup: Promise<void>): void {
-  try {
-    if ((typeof error === "object" && error !== null) || typeof error === "function") {
-      Object.defineProperty(error, START_CLEANUP, { configurable: true, enumerable: false, value: cleanup, writable: true });
-    }
-  } catch {
-    // a frozen or exotic error cannot carry it; the rejection is still the original value
   }
 }
 
@@ -318,8 +322,10 @@ export function createStartOwner(deps: StartOwnerDeps): StartOwner {
         } catch {
           // Clean-up is best effort and reports itself.
         }
-        attachStartCleanup(error, cleanup);
-        throw error;
+        // A thrown string, number or null cannot be keyed, so it is wrapped once; every other value is rethrown as it is.
+        const rejection = isObject(error) ? error : new StartupFailed(error);
+        startCleanups.set(rejection, cleanup);
+        throw rejection;
       }
     },
   };
