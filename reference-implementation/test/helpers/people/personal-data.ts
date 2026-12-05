@@ -199,6 +199,15 @@ const OTHER_KEY_OWNER_PREDICATE: Readonly<Record<string, string>> = {
 };
 
 /**
+ * Tables the database writes itself when another table is written, so they
+ * cannot be written directly. Marking the table they derive from marks them.
+ */
+export const WRITTEN_THROUGH: Readonly<Record<string, string>> = {
+	lexical_search_index_content: "lexical_search_index",
+	lexical_search_index_docsize: "lexical_search_index",
+};
+
+/**
  * Tables that hold or summarize a person's data and that no column of the row
  * ties to a person. Each is listed in server/person-scope-tables.ts with the
  * reason (BY_OTHER_KEY entries that name digests or handles, FTS5 storage that
@@ -251,6 +260,49 @@ export function ownerPredicate(table: string, subject: string): OwnerPredicate |
 	return null;
 }
 
+/**
+ * Whether a column holds an id: a value some row of the table or of another
+ * table is found by. Its values are watched for as ids, never rewritten.
+ * It is a key or a unique column, a column named like another table's key (a
+ * reference), or a column whose name ends in `_id`, `_ids` or `_key`.
+ */
+export function isIdColumn(column: ColumnInfo, keyNames: ReadonlySet<string>): boolean {
+	return column.unique || keyNames.has(column.name) || isIdName(column.name);
+}
+
+/** A name that says its value is an id: `id`, `*_id`, `*_ids`, `*_key`. */
+export function isIdName(name: string): boolean {
+	return name === "id" || /_(?:ids?|key)$/.test(name);
+}
+
+/** The names of every unique column in the schema. */
+export function uniqueColumnNames(schema: ReadonlyMap<string, TableInfo>): Set<string> {
+	return new Set(
+		[...schema.values()].flatMap((table) =>
+			table.columns.filter((column) => column.unique).map((column) => column.name),
+		),
+	);
+}
+
+/** A's rows of one table, every column, each with the address `updateRow` finds it by. */
+export async function ownedRowsAddressed(
+	db: PersonalDb,
+	table: string,
+	subject: string,
+): Promise<{ address: string; row: Row }[] | null> {
+	const predicate = ownerPredicate(table, subject);
+	if (!predicate) return null;
+	const address = db.backend === "postgres" ? `ctid::text` : "rowid";
+	const rows = await db.all(
+		`SELECT ${address} AS "__address", * FROM "${table}" WHERE ${predicate.sql}`,
+		predicate.params,
+	);
+	return rows.map((row) => {
+		const { __address, ...rest } = row;
+		return { address: String(__address), row: rest };
+	});
+}
+
 /** A's rows of one table, every column. */
 export async function ownedRows(
 	db: PersonalDb,
@@ -276,9 +328,9 @@ export interface CollectedIds {
 /**
  * Every id string of 8 characters or more in the rows that belong to
  * `subject`, across the personal tables of this database. An id is a value in
- * a primary-key or unique column, or in a column named like one (a `client_id`
- * in a token row names a client some other table keys by `client_id`): a
- * reference to another table's key holds the same string the key does.
+ * a column `isIdColumn` names: a primary-key or unique column, a column named
+ * like one (a `client_id` in a token row names a client some other table keys
+ * by `client_id`), or one named `*_id` or `*_key`.
  */
 export async function collectIds(
 	db: PersonalDb,
@@ -288,11 +340,7 @@ export async function collectIds(
 	const ids = new Map<string, string>();
 	const noRows: string[] = [];
 	const noPath: string[] = [];
-	const keyNames = new Set(
-		[...schema.values()].flatMap((table) =>
-			table.columns.filter((column) => column.unique).map((column) => column.name),
-		),
-	);
+	const keyNames = uniqueColumnNames(schema);
 	for (const table of personalTableNames()) {
 		const info = schema.get(table);
 		if (!info) continue; // the other backend's table
@@ -302,7 +350,7 @@ export async function collectIds(
 			continue;
 		}
 		if (rows.length === 0) noRows.push(table);
-		const keyColumns = info.columns.filter((column) => column.unique || keyNames.has(column.name));
+		const keyColumns = info.columns.filter((column) => isIdColumn(column, keyNames));
 		for (const row of rows)
 			for (const column of keyColumns) {
 				const value = row[column.name];

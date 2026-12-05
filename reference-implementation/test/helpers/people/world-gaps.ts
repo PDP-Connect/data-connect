@@ -1,0 +1,101 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * What the two-person world does not hold yet, so the proof cannot mark it.
+ *
+ * The proof marks every text value in person A's rows. A personal table in
+ * which A has no row, or a text column in which none of A's rows has a value,
+ * is text nobody marked: a leak through it would go unseen. Each is listed
+ * here with the real path that would fill it. The test fails the other way
+ * too: an entry the world now fills must be removed, and a table or column
+ * missing from both the world and this list fails, so a new table has to get
+ * A's data through a real path (or be named here, with a reason, in review).
+ *
+ * This list is open work, like `cannot_drive` in the access manifest. It is
+ * counted in the test's output and in the pull request.
+ */
+
+const BROWSER =
+	"written when a run opens a browser surface (a lease, a replacement, a screen state); the world starts no browser";
+const SCHEDULER =
+	"written by the scheduler and the run controller while a run is active; the world starts no scheduler run";
+const ENGINE =
+	"derived by the summary engine from a run's own evidence; the world's runs carry none";
+
+/** Personal tables in which person A has no row, with the path that would give A one. */
+export const UNSEEDED_TABLES: Readonly<Record<string, string>> = {
+	acquisition_batches: "written by a manual import (acquisition-batch-store.ts); the world imports nothing by hand",
+	agent_connect_attempts: "written by POST /agent-connect while a consent is pending (routes/as-agent-connect.ts); the replay sends it only as B",
+	browser_surface_leases: BROWSER,
+	browser_surface_replacement_receipts: BROWSER,
+	browser_surface_replacement_selection_override_audit_outbox: BROWSER,
+	browser_surface_replacement_selection_override_batches: BROWSER,
+	browser_surface_replacement_selection_overrides: BROWSER,
+	browser_surfaces: BROWSER,
+	collection_run_sequences: "written when a collector run commits a revision (collection-revision-store.ts); the world's collector registers and stores state but runs nothing",
+	connector_attention_records: "written when a run asks a person to act (connector-attention-store.ts); no seeded run does",
+	connector_checkpoint_withholds: "written when a run withholds a checkpoint (checkpoint-withhold-store.ts); no seeded run does",
+	connector_coverage_horizons: "written by POST .../coverage-horizon (connector-coverage-horizon-store.ts); the replay sends it only as B",
+	connector_detail_gaps: "written when a run records a record whose detail it could not fetch (connector-detail-gap-store.ts)",
+	connector_instance_config_current: "written by POST .../config/revisions (connector-instance-config-store.ts); the world's connector declares no options",
+	connector_instance_config_revisions: "written by POST .../config/revisions (connector-instance-config-store.ts); the world's connector declares no options",
+	connector_instance_credentials: "written when a person gives a connection a credential (connector-instance-credential-store.ts); needs the instance credential key, which the world does not configure",
+	connector_instance_groups: "written when a person groups connections (queries/connector-instance-groups/upsert.sql)",
+	connector_instance_tombstones: "written when a connection is deleted (connector-instance-store.ts); the world deletes none",
+	connector_summary_evidence: ENGINE,
+	connector_summary_evidence_repair_chunk: ENGINE,
+	consent_exchange_codes: "written by the authorization-code flow (auth.ts); the world approves grants without a browser round trip",
+	controller_active_runs: SCHEDULER,
+	device_ingest_batch_outcomes: "written when a collector sends a batch (device-exporter-store.ts); the world's collector registers and stores state but sends none",
+	grant_connector_state: "written when an app reads incrementally under a grant (connector-state-store.ts)",
+	manifest_write_violations: "written when a connector emits a record its manifest does not declare (records.ts)",
+	manual_import_sets: "written by a manual import (manual-import-set-store.ts); the world imports nothing by hand",
+	oauth_authorization_codes: "written by the authorization-code flow (auth.ts); the world approves grants without a browser round trip",
+	oauth_refresh_tokens: "written when an app exchanges a code for a refresh token (auth.ts)",
+	pairwise_as_instance_authority: "written when an app on a pairwise sector reads (pairwise-as-context.ts); the world's app is not on one",
+	pairwise_as_instance_authority_versions: "written when an app on a pairwise sector reads (pairwise-as-context.ts); the world's app is not on one",
+	pairwise_identity_handles: "written when an app on a pairwise sector reads (pairwise-identity.ts); the world's app is not on one",
+	presentation_screen_states: BROWSER,
+	provider_invalidation_proofs: "written when a provider revokes a connection (provider-invalidation-proof-store.ts)",
+	record_acquisition_provenance: "written with an acquisition batch (acquisition-batch-store.ts); the world imports nothing by hand",
+	record_derived_repair_pending: "written when a derived index falls behind its records (record-derived-repair-store.ts)",
+	retained_size_record_family: "written by the retained-size read model for record families the world's streams do not declare",
+	retained_size_top_rows: "written by the retained-size read model (retained-size-read-model.ts) when a person opens the size breakdown",
+	scheduler_last_run_times: SCHEDULER,
+	semantic_search_backfill_progress: "written by the PostgreSQL semantic index backfill (postgres-search.ts); a SQLite run has no such table",
+	source_webhook_run_receipts: "written by an inbound source webhook (scheduler-store.ts); the replay marks these cannot_drive (webhook_signature)",
+	stream_evidence_run_registry: "written when a run reports stream evidence (stream-evidence-run-registry-store.ts)",
+};
+
+/** Text columns, in tables A does have rows in, that no row of A's holds a value in. `table.column` -> why. */
+export const UNEXERCISED_COLUMNS: Readonly<Record<string, string>> = {
+	"client_event_attempts.response_snippet": "set when a delivery's receiver answers with a body; step 4 adds a receiver",
+	"device_enrollment_codes.collection_scope_json": "set when the enrollment names a collection scope; the world's does not",
+	"device_enrollment_codes.display_name": "set when the enrollment names a display name; the world's does not",
+	"device_exporters.last_error_json": "set when a collector reports an error in a heartbeat; the world's collector sends none",
+	"device_source_instances.display_name": "set when the enrollment names a display name; the world's does not",
+	"device_source_instances.last_error_json": "set when a collector reports an error for a source; the world's collector sends none",
+	"device_source_instances.outbox_diagnostics_json": "set by a collector heartbeat with outbox diagnostics; the world's collector sends none",
+	"grants.trust_signal_json": "set when the app presents a trust signal at consent; the world's does not",
+	"manual_upload_artifacts.error_json": "set when an upload fails validation; the world's artifact is only staged",
+	"manual_upload_artifacts.validation_json": "set when an upload is validated; the world's artifact is only staged",
+	"run_history.checkpoint_summary_json": "set when a run commits a checkpoint; the world's runs commit none",
+	"run_history.connector_error_json": "set when a run fails with a connector error; the world's runs do not fail",
+	"run_history.error": "set when a run fails; the world's runs do not fail",
+	"run_history.failure_reason": "set when a run fails; the world's runs do not fail",
+	"run_history.terminal_reason": "set when a run ends for a stated reason; the world's runs end plainly",
+	"search_index_dirty.last_error": "set when an index build fails; the world's builds succeed",
+	"web_push_subscriptions.device_label": "set when a device names itself on subscribing; the world's does not",
+	"web_push_subscriptions.last_failure_reason": "set when a push to the endpoint fails and is recorded; the world's endpoint is not reached",
+};
+
+/**
+ * Tables that are in UNSEEDED_TABLES on one database only: the PostgreSQL
+ * semantic index holds A's embedded text (the stub embedder runs on every
+ * indexed record), while SQLite stores no embedding blob in the world.
+ */
+export const UNSEEDED_ON_SQLITE_ONLY: Readonly<Record<string, string>> = {
+	semantic_search_blob:
+		"written by the semantic index when it embeds a record; the PostgreSQL world embeds the seeded records, the SQLite world stores no embedding blob",
+};

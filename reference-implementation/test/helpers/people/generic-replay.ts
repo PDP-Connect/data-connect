@@ -33,6 +33,7 @@ import { createPeopleStore } from "../../../server/stores/people-store.ts";
 import { getDefaultConnectorObservationStore } from "../../../server/stores/connector-observation-store.ts";
 import { createConsentChallengeStore } from "../../../server/stores/consent-challenge-store.ts";
 import { type ActorResponse, sendActorRequest } from "./actors.ts";
+import { type MarkReport, markPerson } from "./marking.ts";
 import { collectIds, idsOnlyIn, openPersonalDb, readSchema } from "./personal-data.ts";
 import { sameRefusal, unknownTarget } from "./server-isolation.ts";
 import {
@@ -263,11 +264,13 @@ interface PersonTargets {
 	bearerId: string;
 }
 
-interface Targets extends PersonTargets {
+export interface Targets extends PersonTargets {
 	/** What marks an answer as holding A's things: A's ids that B has no equal of, and the text A's rows carry. */
 	needlesA: string[];
 	/** The same for B. */
 	needlesB: string[];
+	readonly markA: MarkReport;
+	readonly markB: MarkReport;
 }
 
 /**
@@ -479,10 +482,14 @@ async function seedTargets(
 	const schema = await readSchema(db);
 	const idsA = await collectIds(db, schema, world.people.A.subject);
 	const idsB = await collectIds(db, schema, world.people.B.subject);
+	const markedA = await markPerson(db, schema, world.people.A.subject, "A");
+	const markedB = await markPerson(db, schema, world.people.B.subject, "B");
 	return {
 		...forA,
-		needlesA: [...idsOnlyIn(idsA.ids, idsB.ids).keys(), "private to a"],
-		needlesB: [...idsOnlyIn(idsB.ids, idsA.ids).keys(), "private to b"],
+		markA: markedA,
+		markB: markedB,
+		needlesA: [...idsOnlyIn(idsA.ids, idsB.ids).keys(), ...markedA.stems, "private to a"],
+		needlesB: [...idsOnlyIn(idsB.ids, idsA.ids).keys(), ...markedB.stems, "private to b"],
 	};
 }
 
@@ -526,7 +533,7 @@ function build(
 		if (/records\/:id\/field-window/.test(template)) query += "&field=subject";
 		if (/\/aggregate$/.test(template)) query += "&metric=count";
 	}
-	if (/^\/v1\/search/.test(template)) query = "q=private";
+	if (/^\/v1\/search/.test(template)) query = "q=MARK";
 	if (/^\/v1\/state\//.test(template))
 		query = `connector_instance_id=${A.connectionId}`;
 	if (/^\/_ref\/clients/.test(template)) query = "owner=true";
@@ -743,21 +750,31 @@ export interface DriveOptions {
 	readonly public: ReadonlySet<string>;
 }
 
+function callersOf(world: PeopleWorld): { callerA: Caller; callerB: Caller } {
+	const A = world.people.A;
+	const B = world.people.B;
+	return {
+		callerA: new Caller(world, "A", { asCookie: A.sessionCookie, rsToken: A.ownerToken }),
+		callerB: new Caller(world, "B", { asCookie: B.sessionCookie, rsToken: B.ownerToken }),
+	};
+}
+
+/**
+ * Seed both people's remaining objects, mark both people's text, and return
+ * what the replay watches for. `driveRoutes` does this first; a test that
+ * checks the marking calls it without driving any route.
+ */
+export async function seedAndMark(world: PeopleWorld): Promise<Targets> {
+	const { callerA, callerB } = callersOf(world);
+	return seedTargets(world, callerA, callerB);
+}
+
 export async function driveRoutes(
 	world: PeopleWorld,
 	keys: readonly string[],
 	options: DriveOptions,
 ): Promise<Map<string, Observation>> {
-	const A = world.people.A;
-	const B = world.people.B;
-	const callerA = new Caller(world, "A", {
-		asCookie: A.sessionCookie,
-		rsToken: A.ownerToken,
-	});
-	const callerB = new Caller(world, "B", {
-		asCookie: B.sessionCookie,
-		rsToken: B.ownerToken,
-	});
+	const { callerA, callerB } = callersOf(world);
 	const targets = await seedTargets(world, callerA, callerB);
 
 	async function snapshotA(): Promise<string> {
