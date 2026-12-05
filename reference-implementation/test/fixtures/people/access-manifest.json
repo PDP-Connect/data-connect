@@ -511,7 +511,11 @@
 			"proof": [
 				{
 					"file": "test/people-provider-auth-callback.test.ts",
-					"name": "a provider callback attaches the connection to the person its state token was issued to, whoever is signed in"
+					"name": "a provider callback attaches the connection to the person its state token was issued to, whoever is signed in",
+					"asserts": [
+						"aOwn[0]?.includes(\"acct_of_A\")",
+						"bOwn.length, 0"
+					]
 				}
 			]
 		},
@@ -732,7 +736,11 @@
 			"proof": [
 				{
 					"file": "test/people-protocol-credentials.test.ts",
-					"name": "a consent challenge or authorization request made for one person cannot be read or decided by the other"
+					"name": "a consent challenge or authorization request made for one person cannot be read or decided by the other",
+					"asserts": [
+						"readByB.status, 404",
+						"readByB.body.error_description, unknownChallenge.body.error_description"
+					]
 				}
 			]
 		},
@@ -754,7 +762,11 @@
 			"proof": [
 				{
 					"file": "test/people-protocol-credentials.test.ts",
-					"name": "a consent challenge or authorization request made for one person cannot be read or decided by the other"
+					"name": "a consent challenge or authorization request made for one person cannot be read or decided by the other",
+					"asserts": [
+						"readByB.status, 404",
+						"readByB.body.error_description, unknownChallenge.body.error_description"
+					]
 				}
 			]
 		},
@@ -1209,7 +1221,11 @@
 			"proof": [
 				{
 					"file": "test/people-risks.test.ts",
-					"name": "an enrollment code made by one member cannot be redeemed under another member's sign-in"
+					"name": "an enrollment code made by one member cannot be redeemed under another member's sign-in",
+					"asserts": [
+						"asB.status, 403",
+						"!bDevices.includes(\"laptop-enroll-guard\")"
+					]
 				}
 			]
 		},
@@ -1423,7 +1439,11 @@
 			"proof": [
 				{
 					"file": "test/people-protocol-credentials.test.ts",
-					"name": "introspection answers about the token it is given and names no other person's grant"
+					"name": "introspection answers about the token it is given and names no other person's grant",
+					"asserts": [
+						"seenB.body.subject_id, B.subject",
+						"!text.includes(marker)"
+					]
 				}
 			]
 		},
@@ -1468,7 +1488,11 @@
 			"proof": [
 				{
 					"file": "test/people-protocol-credentials.test.ts",
-					"name": "a consent challenge or authorization request made for one person cannot be read or decided by the other"
+					"name": "a consent challenge or authorization request made for one person cannot be read or decided by the other",
+					"asserts": [
+						"readByB.status, 404",
+						"readByB.body.error_description, unknownChallenge.body.error_description"
+					]
 				}
 			]
 		},
@@ -1483,7 +1507,11 @@
 			"proof": [
 				{
 					"file": "test/people-protocol-credentials.test.ts",
-					"name": "a consent challenge or authorization request made for one person cannot be read or decided by the other"
+					"name": "a consent challenge or authorization request made for one person cannot be read or decided by the other",
+					"asserts": [
+						"readByB.status, 404",
+						"readByB.body.error_description, unknownChallenge.body.error_description"
+					]
 				}
 			]
 		},
@@ -1498,7 +1526,11 @@
 			"proof": [
 				{
 					"file": "test/people-protocol-credentials.test.ts",
-					"name": "a consent challenge or authorization request made for one person cannot be read or decided by the other"
+					"name": "a consent challenge or authorization request made for one person cannot be read or decided by the other",
+					"asserts": [
+						"readByB.status, 404",
+						"readByB.body.error_description, unknownChallenge.body.error_description"
+					]
 				}
 			]
 		},
@@ -1539,11 +1571,19 @@
 			"proof": [
 				{
 					"file": "test/people-protocol-credentials.test.ts",
-					"name": "an authorization code, its access token and its refresh token reach only the person who approved it"
+					"name": "an authorization code, its access token and its refresh token reach only the person who approved it",
+					"asserts": [
+						"seenA.body.subject_id, A.subject",
+						"seenB.body.subject_id, B.subject"
+					]
 				},
 				{
 					"file": "test/people-protocol-credentials.test.ts",
-					"name": "a device code polled for one person is answered with that person's token and no other's"
+					"name": "a device code polled for one person is answered with that person's token and no other's",
+					"asserts": [
+						"(await introspectToken(forB.body.access_token)).body.subject_id, B.subject",
+						"(await introspectToken(forA.body.access_token)).body.subject_id, A.subject"
+					]
 				}
 			]
 		},
@@ -1578,7 +1618,11 @@
 			"proof": [
 				{
 					"file": "test/people-name-rule.test.ts",
-					"name": "a pairing code belongs to the person who made it"
+					"name": "a pairing code belongs to the person who made it",
+					"asserts": [
+						"redeemed.status, 200",
+						"!idsNew.has(row.id)"
+					]
 				}
 			]
 		},

@@ -1,5 +1,6 @@
 {
-	"_doc": "For each console page, route handler or server action the access manifest marks console_session_forward: the authorization-server (and resource-server) routes it forwards to, read from its call graph by test/helpers/people/console-forward.ts. A path maps to every manifest route that serves it, so a method the action never sends can appear. Each route listed has its own manifest entry; people-console-forward-map.test.ts fails when an entry calls a route that is not listed, when a listed route is no longer called, and when a listed route has no settled entry. Regenerate: node --import tsx test/helpers/people/console-forward-map.ts --write",
+	"_doc": "For each console page, route handler or server action the access manifest marks console_session_forward: the authorization-server (and resource-server) routes it forwards to. The list is read from the console source by test/helpers/people/console-forward.ts, which follows calls from each entry through the functions it names (a path counts when its function, or a wrapper up to two calls down, reaches fetch) and reads the paths those functions hold as strings, templates and module constants. It does not follow data flow: a path built by a function it cannot read, a computed key or a value passed in from another module is not found. So an empty list or a short one is a reviewed classification of what the source shows, not proof that the entry makes no other network call. A path maps to every mounted route that serves it, so a method the entry never sends can appear. people-console-forward-map.test.ts fails when an entry calls a route that is not listed, when a listed route is no longer called, when a listed route has no manifest entry, and when the walk finds a path that no mounted route, console page or public file serves and that is not in `reviewed` with a reason. Regenerate: node --import tsx test/helpers/people/console-forward-map.ts --write",
+	"reviewed": {},
 	"routes": {
 		"console action (console)/apps/deny-pending-group-action.ts#denyPendingGroupAction": [
 			"AS POST /consent/deny",
@@ -123,7 +124,8 @@
 			"AS GET /owner/login",
 			"AS GET /owner/people/invites",
 			"AS POST /owner/login",
-			"AS POST /owner/people/invites"
+			"AS POST /owner/people/invites",
+			"RS GET /v1/owner/reachability/state"
 		],
 		"console action (console)/settings/recovery-key-actions.ts#exportRecoveryKitAction": [
 			"AS GET /owner/login",
@@ -326,9 +328,12 @@
 		"console page /settings/how-people-sign-in": [
 			"AS GET /owner/login",
 			"AS GET /owner/password",
+			"AS GET /owner/provider/config",
 			"AS GET /owner/sessions",
 			"AS POST /owner/login",
-			"AS POST /owner/logout"
+			"AS POST /owner/logout",
+			"AS POST /owner/provider/config",
+			"AS POST /owner/provider/enable"
 		],
 		"console page /settings/password-and-sign-in": [
 			"AS GET /owner/login",
@@ -354,7 +359,8 @@
 			"AS POST /owner/people/:personId/role",
 			"AS POST /owner/people/first-invite",
 			"AS POST /owner/people/invites",
-			"AS POST /owner/people/invites/:inviteId/cancel"
+			"AS POST /owner/people/invites/:inviteId/cancel",
+			"RS GET /v1/owner/reachability/state"
 		],
 		"console page /settings/remote-access": [
 			"AS GET /_ref/deployment",

@@ -60,7 +60,8 @@ export type Entry = {
 			 * cannot reach the first person's rows.
 			 */
 			keyedBy?: string;
-			proof?: { file: string; name: string }[];
+			/** `asserts`: text that an `assert.*` call in the named test holds, which states the binding `keyedBy` names. */
+			proof?: { asserts: string[]; file: string; name: string }[];
 	  }
 	| { question: string; result: "needs_decision" }
 	| { exposes: string; result: "conflict" }

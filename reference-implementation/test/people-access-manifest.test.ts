@@ -23,6 +23,7 @@ import ts from "typescript";
 
 import { loadManifest } from "./helpers/people/access-manifest.ts";
 import { CANNOT_DRIVE_CODES } from "./helpers/people/generic-replay.ts";
+import { requestsInTest, sendsAssertedRequest, testAssertsText } from "./helpers/people/request-cites.ts";
 import {
 	consoleKeys,
 	readAuthorityRouteKeys,
@@ -205,7 +206,6 @@ test("every entry has a class, and states its result with the field that result 
 					assert.ok(entry.keyedBy && entry.keyedBy.length > 30, `${key}: name the key that carries the person`);
 					assert.ok(entry.reason.includes(entry.keyedBy), `${key}: the reason must state the key`);
 					assert.ok(entry.proof?.length, `${key}: name the test that proves it`);
-					const routePath = key.split(" ")[2] as string;
 					for (const proof of entry.proof ?? []) {
 						let text: string;
 						try {
@@ -213,8 +213,18 @@ test("every entry has a class, and states its result with the field that result 
 						} catch {
 							assert.fail(`${key}: proof file ${proof.file} does not exist`);
 						}
-						assert.ok(text.includes(`"${proof.name}"`), `${key}: ${proof.file} has no test titled "${proof.name}"`);
-						assert.ok(text.includes(routePath), `${key}: ${proof.file} never sends a request to ${routePath}`);
+						assert.ok(requestsInTest(text, proof.name), `${proof.file} has no test titled "${proof.name}"`);
+						assert.ok(
+							sendsAssertedRequest(text, proof.name, key),
+							`${key}: the test "${proof.name}" in ${proof.file} never sends a request to the route and asserts on the answer`,
+						);
+						assert.ok(proof.asserts.length > 0, `${key}: name what the proof asserts`);
+						for (const snippet of proof.asserts) {
+							assert.ok(
+								testAssertsText(text, proof.name, snippet),
+								`${key}: no assert call in "${proof.name}" holds \`${snippet}\`, the binding the entry names`,
+							);
+						}
 						assert.ok(entry.reason.includes(proof.name), `${key}: the reason must name the proof "${proof.name}"`);
 					}
 				}
@@ -709,4 +719,31 @@ test("a green entry names a test that asserts a request to its route", () => {
 			problems.push(`${key}: ${named.file} does not assert a request to this route in test "${named.name}"`);
 	}
 	assert.deepEqual(problems, []);
+});
+
+test("a proof counts only a request its test sends and asserts on", () => {
+	const title = "a proof";
+	const wrap = (body: string, before = "") => `${before}\ntest("${title}", async () => { ${body} });`;
+	const sends = (source: string, route: string) => sendsAssertedRequest(source, title, route);
+	const send = `async function send(p, i = {}) { return fetch(p, { method: i.method ?? (i.body !== undefined ? "POST" : "GET") }); }`;
+	const post = "AS POST /oauth/token";
+	assert.equal(sends(wrap(`const r = await fetch("/oauth/token", { method: "POST" }); assert.equal(r.status, 200);`), post), true);
+	// The wrong method, a path in a comment, an answer nothing asserts on, and another path do not count.
+	assert.equal(sends(wrap(`const r = await fetch("/oauth/token"); assert.equal(r.status, 200);`), post), false);
+	assert.equal(sends(wrap(`// fetch("/oauth/token", { method: "POST" })\nassert.equal(1, 1);`), post), false);
+	assert.equal(sends(wrap(`const r = await fetch("/oauth/token", { method: "POST" }); assert.equal(1, 1);`), post), false);
+	assert.equal(sends(wrap(`const r = await fetch("/oauth/other", { method: "POST" }); assert.equal(r.status, 200);`), post), false);
+	// A constant, a wrapper whose method comes from its argument, a loop over literal paths, and new URL(...).pathname.
+	assert.equal(sends(wrap(`const u = "/oauth/token"; const r = await fetch(u, { method: "POST" }); assert.equal(r.status, 200);`), post), true);
+	assert.equal(sends(wrap(`const r = await send("/oauth/token", { body: 1 }); assert.equal(r.status, 200);`, send), post), true);
+	assert.equal(sends(wrap(`const r = await send("/oauth/token"); assert.equal(r.status, 200);`, send), post), false);
+	assert.equal(sends(wrap(`for (const p of ["/a", "/oauth/token"]) { const r = await send2(p); assert.equal(r.status, 1); }`, `const send2 = (p) => fetch(p, { method: "POST" });`), post), true);
+	assert.equal(sends(wrap(`const b = new URL("/oauth/token", base); const r = await fetch(b.pathname + b.search, { method: "POST" }); assert.equal(r.status, 1);`), post), true);
+	// The title may be a constant; another title is another test.
+	assert.equal(sends(`const T = "a proof"; test(T, async () => { const r = await fetch("/x"); assert.equal(r.status, 1); });`, "AS GET /x"), true);
+	assert.equal(sends(`test("other", async () => { const r = await fetch("/x"); assert.equal(r.status, 1); });`, "AS GET /x"), false);
+	assert.equal(requestsInTest(`test("other", async () => {});`, title), null);
+	// The named binding must be in an assert call, not a comment.
+	assert.equal(testAssertsText(wrap(`assert.equal(seen.subject_id, B.subject);`), title, "seen.subject_id, B.subject"), true);
+	assert.equal(testAssertsText(wrap(`// assert.equal(seen.subject_id, B.subject);`), title, "seen.subject_id, B.subject"), false);
 });
