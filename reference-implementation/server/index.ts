@@ -299,6 +299,7 @@ import {
   type PersonScope,
   personScopeFromBearer,
   personScopeFromCheckedSubject,
+  personScopeFromOwnerToken,
   personScopeFromReadAuthority,
 } from "./person-scope.ts";
 import { personalDatasetReads } from "./personal-dataset.ts";
@@ -2562,6 +2563,17 @@ function getOwnerTokenSubjectId(req: ReqLike) {
     throw Object.assign(new Error("Authentication required"), { code: "authentication_error" });
   }
   return subjectId;
+}
+
+/**
+ * Whether this person may receive the install-wide live topics (desktop settings, remote access). An
+ * admin may; a member may not; an install with no People rows yet has only its one owner.
+ */
+async function personSeesInstallTopics(scope: PersonScope): Promise<boolean> {
+  const people = createPeopleStore();
+  const person = await people.findBySubject(scope.personId);
+  if (person) return person.isAdmin === true && person.removedAt === null;
+  return (await people.count()) === 0;
 }
 
 function createOwnerBrowserProfilePurger(opts: ServerOpts): BrowserProfilePurger {
@@ -6053,9 +6065,10 @@ export function buildAsApp(opts: ServerOpts = {}) {
   });
 
   mountOwnerLiveAs(app, {
-    readCurrentSubject: async (req: ReadAuthorityRequest) => {
+    readCurrentAuthority: async (req: ReadAuthorityRequest) => {
       const result = await resolveReadAuthority(readAuthorityDeps, { source: "request", purpose: "person_data", req });
-      return result.ok && result.authority.access === "own_data" ? result.authority.dataOwner : null;
+      const scope = result.ok && result.authority.access === "own_data" ? personScopeFromReadAuthority(result.authority) : null;
+      return { admin: scope ? await personSeesInstallTopics(scope) : false, subject: scope?.personId ?? null };
     },
     live: resolveOwnerLive(opts),
     onSessionLogout: ownerAuth.onSessionLogout,
@@ -8589,6 +8602,10 @@ function buildRsApp(opts: ServerOpts = {}) {
   } as unknown as Parameters<typeof mountOwnerAutostart>[1]);
 
   mountOwnerLiveRs(app, {
+    callerSeesAdminTopics: async (req: ReqLike) => {
+      const scope = personScopeFromOwnerToken(req);
+      return scope ? personSeesInstallTopics(scope) : false;
+    },
     live: resolveOwnerLive(opts),
     ownerSubjectId: getOwnerTokenSubjectId,
     requireOwner,

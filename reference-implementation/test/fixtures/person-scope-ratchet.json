@@ -484,6 +484,8 @@
   },
   "scopeMakers": {
     "server/index.ts#buildAsApp.ownerPersonScope": 2,
+    "server/index.ts#buildAsApp.readCurrentAuthority": 1,
+    "server/index.ts#buildRsApp.callerSeesAdminTopics": 1,
     "server/index.ts#getVisibleStreamFreshness": 2,
     "server/routes/rs-read.ts#buildClientSchemaGetPlan": 1,
     "server/routes/rs-read.ts#buildOwnerSchemaGetPlan": 1,
