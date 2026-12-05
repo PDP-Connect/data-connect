@@ -188,7 +188,21 @@ export function pairwiseOwnerReadMap(
 	}
 	const byHandle = new Map<string, string>();
 	const byInternalId = new Map<string, string>();
+	const sourceOfStoredId = new Map<string, string>();
 	for (const binding of bindings) {
+		// The reverse lookup is keyed by stored id alone, so one stored id under two sources, or with two handles,
+		// would have the last binding replace the first without a sign. The validator checks that per source only.
+		const priorSource = sourceOfStoredId.get(binding.rs_instance);
+		if (
+			priorSource !== undefined &&
+			(priorSource !== binding.source_id || byInternalId.get(binding.rs_instance) !== binding.instance_id)
+		) {
+			throw identityError(
+				"grant_invalid",
+				"Authenticated owner instance bindings are invalid",
+			);
+		}
+		sourceOfStoredId.set(binding.rs_instance, binding.source_id);
 		byHandle.set(binding.instance_id, binding.rs_instance);
 		byInternalId.set(binding.rs_instance, binding.instance_id);
 	}
@@ -468,49 +482,55 @@ export function projectPairwiseDetailRecord(
 			"Stored record envelope names a different instance",
 		);
 	}
-	const projected: Record<string, unknown> = { ...record, instance_id: handle };
+	// `expanded` is rebuilt below from validated relations only, so it is left out of this copy: a value of any other
+	// shape must not pass through with the selector fields it carries.
+	const { expanded, ...rest } = record;
+	const projected: Record<string, unknown> = { ...rest, instance_id: handle };
 	for (const key of INTERNAL_SELECTOR_KEYS) delete projected[key];
 	// The record's own protocol-owned parts are rebuilt from the public handle; `data` and every other field the
 	// application owns pass through as they are.
 	if (record.links !== undefined) projected.links = publicProtocolLinks(record.links, handle, internalId);
 	if (record.meta !== undefined) projected.meta = publicProtocolMeta(record.meta, internalId);
-	if (
-		record.expanded &&
-		typeof record.expanded === "object" &&
-		!Array.isArray(record.expanded)
-	) {
-		projected.expanded = Object.fromEntries(
-			Object.entries(record.expanded as Record<string, unknown>).map(
-				([name, expanded]) => {
-					if (expanded === null) return [name, null];
-					if (
-						expanded &&
-						typeof expanded === "object" &&
-						Array.isArray((expanded as Record<string, unknown>).data)
-					) {
-						const list = expanded as Record<string, unknown>;
-						// The relationship list wrapper is protocol-owned: it is rebuilt from the protocol's own
-						// fields, so nothing else a producer put on it (links, meta, a cursor) can carry a stored id.
-						return [
-							name,
-							{
-								data: (list.data as unknown[]).map((child) =>
-									projectPairwiseDetailRecord(child, readMap, internalId),
-								),
-								has_more: list.has_more === true,
-								object: "list",
-							},
-						];
-					}
-					return [
-						name,
-						projectPairwiseDetailRecord(expanded, readMap, internalId),
-					];
-				},
-			),
-		);
+	if (expanded !== undefined) {
+		projected.expanded = projectExpandedRelations(expanded, readMap, internalId);
 	}
 	return projected;
+}
+
+/**
+ * The relation map of a record: each relation is null (a has_one with no match), one child record, or a list of
+ * them. Anything else is refused, so nothing of another shape reaches the answer.
+ */
+function projectExpandedRelations(expanded: unknown, readMap: PairwiseReadMap, internalId: string): Record<string, unknown> {
+	if (!expanded || typeof expanded !== "object" || Array.isArray(expanded)) {
+		throw identityError("grant_invalid", "Stored record relations are invalid");
+	}
+	// Built as entries, as before, so a relation named "__proto__" stays an own property.
+	const relations: Array<[string, unknown]> = [];
+	for (const [name, relation] of Object.entries(expanded as Record<string, unknown>)) {
+		if (relation === null) {
+			relations.push([name, null]);
+		} else if (
+			typeof relation === "object" &&
+			Array.isArray((relation as Record<string, unknown>).data)
+		) {
+			const list = relation as Record<string, unknown>;
+			// The relationship list wrapper is protocol-owned: it is rebuilt from the protocol's own fields, so nothing
+			// else a producer put on it (links, meta, a cursor) can carry a stored id.
+			relations.push([
+				name,
+				{
+					data: (list.data as unknown[]).map((child) => projectPairwiseDetailRecord(child, readMap, internalId)),
+					has_more: list.has_more === true,
+					object: "list",
+				},
+			]);
+		} else {
+			// A single child record. projectPairwiseDetailRecord refuses a value that is not a record.
+			relations.push([name, projectPairwiseDetailRecord(relation, readMap, internalId)]);
+		}
+	}
+	return Object.fromEntries(relations);
 }
 
 const LINK_PLACEHOLDER_ORIGIN = "http://link.invalid";

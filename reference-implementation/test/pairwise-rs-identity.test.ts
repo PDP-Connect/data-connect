@@ -375,3 +375,56 @@ test("a link whose name holds the stored id is dropped", () => {
 	assert.deepEqual(Object.keys(links), ["kept"]);
 	assert.doesNotMatch(JSON.stringify(links), /cin_a/);
 });
+
+// `expanded` was copied through unchanged unless it was a plain object, so an array-shaped or non-object value
+// survived with whatever stored selector fields it carried. It is now rebuilt from validated relations only.
+test("an expanded value that is not a relation map, or holds a relation that is not a record or a list, is refused", () => {
+	const readMap = pairwiseOwnerReadMap({ pdpp_instance_bindings: ownerBindings });
+	const base = { connection_id: "cin_a", data: {}, id: "p-1", object: "record" };
+	const bad: Array<[string, unknown]> = [
+		["an array of records", [{ connection_id: "cin_a", connector_instance_id: "cin_a", data: {}, id: "a-1" }]],
+		["null", null],
+		["a string", "cin_a"],
+		["a number", 7],
+		["a relation that is an array", { author: [{ connection_id: "cin_a", data: {}, id: "a-1" }] }],
+		["a relation that is a string", { author: "cin_a" }],
+		["a relation list whose items are not records", { comments: { data: ["cin_a"], has_more: false, object: "list" } }],
+	];
+	for (const [label, expanded] of bad) {
+		assert.throws(
+			() => projectPairwiseDetailRecord({ ...base, expanded }, readMap),
+			(error: unknown) => (error as { code?: string }).code === "grant_invalid",
+			label
+		);
+	}
+	const kept = projectPairwiseDetailRecord(
+		{ ...base, expanded: { author: null, comments: { data: [], has_more: false, links: { self: "/v1/x?connection_id=cin_a" }, object: "list" } } },
+		readMap
+	) as Record<string, unknown>;
+	assert.deepEqual(kept.expanded, { author: null, comments: { data: [], has_more: false, object: "list" } }, "a has_one with no match stays null, and a list is rebuilt");
+	const absent = projectPairwiseDetailRecord(base, readMap) as Record<string, unknown>;
+	assert.equal("expanded" in absent, false, "no expanded in, none out");
+});
+
+// The same stored instance listed under two sources with different handles meant the owner's reverse lookup kept the
+// last handle and the first was lost without a sign.
+test("an owner binding set that lists one stored instance under two sources is refused", () => {
+	assert.throws(
+		() =>
+			pairwiseOwnerReadMap({
+				pdpp_instance_bindings: [
+					{ instance_id: "public-a", rs_instance: "cin_a", source_id: "source-a" },
+					{ instance_id: "public-c", rs_instance: "cin_a", source_id: "source-b" },
+				],
+			}),
+		(error: unknown) => (error as { code?: string }).code === "grant_invalid"
+	);
+	const separate = pairwiseOwnerReadMap({
+		pdpp_instance_bindings: [
+			{ instance_id: "public-a", rs_instance: "cin_a", source_id: "source-a" },
+			{ instance_id: "public-c", rs_instance: "cin_c", source_id: "source-b" },
+		],
+	});
+	assert.equal(separate.byInternalId.get("cin_a"), "public-a");
+	assert.equal(separate.byInternalId.get("cin_c"), "public-c");
+});
