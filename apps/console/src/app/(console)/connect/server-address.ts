@@ -3,10 +3,14 @@
 import type { DeploymentDiagnostics } from "../lib/ref-client.ts";
 import { addressReach } from "./remote-access.ts";
 
-export type ServerAddress =
+export type ServerAddress = (
   | { kind: "public"; address: string; mcpUrl: string }
   | { kind: "this-computer"; address: string; mcpUrl: string }
-  | { kind: "unknown"; address?: never; mcpUrl?: never };
+  | { kind: "unknown"; address?: never; mcpUrl?: never }
+) & {
+  /** Set when the person looking is a member of someone else's server, who cannot set its address up. */
+  member?: true;
+};
 
 type AddressDiagnostics = Pick<DeploymentDiagnostics, "mcp_resource">;
 

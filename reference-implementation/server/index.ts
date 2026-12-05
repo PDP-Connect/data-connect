@@ -468,6 +468,7 @@ import {
   mountRefClientTokenRevoke,
   mountRefClientTokens,
   mountRefDeployment,
+  mountRefServerAddress,
   mountRefExploreRecordBuckets,
   mountRefExploreRecords,
   mountRefRecordsTimeline,
@@ -5681,7 +5682,12 @@ export function buildAsApp(opts: ServerOpts = {}) {
     deleteCimdDocument: (documentId: string, options: unknown) =>
       (deleteCimdDocument as (d: string, o: unknown) => unknown)(documentId, options),
     getCimdDocument,
+    getMcpResource: () => {
+      const base = trustedResourceBase();
+      return base ? trustedMcpResource(base) : null;
+    },
     getOwnerSubjectId,
+    isServerAdmin: async (subjectId: string) => (await readAuthorityPeople.findBySubject(subjectId))?.isAdmin === true,
     getPendingApprovalDetail: (approvalId: string, subjectId: string) =>
       getPendingApprovalDetail(approvalId, subjectId, "single-person"),
     getConsentRequestOutcome: (approvalId: string, subjectId: string) =>
@@ -6883,6 +6889,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
   );
 
   mountRefDeployment(app, refAdminContext as unknown as Parameters<typeof mountRefDeployment>[1]);
+  mountRefServerAddress(app, refAdminContext as unknown as Parameters<typeof mountRefServerAddress>[1]);
 
   // `/_ref/device-exporters` route family extracted to
   // `server/routes/ref-device-exporters.ts` per

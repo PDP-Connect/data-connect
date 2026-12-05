@@ -671,6 +671,12 @@
 			},
 			"readAuthority": "function"
 		},
+		"AS GET /_ref/server-address": {
+			"class": "public",
+			"evidence": "read",
+			"reason": "Needs a signed-in session but holds no person's data: it answers every signed-in person, admin or member, with the server's own address (the deployment report's mcp_resource) and nothing else; it holds no person's data. Proven by people-server-address.test.ts: a member and an admin get the same body.",
+			"result": "not_applicable"
+		},
 		"AS GET /_ref/sync-history": {
 			"class": "person",
 			"evidence": "isolation",

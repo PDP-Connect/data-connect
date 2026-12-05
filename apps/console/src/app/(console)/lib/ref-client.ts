@@ -2392,6 +2392,14 @@ export interface DeploymentDiagnostics {
   }>;
 }
 
+/**
+ * The address an assistant uses to reach this server. Any signed-in person may read it (the deployment
+ * report that also holds it is an admin's page), so the Connect page uses this one.
+ */
+export async function getServerAddress(): Promise<Pick<DeploymentDiagnostics, "mcp_resource"> & { you_run_this_server?: boolean }> {
+  return (await refFetch("/_ref/server-address")) as Pick<DeploymentDiagnostics, "mcp_resource"> & { you_run_this_server?: boolean };
+}
+
 export async function getDeploymentDiagnostics(): Promise<DeploymentDiagnostics> {
   return (await refFetch("/_ref/deployment")) as DeploymentDiagnostics;
 }

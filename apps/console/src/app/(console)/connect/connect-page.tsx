@@ -19,7 +19,7 @@ import { approvedFromWait } from "./connect-status.ts";
 import { claudeCodeCommand } from "./assistant-instructions.ts";
 import { AssistantRows } from "./assistant-rows.tsx";
 import { assistantNeedsAddressKind, localAssistantNames, namedAssistantName, selectedAssistant } from "./assistants.ts";
-import { SAME_COMPUTER_ADDRESS_NOTE, SERVER_ADDRESS_UNCHECKED } from "./remote-access.ts";
+import { MEMBER_ADDRESS_ASK, SAME_COMPUTER_ADDRESS_NOTE, SERVER_ADDRESS_UNCHECKED } from "./remote-access.ts";
 import type { ServerAddress } from "./server-address.ts";
 import { questionsForKinds } from "./questions.ts";
 import type { LatestAppRead } from "./use-connect-status.ts";
@@ -63,6 +63,7 @@ export function ConnectView({
   const assistant = selectedAssistant(appId);
   const sameComputer = serverAddress.kind === "this-computer";
   const unknownServer = serverAddress.kind === "unknown";
+  const member = serverAddress.member === true;
   const mcpUrl = serverAddress.mcpUrl;
   if (signedOut) {
     return <TaskPage title={SIGNED_OUT_VERDICT} submit={<SignInAgainLink className={primaryActionClass} />} />;
@@ -85,7 +86,8 @@ export function ConnectView({
         <RowGroup label="Your assistant">
           <AssistantRows sameComputer={sameComputer} />
         </RowGroup>
-        {unknownServer ? (
+        {unknownServer && member ? <p className="rr-g-second">{MEMBER_ADDRESS_ASK}</p> : null}
+        {unknownServer && !member ? (
           <RowGroup note={SERVER_ADDRESS_UNCHECKED}>
             <Row external href={keyStorageSetupGuide} name="Server setup guide" />
           </RowGroup>
@@ -242,7 +244,18 @@ export function ConnectView({
       ) : undefined,
     });
   }
-  if (blocked) {
+  if (blocked && member) {
+    // Setting up the server's address is the job of the person who runs it, not a member's.
+    steps.push({
+      title: `${assistantName ?? "The app"} can’t reach this server yet`,
+      state: "current",
+      content: (
+        <p className="rr-g-second">
+          {MEMBER_ADDRESS_ASK} An address does not open your data. An app still has to ask, and you still have to allow it.
+        </p>
+      ),
+    });
+  } else if (blocked) {
     const explainLoopback = sameComputer && assistant.runsOn === "internet";
     steps.push({
       title: unknownServer ? "Check the server address" : `Get an address ${assistantName ?? "the app"} can reach`,

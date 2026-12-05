@@ -55,6 +55,35 @@ test("an unknown server address leaves setup help with no address or local avail
   }
 });
 
+// A member of someone else's server cannot set up its address; that is the person who runs it.
+test("a member whose server has no usable address is told to ask the person who runs it, never to check or set it up", () => {
+  for (const serverAddress of [
+    { kind: "unknown" as const, member: true as const },
+    { kind: "this-computer" as const, address: "http://127.0.0.1:18700", mcpUrl: "http://127.0.0.1:18700/mcp", member: true as const },
+  ]) {
+    // The chooser has nothing to ask about an address that works on this computer; each assistant page does.
+    for (const appId of serverAddress.kind === "unknown" ? [undefined, "chatgpt"] : ["chatgpt"]) {
+      const html = render({ apps: [], appId, origin: "http://127.0.0.1:18700", serverAddress });
+      assert.match(html, /Ask the person who runs this server/);
+      assert.doesNotMatch(html, /Check the server address|Get an address|could not check how this server is reached|Server setup guide|give this server an address|Other ways/);
+    }
+  }
+  const admin = render({ apps: [], appId: "chatgpt", origin: "http://127.0.0.1:18700", serverAddress: { kind: "unknown" } });
+  assert.match(admin, /Check the server address/, "the person who runs the server still gets the admin's steps");
+});
+
+test("a member whose server has a public address connects exactly as an admin does", () => {
+  const html = render({
+    apps: [],
+    appId: "chatgpt",
+    origin: "https://data.example",
+    serverAddress: { kind: "public", address: "https://data.example", mcpUrl: "https://data.example/mcp", member: true },
+  });
+  assert.match(html, /Add DataConnect in ChatGPT/);
+  assert.match(html, /https:\/\/data\.example\/mcp/);
+  assert.doesNotMatch(html, /Ask the person who runs this server|Check the server address/);
+});
+
 const localOrigin = "http://127.0.0.1:17842";
 const loopbackServer = classifyServerAddress({ mcp_resource: mcpEndpoint(localOrigin) });
 const loopbackDesktop = classifyServerAddress({ mcp_resource: "http://127.0.0.1:7665/mcp" });
