@@ -110,6 +110,17 @@ export const UNEXERCISED_COLUMNS: Readonly<Record<string, string>> = {
  * A's to find. These are untested, not clean. `table.column` -> why.
  */
 export const STRUCTURAL_ONLY: Readonly<Record<string, string>> = {
+	"blobs.record_key": "every value the world gives A is an id the replay watches for by value (kept as it is), so no text of A's went in",
+	"connector_instances.source_binding_json": "the world's connection binds its source by ids and flags only, so the value holds no text; its ids are watched for by value",
+	"device_enrollment_codes.local_binding_id": "every value the world gives A is an id the replay watches for by value (kept as it is), so no text of A's went in",
+	"device_exporters.display_name": "every value the world gives A is an id the replay watches for by value (kept as it is), so no text of A's went in",
+	"grant_package_members.source_json": "the world's package member names its source by registry address and ids only; the address is kept by rule and the ids are watched for by value",
+	"grant_packages.package_json": "the world's package holds ids, fixed names and flags only; the ids are watched for by value",
+	"grants.storage_binding_json": "the world's grant binds storage by ids and flags only, so the value holds no text; its ids are watched for by value",
+	"record_changes.record_key": "every value the world gives A is an id the replay watches for by value (kept as it is), so no text of A's went in",
+	"record_rejections.first_run_id": "every value the world gives A is an id the replay watches for by value (kept as it is), so no text of A's went in",
+	"record_rejections.latest_run_id": "every value the world gives A is an id the replay watches for by value (kept as it is), so no text of A's went in",
+	"record_rejections.run_id": "every value the world gives A is an id the replay watches for by value (kept as it is), so no text of A's went in",
 	"client_event_subscriptions.scope_json": "the world's subscriptions declare no scope, so the value is an empty object",
 	"connector_observation_runs.payload_json": "the world's observation run carries descriptors that are empty lists and flags, no text",
 	"consent_challenges.authorization_request_json": "the world's challenges are created with an empty request, so the value is an empty object",
@@ -118,6 +129,14 @@ export const STRUCTURAL_ONLY: Readonly<Record<string, string>> = {
 	"run_history.facts_json": "the world's runs record only counts (records emitted), no text",
 	"run_history.known_gaps_json": "the world's runs have no known gaps, so the value is an empty list",
 	"run_history.source_json": "the world's runs record only nulls and flags for their source, no text",
+};
+
+/** Structural-only on one database only: the other database stores the column differently, and a marker goes in. */
+export const STRUCTURAL_ONLY_ON_SQLITE_ONLY: Readonly<Record<string, string>> = {
+	"lexical_search_index.record_key": "on SQLite every value is an id the replay watches for by value (kept as it is), so no text of A's went in; on PostgreSQL the column takes a marker",
+};
+export const STRUCTURAL_ONLY_ON_POSTGRES_ONLY: Readonly<Record<string, string>> = {
+	"records.primary_key_text": "on PostgreSQL every value is an id the replay watches for by value (kept as it is), so no text of A's went in; SQLite keeps the key in another column",
 };
 
 /**

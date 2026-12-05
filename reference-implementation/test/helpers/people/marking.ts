@@ -145,6 +145,18 @@ export interface ColumnReport {
 	readonly table: string;
 }
 
+/**
+ * What a column's values let the proof see. A column is `exercised` only if at
+ * least one marker was written into it: a value that is there but holds only
+ * numbers, booleans, empty strings, fixed values a rule keeps, or ids kept as
+ * they are, took no marker, so a leak of that column's text would have nothing
+ * to show up as.
+ */
+export function exercise(column: Pick<ColumnReport, "present" | "rewritten">): "exercised" | "structural" | "unexercised" {
+	if (column.present === 0) return "unexercised";
+	return column.rewritten > 0 ? "exercised" : "structural";
+}
+
 export interface MarkReport {
 	readonly columns: readonly ColumnReport[];
 	readonly rowsMarked: number;
