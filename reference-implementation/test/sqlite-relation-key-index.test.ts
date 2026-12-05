@@ -429,3 +429,132 @@ test("SQLite: the declared index is built at start-up, used by the expansion, an
 		assert.equal(builds.length, 2);
 	});
 });
+
+function seedRecords(db: ReturnType<typeof getDb>, connectorId: string, stream: string, count: number) {
+	const instance = db
+		.prepare(
+			"SELECT DISTINCT connector_instance_id AS id FROM records WHERE connector_id = ?",
+		)
+		.get(connectorId) as { id: string };
+	const fill = db.prepare(
+		`INSERT INTO records (connector_id, connector_instance_id, stream, record_key, record_json, emitted_at)
+     VALUES (?, ?, ?, ?, ?, '2026-01-01T00:00:00Z')`,
+	);
+	db.exec("BEGIN");
+	for (let n = 1; n <= count; n += 1) {
+		fill.run(connectorId, instance.id, stream, `s_${n}`, JSON.stringify({ id: `s_${n}` }));
+	}
+	db.exec("COMMIT");
+}
+
+test("SQLite: the inline and start-up bounds count rows times the indexes to build", async (t) => {
+	initDb(":memory:");
+	t.after(() => closeDb());
+	const stamp = Date.now();
+	const keys = ["a", "b", "c", "d", "e", "f"];
+	for (const [n, key] of keys.entries()) {
+		await registerConnector(
+			relationshipManifest(`sqlite_bound_${stamp}_${n}`, `${key}_id`, `parents_${n}`, `children_${n}`),
+		);
+	}
+	await ingestRecord(`sqlite_bound_${stamp}_0`, {
+		data: { id: "p_1", received_at: "2026-02-01T00:00:00Z" },
+		key: "p_1",
+		stream: "parents_0",
+	});
+	const db = getDb();
+	seedRecords(db, `sqlite_bound_${stamp}_0`, "children_0", 40);
+	const logged: string[] = [];
+	const log = (line: string) => logged.push(line);
+	const states = () =>
+		readSqliteRelationKeyIndexStatuses(db, readSqliteDeclaredRelationKeyIndexes(db)).map(
+			(status) => status.state,
+		);
+	assert.deepEqual(states(), keys.map(() => "missing"));
+
+	await t.test("a running app does not build six indexes over 41 rows when the inline line is 100 rows times indexes", () => {
+		const result = settleSqliteRelationKeyIndexes(db, {
+			log,
+			maxInlineRows: 100,
+			phase: "running",
+			scope,
+		});
+		assert.deepEqual(result.built, []);
+		assert.equal(result.deferred.length, 6);
+		assert.deepEqual(states(), keys.map(() => "missing"));
+	});
+
+	await t.test("start-up applies its own bound before the inline line: 41 rows times six indexes passes 200", () => {
+		const preparingEvents: string[] = [];
+		const result = settleSqliteRelationKeyIndexes(db, {
+			log,
+			maxInlineRows: 100,
+			maxStartRowIndexes: 200,
+			phase: "start",
+			preparing: {
+				start: () => preparingEvents.push("start"),
+				stop: () => preparingEvents.push("stop"),
+			},
+			scope,
+		});
+		assert.deepEqual(result.built, []);
+		assert.equal(result.deferred.length, 6);
+		assert.deepEqual(preparingEvents, []);
+		assert.deepEqual(states(), keys.map(() => "missing"));
+	});
+
+	await t.test("inside the line, all six are built on the spot", () => {
+		const result = settleSqliteRelationKeyIndexes(db, {
+			log,
+			maxInlineRows: 300,
+			phase: "running",
+			scope,
+		});
+		assert.equal(result.built.length, 6);
+		assert.deepEqual(states(), keys.map(() => "ok"));
+	});
+});
+
+test("SQLite: a first pass that throws is tried again by the next check, not left until a restart", async (t) => {
+	initDb(":memory:");
+	t.after(() => closeDb());
+	const connectorId = `sqlite_throw_${Date.now()}`;
+	await registerConnector(relationshipManifest(connectorId, "message_id"));
+	await ingestRecord(connectorId, {
+		data: { id: "m_1", received_at: "2026-02-01T00:00:00Z" },
+		key: "m_1",
+		stream: "messages",
+	});
+	const db = getDb();
+	let failures = 1;
+	const flaky = new Proxy(db, {
+		get(target, property, receiver) {
+			if (property !== "exec") {
+				return Reflect.get(target, property, receiver);
+			}
+			return (sql: string) => {
+				if (/CREATE INDEX/i.test(sql) && failures > 0) {
+					failures -= 1;
+					throw new Error("database is locked");
+				}
+				return target.exec(sql);
+			};
+		},
+	});
+	const builds: string[] = [];
+	const maintainer = createSqliteRelationKeyIndexMaintainer({
+		getDb: () => flaky as typeof db,
+		log: (line) => {
+			if (/built idx_/.test(line)) {
+				builds.push(line);
+			}
+		},
+		scope,
+	});
+	await assert.rejects(maintainer.runAfterStart(), /database is locked/);
+	assert.equal(builds.length, 0);
+	await maintainer.checkManifests();
+	assert.equal(builds.length, 1, "the next check built what the first pass could not");
+	await maintainer.checkManifests();
+	assert.equal(builds.length, 1, "built: nothing is owed");
+});

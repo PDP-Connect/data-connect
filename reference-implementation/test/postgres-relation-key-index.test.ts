@@ -130,9 +130,11 @@ test("relationKeyIndexName is a bounded identifier of one fixed shape, and diffe
 	}
 });
 
-test("the disk headroom is the table's heap size, never below 1 GiB", () => {
+test("the disk headroom is twice the table's heap size, never below 1 GiB, and covers an index plus its sort files", () => {
 	assert.equal(relationKeyIndexDiskBudgetBytes(10 * 1024 ** 2), GIB);
-	assert.equal(relationKeyIndexDiskBudgetBytes(100 * GIB), 100 * GIB);
+	assert.equal(relationKeyIndexDiskBudgetBytes(100 * GIB), 200 * GIB);
+	// A 10 GiB heap with a 6 GiB index needs the index and sort files of about its size: 12 GiB. 10 GiB free must not pass.
+	assert.ok(relationKeyIndexDiskBudgetBytes(10 * GIB) >= 12 * GIB);
 	assert.equal(relationKeyIndexDiskBudgetBytes(100 * GIB, 50), 50 * GIB);
 });
 

@@ -19,7 +19,8 @@ import {
  * until the build ends or the busy timeout (30 s) fails the save, and how long that is depends on the storage, not on
  * one measurement. So no index is built while the app serves requests, except on a table small enough that the whole
  * build is about a second. The size of `records` decides:
- *   - up to `SQLITE_INLINE_BUILD_MAX_ROWS`: on the server's connection, at start-up or later (about one to two seconds);
+ *   - up to `SQLITE_INLINE_BUILD_MAX_ROWS` rows times the indexes to build (one index over 200,000 rows, or ten over
+ *     20,000): on the server's connection, at start-up or later (about one to two seconds in all);
  *   - above that: once, at start-up, before the server listens, when nothing writes. The owner sees "Starting" with the
  *     note "Preparing your records" (preparing-records-marker.ts) while it runs. While the app runs it is not built;
  *     the next start does it.
@@ -39,7 +40,10 @@ import {
  * risk a frozen or failed save for a gain of the same seconds, so there is none.
  */
 
-/** Up to this many rows a build runs on the server's own connection: about a second or two. */
+/**
+ * Up to this much work, in rows times the indexes to build, a build runs on the server's own connection: about a second
+ * or two. One index counts the rows of the table; ten indexes count ten times that, since each is a pass over them.
+ */
 export const SQLITE_INLINE_BUILD_MAX_ROWS = 200_000;
 
 /**
@@ -189,8 +193,8 @@ function buildInline(
  * Decide, and do, the build of the missing declared indexes. A differently defined index of a declared name is dropped
  * and rebuilt. An index builds atomically, so there is no half-built state to repair.
  *
- * Up to the inline line, build now, in either phase. Above it, `start` (before the server listens) builds now and says
- * how long it takes, because this is the one moment a long build cannot block a write; `running` leaves it for the next
+ * Up to the inline line (rows times the indexes to build), build now, in either phase. Above it, `start` (before the
+ * server listens) builds now unless rows times indexes passes the start-up bound, and says how long it takes, because this is the one moment a long build cannot block a write; `running` leaves it for the next
  * start and says why.
  */
 export function settleSqliteRelationKeyIndexes(
@@ -219,17 +223,17 @@ export function settleSqliteRelationKeyIndexes(
 	if (todo.length === 0) {
 		return outcome;
 	}
-	// Counted no further than the decision needs. A running app only asks whether the store is small enough to build
-	// now, so it counts to the inline line; only start-up asks whether rows times indexes is inside its bound.
+	// The work is rows times the indexes to build, since each index is a pass over the table. Counted no further than
+	// the decision needs: a running app only asks whether the work is inside the inline line, start-up whether it is
+	// inside its own bound.
 	const countLimit =
-		phase === "start"
-			? Math.max(maxInlineRows, Math.floor(maxStartRowIndexes / todo.length)) + 1
-			: maxInlineRows + 1;
+		Math.floor(
+			(phase === "start"
+				? Math.max(maxInlineRows, maxStartRowIndexes)
+				: maxInlineRows) / todo.length,
+		) + 1;
 	const rows = recordsCountUpTo(db, countLimit, scope);
-	if (rows <= maxInlineRows) {
-		outcome.built = buildInline(db, todo, log, { largeTable: false });
-		return outcome;
-	}
+	// The start-up bound is applied first, so a small table with very many indexes cannot slip under the inline line.
 	if (phase === "start" && rows * todo.length > maxStartRowIndexes) {
 		outcome.deferred = todo.map(({ index }) => index.field);
 		log(
@@ -237,12 +241,16 @@ export function settleSqliteRelationKeyIndexes(
 		);
 		return outcome;
 	}
+	if (rows * todo.length <= maxInlineRows) {
+		outcome.built = buildInline(db, todo, log, { largeTable: false });
+		return outcome;
+	}
 	if (phase === "start") {
 		const seconds = Math.ceil(
 			rows * ESTIMATED_SECONDS_PER_ROW * todo.length,
 		);
 		log(
-			`[PDPP] relationship-key indexes: building ${todo.length} index(es) on a store of more than ${maxInlineRows} records before DataConnect starts, once. This takes at least ${seconds} s, more on a larger store; DataConnect shows Starting until it is done.`,
+			`[PDPP] relationship-key indexes: building ${todo.length} index(es) on a store of more than ${Math.floor(maxInlineRows / todo.length)} records before DataConnect starts, once. This takes at least ${seconds} s, more on a larger store; DataConnect shows Starting until it is done.`,
 		);
 		preparing?.start();
 		try {
@@ -254,7 +262,7 @@ export function settleSqliteRelationKeyIndexes(
 	}
 	outcome.deferred = todo.map(({ index }) => index.field);
 	log(
-		`[PDPP] relationship-key indexes: ${todo.length} missing; records has more than ${maxInlineRows} rows, and building them while DataConnect runs would block saves for seconds or more and could fail them. They are reconsidered at the next start; a very large store may remain deferred.`,
+		`[PDPP] relationship-key indexes: ${todo.length} missing; records has more than ${Math.floor(maxInlineRows / todo.length)} rows for ${todo.length === 1 ? "it" : "them"}, and building ${todo.length === 1 ? "it" : "them"} while DataConnect runs would block saves for seconds or more and could fail them. They are reconsidered at the next start; a very large store may remain deferred.`,
 	);
 	return outcome;
 }
@@ -283,20 +291,25 @@ export function createSqliteRelationKeyIndexMaintainer({
 	/** The build is install-wide: it indexes every person's rows. */
 	scope: SystemScope;
 }): SqliteRelationKeyIndexMaintainer {
-	let lastSignature: string | null = null;
+	// The declared set a pass finished with. A pass that throws (a lock, a full disk) never sets it, so the next
+	// check, five minutes on, tries again instead of waiting for a restart. A deferred pass does finish: it is not
+	// retried until the declared set changes.
+	let settledSignature: string | null = null;
+	let started = false;
 	let stopped = false;
 
 	function pass(): void {
 		if (stopped) {
 			return;
 		}
+		started = true;
 		const outcome = settleSqliteRelationKeyIndexes(getDb(), {
 			log,
 			phase: "running",
 			scope,
 			...(maxInlineRows === undefined ? {} : { maxInlineRows }),
 		});
-		lastSignature = declaredRelationKeyIndexesSignature(outcome.declared);
+		settledSignature = declaredRelationKeyIndexesSignature(outcome.declared);
 	}
 
 	return {
@@ -307,7 +320,7 @@ export function createSqliteRelationKeyIndexMaintainer({
 			const signature = declaredRelationKeyIndexesSignature(
 				readSqliteDeclaredRelationKeyIndexes(getDb()),
 			);
-			if (lastSignature !== null && signature !== lastSignature) {
+			if (started && signature !== settledSignature) {
 				pass();
 			}
 		},

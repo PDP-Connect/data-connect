@@ -22,7 +22,7 @@
  * Usage (from the repository root):
  *   PDPP_DATABASE_URL=postgres://... npm run build:relation-key-indexes --workspace=reference-implementation
  *   PDPP_DATABASE_URL=postgres://... npm run build:relation-key-indexes --workspace=reference-implementation -- \
- *     --apply [--field=message_id] [--data-dir=/path/on/the/database/volume] [--headroom-percent=100] \
+ *     --apply [--field=message_id] [--data-dir=/path/on/the/database/volume] [--headroom-percent=200] \
  *     [--deadline-minutes=N]
  *
  * `--deadline-minutes` cancels an index build that runs longer than that (default: none). `--field` (repeatable) limits the run to the named foreign keys. `--data-dir` is where free space is measured: any

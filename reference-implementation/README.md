@@ -236,8 +236,9 @@ The builder (`server/postgres-relation-key-indexes.ts`):
 
 - holds one advisory lock across all processes (a second process skips), on a dedicated connection, not the pool;
 - builds one index at a time with `CREATE INDEX CONCURRENTLY`, which does not block reads or writes;
-- before each build checks that free space on the data volume is at least the larger of 1 GiB and the heap size of
-  `records` (`--headroom-percent`, default 100), and skips with a logged reason if it is not, or cannot be measured;
+- before each build checks that free space on the data volume is at least the larger of 1 GiB and twice the heap size of
+  `records` (`--headroom-percent`, default 200: the index can be most of a heap's size and the build needs the index and
+  its sort files beside it; the heap is an estimate, not a measure of key widths), and skips with a logged reason if it is not, or cannot be measured;
 - waits at most 30 s for open transactions to end, then gives that attempt up (the operator command waits without limit);
 - cancels a build that runs past its deadline, `heap size / 25 MB/s` with a floor of 10 minutes (about 70 minutes for a
   100 GB table), because a volume that slow is too busy for it; the command has no deadline unless `--deadline-minutes` is given;
@@ -280,8 +281,8 @@ timeout if the build is slower than that. There is no background build. The size
 
 | Records | What happens |
 |---|---|
-| up to 200,000 | built on the spot, at start-up or later; about one to two seconds |
-| more than 200,000 | built once at start-up, before the server listens, when nothing saves; the log gives an estimate and the desktop app and hosted console keep showing "Starting", with a note that says why. While the app runs it is not built; the next start builds it |
+| up to 200,000, counting rows times the indexes to build (one index over 200,000 rows, or ten over 20,000) | built on the spot, at start-up or later; about one to two seconds in all |
+| more than that | built once at start-up, before the server listens, when nothing saves; the log gives an estimate and the desktop app and hosted console keep showing "Starting", with a note that says why. While the app runs it is not built; the next start builds it |
 | more than 100,000,000 rows times indexes to build | not built at start-up either (`SQLITE_START_BUILD_MAX_ROW_INDEXES`, about 560 s at the slowest measured rate, inside the platform's start-up limit); the log says the store belongs on PostgreSQL |
 
 Measured, building the index on a second connection (a worker thread) while the first did an indexed read every 5 ms

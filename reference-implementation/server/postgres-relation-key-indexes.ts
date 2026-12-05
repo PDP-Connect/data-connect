@@ -41,7 +41,7 @@ export const RELATION_KEY_INDEX_BUILD_LOCK = [482_571, 155] as const;
 const GIB = 1024 ** 3;
 const HEADROOM_FLOOR_BYTES = GIB;
 /** Free space required on the data volume, as a share of `pg_relation_size(records)`; see `relationKeyIndexDiskBudgetBytes`. */
-export const DEFAULT_HEADROOM_PERCENT = 100;
+export const DEFAULT_HEADROOM_PERCENT = 200;
 /** How long the background build waits to start, or to get past an open transaction, before it gives the attempt up. */
 export const BACKGROUND_LOCK_TIMEOUT_MS = 30_000;
 
@@ -97,9 +97,10 @@ export function dropRelationKeyIndexSql(
 
 /**
  * The free space a build needs on the data volume: the larger of 1 GiB and `percent` of the heap size of `records`
- * (`pg_relation_size`, which leaves out TOAST and indexes). The index holds three of a row's columns for the rows that
- * carry the field, which is less than the row itself, and the sort files can reach about the size of the index, so the
- * heap size covers both for any percent of 100 or more.
+ * (`pg_relation_size`, which leaves out TOAST and indexes), twice the heap by default. The heap is a proxy: the index
+ * holds three of a row's columns (two of them text keys) for the rows that carry the field, which can be most of a
+ * heap's size (a 6 GiB index on a 10 GiB heap), and the build needs the index and sort files of about the same size
+ * beside it, so one heap's worth is not enough and two is. It is still an estimate, not a measure of key widths.
  */
 export function relationKeyIndexDiskBudgetBytes(
 	heapBytes: number,
