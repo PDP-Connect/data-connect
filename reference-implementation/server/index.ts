@@ -657,6 +657,7 @@ import {
   retryPairwiseBackfill,
 } from "./pairwise-as-bindings.ts";
 import { describeErrorForLog, pairwiseBindingLogHooks } from "./pairwise-as-logging.ts";
+import { createStartCancellation } from "./start-cancellation.ts";
 import {
   describePairwiseIssuerMismatch,
   PairwiseAsIdentityContextSlot,
@@ -920,7 +921,6 @@ interface MutationContext {
   [key: string]: unknown;
 }
 
-const PAIRWISE_START_CANCELLED_MESSAGE = "pairwise identity: start cancelled by shutdown";
 
 interface ServerOpts {
   /**
@@ -9487,28 +9487,14 @@ export async function startServer(
   // state is prepared. It is checked after each awaited phase below; a cancelled start closes what it has opened,
   // writes one receipt of what it closed, and throws, so startServer never returns a server (and so never reports
   // readiness) once shutdown has begun. The listeners it closes are the only ones that exist at the check.
-  const cancelStart: { rsPort?: number; rsServer?: import("http").Server } = {};
-  const closeStartedListener = (server: import("http").Server) =>
-    new Promise<void>((resolve) => {
-      server.close(() => resolve());
-      server.closeAllConnections?.();
-    });
-  const cancelStartIfShutdown = async (phase: string, closeOwned: () => Promise<void> = async () => undefined) => {
-    if (!pairwiseShutdown.signal.aborted) {
-      return;
-    }
-    (schedulerManager as { stop: () => void } | null)?.stop();
-    await Promise.allSettled([
-      closeStartedListener(asServer),
-      cancelStart.rsServer ? closeStartedListener(cancelStart.rsServer) : Promise.resolve(),
-      closeOwned(),
-    ]);
-    logger.warn?.(
-      { closed: { as: asPort, ...(cancelStart.rsPort === undefined ? {} : { rs: cancelStart.rsPort }) }, phase },
-      PAIRWISE_START_CANCELLED_MESSAGE
-    );
-    throw new Error(`${PAIRWISE_START_CANCELLED_MESSAGE} (${phase})`);
-  };
+  const startCancellation = createStartCancellation({
+    asPort,
+    asServer,
+    logger,
+    signal: pairwiseShutdown.signal,
+    stopScheduler: () => (schedulerManager as { stop: () => void } | null)?.stop(),
+  });
+  const cancelStartIfShutdown = startCancellation.cancelIfShutdown;
   // The pairwise issuer namespaces every per-app handle, so it must not drift between boots. The issuer first
   // recorded wins over a configured one until an explicit migration moves it (see resolvePairwiseDeploymentIssuer).
   // Token checks now carry per-app instance handles and reads depend on them, so a failure to prepare identity state
@@ -9668,14 +9654,17 @@ export async function startServer(
   const rsServer = await rsApp.listen(requestedRsPort, bindHost);
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.rsListenerBind);
   const rsPort = (rsServer.address() as import("net").AddressInfo).port;
-  cancelStart.rsServer = rsServer;
-  cancelStart.rsPort = rsPort;
+  startCancellation.trackResourceServer(rsServer, rsPort);
+  // A shutdown that arrived during the bind stops the start here, before any further work on a listener that is closing.
+  await cancelStartIfShutdown("resource server bind", closeOwnedReachability);
   // Controller-managed runs are server-side work. Even in composed mode, they
   // should post ingest/state traffic directly to the local RS listener rather
   // than routing large NDJSON payloads through the browser-facing web origin.
   runtimeContext.rsUrl = `http://localhost:${rsPort}`;
   runtimeContext.selfCallRsUrl = `http://${selfCallUrlHost}:${rsPort}`;
-  await controller.promoteBrowserSurfaceLeasesAfterBoot();
+  await startCancellation.step("browser surface lease promotion", closeOwnedReachability, () =>
+    controller.promoteBrowserSurfaceLeasesAfterBoot()
+  );
   logger.info({ port: rsPort, url: `http://${bindUrlHost}:${rsPort}` }, "resource server listening");
   if (!opts.reachability) {
     void reachability?.service?.recoverFromLibrary().catch(() => logger.warn("reachability library recovery remains unknown"));
@@ -9814,8 +9803,8 @@ export async function startServer(
     webPushConfig,
     webPushSubscriptionStore: webPushStore,
   });
-  await schedulerManager.start();
-  await cancelStartIfShutdown("scheduler start", closeOwnedReachability);
+  const startingScheduler = schedulerManager;
+  await startCancellation.step("scheduler start", closeOwnedReachability, () => startingScheduler.start());
   const startupBackfillAbortController = new AbortController();
   const startupBackfillGeneration = currentStorageGeneration();
   const startupBackfillDone = manifestReconciliationDone

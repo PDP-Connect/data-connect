@@ -50,11 +50,12 @@ function recordingLogger(onMessage: (message: string) => void = () => undefined)
  * Every listener the start opens, seen as it starts listening, so the test can read each one's own state afterwards.
  * Probing a port over TCP would race other processes on the machine, which can take a port the moment it is freed.
  */
-function trackListeners() {
+function trackListeners(onListening: (count: number) => void = () => undefined) {
 	const servers = new Set<net.Server>();
 	const original = net.Server.prototype.listen;
 	net.Server.prototype.listen = function (this: net.Server, ...args: unknown[]) {
 		servers.add(this);
+		this.once("listening", () => onListening(servers.size));
 		return (original as (...a: unknown[]) => net.Server).apply(this, args);
 	} as typeof net.Server.prototype.listen;
 	return {
@@ -67,10 +68,12 @@ function trackListeners() {
 
 async function startCancelled(options: {
 	logger: unknown;
+	onListening?: (count: number) => void;
 	pairwiseShutdown: PairwiseShutdownHandle;
+	serverOpts?: Record<string, unknown>;
 }): Promise<{ error: unknown; listeners: Set<net.Server> }> {
 	const dir = mkdtempSync(join(tmpdir(), "pairwise-start-cancelled-"));
-	const tracked = trackListeners();
+	const tracked = trackListeners(options.onListening);
 	try {
 		const outcome = await startServer({
 			asPort: 0,
@@ -83,6 +86,7 @@ async function startCancelled(options: {
 			rsPort: 0,
 			startClientEventDeliveryWorker: false,
 			...TEST_INTROSPECTION_SERVER_OPTS,
+		...options.serverOpts,
 		} as Parameters<typeof startServer>[0]).then(
 			async (server) => {
 				// A start that was not cancelled is shut down here so the test process can end; it fails the assertions.
@@ -173,4 +177,25 @@ test("a shutdown after the RS has bound closes both listeners and never reports 
 	assert.equal(typeof as, "number");
 	assert.equal(typeof rs, "number", "the receipt names the RS listener it closed too");
 	assertNoneListening(listeners, 2);
+});
+
+// The resource server's own listener is tracked the moment it is bound, and a shutdown that arrived during the bind
+// stops the start there, before the lease promotion (an unrelated await) runs on a listener that is already closing.
+test("a shutdown during the resource server bind stops the start before the next step runs", async () => {
+	const handle = createPairwiseShutdownHandle();
+	const log = recordingLogger();
+	const { error, listeners } = await startCancelled({
+		logger: log.logger,
+		onListening: (count) => {
+			if (count === 2) handle.abort("shutdown");
+		},
+		pairwiseShutdown: handle,
+	});
+	assert.match(String((error as Error | undefined)?.message), /pairwise/iu);
+	const { as, rs } = closedPorts(log.cancelled());
+	assert.equal(typeof as, "number");
+	assert.equal(typeof rs, "number");
+	assert.match(String(log.cancelled()?.record.phase), /resource server bind/u, "cancelled where the bind ended, not later");
+	assertNoneListening(listeners, 2);
+	assert.equal(log.messages().includes("resource server listening"), false, "no work ran after the cancelled bind");
 });
