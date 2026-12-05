@@ -43,13 +43,20 @@ export interface PairwiseDeclaredSource {
 
 export interface PairwiseBindingSources {
   context: PairwiseAsIdentityContextSlot;
-  /** The registered manifest's declared source, or null when the connector is not registered. */
+  /**
+   * The source the connector declares, or null when it declares none (not registered, or no declaration). Failing to
+   * find out, such as an unreadable manifest or a storage error, must throw: null means "undeclared", and the backfill
+   * and `attach` treat the two differently.
+   */
   declaredSource(connectorId: string): Promise<PairwiseDeclaredSource | null>;
   getInstance(connectorInstanceId: string): Promise<PairwiseBindingInstance | null>;
   /** Every instance of the person the checked token belongs to. */
   listOwnerInstances(token: IntrospectionInfo): Promise<readonly PairwiseBindingInstance[]>;
-  /** Every instance on the install, for the start-up backfill, which is install-wide on purpose. */
-  listAllInstances(): Promise<readonly PairwiseBindingInstance[]>;
+  /**
+   * Every owner on the install, for the start-up backfill, which is install-wide on purpose. Each owner lists its own
+   * instances, so no caller passes a raw subject id around.
+   */
+  listInstanceOwners(): Promise<readonly PairwiseBackfillOwner[]>;
 }
 
 type IntrospectionInfo = Record<string, unknown> & { active?: boolean };
@@ -66,18 +73,51 @@ export interface PairwiseBindingProducer {
    * `onAttachError` is told. The resource side reads absent bindings as `grant_invalid`.
    */
   attach(info: IntrospectionInfo): Promise<IntrospectionInfo>;
-  /** Record the instance authority every existing instance needs, once per boot. */
-  backfill(): Promise<void>;
+  /**
+   * Record the instance authority every existing instance needs. Each owner and each instance is tried on its own, so
+   * one that fails does not stop the rest. Recording is idempotent, so a caller may run it again to retry. When
+   * `signal` aborts, it stops before the next owner and the next instance, so nothing is read or written after the
+   * stop except the step already in progress, and it returns what it had.
+   */
+  backfill(signal?: AbortSignal): Promise<PairwiseBackfillOutcome>;
+}
+
+/** One owner of the install, as the start-up backfill sees it. */
+export interface PairwiseBackfillOwner {
+  /** Every instance of this owner. */
+  instances(): Promise<readonly PairwiseBindingInstance[]>;
+}
+
+export interface PairwiseBackfillOutcome {
+  /** How many owners or instances could not be listed or recorded this pass. */
+  failures: number;
+  /**
+   * The stored ids of the instances whose connector declares no source. That is not a failure: there is nothing to
+   * record for them. Ids only: what this returns is logged, and an instance object carries its owner's subject id.
+   */
+  undeclared: readonly string[];
+}
+
+/**
+ * What a failed backfill step was working on: an owner whose instances could not be listed, or one instance. It is
+ * what gets logged, so it names no account: the owner is its place in this pass (1-based), and the instance is its
+ * stored connector and instance ids.
+ */
+export interface PairwiseBackfillScope {
+  connectorId?: string;
+  connectorInstanceId?: string;
+  ownerOrdinal?: number;
 }
 
 export interface PairwiseBindingProducerOptions {
   /**
-   * Told when the boot backfill cannot record one instance's authority; the backfill goes on with the rest. The
-   * instance is not lost: once `attach` is wired into token checks, a client check records its authority again when
-   * a grant names it, and until then the missing mapping is a missing binding (the RS answers 403 grant_invalid).
+   * Told when the backfill cannot list one owner's instances, or cannot record one instance's authority; the
+   * backfill goes on with the rest and counts the failure so the caller can retry. The instance is not lost: once
+   * `attach` is wired into token checks, a client check records its authority again when a grant names it, and until
+   * then the missing mapping is a missing binding (the RS answers 403 grant_invalid).
    */
-  onBackfillError?: (instance: PairwiseBindingInstance, error: unknown) => void;
-  /** Told when `attach` could not build the bindings and returned the answer unchanged. */
+  onBackfillError?: (scope: PairwiseBackfillScope, error: unknown) => void;
+  /** Told when `attach` could not build the bindings, or one owner instance's binding, and went on without it. */
   onAttachError?: (info: IntrospectionInfo, error: unknown) => void;
 }
 
@@ -86,6 +126,38 @@ export function createPairwiseBindingProducer(
   options: PairwiseBindingProducerOptions = {}
 ): PairwiseBindingProducer {
   const { context } = sources;
+
+  // A diagnostic hook is told after the fact. One that throws must not stop the work it reports on, so a throw is
+  // dropped here: the failure it was told about is already counted or handled by the caller.
+  function reportBackfillError(scope: PairwiseBackfillScope, error: unknown): void {
+    try {
+      options.onBackfillError?.(scope, error);
+    } catch {
+      // see above
+    }
+  }
+  function reportAttachError(info: IntrospectionInfo, error: unknown): void {
+    try {
+      options.onAttachError?.(info, error);
+    } catch {
+      // see above
+    }
+  }
+
+  /** The source a connector declares, or null when it declares none; a declaration with an empty id or version is refused. */
+  async function declaredFor(connectorId: string): Promise<PairwiseDeclaredSource | null> {
+    const declared = await sources.declaredSource(connectorId);
+    if (!declared) {
+      return null;
+    }
+    if (!declared.sourceId) {
+      throw new PairwiseIdentityContextError(`Connector ${connectorId} declares an empty source id`);
+    }
+    if (!declared.declarationVersion) {
+      throw new PairwiseIdentityContextError(`Connector ${connectorId} declares an empty source declaration version`);
+    }
+    return declared;
+  }
 
   /**
    * Authority is derived from the instance store and the registered manifest, never from a grant. A grant only
@@ -100,10 +172,13 @@ export function createPairwiseBindingProducer(
   async function recordAuthority(
     instance: PairwiseBindingInstance,
     grant?: { sourceId: string; version: string }
-  ): Promise<void> {
-    const declared = await sources.declaredSource(instance.connectorId);
+  ): Promise<"recorded" | "undeclared"> {
+    const declared = await declaredFor(instance.connectorId);
     if (!declared) {
-      return;
+      return "undeclared";
+    }
+    if (grant && grant.sourceId === declared.sourceId && !grant.version) {
+      throw new PairwiseIdentityContextError(`The grant for source ${grant.sourceId} names an empty declaration version`);
     }
     const declarationVersion = grant?.sourceId === declared.sourceId ? grant.version : declared.declarationVersion;
     const retained = await readPairwiseAsInstanceAuthority(
@@ -115,7 +190,7 @@ export function createPairwiseBindingProducer(
       if (retained.canonicalSourceId !== declared.sourceId) {
         throw new PairwiseIdentityContextError("Retained instance source authority conflicts with accepted declaration");
       }
-      return;
+      return "recorded";
     }
     try {
       await recordPairwiseAsInstanceAuthority({
@@ -137,6 +212,7 @@ export function createPairwiseBindingProducer(
         throw error;
       }
     }
+    return "recorded";
   }
 
   /**
@@ -155,11 +231,17 @@ export function createPairwiseBindingProducer(
     const subjectId = info.subject_id as string;
     const internalIds = new Set(grant.streams.flatMap((stream) => stream.instance_ids ?? []));
     for (const internalId of internalIds) {
-      const instance = await sources.getInstance(internalId);
-      if (instance?.ownerSubjectId !== subjectId) {
-        continue;
+      // One instance whose declaration or storage fails is reported and skipped. It must not take the repair of the
+      // grant's other instances, or the client bindings built after it, down with it (owner bindings isolate the same way).
+      try {
+        const instance = await sources.getInstance(internalId);
+        if (instance?.ownerSubjectId !== subjectId) {
+          continue;
+        }
+        await recordAuthority(instance, { sourceId: grant.source.id, version: grant.source_declaration.version });
+      } catch (error) {
+        reportAttachError(info, error);
       }
-      await recordAuthority(instance, { sourceId: grant.source.id, version: grant.source_declaration.version });
     }
   }
 
@@ -196,23 +278,29 @@ export function createPairwiseBindingProducer(
       if (instance.status !== "active" || instance.revokedAt !== null) {
         continue;
       }
-      const declared = await sources.declaredSource(instance.connectorId);
-      if (!declared) {
-        continue;
+      try {
+        const declared = await declaredFor(instance.connectorId);
+        if (!declared) {
+          continue;
+        }
+        bindings.push({
+          instance_id: await getPairwiseV1Handle({
+            clientId: OWNER_CLIENT_ID,
+            clientSector,
+            internalId: instance.connectorInstanceId,
+            issuer: context.issuer,
+            kind: "instance",
+            sourceId: declared.sourceId,
+            subjectId,
+          }),
+          rs_instance: instance.connectorInstanceId,
+          source_id: declared.sourceId,
+        });
+      } catch (error) {
+        // One instance whose source cannot be resolved is a missing binding for that instance alone, and it is
+        // reported: it is not the same as an instance whose connector declares no source.
+        reportAttachError(info, error);
       }
-      bindings.push({
-        instance_id: await getPairwiseV1Handle({
-          clientId: OWNER_CLIENT_ID,
-          clientSector,
-          internalId: instance.connectorInstanceId,
-          issuer: context.issuer,
-          kind: "instance",
-          sourceId: declared.sourceId,
-          subjectId,
-        }),
-        rs_instance: instance.connectorInstanceId,
-        source_id: declared.sourceId,
-      });
     }
     return bindings;
   }
@@ -232,18 +320,191 @@ export function createPairwiseBindingProducer(
       } catch (error) {
         // An unprovable mapping, or a storage error while proving it, is a missing binding: the RS answers 403
         // grant_invalid, and the introspection itself is not made to fail.
-        options.onAttachError?.(info, error);
+        reportAttachError(info, error);
       }
       return info;
     },
-    async backfill() {
-      for (const instance of await sources.listAllInstances()) {
+    async backfill(signal) {
+      let failures = 0;
+      const undeclared: string[] = [];
+      if (signal?.aborted) {
+        return { failures, undeclared };
+      }
+      let owners: readonly PairwiseBackfillOwner[];
+      try {
+        owners = await sources.listInstanceOwners();
+      } catch (error) {
+        reportBackfillError({}, error);
+        return { failures: 1, undeclared };
+      }
+      let ownerOrdinal = 0;
+      for (const owner of owners) {
+        if (signal?.aborted) {
+          break;
+        }
+        ownerOrdinal += 1;
+        let instances: readonly PairwiseBindingInstance[];
         try {
-          await recordAuthority(instance);
+          instances = await owner.instances();
         } catch (error) {
-          options.onBackfillError?.(instance, error);
+          failures += 1;
+          reportBackfillError({ ownerOrdinal }, error);
+          continue;
+        }
+        for (const instance of instances) {
+          if (signal?.aborted) {
+            break;
+          }
+          try {
+            if ((await recordAuthority(instance)) === "undeclared") {
+              undeclared.push(instance.connectorInstanceId);
+            }
+          } catch (error) {
+            failures += 1;
+            reportBackfillError(
+              { connectorId: instance.connectorId, connectorInstanceId: instance.connectorInstanceId, ownerOrdinal },
+              error
+            );
+          }
         }
       }
+      return { failures, undeclared };
     },
   };
+}
+
+/**
+ * Run `backfill` again after each delay until a pass has no failures, the delays run out, or `signal` aborts. The
+ * signal is handed to the pass in progress, and the returned promise settles only once that pass has returned, so a
+ * caller that waits for it knows nothing is still touching storage. Returns the last outcome, or null when it was
+ * aborted before any retry ran.
+ */
+export async function retryPairwiseBackfill(options: {
+  backfill: (signal?: AbortSignal) => Promise<PairwiseBackfillOutcome>;
+  delaysMs: readonly number[];
+  signal?: AbortSignal;
+  wait?: (ms: number, signal?: AbortSignal) => Promise<void>;
+}): Promise<PairwiseBackfillOutcome | null> {
+  const wait = options.wait ?? waitUnrefed;
+  let last: PairwiseBackfillOutcome | null = null;
+  for (const delayMs of options.delaysMs) {
+    await wait(delayMs, options.signal);
+    if (options.signal?.aborted) {
+      return last;
+    }
+    last = await options.backfill(options.signal);
+    if (options.signal?.aborted) {
+      return last;
+    }
+    if (last.failures === 0) {
+      return last;
+    }
+  }
+  return last;
+}
+
+function waitUnrefed(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve();
+      return;
+    }
+    const timer = setTimeout(done, ms);
+    timer.unref();
+    signal?.addEventListener("abort", done, { once: true });
+    function done() {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", done);
+      resolve();
+    }
+  });
+}
+
+/**
+ * The pairwise identity work still running (the boot backfill pass, the retry worker), so shutdown can wait for it
+ * before storage closes. `drain` rejects when work outlasts the deadline; a caller then skips the controlled close
+ * rather than close storage under a running write.
+ */
+export class PairwiseWorkTracker {
+  private readonly active = new Set<Promise<unknown>>();
+
+  /** Track `work` until it settles; the promise returned is `work`'s own outcome. */
+  track<T>(work: Promise<T>): Promise<T> {
+    const settled = work.then(
+      () => undefined,
+      () => undefined
+    );
+    this.active.add(settled);
+    // biome-ignore lint/complexity/noVoid: removal is bookkeeping and cannot fail.
+    void settled.then(() => this.active.delete(settled));
+    return work;
+  }
+
+  /** Settles, and never rejects, once every tracked piece of work has settled, however long that takes. */
+  async settled(): Promise<void> {
+    while (this.active.size > 0) {
+      await Promise.all([...this.active]);
+    }
+  }
+
+  async drain(timeoutMs: number): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(
+        () => reject(new Error(`pairwise identity backfill did not stop within ${timeoutMs}ms`)),
+        timeoutMs
+      );
+      timer.unref();
+    });
+    try {
+      while (this.active.size > 0) {
+        await Promise.race([Promise.all([...this.active]), deadline]);
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
+
+/**
+ * What a host needs to stop the pairwise identity work and wait for it: the signal the work watches, a way to
+ * track each piece of storage work, and `drain`, which aborts and waits (rejecting at the deadline).
+ */
+export interface PairwiseShutdownHandle {
+  readonly signal: AbortSignal;
+  /** Asks the work to stop, without waiting. */
+  abort(reason?: unknown): void;
+  /** Aborts the work, then waits for the work already tracked; rejects when it outlasts `timeoutMs`. */
+  drain(timeoutMs: number): Promise<void>;
+  /** Settles, and never rejects, once all tracked work has settled; unlike `drain` it has no deadline. */
+  settled(): Promise<void>;
+  /** Track one piece of storage work until it settles. */
+  track<T>(work: Promise<T>): Promise<T>;
+}
+
+/**
+ * Made before any pairwise storage work starts and handed to the host at once, so a shutdown signal that arrives
+ * while the first boot write is running reaches a drain that can wait for it.
+ */
+export function createPairwiseShutdownHandle(): PairwiseShutdownHandle {
+  const controller = new AbortController();
+  const tracker = new PairwiseWorkTracker();
+  return {
+    abort: (reason) => controller.abort(reason),
+    drain(timeoutMs) {
+      controller.abort("shutdown");
+      return tracker.drain(timeoutMs);
+    },
+    settled: () => tracker.settled(),
+    signal: controller.signal,
+    track: (work) => tracker.track(work),
+  };
+}
+
+/** Run the boot's storage work as tracked work, and not at all once shutdown has begun. */
+export async function bootPairwiseIdentity(handle: PairwiseShutdownHandle, start: () => Promise<unknown>): Promise<void> {
+  if (handle.signal.aborted) {
+    return;
+  }
+  await handle.track(start());
 }
