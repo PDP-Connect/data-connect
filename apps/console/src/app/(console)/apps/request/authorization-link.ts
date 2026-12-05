@@ -7,34 +7,26 @@ function isLoopbackHost(hostname: string): boolean {
 }
 
 /**
- * The address to open for a staged request, or null when it must be shown as text. The authorization server
- * answered a request an app made, so its address is only trusted when it is where this server's own consent
- * page for this request lives: an absolute https address (http only on this computer, as the server itself
- * accepts for loopback), on the authorization server's own origin, at `/consent`, naming the staged request,
- * with no sign-in details in it. Anything else, whatever its scheme, is not a link.
+ * The address to open for a staged request, or null when there is none to offer. The address is built here, from
+ * the authorization server's own origin and the staged request, and nothing the server or the app sent is copied
+ * into it: it is that server's `/consent` page with exactly one `request_uri`, and no extra query field, fragment
+ * or sign-in details. The origin must be https, or http only on this computer, as the server itself accepts for
+ * loopback.
  */
-export function stagedAuthorizationHref(
-  value: string,
-  authorizationServerOrigin: string | null,
-  requestUri: string | null
-): string | null {
+export function stagedConsentHref(authorizationServerOrigin: string | null, requestUri: string | null): string | null {
   if (!(authorizationServerOrigin && requestUri)) {
     return null;
   }
-  let url: URL;
   let server: URL;
   try {
-    url = new URL(value);
     server = new URL(authorizationServerOrigin);
   } catch {
     return null;
   }
-  const schemeAllowed = url.protocol === "https:" || (url.protocol === "http:" && isLoopbackHost(url.hostname));
-  const matches =
-    url.origin === server.origin &&
-    url.pathname === "/consent" &&
-    url.searchParams.get("request_uri") === requestUri &&
-    url.username === "" &&
-    url.password === "";
-  return schemeAllowed && matches ? url.href : null;
+  if (!(server.protocol === "https:" || (server.protocol === "http:" && isLoopbackHost(server.hostname)))) {
+    return null;
+  }
+  const link = new URL("/consent", server.origin);
+  link.searchParams.set("request_uri", requestUri);
+  return link.href;
 }

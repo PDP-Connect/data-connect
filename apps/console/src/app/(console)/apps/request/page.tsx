@@ -16,7 +16,7 @@ import {
   loadConnectionPinOptions,
 } from "../../lib/operator-grant-request.ts";
 import { getOwnerLoginPath, getReferencePublicOrigin } from "../../lib/owner-token.ts";
-import { stagedAuthorizationHref } from "./authorization-link.ts";
+import { stagedConsentHref } from "./authorization-link.ts";
 import {
   approveGrantRequestAction,
   denyGrantRequestAction,
@@ -251,18 +251,18 @@ function StagedRequestAuthorizationLink({
   requestUri: unknown;
   url: unknown;
 }) {
+  // The authorization server offers an address for the request an app made; that only tells us a link exists.
+  // The link shown is built here from the server's own origin and the staged request, never copied from it.
   if (typeof url !== "string") {
     return <>—</>;
   }
-  // The address comes back from the authorization server for a request an app made. It is a link only when it is
-  // that server's own consent page for this request; anything else is shown as text.
-  const href = stagedAuthorizationHref(url, asOrigin, typeof requestUri === "string" ? requestUri : null);
+  const href = stagedConsentHref(asOrigin, typeof requestUri === "string" ? requestUri : null);
   if (!href) {
-    return <span className="break-all">{url}</span>;
+    return <>not available</>;
   }
   return (
-    <a className="underline-offset-2 hover:underline" href={href}>
-      {url}
+    <a className="break-all underline-offset-2 hover:underline" href={href}>
+      {href}
     </a>
   );
 }

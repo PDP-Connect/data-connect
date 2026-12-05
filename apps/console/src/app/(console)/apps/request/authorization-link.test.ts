@@ -4,54 +4,42 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { stagedAuthorizationHref } from "./authorization-link.ts";
+import { stagedConsentHref } from "./authorization-link.ts";
 
 const AS = "https://as.example.test";
 const REQUEST = "urn:pdpp:pending-consent:abc";
-const good = `${AS}/consent?request_uri=${encodeURIComponent(REQUEST)}`;
+const canonical = `${AS}/consent?request_uri=${encodeURIComponent(REQUEST)}`;
 
-test("the staged authorization link is the authorization server's own consent page for this request", () => {
-  assert.equal(stagedAuthorizationHref(good, AS, REQUEST), good);
+test("the staged link is the authorization server's own consent page with exactly the staged request", () => {
+  assert.equal(stagedConsentHref(AS, REQUEST), canonical);
+  // Only the origin of the server counts: a path, query or fragment on it is not carried into the link.
+  assert.equal(stagedConsentHref(`${AS}/some/path?a=1#frag`, REQUEST), canonical);
+  // Sign-in details on the configured origin are not carried either.
+  assert.equal(stagedConsentHref("https://user:pw@as.example.test", REQUEST), canonical);
+  const link = new URL(stagedConsentHref(AS, REQUEST) ?? "");
+  assert.deepEqual([...link.searchParams.keys()], ["request_uri"]);
+  assert.equal(link.hash, "");
+  assert.equal(link.username, "");
 });
 
-test("a link that is not the authorization server's consent page for this request is plain text", () => {
-  const refused = [
-    "javascript:alert(1)",
-    "data:text/html,<script>1</script>",
-    "not a url",
-    "/consent?request_uri=x",
-    "//as.example.test/consent",
-    `http://as.example.test/consent?request_uri=${encodeURIComponent(REQUEST)}`,
-    `https://evil.example.test/consent?request_uri=${encodeURIComponent(REQUEST)}`,
-    `https://as.example.test.evil.test/consent?request_uri=${encodeURIComponent(REQUEST)}`,
-    `https://user:pw@as.example.test/consent?request_uri=${encodeURIComponent(REQUEST)}`,
-    `${AS}/other?request_uri=${encodeURIComponent(REQUEST)}`,
-    `${AS}/consent?request_uri=${encodeURIComponent("urn:pdpp:pending-consent:other")}`,
-    `${AS}/consent`,
-  ];
-  for (const url of refused) {
-    assert.equal(stagedAuthorizationHref(url, AS, REQUEST), null, url);
-  }
+test("a request uri with characters that need quoting stays one request_uri", () => {
+  const odd = "urn:pdpp:x&request_uri=evil#frag y";
+  const link = new URL(stagedConsentHref(AS, odd) ?? "");
+  assert.deepEqual([...link.searchParams.entries()], [["request_uri", odd]]);
+  assert.equal(link.hash, "");
 });
 
-test("without a known authorization server origin or request there is no link", () => {
-  assert.equal(stagedAuthorizationHref(good, null, REQUEST), null);
-  assert.equal(stagedAuthorizationHref(good, "not a url", REQUEST), null);
-  assert.equal(stagedAuthorizationHref(good, AS, null), null);
+test("without a usable authorization server origin or a staged request there is no link", () => {
+  assert.equal(stagedConsentHref(null, REQUEST), null);
+  assert.equal(stagedConsentHref("not a url", REQUEST), null);
+  assert.equal(stagedConsentHref("javascript:alert(1)", REQUEST), null);
+  assert.equal(stagedConsentHref(AS, null), null);
+  assert.equal(stagedConsentHref(AS, ""), null);
 });
 
-test("plain http is a link only on this computer, and only to this computer's authorization server", () => {
-  const local = "http://127.0.0.1:7662";
-  const url = `${local}/consent?request_uri=${encodeURIComponent(REQUEST)}`;
-  assert.equal(stagedAuthorizationHref(url, local, REQUEST), url);
-  const localhost = "http://localhost:7662";
-  assert.equal(
-    stagedAuthorizationHref(`${localhost}/consent?request_uri=${encodeURIComponent(REQUEST)}`, localhost, REQUEST),
-    `${localhost}/consent?request_uri=${encodeURIComponent(REQUEST)}`
-  );
-  // A server named by an ordinary host is https only, even if the staged link and the origin agree on http.
-  const lan = "http://as.example.test";
-  assert.equal(stagedAuthorizationHref(`${lan}/consent?request_uri=${encodeURIComponent(REQUEST)}`, lan, REQUEST), null);
-  // A loopback link does not match a different server's origin.
-  assert.equal(stagedAuthorizationHref(url, AS, REQUEST), null);
+test("plain http is a link only on this computer", () => {
+  assert.equal(stagedConsentHref("http://127.0.0.1:7662", REQUEST), `http://127.0.0.1:7662/consent?request_uri=${encodeURIComponent(REQUEST)}`);
+  assert.equal(stagedConsentHref("http://localhost:7662", REQUEST), `http://localhost:7662/consent?request_uri=${encodeURIComponent(REQUEST)}`);
+  assert.equal(stagedConsentHref("http://[::1]:7662", REQUEST), `http://[::1]:7662/consent?request_uri=${encodeURIComponent(REQUEST)}`);
+  assert.equal(stagedConsentHref("http://as.example.test", REQUEST), null);
 });
