@@ -6,8 +6,8 @@
     {
       "id": "route",
       "open": "/",
-      "readyText": "Nothing needs you",
-      "assertText": "Nothing needs you"
+      "readyText": "1 data source",
+      "assertText": "1 data source"
     }
   ]
 }
