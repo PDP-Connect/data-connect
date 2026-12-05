@@ -7257,12 +7257,13 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
       authoritativeLatestStreamFacts?.get(stream)?.fact ?? null,
       manifestStreamsByName.get(stream)
     );
+  const recordCountsCurrent = evidence ? recordCountsAreCurrent(evidence) : false;
   const streamRecords: readonly StreamRecordSummary[] = evidence
     ? ownerStreamRecords(instance, manifest, evidence.stream_records).map((entry) => ({
         count_state: downgradePersistedCountState({
           countState: entry.count_state,
           recordCount: entry.record_count,
-          recordSnapshotCurrent,
+          recordSnapshotCurrent: recordCountsCurrent,
           retainsZeroProof,
           stream: entry.stream,
         }),
@@ -7288,7 +7289,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
   // re-asserted at the connection level by the aggregate.
   const totalRecordsState: ConnectorSummary["total_records_state"] = evidence
     ? // biome-ignore lint/style/noNestedTernary: The existing expression mirrors the protocol’s compact value selection contract.
-      recordSnapshotCurrent
+      recordCountsCurrent
       ? aggregateCountState(streamRecords, totalRecords)
       : "stale"
     : "unobserved";
@@ -8864,6 +8865,17 @@ async function projectConnectorIdentityInventoryPage(
 }
 
 /**
+ * A stored record count is current only while its snapshot is current AND no write has marked the
+ * row for a recount. `dirty` is set the moment records change under a stored count and cleared only
+ * when the recount publishes, so a count behind a pending recount reads `stale`. Without this a
+ * source whose recount kept failing showed hours-old figures as current: its snapshot state stayed
+ * `current` because the recount never finished and so never wrote a failure either.
+ */
+function recordCountsAreCurrent(evidence: ConnectorSummaryEvidenceRow): boolean {
+  return evidence.record_snapshot.state === "current" && evidence.dirty !== true;
+}
+
+/**
  * Project an already-authorized identity page under the `retained_count_summary`
  * profile (design doc add-source-perf-design-agy-0730.md; Fable ruling
  * terminal-read-architecture-fable-0730.md R4/R5): identity + the exact three
@@ -8907,7 +8919,7 @@ function deriveRetainedCountState(
   if (!evidence) {
     return "unobserved";
   }
-  if (evidence.record_snapshot.state !== "current") {
+  if (!recordCountsAreCurrent(evidence)) {
     return "stale";
   }
   const facts = parseLatestStreamFactsMap(evidence.stream_latest_facts);
