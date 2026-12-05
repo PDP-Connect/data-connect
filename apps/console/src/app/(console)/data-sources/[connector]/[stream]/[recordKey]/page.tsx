@@ -12,7 +12,7 @@ import {
   humanizeFieldLabel,
   formatRecordFieldValue,
 } from "@pdpp/display";
-import { partExpansionNames, presentRecordParts, readWithOptionalParts } from "../../../../sources/[connector]/[stream]/[recordKey]/record-parts.ts";
+import { partExpansionNames, presentPartRow, presentRecordParts, readWithOptionalParts } from "../../../../sources/[connector]/[stream]/[recordKey]/record-parts.ts";
 import { RecordRow } from "../../../../components/record-row.tsx";
 import { recordDateText, recordFieldEntries } from "../../../../sources/[connector]/[stream]/[recordKey]/record-fields.ts";
 import { RecordDate } from "../../../../sources/[connector]/[stream]/[recordKey]/record-date.tsx";
@@ -22,7 +22,7 @@ import { Row, RowGroup } from "../../../../components/row.tsx";
 import { ThingPage, TechnicalPage } from "../../../../components/page-kinds.tsx";
 import { buildPeekFields } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { pickSearchDisplayTimestamp, recordEventTime } from "@pdpp/operator-ui/lib/search-record-timestamps";
-import { declaredRolesFromCapabilities } from "@pdpp/operator-ui/explore/explore-data-assembler";
+import { declaredAttachmentsFromMetadata, declaredRolesFromCapabilities } from "@pdpp/operator-ui/explore/explore-data-assembler";
 import { exploreRecordCalendarDate, exploreRecordSecond } from "../../../../explore/explore-presentation.ts";
 import { notFound } from "next/navigation";
 import { RecordInspector } from "@/app/(console)/components/record-inspector.tsx";
@@ -225,7 +225,7 @@ export default async function RecordDetailPage({
   const declaredTypes = deriveDeclaredFieldTypes({ field_capabilities: recordMetadata?.field_capabilities });
   const detailKind = classifyRecordKind(streamName, record.data, declaredTypes, undefined, declaredRoles).kind;
   const detailPreview = recordTitlePreview(
-    buildRecordPreview(detailKind, record.data, declaredTypes, declaredRoles),
+    buildRecordPreview(detailKind, record.data, declaredTypes, declaredRoles, declaredAttachmentsFromMetadata(recordMetadata)),
     detailKind,
     streamName,
     recordLabel,
@@ -308,9 +308,7 @@ export default async function RecordDetailPage({
         related={<>
           {parts.filter(part => part.rows.length).map(part => <RowGroup key={part.relation ?? part.stream} label={humanizeFieldLabel(part.stream)}>
           {part.rows.map(child => {
-            const metadata = partMetadata[part.stream];
-            const roles = declaredRolesFromCapabilities(Object.entries(metadata?.field_capabilities ?? {}).map(([name, field]) => ({name, granted: field.granted !== false, role: typeof field.role === "string" ? field.role : undefined, type: field.type})));
-            return <RecordRow key={child.id} now={Date.now()} entry={{connectionId, connectorId, connectionDisplayName: sourceLabel, stream: part.stream, recordId: child.id, displayAt: child.emitted_at, emittedAt: child.emitted_at, displayIsSemantic: false, preview: buildRecordPreview("generic", child.data, deriveDeclaredFieldTypes(metadata), roles) ?? undefined}} />;
+          return <RecordRow key={child.id} now={Date.now()} entry={presentPartRow({child, connectionDisplayName: sourceLabel, connectionId, connectorId, metadata: partMetadata[part.stream], stream: part.stream})} />;
           })}
           {part.allLabel ? <Row href={part.href} name={part.allLabel} /> : null}
         </RowGroup>)}

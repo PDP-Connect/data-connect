@@ -2,7 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseFeedRole, streamBelongsTo, streamFeedRole, streamTitleFromChild } from "./stream-display.ts";
+import {
+  ATTACHMENTS_ROLE,
+  attachmentFields,
+  parseFeedRole,
+  streamBelongsTo,
+  streamContentFields,
+  streamFeedRole,
+  streamTitleFromChild,
+} from "./stream-display.ts";
 
 test("placement defaults use declared containment only, and explicit roles win", () => {
   const child = { name: "body", parent_streams: ["messages"] };
@@ -109,4 +117,52 @@ test("a titled stream takes an empty title from its first titled child, through 
     stream: "messages",
     titleField: "subject",
   });
+});
+
+test("the attachments role marks a list of file references, with the name of each file only where its item schema declares a primary-title", () => {
+  assert.equal(ATTACHMENTS_ROLE, "attachments");
+  const properties = {
+    attachment_ids: { type: "array", x_pdpp_role: "attachments" },
+    files: {
+      type: "array",
+      x_pdpp_role: "attachments",
+      items: {
+        type: "object",
+        properties: { id: { type: "string" }, filename: { type: "string", x_pdpp_role: "primary-title" } },
+      },
+    },
+    objects_without_name: {
+      type: "array",
+      x_pdpp_role: "attachments",
+      items: { type: "object", properties: { id: { type: "string" } } },
+    },
+    unmarked_ids: { type: "array" },
+    children_ids: { type: "array" },
+  };
+  assert.deepEqual(attachmentFields(properties), [
+    { field: "attachment_ids" },
+    { field: "files", nameKey: "filename" },
+    { field: "objects_without_name" },
+  ]);
+  assert.deepEqual(attachmentFields(undefined), []);
+});
+
+test("what a record itself says: declared title, text, amount, blob and attachments, and nothing guessed from names", () => {
+  const stream = {
+    name: "messages",
+    relationships: [{ cardinality: "has_many", foreign_key: "message_id", name: "attachments", stream: "attachments" }],
+    schema: {
+      properties: {
+        id: { type: "string" },
+        content: { type: "string", x_pdpp_role: "primary-title" },
+        amount: { type: "number", x_pdpp_role: "amount" },
+        blob_ref: { type: "object", x_pdpp_blob_projects_field: "content" },
+        files: { type: "array", x_pdpp_role: "attachments" },
+        // A list named like the relationship says nothing without the role.
+        attachment_ids: { type: "array" },
+        has_attachments: { type: "boolean" },
+      },
+    },
+  };
+  assert.deepEqual(streamContentFields(stream), ["content", "amount", "blob_ref", "files"]);
 });

@@ -24,7 +24,7 @@ import { formatStreamPageCount } from "../../../sources/[connector]/[stream]/str
 import { DataList, Pager, Section } from "@pdpp/operator-ui/components/primitives";
 import { ThingPage } from "../../../components/page-kinds.tsx";
 import type { ExplorerFieldCapability } from "@pdpp/operator-ui/components/views/explorer-utils";
-import { declaredRolesFromCapabilities } from "@pdpp/operator-ui/explore/explore-data-assembler";
+import { declaredAttachmentsFromMetadata, declaredRolesFromCapabilities } from "@pdpp/operator-ui/explore/explore-data-assembler";
 import Link from "next/link";
 import { notFound, unstable_rethrow } from "next/navigation";
 import { Fragment } from "react";
@@ -167,6 +167,7 @@ export default async function StreamPage({
   let streamCollectionFacts: StreamCollectionFacts | null = null;
   let declaredFieldTypes: DeclaredFieldTypes = {};
   let fieldSchemaTypes: Readonly<Record<string, string>> = {};
+  let declaredAttachments: ReturnType<typeof declaredAttachmentsFromMetadata> = [];
   // Declared field roles drive the row's honest title and money preview.
   let fieldCapabilities: ExplorerFieldCapability[] = [];
   let listStreamMetadata: ListStreamMetadata = null;
@@ -206,6 +207,7 @@ export default async function StreamPage({
     page = pageResult;
     declaredFieldTypes = deriveDeclaredFieldTypes(streamMetadata);
     fieldSchemaTypes = deriveFieldSchemaTypes(streamMetadata);
+    declaredAttachments = declaredAttachmentsFromMetadata(streamMetadata);
     fieldCapabilities = Object.entries(streamMetadata?.field_capabilities ?? {}).map(([name, capability]) => ({
       granted: capability.granted !== false,
       name,
@@ -307,7 +309,7 @@ export default async function StreamPage({
   const recordPreviewFor = (record: StreamRecord) => {
     const data = record.data ?? {};
     const { kind } = classifyRecordKind(streamName, data, declaredFieldTypes, undefined, declaredRoles);
-    return buildRecordPreview(kind, data, declaredFieldTypes, declaredRoles);
+    return buildRecordPreview(kind, data, declaredFieldTypes, declaredRoles, declaredAttachments);
   };
 
   const partialReadMessage = partialReadSentence(page.warnings);

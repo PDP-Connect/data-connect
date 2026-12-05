@@ -150,3 +150,66 @@ export function streamTitleFromChild(
   }
   return undefined;
 }
+
+/**
+ * The role for a list of file references. Declared on a field, it means "this record has content even
+ * with no text": a message that is only attachments is still a message.
+ */
+export const ATTACHMENTS_ROLE = "attachments";
+
+/**
+ * A field that lists attachments, and the key inside each item that names the file: the property of
+ * the list's item schema that declares the role "primary-title". Absent for a list of bare ids.
+ */
+export interface AttachmentField {
+  field: string;
+  nameKey?: string;
+}
+
+/** The property of a list's item schema that is declared the file's name (role "primary-title"). */
+function attachmentNameKey(items: unknown): string | undefined {
+  const properties = (items as { properties?: Record<string, unknown> } | null | undefined)?.properties;
+  for (const [name, schema] of Object.entries(properties ?? {})) {
+    if ((schema as { x_pdpp_role?: unknown } | null)?.x_pdpp_role === "primary-title") {
+      return name;
+    }
+  }
+  return undefined;
+}
+
+/** The attachments fields among a stream's schema properties (a manifest's, or a read contract's per-field schemas). */
+export function attachmentFields(properties: Record<string, unknown> | undefined): AttachmentField[] {
+  const fields: AttachmentField[] = [];
+  for (const [field, schema] of Object.entries(properties ?? {})) {
+    const declared = (schema ?? {}) as Record<string, unknown>;
+    if (declared.x_pdpp_role === ATTACHMENTS_ROLE) {
+      const nameKey = attachmentNameKey(declared.items);
+      fields.push(nameKey ? { field, nameKey } : { field });
+    }
+  }
+  return fields;
+}
+
+/**
+ * The fields that make up what a record itself says: a declared title, secondary text or amount, a
+ * blob (a declared blob type or blob projection), and an attachments list. Read from declarations
+ * only; a list that merely looks like attachments by its name or by a relationship says nothing.
+ */
+export function streamContentFields(stream: FeedStream): string[] {
+  const fields: string[] = [];
+  for (const [name, schema] of Object.entries(stream.schema?.properties ?? {})) {
+    const declared = (schema ?? {}) as Record<string, unknown>;
+    const role = declared.x_pdpp_role;
+    if (
+      role === "primary-title" ||
+      role === "secondary" ||
+      role === "amount" ||
+      role === ATTACHMENTS_ROLE ||
+      String(declared.x_pdpp_type).toLowerCase() === "blob" ||
+      Object.keys(declared).some((key) => key.startsWith("x_pdpp_blob"))
+    ) {
+      fields.push(name);
+    }
+  }
+  return fields;
+}
