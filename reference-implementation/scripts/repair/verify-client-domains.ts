@@ -12,8 +12,13 @@
  *
  * Safety model
  *   - Dry run by default: the fetches run (they are the evidence) and nothing is written. `--apply` writes.
- *   - Bounded: `--limit` clients per run (default 25), one at a time, `--timeout-ms` per fetch (default 5000),
- *     `--pause-ms` between fetches (default 500). Never runs by itself; nothing at server start calls it.
+ *     A dry run opens SQLite read-only on a file that must already exist (no schema work, no migration, no new file)
+ *     and runs Postgres with default_transaction_read_only on (so it cannot write or run DDL). A database that does
+ *     not have the evidence table yet is read as "no evidence"; `--apply` refuses it.
+ *   - Bounded: `--limit` clients per run (default 25), one at a time in client ID order, `--timeout-ms` per fetch
+ *     (default 5000), `--pause-ms` between fetches (default 500). Never runs by itself; nothing at server start calls it.
+ *   - Resumable: clients that fail stay pending, so a rerun would pick the same first page. The summary prints
+ *     `resumeAfter`; pass it as `--start-after <client id>` to continue past this run's batch.
  *   - Idempotent: a client with a row, or with a verified grant signal, is not fetched again. A client that fails
  *     today (redirect, timeout, unreachable, mismatched document) is logged and left unverified.
  *   - Only https client IDs that have grants are considered. `cli_…` and other registrations are never touched.
@@ -21,15 +26,19 @@
  *
  * Usage (from reference-implementation/):
  *   PDPP_DATABASE_URL=postgres://… AS_PUBLIC_URL=https://… \
- *     node --import tsx scripts/repair/verify-client-domains.ts [--apply] [--limit N] [--client <id>]…
+ *     node --import tsx scripts/repair/verify-client-domains.ts [--apply] [--limit N] [--client <id>]… [--start-after <id>]
  *   node --import tsx scripts/repair/verify-client-domains.ts --sqlite <file> --issuer <url> [--apply]
  *
- * Each result prints as one JSON line, then a summary line.
+ * Each result prints as one JSON line, then a summary line. `--client` ids that match no https client with grants
+ * are listed in the summary (`unmatchedClients`) and on stderr.
  */
 
+import { existsSync } from "node:fs";
 import pg from "pg";
 import { isMainModule } from "../is-main-module.js";
+import { openSqliteSource } from "../migrate-storage/sqlite-source.ts";
 import {
+  type ClientDomainVerificationStore,
   DEFAULT_CLIENT_VERIFICATION_TIMEOUT_MS,
   postgresClientDomainVerificationStore,
   sqliteClientDomainVerificationStore,
@@ -48,6 +57,7 @@ export interface VerifyClientDomainsArgs {
   limit: number;
   pauseMs: number;
   sqlitePath: string | null;
+  startAfter: string | null;
   timeoutMs: number;
 }
 
@@ -76,24 +86,52 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env):
     limit: numberFlag(argv, "--limit", 25, 200),
     pauseMs: numberFlag(argv, "--pause-ms", 500, 60_000),
     sqlitePath: textFlag(argv, "--sqlite"),
+    startAfter: textFlag(argv, "--start-after"),
     timeoutMs: numberFlag(argv, "--timeout-ms", DEFAULT_CLIENT_VERIFICATION_TIMEOUT_MS, 15_000),
   };
 }
 
-async function main(): Promise<void> {
-  const args = parseArgs(process.argv.slice(2));
-  const databaseUrl = process.env.PDPP_DATABASE_URL ?? null;
-  let pool: pg.Pool | null = null;
-  let store: ReturnType<typeof sqliteClientDomainVerificationStore>;
+/** Postgres session settings for a run: a dry run cannot write or run DDL even by mistake. */
+export function postgresPoolConfig(connectionString: string, apply: boolean): pg.PoolConfig {
+  return apply ? { connectionString, max: 1 } : { connectionString, max: 1, options: "-c default_transaction_read_only=on" };
+}
+
+export interface OpenedStore {
+  close(): Promise<void>;
+  store: ClientDomainVerificationStore;
+}
+
+/**
+ * Open the database for this run. A dry run never writes: SQLite opens read-only and must already exist (initDb would
+ * create or migrate it); Postgres is held read-only. `--apply` on SQLite also needs an existing file, so a mistyped
+ * path cannot create an empty database, then goes through initDb as before.
+ */
+export function openStore(args: VerifyClientDomainsArgs, env: NodeJS.ProcessEnv = process.env): OpenedStore {
+  const databaseUrl = env.PDPP_DATABASE_URL ?? null;
   if (databaseUrl) {
-    pool = new Pool({ connectionString: databaseUrl, max: 1 });
-    store = postgresClientDomainVerificationStore((sql, values) => (pool as pg.Pool).query(sql, values as unknown[]));
-  } else if (args.sqlitePath) {
-    initDb(args.sqlitePath);
-    store = sqliteClientDomainVerificationStore(getDb() as never);
-  } else {
+    const pool = new Pool(postgresPoolConfig(databaseUrl, args.apply));
+    return {
+      close: () => pool.end(),
+      store: postgresClientDomainVerificationStore((sql, values) => pool.query(sql, values as unknown[])),
+    };
+  }
+  if (!args.sqlitePath) {
     throw new Error("Set PDPP_DATABASE_URL (Postgres) or pass --sqlite <file>.");
   }
+  if (!existsSync(args.sqlitePath)) {
+    throw new Error(`No SQLite database at ${args.sqlitePath}; this command never creates one.`);
+  }
+  if (!args.apply) {
+    const source = openSqliteSource(args.sqlitePath);
+    return { close: () => Promise.resolve(source.close()), store: sqliteClientDomainVerificationStore(source.handle as never) };
+  }
+  initDb(args.sqlitePath);
+  return { close: () => Promise.resolve(closeDb()), store: sqliteClientDomainVerificationStore(getDb() as never) };
+}
+
+async function main(): Promise<void> {
+  const args = parseArgs(process.argv.slice(2));
+  const opened = openStore(args);
   try {
     const summary = await verifyClientDomains({
       scope: systemScope("verify the web domains of registered apps"),
@@ -103,15 +141,20 @@ async function main(): Promise<void> {
       log: (entry) => console.log(JSON.stringify(entry)),
       only: args.clients,
       pauseMs: args.pauseMs,
-      store,
+      startAfter: args.startAfter,
+      store: opened.store,
       timeoutMs: args.timeoutMs,
     });
     console.log(JSON.stringify({ mode: args.apply ? "apply" : "dry_run", ...summary }));
-  } finally {
-    await pool?.end();
-    if (!databaseUrl) {
-      closeDb();
+    const { resumeAfter, unmatchedClients } = summary;
+    if (unmatchedClients.length > 0) {
+      console.error(`Not an https client with grants here, nothing tried: ${unmatchedClients.join(", ")}`);
     }
+    if (resumeAfter !== null) {
+      console.error(`${summary.remaining} client(s) remain. Continue with: --start-after ${JSON.stringify(resumeAfter)}`);
+    }
+  } finally {
+    await opened.close();
   }
 }
 

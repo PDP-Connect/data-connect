@@ -3,7 +3,11 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseArgs } from "../scripts/repair/verify-client-domains.ts";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createHash } from "node:crypto";
+import { openStore, parseArgs, postgresPoolConfig, type VerifyClientDomainsArgs } from "../scripts/repair/verify-client-domains.ts";
 import * as spine from "../lib/spine.ts";
 import { readAppHistory } from "../lib/app-history.ts";
 import {
@@ -128,7 +132,7 @@ test("a client whose metadata validates is recorded; one that fails, redirects o
       [ids.foreignRedirect]: "failed",
       [ids.hosted]: "skipped",
     });
-    assert.deepEqual(summary, { alreadyEvidenced: 1, failed: 5, remaining: 0, skipped: 1, verified: 2 });
+    assert.deepEqual(summary, { alreadyEvidenced: 1, failed: 5, remaining: 0, resumeAfter: null, skipped: 1, unmatchedClients: [], verified: 2 });
     assert.deepEqual(recordedRows().map((row) => [row.client_id, row.method, row.issuer, row.verified_at]), [
       [ids.second, "https_document_refetch", ISSUER, NOW],
       [ids.valid, "https_document_refetch", ISSUER, NOW],
@@ -163,7 +167,15 @@ test("a generated or non-https client ID is never fetched or recorded", async ()
     assert.ok(!recordedRows().some((row) => row.client_id === "cli_generated_id" || row.client_id?.startsWith("http://")));
     // Naming one explicitly does not change that.
     const named = run({ only: ["cli_generated_id", "http://insecure.fixture.test/client.json"] });
-    assert.deepEqual(await named.result, { alreadyEvidenced: 0, failed: 0, remaining: 0, skipped: 0, verified: 0 });
+    assert.deepEqual(await named.result, {
+      alreadyEvidenced: 0,
+      failed: 0,
+      remaining: 0,
+      resumeAfter: null,
+      skipped: 0,
+      unmatchedClients: ["cli_generated_id", "http://insecure.fixture.test/client.json"],
+      verified: 0,
+    });
     assert.equal(named.fixture.calls.length, 0);
   } finally {
     closeDb();
@@ -197,7 +209,7 @@ test("a dry run fetches and reports but writes nothing; a run is bounded by its 
     assert.ok(dry.log.some((entry) => entry.outcome === "would_verify"));
     assert.deepEqual(recordedRows(), []);
     const limited = run({ limit: 1 });
-    assert.deepEqual(await limited.result, { alreadyEvidenced: 1, failed: 1, remaining: 7, skipped: 0, verified: 0 });
+    assert.deepEqual(await limited.result, { alreadyEvidenced: 1, failed: 1, remaining: 7, resumeAfter: ids.down, skipped: 0, unmatchedClients: [], verified: 0 });
     assert.equal(limited.fixture.calls.length, 1);
     await assert.rejects(run({ issuer: null }).result, /issuer/);
   } finally {
@@ -207,7 +219,122 @@ test("a dry run fetches and reports but writes nothing; a run is bounded by its 
 
 test("the command's defaults are bounded and read the issuer from the environment", () => {
   const args = parseArgs(["--apply", "--client", "https://a.example/c.json", "--client", "https://b.example/c.json"], { AS_PUBLIC_URL: ISSUER });
-  assert.deepEqual(args, { apply: true, clients: ["https://a.example/c.json", "https://b.example/c.json"], issuer: ISSUER, limit: 25, pauseMs: 500, sqlitePath: null, timeoutMs: 5000 });
+  assert.deepEqual(args, { apply: true, clients: ["https://a.example/c.json", "https://b.example/c.json"], issuer: ISSUER, limit: 25, pauseMs: 500, sqlitePath: null, startAfter: null, timeoutMs: 5000 });
+  assert.equal(parseArgs(["--start-after", "https://a.example/c.json"], {}).startAfter, "https://a.example/c.json");
   assert.equal(parseArgs([], {}).apply, false);
   assert.throws(() => parseArgs(["--limit", "100000"], {}), /--limit/);
+});
+
+test("a rerun can move past clients that keep failing: --start-after resumes where the last batch ended", async () => {
+  initDb();
+  try {
+    seedAll();
+    const sorted = [ids.valid, ids.second, ids.redirects, ids.down, ids.serverError, ids.mismatch, ids.foreignRedirect, ids.hosted].sort();
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    // Everything that fails stays pending, so without a cursor every page would be the same first one.
+    for (let page = 0; page < 10; page += 1) {
+      const next = run({ apply: false, limit: 3, startAfter: cursor });
+      const summary = await next.result;
+      seen.push(...next.log.map((entry) => entry.client_id));
+      cursor = summary.resumeAfter;
+      if (cursor === null) break;
+    }
+    assert.deepEqual(seen, sorted.filter((id) => ![ids.signalled].includes(id)));
+    assert.equal(cursor, null);
+    // A cursor past the end tries nothing and says nothing remains.
+    const past = run({ apply: false, startAfter: "https://zzz.example/c.json" });
+    assert.deepEqual(await past.result, { alreadyEvidenced: 1, failed: 0, remaining: 0, resumeAfter: null, skipped: 0, unmatchedClients: [], verified: 0 });
+    // With limit 0 the resume point stays where it was.
+    assert.equal((await run({ apply: false, limit: 0, startAfter: ids.down }).result).resumeAfter, ids.down);
+  } finally {
+    closeDb();
+  }
+});
+
+test("an issuer that is not an http(s) URL fails loudly instead of silently skipping the issuer-hosted check", async () => {
+  initDb();
+  try {
+    seedAll();
+    for (const issuer of ["dc.example.test", "not a url", "mailto:ops@example.test"]) {
+      await assert.rejects(run({ issuer }).result, /issuer/i);
+      await assert.rejects(run({ issuer, apply: false }).result, /issuer/i);
+    }
+    assert.deepEqual(recordedRows(), []);
+  } finally {
+    closeDb();
+  }
+});
+
+test("an apply run refuses a database that has no evidence table; a dry run reads it as no evidence", async () => {
+  initDb();
+  try {
+    seedAll();
+    getDb().exec("DROP TABLE client_domain_verifications");
+    await assert.rejects(run().result, /client_domain_verifications does not exist/);
+    const dry = run({ apply: false });
+    assert.equal((await dry.result).verified, 2);
+  } finally {
+    closeDb();
+  }
+});
+
+function fileArgs(sqlitePath: string, apply: boolean): VerifyClientDomainsArgs {
+  return { apply, clients: [], issuer: ISSUER, limit: 25, pauseMs: 0, sqlitePath, startAfter: null, timeoutMs: 1000 };
+}
+const fileHash = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
+
+test("a dry run against a SQLite file writes nothing: the file is byte-for-byte unchanged and no schema work happens", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "verify-client-domains-"));
+  try {
+    for (const dropTable of [false, true]) {
+      const path = join(dir, dropTable ? "older.sqlite" : "current.sqlite");
+      initDb(path);
+      seedAll();
+      if (dropTable) getDb().exec("DROP TABLE client_domain_verifications");
+      closeDb();
+      const dataFiles = () => readdirSync(dir).filter((name) => !/-(wal|shm)$/.test(name)).sort();
+      const before = { bytes: fileHash(path), files: dataFiles() };
+      const opened = openStore(fileArgs(path, false), {});
+      try {
+        const fixture = fixtureFetch();
+        const summary = await verifyClientDomains({
+          scope: systemScope("test"),
+          apply: false,
+          issuer: ISSUER,
+          limit: 25,
+          log: () => undefined,
+          pauseMs: 0,
+          store: opened.store,
+          timeoutMs: 1000,
+          fetchDependencies: fixture.deps,
+        });
+        assert.equal(summary.verified, 2);
+      } finally {
+        await opened.close();
+      }
+      // SQLite's own -wal/-shm bookkeeping files may appear next to a WAL-mode file a reader opens; they hold no data.
+      assert.deepEqual({ bytes: fileHash(path), files: dataFiles() }, before);
+      assert.ok(!existsSync(`${path}-wal`) || statSync(`${path}-wal`).size === 0, "a dry run leaves no data in the write-ahead log");
+    }
+  } finally {
+    closeDb();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the command never creates a SQLite file, and holds a Postgres dry run read-only", () => {
+  const dir = mkdtempSync(join(tmpdir(), "verify-client-domains-"));
+  try {
+    const missing = join(dir, "nope", "missing.sqlite");
+    for (const apply of [false, true]) {
+      assert.throws(() => openStore(fileArgs(missing, apply), {}), /never creates/);
+    }
+    assert.deepEqual(readdirSync(dir), []);
+    assert.throws(() => openStore(fileArgs(null as never, false), {}), /PDPP_DATABASE_URL/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  assert.match(postgresPoolConfig("postgres://x", false).options ?? "", /default_transaction_read_only=on/);
+  assert.equal(postgresPoolConfig("postgres://x", true).options, undefined);
 });
