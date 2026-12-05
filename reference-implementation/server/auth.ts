@@ -3443,6 +3443,7 @@ const sqliteOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
         tokenId,
         nowIso(),
         input.deviceCode,
+        nowIso(),
       ]);
       if (approvedNow.changes !== 1) {
         // The row was pending above, inside this same write transaction, so only its own expiry can have passed.
@@ -3503,7 +3504,7 @@ const sqliteOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
   markExpired: ({ deviceCode }) => exec(referenceQueries.authOwnerDeviceAuthMarkExpired, [deviceCode]),
   recordWrongCode: ({ approvalId, limit }) =>
     writeTransaction(() => {
-      const counted = exec(referenceQueries.authOwnerDeviceAuthRecordWrongCode, [limit, approvalId, limit]);
+      const counted = exec(referenceQueries.authOwnerDeviceAuthRecordWrongCode, [limit, approvalId, limit, nowIso()]);
       if (counted.changes !== 1) {
         return null;
       }
