@@ -4324,7 +4324,7 @@ async function persistContentAddressedBlob({
       recordKey,
       stream,
     });
-  }, undefined, { phase: "ingest-blob" });
+  }, undefined, { phase: "ingest-blob", purpose: "record_save" });
 }
 
 async function persistContentAddressedBlobWithinFence({

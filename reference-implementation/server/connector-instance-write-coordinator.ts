@@ -134,23 +134,41 @@ interface KeyedGate {
 }
 
 /**
- * The writes that count as a record save: they save records or the blobs of records. Index upkeep waits for a
- * quiet moment after these only. Other foreground writes (upkeep's own progress rows, repair, deletes) are not
- * saves: counting them made each upkeep step wait out the quiet window behind the one before it.
+ * Why a foreground write takes the gate. The caller must say, so no path can leave it out and change how index
+ * upkeep is scheduled by accident.
+ *
+ * - `record_save`: it saves records or the blobs of records. Index upkeep waits for a quiet moment after it.
+ * - `other`: anything else that writes under the gate (upkeep's own progress rows, repair, deletes, settings).
+ *   It never counts as a save: counting it made each upkeep step wait out the quiet window behind the step
+ *   before it.
  */
-const RECORD_SAVE_PHASES: ReadonlySet<string> = new Set(["ingest-record", "ingest-blob", "device-final-records"]);
+export type WritePurpose = "record_save" | "other";
 
-export interface WriteOptions {
-  /**
-   * Index upkeep (search and meaning indexes built from saved records), not saving. Saving has priority:
-   * upkeep works in bounded steps and yields between them. A step starts only after a quiet moment with no
-   * record save on the same source, goes behind any waiting save when the gate is handed over (never behind
-   * constant saving for longer than `PDPP_INGEST_BACKGROUND_MAX_DEFER_MS`), and a save that finds a step
-   * holding the gate waits for that one step (`PDPP_INGEST_BACKGROUND_WAIT_MS`) instead of failing busy.
-   */
-  readonly background?: boolean;
+interface WriteDetail {
+  /** A label for logs and the slow-hold warning. It has no effect on scheduling. */
   readonly phase?: string;
 }
+
+/** Index upkeep (search and meaning indexes built from saved records), not saving. */
+export interface UpkeepWriteOptions extends WriteDetail {
+  /**
+   * Saving has priority: upkeep works in bounded steps and yields between them. A step starts only after a quiet
+   * moment with no record save on the same source, goes behind any waiting save when the gate is handed over
+   * (never behind constant saving for longer than `PDPP_INGEST_BACKGROUND_MAX_DEFER_MS`), and a save that finds a
+   * step holding the gate waits for that one step (`PDPP_INGEST_BACKGROUND_WAIT_MS`) instead of failing busy.
+   */
+  readonly background: true;
+  readonly purpose?: never;
+}
+
+export interface ForegroundWriteOptions extends WriteDetail {
+  readonly background?: false;
+  readonly purpose: WritePurpose;
+}
+
+export type WriteOptions = ForegroundWriteOptions | UpkeepWriteOptions;
+
+type WriteKind = WritePurpose | "upkeep";
 
 /** A clock that wall-clock changes and test clocks do not move: waits and quiet windows are measured on it. */
 const monotonicMs = () => performance.now();
@@ -161,7 +179,8 @@ let activeBackgroundWriters = 0;
 const lastSaveAt = new Map<string, number>();
 const admissionWaiters: Waiter[] = [];
 const keyedGates = new Map<string, KeyedGate>();
-const activeOwnerships = new Map<symbol, string>();
+/** Live ownership tokens: the source each belongs to and the kind of write that holds it. */
+const activeOwnerships = new Map<symbol, { readonly connectorInstanceId: string; readonly kind: WriteKind }>();
 /** Carries the live write's abort signal to the storage layer, so a stalled write is cancelled where it runs. */
 const writeScope = new AsyncLocalStorage<{ readonly connectorInstanceId: string; readonly signal: AbortSignal }>();
 let writePhaseHookForTest:
@@ -339,12 +358,16 @@ function boundedWait(
   requestedAt: number = monotonicMs()
 ): Promise<void> {
   return new Promise<void>((resolve, reject) => {
-    let waiter: Waiter;
-    const timer = setTimeout(() => {
-      removeWaiter(waiters, waiter);
-      reject(refusal());
-    }, Math.max(1, timeoutMs));
-    waiter = { background, requestedAt, reject, resolve, timer };
+    const waiter: Waiter = {
+      background,
+      requestedAt,
+      reject,
+      resolve,
+      timer: setTimeout(() => {
+        removeWaiter(waiters, waiter);
+        reject(refusal());
+      }, Math.max(1, timeoutMs)),
+    };
     waiters.push(waiter);
   });
 }
@@ -534,13 +557,25 @@ function validOwnership(
   connectorInstanceId: string,
   ownership: ConnectorInstanceWriteOwnership | undefined
 ): ownership is ConnectorInstanceWriteOwnership {
-  return Boolean(ownership && activeOwnerships.get(ownership.token) === connectorInstanceId);
+  return Boolean(ownership && activeOwnerships.get(ownership.token)?.connectorInstanceId === connectorInstanceId);
 }
 
-function createOwnership(connectorInstanceId: string): ConnectorInstanceWriteOwnership {
+function createOwnership(connectorInstanceId: string, kind: WriteKind): ConnectorInstanceWriteOwnership {
   const ownership = Object.freeze({ connectorInstanceId, token: Symbol(connectorInstanceId) });
-  activeOwnerships.set(ownership.token, connectorInstanceId);
+  activeOwnerships.set(ownership.token, { connectorInstanceId, kind });
   return ownership;
+}
+
+/** The kind of write the options declare. A caller that gave neither upkeep nor a purpose is refused. */
+function writeKindOf(options: WriteOptions | undefined): WriteKind {
+  // The type makes the options required; this check is for callers the type cannot see (a cast, plain JavaScript).
+  if (options?.background === true) {
+    return "upkeep";
+  }
+  if (options?.purpose === "record_save" || options?.purpose === "other") {
+    return options.purpose;
+  }
+  throw new Error("a connector-instance write must say its purpose: record_save or other");
 }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -582,6 +617,9 @@ async function yieldToRecordSaves(connectorInstanceId: string, requestedAt: numb
   const deadline = requestedAt + maxDeferMs;
   while (monotonicMs() < deadline) {
     const gate = keyedGates.get(connectorInstanceId);
+    // Any foreground write that holds the key keeps upkeep out while it holds: the key is exclusive, so upkeep would
+    // only queue behind it, and a save that arrives meanwhile must not find upkeep ahead of it. This is the wait
+    // during a hold. The quiet window after it, below, is for record saves only.
     const saveHolds = gate?.held === true && !gate.backgroundHeld;
     const lastSave = lastSaveAt.get(connectorInstanceId) ?? Number.NEGATIVE_INFINITY;
     if (!saveHolds && monotonicMs() - lastSave >= quietMs) {
@@ -632,12 +670,20 @@ async function yieldToRecordSaves(connectorInstanceId: string, requestedAt: numb
 export async function withConnectorInstanceWrite<T>(
   connectorInstanceId: string,
   operation: (ownership: ConnectorInstanceWriteOwnership) => Promise<T>,
-  ownership?: ConnectorInstanceWriteOwnership,
-  options: WriteOptions = {}
+  ownership: ConnectorInstanceWriteOwnership | undefined,
+  options: WriteOptions
 ): Promise<T> {
+  const kind = writeKindOf(options);
   if (ownership) {
     if (!validOwnership(connectorInstanceId, ownership)) {
       throw new Error("connector-instance write ownership is forged, stale, or bound to another instance");
+    }
+    // A nested call joins the write that owns the gate: it takes no gate, no slot and no hold, and it is not
+    // scheduled again, so the outer write's kind is the only one that counts. It may do less than the outer
+    // write (a save may update other state), but it may not claim to be a record save under a write that is not
+    // one: that save would never hold upkeep back.
+    if (kind === "record_save" && activeOwnerships.get(ownership.token)?.kind !== "record_save") {
+      throw new Error("a record save cannot run inside a connector-instance write that is not a record save");
     }
     return operation(ownership);
   }
@@ -653,8 +699,8 @@ export async function withConnectorInstanceWrite<T>(
   let nextOwnership: ConnectorInstanceWriteOwnership | null = null;
   let heldSince = 0;
   let running: Promise<T> | null = null;
-  const background = options.background === true;
-  const recordSave = !background && RECORD_SAVE_PHASES.has(options.phase ?? "");
+  const background = kind === "upkeep";
+  const recordSave = kind === "record_save";
   const requestedAt = monotonicMs();
   /** Gives back the admission slot, once: at the limit for a stuck writer (so other sources get in), else at the end. */
   const giveBackSlot = () => {
@@ -705,7 +751,7 @@ export async function withConnectorInstanceWrite<T>(
     }
     hold = beginHold(connectorInstanceId, acquired.gate, background, options.phase ?? "unlabelled");
     hold.onStall = giveBackSlot;
-    nextOwnership = createOwnership(connectorInstanceId);
+    nextOwnership = createOwnership(connectorInstanceId, kind);
     if (writePhaseHookForTest) {
       await writePhaseHookForTest("after_acquire", { connectorInstanceId });
     }

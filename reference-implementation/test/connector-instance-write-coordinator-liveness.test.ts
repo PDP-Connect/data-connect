@@ -62,7 +62,7 @@ function hold() {
   return { held, release };
 }
 const upkeep = { background: true, phase: "semantic-backfill" } as const;
-const save = { phase: "ingest-record" } as const;
+const save = { phase: "ingest-record", purpose: "record_save" } as const;
 
 /** Savers that keep the gate and its queue occupied the whole time: each save starts as soon as the last one ends. */
 function constantSaving(instance: string, savers: number) {

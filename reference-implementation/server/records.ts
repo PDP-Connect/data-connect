@@ -1748,7 +1748,7 @@ export async function ingestRecord(
       return ingestRecordWithinCoordinator(storageTarget, record, { ...options, coordinatorOwnership });
     },
     options.coordinatorOwnership,
-    { phase: "ingest-record" }
+    { phase: "ingest-record", purpose: "record_save" }
   );
 }
 
@@ -2686,7 +2686,7 @@ export async function prepareDeviceFinalRecords(
     connectorInstanceId,
     () => prepareDeviceFinalRecordsWithinCoordinator(storageTarget, plan, attemptContext, durablePrefixCount),
     coordinatorOwnership,
-    { phase: "device-final-records" }
+    { phase: "device-final-records", purpose: "record_save" }
   );
 }
 
@@ -4814,7 +4814,7 @@ export async function recordCurrentGenerationUndeclaredWrite(
         .run(connectorInstanceId, stream, generation, provenance, observedAt);
     });
     return Promise.resolve();
-  });
+  }, undefined, { purpose: "other" });
 }
 
 /** Decimal text so values beyond 2^53-1 survive; a missing connection reads as "0". */
@@ -6185,7 +6185,7 @@ export function deleteRecord(
   return withConnectorInstanceWrite(
     coordinationInstanceId,
     () => deleteRecordWithinCoordinator(storageTarget, stream, recordId),
-    coordinatorOwnership
+    coordinatorOwnership, { purpose: "other" }
   );
 }
 
@@ -6357,7 +6357,7 @@ export function deleteAllRecords(
   return withConnectorInstanceWrite(
     coordinationInstanceId,
     () => deleteAllRecordsWithinCoordinator(storageTarget, stream),
-    coordinatorOwnership
+    coordinatorOwnership, { purpose: "other" }
   );
 }
 
@@ -6542,7 +6542,7 @@ export async function deleteAllRecordsForConnector(connectorId: string, instance
         await semanticIndexDeleteByConnectorStream({ connectorId: storageConnectorId, connectorInstanceId, stream });
         crashPoint("connector-teardown:after-semantic-delete");
       });
-    })
+    }, undefined, { purpose: "other" })
   );
   crashPoint("connector-teardown:after-instances");
   if (deletedCount > 0) {
@@ -6683,7 +6683,7 @@ async function postgresDeleteAllRecordsForConnector(connectorId: string, instanc
         await semanticIndexDeleteByConnectorStream({ connectorId, connectorInstanceId, stream });
         crashPoint("connector-teardown:after-semantic-delete");
       });
-    })
+    }, undefined, { purpose: "other" })
   );
   crashPoint("connector-teardown:after-instances");
 
@@ -9507,7 +9507,7 @@ export async function backfillSqliteRecordSemanticTimesForManifest(
           }
         });
       }
-    });
+    }, undefined, { purpose: "other" });
   });
   return { streams: streamOutcomes, updated };
 }

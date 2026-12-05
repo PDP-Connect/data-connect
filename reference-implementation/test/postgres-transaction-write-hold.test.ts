@@ -68,7 +68,7 @@ test("outside a write the transaction issues only BEGIN and COMMIT", async () =>
 });
 
 test("inside a write the transaction is bounded in Postgres by the hold limit", async () => {
-  await withConnectorInstanceWrite("cin_pg_bounded", () => withPostgresTransaction(async () => "done"));
+  await withConnectorInstanceWrite("cin_pg_bounded", () => withPostgresTransaction(async () => "done"), undefined, { purpose: "other" });
   assert.deepEqual(client.statements, [
     "BEGIN",
     "SET LOCAL statement_timeout = 120",
@@ -89,7 +89,7 @@ async function nextWriterWhenFree<T>(instance: string, operation: () => Promise<
   for (let attempt = 0; attempt < 50; attempt += 1) {
     try {
       // biome-ignore lint/performance/noAwaitInLoops: each attempt follows the refusal of the one before.
-      return await withConnectorInstanceWrite(instance, operation);
+      return await withConnectorInstanceWrite(instance, operation, undefined, { purpose: "other" });
     } catch (error) {
       if (!(error instanceof ConnectorInstanceStalledError)) throw error;
       await new Promise((resolve) => setImmediate(resolve));
@@ -116,7 +116,7 @@ test("a write cancelled for outliving its limit ends the connection at once and 
     return withPostgresTransaction(() => stuck).finally(() => {
       workEnded = true;
     });
-  }).then(
+  }, undefined, { purpose: "other" }).then(
     () => null,
     (error: unknown) => error
   );
@@ -156,7 +156,7 @@ test("the caller is answered at the limit, and the next writer does not start be
       await timer; // past the limit
       events.push("first side effect");
     });
-  }).then(
+  }, undefined, { purpose: "other" }).then(
     () => null,
     (error: unknown) => error
   );
@@ -164,7 +164,7 @@ test("the caller is answered at the limit, and the next writer does not start be
   await cancelled(signal);
   assert.ok((await first) instanceof ConnectorInstanceStalledError, "answered while its work is pending");
   // A writer that asks while the cancelled one is still running is refused, and runs nothing.
-  const second = await withConnectorInstanceWrite("cin_pg_order", async () => void events.push("second ran")).then(
+  const second = await withConnectorInstanceWrite("cin_pg_order", async () => void events.push("second ran"), undefined, { purpose: "other" }).then(
     () => null,
     (error: unknown) => error
   );
@@ -181,7 +181,7 @@ test("a transaction that starts in a write that is already cancelled never takes
     if (!signal?.aborted) await new Promise((resolve) => signal?.addEventListener("abort", resolve, { once: true })); // past the 120 ms limit
     await assert.rejects(() => withPostgresTransaction(async () => "never"), ConnectorInstanceStalledError);
     assert.equal(client.statements.includes("BEGIN"), false);
-  }).catch((error: unknown) => {
+  }, undefined, { purpose: "other" }).catch((error: unknown) => {
     assert.ok(error instanceof ConnectorInstanceStalledError);
   });
 });

@@ -99,7 +99,7 @@ test("a delay derived from valid settings that passes the timer range is refused
 
 test("a write made with a refused setting fails with the settings error and leaves the gate free", async () => {
   process.env.PDPP_INGEST_WRITE_HOLD_LIMIT_MS = String(MAX_TIMER_MS + 1);
-  await assert.rejects(() => withConnectorInstanceWrite("cin_settings", async () => "x"), ConnectorInstanceWriteSettingsError);
+  await assert.rejects(() => withConnectorInstanceWrite("cin_settings", async () => "x", undefined, { purpose: "other" }), ConnectorInstanceWriteSettingsError);
   delete process.env.PDPP_INGEST_WRITE_HOLD_LIMIT_MS;
-  assert.equal(await withConnectorInstanceWrite("cin_settings", async () => "x"), "x", "the gate and its slot were released");
+  assert.equal(await withConnectorInstanceWrite("cin_settings", async () => "x", undefined, { purpose: "other" }), "x", "the gate and its slot were released");
 });

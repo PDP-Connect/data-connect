@@ -3527,7 +3527,7 @@ async function prunePhysicalVecInventory(scope: SemanticRepairScope): Promise<vo
         }
         assertSemanticRepairBackend(scope);
       });
-    });
+    }, undefined, { purpose: "other" });
     afterOrdinal = page.at(-1)?.inventory_ordinal ?? afterOrdinal;
     await yieldImmediate();
   }
@@ -3614,7 +3614,7 @@ async function pruneSemanticIndexCandidates(scope: SemanticRepairScope): Promise
           }
         });
       }
-    });
+    }, undefined, { purpose: "other" });
     after = page.at(-1) as SemanticIndexCandidate;
     await yieldImmediate();
   }
@@ -3680,7 +3680,7 @@ async function pruneRemovedSemanticStream({
       ]);
       deleteBackfillProgress({ connectorId, connectorInstanceId, stream });
     });
-  });
+  }, undefined, { purpose: "other" });
 }
 
 /** Read-only two-way identity proof. Counts, cursors and progress are not certificates. */
@@ -4085,7 +4085,7 @@ async function rebuildSemanticBackfillInstance({
         deleteBackfillProgress({ connectorId, connectorInstanceId, stream });
       });
     }
-  });
+  }, undefined, { purpose: "other" });
   log(
     `[PDPP] Semantic index rebuild completed for ${connectorId} stream='${stream}' ` +
       `(records=${recordsToScan}, indexed=${indexed})`
@@ -4150,7 +4150,7 @@ async function deleteSemanticNonParticipatingStream({
           deleteBackfillProgress({ connectorId, connectorInstanceId, stream });
         });
       }
-    });
+    }, undefined, { purpose: "other" });
   }
 }
 

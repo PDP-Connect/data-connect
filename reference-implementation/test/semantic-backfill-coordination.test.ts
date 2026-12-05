@@ -275,7 +275,7 @@ test("direct ingest queued before semantic backfill is repaired by the later per
     const heldPromise = withConnectorInstanceWrite(connectorInstanceId, async () => {
       entered.resolve();
       await release.promise;
-    });
+    }, undefined, { purpose: "other" });
     await entered.promise;
     held = { held: heldPromise, release };
     directIngest = ingestRecord(

@@ -165,7 +165,7 @@ test("an unrelated instance's writer RUNS while activeLimit()-many same-key wait
           events.push("hot-holder:running");
           await holderRelease.promise;
           events.push("hot-holder:released");
-        });
+        }, undefined, { purpose: "other" });
         await waitForCondition(() => hotInstanceKeyAttempts >= 1, "the hot holder must reach acquireKey first");
         await waitForStats((stats) => stats.activeWriters >= 1, "the hot holder must win admission+key");
 
@@ -180,7 +180,7 @@ test("an unrelated instance's writer RUNS while activeLimit()-many same-key wait
           withConnectorInstanceWrite(hotInstance, () => {
             events.push(`same-key-waiter-${index}:running`);
             return Promise.resolve();
-          }).catch((err) => err)
+          }, undefined, { purpose: "other" }).catch((err) => err)
         );
         // Deterministically confirm all 4 have genuinely reached
         // acquireKey (registered as waiters on the held gate, not merely
@@ -212,7 +212,7 @@ test("an unrelated instance's writer RUNS while activeLimit()-many same-key wait
           events.push("other-instance-writer:running");
           otherRan.resolve();
           return Promise.resolve();
-        });
+        }, undefined, { purpose: "other" });
         const raced = await Promise.race([otherRan.promise.then(() => "ran" as const), safetyTimer.promise]);
         // Cancel immediately once the race settles either way — an
         // uncancelled timer would keep its handle alive in the event loop
