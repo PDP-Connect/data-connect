@@ -14,7 +14,7 @@ const DEFAULT_SLOW_HOLD_LOG_MS = 1000;
 const DEFAULT_BACKGROUND_WAIT_MS = 30_000;
 const DEFAULT_BACKGROUND_QUIET_MS = 1500;
 const DEFAULT_BACKGROUND_MAX_DEFER_MS = 20_000;
-// The longest a write may hold the gate. Past it the write is stalled: it is cancelled where it can be, every
+// The longest a write may hold the gate, counted from its admission (waiting for a slot has its own bound). Past it the write is stalled: it is cancelled where it can be, every
 // waiter is refused with a code of its own (not busy), and the gate stays with the writer until the writer
 // settles. See `ConnectorInstanceStalledError`.
 const DEFAULT_HOLD_LIMIT_MS = 1_200_000;
@@ -685,22 +685,25 @@ export async function withConnectorInstanceWrite<T>(
     const acquired = await acquireKey(connectorInstanceId, background, requestedAt);
     releaseKey = acquired.release;
     heldSince = Date.now();
-    hold = beginHold(connectorInstanceId, acquired.gate, background, options.phase ?? "unlabelled");
     if (!background) {
       noteSave(connectorInstanceId);
     }
+    // The wait for a slot has its own bound (`waitBudgetMs`); the hold limit counts only from admission, so a
+    // writer that is merely queued is never answered as stalled, and work never starts after its caller was.
     await acquireAdmission(background, requestedAt);
     admitted = true;
     if (background) {
       activeBackgroundWriters += 1;
     }
+    hold = beginHold(connectorInstanceId, acquired.gate, background, options.phase ?? "unlabelled");
     hold.onStall = giveBackSlot;
-    if (hold.stalled) {
-      giveBackSlot();
-    }
     nextOwnership = createOwnership(connectorInstanceId);
     if (writePhaseHookForTest) {
       await writePhaseHookForTest("after_acquire", { connectorInstanceId });
+    }
+    if (hold.stalled) {
+      // The limit passed before the work started: the work never starts.
+      throw new ConnectorInstanceStalledError();
     }
     const granted = nextOwnership;
     const { signal } = hold.controller;

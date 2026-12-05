@@ -277,6 +277,53 @@ test("a stuck writer's caller is answered at the limit, its source stays closed 
   assert.equal(ranOnStuckSource, true);
 });
 
+test("a writer that waits for a slot longer than the hold limit is not answered as stalled, and its work then runs with the slot", async () => {
+  process.env.PDPP_INGEST_ACTIVE_BATCH_LIMIT = "1";
+  process.env.PDPP_INGEST_LOCK_WAIT_MS = "5000";
+  process.env.PDPP_INGEST_WRITE_HOLD_LIMIT_MS = "60000";
+  const gate = hold();
+  // Another source holds the only slot (admitted under the long limit above).
+  const slotHolder = withConnectorInstanceWrite("cin_live_slot_a", () => gate.held, undefined, save);
+  await delay(10);
+  process.env.PDPP_INGEST_WRITE_HOLD_LIMIT_MS = "30"; // shorter than the wait for the slot
+  let ran = false;
+  const waiting = withConnectorInstanceWrite("cin_live_slot_b", async () => {
+    await new Promise((resolve) => setImmediate(resolve)); // the work takes a moment, as work does
+    ran = true;
+    return "ran";
+  }, undefined, save).then(
+    (value) => value,
+    (error: unknown) => error
+  );
+  await delay(45); // past the 30 ms limit, still queued for the slot
+  assert.equal(ran, false, "the work does not start without a slot");
+  gate.release();
+  assert.equal(await waiting, "ran", "queued time does not count against the hold limit");
+  assert.equal(ran, true);
+  await slotHolder;
+});
+
+test("a writer whose wait for a slot ends is not kept in the queue and never runs", async () => {
+  process.env.PDPP_INGEST_ACTIVE_BATCH_LIMIT = "1";
+  process.env.PDPP_INGEST_LOCK_WAIT_MS = "20";
+  const gate = hold();
+  const slotHolder = withConnectorInstanceWrite("cin_live_queue_a", () => gate.held, undefined, save);
+  await delay(10);
+  let ran = false;
+  const refused = await withConnectorInstanceWrite("cin_live_queue_b", async () => void (ran = true), undefined, save).then(
+    () => null,
+    (error: unknown) => error
+  );
+  assert.ok(refused instanceof ConnectorInstanceAdmissionError, "answered at its wait bound");
+  gate.release();
+  await slotHolder;
+  await delay(10);
+  assert.equal(ran, false, "a writer that was refused is not admitted later");
+  // The slot is intact: two writers in a row on the single slot both run.
+  assert.equal(await withConnectorInstanceWrite("cin_live_queue_c", async () => "c", undefined, save), "c");
+  assert.equal(await withConnectorInstanceWrite("cin_live_queue_d", async () => "d", undefined, save), "d");
+});
+
 test("a gate held by a writer within its limit answers busy, with the reason", async () => {
   const instance = "cin_live_busy";
   const gate = hold();
