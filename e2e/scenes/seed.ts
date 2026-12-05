@@ -402,16 +402,19 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
 
   const grants: Record<string, string> = {}
   const clients: Record<string, string> = {}
+  const registeredByName = new Map<string, { client_id?: unknown }>()
   async function grant(step: Extract<SceneStep, { grant: unknown }>["grant"]) {
     await register(step.source)
     const sourceId = manifestFor(stack, step.source).source?.id
     if (!sourceId) throw new SceneError("scene", `The manifest for ${step.source} has no source id`, "Use a shipped manifest with a `source`")
     const origin = stack.baseUrl
-    const client = must(
+    // A real app that asks again keeps its client registration; `sameClient` reuses the one this scene already made for the name.
+    const client = (step.sameClient ? registeredByName.get(step.client) : undefined) ?? must(
       await call(request, "POST", `${origin}/oauth/register`, { client_name: step.client, grant_types: ["authorization_code"], redirect_uris: ["http://127.0.0.1:9/callback"], token_endpoint_auth_method: "none" }),
       `Registering the app ${step.client}`,
       "The scripted client uses dynamic registration"
     )
+    registeredByName.set(step.client, client)
     const instanceIds = step.allConnections
       ? Object.entries(connections).filter(([name]) => keys[name] === step.source).map(([, id]) => id)
       : undefined
