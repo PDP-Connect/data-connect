@@ -111,6 +111,18 @@ const unsupportedReasonText: Record<UnsupportedReason, string> = {
     "Where this route can be reached from is not known yet. Set its address, commit the setup, then review it again.",
 };
 const migrationReasons = new Set(["ambiguous", "incompatible", "taken", "conflict", "absent", "inflight", "in_use", "retired"]);
+/**
+ * The one sentence that names a folder: the owner's own folder, shown to the owner only, with the
+ * longest length allowed and the setting that moves it.
+ */
+function pathTooLongMessage(error: unknown): string | null {
+  const detail = error instanceof ReachabilityError ? error.socketPath : undefined;
+  if (!detail || typeof detail.folder !== "string" || !Number.isSafeInteger(detail.bytes) ||
+      !Number.isSafeInteger(detail.limit) || typeof detail.change !== "string") return null;
+  return `Remote access keeps its files in ${detail.folder}. That path is ${detail.bytes} characters, and the most it can be is ${detail.limit}. ` +
+    `Set ${detail.change} to a shorter folder, then restart DataConnect.`;
+}
+
 export function publicReachabilityError(error: unknown): { code: string; message: string; reason?: string } {
   const candidate = unsafeStatePathCause(error) ? "unsafe_state_path" : error && typeof error === "object" && "code" in error ? error.code : null;
   const code = typeof candidate === "string" && safeCodes.has(candidate) ? candidate : "reachability_unavailable";
@@ -125,7 +137,9 @@ export function publicReachabilityError(error: unknown): { code: string; message
         ? "This route cannot safely refresh its proof. It remains unpublished. Stop it before starting a new route."
         : reason
           ? unsupportedReasonText[reason]
-          : "The reachability operation could not complete. Review its current state before retrying.",
+          : code === "host_path_too_long" && pathTooLongMessage(error)
+            ? pathTooLongMessage(error)!
+            : "The reachability operation could not complete. Review its current state before retrying.",
   };
 }
 function body(request: Request): Record<string, unknown> {

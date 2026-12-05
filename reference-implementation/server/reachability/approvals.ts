@@ -14,6 +14,8 @@ export class ReachabilityError extends Error {
    * journal records its exact handle, the same way it records a library error's partial route.
    */
   readonly route?: import("@tnunamak/gozar").RouteView;
+  /** For `host_path_too_long`: the folder, its length, the longest allowed, and the setting that changes it. */
+  readonly socketPath?: { folder: string; bytes: number; limit: number; change: string };
   constructor(code: string, route?: import("@tnunamak/gozar").RouteView, cause?: unknown, reason: UnsupportedReason | null = null) {
     super(code, cause === undefined ? undefined : { cause });
     this.code = code;

@@ -132,7 +132,7 @@ export async function startServerReachability(input: ReachabilityHostInput): Pro
       // connection of the owner's for it to cut off.
       recoverAtBoot: true,
       acknowledgeDisconnect: async () => undefined,
-      prepare: async () => requireUsableSocketHome(home),
+      prepare: async () => requireUsableSocketHome(home, "PDPP_DATA_DIR"),
       query: {
         home,
         owner: SERVER_STORAGE_OWNER,

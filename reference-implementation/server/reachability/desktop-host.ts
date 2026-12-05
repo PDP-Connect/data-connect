@@ -13,6 +13,7 @@ import { ReachabilityError } from "./approvals.ts";
 import { consoleChallengeHeader, consoleProof, consoleProofHeader, consoleProofPath, launcherPid } from "./console-proof.ts";
 import { createReachabilityService } from "./factory.ts";
 import type { HostSettingsBridge } from "./host-settings.ts";
+import { desktopGozarHome, REACHABILITY_HOME_ENV, socketHomeFit } from "./socket-home.ts";
 import { fixStatePaths, inspectStatePaths } from "./state-paths.ts";
 import { createHostSecretBackend, createSealedSecretBackend } from "./secret-backend.ts";
 
@@ -60,17 +61,17 @@ async function observedConsole(dataDir: string, proofKey: string): Promise<Lease
   return console;
 }
 
-// Gozar binds a Unix socket named `resolver-<12 hex>.sock` directly under its
-// home. Linux limits an AF_UNIX path (sun_path is 108 bytes with its NUL), and
-// Gozar's own control-socket check uses 103. A longer path makes the bind fail
-// with EINVAL after review, which the SDK hides as an unexpected fault and which
-// leaves an uncertain route. Reject it before any provider is contacted.
-const RESOLVER_SOCKET_NAME_BYTES = "resolver-".length + 12 + ".sock".length;
-const MAX_SOCKET_PATH_BYTES = 103;
-export function requireUsableSocketHome(home: string): void {
-  if (Buffer.byteLength(home) + 1 + RESOLVER_SOCKET_NAME_BYTES > MAX_SOCKET_PATH_BYTES) {
-    throw new ReachabilityError("host_path_too_long");
-  }
+/**
+ * Reject a Gozar home whose sockets cannot bind (see `socket-home.ts`) before any provider is
+ * contacted. Left alone, the bind fails with EINVAL after review, which the SDK hides as an unexpected
+ * fault and which leaves an uncertain route. `change` names the setting that moves the folder.
+ */
+export function requireUsableSocketHome(home: string, change: string = REACHABILITY_HOME_ENV): void {
+  const fit = socketHomeFit(home);
+  if (fit.fits) return;
+  const error = new ReachabilityError("host_path_too_long");
+  Object.assign(error, { socketPath: { folder: fit.folder, bytes: fit.bytes, limit: fit.limit, change } });
+  throw error;
 }
 
 export async function startDesktopReachability(input: {
@@ -84,7 +85,7 @@ export async function startDesktopReachability(input: {
   const dataDir = await realpath(input.dataDir);
   const reference = await desktopLease(dataDir, "reference-implementation").catch(() => null);
   if (reference?.pid !== launcherPid()) return;
-  const home = join(dataDir, "reachability");
+  const home = await desktopGozarHome(dataDir);
   const passwordReady = async () => input.passwordConfigured && await ownerPasswordOwnerSet(dataDir);
   const observe = () => observedConsole(dataDir, proofKey).catch(() => null);
   const config = createRemoteAccessConfigStore(dataDir);

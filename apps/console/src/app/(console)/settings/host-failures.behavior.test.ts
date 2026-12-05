@@ -261,7 +261,7 @@ test("a background service that is down says so, copies diagnostics, and shows n
 
 test("a path that is too long says so and copies diagnostics", async () => {
   await withScreen(host({ "/catalog": fail("host_path_too_long") }), async ({ mainText, buttons }) => {
-    assert.match(mainText(), /data folder path is too long for remote access\./);
+    assert.match(mainText(), /has a path that is too long\./);
     assert.doesNotMatch(mainText(), SNAKE);
     assert.ok(buttons().includes("Copy details for support"));
   });

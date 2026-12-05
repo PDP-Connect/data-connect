@@ -45,7 +45,7 @@ test('a known error code returns its plain message and keeps the server sentence
         ok: false,
         code: 'host_path_too_long',
         // RAISE rule 4: mapped failure copy ends with the next step.
-        message: "DataConnect's data folder path is too long for remote access. Choose a shorter folder path and try again.",
+        message: "The folder DataConnect keeps remote access files in has a path that is too long. Copy the details for support to see the folder, the longest path allowed and the setting that moves it.",
         serverMessage: 'The reachability operation could not complete.',
       },
     });

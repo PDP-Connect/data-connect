@@ -59,7 +59,7 @@ export const ERROR_MESSAGES: Readonly<Record<string, string>> = {
     "A DataConnect folder can be changed by other accounts on this computer. Fix its permissions to continue.",
   cleanup_unconfirmed: CLEANUP_UNCONFIRMED,
   setup_required: "A step is needed before remote access can turn on. Finish setup, then try again.",
-  host_path_too_long: "DataConnect's data folder path is too long for remote access. Choose a shorter folder path and try again.",
+  host_path_too_long: "The folder DataConnect keeps remote access files in has a path that is too long. Copy the details for support to see the folder, the longest path allowed and the setting that moves it.",
   host_supervisor_unavailable: SERVICE_DOWN,
   host_runtime_unavailable: SERVICE_DOWN,
   service_unreachable: SERVICE_DOWN,

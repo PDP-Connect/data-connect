@@ -264,6 +264,8 @@ test("desktop host repairs group- and other-writable state folders inside the da
 
   const env = {
     PDPP_DATA_DIR: dataDir,
+    // Keeps the home under the scratch folder, not the account's real home.
+    PDPP_REACHABILITY_HOME: home,
     PDPP_MANAGED_DESKTOP_HOST: "1",
     PDPP_OWNER_CREDENTIAL_REVEAL_PROOF: randomBytes(32).toString("hex"),
     HOSTNAME: "127.0.0.1",

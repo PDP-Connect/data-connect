@@ -18,7 +18,7 @@ const rows: Row[] = [
   { code: "configuration_stale", status: "off", message: /Something changed while we were connecting\. Try again\./, buttons: ["Try again"] },
   { code: "candidate_stale", status: "off", message: /Something changed while we were connecting\. Try again\./, buttons: ["Try again"] },
   { code: "unsafe_state_path", status: "needs-action", message: /A DataConnect folder can be changed by other accounts on this computer\. Fix its permissions to continue\./, buttons: ["Fix permissions"] },
-  { code: "host_path_too_long", status: "needs-action", message: /data folder path is too long for remote access\./, buttons: ["Copy diagnostics"] },
+  { code: "host_path_too_long", status: "needs-action", message: /has a path that is too long\./, buttons: ["Copy diagnostics"] },
   { code: "host_supervisor_unavailable", status: "needs-action", message: /background service isn't running\. On the computer that hosts DataConnect, quit and reopen the desktop app\./, buttons: ["Restart DataConnect", "Copy diagnostics"] },
   { code: "host_runtime_unavailable", status: "needs-action", message: /background service isn't running\. On the computer that hosts DataConnect, quit and reopen the desktop app\./, buttons: ["Restart DataConnect", "Copy diagnostics"] },
   { code: "route_reconciliation_required", status: "needs-action", message: /We lost track of the address\. It may still be on\./, buttons: ["Turn off"] },
