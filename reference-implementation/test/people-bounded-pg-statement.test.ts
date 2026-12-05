@@ -368,30 +368,56 @@ test("a cancel is not sent once the cutoff has passed", async () => {
   assert.equal(cancelsOpen(), 0);
 });
 
-test("a true that arrives after the cutoff is not ours, and its 57014 is a failure", async () => {
-  // The clock moves inside the fake query: the answer is received after the cutoff.
+/**
+ * A statement run through the real `cancelOnNewConnection` on a fake client, with one injected clock that the client's
+ * steps move: `lateQuery` moves it inside the query (the answer is received after the cutoff), `lateClose` inside
+ * end() (the answer was received on time and only the close ran late).
+ */
+async function runWithCancelClient(steps: { lateClose?: boolean; lateQuery?: boolean }) {
   const afterMs = 20;
+  const pastCutoffMs = afterMs + CANCEL_BOUND_MS;
   let skewMs = 0;
+  const now = () => performance.now() + skewMs;
+  const base = fakeCancelClient({}).client;
+  const client: CancelClient = {
+    ...base,
+    end: async () => {
+      if (steps.lateClose) {
+        skewMs += pastCutoffMs;
+      }
+      await base.end();
+    },
+    query: async (text, values) => {
+      const answer = await base.query(text, values);
+      if (steps.lateQuery) {
+        skewMs += pastCutoffMs;
+      }
+      return answer;
+    },
+  };
   const fake = fakePool({ statementRunsMs: 5000 });
   const outcome = boundedPostgresStatement(fake.pool, "SELECT 1", [], {
-    deadline: {
-      afterMs,
-      cancel: async () => {
-        skewMs += afterMs + CANCEL_BOUND_MS; // the query took until past the cutoff
-        return true;
-      },
-    },
-    now: () => performance.now() + skewMs,
+    deadline: { afterMs, cancel: cancelOnNewConnection({ options: {} }, { newClient: () => client, now }) },
+    now,
     phaseTimeoutMs: 2000,
     statementTimeoutMs: deadlineBackstopMinMs(afterMs),
   }).then(
     () => undefined,
     (error: unknown) => error
   );
-  const settleMs = 100;
+  const settleMs = 150;
   await new Promise((resolve) => setTimeout(resolve, settleMs));
-  fake.abort("canceling statement due to user request"); // the statement ends with a 57014 all the same
-  assert.equal(endedByDeadline(await outcome), false, "a true received after the cutoff is not ours");
+  fake.abort("canceling statement due to user request"); // the statement ends with a 57014 whoever caused it
+  return endedByDeadline(await outcome);
+}
+
+test("a true received after the cutoff is not ours, and its 57014 is a failure", async () => {
+  assert.equal(await runWithCancelClient({ lateQuery: true }), false);
+});
+
+test("a true received on time stays ours when only the close runs late", async () => {
+  assert.equal(await runWithCancelClient({}), true, "control: everything on time");
+  assert.equal(await runWithCancelClient({ lateClose: true }), true, "the receipt was on time; closing the connection late does not undo it");
 });
 
 test("the deadline is armed at afterMs on whatever the clock's offset is", async () => {

@@ -26,7 +26,8 @@
  * the call if it is not, and it stops asking for a cancel one cancel bound after the deadline, so no cancel of ours can
  * come back true after the backstop could have fired. The cutoff (one cancel bound after the deadline, from the call's
  * start, on one clock) is checked at each point that matters: immediately before the `pg_cancel_backend` query is sent
- * (it is not sent after the cutoff) and again when its true is received (a true received after the cutoff is not ours).
+ * (it is not sent after the cutoff) and again at the moment its answer is received (a true received after the cutoff is not
+ * ours; the time to close the connection afterwards does not count).
  * The one case that stays: an administrator's cancel landing in the same instant as our accepted cancel counts as ours,
  * which is the same result because the run had reached its deadline; it can count as ours only inside that window.
  */
@@ -52,7 +53,9 @@ export interface BoundedPool {
  * Cancels the statement tagged `tag` on the backend `pid`, if it is the one running now. True when the cancel was
  * sent. The tag makes it safe against a statement that has just finished: a different statement on the same
  * backend does not carry it, so it is not cancelled. `mayStillSend` is the caller's cutoff: it is asked immediately
- * before the cancel query is sent, and when it says no the query is not sent and the answer is false.
+ * before the cancel query is sent, and when it says no the query is not sent and the answer is false; and it is asked
+ * again at the moment the answer is received, and a true received after the cutoff is answered as false. The answer
+ * therefore carries the receipt time with it, whatever closing the connection takes afterwards.
  */
 export type CancelStatement = (pid: number, tag: string, mayStillSend: () => boolean) => Promise<boolean>;
 
@@ -168,11 +171,14 @@ export function cancelOnNewConnection(
         if (!mayStillSend()) {
           return false; // the cutoff passed while connecting: nothing is sent
         }
-        const sent = await open.query(
+        const answer = await open.query(
           "SELECT pg_cancel_backend(pid) AS sent FROM pg_stat_activity WHERE pid = $1 AND state = 'active' AND query LIKE $2",
           [pid, `/* ${tag} */%`]
         );
-        return sent.rows.some((row) => row.sent === true);
+        // The receipt is judged here, at the moment the query settles, not after the close: a true received on time
+        // stays on time however long closing the connection then takes.
+        const receivedBeforeCutoff = mayStillSend();
+        return receivedBeforeCutoff && answer.rows.some((row) => row.sent === true);
       };
       let sent = false;
       let healthy = true;
@@ -353,13 +359,11 @@ export async function boundedPostgresStatement(
       while (mayAsk()) {
         state.requested = true;
         const sent = await deadline.cancel(pid, tag, beforeCutoff).catch(() => false);
-        // A true received after the cutoff is not ours: by then the backstop may be about to fire, and a late answer
-        // cannot be told from one that raced it. (A timer is not a hard limit; the reading of the clock is.)
-        if (sent && beforeCutoff()) {
-          state.issued = true;
-          return;
-        }
+        // `deadline.cancel` answers true only for a cancel sent and answered before the cutoff, judged when the answer
+        // was received (a true received later is false: by then the backstop may be about to fire, and a late answer
+        // cannot be told from one that raced it). The check is not repeated here, where it would measure the cleanup.
         if (sent) {
+          state.issued = true;
           return;
         }
         if (!mayAsk()) {
