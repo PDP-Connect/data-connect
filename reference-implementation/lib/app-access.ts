@@ -126,17 +126,31 @@ function text(value: unknown): string | null {
 
 const LEADING_WWW = /^www\./;
 
+/** Clients the server re-validated after the fact (scripts/repair/verify-client-domains.ts). One small table, read whole. */
+export const CLIENT_DOMAIN_VERIFICATIONS_SQL =
+  "SELECT client_id FROM client_domain_verifications WHERE status = 'domain_control_verified'";
+
 /**
  * The one predicate for "the server verified this client's domain", used by Apps and by Activity.
- * It says yes only on positive stored evidence: the trust signal the server recorded on a grant when it
- * fetched and validated the client's metadata document, naming this exact client. A client ID that merely
- * looks like an https address, a missing registration row, missing metadata or an unrecognised signal is not
- * evidence. Grants issued before the signal was stored (server/auth.ts, d67e6587c2, 2026-09-25) have none.
+ * It says yes only on positive stored evidence, from either of two places:
+ *  - the trust signal the server recorded on a grant when it fetched and validated the client's metadata
+ *    document at issuance, naming this exact client (grants issued before d67e6587c2, 2026-09-25, have none);
+ *  - a client_domain_verifications row, written when the same validation was re-run for that client later.
+ * A client ID that merely looks like an https address, a missing registration row, missing metadata or an
+ * unrecognised signal is not evidence.
  */
-export function hasDomainControlEvidence(clientId: string, trustSignalJson: unknown): boolean {
+export function hasDomainControlEvidence(
+  clientId: string,
+  trustSignalJson: unknown,
+  recordedClientIds: ReadonlySet<string> = NO_CLIENTS,
+): boolean {
+  if (recordedClientIds.has(clientId)) {
+    return true;
+  }
   const signal = jsonObject(trustSignalJson);
   return signal.status === "domain_control_verified" && signal.subject === clientId;
 }
+const NO_CLIENTS: ReadonlySet<string> = new Set();
 
 /** The host of a client ID that is a non-root https address, for naming an app that gave no name. Not evidence of anything. */
 export function httpsIdentityHost(clientId: string): string | null {
@@ -204,6 +218,7 @@ export function projectAppAccess(
   instances: AppAccessInstanceRow[],
   now: string,
   connections: { connector_id: string; connector_instance_id: string }[] = [],
+  recordedClientIds: ReadonlySet<string> = NO_CLIENTS,
 ): AppAccess[] {
   const apps = new Map<string, AppAccess>();
   const byGrant = new Map<string, AppAccessEventRow[]>();
@@ -265,7 +280,7 @@ export function projectAppAccess(
       };
       apps.set(row.client_id, app);
     }
-    app.domain_control_verified ||= hasDomainControlEvidence(row.client_id, row.trust_signal_json);
+    app.domain_control_verified ||= hasDomainControlEvidence(row.client_id, row.trust_signal_json, recordedClientIds);
     const grantEvents = byGrant.get(row.grant_id) ?? [];
     const revokedAt = grantEvents.reduce<string | null>(
       (value, event) => later(value, event.revoked_at),
