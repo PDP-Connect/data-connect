@@ -7,16 +7,16 @@
 //
 // The rules, each held by the model test in setup-attempt.test.ts over every order of events:
 //  1. A setup is cancelled only when the host says this attempt created it (its attempt id is on the setup).
-//  2. Whether the attempt is still wanted is read again after every wait: the request, the follow-up read of
-//     the host's state, and the read that finds a setup whose reply was never read.
+//  2. Whether the attempt is still wanted is read again after every wait: the request and the follow-up read of
+//     the host's state.
 //  3. A setup the host confirmed is carried through the follow-up read, so every way of ending settles it.
 //  4. While someone still looks at the way, the setup stays: "Try again" resumes it.
+//  5. When the reply was never read, the attempt tells the host to abandon its id. The host records the id, so a
+//     request still on its way reserves nothing, and cancels the setup this attempt already reserved. The attempt
+//     does not look at the host's state first: an empty answer would not mean the request will never arrive.
 
 /** What the host sends back when asked to start a setup: `created` is false when it returned the service's existing one. */
 export type SetupStarted = { created: boolean; entry?: { setup?: { operationId: string; attemptId?: string } | null } };
-
-/** What `/state` says about each service's setup, as far as ownership goes. */
-export type ServicesRead = { services?: { providerId: string; setup?: { operationId: string; attemptId?: string } | null }[] };
 
 export type SetupAttemptDeps<Fresh> = {
   attemptId: string;
@@ -25,8 +25,11 @@ export type SetupAttemptDeps<Fresh> = {
   start: () => Promise<SetupStarted>;
   /** The follow-up read the page applies; null when it failed. Stops waiting when the attempt ends. */
   readFresh: () => Promise<Fresh | null>;
-  /** Reads the host's setups on its own, not tied to the attempt: used to find a setup whose reply was never read. */
-  readServices: () => Promise<ServicesRead | null>;
+  /**
+   * Tells the host this attempt is over: a request with its id that has not been reserved never will be, and a
+   * setup it reserved is cancelled. Used when the reply was never read.
+   */
+  abandonAttempt: () => Promise<void>;
   /** The attempt is still wanted: nothing has replaced it, the card is on screen and nothing blocks it. */
   isCurrent: () => boolean;
   /** Someone is looking at this service's way right now, so its setup stays for "Try again". */
@@ -93,17 +96,13 @@ export async function startSetup<Fresh>(deps: SetupAttemptDeps<Fresh>): Promise<
 /** The attempt ended with its request possibly received by the host. */
 async function settle(deps: SetupAttemptDeps<unknown>, sent: SetupStarted | null): Promise<void> {
   if (deps.looking()) return;
-  let operationId: string | null;
-  if (sent) {
-    // The host answered: it created the setup only if its answer says so, and the setup is ours only if it carries our id.
-    operationId = sent.created ? ownOperation(deps.attemptId, sent.entry?.setup) : null;
-  } else {
-    // The reply was never read: the host's own record says whether this attempt created a setup.
-    const read = await deps.readServices().catch(() => null);
-    operationId = ownOperation(deps.attemptId, read?.services?.find((entry) => entry.providerId === deps.providerId)?.setup);
-    // The wait above may have ended with the person back on the way.
-    if (deps.looking()) return;
+  if (!sent) {
+    // The reply was never read: the host may hold the request, not yet reserved, or may have reserved it.
+    await deps.abandonAttempt().catch(() => undefined);
+    return;
   }
+  // The host answered: it created the setup only if its answer says so, and the setup is ours only if it carries our id.
+  const operationId = sent.created ? ownOperation(deps.attemptId, sent.entry?.setup) : null;
   if (operationId === null) return;
   await deps.cancel(operationId).catch(() => undefined);
 }

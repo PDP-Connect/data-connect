@@ -790,9 +790,9 @@ export function RemoteAccessSetting({
               const fresh = await attemptRequest("/state");
               return fresh.ok ? { ticket, data: fresh.data as State } : null;
             },
-            readServices: async () => {
-              const read = await request("/state");
-              return read.ok ? (read.data as State) : null;
+            abandonAttempt: async () => {
+              const sent = await request("/setups/abandon", { providerId: wayId, attemptId });
+              if (!sent.ok) throw new Error("abandon failed");
             },
             isCurrent: wanted,
             // Nobody is looking once the card is gone or another way is on screen.
@@ -977,12 +977,16 @@ export function RemoteAccessSetting({
   }, [readyReview, busy]);
   async function allow(draft: Draft, action: Action, input: { value?: string; secret?: string }, thenTurnOn = false) {
     const token = selection.current;
+    // The way the click was on: only this way may turn on from it.
+    const wayAtClick = wayIdNow.current;
     await change(async () => {
       requirePassword();
       if (selection.current !== token) return;
       await runAction(send, draft, action, input);
+      // Another way was picked while the action ran: that way has its own preparation, and this click approved nothing for it.
+      if (selection.current !== token) return;
       // "Check and turn on": the click was the person's approval, so the review that follows is applied without a second click.
-      if (thenTurnOn) turnOnAfterCheck.current = wayIdNow.current;
+      if (thenTurnOn) turnOnAfterCheck.current = wayAtClick;
       setPrepRun((n) => n + 1);
     });
   }
