@@ -532,8 +532,9 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
     else if ("enableDeveloperMode" in step) {
       const page = await context.newPage()
       try {
-        await page.goto(`${stack.baseUrl}/settings`, { waitUntil: "networkidle" })
-        await page.getByRole("checkbox", { name: /Experimental data sources/ }).check()
+        await page.goto(`${stack.baseUrl}/settings/developers`, { waitUntil: "networkidle" })
+        const developerMode = page.getByRole("switch", { name: /Experimental data sources/ })
+        if ((await developerMode.getAttribute("aria-checked")) !== "true") await developerMode.click()
       } finally {
         await page.close()
       }

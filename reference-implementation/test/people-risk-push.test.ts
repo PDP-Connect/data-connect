@@ -123,7 +123,10 @@ test("test push reads only the signed-in person's subscriptions", async () => {
 				method: "POST",
 			});
 			assert.equal(response.status, 200);
-			await response.arrayBuffer();
+			const body = await response.json() as { attempted: number; failed: boolean; sent: number };
+			assert.equal(body.attempted, 0);
+			assert.equal(body.failed, false);
+			assert.equal(body.sent, 0);
 		}
 		assert.deepEqual(subscriptionReads, [world.people.A.subject, world.people.B.subject]);
 	} finally {

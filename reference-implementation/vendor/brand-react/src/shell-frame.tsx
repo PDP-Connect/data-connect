@@ -15,14 +15,14 @@
  *
  * NAV_GROUPS keeps every destination in one place. Section children are shown
  * only while the pathname belongs to their parent section. The Apps destination
- * opens `/grants`; `/connect` remains its child.
+ * opens `/apps`; `/connect` remains its child.
  *
  * THEME: the toggle flips BOTH `data-theme` and the `dark` class on <html> so
  * the Ink Carbon tokens (light `:root`, dark `[data-theme="dark"]`) and
  * the existing Tailwind/shadcn `dark:` variants react together.
  *
- * OWNER IDENTITY: there is none to show — owner auth is invisible (cookie-gated).
- * The footer contains the app version and a theme control, not a user menu.
+ * OWNER IDENTITY: supplied as an optional presentation slot by the console;
+ * this frame does not fetch or interpret account data.
  */
 "use client";
 
@@ -108,10 +108,10 @@ export function navSectionForPathname(pathname: string): NavSection | null {
     return "apps";
   }
   if (
-    path === "/grants" ||
-    path.startsWith("/grants/") ||
-    path === "/audit" ||
-    path.startsWith("/audit/")
+    path === "/apps" ||
+    path.startsWith("/apps/") ||
+    path === "/activity" ||
+    path.startsWith("/activity/")
   ) {
     return "apps";
   }
@@ -257,13 +257,19 @@ interface RecordroomShellProps {
   /** Optional build override for development or a downstream distribution. */
   build?: string;
   children: ReactNode;
+  /** Optional presentation content above the version and theme footer. */
+  footerSlot?: ReactNode;
+  /** Optional signed-in account control beside the mobile navigation button. */
+  mobileHeaderSlot?: ReactNode;
+  /** Optional account action shown inside the real mobile drawer. */
+  mobileDrawerSlot?: ReactNode;
   /** Items a deployment turns on (for example Chat), shown right after Explore. */
   extraNavItems?: NavItem[];
   /** Called when the search or jump affordance is activated (open the command palette). */
   onJump?: () => void;
 }
 
-export function RecordroomShell({ children, extraNavItems, onJump, build }: RecordroomShellProps) {
+export function RecordroomShell({ children, extraNavItems, onJump, build, footerSlot, mobileHeaderSlot, mobileDrawerSlot }: RecordroomShellProps) {
   const identity = DATACONNECT_PRODUCT_IDENTITY;
   const resolvedVersion = build ?? `${identity.name} ${identity.version}`;
   const pathname = usePathname() ?? "";
@@ -284,7 +290,7 @@ export function RecordroomShell({ children, extraNavItems, onJump, build }: Reco
     return bindDrawerDrag(template, () => openRef.current, setDrawerOpen);
   }, []);
 
-  const drawerContents = (
+  const drawerContents = (includeFooterSlot: boolean) => (
     <nav aria-label="Primary">
       <div className="rr-side__brand">
         <BrandMark />
@@ -297,6 +303,7 @@ export function RecordroomShell({ children, extraNavItems, onJump, build }: Reco
       <div className="rr-drawer__nav">
         <NavList onNavigate={closeDrawer} {...(extraNavItems ? { extraItems: extraNavItems } : {})} pathname={pathname} />
       </div>
+      {includeFooterSlot && mobileDrawerSlot ? <div className="rr-side__account rr-side__account--drawer">{mobileDrawerSlot}</div> : null}
       <FootBlock version={resolvedVersion} />
     </nav>
   );
@@ -317,6 +324,7 @@ export function RecordroomShell({ children, extraNavItems, onJump, build }: Reco
             <NavList {...(extraNavItems ? { extraItems: extraNavItems } : {})} pathname={pathname} />
           </nav>
           <div className="rr-side__spacer" />
+          {footerSlot ? <div className="rr-side__account">{footerSlot}</div> : null}
           <FootBlock version={resolvedVersion} />
         </aside>
 
@@ -328,6 +336,7 @@ export function RecordroomShell({ children, extraNavItems, onJump, build }: Reco
               <span>{identity.name}</span>
             </Link>
             <div className="rr-head__actions">
+              {mobileHeaderSlot ? <div className="rr-head__account">{mobileHeaderSlot}</div> : null}
               <IcDialogTrigger aria-label="Open navigation" className="rr-chrome-btn rr-menu-btn" type="button">
                 <Menu aria-hidden="true" size={18} strokeWidth={1.8} />
               </IcDialogTrigger>
@@ -338,13 +347,13 @@ export function RecordroomShell({ children, extraNavItems, onJump, build }: Reco
 
         {/* An inert visual template: the real dialog opens only after release. */}
         <div aria-hidden="true" className="pdpp-dialog rr-drawer" hidden inert ref={previewRef}>
-          {drawerContents}
+          {drawerContents(false)}
         </div>
         {/* ─── Mobile drawer ─── */}
         <IcDialogPortal>
           <IcDialogBackdrop className="rr-drawer-overlay" />
           <IcDialogPopup aria-label="Primary navigation" className="rr-drawer">
-            {drawerContents}
+            {drawerContents(true)}
           </IcDialogPopup>
         </IcDialogPortal>
       </div>

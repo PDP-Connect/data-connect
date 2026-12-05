@@ -41,6 +41,8 @@ export type OwnerReachabilityContext = {
   requireToken: MiddlewareHandler;
   requireOwner: MiddlewareHandler;
   requireAdmin: MiddlewareHandler;
+  /** Refuses a bearer that is not an admin's. Runs after `requireToken` and `requireOwner`. */
+  requireAdminBearer: MiddlewareHandler;
   usage: (kind: string) => Usage;
   /** The folders Gozar's safety check refuses, and the one repair for those inside the data directory. */
   statePaths?: { inspect: () => Promise<StatePathReport>; fix: () => Promise<StatePathReport> };
@@ -210,7 +212,7 @@ export function mountOwnerReachability(app: App, ctx: OwnerReachabilityContext):
     const records: Records = new Map((known ?? []).map((record) => [record.operationId, Promise.resolve(record)]));
     return Promise.all(routes.map((route) => projectOwnedRoute(route, records, ownerStopped(route, known), readMissing)));
   }
-  const guarded = [ctx.requireToken, ctx.requireOwner];
+  const guarded = [ctx.requireToken, ctx.requireOwner, ctx.requireAdminBearer];
   function get(path: string, run: (request: Request) => Promise<unknown>, notFoundCode?: string) {
     app.get(`/v1/owner/reachability${path}`, ...guarded, wrap(run, notFoundCode));
   }

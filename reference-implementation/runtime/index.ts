@@ -21,7 +21,7 @@ import { stringifyForJsonl } from "@pdpp/connector-protocol";
 import {
   type ConnectorProtocolCapability,
   HOST_BLOB_CAPABILITY,
-  isConnectorProtocolCapabilityArray,
+  capabilityListProblem,
   PERMANENT_DETAIL_GAP_REASON,
   RETRYABLE_DETAIL_GAP_REASONS,
   unsupportedRequiredProtocolCapabilities,
@@ -98,7 +98,8 @@ import { declaredReasonTokensFor } from "./declared-reason-tokens.ts";
 import { createDetailGapPageReader, validateDetailGapsPageRequest } from "./detail-gap-paging.ts";
 import { normalizeBindingDeclarations, planBindingPlacement, startBindingsFor } from "./binding-declarations.ts";
 import {
-  collectionProfileDeclarationProblem,
+  collectionProfileDeclarationRefusal,
+  declarationFailureReason,
   PROTOCOL_CAPABILITY_UNSUPPORTED_FAILURE_REASON,
   readCollectionProfileDeclaration,
   REFERENCE_COLLECTION_PROFILE_SUPPORT,
@@ -2621,16 +2622,20 @@ function isObservationMessage(value: unknown): boolean {
  * name fails closed, and so does a required capability this runtime does not
  * implement. An advisory capability never blocks the run.
  */
-function protocolCapabilityRefusal(message: string): Error {
-  return Object.assign(new Error(message), { failure_reason: PROTOCOL_CAPABILITY_UNSUPPORTED_FAILURE_REASON });
+function protocolCapabilityRefusal(
+  message: string,
+  failureReason: string = PROTOCOL_CAPABILITY_UNSUPPORTED_FAILURE_REASON
+): Error {
+  return Object.assign(new Error(message), { failure_reason: failureReason });
 }
 
 function validateRequiredProtocolCapabilities(manifest: ConnectorManifest): void {
   const declared = manifest.protocol_capabilities === undefined ? [] : manifest.protocol_capabilities;
-  if (!isConnectorProtocolCapabilityArray(declared)) {
-    throw protocolCapabilityRefusal("Connector manifest protocol_capabilities must be an array of known capability names");
+  const listProblem = capabilityListProblem(declared);
+  if (listProblem !== null) {
+    throw protocolCapabilityRefusal(`Connector manifest ${listProblem.message}`, declarationFailureReason(listProblem.kind));
   }
-  const unsupported = unsupportedRequiredProtocolCapabilities(declared, RUNTIME_PROTOCOL_CAPABILITIES);
+  const unsupported = unsupportedRequiredProtocolCapabilities(declared as readonly ConnectorProtocolCapability[], RUNTIME_PROTOCOL_CAPABILITIES);
   if (unsupported.length > 0) {
     throw protocolCapabilityRefusal(
       `Connector requires protocol capabilities this runtime does not support: ${unsupported.join(", ")}`
@@ -3054,9 +3059,9 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
   const declaredHumanInteraction: ReadonlySet<unknown> = new Set(
     Array.isArray(declaredHumanInteractionValues) ? declaredHumanInteractionValues : []
   );
-  const declarationProblem = collectionProfileDeclarationProblem(manifest as unknown as Record<string, unknown>);
+  const declarationProblem = collectionProfileDeclarationRefusal(manifest as unknown as Record<string, unknown>);
   if (declarationProblem !== null) {
-    throw protocolCapabilityRefusal(`Connector manifest ${declarationProblem}`);
+    throw protocolCapabilityRefusal(`Connector manifest ${declarationProblem.message}`, declarationFailureReason(declarationProblem.kind));
   }
   validateRequiredProtocolCapabilities(manifest);
   const profileDeclaration = readCollectionProfileDeclaration(manifest as unknown as Record<string, unknown>);

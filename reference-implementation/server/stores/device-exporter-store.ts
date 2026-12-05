@@ -260,12 +260,16 @@ function mapSilentSourceInstanceRow(row: Row | null | undefined) {
   if (!row) {
     return null;
   }
+  if (typeof row.owner_subject_id !== "string" || row.owner_subject_id.length === 0) {
+    return null;
+  }
   return {
     connectorId: row.connector_id,
     connectorInstanceId: row.connector_instance_id ?? null,
     deviceId: row.device_id,
     lastHeartbeatAt: row.last_heartbeat_at ?? null,
     lastHeartbeatStatus: row.last_heartbeat_status ?? null,
+    ownerSubjectId: row.owner_subject_id,
     recordsPending: isNullish(row.records_pending) ? null : Number(row.records_pending),
     sourceInstanceId: row.source_instance_id,
   };
@@ -1265,6 +1269,7 @@ export function createPostgresDeviceExporterStore() {
                 dsi.device_id,
                 dsi.connector_id,
                 dsi.connector_instance_id,
+                de.owner_subject_id,
                 dsi.last_heartbeat_at,
                 dsi.last_heartbeat_status,
                 dsi.records_pending

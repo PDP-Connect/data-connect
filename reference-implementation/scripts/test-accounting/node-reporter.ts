@@ -35,6 +35,7 @@ const MAX_DIAGNOSTIC_BUFFER_LENGTH = 16_000;
 // gets truncated-then-redacted (a credential could sit past the truncation
 // point and leak); it is replaced wholesale by a safe overflow marker.
 const MAX_RAW_SCAN_LENGTH = 20_000;
+const MAX_TIMING_OUTPUT_BUFFER_LENGTH = 4096;
 const OVERSIZED_INPUT_MARKER = "[REDACTED oversized diagnostic input]";
 // Fixed linear multiple of (bounded) input length used to size each field's
 // scan budget. The scanner's own character-inspection accounting (see
@@ -613,17 +614,29 @@ function failureDetails(error: ReporterError | undefined, diagnosticTail: string
 export default async function* accountingReporter(source: AsyncIterable<ReporterEvent>): AsyncGenerator<string> {
   const diagnostic = new DiagnosticBuffer();
   let lastProgressAt = Number.NEGATIVE_INFINITY;
+  let timingOutputBuffer = "";
   for await (const event of source) {
     const data = event.data ?? {};
     const details = data.details ?? {};
     if (event.type === "test:stdout" || event.type === "test:stderr" || event.type === "test:diagnostic") {
-      // The test's output is never emitted, but it proves the file is alive:
-      // without a sign of it, the runner's idle watchdog would kill a healthy
-      // test that only logs. The sign carries no content.
+      // Test output proves the file is alive, but may contain private data. Keep
+      // it hidden except for the runner's own structured timing lines.
       const now = Date.now();
       if (now - lastProgressAt >= PROGRESS_INTERVAL_MS) {
         lastProgressAt = now;
         yield `${PROGRESS_EVENT_LINE}\n`;
+      }
+      if (event.type === "test:stdout" && typeof data.message === "string") {
+        timingOutputBuffer += data.message;
+        if (timingOutputBuffer.length > MAX_TIMING_OUTPUT_BUFFER_LENGTH) {
+          timingOutputBuffer = timingOutputBuffer.slice(-MAX_TIMING_OUTPUT_BUFFER_LENGTH);
+        }
+        const lines = timingOutputBuffer.split(/\r?\n/);
+        timingOutputBuffer = lines.pop() ?? "";
+        for (const line of lines) {
+          if (!isTestTimingLine(line)) continue;
+          yield `${line}\n`;
+        }
       }
     }
     if (event.type === "test:stderr" || event.type === "test:diagnostic") {
@@ -658,5 +671,22 @@ export default async function* accountingReporter(source: AsyncIterable<Reporter
     };
     yield `${accountingEventLine({ type: event.type, details: eventDetails })}\n`;
     diagnostic.take();
+  }
+}
+
+function isTestTimingLine(line: string): boolean {
+  const match = /^PDPP_TEST_(?:SERVER_BOOT|TEMP_DB|DB_DROP) (\{.*\})$/.exec(line);
+  if (!match) return false;
+  try {
+    const payload = JSON.parse(match[1] as string) as { file?: unknown; ms?: unknown; runId?: unknown };
+    return (
+      typeof payload.file === "string" &&
+      typeof payload.runId === "string" &&
+      typeof payload.ms === "number" &&
+      Number.isFinite(payload.ms) &&
+      payload.ms >= 0
+    );
+  } catch {
+    return false;
   }
 }

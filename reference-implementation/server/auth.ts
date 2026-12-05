@@ -523,6 +523,7 @@ interface OwnerDeviceApprovalInput {
    * transaction, so the request is never visible as pending.
    */
   insertPending?: boolean | undefined;
+  ownerSessionIdHash: string | null;
   pendingSnapshot: OwnerDeviceAuthRow;
   /**
    * Set for `REUSED_OWNER_BEARER_CLIENT_IDS`: approve with the subject's live
@@ -614,6 +615,8 @@ interface TokenIntrospectionRow extends DbRow {
   grant_id: string | null;
   grant_json: string | null;
   grant_status: string | null;
+  owner_session_expires_at: number | string | null;
+  owner_session_id_hash: string | null;
   package_id: string | null;
   package_json: string | null;
   package_scenario_id: string | null;
@@ -2916,6 +2919,10 @@ function buildOwnerDeviceApprovalSessionConflictError(): AuthError {
   });
 }
 
+function limitOwnerBearerExpiry(expiresAt: string, sessionExpiresAt: number | string): string {
+  return new Date(Math.min(Date.parse(expiresAt), Number(sessionExpiresAt) * 1000)).toISOString();
+}
+
 function requireOwnerDeviceApprovedSubject(row: OwnerDeviceAuthRow, subjectId: string): void {
   if (row.subject_id === subjectId) {
     return;
@@ -2961,6 +2968,7 @@ function requireDynamicClientSubject(registeredClient: RegisteredClient, subject
 const postgresOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
   approveAtomically: (input) =>
     withPostgresTransaction(async (client) => {
+      let expiresAt = input.expiresAt;
       if (input.authorizationFence) {
         await lockOwnerPasswordVerifierRevision(client);
         const verifier = (
@@ -2976,13 +2984,15 @@ const postgresOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
         }
         if (input.authorizationFence.sessionIdHash !== undefined) {
           const session = (
-            await client.query<{ id_hash: string }>(
-              `SELECT id_hash FROM owner_sessions
-               WHERE id_hash = $1 AND subject_id = $2 AND revoked_at IS NULL AND expires_at > $3`,
+            await client.query<{ expires_at: number | string }>(
+              `SELECT expires_at FROM owner_sessions
+               WHERE id_hash = $1 AND subject_id = $2 AND revoked_at IS NULL AND expires_at > $3
+               FOR SHARE`,
               [input.authorizationFence.sessionIdHash, input.subjectId, Math.floor(Date.now() / 1000)]
             )
           ).rows[0];
           if (!session) throw buildOwnerDeviceApprovalSessionConflictError();
+          if (input.ownerSessionIdHash !== null) expiresAt = limitOwnerBearerExpiry(expiresAt, session.expires_at);
         } else if (!hasRevisionFence) {
           throw buildOwnerDeviceApprovalSessionConflictError();
         }
@@ -3063,15 +3073,29 @@ const postgresOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
         );
       }
       // The oauth_clients row lock above serializes approvals for this client.
+      if (input.ownerSessionIdHash !== null) {
+        await client.query(
+          `DELETE FROM tokens t
+           WHERE t.token_kind = 'owner' AND t.subject_id = $1 AND t.client_id = $2
+             AND t.owner_session_id_hash IS NOT NULL
+             AND (t.revoked OR t.expires_at <= $3 OR NOT EXISTS (
+               SELECT 1 FROM owner_sessions s
+               WHERE s.id_hash = t.owner_session_id_hash AND s.subject_id = t.subject_id
+                 AND s.revoked_at IS NULL AND s.expires_at > $4
+             ))`,
+          [input.subjectId, input.clientId, nowIso(), Math.floor(Date.now() / 1000)]
+        );
+      }
       const reusedTokenId = input.reuseLiveTokenExpiringAfter
         ? ((
             await client.query<{ token_id: string }>(
               `SELECT token_id FROM tokens
                WHERE token_kind = 'owner' AND subject_id = $1 AND client_id = $2
                  AND revoked = FALSE AND expires_at > $3
+                 AND owner_session_id_hash IS NOT DISTINCT FROM $4::text
                ORDER BY expires_at DESC
                LIMIT 1`,
-              [input.subjectId, input.clientId, input.reuseLiveTokenExpiringAfter]
+              [input.subjectId, input.clientId, input.reuseLiveTokenExpiringAfter, input.ownerSessionIdHash]
             )
           ).rows[0]?.token_id ?? null)
         : null;
@@ -3079,9 +3103,9 @@ const postgresOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
       if (!reusedTokenId) {
         await input.faultHook?.("before_token_insert");
         await client.query(
-          `INSERT INTO tokens(token_id, grant_id, subject_id, client_id, token_kind, expires_at)
-           VALUES($1, NULL, $2, $3, 'owner', $4)`,
-          [input.tokenId, input.subjectId, input.clientId, input.expiresAt]
+          `INSERT INTO tokens(token_id, grant_id, subject_id, client_id, token_kind, expires_at, owner_session_id_hash)
+           VALUES($1, NULL, $2, $3, 'owner', $4, $5)`,
+          [input.tokenId, input.subjectId, input.clientId, expiresAt, input.ownerSessionIdHash]
         );
         await input.faultHook?.("after_token_insert");
       }
@@ -3199,6 +3223,7 @@ const postgresOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
 const sqliteOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
   approveAtomically: (input) =>
     writeTransaction(() => {
+      let expiresAt = input.expiresAt;
       if (input.authorizationFence) {
         const verifier = getDb()
           .prepare("SELECT verifier_json FROM people WHERE subject_id = ? AND verifier_json IS NOT NULL")
@@ -3211,15 +3236,16 @@ const sqliteOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
         if (input.authorizationFence.sessionIdHash !== undefined) {
           const session = getDb()
             .prepare(
-              `SELECT id_hash FROM owner_sessions
+              `SELECT expires_at FROM owner_sessions
                WHERE id_hash = ? AND subject_id = ? AND revoked_at IS NULL AND expires_at > ?`
             )
-            .get<{ id_hash: string }>(
+            .get<{ expires_at: number }>(
               input.authorizationFence.sessionIdHash,
               input.subjectId,
               Math.floor(Date.now() / 1000)
             );
           if (!session) throw buildOwnerDeviceApprovalSessionConflictError();
+          if (input.ownerSessionIdHash !== null) expiresAt = limitOwnerBearerExpiry(expiresAt, session.expires_at);
         } else if (!hasRevisionFence) {
           throw buildOwnerDeviceApprovalSessionConflictError();
         }
@@ -3278,22 +3304,40 @@ const sqliteOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
           nowIso(),
         ]);
       }
+      if (input.ownerSessionIdHash !== null) {
+        getDb().prepare(
+          `DELETE FROM tokens AS t
+           WHERE t.token_kind = 'owner' AND t.subject_id = ? AND t.client_id = ?
+             AND t.owner_session_id_hash IS NOT NULL
+             AND (t.revoked = 1 OR t.expires_at <= ? OR NOT EXISTS (
+               SELECT 1 FROM owner_sessions s
+               WHERE s.id_hash = t.owner_session_id_hash AND s.subject_id = t.subject_id
+                 AND s.revoked_at IS NULL AND s.expires_at > ?
+             ))`
+        ).run(input.subjectId, input.clientId, nowIso(), Math.floor(Date.now() / 1000));
+      }
       const reusedTokenId = input.reuseLiveTokenExpiringAfter
         ? (getDb()
             .prepare(
               `SELECT token_id FROM tokens
                WHERE token_kind = 'owner' AND subject_id = ? AND client_id = ?
                  AND revoked = 0 AND expires_at > ?
+                 AND owner_session_id_hash IS ?
                ORDER BY expires_at DESC
                LIMIT 1`
             )
-            .get<{ token_id: string }>(input.subjectId, input.clientId, input.reuseLiveTokenExpiringAfter)?.token_id ??
+            .get<{ token_id: string }>(
+              input.subjectId, input.clientId, input.reuseLiveTokenExpiringAfter, input.ownerSessionIdHash
+            )?.token_id ??
           null)
         : null;
       const tokenId = reusedTokenId ?? input.tokenId;
       if (!reusedTokenId) {
         input.faultHook?.("before_token_insert");
-        exec(referenceQueries.authTokensInsertOwner, [input.tokenId, input.subjectId, input.clientId, input.expiresAt]);
+        getDb().prepare(
+          `INSERT INTO tokens(token_id, grant_id, subject_id, client_id, token_kind, expires_at, owner_session_id_hash)
+           VALUES(?, NULL, ?, ?, 'owner', ?, ?)`
+        ).run(input.tokenId, input.subjectId, input.clientId, expiresAt, input.ownerSessionIdHash);
         input.faultHook?.("after_token_insert");
       }
       emitRawSpineEvent(consentApprovedEventFor(input.consentApprovedEvent, reusedTokenId) as SpineEventInput, getDb());
@@ -9557,6 +9601,7 @@ const postgresTokenStore: TokenStore = {
                 END AS refresh_family_active,
                 t.subject_id, t.client_id, t.token_kind, t.expires_at, t.revoked,
                 COALESCE(p.removed_at, p.paused_at) AS person_disabled_at,
+                t.owner_session_id_hash, s.expires_at AS owner_session_expires_at,
                 g.status AS grant_status,
                 g.grant_id AS persisted_grant_id,
                 g.subject_id AS grant_subject_id,
@@ -9579,6 +9624,8 @@ const postgresTokenStore: TokenStore = {
          LEFT JOIN grants g ON t.grant_id = g.grant_id
          LEFT JOIN grant_packages gp ON t.package_id = gp.package_id
          LEFT JOIN people p ON t.subject_id = p.subject_id
+         LEFT JOIN owner_sessions s
+           ON s.id_hash = t.owner_session_id_hash AND s.subject_id = t.subject_id AND s.revoked_at IS NULL
          WHERE t.token_id = $1`,
       [token]
     ),
@@ -9834,8 +9881,8 @@ function prepareChildGrantForPackage({
    * date, or the surface offered no choice — both resolve to a grant with no
    * expiry, which is the pre-existing behavior for `continuous`.
    *
-   * Only consulted for `continuous`: a `single_use` grant is consumed at first
-   * token issuance (spec-core.md:920), and keeps its existing 24h backstop.
+   * Only consulted for `continuous`: a `single_use` grant ends 24 hours after
+   * approval (HOSTED_SINGLE_USE_TTL_MS), whatever the owner chose.
    */
   grantExpiresAt?: string | null;
   /**
@@ -9860,11 +9907,12 @@ function prepareChildGrantForPackage({
 
   const grantId = generateId("grt");
   const issuedAt = nowIso();
-  // single_use keeps its 24h backstop: the grant is consumed at first token
-  // issuance (spec-core.md:920), so a longer window would only widen the
-  // period in which an unused code stays live. continuous now honors the
-  // owner's choice, defaulting to no expiry when none was made — which is
-  // what this flow always did before the control existed.
+  // single_use ends 24 hours after approval. Its one token is inserted in this
+  // same approval for a hosted package (persistHostedPackageAtomically), so the
+  // grant is marked consumed now, and the 24 hours bound how long that one
+  // token can read. continuous honors the owner's choice, defaulting to no
+  // expiry when none was made — which is what this flow always did before the
+  // control existed.
   const expiresAt =
     selection.access_mode === "single_use"
       ? new Date(Date.now() + HOSTED_SINGLE_USE_TTL_MS).toISOString()
@@ -12748,13 +12796,22 @@ async function approveOwnerDevicePending(
   const traceContext = ownerDeviceTraceContext(pending);
   const token = generateToken();
   const now = Date.now();
+  // Console bearers follow the approving session for both self-issued and
+  // device-flow approvals. Other client families stay independently usable,
+  // and local-open approval has no session fence to bind.
+  const ownerSessionIdHash =
+    pending.client_id === CONSOLE_OWNER_CLIENT_ID
+      ? (opts.authorizationFence?.sessionIdHash ?? null)
+      : null;
   const tokenExpiresAt = new Date(now + OWNER_TOKEN_TTL_MS).toISOString();
-  // Reuse a bearer only while it has at least half its life left, so a
-  // reused bearer never lives past a fresh one and a long-lived consumer is
-  // not handed one that is about to expire.
-  const reuseLiveTokenExpiringAfter = REUSED_OWNER_BEARER_CLIENT_IDS.includes(pending.client_id)
-    ? new Date(now + OWNER_TOKEN_TTL_MS / 2).toISOString()
-    : undefined;
+  // An independent credential must have at least half its lifetime left to
+  // be reused. A console credential shares its session's earlier end, so it
+  // can be reused for the same live session up to that end.
+  const reuseLiveTokenExpiringAfter = ownerSessionIdHash !== null
+    ? new Date(now).toISOString()
+    : REUSED_OWNER_BEARER_CLIENT_IDS.includes(pending.client_id)
+      ? new Date(now + OWNER_TOKEN_TTL_MS / 2).toISOString()
+      : undefined;
   let approved: OwnerDeviceAuthRow;
   try {
     approved = await getOwnerDeviceAuthStore().approveAtomically({
@@ -12770,6 +12827,7 @@ async function approveOwnerDevicePending(
       expiresAt: tokenExpiresAt,
       faultHook: opts.faultHook,
       insertPending,
+      ownerSessionIdHash,
       pendingSnapshot: pending,
       reuseLiveTokenExpiringAfter,
       subjectId,
@@ -12794,7 +12852,7 @@ async function approveOwnerDevicePending(
   // A reused bearer, or one an earlier approval of this code issued, has less
   // than a full lifetime left.
   const expiresInSeconds =
-    approved.token_id === token
+    approved.token_id === token && ownerSessionIdHash === null
       ? OWNER_TOKEN_TTL_MS / 1000
       : Math.max(((await introspect(approved.token_id)).exp ?? 0) - Math.floor(Date.now() / 1000), 0);
   return ownerDeviceApprovalResponse(approved, subjectId, expiresInSeconds);
@@ -13040,9 +13098,11 @@ async function requireApprovedOwnerDeviceCode(row: OwnerDeviceAuthRow, deviceCod
 export async function exchangeOwnerDeviceCode({
   clientId,
   deviceCode,
+  requireConsoleOwnerSessionBinding = false,
 }: {
   clientId: unknown;
   deviceCode: unknown;
+  requireConsoleOwnerSessionBinding?: boolean;
 }): Promise<Record<string, unknown>> {
   if (!(isNonEmptyString(clientId) && isNonEmptyString(deviceCode))) {
     const err: AuthError = new Error("client_id and device_code are required");
@@ -13058,7 +13118,7 @@ export async function exchangeOwnerDeviceCode({
   }
   await requireOwnerDeviceClient(row, clientId);
   await requireApprovedOwnerDeviceCode(row, deviceCode);
-  const tokenInfo = await introspect(row.token_id);
+  const tokenInfo = await introspect(row.token_id, { requireConsoleOwnerSessionBinding });
   if (!(tokenInfo.active && tokenInfo.exp)) {
     throw attachOwnerDeviceTraceContext(
       Object.assign(new Error("Owner token is no longer active"), {
@@ -13431,7 +13491,10 @@ function enrichClientTokenIntrospection(
 /**
  * RFC 7662-style introspection with PDPP extensions
  */
-export async function introspect(token: unknown): Promise<TokenIntrospectionResult> {
+export async function introspect(
+  token: unknown,
+  opts: { requireConsoleOwnerSessionBinding?: boolean } = {}
+): Promise<TokenIntrospectionResult> {
   if (!isNonEmptyString(token)) {
     return { active: false };
   }
@@ -13453,6 +13516,28 @@ export async function introspect(token: unknown): Promise<TokenIntrospectionResu
     return {
       active: false,
       inactive_reason: "refresh_family_revoked",
+      ...getInactiveTokenBinding(row),
+    };
+  }
+
+  if (
+    opts.requireConsoleOwnerSessionBinding &&
+    row.token_kind === "owner" &&
+    row.client_id === CONSOLE_OWNER_CLIENT_ID &&
+    row.owner_session_id_hash === null
+  ) {
+    return {
+      active: false,
+      inactive_reason: "token_revoked",
+      ...getInactiveTokenBinding(row),
+    };
+  }
+
+  const ownerSessionExpiry = row.owner_session_id_hash === null ? null : Number(row.owner_session_expires_at);
+  if (ownerSessionExpiry !== null && !(ownerSessionExpiry > Math.floor(Date.now() / 1000))) {
+    return {
+      active: false,
+      inactive_reason: row.owner_session_expires_at === null ? "token_revoked" : "token_expired",
       ...getInactiveTokenBinding(row),
     };
   }
@@ -13503,6 +13588,9 @@ export async function introspect(token: unknown): Promise<TokenIntrospectionResu
   };
   if (row.expires_at) {
     result.exp = Math.floor(new Date(row.expires_at).getTime() / 1000);
+  }
+  if (ownerSessionExpiry !== null) {
+    result.exp = Math.min(result.exp ?? ownerSessionExpiry, ownerSessionExpiry);
   }
 
   if (row.token_kind === "owner" && row.client_id) {

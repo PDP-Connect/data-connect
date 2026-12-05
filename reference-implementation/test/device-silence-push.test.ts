@@ -52,6 +52,7 @@ const CONFIG: WebPushConfig = {
 interface SentPush {
   connectionUrl: string;
   connectorDisplayName: string;
+  ownerSubjectId: string;
   reason: string;
 }
 
@@ -115,12 +116,12 @@ function harness() {
         return "Claude Code";
       },
       now: () => new Date(nowMs),
-      ownerSubjectId: "owner_local",
       ...(quietWindow ? { quietWindow: quietWindow as never } : {}),
       sendEscalationPush: ((args: SentPush) => {
         pushes.push({
           connectionUrl: args.connectionUrl,
           connectorDisplayName: args.connectorDisplayName,
+          ownerSubjectId: args.ownerSubjectId,
           reason: args.reason,
         });
         return Promise.resolve({ attempted: 1, sent: 1, unavailable: false });
@@ -204,6 +205,84 @@ test(
     assert.doesNotMatch(payload.url, /tim-laptop|dsi_1|dev_1/, "the route carries no device identity");
   })
 );
+
+test("each silent collector uses its own owner for the name, push, and durable attention", async () => {
+  initDb(":memory:");
+  try {
+    const deviceStore = getDefaultDeviceExporterStore();
+    const createdAt = new Date(NOW_MS - DEVICE_SILENT_ESCALATION_MS * 3).toISOString();
+    for (const person of [
+      { ownerSubjectId: "owner_a", deviceId: "dev_a", sourceInstanceId: "dsi_a", connectionId: "cin_a" },
+      { ownerSubjectId: "owner_b", deviceId: "dev_b", sourceInstanceId: "dsi_b", connectionId: "cin_b" },
+    ]) {
+      await deviceStore.createDevice({
+        createdAt,
+        deviceId: person.deviceId,
+        displayName: person.deviceId,
+        ownerSubjectId: person.ownerSubjectId,
+        updatedAt: createdAt,
+      });
+      await deviceStore.upsertSourceInstance({
+        connectorId: "claude-code",
+        connectorInstanceId: person.connectionId,
+        createdAt,
+        deviceId: person.deviceId,
+        localBindingId: person.sourceInstanceId,
+        sourceInstanceId: person.sourceInstanceId,
+        updatedAt: createdAt,
+      });
+      await deviceStore.markSourceInstanceHeartbeat(person.deviceId, person.sourceInstanceId, {
+        receivedAt: SILENT_AT,
+        recordsPending: 0,
+        status: "healthy",
+      });
+    }
+
+    const result = await createDeviceSilenceStage().run({ nowIso: new Date(NOW_MS).toISOString() });
+    const names = new Map([
+      ["owner_a:cin_a", "A's Claude Code"],
+      ["owner_b:cin_b", "B's Claude Code"],
+    ]);
+    const lookups: string[] = [];
+    const pushes: SentPush[] = [];
+    await notifyDeviceSilenceOpened(result, {
+      config: CONFIG,
+      connectorDisplayName: (connectorId, ownerSubjectId, connectionId) => {
+        lookups.push(`${ownerSubjectId}:${connectionId}`);
+        return names.get(`${ownerSubjectId}:${connectionId}`) ?? connectorId;
+      },
+      now: () => new Date(NOW_MS),
+      sendEscalationPush: ((args: SentPush) => {
+        pushes.push(args);
+        return Promise.resolve({ attempted: 1, sent: 1, unavailable: false });
+      }) as never,
+    });
+
+    assert.deepEqual(lookups.sort(), ["owner_a:cin_a", "owner_b:cin_b"]);
+    assert.deepEqual(
+      pushes.map(({ connectionUrl, connectorDisplayName, ownerSubjectId }) => [
+        ownerSubjectId,
+        connectorDisplayName,
+        connectionUrl,
+      ]).sort((left, right) => String(left[0]).localeCompare(String(right[0]))),
+      [
+        ["owner_a", "A's Claude Code", "/sources/cin_a"],
+        ["owner_b", "B's Claude Code", "/sources/cin_b"],
+      ]
+    );
+    const attentionStore = getDefaultConnectorAttentionStore();
+    for (const person of [
+      { ownerSubjectId: "owner_a", sourceInstanceId: "dsi_a", connectionId: "cin_a" },
+      { ownerSubjectId: "owner_b", sourceInstanceId: "dsi_b", connectionId: "cin_b" },
+    ]) {
+      const record = await attentionStore.getAttentionById(deviceSilenceAttentionId(person.sourceInstanceId, SILENT_AT));
+      assert.equal(record?.connection_id, person.connectionId);
+      assert.equal(result.opened.find((opened) => opened.ownerSubjectId === person.ownerSubjectId)?.connectionId, person.connectionId);
+    }
+  } finally {
+    closeDb();
+  }
+});
 
 test(
   "delivery is stamped durably on the attention record and survives later ticks",
@@ -367,7 +446,6 @@ test("a resolved notice is not reopened, and its late push does not undo the own
       config: CONFIG,
       connectorDisplayName: () => "Claude Code",
       now: () => new Date(NOW_MS),
-      ownerSubjectId: "owner_local",
       sendEscalationPush: ((args: SentPush) => {
         pushes.push(args);
         return Promise.resolve({ attempted: 1, sent: 1, unavailable: false });
@@ -414,7 +492,6 @@ test("an outcome that was never recorded is retried on a later tick", async () =
       config: CONFIG,
       connectorDisplayName: () => "Claude Code",
       now: () => new Date(NOW_MS + 60_000),
-      ownerSubjectId: "owner_local",
       sendEscalationPush: ((args: SentPush) => {
         pushes.push(args);
         return Promise.resolve({ attempted: 1, sent: 1, unavailable: false });
@@ -493,7 +570,6 @@ test("an owner decision taken while a send is in flight is not overwritten by th
       config: CONFIG,
       connectorDisplayName: () => "Claude Code",
       now: () => new Date(NOW_MS),
-      ownerSubjectId: "owner_local",
       sendEscalationPush: (() => Promise.resolve({ attempted: 1, sent: 1, unavailable: false })) as never,
     });
 

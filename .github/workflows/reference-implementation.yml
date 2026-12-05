@@ -25,14 +25,6 @@ name: reference-implementation
 # itself. Re-derive the full job list against pdpp's then-current workflow when Move B
 # lands, since pdpp's own reference-implementation.yml will keep evolving until then.
 
-env:
-  # onnxruntime-node's install script downloads the CUDA 12 provider binaries
-  # from nuget.org on linux/x64 even on CPU-only runners; that download is the
-  # ETIMEDOUT flake that fails `npm ci`. No job here requests the CUDA execution
-  # provider and the CPU binding ships in the package tarball, so skip it.
-  # scripts/ci-onnxruntime-install.test.ts guards this setting.
-  ONNXRUNTIME_NODE_INSTALL: "skip"
-
 on:
   pull_request:
     # PRs into the test-engineering integration branch are gated by a local
@@ -119,6 +111,7 @@ jobs:
             # outside reference-implementation/ must also select its token tests.
             case "$path" in
               .github/workflows/reference-implementation.yml|\
+              .github/actions/reference-dependencies/action.yml|\
               package.json|\
               package-lock.json|\
               apps/console/src/styles/ink-carbon.css|\
@@ -160,45 +153,12 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24.22.1"
-          cache: npm
+          package-manager-cache: false
 
-      # npm's download cache is already restored above, yet `npm ci` still takes
-      # about 70 s to rebuild node_modules. Restore the installed tree itself,
-      # keyed on the lockfile, and install only on a miss.
-      #
-      # The jobs that use this cache run on ubuntu-24.04, not ubuntu-latest:
-      # Patchright ships no Chromium for Ubuntu 26.04, so an install there
-      # leaves no browser in this tree. The image name is in the key so a tree
-      # saved from a 26.04 run is never restored here.
-      - name: Restore installed node_modules
-        id: node-modules-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Install reference dependencies
+        uses: ./.github/actions/reference-dependencies
         with:
-          path: |
-            node_modules
-            .connector-release-cache
-            reference-implementation/node_modules
-            packages/local-collector/node_modules
-            apps/console/node_modules
-            ~/.cache/ms-playwright
-          key: node-modules-v5-${{ runner.os }}-ubuntu24.04-node24.22.1-${{ hashFiles('package-lock.json', 'connectors/lock.json') }}
-
-      - name: Install dependencies
-        if: steps.node-modules-cache.outputs.cache-hit != 'true'
-        run: npm ci
-
-      # A restored tree skips npm's lifecycle scripts, so run what `npm ci`
-      # would: the root postinstall and each workspace's `prepare` build, in
-      # dependency order.
-      - name: Run install lifecycle scripts on a restored tree
-        if: steps.node-modules-cache.outputs.cache-hit == 'true'
-        run: |
-          npm run postinstall
-          npm --prefix packages/connector-protocol run build
-          npm --prefix packages/collector-runtime run build
-          npm --prefix reference-implementation/vendor/read-core run build
-          npm --prefix reference-implementation/vendor/mcp-server run build
-          npm --prefix reference-implementation/vendor/cli run build
+          save: ${{ github.event_name == 'push' }}
 
       - name: Build workspace packages
         # The root tsconfig.json's project references only cover the app
@@ -215,9 +175,28 @@ jobs:
       - name: Typecheck reference implementation
         run: npm --prefix reference-implementation run typecheck
 
+      # Reuse this job's installed dependencies and workspace builds as the
+      # console artifact producer, instead of adding another setup job.
+      - name: Build console
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: npm --prefix apps/console run build
+
+      - name: Upload built console
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          # One name per run, not per attempt: re-running only a failed shard
+          # keeps the producer's earlier upload, and a re-run producer replaces it.
+          name: reference-console-${{ github.run_id }}
+          overwrite: true
+          path: apps/console/.next/**
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
   test-reference-shard:
     name: test reference implementation shard ${{ matrix.shard }}
-    needs: classify
+    needs: [classify, typecheck-reference]
     if: needs.classify.outputs.reference_impacting == 'true' && needs.classify.outputs.has_content == 'true'
     # Pinned to 24.04: Patchright publishes no Chromium build for 26.04, which
     # ubuntu-latest now resolves to. Return to ubuntu-latest once it does.
@@ -238,40 +217,10 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24.22.1"
-          cache: npm
+          package-manager-cache: false
 
-      # npm's download cache is already restored above, yet `npm ci` still takes
-      # about 70 s to rebuild node_modules. Restore the installed tree itself,
-      # keyed on the lockfile, and install only on a miss.
-      - name: Restore installed node_modules
-        id: node-modules-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            node_modules
-            .connector-release-cache
-            reference-implementation/node_modules
-            packages/local-collector/node_modules
-            apps/console/node_modules
-            ~/.cache/ms-playwright
-          key: node-modules-v5-${{ runner.os }}-ubuntu24.04-node24.22.1-${{ hashFiles('package-lock.json', 'connectors/lock.json') }}
-
-      - name: Install dependencies
-        if: steps.node-modules-cache.outputs.cache-hit != 'true'
-        run: npm ci
-
-      # A restored tree skips npm's lifecycle scripts, so run what `npm ci`
-      # would: the root postinstall and each workspace's `prepare` build, in
-      # dependency order.
-      - name: Run install lifecycle scripts on a restored tree
-        if: steps.node-modules-cache.outputs.cache-hit == 'true'
-        run: |
-          npm run postinstall
-          npm --prefix packages/connector-protocol run build
-          npm --prefix packages/collector-runtime run build
-          npm --prefix reference-implementation/vendor/read-core run build
-          npm --prefix reference-implementation/vendor/mcp-server run build
-          npm --prefix reference-implementation/vendor/cli run build
+      - name: Install reference dependencies
+        uses: ./.github/actions/reference-dependencies
 
       # The browser tests launch Patchright's bundled Chromium, as the app does.
       # A restored tree skips the install hook that downloads it, and a tree
@@ -292,16 +241,35 @@ jobs:
           npm --prefix packages/collector-runtime run build
           npm --prefix reference-implementation/vendor/mcp-server run build
 
-      - name: Build console
-        # Otherwise composed-origin.test.ts builds it silently mid-gate and
-        # trips the no-output watchdog; see scripts/ci-console-prebuild.test.ts.
-        env:
-          NEXT_TELEMETRY_DISABLED: "1"
-        run: npm --prefix apps/console run build
+      - name: Download built console
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: reference-console-${{ github.run_id }}
+          path: apps/console/.next
+
+      - name: Upload built People Console
+        if: matrix.shard == 0 && github.event_name == 'pull_request' && (github.base_ref == 'feat/people' || startsWith(github.base_ref, 'people/'))
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reference-console-next-${{ github.run_id }}
+          path: |
+            apps/console/.next/**
+            !apps/console/.next/cache/**
+          overwrite: true
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 3
 
       - name: Report runner CPU admission
         run: |
           node -e 'const os = require("node:os"); const fs = require("node:fs"); console.log(`runner CPUs: logical=${os.cpus().length} available=${os.availableParallelism()}`); for (const path of ["/sys/fs/cgroup/cpu.max", "/sys/fs/cgroup/cpuset.cpus.effective"]) { if (fs.existsSync(path)) console.log(`${path}: ${fs.readFileSync(path, "utf8").trim()}`); }'
+
+      - name: Install Bubblewrap for the private test network
+        run: |
+          if ! command -v bwrap >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq --no-install-recommends bubblewrap
+          fi
 
       - name: Test reference implementation
         env:
@@ -310,10 +278,13 @@ jobs:
           PDPP_TEST_SHARD_INDEX: ${{ matrix.shard }}
           PDPP_TEST_SHARD_COUNT: "5"
           PDPP_TEST_SHARD_RECEIPT: ${{ runner.temp }}/reference-test-shard-${{ matrix.shard }}.json
-          # The hosted runner is a disposable VM, which is the isolation
-          # boundary here; test-sandbox runs the command directly.
+          # The outer Bubblewrap command owns the network before it runs the suite.
           TEST_SANDBOX_DISABLE: "1"
-        run: npm --prefix reference-implementation run test
+        run: |
+          bwrap --dev-bind / / --tmpfs /tmp --unshare-net -- bash -euc '
+            node --input-type=module -e "$1"
+            exec npm --prefix reference-implementation run test
+          ' verify-network 'import { assertLoopbackOnly } from "./e2e/harness-safety.mjs"; assertLoopbackOnly();'
 
       - name: Upload shard accounting receipt
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

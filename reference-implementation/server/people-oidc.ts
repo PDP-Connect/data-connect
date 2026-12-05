@@ -1,0 +1,161 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { createHash, randomBytes } from "node:crypto";
+import { createRemoteJWKSet, customFetch, jwtVerify } from "jose";
+import { createCredentialCipherFromEnv } from "./stores/credential-encryption.ts";
+
+const SIGNATURE_ALGORITHMS = ["RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA"];
+const timeout = () => AbortSignal.timeout(5_000);
+
+export interface OidcClient {
+	issuer: string;
+	client_id: string;
+	sealed_client_secret: string | null;
+}
+
+export interface OidcIdentity {
+	issuer: string;
+	subject: string;
+	email: string | null;
+}
+
+function httpsUrl(value: unknown): URL {
+	if (typeof value !== "string" || value.includes("#") || /[\s\\]/u.test(value)) {
+		throw new Error("Invalid HTTPS URL");
+	}
+	const url = new URL(value);
+	if (url.protocol !== "https:" || url.username || url.password) throw new Error("Invalid HTTPS URL");
+	return url;
+}
+
+export function isOidcIssuer(value: string): boolean {
+	try {
+		return value.length <= 2048 && !value.includes("?") && Boolean(httpsUrl(value));
+	} catch {
+		return false;
+	}
+}
+
+async function json(url: URL, init?: RequestInit): Promise<Record<string, unknown>> {
+	const res = await fetch(url, { ...init, redirect: "error", signal: timeout() });
+	if (!res.ok) {
+		await res.body?.cancel();
+		throw new Error("OIDC endpoint refused the request");
+	}
+	// Bound discovery/token responses from the configured provider.
+	const reader = res.body?.getReader();
+	if (!reader) throw new Error("OIDC endpoint returned an empty response");
+	const chunks: Uint8Array[] = [];
+	let size = 0;
+	for (;;) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		size += value.byteLength;
+		if (size > 128 * 1024) {
+			await reader.cancel();
+			throw new Error("OIDC response too large");
+		}
+		chunks.push(value);
+	}
+	const body: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+	if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("Invalid OIDC response");
+	return body as Record<string, unknown>;
+}
+
+export const newOidcSecret = () => randomBytes(32).toString("base64url");
+
+function formEncode(value: string): string {
+	return new URLSearchParams({ v: value }).toString().slice(2);
+}
+
+export async function startOidc(
+	client: OidcClient,
+	callback: string,
+	state: string,
+	signIn: "default" | "reauthenticate" | "choose-account" = "default",
+) {
+	const reauthenticate = signIn === "reauthenticate";
+	const metadata = await json(new URL(`${client.issuer.replace(/\/$/u, "")}/.well-known/openid-configuration`));
+	if (metadata.issuer !== client.issuer) throw new Error("Discovery issuer mismatch");
+	const authorization = httpsUrl(metadata.authorization_endpoint);
+	const token = httpsUrl(metadata.token_endpoint);
+	const jwks = httpsUrl(metadata.jwks_uri);
+	const advertised = metadata.id_token_signing_alg_values_supported;
+	const algorithms = Array.isArray(advertised)
+		? SIGNATURE_ALGORITHMS.filter((algorithm) => advertised.includes(algorithm))
+		: [];
+	if (!algorithms.length) throw new Error("No supported ID-token signing algorithm");
+	const methods = metadata.token_endpoint_auth_methods_supported ?? ["client_secret_basic"];
+	const authMethod = !client.sealed_client_secret ? "none" : Array.isArray(methods) && !methods.includes("client_secret_basic")
+		? "client_secret_post" : "client_secret_basic";
+	if (client.sealed_client_secret && (!Array.isArray(methods) || !methods.includes(authMethod))) {
+		throw new Error("Unsupported token endpoint authentication method");
+	}
+
+	const verifier = newOidcSecret();
+	const nonce = newOidcSecret();
+	const params = new URLSearchParams({
+		client_id: client.client_id,
+		code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+		code_challenge_method: "S256",
+		nonce,
+		redirect_uri: callback,
+		response_type: "code",
+		scope: "openid profile email",
+		state,
+	});
+	const requestedAt = Math.floor(Date.now() / 1000);
+	if (reauthenticate) {
+		params.set("prompt", "login");
+		params.set("max_age", "0");
+	} else if (signIn === "choose-account") {
+		params.set("prompt", "select_account");
+	}
+	for (const [key, value] of params) authorization.searchParams.set(key, value);
+
+	return {
+		authorization: authorization.href,
+		async exchange(code: string, responseIssuer: string | undefined): Promise<OidcIdentity> {
+			if ((responseIssuer !== undefined || metadata.authorization_response_iss_parameter_supported === true) &&
+				responseIssuer !== client.issuer) throw new Error("Authorization issuer mismatch");
+			const body = new URLSearchParams({
+				code,
+				code_verifier: verifier,
+				grant_type: "authorization_code",
+				redirect_uri: callback,
+			});
+			const headers: Record<string, string> = { Accept: "application/json" };
+			if (authMethod === "client_secret_basic") {
+				const secret = createCredentialCipherFromEnv().open(client.sealed_client_secret!);
+				const credentials = `${formEncode(client.client_id)}:${formEncode(secret)}`;
+				headers.Authorization = `Basic ${Buffer.from(credentials).toString("base64")}`;
+			} else {
+				body.set("client_id", client.client_id);
+				if (authMethod === "client_secret_post") body.set("client_secret", createCredentialCipherFromEnv().open(client.sealed_client_secret!));
+			}
+
+			const result = await json(token, { method: "POST", body, headers });
+			if (typeof result.id_token !== "string") throw new Error("Provider returned no ID token");
+			const keys = createRemoteJWKSet(jwks, { [customFetch]: (url, options) => fetch(url, { ...options, redirect: "error" }) });
+			const { payload } = await jwtVerify(result.id_token, keys, {
+				algorithms,
+				audience: client.client_id,
+				issuer: client.issuer,
+				requiredClaims: ["sub", "iat", "exp", "nonce"],
+				maxTokenAge: "10 minutes",
+				clockTolerance: "30 seconds",
+			});
+			if (reauthenticate && (typeof payload.auth_time !== "number" || !Number.isInteger(payload.auth_time) ||
+				payload.auth_time < requestedAt - 30 || payload.auth_time > Math.floor(Date.now() / 1000) + 30)) {
+				throw new Error("Provider did not prove a fresh sign-in");
+			}
+			const audiences = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
+			if (audiences.length !== 1 || (payload.azp !== undefined && payload.azp !== client.client_id) ||
+				payload.nonce !== nonce || !payload.sub || !/^[\x01-\x7f]{1,255}$/u.test(payload.sub)) {
+				throw new Error("ID token did not match the sign-in");
+			}
+			return { issuer: client.issuer, subject: payload.sub, email: typeof payload.email === "string" ? payload.email : null };
+		},
+	};
+}

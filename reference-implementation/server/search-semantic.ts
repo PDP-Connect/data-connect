@@ -1219,15 +1219,15 @@ function pruneSemanticQueryVectorCache(maxEntries: number): void {
   }
 }
 
-function embedSemanticQueryWithCache(input: unknown): Promise<SemanticVector> {
+function embedSemanticQueryWithCache(input: unknown, subjectId: string | null): Promise<SemanticVector> {
   const text = normalizeSemanticEmbeddingInput(input) ?? "";
   const ttlMs = semanticQueryVectorCacheTtlMs();
   const maxEntries = semanticQueryVectorCacheMax();
-  if (ttlMs === 0 || maxEntries === 0) {
+  if (!subjectId || ttlMs === 0 || maxEntries === 0) {
     return embedQueryWithAdmission(text);
   }
 
-  const key = `${hashBackendIdentity(backend)}\u0000${text}`;
+  const key = JSON.stringify([subjectId, hashBackendIdentity(backend), text]);
   const now = Date.now();
   const existing = semanticQueryVectorCache.get(key);
   if (existing && existing.expiresAt > now) {
@@ -5063,6 +5063,7 @@ export async function runSemanticSearch({
       buildSemanticSnapshot({
         ...args,
         perConnectorPlans: args.perConnectorPlans as SemanticConnectorPlan[],
+        subjectId: actor.subject_id,
       }),
     formatRecordUrl: ({ stream, recordKey, connectorId, isOwner: ownerActor }) => {
       const recordPath = `/v1/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(recordKey)}`;
@@ -5309,13 +5310,15 @@ async function buildSemanticSnapshot({
   perConnectorPlans,
   isOwner,
   pageLimit = 25,
+  subjectId,
 }: {
   q: string;
   perConnectorPlans: SemanticConnectorPlan[];
   isOwner: boolean;
   pageLimit?: number;
+  subjectId: string | null;
 }): Promise<SearchSemanticSnapshot> {
-  const queryVector = await embedSemanticQueryWithCache(q);
+  const queryVector = await embedSemanticQueryWithCache(q, subjectId);
   const index = isPostgresStorageBackend() ? null : ensureVectorIndex();
 
   // Fetch enough per connector to survive field-level duplicate collapse

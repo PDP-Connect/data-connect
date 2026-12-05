@@ -106,6 +106,7 @@ test("keeps every new PostgreSQL manifest, connector, and owner-auth skip title 
     "Postgres stores app-managed owner password verifiers",
     "Postgres fences owner login session issuance against password rotation",
     "Postgres owner-session store supports device replacement, revocation, and bearer inventory",
+    "owner preferences scope uses the active person on Postgres",
   ];
   assert.deepEqual(names.filter((name) => POSTGRES_UNNAMED_SKIP_TEST_NAME_ROWS.includes(name)), names);
 });
@@ -419,17 +420,17 @@ test("runs Python files directly and derives explicit unittest skips from verbos
   );
 });
 
-// Aggregate gate regression (2026-09-09, PR #74 device-silence PostgreSQL
-// coverage): test/device-silence-postgres.test.ts added three PostgreSQL tests
+// Aggregate gate regression (PR #74 and the People owner-scope follow-up):
+// test/device-silence-postgres.test.ts has four PostgreSQL tests
 // using the bare-boolean `skip: !POSTGRES_URL` shape, and a hosted runner with
-// no PostgreSQL rejected the first one encountered as an unexplained skip
-// because none of the three exact names were in
+// no PostgreSQL rejects an unnamed skip unless its exact name is in
 // POSTGRES_UNNAMED_SKIP_TEST_NAME_ROWS. As with the earlier instances of this
-// same regression, all three must be present together: the accounting parser
+// same regression, all four must be present together: the accounting parser
 // aborts on the FIRST unexplained skip per run, so a partial fix fails serially.
 test("keeps every device-silence PostgreSQL skip title in the exact receipt mapping", () => {
   const names = [
     "Postgres: an undelivered notice stays retryable but an owner decision does not",
+    "Postgres: each legacy null instance resolves to its device owner's connection",
     "Postgres: never-reported collectors are ordered ahead of retries",
     "Postgres: the silence query reports an unreported collector and then stops",
   ];

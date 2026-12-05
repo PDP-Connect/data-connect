@@ -15,14 +15,18 @@ const textOf = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, "
 async function stoppedPage(viewerIsRunOwner: boolean | undefined) {
   const { oneSyncPractice } = await import("./one-sync-model.ts");
   const { OneSyncView } = await import("./one-sync-view.tsx");
-  const model = { ...oneSyncPractice("interrupted", Date.now()), outcome: "stopped", ...(viewerIsRunOwner === undefined ? {} : { viewerIsRunOwner }) };
+  const model = {
+    ...oneSyncPractice("interrupted", Date.now()),
+    evidence: { reason: "owner_cancelled", error: null, connector_error: null },
+    outcome: "stopped",
+    ...(viewerIsRunOwner === undefined ? {} : { viewerIsRunOwner }),
+  };
   return textOf(renderToStaticMarkup(React.createElement(OneSyncView, { model: model as never, offset: 0, practice: true })));
 }
 
-test("a stopped sync says \"You stopped this\" only to the person whose sync it was", async () => {
-  assert.match(await stoppedPage(true), /You stopped this\./);
-  assert.match(await stoppedPage(undefined), /You stopped this\./, "a row that says nothing keeps the single-person words");
-  const other = await stoppedPage(false);
-  assert.match(other, /This sync was stopped\. What was copied before it stopped is kept\./);
-  assert.doesNotMatch(other, /You stopped/);
+test("typed owner-cancelled evidence uses canonical words only for a verified owner", async () => {
+  assert.match(await stoppedPage(true), /You stopped this sync\./);
+  assert.match(await stoppedPage(false), /This sync was stopped\./);
+  assert.match(await stoppedPage(undefined), /This sync was stopped\./, "unknown ownership uses neutral words");
+  assert.doesNotMatch(await stoppedPage(false), /You stopped/);
 });

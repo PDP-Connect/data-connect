@@ -157,10 +157,12 @@ import {
   canSaveCurrentView,
   isAllView,
   parseSavedViews,
+  rememberedSavedViewHref,
   removeSavedView,
-  SAVED_VIEWS_STORAGE_KEY,
+  savedViewsStorageKey,
   type SavedView,
 } from "./explore-saved-views.ts";
+import { useOwnerPreferencesScope } from "../components/owner-account-context.ts";
 import { OverTimeChart } from "./over-time-chart.tsx";
 import {
   exploreAccountLabel,
@@ -383,6 +385,7 @@ interface ExploreCanvasProps {
    * server→client boundary. The page passes `dashboardRoutes.section.explore`.
    */
   explorePath: string;
+  rememberedViewScope?: string;
   /** How many records the one chosen kind of the one chosen source holds, when the page could read it. */
   /** The chosen kind's record total, read apart from the feed; it may arrive late or be null. */
   kindTotal?: Promise<number | null> | null;
@@ -2078,6 +2081,7 @@ function FeedDays({
   zeroResultsProps?: {
     loadedCount: number;
     explorePath: string;
+    rememberedViewScope?: string;
     exploreState: {
       query: string;
       connectionIds: readonly string[];
@@ -2106,7 +2110,11 @@ function FeedDays({
     if (onlySearched) {
       emptyAction = <Button onClick={onClearAll} tone="outlined">Clear search</Button>;
     } else if (escapeAction) {
-      emptyAction = <Link className="rr-link" href={escapeAction.href}>{escapeAction.title} →</Link>;
+      emptyAction = (
+        <Link className="rr-link" href={rememberedSavedViewHref(escapeAction.href, zeroResultsProps?.rememberedViewScope)}>
+          {escapeAction.title} →
+        </Link>
+      );
     } else if (hasFilters) {
       emptyAction = <button className="rr-link" onClick={onClearAll} type="button">Clear filters</button>;
     } else {
@@ -2322,6 +2330,7 @@ function FeedBody({
   chipsPresent,
   expandedBursts,
   explorePath,
+  rememberedViewScope,
   recordsBasePath,
   selectedPeekParam,
   isPending,
@@ -2346,6 +2355,7 @@ function FeedBody({
   chipsPresent: boolean;
   expandedBursts: ReadonlySet<string>;
   explorePath: string;
+  rememberedViewScope?: string;
   recordsBasePath: string;
   selectedPeekParam: string | null;
   /** True while ANY in-page navigation transition is in flight. */
@@ -2453,6 +2463,7 @@ function FeedBody({
         selectedPeekParam={selectedPeekParam}
         zeroResultsProps={{
           explorePath,
+          rememberedViewScope,
           exploreState: {
             connectionIds: data.selectedConnectionIds,
             excludeConnectionIds: data.excludeConnectionIds,
@@ -2579,29 +2590,38 @@ function SaveViewAction({ onSave }: { onSave: (name: string) => void }) {
 // One saved-view tab (or the built-in "All" tab). Count rides ONLY when this tab is
 // the active view — never a fabricated number for an unloaded view. The delete × is
 // rendered only for real saved views (not "All"), revealed on hover/focus via CSS.
-export function SavedViewTabs({
-  allHref,
-  currentHref,
-  onNavigate,
-}: {
+type SavedViewTabsProps = {
   allHref: string;
   currentHref: string;
   onNavigate: (href: string) => void;
-}) {
+};
+
+export function SavedViewTabs({ demo = false, ...props }: SavedViewTabsProps & { demo?: boolean }) {
+  const preferencesScope = useOwnerPreferencesScope();
+  if (!demo && !preferencesScope) return null;
+  const storageKey = !demo && preferencesScope ? savedViewsStorageKey(preferencesScope) : null;
+  function navigateSavedView(href: string) {
+    const remembered = storageKey && preferencesScope && href !== props.allHref;
+    props.onNavigate(remembered ? rememberedSavedViewHref(href, preferencesScope) : href);
+  }
+  return <SavedViewTabsState key={storageKey ?? "demo"} {...props} storageKey={storageKey} onNavigate={navigateSavedView} />;
+}
+
+function SavedViewTabsState({ allHref, currentHref, onNavigate, storageKey }: SavedViewTabsProps & { storageKey: string | null }) {
   const [views, setViews] = useState<SavedView[]>([]);
   const [mounted, setMounted] = useState(false);
   // Delete is a destructive action, so it asks once before it removes the view.
   const [confirmingDelete, setConfirmingDelete] = useState(false);
 
   useEffect(() => {
-    setViews(parseSavedViews(window.localStorage.getItem(SAVED_VIEWS_STORAGE_KEY)));
+    if (storageKey) setViews(parseSavedViews(window.localStorage.getItem(storageKey)));
     setMounted(true);
-  }, []);
+  }, [storageKey]);
 
   const persist = useCallback((next: SavedView[]) => {
     setViews(next);
-    window.localStorage.setItem(SAVED_VIEWS_STORAGE_KEY, JSON.stringify(next));
-  }, []);
+    if (storageKey) window.localStorage.setItem(storageKey, JSON.stringify(next));
+  }, [storageKey]);
   const onSave = useCallback(
     (name: string) => persist(addSavedView(views, { href: currentHref, id: crypto.randomUUID(), name })),
     [persist, views, currentHref]
@@ -2664,6 +2684,7 @@ export function ExploreCanvas({
   kindTotal = null,
   order = "newest",
   peekRelationships = null,
+  rememberedViewScope,
   recordsBasePath,
 }: ExploreCanvasProps) {
   const router = useRouter();
@@ -2760,7 +2781,7 @@ export function ExploreCanvas({
     });
     if (href !== null) {
       // Replace (not push) so the un-normalized URL never traps the back button.
-      router.replace(href);
+      router.replace(rememberedSavedViewHref(href, rememberedViewScope));
     }
   }, [
     data.query,
@@ -2774,6 +2795,7 @@ export function ExploreCanvas({
     data.peek,
     explorePath,
     order,
+    rememberedViewScope,
     router,
   ]);
 
@@ -2914,7 +2936,7 @@ export function ExploreCanvas({
       setPendingKind(kind);
       // A soft same-route push does not fire loading.tsx; the transition gives us
       // `isPending` for the in-page loading affordances while the server re-renders.
-      startTransition(() => router.push(href));
+      startTransition(() => router.push(rememberedSavedViewHref(href, rememberedViewScope)));
     },
     [
       router,
@@ -2927,6 +2949,7 @@ export function ExploreCanvas({
       data.cursorTrail,
       data.upcomingTrail,
       order,
+      rememberedViewScope,
     ]
   );
 
@@ -3283,15 +3306,15 @@ export function ExploreCanvas({
 
   const buildSearchSortHref = useCallback(
     (searchSort: "relevance" | "recent") =>
-      buildHref(explorePath, {
+      rememberedSavedViewHref(buildHref(explorePath, {
         connectionIds: selectedConnectionIds,
         query: data.query,
         since: data.since,
         streams: selectedStreams,
         until: data.until,
         searchSort,
-      }),
-    [data.query, data.since, data.until, explorePath, selectedConnectionIds, selectedStreams]
+      }), rememberedViewScope),
+    [data.query, data.since, data.until, explorePath, rememberedViewScope, selectedConnectionIds, selectedStreams]
   );
 
   // D2 (review-gated 2026-06-22): the inspector is a 3rd column ONLY when a
@@ -3310,6 +3333,7 @@ export function ExploreCanvas({
       <SavedViewTabs
         allHref={allViewHref}
         currentHref={currentViewHref}
+        demo={demoState !== undefined}
         onNavigate={navigateToHref}
       />
       {data.connectionsPageError ? (
@@ -3513,6 +3537,7 @@ export function ExploreCanvas({
           dayOffset={dayOffset}
           data={data}
           demoState={demoState}
+          rememberedViewScope={rememberedViewScope}
           expandedBursts={expandedBursts}
           explorePath={explorePath}
           isPending={isPending}

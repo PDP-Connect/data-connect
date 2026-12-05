@@ -14,6 +14,10 @@ import { needsOuterPostgresDatabase, needsPostgresRestoreDatabase } from "./run-
 
 test("only reviewed files bypass outer allocation; restore remains separate", () => {
   assert.equal(needsOuterPostgresDatabase("test/backup-table-inventory.test.ts"), false);
+	assert.equal(
+		needsOuterPostgresDatabase("test/postgres-template-event-trigger-guard.test.ts"),
+		false,
+	);
   assert.equal(needsOuterPostgresDatabase("test/postgres-record-index-bootstrap.test.ts"), false);
   assert.equal(needsOuterPostgresDatabase("test/unknown-postgres.test.ts"), true);
   assert.equal(needsOuterPostgresDatabase("test/backup-table-inventory-postgres.test.ts"), true);
@@ -43,8 +47,9 @@ test("runtime checkpoint fixtures are template-eligible, not cold-required", () 
   }
 });
 
-test("all 53 cold-required entries remain cold, including helper-owned bootstrap and durable startup retry", () => {
-  assert.equal(POSTGRES_TEMPLATE_COLD_REQUIRED_FILES.length, 53);
+test("all 54 cold-required entries remain cold, including desktop startup and durable startup retry", () => {
+  assert.equal(POSTGRES_TEMPLATE_COLD_REQUIRED_FILES.length, 54);
+  assert.ok(POSTGRES_TEMPLATE_COLD_REQUIRED_FILES.includes("test/desktop-startup-identity.test.ts"));
   assert.ok(POSTGRES_TEMPLATE_COLD_REQUIRED_FILES.includes("test/startup-backfill-durable-retry.test.ts"));
   assert.ok(POSTGRES_TEMPLATE_COLD_REQUIRED_FILES.includes("test/manual-import-set-lifecycle.test.ts"));
   for (const file of POSTGRES_TEMPLATE_COLD_REQUIRED_FILES) {

@@ -18,7 +18,7 @@ test("a named loading screen has the page's trail, its title and its own name fo
   assert.match(html, /<h1[^>]*>Tokens for scripts and tools<\/h1>/);
   assert.match(html, /Loading tokens…/);
   assert.match(html, /aria-busy="true"/);
-  assert.doesNotMatch(html, /grants|device exporters|event subscriptions|deployment status/);
+  assert.doesNotMatch(html, /apps|device exporters|event subscriptions|deployment status/);
 });
 
 test("each shape draws the rows its page shows", () => {

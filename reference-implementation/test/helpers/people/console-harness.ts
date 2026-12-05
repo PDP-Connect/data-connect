@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Runs the console's real server modules (`owner-token.ts`,
- * `operator-bootstrap.ts`) outside Next.js, as one browser request at a time.
+ * Runs console server modules outside Next.js, as one browser request at a time.
  *
  * Only the framework boundary is replaced: `next/headers` reads the cookie of
  * the request being simulated, `next/navigation`'s `redirect` throws, and
@@ -44,6 +43,7 @@ const SHIM_SOURCES: Record<string, string> = {
   `,
 	"next/navigation": `
     export function redirect(to) { const e = new Error("NEXT_REDIRECT:" + to); e.digest = "NEXT_REDIRECT"; throw e; }
+    export function unstable_rethrow(error) { if (error?.digest === "NEXT_REDIRECT") throw error; }
   `,
 	react: `export function cache(fn) { return fn; }`,
 	"server-only": "",
@@ -84,6 +84,8 @@ const CONSOLE_LIB = new URL(
 export interface ConsoleHarness {
 	/** Run `fn` as one browser request that carries `person`'s session cookie. */
 	asRequest<T>(person: PersonId, fn: () => Promise<T>): Promise<T>;
+	/** Run `fn` as one browser request that carries this session cookie (`name=value`), for a session the test signed in itself. */
+	asSession<T>(cookie: string, fn: () => Promise<T>): Promise<T>;
 	bootstrap: OperatorBootstrapModule;
 	ownerToken: OwnerTokenModule;
 	exportRecoveryKitAction: (password: string) => Promise<{ ok: boolean; code?: string; message?: string }>;
@@ -108,7 +110,7 @@ export interface OperatorBootstrapModule {
 		subjectId: string,
 	): Promise<BootstrapFlow>;
 	exchangeOwnerBootstrapToken(flowId: string): Promise<BootstrapFlow>;
-	getOwnerBootstrapFlow(flowId: string): BootstrapFlow | null;
+	getOwnerBootstrapFlow(flowId: string): Promise<BootstrapFlow | null>;
 	startOwnerBootstrapFlow(
 		clientId: string,
 		name: string,
@@ -118,6 +120,7 @@ export interface OperatorBootstrapModule {
 export interface OwnerTokenModule {
 	clearOwnerToken(): void;
 	getOwnerToken(force?: boolean): Promise<string>;
+	holdsOwnerTokenForCurrentSession(): Promise<boolean>;
 }
 
 export async function startConsoleHarness(
@@ -137,6 +140,7 @@ export async function startConsoleHarness(
 		exportRecoveryKitAction: action.exportRecoveryKitAction,
 		asRequest: (person, fn) =>
 			scope.run({ cookie: world.people[person].sessionCookie }, fn),
+		asSession: (cookie, fn) => scope.run({ cookie }, fn),
 		bootstrap,
 		ownerToken,
 	};

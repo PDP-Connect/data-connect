@@ -14,7 +14,7 @@ test("extra nav items sit right after Explore, before Apps", () => {
   const explore = html.indexOf('href="/explore"');
   const chat = html.indexOf('href="/chat"');
   assert.ok(explore !== -1 && chat > explore, "Chat follows Explore");
-  assert.ok(chat < html.indexOf('href="/grants"'), "Chat comes before Apps");
+  assert.ok(chat < html.indexOf('href="/apps"'), "Chat comes before Apps");
   assert.match(html, /href="\/chat"[^>]*>(<svg[^>]*><\/svg>)?<span>Chat<\/span>/);
 });
 

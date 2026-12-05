@@ -55,7 +55,7 @@ import type { CredentialStateChange } from "../stores/connector-instance-credent
 import {
   getDefaultConnectorDetailGapStore,
   type createPostgresConnectorDetailGapStore,
-  TERMINAL_REQUEUE_REASON_ALLOWLIST,
+  OWNER_RETRY_REQUEUE_REASONS,
 } from "../stores/connector-detail-gap-store.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 import { assertRemoteControlSupported } from "./_route-contract.ts";
@@ -981,7 +981,7 @@ async function executeRunNow(
   if (audit.retryOlderItems) {
     const store = getDefaultConnectorDetailGapStore() as ReturnType<typeof createPostgresConnectorDetailGapStore>;
     try {
-      for (const reason of TERMINAL_REQUEUE_REASON_ALLOWLIST) {
+      for (const reason of OWNER_RETRY_REQUEUE_REASONS) {
         // biome-ignore lint/performance/noAwaitInLoops: complete each scoped write before starting the next, including on partial failure.
         await store.requeueQuarantinedTerminalGapsForConnectorInstance(
           namespace.connectorId,
@@ -1569,7 +1569,7 @@ export function mountRefConnectionRevoke(app: AppLike, ctx: MountRefConnectorsCo
         // Revoke stops future collection, so the logged-in browser session goes
         // too. A failure is reported, never a failed revoke.
         const profilePurge = ctx.purgeBrowserProfile
-          ? await ctx.purgeBrowserProfile({ connectorInstanceId: connectionId, connectorKey, ownerSubjectId })
+          ? await ctx.purgeBrowserProfile({ connectorInstanceId: connectionId, connectorKey })
           : null;
         await emitConnectionControlAudit(ctx, res, {
           connectionId,
@@ -1651,7 +1651,6 @@ export function mountRefConnectionBrowserProfilePurge(app: AppLike, ctx: MountRe
         const profilePurge = await ctx.purgeBrowserProfile({
           connectorInstanceId: connectionId,
           connectorKey,
-          ownerSubjectId,
         });
         await emitConnectionControlAudit(ctx, res, {
           connectionId,
@@ -1797,7 +1796,7 @@ export function mountRefConnectionDelete(app: AppLike, ctx: MountRefConnectorsCo
         // The data is gone; now remove the logged-in browser session. A failure
         // is reported, never a failed delete.
         const profilePurge = ctx.purgeBrowserProfile
-          ? await ctx.purgeBrowserProfile({ connectorInstanceId: connectionId, connectorKey, ownerSubjectId })
+          ? await ctx.purgeBrowserProfile({ connectorInstanceId: connectionId, connectorKey })
           : null;
         await emitConnectionControlAudit(ctx, res, {
           connectionId,

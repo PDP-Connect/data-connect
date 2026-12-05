@@ -26,10 +26,13 @@
  * first, and its copy never restates the other two — the previous footnote's
  * failure was exactly that it did, contradicting the radio above it.
  *
- * For `single_use` no expiry is resolved rather than shown with a
- * contradictory note: a single-use grant is consumed at first token issuance
- * (`spec-core.md:920`), so a scheduled end date is not the thing bounding it.
- * On the server-drawn page it is the "24 hours" choice of one list.
+ * For `single_use` no expiry is resolved here: the grant gets a fixed 24-hour
+ * end (`HOSTED_SINGLE_USE_TTL_MS`) when it is approved, and a grant that
+ * allows one token issuance is marked consumed when that token row is
+ * inserted. A hosted package inserts its tokens inside the approval itself
+ * (`persistHostedPackageAtomically`), so both the 24 hours and "consumed"
+ * start at approval, not at first read. On the server-drawn page it is the
+ * "24 hours" choice of one list.
  */
 
 import { approvalDurationChoiceLabels } from "@pdpp/display";
@@ -218,8 +221,9 @@ export function resolveGrantExpiry(
   accessMode: string,
   nowMs: number = Date.now()
 ): { error: string } | { expiresAt: string | null } {
-  // A single_use grant is consumed at first token issuance (spec-core.md:920),
-  // so the picker does not offer this control for it and ignores any value.
+  // A single_use grant has a fixed 24-hour end set at approval (auth.ts, where
+  // the grant row is issued), so the picker does not offer this control for it
+  // and ignores any value.
   if (accessMode === "single_use") {
     return { expiresAt: null };
   }

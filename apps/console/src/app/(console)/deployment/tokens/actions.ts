@@ -58,7 +58,7 @@ export async function issueOwnerTokenAction(formData: FormData) {
       // so check it here, while the server still holds it.
       await introspectOwnerBootstrapToken(flow.flowId);
     } catch (err) {
-      setOwnerBootstrapFlowError(flow.flowId, errorMessage(err));
+      await setOwnerBootstrapFlowError(flow.flowId, errorMessage(err));
     }
     target = flowHref(flow.flowId);
   } catch (err) {

@@ -16,6 +16,8 @@ export interface OneSyncModel {
   cause: string | null; rawError: string | null; trigger: string | null;
   total: number | null; kinds: { kind: string; count: number }[] | null;
   missing: { name: string; canRetry: boolean }[];
+  /** One plain-word label (or null) per item DataConnect set aside in this run. */
+  setAside?: (string | null)[];
   assistance: CurrentRunAssistance | null; retryHref: string | null;
   /** False when someone else's connection ran: the page then says "This sync was stopped", not "You stopped this". */
   viewerIsRunOwner?: boolean;

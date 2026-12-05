@@ -1078,6 +1078,19 @@ export const TERMINAL_REQUEUE_REASON_ALLOWLIST: ReadonlySet<string> = new Set([
   "temporary_unavailable",
 ]);
 
+/** The reason stamped on an item set aside after repeated no-progress attempts. */
+export const QUARANTINED_GAP_REASON = "quarantined";
+
+/**
+ * The reasons the owner's "retry older items" action requeues. An operator
+ * requeue (repair script) may still take a quarantined item after a connector
+ * fix; the owner's retry does not, because a quarantined item already made no
+ * progress over repeated tries.
+ */
+export const OWNER_RETRY_REQUEUE_REASONS: readonly string[] = [...TERMINAL_REQUEUE_REASON_ALLOWLIST].filter(
+  (reason) => reason !== QUARANTINED_GAP_REASON
+);
+
 /** Durable-impossibility reasons called out by name in refusal errors, so an operator sees WHY, not just a generic rejection. */
 const TERMINAL_REQUEUE_REASON_IMPOSSIBILITY_NOTE: ReadonlyMap<string, string> = new Map([
   ["too_large", "carries a durable size-vs-cap proof and can never converge on retry"],

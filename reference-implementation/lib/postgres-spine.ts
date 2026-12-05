@@ -9,7 +9,15 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
-import { postgresQuery, postgresQueryWithoutJit, withPostgresTransaction } from "../server/postgres-storage.ts";
+import {
+  isPostgresReadIndexValid,
+  postgresQuery,
+  postgresQueryWithoutJit,
+  REVOKED_GRANT_INDEX_NAME,
+  SERVED_COMBINATION_INDEX_NAME,
+  SERVED_TIME_INDEX_NAME,
+  withPostgresTransaction,
+} from "../server/postgres-storage.ts";
 import {
   isRunHistoryRelevantEventType,
   type RunHistorySpineEvent,
@@ -35,6 +43,40 @@ export const APP_ACCESS_EVENTS_SQL = `SELECT g.grant_id, e.connector_instance_id
   WHERE g.subject_id = $1 AND e.event_type IN ('disclosure.served', 'grant.revoked')
   GROUP BY g.grant_id, e.connector_instance_id`;
 
+/**
+ * The same rows as APP_ACCESS_EVENTS_SQL once the combination index is valid, minus the grants that have served events
+ * but no read in the last 7 days and no revocation: those pairs come from the reading projection, which already
+ * lists every (grant, connection) with a served event (see mergeServedPairs). The 7-day count and the revocations read
+ * their own small partial indexes (SERVED_TIME_INDEX_NAME, REVOKED_GRANT_INDEX_NAME) instead of every served event.
+ */
+export const APP_ACCESS_RECENT_EVENTS_SQL = `SELECT p.grant_id, p.connector_instance_id, NULL::text AS last_read_at,
+  MAX(p.revoked_at) AS revoked_at, COALESCE(SUM(p.reads), 0)::bigint AS reads_last_7_days
+  FROM (
+    SELECT e.grant_id, e.connector_instance_id, NULL::text AS revoked_at, COUNT(*) AS reads
+    FROM spine_events e WHERE e.event_type = 'disclosure.served' AND e.occurred_at >= $2 AND e.occurred_at <= $3
+    GROUP BY e.grant_id, e.connector_instance_id
+    UNION ALL
+    SELECT e.grant_id, e.connector_instance_id, MAX(e.occurred_at), 0
+    FROM spine_events e WHERE e.event_type = 'grant.revoked'
+    GROUP BY e.grant_id, e.connector_instance_id
+  ) p JOIN grants g ON g.grant_id = p.grant_id
+  WHERE g.subject_id = $1
+  GROUP BY p.grant_id, p.connector_instance_id`;
+
+/** Add a row (no reads, no revocation) for each (grant, connection) the projection saw served that `events` lacks. */
+export function mergeServedPairs(events: AppAccessEventRow[], reads: { grant_id: string; connector_instance_id: string | null }[]): AppAccessEventRow[] {
+  const known = new Set(events.map((row) => JSON.stringify([row.grant_id, row.connector_instance_id])));
+  const added: AppAccessEventRow[] = [];
+  for (const read of reads) {
+    const key = JSON.stringify([read.grant_id, read.connector_instance_id]);
+    if (!known.has(key)) {
+      known.add(key);
+      added.push({ connector_instance_id: read.connector_instance_id, grant_id: read.grant_id, last_read_at: null, reads_last_7_days: 0, revoked_at: null });
+    }
+  }
+  return added.length ? [...events, ...added] : events;
+}
+
 export async function postgresListAppAccess(
   subjectId: string,
   now = new Date().toISOString(),
@@ -46,6 +88,8 @@ export async function postgresListAppAccess(
   // itself: the default is chosen by the argument being absent, not by what it equals.
   const query = suppliedQuery ?? postgresQuery;
   const queryEvents = suppliedQuery ? suppliedQuery<AppAccessEventRow> : postgresQueryWithoutJit<AppAccessEventRow>;
+  // With the combination index (and the two small ones) valid, the event counts need not visit every served event.
+  const recentOnly = (await Promise.all([SERVED_COMBINATION_INDEX_NAME, SERVED_TIME_INDEX_NAME, REVOKED_GRANT_INDEX_NAME].map(isPostgresReadIndexValid))).every(Boolean);
   const [grants, events, members, instances, connections, reading] = await Promise.all([
     query<AppAccessGrantRow>(
       `SELECT g.grant_id, g.client_id, g.status, g.issued_at, g.expires_at,
@@ -53,7 +97,7 @@ export async function postgresListAppAccess(
       FROM grants g LEFT JOIN oauth_clients c ON c.client_id = g.client_id WHERE g.subject_id = $1`,
       [subjectId]
     ),
-    queryEvents(APP_ACCESS_EVENTS_SQL, [subjectId, since, now]),
+    queryEvents(recentOnly ? APP_ACCESS_RECENT_EVENTS_SQL : APP_ACCESS_EVENTS_SQL, [subjectId, since, now]),
     query<AppAccessMemberRow>(
       `SELECT m.grant_id, m.package_id, p.package_json, p.created_at FROM grant_package_members m
       JOIN grants g ON g.grant_id = m.grant_id
@@ -79,7 +123,7 @@ export async function postgresListAppAccess(
   ]);
   return projectAppAccess(
     grants.rows,
-    attachGrantLastReads(events.rows, reading.grants),
+    attachGrantLastReads(recentOnly ? mergeServedPairs(events.rows, reading.grants) : events.rows, reading.grants),
     members.rows,
     instances.rows,
     now,

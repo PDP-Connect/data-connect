@@ -65,14 +65,17 @@ import {
   parseCookieHeader,
   type OwnerSessionController,
   type OwnerSessionPayload,
+  type OwnerSessionIssueMetadata,
   type OwnerSessionRecord,
   type OwnerSessionStore,
   type OwnerSessionSameSite,
 } from "./owner-session.ts";
 import { OWNER_SESSION_ABSOLUTE_MAX_SECONDS } from "./owner-session-constants.ts";
+import { attachOwnerProviderRoutes } from "./owner-provider-routes.ts";
+import { readOidcConfig } from "./stores/people-oidc-store.ts";
 import { attachPeopleRoutes, type PeopleRouteApp } from "./owner-people-routes.ts";
 import { ownerCredentialRevealPeopleAllowed } from "./routes/owner-credential-reveal.ts";
-import type { ReadAuthority } from "./read-authority.ts";
+import { openInstanceSession, type ReadAuthority } from "./read-authority.ts";
 import { isBlockedOwnerPassword, OWNER_PASSWORD_TOO_COMMON_MESSAGE } from "./owner-password-blocklist.ts";
 import {
   createOwnerPasswordVerifier,
@@ -83,7 +86,8 @@ import {
 import type { OwnerPasswordVerifierStore } from "./stores/owner-password-verifier-store.ts";
 import type { OwnerPasswordCheckResult } from "./owner-password-check.ts";
 import { createPeopleStore, type PeopleStore, type PersonRecord } from "./stores/people-store.ts";
-import { getOwnerSessionStore } from "./stores/owner-session-store.ts";
+import { OWNER_BEARER_CACHE_ID_HEADER } from "./owner-session-constants.ts";
+import { getOwnerSessionStore, isCurrentConsoleBearer } from "./stores/owner-session-store.ts";
 
 const DEFAULT_RETURN_TO = "/owner/login";
 
@@ -102,6 +106,7 @@ type AuthRequestHeaders = {
   readonly "x-forwarded-proto"?: string;
   readonly "user-agent"?: string;
   readonly "x-pdpp-owner-session-label"?: string;
+  readonly [OWNER_BEARER_CACHE_ID_HEADER]?: string;
 };
 
 interface AuthRequest {
@@ -138,6 +143,7 @@ type AuthAppLike = PeopleRouteApp<AuthRequest, AuthResponse>;
 interface LoginPageOptions {
   /** True once several people share the install: the page then asks for a sign-in name too. */
   askSignInName?: boolean;
+  providerSignInLabel?: string;
   credentialSource: OwnerCredentialSource;
   csrfToken: string;
   error: string | null;
@@ -170,6 +176,7 @@ export type OwnerCredentialSource = "app" | "env" | "desktop" | "disabled";
 export interface OwnerAuthPlaceholderOptions {
   hasOtherPersonPassword?: boolean;
   onPersonAccessChanged?: (subjectId: string, action: import("./stores/people-store.ts").PersonAccessAction) => void;
+  onPersonAdminAccessLost?: (subjectId: string) => Promise<void>;
   /**
    * When owner auth is DISABLED (no password), this controls whether
    * `requireOwnerSession` falls through to the open local-dev behavior
@@ -216,6 +223,8 @@ export interface OwnerAuthPlaceholderOptions {
    * supplies it.
    */
   resolvePublicOrigin?: (req: AuthRequest) => string;
+  hasActiveHouseholdProvider?: boolean;
+  householdProviderOrigin?: { configured: string; request: (req: AuthRequest) => string };
   /** Whether an outside address was configured for invitation links. */
   hasOutsideAddress?: boolean;
   /**
@@ -251,6 +260,7 @@ export interface OwnerAuthPlaceholder {
    */
   readOwnerSession: (req: AuthRequest) => Promise<OwnerSessionPayload | null>;
   verifyCurrentPassword: (req: AuthRequest, person: PersonRecord, password: string) => Promise<OwnerPasswordCheckResult>;
+  readOwnerSessionIdHash: (req: AuthRequest) => Promise<string | null>;
   readOwnerAuthorizationFence: (
     req: AuthRequest
   ) => Promise<{ credentialRevision?: string | null; sessionIdHash?: string } | null>;
@@ -304,11 +314,14 @@ function renderLoginPage({
   signInName = "",
   themeChoice,
   credentialSource,
+  providerSignInLabel,
 }: LoginPageOptions): string {
   const safeReturnTo = typeof returnTo === "string" ? returnTo : "";
   const errorBlock = error
     ? `<div class="hosted-ui-error" role="alert">${hostedEscape(loginErrorCopy(error))}</div>`
     : "";
+  const providerFailure =
+    error === "provider_invite_required" || error === "provider_person_unavailable" || error === "provider_login_incomplete";
   const form = `<form class="hosted-ui-surface" method="POST" action="/owner/login" data-surface="human" aria-label="Sign in to DataConnect">
   ${renderCsrfHiddenField(csrfToken)}
   <input type="hidden" name="return_to" value="${hostedEscape(safeReturnTo)}" />
@@ -323,7 +336,7 @@ function renderLoginPage({
   <div class="hosted-ui-field">
     <label for="hosted-ui-password">Password</label>
     <input id="hosted-ui-password" type="password" name="password" ${askSignInName ? "" : "autofocus "}autocomplete="current-password" required />
-    ${errorBlock}
+    ${providerFailure ? "" : errorBlock}
     <p class="hosted-ui-muted">${credentialSource === "desktop"
       ? "Forgot it, or never set one? Open DataConnect on this computer, then Settings, then Password and sign-in."
       : "Forgot it? Ask whoever installed DataConnect to set a new one."}</p>
@@ -336,9 +349,16 @@ function renderLoginPage({
 
   const body = [
     renderPageIntro({
-      lede: "Use your password to continue.",
+      lede: providerSignInLabel ? "" : "Use your password to continue.",
       title: "Sign in to DataConnect",
     }),
+    providerFailure ? errorBlock : "",
+    providerSignInLabel ? `<form class="hosted-ui-surface" method="POST" action="/owner/provider/login">
+      ${renderCsrfHiddenField(csrfToken)}
+      <input type="hidden" name="return_to" value="${hostedEscape(safeReturnTo)}" />
+      <button type="submit" class="hosted-ui-button" data-variant="primary">Continue with ${hostedEscape(providerSignInLabel)}</button>
+      <button type="submit" class="hosted-ui-button" data-variant="secondary" name="choose_account" value="1">Not you?</button>
+    </form>` : "",
     form,
   ].join("\n");
 
@@ -356,6 +376,12 @@ function loginErrorCopy(error: string): string {
     return error;
   }
   switch (error) {
+    case "provider_invite_required":
+      return "You don’t have a DataConnect here yet. Ask whoever manages this server for an invite.";
+    case "provider_person_unavailable":
+      return "This sign-in isn’t available. Try a different sign-in, or use your password.";
+    case "provider_login_incomplete":
+      return "The sign-in service didn’t finish. Try again, or use your password.";
     case "Incorrect password.":
       return "That password did not work.";
     case "Session expired or form replay detected. Please try again.":
@@ -543,9 +569,11 @@ function readReturnToFromBodyOrQuery(req: AuthRequest): string {
   return readReturnToFromQuery(req);
 }
 
+type SignInProof = Pick<OwnerSessionIssueMetadata, "credentialRevision" | "providerProof">;
+
 interface SessionHelpers {
   clearSession: (res: AuthResponse, req: AuthRequest) => void;
-  issueSession: (res: AuthResponse, req: AuthRequest, subjectId: string, credentialRevision?: string) => Promise<boolean>;
+  issueSession: (res: AuthResponse, req: AuthRequest, subjectId: string, proof?: SignInProof) => Promise<boolean>;
   issueToken: (
     req: AuthRequest,
     label: string,
@@ -590,7 +618,7 @@ function buildSessionHelpers(controller: OwnerSessionController): SessionHelpers
       res: AuthResponse,
       req: AuthRequest,
       subjectId: string,
-      credentialRevision?: string
+      proof?: SignInProof
     ): Promise<boolean> {
       const requestedLabel = req.headers["x-pdpp-owner-session-label"]?.trim();
       const desktopSession = requestedLabel?.toLowerCase() === "this computer";
@@ -599,7 +627,7 @@ function buildSessionHelpers(controller: OwnerSessionController): SessionHelpers
       const cookieHeader = await controller.issueSessionCookieHeader(
         { secure: isSecureRequest(req) },
         {
-          ...(credentialRevision === undefined ? {} : { credentialRevision }),
+          ...proof,
           subjectId,
           deviceKey: desktopSession ? "desktop-shell" : null,
           ipAddress,
@@ -664,6 +692,7 @@ interface OwnerAuthRouteContext {
   readonly enabled: boolean;
   readonly ensureCsrfToken: (req: AuthRequest, res: AuthResponse) => string;
   readonly loginRateLimiter: OwnerLoginRateLimiter;
+  readonly providerSignInLabel: (req: AuthRequest) => Promise<string | undefined>;
   readonly notifySessionLogout: (req: AuthRequest) => void;
   readonly passwordMatches: (person: PersonRecord, submitted: string) => Promise<OwnerPasswordMatch>;
   /** Burns the same time as a real check, so a wrong sign-in name answers like a wrong password. */
@@ -790,7 +819,13 @@ function replyLoginRateLimited(
   res: AuthResponse,
   providerName: string,
   retryAfterSeconds: number,
-  loginForm?: { csrfToken: string; returnTo: string; themeChoice?: string; credentialSource: OwnerCredentialSource }
+  loginForm?: {
+    csrfToken: string;
+    returnTo: string;
+    themeChoice?: string;
+    credentialSource: OwnerCredentialSource;
+    providerSignInLabel: string | undefined;
+  }
 ): void {
   res.setHeader("Retry-After", String(retryAfterSeconds));
   if (wantsHtml(req)) {
@@ -803,7 +838,8 @@ function replyLoginRateLimited(
         429,
         `Too many attempts. Try again in about ${retryAfterSeconds} seconds.`,
         loginForm.themeChoice,
-        loginForm.credentialSource
+        loginForm.credentialSource,
+        { providerSignInLabel: loginForm.providerSignInLabel }
       );
       return;
     }
@@ -896,12 +932,13 @@ function sendOwnerLoginPage(
   error: string | null,
   themeChoice?: string,
   credentialSource: OwnerCredentialSource = "env",
-  askSignIn?: { readonly signInName: string }
+  options?: { readonly signInName?: string; readonly providerSignInLabel?: string | undefined }
 ): void {
   res.setHeader("Content-Type", "text/html; charset=utf-8");
   res.status(status).send(
     renderLoginPage({
-      ...(askSignIn ? { askSignInName: true, signInName: askSignIn.signInName } : {}),
+      ...(options?.signInName === undefined ? {} : { askSignInName: true, signInName: options.signInName }),
+      ...(options?.providerSignInLabel === undefined ? {} : { providerSignInLabel: options.providerSignInLabel }),
       credentialSource,
       csrfToken,
       error,
@@ -930,8 +967,10 @@ async function handleOwnerLoginGet(req: AuthRequest, res: AuthResponse, context:
   const currentSession = await context.session.readSession(req);
   if (!currentSession) {
     const csrfToken = context.ensureCsrfToken(req, res);
+    const providerSignInLabel = await context.providerSignInLabel(req);
     res.status(200).send(
       renderLoginPage({
+        ...(providerSignInLabel === undefined ? {} : { providerSignInLabel }),
         askSignInName: await context.signInNameRequired(),
         credentialSource: context.credentialSource(),
         csrfToken,
@@ -1012,6 +1051,7 @@ async function handleOwnerLoginPost(
       ? {
           csrfToken: context.ensureCsrfToken(req, res),
           credentialSource: context.credentialSource(),
+          providerSignInLabel: await context.providerSignInLabel(req),
           returnTo,
           themeChoice: readHostedThemeChoiceFromCookieHeader(req.headers.cookie),
         }
@@ -1036,12 +1076,15 @@ async function handleOwnerLoginPost(
       askSignInName ? "Incorrect sign-in name or password." : "Incorrect password.",
       readHostedThemeChoiceFromCookieHeader(req.headers.cookie),
       context.credentialSource(),
-      askSignInName ? { signInName } : undefined
+      {
+        ...(askSignInName ? { signInName } : {}),
+        providerSignInLabel: wantsHtml(req) ? await context.providerSignInLabel(req) : undefined,
+      }
     );
     return;
   }
   context.loginRateLimiter.recordSuccess(req, throttleName);
-  if (!(await finishOwnerSignIn(req, res, context, person, passwordMatch.credentialRevision))) {
+  if (!(await finishOwnerSignIn(req, res, context, person, passwordMatch.credentialRevision === undefined ? {} : { credentialRevision: passwordMatch.credentialRevision }))) {
     const csrfToken = context.ensureCsrfToken(req, res);
     sendOwnerLoginPage(
       res,
@@ -1052,7 +1095,10 @@ async function handleOwnerLoginPost(
       "The password changed during sign-in. Try again with the current password.",
       readHostedThemeChoiceFromCookieHeader(req.headers.cookie),
       context.credentialSource(),
-      askSignInName ? { signInName } : undefined
+      {
+        ...(askSignInName ? { signInName } : {}),
+        providerSignInLabel: wantsHtml(req) ? await context.providerSignInLabel(req) : undefined,
+      }
     );
     return;
   }
@@ -1064,9 +1110,9 @@ async function finishOwnerSignIn(
   res: AuthResponse,
   context: OwnerAuthRouteContext,
   person: PersonRecord,
-  credentialRevision?: string
+  proof?: SignInProof
 ): Promise<boolean> {
-  if (!(await context.session.issueSession(res, req, person.subjectId, credentialRevision))) return false;
+  if (!(await context.session.issueSession(res, req, person.subjectId, proof))) return false;
   await context.people.touchSignedIn(person.personId);
   // A token captured from a pre-login response cannot be reused after sign-in.
   context.rotateCsrfCookie(req, res);
@@ -1113,6 +1159,10 @@ function denyOwnerAccess(req: AuthRequest, res: AuthResponse): void {
         type: "authentication_error",
       },
     });
+}
+
+function accountPreferencesScope(person: PersonRecord): string {
+  return crypto.createHash("sha256").update("DataConnect Explore preferences v1\0").update(person.personId).digest("base64url");
 }
 
 async function requireSignedInSession(
@@ -1361,27 +1411,31 @@ export function createOwnerAuthPlaceholder({
   allowUnauthenticatedWhenDisabled = true,
   csrfSecret: csrfSecretOverride = null,
   loginRateLimit = {},
+  householdProviderOrigin,
   resolvePublicOrigin,
   hasOutsideAddress = false,
   hasOtherPersonPassword = false,
+  hasActiveHouseholdProvider = false,
   instanceIdentity,
   sessionStore,
   passwordVerifierStore,
   peopleStore,
   onPersonAccessChanged,
+  onPersonAdminAccessLost,
 }: OwnerAuthPlaceholderOptions = {}): OwnerAuthPlaceholder {
   // `exactOptionalPropertyTypes` won't accept `undefined` in these fields,
   // so we fall back to the declared `null` sentinel the controller already
   // understands as "not provided."
   let activePasswordVerifier = passwordVerifier ?? null;
   let credentialSource = initialCredentialSource(password, passwordManagedByDesktop, activePasswordVerifier);
-  const hasPasswordCredential =
+  const needsSessionGate =
     (typeof password === "string" && password.length > 0) ||
     passwordVerifier != null ||
     hasOtherPersonPassword ||
+    hasActiveHouseholdProvider ||
     !allowUnauthenticatedWhenDisabled;
   const sessionController = createOwnerSessionController({
-    enabled: hasPasswordCredential,
+    enabled: needsSessionGate,
     forceSecureCookies,
     password: password ?? null,
     sessionStore: sessionStore ?? getOwnerSessionStore(),
@@ -1610,6 +1664,15 @@ export function createOwnerAuthPlaceholder({
     };
   }
 
+  async function verifyCurrentPassword(req: AuthRequest, person: PersonRecord, submitted: string): Promise<OwnerPasswordCheckResult> {
+    if (!submitted) return { status: "invalid" };
+    const retryAfterSeconds = loginRateLimiter.check(req, person.signInName ?? undefined);
+    if (retryAfterSeconds !== null) return { retryAfterSeconds, status: "rate_limited" };
+    const result = await passwordMatches(person, submitted);
+    if (result.matched) loginRateLimiter.recordSuccess(req, person.signInName ?? undefined);
+    return { status: result.matched ? "ok" : "invalid" };
+  }
+
   function credentialSourceFor(person: PersonRecord): OwnerCredentialSource {
     if (person.subjectId === resolvedSubjectId) return credentialSource;
     return person.hasVerifier ? "app" : "disabled";
@@ -1654,6 +1717,8 @@ export function createOwnerAuthPlaceholder({
       notifySessionLogout,
       passwordMatches,
       providerName,
+      providerSignInLabel: async (req) => householdProviderOrigin && householdProviderOrigin.request(req) === householdProviderOrigin.configured
+        ? (await readOidcConfig("active"))?.label : undefined,
       resolvedSubjectId,
       rotateCsrfCookie,
       session,
@@ -1662,7 +1727,8 @@ export function createOwnerAuthPlaceholder({
       !allowUnauthenticatedWhenDisabled &&
       !(typeof password === "string" && password) &&
       !activePasswordVerifier &&
-      !hasOtherPersonPassword;
+      !hasOtherPersonPassword &&
+      !hasActiveHouseholdProvider;
     app.get("/owner/login", async (req, res) => {
       if (needsSetup()) {
         res.redirect("/setup");
@@ -1810,13 +1876,47 @@ export function createOwnerAuthPlaceholder({
     // route: 204 when `requireOwnerSession` admits the request (a valid
     // session, or the open local-dev posture), otherwise its 401/redirect.
     app.get("/owner/session", async (req, res) => {
-      await requireOwnerSession(req, res, () => {
-        res.status(204).end();
-      });
+      res.setHeader("Cache-Control", "no-store");
+      let admitted = false;
+      let current: OwnerSessionRecord | undefined;
+      await requireOwnerSession(req, res, () => { admitted = true; }, record => { current = record; });
+      if (!admitted) return;
+      const candidate = req.headers[OWNER_BEARER_CACHE_ID_HEADER];
+      if (typeof candidate === "string" && /^tok_[A-Za-z0-9_-]{43}$/u.test(candidate)) {
+        const candidateSubject = enabled
+          ? current?.sub ?? null
+          : (await openInstanceSession(people, () => {}))?.sub ?? null;
+        if (candidateSubject && await isCurrentConsoleBearer(candidateSubject, current?.idHash ?? null, candidate)) {
+          res.setHeader(OWNER_BEARER_CACHE_ID_HEADER, candidate);
+        }
+      }
+      res.status(204).end();
     });
 
     app.get("/owner/sessions", async (req, res) => {
+      // The shell reads account details and Explore's preference scope without the session inventory.
+      const accountView = req.query?.view === "account";
+      if (accountView) res.setHeader("Cache-Control", "private, no-store");
       if (!context.enabled) {
+        if (accountView) {
+          let admitted = false;
+          await requireOwnerSession(req, res, () => {
+            admitted = true;
+          });
+          if (!admitted) return;
+          const candidates = await people.list();
+          const current = await openInstanceSession({ list: () => Promise.resolve(candidates) }, () => {});
+          const person = candidates.find((candidate) => candidate.subjectId === current?.sub);
+          if (person) {
+            res.status(200).json({
+              object: "owner_account",
+              name: null,
+              csrfToken: null,
+              preferencesScope: accountPreferencesScope(person),
+            });
+            return;
+          }
+        }
         res.status(404).json({
           error: {
             code: "owner_sessions_disabled",
@@ -1824,9 +1924,23 @@ export function createOwnerAuthPlaceholder({
           },
         });
         return;
-  }
+      }
       const current = await requireSignedInSession(req, res, context);
       if (!current) return;
+      if (accountView) {
+        const person = await people.findBySubject(current.sub);
+        if (!person || person.removedAt !== null || person.pausedAt !== null) {
+          denyOwnerAccess(req, res);
+          return;
+        }
+        res.status(200).json({
+          object: "owner_account",
+          name: person.name,
+          csrfToken: ensureCsrfToken(req, res),
+          preferencesScope: accountPreferencesScope(person),
+        });
+        return;
+      }
       const [sessions, bearers, person] = await Promise.all([
         context.session.listSessions(req, current.sub),
         context.session.listOwnerBearers(current.sub),
@@ -1907,6 +2021,7 @@ export function createOwnerAuthPlaceholder({
       loginRateLimiter,
       passwordMatches,
       ...(onPersonAccessChanged ? { onPersonAccessChanged } : {}),
+      ...(onPersonAdminAccessLost ? { onPersonAdminAccessLost } : {}),
       people,
       providerName,
       readSession: session.readSession,
@@ -1914,6 +2029,38 @@ export function createOwnerAuthPlaceholder({
       resolvePublicOrigin,
       signInNameRequired,
     });
+
+    if (enabled) {
+      attachOwnerProviderRoutes(app, {
+        origin: householdProviderOrigin?.configured ?? null,
+        requestOrigin: (req) => householdProviderOrigin?.request(req),
+        people,
+        readSession: session.readSessionRecord,
+        csrfAuthorized: (req, res) => isCsrfAuthorized(req, res, context),
+        ensureCsrfToken,
+        finishSignIn: (req, res, person, providerProof) => finishOwnerSignIn(req, res, context, person, providerProof ? { providerProof } : undefined),
+        verifyCurrentPassword,
+        appendCookie: appendSetCookie,
+        returnTo: sanitizeReturnTo,
+        async renderLoginFailure(req, res, { error, returnTo, status }) {
+          sendOwnerLoginPage(
+            res,
+            context.providerName,
+            context.ensureCsrfToken(req, res),
+            returnTo,
+            status,
+            error,
+            readHostedThemeChoiceFromCookieHeader(req.headers.cookie),
+            context.credentialSource(),
+            {
+              ...(await context.signInNameRequired() ? { signInName: "" } : {}),
+              providerSignInLabel: await context.providerSignInLabel(req),
+            }
+          );
+        },
+        passwordBackedInstallOwner: () => credentialSource === "disabled" ? null : resolvedSubjectId,
+      });
+    }
 
     if (resolvePublicOrigin && instanceIdentity) {
       app.post("/owner/desktop-pairings/identity", (req, res) => {
@@ -1928,7 +2075,12 @@ export function createOwnerAuthPlaceholder({
     }
   }
 
-  async function requireOwnerSession(req: AuthRequest, res: AuthResponse, next: AuthNextFunction): Promise<void> {
+  async function requireOwnerSession(
+    req: AuthRequest,
+    res: AuthResponse,
+    next: AuthNextFunction,
+    onSession: ((record: OwnerSessionRecord) => void) | undefined = undefined,
+  ): Promise<void> {
     if (!enabled) {
       // Owner auth is disabled (no PDPP_OWNER_PASSWORD). Whether that means
       // "open" depends on the deployment posture the host computed:
@@ -1941,9 +2093,10 @@ export function createOwnerAuthPlaceholder({
       return;
     }
 
-    const current = await session.readSession(req);
+    const current = await session.readSessionRecord(req);
     if (current) {
-      req.ownerSession = current;
+      req.ownerSession = { sub: current.sub, iat: current.iat, exp: current.exp };
+      onSession?.(current);
       next();
       return;
     }
@@ -1963,14 +2116,8 @@ export function createOwnerAuthPlaceholder({
     ensureCsrfToken,
     onSessionLogout,
     readOwnerSession: async (req) => await session.readSession(req),
-    verifyCurrentPassword: async (req, person, submitted) => {
-      if (!submitted) return { status: "invalid" };
-      const retryAfterSeconds = loginRateLimiter.check(req, person.signInName ?? undefined);
-      if (retryAfterSeconds !== null) return { retryAfterSeconds, status: "rate_limited" };
-      const result = await passwordMatches(person, submitted);
-      if (result.matched) loginRateLimiter.recordSuccess(req, person.signInName ?? undefined);
-      return { status: result.matched ? "ok" : "invalid" };
-    },
+    verifyCurrentPassword,
+    readOwnerSessionIdHash: async (req) => (await session.readSessionRecord(req))?.idHash ?? null,
     readOwnerAuthorizationFence: async (req) => {
       const record = await session.readSessionRecord(req);
       if (!record) return null;

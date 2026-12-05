@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { technicalPasswordState } from "./technical/technical-words.ts";
 import type { Metadata } from "next"
 import { LegacyDeveloperModeLink } from "./legacy-developer-mode-link.tsx"
 import { ListPage } from "../components/page-kinds.tsx"
@@ -46,7 +47,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
   const ownerPasswordSource = ownerPasswordState.source
 
   const signedIn = ownerSessions.enabled ? `${ownerSessions.sessions.length} signed in` : null
-  const signInWords = [ownerPasswordSource ? (ownerPasswordSet ? "Password set" : "No password yet") : null, signedIn].filter(Boolean).join(" · ") || undefined
+  const signInWords = [ownerPasswordSource ? (technicalPasswordState(ownerPasswordSet)) : null, signedIn].filter(Boolean).join(" · ") || undefined
 
   const summary = practice ? { tokens: 2, collectors: 4, webhooks: 0, updates: 0, publicAddress: practice.publicAddress } : await loadSettingsSummary()
 
@@ -64,9 +65,14 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
           <Row external href="https://github.com/PDP-Connect/data-connect/releases" name={`DataConnect ${identity.version}`} second="See the latest version" />
           {ownerSessions.isAdmin ? <Row href="/settings/packages" name="Data source updates" second={summary.updates === null ? "Could not check" : summary.updates ? `${summary.updates} available` : "All up to date"} /> : null}
         </RowGroup>
+        {ownerSessions.isAdmin ? (
+          <RowGroup label="Server">
+            <Row href="/settings/how-people-sign-in" name="How people sign in" second="Set up a sign-in service for invited people" />
+          </RowGroup>
+        ) : null}
         <RowGroup label="More">
           <Row href="/settings/developers" name="For developers" second={developersSecond(ownerSessions.isAdmin)} />
-          {ownerSessions.isAdmin ? <Row href="/owner/people" name="People" second="Who can sign in to this server" /> : null}
+          {ownerSessions.isAdmin ? <Row href="/settings/people" name="People" second="Who can sign in to this server" /> : null}
         </RowGroup>
         {managedDesktopHost && hasLocalRevealProof && ownerSessions.isAdmin ? (
           <RowGroup label="This computer" note="Control how DataConnect starts on the computer that runs it.">

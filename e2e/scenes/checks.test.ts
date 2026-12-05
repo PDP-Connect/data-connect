@@ -10,11 +10,13 @@
 import assert from "node:assert/strict"
 import { after, before, test } from "node:test"
 import { type Browser, chromium } from "playwright"
+import { approvalBarPinned, approvalDurationWords } from "../../reference-implementation/vendor/display/src/identity/approval-words.ts"
+import { decisionVisibleProblems } from "./approval-decision-visible.ts"
 import { approvalOrderProblems } from "./approval-order.ts"
 import { outlineCheck, pageChecks, textChecks, unexpectedConsoleErrors } from "./checks.ts"
 import { missingBackgroundReachability } from "./scene-types.ts"
 import type { Seeded } from "./seed.ts"
-import { capturePageFailure, fillPath, findChromium, ownerChecks } from "./shoot.ts"
+import { capturePageFailure, fillPath, findChromium, ownerChecks, showApprovalStart } from "./shoot.ts"
 
 let browser: Browser
 before(async () => {
@@ -58,6 +60,298 @@ test("approval order finds the keep sentence with the real app name in the middl
   } finally {
     await page.close()
   }
+})
+
+test("approval order measures the whole pinned region against 132px", async () => {
+  const page = await browser.newPage({ viewport: { height: 600, width: 390 } })
+  const html = (below: number) => `
+    <style>body{margin:0}.rr-g-page{display:grid;grid-template-rows:minmax(0,1fr) auto;height:600px}.rr-g-page__scroll{overflow-y:auto}</style>
+    <div class="rr-g-page">
+      <div class="rr-g-page__scroll">
+        <div data-account-head>Steam</div>
+        <h2>For how long</h2>
+        <p>Removing access stops new reads. Notebook Assistant may keep what it has already read.</p>
+      </div>
+      <div class="rr-g-page__submit" data-sticky="" style="padding:12px 0"><p style="margin:0;height:20px">1 data source</p><button>Allow</button><button>Don't allow</button><a href="#" style="display:block;height:${below}px">Technical details</a></div>
+    </div>`
+  try {
+    await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
+    const expected = { mode: "pinned-review", sources: 1 } as const
+    await page.setContent(html(20))
+    await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
+    assert.ok(!(await approvalOrderProblems(page, expected)).some(problem => problem.includes("pinned region")))
+    await page.setContent(html(80))
+    await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
+    assert.ok((await approvalOrderProblems(page, expected)).some(problem => /pinned region to 132px; it is \d+px/.test(problem)))
+  } finally {
+    await page.close()
+  }
+})
+
+test("approval order measures a pin that does not use the grammar's class", async () => {
+  const page = await browser.newPage({ viewport: { height: 600, width: 390 } })
+  const html = (height: number) => `
+    <style>body{margin:0}</style>
+    <div data-account-head>Steam</div>
+    <h2>For how long</h2>
+    <p>Removing access stops new reads. Notebook Assistant may keep what it has already read.</p>
+    <div id="pin" style="position:fixed;left:0;right:0;bottom:0;height:${height}px;background:#fff"><p style="margin:0">1 data source</p><button>Allow</button><button>Don't allow</button></div>`
+  try {
+    const expected = { mode: "pinned-review", sources: 1 } as const
+    await page.setContent(html(100))
+    await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
+    assert.deepEqual((await approvalOrderProblems(page, expected)).filter(problem => /pinned/i.test(problem)), [])
+    await page.setContent(html(300))
+    await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
+    assert.ok((await approvalOrderProblems(page, expected)).some(problem => /pinned region to 132px; it is 300px/.test(problem)))
+    // Allow outside the pin it shares with nothing: not pinned at all.
+    await page.setContent(html(100).replace("<button>Allow</button>", "").replace("</div>", "</div><button>Allow</button>"))
+    await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
+    assert.ok((await approvalOrderProblems(page, expected)).some(problem => /Keep both picker decision buttons pinned/.test(problem)))
+  } finally {
+    await page.close()
+  }
+})
+
+test("approval order does not subtract ordinary container padding from the pinned region", async () => {
+  const page = await browser.newPage({ viewport: { height: 600, width: 390 } })
+  try {
+    await page.setContent(`
+      <style>body{margin:0}.wrapper{padding-bottom:60px}#pin{position:fixed;left:0;right:0;bottom:0;height:140px;background:#fff}</style>
+      <div class="wrapper">
+        <div data-account-head>Steam</div>
+        <h2>For how long</h2>
+        <p>Removing access stops new reads. Notebook Assistant may keep what it has already read.</p>
+      </div>
+      <div id="pin"><p>1 data source</p><button>Allow</button><button>Don't allow</button></div>`)
+    await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
+    const expected = { mode: "pinned-review", sources: 1 } as const
+    assert.ok((await approvalOrderProblems(page, expected)).some(problem => /pinned region to 132px; it is 140px/.test(problem)))
+  } finally {
+    await page.close()
+  }
+})
+
+type BarOptions = {
+  /** `third` pins the bar while it is at most a third of the window and lets it flow after that; `always` and `never` do one or the other. */
+  rule?: "third" | "always" | "never" | "oversize-narrow"
+  summary?: string
+  bodyDuration?: string | null
+  summaryStyle?: string
+  barStyle?: string
+  cover?: boolean
+  allowDisabled?: boolean
+  noSummary?: boolean
+  /** Where an error sits: in the page's state line, or inside the bar. */
+  alert?: "page" | "body" | "bar"
+  /** Style on the box that holds the scroller and bar, to cut a flow bar off. */
+  wrapStyle?: string
+}
+
+/** The console's review: a scroller over a decision bar holding a summary line and both buttons, with the pin rule. */
+const decisionPage = (options: BarOptions = {}) => {
+  const duration = options.bodyDuration === undefined ? "Until you remove it." : options.bodyDuration
+  const alertText = "This request could not be completed. Go back to Scene Assistant and try again, then check your connection."
+  return `
+  <style>
+    body{margin:0;font:16px/1.4 sans-serif}
+    .wrap{padding-bottom:env(safe-area-inset-bottom)}
+    .rr-g-page{padding:0 16px}
+    .rr-g-page:has([data-sticky]){display:grid;grid-template-rows:minmax(0,1fr) auto;height:100dvh}
+    .rr-g-page:has([data-sticky]) .rr-g-page__scroll{overflow-y:auto}
+    .rr-g-page__submit{position:relative;padding:12px 0;border-top:1px solid transparent;background:#fff}
+    .rr-g-page__submit[data-sticky]{border-top-color:#ccc}
+    .rr-g-page__submit p{margin:0 0 8px}
+    .buttons{display:flex;gap:8px;flex-wrap:wrap}
+    button{min-height:44px}
+    ${options.rule === "oversize-narrow" ? "@media(width:320px){.rr-g-page__submit{min-height:210px}}" : ""}
+  </style>
+  <div class="wrap" style="${options.wrapStyle ?? ""}"><div class="rr-g-page">
+    <div class="rr-g-page__scroll">
+      <header><h1>Scene Assistant wants to read Steam</h1>${options.alert === "page" ? `<div class="rr-g-page__state"><p role="alert">${alertText}</p></div>` : ""}</header>
+      ${options.alert === "body" ? `<p role="alert" style="height:8px;overflow:hidden">${alertText}</p>` : ""}
+      <section><h2>For how long</h2>${duration === null ? "" : `<p>${duration}</p>`}</section>
+      ${Array.from({ length: 60 }, (_, i) => `<div style="height:60px">Source row ${i}</div>`).join("")}
+    </div>
+    <div class="rr-g-page__submit" data-bar="pinned" data-sticky="">
+      ${options.alert === "bar" ? `<p role="alert">${alertText}</p>` : ""}
+      ${options.noSummary ? "" : `<p style="${options.summaryStyle ?? ""}">${options.summary ?? "34 data sources \u00b7 until you remove it"}</p>`}
+      ${options.cover ? '<div style="position:absolute;top:12px;left:0;right:0;height:24px;background:#fff"></div>' : ""}
+      <div class="buttons"><button${options.allowDisabled ? " disabled" : ""}>Allow</button><button>Don't allow</button></div>
+    </div>
+  </div></div>
+  <script>
+    const rule = ${JSON.stringify(options.rule ?? "third")}
+    const approvalBarPinned = ${approvalBarPinned.toString()}
+    const bar = document.querySelector(".rr-g-page__submit")
+    const apply = () => {
+      const region = bar.getBoundingClientRect().height
+      const forced = rule === "always" || (rule === "oversize-narrow" && innerWidth === 320)
+      const pinned = forced || (rule !== "never" && approvalBarPinned(region, innerHeight))
+      bar.dataset.bar = pinned ? "pinned" : "flow"
+      bar.toggleAttribute("data-sticky", pinned)
+    }
+    apply()
+    new ResizeObserver(apply).observe(bar)
+    addEventListener("resize", apply)
+  </script>`
+}
+
+async function decisionProblemsFor(options?: BarOptions, requireAllowEnabled = false) {
+  const page = await browser.newPage({ viewport: { height: 844, width: 390 } })
+  try {
+    await page.setContent(decisionPage(options))
+    await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
+    const problems = await decisionVisibleProblems(page, { checkPinRule: options?.rule !== "never", requireAllowEnabled })
+    assert.deepEqual(page.viewportSize(), { height: 844, width: 390 }, "the window is put back")
+    return problems
+  } finally {
+    await page.close()
+  }
+}
+
+test("decision bar is silent when its terms are whole in every window, pinned or in the page flow", async () => {
+  assert.deepEqual(await decisionProblemsFor(), [])
+})
+
+test("decision bar applies the one-third rule on the narrow phone too", async () => {
+  const problems = await decisionProblemsFor({ rule: "oversize-narrow", allowDisabled: true })
+  assert.ok(problems.some(problem => /^a narrow phone.*the shared one-third rule says flow/.test(problem)), problems.join("\n"))
+})
+
+test("an actionable picker scene fails if Allow remains disabled", async () => {
+  const problems = await decisionProblemsFor({ allowDisabled: true }, true)
+  assert.ok(problems.some(problem => /Allow is disabled after selecting a data source/.test(problem)), problems.join("\n"))
+})
+
+test("an actionable picker scene fails if Allow is enabled before the duration is known", async () => {
+  const options = { bodyDuration: approvalDurationWords.unknown, summary: "34 data sources" }
+  assert.deepEqual(await decisionProblemsFor(options), [])
+  const problems = await decisionProblemsFor(options, true)
+  assert.ok(problems.some(problem => /Allow is enabled before the duration is known/.test(problem)), problems.join("\n"))
+})
+
+test("approval facts return to the first screen without unchecking the selected source", async () => {
+  const page = await browser.newPage()
+  try {
+    await page.setContent(`
+      <div class="hosted-ui-picker-scroll" style="height:160px;overflow:auto">
+        <p>For how long</p><div style="height:800px"></div>
+        <label><input type="checkbox" />Library 34</label>
+      </div>`)
+    const source = page.getByRole("checkbox", { name: "Library 34" })
+    const scroller = page.locator(".hosted-ui-picker-scroll")
+    await source.check()
+    assert.ok(await scroller.evaluate(element => element.scrollTop > 0))
+    await showApprovalStart(page)
+    assert.equal(await scroller.evaluate(element => element.scrollTop), 0)
+    assert.equal(await source.isChecked(), true)
+  } finally {
+    await page.close()
+  }
+})
+
+test("decision bar recognizes the hosted grid above a separately scrolling picker", async () => {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  try {
+    await page.setContent(`
+      <style>
+        body{margin:0;font:16px/1.4 sans-serif}
+        form{height:100dvh;display:grid;grid-template-rows:minmax(0,1fr) auto}
+        .hosted-ui-picker-scroll{overflow-y:auto}
+        .hosted-ui-decision-actions{padding:8px;background:white}
+        p{margin:0 0 8px}
+        button{min-height:44px}
+        form:has([data-approval-bar=flow]){height:auto}
+        form:has([data-approval-bar=flow]) .hosted-ui-picker-scroll{overflow:visible}
+      </style>
+      <form data-hosted-mcp-picker-form>
+        <div class="hosted-ui-picker-scroll"><section><h2>For how long</h2><p>Until you remove it.</p></section><div style="height:1800px">Sources</div></div>
+        <div class="hosted-ui-decision-actions" data-approval-bar="flow">
+          <p>34 data sources · until you remove it</p><button type="button">Allow</button><button type="button">Don't allow</button>
+        </div>
+      </form>
+      <script>
+        const approvalBarPinned = ${approvalBarPinned.toString()}
+        const bar = document.querySelector("[data-approval-bar]")
+        const apply = () => { bar.dataset.approvalBar = approvalBarPinned(bar.getBoundingClientRect().height, innerHeight) ? "pinned" : "flow" }
+        apply()
+        new ResizeObserver(apply).observe(bar)
+        addEventListener("resize", apply)
+      </script>`)
+    await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
+    assert.deepEqual(await decisionVisibleProblems(page, { requireAllowEnabled: true }), [])
+  } finally {
+    await page.close()
+  }
+})
+
+test("decision bar accepts a bar in the page flow when its parts can be scrolled to", async () => {
+  // `third` flows in small windows; `never` flows everywhere. Both leave summary, Allow and Don't allow reachable.
+  assert.deepEqual(await decisionProblemsFor({ rule: "never" }), [])
+})
+
+test("decision bar finds a bar in the page flow with a button that cannot be scrolled to", async () => {
+  const problems = await decisionProblemsFor({ rule: "never", wrapStyle: "overflow:clip;height:300px" })
+  assert.ok(problems.some(problem => /bottom: (Allow|Don't allow) (is cut off|reaches outside)/.test(problem)), problems.join("\n"))
+})
+
+test("decision bar finds a bar in the page flow whose summary is far from Allow", async () => {
+  const problems = await decisionProblemsFor({ rule: "never", summaryStyle: "margin-bottom:80px" })
+  assert.ok(problems.some(problem => /The summary is \d+px above Allow; keep the term beside the button/.test(problem)), problems.join("\n"))
+})
+
+test("decision bar finds a clipped summary next to an Allow that can be pressed", async () => {
+  const problems = await decisionProblemsFor({ summaryStyle: "height:8px;overflow:hidden" })
+  assert.ok(problems.some(problem => /^as shot .*top: The summary .* is cut short/.test(problem)), problems.join("\n"))
+  assert.ok(problems.some(problem => /^as shot .*bottom: /.test(problem)))
+  assert.ok(problems.some(problem => /^as shot .*focus: /.test(problem)))
+})
+
+test("decision bar finds a summary covered by another element", async () => {
+  const problems = await decisionProblemsFor({ cover: true })
+  assert.ok(problems.some(problem => /The summary .* is occluded at one of five sampled points by div/.test(problem)), problems.join("\n"))
+})
+
+test("decision bar sweep restores its original scroll position and focus", async () => {
+  const page = await browser.newPage({ viewport: { height: 844, width: 390 } })
+  try {
+    await page.setContent(decisionPage())
+    await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
+    const scroller = page.locator(".rr-g-page__scroll")
+    await scroller.evaluate(element => { element.scrollTop = 120 })
+    await page.getByRole("button", { name: "Don't allow" }).focus()
+    const before = await scroller.evaluate(element => element.scrollTop)
+    await decisionVisibleProblems(page)
+    assert.equal(await scroller.evaluate(element => element.scrollTop), before)
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), "Don't allow")
+  } finally {
+    await page.close()
+  }
+})
+
+test("decision bar finds a swapped duration, an absent duration, and a body with no duration", async () => {
+  const swapped = await decisionProblemsFor({ summary: "34 data sources \u00b7 until 3 Mar 2027" })
+  assert.ok(swapped.some(problem => /^as shot .*top: The bar says "34 data sources . until 3 Mar 2027" but "For how long" says "Until you remove it\."/.test(problem)), swapped.join("\n"))
+  const absent = await decisionProblemsFor({ summary: "34 data sources" })
+  assert.ok(absent.some(problem => /^as shot .*bottom: The bar shows no duration; "For how long" says "Until you remove it\."/.test(problem)), absent.join("\n"))
+  const missing = await decisionProblemsFor({ bodyDuration: null })
+  assert.ok(missing.some(problem => /"For how long" has no duration sentence/.test(problem)), missing.join("\n"))
+  assert.deepEqual(await decisionProblemsFor({ bodyDuration: "Until 3 Mar 2027.", summary: "34 data sources \u00b7 until 3 Mar 2027" }), [])
+})
+
+test("decision bar keeps an error out of the bar and on screen in the page", async () => {
+  const inBar = await decisionProblemsFor({ alert: "bar" })
+  assert.ok(inBar.some(problem => /^as shot .*The error ".*" is inside the decision bar/.test(problem)), inBar.join("\n"))
+  assert.deepEqual(await decisionProblemsFor({ alert: "page" }), [])
+  const clippedBodyError = await decisionProblemsFor({ alert: "body" })
+  assert.ok(clippedBodyError.some(problem => /The error ".*" is cut short/.test(problem)), clippedBodyError.join("\n"))
+})
+
+test("decision bar finds an Allow that can be pressed with no summary, and leaves a disabled Allow alone", async () => {
+  const noSummary = await decisionProblemsFor({ noSummary: true })
+  assert.ok(noSummary.some(problem => problem.includes("no summary line")), noSummary.join("\n"))
+  assert.deepEqual(await decisionProblemsFor({ allowDisabled: true, summaryStyle: "height:8px;overflow:hidden" }), [])
 })
 
 test("capture rejects an error screen even when the scene expects its shell text", async () => {
@@ -125,6 +419,7 @@ const broken: [string, string][] = [
   ["line-heights-differ", `<div style="display:flex;gap:8px;align-items:center"><input aria-label="Search" style="height:44px"/><button style="border:1px solid #666;background:#fff;padding:0 12px;height:30px">Go</button></div>`],
   ["control-text-wraps", `<button style="border:1px solid #666;background:#fff;padding:0 12px;width:70px;min-height:44px">Copy details for support</button>`],
   ["row-height-family", `<ul style="list-style:none;padding:0"><li style="height:56px">A</li><li style="height:56px">B</li><li style="height:56px">C</li><li style="height:30px">D</li></ul>`],
+  ["row-height-family", `<div><div class="rr-g-row" style="height:56px">A</div><div class="rr-g-row" style="height:56px">B</div><div class="rr-g-row" style="height:56px">C</div><div class="rr-g-row" style="height:30px">D</div></div>`],
   ["button-alone-on-line", `<ul style="list-style:none;padding:0"><li><p>Steam: every day at 9:00</p><button style="border:1px solid #666;background:#fff;padding:0 12px;height:44px">Pause</button></li></ul>`],
   ["page-margin", `<main class="rr-content"><div class="rr-g-page" style="margin-left:24px"><h1>Settings</h1><p>x</p></div></main>`],
   ["fold-outside-technical", `<details><summary>What will be shared</summary><p>Your Venmo transactions</p></details>`],
@@ -154,6 +449,7 @@ const GRAMMAR_PASSING = [
   ["rows made taller by a wrapped second line", `<ul style="list-style:none;padding:0"><li style="min-height:56px">A</li><li style="min-height:56px">B</li><li style="min-height:56px">C<br/>second line<br/>third</li></ul>`],
   ["a row whose button is at the end of its line", `<ul style="list-style:none;padding:0"><li style="display:flex;justify-content:space-between;align-items:center"><span>Steam</span><button style="border:1px solid #666;background:#fff;padding:0 12px;height:44px">Pause</button></li></ul>`],
   ["a control whose key hint sits beside its words", `<button style="border:1px solid #666;background:#fff;padding:0 12px;height:44px;display:inline-flex;align-items:center;gap:8px;width:220px">Search or jump to… <kbd style="font-size:11px;padding:2px 4px;border:1px solid #999">Ctrl K</kbd></button>`],
+  ["a block holding one row among paragraphs", `<div><div class="rr-g-row" style="height:77px">Scene Assistant</div><p style="height:27px;margin:0">Registered just now</p><p style="height:75px;margin:0">Could not confirm</p><p style="height:54px;margin:0">Purpose</p></div>`],
   ["a search field and its button of one height", `<div style="display:flex;gap:8px"><input aria-label="Search" style="height:44px;box-sizing:border-box"/><button style="border:1px solid #666;background:#fff;padding:0 12px;height:44px">Go</button></div>`],
 ]
 for (const [name, body] of GRAMMAR_PASSING)
@@ -268,7 +564,7 @@ test("raw evidence is allowed in the technical view and flagged in the decision 
       await page.setContent(`<main><section class="rr-g-page" data-page-kind="${kind}"><h1>Request</h1><p>owner_local</p></section></main>`)
       await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
       const facts = await page.evaluate(pageChecks, true)
-      const findings = ownerChecks(facts, "owner_local", "/grants/approvals/request?technical=1")
+      const findings = ownerChecks(facts, "owner_local", "/apps/approvals/request?technical=1")
       assert.equal(findings.some(finding => finding.rule === "raw-code"), kind === "task")
     }
   } finally {

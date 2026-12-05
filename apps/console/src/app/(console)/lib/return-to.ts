@@ -7,7 +7,7 @@
  * Used by both `proxy.ts` and the owner DAL (e.g. `owner-token.ts`) to
  * normalize a user-supplied `return_to` value before redirecting back into the
  * console after owner-session login. The console owner routes are clean
- * top-level nouns (`/`, `/sources`, `/syncs`, `/audit`, `/explore`, `/grants`,
+ * top-level nouns (`/`, `/sources`, `/syncs`, `/activity`, `/explore`, `/apps`,
  * `/connect`, `/notifications`, `/schedules`, and the clean deployment/admin
  * nouns). Any value that is not a safe same-origin owner path collapses to `/`
  * (the overview).
@@ -24,10 +24,10 @@ const DEL = 0x7f;
 const OWNER_ROUTE_PREFIXES = [
   "/sources",
   "/syncs",
-  "/audit",
+  "/activity",
   "/explore",
   "/chat",
-  "/grants",
+  "/apps",
   "/connect",
   "/consent",
   "/notifications",

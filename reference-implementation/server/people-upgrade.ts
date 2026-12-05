@@ -124,6 +124,8 @@ export const IGNORED_SUBJECT_TABLES: Readonly<Record<string, string>> = {
 	pairwise_identity_root_keys: "issuer is the server",
 	pairwise_trusted_client_sectors: "issuer is the server",
 	people: "the people themselves",
+	people_oidc_config: "the household provider configuration; its test proof references an existing person",
+	people_oidc_identities: "a sign-in method references an existing person by foreign key and owns no data",
 	people_install_state: "records which person adopted the install; it is the identity, not an authority",
 	record_rejection_quota: "scoped by owner of the source it counts (sources checked)",
 	record_rejections: "scoped by connector_instance_id, which is a source (checked)",

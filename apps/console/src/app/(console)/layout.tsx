@@ -8,6 +8,8 @@ import { isAskEnabled } from "@/lib/ask/ask-flag.ts";
 import { AskNavProvider } from "./components/ask-nav.tsx";
 import { DashboardPaletteProvider } from "./components/dashboard-palette-provider.tsx";
 import { LiveProvider } from "./components/live-provider.tsx";
+import { OwnerAccountScopeBoundary } from "./components/shell-account.tsx";
+import { readDashboardOwnerAccountScope } from "./lib/owner-account-scope.ts";
 import { mintLiveChannelAction } from "./lib/live-channel-actions.ts";
 import { isDashboardEnabled } from "./lib/dashboard-flag.ts";
 
@@ -28,14 +30,17 @@ export const metadata: Metadata = {
 // (https://nextjs.org/docs/app/guides/authentication) due to App Router's
 // partial-rendering model: layouts and child pages render concurrently,
 // so a layout `redirect()` can race against a child's data-fetch error.
-export default function DashboardLayout({ children }: { children: ReactNode }) {
+export default async function DashboardLayout({ children }: { children: ReactNode }) {
   if (!isDashboardEnabled()) {
     notFound();
   }
+  const accountScope = await readDashboardOwnerAccountScope();
   return (
     <DashboardPaletteProvider>
       <AskNavProvider enabled={isAskEnabled()}>
-        <LiveProvider mintAction={mintLiveChannelAction}>{children}</LiveProvider>
+        <OwnerAccountScopeBoundary scope={accountScope}>
+          <LiveProvider mintAction={mintLiveChannelAction}>{children}</LiveProvider>
+        </OwnerAccountScopeBoundary>
       </AskNavProvider>
     </DashboardPaletteProvider>
   );
