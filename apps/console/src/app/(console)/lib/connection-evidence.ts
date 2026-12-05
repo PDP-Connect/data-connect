@@ -623,7 +623,8 @@ export function formatSourceHeartbeat(
     dimension: "Check-in",
     label: `Check-in · ${enumLabel(health) ?? "Reported"}`,
     title: `Checked in within the last ${formatLeaseWindow(source.heartbeat_lease_ms)}.`,
-    tone: health === "blocked" ? "danger" : "neutral",
+    // A health DataConnect has no name for could be a bad one a newer collector reports: warn, and the page shows its code.
+    tone: health === "blocked" ? "danger" : enumLabel(health) === null ? "warning" : "neutral",
     value: health,
   };
 }
@@ -1177,7 +1178,7 @@ export function formatCollectionRateReadout(
         ].join(" ")
       : null;
   return {
-    backoffCode: backoffLabel === null ? null : (backoff?.reason ?? null),
+    backoffCode: backoffLabel === null ? null : backoff?.reason?.trim() || null,
     backoffLabel,
     ceilingLabel: `ceiling ${rate.ceiling_rate_per_min.toLocaleString()}/min · interval ${rate.ceiling_interval_ms.toLocaleString()}ms`,
     currentLabel: `${rate.effective_rate_per_min.toLocaleString()}/min · interval ${rate.current_interval_ms.toLocaleString()}ms`,

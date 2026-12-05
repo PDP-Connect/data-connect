@@ -1201,6 +1201,21 @@ test("formatCollectionRateReadout surfaces current rate, ceiling, and last back-
   assert.equal(readout.backoffCode, "throttle", "the source's reason is kept beside the sentence, never inside it");
 });
 
+test("formatCollectionRateReadout treats an empty or blank back-off reason as no code", () => {
+  for (const reason of ["", "   "]) {
+    const readout = formatCollectionRateReadout({
+      ceiling_interval_ms: 250,
+      ceiling_rate_per_min: 240,
+      current_interval_ms: 500,
+      effective_rate_per_min: 120,
+      last_backoff: { at: null, at_interval_ms: 1000, reason },
+    });
+    assert.ok(readout);
+    assert.ok(readout.backoffLabel, "the slowdown itself is still reported");
+    assert.equal(readout.backoffCode, null, `reason ${JSON.stringify(reason)} is absent, not a code`);
+  }
+});
+
 test("formatCollectionRateReadout omits the back-off line when none has fired", () => {
   const readout = formatCollectionRateReadout({
     ceiling_interval_ms: 250,
@@ -1351,6 +1366,7 @@ test("formatSourceHeartbeat keeps a value it has no name for out of its sentence
   });
   assert.doesNotMatch(`${fresh.label} ${fresh.title}`, /novel_state/);
   assert.equal(fresh.label, "Check-in · Reported");
+  assert.equal(fresh.tone, "warning", "a health with no name could be a bad one: it must not read as calm");
   assert.equal(fresh.value, "novel_state", "the code stays on the chip's value, where the page shows it as a labelled code");
 });
 
