@@ -5,7 +5,7 @@
 
 import { revalidatePath } from "next/cache"
 import {
-  ownerOsReauthAllowsReveal,
+  ownerOsReauthAllowsChange,
   ownerOsReauthSucceeded,
   readOwnerOsReauthRequest,
   requestOwnerOsReauth,
@@ -75,7 +75,7 @@ async function requireOwnerOsReauthGrant(): Promise<OwnerOsReauthResult> {
       if (state.error) return { ok: false, message: state.error }
       const reauthSucceeded =
         process.platform === "linux"
-          ? ownerOsReauthAllowsReveal(state, requestId)
+          ? ownerOsReauthAllowsChange(state, requestId)
           : ownerOsReauthSucceeded(state, requestId)
       if (!reauthSucceeded) {
         return {
@@ -94,14 +94,6 @@ async function requireOwnerOsReauthGrant(): Promise<OwnerOsReauthResult> {
     await sleep(OWNER_OS_REAUTH_POLL_MS)
   }
   return { ok: false, message: "OS re-authentication did not finish." }
-}
-
-export async function requireOwnerOsReauthAction(): Promise<
-  { ok: true; linuxPolkitUnverified: boolean } | { ok: false; message: string }
-> {
-  const result = await requireOwnerOsReauthGrant()
-  if (!result.ok) return result
-  return { linuxPolkitUnverified: result.linuxPolkitUnverified, ok: true }
 }
 
 export async function requestReauthenticatedOwnerPasswordWindowAction(): Promise<ChangeOwnerPasswordResult> {

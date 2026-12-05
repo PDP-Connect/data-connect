@@ -57,7 +57,7 @@ function parseOffset(text: string): number {
 
 export async function signIn(context: BrowserContext, stack: Stack): Promise<void> {
   if (stack.localRevealProof) {
-    await context.addCookies([{ name: "pdpp_owner_credential_reveal", value: stack.localRevealProof, url: stack.baseUrl, httpOnly: true }])
+    await context.addCookies([{ name: "pdpp_desktop_window", value: stack.localRevealProof, url: stack.baseUrl, httpOnly: true }])
   }
   const page = await context.newPage()
   await page.goto(`${stack.baseUrl}/owner/login?return_to=%2F`)

@@ -113,7 +113,7 @@ static DESKTOP_LAUNCH_ID: LazyLock<String> =
 const OWNER_PASSWORD_SOURCE_ENV: &str = "PDPP_OWNER_PASSWORD_SOURCE";
 const OWNER_PASSWORD_SOURCE_DESKTOP_GENERATED: &str = "desktop_generated";
 const OWNER_CREDENTIAL_REVEAL_PROOF_ENV: &str = "PDPP_OWNER_CREDENTIAL_REVEAL_PROOF";
-const OWNER_CREDENTIAL_REVEAL_COOKIE: &str = "pdpp_owner_credential_reveal";
+const DESKTOP_WINDOW_PROOF_COOKIE: &str = "pdpp_desktop_window";
 const UNIFIED_SHUTDOWN_BUDGET: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -3475,7 +3475,7 @@ async fn finish_bootstrap(
         }
     };
     let reveal_cookie = if managed {
-        match owner_credential_reveal_proof_key().and_then(|proof| owner_credential_reveal_cookie(&console_origin, proof)) {
+        match owner_credential_reveal_proof_key().and_then(|proof| desktop_window_proof_cookie(&console_origin, proof)) {
             Ok(cookie) => Some(cookie),
             Err(error) => {
                 teardown_managed_on_error(app, managed, StopReason::BootstrapFailed);
@@ -4858,7 +4858,7 @@ fn owner_session_cookie(url: &tauri::Url, value: &str) -> Result<Cookie<'static>
         .build())
 }
 
-fn owner_credential_reveal_cookie(url: &tauri::Url, value: &str) -> Result<Cookie<'static>, String> {
+fn desktop_window_proof_cookie(url: &tauri::Url, value: &str) -> Result<Cookie<'static>, String> {
     let host = url
         .host_str()
         .ok_or_else(|| "Console URL has no cookie host".to_string())?
@@ -4866,7 +4866,7 @@ fn owner_credential_reveal_cookie(url: &tauri::Url, value: &str) -> Result<Cooki
     // wry turns a missing domain into "" and WebKitGTK then never sends the
     // cookie, so the domain is required here, as for the session cookie.
     Ok(
-        Cookie::build((OWNER_CREDENTIAL_REVEAL_COOKIE, value.to_string()))
+        Cookie::build((DESKTOP_WINDOW_PROOF_COOKIE, value.to_string()))
             .domain(host)
             .path("/")
             .http_only(true)
@@ -9831,7 +9831,7 @@ setInterval(() => {}, 1000);
         let url: tauri::Url = format!("http://127.0.0.1:{port}/").parse().expect("url");
         for (index, cookie) in [
             owner_session_cookie(&url, "session-value").expect("session cookie"),
-            owner_credential_reveal_cookie(&url, "reveal-value").expect("reveal cookie"),
+            desktop_window_proof_cookie(&url, "reveal-value").expect("reveal cookie"),
         ]
         .into_iter()
         .enumerate()
@@ -9885,7 +9885,7 @@ setInterval(() => {}, 1000);
             "{cookie}"
         );
         assert!(
-            pairs.contains(&format!("{OWNER_CREDENTIAL_REVEAL_COOKIE}=reveal-value").as_str()),
+            pairs.contains(&format!("{DESKTOP_WINDOW_PROOF_COOKIE}=reveal-value").as_str()),
             "the reveal cookie was not sent: {cookie:?}"
         );
         mark(21);
@@ -9902,10 +9902,10 @@ setInterval(() => {}, 1000);
     }
 
     #[test]
-    fn owner_credential_reveal_cookie_sets_the_console_host_and_is_http_only() {
+    fn desktop_window_proof_cookie_sets_the_console_host_and_is_http_only() {
         let url: tauri::Url = "http://127.0.0.1:4310/".parse().expect("test url");
-        let cookie = owner_credential_reveal_cookie(&url, "reveal-proof").expect("reveal cookie");
-        assert_eq!(cookie.name(), OWNER_CREDENTIAL_REVEAL_COOKIE);
+        let cookie = desktop_window_proof_cookie(&url, "reveal-proof").expect("reveal cookie");
+        assert_eq!(cookie.name(), DESKTOP_WINDOW_PROOF_COOKIE);
         assert_eq!(cookie.value(), "reveal-proof");
         assert_eq!(cookie.domain(), Some("127.0.0.1"));
         let session = owner_session_cookie(&url, "session").expect("session cookie");

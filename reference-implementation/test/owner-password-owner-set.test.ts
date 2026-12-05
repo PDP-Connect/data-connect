@@ -15,7 +15,7 @@ import {
   ownerOsReauthRequestPath,
   ownerPasswordWindowRequestPath,
   readOwnerOsReauthRequest,
-  ownerOsReauthAllowsReveal,
+  ownerOsReauthAllowsChange,
   ownerOsReauthResultPath,
   ownerOsReauthSucceeded,
   ownerPasswordOwnerSet,
@@ -214,7 +214,7 @@ test("reauth predicates split reveal-only Linux fallback from write-grant succes
     status: "skipped_linux_polkit_unverified",
   }
   assert.equal(ownerOsReauthSucceeded(linuxSkipped, 9), false)
-  assert.equal(ownerOsReauthAllowsReveal(linuxSkipped, 9), true)
+  assert.equal(ownerOsReauthAllowsChange(linuxSkipped, 9), true)
   assert.equal(
     ownerOsReauthSucceeded(
       { completedRequestId: 9, requestId: 9, status: "timed_out" },

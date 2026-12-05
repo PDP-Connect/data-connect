@@ -35,14 +35,14 @@ function open(invoke = vi.fn(async () => undefined)) {
 describe("the owner password window", () => {
   it("asks the owner to set a password", () => {
     const page = new DOMParser().parseFromString(html, "text/html");
-    expect(page.title).toBe("DataConnect - Set a password");
-    expect(page.querySelector("h1")?.textContent).toBe("Set a password");
+    expect(page.title).toBe("DataConnect - Choose a password");
+    expect(page.querySelector("h1")?.textContent).toBe("Choose a password");
     const native = readFileSync(resolve(process.cwd(), "src-tauri/src/owner_credential.rs"), "utf8");
-    expect(native).toContain('.title("DataConnect - Set a password")');
+    expect(native).toContain('.title("DataConnect - Choose a password")');
   });
 
   it("says one thing, whichever way the window was opened", () => {
-    const said = "Your assistant's sign-in page asks for this password. Once remote access is on, anyone with your address reaches that page, so this password is the only way in.";
+    const said = "An app may ask for this password when you sign in. Once remote access is on, anyone with your address can reach the public sign-in page, so choose a password that is hard to guess.";
     for (const origin of ["connect", "remote", "unknown", undefined]) {
       document.body.innerHTML = body;
       mountOwnerPasswordDialog(document, { invoke: vi.fn(), clipboard: { writeText: async () => undefined } });

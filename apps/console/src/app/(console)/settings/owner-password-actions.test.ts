@@ -182,12 +182,6 @@ for (const platform of ["linux", "darwin", "win32"] as const) {
       assert.equal(result.ok, false)
       assert.match(result.message ?? "", REFUSED)
       assert.deepEqual(files, [])
-
-      const reveal = await onDesktop({ ...desktop, platform }, () =>
-        owner.requireOwnerOsReauthAction()
-      )
-      assert.equal(reveal.result.ok, false)
-      assert.deepEqual(reveal.files, [])
     })
   }
 }

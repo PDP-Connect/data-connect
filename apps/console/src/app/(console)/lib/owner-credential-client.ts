@@ -10,11 +10,13 @@
 import { timingSafeEqual } from "node:crypto"
 import { cookies } from "next/headers"
 
-const LOCAL_PROOF_COOKIE = "pdpp_owner_credential_reveal"
+const LOCAL_PROOF_COOKIE = "pdpp_desktop_window"
+// The name an earlier desktop build set. A window opened before the update still carries it, so it is accepted until the app restarts.
+const EARLIER_LOCAL_PROOF_COOKIE = "pdpp_owner_credential_reveal"
 
 async function localProofCookie(): Promise<string | null> {
   const cookieStore = await cookies()
-  return cookieStore.get(LOCAL_PROOF_COOKIE)?.value ?? null
+  return cookieStore.get(LOCAL_PROOF_COOKIE)?.value ?? cookieStore.get(EARLIER_LOCAL_PROOF_COOKIE)?.value ?? null
 }
 
 /**

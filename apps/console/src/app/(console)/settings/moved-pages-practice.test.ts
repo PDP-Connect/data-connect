@@ -48,9 +48,9 @@ for (const demo of settingsPracticeNames) {
     assert.deepEqual([...container.querySelectorAll("details:not([aria-label='Choose a way'] details)")].filter((node) => node.querySelector("summary")?.textContent !== "Use a different way"), [], "no disclosure other than More ways and Use a different way");
     if (demo === "server-address") assert.match(text, /DataConnect is reached at https:\/\/maple\.example\.test/);
     else if (demo.startsWith("server")) assert.match(text, /Server setup guide/);
-    else assert.match(text, /Off|On|Turn on|Turning on|Needs your action|did not turn on|sign-in page asks for this password|Sign in|ngrok|lost track|may still|Connecting|Checked this computer/);
+    else assert.match(text, /Off|On|Turn on|Turning on|Needs your action|did not turn on|An app may ask for this password|Sign in|ngrok|lost track|may still|Connecting|Checked this computer/);
     if (demo === "off" || demo === "choose") assert.ok([...container.querySelectorAll("button")].some(b => b.textContent?.startsWith("Turn on")));
-    if (demo === "desktop-fresh") { assert.doesNotMatch(text, /Step 1/); assert.ok(text.includes("Once remote access is on, anyone with your address reaches that page, so this password is the only way in.")); assert.doesNotMatch(text, /DataConnect made a password/); }
+    if (demo === "desktop-fresh") { assert.doesNotMatch(text, /Step 1/); assert.ok(text.includes("Once remote access is on, anyone with your address can reach the public sign-in page, so choose a password that is hard to guess.")); assert.doesNotMatch(text, /DataConnect made a password/); }
     if (demo === "on-private") { assert.match(text, /Works on your devices/); assert.doesNotMatch(text, /Next: connect ChatGPT/); }
     if (demo.startsWith("on-")) {
       assert.equal(container.querySelector("[aria-label='Choose a way']"), null, "a way that is on never opens on the chooser");

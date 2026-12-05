@@ -123,7 +123,13 @@ export function OwnerPasswordSetting({
   }
 
   if (source === "desktop" && !inDesktopApp) {
-    return <p className="rr-g-second">Change the password in the DataConnect app on the computer that runs it.</p>
+    return (
+      <p className="rr-g-second">
+        {passwordSet
+          ? "You chose a password. Change it in the DataConnect app on the computer that runs it."
+          : "You haven’t chosen a password yet. Choose one in the DataConnect app on the computer that runs it."}
+      </p>
+    )
   }
 
   if (source === "desktop") {

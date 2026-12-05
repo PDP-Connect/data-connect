@@ -4,6 +4,6 @@
 // window keeps the same words in public/owner-password.html; a test holds the two together.
 
 export const PASSWORD_PROMPT =
-  "Your assistant's sign-in page asks for this password. Once remote access is on, anyone with your address reaches that page, so this password is the only way in."
+  "An app may ask for this password when you sign in. Once remote access is on, anyone with your address can reach the public sign-in page, so choose a password that is hard to guess."
 
 export const CHOOSE_PASSWORD = "Choose a password"

@@ -70,7 +70,7 @@ test("the desktop app can set the missing password before remote access is avail
   const screen = await mount(false)
   try {
     const text = screen.container.textContent ?? ""
-    assert.ok(text.includes("Your assistant's sign-in page asks for this password. Once remote access is on, anyone with your address reaches that page, so this password is the only way in."))
+    assert.ok(text.includes("An app may ask for this password when you sign in. Once remote access is on, anyone with your address can reach the public sign-in page, so choose a password that is hard to guess."))
     assert.ok([...screen.container.querySelectorAll("button")].some((item) => item.textContent === "Choose a password"))
     assert.doesNotMatch(text, /DataConnect made a password|Choose your own password/)
     assert.doesNotMatch(text, /Turn on remote access/)
@@ -86,7 +86,7 @@ test("a browser gets directions to the desktop app instead of a dead-end passwor
   try {
     assert.match(screen.container.textContent ?? "", /Choose a password in the DataConnect app on the computer that runs it\./)
     assert.equal([...screen.container.querySelectorAll("button")].some((item) => item.textContent === "Choose a password"), false)
-    assert.doesNotMatch(screen.container.textContent ?? "", /sign-in page asks for this password/)
+    assert.doesNotMatch(screen.container.textContent ?? "", /An app may ask for this password/)
   } finally {
     await screen.stop()
   }
@@ -96,7 +96,7 @@ test("with a password set there is no step 1 and step 2 is open", async () => {
   for (const passwordSet of [true, undefined]) {
     const screen = await mount(passwordSet)
     try {
-      assert.doesNotMatch(screen.container.textContent ?? "", /sign-in page asks for this password|Password saved/)
+      assert.doesNotMatch(screen.container.textContent ?? "", /An app may ask for this password|Password saved/)
       assert.match(screen.container.textContent ?? "", /Choose a way/)
       assert.match(screen.container.textContent ?? "", /Temporary address/)
     } finally {

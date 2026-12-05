@@ -55,9 +55,11 @@ test("the desktop password has one state and one action each way, and nothing sh
   }
 })
 test("a browser reaching the desktop gets directions without unusable controls", async () => {
-  const html = await render({ inDesktopApp: false, source: "desktop" })
-  assert.match(html, /Change the password in the DataConnect app on the computer that runs it\./)
-  assert.doesNotMatch(html, /<button|show/i)
+  const chosen = await render({ inDesktopApp: false, passwordSet: true, source: "desktop" })
+  assert.match(chosen, /You chose a password\. Change it in the DataConnect app on the computer that runs it\./)
+  const unset = await render({ inDesktopApp: false, passwordSet: false, source: "desktop" })
+  assert.match(unset, /You haven’t chosen a password yet\. Choose one in the DataConnect app on the computer that runs it\./)
+  for (const html of [chosen, unset]) assert.doesNotMatch(html, /<button|show/i)
 })
 test("environment passwords say where to change them without technical names or folds", async () => {
   for (const managedDesktop of [true, false]) {

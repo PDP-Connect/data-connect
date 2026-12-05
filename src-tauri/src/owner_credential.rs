@@ -954,13 +954,10 @@ pub(crate) fn grant_owner_password_change_for_test(request_id: u64, grant_id: &s
 
 /// Queue the stack restart that starts the RI with the password just saved.
 /// The running server reads the owner credential at start, so the new password
-/// signs in only after the restart: every purpose restarts now. A change or a
-/// recovery also revokes every owner session and bearer: a replaced password
-/// must not leave a phone or a CLI token signed in. First-time setup with
-/// remote access off revokes nothing: no remote device can be signed in.
-/// First-time setup with remote access already on (an install from before the
-/// password gate) is a change: a phone may be signed in with the generated
-/// password.
+/// signs in only after the restart: every purpose restarts now. Every purpose
+/// also revokes every owner session and bearer, first-time setup included: a
+/// session or token made with the earlier, made-up credential must not
+/// survive the password that replaces it, whatever remote access was saved as.
 fn queue_owner_password_stack_restart_request<R: Runtime>(
     app: &AppHandle<R>,
     purpose: &str,
@@ -974,14 +971,10 @@ fn queue_owner_password_stack_restart_request<R: Runtime>(
         .saturating_add(1)
         .max(1);
     state.request_id = next_request_id;
-    let revoke_reason = match purpose {
-        "recovery" => Some("recovery"),
-        "initial_setup" if crate::remote_access::saved_remote_access_posture_is_off(app) => None,
-        _ => Some("password_change"),
-    };
+    let revoke_reason = if purpose == "recovery" { "recovery" } else { "password_change" };
     state.not_before_unix_ms = None;
-    state.revoke_sessions = revoke_reason.map(|_| true);
-    state.revoke_reason = revoke_reason.map(str::to_string);
+    state.revoke_sessions = Some(true);
+    state.revoke_reason = Some(revoke_reason.to_string());
     save_owner_password_request_state(&path, &state, "owner-password stack-restart request")
 }
 
@@ -1394,12 +1387,12 @@ async fn owner_os_reauthenticate(deadline_unix_ms: u64) -> Result<&'static str, 
         android: AndroidText {
             title: "DataConnect",
             subtitle: None,
-            description: Some("Confirm before changing or revealing the owner password."),
+            description: Some("Confirm before changing the owner password."),
         },
-        apple: "change or reveal the DataConnect owner password",
+        apple: "change the DataConnect owner password",
         windows: WindowsText::new(
             "DataConnect",
-            "Confirm before changing or revealing the owner password.",
+            "Confirm before changing the owner password.",
         )
         .ok_or_else(|| "Could not build OS re-auth prompt text.".to_string())?,
     };
@@ -1461,7 +1454,7 @@ fn open_owner_password_window(app: &AppHandle, origin: Option<&str>) {
             .into(),
         ),
     )
-    .title("DataConnect - Set a password")
+    .title("DataConnect - Choose a password")
     .inner_size(520.0, 420.0)
     .min_inner_size(460.0, 360.0)
     .center()
@@ -2412,17 +2405,17 @@ mod tests {
             .expect("restart request")
     }
 
-    /// True first setup: remote access is off, so no remote device can be
-    /// signed in. The restart starts now, so the new password signs in at once,
-    /// and it revokes nothing.
+    /// True first setup: remote access is off. It still revokes: a session or
+    /// token made earlier with the made-up credential, while remote access was
+    /// on, must not survive the first chosen password.
     #[cfg(desktop)]
     #[test]
-    fn a_first_password_with_remote_access_off_does_not_revoke() {
+    fn a_first_password_with_remote_access_off_revokes_too() {
         for posture in [None, Some("off")] {
             let state = first_password_restart_request(posture);
             assert_eq!(state.not_before_unix_ms, None, "{posture:?}: {state:?}");
-            assert_eq!(state.revoke_sessions, None, "{posture:?}");
-            assert_eq!(state.revoke_reason, None, "{posture:?}");
+            assert_eq!(state.revoke_sessions, Some(true), "{posture:?}");
+            assert_eq!(state.revoke_reason.as_deref(), Some("password_change"), "{posture:?}");
         }
     }
 

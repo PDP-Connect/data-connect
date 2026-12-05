@@ -357,7 +357,7 @@ export function ownerOsReauthSucceeded(
   )
 }
 
-export function ownerOsReauthAllowsReveal(
+export function ownerOsReauthAllowsChange(
   state: OwnerPasswordWindowRequestState,
   requestId: number
 ): boolean {
