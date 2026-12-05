@@ -583,6 +583,18 @@ test("one handle naming two stored instances is refused, in the owner map and in
 		refused,
 		"the same source does not make it one instance",
 	);
+	// Positive control: the same two stored instances under distinct handles are accepted and resolve both ways, so the
+	// refusals above come from the shared handle and not from the shape of the bindings.
+	const owner = pairwiseOwnerReadMap({
+		pdpp_instance_bindings: [
+			{ instance_id: "H1", rs_instance: "cin_a", source_id: "source-1" },
+			{ instance_id: "H2", rs_instance: "cin_b", source_id: "source-2" },
+		],
+	});
+	assert.equal(owner.byHandle.get("H1"), "cin_a");
+	assert.equal(owner.byHandle.get("H2"), "cin_b");
+	assert.equal(owner.byInternalId.get("cin_a"), "H1");
+	assert.equal(owner.byInternalId.get("cin_b"), "H2");
 	const clientToken = (second: string) => ({
 		client_id: "client-a",
 		subject_id: "owner-a",
