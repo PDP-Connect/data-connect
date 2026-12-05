@@ -175,6 +175,30 @@ function StatePathsFix({ recover }: { recover: Recover }) {
   );
 }
 
+/**
+ * Where remote access keeps its files: a folder apart from the data folder, so removing or resetting
+ * DataConnect's data has to remove it too. Shown only when the host answers with it.
+ */
+export function RemoteAccessFiles({ request }: { request: typeof requestReachability }) {
+  const [home, setHome] = useState<string | null>(null);
+  useEffect(() => {
+    let active = true;
+    void request("/state-paths").then((result) => {
+      const found = result.ok ? (result.data as { home?: unknown }).home : null;
+      if (active && typeof found === "string" && found) setHome(found);
+    });
+    return () => {
+      active = false;
+    };
+  }, [request]);
+  if (!home) return null;
+  return (
+    <p className="break-words">
+      Remote access files: <code>{home}</code>. Removing or resetting DataConnect&apos;s data removes this folder too.
+    </p>
+  );
+}
+
 const handlerFor = (kind: ButtonKind, recover: Recover): (() => void) | null =>
   kind === "try-again" ? recover.onTryAgain : kind === "try-another-way" ? recover.onTryAnotherWay : kind === "review" ? recover.onRefresh : kind === "restart" ? recover.onRestart ?? null : null;
 

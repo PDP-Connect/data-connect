@@ -1,15 +1,26 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 // Remote access binds two Unix sockets under Gozar's home. A default install must leave room for
-// them. This file imports only `socket-home.ts` (Node built-ins), so it runs by itself on the
-// macOS, Linux and Windows CI runners: `node --test test/reachability-socket-home.test.ts`.
+// them, and an install that already has an identity must keep it when its folder moves. This file
+// needs only Node built-ins, so it runs by itself on the macOS, Linux and Windows CI runners:
+// `node --test test/reachability-socket-home.test.ts`.
+//
+// Nothing here reads or writes a real account folder. Paths for account names are made up and no
+// file operation runs on them; real file work happens in a scratch folder the test makes and removes.
 import assert from "node:assert/strict";
-import { mkdir, realpath, rm, rmdir } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import net from "node:net";
-import { homedir } from "node:os";
-import { join, sep, win32 } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { join, win32 } from "node:path";
 import test from "node:test";
-import { desktopGozarHome, REACHABILITY_HOME_ENV, socketHomeFit, socketHomeLimit } from "../server/reachability/socket-home.ts";
+import {
+  type MoveFiles,
+  REACHABILITY_HOME_ENV,
+  remoteHome,
+  settleDesktopGozarHome,
+  socketHomeFit,
+  socketHomeLimit,
+} from "../server/reachability/socket-home.ts";
 
 // The app data folder the desktop shell hands to the server: Tauri's app data directory for the
 // identifier `dev.dataconnect`, plus `unified` (src-tauri/src/unified.rs UNIFIED_DB_DIRECTORY).
@@ -29,6 +40,9 @@ const accounts = [
   { platform: "win32", home: "C:\\Users\\Jane Doe" },
 ] as const;
 
+// For made-up accounts: no file operation may run, so nothing real can be touched.
+const noRemoval: Partial<MoveFiles> = { rm: async () => undefined };
+
 test("the old placement, under the data folder, leaves no room on macOS and Windows", () => {
   for (const { platform, home } of accounts.filter(account => account.platform !== "linux")) {
     const dataDir = defaultDataDir[platform](home);
@@ -39,56 +53,213 @@ test("the old placement, under the data folder, leaves no room on macOS and Wind
   assert.equal(socketHomeLimit("darwin"), 60);
 });
 
-test("the desktop's home fits on every default install and does not depend on the data folder", async () => {
+test("the home fits on every default install and does not depend on the data folder", async () => {
   for (const { platform, home } of accounts) {
     const dataDir = defaultDataDir[platform](home);
-    // `existsSync` on a fabricated data folder is false: no earlier-version state to keep.
-    const chosen = await desktopGozarHome(dataDir, { userHome: home, exists: () => false });
+    const where = { env: {}, files: noRemoval, platform, userHome: home } as const;
+    const chosen = await settleDesktopGozarHome(dataDir, where);
     assert.equal(socketHomeFit(chosen, platform).fits, true, `${platform} ${home}: ${chosen}`);
     assert.equal(chosen.startsWith(dataDir), false, "the home is outside the data folder");
-    // A longer data folder changes nothing about whether it fits.
-    const deeper = await desktopGozarHome(`${dataDir}/${"x".repeat(80)}`, { userHome: home, exists: () => false });
+    const deeper = await settleDesktopGozarHome(`${dataDir}/${"x".repeat(80)}`, where);
     assert.equal(socketHomeFit(deeper, platform).fits, true);
     assert.notEqual(deeper, chosen, "two data folders of one account keep separate homes");
-    assert.equal(await desktopGozarHome(dataDir, { userHome: home, exists: () => false }), chosen, "the same data folder gets the same home");
+    assert.equal(await settleDesktopGozarHome(dataDir, where), chosen, "the same data folder gets the same home");
+    assert.match(chosen, /remote-[0-9a-f]{8}$/);
   }
 });
 
+test("Linux uses the account's state folder when it leaves room to spare, else the home folder", async () => {
+  const dataDir = defaultDataDir.linux("/home/tnunamak");
+  const where = { env: {}, platform: "linux", userHome: "/home/tnunamak" } as const;
+  assert.match(await remoteHome(dataDir, where), /^\/home\/tnunamak\/\.local\/state\/dataconnect\/remote-[0-9a-f]{8}$/);
+  const named = await remoteHome(dataDir, { ...where, env: { XDG_STATE_HOME: "/run/xdg/state" } });
+  assert.match(named, /^\/run\/xdg\/state\/dataconnect\/remote-[0-9a-f]{8}$/);
+  // A relative XDG_STATE_HOME is not a valid one; the default applies.
+  assert.match(await remoteHome(dataDir, { ...where, env: { XDG_STATE_HOME: "state" } }), /^\/home\/tnunamak\/\.local\/state\//);
+  // No room to spare: the same account folder, under `.dataconnect`.
+  const long = await remoteHome(dataDir, { ...where, userHome: "/home/jane.doe-contractor" });
+  assert.match(long, /^\/home\/jane\.doe-contractor\/\.dataconnect\/remote-[0-9a-f]{8}$/);
+  // macOS and Windows have no state folder to use.
+  assert.match(await remoteHome(dataDir, { ...where, platform: "darwin", userHome: "/Users/tnunamak" }), /^\/Users\/tnunamak\/\.dataconnect\/remote-/);
+});
+
 test("an owner-chosen home wins, and a home that is still too long is reported by its length", async () => {
-  const chosen = await desktopGozarHome("/anywhere", { env: { [REACHABILITY_HOME_ENV]: "/Volumes/short/r" }, userHome: "/Users/x" });
+  const chosen = await settleDesktopGozarHome("/anywhere", { env: { [REACHABILITY_HOME_ENV]: "/Volumes/short/r" }, files: noRemoval, userHome: "/Users/x" });
   assert.equal(chosen, "/Volumes/short/r");
-  const tooLong = `/Users/${"u".repeat(60)}/.dataconnect/0123abcd`;
+  const tooLong = `/Users/${"u".repeat(60)}/.dataconnect/remote-0123abcd`;
   const fit = socketHomeFit(tooLong, "darwin");
   assert.deepEqual({ fits: fit.fits, limit: fit.limit, bytes: fit.bytes }, { fits: false, limit: 60, bytes: Buffer.byteLength(tooLong) });
 });
 
-test("state saved under the data folder by an earlier version stays where it is when it fits", async () => {
-  const dataDir = join("/home/jo", ".local", "share", "dev.dataconnect", "unified");
+// --- An install that already has an identity keeps it -------------------------------------------
+
+// The files Gozar keeps in its home that make up an install's identity and setup.
+const saved = {
+  "identities/ed25519/key.json": '{"key":"identity-one"}',
+  "embedding-state.json": '{"instanceId":"install-one"}',
+  "custody/sealed": "sealed-bytes",
+  "setup/ngrok.json": '{"provider":"ngrok"}',
+} as const;
+
+async function scratch(t: test.TestContext) {
+  const root = await mkdtemp(join(await realpath(tmpdir()), "sh-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  // Too long under any system's limit, so the earlier folder always has to move.
+  const dataDir = join(root, "x".repeat(70), "unified");
   const legacy = join(dataDir, "reachability");
-  assert.equal(await desktopGozarHome(dataDir, { userHome: "/home/jo", exists: path => path === legacy }), legacy);
-  // The same folder on macOS is far past the limit on any system, so it is not kept.
-  const mac = join("/Users/tnunamak", "Library", "Application Support", "dev.dataconnect", "unified");
-  const moved = await desktopGozarHome(mac, { userHome: "/Users/tnunamak", exists: () => true });
-  assert.equal(moved.startsWith(join("/Users/tnunamak", ".dc-remote") + sep), true);
+  for (const [name, text] of Object.entries(saved)) {
+    await mkdir(join(legacy, name, ".."), { recursive: true });
+    await writeFile(join(legacy, name), text);
+  }
+  const userHome = join(root, "account");
+  await mkdir(userHome);
+  return { dataDir, env: {}, legacy, platform: "linux", userHome } as const;
+}
+
+async function tree(folder: string, prefix = ""): Promise<Record<string, string>> {
+  const found: Record<string, string> = {};
+  for (const entry of await readdir(folder, { withFileTypes: true })) {
+    const path = join(folder, entry.name);
+    if (entry.name === ".moved-from.json") continue;
+    if (entry.isDirectory()) Object.assign(found, await tree(path, `${prefix}${entry.name}/`));
+    else found[`${prefix}${entry.name}`] = await readFile(path, "utf8");
+  }
+  return found;
+}
+const exists = (path: string) => stat(path).then(() => true, () => false);
+const exdev = Object.assign(new Error("cross-device link"), { code: "EXDEV" });
+const identity = { ...saved } as Record<string, string>;
+
+test("an earlier install's state moves to the new home with its identity, on one disk", async (t) => {
+  const { dataDir, ...where } = await scratch(t);
+  const home = await settleDesktopGozarHome(dataDir, where);
+  assert.equal(home, await remoteHome(dataDir, where));
+  assert.deepEqual(await tree(home), identity);
+  assert.equal(await exists(where.legacy), false, "no second copy of the identity is left");
+  assert.equal(await settleDesktopGozarHome(dataDir, where), home, "a later start finds the same home");
+  assert.deepEqual(await tree(home), identity);
 });
 
-// The kernel decides: on the runner's real account, bind both sockets Gozar makes. The runner's
-// default data folder is where an installed app would keep its data. Only CI runs this, because it
-// creates folders under the real home. Not on Windows: Node treats a path given to `listen` there
-// as a named-pipe name, so no folder path binds at all.
-test("both Gozar sockets bind under the desktop's home on this machine's default install", { skip: !process.env.CI || process.platform === "win32" }, async (t) => {
+test("the same move across disks copies, then removes the old folder and leaves no marker", async (t) => {
+  const { dataDir, ...where } = await scratch(t);
+  const files: Partial<MoveFiles> = { rename: (async (from: string, to: string) => {
+    if (from === where.legacy) throw exdev;
+    return rename(from, to);
+  }) as MoveFiles["rename"] };
+  const home = await settleDesktopGozarHome(dataDir, { ...where, files });
+  assert.deepEqual(await tree(home), identity);
+  assert.equal(await exists(where.legacy), false);
+  assert.equal(await exists(join(home, ".moved-from.json")), false);
+  assert.equal(await exists(`${home}.incoming`), false);
+});
+
+test("a move stopped while copying leaves the earlier folder whole, and the next start finishes it", async (t) => {
+  const { dataDir, ...where } = await scratch(t);
+  const target = await remoteHome(dataDir, where);
+  const stopped: Partial<MoveFiles> = {
+    rename: (async (from: string, to: string) => {
+      if (from === where.legacy) throw exdev;
+      return rename(from, to);
+    }) as MoveFiles["rename"],
+    // A copy that wrote some files, then stopped.
+    cp: (async (_from: string, to: string) => {
+      await mkdir(join(to, "identities"), { recursive: true });
+      await writeFile(join(to, "embedding-state.json"), '{"instanceId":"half"}');
+      throw new Error("stopped");
+    }) as MoveFiles["cp"],
+  };
+  await assert.rejects(settleDesktopGozarHome(dataDir, { ...where, files: stopped }), /stopped/);
+  assert.deepEqual(await tree(where.legacy), identity, "the earlier folder is whole");
+  assert.equal(await exists(target), false, "no new identity was started");
+  const crossDisk: Partial<MoveFiles> = { rename: stopped.rename! };
+  const home = await settleDesktopGozarHome(dataDir, { ...where, files: crossDisk });
+  assert.equal(home, target);
+  assert.deepEqual(await tree(home), identity, "the partial copy was discarded, not kept");
+  assert.equal(await exists(where.legacy), false);
+});
+
+test("a move stopped after the new folder was in place removes the old folder on the next start", async (t) => {
+  const { dataDir, ...where } = await scratch(t);
+  const target = await remoteHome(dataDir, where);
+  let stopOnce = true;
+  const crossDisk = (rm: MoveFiles["rm"]): Partial<MoveFiles> => ({
+    rename: (async (from: string, to: string) => {
+      if (from === where.legacy) throw exdev;
+      return rename(from, to);
+    }) as MoveFiles["rename"],
+    rm,
+  });
+  // Stop at the first removal of the old folder, which follows the rename into place.
+  await assert.rejects(settleDesktopGozarHome(dataDir, { ...where, files: crossDisk((async (path: string, options?: unknown) => {
+    if (path === where.legacy && stopOnce) { stopOnce = false; throw new Error("stopped"); }
+    return rm(path, options as never);
+  }) as MoveFiles["rm"]) }), /stopped/);
+  assert.deepEqual(await tree(target), identity, "the new folder is whole");
+  assert.deepEqual(await tree(where.legacy), identity, "the old folder is still there");
+  const home = await settleDesktopGozarHome(dataDir, { ...where, files: crossDisk(rm) });
+  assert.equal(home, target);
+  assert.deepEqual(await tree(home), identity);
+  assert.equal(await exists(where.legacy), false, "one identity, not two");
+  assert.equal(await exists(join(home, ".moved-from.json")), false);
+});
+
+test("a move stopped halfway through removing the old folder finishes on the next start", async (t) => {
+  const { dataDir, ...where } = await scratch(t);
+  const target = await remoteHome(dataDir, where);
+  const rename2 = (async (from: string, to: string) => {
+    if (from === where.legacy) throw exdev;
+    return rename(from, to);
+  }) as MoveFiles["rename"];
+  await assert.rejects(settleDesktopGozarHome(dataDir, { ...where, files: { rename: rename2, rm: (async (path: string, options?: unknown) => {
+    if (path === where.legacy) {
+      await rm(join(path, "custody"), { recursive: true, force: true });
+      throw new Error("stopped");
+    }
+    return rm(path, options as never);
+  }) as MoveFiles["rm"] } }), /stopped/);
+  assert.equal(await exists(join(where.legacy, "custody")), false, "the old folder is partly gone");
+  const home = await settleDesktopGozarHome(dataDir, { ...where, files: { rename: rename2 } });
+  assert.equal(home, target);
+  assert.deepEqual(await tree(home), identity, "the new folder had everything");
+  assert.equal(await exists(where.legacy), false);
+});
+
+test("a folder already at the new home is never overwritten, and the old one is left alone", async (t) => {
+  const { dataDir, ...where } = await scratch(t);
+  const target = await remoteHome(dataDir, where);
+  await mkdir(target, { recursive: true });
+  await writeFile(join(target, "embedding-state.json"), '{"instanceId":"other"}');
+  const home = await settleDesktopGozarHome(dataDir, where);
+  assert.equal(home, target);
+  assert.deepEqual(await tree(home), { "embedding-state.json": '{"instanceId":"other"}' });
+  assert.deepEqual(await tree(where.legacy), identity);
+});
+
+test("state saved under the data folder by an earlier version stays there when the path fits", async (t) => {
+  const root = await mkdtemp(join(await realpath(tmpdir()), "s-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const legacy = join(root, "reachability");
+  await mkdir(legacy);
+  await writeFile(join(legacy, "embedding-state.json"), "{}");
+  const where = { env: {}, platform: "linux", userHome: join(root, "account") } as const;
+  if (!socketHomeFit(legacy, "linux").fits) return t.skip("this scratch folder is too long to fit");
+  assert.equal(await settleDesktopGozarHome(root, where), legacy);
+  assert.deepEqual(await readdir(legacy), ["embedding-state.json"]);
+});
+
+// The kernel decides: on the runner's real account, bind both sockets Gozar makes
+// (`<home>/resolver-<12 hex>.sock` and `<home>/attached/att_<16 hex>/control.sock`) under the home
+// chosen for a default install. The account folder is a scratch folder made inside the real home, so
+// the real data folders are never touched. Only CI runs this. Not on Windows: Node treats a path given
+// to `listen` there as a named-pipe name, so no folder path binds at all.
+test("both Gozar sockets bind under the home chosen for a default install", { skip: !process.env.CI || process.platform === "win32" }, async (t) => {
   const platform = process.platform as keyof typeof defaultDataDir;
-  const account = await realpath(homedir());
-  const dataDir = defaultDataDir[platform](account);
-  const home = await desktopGozarHome(dataDir, { userHome: account, exists: () => false });
+  const account = await mkdtemp(join(await realpath(homedir()), "dc-"));
+  t.after(() => rm(account, { recursive: true, force: true }));
+  const home = await settleDesktopGozarHome(defaultDataDir[platform](account), { env: {}, userHome: account });
+  assert.equal(socketHomeFit(home).fits, true, home);
   const control = join(home, "attached", "att_0123456789abcdef");
   await mkdir(control, { recursive: true });
-  // Remove only what this test made. `rmdir` fails on a folder with anything in it, so an
-  // install's real state under the same path is never touched.
-  t.after(async () => {
-    await rm(control, { recursive: true, force: true });
-    for (const folder of [join(home, "attached"), home]) await rmdir(folder).catch(() => undefined);
-  });
   for (const path of [join(home, "resolver-0123456789ab.sock"), join(control, "control.sock")]) {
     await new Promise<void>((resolve, reject) => {
       const server = net.createServer();

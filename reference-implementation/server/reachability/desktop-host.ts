@@ -13,7 +13,7 @@ import { ReachabilityError } from "./approvals.ts";
 import { consoleChallengeHeader, consoleProof, consoleProofHeader, consoleProofPath, launcherPid } from "./console-proof.ts";
 import { createReachabilityService } from "./factory.ts";
 import type { HostSettingsBridge } from "./host-settings.ts";
-import { desktopGozarHome, REACHABILITY_HOME_ENV, socketHomeFit } from "./socket-home.ts";
+import { REACHABILITY_HOME_ENV, settleDesktopGozarHome, socketHomeFit } from "./socket-home.ts";
 import { fixStatePaths, inspectStatePaths } from "./state-paths.ts";
 import { createHostSecretBackend, createSealedSecretBackend } from "./secret-backend.ts";
 
@@ -85,7 +85,9 @@ export async function startDesktopReachability(input: {
   const dataDir = await realpath(input.dataDir);
   const reference = await desktopLease(dataDir, "reference-implementation").catch(() => null);
   if (reference?.pid !== launcherPid()) return;
-  const home = await desktopGozarHome(dataDir);
+  // A move that fails leaves the earlier folder whole; starting from it makes `prepare` say why
+  // remote access cannot turn on, instead of the server failing to start.
+  const home = await settleDesktopGozarHome(dataDir).catch(() => join(dataDir, "reachability"));
   const passwordReady = async () => input.passwordConfigured && await ownerPasswordOwnerSet(dataDir);
   const observe = () => observedConsole(dataDir, proofKey).catch(() => null);
   const config = createRemoteAccessConfigStore(dataDir);

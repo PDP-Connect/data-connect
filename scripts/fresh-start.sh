@@ -52,6 +52,16 @@ DIRS=(
   "$HOME/Library/Caches/dev.dataconnect"
 )
 
+# Remote access keeps its files in a short folder of its own, outside the data folder
+# (reference-implementation/server/reachability/socket-home.ts). Remove those too, and only
+# the `remote-*` folders: `~/.dataconnect` can hold other things. The patterns also match a
+# half-finished move (`remote-<hex>.incoming`).
+for path in "$HOME"/.dataconnect/remote-* "${XDG_STATE_HOME:-$HOME/.local/state}"/dataconnect/remote-*; do
+  if [ -e "$path" ]; then
+    DIRS+=("$path")
+  fi
+done
+
 # App paths (only for --uninstall)
 APP_PATHS=(
   "/Applications/DataConnect.app"

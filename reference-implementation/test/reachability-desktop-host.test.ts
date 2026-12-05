@@ -26,6 +26,10 @@ test("desktop host accepts the owned console port only with the current parent l
   const dataDir = join(root, "unified");
   const env = {
     PDPP_DATA_DIR: dataDir,
+    // The account is the scratch folder: nothing here may resolve a path in the real home.
+    HOME: root,
+    USERPROFILE: root,
+    XDG_STATE_HOME: join(root, "state"),
     PDPP_MANAGED_DESKTOP_HOST: "1",
     PDPP_OWNER_CREDENTIAL_REVEAL_PROOF: randomBytes(32).toString("hex"),
     HOSTNAME: "127.0.0.1",
@@ -158,6 +162,10 @@ test("desktop host accepts an exec'd launcher whose lease names the server's own
   const dataDir = join(root, "unified");
   const env = {
     PDPP_DATA_DIR: dataDir,
+    // The account is the scratch folder: nothing here may resolve a path in the real home.
+    HOME: root,
+    USERPROFILE: root,
+    XDG_STATE_HOME: join(root, "state"),
     PDPP_MANAGED_DESKTOP_HOST: "1",
     PDPP_OWNER_CREDENTIAL_REVEAL_PROOF: randomBytes(32).toString("hex"),
     PDPP_LAUNCHER_PID: String(process.pid),
@@ -210,6 +218,10 @@ test("desktop host reports loopback confinement once the service is created", as
   const dataDir = join(root, "unified");
   const env = {
     PDPP_DATA_DIR: dataDir,
+    // The account is the scratch folder: nothing here may resolve a path in the real home.
+    HOME: root,
+    USERPROFILE: root,
+    XDG_STATE_HOME: join(root, "state"),
     PDPP_MANAGED_DESKTOP_HOST: "1",
     PDPP_OWNER_CREDENTIAL_REVEAL_PROOF: randomBytes(32).toString("hex"),
     HOSTNAME: "127.0.0.1",
@@ -264,6 +276,10 @@ test("desktop host repairs group- and other-writable state folders inside the da
 
   const env = {
     PDPP_DATA_DIR: dataDir,
+    // The account is the scratch folder: nothing here may resolve a path in the real home.
+    HOME: root,
+    USERPROFILE: root,
+    XDG_STATE_HOME: join(root, "state"),
     // Keeps the home under the scratch folder, not the account's real home.
     PDPP_REACHABILITY_HOME: home,
     PDPP_MANAGED_DESKTOP_HOST: "1",
