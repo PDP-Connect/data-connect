@@ -39,6 +39,8 @@ export interface AppAccess {
   client_name: string;
   client_name_source?: "registration" | "stored" | "client_id" | null;
   return_host: string | null;
+  /** Where `return_host` came from; absent means unknown. Only a registered web redirect can vouch for an app. */
+  return_host_from?: ReturnHostFrom | null;
   returns_to_this_computer: boolean;
   domain_control_verified: boolean;
   sources: AppAccessSource[];
@@ -85,7 +87,8 @@ export interface AppAccessInstanceRow {
 
 /**
  * The host an app sends the owner back to: the first redirect address's host
- * and nothing else (no path, query, code or state).
+ * and nothing else (no path, query, code or state). It is display text: a custom-scheme or native-app redirect
+ * (`myapp://label/...`) also has one, which is the app's own label, not a machine. `returnHostFrom` says which.
  */
 export function redirectHost(redirectUris: unknown): string | null {
   const redirect = Array.isArray(redirectUris) ? redirectUris[0] : null;
@@ -97,6 +100,30 @@ export function redirectHost(redirectUris: unknown): string | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * Where an app's return host came from, which decides whether it is evidence of anything:
+ * - `web_redirect`: EVERY redirect the app registered is an http(s) address, and they all name one host, so that host
+ *   is the place its sign-in is sent. The order the redirects are stored in changes nothing;
+ * - `other_redirect`: redirects are registered but they are not all web addresses on one host: a custom scheme or
+ *   native-app form (names no machine), or web addresses at different hosts (the sign-in may go to any of them);
+ * - `client_id`: no redirect is on file and the host is only the one written in the client id, an address nobody
+ *   observed the sign-in go to (anyone can write any client id).
+ * Only `web_redirect` can vouch for an app; the other two are shown and never trusted.
+ */
+export type ReturnHostFrom = "client_id" | "other_redirect" | "web_redirect";
+
+export function returnHostFrom(redirectUris: unknown, clientIdHost: string | null): ReturnHostFrom | null {
+  const redirects = Array.isArray(redirectUris) ? redirectUris : [];
+  if (redirects.length === 0) {
+    return clientIdHost ? "client_id" : null;
+  }
+  const hosts = redirects.map((redirect) => {
+    const url = typeof redirect === "string" ? URL.parse(redirect) : null;
+    return url && (url.protocol === "https:" || url.protocol === "http:") && url.hostname ? url.hostname.toLowerCase() : null;
+  });
+  return hosts.every((host) => host !== null && host === hosts[0]) ? "web_redirect" : "other_redirect";
 }
 
 /** The host a redirect names is this computer: `localhost`, any 127.x.x.x address, or `::1`. */
@@ -272,6 +299,7 @@ export function projectAppAccess(
         client_name: registeredName || storedName || clientHost?.replace(LEADING_WWW, "") || "",
         client_name_source: nameSource,
         return_host: host,
+        return_host_from: returnHostFrom(metadata.redirect_uris, clientHost),
         returns_to_this_computer: isLoopbackHost(host),
         // Set below, from a stored trust signal only: never from the shape of the client ID.
         domain_control_verified: false,

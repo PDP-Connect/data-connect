@@ -1,0 +1,121 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+import assert from "node:assert/strict";
+import test, { mock } from "node:test";
+import { JSDOM } from "jsdom";
+import * as React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import type { AppAccess as Registration } from "../../lib/ref-client.ts";
+import { groupGrantAccessByApp } from "../../apps/app-access.ts";
+import { AppAccessList } from "../../apps/app-access-list.tsx";
+Object.assign(globalThis, { React });
+mock.module("server-only", { namedExports: {} });
+mock.module("next/headers", { namedExports: { cookies: async () => ({ get: () => undefined }) } });
+
+const grant = (id: string, issued: string): Registration["sources"][number] => ({
+  source: { kind: "connector", id: "gmail", connector_id: "gmail", connection_id: "mail" },
+  kinds: ["messages"],
+  in_force: true,
+  first_issued_at: issued,
+  expires_at: null,
+  stopped_at: null,
+  stopped_reason: null,
+  last_read_at: null,
+  grant_ids: [id],
+  active_grant_ids: [id],
+  package_ids: [],
+});
+const registration = (clientId: string, patch: Partial<Registration> = {}): Registration => ({
+  client_id: clientId,
+  client_name: "Claude",
+  return_host: "claude.ai",
+  return_host_from: "web_redirect",
+  returns_to_this_computer: false,
+  domain_control_verified: false,
+  reads_last_7_days: 0,
+  sources: [grant(`${clientId}-grant`, "2026-11-01T00:00:00Z")],
+  ...patch,
+});
+const render = async (registrations: Registration[]) => {
+  const { SourceAppsList } = await import("./source-apps.tsx");
+  return renderToStaticMarkup(React.createElement(SourceAppsList, { apps: groupGrantAccessByApp(registrations), connectionId: "mail" }));
+};
+const rows = (html: string) => html.match(/href="\/apps\//g)?.length ?? 0;
+const claude = (path: string, name: string, patch: Partial<Registration> = {}) =>
+  registration(`https://claude.ai/oauth/${path}`, { client_name: name, domain_control_verified: true, ...patch });
+const unconfirmedClaude = (count: number, patch: Partial<Registration> = {}) =>
+  Array.from({ length: count }, (_, index) => registration(`cli_${index}`, patch));
+
+test("two grants from one app are one row on a data source's page", async () => {
+  const twoGrants = claude("claude-code-client-metadata", "Claude Code", {
+    sources: [grant("g1", "2026-11-01T00:00:00Z"), grant("g2", "2026-11-09T00:00:00Z")],
+  });
+  assert.equal(rows(await render([twoGrants])), 1);
+});
+
+test("two verified documents at one address are two rows, each saying it is connected through that address", async () => {
+  const html = await render([claude("claude-code-client-metadata", "Claude Code"), claude("mcp-oauth-client-metadata", "Claude")]);
+  assert.equal(rows(html), 2);
+  assert.equal(html.match(/Connected through claude\.ai/g)?.length, 2);
+  assert.match(html, />Claude Code</);
+  assert.match(html, />Claude</);
+  assert.doesNotMatch(html, /Another app also calls itself/);
+});
+
+test("fourteen registrations of one app nobody confirmed are one row with their count, and say the origin is not confirmed", async () => {
+  const html = await render(unconfirmedClaude(14));
+  assert.equal(rows(html), 1);
+  assert.match(html, /14 connections · Returns to claude\.ai · not confirmed/);
+  assert.doesNotMatch(html, /Another app also calls itself/);
+});
+
+test("a same-name registration returning elsewhere gets its own row and the warning; a verified one is unchanged", async () => {
+  const html = await render([
+    ...unconfirmedClaude(3),
+    registration("cli_other", { return_host: "lookalike.example" }),
+    claude("mcp-oauth-client-metadata", "Claude"),
+  ]);
+  assert.equal(rows(html), 3);
+  assert.match(html, /3 connections · Returns to claude\.ai · not confirmed/);
+  // Only the one that returns somewhere other than the verified app's address is warned about.
+  assert.equal(html.match(/Another app also calls itself Claude\./g)?.length, 1);
+  assert.match(html, /Returns to lookalike\.example · not confirmed/);
+  assert.equal(html.match(/Connected through claude\.ai/g)?.length, 1);
+});
+
+test("the data source page and the Apps page list the same rows from the same inventory", async () => {
+  const inventory = [
+    claude("claude-code-client-metadata", "Claude Code"),
+    claude("mcp-oauth-client-metadata", "Claude"),
+    ...unconfirmedClaude(14),
+    registration("cli_other", { return_host: "lookalike.example" }),
+  ];
+  const apps = groupGrantAccessByApp(inventory).filter((app) => app.state === "reading");
+  const { SourceAppsList } = await import("./source-apps.tsx");
+  const source = new JSDOM(renderToStaticMarkup(React.createElement(SourceAppsList, { apps, connectionId: "mail" }))).window.document;
+  const list = new JSDOM(renderToStaticMarkup(React.createElement(AppAccessList, { apps, now: Date.parse("2026-12-05T00:00:00Z") }))).window.document;
+  const read = (document: Document) => [...document.querySelectorAll('a[href^="/apps/"]')].map((link) => link.textContent);
+  assert.equal(read(source).length, 4);
+  assert.equal(read(list).length, 4);
+  // Each line below is decided by the shared row rules: a page may add its own detail after them but not change them.
+  for (const [phrase, count] of [
+    [/Connected through claude\.ai/g, 2],
+    [/14 connections · Returns to claude\.ai · not confirmed/g, 1],
+    [/Returns to lookalike\.example · not confirmed/g, 1],
+    [/Another app also calls itself Claude\./g, 1],
+  ] as const) {
+    for (const document of [source, list]) assert.equal(document.body.textContent?.match(phrase)?.length, count, String(phrase));
+  }
+  const names = (rowLinks: (string | null)[]) => rowLinks.map((text) => ["Claude Code", "Claude"].find((name) => text?.startsWith(name) && !(name === "Claude" && text.startsWith("Claude Code")))).sort();
+  assert.deepEqual(names(read(source)), names(read(list)));
+});
+
+test("an inventory that does not hold this data source cannot say who reads it: could not check, never no access", async () => {
+  const { appsReadingSource } = await import("./source-apps.tsx");
+  const reading = [claude("claude-code-client-metadata", "Claude Code")];
+  // Complete inventory: the app that reads "mail" is listed.
+  assert.equal(appsReadingSource(reading, new Map([["mail", "Gmail"]]), "mail")?.length, 1);
+  // Partial inventory that misses this data source (the source list is still loading or came back short).
+  assert.equal(appsReadingSource(reading, new Map([["other", "Other"]]), "mail"), null);
+  assert.equal(appsReadingSource(reading, new Map(), "mail"), null);
+});
