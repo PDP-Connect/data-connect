@@ -440,6 +440,13 @@ export class PairwiseWorkTracker {
     return work;
   }
 
+  /** Settles, and never rejects, once every tracked piece of work has settled, however long that takes. */
+  async settled(): Promise<void> {
+    while (this.active.size > 0) {
+      await Promise.all([...this.active]);
+    }
+  }
+
   async drain(timeoutMs: number): Promise<void> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const deadline = new Promise<never>((_resolve, reject) => {
@@ -469,6 +476,8 @@ export interface PairwiseShutdownHandle {
   abort(reason?: unknown): void;
   /** Aborts the work, then waits for the work already tracked; rejects when it outlasts `timeoutMs`. */
   drain(timeoutMs: number): Promise<void>;
+  /** Settles, and never rejects, once all tracked work has settled; unlike `drain` it has no deadline. */
+  settled(): Promise<void>;
   /** Track one piece of storage work until it settles. */
   track<T>(work: Promise<T>): Promise<T>;
 }
@@ -486,6 +495,7 @@ export function createPairwiseShutdownHandle(): PairwiseShutdownHandle {
       controller.abort("shutdown");
       return tracker.drain(timeoutMs);
     },
+    settled: () => tracker.settled(),
     signal: controller.signal,
     track: (work) => tracker.track(work),
   };

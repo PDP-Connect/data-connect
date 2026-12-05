@@ -288,3 +288,68 @@ test("a startup that succeeds ends in an explicit ok result", async () => {
   });
   assert.equal(result.ok, true);
 });
+
+// A failed start whose clean-up is still running carries a promise for it on the error. The CLI waits for that promise
+// before it closes storage; when the wait runs out it leaves storage open and says so.
+function failedStartWithCleanup(cleanup: Promise<void>): Error {
+  const error = new Error("listen failed");
+  Object.defineProperty(error, "cleanup", { configurable: true, enumerable: false, value: cleanup });
+  return error;
+}
+
+test("settled waits for every tracked write however long it takes, and never rejects", async () => {
+  const handle = createPairwiseShutdownHandle();
+  const slow = deferred();
+  handle.track(slow.promise);
+  handle.track(Promise.reject(new Error("a write failed"))).catch(() => undefined);
+  let done = false;
+  const settled = handle.settled().then(() => void (done = true));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(done, false, "a write is still running");
+  slow.release();
+  await settled;
+  assert.equal(done, true);
+});
+
+test("the CLI closes storage only after the failed start's clean-up has settled", async () => {
+  const calls: string[] = [];
+  const running = deferred();
+  const outcome = runCliStartup({
+    closeStorage: async () => {
+      calls.push("closeStorage");
+      return { closed: true };
+    },
+    onFailed: (_error, closeOutcome) => void calls.push(`failed closed=${closeOutcome.closed}`),
+    onStarted: () => undefined,
+    start: async () => {
+      throw failedStartWithCleanup(running.promise);
+    },
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(calls, [], "storage stays open while the clean-up runs");
+  running.release();
+  await outcome;
+  assert.deepEqual(calls, ["closeStorage", "failed closed=true"]);
+});
+
+test("the CLI leaves storage open when the failed start's clean-up outlasts the wait", async () => {
+  const calls: string[] = [];
+  const seen: Array<{ closed: boolean; message: string | undefined }> = [];
+  const result = await runCliStartup({
+    cleanupWaitMs: 5,
+    closeStorage: async () => {
+      calls.push("closeStorage");
+      return { closed: true };
+    },
+    onFailed: (_error, closeOutcome) =>
+      void seen.push({ closed: closeOutcome.closed, message: closeOutcome.closed ? undefined : (closeOutcome.err as Error).message }),
+    onStarted: () => undefined,
+    start: async () => {
+      throw failedStartWithCleanup(new Promise<void>(() => undefined));
+    },
+  });
+  assert.equal(result.ok, false);
+  assert.deepEqual(calls, [], "storage was not closed under the running work");
+  assert.equal(seen[0]?.closed, false);
+  assert.match(seen[0]?.message ?? "", /still running/);
+});

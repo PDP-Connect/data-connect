@@ -7,8 +7,11 @@ import test from "node:test";
 import {
   createStartOwner,
   PAIRWISE_START_CANCELLED_MESSAGE,
+  awaitStartCleanup,
+  PAIRWISE_START_CLEANUP_STILL_RUNNING_MESSAGE,
   PAIRWISE_START_FAILED_INCOMPLETE_MESSAGE,
   PAIRWISE_START_FAILED_MESSAGE,
+  startCleanupOf,
 } from "../server/start-cancellation.ts";
 
 interface Receipt {
@@ -362,8 +365,9 @@ test("a release that never finishes is reported as a timeout, and the start's ow
   }
   assert.equal(caught, failure);
   assert.equal(as?.listening, false, "the listener was closed while the release was stuck");
-  assert.equal(receipts[0]?.message, PAIRWISE_START_FAILED_INCOMPLETE_MESSAGE);
+  assert.equal(receipts[0]?.message, PAIRWISE_START_CLEANUP_STILL_RUNNING_MESSAGE, "it does not claim the release stopped");
   assert.deepEqual(receipts[0]?.record.failed, [{ code: "timeout", what: "scheduler" }]);
+  assert.deepEqual((receipts[0]?.record as { stillRunning?: string[] }).stillRunning, ["scheduler"]);
 });
 
 // A start that failed must not reject while background pairwise work is still writing: the drain runs on a failed or
@@ -392,5 +396,47 @@ test("the pairwise work is drained when a start fails, and a drain that does not
     /a later await failed/
   );
   assert.deepEqual(stuck.receipts[0]?.record.failed, [{ code: "timeout", what: "pairwise work" }]);
-  assert.equal(stuck.receipts[0]?.message, PAIRWISE_START_FAILED_INCOMPLETE_MESSAGE);
+  assert.equal(stuck.receipts[0]?.message, PAIRWISE_START_CLEANUP_STILL_RUNNING_MESSAGE);
+});
+
+// What ran out of time is still running. The error the start rejects with carries a promise that settles, and never
+// rejects, only when the stuck clean-up and the tracked work have settled; a host waits for it (bounded) first.
+test("the failed start's error carries a clean-up promise that settles only when the stuck release does", async () => {
+  let finishRelease: () => void = () => undefined;
+  const { owner } = setup({ cleanupDeadlineMs: 20 });
+  const failure = new Error("a later await failed");
+  let caught: unknown;
+  try {
+    await owner.run(async () => {
+      owner.own("scheduler", () => new Promise<void>((resolve) => (finishRelease = resolve)));
+      throw failure;
+    });
+  } catch (error) {
+    caught = error;
+  }
+  assert.equal(caught, failure, "the rejection is the original error");
+  const cleanup = startCleanupOf(caught);
+  assert.ok(cleanup);
+  assert.equal(Object.keys(caught as object).includes("cleanup"), false, "the property does not show up when the error is listed");
+  assert.equal(await awaitStartCleanup(caught, 20), false, "still running after the wait");
+  finishRelease();
+  assert.equal(await awaitStartCleanup(caught, 1000), true, "finished once the release did");
+  await cleanup;
+});
+
+test("an error that cannot carry the promise is still rethrown as it is, and one without it needs no wait", async () => {
+  const { owner } = setup();
+  const frozen = Object.freeze(new Error("frozen"));
+  let caught: unknown;
+  try {
+    await owner.run(async () => {
+      throw frozen;
+    });
+  } catch (error) {
+    caught = error;
+  }
+  assert.equal(caught, frozen);
+  assert.equal(startCleanupOf(caught), undefined);
+  assert.equal(await awaitStartCleanup(caught, 10), true);
+  assert.equal(await awaitStartCleanup("a string", 10), true);
 });

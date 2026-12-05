@@ -13,6 +13,7 @@ import { startServer } from "../server/index.ts";
 import { createPairwiseShutdownHandle, type PairwiseShutdownHandle } from "../server/pairwise-as-bindings.ts";
 import { closePostgresStorage } from "../server/postgres-storage.ts";
 import { getDefaultSchedulerStore } from "../server/stores/scheduler-store.ts";
+import { PAIRWISE_START_CLEANUP_STILL_RUNNING_MESSAGE, startCleanupOf } from "../server/start-cancellation.ts";
 import { buildLogger } from "../server/transport.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
@@ -46,6 +47,7 @@ function recordingLogger(onMessage: (message: string) => void = () => undefined)
 		failed: () => receipts.find((receipt) => receipt.message === FAILED),
 		logger,
 		messages: () => receipts.map((receipt) => receipt.message),
+		receipts: () => receipts,
 	};
 }
 
@@ -70,6 +72,8 @@ function trackListeners(onListening: (count: number) => void = () => undefined) 
 }
 
 async function startCancelled(options: {
+	/** What the host does with a failed start's error before it closes storage; by default it waits for the clean-up. */
+	beforeStorageClose?: (error: unknown) => Promise<void>;
 	logger: unknown;
 	onListening?: (count: number) => void;
 	pairwiseShutdown: PairwiseShutdownHandle;
@@ -96,7 +100,11 @@ async function startCancelled(options: {
 				await closeTestServer(server);
 				return { error: undefined, listeners: tracked.servers };
 			},
-			(error: unknown) => ({ error, listeners: tracked.servers })
+			async (error: unknown) => {
+				// The host's rule for a failed start: wait for its clean-up before storage is closed under it.
+				await (options.beforeStorageClose ?? (async (failure) => void (await startCleanupOf(failure))))(error);
+				return { error, listeners: tracked.servers };
+			}
 		);
 		return outcome;
 	} finally {
@@ -139,6 +147,7 @@ test("a shutdown while the identity state is being prepared stops the start and 
 	const handle: PairwiseShutdownHandle = {
 		abort: (reason) => real.abort(reason),
 		drain: (ms) => real.drain(ms),
+		settled: () => real.settled(),
 		signal: real.signal,
 		track: (work) => {
 			real.abort("shutdown");
@@ -321,6 +330,7 @@ test("a failed start drains the pairwise work before it rejects", async () => {
 				drains += 1;
 				return real.drain(ms);
 			},
+			settled: () => real.settled(),
 			signal: real.signal,
 			track: (work) => real.track(work),
 		};
@@ -332,6 +342,57 @@ test("a failed start drains the pairwise work before it rejects", async () => {
 		});
 		assert.equal((error as NodeJS.ErrnoException | undefined)?.code, "EADDRINUSE");
 		assert.equal(drains, 1, "the failed start drained the pairwise work once");
+	} finally {
+		await new Promise<void>((resolve) => blocker.close(() => resolve()));
+	}
+});
+
+// A tracked write that ignores the abort outlasts every deadline. The start still rejects with its own error, the
+// receipt says the clean-up is still running (it does not claim the write stopped), and the error carries a promise
+// that settles only when the write has. A host that closes storage waits for it first.
+test("a write that ignores the abort past the deadlines is reported as still running, and the host waits for it before closing storage", async () => {
+	const blocker = net.createServer();
+	await new Promise<void>((resolve) => blocker.listen(0, "127.0.0.1", resolve));
+	const heldPort = (blocker.address() as net.AddressInfo).port;
+	try {
+		const handle = createPairwiseShutdownHandle();
+		let finishWrite: () => void = () => undefined;
+		let writeFinished = false;
+		void handle.track(
+			new Promise<void>((resolve) => {
+				finishWrite = () => {
+					writeFinished = true;
+					resolve();
+				};
+			})
+		);
+		const log = recordingLogger();
+		let waitedForWrite = false;
+		const { error } = await startCancelled({
+			beforeStorageClose: async (failure) => {
+				const cleanup = startCleanupOf(failure);
+				assert.ok(cleanup, "the failed start's error carries the clean-up promise");
+				let settled = false;
+				void cleanup.then(() => {
+					settled = true;
+				});
+				for (let turn = 0; turn < 3; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+				assert.equal(settled, false, "the clean-up is still running while the write ignores the abort");
+				assert.equal(writeFinished, false);
+				finishWrite();
+				await cleanup;
+				waitedForWrite = writeFinished;
+			},
+			logger: log.logger,
+			pairwiseShutdown: handle,
+			serverOpts: { bindHost: "127.0.0.1", rsPort: heldPort, startCleanupDeadlineMs: 20 },
+		});
+		assert.equal((error as NodeJS.ErrnoException | undefined)?.code, "EADDRINUSE", "the original error is the rejection");
+		assert.equal(waitedForWrite, true, "the host saw the write finish before storage was closed");
+		const receipt = log.receipts().find((entry) => entry.message === PAIRWISE_START_CLEANUP_STILL_RUNNING_MESSAGE);
+		assert.ok(receipt, "the summary says the clean-up is still running");
+		assert.deepEqual(receipt?.record.stillRunning, ["pairwise work"]);
+		assert.deepEqual(receipt?.record.failed, [{ code: "timeout", what: "pairwise work" }]);
 	} finally {
 		await new Promise<void>((resolve) => blocker.close(() => resolve()));
 	}

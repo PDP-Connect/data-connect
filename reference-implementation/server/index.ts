@@ -657,7 +657,7 @@ import {
   retryPairwiseBackfill,
 } from "./pairwise-as-bindings.ts";
 import { describeErrorForLog, pairwiseBindingLogHooks, writePairwiseDiagnostic } from "./pairwise-as-logging.ts";
-import { createStartOwner, type StartOwner } from "./start-cancellation.ts";
+import { awaitStartCleanup, createStartOwner, type StartOwner } from "./start-cancellation.ts";
 import {
   describePairwiseIssuerMismatch,
   PairwiseAsIdentityContextSlot,
@@ -965,6 +965,8 @@ interface ServerOpts {
   asPublicUrl?: string | null;
   autoEnrollEligibleSchedules?: boolean;
   awaitStartupBackfill?: boolean;
+  /** How long a failed start waits for each clean-up (and for pairwise work to stop) before it reports it as still running. Default 10 s. */
+  startCleanupDeadlineMs?: number;
   bindHost?: string;
   reachabilityContract?: ReachabilityContract | null;
   browserSurfaceAllocator?: BrowserSurfaceAllocator;
@@ -8610,10 +8612,14 @@ export async function startServer(
   // Made before any pairwise storage work starts (see createPairwiseShutdownHandle), or the host's own.
   const pairwiseShutdown = opts.pairwiseShutdown ?? createPairwiseShutdownHandle();
   const logger = opts.logger ?? buildLogger({ quiet: !!opts.quiet });
+  const cleanupDeadlineMs = opts.startCleanupDeadlineMs ?? START_FAILURE_DRAIN_DEADLINE_MS;
   const owner = createStartOwner({
+    cleanupDeadlineMs,
     // A failed start must not reject while pairwise backfill work is still writing: stop it and wait, within a limit.
-    drain: () => pairwiseShutdown.drain(START_FAILURE_DRAIN_DEADLINE_MS),
+    // Work that ignores the abort past the limit is still running; the error carries a promise for it (`startCleanupOf`).
+    drain: () => pairwiseShutdown.drain(cleanupDeadlineMs),
     logger,
+    settled: () => pairwiseShutdown.settled(),
     signal: pairwiseShutdown.signal,
   });
   return await owner.run(() => startServerOwned(opts, dependencies, { logger, owner, pairwiseShutdown }));
@@ -11226,10 +11232,13 @@ export function createCliStorageClose(
  * The CLI's startup, with `startServer` passed in as `start`: a result goes to `onStarted`; a failure first closes
  * storage through the guarded close (which waits for pairwise work already running) and then goes to `onFailed`
  * with the original error and the close outcome, so the process never closes storage under a running identity write
- * on this path either. A close that fails, or rejects, becomes a failed outcome carrying its own error, so the
+ * on this path either. A failed start's error carries a promise for clean-up that ran out of time (`startCleanupOf`):
+ * storage is closed only after it settles, and is left open, with the reason in the outcome, if it is still running
+ * after `cleanupWaitMs`. A close that fails, or rejects, becomes a failed outcome carrying its own error, so the
  * startup error is never lost. It always ends in an explicit result.
  */
 export async function runCliStartup<T>(steps: {
+  cleanupWaitMs?: number;
   closeStorage: () => Promise<ShutdownStorageCloseOutcome>;
   onFailed: (error: unknown, closeOutcome: ShutdownStorageCloseOutcome) => void;
   onStarted: (result: T) => void;
@@ -11241,7 +11250,12 @@ export async function runCliStartup<T>(steps: {
   } catch (error) {
     let closeOutcome: ShutdownStorageCloseOutcome;
     try {
-      closeOutcome = await steps.closeStorage();
+      closeOutcome = (await awaitStartCleanup(error, steps.cleanupWaitMs ?? CLI_START_CLEANUP_WAIT_MS))
+        ? await steps.closeStorage()
+        : {
+            closed: false,
+            err: new Error("the failed start's clean-up is still running; storage was left open to avoid closing it under that work"),
+          };
     } catch (closeError) {
       closeOutcome = { closeFailed: true, closed: false, err: closeError };
     }
@@ -11251,6 +11265,9 @@ export async function runCliStartup<T>(steps: {
   steps.onStarted(result);
   return { ok: true };
 }
+
+/** How long the CLI waits for a failed start's clean-up to finish before it leaves storage open and exits. */
+const CLI_START_CLEANUP_WAIT_MS = 30_000;
 
 const SHUTDOWN_DRAIN_TIMEOUT_MESSAGE =
   "work still running did not stop before shutdown; skipping storage close to avoid closing a handle under an active write";

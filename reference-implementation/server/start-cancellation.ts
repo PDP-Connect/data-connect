@@ -8,6 +8,59 @@ export const PAIRWISE_START_CANCELLED_MESSAGE = "pairwise identity: start cancel
 export const PAIRWISE_START_FAILED_MESSAGE = "pairwise identity: start failed; what it had opened is closed";
 export const PAIRWISE_START_FAILED_INCOMPLETE_MESSAGE =
   "pairwise identity: start failed; some of what it had opened could not be closed";
+export const PAIRWISE_START_CLEANUP_STILL_RUNNING_MESSAGE =
+  "pairwise identity: start did not finish; some clean-up ran out of time and is still running";
+
+/** The name of the property a failed start's error carries: a promise that settles when its clean-up has finished. */
+const START_CLEANUP = "cleanup";
+
+/**
+ * The promise that settles, and never rejects, when everything the failed start had begun to stop has finished
+ * stopping, or undefined when the error carries none (the start did not fail through the owner, or the error is not
+ * an object). A host that reopens or closes storage after a failed start waits for it first: a clean-up that ran out
+ * of time is still running until this settles. Never throws.
+ */
+export function startCleanupOf(error: unknown): Promise<void> | undefined {
+  try {
+    const cleanup = (error as { [START_CLEANUP]?: unknown } | null)?.[START_CLEANUP];
+    return cleanup instanceof Promise ? (cleanup as Promise<void>) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Waits for a failed start's clean-up for at most `limitMs`. True when it finished (or there is none to wait for),
+ * false when it is still running, so the caller leaves storage as it is.
+ */
+export async function awaitStartCleanup(error: unknown, limitMs: number): Promise<boolean> {
+  const cleanup = startCleanupOf(error);
+  if (!cleanup) {
+    return true;
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      cleanup.then(() => true),
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(false), limitMs);
+        timer.unref();
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function attachStartCleanup(error: unknown, cleanup: Promise<void>): void {
+  try {
+    if ((typeof error === "object" && error !== null) || typeof error === "function") {
+      Object.defineProperty(error, START_CLEANUP, { configurable: true, enumerable: false, value: cleanup, writable: true });
+    }
+  } catch {
+    // a frozen or exotic error cannot carry it; the rejection is still the original value
+  }
+}
 
 type ListenerName = "as" | "rs";
 
@@ -19,9 +72,15 @@ interface StartOwnerDeps {
   cleanupDeadlineMs?: number;
   /**
    * Stops and waits for background work the start began (the pairwise backfill retry), so that a start that failed
-   * does not reject while that work is still writing. Rejecting, or outlasting the deadline, is reported as incomplete.
+   * does not reject while that work is still writing. It rejects when the work outlasts its own deadline; that, like
+   * outlasting the owner's deadline, is reported as a timeout: the work is still running.
    */
   drain?: () => Promise<void>;
+  /**
+   * Settles, and never rejects, when all background work the start had begun has finished. The failed start's error
+   * carries a promise built from it, so a host can wait for work that outlasted the deadlines.
+   */
+  settled?: () => Promise<void>;
   logger: { warn?: (record: unknown, message: string) => void };
   signal: AbortSignal;
 }
@@ -165,15 +224,33 @@ export function createStartOwner(deps: StartOwnerDeps): StartOwner {
   const releases: Array<{ name: string; release: () => void | Promise<void> }> = [];
   let lastPhase = "start";
 
-  async function closeEverything(phase: string, message: string): Promise<void> {
+  async function closeEverything(phase: string, message: string): Promise<{ cleanup: Promise<void> }> {
     const deadlineMs = deps.cleanupDeadlineMs ?? DEFAULT_CLEANUP_DEADLINE_MS;
-    const isolated = (cleanup: () => void | Promise<void>) => withDeadline(Promise.resolve().then(cleanup), deadlineMs);
+    // `work` is the clean-up itself and settles whenever it does; `outcome` is what the receipt waits for, which gives up
+    // at the deadline. A clean-up that gave up is still running, so the promise handed to the host follows `work`.
+    const begin = (name: string, port: number | undefined, cleanup: () => void | Promise<void>) => {
+      const work = Promise.resolve().then(cleanup);
+      return { name, outcome: withDeadline(work, deadlineMs), port, work };
+    };
     const drain = deps.drain;
     const targets = [
-      ...releases.map(({ name, release }) => ({ name, outcome: isolated(release), port: undefined as number | undefined })),
-      ...listeners.map(({ name, port, server }) => ({ name, outcome: isolated(() => closeStartedListener(server)), port })),
-      ...(drain ? [{ name: "pairwise work", outcome: isolated(drain), port: undefined as number | undefined }] : []),
+      ...releases.map(({ name, release }) => begin(name, undefined, release)),
+      ...listeners.map(({ name, port, server }) => begin(name, port, () => closeStartedListener(server))),
+      // The drain rejects only when the work outlasted its own deadline, which is the same thing as running out of time here.
+      ...(drain
+        ? [
+            begin("pairwise work", undefined, () =>
+              drain().catch(() => {
+                throw new CleanupTimedOutError();
+              })
+            ),
+          ]
+        : []),
     ];
+    const cleanup = Promise.allSettled([
+      ...targets.map((target) => target.work),
+      Promise.resolve().then(() => deps.settled?.()),
+    ]).then(() => undefined);
     const outcomes = await Promise.allSettled(targets.map((target) => target.outcome));
     const closed: Partial<Record<ListenerName, number>> = {};
     const released: string[] = [];
@@ -190,13 +267,19 @@ export function createStartOwner(deps: StartOwnerDeps): StartOwner {
     });
     // The receipt is a diagnostic. A logger that throws must never replace the failure the start is rejecting with.
     try {
+      const stillRunning = failed.filter((entry) => entry.code === "timeout").map((entry) => entry.what);
       deps.logger.warn?.(
-        { closed, failed, phase, released },
-        failed.length > 0 && message === PAIRWISE_START_FAILED_MESSAGE ? PAIRWISE_START_FAILED_INCOMPLETE_MESSAGE : message
+        { closed, failed, phase, released, stillRunning },
+        stillRunning.length > 0
+          ? PAIRWISE_START_CLEANUP_STILL_RUNNING_MESSAGE
+          : failed.length > 0 && message === PAIRWISE_START_FAILED_MESSAGE
+            ? PAIRWISE_START_FAILED_INCOMPLETE_MESSAGE
+            : message
       );
     } catch {
       // see above
     }
+    return { cleanup };
   }
 
   function checkpoint(phase: string): void {
@@ -223,14 +306,19 @@ export function createStartOwner(deps: StartOwnerDeps): StartOwner {
         return result;
       } catch (error) {
         const stoppedAt = cancelledPhase(error);
+        // Whatever the clean-up does, the start rejects with its own error, carrying the promise for what is left.
+        let cleanup: Promise<void> = Promise.resolve().then(() => deps.settled?.()).then(() => undefined, () => undefined);
         try {
-          await closeEverything(
-            stoppedAt ?? lastPhase,
-            stoppedAt !== undefined || deps.signal.aborted ? PAIRWISE_START_CANCELLED_MESSAGE : PAIRWISE_START_FAILED_MESSAGE
-          );
+          cleanup = (
+            await closeEverything(
+              stoppedAt ?? lastPhase,
+              stoppedAt !== undefined || deps.signal.aborted ? PAIRWISE_START_CANCELLED_MESSAGE : PAIRWISE_START_FAILED_MESSAGE
+            )
+          ).cleanup;
         } catch {
-          // Clean-up is best effort and reports itself; whatever it hit, the start rejects with its own error.
+          // Clean-up is best effort and reports itself.
         }
+        attachStartCleanup(error, cleanup);
         throw error;
       }
     },
