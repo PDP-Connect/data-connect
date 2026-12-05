@@ -76,6 +76,11 @@ async function canOpenRememberedView(scope: string | string[]): Promise<boolean>
   }
 }
 
+/** This page runs once per request on the server, so the request's own time is the clock the feed is cut by. */
+function requestTime(): number {
+  return Date.now();
+}
+
 /** Parse the peek body JSON the assembler attached, for child → parent links. */
 function parsePeekData(bodyJson: string | null): Record<string, unknown> {
   if (!bodyJson) {
@@ -216,7 +221,7 @@ export default async function RecordsExplorerPage({
         liveDashboardDataSource
       );
     }
-    return { connectorIcons, data, dayOffset, kindTotal, order, peekRelationships };
+    return { connectorIcons, data, dayOffset, kindTotal, now: requestTime(), order, peekRelationships };
   };
   let view: Awaited<ReturnType<typeof loadView>>;
   try {
@@ -231,12 +236,12 @@ export default async function RecordsExplorerPage({
     }
     throw err;
   }
-  const { connectorIcons, data, dayOffset, kindTotal, order, peekRelationships } = view;
+  const { connectorIcons, data, dayOffset, kindTotal, now, order, peekRelationships } = view;
   return (
     <RecordroomShellWithPalette host="this server">
       <ListPage title="Explore" wide>
         <DayCut />
-        <ExploreClock now={Date.now()}>
+        <ExploreClock now={now}>
           <ExploreCanvas
             connectorIcons={connectorIcons}
             data={data}

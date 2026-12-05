@@ -135,10 +135,9 @@ async function localBrowserFixture() {
 test("local playground tracks two administrators on the same server independently", async () => {
   const { acquired, browserHelpers, cleanup, profileRoot } = await localBrowserFixture();
   const runTargetRegistry = createRunTargetRegistry({ sweepIntervalMs: 0 });
-  const controller = {
-    getPendingInteraction: () => null,
-    respondToInteraction: async () => null,
-  };
+  const getPendingInteraction: (runId: string) => null = () => null;
+  const respondToInteraction: (runId: string, input: { interaction_id: string; status: string }) => Promise<null> = async () => null;
+  const controller = { getPendingInteraction, respondToInteraction };
   const collector = { runId: "fixture-ordinary-collector-run", interactionId: "fixture-collector-interaction" };
   const collectorUrl = "ws://127.0.0.1:45203/devtools/page/ordinary-collector";
   runTargetRegistry.register({ ...collector, deviceId: "fixture-collector", wsUrl: collectorUrl });
