@@ -39,6 +39,7 @@ import { COLLECTOR_PROTOCOL_VERSION } from "../../../server/collector-protocol.t
 import { canonicalConnectorKey } from "../../../server/connector-key.ts";
 import { closeDb, initDb } from "../../../server/db.ts";
 import { startServer } from "../../../server/index.ts";
+import { createLiveRevisions, type LiveRevisions, registerDefaultLiveTopics } from "../../../server/live-revisions.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "../introspection-test-credentials.ts";
 import { createOwnerPasswordVerifier } from "../../../server/owner-password-verifier.ts";
 import { OWNER_SESSION_COOKIE_NAME } from "../../../server/owner-session.ts";
@@ -124,8 +125,12 @@ export interface Person {
 export interface PeopleWorld {
 	readonly asUrl: string;
 	readonly backend: "postgres" | "sqlite";
+	/** Where each person's sign-in password lives, as the world set it up (A's is the install's `env` password unless the world keeps it in the app). */
+	readonly credentialSource: Readonly<Record<PersonId, "app" | "env">>;
 	readonly dbPath: string;
 	close: () => Promise<void>;
+	/** The server's live-revision registry. The world owns it, so a test reads what the server holds without asking the route under test. */
+	readonly ownerLive: LiveRevisions;
 	readonly people: Record<PersonId, Person>;
 	readonly rsUrl: string;
 	readonly server: TestServer;
@@ -741,11 +746,19 @@ export async function startPeopleWorld(
 	if (options.credentialCaptureTest) {
 		process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY = "throwaway-people-capture-fixture";
 	}
+	const ownerLive = createLiveRevisions();
+	const liveDir = process.env.PDPP_DATA_DIR ?? tmpdir();
+	registerDefaultLiveTopics(ownerLive, {
+		appConfigPath: join(liveDir, "people-world-app-config.json"),
+		autostartPath: join(liveDir, "people-world-autostart.json"),
+		remoteAccessPath: join(liveDir, "people-world-remote-access.json"),
+	});
 	const server = await startServer({
 		asPort: 0,
 		autoEnrollEligibleSchedules: false,
 		...(postgresUrl ? { databaseUrl: postgresUrl } : {}),
 		dbPath,
+		ownerLive,
 		...(options.appManagedPassword
 			? {}
 			: { ownerAuthPassword: OWNER_PASSWORD }),
@@ -781,6 +794,7 @@ export async function startPeopleWorld(
 	});
 	const asUrl = `http://localhost:${server.asPort}`;
 	const rsUrl = `http://localhost:${server.rsPort}`;
+	const credentialSourceA = options.appManagedPassword ? "app" : "env";
 	const close = async () => {
 		await closeTestServer(server);
 		if (referenceOrigin === undefined) delete process.env.PDPP_REFERENCE_ORIGIN;
@@ -819,8 +833,10 @@ export async function startPeopleWorld(
 			return {
 				asUrl,
 				backend: postgresUrl ? "postgres" : "sqlite",
+				credentialSource: { A: credentialSourceA, B: "app" },
 				dbPath,
 				close,
+				ownerLive,
 				people: { A },
 				rsUrl,
 				server,
@@ -835,8 +851,10 @@ export async function startPeopleWorld(
 		return {
 			asUrl,
 			backend: postgresUrl ? "postgres" : "sqlite",
+			credentialSource: { A: credentialSourceA, B: "app" },
 			dbPath,
 			close,
+			ownerLive,
 			people: { A, B },
 			rsUrl,
 			server,

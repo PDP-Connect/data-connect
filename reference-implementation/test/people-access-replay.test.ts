@@ -32,12 +32,14 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 
+import { createLiveRevisions } from "../server/live-revisions.ts";
 import { loadManifest, type Entry } from "./helpers/people/access-manifest.ts";
 import { consoleReach, driveConsoleSeam, type SeamObservation } from "./helpers/people/console-reach.ts";
 import {
 	CANNOT_DRIVE_CODES,
 	CONTRACT_HEADERS,
 	EXACT_ANSWER,
+	exactVerdict,
 	type Judgement,
 	type Observation,
 	type RouteClass,
@@ -200,7 +202,7 @@ test("the judge: what counts as a leak, a refusal and a green", () => {
 	assert.equal(judge("person", key, observation({ ownSawB: ["b"] })).kind, "leak");
 	assert.equal(judge("person", key, observation({ status: 404 })).kind, "refused");
 	assert.equal(judge("person", key, observation({ status: 403 })).kind, "refused");
-	assert.equal(judge("person", key, observation({ bodyDiffers: true })).kind, "green");
+	assert.equal(judge("person", key, observation({})).kind, "green");
 	// B holds nothing of A's, but A's own control holds nothing either: it proves nothing.
 	assert.equal(judge("person", key, observation({ ownSaw: [] })).kind, "undriven");
 	// A 400 for a bad body and a 5xx are not answers about authorization.
@@ -274,7 +276,7 @@ test("the judge reads the body and A's state before the status, for every class"
 
 test("the judge never calls an answer green when A's own control saw none of A's data", () => {
 	const key = "AS GET /example";
-	// An empty 200 and a different 200, both with a control that saw nothing of A's.
+	// An empty 200 and a 200 with names of nobody's, both with a control that saw nothing of A's.
 	assert.deepEqual(
 		judge("person", key, observation({ bodyEmpty: true, ownSaw: [] })),
 		{
@@ -282,63 +284,172 @@ test("the judge never calls an answer green when A's own control saw none of A's
 			kind: "undriven",
 		},
 	);
-	assert.equal(judge("person", key, observation({ bodyDiffers: true, ownSaw: [] })).kind, "undriven");
 	// With a control that saw A's data, the same answers are green.
 	assert.equal(judge("person", key, observation({ bodyEmpty: true })).kind, "green");
-	// A count route proves its scope from the amounts, so a differing answer is green and an equal one leaks.
-	const count = "AS GET /_ref/dataset/summary";
-	assert.equal(judge("person", count, observation({ bodyDiffers: true, ownSaw: [] })).kind, "green");
-	assert.equal(judge("person", count, observation({ bodyDiffers: false, ownSaw: [] })).kind, "leak");
+	// No route is green because the two answers differ: a count route with no exact verdict is unproven, whatever it returned.
+	for (const count of [
+		"AS GET /_ref/dataset/summary",
+		"AS GET /_ref/dataset/summary/streams",
+		"AS GET /_ref/dataset/top",
+		"AS GET /_ref/dataset/size",
+		"AS GET /_ref/grant-packages/count",
+		"AS GET /_ref/explore/records/buckets",
+	])
+		assert.equal(judge("person", count, observation({ ownSaw: [] })).kind, "undriven", count);
 });
 
-test("the routes that answer with the caller's own inventory, settings or revision are green only for exactly B's own answer", () => {
-	// Two people with different seeds. A's answers hold A's, B's hold B's.
-	const a = { id: "A" } as Person;
-	const b = { id: "B" } as Person;
-	const revisionA = "aaaaaaaa-0000-4000-8000-000000000001";
-	const revisionB = "bbbbbbbb-0000-4000-8000-000000000002";
-	const inventory = (messages: number) => ({
-		data: [{ source: { id: "gmail" }, streams: [
-			{ name: "messages", record_count: messages },
-			{ name: "attachments", record_count: 1 },
-			{ name: "labels", record_count: 0 },
-		] }],
+/** The fields the connector list carries that are not the person's: links, freshness and times. A body may hold them without changing the answer. */
+const withCatalogFields = (body: unknown): unknown => {
+	const list = JSON.parse(JSON.stringify(body)) as { data: { streams: Record<string, unknown>[] }[] };
+	for (const connector of list.data) {
+		Object.assign(connector, { connector_key: "https://registry.invalid/key" });
+		for (const stream of connector.streams)
+			Object.assign(stream, {
+				capabilities: { records: true },
+				freshness: { status: "unknown" },
+				last_updated: "2026-01-01T00:00:00Z",
+			});
+	}
+	return list;
+};
+
+test("the owner settings, connector list and live revisions are green only for exactly B's own whole answer", async () => {
+	const A = world.people.A;
+	const B = world.people.B;
+	const verdict = async (key: string, ownA: unknown, seenB: unknown) => {
+		const spec = EXACT_ANSWER[key] as (typeof EXACT_ANSWER)[string];
+		return exactVerdict(spec, {
+			expectedA: await spec.expected({ person: A, request: "", world }),
+			expectedB: await spec.expected({ person: B, request: "", world }),
+			ownA,
+			seenB,
+		});
+	};
+	const expected = async (key: string, person: Person) =>
+		(EXACT_ANSWER[key] as (typeof EXACT_ANSWER)[string]).expected({ person, request: "", world });
+
+	// Settings: the whole body from the fixture; one more field, or one wrong, is wrong.
+	const settings = "AS GET /owner/password";
+	const settingsA = (await expected(settings, A)) as Record<string, unknown>;
+	const settingsB = (await expected(settings, B)) as Record<string, unknown>;
+	assert.deepEqual(settingsB, {
+		credential_reveal_people_allowed: settingsB.credential_reveal_people_allowed,
+		is_admin: false,
+		minimumLength: 15,
+		object: "owner_password",
+		source: "app",
 	});
-	const revisions = (revs: Record<string, string>) => ({ data: { revisions: revs } });
-	const settings = (source: string, isAdmin: boolean) => ({ is_admin: isAdmin, source });
-	const ask = (key: string, ownA: unknown, seenB: unknown) => EXACT_ANSWER[key]?.({ a, b, ownA, revisionA, revisionB, seenB });
+	assert.deepEqual(await verdict(settings, settingsA, settingsB), { wrong: null });
+	assert.notEqual((await verdict(settings, settingsA, { ...settingsB, owner_token: "secret" })).wrong, null, "a field no one expects");
+	assert.notEqual((await verdict(settings, settingsA, { ...settingsB, minimumLength: 8 })).wrong, null, "a field with a wrong value");
+	assert.notEqual((await verdict(settings, settingsA, settingsA)).wrong, null, "A's settings given to B");
 
-	// Different from A's, and still wrong: the checks the old "bodies differ" proof passed.
-	assert.notEqual(ask("RS GET /v1/connectors", inventory(2), inventory(3)), null, "an install-wide sum differs from A's and is not B's");
-	assert.notEqual(ask("RS GET /v1/connectors", inventory(2), inventory(2)), null, "A's amounts given to B");
+	// Connectors: the whole list, in each person's counts. Catalog fields do not matter; a foreign row, count or field does.
+	const connectors = "RS GET /v1/connectors";
+	const listA = (await expected(connectors, A)) as { data: { connector_id: string; streams: Record<string, unknown>[] }[] };
+	const listB = (await expected(connectors, B)) as typeof listA;
+	const counts = (list: typeof listA) =>
+		Object.fromEntries(list.data.flatMap((c) => c.streams.map((s) => [`${c.connector_id}/${s.name}`, s.record_count])));
+	assert.equal(counts(listA)["gmail/messages"], 2, "from the rows: A holds two messages");
+	assert.equal(counts(listB)["gmail/messages"], 1, "from the rows: B holds one message");
+	assert.deepEqual(await verdict(connectors, withCatalogFields(listA), withCatalogFields(listB)), { wrong: null });
+	const injected = (change: (list: typeof listA) => void) => {
+		const list = JSON.parse(JSON.stringify(withCatalogFields(listB))) as typeof listA;
+		change(list);
+		return list;
+	};
 	assert.notEqual(
-		ask("RS GET /v1/owner/live/revisions", revisions({ "app-reads": revisionA }), revisions({ "app-reads": "cccccccc-0000-4000-8000-000000000003" })),
+		(await verdict(connectors, withCatalogFields(listA), injected((l) => { (l.data.find((c) => c.connector_id === "whatsapp")?.streams[0] as Record<string, unknown>).record_count = 1; }))).wrong,
 		null,
-		"a revision that is neither person's",
+		"a foreign count in a connector other than the first Gmail row",
 	);
 	assert.notEqual(
-		ask("RS GET /v1/owner/live/revisions", revisions({ "app-reads": revisionA }), revisions({ "app-reads": revisionB, "remote-access": "absent" })),
+		(await verdict(connectors, withCatalogFields(listA), injected((l) => { l.data.push({ connector_id: "foreign", streams: [] }); }))).wrong,
 		null,
-		"install-wide topics shown to a member",
+		"a foreign row",
 	);
 	assert.notEqual(
-		ask("AS GET /owner/password", settings("env", true), settings("app", true)),
+		(await verdict(connectors, withCatalogFields(listA), injected((l) => { Object.assign(l.data[0]?.streams[0] as object, { owner_note: "A's" }); }))).wrong,
 		null,
-		"an admin flag B does not hold",
+		"a foreign field on a stream",
 	);
-	// What each person's seed gives is exactly right.
-	assert.equal(ask("RS GET /v1/connectors", inventory(2), inventory(1)), null);
-	assert.equal(
-		ask("RS GET /v1/owner/live/revisions", revisions({ "app-reads": revisionA, "desktop.autostart": "absent" }), revisions({ "app-reads": revisionB })),
-		null,
-	);
-	assert.equal(ask("AS GET /owner/password", settings("env", true), settings("app", false)), null);
+	assert.notEqual((await verdict(connectors, withCatalogFields(listA), withCatalogFields(listA))).wrong, null, "A's list given to B");
 
-	// The judge calls the route green only for that, whatever the bodies' difference and A's own control.
-	const key = "RS GET /v1/connectors";
-	assert.equal(judge("person", key, observation({ bodyDiffers: true, exactWrong: "B's inventory holds 3", ownSaw: [] })).kind, "leak");
-	assert.equal(judge("person", key, observation({ bodyDiffers: true, exactWrong: null, ownSaw: [] })).kind, "green");
+	// Live revisions: expected from the registry the server holds, not from the route. A swapped pair, a revision that
+	// is neither person's, and install-wide topics shown to a member are all wrong.
+	const revisions = "RS GET /v1/owner/live/revisions";
+	const live = createLiveRevisions();
+	live.register("remote-access", () => Promise.resolve("rev-remote"));
+	live.bumpAppReads("sub_a");
+	live.bumpAppReads("sub_b");
+	const ghost = { ownerLive: live } as unknown as PeopleWorld;
+	const spec = EXACT_ANSWER[revisions] as (typeof EXACT_ANSWER)[string];
+	const personA = { admin: true, id: "A", subject: "sub_a" } as Person;
+	const personB = { admin: false, id: "B", subject: "sub_b" } as Person;
+	const expectedA = await spec.expected({ person: personA, request: "", world: ghost });
+	const expectedB = await spec.expected({ person: personB, request: "", world: ghost });
+	const answer = (value: Record<string, string>) => ({ data: { revisions: value }, object: "owner_live_revisions" });
+	const snapshotA = await live.snapshot("sub_a");
+	const snapshotB = await live.snapshot("sub_b");
+	const ask = (ownA: unknown, seenB: unknown) => exactVerdict(spec, { expectedA, expectedB, ownA, seenB });
+	assert.notEqual(snapshotA["app-reads"], snapshotB["app-reads"]);
+	assert.deepEqual(ask(answer(snapshotA), answer({ "app-reads": snapshotB["app-reads"] as string })), { wrong: null });
+	assert.notEqual(
+		ask(answer({ ...snapshotB, "remote-access": "rev-remote" }), answer({ "app-reads": snapshotA["app-reads"] as string })).wrong,
+		null,
+		"the swapped route: each person is answered the other's",
+	);
+	assert.notEqual(ask(answer(snapshotA), answer({ "app-reads": snapshotA["app-reads"] as string })).wrong, null, "A's revision given to B");
+	assert.notEqual(ask(answer(snapshotA), answer(snapshotB)).wrong, null, "install-wide topics shown to a member");
+	assert.notEqual(ask(answer(snapshotA), answer({ "app-reads": "cccccccc-0000-4000-8000-000000000003" })).wrong, null, "a revision that is neither person's");
+	// Two people with the same expected answer cannot be told apart: unproven, not green.
+	assert.ok(
+		exactVerdict(spec, { expectedA: expectedB, expectedB, ownA: 0, seenB: 0 }).vacuous,
+		"equal expectations are unproven",
+	);
 });
+
+test("the dataset, explore and grant-package count routes are green only for the exact answer the seeded rows give", async () => {
+	const A = world.people.A;
+	const B = world.people.B;
+	const keys = [
+		"AS GET /_ref/dataset/summary",
+		"AS GET /_ref/dataset/summary/streams",
+		"AS GET /_ref/dataset/top",
+		"AS GET /_ref/dataset/size",
+		"AS GET /_ref/explore/records/buckets",
+	];
+	const request = `/_ref/explore/records/buckets?stream=messages&granularity=hour`;
+	for (const key of keys) {
+		const spec = EXACT_ANSWER[key] as (typeof EXACT_ANSWER)[string];
+		const expectedA = await spec.expected({ person: A, request, world });
+		const expectedB = await spec.expected({ person: B, request, world });
+		assert.notDeepEqual(expectedA, expectedB, `${key}: A and B hold different amounts`);
+		// An answer that differs from A's and is not B's: the old "results differ" proof passed it.
+		const neither = JSON.parse(JSON.stringify(expectedB).replace(/(count":|total":|extent":)(\d+)/g, (_m, name, n) => `${name}${Number(n) + 5}`));
+		const answerFor = (expected: unknown) => (key.endsWith("buckets") ? asBuckets(expected) : expected);
+		assert.deepEqual(exactVerdict(spec, { expectedA, expectedB, ownA: answerFor(expectedA), seenB: answerFor(expectedB) }), { wrong: null }, key);
+		assert.notEqual(
+			exactVerdict(spec, { expectedA, expectedB, ownA: answerFor(expectedA), seenB: answerFor(neither) }).wrong,
+			null,
+			`${key}: an answer that is neither person's`,
+		);
+		assert.notEqual(
+			exactVerdict(spec, { expectedA, expectedB, ownA: answerFor(expectedA), seenB: answerFor(expectedA) }).wrong,
+			null,
+			`${key}: A's answer given to B`,
+		);
+	}
+	// A route whose two people expect the same answer is unproven.
+	const packages = EXACT_ANSWER["AS GET /_ref/grant-packages/count"] as (typeof EXACT_ANSWER)[string];
+	assert.ok(exactVerdict(packages, { expectedA: { count: 1 }, expectedB: { count: 1 }, ownA: { count: 1 }, seenB: { count: 1 } }).vacuous);
+});
+
+/** The explore answer for `total` records: one bucket holding them, and their extent. */
+function asBuckets(expected: unknown): unknown {
+	const { extent, total } = expected as { extent: number; total: number };
+	return { buckets: [{ count: total }], extent: { count: extent }, granularity: "hour" };
+}
 
 test("a replay with anything undriven or known to leak is not reported complete", () => {
 	assert.equal(openWork({ a: { result: "refused" }, b: { result: "green_guard" } }).complete, true);

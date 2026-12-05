@@ -293,7 +293,7 @@
 			"class": "person",
 			"evidence": "isolation",
 			"result": "green_guard",
-			"reason": "Replayed: B answered 200 with none of A's things.",
+			"reason": "Replayed: B's answer is exactly the counts and ids B's own seeded rows give (sizes in bytes, times and projection state are not compared) and none of A's.",
 			"test": {
 				"file": "test/people-server-isolation.test.ts",
 				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
@@ -304,7 +304,7 @@
 			"class": "person",
 			"evidence": "isolation",
 			"result": "green_guard",
-			"reason": "Replayed: B's answer differs from A's answer to the same request.",
+			"reason": "Replayed: B's answer is exactly the counts and ids B's own seeded rows give (sizes in bytes, times and projection state are not compared) and none of A's.",
 			"test": {
 				"file": "test/people-server-isolation.test.ts",
 				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
@@ -315,14 +315,14 @@
 			"class": "person",
 			"evidence": "replayed",
 			"result": "green_guard",
-			"reason": "Replayed: B's answer differs from A's answer to the same request.",
+			"reason": "Replayed: B's answer is exactly the counts and ids B's own seeded rows give (sizes in bytes, times and projection state are not compared) and none of A's.",
 			"readAuthority": "function"
 		},
 		"AS GET /_ref/dataset/top": {
 			"class": "person",
 			"evidence": "replayed",
 			"result": "green_guard",
-			"reason": "Replayed: B answered 200 with none of A's things.",
+			"reason": "Replayed: B's answer is exactly the counts and ids B's own seeded rows give (sizes in bytes, times and projection state are not compared) and none of A's.",
 			"readAuthority": "function"
 		},
 		"AS GET /_ref/deployment": {
@@ -393,7 +393,7 @@
 			"class": "person",
 			"evidence": "isolation",
 			"result": "green_guard",
-			"reason": "Replayed: B's answer differs from A's answer to the same request.",
+			"reason": "Replayed: B's answer is exactly the counts and ids B's own seeded rows give (sizes in bytes, times and projection state are not compared) and none of A's.",
 			"test": {
 				"file": "test/people-server-isolation.test.ts",
 				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
@@ -436,7 +436,7 @@
 			"class": "person",
 			"evidence": "replayed",
 			"result": "green_guard",
-			"reason": "Replayed: B's answer differs from A's answer to the same request.",
+			"reason": "Replayed: B's answer is exactly the count of B's own packages in the store, and A's differs.",
 			"readAuthority": "function"
 		},
 		"AS GET /_ref/grants": {
@@ -788,7 +788,7 @@
 			"class": "person",
 			"evidence": "replayed",
 			"result": "green_guard",
-			"reason": "Replayed: A's settings are the environment password of an admin and B's are B's own app password of a member, each exactly.",
+			"reason": "Replayed: the whole body is exactly what the fixture gives each person (the environment password of an admin for A; B's own app password of a member for B; the minimum length and the people-count flag from the server's own constants), with no other field.",
 			"readAuthority": "pending:S2"
 		},
 		"AS GET /owner/people": {
@@ -1901,7 +1901,7 @@
 			"class": "person",
 			"evidence": "replayed",
 			"result": "green_guard",
-			"reason": "Replayed: A's inventory holds A's two messages and B's holds B's one (an install-wide sum is three), each exactly, with one attachment each.",
+			"reason": "Replayed: the whole list is exactly what the store gives each person: every registered connector with its manifest streams and each person's own record counts from their rows (A's two messages and B's one; an install-wide sum is three). Only transport links, freshness and times are not compared; a foreign row, count or field is wrong.",
 			"readAuthority": "pending:S2"
 		},
 		"RS GET /v1/event-subscriptions": {
@@ -2032,7 +2032,7 @@
 			"class": "person",
 			"evidence": "replayed",
 			"result": "green_guard",
-			"reason": "Replayed: A's answer holds A's own app-reads revision, and B's holds only B's own app-reads revision and none of A's or the install-wide topics.",
+			"reason": "Replayed: the whole body is exactly what the server's own revision registry holds for each person: A (admin) its app-reads revision and the install-wide topics, B only B's own app-reads revision; a swapped pair is wrong.",
 			"readAuthority": "pending:S2"
 		},
 		"RS GET /v1/owner/reachability/catalog": {
