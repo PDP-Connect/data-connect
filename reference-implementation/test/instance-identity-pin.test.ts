@@ -226,10 +226,10 @@ test("a new identity file is flushed to disk, then given its name, then its dire
 	});
 	try {
 		loadOrCreateInstanceIdentity(dir);
-		// The file, then its name, then its folder and every folder above it.
-		assert.deepEqual(events.slice(0, 3), ["fsync file", "name", "fsync directory"]);
+		// The folders above it first, then the file, then its name, then its folder.
+		assert.deepEqual(events.slice(-3), ["fsync file", "name", "fsync directory"]);
 		assert.ok(events.length >= 4, "the folders above it are flushed too");
-		assert.ok(events.slice(2).every((event) => event === "fsync directory"));
+		assert.ok(events.slice(0, -3).every((event) => event === "fsync directory"), "and before the file has its name");
 	} finally {
 		fsync.mock.restore();
 		fs.rmSync(dir, { force: true, recursive: true });
@@ -255,11 +255,18 @@ function holdCreatorBeforeDirectoryFlush(otherStartUp: () => void): { events: st
 	});
 	let who = "creator";
 	let held = false;
+	// Held after the creator has named the file and before it flushes anything more: the moment a peer can see it.
+	let named = false;
+	const link = mock.method(fs, "linkSync", (existing: fs.PathLike, target: fs.PathLike) => {
+		link.mock.restore();
+		fs.linkSync(existing, target);
+		named = true;
+	});
 	const fsync = mock.method(fs, "fsyncSync", (fd: number) => {
 		const kind = fs.fstatSync(fd).isDirectory() ? "directory" : "file";
 		events.push(`${who} fsync ${kind}`);
 		if (who === "second" && kind === "directory") flushed.push(names.get(fd) ?? "?");
-		if (who === "creator" && kind === "directory" && !held) {
+		if (who === "creator" && kind === "directory" && named && !held) {
 			held = true;
 			who = "second";
 			try {
@@ -276,6 +283,7 @@ function holdCreatorBeforeDirectoryFlush(otherStartUp: () => void): { events: st
 		restore: () => {
 			fsync.mock.restore();
 			open.mock.restore();
+			link.mock.restore();
 		},
 	};
 }
@@ -374,4 +382,73 @@ test("a start-up that sees a file in folders another start-up has just made flus
 		held.restore();
 		fs.rmSync(root, { force: true, recursive: true });
 	}
+});
+
+/**
+ * A parent a user can write to and pass through but not open cannot be flushed. Risk: a start-up that makes
+ * a new folder under it skips the flush and returns, and the database pins an identity whose folder a power
+ * loss can lose. Oracle: a new folder under it fails with a message naming the folder and the fix, and no
+ * identity file exists; a data folder that already existed still starts. Skipped when the user can open it
+ * anyway (running as root).
+ */
+const cannotBeLocked = process.getuid?.() === 0 || process.platform === "win32";
+
+function withUnreadableParent(fn: (parent: string) => void): void {
+	const root = fs.mkdtempSync(join(tmpdir(), "pdpp-identity-locked-"));
+	const parent = join(root, "locked");
+	fs.mkdirSync(parent);
+	try {
+		fn(parent);
+	} finally {
+		fs.chmodSync(parent, 0o700);
+		fs.rmSync(root, { force: true, recursive: true });
+	}
+}
+
+test("a new folder under a parent that cannot be opened fails closed, names the folder and the fix, and makes no identity", { skip: cannotBeLocked }, () => {
+	withUnreadableParent((parent) => {
+		fs.chmodSync(parent, 0o300); // write and pass through, not read
+		const dir = join(parent, "made", "data");
+		assert.throws(
+			() => loadOrCreateInstanceIdentity(dir),
+			(error: Error) => {
+				assert.match(error.message, new RegExp(parent.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")), "names the folder it could not flush");
+				assert.match(error.message, /mkdir -p/u, "says to create the folder first");
+				assert.match(error.message, /permissions/u, "or fix the permissions");
+				return true;
+			},
+		);
+		fs.chmodSync(parent, 0o700);
+		assert.equal(fs.existsSync(join(dir, "instance-identity.json")), false, "no identity file was made");
+	});
+});
+
+test("a data folder that already exists under a parent that cannot be opened still starts, and starts again", { skip: cannotBeLocked }, () => {
+	withUnreadableParent((parent) => {
+		const dir = join(parent, "data");
+		fs.mkdirSync(dir); // made beforehand, as the error message says to
+		fs.chmodSync(parent, 0o300);
+		const first = loadOrCreateInstanceIdentity(dir).fingerprint;
+		assert.equal(loadOrCreateInstanceIdentity(dir).fingerprint, first, "the file that exists is read, with nothing new to flush above it");
+	});
+});
+
+test("Windows has no directory flush: there, and only there, folders are not flushed", { skip: cannotBeLocked }, () => {
+	withUnreadableParent((parent) => {
+		fs.chmodSync(parent, 0o300);
+		const dir = join(parent, "made", "data");
+		const flushed: string[] = [];
+		const fsync = mock.method(fs, "fsyncSync", (fd: number) => {
+			if (fs.fstatSync(fd).isDirectory()) flushed.push("directory");
+		});
+		try {
+			const identity = loadOrCreateInstanceIdentity(dir, { platform: "win32" });
+			assert.equal(flushed.length, 0, "no folder was flushed");
+			assert.equal(loadOrCreateInstanceIdentity(dir, { platform: "win32" }).fingerprint, identity.fingerprint);
+		} finally {
+			fsync.mock.restore();
+		}
+		// The same call on another platform is the failing case above, not a skip.
+		assert.throws(() => loadOrCreateInstanceIdentity(join(parent, "another", "data"), { platform: "linux" }), /cannot make the new folder/u);
+	});
 });

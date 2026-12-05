@@ -142,22 +142,49 @@ function syncFile(file: string): void {
   }
 }
 
+export interface InstanceIdentityOptions {
+  /** The platform the folder flushes are for; tests set it. Defaults to this process's. */
+  readonly platform?: NodeJS.Platform;
+}
+
 /**
- * Flush every folder from `dataDir` up to the root, so each name on the path is durable: a folder that
- * a start-up made (or a peer did) is only reachable after a crash if the entry for it in its parent was
- * flushed too. Folders this process may not open for reading (a parent that allows only passing through)
- * were not made by it, and are skipped.
+ * The one platform where a folder cannot be flushed: Windows has no directory fsync, and Node returns EPERM
+ * for a directory handle there. Nothing else is skipped on an error code.
  */
-function syncPath(dataDir: string): void {
-  syncDirectory(dataDir);
+function hasDirectoryFsync(platform: NodeJS.Platform): boolean {
+  return platform !== "win32";
+}
+
+/**
+ * Flush the folders above `dataDir`, up to the root, so each name on the path is durable: a folder is
+ * only reachable after a crash if its entry in its parent was flushed too.
+ *
+ * `fresh` is the first folder this start-up made, or undefined when it made none. A folder that holds an
+ * entry this start-up made (the parent of `fresh`, and every folder from there down to the data folder's
+ * parent) must be flushed, or the start-up fails and says which folder and what to do: carrying on would
+ * let the database record an identity whose folder a power loss can lose. Folders above those hold no entry
+ * made here; one this process may not open (a parent that allows only passing through) cannot be flushed,
+ * so is left, and an existing data folder under such a parent still starts.
+ */
+function syncAncestors(dataDir: string, fresh: string | undefined, platform: NodeJS.Platform): void {
+  if (!hasDirectoryFsync(platform)) return;
+  const first = fresh === undefined ? undefined : path.dirname(path.resolve(fresh));
+  const holdsFreshEntry = (dir: string) => first !== undefined && (dir === first || dir.startsWith(`${first}${path.sep}`));
   for (let dir = path.resolve(dataDir); ; ) {
     const parent = path.dirname(dir);
     if (parent === dir) return;
     try {
       syncDirectory(parent);
     } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code !== "EACCES" && code !== "EPERM" && code !== "EINVAL" && code !== "ENOTSUP") throw error;
+      if (holdsFreshEntry(parent)) {
+        const code = (error as NodeJS.ErrnoException).code ?? "unknown error";
+        throw new Error(
+          `cannot make the new folder ${path.resolve(dataDir)} durable: flushing ${parent} failed (${code}), so a power ` +
+            `loss could lose it and the instance identity inside it. Create ${path.resolve(dataDir)} before starting ` +
+            `the server (for example with mkdir -p), or change the permissions of ${parent} so this user can open it.`,
+          { cause: error },
+        );
+      }
     }
     dir = parent;
   }
@@ -167,14 +194,14 @@ function syncPath(dataDir: string): void {
  * Read an identity that is already visible under its name, and make it durable before returning it.
  * Another start-up may have made the name, or the folders above it, a moment ago and not yet flushed
  * them; the database records the fingerprint of whatever this returns, so every process that hands out a
- * visible identity flushes the file, its folder and every folder above it itself first. A pin must never
- * outlive the identity it names, or the path that leads to it.
+ * visible identity flushes the file and its folder itself first, and the folders above it where it can.
  */
-function readDurable(dataDir: string, file: string): crypto.KeyObject | null {
+function readDurable(dataDir: string, file: string, platform: NodeJS.Platform): crypto.KeyObject | null {
   const key = readExisting(file);
   if (!key) return null;
   syncFile(file);
-  syncPath(dataDir);
+  if (hasDirectoryFsync(platform)) syncDirectory(dataDir);
+  syncAncestors(dataDir, undefined, platform);
   return key;
 }
 
@@ -183,13 +210,18 @@ function readDurable(dataDir: string, file: string): crypto.KeyObject | null {
  * first use. A file that exists but does not parse is an error: replacing it
  * would silently change the server's identity for every attached desktop.
  * What it returns is on disk, name included: the caller records its fingerprint in the database.
+ * Folders this call makes are flushed into their parents before the file gets its name, and a failure
+ * to do that is an error, not a skip.
  */
-export function loadOrCreateInstanceIdentity(dataDir: string): InstanceIdentity {
+export function loadOrCreateInstanceIdentity(dataDir: string, options: InstanceIdentityOptions = {}): InstanceIdentity {
+  const platform = options.platform ?? process.platform;
   const file = path.join(dataDir, INSTANCE_IDENTITY_FILE);
-  const existing = readDurable(dataDir, file);
+  const existing = readDurable(dataDir, file, platform);
   if (existing) return fromPrivateKey(existing);
 
-  fs.mkdirSync(dataDir, { recursive: true });
+  const fresh = fs.mkdirSync(dataDir, { recursive: true });
+  // Before the file is visible: a peer that sees it returns, and its database pin must not outlive the folders.
+  syncAncestors(dataDir, fresh, platform);
   const { privateKey } = crypto.generateKeyPairSync("ed25519");
   const body = JSON.stringify({
     version: 1,
@@ -213,14 +245,13 @@ export function loadOrCreateInstanceIdentity(dataDir: string): InstanceIdentity 
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
     // Another start-up won the name. It may not have flushed the directory yet, so this one does.
-    const winner = readDurable(dataDir, file);
+    const winner = readDurable(dataDir, file, platform);
     if (winner) return fromPrivateKey(winner);
     throw error;
   } finally {
     fs.rmSync(temp, { force: true });
   }
-  // The file's name, then every folder name on the path to it (some may be new, made here or by a peer).
-  syncPath(dataDir);
+  if (hasDirectoryFsync(platform)) syncDirectory(dataDir);
   return fromPrivateKey(privateKey);
 }
 
