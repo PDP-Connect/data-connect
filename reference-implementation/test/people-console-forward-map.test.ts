@@ -199,6 +199,17 @@ export async function owner(path: string) { return fetch(\`\${getAsInternalUrl()
 	});
 });
 
+test("a detail path with literal text between the constant and the id is a path, not a prefixed forwarder", () => {
+	const analyzer = analyzerOver(
+		{
+			"/app/a.ts": `const BASE = "/owner";
+export async function show(id: string) { return fetch(\`\${getAsInternalUrl()}\${BASE}/people/\${id}\`); }`,
+		},
+		[...ROUTES, "AS GET /owner/people/:personId"],
+	);
+	assert.deepEqual(analyzer.routesFrom("/app/a.ts", ["show"]), ["AS GET /owner/people/:personId"]);
+});
+
 test("a path that ends in a value is read as the prefix and as the prefix plus one segment", () => {
 	const analyzer = analyzerOver(
 		{ "/app/a.ts": `export async function list(query: string) { return fetch(\`/owner/people\${query}\`); }` },

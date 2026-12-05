@@ -225,8 +225,16 @@ export class ForwardAnalyzer {
 				return `:x${span.literal.text}`;
 			};
 			const joined = [urlPrefixed ? (first as ts.TemplateSpan).literal.text : node.head.text, ...spans.map(spanText)].join("");
-			// `${getter}${PREFIX}${path}` or `${BASE}${path}`: the caller passes the rest of the path.
-			if (usedConstant && spans.length >= 2 && /^\/[^:]*:x$/.test(joined)) return { prefix: joined.slice(0, -2), text: joined };
+			// `${getter}${PREFIX}${path}` or `${BASE}${path}`: the caller passes the rest of the path. The constant must be
+			// followed directly by the final span: `${BASE}/people/${id}` has literal path text between them and is the
+			// path itself, not a forwarder.
+			const beforeFinal = spans[spans.length - 2];
+			const constantThenFinal =
+				beforeFinal !== undefined &&
+				ts.isIdentifier(beforeFinal.expression) &&
+				info.constants.has(beforeFinal.expression.text) &&
+				beforeFinal.literal.text === "";
+			if (usedConstant && spans.length >= 2 && constantThenFinal && /^\/[^:]*:x$/.test(joined)) return { prefix: joined.slice(0, -2), text: joined };
 			return { prefix: null, text: joined };
 		};
 		const collect = (node: ts.Node, into: FunctionInfo): void => {
