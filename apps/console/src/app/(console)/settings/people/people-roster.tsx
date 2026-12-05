@@ -4,7 +4,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Menu } from "@base-ui/react/menu";
-import { formatStorageBytes } from "@pdpp/operator-ui/lib/storage-footprint";
 import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { useState } from "react";
@@ -18,7 +17,7 @@ import {
 } from "../../../../components/ui/dialog.tsx";
 import { Button } from "../../components/button.tsx";
 import { ListPage } from "../../components/page-kinds.tsx";
-import type { PeopleActionResult, PeopleChange, PeopleRosterModel } from "./people-model.ts";
+import { type PeopleActionResult, type PeopleChange, type PeopleRosterModel, rosterOrder, spaceWords } from "./people-model.ts";
 import styles from "./people-roster.module.css";
 
 interface Props {
@@ -53,14 +52,30 @@ function expiryLabel(expiresAt: number, now: number) {
   return `Invited · expires in ${days} ${days === 1 ? "day" : "days"}`;
 }
 
+type RosterPerson = PeopleRosterModel["people"][number];
+
+/** What the "…" menu offers for a person. Remove is always here, never a link beside the menu. */
+function menuChoices(person: RosterPerson): { change: PeopleChange; label: string }[] {
+  if (person.state === "active") {
+    return [
+      person.role === "admin"
+        ? { change: "remove-admin", label: "Remove admin" }
+        : { change: "make-admin", label: "Make admin" },
+      { change: "pause", label: "Pause" },
+      { change: "remove", label: "Remove" },
+    ];
+  }
+  return person.state === "paused" ? [{ change: "remove", label: "Remove" }] : [];
+}
+
 function ActionMenu({
   name,
-  role,
+  choices,
   pending,
   onChange,
 }: {
   name: string;
-  role: "admin" | "person";
+  choices: { change: PeopleChange; label: string }[];
   pending: boolean;
   onChange: (change: PeopleChange) => void;
 }) {
@@ -77,18 +92,11 @@ function ActionMenu({
       <Menu.Portal>
         <Menu.Positioner className="z-50" sideOffset={6}>
           <Menu.Popup className={styles.menuPopup}>
-            <Menu.Item
-              className={styles.menuItem}
-              onClick={() => onChange(role === "admin" ? "remove-admin" : "make-admin")}
-            >
-              {role === "admin" ? "Remove admin" : "Make admin"}
-            </Menu.Item>
-            <Menu.Item className={styles.menuItem} onClick={() => onChange("pause")}>
-              Pause
-            </Menu.Item>
-            <Menu.Item className={styles.menuItem} onClick={() => onChange("remove")}>
-              Remove
-            </Menu.Item>
+            {choices.map((choice) => (
+              <Menu.Item className={styles.menuItem} key={choice.change} onClick={() => onChange(choice.change)}>
+                {choice.label}
+              </Menu.Item>
+            ))}
           </Menu.Popup>
         </Menu.Positioner>
       </Menu.Portal>
@@ -96,35 +104,28 @@ function ActionMenu({
   );
 }
 
+/** "Let back in" is the one visible action for a paused person; everything else is in the menu. */
 function PersonActions({
   person,
   pending,
   onChange,
 }: {
-  person: PeopleRosterModel["people"][number];
+  person: RosterPerson;
   pending: boolean;
   onChange: (change: PeopleChange) => void;
 }) {
   if (person.current) {
     return null;
   }
-  if (person.state === "active") {
-    return <ActionMenu name={person.name} onChange={onChange} pending={pending} role={person.role} />;
-  }
-  const restore = person.canRestore ? (
-    <Button disabled={pending} onClick={() => onChange("restore")} tone="outlined">
-      {person.state === "paused" ? "Let back in" : "Bring back"}
-    </Button>
-  ) : null;
-  if (person.state === "being removed") {
-    return restore;
-  }
+  const choices = menuChoices(person);
   return (
     <>
-      {restore}
-      <Button disabled={pending} onClick={() => onChange("remove")} tone="link">
-        Remove
-      </Button>
+      {person.state !== "active" && person.canRestore ? (
+        <Button disabled={pending} onClick={() => onChange("restore")} tone="outlined">
+          {person.state === "paused" ? "Let back in" : "Bring back"}
+        </Button>
+      ) : null}
+      {choices.length ? <ActionMenu choices={choices} name={person.name} onChange={onChange} pending={pending} /> : null}
     </>
   );
 }
@@ -179,13 +180,12 @@ export function PeopleRoster({ roster, inviteAction, changePerson, cancelInvite 
     <ListPage action={alone ? undefined : inviteAction} title="People">
       <section aria-label="People" className={styles.roster}>
         <div aria-hidden="true" className={styles.tableHead}>
-          <span>Name / sign-in name</span>
-          <span>How they sign in</span>
+          <span>Name</span>
           <span>Space used</span>
           <span />
         </div>
         <ul className={styles.people}>
-          {roster.people.map((person) => (
+          {rosterOrder(roster.people).map((person) => (
             <li className={styles.person} key={person.id}>
               <div className={styles.identity}>
                 <span aria-hidden="true" className={styles.avatar}>
@@ -194,19 +194,21 @@ export function PeopleRoster({ roster, inviteAction, changePerson, cancelInvite 
                 <div className={styles.nameBlock}>
                   <p className={styles.name}>
                     {person.name}
-                    {person.role === "admin" ? <span className={styles.badge}>Admin</span> : null}
+                    {person.current ? <span className={styles.badge}>You</span> : null}
+                    {person.role === "admin" && person.name !== "Admin" ? (
+                      <span className={styles.badge}>Admin</span>
+                    ) : null}
                     {person.state === "paused" ? <span className={styles.badge}>Paused</span> : null}
                     {person.state === "being removed" ? <span className={styles.badge}>Being removed</span> : null}
                   </p>
-                  <p className={styles.signInName}>{person.signInName ?? "—"}</p>
+                  {person.signInName ? <p className={styles.signInName}>{person.signInName}</p> : null}
                 </div>
               </div>
-              <div className={styles.signInDetails}>
-                <p className={styles.method}>{person.signInMethod}</p>
-                <p className={styles.space}>
-                  {person.storageBytes === null ? "Calculating" : formatStorageBytes(person.storageBytes)}
-                </p>
-              </div>
+              <p className={styles.space}>
+                {/* The column heading names the figure on a desktop; a phone has no heading, so the figure says it. */}
+                <span className="sr-only max-[40rem]:not-sr-only">Space used: </span>
+                {spaceWords(person.storageBytes)}
+              </p>
               <div className={styles.actions}>
                 <PersonActions onChange={(change) => choose(person, change)} pending={pending} person={person} />
               </div>
@@ -216,7 +218,7 @@ export function PeopleRoster({ roster, inviteAction, changePerson, cancelInvite 
       </section>
       {alone ? (
         <div className="rr-g-stack">
-          <p>Just you so far.</p>
+          <p>Invite someone to keep their own data here. You can’t see theirs and they can’t see yours in DataConnect.</p>
           {inviteAction}
         </div>
       ) : null}
@@ -252,7 +254,7 @@ export function PeopleRoster({ roster, inviteAction, changePerson, cancelInvite 
         open={confirm !== undefined}
       >
         <DialogPortal>
-          <DialogBackdrop />
+          <DialogBackdrop forceRender />
           <DialogPopup>
             <DialogTitle>
               {confirm ? `${confirm.change === "pause" ? "Pause" : "Remove"} ${confirm.name}?` : "Confirm change"}

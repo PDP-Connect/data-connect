@@ -26,3 +26,24 @@ test("the server's check answer keeps its counts, and an already-passed check ha
   const again = firstInviteOutcome.parse({ invitingAllowed: true, signInName: "sam", ownership: null });
   assert.equal(again.ownership, null);
 });
+
+test("the sentence over 'Make them mine' counts records and changes with who can act", async () => {
+  const { unassignedWords } = await import("./people-model.ts");
+  assert.equal(
+    unassignedWords(2, true),
+    "2 records aren’t assigned to anyone. They were copied before this server had people. Make them yours to turn on inviting."
+  );
+  assert.equal(
+    unassignedWords(2, false),
+    "2 records aren’t assigned to anyone. They were copied before this server had people. Inviting is off until these are assigned."
+  );
+  assert.match(unassignedWords(1, true), /^1 record isn’t assigned to anyone\. It was copied/);
+});
+
+test("space is shown in words a person uses, never in bytes", async () => {
+  const { spaceWords } = await import("./people-model.ts");
+  assert.equal(spaceWords(null), "Calculating");
+  assert.equal(spaceWords(0), "No data yet");
+  assert.equal(spaceWords(556), "Under 1 MB");
+  assert.equal(spaceWords(1_200_000_000), "1.20 GB");
+});

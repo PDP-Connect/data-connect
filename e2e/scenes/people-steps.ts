@@ -48,7 +48,7 @@ async function invite(request: APIRequestContext, stack: Stack, name: string): P
 export async function runPeopleStep(step: PeopleStep, request: APIRequestContext, stack: Stack): Promise<void> {
   if ("firstInvite" in step) {
     const outcome = must(
-      await adminJson(request, "POST", `${stack.asUrl}/owner/people/first-invite`, { signInName: step.firstInvite.signInName }),
+      await adminJson(request, "POST", `${stack.asUrl}/owner/people/first-invite`, { name: step.firstInvite.name, signInName: step.firstInvite.signInName }),
       "The first-invite check",
       "Pick a sign-in name of 2 to 32 letters, digits, dots, dashes or underscores"
     )

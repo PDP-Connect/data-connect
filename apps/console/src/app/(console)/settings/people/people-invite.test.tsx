@@ -14,7 +14,14 @@ mock.module("./people-actions.ts", { exports: { createInvite: async () => ({ ok:
 async function render(invitingAllowed: boolean) {
   const { PeopleInvite } = await import("./people-invite.tsx");
   const { document } = new JSDOM(
-    renderToStaticMarkup(<PeopleInvite canInvite desktop={false} invitingAllowed={invitingAllowed} outside startOpen={false} />)
+    renderToStaticMarkup(<PeopleInvite
+        canInvite
+        desktop={false}
+        invitingAllowed={invitingAllowed}
+        knownInviteIds={[]}
+        outside
+        startOpen={false}
+      />)
   ).window;
   return document;
 }

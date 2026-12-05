@@ -7,16 +7,35 @@ import { JSDOM } from "jsdom";
 import { renderToStaticMarkup } from "react-dom/server";
 
 mock.module("next/navigation", { exports: { useRouter: () => ({ refresh: () => undefined }) } });
-mock.module("./people-actions.ts", { exports: { checkFirstInvite: async () => ({ ok: false, message: "unused" }) } });
+const claimCalls: string[] = [];
+mock.module("./people-actions.ts", {
+  exports: {
+    checkFirstInvite: async () => ({ ok: false, message: "unused" }),
+    claimUnassigned: async () => {
+      claimCalls.push("claim");
+      return { ok: false, message: "unused" };
+    },
+  },
+});
 mock.module("../owner-password-first-setup-actions.ts", { exports: { requestOwnerPasswordWindowAction: async () => ({ ok: true }) } });
 
-async function render(props: { invitingAllowed: boolean; passwordSet: boolean; signInName: string | null }) {
+async function render(props: {
+  displayName?: string | null;
+  invitingAllowed: boolean;
+  passwordSet: boolean;
+  signInName: string | null;
+}) {
   const { BeforeInviteCheck } = await import("./before-invite-check.tsx");
   const { document } = new JSDOM(
     renderToStaticMarkup(
       <BeforeInviteCheck
         passwordSet={props.passwordSet}
-        state={{ invitingAllowed: props.invitingAllowed, hasOutsideAddress: false, signInName: props.signInName }}
+        state={{
+          displayName: props.displayName ?? null,
+          invitingAllowed: props.invitingAllowed,
+          hasOutsideAddress: false,
+          signInName: props.signInName,
+        }}
       />
     )
   ).window;
@@ -26,12 +45,18 @@ async function render(props: { invitingAllowed: boolean; passwordSet: boolean; s
 test("before the check passes the admin picks a sign-in name and can only check", async () => {
   const document = await render({ invitingAllowed: false, passwordSet: true, signInName: null });
   assert.ok(document.body.textContent?.includes("Check what is already here"));
-  assert.ok(
-    document.body.textContent?.includes("Every data source, record, app, token, collector, schedule and alert must belong to you.")
-  );
+  assert.ok(document.body.textContent?.includes("Before someone else joins, everything already here needs to belong to you."));
+  assert.equal(document.querySelector<HTMLInputElement>("input[name='display-name']")?.required, true);
   assert.equal(document.querySelector<HTMLInputElement>("input[name='sign-in-name']")?.readOnly, false);
   assert.equal(document.querySelector("button[type='submit']")?.textContent, "Check");
   assert.equal(document.querySelector("a"), null);
+});
+
+test("the display name is asked for beside the sign-in name and kept once the check has passed", async () => {
+  const document = await render({ displayName: "Sam Rivera", invitingAllowed: true, passwordSet: true, signInName: "sam" });
+  const name = document.querySelector<HTMLInputElement>("input[name='display-name']");
+  assert.equal(name?.value, "Sam Rivera");
+  assert.equal(name?.readOnly, true);
 });
 
 test("a passed check shows that it passed, fixes the name, and leads to the invitation", async () => {

@@ -132,7 +132,7 @@ export type SceneStep =
    * The admin runs the first-invite check (People, Before you invite someone) with this sign-in name,
    * through the server's own route. The scene fails if the check does not pass.
    */
-  | { readonly firstInvite: { readonly signInName: string } }
+  | { readonly firstInvite: { readonly signInName: string; readonly name?: string } }
   /**
    * The admin invites a person and they accept the link with a password, through the server's own
    * routes. `paused` then has the admin pause them. Needs a `firstInvite` step before it.

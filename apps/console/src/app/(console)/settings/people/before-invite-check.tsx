@@ -12,12 +12,36 @@ import { StateMark } from "../../components/state-mark.tsx";
 import { requestOwnerPasswordWindowAction } from "../owner-password-first-setup-actions.ts";
 import { usePasswordWindow } from "../password-gate.ts";
 import styles from "./before-invite-check.module.css";
-import { checkFirstInvite } from "./people-actions.ts";
-import { type FirstInviteState, INVITE_DIALOG_PATH, passedSummary } from "./people-model.ts";
+import { checkFirstInvite, claimUnassigned } from "./people-actions.ts";
+import {
+  type CheckFirstInviteResult,
+  type FirstInviteState,
+  INVITE_DIALOG_PATH,
+  passedSummary,
+  unassignedWords,
+} from "./people-model.ts";
 
 const PASSWORD_SET_FRAGMENT = "#before-invite-password-set";
 
-type Result = { kind: "passed"; summary: string } | { kind: "failed"; summary: string };
+type Result =
+  | { kind: "passed"; summary: string }
+  | { kind: "failed"; summary: string; claimOffered: boolean };
+
+/** What an answer from the server shows: a pass with the admin's counts, or why inviting is still off. */
+function resultOf(outcome: Extract<CheckFirstInviteResult, { ok: true }>): Result {
+  if (outcome.invitingAllowed) {
+    return { kind: "passed", summary: passedSummary(outcome.ownership?.counts ?? {}) };
+  }
+  const unassigned = outcome.ownership?.claimable ?? 0;
+  return {
+    kind: "failed",
+    claimOffered: outcome.claimOffered && unassigned > 0,
+    summary:
+      unassigned > 0
+        ? unassignedWords(unassigned, outcome.claimOffered)
+        : (outcome.ownership?.summary ?? "Inviting is off until this is fixed."),
+  };
+}
 
 /**
  * The first-invite check, as a page of its own (mock-1202 before-invite-pass). A pass is shown as
@@ -49,19 +73,38 @@ export function BeforeInviteCheck({ state, passwordSet }: { state: FirstInviteSt
     if (pending) {
       return;
     }
-    const name = String(new FormData(event.currentTarget).get("sign-in-name") ?? "");
+    const form = new FormData(event.currentTarget);
+    const name = String(form.get("sign-in-name") ?? "");
+    const displayName = String(form.get("display-name") ?? "");
     setMessage("");
     startTransition(async () => {
-      const outcome = await checkFirstInvite(name).catch(() => ({
+      const outcome = await checkFirstInvite(name, displayName).catch(() => ({
         ok: false as const,
         message: "Couldn’t check. Try again.",
       }));
-      if (!outcome.ok) {
-        setMessage(outcome.message);
-      } else if (outcome.invitingAllowed) {
-        setResult({ kind: "passed", summary: passedSummary(outcome.ownership?.counts ?? {}) });
+      if (outcome.ok) {
+        setResult(resultOf(outcome));
       } else {
-        setResult({ kind: "failed", summary: outcome.ownership?.summary ?? "Inviting is off until this is fixed." });
+        setMessage(outcome.message);
+      }
+    });
+  }
+
+  /** "Make them mine": the server assigns the records that have no owner and checks again. */
+  function claim() {
+    if (pending) {
+      return;
+    }
+    setMessage("");
+    startTransition(async () => {
+      const outcome = await claimUnassigned().catch(() => ({
+        ok: false as const,
+        message: "Couldn’t assign these records. Try again.",
+      }));
+      if (outcome.ok) {
+        setResult(resultOf(outcome));
+      } else {
+        setMessage(outcome.message);
       }
     });
   }
@@ -81,6 +124,17 @@ export function BeforeInviteCheck({ state, passwordSet }: { state: FirstInviteSt
 
   return (
     <form className="rr-g-stack" onSubmit={runCheck}>
+      <Field help="This is how people see you." id="invite-display-name" label="Your name">
+        <input
+          autoComplete="name"
+          defaultValue={state.displayName ?? ""}
+          id="invite-display-name"
+          maxLength={100}
+          name="display-name"
+          readOnly={passed}
+          required
+        />
+      </Field>
       <Field help="Your password stays the same." id="invite-sign-in-name" label="Your sign-in name">
         <input
           autoCapitalize="none"
@@ -96,7 +150,7 @@ export function BeforeInviteCheck({ state, passwordSet }: { state: FirstInviteSt
         />
       </Field>
       <h2 className={styles.heading}>Check what is already here</h2>
-      <p>Every data source, record, app, token, collector, schedule and alert must belong to you.</p>
+      <p>Before someone else joins, everything already here needs to belong to you.</p>
       {passed ? (
         <p role="status">
           <StateMark>{result?.kind === "passed" ? result.summary : "Everything here is yours."}</StateMark>
@@ -113,7 +167,18 @@ export function BeforeInviteCheck({ state, passwordSet }: { state: FirstInviteSt
           <Link className={buttonClass({ tone: "filled" })} href={INVITE_DIALOG_PATH} prefetch={false}>
             Invite someone
           </Link>
-        ) : (
+        ) : null}
+        {!passed && result?.kind === "failed" && result.claimOffered ? (
+          <Button disabled={pending} onClick={claim} type="button">
+            {pending ? "Assigning…" : "Make them mine"}
+          </Button>
+        ) : null}
+        {!passed && result?.kind === "failed" && !result.claimOffered ? (
+          <Button disabled type="button">
+            Invite someone
+          </Button>
+        ) : null}
+        {passed || result?.kind === "failed" ? null : (
           <Button disabled={pending} type="submit">
             {pending ? "Checking…" : "Check"}
           </Button>

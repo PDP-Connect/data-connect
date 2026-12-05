@@ -61,6 +61,14 @@ test("a member's 404 shows 'not found' for the People page and the check page", 
   await assert.rejects(loadFirstInvite("/settings/people/before-invite"), NotFound);
 });
 
+test("a member never receives the roster's space figures", async () => {
+  const { loadPeople } = await import("./people-data.ts");
+  // Even if a body with figures came back with the refusal, the page must not carry it on.
+  answerEvery(404, { people: [{ name: "Sam", storageBytes: 6_400_000_000 }], error: { code: "not_found" } });
+  await assert.rejects(loadPeople(), NotFound);
+  assert.ok(asked.every((url) => !url.includes("storage")));
+});
+
 test("a signed-out request is sent to sign in, and a server error shows no stale answer", async () => {
   const { loadFirstInvite } = await import("./people-data.ts");
   answerEvery(401);
@@ -73,6 +81,7 @@ test("the admin's check page reads the first-invite state", async () => {
   const { loadFirstInvite } = await import("./people-data.ts");
   answerEvery(200, { invitingAllowed: true, hasOutsideAddress: false, signInName: "sam", object: "first_invite_check" });
   assert.deepEqual(await loadFirstInvite("/settings/people/before-invite"), {
+    displayName: null,
     invitingAllowed: true,
     hasOutsideAddress: false,
     signInName: "sam",
@@ -80,10 +89,14 @@ test("the admin's check page reads the first-invite state", async () => {
 });
 
 test("every People action reports a member's 404 as a refusal and returns no link or count", async () => {
-  const { cancelInvite, changePerson, checkFirstInvite, createInvite } = await import("./people-actions.ts");
+  const { cancelInvite, changePerson, checkFirstInvite, claimUnassigned, createInvite, listInviteIds } = await import(
+    "./people-actions.ts"
+  );
   answerEvery(404, { error: { code: "not_found" } });
   const refusal = { ok: false, message: "That item is no longer available." };
-  assert.deepEqual(await checkFirstInvite("sam"), refusal);
+  assert.deepEqual(await checkFirstInvite("sam", "Sam Rivera"), refusal);
+  assert.deepEqual(await claimUnassigned(), refusal);
+  assert.deepEqual(await listInviteIds(), refusal);
   assert.deepEqual(await createInvite("Alex Rivera"), refusal);
   assert.deepEqual(await cancelInvite(`inv_${"a".repeat(22)}`), refusal);
   assert.deepEqual(await changePerson("person_1", "pause"), refusal);
@@ -97,7 +110,7 @@ test("a passed check hands the page the admin's counts", async () => {
     ownership: { counts: { sources: 2, apps: 1, tokens: 3 }, passed: true, summary: "Everything here is yours: 2 sources.", unowned: {} },
     signInName: "sam",
   });
-  const result = await checkFirstInvite("sam");
+  const result = await checkFirstInvite("sam", "Sam Rivera");
   assert.ok(result.ok);
   assert.deepEqual(result.ownership?.counts, { sources: 2, apps: 1, tokens: 3 });
 });

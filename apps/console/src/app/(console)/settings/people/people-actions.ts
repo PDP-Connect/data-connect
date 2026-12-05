@@ -10,12 +10,14 @@ import { toReferencePublicUrl } from "../../lib/owner-token.ts";
 import { peopleInviteTarget, requestPeople } from "./people-data.ts";
 import {
   type CheckFirstInviteResult,
+  type InviteIdsResult,
   type CreateInvitationResult,
   createdInvitation,
   firstInviteOutcome,
   PEOPLE_PATH,
   type PeopleActionResult,
   type PeopleChange,
+  UNCONFIRMED_INVITE_WORDS,
 } from "./people-model.ts";
 
 const personIdPattern = /^[A-Za-z0-9_-]{1,80}$/;
@@ -74,14 +76,17 @@ export async function cancelInvite(id: string): Promise<PeopleActionResult> {
   return { ok: true };
 }
 
-export async function checkFirstInvite(signInName: string): Promise<CheckFirstInviteResult> {
+export async function checkFirstInvite(signInName: string, displayName: string): Promise<CheckFirstInviteResult> {
+  if (typeof displayName !== "string" || !displayName.trim() || displayName.trim().length > 100) {
+    return { ok: false, message: "Enter a name between 1 and 100 characters." };
+  }
   if (typeof signInName !== "string" || !signInNamePattern.test(signInName.trim())) {
     return {
       ok: false,
       message: "Use 2 to 32 letters, numbers, dots, dashes or underscores, starting with a letter or number.",
     };
   }
-  const response = await postPeople("/owner/people/first-invite", { signInName });
+  const response = await postPeople("/owner/people/first-invite", { name: displayName.trim(), signInName });
   if (!response.ok) {
     return failure(response, "Could not check who owns the data. Try again.");
   }
@@ -112,7 +117,8 @@ export async function createInvite(name: string): Promise<CreateInvitationResult
   }
   const invite = createdInvitation.safeParse(await response.json().catch(() => null));
   if (!invite.success) {
-    return { ok: false, message: "Could not show the invitation. Try again." };
+    // The server answered 201: the invitation exists, but its one-time link did not reach us.
+    return { ok: false, message: UNCONFIRMED_INVITE_WORDS, ambiguous: true };
   }
   const link = await toReferencePublicUrl(invite.data.link);
   if (target.kind === "desktop") {
@@ -124,4 +130,37 @@ export async function createInvite(name: string): Promise<CreateInvitationResult
     };
   }
   return { ok: true, ...invite.data, link };
+}
+
+/**
+ * "Make them mine": give the only person here the records that have no owner, then check again.
+ * The server refuses anyone who is not the admin and any install with two or more people.
+ */
+export async function claimUnassigned(): Promise<CheckFirstInviteResult> {
+  const response = await postPeople("/owner/people/claim-unowned", {});
+  if (!response.ok) {
+    return failure(response, "Could not assign these records. Try again.");
+  }
+  const outcome = firstInviteOutcome.safeParse(await response.json().catch(() => null));
+  if (!outcome.success) {
+    return { ok: false, message: "Could not check who owns the data. Try again." };
+  }
+  return { ok: true, ...outcome.data };
+}
+
+/** The ids of the invitations that exist now, to tell whether an unconfirmed attempt made one. */
+export async function listInviteIds(): Promise<InviteIdsResult> {
+  await requireDashboardAccess(PEOPLE_PATH);
+  const response = await requestPeople("/owner/people/invites");
+  if (response.status === 401) {
+    await redirectToOwnerLogin(PEOPLE_PATH);
+  }
+  if (!response.ok) {
+    return failure(response, "Could not read Invitations. Try again.");
+  }
+  const body = (await response.json().catch(() => null)) as { invites?: { id?: unknown }[] } | null;
+  if (!Array.isArray(body?.invites)) {
+    return { ok: false, message: "Could not read Invitations. Try again." };
+  }
+  return { ok: true, ids: body.invites.flatMap((invite) => (typeof invite.id === "string" ? [invite.id] : [])) };
 }
