@@ -8361,6 +8361,7 @@ function buildRsApp(opts: ServerOpts = {}) {
   // One long-lived service is injected by the trusted host supervisor.
   mountOwnerReachability(app, {
     service: opts.reachability?.service ?? null,
+    unavailable: opts.reachability?.unavailable,
     passwordSet: opts.reachability?.passwordSet,
     statePaths: opts.reachability?.statePaths,
     operations: opts.reachabilityOperations ?? new ReachabilityOperations(path.join(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data"), "reachability-operations"), !!opts.reachability?.service),

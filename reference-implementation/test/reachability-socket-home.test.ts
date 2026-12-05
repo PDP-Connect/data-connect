@@ -21,6 +21,7 @@ import {
   REACHABILITY_HOME_ENV,
   remoteHome,
   remoteAccessPlan,
+  withMoveLock,
   wipeUnderMoveLocks,
   settleDesktopGozarHome as settleWithConflict,
   socketHomeFit,
@@ -937,4 +938,65 @@ test("when the record cannot be saved the start is refused with a message, and n
     await assert.rejects(settleWithConflict(dataDir, where), refused(new RegExp(`could not save where remote access keeps its files[\\s\\S]*${RECORD}[\\s\\S]*the rest of DataConnect works`)));
     assert.equal(await exists(join(dataDir, RECORD)), false);
   } finally { await chmod(dataDir, 0o755); }
+});
+
+/** Time for a reset that has started to read the record and block on a held lock: short turns, none over 50 ms. */
+const reachesLockWait = async () => { for (let turn = 0; turn < 6; turn += 1) await new Promise((resolve) => setTimeout(resolve, 25)); };
+
+test("a record that changes while the reset waits for its locks removes nothing outside the locked set", async (t) => {
+  const { dataDir, home, moved, point, record, root } = await recordedInstall(t);
+  // Another folder this install made, outside what was locked.
+  const other = join(root, "other");
+  await mkdir(other);
+  await writeFile(join(other, "keep.txt"), "kept");
+  await writeFile(join(other, MARK), JSON.stringify({ id: record.id }));
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  let holding!: () => void;
+  const started = new Promise<void>((resolve) => { holding = resolve; });
+  const holder = withMoveLock(home, async () => { holding(); await held; });
+  await started;
+  const skipped: string[] = [];
+  const wiping = wipeUnderMoveLocks(dataDir, [], { ...moved, skipped, waitMs: 10_000 });
+  await reachesLockWait(); // the reset is waiting for the lock on the home
+  await point(other); // the record changes while it waits
+  release();
+  await holder;
+  const removed = await wiping;
+  assert.equal(removed.includes(other), false, "a folder that was not locked is not removed");
+  assert.equal(await readFile(join(other, "keep.txt"), "utf8"), "kept");
+  assert.equal(await exists(home), true, "nothing was removed: the reset refused");
+  assert.equal(skipped.some((line) => /changed/i.test(line)), true, "and says why");
+});
+
+test("a recorded home replaced by another folder while the reset waits is not removed", async (t) => {
+  const { dataDir, home, moved, record } = await recordedInstall(t);
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  let holding!: () => void;
+  const started = new Promise<void>((resolve) => { holding = resolve; });
+  const holder = withMoveLock(home, async () => { holding(); await held; });
+  await started;
+  const skipped: string[] = [];
+  const wiping = wipeUnderMoveLocks(dataDir, [], { ...moved, skipped, waitMs: 10_000 });
+  await reachesLockWait();
+  // Same path, same mark, a different folder (another device and inode).
+  await rename(home, `${home}-aside`);
+  await cp(`${home}-aside`, home, { recursive: true });
+  release();
+  await holder;
+  assert.equal((await wiping).includes(home), false);
+  assert.equal(await exists(home), true);
+  assert.equal(JSON.parse(await readFile(join(home, MARK), "utf8")).id, record.id);
+  assert.equal(skipped.some((line) => /changed/i.test(line)), true);
+});
+
+test("two starts that record a first home at once end with one record and a mark that matches it", async (t) => {
+  const { dataDir, where } = await bare(t);
+  const [first, second] = await Promise.all([settleWithConflict(dataDir, where), settleWithConflict(dataDir, where)]);
+  assert.deepEqual(first, second);
+  const record = JSON.parse(await readFile(join(dataDir, RECORD), "utf8")) as { home: string; id: string };
+  assert.equal(record.home, first.home);
+  assert.equal(JSON.parse(await readFile(join(first.home, MARK), "utf8")).id, record.id, "the mark is the record's");
+  assert.deepEqual(await settleWithConflict(dataDir, where), { home: first.home }, "a later start accepts it");
 });

@@ -36,6 +36,8 @@ interface App {
 }
 export type OwnerReachabilityContext = {
   service: ReachabilityService | null;
+  /** Why there is no service when the host chose not to build one (its remote access files cannot be used): every owner route answers with this. */
+  unavailable?: ReachabilityError;
   operations: ReachabilityOperations;
   setups: ReachabilitySetups;
   requireToken: MiddlewareHandler;
@@ -180,7 +182,7 @@ function generation(input: unknown): number {
 export function mountOwnerReachability(app: App, ctx: OwnerReachabilityContext): void {
   function service(): ReachabilityService {
     if (!ctx.service) {
-      throw new ReachabilityError("host_runtime_unavailable");
+      throw ctx.unavailable ?? new ReachabilityError("host_runtime_unavailable");
     }
     return ctx.service;
   }
@@ -497,11 +499,11 @@ export function mountOwnerReachability(app: App, ctx: OwnerReachabilityContext):
   });
   get("/host-capabilities", async () => service().capabilities());
   get("/state-paths", async () => {
-    if (!ctx.statePaths) throw new ReachabilityError("host_runtime_unavailable");
+    if (!ctx.statePaths) throw ctx.unavailable ?? new ReachabilityError("host_runtime_unavailable");
     return ctx.statePaths.inspect();
   });
   post("/state-paths/fix", async () => {
-    if (!ctx.statePaths) throw new ReachabilityError("host_runtime_unavailable");
+    if (!ctx.statePaths) throw ctx.unavailable ?? new ReachabilityError("host_runtime_unavailable");
     return ctx.statePaths.fix();
   });
   get("/host-settings", async () => {

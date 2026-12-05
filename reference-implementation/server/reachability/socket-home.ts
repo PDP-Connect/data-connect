@@ -545,7 +545,8 @@ async function moveState(legacy: string, target: string, files: MoveFiles, waitM
  */
 type RecordedHome =
   | { verdict: "none" }
-  | { verdict: "ours" | "absent"; home: string }
+  | { verdict: "ours"; home: string; id: string; identity: string }
+  | { verdict: "absent"; home: string }
   | { verdict: "kept"; home: string; why: string }
   | { verdict: "blocked"; why: string };
 
@@ -558,13 +559,21 @@ async function recordedHomeFor(dataDir: string, where: HomeWhere): Promise<Recor
   const owner = await ownership(record.home, record.id);
   if (owner === "uninspectable") return { verdict: "blocked", why: `${record.home} (named by ${recordPath(dataDir)}) could not be inspected, so nothing was removed` };
   if (owner === "not-ours") return { verdict: "kept", home: record.home, why: `is named by this install's record (${recordPath(dataDir)}) but is not marked as this install's: it is not removed` };
-  return { verdict: owner, home: record.home };
+  if (owner === "absent") return { verdict: "absent", home: record.home };
+  // The folder's own identity (device and inode) goes with the record's id: a reset that waited for its
+  // locks removes this folder only if it is still this one (see `wipeUnderMoveLocks`).
+  try {
+    const identity = identityOf(await lstat(record.home, { bigint: true }));
+    return { verdict: "ours", home: record.home, id: record.id, identity };
+  } catch { return { verdict: "blocked", why: `${record.home} (named by ${recordPath(dataDir)}) has no identity this system can check, so nothing was removed` }; }
 }
 
+/** What a reset read about the record, as one string: compared again after the locks are held. */
+const recordedSignature = (recorded: RecordedHome) => JSON.stringify(recorded);
+
 /** The homes this install may use, where a mover may hold a lock: the ones to lock before a reset. */
-async function homesToLock(dataDir: string, where: HomeWhere): Promise<string[]> {
+async function homesToLock(dataDir: string, where: HomeWhere, recorded: RecordedHome): Promise<string[]> {
   const { state, dot } = await homeCandidates(dataDir, where);
-  const recorded = await recordedHomeFor(dataDir, where);
   return [...new Set([dot, ...((where.platform ?? process.platform) === "linux" ? [state] : []), ...(recorded.verdict === "ours" ? [recorded.home] : [])])].sort();
 }
 
@@ -773,7 +782,10 @@ export async function wipeUnderMoveLocks(dataDir: string, paths: string[], where
   const removed: string[] = [];
   let attempting: string | null = null;
   try {
-    return await holding(await homesToLock(dataDir, where), async () => {
+    // The record is read once. Its home, and that folder's identity, are bound to the set of locks taken
+    // here; the removal list is built from this read, never from a later one.
+    const recorded = await recordedHomeFor(dataDir, where);
+    return await holding(await homesToLock(dataDir, where, recorded), async () => {
       const remove = async (path: string) => {
         attempting = path;
         await rm(path, { recursive: true, force: true });
@@ -785,7 +797,6 @@ export async function wipeUnderMoveLocks(dataDir: string, paths: string[], where
       // to be safe: remove nothing (the data folder holds the record that names the home).
       let keep: HomeKeep | null;
       let roots: string[];
-      const recorded = await recordedHomeFor(dataDir, where);
       try {
         keep = await keepOf(where);
         if (recorded.verdict === "blocked") throw new Unchecked(`${recorded.why}.`);
@@ -793,6 +804,12 @@ export async function wipeUnderMoveLocks(dataDir: string, paths: string[], where
       } catch (error) {
         if (!(error instanceof Unchecked)) throw error;
         where.skipped?.push(error.message);
+        return removed;
+      }
+      // The locks were waited for: if the record or the folder it names is not what the locks were taken for,
+      // a home may be unlocked. Remove nothing.
+      if (recordedSignature(await recordedHomeFor(dataDir, where)) !== recordedSignature(recorded)) {
+        where.skipped?.push("the record of where remote access keeps its files, or the folder it names, changed while the reset waited for its locks: nothing was removed. Run the reset again");
         return removed;
       }
       if (recorded.verdict === "kept") skip(recorded.home, recorded.why);
@@ -867,13 +884,24 @@ export async function settleDesktopGozarHome(dataDirGiven: string, where: HomeWh
   // (the caller refuses it with this message) until it can be.
   const reckless = await recklessHome(target, dataDir, where);
   if (reckless !== null) throw mustFix(`DataConnect would keep remote access files at ${target}, which ${reckless}. Set ${REACHABILITY_HOME_ENV} to a folder you choose, then start DataConnect again.`);
-  const id = randomUUID();
   try {
-    await mkdir(target, { recursive: true, mode: 0o700 });
-    // Written in place: a partly written mark reads as "not ours", and the record that makes it matter comes after.
-    await writeFile(join(target, OWNER_MARK), JSON.stringify({ id }), { mode: 0o600 });
-    await writeSmall(recordPath(dataDir), JSON.stringify({ version: 1, home: target, id }));
+    // Under the move lock, and idempotent: two starts at once must end with one record and one mark.
+    await withMoveLock(target, async () => {
+      const now = await loadRecord(dataDir);
+      if (now !== null) {
+        if (typeof now === "object" && now.home === target) return; // another start recorded this home first
+        throw mustFix(`Another DataConnect start recorded where remote access keeps its files (${recordPath(dataDir)}) while this one was choosing ${target}. Start DataConnect again.`);
+      }
+      await mkdir(target, { recursive: true, mode: 0o700 });
+      // A mark left by a start that stopped before it recorded the home keeps its id.
+      const earlier = await readFile(join(target, OWNER_MARK), "utf8").then((text) => (JSON.parse(text) as { id?: unknown }).id, () => undefined);
+      const id = typeof earlier === "string" && earlier !== "" ? earlier : randomUUID();
+      // Written in place: a partly written mark reads as "not ours", and the record that makes it matter comes after.
+      if (id !== earlier) await writeFile(join(target, OWNER_MARK), JSON.stringify({ id }), { mode: 0o600 });
+      await writeSmall(recordPath(dataDir), JSON.stringify({ version: 1, home: target, id }));
+    }, waitMs);
   } catch (error) {
+    if ((error as { code?: unknown }).code === HOME_UNUSABLE) throw error;
     throw mustFix(`DataConnect could not save where remote access keeps its files (${recordPath(dataDir)}): ${(error as Error).message}. Remote access stays off until it can; the rest of DataConnect works. Fix the folder's permissions or free some space, then start DataConnect again.`);
   }
   return settled;
