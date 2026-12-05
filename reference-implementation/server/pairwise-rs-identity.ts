@@ -250,7 +250,10 @@ export function parsePairwiseReadSelectorSyntax(
 	return values[0] ?? null;
 }
 
-/** Parse the public selector pair. Equal aliases are accepted; duplicate or malformed values fail closed. */
+/**
+ * Parse the selector pair. Equal aliases are accepted; duplicate or malformed values fail closed. The value is a
+ * public handle, or, for a saved link, a stored id that the caller's own scope holds.
+ */
 export function parsePairwiseReadSelector(
 	query: Readonly<Record<string, unknown>>,
 	readMap: PairwiseReadMap,
@@ -279,12 +282,12 @@ export function parsePairwiseReadSelector(
 	}
 	const internalId = readMap.byHandle.get(handle);
 	if (!internalId) {
-		if (readMap.bindings.some((binding) => binding.rs_instance === handle)) {
-			throw identityError(
-				"invalid_request",
-				"Use the public instance_id handle",
-				"instance_id",
-			);
+		// A link saved before handles existed names the stored id. It resolves only when that id is one the
+		// caller's own grant or owner scope holds, and the answer is given with the public handle. An id outside
+		// the scope is indistinguishable from an unknown one: the same not_found, nothing said about it.
+		const publicHandle = readMap.byInternalId.get(handle);
+		if (publicHandle) {
+			return { handle: publicHandle, internalId: handle };
 		}
 		throw identityError(
 			"not_found",
@@ -374,6 +377,41 @@ export function safePairwiseDetailError(value: unknown): Error & {
 	return Object.assign(new Error("Record detail request failed"), {
 		code: "api_error",
 	});
+}
+
+/**
+ * The error of a field-window read. Field-window codes keep their code with fixed text; everything else, including
+ * any message that could carry a stored id, goes through `safePairwiseDetailError`.
+ */
+export function safePairwiseFieldWindowError(value: unknown): Error & {
+	code: string;
+	param?: string;
+} {
+	const source = value as { code?: unknown; param?: unknown } | null;
+	const code = typeof source?.code === "string" ? source.code : "";
+	const fixed: Record<string, string> = {
+		field_not_text: "The requested field is not a text field",
+		invalid_field_path: "The field path is invalid",
+	};
+	if (code in fixed) {
+		return Object.assign(new Error(fixed[code] as string), {
+			code,
+			...(typeof source?.param === "string" && /^[a-z_]{1,64}$/.test(source.param)
+				? { param: source.param }
+				: {}),
+		});
+	}
+	if (code === "invalid_window") {
+		const param =
+			typeof source?.param === "string" && /^[a-z_]{1,64}$/.test(source.param)
+				? source.param
+				: undefined;
+		return Object.assign(new Error(`${param ?? "window"} must be an integer`), {
+			code,
+			...(param ? { param } : {}),
+		});
+	}
+	return safePairwiseDetailError(value);
 }
 
 const INTERNAL_SELECTOR_KEYS = [

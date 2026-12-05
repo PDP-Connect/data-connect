@@ -336,8 +336,11 @@ async function realAsBindings(databaseUrl: string | undefined) {
         assert.equal(read.body.instance_id, handle);
         assert.ok(!read.text.includes(ctx.instanceId), "the RS response exposed the stored instance id");
       }
-      const raw = await detail(first.rsUrl, clientToken, `?instance_id=${ctx.instanceId}`);
-      assert.notEqual(raw.status, 200, "the stored instance id is not a handle");
+      // A saved link names the stored id: it opens the record its own grant holds, answered with the handle.
+      const saved = await detail(first.rsUrl, clientToken, `?connection_id=${ctx.instanceId}`);
+      assert.equal(saved.status, 200, saved.text);
+      assert.equal(saved.body.instance_id, binding?.instance_id);
+      assert.ok(!saved.text.includes(ctx.instanceId), "the answer to a saved link exposed the stored instance id");
 
       // The state of a database from before pairwise identity had a producer.
       await forgetPairwiseState();
@@ -380,11 +383,11 @@ async function realAsBindings(databaseUrl: string | undefined) {
   });
 }
 
-test("real AS and RS: bindings reach the RS caller only, handles read records, and an earlier grant reads after the next boot on SQLite", () =>
+test("real AS and RS: bindings reach the RS caller only, handles and saved links read records, and an earlier grant reads after the next boot on SQLite", () =>
   realAsBindings(undefined));
 
 test(
-  "real AS and RS: bindings reach the RS caller only, handles read records, and an earlier grant reads after the next boot on PostgreSQL",
+  "real AS and RS: bindings reach the RS caller only, handles and saved links read records, and an earlier grant reads after the next boot on PostgreSQL",
   {
     skip: POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL is required",
   },

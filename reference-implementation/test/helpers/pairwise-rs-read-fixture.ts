@@ -54,7 +54,7 @@ test.after(async () => {
 	if (process.env.CORE1_DETAIL_PG === "1") await closePostgresStorage();
 });
 
-export type Reply = { status: number; text: string; body: Record<string, unknown> };
+export type Reply = { status: number; text: string; body: Record<string, unknown>; headers: string };
 export type Fixture = {
 	client: (path: string) => Promise<Reply>;
 	owner: (path: string) => Promise<Reply>;
@@ -389,7 +389,7 @@ export async function makeFixture(
 			} catch {
 				/* preserve raw body */
 			}
-			return { body, status: response.status, text };
+			return { body, headers: JSON.stringify([...response.headers]), status: response.status, text };
 		};
 	return {
 		client: read(`Bearer ${CLIENT_TOKEN}`),

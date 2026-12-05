@@ -84,7 +84,7 @@ test("authenticated client and owner record detail use pairwise instance handles
 	}
 });
 
-test("detail selectors reject conflicting, malformed, raw, or missing selection before lookup", async (t) => {
+test("detail selectors reject conflicting, malformed, or missing selection before lookup, and answer a stored selector in scope with public ids", async (t) => {
 	const fx = await makeFixture(t);
 	const cases = [
 		[
@@ -112,10 +112,10 @@ test("detail selectors reject conflicting, malformed, raw, or missing selection 
 			null,
 		],
 		[
-			"raw stored selector",
+			"stored selector inside the caller's grant",
 			`/v1/streams/top_artists/records/shared?instance_id=${INTERNAL_A}`,
-			400,
-			null,
+			200,
+			CLIENT_A,
 		],
 		[
 			"missing selector before unique lookup",

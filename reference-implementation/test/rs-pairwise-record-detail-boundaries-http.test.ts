@@ -14,6 +14,7 @@ import {
 	INTERNAL_A,
 	INTERNAL_B,
 	INTERNAL_C,
+	INTERNAL_FOREIGN,
 	ingestRecord,
 	makeFixture,
 	OWNER_A,
@@ -34,33 +35,51 @@ function tokenBindings(
 	return info.pdpp_instance_bindings as Array<Record<string, unknown>>;
 }
 
-test("foreign and raw internal handles never resolve for client or owner detail", async (t) => {
+test("foreign handles and stored ids outside the caller's scope never resolve, and say nothing about the id", async (t) => {
 	const fx = await makeFixture(t);
-	const replies = await Promise.all([
-		fx.client(
-			"/v1/streams/top_artists/records/shared?instance_id=inst_foreign_handle",
+	const outside = [INTERNAL_C, INTERNAL_FOREIGN, "cin_never_existed"];
+	const requests = [
+		["client foreign handle", () => fx.client("/v1/streams/top_artists/records/shared?instance_id=inst_foreign_handle")],
+		["owner foreign handle", () => fx.owner(`/v1/streams/top_artists/records/shared?connector_id=${CONNECTOR_ID}&instance_id=inst_foreign_handle`)],
+		...outside.flatMap((id) =>
+			["instance_id", "connection_id"].flatMap((name) => [
+				[`client ${name}=${id}`, () => fx.client(`/v1/streams/top_artists/records/shared?${name}=${id}`)] as const,
+				[`owner ${name}=${id}`, () => fx.owner(`/v1/streams/top_artists/records/shared?connector_id=${CONNECTOR_ID}&${name}=${id}`)] as const,
+			]),
 		),
-		fx.owner(
-			`/v1/streams/top_artists/records/shared?connector_id=${CONNECTOR_ID}&instance_id=inst_foreign_handle`,
-		),
-		fx.client(
-			`/v1/streams/top_artists/records/shared?instance_id=${INTERNAL_A}`,
-		),
-		fx.owner(
-			`/v1/streams/top_artists/records/shared?connector_id=${CONNECTOR_ID}&instance_id=${INTERNAL_A}`,
-		),
-	]);
-	const failures = replies.flatMap((reply, index) => {
-		const expected = index < 2 ? 404 : 400;
-		return [
-			...(reply.status === expected
-				? []
-				: [`case ${index}: expected ${expected}, got ${reply.status}`]),
-			...(reply.text.includes(INTERNAL_A) || reply.text.includes(INTERNAL_B)
-				? [`case ${index}: leaked stored ID`]
-				: []),
-		];
-	});
+	] as const;
+	const failures: string[] = [];
+	let reference: string | null = null;
+	for (const [label, send] of requests) {
+		const reply = await send();
+		if (reply.status !== 404) failures.push(`${label}: expected 404, got ${reply.status}`);
+		for (const id of [INTERNAL_A, INTERNAL_B, INTERNAL_C, INTERNAL_FOREIGN]) {
+			if (reply.text.includes(id)) failures.push(`${label}: leaked ${id}`);
+		}
+		// An existing id outside the scope is answered exactly as an id that never existed.
+		const error = JSON.stringify((reply.body.error as Record<string, unknown>)?.message);
+		if (label.includes("client") && label.includes("connection_id")) {
+			reference ??= error;
+			if (error !== reference) failures.push(`${label}: its message differs from an unknown id's`);
+		}
+	}
+	assert.deepEqual(failures, []);
+});
+
+test("a saved direct link that names a stored id the caller's scope holds opens the record, answered with public ids", async (t) => {
+	const fx = await makeFixture(t);
+	const failures: string[] = [];
+	for (const name of ["connection_id", "instance_id"]) {
+		const client = await fx.client(`/v1/streams/top_artists/records/shared?${name}=${INTERNAL_A}`);
+		const owner = await fx.owner(
+			`/v1/streams/top_artists/records/shared?connector_id=${CONNECTOR_ID}&${name}=${INTERNAL_A}`,
+		);
+		for (const [who, reply, handle] of [["client", client, CLIENT_A], ["owner", owner, OWNER_A]] as const) {
+			if (reply.status !== 200) failures.push(`${who} ${name}: expected 200, got ${reply.status}`);
+			if (reply.body.instance_id !== handle) failures.push(`${who} ${name}: wrong public handle`);
+			if (reply.text.includes(INTERNAL_A) || reply.text.includes(INTERNAL_B)) failures.push(`${who} ${name}: leaked a stored id`);
+		}
+	}
 	assert.deepEqual(failures, []);
 });
 
@@ -315,7 +334,7 @@ test("client detail keeps selector semantics for the deprecated public alias bef
 		assert.equal(reply.body.instance_id, CLIENT_A);
 	}
 	for (const [query, status, errorCode] of [
-		[`connection_id=${INTERNAL_A}`, 400, "invalid_request"],
+		[`connection_id=${INTERNAL_C}`, 404, "not_found"],
 		["connection_id=inst_foreign", 404, "not_found"],
 		[`instance_id=${CLIENT_A}&connection_id=inst_foreign`, 400, "invalid_request"],
 	] as const) {

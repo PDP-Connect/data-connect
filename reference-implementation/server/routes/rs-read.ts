@@ -87,6 +87,7 @@ import {
   parsePairwiseReadSelectorSyntax,
   projectPairwiseDetailRecord,
   safePairwiseDetailError,
+  safePairwiseFieldWindowError,
   type PairwiseReadMap,
 } from "../pairwise-rs-identity.ts";
 import { type MoneyFields, readGrantedMoneyFields, recordMoneyMetadata } from "../granted-money-fields.ts";
@@ -2585,12 +2586,14 @@ export function mountRsRecordFieldWindow(app: AppLike, ctx: MountRsReadContext):
     // its request/response JSON Schema is a follow-up tracked in the MCP
     // content-ladder change; this route does its own selector validation and
     // returns through the shared canonical envelope until then.
+    pairwiseSelectorPrelude(ctx, safePairwiseFieldWindowError),
     ctx.requireToken,
     ctx.requireCoreEndpointToken,
     async (req: RouteRequest, res: RouteResponse) => {
       let queryContext: QueryContext | null = null;
       try {
         const { tokenInfo } = req;
+        const person = personScopeFromBearer(tokenInfo);
         const queryId = ctx.ensureRequestId(res);
         const { actorType, actorId, traceId, scenarioId } = ctx.buildQueryActorContext(tokenInfo);
         ctx.setReferenceTraceId(res, traceId);
@@ -2637,37 +2640,30 @@ export function mountRsRecordFieldWindow(app: AppLike, ctx: MountRsReadContext):
           return await ctx.rejectQuery(res, req, queryContext, err);
         }
 
-        const { storageBinding, manifest, sourceDescriptor } = await resolveReadScope(
+        // The same selector path as record detail: a public handle, or a stored id the caller's own scope holds,
+        // is resolved to the one selected instance, and storage sees only that.
+        const pairwiseContext = await preparePairwiseSingleRecordContext(
           ctx,
           req,
           tokenInfo,
-          queryContext
+          person,
+          queryContext,
+          streamName
         );
+        const { grant, manifest, ownerRead, requestParams, selection, sourceDescriptor, storageBinding } = pairwiseContext;
 
         await ctx.emitQueryReceived(queryContext, req);
 
-        // Grant resolution mirrors the records-list / record-detail owner-vs-
-        // client split. An owner self-export carries no client grant in
-        // `tokenInfo.grant`; the route uses the permissive owner read grant
-        // (`buildOwnerReadGrant`) — a stream entry with no `fields` projection,
-        // so every field is visible to the owner. A client token's scoped grant
-        // (with its stream/field/resource/time projection) is the authority and
-        // is passed through unchanged; `getRecordFieldWindow` fails closed on
-        // any field outside it.
-        const grant =
-          tokenInfo.pdpp_token_kind === "owner"
-            ? ctx.buildOwnerReadGrant(streamName)
-            : tokenInfo.grant || { streams: [] };
-
-        const requestParams: Record<string, unknown> = { ...((req.query as Record<string, unknown>) || {}) };
+        // `grant` is the owner read grant for an owner token and, for a client token, its grant narrowed to the
+        // selected instance; `getRecordFieldWindowAcrossBindings` fails closed on any field outside it.
         if (await rejectInvalidWindowParams(ctx, res, req, queryContext, requestParams)) {
           return;
         }
 
         const { bindings, warnings: resolverWarnings } = await ctx.resolveReadRequestBindings({
           grant,
-          ownerRead: tokenInfo.pdpp_token_kind === "owner",
-          person: personScopeFromBearer(tokenInfo),
+          ownerRead,
+          person,
           requestParams,
           storageBinding,
           streamName,
@@ -2716,13 +2712,19 @@ export function mountRsRecordFieldWindow(app: AppLike, ctx: MountRsReadContext):
         };
         mergeResolverWarningsIntoBody(responseBody, windowResult.warnings);
 
-        return res.json(ctx.finalizeCanonicalEnvelope(responseBody, req));
+        return res.json(
+          ctx.finalizeCanonicalEnvelope(responseBody, {
+            ...req,
+            query: { ...req.query, instance_id: selection.handle },
+            url: canonicalDetailUrl(req, selection.handle),
+          })
+        );
       } catch (err) {
         if (queryContext) {
           await ctx.emitQueryReceived(queryContext, req);
-          return await ctx.rejectQuery(res, req, queryContext, err);
+          return await ctx.rejectQuery(res, req, queryContext, safePairwiseFieldWindowError(err));
         }
-        return ctx.handleError(res, err);
+        return ctx.handleError(res, safePairwiseFieldWindowError(err));
       }
     }
   );

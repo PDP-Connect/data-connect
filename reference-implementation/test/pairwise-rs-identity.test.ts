@@ -16,7 +16,7 @@ const ownerBindings = [
 	{ instance_id: "public-b", rs_instance: "cin_b", source_id: "source-a" },
 ];
 
-test("pairwise detail selector accepts equal aliases and rejects duplicates, conflicts, and raw IDs", () => {
+test("pairwise detail selector accepts equal aliases and a stored id in scope, and rejects duplicates, conflicts, and ids out of scope", () => {
 	const ownerMap = pairwiseOwnerReadMap({
 		pdpp_instance_bindings: ownerBindings,
 	});
@@ -31,10 +31,29 @@ test("pairwise detail selector accepts equal aliases and rejects duplicates, con
 		{ instance_id: ["public-a", "public-a"] },
 		{ instance_id: "public-a", connection_id: "public-b" },
 		{ instance_id: "" },
-		{ instance_id: "cin_a" },
+		{ instance_id: "cin_unknown" },
+		{ connection_id: "cin_unknown" },
 	]) {
 		assert.throws(() => parsePairwiseReadSelector(query, ownerMap));
 	}
+	// A saved link names the stored id; it resolves because the caller's own scope holds it, and is answered with
+	// the public handle.
+	assert.deepEqual(parsePairwiseReadSelector({ connection_id: "cin_b" }, ownerMap), {
+		handle: "public-b",
+		internalId: "cin_b",
+	});
+	// The same id is not found, with the same error as an unknown one, when the scope does not hold it.
+	const narrow = pairwiseOwnerReadMap({ pdpp_instance_bindings: [ownerBindings[0]!] });
+	const refusal = (query: Record<string, unknown>) => {
+		try {
+			parsePairwiseReadSelector(query, narrow);
+		} catch (error) {
+			return { code: (error as { code?: string }).code, message: (error as Error).message };
+		}
+		return null;
+	};
+	assert.deepEqual(refusal({ connection_id: "cin_b" }), refusal({ connection_id: "cin_unknown" }));
+	assert.equal(refusal({ connection_id: "cin_b" })?.code, "not_found");
 	assert.throws(() => parsePairwiseReadSelector({}, ownerMap));
 });
 
