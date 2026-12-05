@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { mock } from "node:test";
 import { ReachabilityError } from "../server/reachability/approvals.ts";
 import { ReachabilityService } from "../server/reachability/service.ts";
 import { ReachabilitySetups } from "../server/reachability/setups.ts";
@@ -228,23 +228,65 @@ test("abandoning an attempt cancels the setup that attempt reserved, and only th
   }
 });
 
-test("an abandoned attempt is remembered across a restart, and the record is bounded", async () => {
+const reserveInput = { providerId: "svc", providerLabel: "S", draftId: "d1", usage: null, actionId: "a", expectedConfigurationRevision: "r0" };
+
+test("an abandoned attempt is remembered across a restart, for a day", async () => {
   const dir = await mkdtemp(join(tmpdir(), "svc-journal-"));
   try {
-    const first = new ReachabilitySetups(dir);
-    await first.abandonAttempt({ providerId: "svc", attemptId: "attempt-a" });
+    await new ReachabilitySetups(dir).abandonAttempt({ providerId: "svc", attemptId: "attempt-a" });
     const restarted = new ReachabilitySetups(dir);
-    const input = { providerId: "svc", providerLabel: "S", draftId: "d1", usage: null, actionId: "a", expectedConfigurationRevision: "r0" };
-    assert.equal((await restarted.reserveSetup({ ...input, attemptId: "attempt-a" })).abandoned, true);
-    assert.equal((await restarted.reserveSetup({ ...input, attemptId: "attempt-z" })).created, true);
+    assert.equal((await restarted.reserveSetup({ ...reserveInput, attemptId: "attempt-a" })).abandoned, true);
+    assert.equal((await restarted.reserveSetup({ ...reserveInput, attemptId: "attempt-z" })).created, true);
+    // Older than a day, the id is gone and is dropped the next time the list is written.
     const now = Date.now();
-    await writeFile(join(dir, "abandoned-attempts.json"), JSON.stringify(Array.from({ length: 300 }, (_, index) => ({ attemptId: `bulk-${index}`, at: now }))));
-    await restarted.abandonAttempt({ providerId: "other", attemptId: "bulk-300" });
-    const kept = JSON.parse(await readFile(join(dir, "abandoned-attempts.json"), "utf8")) as { attemptId: string }[];
-    assert.equal(kept.length, 256);
-    assert.equal(kept[0]!.attemptId, "bulk-45", "the oldest are dropped");
-    assert.equal(kept.at(-1)!.attemptId, "bulk-300", "the newest are kept");
+    const file = join(dir, "abandoned-attempts.json");
+    await writeFile(file, JSON.stringify([{ attemptId: "old", at: now - 25 * 60 * 60 * 1000 }, { attemptId: "recent", at: now - 23 * 60 * 60 * 1000 }]));
+    const later = new ReachabilitySetups(dir);
+    assert.equal((await later.reserveSetup({ ...reserveInput, providerId: "other", attemptId: "recent" })).abandoned, true, "within a day: still refused");
+    await later.abandonAttempt({ providerId: "svc", attemptId: "next" });
+    const kept = JSON.parse(await readFile(file, "utf8")) as { attemptId: string }[];
+    assert.deepEqual(kept.map((item) => item.attemptId), ["recent", "next"], "past a day: dropped");
+    assert.equal((await later.reserveSetup({ ...reserveInput, providerId: "other", attemptId: "old" })).created, true);
   } finally {
+    await rm(dir, { recursive: true });
+  }
+});
+
+test("a full list of live ids refuses a new abandon and never evicts a live id", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "svc-journal-"));
+  try {
+    const setups = new ReachabilitySetups(dir);
+    const file = join(dir, "abandoned-attempts.json");
+    const now = Date.now();
+    const full = JSON.stringify(Array.from({ length: 4096 }, (_, index) => ({ attemptId: `live-${index}`, at: now })));
+    await writeFile(file, full);
+    await assert.rejects(() => setups.abandonAttempt({ providerId: "svc", attemptId: "one-more" }), (error: { code?: string }) => error.code === "setups_abandoned_full");
+    assert.equal(await readFile(file, "utf8"), full, "nothing was evicted or rewritten");
+    assert.equal((await setups.reserveSetup({ ...reserveInput, attemptId: "live-0" })).abandoned, true, "the oldest live id still holds");
+    await setups.abandonAttempt({ providerId: "svc", attemptId: "live-0" });
+  } finally {
+    await rm(dir, { recursive: true });
+  }
+});
+
+test("a list of abandoned attempts that cannot be read reserves nothing, is kept as it is, and is logged", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "svc-journal-"));
+  const logged = mock.method(console, "error", () => undefined);
+  try {
+    const setups = new ReachabilitySetups(dir);
+    const file = join(dir, "abandoned-attempts.json");
+    for (const damaged of ["{not json", JSON.stringify({ not: "a list" }), JSON.stringify([{ attemptId: 5 }])]) {
+      await writeFile(file, damaged);
+      await assert.rejects(() => setups.reserveSetup({ ...reserveInput, attemptId: "attempt-a" }), (error: { code?: string }) => error.code === "setups_abandoned_unreadable");
+      await assert.rejects(() => setups.abandonAttempt({ providerId: "svc", attemptId: "attempt-a" }), (error: { code?: string }) => error.code === "setups_abandoned_unreadable");
+      assert.equal(await readFile(file, "utf8"), damaged, "the list was left as it is");
+      assert.deepEqual(await setups.list(), [], "nothing was reserved");
+    }
+    assert.ok(logged.mock.callCount() >= 6, "each refusal is logged");
+    // A request with no attempt id has nothing to look up.
+    assert.equal((await setups.reserveSetup({ ...reserveInput })).created, true);
+  } finally {
+    logged.mock.restore();
     await rm(dir, { recursive: true });
   }
 });

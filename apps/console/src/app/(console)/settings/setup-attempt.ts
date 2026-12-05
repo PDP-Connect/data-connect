@@ -14,9 +14,39 @@
 //  5. When the reply was never read, the attempt tells the host to abandon its id. The host records the id, so a
 //     request still on its way reserves nothing, and cancels the setup this attempt already reserved. The attempt
 //     does not look at the host's state first: an empty answer would not mean the request will never arrive.
+//  6. The abandon stays pending until the host acknowledges it: it is kept in the tab's storage, retried with
+//     bounded backoff, retried again after a reload, and shown as unresolved with a retry when it cannot be confirmed.
 
 /** What the host sends back when asked to start a setup: `created` is false when it returned the service's existing one. */
 export type SetupStarted = { created: boolean; entry?: { setup?: { operationId: string; attemptId?: string } | null } };
+
+/** An attempt this tab gave up on, whose abandon the host has not yet acknowledged. */
+export type PendingAbandon = { providerId: string; attemptId: string };
+/** Kept by the tab so that a reload retries what it could not confirm. */
+export type PendingAbandons = { list: () => PendingAbandon[]; add: (entry: PendingAbandon) => void; remove: (attemptId: string) => void };
+export type AbandonDeps = {
+  /** Tells the host to abandon the attempt; throws unless the host acknowledged. */
+  send: (entry: PendingAbandon) => Promise<void>;
+  pending: PendingAbandons;
+  wait: (ms: number) => Promise<void>;
+};
+
+/** Waits between tries of an abandon the host did not acknowledge: four tries over about five seconds. */
+export const ABANDON_BACKOFF_MS = [300, 1200, 4000];
+
+/** Sends the abandon until the host acknowledges it, then forgets it. False when every try failed: it stays pending. */
+export async function confirmAbandon(deps: AbandonDeps, entry: PendingAbandon): Promise<boolean> {
+  for (let tried = 0; ; tried += 1) {
+    try {
+      await deps.send(entry);
+      deps.pending.remove(entry.attemptId);
+      return true;
+    } catch {
+      if (tried >= ABANDON_BACKOFF_MS.length) return false;
+      await deps.wait(ABANDON_BACKOFF_MS[tried]!);
+    }
+  }
+}
 
 export type SetupAttemptDeps<Fresh> = {
   attemptId: string;
@@ -29,7 +59,10 @@ export type SetupAttemptDeps<Fresh> = {
    * Tells the host this attempt is over: a request with its id that has not been reserved never will be, and a
    * setup it reserved is cancelled. Used when the reply was never read.
    */
-  abandonAttempt: () => Promise<void>;
+  abandon: AbandonDeps & {
+    /** The host could not be reached to confirm it: the page says so and offers a retry. */
+    unresolved: () => void;
+  };
   /** The attempt is still wanted: nothing has replaced it, the card is on screen and nothing blocks it. */
   isCurrent: () => boolean;
   /** Someone is looking at this service's way right now, so its setup stays for "Try again". */
@@ -98,7 +131,9 @@ async function settle(deps: SetupAttemptDeps<unknown>, sent: SetupStarted | null
   if (deps.looking()) return;
   if (!sent) {
     // The reply was never read: the host may hold the request, not yet reserved, or may have reserved it.
-    await deps.abandonAttempt().catch(() => undefined);
+    const entry = { providerId: deps.providerId, attemptId: deps.attemptId };
+    deps.abandon.pending.add(entry);
+    if (!(await confirmAbandon(deps.abandon, entry))) deps.abandon.unresolved();
     return;
   }
   // The host answered: it created the setup only if its answer says so, and the setup is ours only if it carries our id.

@@ -36,6 +36,16 @@ export class SetupsJournalCorruptError extends Error {
   }
 }
 
+// The list of abandoned attempts cannot be read, or is full of live ids. Reserving nothing is the safe answer:
+// the list is kept as it is, and the request fails instead of reserving a setup nobody could cancel.
+export class AbandonedAttemptsError extends Error {
+  readonly code: "setups_abandoned_unreadable" | "setups_abandoned_full";
+  constructor(code: "setups_abandoned_unreadable" | "setups_abandoned_full", detail: string) {
+    super(`The list of abandoned setup attempts cannot be used (${detail}). It was left as it is.`);
+    this.code = code;
+  }
+}
+
 const isText = (value: unknown): value is string => typeof value === "string" && value.length > 0;
 
 // Keeps only known fields. Returns null for an entry that is not usable.
@@ -92,9 +102,13 @@ async function syncDirectory(path: string): Promise<void> {
 
 // Attempt ids a console gave up on. A setup request that was still on its way to the host when the console
 // abandoned it arrives later; if its id is here, no setup is reserved for it. Kept in their own file, in the same
-// order of writes as the journal, and bounded by count and age.
-const ABANDONED_LIMIT = 256;
+// order of writes as the journal. A request waits in the host's memory (on the provider lane), so it cannot outlive
+// the process, and a lane runs one operation at a time under that operation's own deadline: a day is far longer
+// than any wait. That is a chosen bound, not a proven one. An id is dropped only when it is older than that; when
+// the list is full of live ids the host refuses a new abandon and the console keeps it pending, so no live id is
+// ever evicted to make room.
 const ABANDONED_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const ABANDONED_LIMIT = 4096;
 type AbandonedAttempt = { attemptId: string; at: number };
 
 export class ReachabilitySetups {
@@ -166,21 +180,35 @@ export class ReachabilitySetups {
       return result;
     });
   }
-  // The attempts a console gave up on, newest last. A file this code cannot read counts as none: the list
-  // only ever stops a setup from being reserved, and the journal itself is what must stay readable.
+  // The attempts a console gave up on that are still live, newest last. No file is no attempts. A file that
+  // cannot be read or is not a list of attempts is an error, never "none": reserving past it could leave a setup
+  // that nobody can cancel.
   private async loadAbandoned(): Promise<AbandonedAttempt[]> {
+    let text: string;
+    try {
+      text = await readFile(this.abandonedFile, "utf8");
+    } catch (error) {
+      if ((error as { code?: string }).code === "ENOENT") return [];
+      return this.abandonedUnreadable(`read failed: ${(error as { code?: string }).code ?? "unknown"}`);
+    }
     let value: unknown;
     try {
-      value = JSON.parse(await readFile(this.abandonedFile, "utf8"));
+      value = JSON.parse(text);
     } catch {
-      return [];
+      return this.abandonedUnreadable("not JSON");
     }
-    if (!Array.isArray(value)) return [];
+    if (!Array.isArray(value)) return this.abandonedUnreadable("not a list");
     const now = Date.now();
-    return value.filter(
-      (item): item is AbandonedAttempt =>
-        !!item && typeof item === "object" && isText((item as AbandonedAttempt).attemptId) && Number.isFinite((item as AbandonedAttempt).at) && now - (item as AbandonedAttempt).at < ABANDONED_MAX_AGE_MS
-    );
+    const live: AbandonedAttempt[] = [];
+    for (const item of value as Partial<AbandonedAttempt>[]) {
+      if (!item || typeof item !== "object" || !isText(item.attemptId) || !Number.isFinite(item.at)) return this.abandonedUnreadable("an entry is not valid");
+      if (now - item.at! < ABANDONED_MAX_AGE_MS) live.push({ attemptId: item.attemptId, at: item.at! });
+    }
+    return live;
+  }
+  private abandonedUnreadable(detail: string): never {
+    console.error(`[reachability] the list of abandoned setup attempts is unreadable (${detail}); no setup is reserved until it is fixed`);
+    throw new AbandonedAttemptsError("setups_abandoned_unreadable", detail);
   }
   async list(): Promise<ServiceEntry[]> {
     await this.queue;
@@ -247,8 +275,9 @@ export class ReachabilitySetups {
   abandonAttempt(input: { providerId: string; attemptId: string }): Promise<{ operationId: string | null }> {
     return this.enqueue(async () => {
       const abandoned = (await this.loadAbandoned()).filter((item) => item.attemptId !== input.attemptId);
+      if (abandoned.length >= ABANDONED_LIMIT) throw new AbandonedAttemptsError("setups_abandoned_full", "every id is still live");
       abandoned.push({ attemptId: input.attemptId, at: Date.now() });
-      await this.writeAtomic(this.abandonedFile, abandoned.slice(-ABANDONED_LIMIT));
+      await this.writeAtomic(this.abandonedFile, abandoned);
       const owned = (await this.load()).find((entry) => entry.providerId === input.providerId)?.setup;
       return { operationId: owned?.attemptId === input.attemptId ? owned.operationId : null };
     });
