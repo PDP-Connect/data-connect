@@ -1186,6 +1186,7 @@ test("n.eko image screens fit a phone held sideways within the crop limit, so th
 });
 
 const XORG_CONF = new URL("../../docker/neko/xorg.conf", import.meta.url);
+const XORG_BEFORE = new URL("./fixtures/neko-xorg-before-phone-series.conf", import.meta.url);
 
 /**
  * The screens the n.eko image offers. The dummy X driver copies its RandR modes from the modelines named in the
@@ -1220,6 +1221,12 @@ function coverCrop(screen: { height: number; width: number }, stage: { height: n
 function stageViewport(width: number, height: number): Record<string, unknown> {
   return { deviceScaleFactor: 1, height, screenHeight: height, screenWidth: width, width };
 }
+
+test("n.eko image: the generated phone and foldable screens and their Modes names match the generator", async () => {
+  const { renderXorgConf } = (await import("../../docker/neko/xorg-screens.mjs")) as { renderXorgConf: (text: string) => string };
+  const xorg = await readFile(XORG_CONF, "utf8");
+  assert.equal(renderXorgConf(xorg), xorg, "xorg.conf is stale: run node docker/neko/xorg-screens.mjs --write");
+});
 
 test("n.eko image offers every screen it defines: each Modeline is named in the Screen section's Modes list", async () => {
   const xorg = await readFile(XORG_CONF, "utf8");
@@ -1351,57 +1358,51 @@ test("n.eko image: a foldable or small tablet 555-720 wide gets a screen near it
       }
     }
   }
+  // Dense: every width 555 to 720 px, every 20 px of height from 1.15x to 2.45x the width.
+  for (let width = 555; width <= 720; width += 1) {
+    for (let height = Math.ceil((width * 1.15) / 20) * 20; height <= width * 2.45; height += 20) {
+      const applied = await postedScreenFor(stageViewport(width, height), shippedScreens);
+      check(width, height, `${applied.width}x${applied.height}`);
+    }
+  }
   const expected = JSON.parse(await readFile(FOLDABLE_PICKS_FIXTURE, "utf8"));
   assert.deepEqual(actual, expected, "picks changed: review them, then UPDATE_NEKO_PHONE_PICKS=1 to rewrite the fixture");
 });
 
-// The ranking as it was before the phone series, kept here as the reference the new picker is compared with.
+// The picker's ordered metrics as they were before the phone series, kept here as the reference it is compared with:
+// a screen within the 2% crop limit first; then, for a fit, how far from 1:1, then crop, then area; for a misfit,
+// crop first, then how far from 1:1, then area.
+function referenceKey(config: { height: number; width: number }, targetWidth: number, targetHeight: number): number[] {
+  const width = config.width - (config.width % 8);
+  const scale = Math.max(targetWidth / width, targetHeight / config.height);
+  const horizontal = Math.max(0, width * scale - targetWidth) * targetHeight;
+  const vertical = Math.max(0, config.height * scale - targetHeight) * targetWidth;
+  const crop = (horizontal + 2 * vertical) / (targetWidth * targetHeight);
+  const areaDelta = Math.abs(width * config.height - targetWidth * targetHeight);
+  const scaleDelta = Math.abs(Math.log(scale));
+  return crop <= 0.02 ? [0, scaleDelta, crop, areaDelta] : [1, crop, scaleDelta, areaDelta];
+}
+
+function compareKeys(a: number[], b: number[]): number {
+  return a.map((part, index) => part - (b[index] ?? 0)).find(Boolean) || 0;
+}
+
 function referencePick(
   configs: Array<{ height: number; rate: number; width: number }>,
   targetWidth: number,
   targetHeight: number
 ): { height: number; rate: number; width: number } {
-  const score = (config: { height: number; width: number }) => {
-    const width = config.width - (config.width % 8);
-    const scale = Math.max(targetWidth / width, targetHeight / config.height);
-    const horizontal = Math.max(0, width * scale - targetWidth) * targetHeight;
-    const vertical = Math.max(0, config.height * scale - targetHeight) * targetWidth;
-    return {
-      areaDelta: Math.abs(width * config.height - targetWidth * targetHeight),
-      crop: (horizontal + 2 * vertical) / (targetWidth * targetHeight),
-      scaleDelta: Math.abs(Math.log(scale)),
-    };
-  };
   const usable = configs.filter((config) => config.width >= 500);
-  const ranked = [...(usable.length ? usable : configs)].sort((a, b) => {
-    const aScore = score(a);
-    const bScore = score(b);
-    const aFits = aScore.crop <= 0.02;
-    const bFits = bScore.crop <= 0.02;
-    if (aFits !== bFits) {
-      return aFits ? -1 : 1;
-    }
-    const parts = (x: ReturnType<typeof score>) =>
-      aFits ? [x.scaleDelta, x.crop, x.areaDelta] : [x.crop, x.scaleDelta, x.areaDelta];
-    const aParts = parts(aScore);
-    const bParts = parts(bScore);
-    return aParts.map((part, index) => part - (bParts[index] ?? 0)).find(Boolean) || 0;
-  });
+  const ranked = [...(usable.length ? usable : configs)].sort((a, b) =>
+    compareKeys(referenceKey(a, targetWidth, targetHeight), referenceKey(b, targetWidth, targetHeight))
+  );
   return ranked[0] as { height: number; rate: number; width: number };
 }
 
 test("n.eko image: tablets and desktops take the screen they took before the phone and foldable series", async () => {
   const shippedScreens = driverOfferedScreens(await readFile(XORG_CONF, "utf8"));
-  // The screens the image had before the series: the 504 px phone series (504 px wide, shorter than 1008 or taller
-  // than 1104) and the 560, 616, 672 and 720 px wide foldable series (the only 720 px wide screen before was 720x1280).
-  const before = shippedScreens.filter(
-    (screen) =>
-      !(
-        (screen.width === 504 && (screen.height < 1008 || screen.height > 1104)) ||
-        [560, 616, 672].includes(screen.width) ||
-        (screen.width === 720 && screen.height !== 1280)
-      )
-  );
+  // The screens the image had before the phone and foldable series: integration's own xorg.conf.
+  const before = driverOfferedScreens(await readFile(XORG_BEFORE, "utf8"));
   assert.ok(before.length < shippedScreens.length);
   const named: Array<[number, number, string]> = [
     [1280, 720, "1280x720"],
@@ -1422,8 +1423,6 @@ test("n.eko image: tablets and desktops take the screen they took before the pho
   // Dense grid, old ranking on the old screens against the new picker on the shipped screens, every client 500 to
   // 800 px wide and a wider sweep. A pick may change only for the better (the new screen is within the 2% crop
   // limit where the old pick did not, or is drawn nearer its CSS size, or crops less). Nothing else moves.
-  const drawnAt = (screen: { height: number; width: number }, width: number, height: number) =>
-    Math.max(width / (screen.width - (screen.width % 8)), height / screen.height);
   const moved: string[] = [];
   const widths: number[] = [];
   for (let width = 500; width <= 800; width += 1) {
@@ -1437,12 +1436,8 @@ test("n.eko image: tablets and desktops take the screen they took before the pho
       const applied = await postedScreenFor(stageViewport(width, height), shippedScreens);
       const reference = referencePick(before, width, height);
       if (applied.width !== reference.width || applied.height !== reference.height) {
-        const nearer = Math.abs(Math.log(drawnAt(applied, width, height))) < Math.abs(Math.log(drawnAt(reference, width, height)));
-        const cropAfter = coverCrop(applied, { height, width });
-        const cropBefore = coverCrop(reference, { height, width });
-        // Better: it now fits where the old pick did not, or fits and is drawn nearer 1:1, or neither fits and it crops less.
-        const better =
-          cropAfter <= 0.02 ? cropBefore > 0.02 || nearer : cropAfter <= cropBefore;
+        // Better: the new pick ranks ahead of the old one under the same ordered metrics (the old pick is still offered).
+        const better = compareKeys(referenceKey(applied, width, height), referenceKey(reference, width, height)) < 0;
         assert.ok(better, `${width}x${height}: ${reference.width}x${reference.height} -> ${applied.width}x${applied.height}`);
         moved.push(`${width}x${height}`);
       }
