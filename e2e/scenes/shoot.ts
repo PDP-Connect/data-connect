@@ -219,6 +219,7 @@ export function fillPath(path: string, seeded: Seeded): string {
     .replace(/\{request:([\w-]+)\}/g, (_, as) => encodeURIComponent(seeded.requests[as] ?? `missing-${as}`))
     .replace(/\{approval:([\w-]+)\}/g, (_, as) => encodeURIComponent(seeded.approvals[as] ?? `missing-${as}`))
     .replace(/\{picker:([\w-]+)\}/g, (_, as) => seeded.pickerQueries[as] ?? "")
+    .replace(/\{invite:([\w-]+)\}/g, (_, as) => encodeURIComponent(seeded.invites[as] ?? `missing-${as}`))
     .replace(/\{date\}/g, () => {
       const now = seeded.sceneNow()
       return personDay(now, -new Date(now).getTimezoneOffset())
@@ -390,10 +391,16 @@ async function capture(
   for (const sizeName of options.sizes) {
     for (const theme of options.themes) {
       const viewport = SIZES[sizeName]
-      const context = await browser.newContext({ extraHTTPHeaders: publicOriginHeaders(scene.publicOrigin), colorScheme: theme, deviceScaleFactor: sizeName === "phone" ? 2 : 1, hasTouch: sizeName === "phone", storageState, timezoneId: scene.timezoneId, viewport })
-      await simulatePublicPostOrigin(context, stack.baseUrl, scene.publicOrigin)
-      await context.addInitScript(NAME_SHIM)
-      await context.clock.setFixedTime(new Date(seeded.sceneNow()))
+      const openContext = async (signedIn: boolean) => {
+        const opened = await browser.newContext({ extraHTTPHeaders: publicOriginHeaders(scene.publicOrigin), colorScheme: theme, deviceScaleFactor: sizeName === "phone" ? 2 : 1, hasTouch: sizeName === "phone", ...(signedIn ? { storageState } : {}), timezoneId: scene.timezoneId, viewport })
+        await simulatePublicPostOrigin(opened, stack.baseUrl, scene.publicOrigin)
+        await opened.addInitScript(NAME_SHIM)
+        await opened.clock.setFixedTime(new Date(seeded.sceneNow()))
+        return opened
+      }
+      const context = await openContext(true)
+      // A browser nobody is signed in on, for the pages a person meets before they have an account; made on first use.
+      let signedOutContext: BrowserContext | null = null
       for (const [index, scenePage] of pages.entries()) {
         let path = fillPath(scenePage.path, seeded)
         if (scenePage.pickerForm) {
@@ -413,7 +420,8 @@ async function capture(
         const backendProxies = stack.proxies.slice(0, 2)
         for (const proxy of backendProxies) proxy.unavailable = serverUnavailable
         for (const loading of options.loading && !scenePage.captureFault && !scenePage.holdHomeSummary ? [true, false] : [prolongedLoading]) {
-          const page = await context.newPage()
+          if (scenePage.signedOut) signedOutContext ??= await openContext(false)
+          const page = await (scenePage.signedOut ? signedOutContext as BrowserContext : context).newPage()
           // Sample forbidden text during rendering as well as checking the settled page.
           if (scenePage.absent?.length) await page.addInitScript(watchForbiddenText, scenePage.absent)
           const errors: string[] = []
@@ -473,6 +481,7 @@ async function capture(
               await page.getByRole(action.role, { name: action.name, exact: action.role === "button" }).first().click({ timeout: 8_000 })
               await page.waitForLoadState(waitUntil)
             }
+            if (scenePage.open) await page.locator("summary", { hasText: scenePage.open }).first().click({ timeout: 8_000 })
             if (scenePage.ask && process.env.SCENES_ASK_E2E === "1") {
               for (const question of scenePage.ask) {
                 const box = page.getByPlaceholder("Message")
@@ -501,6 +510,14 @@ async function capture(
             if (scenePage.file) {
               const { name, mimeType, text } = scenePage.file
               await page.locator('input[type="file"]').setInputFiles({ buffer: Buffer.from(text), mimeType, name })
+            }
+            if (scenePage.acceptInvite) {
+              const { password, signInName } = scenePage.acceptInvite
+              await page.getByRole("button", { exact: true, name: "Continue" }).click()
+              await page.getByRole("button", { exact: true, name: "Set a password" }).click()
+              await page.getByLabel("Sign-in name").fill(signInName)
+              await page.getByLabel("Password", { exact: true }).fill(password)
+              await page.getByRole("button", { exact: true, name: "Continue" }).click()
             }
             if (scenePage.press) {
               if (asProxy && scenePage.failReadBeforePress)
@@ -676,6 +693,7 @@ async function capture(
           delete (pair[0] as ShotRecord & { outline?: PageFacts }).outline
         }
       }
+      await signedOutContext?.close()
       await context.close()
     }
   }
@@ -703,7 +721,7 @@ async function shootInto(options: ShootOptions): Promise<{ records: ShotRecord[]
   const records: ShotRecord[] = []
   const failures: SceneFailure[] = []
   const queue = options.scenes.flatMap(scene => {
-    if (!scene.pages.some(page => page.press || page.approveRequest || page.enrollCollector)) return [{ scene, options, suffix: "" }]
+    if (!scene.pages.some(page => page.press || page.approveRequest || page.enrollCollector || page.acceptInvite)) return [{ scene, options, suffix: "" }]
     return options.sizes.flatMap(size => options.themes.map(theme => ({
       scene,
       options: { ...options, sizes: [size], themes: [theme] },
