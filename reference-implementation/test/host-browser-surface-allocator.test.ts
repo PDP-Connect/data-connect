@@ -676,7 +676,7 @@ test("a surface rebound to the next run starts for that run, and the older run's
 	host.answer("run-next");
 	assert.equal((await next).cdp_url, "http://127.0.0.1:9222/run-next");
 	host.answer("run-old");
-	await older;
+	await assertStaleStart(older);
 	assert.deepEqual(host.deletedRunIds, ["run-old"], "the late answer of an already released run is not released twice");
 	assert.equal(
 		(await allocator.getSurfaceStatus("surface_1"))?.cdp_url,
@@ -692,7 +692,7 @@ test("an older run's answer that lands after the next run is bound leaves that b
 	await settle();
 	allocator.bindRunToSurface({ runId: "run-next", surfaceId: "surface_1" });
 	host.answer("run-old");
-	await older;
+	await assertStaleStart(older);
 
 	assert.deepEqual(host.deletedRunIds, ["run-old"], "the stale answer's run is released by its own id");
 	assert.equal(await allocator.getSurfaceStatus("surface_1"), null);
@@ -1244,6 +1244,14 @@ async function outcomeOf(start: Promise<unknown>): Promise<{ readonly error?: un
 	);
 }
 
+/** An answer for a run that lost the surface is a typed stale-start failure, never a usable surface. */
+async function assertStaleStart(start: Promise<unknown>): Promise<void> {
+	const outcome = await outcomeOf(start);
+	assert.ok(outcome.error instanceof HostBrowserSurfaceAllocatorError);
+	assert.equal(outcome.error.code, "host_browser_surface_stale_start");
+	assert.equal(outcome.surface, undefined);
+}
+
 test("an answer cut off after the host accepted the lease leaves the surface starting, and asking again adopts the one lease", async () => {
 	const host = createCutOffAnswerHost({ cutOffReads: 1 });
 	const allocator = hostAllocator(host.fetchImpl);
@@ -1733,6 +1741,8 @@ function createRunTrackingHost() {
 	const unknownRuns = new Set<string>();
 	const heldRuns = new Set<string>();
 	const gates = new Map<string, () => void>();
+	const heldDeletes = new Set<string>();
+	const deleteGates = new Map<string, (() => void)[]>();
 	const state = { terminationFails: false };
 	const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
 		const url = String(input);
@@ -1740,6 +1750,12 @@ function createRunTrackingHost() {
 			const [, runId] = /\/browser-surface\/runs\/(.+)$/.exec(url) ?? [];
 			const [, leaseId] = /\/browser-surface\/leases\/(.+)$/.exec(url) ?? [];
 			calls.push(runId ? `DELETE run ${decodeURIComponent(runId)}` : `DELETE lease ${decodeURIComponent(leaseId ?? "")}`);
+			if (runId && heldDeletes.has(decodeURIComponent(runId))) {
+				await new Promise<void>((resolve) => {
+					const key = decodeURIComponent(runId);
+					deleteGates.set(key, [...(deleteGates.get(key) ?? []), resolve]);
+				});
+			}
 			if (state.terminationFails) {
 				return Response.json({ error: "cleanup_pending" }, { status: 409 });
 			}
@@ -1763,7 +1779,12 @@ function createRunTrackingHost() {
 	return {
 		calls,
 		fetchImpl,
+		finishDelete: (runId: string) => {
+			for (const open of deleteGates.get(runId) ?? []) open();
+			deleteGates.delete(runId);
+		},
 		finishStart: (runId: string) => gates.get(runId)?.(),
+		heldDeletes,
 		heldRuns,
 		live,
 		state,
@@ -1819,7 +1840,7 @@ test("a stop by a run that lost the surface releases that run and leaves the nex
 	allocator.bindRunToSurface({ runId: "run-b", surfaceId: "surface_1" });
 	assert.equal((await allocator.ensureSurface(CHASE_SURFACE_REQUEST)).health, "ready");
 	host.finishStart("run-a");
-	await older;
+	await assertStaleStart(older);
 
 	// Run A gives up on its start and stops the surface by id, after run B holds it.
 	assert.equal(await allocator.stopSurface({ reason: "surface_failed", runId: "run-a", surfaceId: "surface_1" }), null);
@@ -1851,7 +1872,7 @@ test("a start still in flight when the surface is handed to the next run is rele
 	assert.deepEqual(host.calls, ["POST run-a", "DELETE run run-a", "POST run-b"]);
 	// The older start answers after it lost the surface: it is not recorded, and nothing of it is left on the host.
 	host.finishStart("run-a");
-	await older;
+	await assertStaleStart(older);
 	assert.deepEqual([...host.live.keys()], ["run-b"]);
 	assert.equal((await allocator.getSurfaceStatus("surface_1"))?.cdp_url, "http://127.0.0.1:9222/run-b");
 });
@@ -1866,7 +1887,7 @@ test("a start whose answer comes back after its run lost the surface releases th
 	allocator.bindRunToSurface({ runId: "run-b", surfaceId: "surface_1" });
 
 	host.finishStart("run-a");
-	await older;
+	await assertStaleStart(older);
 
 	assert.deepEqual(host.calls, ["POST run-a", "DELETE run run-a"]);
 	assert.equal(host.live.size, 0, "the browser the stale start created is released");
@@ -1889,7 +1910,7 @@ test("a release the host cannot confirm for a stale start stays pending, and the
 
 	// Run A's answer lands while the host still cannot release it: the allocator keeps the cleanup pending.
 	host.finishStart("run-a");
-	await older;
+	await assertStaleStart(older);
 	assert.deepEqual(host.calls, ["POST run-a", "DELETE run run-a", "DELETE run run-a"]);
 	assert.deepEqual([...host.live.keys()], ["run-a"]);
 
@@ -1929,4 +1950,129 @@ test("a stop that expects an earlier lease leaves the record that replaced it un
 		"stopping",
 	);
 	assert.equal(host.live.size, 0);
+});
+
+test("a middle run that lost the surface while it waited for the first run's release starts nothing", async () => {
+	const host = createRunTrackingHost();
+	host.unknownRuns.add("run-a");
+	host.heldDeletes.add("run-a");
+	const allocator = hostAllocator(host.fetchImpl);
+	allocator.bindRunToSurface({ runId: "run-a", surfaceId: "surface_1" });
+	assert.equal((await allocator.ensureSurface(CHASE_SURFACE_REQUEST)).health, "starting");
+
+	allocator.bindRunToSurface({ runId: "run-b", surfaceId: "surface_1" });
+	const middle = outcomeOf(allocator.ensureSurface(CHASE_SURFACE_REQUEST));
+	await settle();
+	// While run A's release is delayed, run C takes the surface.
+	allocator.bindRunToSurface({ runId: "run-c", surfaceId: "surface_1" });
+	const last = outcomeOf(allocator.ensureSurface(CHASE_SURFACE_REQUEST));
+	await settle();
+	host.finishDelete("run-a");
+
+	const middleOutcome = await middle;
+	assert.ok(middleOutcome.error instanceof HostBrowserSurfaceAllocatorError);
+	assert.equal(middleOutcome.error.code, "host_browser_surface_stale_start");
+	assert.equal(middleOutcome.surface, undefined, "a lost binding never returns a usable surface");
+	assert.equal((await last).surface?.health, "ready");
+	assert.ok(!host.calls.includes("POST run-b"), "run B never started a browser it no longer owns");
+	assert.deepEqual([...host.live.keys()], ["run-c"]);
+});
+
+test("a start whose answer comes back after its run lost the surface is a typed stale-start failure, not a usable surface", async () => {
+	const host = createRunTrackingHost();
+	host.heldRuns.add("run-a");
+	const allocator = hostAllocator(host.fetchImpl);
+	allocator.bindRunToSurface({ runId: "run-a", surfaceId: "surface_1" });
+	const older = outcomeOf(allocator.ensureSurface(CHASE_SURFACE_REQUEST));
+	await settle();
+	allocator.bindRunToSurface({ runId: "run-b", surfaceId: "surface_1" });
+	host.finishStart("run-a");
+
+	const outcome = await older;
+
+	assert.ok(outcome.error instanceof HostBrowserSurfaceAllocatorError);
+	assert.equal(outcome.error.code, "host_browser_surface_stale_start");
+	assert.equal(outcome.surface, undefined);
+	assert.equal(host.live.size, 0, "the stale start's browser is released");
+});
+
+function retryingAllocator(fetchImpl: typeof fetch) {
+	return createHostBrowserSurfaceAllocator({
+		endpoint: "http://127.0.0.1:9916/agent",
+		fetchImpl,
+		headless: false,
+		now: () => new Date("2026-09-16T16:00:00.000Z"),
+		releaseRetry: { baseDelayMs: 100, maxAttempts: 3 },
+		token: "shared-secret",
+	});
+}
+
+test("a release the host never acknowledges is retried with backoff, then the surface is quarantined and starts fail closed", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const host = createRunTrackingHost();
+	host.unknownRuns.add("run-a");
+	host.state.terminationFails = true;
+	const allocator = retryingAllocator(host.fetchImpl);
+	allocator.bindRunToSurface({ runId: "run-a", surfaceId: "surface_1" });
+	await allocator.ensureSurface(CHASE_SURFACE_REQUEST);
+	allocator.bindRunToSurface({ runId: "run-b", surfaceId: "surface_1" });
+
+	const first = await outcomeOf(allocator.ensureSurface(CHASE_SURFACE_REQUEST));
+	assert.ok(first.error instanceof HostBrowserSurfaceAllocatorError);
+	assert.equal(first.error.code, "host_browser_surface_unreconciled");
+	assert.deepEqual(allocator.unreconciledStarts(), [
+		{ failedReleases: 1, quarantined: false, runId: "run-a", surfaceId: "surface_1" },
+	]);
+
+	t.mock.timers.tick(100);
+	await settle();
+	t.mock.timers.tick(200);
+	await settle();
+	const releases = () => host.calls.filter((call) => call === "DELETE run run-a").length;
+	assert.equal(releases(), 3, "one start attempt and two backoff retries");
+	assert.deepEqual(allocator.unreconciledStarts(), [
+		{ failedReleases: 3, quarantined: true, runId: "run-a", surfaceId: "surface_1" },
+	]);
+	assert.equal((await allocator.getSurfaceStatus("surface_1"))?.health, "unhealthy", "the lease manager retires a quarantined surface");
+	assert.equal((await allocator.listSurfaces())[0]?.health, "unhealthy");
+
+	// The limit stops the retries, and a start on the surface is refused without a request.
+	t.mock.timers.tick(60_000);
+	await settle();
+	assert.equal(releases(), 3, "no retry after the limit");
+	allocator.bindRunToSurface({ runId: "run-b", surfaceId: "surface_1" });
+	const refused = await outcomeOf(allocator.ensureSurface(CHASE_SURFACE_REQUEST));
+	assert.ok(refused.error instanceof HostBrowserSurfaceAllocatorError);
+	assert.equal(refused.error.code, "host_browser_surface_quarantined");
+	assert.equal(releases(), 3);
+
+	// Ownership is never evicted blindly: only the host's acknowledgement reconciles it.
+	host.state.terminationFails = false;
+	await allocator.releaseRun("run-a");
+	assert.deepEqual(allocator.unreconciledStarts(), []);
+	assert.notEqual((await allocator.getSurfaceStatus("surface_1"))?.health, "unhealthy");
+	assert.equal((await allocator.ensureSurface(CHASE_SURFACE_REQUEST)).health, "ready");
+	assert.deepEqual([...host.live.keys()], ["run-b"]);
+});
+
+test("a backoff retry that the host acknowledges reconciles the run before any limit", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const host = createRunTrackingHost();
+	host.unknownRuns.add("run-a");
+	host.state.terminationFails = true;
+	const allocator = retryingAllocator(host.fetchImpl);
+	allocator.bindRunToSurface({ runId: "run-a", surfaceId: "surface_1" });
+	await allocator.ensureSurface(CHASE_SURFACE_REQUEST);
+	allocator.bindRunToSurface({ runId: "run-b", surfaceId: "surface_1" });
+	await outcomeOf(allocator.ensureSurface(CHASE_SURFACE_REQUEST));
+	assert.equal(allocator.unreconciledStarts().length, 1);
+
+	host.state.terminationFails = false;
+	t.mock.timers.tick(100);
+	await settle();
+
+	assert.deepEqual(allocator.unreconciledStarts(), []);
+	assert.equal(host.live.size, 0, "the retry released run A's browser");
+	allocator.bindRunToSurface({ runId: "run-b", surfaceId: "surface_1" });
+	assert.equal((await allocator.ensureSurface(CHASE_SURFACE_REQUEST)).health, "ready");
 });

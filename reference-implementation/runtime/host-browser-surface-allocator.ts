@@ -10,6 +10,9 @@ import type {
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 
 const DEFAULT_HOST_REQUEST_TIMEOUT_MS = 5_000;
+const DEFAULT_RELEASE_RETRY_BASE_DELAY_MS = 1_000;
+// Delays of 1, 2, 4, 8 and 16 s, then quarantine: about half a minute of retries.
+const DEFAULT_RELEASE_RETRY_MAX_ATTEMPTS = 6;
 
 export interface HostBrowserSurfaceLeaseBinding {
 	/**
@@ -26,8 +29,27 @@ export interface HostBrowserSurfaceAllocatorOptions {
 	readonly fetchImpl?: typeof fetch;
 	readonly headless: boolean;
 	readonly now?: () => Date;
+	/**
+	 * How a release the host does not acknowledge is retried: delays double from
+	 * `baseDelayMs`, and after `maxAttempts` failed releases the run's surface
+	 * is quarantined.
+	 */
+	readonly releaseRetry?: {
+		readonly baseDelayMs?: number;
+		readonly maxAttempts?: number;
+	};
 	readonly requestTimeoutMs?: number;
 	readonly token: string;
+}
+
+/** A run whose start the host has not acknowledged releasing: its ownership is unreconciled. */
+export interface HostBrowserSurfaceUnreconciledStart {
+	/** Failed releases so far. */
+	readonly failedReleases: number;
+	/** The retries ran out. The surface reports `unhealthy` and refuses starts until the host acknowledges the release. */
+	readonly quarantined: boolean;
+	readonly runId: string;
+	readonly surfaceId: string;
 }
 
 export interface HostBrowserSurfaceStartFailure {
@@ -36,6 +58,8 @@ export interface HostBrowserSurfaceStartFailure {
 }
 
 export interface HostBrowserSurfaceAllocator extends BrowserSurfaceAllocator {
+	/** Runs the host has not confirmed released after a failed release, oldest first. */
+	readonly unreconciledStarts: () => readonly HostBrowserSurfaceUnreconciledStart[];
 	readonly bindRunToSurface: (binding: HostBrowserSurfaceLeaseBinding) => void;
 	/** Last host-reported start failure recorded for this runId's lease POST, if any. */
 	readonly lastStartFailure: (
@@ -83,8 +107,11 @@ export class HostBrowserSurfaceAllocatorError extends Error {
 		| "host_browser_surface_invalid_config"
 		| "host_browser_surface_malformed_response"
 		| "host_browser_surface_missing_lease_context"
+		| "host_browser_surface_quarantined"
+		| "host_browser_surface_stale_start"
 		| "host_browser_surface_timeout"
-		| "host_browser_surface_unreachable";
+		| "host_browser_surface_unreachable"
+		| "host_browser_surface_unreconciled";
 	/** Set on failures of a host request; absent on this side's own refusals. */
 	readonly effect?: HostRequestEffect;
 	/** The host's `error` code, only when it is one of {@link KNOWN_HOST_FAILURES}: it fails the start with our wording. */
@@ -128,6 +155,14 @@ export type HostStopBrowserSurfaceRequest = StopBrowserSurfaceRequest & {
 	readonly expectedHostSurfaceId?: string;
 	readonly runId?: string;
 };
+
+interface OutstandingStart {
+	readonly surface: BrowserSurface;
+	readonly surfaceId: string;
+	failedReleases: number;
+	quarantined: boolean;
+	retry?: ReturnType<typeof setTimeout>;
+}
 
 interface HostLeaseRecord {
 	/** Null while a lease POST for the run has had no answer. */
@@ -185,15 +220,21 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 	readonly #migrateProfileBySurfaceId = new Map<string, boolean>();
 	readonly #surfaceIdsByRunId = new Map<string, string>();
 	/**
-	 * Runs whose start was sent and whose host state nothing owns yet: run id
-	 * to the surface it started on. A run enters before its first request, so a
+	 * Runs whose start was sent and whose host state nothing owns yet. A run
+	 * enters before its first request, so a
 	 * start still in flight is owned too. It leaves when the host confirms the
 	 * run released, when its start is recorded as a ready lease, or when the
 	 * host refused the start before creating anything. A start whose answer is
 	 * unknown stays, and is released by whichever comes first: the next start on
-	 * the surface, a stop that names the run, or `releaseRun`.
+	 * the surface, a stop that names the run, `releaseRun`, or the backoff
+	 * retry. A release the host does not acknowledge makes the entry
+	 * unreconciled; after the retry limit its surface is quarantined. Nothing
+	 * leaves the map except the host's acknowledgement (or its refusal to
+	 * start), so ownership is never evicted blindly.
 	 */
-	readonly #outstandingStartSurfaceByRunId = new Map<string, string>();
+	readonly #outstandingStartsByRunId = new Map<string, OutstandingStart>();
+	readonly #releaseRetryBaseDelayMs: number;
+	readonly #releaseRetryMaxAttempts: number;
 	readonly #ensuresInFlightBySurfaceId = new Map<
 		string,
 		{ readonly ensure: Promise<BrowserSurface>; readonly runId: string | undefined }
@@ -210,6 +251,10 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 		this.#now = options.now ?? (() => new Date());
 		this.#requestTimeoutMs =
 			options.requestTimeoutMs ?? DEFAULT_HOST_REQUEST_TIMEOUT_MS;
+		this.#releaseRetryBaseDelayMs =
+			options.releaseRetry?.baseDelayMs ?? DEFAULT_RELEASE_RETRY_BASE_DELAY_MS;
+		this.#releaseRetryMaxAttempts =
+			options.releaseRetry?.maxAttempts ?? DEFAULT_RELEASE_RETRY_MAX_ATTEMPTS;
 		this.#token = options.token.trim();
 		if (!this.#token) {
 			throw new HostBrowserSurfaceAllocatorError(
@@ -284,28 +329,53 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 				`no connection id was bound for browser surface ${request.surfaceId}`,
 			);
 		}
+		if (this.#isQuarantined(request.surfaceId)) {
+			throw new HostBrowserSurfaceAllocatorError(
+				"host_browser_surface_quarantined",
+				"the browser host did not confirm closing an earlier browser on this surface, so the surface is out of use",
+				{ effect: "refused" },
+			);
+		}
 		// Another run may still own a start on this surface: unanswered, or in
 		// flight. Recording this run's lease over it would lose the only record
 		// of that start, and the host would keep a browser nobody releases. So
 		// release that run by its own id first. If the host cannot confirm, this
-		// start fails and asks again, and that run stays outstanding.
-		for (const [otherRunId, surfaceId] of [...this.#outstandingStartSurfaceByRunId]) {
-			if (surfaceId !== request.surfaceId || otherRunId === runId) {
+		// start fails and asks again, and that run stays outstanding. Each wait
+		// can end with the surface handed to a third run, so the binding is
+		// checked again after every release and right before the request.
+		for (const [otherRunId, outstanding] of [...this.#outstandingStartsByRunId]) {
+			if (outstanding.surfaceId !== request.surfaceId || otherRunId === runId) {
 				continue;
 			}
 			try {
-				await this.releaseRun(otherRunId);
+				await this.#releaseRunOnHost(otherRunId);
 			} catch (error) {
-				if (error instanceof HostBrowserSurfaceAllocatorError) {
-					this.#lastStartFailureByRunId.set(runId, {
-						code: error.hostError ?? error.code,
-						message: error.knownMessage ?? error.message,
-					});
-				}
-				throw error;
+				const unreconciled = new HostBrowserSurfaceAllocatorError(
+					"host_browser_surface_unreconciled",
+					"the browser host did not confirm closing an earlier browser on this surface yet",
+					{ cause: error, effect: "refused" },
+				);
+				this.#lastStartFailureByRunId.set(runId, {
+					code: unreconciled.code,
+					message: unreconciled.message,
+				});
+				throw unreconciled;
+			}
+			if (!this.#isBound(request.surfaceId, runId)) {
+				throw this.#staleStart("refused");
 			}
 		}
-		this.#outstandingStartSurfaceByRunId.set(runId, request.surfaceId);
+		if (!this.#isBound(request.surfaceId, runId)) {
+			throw this.#staleStart("refused");
+		}
+		if (!this.#outstandingStartsByRunId.has(runId)) {
+			this.#outstandingStartsByRunId.set(runId, {
+				failedReleases: 0,
+				quarantined: false,
+				surface: this.#describeSurface(request, null),
+				surfaceId: request.surfaceId,
+			});
+		}
 		let hostLease: HostSurfaceLeaseResponse;
 		try {
 			const response = await this.#requestJson("POST", this.#leasesUrl(), {
@@ -328,15 +398,18 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 				});
 				if (error.effect === "refused") {
 					// The request never left: the host created nothing for this run.
-					this.#outstandingStartSurfaceByRunId.delete(runId);
+					this.#outstandingStartsByRunId.delete(runId);
 				}
 				if (error.effect === "unknown") {
 					// No usable answer does not mean no browser: the host can hold, or
 					// still be starting, a lease for this run. Record the surface as
 					// starting, with no host surface id: stopping the surface releases
 					// the run by the same id, and the host tears down whatever it holds.
+					if (!this.#isBound(request.surfaceId, runId)) {
+						await this.#releaseIfStale(request.surfaceId, runId);
+						throw this.#staleStart();
+					}
 					const starting = this.#recordSurfaceIfStillBound(request, runId, null);
-					await this.#releaseIfStale(request.surfaceId, runId);
 					if (error.hostError !== undefined) {
 						// The host named why the start failed. Fail the start now, so the
 						// operator is told at once; the record above stays, and the run
@@ -352,14 +425,87 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 			throw error;
 		}
 		this.#lastStartFailureByRunId.delete(runId);
-		const surface = this.#recordSurfaceIfStillBound(request, runId, hostLease);
-		if (this.#isBound(request.surfaceId, runId)) {
-			// The lease record owns the browser now.
-			this.#outstandingStartSurfaceByRunId.delete(runId);
+		if (!this.#isBound(request.surfaceId, runId)) {
+			// The run lost the surface while its start was in flight. The browser
+			// it created is released by its own id; the caller gets no surface.
+			await this.#releaseIfStale(request.surfaceId, runId);
+			throw this.#staleStart();
 		}
+		const surface = this.#recordSurfaceIfStillBound(request, runId, hostLease);
+		// The lease record owns the browser now.
+		this.#outstandingStartsByRunId.delete(runId);
 		this.#forgetBinding(request.surfaceId, runId);
-		await this.#releaseIfStale(request.surfaceId, runId);
 		return surface;
+	}
+
+	#staleStart(effect?: HostRequestEffect): HostBrowserSurfaceAllocatorError {
+		return new HostBrowserSurfaceAllocatorError(
+			"host_browser_surface_stale_start",
+			"this browser start was replaced by a newer start on the same surface",
+			effect === undefined ? undefined : { effect },
+		);
+	}
+
+	#isQuarantined(surfaceId: string): boolean {
+		for (const outstanding of this.#outstandingStartsByRunId.values()) {
+			if (outstanding.surfaceId === surfaceId && outstanding.quarantined) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	unreconciledStarts(): readonly HostBrowserSurfaceUnreconciledStart[] {
+		return [...this.#outstandingStartsByRunId]
+			.filter(([, outstanding]) => outstanding.failedReleases > 0)
+			.map(([runId, outstanding]) => ({
+				failedReleases: outstanding.failedReleases,
+				quarantined: outstanding.quarantined,
+				runId,
+				surfaceId: outstanding.surfaceId,
+			}));
+	}
+
+	/**
+	 * The host did not acknowledge releasing `runId`. Retry with doubling
+	 * delays, and after the limit quarantine the run's surface. The retries
+	 * stop there; only the host's acknowledgement of a later release (a stop
+	 * naming the run, or `releaseRun`) reconciles the run.
+	 */
+	#noteFailedRelease(runId: string): void {
+		const outstanding = this.#outstandingStartsByRunId.get(runId);
+		if (!outstanding) {
+			return;
+		}
+		outstanding.failedReleases += 1;
+		if (outstanding.retry !== undefined) {
+			clearTimeout(outstanding.retry);
+			outstanding.retry = undefined;
+		}
+		if (outstanding.failedReleases >= this.#releaseRetryMaxAttempts) {
+			outstanding.quarantined = true;
+			return;
+		}
+		const delayMs =
+			this.#releaseRetryBaseDelayMs * 2 ** (outstanding.failedReleases - 1);
+		const timer = setTimeout(() => {
+			outstanding.retry = undefined;
+			if (this.#outstandingStartsByRunId.get(runId) === outstanding) {
+				this.#releaseRunOnHost(runId).catch(() => undefined);
+			}
+		}, delayMs);
+		timer.unref?.();
+		outstanding.retry = timer;
+	}
+
+	async #releaseRunOnHost(runId: string): Promise<void> {
+		try {
+			await this.#requestNoContent("DELETE", this.#runUrl(runId));
+		} catch (error) {
+			this.#noteFailedRelease(runId);
+			throw error;
+		}
+		this.#forgetRun(runId);
 	}
 
 	/**
@@ -370,7 +516,7 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 	 */
 	async #releaseIfStale(surfaceId: string, runId: string): Promise<void> {
 		if (
-			this.#outstandingStartSurfaceByRunId.get(runId) !== surfaceId ||
+			this.#outstandingStartsByRunId.get(runId)?.surfaceId !== surfaceId ||
 			this.#leasesBySurfaceId.get(surfaceId)?.runId === runId
 		) {
 			return;
@@ -425,7 +571,11 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 	 * request.
 	 */
 	#forgetRun(runId: string): void {
-		this.#outstandingStartSurfaceByRunId.delete(runId);
+		const outstanding = this.#outstandingStartsByRunId.get(runId);
+		if (outstanding?.retry !== undefined) {
+			clearTimeout(outstanding.retry);
+		}
+		this.#outstandingStartsByRunId.delete(runId);
 		const surfaceId = this.#surfaceIdsByRunId.get(runId);
 		if (surfaceId) {
 			this.#forgetLease(
@@ -490,19 +640,40 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 		};
 	}
 
+	/**
+	 * A quarantined surface reports `unhealthy`, so the lease manager stops
+	 * reusing it and takes a different surface for new runs.
+	 */
+	#statusOf(surfaceId: string): BrowserSurface | null {
+		const surface =
+			this.#leasesBySurfaceId.get(surfaceId)?.surface ??
+			[...this.#outstandingStartsByRunId.values()].find(
+				(outstanding) => outstanding.surfaceId === surfaceId,
+			)?.surface;
+		if (!surface) {
+			return null;
+		}
+		return this.#isQuarantined(surfaceId)
+			? { ...surface, health: "unhealthy" }
+			: surface;
+	}
+
 	async getSurfaceStatus(surfaceId: string): Promise<BrowserSurface | null> {
-		return this.#leasesBySurfaceId.get(surfaceId)?.surface ?? null;
+		return this.#statusOf(surfaceId);
 	}
 
 	async listSurfaces(): Promise<BrowserSurface[]> {
-		return [...this.#leasesBySurfaceId.values()].map(
-			(record) => record.surface,
-		);
+		const surfaceIds = new Set([
+			...this.#leasesBySurfaceId.keys(),
+			...[...this.#outstandingStartsByRunId.values()]
+				.filter((outstanding) => outstanding.quarantined)
+				.map((outstanding) => outstanding.surfaceId),
+		]);
+		return [...surfaceIds].flatMap((surfaceId) => this.#statusOf(surfaceId) ?? []);
 	}
 
 	async releaseRun(runId: string): Promise<void> {
-		await this.#requestNoContent("DELETE", this.#runUrl(runId));
-		this.#forgetRun(runId);
+		await this.#releaseRunOnHost(runId);
 		this.#lastStartFailureByRunId.delete(runId);
 	}
 
@@ -534,8 +705,7 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 		// the host tear down that browser when the start completes, and refuse
 		// the run from then on.
 		if (record.hostSurfaceId === null) {
-			await this.#requestNoContent("DELETE", this.#runUrl(record.runId));
-			this.#forgetRun(record.runId);
+			await this.#releaseRunOnHost(record.runId);
 		} else {
 			await this.#requestNoContent(
 				"DELETE",
