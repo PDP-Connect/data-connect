@@ -303,9 +303,10 @@ The old container and the `backup` folder stay until you remove them yourself, a
    made in this run, so it never removes a volume it did not create. If the stop was "already exists",
    nothing was written and nothing was created. Run step 2 again after the cause is fixed.
 
-3. Only after step 2 printed "matches the backup" (or you had no SQLite file to move), start the new
-   container on that volume next to the stopped old one, check it, and only then remove the old one.
-   Use the `VOLUME` you set in step 2, and name the mount exactly:
+3. Only after step 2 printed "matches the backup" (or you had no SQLite file to move), try the new
+   container on that volume with a plain `docker run`, next to the stopped old one, and check it.
+   Nothing here replaces or removes the old container, whether you run it with `docker run` or
+   through Compose. Use the `VOLUME` you set in step 2, and name the mount exactly:
 
    ```bash
    NEW=pdpp-new
@@ -316,33 +317,46 @@ The old container and the `backup` folder stay until you remove them yourself, a
      ghcr.io/pdp-connect/data-connect/reference:main
    ```
 
-   Leave out `-e PDPP_DB_PATH=...` when you had no SQLite file to move (`NAME` is then unset). With
-   Compose, add an override file that points the `pdpp-data` volume at the one you made, and start with
-   both files (`docker compose -f docker-compose.yml -f volume.override.yml up -d`):
-
-   ```yaml
-   volumes:
-     pdpp-data:
-       external: true
-       name: ${VOLUME}   # the name you used in step 2 (export VOLUME first)
-   ```
-
-   Then check the new container before anything is removed:
+   Leave out `-e PDPP_DB_PATH=...` when you had no SQLite file to move (`NAME` is then unset). Then
+   check the trial container. Each read must succeed and return a file, or the check stops:
 
    ```bash
    docker inspect -f '{{range .Mounts}}{{.Name}} -> {{.Destination}}{{"\n"}}{{end}}' "$NEW"   # shows "$VOLUME -> /var/lib/pdpp"
    docker ps --filter name="$NEW" --format '{{.Status}}'                                       # it is running, not restarting
-   [ "$(docker cp "$OLD:/app/data/instance-identity.json" - | tar -xO | sha256sum)" = \
-     "$(docker exec "$NEW" cat /var/lib/pdpp/instance-identity.json | sha256sum)" ] && echo "same identity"
+   set -o pipefail
+   OLD_ID="$(docker cp "$OLD:/app/data/instance-identity.json" - | tar -xO)" || { echo "Could not read the old container's identity file."; exit 1; }
+   NEW_ID="$(docker exec "$NEW" cat /var/lib/pdpp/instance-identity.json)" || { echo "Could not read the identity file in $NEW."; exit 1; }
+   case "$OLD_ID$NEW_ID" in *'"private_key"'*) ;; *) echo "A read returned no identity file."; exit 1;; esac
+   [ -n "$OLD_ID" ] && [ -n "$NEW_ID" ] || { echo "One of the two identity files was empty."; exit 1; }
+   [ "$OLD_ID" = "$NEW_ID" ] || { echo "The identity in $NEW is not the old container's."; exit 1; }
+   echo "same identity"
    ```
 
    The server also refuses to start on a different identity, so a running container that prints
    "same identity" is the one you meant. Open the app and check that your data, and an invitation link
-   you sent before, still work. Only then remove the stopped original and, if you like, take its name:
+   you sent before, still work. Only after that, switch over:
 
-   ```bash
-   docker rm "$OLD" && docker rename "$NEW" "$OLD"
-   ```
+   - A container you started with `docker run`: remove the stopped original and take its name.
+
+     ```bash
+     docker rm "$OLD" && docker rename "$NEW" "$OLD"
+     ```
+
+   - A Compose service: stop the trial (`docker stop "$NEW"`; it holds the port and the volume), then
+     give the service the volume with an override file and start it with both files. Compose replaces
+     the old service container at that point, which is why this comes last. Remove the trial
+     afterwards (`docker rm "$NEW"`; the volume stays).
+
+     ```yaml
+     volumes:
+       pdpp-data:
+         external: true
+         name: ${VOLUME}   # the name you used in step 2 (export VOLUME first)
+     ```
+
+     ```bash
+     docker compose -f docker-compose.yml -f volume.override.yml up -d
+     ```
 
    Keep `backup` until the new server has run correctly for as long as you need to be sure.
 

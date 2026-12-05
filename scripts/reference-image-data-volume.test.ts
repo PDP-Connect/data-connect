@@ -213,19 +213,35 @@ test("the Docker upgrade stages the private identity in a private temp folder of
 	assert.match(step, /trap - ERR EXIT\n\s+drop_stage/u);
 });
 
-test("the Docker upgrade starts the new container on the exact volume and checks it before the old one is removed", () => {
+test("the Docker upgrade tries the new container with a plain docker run and checks it before anything replaces the old one", () => {
 	const docker = readFileSync(path.join(root, "deploy/docker/README.md"), "utf8");
 	const intro = docker.slice(docker.indexOf("Run the steps in order"), docker.indexOf("1. Find where the old container"));
 	assert.match(intro, /nobody else changes these containers or volumes/u, "states the exclusive-maintenance assumption");
 	const step = docker.slice(docker.indexOf("3. Only after step 2 printed"), docker.indexOf("The image installs Chromium"));
 	const start = step.indexOf('docker run -d --name "$NEW" -v "$VOLUME":/var/lib/pdpp');
 	const mounts = step.indexOf("docker inspect -f '{{range .Mounts}}");
-	const identity = step.indexOf("same identity");
+	const identity = step.indexOf('echo "same identity"');
 	const removeOld = step.indexOf('docker rm "$OLD"');
-	assert.ok(start !== -1 && mounts > start && identity > mounts && removeOld > identity, "start, then check the mount and identity, then remove the old container");
-	assert.equal([...step.matchAll(/docker rm\b/gu)].length, 1, "one removal, last");
-	// An alternate VOLUME is carried into Compose through an override, not a bare `docker compose up`.
-	assert.match(step, /name: \$\{VOLUME\}/u);
-	assert.match(step, /docker compose -f docker-compose\.yml -f volume\.override\.yml up -d/u);
+	const composeUp = step.indexOf("docker compose -f docker-compose.yml -f volume.override.yml up -d");
+	assert.ok(start !== -1 && mounts > start && identity > mounts, "start, then the mount and identity checks");
+	// Nothing that can remove the old container (docker rm of it, or a Compose recreate) comes before the checks pass.
+	assert.ok(removeOld > identity && composeUp > identity, "removal and the Compose switch come after the identity check");
+	assert.equal([...step.matchAll(/docker compose\b[^\n]* up\b/gu)].length, 1, "one Compose start, after the checks");
+	assert.match(step, /name: \$\{VOLUME\}/u, "an alternate VOLUME is carried into Compose by an override");
 	assert.doesNotMatch(step, /`docker compose up`/u);
+	assert.equal([...step.matchAll(/docker rm "\$OLD"/gu)].length, 1);
+});
+
+test("the Docker upgrade's identity comparison fails loudly when either read fails or returns nothing", () => {
+	const docker = readFileSync(path.join(root, "deploy/docker/README.md"), "utf8");
+	const step = docker.slice(docker.indexOf("3. Only after step 2 printed"), docker.indexOf("The image installs Chromium"));
+	// Each read is its own command with a failure branch, in a pipefail shell, so a failed read cannot hash as empty input.
+	assert.match(step, /set -o pipefail/u);
+	assert.match(step, /OLD_ID="\$\(docker cp "\$OLD:\/app\/data\/instance-identity\.json" - \| tar -xO\)" \|\| \{[^}]*exit 1;/u);
+	assert.match(step, /NEW_ID="\$\(docker exec "\$NEW" cat \/var\/lib\/pdpp\/instance-identity\.json\)" \|\| \{[^}]*exit 1;/u);
+	// Both must be non-empty and look like an identity file; only then are they compared, and a difference stops the step.
+	assert.match(step, /\[ -n "\$OLD_ID" \] && \[ -n "\$NEW_ID" \] \|\| \{[^}]*exit 1;/u);
+	assert.match(step, /\[ "\$OLD_ID" = "\$NEW_ID" \] \|\| \{[^}]*exit 1;/u);
+	assert.ok(step.indexOf('echo "same identity"') > step.indexOf('[ "$OLD_ID" = "$NEW_ID" ]'), "success is printed only after every check");
+	assert.doesNotMatch(step, /sha256sum/u, "no hash of a possibly empty read");
 });
