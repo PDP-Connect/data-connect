@@ -70,6 +70,8 @@ const DEADLINE_MAX_MS = 24 * 60 * 60_000;
  */
 const UNPROVEN_RECHECK_BASE_MS = 60 * 60_000;
 const UNPROVEN_RECHECK_MAX_MS = 24 * 60 * 60_000;
+/** The manifest check waits this long for the row estimate; a reader that has not answered by then is taken as unknown. */
+const ROW_ESTIMATE_READ_TIMEOUT_MS = 10_000;
 
 /** The background build's deadline for a table of these sizes: see `DEADLINE_ASSUMED_BYTES_PER_SECOND`; one day at most. */
 export function defaultRelationKeyIndexDeadlineMs(sizes: {
@@ -1492,6 +1494,7 @@ export function createPostgresRelationKeyIndexMaintainer({
 	retryDelaysMs = DEFAULT_RELATION_KEY_INDEX_RETRY_DELAYS_MS,
 	readRowEstimate,
 	resumeAfterMs = RESUME_AFTER_RETRIES_MS,
+	rowEstimateTimeoutMs = ROW_ESTIMATE_READ_TIMEOUT_MS,
 	scope,
 }: {
 	build?: typeof buildPostgresRelationKeyIndexes;
@@ -1502,6 +1505,8 @@ export function createPostgresRelationKeyIndexMaintainer({
 	log: (message: string) => void;
 	/** The table's row estimate now, read cheaply (through the pool); null when unknown. */
 	readRowEstimate?: () => Promise<number | null>;
+	/** How long the manifest check waits for `readRowEstimate` before it goes on without it. */
+	rowEstimateTimeoutMs?: number;
 	/** The build indexes, and samples, every person's rows: install-wide work. */
 	scope: SystemScope;
 	/** Test seams for the build core. */
@@ -1653,7 +1658,7 @@ export function createPostgresRelationKeyIndexMaintainer({
 					}
 				}
 
-				unproven = new Map(
+				const settledUnproven = new Map(
 					result.skipped.flatMap((entry) =>
 						entry.field !== null && entry.rowsEstimate !== undefined
 							? [[entry.field, entry.rowsEstimate] as const]
@@ -1667,6 +1672,11 @@ export function createPostgresRelationKeyIndexMaintainer({
 						result.declared.length === 0 &&
 						result.skipped.length === 0 &&
 						result.failed.length === 0);
+				// A pass that never read the declared list says nothing about what is unsettled: the last good map, and the
+				// schedules kept with it, stand.
+				if (!(passFailed && result.declared.length === 0)) {
+					unproven = settledUnproven;
+				}
 				// A pass that failed without declaring anything never read its set: the set read before it ran, or the
 				// unread sentinel when that read failed too, never the signature of an empty declaration.
 				const signature =
@@ -1825,14 +1835,27 @@ export function createPostgresRelationKeyIndexMaintainer({
 			// rows that carry a rare key, which can change while the total stays flat, so they are also looked at again
 			// on a slow backoff (an hour, doubling, a day at most).
 			if (unproven.size > 0) {
+				// What is due is known before anything is awaited: a due look starts its pass without reading the row
+				// estimate at all, and one pass carries every look that is due.
+				if (dueUnprovenFields().size > 0) {
+					await pass("retry");
+					return;
+				}
+				// The reader is bounded: one that never answers is taken as unknown, not waited for.
+				let giveUp: NodeJS.Timeout | undefined;
 				const rows = readRowEstimate
-					? await readRowEstimate().catch(() => null)
+					? await Promise.race([
+							readRowEstimate().catch(() => null),
+							new Promise<null>((resolve) => {
+								giveUp = setTimeout(() => resolve(null), rowEstimateTimeoutMs);
+								giveUp.unref();
+							}),
+						]).finally(() => clearTimeout(giveUp))
 					: null;
 				const moved =
 					rows !== null &&
 					[...unproven.values()].some((then) => rowsChangedMaterially(then, rows));
-				// A due look does not wait on the row-estimate read, and a pass that starts for either reason carries it.
-				if (moved || dueUnprovenFields().size > 0) {
+				if (moved) {
 					await pass("retry");
 				}
 			}

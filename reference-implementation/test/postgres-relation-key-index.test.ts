@@ -488,6 +488,8 @@ function fakeClockMaintainer(t: { mock: { timers: { enable(options: { apis: ["Da
 		/** The fields that "unproven" mode leaves unsettled. */
 		unprovenFields: ["a"] as string[],
 		rowsFail: false,
+		/** The row-estimate reader never settles. */
+		rowsHang: false,
 	};
 	const indexes = (fields: string[]) =>
 		fields.map((field) => ({ field, name: `${field}${state.suffix}` }));
@@ -597,8 +599,12 @@ function fakeClockMaintainer(t: { mock: { timers: { enable(options: { apis: ["Da
 			if (state.rowsFail) {
 				throw new Error("row estimate unavailable");
 			}
+			if (state.rowsHang) {
+				return new Promise<number>(() => undefined);
+			}
 			return state.rows;
 		},
+		rowEstimateTimeoutMs: 40,
 		resumeAfterMs: 30 * 60_000,
 		retryDelaysMs: [],
 	});
@@ -1018,6 +1024,86 @@ test("a due re-check joins a pass that something else starts, and does not wait 
 		t.mock.timers.tick(2 * 60 * MINUTE + 5 * MINUTE);
 		await maintainer.checkManifests();
 		assert.equal(state.calls, 4, "a due time does not depend on a successful row-estimate read");
+		assert.equal(state.unprovenSeen[3]?.size, 0);
+	} finally {
+		await maintainer.stop();
+		resetRelationKeyIndexMaintenanceReceipt();
+	}
+});
+
+/** Settles with `work`, or rejects when it has not settled within `limitMs`: a check that must not hang. */
+async function settlesWithin<T>(label: string, work: Promise<T>, limitMs: number): Promise<T> {
+	let timer: NodeJS.Timeout | undefined;
+	try {
+		return await Promise.race([
+			work,
+			new Promise<never>((_, reject) => {
+				timer = setTimeout(() => reject(new Error(`${label}: still waiting after ${limitMs} ms`)), limitMs);
+			}),
+		]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+test("a due re-check runs although the row-estimate reader never settles, in one pass", async (t) => {
+	const { maintainer, state } = fakeClockMaintainer(t);
+	const MINUTE = 60_000;
+	try {
+		state.mode = "unproven";
+		state.unprovenFields = ["a"];
+		await maintainer.runAfterStart();
+		t.mock.timers.tick(61 * MINUTE);
+		state.rowsHang = true;
+		await settlesWithin("the manifest check", maintainer.checkManifests(), 2000);
+		assert.equal(state.calls, 2, "one pass, for the due look");
+		assert.equal(state.unprovenSeen[1]?.size, 0, "and it scanned the due field again");
+	} finally {
+		await maintainer.stop();
+		resetRelationKeyIndexMaintenanceReceipt();
+	}
+});
+
+test("a row-estimate reader that never settles is given up on, so the manifest check returns", async (t) => {
+	const { maintainer, state } = fakeClockMaintainer(t);
+	const MINUTE = 60_000;
+	try {
+		state.mode = "unproven";
+		state.unprovenFields = ["a"];
+		await maintainer.runAfterStart();
+		t.mock.timers.tick(10 * MINUTE);
+		state.rowsHang = true;
+		await settlesWithin("the manifest check", maintainer.checkManifests(), 2000);
+		assert.equal(state.calls, 1, "nothing was due and no row estimate was read: no pass");
+	} finally {
+		await maintainer.stop();
+		resetRelationKeyIndexMaintenanceReceipt();
+	}
+});
+
+test("a pass that could not read the declared list keeps the unproven fields and their schedules", async (t) => {
+	const { maintainer, state } = fakeClockMaintainer(t);
+	const MINUTE = 60_000;
+	try {
+		state.mode = "unproven";
+		state.unprovenFields = ["a"];
+		await maintainer.runAfterStart();
+		t.mock.timers.tick(20 * MINUTE);
+		// A changed set starts a pass whose catalog read fails: it returns no declaration at all.
+		state.declared = ["a", "b"];
+		state.mode = "catalog";
+		await maintainer.checkManifests();
+		assert.equal(state.calls, 2);
+		// Thirty minutes on, the failed pass is tried again; the unsettled field and its basis are still known.
+		state.mode = "unproven";
+		t.mock.timers.tick(30 * MINUTE);
+		await maintainer.checkManifests();
+		assert.equal(state.calls, 3);
+		assert.deepEqual([...(state.unprovenSeen[2] ?? [])], [["a", 1_000_000]], "a failed read forgot the unsettled field");
+		// Its hour (from the first look) is up at 65 minutes: still due, still seen.
+		t.mock.timers.tick(15 * MINUTE);
+		await maintainer.checkManifests();
+		assert.equal(state.calls, 4);
 		assert.equal(state.unprovenSeen[3]?.size, 0);
 	} finally {
 		await maintainer.stop();
