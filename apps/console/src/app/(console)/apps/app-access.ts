@@ -17,7 +17,7 @@ import {
   connectorDisplayNamesFromManifests,
   mergeAppAccessSources,
 } from "pdpp-reference-implementation/app-access";
-import { LEGACY_POLYFILL_OWNER_CLIENT_ID } from "pdpp-reference-implementation/reference-local-defaults";
+import { isInternalOwnerClient } from "pdpp-reference-implementation/reference-local-defaults";
 import type { GrantPackageChild, GrantSummary, OwnerIssuedClient } from "../lib/ref-client.ts";
 
 export interface AppAccess {
@@ -201,8 +201,8 @@ export function groupGrantAccessByApp(
       : sourceNames.get(row.source.connection_id ?? "") || service;
   };
   for (const registration of registrations) {
-    // The owner key is the person's own, not an app: no list of apps has it.
-    if (registration.client_id === LEGACY_POLYFILL_OWNER_CLIENT_ID) continue;
+    // The console and the owner key are the person's own, not apps: no list of apps has them.
+    if (isInternalOwnerClient(registration.client_id)) continue;
     const suppliedName = registration.client_name.trim();
     const name = registration.client_name_source === "client_id" && suppliedName === registration.client_id
       ? "" : suppliedName;

@@ -6,7 +6,8 @@ import test from "node:test";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, getPostgresPool, initPostgresStorage, postgresQuery, postgresQueryWithoutJit } from "../server/postgres-storage.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
-import { readAppHistory, readAppLastReads } from "../lib/app-history.ts";
+import { readAppHistory, readAppLastReads, readRecentAppRecords } from "../lib/app-history.ts";
+import { CONSOLE_OWNER_CLIENT_ID, INTERNAL_OWNER_CLIENT_IDS, isInternalOwnerClient, LEGACY_POLYFILL_OWNER_CLIENT_ID } from "../server/reference-local-defaults.ts";
 import { postgresListAppAccess } from "../lib/postgres-spine.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 type Write = (sql: string, values: unknown[]) => Promise<unknown>;
@@ -169,7 +170,33 @@ async function check(backend: "sqlite" | "postgres") {
   assert.ok(!expected.some(row=>["pdpp-polyfill-owner-bootstrap","dataconnect-console"].includes(row.client_id)));
   const lastReadModule = await import("../lib/app-history.ts") as unknown as {readAppLastReads: (subject:string,input:typeof range,backend:"sqlite"|"postgres")=>Promise<typeof expected>};
   assert.deepEqual(normalize(await lastReadModule.readAppLastReads("owner",range,backend)),expected);
+  // The recent-records read leaves out both of the person's own clients, and keeps a real app whose id only looks like one.
+  const sample = JSON.stringify({query_shape:"record_list",record_count:2,records_sample:[{connection_id:"mail",stream:"messages",record_id:"r1"}]});
+  for (const [id, seq, client] of [["own_console_records",4001,CONSOLE_OWNER_CLIENT_ID],["own_key_records",4002,LEGACY_POLYFILL_OWNER_CLIENT_ID],["lookalike_records",4003,`${CONSOLE_OWNER_CLIENT_ID}-notes`]] as const) {
+    await write(`INSERT INTO spine_events(event_id,event_seq,event_type,occurred_at,recorded_at,scenario_id,trace_id,
+      actor_type,actor_id,subject_id,object_type,object_id,status,client_id,source_kind,source_id,data_json,version)
+      VALUES (?,?,'disclosure.served','2026-11-29T13:00:00.000Z','2026-11-29T13:00:00.000Z','test',?,'client',?,'owner','query','q','succeeded',?,'connector','mail',?,'1')`,
+      [id,seq,id,client,client,sample]);
+  }
+  for (const own of [CONSOLE_OWNER_CLIENT_ID, LEGACY_POLYFILL_OWNER_CLIENT_ID]) {
+    assert.deepEqual((await readRecentAppRecords("owner",{client_ids:[own]},backend)).latest,null,`${own} is not an app`);
+  }
+  assert.equal((await readRecentAppRecords("owner",{client_ids:[`${CONSOLE_OWNER_CLIENT_ID}-notes`]},backend)).latest?.count,2);
+  // The lookalike is an app in the history, and neither of the person's own clients is.
+  const withOwn = await readAppHistory("owner",range,backend);
+  if (withOwn.mode !== "days") throw Error("mode");
+  assert.ok(withOwn.data.some(row=>row.client_id===`${CONSOLE_OWNER_CLIENT_ID}-notes`));
+  assert.ok(!withOwn.data.some(row=>isInternalOwnerClient(row.client_id)));
+  assert.ok(!(await lastReadModule.readAppLastReads("owner",range,backend)).some(row=>isInternalOwnerClient(row.client_id)));
 }
+test("the person's own clients are the console and the owner key, matched exactly", () => {
+  assert.deepEqual([...INTERNAL_OWNER_CLIENT_IDS].sort(), [CONSOLE_OWNER_CLIENT_ID, LEGACY_POLYFILL_OWNER_CLIENT_ID].sort());
+  assert.equal(isInternalOwnerClient(CONSOLE_OWNER_CLIENT_ID), true);
+  assert.equal(isInternalOwnerClient(LEGACY_POLYFILL_OWNER_CLIENT_ID), true);
+  for (const real of [`${CONSOLE_OWNER_CLIENT_ID}-notes`, `${LEGACY_POLYFILL_OWNER_CLIENT_ID}2`, "dataconnect-console.example", "", null, undefined]) {
+    assert.equal(isInternalOwnerClient(real), false, String(real));
+  }
+});
 test("SQLite app days exclude discovery, retain unknown source reads and separate permission refusals", async () => {
   initDb();
   try {

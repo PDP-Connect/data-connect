@@ -1,6 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { CONSOLE_OWNER_CLIENT_ID, LEGACY_POLYFILL_OWNER_CLIENT_ID } from "../server/reference-local-defaults.ts";
+import { INTERNAL_OWNER_CLIENT_IDS } from "../server/reference-local-defaults.ts";
 import { CLIENT_DOMAIN_VERIFICATIONS_SQL, hasDomainControlEvidence, jsonObject, type AppAccess } from "./app-access.ts";
 import { isPostgresReadIndexValid, postgresQueryWithoutJit, SERVED_COMBINATION_INDEX_NAME, SERVED_COMBINATION_KEY_COLUMNS } from "../server/postgres-storage.ts";
 import { decodeHistoryPageCursor, HistoryInputError, historyBackend, historyBounds, historyDaySql, historyLimit, historyPage, historyRows, type HistoryQuery, type HistoryBackend, type HistoryInput, type HistoryList } from "./history-query.ts";
@@ -41,6 +41,14 @@ function appReadCountSql(backend: HistoryBackend): string {
   const countGuard = backend === "postgres" ? `${rawCount} ~ '^[0-9]{1,15}$'` : `length(${rawCount}) BETWEEN 1 AND 15 AND ${rawCount} NOT GLOB '*[^0-9]*'`;
   return `CASE WHEN ${countGuard} THEN CAST(${rawCount} AS BIGINT) END`;
 }
+/**
+ * `column NOT IN (<the person's own clients>)`, for a query that binds INTERNAL_OWNER_CLIENT_IDS. With `from`
+ * the binds are numbered ($4, $5 for 4), else they are `?`. The one place that turns the list into SQL.
+ */
+function notInternalOwnerClient(column: string, from?: number): string {
+  const binds = INTERNAL_OWNER_CLIENT_IDS.map((_, index) => (from === undefined ? "?" : `$${from + index}`));
+  return `${column} NOT IN (${binds.join(", ")})`;
+}
 export function appHistorySql(input: AppHistoryInput, backend: HistoryBackend, subjectId: string) {
   const [first, end] = historyBounds(input);
   const client = "coalesce(e.client_id, g.client_id)";
@@ -51,9 +59,9 @@ export function appHistorySql(input: AppHistoryInput, backend: HistoryBackend, s
   const reason = backend === "postgres" ? "e.data_json->'error'->>'code'" : "json_extract(e.data_json, '$.error.code')";
   const records = appReadCountSql(backend);
   // The person's own reads (the console, and the owner key) are not an app's: Activity never lists them.
-  const values: unknown[] = [first, end, subjectId, subjectId, CONSOLE_OWNER_CLIENT_ID, LEGACY_POLYFILL_OWNER_CLIENT_ID];
+  const values: unknown[] = [first, end, subjectId, subjectId, ...INTERNAL_OWNER_CLIENT_IDS];
   let where = `e.occurred_at >= ? AND e.occurred_at < ? AND
-    (e.subject_id = ? OR g.subject_id = ?) AND ${client} IS NOT NULL AND ${client} NOT IN (?, ?)`;
+    (e.subject_id = ? OR g.subject_id = ?) AND ${client} IS NOT NULL AND ${notInternalOwnerClient(client)}`;
   if (input.client_ids?.length) {
     where += ` AND ${client} IN (${input.client_ids.map(() => "?").join(",")})`; values.push(...input.client_ids);
   }
@@ -205,14 +213,14 @@ type ReadingRow = {client_id:string|null;source_id:string|null;source_kind:strin
  */
 function combinationReadingSql(input: AppHistoryInput, subjectId: string): { sql: string; params: unknown[] } {
   const [first, end] = historyBounds(input);
-  const params: unknown[] = [subjectId, first, end, CONSOLE_OWNER_CLIENT_ID, LEGACY_POLYFILL_OWNER_CLIENT_ID];
+  const params: unknown[] = [subjectId, first, end, ...INTERNAL_OWNER_CLIENT_IDS];
   const keyOf = (alias: string) => SERVED_COMBINATION_KEY_COLUMNS.map(column => column.replace(/\b(grant_id|client_id|connector_instance_id|source_id|source_kind|subject_id|data_json)\b/g, `${alias}.$1`));
   const tuple = (alias: string) => keyOf(alias).join(", ");
   const columns = SERVED_COMBINATION_KEY_COLUMNS.map((_, index) => `k${index + 1}`);
   // A key column holds `v` + the value, or `n` for NULL, so an empty string stays a value (as it was when grouped by the column itself).
   const val = (index: number) => `CASE WHEN left(c.k${index}, 1) = 'v' THEN substr(c.k${index}, 2) END`;
   const sameKey = keyOf("e").map((expression, index) => `${expression} = c.${columns[index]}`).join(" AND ");
-  let scope = `client_id IS NOT NULL AND client_id NOT IN ($4, $5) AND shape NOT IN (${DISCOVERY_SHAPES.map(value => `'${value}'`).join(",")})`;
+  let scope = `client_id IS NOT NULL AND ${notInternalOwnerClient("client_id", 4)} AND shape NOT IN (${DISCOVERY_SHAPES.map(value => `'${value}'`).join(",")})`;
   if (input.client_ids?.length) {
     params.push(input.client_ids);
     scope += ` AND client_id = ANY($${params.length}::text[])`;
@@ -276,11 +284,11 @@ export async function readAppReadingProjection(subjectId: string, input: AppHist
   ) SELECT c.client_id, (SELECT e.occurred_at ${from} WHERE ${where} AND ${eligible}
     AND e.client_id=c.client_id AND e.client_id IS NOT NULL ORDER BY e.occurred_at DESC LIMIT 1) AS direct_at,
     fallback.last_at AS fallback_at FROM clients c LEFT JOIN fallback ON fallback.client_id=c.client_id
-    WHERE c.client_id<>? AND c.client_id<>?`,
-    [subjectId,...values,...values,CONSOLE_OWNER_CLIENT_ID,LEGACY_POLYFILL_OWNER_CLIENT_ID],backend,heavy);
+    WHERE ${notInternalOwnerClient("c.client_id")}`,
+    [subjectId,...values,...values,...INTERNAL_OWNER_CLIENT_IDS],backend,heavy);
   const [first,end] = historyBounds(input);
-  let appScope = `${client} IS NOT NULL AND ${client}<>? AND ${client}<>?`;
-  const sourceValues: unknown[] = [CONSOLE_OWNER_CLIENT_ID,LEGACY_POLYFILL_OWNER_CLIENT_ID];
+  let appScope = `${client} IS NOT NULL AND ${notInternalOwnerClient(client)}`;
+  const sourceValues: unknown[] = [...INTERNAL_OWNER_CLIENT_IDS];
   if (input.client_ids?.length) { appScope += ` AND ${client} IN (${input.client_ids.map(()=>"?").join(",")})`; sourceValues.push(...input.client_ids); }
   if (input.connection_id) { appScope += ` AND (${source}=? OR ${connection}=?)`; sourceValues.push(input.connection_id,input.connection_id); }
   const sourceSql = (clientPredicate: string) => `SELECT ${client} AS client_id, ${source} AS source_id, ${sourceKind} AS source_kind,
@@ -375,13 +383,13 @@ export async function readRecentAppRecords(
   const rows = await historyRows<{ data_json: unknown; connection_id: string | null }>(
     `SELECT e.data_json, e.connector_instance_id AS connection_id
       FROM spine_events e LEFT JOIN grants g ON g.grant_id=e.grant_id
-      WHERE coalesce(e.subject_id, g.subject_id) = ? AND ${client} <> ?
+      WHERE coalesce(e.subject_id, g.subject_id) = ? AND ${notInternalOwnerClient(client)}
         AND ${column} IN (${ids.map(() => "?").join(",")})
         AND e.event_type = 'disclosure.served' AND e.actor_type = 'client'
         AND ${shape} IN ('search', 'search_semantic', 'search_hybrid', 'record_list', 'record_detail')
         AND ${appReadCountSql(backend)} > 0
       ORDER BY e.occurred_at DESC, e.event_seq DESC LIMIT ?`,
-    [subjectId, CONSOLE_OWNER_CLIENT_ID, ...ids, READ_RECORD_SAMPLE_LIMIT],
+    [subjectId, ...INTERNAL_OWNER_CLIENT_IDS, ...ids, READ_RECORD_SAMPLE_LIMIT],
     backend
   );
   const [first] = rows;
