@@ -38,6 +38,7 @@ function inputFor(
 ): AsDeviceDecisionInput {
   return {
     approvalId: null,
+    budgetKey: "owner",
     subjectId: "owner",
     userCode: null,
     ...overrides,
@@ -399,7 +400,7 @@ test("executeAsDeviceDecision: wrong code-only guesses block that owner until th
     },
   });
   const run = (userCode: string, subjectId = "owner") =>
-    executeAsDeviceDecision(inputFor({ action: "approve", subjectId, userCode }), deps);
+    executeAsDeviceDecision(inputFor({ action: "approve", budgetKey: subjectId, subjectId, userCode }), deps);
   // Right codes are refunded, so any number of them are admitted.
   for (let i = 0; i < 6; i += 1) assert.ok((await run("RIGHT1")).outcome === "success");
   assert.deepEqual([await run("W1"), await run("W2"), await run("W3")].map(outcomeOf), [
@@ -471,7 +472,7 @@ test("executeAsDeviceDecision: the code-only budget is reserved for the approvin
       approved.push(uc);
     },
   });
-  const out = await executeAsDeviceDecision(inputFor({ action: "approve", subjectId: "owner-7", userCode: "RIGHT1" }), deps);
+  const out = await executeAsDeviceDecision(inputFor({ action: "approve", budgetKey: "owner-7", subjectId: "owner-7", userCode: "RIGHT1" }), deps);
   assert.ok(out.outcome === "success", "the approval stands");
   assert.deepEqual(reserved, ["owner-7"]);
   assert.equal(refundCalls, 1);
@@ -521,7 +522,7 @@ test("executeAsDeviceDecision: a deny by code only takes a place in the owner's 
     reserved.push(owner);
     return await spy(owner);
   };
-  const out = await executeAsDeviceDecision(inputFor({ action: "deny", subjectId: "owner-9", userCode: "RIGHT1" }), deps);
+  const out = await executeAsDeviceDecision(inputFor({ action: "deny", budgetKey: "owner-9", subjectId: "owner-9", userCode: "RIGHT1" }), deps);
   assert.ok(out.outcome === "success");
   assert.deepEqual([reserved, denied], [["owner-9"], ["RIGHT1"]]);
 });
@@ -681,4 +682,46 @@ test("a right code typed in lower case, with spaces or a hyphen, is the same cod
   // Nothing was spent: the single place is still there, and only a second one is refused.
   assert.equal((await budget.reserve("owner")).admitted, true);
   assert.equal((await budget.reserve("owner")).admitted, false);
+});
+
+// Risk: with owner sign-in off the decision's subject is a name the caller types. Keying the code-guess budget to it
+// gave each new name a new budget, so codes could be tried without end. The budget has its own key; the grant
+// still goes to the subject. Oracle: which key the budget was asked for, and which subject was approved.
+test("the code-guess budget is keyed to the budget key, and the decision still goes to its own subject", async () => {
+  const reserved: string[] = [];
+  const approved: [string, string][] = [];
+  const budget = createFakeCodeGuessBudget({ max: 5 });
+  const deps = baseDeps({
+    // biome-ignore lint/suspicious/useAwait: async test doubles retain the Promise-returning dependency contract and its microtask timing.
+    approve: async (uc, subject) => {
+      approved.push([uc, subject]);
+    },
+    codeGuessBudget: {
+      reserve: async (key: string) => {
+        reserved.push(key);
+        return await budget.reserve(key);
+      },
+    },
+  });
+  const out = await executeAsDeviceDecision(
+    inputFor({ action: "approve", budgetKey: "install", subjectId: "named_person", userCode: "RIGHT1" }),
+    deps
+  );
+  assert.ok(out.outcome === "success");
+  assert.deepEqual(reserved, ["install"]);
+  assert.deepEqual(approved, [["RIGHT1", "named_person"]]);
+  // Changing the subject does not change the budget: six wrong guesses under six names are still one budget of five.
+  const wrongDeps = baseDeps({
+    approve: async () => {
+      throw Object.assign(new Error("no such code"), { code: "invalid_grant" });
+    },
+    codeGuessBudget: createFakeCodeGuessBudget({ max: 5 }),
+  });
+  const statuses: number[] = [];
+  for (let i = 1; i <= 6; i += 1) {
+    const result = await executeAsDeviceDecision(inputFor({ action: "approve", budgetKey: "install", subjectId: `name_${i}`, userCode: `WRONG${i}` }), wrongDeps);
+    assert.ok(result.outcome === "failure");
+    statuses.push(result.status);
+  }
+  assert.deepEqual(statuses, [400, 400, 400, 400, 400, 429]);
 });

@@ -200,7 +200,7 @@ export interface MountAsDeviceUiContext {
   getByUserCode: (userCode: string) => Promise<OwnerDeviceAuthPendingRow | null> | OwnerDeviceAuthPendingRow | null;
   /** Writes an OAuth error envelope (`error` / `error_description`). */
   oauthError: (res: unknown, status: number, code: string, message: string) => unknown;
-  /** The one owner used when owner-auth is disabled. A `subject_id` in a form body is ignored. */
+  /** Default subject ID used when owner-auth is disabled and no subject_id in form body. */
   ownerAuthDefaultSubjectId: string;
   /** Whether owner-session auth is enabled on this server instance. */
   ownerAuthEnabled: boolean;
@@ -229,7 +229,11 @@ export interface MountAsDeviceUiContext {
 // ─── Route mount ─────────────────────────────────────────────────────────────
 
 export function mountAsDeviceUi(app: AppLike, ctx: MountAsDeviceUiContext): void {
+  // The owner whose code-guess budget a check spends: the session's owner, or the one default owner when sign-in
+  // is off. It never comes from a request body, so a caller cannot get a fresh budget by changing a name.
   const lookupSubjectId = (): string => (ctx.ownerAuthEnabled ? ctx.ownerSubjectId : ctx.ownerAuthDefaultSubjectId);
+  const deciderSubjectId = (named: unknown): string =>
+    ctx.ownerAuthEnabled ? ctx.ownerSubjectId : (typeof named === "string" && named) || ctx.ownerAuthDefaultSubjectId;
 
   // The code-entry form. It posts to /device/lookup with the CSRF token, so only a person's own click checks a
   // code: a page that a prefetch, a link preview or a crafted link opens shows this form and spends nothing.
@@ -327,6 +331,13 @@ export function mountAsDeviceUi(app: AppLike, ctx: MountAsDeviceUiContext): void
 ${ui.renderKeyValueList(detailRows)}
 </details>`;
 
+    const ownerBlock = ctx.ownerAuthEnabled
+      ? ""
+      : `<div class="hosted-ui-field">
+  <label for="hosted-ui-subject_id">Account name</label>
+  <input id="hosted-ui-subject_id" name="subject_id" value="owner_local" type="text" />
+</div>`;
+
     const csrfToken = ctx.ensureCsrfToken(req, res);
     const csrfField = ctx.renderCsrfField(csrfToken);
     const formOpen = `<form class="hosted-ui-surface" method="POST" action="/device/approve"
@@ -335,6 +346,7 @@ ${ui.renderKeyValueList(detailRows)}
   <input type="hidden" name="user_code" value="${ui.escapeHtml(pending.user_code)}" />
   ${facts}
   ${appDetails}
+  ${ownerBlock}
   <p class="pdpp-body">Allowing this device lets it read and manage your data in DataConnect as you.</p>
   <div class="hosted-ui-actions">
     <button type="submit" class="hosted-ui-button" data-variant="primary">Allow this device</button>
@@ -368,9 +380,9 @@ ${ui.renderKeyValueList(detailRows)}
   // result rendering.
   const approveHandler: RouteHandler = async (req, res): Promise<void> => {
     const { ui } = ctx;
-    // The owner comes from the session, or is the fixed default owner when sign-in is off. Never from the form:
-    // a name the caller picks would pick the code-guess budget too, and a new name would be a new budget.
-    const subjectId = lookupSubjectId();
+    // Who the grant is for: the session's owner, or, with sign-in off, the account named in the form. How many
+    // codes may be tried is a separate matter (`budgetKey`): one budget for the whole install, never the form's.
+    const subjectId = deciderSubjectId(req.body?.subject_id);
     const authorizationFence = ctx.ownerAuthEnabled ? await ctx.readOwnerAuthorizationFence(req) : null;
     if (ctx.ownerAuthEnabled && !authorizationFence) {
       replyDeviceError(
@@ -390,6 +402,7 @@ ${ui.renderKeyValueList(detailRows)}
         action: "approve",
         ...(authorizationFence === null ? {} : { authorizationFence }),
         approvalId: req.body?.approval_id as string | null | undefined,
+        budgetKey: lookupSubjectId(),
         subjectId,
         userCode: req.body?.user_code as string | null | undefined,
       },
@@ -436,13 +449,14 @@ ${ui.renderKeyValueList(detailRows)}
 
   const denyHandler: RouteHandler = async (req, res): Promise<void> => {
     const { ui } = ctx;
-    // The owner comes from the session, or is the fixed default owner when sign-in is off. Never from the form:
-    // a name the caller picks would pick the code-guess budget too, and a new name would be a new budget.
-    const subjectId = lookupSubjectId();
+    // Who the grant is for: the session's owner, or, with sign-in off, the account named in the form. How many
+    // codes may be tried is a separate matter (`budgetKey`): one budget for the whole install, never the form's.
+    const subjectId = deciderSubjectId(req.body?.subject_id);
     const outcome = await executeAsDeviceDecision(
       {
         action: "deny",
         approvalId: req.body?.approval_id as string | null | undefined,
+        budgetKey: lookupSubjectId(),
         subjectId,
         userCode: req.body?.user_code as string | null | undefined,
       },

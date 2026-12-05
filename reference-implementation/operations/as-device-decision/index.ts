@@ -29,6 +29,12 @@ export interface AsDeviceDecisionInput {
     readonly sessionIdHash?: string;
   };
   readonly approvalId: string | null | undefined;
+  /**
+   * Whose code-guess budget a code check spends. Not the decision's subject: with owner sign-in off the subject
+   * is a name the caller types, and a budget keyed to it would start afresh with each new name. The caller passes
+   * one key that the person at the keyboard cannot change.
+   */
+  readonly budgetKey: string;
   readonly subjectId: string;
   readonly userCode: string | null | undefined;
 }
@@ -190,7 +196,7 @@ export async function executeAsDeviceDecision(
     // do it, deny included, takes a place in the approving owner's budget now, before the code is looked up.
     // The store takes it atomically (one conditional upsert), so callers racing each other, in this process or
     // another, cannot spend more than the budget; a right code gives its place back below.
-    codeGuess = await deps.codeGuessBudget.reserve(input.subjectId);
+    codeGuess = await deps.codeGuessBudget.reserve(input.budgetKey);
     if (!codeGuess.admitted) {
       return failure(429, "too_many_attempts", TOO_MANY_ATTEMPTS, codeGuess.retryAfterSeconds);
     }

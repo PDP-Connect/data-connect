@@ -610,6 +610,21 @@ test("device approval limits wrong codes and keeps expiry and owner scope at the
     });
   });
 
+  // Risk: keying the grant itself to the default owner, to stop the budget being reset, sent an approval for a
+  // named account to the wrong person. The budget has one key for the install; the grant still goes to the name.
+  await t.test("with owner sign-in off, approving for a named account issues the grant to that account", async () => {
+    await withHarness(async ({ asUrl }) => {
+      const device = await startOwnerDeviceFlow(asUrl);
+      assert.equal((await approveVia(asUrl, { subject_id: "named_account", user_code: device.user_code })).status, 200);
+      const polled = await pollToken(asUrl, device);
+      assert.equal(polled.status, 200);
+      const tokenId = (polled.body as { access_token?: string }).access_token;
+      assert.ok(tokenId);
+      const row = getDb().prepare("SELECT subject_id FROM tokens WHERE token_id = ?").get(tokenId) as { subject_id: string } | undefined;
+      assert.equal(row?.subject_id, "named_account");
+    });
+  });
+
   // Risk: the operation treats case, spaces and hyphens as the same code, but the code-only paths looked the raw
   // text up, so a right code typed in lower case failed and used one of the owner's places.
   await t.test("a right code typed in lower case approves and uses no place", async () => {

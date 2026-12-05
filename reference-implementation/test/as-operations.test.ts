@@ -485,6 +485,7 @@ test("as.device.decision resolves approval_id to user_code via dependency", asyn
     {
       action: "approve",
       approvalId: "app_1",
+      budgetKey: "owner",
       subjectId: "owner",
       userCode: "UC1",
     },
@@ -510,6 +511,7 @@ test("as.device.decision rejects approval_id with non-pending status as 404 not_
     {
       action: "deny",
       approvalId: "app_1",
+      budgetKey: "owner",
       subjectId: "owner",
       userCode: null,
     },
@@ -531,7 +533,7 @@ test("as.device.decision rejects approval_id with non-pending status as 404 not_
 
 test("as.device.decision requires user_code or approval_id", async () => {
   const outcome = await executeAsDeviceDecision(
-    { action: "approve", approvalId: null, subjectId: "s", userCode: null },
+    { action: "approve", approvalId: null, budgetKey: "s", subjectId: "s", userCode: null },
     {
       ...deviceDecisionLimits(),
       approve: () => {
@@ -551,7 +553,7 @@ test("as.device.decision requires user_code or approval_id", async () => {
 test("as.device.decision deny dispatches to dependency.deny", async () => {
   let denied: unknown;
   await executeAsDeviceDecision(
-    { action: "deny", approvalId: null, subjectId: "s", userCode: "UC" },
+    { action: "deny", approvalId: null, budgetKey: "s", subjectId: "s", userCode: "UC" },
     {
       ...deviceDecisionLimits(),
       approve: () => assert.fail("not reached"),
