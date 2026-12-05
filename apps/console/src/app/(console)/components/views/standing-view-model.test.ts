@@ -1090,7 +1090,7 @@ test("a read with more than it returned is not a failure: show what was read and
   assert.equal((moreClients.appsState === "failed"), false);
   assert.equal(moreClients.warning, false);
   // DIRECTION.md, Home: "No count is ever made by subtraction"; a short page gives a link, not a count.
-  assert.equal(moreClients.activeTokenCount, 0);
+  assert.equal(moreClients.activeTokenCount, null, "a short page of clients is not a count of tokens");
   assert.equal(moreClients.allTokensLink, true);
   assert.equal((moreClients.appsState === "empty"), false);
   assert.equal(moreClients.apps.length, 1);
@@ -1543,7 +1543,9 @@ test("unread apps are not read-and-empty: three distinct states, and unread apps
   const failed = buildHomeViewModel(base({ sourcePage, grantsFailed: true }));
   assert.deepEqual([unread.appsState, empty.appsState, failed.appsState], ["not-read", "empty", "failed"]);
   assert.deepEqual(unread.apps, []);
-  assert.equal(unread.activeTokenCount, 0);
+  // Unread is not zero: a count Home has not read must not look like "no tokens".
+  assert.equal(unread.activeTokenCount, null);
+  assert.equal(empty.activeTokenCount, 0, "a read that found none is zero");
   assert.equal(unread.allAppsLink, null);
   assert.equal(unread.allTokensLink, false);
   // With no source and the apps unread, Home cannot call this a first run: first run says no app has ever read.

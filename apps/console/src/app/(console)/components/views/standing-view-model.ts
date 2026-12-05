@@ -151,7 +151,8 @@ export type HomeAppsState = "not-read" | "failed" | "empty" | "some";
 
 export interface HomeData {
   addSourceHref: string;
-  activeTokenCount: number;
+  /** Full-access sign-ins in use. Null while the apps are unread or the read was short: not zero, not known. */
+  activeTokenCount: number | null;
   allAppsHref: string;
   allAppsLink: string | null;
   allTokensLink: boolean;
@@ -530,7 +531,7 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
       ? `All ${counted(preparedSources.length, "data source", "data sources")}`
       : null;
   return {
-    activeTokenCount: tokenReadIncomplete ? 0 : activeTokenCount,
+    activeTokenCount: reads === null || tokenReadIncomplete ? null : activeTokenCount,
     allAppsHref: input.hrefs.grants,
     allAppsLink: reads !== null && !reads.grantsFailed && (reads.grantsHaveMore || apps.length > HOME_APP_LIMIT)
       ? homeAllApps(reads.grantsHaveMore ? null : apps.length) : null,
