@@ -256,10 +256,15 @@ async function folderId(target: string): Promise<string | null> {
   return info?.isDirectory() ? identityOf(info) : null;
 }
 
-/** Whether the destination is still the folder that was sealed: a real folder, the same device and inode, the same marker. */
+/**
+ * Whether the destination is still the folder that was sealed: the same marker, and a real folder with
+ * the same device and inode. The identity is read LAST: a folder swapped in after the marker was read
+ * is caught by it, where a marker read after the identity would have come from the replacement.
+ */
 async function stillSealed(target: string, seal: Seal, files: MoveFiles): Promise<boolean> {
   try {
-    return (await folderId(target)) === seal.id && (await readMarker(target, files))?.from === seal.from;
+    if ((await readMarker(target, files))?.from !== seal.from) return false;
+    return (await folderId(target)) === seal.id;
   } catch {
     return false; // what cannot be checked is not the verified copy
   }

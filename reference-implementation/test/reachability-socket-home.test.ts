@@ -618,3 +618,41 @@ test("a destination swapped after the copy was published keeps the earlier folde
   assert.deepEqual(settled, { home: where.legacy, conflict: { kept: where.legacy, other: target } });
   assert.deepEqual(await tree(where.legacy), identity, "the earlier folder is whole");
 });
+
+// The marker is read first and the folder's identity last, so a swap during the marker read of the
+// final check (the folder is replaced after its marker was read) is still caught by the identity.
+test("a destination swapped during the final marker read keeps the earlier folder (same disk)", async (t) => {
+  const { dataDir, ...where } = await scratch(t);
+  const target = await remoteHome(dataDir, where);
+  await cp(where.legacy, target, { recursive: true });
+  await writeFile(join(target, ".moved-from.json"), JSON.stringify({ from: where.legacy }));
+  let reads = 0;
+  const files: Partial<MoveFiles> = { readFile: (async (path: string, ...rest: unknown[]) => {
+    const text = await (readFile as (...args: unknown[]) => Promise<string>)(path, ...rest);
+    if (path === join(target, ".moved-from.json") && ++reads === 2) await swapForCopy(target);
+    return text;
+  }) as MoveFiles["readFile"] };
+  const settled = await settleWithConflict(dataDir, { ...where, files });
+  assert.equal(reads, 2, "the final check read the marker");
+  assert.deepEqual(settled, { home: where.legacy, conflict: { kept: where.legacy, other: target } });
+  assert.deepEqual(await tree(where.legacy), identity, "the earlier folder is whole");
+});
+
+test("a destination swapped during the final marker read keeps the earlier folder (across disks)", async (t) => {
+  const { dataDir, ...where } = await scratch(t);
+  const target = await remoteHome(dataDir, where);
+  const files: Partial<MoveFiles> = {
+    rename: (async (from: string, to: string) => {
+      if (from === where.legacy) throw exdev;
+      return rename(from, to);
+    }) as MoveFiles["rename"],
+    readFile: (async (path: string, ...rest: unknown[]) => {
+      const text = await (readFile as (...args: unknown[]) => Promise<string>)(path, ...rest);
+      if (path === join(target, ".moved-from.json")) await swapForCopy(target);
+      return text;
+    }) as MoveFiles["readFile"],
+  };
+  const settled = await settleWithConflict(dataDir, { ...where, files });
+  assert.deepEqual(settled, { home: where.legacy, conflict: { kept: where.legacy, other: target } });
+  assert.deepEqual(await tree(where.legacy), identity, "the earlier folder is whole");
+});
