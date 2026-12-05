@@ -178,6 +178,42 @@ export function remainingStatementBudgetMs(deadline: number | null): number | nu
 }
 
 /**
+ * The statement budget for a REPAIR unit's statement: `remainingStatementBudgetMs`,
+ * except that a spent allowance becomes the 500 ms floor instead of `0`.
+ *
+ * `0` ("no allowance, do not begin a unit") is the right answer to "may this
+ * pass START a unit?". It is the wrong answer to "may a unit that already
+ * started run its next statement?". Three things make a started repair unit
+ * reach a statement after the pass deadline has gone, none of them the
+ * database being slow:
+ *
+ *   - `repairCandidates` attempts the first selected candidate even when the
+ *     fold and discovery already spent the whole pass.
+ *   - A page waits for the connection's write gate while a search-index
+ *     backfill or a batch ingest holds it for one to three seconds, then runs
+ *     with an allowance that elapsed during the wait.
+ *   - The trailing reads after a finished scan (manifest, version counters,
+ *     retained size) run one after another against the same elapsed deadline.
+ *
+ * Refusing the statement there throws a synthetic `PostgresStatementTimeoutError`
+ * that did no database work, which `noteRepairTimeout` counts as a strike. A
+ * large source collected strike after strike and sat out a 30 minute back-off
+ * while its figures stayed stale. A source with 3,199 records, whose whole scan
+ * is milliseconds, logged the same cancellation: after a one-second hold of its
+ * write gate, its trailing reads were cancelled once the scan had finished.
+ *
+ * Each statement is still bounded: it gets the same 500 ms floor an admitted
+ * statement always had, so this raises no timeout. The floor bounds one
+ * statement, not a whole page and not the wait for the write gate. It only
+ * stops a started unit from throwing its own work away. Discovery keeps the refusal
+ * (`postgresDiscoveryQuery`): nothing has been spent there yet.
+ */
+function admittedRepairStatementBudgetMs(deadline: number | null): number | null {
+  const budget = remainingStatementBudgetMs(deadline);
+  return budget === 0 ? MIN_STATEMENT_TIMEOUT_MS : budget;
+}
+
+/**
  * Headroom a chunked canonical scan requires before it will START another page.
  *
  * NOT an independently-picked constant: it is one fifth of
@@ -2310,17 +2346,13 @@ function postgresRepairReadQuery<R extends Row = Row>(
   if (deadline === null) {
     return postgresQuery<R>(sql, params);
   }
-  const budget = remainingStatementBudgetMs(deadline);
+  // Never `0`: a repair unit that already started is owed the floor (see
+  // `admittedRepairStatementBudgetMs`), and `0` must never reach
+  // `postgresQueryBounded` because Postgres reads `statement_timeout = 0` as
+  // UNLIMITED.
+  const budget = admittedRepairStatementBudgetMs(deadline);
   if (budget === null) {
     return postgresQuery<R>(sql, params);
-  }
-  // A depleted allowance must NOT reach `postgresQueryBounded`: Postgres reads
-  // `statement_timeout = 0` as UNLIMITED, so passing it through would remove
-  // the very bound this path exists to enforce. Refuse admission instead —
-  // callers already treat `PostgresStatementTimeoutError` as "this round made
-  // no progress on this unit; leave its evidence untouched and retry later".
-  if (budget === 0) {
-    throw new PostgresStatementTimeoutError();
   }
   return postgresQueryBounded<R>(testOnlySlowRepairRead(sql), params, budget);
 }
@@ -2519,10 +2551,7 @@ async function postgresRepairTransactionQuery<R extends Row = Row>(
 ): Promise<{ rowCount: number | null; rows: R[] }> {
   try {
     if (deadline !== null) {
-      const budget = remainingStatementBudgetMs(deadline);
-      if (budget === 0) {
-        throw new PostgresStatementTimeoutError();
-      }
+      const budget = admittedRepairStatementBudgetMs(deadline);
       if (budget !== null) {
         await client.query(`SET LOCAL statement_timeout = ${Math.max(1, Math.floor(budget))}`);
       }
@@ -2718,17 +2747,25 @@ async function recordReducedPostgresRepairChunkPageSize(
   }
 }
 
+/**
+ * One page, plus whether the allowance was already spent at the moment the
+ * connection's write gate admitted it. That fact is read once, inside the gate,
+ * before any page work, so a page that merely overruns the deadline cannot
+ * change it afterwards (see `scanPostgresCanonicalStreamsChunked`).
+ */
 async function scanPostgresCanonicalStreamsPage(
   connectorInstanceId: string,
   deadline: number | null
-): Promise<PostgresCanonicalScanPageResult> {
+): Promise<{ readonly outOfAllowanceAtAdmission: boolean; readonly page: PostgresCanonicalScanPageResult }> {
   try {
-    return await withConnectorInstanceWrite(connectorInstanceId, async () =>
-      withPostgresTransaction(
+    return await withConnectorInstanceWrite(connectorInstanceId, async () => {
+      const outOfAllowanceAtAdmission = deadline !== null && deadline <= Date.now();
+      const page = await withPostgresTransaction(
         (client: Db) => readAndPersistPostgresCanonicalScanPage(client, connectorInstanceId, deadline),
         { lockConnectorInstanceId: connectorInstanceId }
-      )
-    );
+      );
+      return { outOfAllowanceAtAdmission, page };
+    });
   } catch (err) {
     // `SET LOCAL statement_timeout` remains active for the receipt upsert
     // after the bounded page read. Translate a cancellation from any
@@ -2841,11 +2878,16 @@ async function scanPostgresCanonicalStreamsChunked(
   | { readonly missing: false; readonly partial: true }
 > {
   let bankedProgressThisCall = false;
+  let scanDeadline = deadline;
   for (;;) {
     let pageResult: PostgresCanonicalScanPageResult;
+    let outOfAllowanceAtAdmission: boolean;
     try {
       // biome-ignore lint/performance/noAwaitInLoops: Pages are intentionally sequential; each commits the durable boundary the next page reloads.
-      pageResult = await scanPostgresCanonicalStreamsPage(connectorInstanceId, deadline);
+      ({ page: pageResult, outOfAllowanceAtAdmission } = await scanPostgresCanonicalStreamsPage(
+        connectorInstanceId,
+        scanDeadline
+      ));
     } catch (err) {
       if (bankedProgressThisCall && err instanceof PostgresStatementTimeoutError) {
         return { missing: false, partial: true };
@@ -2858,6 +2900,20 @@ async function scanPostgresCanonicalStreamsChunked(
     if (pageResult.complete) {
       return { canonicalByStream: canonicalByStreamFromAccumulator(pageResult.accumulator), missing: false };
     }
+    // A call whose FIRST page the write gate admitted with the allowance
+    // already spent (the pass used it before this unit was attempted, or the
+    // page queued behind a search-index backfill or a batch ingest) banks that
+    // page and, with nothing left, would stop there: one page per pass, hundreds
+    // of passes for a source with millions of records. Such a call gets one
+    // further window of `MIN_STATEMENT_TIMEOUT_MS` in which to START pages. The
+    // window bounds when new pages start; each statement keeps its own bound
+    // and a page's total time is not capped by it. The eligibility is latched
+    // at gate admission of the first page, never decided afterwards, so a scan
+    // admitted with time left whose first page overruns the deadline gets no
+    // window and keeps exactly its own deadline.
+    if (!bankedProgressThisCall && outOfAllowanceAtAdmission && scanDeadline !== null) {
+      scanDeadline = Date.now() + MIN_STATEMENT_TIMEOUT_MS;
+    }
     bankedProgressThisCall = true;
     // The page above COMMITTED its boundary. If there is no longer enough
     // allowance to START another page, stop here with that progress banked
@@ -2869,7 +2925,7 @@ async function scanPostgresCanonicalStreamsChunked(
     // per-statement timeout floored at `MIN_STATEMENT_TIMEOUT_MS`, so it
     // reports 500 when only 100 ms of admission actually remains and the loop
     // would start a page it cannot finish.
-    if (admissionAllowanceExhausted(deadline)) {
+    if (admissionAllowanceExhausted(scanDeadline)) {
       return { missing: false, partial: true };
     }
   }
