@@ -66,7 +66,7 @@ const DEADLINE_MAX_MS = 24 * 60 * 60_000;
 /**
  * An index that could not be proved empty is looked at again after this long even when the table's row count has not
  * moved (the rows that carry a rare key, and the lock state, can change while the total stays flat); each look that still
- * settles nothing doubles the wait, up to a day.
+ * settles nothing doubles that index's wait, up to a day. Every such index has its own wait.
  */
 const UNPROVEN_RECHECK_BASE_MS = 60 * 60_000;
 const UNPROVEN_RECHECK_MAX_MS = 24 * 60 * 60_000;
@@ -1540,9 +1540,23 @@ export function createPostgresRelationKeyIndexMaintainer({
 	// time, one day at most. It is cleared only when that index is built or is no longer declared, never by a skip for
 	// another reason. It is kept in memory: a restart goes back to the scaled deadline.
 	const learnedDeadlines = new Map<string, number>();
-	// When an index that could not be proved empty is looked at again whatever the row count does, and the wait after
-	// that look. Also in memory: a restart looks again at once and starts the backoff over.
-	let unprovenRecheck: { intervalMs: number; nextAtMs: number } | null = null;
+	// When each index that could not be proved empty (by name, so by definition) is looked at again whatever the row count
+	// does, and the wait after that look. A newer index gets its first look an hour after it became unproven, whatever
+	// an older one's wait has grown to. Dropped once the index is built, settled or no longer declared. Also in memory: a
+	// restart looks again at once and starts the backoff over.
+	const unprovenRechecks = new Map<
+		string,
+		{ field: string; intervalMs: number; nextAtMs: number }
+	>();
+	/** The unproven fields whose look is due now. */
+	function dueUnprovenFields(): Set<string> {
+		const now = Date.now();
+		return new Set(
+			[...unprovenRechecks.values()]
+				.filter((entry) => entry.nextAtMs <= now && unproven.has(entry.field))
+				.map((entry) => entry.field),
+		);
+	}
 	let started = false;
 	let controller: AbortController | null = null;
 	let inFlight: Promise<void> | null = null;
@@ -1579,10 +1593,7 @@ export function createPostgresRelationKeyIndexMaintainer({
 		}
 	}
 
-	function pass(
-		trigger: RelationKeyIndexMaintenanceReceipt["trigger"],
-		unprovenDue = false,
-	): Promise<void> {
+	function pass(trigger: RelationKeyIndexMaintenanceReceipt["trigger"]): Promise<void> {
 		if (inFlight || stopped) {
 			return inFlight ?? Promise.resolve();
 		}
@@ -1591,10 +1602,14 @@ export function createPostgresRelationKeyIndexMaintainer({
 		if (trigger !== "retry") {
 			retryAttempt = 0;
 		}
-		if (unprovenDue && unprovenRecheck) {
-			// The next look is later whatever this one does, so a pass that throws is not asked again at the next check.
-			const intervalMs = Math.min(UNPROVEN_RECHECK_MAX_MS, unprovenRecheck.intervalMs * 2);
-			unprovenRecheck = { intervalMs, nextAtMs: Date.now() + intervalMs };
+		// Any pass, whatever started it, carries the looks that are due, and only those: their next look is later whatever
+		// this pass does, so one that throws is not repeated at the next check.
+		const dueFields = dueUnprovenFields();
+		for (const entry of unprovenRechecks.values()) {
+			if (dueFields.has(entry.field)) {
+				entry.intervalMs = Math.min(UNPROVEN_RECHECK_MAX_MS, entry.intervalMs * 2);
+				entry.nextAtMs = Date.now() + entry.intervalMs;
+			}
 		}
 		const own = new AbortController();
 		controller = own;
@@ -1621,7 +1636,7 @@ export function createPostgresRelationKeyIndexMaintainer({
 					scope,
 					signal: own.signal,
 					// A due look scans again: handed what the last pass left unsettled, it would answer without looking.
-					unproven: unprovenDue ? new Map() : new Map(unproven),
+					unproven: new Map([...unproven].filter(([field]) => !dueFields.has(field))),
 					deadlinesMs: new Map(learnedDeadlines),
 					...overrides,
 				});
@@ -1668,13 +1683,28 @@ export function createPostgresRelationKeyIndexMaintainer({
 						}
 					}
 				}
-				if (unproven.size === 0) {
-					unprovenRecheck = null;
-				} else if (unprovenRecheck === null) {
-					unprovenRecheck = {
-						intervalMs: UNPROVEN_RECHECK_BASE_MS,
-						nextAtMs: Date.now() + UNPROVEN_RECHECK_BASE_MS,
-					};
+				if (!(passFailed && result.declared.length === 0)) {
+					const unprovenNames = new Map<string, string>();
+					for (const field of unproven.keys()) {
+						const index = result.declared.find((declared) => declared.field === field);
+						if (index) {
+							unprovenNames.set(index.name, field);
+						}
+					}
+					for (const name of [...unprovenRechecks.keys()]) {
+						if (!unprovenNames.has(name)) {
+							unprovenRechecks.delete(name);
+						}
+					}
+					for (const [name, field] of unprovenNames) {
+						if (!unprovenRechecks.has(name)) {
+							unprovenRechecks.set(name, {
+								field,
+								intervalMs: UNPROVEN_RECHECK_BASE_MS,
+								nextAtMs: Date.now() + UNPROVEN_RECHECK_BASE_MS,
+							});
+						}
+					}
 				}
 				const clean =
 					result.exitCode === 0 &&
@@ -1798,15 +1828,12 @@ export function createPostgresRelationKeyIndexMaintainer({
 				const rows = readRowEstimate
 					? await readRowEstimate().catch(() => null)
 					: null;
-				if (
+				const moved =
 					rows !== null &&
-					[...unproven.values()].some((then) => rowsChangedMaterially(then, rows))
-				) {
+					[...unproven.values()].some((then) => rowsChangedMaterially(then, rows));
+				// A due look does not wait on the row-estimate read, and a pass that starts for either reason carries it.
+				if (moved || dueUnprovenFields().size > 0) {
 					await pass("retry");
-					return;
-				}
-				if (unprovenRecheck !== null && Date.now() >= unprovenRecheck.nextAtMs) {
-					await pass("retry", true);
 				}
 			}
 		},

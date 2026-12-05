@@ -485,6 +485,9 @@ function fakeClockMaintainer(t: { mock: { timers: { enable(options: { apis: ["Da
 		lastDeadlines: undefined as ReadonlyMap<string, number> | undefined,
 		/** Appended to every index name: a changed suffix is a changed definition (a new intent). */
 		suffix: "",
+		/** The fields that "unproven" mode leaves unsettled. */
+		unprovenFields: ["a"] as string[],
+		rowsFail: false,
 	};
 	const indexes = (fields: string[]) =>
 		fields.map((field) => ({ field, name: `${field}${state.suffix}` }));
@@ -530,7 +533,12 @@ function fakeClockMaintainer(t: { mock: { timers: { enable(options: { apis: ["Da
 				declared: indexes(state.declared),
 				exitCode: 2,
 				failed: [],
-				skipped: [{ field: "a", reason: "a check could not settle it", retryable: false, rowsEstimate: state.rows }],
+				skipped: state.unprovenFields.map((field) => ({
+					field,
+					reason: "a check could not settle it",
+					retryable: false,
+					rowsEstimate: state.rows,
+				})),
 			};
 		}
 		if (state.mode === "failAndSkip") {
@@ -585,7 +593,12 @@ function fakeClockMaintainer(t: { mock: { timers: { enable(options: { apis: ["Da
 			return indexes(state.declared);
 		},
 		log: () => undefined,
-		readRowEstimate: async () => state.rows,
+		readRowEstimate: async () => {
+			if (state.rowsFail) {
+				throw new Error("row estimate unavailable");
+			}
+			return state.rows;
+		},
 		resumeAfterMs: 30 * 60_000,
 		retryDelaysMs: [],
 	});
@@ -914,6 +927,98 @@ test("an index that could not be proved empty is re-checked on a slow backoff ev
 		}
 		// A due re-check scans again: it is not handed what the last pass left unsettled, which would answer without looking.
 		assert.equal(state.unprovenSeen[1]?.size, 0);
+	} finally {
+		await maintainer.stop();
+		resetRelationKeyIndexMaintenanceReceipt();
+	}
+});
+
+test("each unproven index has its own re-check backoff: a newer one gets its first look an hour after it became unproven, and an older one keeps its gap", async (t) => {
+	const { maintainer, state } = fakeClockMaintainer(t);
+	const MINUTE = 60_000;
+	const HOUR = 60 * MINUTE;
+	const calls: { at: number; handed: string[] }[] = [];
+	let seen = 0;
+	const watch = () => {
+		while (seen < state.calls) {
+			calls.push({ at: Date.now(), handed: [...(state.unprovenSeen[seen]?.keys() ?? [])] });
+			seen += 1;
+		}
+	};
+	try {
+		state.mode = "unproven";
+		state.declared = ["a"];
+		state.unprovenFields = ["a"];
+		await maintainer.runAfterStart();
+		watch();
+		// 40 hours: a's looks are at 1, 3, 7, 15 and 31 hours, and its wait has reached the day.
+		for (let step = 0; step < 40 * 12; step += 1) {
+			t.mock.timers.tick(5 * MINUTE);
+			await maintainer.checkManifests();
+			watch();
+		}
+		// b becomes unproven (a pass that something else starts finds it).
+		state.declared = ["a", "b"];
+		state.unprovenFields = ["a", "b"];
+		const bAt = Date.now();
+		await maintainer.checkManifests();
+		watch();
+		for (let step = 0; step < 60 * 12; step += 1) {
+			t.mock.timers.tick(5 * MINUTE);
+			await maintainer.checkManifests();
+			watch();
+		}
+		const looks = (field: string, from: number) =>
+			calls.filter((entry, i) => i >= 1 && entry.at > from && !entry.handed.includes(field));
+		// b: its first look is an hour after it became unproven, not when a's day-long clock runs out.
+		const firstB = looks("b", bAt)[0];
+		assert.ok(firstB, "b was never looked at again");
+		assert.ok(
+			firstB.at - bAt >= HOUR && firstB.at - bAt <= HOUR + 5 * MINUTE,
+			`b's first look came ${(firstB.at - bAt) / HOUR} h after it became unproven`,
+		);
+		assert.ok(firstB.handed.includes("a"), "a was not due, so it was not scanned again with b");
+		// a: gaps of 1, 2, 4, 8, 16 hours, then the day it had reached, whatever b does.
+		const aLooks = looks("a", 0).map((entry) => entry.at);
+		const gaps = aLooks.map((at, i) => at - (i === 0 ? calls[0]?.at ?? 0 : (aLooks[i - 1] ?? 0)));
+		const wanted = [1, 2, 4, 8, 16, 24, 24].map((hours) => hours * HOUR);
+		for (const [i, want] of wanted.entries()) {
+			assert.ok(
+				gaps[i] !== undefined && gaps[i] >= want && gaps[i] <= want + 5 * MINUTE,
+				`a's gap ${i} is ${(gaps[i] ?? 0) / HOUR} h, wanted ${want / HOUR} h: ${gaps.map((g) => g / HOUR).join(",")}`,
+			);
+		}
+	} finally {
+		await maintainer.stop();
+		resetRelationKeyIndexMaintenanceReceipt();
+	}
+});
+
+test("a due re-check joins a pass that something else starts, and does not wait on the row-estimate read", async (t) => {
+	const { maintainer, state } = fakeClockMaintainer(t);
+	const MINUTE = 60_000;
+	try {
+		state.mode = "unproven";
+		state.unprovenFields = ["a"];
+		await maintainer.runAfterStart();
+		// Fifty-five minutes on, the table has moved by more than a quarter: the pass that starts for that is not yet due.
+		t.mock.timers.tick(55 * MINUTE);
+		state.rows = 2_000_000;
+		await maintainer.checkManifests();
+		assert.equal(state.calls, 2);
+		assert.deepEqual([...(state.unprovenSeen[1] ?? [])], [["a", 1_000_000]], "not due yet: not scanned again");
+		// Another fifteen minutes: a's hour is up, and the same pass that a moved table starts carries it.
+		t.mock.timers.tick(15 * MINUTE);
+		state.rows = 4_000_000;
+		await maintainer.checkManifests();
+		assert.equal(state.calls, 3);
+		assert.equal(state.unprovenSeen[2]?.size, 0, "due: scanned again by the pass the row change started");
+		// With the row-estimate read failing, a due look still happens.
+		state.rowsFail = true;
+		t.mock.timers.tick(2 * 60 * MINUTE + 5 * MINUTE);
+		await maintainer.checkManifests();
+		assert.equal(state.calls, 4, "a due time does not depend on a successful row-estimate read");
+		assert.equal(state.unprovenSeen[3]?.size, 0);
 	} finally {
 		await maintainer.stop();
 		resetRelationKeyIndexMaintenanceReceipt();
