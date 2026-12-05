@@ -72,7 +72,7 @@ import {
 } from "./owner-session.ts";
 import { OWNER_SESSION_ABSOLUTE_MAX_SECONDS } from "./owner-session-constants.ts";
 import { attachOwnerProviderRoutes } from "./owner-provider-routes.ts";
-import { readOidcConfig } from "./stores/people-oidc-store.ts";
+import { providerPasswordFence, readOidcConfig } from "./stores/people-oidc-store.ts";
 import { attachPeopleRoutes, type PeopleRouteApp } from "./owner-people-routes.ts";
 import { ownerCredentialRevealPeopleAllowed } from "./routes/owner-credential-reveal.ts";
 import { openInstanceSession, type ReadAuthority } from "./read-authority.ts";
@@ -2156,9 +2156,12 @@ export function createOwnerAuthPlaceholder({
         },
         passwordBackedInstallOwner: () => credentialSource === "disabled" ? null : resolvedSubjectId,
         canAddFirstPassword: (person) => credentialSourceFor(person) === "provider",
-        async setFirstPassword(subjectId, verifier, keepSessionIdHash, signInName) {
+        async setFirstPassword(subjectId, verifier, keepSessionIdHash, signInName, proof) {
           if (!passwordVerifierStore || !passwordVerifierStore.isDurable()) return false;
-          return await passwordVerifierStore.writeAndRevokeAccess(verifier, subjectId, keepSessionIdHash, undefined, true, signInName);
+          return await passwordVerifierStore.writeAndRevokeAccess(
+            verifier, subjectId, keepSessionIdHash, undefined, true, signInName,
+            providerPasswordFence({ ...proof, subjectId, sessionHash: keepSessionIdHash }),
+          );
         },
       });
     }

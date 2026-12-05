@@ -6,7 +6,8 @@ import type { QueryResultRow } from "pg";
 import type { OidcIdentity } from "../people-oidc.ts";
 import { isPostgresStorageBackend } from "../postgres-storage.ts";
 import { createCredentialCipherFromEnv } from "./credential-encryption.ts";
-import { canSignInWithPassword, type PeopleStore, sqlAll } from "./people-store.ts";
+import { type FenceTransaction, canSignInWithPassword, type PeopleStore, sqlAll } from "./people-store.ts";
+import type { FirstPasswordFence } from "./owner-password-verifier-store.ts";
 
 type Slot = "active" | "draft";
 
@@ -283,6 +284,57 @@ export async function unlinkOidcIdentity(people: PeopleStore, input: {
 	});
 }
 
+interface ProviderProof {
+	revision: string;
+	identity: OidcIdentity;
+	subjectId: string;
+	sessionHash: string;
+	/** Epoch ms, on the server's clock, when the attempt's password proof runs out. The write refuses at or past it. */
+	deadline: number;
+}
+
+/**
+ * The checks every write that rests on a provider confirmation makes inside its fence, in one order: the proof has
+ * not run out, the provider is still the one configured, the person is active, and the session that asked is live.
+ * The session row stays locked (PostgreSQL) so a sign-out cannot land between these reads and the write.
+ */
+async function checkLiveProviderProof(
+	tx: FenceTransaction,
+	input: ProviderProof,
+): Promise<"expired" | "stale" | "person_unavailable" | { personId: string; sessionEndsAt: number }> {
+	// Checked inside the fence, after any wait for it, so waiting cannot extend the proof.
+	if (Date.now() >= input.deadline) return "expired";
+	const [active] = await tx.query<{ issuer: string }>(
+		"SELECT issuer FROM people_oidc_config WHERE slot = 'active' AND revision = ? AND issuer = ?",
+		[input.revision, input.identity.issuer],
+	);
+	if (!active) return "stale";
+	const [person] = await tx.query<{ person_id: string }>(
+		"SELECT person_id FROM people WHERE subject_id = ? AND removed_at IS NULL AND paused_at IS NULL",
+		[input.subjectId],
+	);
+	if (!person) return "person_unavailable";
+	const sessionLock = isPostgresStorageBackend() ? "FOR UPDATE OF s" : "";
+	const [session] = await tx.query<{ expires_at: number | string; revoked_at: number | string | null }>(
+		`SELECT s.expires_at, s.revoked_at FROM owner_sessions s WHERE s.id_hash = ? AND s.subject_id = ? ${sessionLock}`,
+		[input.sessionHash, input.subjectId],
+	);
+	if (!session || session.revoked_at !== null || Number(session.expires_at) <= Math.floor(Date.now() / 1000)) {
+		return "person_unavailable";
+	}
+	return { personId: person.person_id, sessionEndsAt: Number(session.expires_at) * 1000 };
+}
+
+/**
+ * One clock decides: the server's. It is read after the locks are held and every read is done, so waiting for the
+ * fence or a slow query cannot stand in for the moment of the write; nothing about the database's own clock is
+ * compared with the deadline, so the two cannot disagree. The cutoff is whichever comes first: the end of the
+ * password proof, or the end of this sign-in session.
+ */
+function proofRunsOut(deadline: number, sessionEndsAt: number): boolean {
+	return Date.now() >= Math.min(deadline, sessionEndsAt);
+}
+
 /**
  * Add the active provider to a signed-in person's own sign-in. The provider
  * account is matched by issuer and subject only. An account that already
@@ -290,55 +342,46 @@ export async function unlinkOidcIdentity(people: PeopleStore, input: {
  * provider. The person and their session are checked inside the fence so a
  * pause, removal or sign-out that lands first wins.
  */
-export async function linkOidcIdentity(people: PeopleStore, input: {
-	revision: string;
-	identity: OidcIdentity;
-	subjectId: string;
-	sessionHash: string;
-	/** Epoch ms, on the server's clock, when the attempt's password proof runs out. The write refuses at or past it. */
-	deadline: number;
-}): Promise<"linked" | "stale" | "expired" | "person_unavailable" | "identity_taken" | "already_linked"> {
+export async function linkOidcIdentity(people: PeopleStore, input: ProviderProof): Promise<"linked" | "stale" | "expired" | "person_unavailable" | "identity_taken" | "already_linked"> {
 	return people.withPeopleWriteFence(["people_oidc_config", "people", "people_oidc_identities"], async (tx) => {
-		// Checked inside the fence, after any wait for it, so waiting cannot extend the proof.
-		if (Date.now() >= input.deadline) return "expired";
-		const [active] = await tx.query<{ issuer: string }>(
-			"SELECT issuer FROM people_oidc_config WHERE slot = 'active' AND revision = ? AND issuer = ?",
-			[input.revision, input.identity.issuer],
-		);
-		if (!active) return "stale";
-		const [person] = await tx.query<{ person_id: string }>(
-			"SELECT person_id FROM people WHERE subject_id = ? AND removed_at IS NULL AND paused_at IS NULL",
-			[input.subjectId],
-		);
-		if (!person) return "person_unavailable";
-		const sessionLock = isPostgresStorageBackend() ? "FOR UPDATE OF s" : "";
-		const [session] = await tx.query<{ expires_at: number | string; revoked_at: number | string | null }>(
-			`SELECT s.expires_at, s.revoked_at FROM owner_sessions s WHERE s.id_hash = ? AND s.subject_id = ? ${sessionLock}`,
-			[input.sessionHash, input.subjectId],
-		);
-		if (!session || session.revoked_at !== null || Number(session.expires_at) <= Math.floor(Date.now() / 1000)) {
-			return "person_unavailable";
-		}
+		const proof = await checkLiveProviderProof(tx, input);
+		if (typeof proof === "string") return proof;
 		const [taken] = await tx.query<{ person_id: string }>(
 			"SELECT person_id FROM people_oidc_identities WHERE issuer = ? AND oidc_subject = ?",
 			[input.identity.issuer, input.identity.subject],
 		);
-		if (taken) return taken.person_id === person.person_id ? "linked" : "identity_taken";
+		if (taken) return taken.person_id === proof.personId ? "linked" : "identity_taken";
 		const [own] = await tx.query(
 			"SELECT 1 FROM people_oidc_identities WHERE issuer = ? AND person_id = ?",
-			[input.identity.issuer, person.person_id],
+			[input.identity.issuer, proof.personId],
 		);
 		if (own) return "already_linked";
-		// One clock decides: the server's. It is read here, after the locks are held and every read above is done,
-		// so waiting for the fence or a slow query cannot stand in for the moment of the write; nothing about the
-		// database's own clock is compared with the deadline, so the two cannot disagree. The cutoff is whichever
-		// comes first: the end of the password proof, or the end of this sign-in session.
-		const cutoff = Math.min(input.deadline, Number(session.expires_at) * 1000);
-		if (Date.now() >= cutoff) return "expired";
+		if (proofRunsOut(input.deadline, proof.sessionEndsAt)) return "expired";
 		await tx.exec(
 			"INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id) VALUES (?, ?, ?)",
-			[input.identity.issuer, input.identity.subject, person.person_id],
+			[input.identity.issuer, input.identity.subject, proof.personId],
 		);
 		return "linked";
 	});
+}
+
+/**
+ * What a first password, confirmed through the provider, rests on, to be re-checked in the transaction that writes
+ * it: the same proof as `linkOidcIdentity`, and that the provider account is still this person's. Any failure
+ * writes nothing.
+ */
+export function providerPasswordFence(input: ProviderProof): FirstPasswordFence {
+	return {
+		lockTables: ["people_oidc_config", "people", "people_oidc_identities"],
+		async check(tx) {
+			const proof = await checkLiveProviderProof(tx, input);
+			if (typeof proof === "string") return proof;
+			const [linked] = await tx.query(
+				"SELECT 1 FROM people_oidc_identities WHERE issuer = ? AND oidc_subject = ? AND person_id = ?",
+				[input.identity.issuer, input.identity.subject, proof.personId],
+			);
+			if (!linked) return "not_linked";
+			return proofRunsOut(input.deadline, proof.sessionEndsAt) ? "expired" : null;
+		},
+	};
 }

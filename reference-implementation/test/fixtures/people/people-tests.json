@@ -339,6 +339,30 @@
 			"slice": "S5",
 			"status": "green_guard"
 		},
+		"a-first-password-is-not-written-once-the-providers-proof-has-run-out": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "A first password confirmed through the provider is written only while the proof and the sign-in session are still live, judged inside the write: a deadline passed on the way in or during a slow lookup, or a session over, writes nothing.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
+		"a-first-password-is-not-written-when-the-provider-changed-after-the-check": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "A first password is written only if the provider is still the configured one with the same revision and the account is still hers, re-checked inside the write: a changed, disabled or unlinked provider writes nothing.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
+		"a-first-password-is-not-written-when-the-session-or-person-ended-after-the-check": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "A first password is written only while the person is active and the session that asked is live, re-checked inside the write: a pause or a sign-out that lands first writes nothing.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
+		"adding-a-password-writes-nothing-when-the-session-is-signed-out-before-the-provider-returns": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "If she is signed out while at the provider, the returning attempt is refused before and at the write, and nothing is written.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
 		"adding-a-password-is-refused-when-the-providers-sign-in-is-not-fresh": {
 			"file": "people-provider-contract.test.ts",
 			"reason": "A provider that answers with an old sign-in (auth_time an hour back) does not confirm her: nothing is written.",

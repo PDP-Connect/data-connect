@@ -11,7 +11,7 @@ import { parseCookieHeader, type OwnerSessionProviderProof, type OwnerSessionRec
 import { isOidcIssuer, newOidcSecret, type OidcIdentity, startOidc } from "./people-oidc.ts";
 import { type ReadAuthority, readAuthorityMiddleware } from "./read-authority.ts";
 import { CredentialEncryptionError } from "./stores/credential-encryption.ts";
-import { SignInNameTakenError } from "./stores/owner-password-verifier-store.ts";
+import { FirstPasswordFenceError, SignInNameTakenError } from "./stores/owner-password-verifier-store.ts";
 import {
 	beginOidcTest,
 	disableOidc,
@@ -262,8 +262,16 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 	 * The one writer of a first password, the same as the admin's server-side reset: sets it, with the sign-in name
 	 * when one is given, in one step; signs out the person's other sessions and tokens but not `keepSessionIdHash`.
 	 * False when they already have a password. Throws `SignInNameTakenError` and writes nothing when the name is taken.
+	 * The proof's deadline, the provider's revision and the session are checked inside the write itself.
 	 */
-	setFirstPassword(subjectId: string, verifier: OwnerPasswordVerifier, keepSessionIdHash: string, signInName?: string): Promise<boolean>;
+	setFirstPassword(
+		subjectId: string,
+		verifier: OwnerPasswordVerifier,
+		keepSessionIdHash: string,
+		signInName: string | undefined,
+		/** What the write rests on, re-checked inside it: a failure throws `FirstPasswordFenceError` and writes nothing. */
+		proof: { revision: string; identity: OidcIdentity; deadline: number },
+	): Promise<boolean>;
 	verifyCurrentPassword(req: R, person: PersonRecord, password: string): Promise<OwnerPasswordCheckResult>;
 	resumeApproval(challengeId: string, subjectId: string): Promise<string | null>;
 	endSession(req: R, res: S): Promise<void>;
@@ -729,9 +737,18 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 			if (person.signInName === null && signInName === null) return replyPasswordFailure(req, res, 400, "sign_in_name_invalid");
 			let written: boolean;
 			try {
-				written = await deps.setFirstPassword(person.subjectId, purpose.verifier, purpose.session.idHash, signInName ?? undefined);
+				written = await deps.setFirstPassword(person.subjectId, purpose.verifier, purpose.session.idHash, signInName ?? undefined, {
+					revision, identity, deadline: attempt.expires,
+				});
 			} catch (cause) {
 				if (cause instanceof SignInNameTakenError) return replyPasswordFailure(req, res, 409, "sign_in_name_taken");
+				if (cause instanceof FirstPasswordFenceError) {
+					browserCookie(res, "", 0);
+					if (cause.reason === "expired") return replyPasswordFailure(req, res, 400, "invalid_provider_attempt");
+					if (cause.reason === "stale") return replyPasswordFailure(req, res, 409, "stale_provider_config");
+					if (cause.reason === "not_linked") return replyPasswordFailure(req, res, 409, "provider_not_linked");
+					return replyPasswordFailure(req, res, 401, "provider_session_required");
+				}
 				throw cause;
 			}
 			if (!written) return replyPasswordFailure(req, res, 409, "provider_password_unavailable");

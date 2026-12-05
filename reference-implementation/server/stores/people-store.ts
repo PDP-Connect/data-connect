@@ -102,7 +102,7 @@ function toPerson(row: PersonRow): PersonRecord {
 }
 
 /** SQL is written with `?` placeholders; PostgreSQL wants `$n`. */
-function forPostgres(sql: string): string {
+export function forPostgres(sql: string): string {
 	let index = 0;
 	return sql.replace(/\?/gu, () => `$${++index}`);
 }

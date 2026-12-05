@@ -29,9 +29,9 @@ import { createOwnerPasswordVerifier } from "../server/owner-password-verifier.t
 import { AdminResetRefusedError, resetAdminPassword } from "../server/people-admin-reset.ts";
 import { closePostgresStorage, initPostgresStorage, isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
 import { createConsentChallengeStore } from "../server/stores/consent-challenge-store.ts";
-import { createOwnerPasswordVerifierStore } from "../server/stores/owner-password-verifier-store.ts";
+import { createOwnerPasswordVerifierStore, FirstPasswordFenceError } from "../server/stores/owner-password-verifier-store.ts";
 import { getOwnerSessionStore } from "../server/stores/owner-session-store.ts";
-import { disableOidc, isOidcIdentityLinked, linkOidcIdentity, readOidcConfig, unlinkOidcIdentity } from "../server/stores/people-oidc-store.ts";
+import { disableOidc, isOidcIdentityLinked, linkOidcIdentity, providerPasswordFence, readOidcConfig, unlinkOidcIdentity } from "../server/stores/people-oidc-store.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
 import { peopleTest, registerCompletenessCheck } from "./helpers/people/known-red.ts";
@@ -1072,6 +1072,137 @@ peopleTest("a-person-with-no-password-adds-one-once-the-provider-confirms-it-is-
 	assert.equal(((await (await world.get("/owner/password", maya)).json()) as { source: string }).source, "app");
 	assert.ok(await signInAs(world.origin, "maya", FIRST_PASSWORD), "the password and name sign her in");
 	assert.equal((await world.providerSignIn("maya")).status, 303, "the provider still signs her in");
+})));
+
+/**
+ * A person who joined through the provider, signed in on two devices, with an owner token, and the write a first
+ * password makes once the provider has confirmed her. `write` is what the route's callback calls; each test changes
+ * the world after the route's own checks and before this write, then calls it.
+ */
+async function firstPasswordWrite(world: World) {
+	const maya = await joinThroughProvider(world, "Maya", "maya");
+	const otherDevice = cookieOf(await world.providerSignIn("maya"), SESSION_COOKIE);
+	assert.ok(otherDevice);
+	const person = await readPerson(world, "Maya");
+	const active = await readOidcConfig("active");
+	assert.ok(active);
+	const tokenId = `token_${person.personId}`;
+	await sqlOn("INSERT INTO tokens(token_id, subject_id, client_id, token_kind, revoked, created_at) VALUES (?, ?, 'test', 'owner', ?, ?)", [tokenId, person.subjectId, isPostgresStorageBackend() ? false : 0, new Date().toISOString()]);
+	const proof = {
+		revision: active.revision, identity: { issuer: world.fixture.issuer, subject: "household-maya", email: null },
+		subjectId: person.subjectId, sessionHash: sessionHash(maya),
+	};
+	return {
+		maya, otherDevice, person, proof,
+		write: async (fence = providerPasswordFence({ ...proof, deadline: Date.now() + 60_000 })) =>
+			createOwnerPasswordVerifierStore().writeAndRevokeAccess(
+				await createOwnerPasswordVerifier(FIRST_PASSWORD), person.subjectId, proof.sessionHash, undefined, true, "maya", fence,
+			),
+		async assertNothingWritten(why: string) {
+			const after = await readPerson(world, "Maya");
+			assert.equal(after.hasVerifier, false, `${why}: no password`);
+			assert.equal(after.signInName, null, `${why}: no sign-in name`);
+			assert.equal(await sessionRevoked(otherDevice), false, `${why}: her other device stays signed in`);
+			assert.equal(await ownerTokenRevoked(tokenId), false, `${why}: her owner token is not revoked`);
+		},
+	};
+}
+
+async function sqlOn(text: string, params: unknown[]): Promise<void> {
+	let n = 0;
+	if (isPostgresStorageBackend()) await postgresQuery(text.replace(/\?/gu, () => `$${++n}`), params);
+	else getDb().prepare(text).run(...params);
+}
+
+async function sessionRevoked(cookie: string): Promise<boolean> {
+	const query = "SELECT revoked_at FROM owner_sessions WHERE id_hash = ";
+	if (isPostgresStorageBackend()) return (await postgresQuery<{ revoked_at: number | null }>(`${query}$1`, [sessionHash(cookie)])).rows[0]?.revoked_at != null;
+	return getDb().prepare(`${query}?`).get<{ revoked_at: number | null }>(sessionHash(cookie))?.revoked_at != null;
+}
+
+async function ownerTokenRevoked(tokenId: string): Promise<boolean> {
+	if (isPostgresStorageBackend()) return (await postgresQuery<{ revoked: boolean }>("SELECT revoked FROM tokens WHERE token_id = $1", [tokenId])).rows[0]?.revoked === true;
+	return Number(getDb().prepare("SELECT revoked FROM tokens WHERE token_id = ?").get<{ revoked: number }>(tokenId)?.revoked) === 1;
+}
+
+const refusal = (reason: string) => (error: unknown) => error instanceof FirstPasswordFenceError && error.reason === reason;
+
+peopleTest("a-first-password-is-not-written-once-the-providers-proof-has-run-out", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+	const first = await firstPasswordWrite(world);
+	// Already past the deadline on the way in.
+	await assert.rejects(first.write(providerPasswordFence({ ...first.proof, deadline: Date.now() - 1 })), refusal("expired"));
+	await first.assertNothingWritten("past the deadline");
+
+	// The proof runs out during a slow lookup inside the write: the last read is slow, the deadline passes, nothing is written.
+	const slow = providerPasswordFence({ ...first.proof, deadline: Date.now() + 300 });
+	const slowed = { ...slow, check: (tx: Parameters<typeof slow.check>[0]) => slow.check({
+		...tx,
+		query: async (sql: string, params?: readonly unknown[]) => {
+			const rows = await tx.query(sql, params);
+			if (/FROM people_oidc_identities WHERE issuer = \? AND oidc_subject = \? AND person_id/u.test(sql)) await new Promise((resolve) => setTimeout(resolve, 600));
+			return rows;
+		},
+	} as typeof tx) };
+	await assert.rejects(first.write(slowed), refusal("expired"));
+	await first.assertNothingWritten("the proof ran out mid-write");
+
+	// The sign-in session's own end counts the same, and the same write goes through inside the proof.
+	await sqlOn("UPDATE owner_sessions SET expires_at = ? WHERE id_hash = ?", [Math.floor(Date.now() / 1000) - 1, first.proof.sessionHash]);
+	await assert.rejects(first.write(), refusal("person_unavailable"));
+	await sqlOn("UPDATE owner_sessions SET expires_at = ? WHERE id_hash = ?", [Math.floor(Date.now() / 1000) + 3600, first.proof.sessionHash]);
+	assert.equal(await first.write(), true);
+	const after = await readPerson(world, "Maya");
+	assert.equal(after.hasVerifier, true);
+	assert.equal(after.signInName, "maya");
+	assert.equal(await sessionIsLive(first.otherDevice), false);
+	assert.equal(await sessionIsLive(first.maya), true);
+})));
+
+peopleTest("a-first-password-is-not-written-when-the-provider-changed-after-the-check", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+	const first = await firstPasswordWrite(world);
+	// The administrator changes the provider's settings (a new revision) after the route looked.
+	await sqlOn("UPDATE people_oidc_config SET revision = ? WHERE slot = 'active'", ["a-newer-revision"]);
+	await assert.rejects(first.write(), refusal("stale"));
+	await first.assertNothingWritten("the provider's settings changed");
+	await sqlOn("UPDATE people_oidc_config SET revision = ? WHERE slot = 'active'", [first.proof.revision]);
+
+	// The provider is turned off.
+	await sqlOn("UPDATE people_oidc_config SET slot = 'draft' WHERE slot = 'active'", []);
+	await assert.rejects(first.write(), refusal("stale"));
+	await first.assertNothingWritten("the provider was turned off");
+	await sqlOn("UPDATE people_oidc_config SET slot = 'active' WHERE slot = 'draft'", []);
+
+	// The provider account is no longer hers.
+	await sqlOn("UPDATE people_oidc_identities SET oidc_subject = ? WHERE oidc_subject = ?", ["household-maya-moved", "household-maya"]);
+	await assert.rejects(first.write(), refusal("not_linked"));
+	await first.assertNothingWritten("the provider account was unlinked");
+})));
+
+peopleTest("a-first-password-is-not-written-when-the-session-or-person-ended-after-the-check", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+	const first = await firstPasswordWrite(world);
+	// She is paused after the route looked.
+	await sqlOn("UPDATE people SET paused_at = ? WHERE subject_id = ?", [Math.floor(Date.now() / 1000), first.person.subjectId]);
+	await assert.rejects(first.write(), refusal("person_unavailable"));
+	await first.assertNothingWritten("she was paused");
+	await sqlOn("UPDATE people SET paused_at = NULL WHERE subject_id = ?", [first.person.subjectId]);
+
+	// The session that asked is signed out after the route looked.
+	await getOwnerSessionStore().revokeSession(first.proof.sessionHash, Math.floor(Date.now() / 1000));
+	await assert.rejects(first.write(), refusal("person_unavailable"));
+	await first.assertNothingWritten("the session was signed out");
+})));
+
+peopleTest("adding-a-password-writes-nothing-when-the-session-is-signed-out-before-the-provider-returns", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+	const maya = await joinThroughProvider(world, "Maya", "maya");
+	const attempt = await world.authorize(await addPassword(world, maya), "maya");
+	// She signs out here (or an administrator signs her out) while she is at the provider.
+	await getOwnerSessionStore().revokeSession(sessionHash(maya), Math.floor(Date.now() / 1000));
+	const refused = await world.get(attempt.callback, `${maya}; ${attempt.browser}`);
+	assert.equal(refused.status, 400, await refused.clone().text());
+	assert.deepEqual(await refused.json(), { error: { code: "invalid_provider_attempt" } });
+	const person = await readPerson(world, "Maya");
+	assert.equal(person.hasVerifier, false);
+	assert.equal(person.signInName, null);
 })));
 
 peopleTest("adding-a-password-is-refused-when-the-providers-sign-in-is-not-fresh", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
