@@ -55,6 +55,7 @@ const READ_QUERY_KEYS = {
   connectors: new Set(SOURCE_QUERY_KEYS),
   fieldWindow: new Set([
     ...SOURCE_QUERY_KEYS,
+    "instance_id",
     "field",
     "offset_chars",
     "limit_chars",
@@ -62,12 +63,17 @@ const READ_QUERY_KEYS = {
     "before_chars",
     "after_chars",
   ]),
-  record: new Set([...SOURCE_QUERY_KEYS, "fields", "expand", "expand_limit"]),
+  record: new Set([...SOURCE_QUERY_KEYS, "instance_id", "fields", "expand", "expand_limit"]),
   records: new Set(RECORD_QUERY_KEYS),
   schema: new Set([...SOURCE_QUERY_KEYS, "view", "detail", "stream"]),
   stream: new Set(SOURCE_QUERY_KEYS),
   streams: new Set(SOURCE_QUERY_KEYS),
 };
+
+/** The query keys the read contract defines for one endpoint. */
+export function readQueryKeyVocabulary(endpoint: keyof typeof READ_QUERY_KEYS): ReadonlySet<string> {
+  return READ_QUERY_KEYS[endpoint];
+}
 
 export function validateReadQueryKeys(
   endpoint: keyof typeof READ_QUERY_KEYS,
