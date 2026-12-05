@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { basename, join, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import test from "node:test";
+import test, { after } from "node:test";
 import {
   type MoveFiles,
   REACHABILITY_HOME_ENV,
@@ -292,8 +292,12 @@ test("two app starts moving at once end with one identity, and the old folder go
 
 // A real start of the app (a child process), and a way to stop it while it holds the lock.
 type Start = { done: Promise<{ code: number | null; out: string; err: string }>; copying: Promise<void>; kill: () => void };
+const everyStart = new Set<{ kill: () => void }>();
+// Whatever a failed test leaves running would hold the test process open, so stop it all at the end.
+after(() => { for (const start of everyStart) start.kill(); });
 function startMove(dataDir: string, userHome: string, env: Record<string, string> = {}): Start {
   const proc = spawn(process.execPath, [child, dataDir, userHome], { env: { ...process.env, ...env } });
+  everyStart.add({ kill: () => { proc.kill("SIGKILL"); } });
   let out = "";
   let err = "";
   let copyingSeen: () => void;
@@ -348,11 +352,16 @@ test("a start that cannot get the lock in time fails with an error and changes n
   const { dataDir, ...where } = await scratch(t);
   const target = await remoteHome(dataDir, where);
   const holder = startMove(dataDir, where.userHome, { COPY_PAUSE_MS: "600000" });
-  t.after(async () => { holder.kill(); await holder.done; });
-  await holder.copying;
-  await assert.rejects(settleWithConflict(dataDir, { ...where, lockWaitMs: 150 }), /Another DataConnect process is moving/);
-  assert.deepEqual(await tree(where.legacy), identity);
-  assert.equal(await exists(target), false);
+  try {
+    await holder.copying;
+    await assert.rejects(settleWithConflict(dataDir, { ...where, lockWaitMs: 150 }), /Another DataConnect process is moving/);
+    assert.deepEqual(await tree(where.legacy), identity);
+    assert.equal(await exists(target), false);
+  } finally {
+    // Windows cannot remove a folder a running process holds open, so the holder must be gone before cleanup.
+    holder.kill();
+    await holder.done;
+  }
 });
 
 // Many starts at once, some killed at random moments while they hold or wait for the lock. Whatever

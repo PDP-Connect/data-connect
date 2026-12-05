@@ -14,7 +14,7 @@
 //
 // This file imports only Node built-ins, so a test can run it alone on any runner.
 import { createHash, randomBytes } from "node:crypto";
-import { cp, lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, readdir, readFile, realpath, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { basename, dirname, isAbsolute, join } from "node:path";
@@ -243,8 +243,14 @@ async function moveLocked(legacy: string, target: string, files: MoveFiles): Pro
   // is fine, and refuses one with files in it, which is an error; this check turns the second case
   // into the same kept-original conflict as a folder found at the start.
   const stillFree = async () => !(await occupied(target));
+  // Windows will not rename onto an existing folder, even an empty one, so clear an empty one first.
+  // `rmdir` refuses a folder with anything in it, so this can never remove files.
+  const clearEmpty = () => rmdir(target).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+  });
   try {
     if (!(await stillFree())) return reconcile(legacy, target, files);
+    await clearEmpty();
     await files.rename(legacy, target);
     return { home: target };
   } catch (error) {
@@ -261,6 +267,7 @@ async function moveLocked(legacy: string, target: string, files: MoveFiles): Pro
       await rm(stage, { recursive: true, force: true });
       return reconcile(legacy, target, files);
     }
+    await clearEmpty();
     await files.rename(stage, target);
   } catch (error) {
     await rm(stage, { recursive: true, force: true }).catch(() => undefined);
