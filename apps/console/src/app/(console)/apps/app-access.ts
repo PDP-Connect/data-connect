@@ -133,11 +133,21 @@ export function appSourceNames(app: Pick<AppAccess, "sourceAccess" | "state">): 
 }
 
 /** Current app access with successful local removals applied before refresh. */
-export function deriveAppReadingView(app: Pick<AppAccess, "state" | "sourceAccess">, removed: readonly string[]) {
+export function deriveAppReadingView(app: Pick<AppAccess, "connections" | "state" | "sourceAccess">, removed: readonly string[]) {
   const removals = new Set(removed);
   const waiting = app.state === "waiting";
+  // A source that only a removed connection provided is no longer read: what the app can read is what the connections
+  // that remain provide.
+  const removedConnection = (connection: AppConnection) => removals.has(`connection:${connection.clientId}`);
+  const providedByRemaining = app.connections?.some(removedConnection)
+    ? new Set(app.connections.filter((connection) => connection.inForce && !removedConnection(connection)).flatMap((connection) => connection.sources))
+    : null;
+  const stillProvided = (row: AppAccess["sourceAccess"][number]) =>
+    !providedByRemaining ||
+    providedByRemaining.has(row.name ?? "") ||
+    (row.accountNames ?? []).some((name) => providedByRemaining.has(name));
   const currentRows = app.state === "reading" && !removals.has("all")
-    ? app.sourceAccess.filter(row => row.in_force && !removals.has(JSON.stringify(row.source)))
+    ? app.sourceAccess.filter(row => row.in_force && !removals.has(JSON.stringify(row.source)) && stillProvided(row))
     : [];
   const reading = currentRows.length > 0;
   const stopped = !waiting && !reading;
@@ -235,7 +245,11 @@ function appRowKey(
   return JSON.stringify(["registration", registration.client_id]);
 }
 
-/** The key two names are compared by: case-folded, spaces collapsed, zero-width and format characters removed. */
+/**
+ * The key two names are compared by: a normalised-spelling check (NFKC, case-folded, spaces collapsed, zero-width and
+ * format characters removed). It does not catch lookalikes written in other scripts (a Cyrillic "а" for a Latin "a"),
+ * so it is not a defence against them.
+ */
 function nameKey(name: string): string {
   return name
     .normalize("NFKC")
@@ -448,20 +462,17 @@ export function groupGrantAccessByApp(
       (app.sourceAccess.some((row) => row.expires_at && Date.parse(row.expires_at) <= now) ? "expired" : "removed");
   }
   const verifiedApps = [...groups.values()].filter((other) => other.verified);
-  // Only a verified app that is reading now vouches for its address: one that was removed no longer does.
-  const verifiedReading = verifiedApps.filter((other) => other.state === "reading");
   for (const [key, app] of groups) {
     const appName = nameKey(app.name);
     app.showPlace = [...groups.values()].some((other) => other !== app && nameKey(other.name) === appName);
     // Only an app nobody confirmed can pass for a verified one by the name it gave. It does when it returns somewhere
     // other than the verified app's address; returning to that address is not a reason to doubt it.
     const sameName = verifiedApps.filter((other) => nameKey(other.name) === appName);
-    app.returnsToVerifiedOrigin = !app.verified && verifiedReading.some((other) => other.verifiedHost === app.place);
-    app.sharesName =
-      !app.verified &&
-      named.has(key) &&
-      sameName.length > 0 &&
-      !sameName.some((other) => other.state === "reading" && other.verifiedHost === app.place);
+    // One predicate for both: a verified app of this name that is reading now and sits at this address. Another
+    // verified app at the same address, or a stopped one of this name, vouches for nothing.
+    const vouchedFor = sameName.some((other) => other.state === "reading" && other.verifiedHost === app.place);
+    app.returnsToVerifiedOrigin = !app.verified && vouchedFor;
+    app.sharesName = !app.verified && named.has(key) && sameName.length > 0 && !vouchedFor;
   }
   const waiting = pending.map((request): AppAccess => {
     const known = [...groups.values()].find((app) => app.clientIds.includes(request.client_id || ""));

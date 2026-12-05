@@ -635,3 +635,47 @@ test("a name is the same name whatever its case, spacing or invisible characters
   assert.equal(find(apps, "cli_a")?.showPlace, true);
   assert.equal(find(apps, "cli_b")?.showPlace, true);
 });
+
+test("a lookalike is vouched for only by a verified app of its own name that is reading now, not by any verified app at that address", () => {
+  // "Claude" was verified at claude.ai and has stopped; another verified app, "Claude Code", reads at the same address.
+  const stoppedClaude = claudeDocument("mcp-oauth-client-metadata", "Claude", { sources: stoppedSource("claude-grant") });
+  const readingOther = claudeDocument("claude-code-client-metadata", "Claude Code");
+  const lookalike = ofOneApp("cli_lookalike", { client_name: "Claude", return_host: "claude.ai" });
+  const app = groupGrantAccessByApp([stoppedClaude, readingOther, lookalike]).find((one) => one.clientIds.includes("cli_lookalike"));
+  assert.ok(app);
+  // It does not skip the unconfirmed prompt, and it is warned about for taking a verified app's name.
+  assert.equal(app.returnsToVerifiedOrigin, false);
+  assert.equal(app.sharesName, true);
+  // Control: when the verified app of that name is reading, the same registration is vouched for.
+  const readingClaude = claudeDocument("mcp-oauth-client-metadata", "Claude");
+  const vouched = groupGrantAccessByApp([readingClaude, readingOther, lookalike]).find((one) => one.clientIds.includes("cli_lookalike"));
+  assert.equal(vouched?.returnsToVerifiedOrigin, true);
+  assert.equal(vouched?.sharesName, false);
+});
+
+test("removing one connection of an app drops the sources only that connection provided", () => {
+  const mail = registration("cli_mail", { client_name: "Notes", return_host: "notes.example", domain_control_verified: false });
+  const base = mail.sources[0]!;
+  const drive = registration("cli_drive", {
+    client_name: "Notes",
+    return_host: "notes.example",
+    domain_control_verified: false,
+    sources: [{ ...base, source: { ...base.source, id: "drive", connector_id: "drive", connection_id: "files" }, grant_ids: ["cli_drive"], active_grant_ids: ["cli_drive"] }],
+  });
+  const [app] = groupGrantAccessByApp([mail, drive]);
+  assert.ok(app);
+  assert.equal(app.connections?.length, 2);
+  assert.equal(deriveAppReadingView(app, []).currentRows.length, 2);
+  // The drive connection is removed in this browser, before the page refreshes: only the mail source is still read.
+  const afterDrive = deriveAppReadingView(app, ["connection:cli_drive"]);
+  assert.deepEqual(afterDrive.currentRows.map((row) => row.source.connection_id), ["mail"]);
+  assert.equal(afterDrive.reading, true);
+  // Removing both leaves nothing it can read.
+  const afterBoth = deriveAppReadingView(app, ["connection:cli_drive", "connection:cli_mail"]);
+  assert.deepEqual(afterBoth.currentRows, []);
+  assert.equal(afterBoth.reading, false);
+  // A source two connections both provide stays while one of them remains.
+  const twin = registration("cli_twin", { client_name: "Notes", return_host: "notes.example", domain_control_verified: false });
+  const [shared] = groupGrantAccessByApp([mail, twin]);
+  assert.deepEqual(deriveAppReadingView(shared!, ["connection:cli_twin"]).currentRows.map((row) => row.source.connection_id), ["mail"]);
+});
