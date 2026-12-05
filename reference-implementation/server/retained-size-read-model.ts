@@ -13,7 +13,7 @@
  */
 
 import type { PoolClient, QueryResultRow } from "pg";
-import { boundedPostgresStatement, endedByDeadline, timeoutOriginOf } from "./bounded-pg-statement.ts";
+import { boundedPostgresStatement, cancelOnNewConnection, endedByDeadline, timeoutOriginOf } from "./bounded-pg-statement.ts";
 import { getDb } from "./db.ts";
 import { getPostgresPool, isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "./postgres-storage.ts";
 import {
@@ -2188,7 +2188,8 @@ const REFRESH_PHASE_GRACE_MS = 5000;
  *
  * The run's time is a limit checked between statements, not a total deadline. SQLite statements are synchronous and
  * cannot be cancelled, so `withinMs` does nothing there: a statement that is already running finishes, and the run
- * stops before the next one. On PostgreSQL `withinMs` arms the server's statement timeout, but each phase around the
+ * stops before the next one. On PostgreSQL `withinMs` is a deadline the statement helper owns: it cancels the statement then,
+ * after recording that it did, while the server's own statement timeout stays at the configured limit. Each phase around the
  * statement (getting a connection, BEGIN, COMMIT, and the server answering a cancel) may take up to
  * `REFRESH_PHASE_GRACE_MS` more, so a run can end that much past its time. It is not made tighter because a real
  * total deadline would need the shared helper's phase limits changed, which #1134 owns; the overrun is bounded
@@ -2209,11 +2210,14 @@ function refreshSql(options: ReconcileOptions): RefreshSql {
   // has its own client-side bound a little above it, so no phase can leave the run, and the person's job, hanging.
   const timed = (sql: string, params: readonly unknown[], withinMs: number | undefined) => {
     const timeoutMs = Math.max(1, Math.trunc(Math.min(configuredMs, withinMs ?? Number.POSITIVE_INFINITY)));
-    return boundedPostgresStatement(getPostgresPool(), forPostgres(sql), params, {
-      // Which bound armed the statement is kept with its timeout error: only the run's own deadline is a clean stop.
-      limitedBy: withinMs !== undefined && withinMs < configuredMs ? "deadline" : "configured",
+    const pool = getPostgresPool();
+    return boundedPostgresStatement(pool, forPostgres(sql), params, {
+      // The run's own deadline, when it is sooner than the configured limit: the helper cancels the statement then,
+      // and only a statement it cancelled that way is a clean stop. The server's timeout stays at the configured
+      // limit, a backstop whose firing is a failure.
+      ...(withinMs !== undefined && withinMs < configuredMs ? { deadline: { afterMs: timeoutMs, cancel: cancelOnNewConnection(pool) } } : {}),
       phaseTimeoutMs: timeoutMs + REFRESH_PHASE_GRACE_MS,
-      statementTimeoutMs: timeoutMs,
+      statementTimeoutMs: configuredMs,
     });
   };
   return {
@@ -2224,14 +2228,13 @@ function refreshSql(options: ReconcileOptions): RefreshSql {
 }
 
 /**
- * A seeding statement the run's own deadline ended: a quiet stop. It is one only when the server says the statement
- * timeout did it and the timeout armed was the run's deadline (`endedByDeadline`); PostgreSQL gives an administrator's
- * `pg_cancel_backend` the same SQLSTATE (57014), and that is a failure the caller sees. The server's own message and
- * the bound that was armed are kept so the stop can be read back from the result.
+ * A seeding statement the run's own deadline ended: a quiet stop. It is one only when the statement helper recorded
+ * that it cancelled that statement for the run's deadline, before it sent the cancel (`endedByDeadline`). PostgreSQL
+ * gives an administrator's `pg_cancel_backend` and the configured statement timeout the same SQLSTATE (57014), and
+ * those are failures the caller sees. The server's message is kept so the stop can be read back from the result.
  */
 export interface SeedStop {
-  /** Which bound the statement was armed with: the run's deadline, or the configured limit. */
-  armedBy: "deadline" | "configured";
+  /** The run's deadline the statement was given, in ms from the start of the statement call. */
   boundMs: number;
   /** The server's message, as the driver gave it ("canceling statement due to statement timeout", "... due to user request"). */
   message: string;
@@ -2350,19 +2353,45 @@ function isStatementCancel(error: unknown): boolean {
   return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "57014";
 }
 
-/** The people whose turn it is to seed, the next time a one-unit run finds both seeding and measuring waiting. */
-const seedingTurn = new Set<string>();
+/**
+ * The people whose turn it is to seed, the next time a one-unit run finds both seeding and measuring waiting. Bounded
+ * like `SeedDeferrals`: past `capPeople` the person who was added longest ago goes, which only gives that person's
+ * next run the measuring turn first, so a person who left does not stay in memory.
+ */
+export class SeedingTurns {
+  private readonly people = new Set<string>();
+
+  private readonly capPeople: number;
+
+  constructor(capPeople = 1000) {
+    this.capPeople = capPeople;
+  }
+
+  /** True when it was the person's turn to seed (the turn is spent); otherwise the turn passes to seeding next time. */
+  takeTurn(personId: string): boolean {
+    if (this.people.delete(personId)) {
+      return true;
+    }
+    this.people.add(personId);
+    while (this.people.size > this.capPeople) {
+      this.people.delete(this.people.values().next().value as string);
+    }
+    return false;
+  }
+
+  size(): number {
+    return this.people.size;
+  }
+}
+
+const seedingTurns = new SeedingTurns();
 
 function unitsKeptForMeasuring(scope: PersonScope, budget: WorkBudget): number {
   if (budget.unitsLeft() > 1) {
     return 1;
   }
   const { personId } = requirePersonScope(scope);
-  if (seedingTurn.delete(personId)) {
-    return 0;
-  }
-  seedingTurn.add(personId);
-  return 1;
+  return seedingTurns.takeTurn(personId) ? 0 : 1;
 }
 
 async function hasDirtyStream(scope: PersonScope, db: RefreshSql): Promise<boolean> {
@@ -2710,7 +2739,6 @@ interface SeedOutcome {
 function stopOf(error: unknown): SeedStop {
   const origin = timeoutOriginOf(error);
   return {
-    armedBy: origin?.limitedBy ?? "deadline",
     boundMs: origin?.boundMs ?? 0,
     message: error instanceof Error ? error.message : String(error),
     phase: origin?.phase ?? "statement",

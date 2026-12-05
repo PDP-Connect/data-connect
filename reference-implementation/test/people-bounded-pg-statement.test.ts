@@ -11,9 +11,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { type BoundedPool, boundedPostgresStatement, endedByDeadline } from "../server/bounded-pg-statement.ts";
+import { type BoundedPool, boundedPostgresStatement, endedByDeadline, timeoutOriginOf } from "../server/bounded-pg-statement.ts";
 
-type Step = "begin" | "set" | "statement" | "commit" | "rollback";
+type Step = "begin" | "set" | "pid" | "statement" | "commit" | "rollback";
 
 /** A pool whose connection hangs at `hangAt`, and that records what was done to it. */
 function fakePool(options: {
@@ -22,9 +22,12 @@ function fakePool(options: {
   lateAcquire?: boolean;
   cancelStatementAfterMs?: number;
   cancelMessage?: string;
+  /** The statement runs this long, then finishes by itself, unless it is aborted first. */
+  statementRunsMs?: number;
 }) {
   const events: string[] = [];
   const pending: (() => void)[] = [];
+  let abortStatement: (error: Error) => void = () => undefined;
   const client = {
     async query(config: string | { text: string }) {
       const text = typeof config === "string" ? config : config.text;
@@ -36,8 +39,23 @@ function fakePool(options: {
             ? "commit"
             : /^ROLLBACK/u.test(text)
               ? "rollback"
-              : "statement";
+              : /^SELECT pg_backend_pid/u.test(text)
+                ? "pid"
+                : "statement";
       events.push(step);
+      if (step === "pid") {
+        return { rowCount: 1, rows: [{ pid: 4242 }] };
+      }
+      if (step === "statement" && options.statementRunsMs !== undefined) {
+        // A statement that runs for a while and can be ended from outside, as a cancel does.
+        await new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(resolve, options.statementRunsMs);
+          abortStatement = (error) => {
+            clearTimeout(timer);
+            reject(error);
+          };
+        });
+      }
       if (options.hangAt === step) {
         await new Promise<void>((resolve) => pending.push(resolve));
       }
@@ -66,8 +84,16 @@ function fakePool(options: {
       });
     },
   };
-  return { events, finishHungWork: () => pending.splice(0).forEach((resolve) => resolve()), pool };
+  return {
+    abort: (message: string) => abortStatement(Object.assign(new Error(message), { code: "57014" })),
+    events,
+    finishHungWork: () => pending.splice(0).forEach((resolve) => resolve()),
+    pool,
+  };
 }
+
+/** Long enough that a timer wrongly left armed at a 150 or 200 ms deadline would have fired. */
+const PAST_DEADLINE_MS = 250;
 
 const BOUNDS = { phaseTimeoutMs: 40, statementTimeoutMs: 1000 };
 
@@ -127,42 +153,132 @@ test("a rollback that fails destroys the connection and keeps the original error
   assert.ok(events.includes("release:destroyed"));
 });
 
-test("only a cancellation that the run's own deadline armed, and that ran to it, is a deadline stop", async () => {
-  const outcome = async (limitedBy: "deadline" | "configured" | undefined, cancelAfterMs: number, phaseTimeoutMs = 2000) => {
-    const { pool } = fakePool({ cancelStatementAfterMs: cancelAfterMs });
-    return await boundedPostgresStatement(pool, "SELECT 1", [], {
-      phaseTimeoutMs,
-      statementTimeoutMs: 100,
-      ...(limitedBy === undefined ? {} : { limitedBy }),
-    }).then(
-      () => assert.fail("the statement was cancelled"),
-      (error: unknown) => endedByDeadline(error)
-    );
-  };
-  assert.equal(await outcome("deadline", 110), true, "the deadline armed it and it ran to the deadline");
-  assert.equal(await outcome("configured", 110), false, "a configured limit that lands at the same moment is a failure, not a stop");
-  assert.equal(await outcome(undefined, 110), false, "a caller that does not say what set the limit gets no stop");
-  assert.equal(await outcome("deadline", 5), false, "another cancellation with the same SQLSTATE, long before the deadline, is not the deadline");
+/** What a run's own deadline does to a statement, against a fake pool; `cancel` is what the helper calls at the deadline. */
+async function withDeadline(options: {
+  afterMs: number;
+  cancel: (abort: (message: string) => void) => Promise<boolean>;
+  externalAfterMs?: number;
+  externalMessage?: string;
+  runsMs: number;
+}) {
+  const fake = fakePool({ statementRunsMs: options.runsMs });
+  const cancels: number[] = [];
+  const started = performance.now();
+  const outcome = boundedPostgresStatement(fake.pool, "SELECT 1", [], {
+    deadline: {
+      afterMs: options.afterMs,
+      cancel: async () => {
+        cancels.push(performance.now() - started);
+        const sent = await options.cancel(fake.abort);
+        fake.events.push("cancel:done");
+        return sent;
+      },
+    },
+    phaseTimeoutMs: 2000,
+    statementTimeoutMs: 1000,
+  }).then(
+    (result) => ({ error: undefined, result }),
+    (error: unknown) => ({ error, result: undefined })
+  );
+  if (options.externalAfterMs !== undefined) {
+    const externalAfterMs = options.externalAfterMs;
+    await new Promise((resolve) => setTimeout(resolve, externalAfterMs));
+    fake.abort(options.externalMessage ?? "canceling statement due to user request");
+  }
+  return { ...(await outcome), cancels, events: fake.events };
+}
+
+test("a statement the helper cancelled for the run's deadline is a deadline stop, whatever language the server speaks", async () => {
+  for (const message of ["canceling statement due to user request", "Abbruch der Anweisung wegen Zeitüberschreitung", "ステートメントをキャンセルしています"]) {
+    const { cancels, error } = await withDeadline({
+      afterMs: 30,
+      cancel: async (abort) => {
+        abort(message);
+        return true;
+      },
+      runsMs: 5000,
+    });
+    assert.equal(cancels.length, 1, "the helper sent one cancel");
+    assert.equal(endedByDeadline(error), true, message);
+  }
 });
 
-test("a cancel the server words as a user request is never a deadline stop, however late it lands", async () => {
-  const outcome = async (cancelMessage: string, cancelAfterMs: number) => {
-    const { pool } = fakePool({ cancelMessage, cancelStatementAfterMs: cancelAfterMs });
-    return await boundedPostgresStatement(pool, "SELECT 1", [], { limitedBy: "deadline", phaseTimeoutMs: 2000, statementTimeoutMs: 100 }).then(
-      () => assert.fail("the statement was cancelled"),
-      (error: unknown) => endedByDeadline(error)
-    );
-  };
-  assert.equal(await outcome("canceling statement due to statement timeout", 110), true, "the server says the timeout did it");
-  assert.equal(await outcome("canceling statement due to user request", 110), false, "pg_cancel_backend at the deadline: same SQLSTATE, not ours");
-  assert.equal(await outcome("canceling statement due to user request", 95), false, "and at 95% of the bound");
-  assert.equal(await outcome("the connection was reset", 110), false, "a message that does not say it is not shown to be ours");
+test("any other 57014 is a failure: an outside cancel before the deadline, and the configured limit", async () => {
+  // An administrator's pg_cancel_backend before the deadline: the helper never cancelled, whatever the words.
+  for (const message of ["canceling statement due to statement timeout", "canceling statement due to user request"]) {
+    const { cancels, error } = await withDeadline({
+      afterMs: 200,
+      cancel: async () => true,
+      externalAfterMs: 20,
+      externalMessage: message,
+      runsMs: 5000,
+    });
+    assert.equal(endedByDeadline(error), false, message);
+    assert.equal((error as { code?: string }).code, "57014");
+    await new Promise((resolve) => setTimeout(resolve, PAST_DEADLINE_MS));
+    assert.equal(cancels.length, 0, "the timer was cleared when the statement ended: no cancel at the deadline");
+  }
+  // The server's own timeout, the configured limit, with no deadline of the run's.
+  const { pool } = fakePool({ cancelStatementAfterMs: 20 });
+  const configured = await boundedPostgresStatement(pool, "SELECT 1", [], { phaseTimeoutMs: 2000, statementTimeoutMs: 100 }).then(
+    () => assert.fail("the statement was cancelled"),
+    (error: unknown) => endedByDeadline(error)
+  );
+  assert.equal(configured, false, "the configured limit firing is a failure, even though the statement timeout's own words say so");
+});
+
+test("a cancel that found nothing running does not leave the statement marked: an outside cancel after it is a failure", async () => {
+  const { cancels, error } = await withDeadline({
+    afterMs: 20,
+    cancel: async () => false,
+    externalAfterMs: 90,
+    runsMs: 5000,
+  });
+  assert.ok(cancels.length >= 2, "the helper asked again while the statement ran");
+  assert.equal(endedByDeadline(error), false);
+});
+
+test("a statement that finishes first is never cancelled, and a cancel in flight is waited for before anything else is sent", async () => {
+  const quick = await withDeadline({ afterMs: 150, cancel: async () => true, runsMs: 10 });
+  assert.equal(quick.error, undefined);
+  await new Promise((resolve) => setTimeout(resolve, PAST_DEADLINE_MS));
+  assert.equal(quick.cancels.length, 0, "no cancel after the statement was done");
+  // The deadline arrives just before the statement finishes, and the cancel is slow to answer.
+  const slowMs = 60;
+  const racing = await withDeadline({
+    afterMs: 20,
+    cancel: async () => {
+      await new Promise((resolve) => setTimeout(resolve, slowMs));
+      return false;
+    },
+    runsMs: 30,
+  });
+  assert.equal(racing.error, undefined, "the statement finished");
+  assert.equal(racing.cancels.length, 1);
+  assert.ok(
+    racing.events.indexOf("cancel:done") !== -1 && racing.events.indexOf("cancel:done") < racing.events.indexOf("commit"),
+    `the cancel in flight was waited for before COMMIT: ${racing.events.join(",")}`
+  );
+});
+
+test("a deadline stop of one call never marks the next call's cancel", async () => {
+  const first = await withDeadline({
+    afterMs: 20,
+    cancel: async (abort) => {
+      abort("canceling statement due to user request");
+      return true;
+    },
+    runsMs: 5000,
+  });
+  assert.equal(endedByDeadline(first.error), true);
+  const second = await withDeadline({ afterMs: 500, cancel: async () => true, externalAfterMs: 20, runsMs: 5000 });
+  assert.equal(endedByDeadline(second.error), false, "an outside cancel of the next call is a failure");
 });
 
 test("a phase limit is never a deadline stop, whichever bound set the statement's limit", async () => {
   for (const hangAt of ["acquire", "begin", "statement", "commit"] as const) {
     const { finishHungWork, pool } = fakePool({ hangAt });
-    const error = await boundedPostgresStatement(pool, "SELECT 1", [], { limitedBy: "deadline", phaseTimeoutMs: 30, statementTimeoutMs: 20 }).then(
+    const error = await boundedPostgresStatement(pool, "SELECT 1", [], { deadline: { afterMs: 20, cancel: async () => true }, phaseTimeoutMs: 30, statementTimeoutMs: 20 }).then(
       () => assert.fail("a phase hung"),
       (caught: unknown) => caught
     );
@@ -173,7 +289,7 @@ test("a phase limit is never a deadline stop, whichever bound set the statement'
   assert.equal(endedByDeadline(undefined), false);
 });
 
-test("the time a statement ran is measured on a monotonic clock, so a clock step cannot make an early cancel look like the deadline", async () => {
+test("the time a statement ran is measured on a monotonic clock, so a clock step cannot change what is reported", async () => {
   const realNow = Date.now;
   let wall = realNow();
   // A wall clock that jumps forward a second every time it is read, as when it is stepped by a time sync.
@@ -183,11 +299,11 @@ test("the time a statement ran is measured on a monotonic clock, so a clock step
   };
   try {
     const { pool } = fakePool({ cancelStatementAfterMs: 5 });
-    const early = await boundedPostgresStatement(pool, "SELECT 1", [], { limitedBy: "deadline", phaseTimeoutMs: 2000, statementTimeoutMs: 100 }).then(
+    const error = await boundedPostgresStatement(pool, "SELECT 1", [], { phaseTimeoutMs: 2000, statementTimeoutMs: 100 }).then(
       () => assert.fail("the statement was cancelled"),
-      (error: unknown) => endedByDeadline(error)
+      (caught: unknown) => caught
     );
-    assert.equal(early, false, "5 ms into a 100 ms bound is not the deadline, whatever the wall clock says");
+    assert.ok((timeoutOriginOf(error)?.ranMs ?? 9999) < 500, "the statement ran milliseconds, whatever the wall clock says");
   } finally {
     Date.now = realNow;
   }

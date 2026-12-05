@@ -22,6 +22,7 @@ import {
   listPersonalRetainedSizeStreams,
   reconcilePersonalRetainedSize,
   SeedDeferrals,
+  SeedingTurns,
   type WorkBudget,
   workBudget,
 } from "../server/retained-size-read-model.ts";
@@ -756,13 +757,13 @@ eachBackend("a seeding statement is given the time the run has left, and a run t
  * Makes the write of one stream's row hang, as a stuck write does, and no other stream's: a trigger that sleeps
  * until the statement is cancelled. Dropping the trigger lets the write through.
  */
-async function hangWritesOfStream(stream: string, cancelledAtFraction?: number): Promise<{ release(): Promise<void> }> {
-  // With `cancelledAtFraction` the write cancels itself, as an administrator's pg_cancel_backend would, that fraction
-  // of the way to its statement timeout: late enough to look like the deadline, and not the deadline.
+async function hangWritesOfStream(stream: string, cancelledAfterMs?: number): Promise<{ release(): Promise<void> }> {
+  // With `cancelledAfterMs` the write cancels itself that long after it starts, as an administrator's
+  // pg_cancel_backend would: the same SQLSTATE as a timeout, from outside the run.
   const cancelEarly =
-    cancelledAtFraction === undefined
+    cancelledAfterMs === undefined
       ? ""
-      : `PERFORM pg_sleep(${cancelledAtFraction} * extract(epoch FROM current_setting('statement_timeout')::interval)); PERFORM pg_cancel_backend(pg_backend_pid());`;
+      : `PERFORM pg_sleep(${cancelledAfterMs / 1000}); PERFORM pg_cancel_backend(pg_backend_pid());`;
   await exec(
     `CREATE FUNCTION hang_stream_write() RETURNS trigger LANGUAGE plpgsql AS $$
      BEGIN IF NEW.stream = '${stream}' THEN ${cancelEarly} PERFORM pg_sleep(60); END IF; RETURN NEW; END $$`
@@ -838,31 +839,30 @@ eachBackend("a stream whose write the run's time cancels is put behind the other
   }
 });
 
-eachBackend("only a stop the server says the run's own timeout caused is quiet; an administrator's cancel at the same moment fails the run", async () => {
+eachBackend("only a stop the helper made for the run's deadline is quiet; an outside cancel fails the run, whatever its words", async () => {
   if (!isPostgresStorageBackend()) {
     return; // SQLite cannot cancel a statement.
   }
   const scope = ownerScope(OWNER);
   await coldWithThreeStreams("cin_reason");
-  const run = async (cancelledAtFraction?: number) => {
-    const hung = await hangWritesOfStream("stream_b", cancelledAtFraction);
+  const run = async (cancelledAfterMs?: number) => {
+    const hung = await hangWritesOfStream("stream_b", cancelledAfterMs);
     try {
       return await reconcilePersonalRetainedSize(scope, { budget: workBudget({ milliseconds: 1500, units: 10 }) });
     } finally {
       await hung.release();
     }
   };
-  // The same stuck write, twice. The first ends when the run's deadline cancels it: a quiet stop, with the server's
-  // message in the result. The second is cancelled, as pg_cancel_backend would, at 95% of the bound it had: the same
-  // SQLSTATE (57014) at about the same time, but the server says "user request", so the run fails with it.
-  const byTimeout = await run();
-  assert.ok(byTimeout.residual, "the stop leaves the connection cold");
-  assert.equal(byTimeout.stops?.length, 1);
-  assert.equal(byTimeout.stops?.[0]?.armedBy, "deadline");
-  assert.equal(byTimeout.stops?.[0]?.phase, "statement");
-  assert.ok((byTimeout.stops?.[0]?.boundMs ?? 0) > 0);
-  assert.match(byTimeout.stops?.[0]?.message ?? "", /due to statement timeout/u);
-  await assert.rejects(run(0.95), /due to user request/u, "an administrator's cancel is a failure the caller sees, however late it lands");
+  // The same stuck write, twice. The first runs into the run's deadline, which the helper cancels itself: a quiet
+  // stop, with the server's message kept in the result. The second is cancelled from outside (the write cancels
+  // itself with pg_cancel_backend) before the deadline: the same SQLSTATE, and the run fails with it.
+  const byDeadline = await run();
+  assert.ok(byDeadline.residual, "the stop leaves the connection cold");
+  assert.equal(byDeadline.stops?.length, 1);
+  assert.equal(byDeadline.stops?.[0]?.phase, "statement");
+  assert.ok((byDeadline.stops?.[0]?.boundMs ?? 0) > 0);
+  assert.equal(typeof byDeadline.stops?.[0]?.message, "string");
+  await assert.rejects(run(300), (error: unknown) => (error as { code?: string }).code === "57014", "an outside cancel is a failure the caller sees");
   assert.deepEqual(await seededStreamsOf("cin_reason"), ["stream_a", "stream_c"], "the streams that were not cancelled are still seeded");
 });
 
@@ -900,6 +900,22 @@ eachBackend("deferrals of people who have not deferred for longest are dropped p
   }
   const held = ["p1", "p3", "p4", ...Array.from({ length: 45 }, (_, i) => `p${i + 5}`)].filter((person) => deferrals.size(person) > 0);
   assert.equal(held.length, 3, "never more people than the cap");
+});
+
+eachBackend("the seeding turns are bounded: the person added longest ago goes first, and alternation holds for the rest", async () => {
+  const turns = new SeedingTurns(2);
+  assert.equal(turns.takeTurn("p1"), false, "the first call passes the turn to seeding");
+  assert.equal(turns.takeTurn("p1"), true, "the next is seeding's turn, which spends it");
+  assert.equal(turns.takeTurn("p1"), false);
+  assert.equal(turns.takeTurn("p2"), false);
+  assert.equal(turns.takeTurn("p3"), false);
+  assert.equal(turns.size(), 2, "never more people than the cap");
+  assert.equal(turns.takeTurn("p1"), false, "p1 was added longest ago and was dropped: its turn starts over");
+  assert.equal(turns.takeTurn("p3"), true, "p3 kept its turn");
+  for (let person = 0; person < 50; person += 1) {
+    turns.takeTurn(`q${person}`);
+  }
+  assert.ok(turns.size() <= 2);
 });
 
 eachBackend("a stream whose write is cancelled by the configured limit is an error the run reports, and the other streams are still seeded", async () => {
