@@ -1337,6 +1337,122 @@ test("a mode that cannot be put back on the earlier folder is part of what is re
   }
 });
 
+// --- The state table of the PR body: the rest of the rows ----------------------------------------------------
+
+const MARKER_FILE = ".moved-from.json";
+
+test("the marker names the earlier folder and its device, inode and creation time, taken before the copy", async (t) => {
+  const { where, target } = await moveWithLeftover(t);
+  const info = await lstat(where.legacy, { bigint: true });
+  const marker = JSON.parse(await readFile(join(target, MARKER_FILE), "utf8")) as { from?: string; id?: string };
+  assert.deepEqual(marker, { from: where.legacy, id: `${info.dev}:${info.ino}:${info.birthtimeNs}` });
+});
+
+/** The earlier folder is put aside and another folder, with a sentinel file, takes its place. */
+async function replaceEarlier(legacy: string, root: string) {
+  await rename(legacy, `${root}-aside`);
+  await mkdir(legacy);
+  await writeFile(join(legacy, "sentinel.txt"), "not this install's");
+  return `${root}-aside`;
+}
+
+test("row 11: an earlier folder replaced by another folder is not removed, is reported, and the marker is cleared (injected)", async (t) => {
+  const { dataDir, where, target, files, heal } = await moveWithLeftover(t);
+  heal(); // removal would work: it is the identity check that must stop it
+  const aside = await replaceEarlier(where.legacy, where.userHome);
+  const again = await settleWithConflict(dataDir, { ...where, files });
+  assert.equal(again.home, target);
+  assert.equal(again.leftover?.path, where.legacy);
+  assert.equal(await readFile(join(where.legacy, "sentinel.txt"), "utf8"), "not this install's", "the replacement survives");
+  assert.equal(await exists(join(target, MARKER_FILE)), false, "the marker no longer describes a folder that can be removed");
+  assert.equal(await exists(aside), true);
+  // And it is still not this install's to remove at the next start.
+  const next = await settleWithConflict(dataDir, { ...where, files });
+  assert.equal(next.leftover?.path, where.legacy);
+  assert.equal(await exists(join(where.legacy, "sentinel.txt")), true);
+});
+
+test("row 11: an earlier path that became a link is not removed or followed, and is reported", { skip: process.platform === "win32" }, async (t) => {
+  const { dataDir, where, target, files, heal } = await moveWithLeftover(t);
+  heal();
+  const elsewhere = `${where.userHome}-elsewhere`;
+  await mkdir(elsewhere);
+  await writeFile(join(elsewhere, "sentinel.txt"), "not this install's");
+  await rename(where.legacy, `${where.userHome}-aside`);
+  await symlink(elsewhere, where.legacy);
+  const again = await settleWithConflict(dataDir, { ...where, files });
+  assert.equal(again.home, target);
+  assert.equal(again.leftover?.path, where.legacy);
+  assert.equal((await lstat(where.legacy)).isSymbolicLink(), true, "the link is still there");
+  assert.equal(await readFile(join(elsewhere, "sentinel.txt"), "utf8"), "not this install's");
+});
+
+test("row 6: before the record, a marker whose earlier folder was replaced does not authorise removing it, even when its files are a subset of the new home's", async (t) => {
+  const { dataDir, where, target, files, heal } = await moveWithLeftover(t);
+  heal();
+  await rm(join(dataDir, RECORD)); // the start stopped before the record was saved
+  await rm(where.legacy, { recursive: true });
+  await mkdir(where.legacy);
+  await writeFile(join(where.legacy, "embedding-state.json"), saved["embedding-state.json"]); // identical to a file the new home holds
+  // The same inode is likely to come back after a delete and create; the creation time tells the folders apart.
+  const again = await settleWithConflict(dataDir, { ...where, files });
+  assert.deepEqual(again, { home: where.legacy, conflict: { kept: where.legacy, other: target } }, "another identity: the earlier folder stays in use");
+  assert.equal(await readFile(join(where.legacy, "embedding-state.json"), "utf8"), saved["embedding-state.json"], "the replacement is not removed");
+  assert.deepEqual(await tree(target), identity, "the new home is untouched");
+});
+
+test("row 9: a marker left with no earlier folder is cleared by the next start", async (t) => {
+  const { dataDir, where, target, files } = await moveWithLeftover(t);
+  await rm(where.legacy, { recursive: true });
+  assert.deepEqual(await settleWithConflict(dataDir, { ...where, files }), { home: target });
+  assert.equal(await exists(join(target, MARKER_FILE)), false);
+});
+
+test("row 13: the recorded home is used even when the earlier folder's path now fits", async (t) => {
+  const { dataDir, where } = await bare(t);
+  const first = await settleWithConflict(dataDir, where);
+  const legacy = join(dataDir, "reachability");
+  if (!socketHomeFit(legacy, "linux").fits) return t.skip("this scratch folder is too long to fit");
+  await mkdir(legacy);
+  await writeFile(join(legacy, "embedding-state.json"), '{"instanceId":"another"}');
+  const again = await settleWithConflict(dataDir, where);
+  assert.equal(again.home, first.home, "the record is read before the earlier folder is looked at");
+  assert.equal(again.leftover?.path, legacy);
+  assert.equal(await readFile(join(legacy, "embedding-state.json"), "utf8"), '{"instanceId":"another"}', "and it is not removed");
+});
+
+test("row 14: a record that is invalid is refused even when the earlier folder fits", async (t) => {
+  const { dataDir, where } = await bare(t);
+  const legacy = join(dataDir, "reachability");
+  if (!socketHomeFit(legacy, "linux").fits) return t.skip("this scratch folder is too long to fit");
+  await mkdir(legacy);
+  await writeFile(join(legacy, "embedding-state.json"), "{}");
+  await writeFile(join(dataDir, RECORD), "{not json");
+  await assert.rejects(settleWithConflict(dataDir, where), refused(new RegExp(RECORD)));
+  assert.equal(await readFile(join(legacy, "embedding-state.json"), "utf8"), "{}");
+});
+
+test("cleanup after a recorded move never waits for a held lock: the start returns the home and says it did not try", async (t) => {
+  const { dataDir, where, target, files } = await moveWithLeftover(t);
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  let holding!: () => void;
+  const started = new Promise<void>((resolve) => { holding = resolve; });
+  const holder = withMoveLock(target, async () => { holding(); await held; });
+  await started;
+  let done = false;
+  const settling = settleWithConflict(dataDir, { ...where, files, lockWaitMs: 30_000 }).then((result) => { done = true; return result; });
+  await reachesLockWait();
+  const returnedWhileHeld = done;
+  release();
+  await holder;
+  const result = await settling;
+  assert.equal(returnedWhileHeld, true, "the start did not wait for the lock");
+  assert.equal(result.home, target);
+  assert.equal(result.leftover?.path, where.legacy);
+  assert.deepEqual(await tree(where.legacy), identity, "nothing was removed");
+});
+
 // --- Making the home: only what this start made is its to take back ---------------------------------------
 
 /** A saved record from another start, put in place just before this start links its own. */
