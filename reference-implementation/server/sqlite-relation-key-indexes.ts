@@ -120,8 +120,11 @@ export function readSqliteRelationKeyIndexStatuses(
 function recordsCountUpTo(
 	db: SqliteIndexDatabase,
 	limit: number,
-	_scope: SystemScope,
+	scope: SystemScope,
 ): number {
+	if (scope.kind !== "system") {
+		throw new TypeError("counting every person's records needs an install-wide scope");
+	}
 	const row = db
 		.prepare("SELECT count(*) AS n FROM (SELECT 1 FROM records LIMIT ?)")
 		.get(limit) as { n: number };
