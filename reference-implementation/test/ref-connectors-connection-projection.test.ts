@@ -2690,27 +2690,48 @@ test("a failure streak dates the need only while it is the streak behind it", wi
   assert.equal(await since(), "2026-05-20T12:00:00.000Z", "scheduled failures after the last scheduled success are one streak");
 }));
 
-test("a source whose newest runs stopped because DataConnect could not save projects how many in a row, and none once a run did anything else", withTmpDb(async () => {
+test("a source whose newest run stopped because DataConnect could not save projects which automatic try it was and the limit in effect, and none once a run did anything else", withTmpDb(async () => {
   seedConnector();
   await seedInstances({ sourceKind: "account" });
   const insert = getDb().prepare("INSERT INTO run_history (connector_instance_id, connector_id, run_id, source_json, status, failure_reason, started_at, completed_at, scheduler_managed) VALUES (?, ?, ?, '{}', ?, ?, ?, ?, ?)");
-  // The run history table is what the page reads; the spine is what the scheduler counts from. Both record every run.
-  const run = async (id: string, at: string, reason: string | null) => {
+  // The run history table is what the page reads; the spine is what the scheduler reads the ordinal from. Both record every run.
+  const run = async (id: string, at: string, reason: string | null, resumeTry?: number) => {
     insert.run(WORK_INSTANCE_ID, CONNECTOR_ID, id, reason ? "failed" : "succeeded", reason, at, at, 0);
     const base = { object_id: id, object_type: "run", run_id: id, source_id: CONNECTOR_ID, source_kind: "connector" };
     await emitSpineEvent({ ...base, data: { boot_epoch: "11111111-1111-4111-8111-111111111111", connector_instance_id: WORK_INSTANCE_ID, seq: 1 }, event_type: "run.started", occurred_at: at, status: "started" });
-    await emitSpineEvent({ ...base, data: { connector_instance_id: WORK_INSTANCE_ID, ...(reason ? { reason } : {}) }, event_type: reason ? "run.failed" : "run.succeeded", occurred_at: at, status: reason ? "failed" : "succeeded" });
+    await emitSpineEvent({ ...base, data: { connector_instance_id: WORK_INSTANCE_ID, ...(reason ? { reason } : {}), ...(resumeTry ? { saving_resume_try: resumeTry } : {}) }, event_type: reason ? "run.failed" : "run.succeeded", occurred_at: at, status: reason ? "failed" : "succeeded" });
   };
-  const count = async () => (await listConnectorSummaries()).find(row => row.connection_id === WORK_INSTANCE_ID)?.saving_stops_in_a_row;
+  const summary = async () => (await listConnectorSummaries()).find(row => row.connection_id === WORK_INSTANCE_ID);
   await run("save-1", "2026-06-10T12:00:00.000Z", "ingest_storage_stalled");
-  assert.equal(await count(), 1);
-  await run("save-2", "2026-06-10T12:05:00.000Z", "ingest_retries_exhausted");
-  assert.equal(await count(), 2, "different saving reasons are one chain");
-  assert.equal((await getConnectorSummaryForRoute(WORK_INSTANCE_ID))?.saving_stops_in_a_row, 2, "the source's own page reads the same count");
+  assert.equal((await summary())?.saving_resume_tries, 0, "a stop no automatic try started");
+  assert.equal((await summary())?.saving_stalled_after_ms, 1_200_000, "the limit in effect: 20 minutes by default");
+  await run("save-2", "2026-06-10T12:05:00.000Z", "ingest_retries_exhausted", 1);
+  assert.equal((await summary())?.saving_resume_tries, 1, "different saving reasons are one chain");
+  assert.equal((await getConnectorSummaryForRoute(WORK_INSTANCE_ID))?.saving_resume_tries, 1, "the source's own page reads the same try");
   await run("save-3", "2026-06-10T12:20:00.000Z", "session_expired");
-  assert.equal(await count() ?? null, null, "a run that did anything else ends the chain");
+  assert.equal((await summary())?.saving_resume_tries ?? null, null, "a run that did anything else ends the chain");
+  assert.equal((await summary())?.saving_stalled_after_ms ?? null, null, "and the limit is sent only with a saving stop");
   await run("save-4", "2026-06-10T13:00:00.000Z", "ingest_storage_stalled");
-  assert.equal(await count(), 1, "a new stop starts a new chain");
+  assert.equal((await summary())?.saving_resume_tries, 0, "a new stop starts a new chain");
+}));
+
+test("the limit in effect follows the storage hold limit when it is shorter than the saving wait", withTmpDb(async () => {
+  seedConnector();
+  await seedInstances({ sourceKind: "account" });
+  const insert = getDb().prepare("INSERT INTO run_history (connector_instance_id, connector_id, run_id, source_json, status, failure_reason, started_at, completed_at, scheduler_managed) VALUES (?, ?, ?, '{}', ?, ?, ?, ?, ?)");
+  const at = "2026-06-10T12:00:00.000Z";
+  insert.run(WORK_INSTANCE_ID, CONNECTOR_ID, "save-1", "failed", "ingest_storage_stalled", at, at, 0);
+  const base = { object_id: "save-1", object_type: "run", run_id: "save-1", source_id: CONNECTOR_ID, source_kind: "connector" };
+  await emitSpineEvent({ ...base, data: { boot_epoch: "11111111-1111-4111-8111-111111111111", connector_instance_id: WORK_INSTANCE_ID, seq: 1 }, event_type: "run.started", occurred_at: at, status: "started" });
+  await emitSpineEvent({ ...base, data: { connector_instance_id: WORK_INSTANCE_ID, reason: "ingest_storage_stalled" }, event_type: "run.failed", occurred_at: at, status: "failed" });
+  const before = process.env.PDPP_INGEST_WRITE_HOLD_LIMIT_MS;
+  process.env.PDPP_INGEST_WRITE_HOLD_LIMIT_MS = "600000";
+  try {
+    assert.equal((await listConnectorSummaries()).find(row => row.connection_id === WORK_INSTANCE_ID)?.saving_stalled_after_ms, 600_000);
+  } finally {
+    if (before === undefined) delete process.env.PDPP_INGEST_WRITE_HOLD_LIMIT_MS;
+    else process.env.PDPP_INGEST_WRITE_HOLD_LIMIT_MS = before;
+  }
 }));
 
 test("unknown failure source work follows scheduled checks", () => {

@@ -50,22 +50,24 @@ export async function getLatestConnectorRunSummary(
   return latestRunSummary({ connectorId, connectorInstanceId, status });
 }
 
-/** How many of the newest runs one read looks at: ten chains, far more than a source fails in a row in practice. */
-const SAVING_STOP_LOOKBACK = 40;
-
-/** A source whose newest runs stopped because DataConnect could not save. */
+/** A source whose newest run stopped because DataConnect could not save. */
 export interface SavingStop {
-  /** When the newest of those runs ended (ms since the epoch). */
+  /** When that run ended (ms since the epoch). */
   readonly endedAt: number;
-  /** How many of the newest runs, on any trigger, stopped that way in a row. */
-  readonly stopsInARow: number;
+  /**
+   * The ordinal that run carries as an automatic resume (1, 2, 3), or 0 when it is not one: a run a person or the
+   * schedule started begins a new chain. The scheduler writes the ordinal on the runs it resumes (`saving_resume_try`).
+   */
+  readonly tries: number;
 }
 
 /**
- * The chain of saving stops that ends at the newest run of one connection, or null when the newest run did anything
- * else (so a sync that has run since is never resumed twice, and a run still going resumes nothing). The count comes
- * from the stored run history alone, so it survives a restart of DataConnect in the middle of the chain; the
- * scheduler and the page both read it, and both turn it into a step with `savingStopStep`.
+ * The saving stop that ends a connection's history, or null when its newest run did anything else (so a sync that has
+ * run since is never resumed twice, and a run still going resumes nothing). One read of one run: the chain is the
+ * ordinal the scheduler stamped on the resumes it started, never a count of rows, so runs a person starts cannot spend
+ * the budget, the history can be any length, and a stored busy stop from before these reasons existed is never read as
+ * part of a chain. A restart loses nothing, as the ordinal is stored. The scheduler and the page both read this and
+ * both turn `tries` into a step with `savingStopStep`.
  */
 export async function getSavingStop(
   connectorId: string | null | undefined,
@@ -76,20 +78,16 @@ export async function getSavingStop(
   }
   const { summaries } = await listSpineCorrelations("run", {
     connectorInstanceId,
-    limit: SAVING_STOP_LOOKBACK,
+    limit: 1,
     sourceId: connectorId,
     sourceKind: "connector",
   });
-  let stopsInARow = 0;
-  for (const run of summaries) {
-    if (run.status !== "failed" || !SAVING_STOP_REASONS.includes(run.failure?.reason ?? "")) {
-      break;
-    }
-    stopsInARow += 1;
-  }
   const newest = summaries[0];
-  const endedAt = newest ? Date.parse(newest.last_at) : Number.NaN;
-  return stopsInARow > 0 && Number.isFinite(endedAt) ? { endedAt, stopsInARow } : null;
+  if (!newest || newest.status !== "failed" || !SAVING_STOP_REASONS.includes(newest.failure?.reason ?? "")) {
+    return null;
+  }
+  const endedAt = Date.parse(newest.last_at);
+  return Number.isFinite(endedAt) ? { endedAt, tries: newest.failure?.saving_resume_try ?? 0 } : null;
 }
 
 /** Latest run among the given connections only; none when the list is empty. */

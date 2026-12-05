@@ -10559,6 +10559,7 @@ export function createReferenceSchedulerManager({
             ownerToken: opts.ownerToken,
             priorityClass: opts.priorityClass,
             recoveryOnly: opts.recoveryOnly === true,
+            ...(opts.savingResumeTry ? { savingResumeTry: opts.savingResumeTry } : {}),
             rsUrl: opts.rsUrl,
             triggerKind: opts.triggerKind,
           } as import("../runtime/controller.ts").RunNowOptions);

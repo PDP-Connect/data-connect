@@ -50,37 +50,40 @@ const schedule = {
 };
 
 const MIN = 60 * 1000;
-const stopped = (ago: number, stopsInARow: number) => () => ({ endedAt: NOW - ago, stopsInARow });
-const eligible = async (ago: number, stopsInARow: number) =>
-  (await governor(NOW - ago, stopped(ago, stopsInARow)).evaluateBackoffDispatch(schedule, NOW)).eligible;
+const stopped = (ago: number, tries: number) => () => ({ endedAt: NOW - ago, tries });
+const dispatch = (ago: number, tries: number) =>
+  governor(NOW - ago, stopped(ago, tries)).evaluateBackoffDispatch(schedule, NOW);
+const eligible = async (ago: number, tries: number) => (await dispatch(ago, tries)).eligible;
 
 test("a sync the person started that stopped because DataConnect could not save is resumed, though the schedule is a day away", async () => {
-  assert.equal(await eligible(2 * MIN, 1), true, "the scheduler resumes it without the person");
+  assert.equal(await eligible(2 * MIN, 0), true, "the scheduler resumes it without the person");
 });
 
-test("each automatic try waits its own pause: 30 seconds, 2 minutes, 10 minutes", async () => {
-  for (const [stops, pause] of [
-    [1, 30 * 1000],
-    [2, 2 * MIN],
-    [3, 10 * MIN],
-  ] as const) {
-    assert.equal(await eligible(pause - 1000, stops), false, `after stop ${stops} it waits ${pause} ms`);
-    assert.equal(await eligible(pause, stops), true, `after stop ${stops} it goes at ${pause} ms`);
-  }
+test("each automatic try waits its own pause, 30 seconds, 2 minutes, 10 minutes, and is stamped with its ordinal", async () => {
+  const steps = [
+    [0, 30 * 1000],
+    [1, 2 * MIN],
+    [2, 10 * MIN],
+  ] as const;
+  const early = await Promise.all(steps.map(([tries, pause]) => eligible(pause - 1000, tries)));
+  assert.deepEqual(early, [false, false, false], "each waits its own pause");
+  const due = await Promise.all(steps.map(([tries, pause]) => dispatch(pause, tries)));
+  assert.deepEqual(
+    due.map((result) => [result.eligible, result.savingResumeTry]),
+    [[true, 1], [true, 2], [true, 3]],
+    "each goes at its pause, and the run it starts carries the next ordinal"
+  );
 });
 
 test("after the last automatic try fails nothing resumes it, however long it waits", async () => {
-  for (const ago of [MIN, 10 * MIN, 60 * MIN, 6 * 60 * MIN]) {
-    assert.equal(await eligible(ago, 4), false, `the fourth stop in a row, ${ago} ms ago`);
-  }
+  const answers = await Promise.all([MIN, 10 * MIN, 60 * MIN, 6 * 60 * MIN].map((ago) => eligible(ago, 3)));
+  assert.deepEqual(answers, [false, false, false, false], "the third try failed");
 });
 
-test("a person's Sync again after a spent chain starts a fresh one: its stop is resumed again", async () => {
-  assert.equal(await eligible(MIN, 5), true);
-  assert.equal(await eligible(30 * 1000, 5), true);
-  assert.equal(await eligible(2 * MIN - 1000, 6), false);
-  assert.equal(await eligible(2 * MIN, 6), true);
-  assert.equal(await eligible(6 * 60 * MIN, 8), false, "its own last try failed too");
+test("a run the schedule starts for its own reasons is no resume: it carries no ordinal", async () => {
+  const result = await governor(NOW - 2 * DAY, stopped(MIN, 2)).evaluateBackoffDispatch(schedule, NOW);
+  assert.equal(result.eligible, true, "the schedule's own check is due");
+  assert.equal(result.savingResumeTry, undefined);
 });
 
 test("a source whose newest run did not stop that way keeps its schedule: nothing is resumed early", async () => {

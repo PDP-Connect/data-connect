@@ -263,11 +263,11 @@ export type GetForwardEvidenceDebtHandler = (
   scheduleIntervalMs: number
 ) => Promise<boolean> | boolean;
 
-/** The chain of saving stops that ends at a source's newest run (see `getSavingStop`), or null when there is none. */
+/** The saving stop that ends a source's history, with its automatic-try ordinal (see `getSavingStop`), or null when there is none. */
 export type GetSavingStopHandler = (
   connectorId: string,
   connectorInstanceId: string
-) => Promise<{ readonly endedAt: number; readonly stopsInARow: number } | null> | { readonly endedAt: number; readonly stopsInARow: number } | null;
+) => Promise<{ readonly endedAt: number; readonly tries: number } | null> | { readonly endedAt: number; readonly tries: number } | null;
 
 /**
  * Returns the epoch ms of the most recent GENUINELY-SUCCESSFUL run for this
@@ -450,6 +450,8 @@ export type RunManagedConnectorViaController = (
     ownerToken: string;
     priorityClass: "background";
     recoveryOnly?: boolean;
+    /** Which automatic try at resuming a sync that DataConnect could not save this run is; absent for any other run. */
+    savingResumeTry?: number;
     /**
      * The schedule generation the dispatch was admitted under. The adapter passes
      * it to `controller.runNow`, which refuses to start the run (`not_started`)

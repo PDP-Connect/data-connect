@@ -673,6 +673,12 @@ export interface RuntimeRunConnectorOptions {
    */
   recoveryOnly?: boolean;
   /**
+   * Set only on a run the scheduler started by itself to resume a sync that stopped because DataConnect could not
+   * save: which automatic try this run is (1, 2, 3...). It is written on the run's final event, and is how a later
+   * run of the same source knows how many tries a chain has used. A run a person or the schedule started has none.
+   */
+  savingResumeTry?: number;
+  /**
    * Mode-A streaming-target registration: AS base URL the spawned
    * connector child should POST to. Forwarded as
    * `PDPP_REFERENCE_BASE_URL`. Both `referenceBaseUrl` and
@@ -3044,6 +3050,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     // detail gaps then returns before any forward walk / list-phase fetches.
     // Threaded from the scheduler's recoveryOnly decision into the START message.
     recoveryOnly = false,
+    savingResumeTry = null,
     // Bounded ingest-retry policy plus its clock/jitter seams. See
     // runtime/ingest-retry.ts for why the runtime retries a 503 at all.
     ingestRetryPolicy = DEFAULT_INGEST_RETRY_POLICY,
@@ -3967,6 +3974,9 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     }
     if (startRecoveryOnly) {
       data.recovery_only = true;
+    }
+    if (typeof savingResumeTry === "number" && savingResumeTry > 0) {
+      data.saving_resume_try = savingResumeTry;
     }
     if (reason) {
       data.reason = reason;

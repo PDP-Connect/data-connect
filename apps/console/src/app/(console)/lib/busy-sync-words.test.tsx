@@ -207,6 +207,31 @@ test("an old failed row stays Stopped when a newer sync succeeded and a schedule
   assert.doesNotMatch(day, /try again on its own|paused/i);
 });
 
+test("a day row that stopped because DataConnect could not save names the limit in effect, and its spent tries", () => {
+  const stalled = "ingest_storage_stalled";
+  const rows: SyncEntry[] = [{
+    at: "2026-06-12T08:00:00Z",
+    started_at: "2026-06-12T08:00:00Z",
+    completed_at: "2026-06-12T08:01:00Z",
+    connection_id: "cin_busy",
+    connector_id: "gmail",
+    cause: stalled,
+    evidence: { connector_error: null, error: null, reason: stalled },
+    history_id: "run_new",
+    id: "run_new",
+    outcome: "failed",
+    records: 0,
+    trigger: "manual",
+  }];
+  const sourceWith = (extra: Partial<HistorySource>): HistorySource => ({ connector: "gmail", id: "cin_busy", lastRunId: "run_new", name: "Northwind", retryArmed: true, ...extra });
+  const day = (source: HistorySource) => renderToStaticMarkup(createElement(SyncDayRows, { day: "2026-06-12", name: "Northwind", offset: 0, rows, sources: [source] }));
+  assert.match(day(sourceWith({ savingLimitMs: 600_000, savingResumeTries: 0 })), /could not save for 10 minutes\./);
+  assert.match(day(sourceWith({ savingResumeTries: 0 })), /could not save for 20 minutes\./, "no limit sent: the default");
+  assert.doesNotMatch(day(sourceWith({ savingResumeTries: 3 })), /try again on its own/);
+  assert.match(day(sourceWith({ savingResumeTries: 3 })), /tried again 3 times/);
+  assert.match(day(sourceWith({ savingResumeTries: 1 })), /try again on its own/);
+});
+
 test("a day row says Paused or Stopped from the newest sync's trigger", () => {
   const day = (trigger: string): SyncDay => ({
     cause: BUSY,

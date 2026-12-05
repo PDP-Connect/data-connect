@@ -753,8 +753,10 @@ export interface RefConnectorSummary {
   scheduled_failure_streak?: number | null;
   /** `started_at` of the first failed scheduled run after the last scheduled success, sent only when the newest settled run is that streak's own last failure. `null`: the streak is not behind the current state (a later manual run). Absent: a reference that does not report it. */
   scheduled_failure_streak_since?: string | null;
-  /** How many of the newest runs in a row stopped because DataConnect could not save. `null` or absent: the newest run did not stop that way. */
-  saving_stops_in_a_row?: number | null;
+  /** Which automatic try the newest run was (0: a person or the schedule started it), while it stopped because DataConnect could not save. `null` or absent: the newest run did not stop that way. */
+  saving_resume_tries?: number | null;
+  /** How long a save may stall before a sync stops, in effect now (ms); sent with `saving_resume_tries`. */
+  saving_stalled_after_ms?: number | null;
   /**
    * Per-instance durable progress for local-device connectors. Absent on
    * scheduler-managed rows and on local-device rows with no trusted

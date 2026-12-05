@@ -709,7 +709,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
   async function executeRun(
     schedule: ConnectorSchedule,
     isManual = false,
-    options: { recoveryOnly?: boolean; ticket?: DispatchTicket } = {}
+    options: { recoveryOnly?: boolean; savingResumeTry?: number; ticket?: DispatchTicket } = {}
   ): Promise<RunRecord | null> {
     const { connectorInstanceId, manifest } = schedule;
     if (!connectorInstanceId) {
@@ -739,6 +739,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
       // watchdog (`maxRunWallClockMs`, hours-scale) once actually launched.
       return await runExecutor.launchRun(schedule, isManual, automationPolicy, {
         recoveryOnly,
+        ...(options.savingResumeTry ? { savingResumeTry: options.savingResumeTry } : {}),
         ...(options.ticket ? { ticket: options.ticket } : {}),
       });
     } finally {
@@ -896,12 +897,12 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
       if (!(await dispatchStillValid(ticket))) {
         return;
       }
-      const { eligible, recoveryOnly } = dispatch;
+      const { eligible, recoveryOnly, savingResumeTry } = dispatch;
       if (await emitGovernorOutputs(ticket, dispatch)) {
         return;
       }
       if (eligible) {
-        executeRun(schedule, false, { recoveryOnly, ticket }).catch(() => {
+        executeRun(schedule, false, { recoveryOnly, ...(savingResumeTry ? { savingResumeTry } : {}), ticket }).catch(() => {
           // Errors are already surfaced into the run record via onRunComplete;
           // swallow here so the scheduler loop doesn't bubble an unhandled
           // rejection out of the interval callback.

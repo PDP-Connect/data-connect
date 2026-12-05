@@ -485,11 +485,11 @@ export function scheduleArmed(source: RefConnectorSummary, now: Date): boolean {
 function wordedStopAnswer(source: RefConnectorSummary, run: RefConnectorRunSummary, stop: WordedStop, name: string, now: Date): MatchedStatus {
   // A bounded stop (DataConnect could not save) is tried again by the scheduler a few times, whoever started it; once the
   // last try has failed none is coming and the page says so.
-  const final = stop.bounded === true && savingStopStep(source.saving_stops_in_a_row ?? 1)?.final === true;
+  const final = stop.bounded === true && savingStopStep(source.saving_resume_tries ?? 0)?.final === true;
   // A scheduled check runs again by itself; so does a saving stop, whoever started it (the scheduler resumes it).
   const retryByItself = !final && scheduleArmed(source, now) && (startedBySchedule(run.trigger_kind) || stop.resumedByScheduler === true);
   // No count: the run's stored figure is not this sync's own total, and beside the page's list total it reads as a contradiction.
-  const sentence = stopSentence(stop, name, { copied: null, final, retryByItself });
+  const sentence = stopSentence(stop, name, { copied: null, final, retryByItself, savingLimitMs: source.saving_stalled_after_ms });
   // The button stays beside a retry that is coming, for a stop DataConnect's own tries can end; otherwise it follows `offersSyncAgain`.
   // With nothing coming (the last try failed, or no schedule is armed) the step is the person's, and Home counts the source.
   const syncAgain = (offersSyncAgain(stop, retryByItself) || (stop.bounded === true && stop.button)) && canStartSync(source) ? action("sync_now", syncAgainLabel(), stop.bounded === true && !retryByItself) : null;

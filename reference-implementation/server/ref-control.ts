@@ -130,6 +130,8 @@ import {
 import { deriveCadenceLateness } from "./cadence-lateness.ts";
 import { mapWithConcurrency as runWithConcurrency } from "./concurrency.ts";
 import { getSavingStop } from "./connector-run-evidence.ts";
+import { connectorInstanceWriteHoldLimitMs } from "./connector-instance-write-coordinator.ts";
+import { DEFAULT_INGEST_MAX_BUSY_WAIT_MS } from "../runtime/ingest-retry.ts";
 import { connectorLifecycleDataDir, isConnectorLifecycleUninstalled } from "./connector-lifecycle-lock.ts";
 import {
   classifyConnectorIntentModality,
@@ -1002,11 +1004,13 @@ export interface ConnectorSummary {
   /** `started_at` of the first failed scheduled run after the last scheduled success, sent only when the newest settled run is that streak's own last failure. `null`: the streak is not behind the current state (a later manual run). Absent: a reference that does not report it. */
   readonly scheduled_failure_streak_since?: string | null;
   /**
-   * How many of the newest runs in a row stopped because DataConnect could not save (`getSavingStop`), sent only while
-   * the newest settled run is one of them. Together with `savingStopStep` it says whether an automatic try is still
-   * coming or the last one has failed. `null`: the newest run did not stop that way.
+   * Which automatic try the newest settled run was (`getSavingStop`: 0 when a person or the schedule started it),
+   * sent only while that run stopped because DataConnect could not save. With `savingStopStep` it says whether an
+   * automatic try is still coming or the last one has failed. `null`: the newest run did not stop that way.
    */
-  readonly saving_stops_in_a_row?: number | null;
+  readonly saving_resume_tries?: number | null;
+  /** How long a save may stall before a sync stops, in effect now (ms); sent with `saving_resume_tries`, so the words name the real limit. */
+  readonly saving_stalled_after_ms?: number | null;
   /**
    * Push-mode (local-device exporter) durable progress evidence. `null`
    * for scheduler-managed connections and for local-device connections
@@ -6428,8 +6432,8 @@ function refreshConnectorSummariesCache(
 // projection and the all-connection list on the exact same per-connection code
 // path, so the two cannot drift.
 interface ConnectorSummaryProjectionDeps {
-  /** Per connection whose newest settled run stopped because DataConnect could not save: that chain's length. */
-  readonly savingStopsInARow: ReadonlyMap<string, number>;
+  /** Per connection whose newest settled run stopped because DataConnect could not save: which automatic try that run was. */
+  readonly savingResumeTries: ReadonlyMap<string, number>;
   readonly scheduledFailureStreaks: ReadonlyMap<string, { readonly failures: number; readonly since: string | null; readonly latestRunId: string | null }> | null;
   readonly activeRunsByInstanceId: ReadonlyMap<string, ActiveRunRecord>;
   /**
@@ -6779,8 +6783,13 @@ function scheduleApiShape(schedule: unknown): { readonly enabled: boolean } | nu
   return { enabled: row.enabled };
 }
 
+/** How long a save may stall before a sync stops: the sooner of the storage hold limit and the saving wait's 20 minutes. */
+function savingStalledAfterMs(): number {
+  return Math.min(connectorInstanceWriteHoldLimitMs(), DEFAULT_INGEST_MAX_BUSY_WAIT_MS);
+}
+
 interface ConnectorSummarySynthesisInput {
-  readonly savingStopsInARow: number | null;
+  readonly savingResumeTries: number | null;
   readonly scheduledFailureStreak: number | null;
   /** When the current scheduled failure streak began, and the run it ends at; `null` when there is no streak. */
   readonly scheduledFailureStreakSince: string | null;
@@ -7368,7 +7377,8 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     last_successful_run: authoritativeLastSuccessfulRun,
     ...(olderRecordKinds.length ? { older_record_kinds: olderRecordKinds } : {}),
     scheduled_failure_streak: input.scheduledFailureStreak,
-    saving_stops_in_a_row: input.savingStopsInARow,
+    saving_resume_tries: input.savingResumeTries,
+    saving_stalled_after_ms: input.savingResumeTries === null ? null : savingStalledAfterMs(),
     // The streak dates the need only when it is the streak behind it: the newest settled run is the streak's own last
     // failure. A later manual run (a success that ended the need, or a separate failure) is not part of the streak.
     scheduled_failure_streak_since:
@@ -8194,7 +8204,7 @@ async function projectConnectorSummaryForInstance(
     instance,
     lastRun,
     lastSuccessfulRun,
-    savingStopsInARow: deps.savingStopsInARow.get(connectorInstanceId) ?? null,
+    savingResumeTries: deps.savingResumeTries.get(connectorInstanceId) ?? null,
     scheduledFailureStreak: deps.scheduledFailureStreaks?.get(connectorInstanceId)?.failures ?? (deps.scheduledFailureStreaks ? 0 : null),
     scheduledFailureStreakSince: deps.scheduledFailureStreaks?.get(connectorInstanceId)?.since ?? null,
     scheduledFailureStreakLatestRunId: deps.scheduledFailureStreaks?.get(connectorInstanceId)?.latestRunId ?? null,
@@ -8532,9 +8542,9 @@ async function loadConnectorSummaryProjectionDeps(
     readBrowserSurfaceRuntimeInventory(controller),
     readConnectorImplementationStates(controller, connectorRows, manifestsByConnectorId),
   ]);
-  // A saving stop's chain length, read once per connection whose newest settled run stopped that way (rare): the same
-  // read the scheduler resumes from, so the page and the scheduler never count differently.
-  const savingStopsInARow = new Map<string, number>();
+  // A saving stop's automatic-try ordinal, read once per connection whose newest settled run stopped that way (rare):
+  // the same read the scheduler resumes from, so the page and the scheduler never count differently.
+  const savingResumeTries = new Map<string, number>();
   await Promise.all(
     [...(latestSettledRunHistoryByInstanceId ?? [])].map(async ([instanceId, row]) => {
       if (!SAVING_STOP_REASONS.includes(row.failureReason ?? "")) {
@@ -8542,13 +8552,13 @@ async function loadConnectorSummaryProjectionDeps(
       }
       const stop = await getSavingStop(row.connectorId, instanceId).catch(() => null);
       if (stop) {
-        savingStopsInARow.set(instanceId, stop.stopsInARow);
+        savingResumeTries.set(instanceId, stop.tries);
       }
     })
   );
   return {
     activeRunsByInstanceId,
-    savingStopsInARow,
+    savingResumeTries,
     scheduledFailureStreaks: scheduledFailureRows ? new Map(scheduledFailureRows.map(row => [row.connectionId, { failures: row.failures, since: row.since, latestRunId: row.latestRunId }])) : null,
     connectorImplementationStates,
     controller,

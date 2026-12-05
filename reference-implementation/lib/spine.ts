@@ -269,6 +269,8 @@ export interface SpineCorrelationFilters {
 export interface SpineFailureSummary {
   readonly event_type: string;
   readonly reason: string | null;
+  /** Set when the scheduler started this run to resume a sync DataConnect could not save: which automatic try it was. */
+  readonly saving_resume_try?: number;
 }
 
 export interface SpineClientMetadata {
@@ -1499,6 +1501,7 @@ export function summarizeEvents(events: readonly SpineEventRecord[]): SpineSumma
       ? {
           event_type: terminalFailure.event_type,
           reason: readFailureReason(terminalFailure.data),
+          ...readSavingResumeTry(terminalFailure.data),
         }
       : inferredOrphanFailure,
   };
@@ -1528,6 +1531,12 @@ function hasPendingRunInteraction(events: readonly SpineEventRecord[], status: s
   }
 
   return false;
+}
+
+/** The ordinal of an automatic saving resume, when the run's final event carries a valid one. */
+function readSavingResumeTry(data: unknown): { saving_resume_try: number } | Record<string, never> {
+  const value = data && typeof data === "object" ? (data as Record<string, unknown>).saving_resume_try : undefined;
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? { saving_resume_try: value } : {};
 }
 
 function readFailureReason(data: unknown): string | null {

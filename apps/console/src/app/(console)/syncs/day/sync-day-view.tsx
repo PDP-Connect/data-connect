@@ -33,7 +33,7 @@ export function SyncDayRows({name,day,offset,rows,demo,fixture,sources=[]}:{name
     // A cause with its own words says whether the sync comes back by itself; it is not always a failure.
     const stop=resolved?.stop;
     const retryByItself=retryPendingForRun(source,row.id,row.trigger,stop);
-    const cause=stop ? stopSentence(stop,source?.serviceName ?? name,{copied:null,final:savingTriesSpentForRun(source,row.id,stop),retryByItself}) : row.outcome === "failed" && resolved ? resolved.sentence : null;
+    const cause=stop ? stopSentence(stop,source?.serviceName ?? name,{copied:null,final:savingTriesSpentForRun(source,row.id,stop),retryByItself,savingLimitMs:source?.savingLimitMs}) : row.outcome === "failed" && resolved ? resolved.sentence : null;
     const more=[
       row.outcome === "could_not_start" && !stop ? "DataConnect could not start this sync." : null,
       now,

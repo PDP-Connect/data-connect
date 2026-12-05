@@ -257,7 +257,8 @@ function buildPracticeModel(
     model.source = {
       ...model.source,
       last_run: { ...base, event_count: 1, failure_reason: "ingest_storage_stalled", run_id: "run_demo_saving", status: "failed", trigger_kind: "manual" },
-      saving_stops_in_a_row: state === "saving-stopped" ? 1 : state === "saving-retrying" ? 3 : 4,
+      saving_resume_tries: state === "saving-stopped" ? 0 : state === "saving-retrying" ? 2 : 3,
+      saving_stalled_after_ms: 1_200_000,
     };
   }
   // A second connection of this same source: the account goes on the line under the title.

@@ -180,13 +180,17 @@ test("run evidence covers only the connections it is given, never a sibling's ne
   });
 });
 
-async function emitRun(runId: string, instanceId: string, at: string, terminal: { event_type: string; status: string; reason?: string } | null) {
+async function emitRun(runId: string, instanceId: string, at: string, terminal: { event_type: string; status: string; reason?: string; resumeTry?: number } | null) {
   const base = { object_id: runId, object_type: "run", run_id: runId, source_id: "chatgpt", source_kind: "connector" };
   await emitSpineEvent({ ...base, data: { boot_epoch: "11111111-1111-4111-8111-111111111111", connector_instance_id: instanceId, seq: 1 }, event_type: "run.started", occurred_at: at, status: "started" });
   if (terminal) {
     await emitSpineEvent({
       ...base,
-      data: { connector_instance_id: instanceId, ...(terminal.reason ? { reason: terminal.reason } : {}) },
+      data: {
+        connector_instance_id: instanceId,
+        ...(terminal.reason ? { reason: terminal.reason } : {}),
+        ...(terminal.resumeTry ? { saving_resume_try: terminal.resumeTry } : {}),
+      },
       event_type: terminal.event_type,
       occurred_at: new Date(Date.parse(at) + 60_000).toISOString(),
       status: terminal.status,
@@ -199,30 +203,41 @@ const OTHER_FAILURE = { event_type: "run.failed", reason: "session_expired", sta
 
 test("getSavingStop names the end of a sync that stopped because DataConnect could not save, on any trigger", async () => {
   await withSpine(async () => {
-    await emitRun("run_busy_1", "cin_busy_a", "2026-08-01T00:00:00.000Z", { event_type: "run.failed", reason: "ingest_endpoint_saturated", status: "failed" });
     await emitRun("run_exh_1", "cin_exh_a", "2026-08-01T00:00:00.000Z", { event_type: "run.failed", reason: "ingest_retries_exhausted", status: "failed" });
     await emitRun("run_stall_1", "cin_stall_a", "2026-08-01T00:00:00.000Z", STALLED);
     await emitRun("run_other_1", "cin_busy_b", "2026-08-01T00:00:00.000Z", OTHER_FAILURE);
     const end = Date.parse("2026-08-01T00:01:00.000Z");
-    assert.deepEqual(await getSavingStop("chatgpt", "cin_busy_a"), { endedAt: end, stopsInARow: 1 });
-    assert.deepEqual(await getSavingStop("chatgpt", "cin_exh_a"), { endedAt: end, stopsInARow: 1 });
-    assert.deepEqual(await getSavingStop("chatgpt", "cin_stall_a"), { endedAt: end, stopsInARow: 1 });
+    assert.deepEqual(await getSavingStop("chatgpt", "cin_exh_a"), { endedAt: end, tries: 0 });
+    assert.deepEqual(await getSavingStop("chatgpt", "cin_stall_a"), { endedAt: end, tries: 0 });
     assert.equal(await getSavingStop("chatgpt", "cin_busy_b"), null);
     assert.equal(await getSavingStop("chatgpt", "cin_busy_none"), null);
     assert.equal(await getSavingStop("chatgpt", null), null);
   });
 });
 
-test("getSavingStop counts the newest runs in a row from stored history, and a run that did anything else ends the chain", async () => {
+test("getSavingStop reads the automatic-try ordinal the run carries, never a count of rows", async () => {
   await withSpine(async () => {
+    // A stop, then a resume (ordinal 1) that stopped again: the newest run says it was the first try.
     await emitRun("run_c1", "cin_chain", "2026-08-01T00:00:00.000Z", STALLED);
-    await emitRun("run_c2", "cin_chain", "2026-08-01T01:00:00.000Z", STALLED);
-    await emitRun("run_c3", "cin_chain", "2026-08-01T02:00:00.000Z", { event_type: "run.failed", reason: "ingest_retries_exhausted", status: "failed" });
-    assert.equal((await getSavingStop("chatgpt", "cin_chain"))?.stopsInARow, 3, "different saving reasons are one chain");
-    await emitRun("run_c4", "cin_chain", "2026-08-01T03:00:00.000Z", OTHER_FAILURE);
+    await emitRun("run_c2", "cin_chain", "2026-08-01T01:00:00.000Z", { ...STALLED, resumeTry: 1 });
+    assert.equal((await getSavingStop("chatgpt", "cin_chain"))?.tries, 1);
+    await emitRun("run_c3", "cin_chain", "2026-08-01T02:00:00.000Z", { event_type: "run.failed", reason: "ingest_retries_exhausted", status: "failed", resumeTry: 2 });
+    assert.equal((await getSavingStop("chatgpt", "cin_chain"))?.tries, 2, "different saving reasons are one chain");
+    // A person's run in the middle starts a new chain; it adds nothing to the ones before it.
+    await emitRun("run_c4", "cin_chain", "2026-08-01T03:00:00.000Z", STALLED);
+    assert.equal((await getSavingStop("chatgpt", "cin_chain"))?.tries, 0);
+    await emitRun("run_c5", "cin_chain", "2026-08-01T04:00:00.000Z", OTHER_FAILURE);
     assert.equal(await getSavingStop("chatgpt", "cin_chain"), null, "the newest run did something else");
-    await emitRun("run_c5", "cin_chain", "2026-08-01T04:00:00.000Z", STALLED);
-    assert.equal((await getSavingStop("chatgpt", "cin_chain"))?.stopsInARow, 1, "the earlier chain is not counted past the break");
+  });
+});
+
+test("getSavingStop never reads a stored busy stop from before the saving reasons existed, however many there are", async () => {
+  await withSpine(async () => {
+    for (let n = 0; n < 45; n += 1) {
+      // biome-ignore lint/performance/noAwaitInLoops: Each run is stored after the one before it.
+      await emitRun(`run_old_${n}`, "cin_old", new Date(Date.parse("2026-08-01T00:00:00.000Z") + n * 3_600_000).toISOString(), { event_type: "run.failed", reason: "ingest_endpoint_saturated", status: "failed" });
+    }
+    assert.equal(await getSavingStop("chatgpt", "cin_old"), null);
   });
 });
 

@@ -28,11 +28,13 @@ interface Ended {
   accepted?: number;
   armed?: boolean;
   connectorError?: unknown;
-  /** How many of the newest runs in a row stopped because DataConnect could not save (the server's count). */
-  stops?: number;
+  /** Which automatic try the newest run was (the server's `saving_resume_tries`): 0 for a run no try started. */
+  tries?: number;
+  /** How long a save may stall before a sync stops, in effect on the server (ms). */
+  limitMs?: number;
 }
 
-function endedSource({ code, status, trigger, accepted, armed = true, connectorError, stops }: Ended): RefConnectorSummary {
+function endedSource({ code, status, trigger, accepted, armed = true, connectorError, tries, limitMs }: Ended): RefConnectorSummary {
   const base = buildSourcesDemoSummaries("mixed")[0]!;
   return {
     ...base,
@@ -49,7 +51,8 @@ function endedSource({ code, status, trigger, accepted, armed = true, connectorE
     },
     owner_state: { ...base.owner_state!, resolver: "system_degraded" as const },
     schedule: { ...base.schedule!, enabled: armed },
-    ...(stops === undefined ? {} : { saving_stops_in_a_row: stops }),
+    ...(tries === undefined ? {} : { saving_resume_tries: tries }),
+    ...(limitMs === undefined ? {} : { saving_stalled_after_ms: limitMs }),
   } as RefConnectorSummary;
 }
 // Pages read as the run's owner unless a test says otherwise; the default with no viewer context is neutral (own test below).
@@ -505,9 +508,9 @@ const SPENT = "DataConnect tried again 3 times and still could not save.";
 test("a sync that stopped because DataConnect could not save says it is DataConnect's fault and will try again, for a sync the person started too", () => {
   for (const [code, words] of [["ingest_storage_stalled", STALLED], ["ingest_retries_exhausted", SAVE_FAILED]] as const) {
     for (const trigger of ["scheduled", "manual"]) {
-      for (const stops of [1, 2, 3]) {
-        const answer = page({ code, status: "failed", trigger, accepted: 0, stops });
-        assert.equal(answer.words, `${words} ${ON_ITS_OWN}`, `${code} ${trigger} after ${stops} stop(s)`);
+      for (const tries of [0, 1, 2]) {
+        const answer = page({ code, status: "failed", trigger, accepted: 0, tries });
+        assert.equal(answer.words, `${words} ${ON_ITS_OWN}`, `${code} ${trigger} after ${tries} automatic try(ies)`);
         assert.equal(answer.action?.label, "Sync again", "the button stays beside the promise");
         assert.equal(answer.problem, false, "a try is coming, so it is not yet a fault");
         assert.equal(answer.needsYou, false, "and Home does not count it as waiting on the person");
@@ -525,7 +528,7 @@ test("a sync stopped for the first time, with no count sent, reads as a retry co
 test("after the last automatic try fails the page says so, promises nothing, and the row is a fault for Home", () => {
   for (const code of ["ingest_storage_stalled", "ingest_retries_exhausted"]) {
     for (const trigger of ["scheduled", "manual"]) {
-      const answer = page({ code, status: "failed", trigger, accepted: 0, stops: 4 });
+      const answer = page({ code, status: "failed", trigger, accepted: 0, tries: 3 });
       assert.equal(answer.words, `${code === "ingest_storage_stalled" ? STALLED : SAVE_FAILED} ${SPENT}`);
       assert.doesNotMatch(answer.words, /try again on its own/);
       assert.equal(answer.action?.label, "Sync again");
@@ -535,13 +538,22 @@ test("after the last automatic try fails the page says so, promises nothing, and
   }
 });
 
-test("a person's Sync again after the chain is spent starts a fresh chain: the next stop promises tries again", () => {
-  assert.match(page({ code: "ingest_storage_stalled", status: "failed", trigger: "manual", accepted: 0, stops: 5 }).words, /try again on its own/);
-  assert.match(page({ code: "ingest_storage_stalled", status: "failed", trigger: "manual", accepted: 0, stops: 8 }).words, /tried again 3 times/);
+test("a person's Sync again after the chain is spent starts a fresh chain: its stop carries no ordinal and promises tries again", () => {
+  assert.match(page({ code: "ingest_storage_stalled", status: "failed", trigger: "manual", accepted: 0, tries: 0 }).words, /try again on its own/);
+  assert.doesNotMatch(page({ code: "ingest_storage_stalled", status: "failed", trigger: "manual", accepted: 0, tries: 0 }).words, /tried again 3 times/);
+});
+
+test("the number of minutes is the limit in effect on the server, 20 at the default", () => {
+  const said = (limitMs?: number) => page({ code: "ingest_storage_stalled", status: "failed", trigger: "manual", accepted: 0, tries: 0, ...(limitMs === undefined ? {} : { limitMs }) }).words;
+  assert.match(said(1_200_000), /could not save for 20 minutes\./);
+  assert.match(said(), /could not save for 20 minutes\./, "a server that sends no limit gets the default");
+  assert.match(said(600_000), /could not save for 10 minutes\./);
+  assert.match(said(60_000), /could not save for 1 minute\./);
+  assert.match(said(90_000), /could not save for 90 seconds\./);
 });
 
 test("with no schedule armed nothing is resumed, so no retry is promised and the stop is a fault", () => {
-  const answer = page({ code: "ingest_storage_stalled", status: "failed", trigger: "manual", accepted: 0, armed: false, stops: 1 });
+  const answer = page({ code: "ingest_storage_stalled", status: "failed", trigger: "manual", accepted: 0, armed: false, tries: 0 });
   assert.equal(answer.words, STALLED);
   assert.equal(answer.action?.label, "Sync again");
   assert.equal(answer.problem, true);

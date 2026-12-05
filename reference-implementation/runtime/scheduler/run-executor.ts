@@ -170,13 +170,13 @@ export interface RunExecutor {
       schedule: ConnectorSchedule,
       isManual: boolean,
       automationPolicy: ReturnType<typeof projectRunAutomationPolicy>,
-      options?: { recoveryOnly?: boolean }
+      options?: { recoveryOnly?: boolean; savingResumeTry?: number }
     ): Promise<RunRecord>;
     (
       schedule: ConnectorSchedule,
       isManual: boolean,
       automationPolicy: ReturnType<typeof projectRunAutomationPolicy>,
-      options: { recoveryOnly?: boolean; ticket: DispatchTicket }
+      options: { recoveryOnly?: boolean; savingResumeTry?: number; ticket: DispatchTicket }
     ): Promise<RunRecord | null>;
   };
 }
@@ -376,6 +376,8 @@ interface RunConnectorCall {
   referenceBaseUrl?: string | null;
   rsUrl: string;
   runId?: string;
+  /** Which automatic try at resuming a sync that DataConnect could not save this run is; absent for any other run. */
+  savingResumeTry?: number;
   state: Record<string, unknown> | null;
   staticSecretEnv?: Record<string, string> | null;
   traceContext?: SpineTraceContext;
@@ -1572,6 +1574,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     options: {
       maxRetries?: number;
       recoveryOnly?: boolean;
+      savingResumeTry?: number;
       stillAdmitted: () => Promise<boolean>;
       ticket?: DispatchTicket;
     }
@@ -1600,6 +1603,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
           ownerToken: attemptOwnerToken,
           priorityClass: "background",
           recoveryOnly: options.recoveryOnly === true,
+          ...(options.savingResumeTry ? { savingResumeTry: options.savingResumeTry } : {}),
           referenceBaseUrl,
           rsUrl,
           ...(options.ticket ? { scheduleGeneration: options.ticket.generation } : {}),
@@ -1824,7 +1828,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     schedule: ConnectorSchedule,
     isManual: boolean,
     automationPolicy: ReturnType<typeof projectRunAutomationPolicy>,
-    options: { recoveryOnly?: boolean; ticket?: DispatchTicket } = {}
+    options: { recoveryOnly?: boolean; savingResumeTry?: number; ticket?: DispatchTicket } = {}
   ): Promise<RunRecord | null> {
     const { connectorId, connectorInstanceId = connectorId, ownerSubjectId } = schedule;
     if (typeof ownerSubjectId !== "string" || ownerSubjectId.trim().length === 0) {
@@ -1858,10 +1862,10 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     schedule: ConnectorSchedule,
     isManual: boolean,
     automationPolicy: ReturnType<typeof projectRunAutomationPolicy>,
-    options: { recoveryOnly?: boolean; ticket?: DispatchTicket } = {}
+    options: { recoveryOnly?: boolean; savingResumeTry?: number; ticket?: DispatchTicket } = {}
   ): Promise<RunRecord | null> {
     const recoveryOnly = options.recoveryOnly === true;
-    const { ticket } = options;
+    const { savingResumeTry, ticket } = options;
     // Each await below is a gap in which the scheduler may be stopped or
     // replaced; an invalidated automatic dispatch is dropped with no run, no
     // record and no retry.
@@ -1966,6 +1970,9 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     if (runManagedConnectorViaController && !isManual) {
       // Null return means connector is not managed — fall through to runWithRetries.
       const managedRunOptions: Parameters<typeof routeScheduledManagedRun>[5] = { recoveryOnly, stillAdmitted };
+      if (savingResumeTry) {
+        managedRunOptions.savingResumeTry = savingResumeTry;
+      }
       if (ticket) {
         managedRunOptions.ticket = ticket;
       }
@@ -2012,6 +2019,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       recoveryOnly,
       referenceBaseUrl,
       rsUrl,
+      ...(savingResumeTry ? { savingResumeTry } : {}),
       state,
       staticSecretEnv,
       triggerKind: automationPolicy.trigger_kind,
