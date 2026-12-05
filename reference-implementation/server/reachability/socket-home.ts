@@ -14,7 +14,7 @@
 //
 // This file imports only Node built-ins, so a test can run it alone on any runner.
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { cp, link, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
+import { chmod, link, lstat, mkdir, open, readdir, readFile, readlink, realpath, rename, rm, rmdir, stat, symlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
@@ -52,15 +52,20 @@ export function socketHomeFit(home: string, platform: NodeJS.Platform = process.
 export type MoveFiles = {
   link: typeof link;
   rename: typeof rename;
-  cp: typeof cp;
+  /** Copies a folder tree (see `copyTreeSynced`); `filter` says which entries to copy. */
+  cp: (from: string, to: string, options: { filter: (source: string) => Promise<boolean> }) => Promise<void>;
   rm: typeof rm;
   mkdir: typeof mkdir;
   readFile: typeof readFile;
   writeFile: typeof writeFile;
+  /** How a path is looked at, and a folder listed, when a start or a reset decides what is there. */
+  lstat: typeof lstat;
+  readdir: typeof readdir;
 };
 /** How a path is resolved to where it really is. */
 type RealPath = (path: string) => Promise<string>;
-const realFiles: MoveFiles = { link, rename, cp, rm, mkdir, readFile, writeFile };
+const realFiles: MoveFiles = { link, rename, cp: copyTreeSynced, rm, mkdir, readFile, writeFile, lstat, readdir };
+const filesOf = (where: { files?: Partial<MoveFiles> }): MoveFiles => ({ ...realFiles, ...where.files });
 
 export type HomeWhere = {
   env?: NodeJS.ProcessEnv;
@@ -171,7 +176,8 @@ const OWNER_MARK = ".dataconnect-owner.json";
 /** What is at a place the home may be: a real folder with files in it, a real folder with none, or something that cannot be used (a file, a link, a path that fails to read). */
 type Place = "files" | "free" | "unusable";
 
-async function placeOf(path: string): Promise<Place> {
+async function placeOf(path: string, where: HomeWhere): Promise<Place> {
+  const { lstat, readdir } = filesOf(where);
   try {
     const info = await lstat(path);
     if (!info.isDirectory()) return "unusable";
@@ -232,7 +238,8 @@ async function recklessHome(home: string, dataDir: string, where: HomeWhere): Pr
 }
 
 /** Whether a recorded home is the folder this install made: "ours" only when its mark holds the record's id. */
-async function ownership(home: string, id: string): Promise<"ours" | "absent" | "not-ours" | "uninspectable"> {
+async function ownership(home: string, id: string, where: HomeWhere): Promise<"ours" | "absent" | "not-ours" | "uninspectable"> {
+  const { lstat, readFile } = filesOf(where);
   try {
     const info = await lstat(home);
     if (!info.isDirectory()) return "not-ours";
@@ -259,7 +266,7 @@ async function whereIdentityIs(dataDir: string, where: HomeWhere, moving: boolea
   const places = (where.platform ?? process.platform) === "linux" ? [state, dot] : [dot];
   const preferred = await remoteHome(dataDir, where);
   const ordered = [preferred, ...places.filter((place) => place !== preferred)];
-  const found = await Promise.all(ordered.map(async (place) => ({ place, state: await placeOf(place) })));
+  const found = await Promise.all(ordered.map(async (place) => ({ place, state: await placeOf(place, where) })));
   const usable = found.filter((entry) => entry.state !== "unusable");
   // An earlier folder that must move goes to the default place when no identity is saved anywhere: if that
   // place is unusable, the move itself keeps the earlier folder and reports it (see `reconcile`).
@@ -458,7 +465,7 @@ async function moveLocked(legacy: string, target: string, files: MoveFiles): Pro
   try {
     // Sockets are not copied (see `special`); the digest check below skips them on both sides.
     const filter = async (source: string) => !special(await lstat(source));
-    await files.cp(legacy, stage, { recursive: true, errorOnExist: true, force: false, verbatimSymlinks: true, filter });
+    await files.cp(legacy, stage, { filter });
     if ((await treeDigest(stage)) !== original) throw new Error("The copy of the remote access files differs from the original");
     await files.writeFile(join(stage, MARKER), JSON.stringify({ from: legacy }), { mode: 0o600 });
     // A rename in the same folder keeps the folder's identity: this is what must be at `target` afterwards.
@@ -469,7 +476,9 @@ async function moveLocked(legacy: string, target: string, files: MoveFiles): Pro
       await rm(stage, { recursive: true, force: true });
       return reconcile(legacy, target, files);
     }
-    await syncTree(stage);
+    // The copied files and folders were synced as they were written; the marker and the folder holding it are not.
+    await syncPath(join(stage, MARKER), false);
+    await syncPath(stage, true);
     await clearEmpty();
     await files.rename(stage, target);
     await syncPath(dirname(target), true); // the new name itself, before the original goes
@@ -486,20 +495,42 @@ async function moveLocked(legacy: string, target: string, files: MoveFiles): Pro
 }
 
 /**
- * Write a copied folder to disk before it is published and the original removed: every file and folder
- * in it. A folder that the system will not open to sync (Windows) is skipped; a file that fails to sync
- * stops the move, with the original still whole.
+ * Copy a folder tree for a move across disks, each file written to disk before it is closed and then given
+ * the source's mode. The sync goes through the handle that wrote the file, so the destination is opened once
+ * and never again: a second open needs write access on Windows and would fail on a read-only file. The mode
+ * comes after the sync for the same reason. A folder is synced once its entries are in it; a system that will
+ * not open a folder to sync it (Windows) is skipped. A file that fails to sync stops the move, with the
+ * original still whole. Links are copied as links; `filter` leaves out what is not a file, folder or link.
  */
-async function syncTree(path: string): Promise<void> {
-  const info = await lstat(path);
-  if (info.isSymbolicLink() || (!info.isDirectory() && !info.isFile())) return;
-  if (info.isDirectory()) for (const entry of await readdir(path)) await syncTree(join(path, entry));
-  await syncPath(path, info.isDirectory());
+export async function copyTreeSynced(from: string, to: string, options: { filter: (source: string) => Promise<boolean> }): Promise<void> {
+  if (!(await options.filter(from))) return;
+  const info = await lstat(from);
+  if (info.isSymbolicLink()) {
+    await symlink(await readlink(from), to);
+  } else if (info.isDirectory()) {
+    await mkdir(to, { mode: 0o700 });
+    for (const name of await readdir(from)) await copyTreeSynced(join(from, name), join(to, name), options);
+    await syncPath(to, true);
+    await chmod(to, info.mode & 0o7777);
+  } else {
+    const written = await open(to, "wx", 0o600);
+    try {
+      const source = await open(from, "r");
+      try {
+        const buffer = Buffer.allocUnsafe(1 << 20);
+        for (let read = await source.read(buffer, 0, buffer.length, null); read.bytesRead > 0; read = await source.read(buffer, 0, buffer.length, null)) {
+          await written.write(buffer, 0, read.bytesRead);
+        }
+      } finally { await source.close(); }
+      await written.sync();
+    } finally { await written.close(); }
+    await chmod(to, info.mode & 0o7777);
+  }
 }
 
+/** Sync a folder (skipped when the system will not open it) or a file of ours that is writable. */
 async function syncPath(path: string, folder: boolean): Promise<void> {
   let handle;
-  // A file is opened for writing too: Windows refuses to sync a file that was opened read-only.
   try { handle = await open(path, folder ? "r" : "r+"); } catch (error) {
     if (folder) return; // some systems cannot open a folder
     throw error;
@@ -555,14 +586,14 @@ async function recordedHomeFor(dataDir: string, where: HomeWhere): Promise<Recor
   if (record === "unreadable") return { verdict: "blocked", why: `${recordPath(dataDir)} could not be read, so a reset cannot tell which folder it names` };
   const reckless = await recklessHome(record.home, dataDir, where);
   if (reckless !== null) return { verdict: "kept", home: record.home, why: `is named by this install's record (${recordPath(dataDir)}) but ${reckless}: it is not removed` };
-  const owner = await ownership(record.home, record.id);
+  const owner = await ownership(record.home, record.id, where);
   if (owner === "uninspectable") return { verdict: "blocked", why: `${record.home} (named by ${recordPath(dataDir)}) could not be inspected, so nothing was removed` };
   if (owner === "not-ours") return { verdict: "kept", home: record.home, why: `is named by this install's record (${recordPath(dataDir)}) but is not marked as this install's: it is not removed` };
   if (owner === "absent") return { verdict: "absent", home: record.home };
   // The folder's own identity (device and inode) goes with the record's id: a reset that waited for its
   // locks removes this folder only if it is still this one (see `wipeUnderMoveLocks`).
   try {
-    const identity = identityOf(await lstat(record.home, { bigint: true }));
+    const identity = identityOf(await filesOf(where).lstat(record.home, { bigint: true }));
     return { verdict: "ours", home: record.home, id: record.id, identity };
   } catch { return { verdict: "blocked", why: `${record.home} (named by ${recordPath(dataDir)}) has no identity this system can check, so nothing was removed` }; }
 }
@@ -697,14 +728,14 @@ async function removeAround(path: string, keep: HomeKeep | null, where: HomeWher
 }
 
 /** The reset leaves a whole root it was asked to remove: it is the hand-set home or lies inside it. A root that cannot be checked is not "kept" here; the wipe leaves it and says so. */
-async function keptAsHome(root: string, keep: HomeKeep | null, identify: Identify): Promise<boolean> {
-  if (keep === null || await lstatMaybe(root) === null) return false;
+async function keptAsHome(root: string, keep: HomeKeep | null, identify: Identify, where: HomeWhere): Promise<boolean> {
+  if (keep === null || await lstatMaybe(root, where) === null) return false;
   return (await fateOf(root, keep, identify).catch(() => null)) === "keep";
 }
 
 /** `lstat`, where only "not there" means absent: any other failure is a path that could not be inspected. */
-async function lstatMaybe(path: string) {
-  try { return await lstat(path); } catch (error) {
+async function lstatMaybe(path: string, where: HomeWhere) {
+  try { return await filesOf(where).lstat(path); } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code === "ENOENT") return null;
     throw new Unchecked(`could not inspect ${path} (${code ?? "error"}): nothing was removed`);
@@ -712,9 +743,9 @@ async function lstatMaybe(path: string) {
 }
 
 /** A home and its half-finished copies (`<home>.incoming-*`): real folders only, never a link or a file. */
-async function homeFolders(home: string): Promise<string[]> {
+async function homeFolders(home: string, where: HomeWhere): Promise<string[]> {
   const parent = dirname(home);
-  const siblings = await readdir(parent).catch((error: NodeJS.ErrnoException) => {
+  const siblings = await filesOf(where).readdir(parent).catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT" || error.code === "ENOTDIR") return [] as string[];
     throw new Unchecked(`could not inspect ${parent} (${error.code ?? "error"}): nothing was removed`);
   });
@@ -722,7 +753,7 @@ async function homeFolders(home: string): Promise<string[]> {
   const found: string[] = [];
   for (const name of names) {
     const path = join(parent, name);
-    if ((await lstatMaybe(path))?.isDirectory()) found.push(path);
+    if ((await lstatMaybe(path, where))?.isDirectory()) found.push(path);
   }
   return found;
 }
@@ -743,7 +774,7 @@ export async function remoteAccessPlan(dataDir: string, where: HomeWhere = {}, r
   try {
     keep = await keepOf(where);
     if (recorded.verdict === "blocked") throw new Unchecked(`${recorded.why}.`);
-    folders = (await Promise.all((await homesToRemove(dataDir, where, recorded)).map(homeFolders))).flat();
+    folders = (await Promise.all((await homesToRemove(dataDir, where, recorded)).map((home) => homeFolders(home, where)))).flat();
   } catch (error) {
     if (!(error instanceof Unchecked)) throw error;
     return { remove: [], notes: [error.message], blocked: true, kept: [] };
@@ -758,7 +789,7 @@ export async function remoteAccessPlan(dataDir: string, where: HomeWhere = {}, r
   if (keep !== null) notes.push(`${(where.env ?? process.env)[REACHABILITY_HOME_ENV]?.trim()} was set by hand (${REACHABILITY_HOME_ENV}): left alone, nothing inside it is removed, even where it sits inside a folder this reset removes. To clear it, delete it yourself.`);
   const kept: string[] = [];
   try {
-    for (const root of roots) if (await keptAsHome(root, keep, identify)) kept.push(root);
+    for (const root of roots) if (await keptAsHome(root, keep, identify, where)) kept.push(root);
   } catch (error) {
     if (!(error instanceof Unchecked)) throw error;
     return { remove: [], notes: [error.message], blocked: true, kept: [] };
@@ -799,7 +830,7 @@ export async function wipeUnderMoveLocks(dataDir: string, paths: string[], where
       try {
         keep = await keepOf(where);
         if (recorded.verdict === "blocked") throw new Unchecked(`${recorded.why}.`);
-        roots = [...(await Promise.all((await homesToRemove(dataDir, where, recorded)).map(homeFolders))).flat(), ...paths];
+        roots = [...(await Promise.all((await homesToRemove(dataDir, where, recorded)).map((home) => homeFolders(home, where)))).flat(), ...paths];
       } catch (error) {
         if (!(error instanceof Unchecked)) throw error;
         where.skipped?.push(error.message);
@@ -815,9 +846,9 @@ export async function wipeUnderMoveLocks(dataDir: string, paths: string[], where
       const identify = where.identify ?? fileIdentity;
       for (const path of roots) {
         try {
-          if (await lstatMaybe(path) === null) continue;
+          if (await lstatMaybe(path, where) === null) continue;
           // A root the hand-set home covers is not removed, and the reset must not finish as if it had been.
-          if (paths.includes(path) && await keptAsHome(path, keep, identify)) skip(path, `lies inside the folder set by hand (${REACHABILITY_HOME_ENV}), which a reset never removes`);
+          if (paths.includes(path) && await keptAsHome(path, keep, identify, where)) skip(path, `lies inside the folder set by hand (${REACHABILITY_HOME_ENV}), which a reset never removes`);
           else await removeAround(path, keep, where, remove, skip);
         } catch (error) {
           if (!(error instanceof Unchecked)) throw error;
@@ -855,7 +886,7 @@ export async function settleDesktopGozarHome(dataDirGiven: string, where: HomeWh
   const dataDir = resolve(dataDirGiven);
   const platform = where.platform ?? process.platform;
   const legacy = join(dataDir, "reachability");
-  const files = { ...realFiles, ...where.files };
+  const files = filesOf(where);
   const waitMs = where.lockWaitMs ?? 30_000;
   const hasLegacy = await occupied(legacy);
   if (hasLegacy && socketHomeFit(legacy, platform).fits) return { home: legacy };
@@ -865,7 +896,7 @@ export async function settleDesktopGozarHome(dataDirGiven: string, where: HomeWh
   if (record !== null) {
     const reckless = await recklessHome(record.home, dataDir, where);
     if (reckless !== null) throw mustFix(`The file that says where remote access keeps its files (${recordPath(dataDir)}) names ${record.home}, which ${reckless}. Remote access will not use it: ${startOver}.`);
-    const owner = await ownership(record.home, record.id);
+    const owner = await ownership(record.home, record.id, where);
     // The record is made with the home, so a recorded home that is not there was removed by someone.
     if (owner === "absent") throw mustFix(`DataConnect saved this install's remote access files at ${record.home}, but that folder is gone. Put it back, or ${startOver}.`);
     if (owner !== "ours") throw mustFix(`DataConnect saved this install's remote access files at ${record.home}, but that is not the folder it made (${owner === "uninspectable" ? "it cannot be read" : "it is not marked as this install's"}). Put the right folder back, or ${startOver}.`);
@@ -894,7 +925,7 @@ export async function settleDesktopGozarHome(dataDirGiven: string, where: HomeWh
       const made: { created: boolean; folder: string | null; markId: string | null } = { created: false, folder: null, markId: null };
       const lost = async (winner: Recorded): Promise<Saving> => {
         if (winner.home === target) return { won: true }; // the same home: the lock above ordered the two starts
-        if ((await placeOf(target)) === "files") return { won: false, winner, ownFiles: true };
+        if ((await placeOf(target, where)) === "files") return { won: false, winner, ownFiles: true };
         if (made.markId !== null && made.folder !== null && (await folderId(target)) === made.folder) { // the folder it was written in, and the mark it wrote
           const mark = await readFile(join(target, OWNER_MARK), "utf8").then((text) => (JSON.parse(text) as { id?: unknown }).id, () => undefined);
           if (mark === made.markId) await rm(join(target, OWNER_MARK), { force: true });
@@ -910,9 +941,11 @@ export async function settleDesktopGozarHome(dataDirGiven: string, where: HomeWh
       };
       const now = await readRecord(dataDir);
       if (now !== null) return lost(now); // already saved when this attempt began: it made nothing
-      const existed = (await lstat(target).then(() => true, () => false));
-      await mkdir(target, { recursive: true, mode: 0o700 });
-      made.created = !existed;
+      // One non-recursive make (the parent exists: the lock was made beside it). It made the folder only when it
+      // succeeds; a folder that was already there, made by anyone else, is not this attempt's to take back.
+      try { await files.mkdir(target, { mode: 0o700 }); made.created = true; } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      }
       made.folder = await folderId(target);
       // A mark left by a start that stopped before it recorded the home keeps its id, and is not this attempt's.
       const earlier = await readFile(join(target, OWNER_MARK), "utf8").then((text) => (JSON.parse(text) as { id?: unknown }).id, () => undefined);
@@ -942,6 +975,6 @@ export async function settleDesktopGozarHome(dataDirGiven: string, where: HomeWh
   const { winner } = saved;
   const unusable = await recklessHome(winner.home, dataDir, where);
   if (saved.ownFiles) throw mustFix(`Two DataConnect starts chose different folders for remote access files and this one holds files at ${target}, while ${winner.home} was recorded. Nothing was removed. Close DataConnect, keep only the folder you want, delete ${recordPath(dataDir)} if it is the other one, then start DataConnect again.`);
-  if (unusable !== null || (await ownership(winner.home, winner.id)) !== "ours") throw mustFix(`Another DataConnect start recorded ${winner.home} as where remote access keeps its files, but that folder cannot be used (${unusable ?? "it is not marked as this install's"}). Start DataConnect again.`);
+  if (unusable !== null || (await ownership(winner.home, winner.id, where)) !== "ours") throw mustFix(`Another DataConnect start recorded ${winner.home} as where remote access keeps its files, but that folder cannot be used (${unusable ?? "it is not marked as this install's"}). Start DataConnect again.`);
   return { home: winner.home };
 }

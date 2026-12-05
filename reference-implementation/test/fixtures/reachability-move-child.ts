@@ -4,9 +4,9 @@
 // as if the old folder were on another disk, pause after the copy so two starts overlap, and print
 // where it ended up. Arguments: data folder, account folder. It writes `copying` to stderr once it
 // holds the lock and has copied, so a test can stop it at that moment.
-import { cp, rename } from "node:fs/promises";
+import { rename } from "node:fs/promises";
 import { join } from "node:path";
-import { settleDesktopGozarHome } from "../../server/reachability/socket-home.ts";
+import { copyTreeSynced, settleDesktopGozarHome, type MoveFiles } from "../../server/reachability/socket-home.ts";
 
 const [dataDir, userHome] = process.argv.slice(2) as [string, string];
 const legacy = join(dataDir, "reachability");
@@ -15,11 +15,11 @@ const files = {
     if (from === legacy) throw Object.assign(new Error("cross-device link"), { code: "EXDEV" });
     return rename(from, to);
   }) as typeof rename,
-  cp: (async (from: string, to: string, options: never) => {
-    await cp(from, to, options);
+  cp: (async (from: string, to: string, options: Parameters<MoveFiles["cp"]>[2]) => {
+    await copyTreeSynced(from, to, options);
     console.error("copying");
     await new Promise((resolve) => setTimeout(resolve, Number(process.env.COPY_PAUSE_MS ?? 0)));
-  }) as typeof cp,
+  }) as MoveFiles["cp"],
 };
 const settled = await settleDesktopGozarHome(dataDir, { env: {}, files, platform: "linux", userHome, lockWaitMs: Number(process.env.LOCK_WAIT_MS ?? 30_000) });
 console.log(JSON.stringify(typeof settled === "string" ? { home: settled } : settled));

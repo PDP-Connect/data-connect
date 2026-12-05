@@ -9,7 +9,7 @@
 // file operation runs on them; real file work happens in a scratch folder the test makes and removes.
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { chmod, cp, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, cp, link, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { basename, join, win32 } from "node:path";
@@ -563,7 +563,7 @@ test("the kernel binds both Gozar sockets at the chosen home and refuses them at
 // The destination counts as a copy only when it is a real folder. A link at the destination leads
 // somewhere else (even back to the earlier folder, where every digest matches), so it is a conflict.
 for (const kind of ["a link back to the earlier folder", "a link to an identical copy", "a regular file"] as const) {
-  test(`${kind} at the new home is a conflict: the earlier identity is kept and nothing is removed`, { skip: process.platform === "win32" }, async (t) => {
+  test(`${kind} at the new home is a conflict: the earlier identity is kept and nothing is removed`, { skip: process.platform === "win32" && kind !== "a regular file" }, async (t) => {
     const { dataDir, ...where } = await scratch(t);
     const target = await remoteHome(dataDir, where);
     await mkdir(join(target, ".."), { recursive: true });
@@ -1096,4 +1096,127 @@ test("a data folder whose file system has no hard links is told so, with what to
     assert.equal(await exists(join(dataDir, RECORD)), false);
     assert.deepEqual((await readdir(dataDir)).filter((name) => name.includes(".tmp-")), [], "the staged record is removed");
   }
+});
+
+// --- The copy across disks: each file is synced through the handle that wrote it ------------------------
+//
+// A copied file is synced before it is closed, then given the source's mode. Syncing by a second open
+// would need write access on Windows (so a read-only file could not be synced there on POSIX either).
+
+test("a move across disks finishes when a file in the tree is read-only, and keeps its mode", { skip: asRoot || process.platform === "win32" }, async (t) => {
+  const { dataDir, ...where } = await scratch(t);
+  await chmod(join(where.legacy, "embedding-state.json"), 0o400);
+  const home = await settleDesktopGozarHome(dataDir, { ...where, files: crossDiskFiles(where) });
+  assert.deepEqual(await tree(home), identity);
+  assert.equal((await stat(join(home, "embedding-state.json"))).mode & 0o777, 0o400, "the file's mode is the source's");
+  assert.equal(await exists(where.legacy), false);
+});
+
+// --- Making the home: only what this start made is its to take back ---------------------------------------
+
+/** A saved record from another start, put in place just before this start links its own. */
+const recordSavedByAnother = (dataDir: string, winner: string): Partial<MoveFiles> => ({
+  link: (async (from: string, to: string) => {
+    await mkdir(winner, { recursive: true });
+    await writeFile(join(winner, MARK), JSON.stringify({ id: "winner-id" }));
+    await writeFile(join(dataDir, RECORD), JSON.stringify({ version: 1, home: winner, id: "winner-id" }));
+    return link(from, to);
+  }) as MoveFiles["link"],
+});
+
+test("a folder someone else made at the home just before this start made it is not this start's to remove", async (t) => {
+  const { dataDir, root, where } = await bare(t);
+  const target = await remoteHome(dataDir, where);
+  const winner = join(root, "winner");
+  const files = {
+    ...recordSavedByAnother(dataDir, winner),
+    // Someone else makes the folder between this start's look and its own make.
+    mkdir: (async (path: string, options: never) => {
+      if (path === target) await mkdir(path, { recursive: true });
+      return mkdir(path, options);
+    }) as MoveFiles["mkdir"],
+  };
+  assert.deepEqual(await settleWithConflict(dataDir, { ...where, files }), { home: winner });
+  assert.equal(await exists(target), true, "the folder it did not make stays");
+});
+
+test("a home that this start made, and then loses the record for, is removed again", async (t) => {
+  const { dataDir, root, where } = await bare(t);
+  const target = await remoteHome(dataDir, where);
+  const winner = join(root, "winner");
+  assert.deepEqual(await settleWithConflict(dataDir, { ...where, files: recordSavedByAnother(dataDir, winner) }), { home: winner });
+  assert.equal(await exists(target), false, "its own empty folder and mark are gone");
+});
+
+test("a folder that cannot be made for the home (not 'already there') refuses the start with a message", async (t) => {
+  const { dataDir, where } = await bare(t);
+  const target = await remoteHome(dataDir, where);
+  const files: Partial<MoveFiles> = {
+    mkdir: (async (path: string, options: never) => {
+      if (path === target) throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+      return mkdir(path, options);
+    }) as MoveFiles["mkdir"],
+  };
+  await assert.rejects(settleWithConflict(dataDir, { ...where, files }), refused(new RegExp(`could not save where remote access keeps its files[\\s\\S]*${RECORD}`)));
+  assert.equal(await exists(join(dataDir, RECORD)), false);
+});
+
+// --- The same outcomes as the chmod and symlink tests above, on every platform ----------------------------
+//
+// A failure is injected through the file seam, so the logic is tested where permissions and links cannot be
+// made. The real chmod and symlink tests above stay, on POSIX.
+
+const denied = (code: string) => Object.assign(new Error(`${code}: injected`), { code });
+
+test("a record that cannot be written is refused with a message, and no second identity can follow (injected)", async (t) => {
+  const { dataDir, where } = await bare(t);
+  const files: Partial<MoveFiles> = {
+    writeFile: (async (path: string, data: string, options: never) => {
+      if (path.includes(`${RECORD}.tmp-`)) throw denied("EACCES");
+      return writeFile(path, data, options);
+    }) as MoveFiles["writeFile"],
+  };
+  await assert.rejects(settleWithConflict(dataDir, { ...where, files }), refused(new RegExp(`could not save where remote access keeps its files[\\s\\S]*${RECORD}[\\s\\S]*the rest of DataConnect works`)));
+  assert.equal(await exists(join(dataDir, RECORD)), false);
+});
+
+test("a recorded home that cannot be inspected stops the reset: nothing is removed and the record stays (injected)", async (t) => {
+  const { dataDir, home, moved } = await recordedInstall(t);
+  const files: Partial<MoveFiles> = {
+    lstat: ((path: string, options?: never) => (path === home ? Promise.reject(denied("EACCES")) : lstat(path, options))) as MoveFiles["lstat"],
+  };
+  const where = { ...moved, files };
+  const plan = await remoteAccessPlan(dataDir, where);
+  assert.equal(plan.blocked, true);
+  const skipped: string[] = [];
+  assert.deepEqual(await wipeUnderMoveLocks(dataDir, [dataDir], { ...where, skipped }), []);
+  assert.equal(skipped.length > 0, true);
+  assert.equal(await exists(join(dataDir, RECORD)), true, "the record that names the home is kept");
+  assert.equal(await exists(home), true);
+});
+
+test("a folder the reset must look at that cannot be listed is not 'absent': nothing is removed (injected)", async (t) => {
+  const { dataDir, moved, root } = await recordedInstall(t);
+  const unreadable = join(root, "s2", "dataconnect");
+  await mkdir(unreadable, { recursive: true });
+  const files: Partial<MoveFiles> = {
+    readdir: ((path: string, options?: never) => (path === unreadable ? Promise.reject(denied("EACCES")) : readdir(path, options))) as MoveFiles["readdir"],
+  };
+  const where = { ...moved, files };
+  assert.equal((await remoteAccessPlan(dataDir, where)).blocked, true);
+  const skipped: string[] = [];
+  assert.deepEqual(await wipeUnderMoveLocks(dataDir, [dataDir], { ...where, skipped }), []);
+  assert.equal(await exists(join(dataDir, RECORD)), true);
+  assert.equal(skipped.length > 0, true);
+});
+
+test("a place that fails to read (a loop) does not stop a valid place from winning, and is never removed (injected)", async (t) => {
+  const { dataDir, root, where } = await bare(t);
+  const dot = await remoteHome(dataDir, { ...where, platform: "darwin" });
+  const files: Partial<MoveFiles> = {
+    lstat: ((path: string, options?: never) => (path === dot ? Promise.reject(denied("ELOOP")) : lstat(path, options))) as MoveFiles["lstat"],
+  };
+  const settled = await settleWithConflict(dataDir, { ...where, files });
+  assert.equal(settled.home, await stateAt(dataDir, where, join(root, "s")));
+  assert.equal(settled.conflict, undefined);
 });
