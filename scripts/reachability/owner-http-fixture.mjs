@@ -4,7 +4,10 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import pino from "pino";
+import { getDb, initDb } from "../../reference-implementation/server/db.ts";
 import { createOwnerAuthPlaceholder } from "../../reference-implementation/server/owner-auth.ts";
+import { installAdminRefusalMessage, readAuthorityMiddleware } from "../../reference-implementation/server/read-authority.ts";
+import { createPeopleStore } from "../../reference-implementation/server/stores/people-store.ts";
 import { createMemoryOwnerSessionStore } from "../../reference-implementation/server/owner-session.ts";
 import { ReachabilityOperations } from "../../reference-implementation/server/reachability/operations.ts";
 import { ReachabilityService } from "../../reference-implementation/server/reachability/service.ts";
@@ -34,6 +37,12 @@ export async function createOwnerHttpFixture(
 			},
 		),
 	});
+	// The owner login page asks the people store whether a sign-in name is needed, and that store lives in the
+	// server database. One in-memory database serves every fixture in the process: the install owner is adopted
+	// once and adopting again is harmless.
+	if (!getDb()) {
+		initDb(":memory:");
+	}
 	const password = randomBytes(32).toString("hex");
 	const auth = createOwnerAuthPlaceholder({
 		password,
@@ -74,12 +83,31 @@ export async function createOwnerHttpFixture(
 		prepare: async () => {},
 		acknowledgeDisconnect,
 	});
+	// The routes are admin-only: the real server puts the install-admin check (an active admin's session, read
+	// from the same people store) in front of every owner reachability route, and the CSRF check in front of
+	// every write. This fixture signs in with a session cookie, so the same check reads that cookie. A route
+	// mounted without these guards is open to anyone, so a missing one must fail here, not pass quietly.
+	const adminGate = readAuthorityMiddleware(
+		{ people: createPeopleStore(), readSession: (request) => auth.readOwnerSession(request) },
+		{
+			purpose: "server_page",
+			refuse: (response, refusal) =>
+				response.status(refusal.status).json({
+					error: { code: refusal.code, message: installAdminRefusalMessage(refusal.code, refusal.message) },
+				}),
+		},
+	);
 	const context = {
 		service,
 		operations: new ReachabilityOperations(join(root, "host-operations")),
 		setups: new ReachabilitySetups(join(root, "reachability-setups")),
 		requireToken: auth.requireOwnerSession,
 		requireOwner: auth.requireOwnerSession,
+		requireAdminBearer: adminGate,
+		// Who is asking is judged before the CSRF pair, so a request with no session is a 401 and a signed-in
+		// request without the pair is a 403, which is what the journeys assert.
+		requireAdmin: (request, response, next) =>
+			adminGate(request, response, () => auth.requireCookieMutationCsrf(request, response, next)),
 		requireCsrf: auth.requireCookieMutationCsrf,
 		usage: (kind) =>
 			kind === "attached"
@@ -113,7 +141,11 @@ export async function createOwnerHttpFixture(
 	remember(login);
 	const html = await login.text();
 	let csrf = html.match(/name="_csrf"[^>]*value="([^"]+)"/)?.[1];
-	assert.ok(csrf, "Real owner login must offer a CSRF field");
+	if (!csrf) {
+		// A server left listening would keep the test process alive after the failure is reported.
+		await app.fastify.close();
+		assert.fail(`Real owner login must offer a CSRF field (${login.status}: ${html.slice(0, 200)})`);
+	}
 	const signedIn = await fetch(`${origin}/owner/login`, {
 		method: "POST",
 		redirect: "manual",
@@ -136,7 +168,10 @@ export async function createOwnerHttpFixture(
 	remember(refreshed);
 	await refreshed.text();
 	csrf = cookies.get("pdpp_owner_csrf");
-	assert.ok(csrf, "Authenticated session must refresh its CSRF cookie");
+	if (!csrf) {
+		await app.fastify.close();
+		assert.fail("Authenticated session must refresh its CSRF cookie");
+	}
 	if (signedIn.status < 300 || signedIn.status >= 400) {
 		await app.fastify.close();
 		throw new Error(
