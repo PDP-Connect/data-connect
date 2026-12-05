@@ -49,7 +49,7 @@ export function ConsentFacts({ facts: all, providerId }: { facts: Fact[]; provid
                 <div key={fact.id}>
                   <dt className="pdpp-label">{plain(fact.label)}</dt>
                   <dd className="pdpp-caption whitespace-pre-wrap break-words">
-                    {fact.known ? (fact.value === null ? "None" : String(fact.value)) : (fact.reason ? `Unknown: ${plain(fact.reason)}` : "Unknown")}
+                    {fact.known ? (fact.value === null ? "None" : verbatimValue(String(fact.value))) : (fact.reason ? `Unknown: ${plain(fact.reason)}` : "Unknown")}
                   </dd>
                   <dd className="pdpp-caption text-muted-foreground">
                     {plain(fact.source)}

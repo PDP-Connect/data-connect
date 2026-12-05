@@ -270,9 +270,6 @@ export function ConnectView({
               <Link className="underline" href="/connect-an-app">{localAssistantNames} on this computer can connect now.</Link>
             </p>
           ) : null}
-          {remoteAccess
-            ? <Row name="Other ways" href="/settings/remote-access" />
-            : null}
         </>
       ),
     });

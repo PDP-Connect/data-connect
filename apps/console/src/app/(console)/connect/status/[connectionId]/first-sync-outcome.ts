@@ -129,6 +129,11 @@ export function awaitsBrowserLogin(setupState: string | null | undefined): boole
   return setupState === "awaiting_browser_login";
 }
 
+/** A heading is not a sentence: it carries no full stop. */
+export function headingWords(title: string): string {
+  return title.endsWith(".") && !title.endsWith("..") ? title.slice(0, -1) : title;
+}
+
 function serviceName(name: string | null | undefined): string | null {
   const trimmed = name?.trim();
   return trimmed && trimmed.toLowerCase() !== NO_NAME_FALLBACK ? trimmed : null;
@@ -380,18 +385,22 @@ function liveOutcome(status: ConnectionSetupStatus, name: string | null, facts: 
   const pastSignIn = status.setup_kind !== "browser_session" || facts.signedIn || facts.copyingStarted;
   const copying = serverRunning && !browserStarting && Boolean(pastSignIn);
   const arrived = copying ? collectedKinds({ ...facts, kinds: facts.arrivedSoFar ?? null }) : [];
+  // A file import reads one file you gave it: it imports, it does not sync.
+  const importing = status.setup_kind === "manual_upload";
   return {
     kind: "running",
-    title: copying ? words.copying(name) : words.queued(name),
+    title: importing
+      ? (copying ? words.importing(name) : words.importQueued(name))
+      : (copying ? words.copying(name) : words.queued(name)),
     // No run yet means no sign-in can be waiting; an unread timeline stays silent.
-    note: !runId || facts.pendingSignIn === null ? words.leave : null,
+    note: !runId || facts.pendingSignIn === null ? (importing ? words.leaveImport : words.leave) : null,
     primary: null,
     secondary: DATA_SOURCES,
     collected: arrived.length ? arrived : undefined,
     collectedLabel: words.soFar,
     progress: {
       runId: copying ? runId : null,
-      label: copying ? words.copyingProgress : words.queuedProgress,
+      label: copying ? (importing ? words.importingProgress : words.copyingProgress) : words.queuedProgress,
       signedIn: copying && facts.signedIn === true,
       startedAt: facts.startedAt ?? status.run?.started_at ?? null,
     },

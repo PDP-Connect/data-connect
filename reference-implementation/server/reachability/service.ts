@@ -202,21 +202,39 @@ export class ReachabilityService {
   }
   // Routes extend the same lock through their journal write. Nested service calls
   // join that transaction; a settled transaction cannot grant a later call entry.
-  async withProvider<T>(providerId: string, fn: () => Promise<T>): Promise<T> {
+  // With `waitMs`, a caller that has not got the lane by then is refused ("operation_in_progress") and runs nothing.
+  // The place it held in the line is given back when the call ahead of it ends, so those behind it still wait their turn.
+  async withProvider<T>(providerId: string, fn: () => Promise<T>, options: { waitMs?: number } = {}): Promise<T> {
     const held = this.providerLock.getStore();
     if (held?.active && held.providerId === providerId) return fn();
     const previous = this.providerQueues.get(providerId) ?? Promise.resolve();
     let release!: () => void;
     const next = new Promise<void>(resolve => { release = resolve; });
     this.providerQueues.set(providerId, next);
-    await previous;
+    const giveBack = () => {
+      release();
+      if (this.providerQueues.get(providerId) === next) this.providerQueues.delete(providerId);
+    };
+    if (options.waitMs === undefined) {
+      await previous;
+    } else {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = await Promise.race([
+        previous.then(() => false),
+        new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(true), options.waitMs); }),
+      ]);
+      clearTimeout(timer);
+      if (late) {
+        void previous.then(giveBack, giveBack);
+        throw new ReachabilityError("operation_in_progress");
+      }
+    }
     const token = { providerId, active: true };
     try {
       return await this.providerLock.run(token, fn);
     } finally {
       token.active = false;
-      release();
-      if (this.providerQueues.get(providerId) === next) this.providerQueues.delete(providerId);
+      giveBack();
     }
   }
   withDraft<T>(id: string, fn: () => Promise<T>): Promise<T> {
@@ -288,7 +306,7 @@ export class ReachabilityService {
       starting: this.starting,
     };
   }
-  capabilities() {
+  capabilities(): Record<string, { known: true; value: unknown } | { known: false; reason: string }> {
     const ids = new Set([
       "installer.execute",
       "privilege.elevate",
@@ -297,15 +315,19 @@ export class ReachabilityService {
       "runtime.durable",
       ...Object.keys(this.host.hostCapabilities),
     ]);
-    return Object.fromEntries(
-      [...ids].map((id) => {
-        const observation = hostCapability(this.host.hostCapabilities, id);
-        return [
-          id,
-          observation.known ? { known: true, value: observation.value } : { known: false, reason: observation.reason },
-        ];
-      })
-    );
+    return {
+      ...Object.fromEntries(
+        [...ids].map((id) => {
+          const observation = hostCapability(this.host.hostCapabilities, id);
+          return [
+            id,
+            observation.known ? { known: true, value: observation.value } : { known: false, reason: observation.reason },
+          ];
+        })
+      ),
+      // The operating system this process runs on: the console says plainly when remote access cannot run there.
+      "host.platform": { known: true, value: process.platform },
+    };
   }
   async hostSettings() {
     return this.host.hostSettings
