@@ -823,9 +823,6 @@ export function RemoteAccessSetting({
             isCurrent: wanted,
             // Nobody is looking once the card is gone or another way is on screen.
             looking: () => mounted.current && wayIdNow.current === wayId,
-            cancel: async (operationId) => {
-              await request(`/setup-operations/${encodeURIComponent(operationId)}/cancel`, { providerId: wayId });
-            },
           });
           if (started.stopped) throw new PreparationStopped();
           // Until the result reaches the person, ending this attempt settles the setup it started.

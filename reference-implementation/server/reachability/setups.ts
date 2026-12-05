@@ -3,6 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, open, readFile, rename } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { ReachabilityError } from "./approvals.ts";
 
 // One entry per service (provider). It holds the service's draft and its setup
 // operation, so a console that reloads or restarts reads them from here instead
@@ -248,8 +249,15 @@ export class ReachabilitySetups {
     actionId: string;
     expectedConfigurationRevision: string;
     attemptId?: string | null;
+    /** Epoch ms after which the request reserves nothing. Checked again inside the write, right before it commits. */
+    notAfter?: number;
   }): Promise<{ entry: ServiceEntry | null; created: boolean; abandoned?: true }> {
+    // This section waits behind other journal writes and reads files, so the deadline is read again where it matters.
+    const refuseIfLate = () => {
+      if (input.notAfter !== undefined && Date.now() > input.notAfter) throw new ReachabilityError("operation_in_progress");
+    };
     return this.enqueue(async () => {
+      refuseIfLate();
       // In the same ordered section as the reservation: an attempt the console gave up on reserves nothing.
       if (input.attemptId && (await this.loadAbandoned()).some((item) => item.attemptId === input.attemptId)) {
         return { entry: null, created: false, abandoned: true };
@@ -271,6 +279,8 @@ export class ReachabilitySetups {
           ...(input.attemptId ? { attemptId: input.attemptId } : {}),
         },
       };
+      // Nothing awaits between this check and the start of the write: a late request commits nothing.
+      refuseIfLate();
       await this.save([...entries.filter((entry) => entry !== prior), next]);
       return { entry: next, created: true };
     });

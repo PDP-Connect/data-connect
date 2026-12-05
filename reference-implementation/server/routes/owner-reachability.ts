@@ -360,8 +360,9 @@ export function mountOwnerReachability(app: App, ctx: OwnerReachabilityContext):
       const attemptId = typeof input.attemptId === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(input.attemptId) ? input.attemptId : null;
       const known = await ctx.setups.get(providerId);
       const providerLabel = known?.providerLabel ?? (await labelWithin(current.providerLabel(providerId)));
-      refuseIfLate();
+      // The deadline goes into the reservation itself, which checks it again inside its serialized write.
       const { entry: reserved, created, abandoned } = await ctx.setups.reserveSetup({
+        notAfter: arrived + deadlineMs,
         attemptId,
         providerId,
         providerLabel,

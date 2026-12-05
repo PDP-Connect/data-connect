@@ -104,10 +104,6 @@ async function run(reply: Reply, endAt: EndAt, looking: Looking, before: Before,
     },
     isCurrent: () => !ended,
     looking: () => looking === "yes",
-    cancel: async (operationId) => {
-      cancelled.push({ operationId, heldThen: held });
-      if (held?.operationId === operationId) held = null;
-    },
   }).then(
     (result) => (!result.stopped && result.failed ? { failure: result.failure, abandon: result.abandon } : { result, abandon: result.stopped ? null : result.abandon }),
     (failure: unknown) => ({ failure, abandon: null })
@@ -283,6 +279,19 @@ test("a confirmed setup is still settled when the follow-up read is what the att
   const seen = await run("read", "during-follow-up", "no", "none", "fails");
   assert.deepEqual(seen.cancelled.map((call) => call.operationId), ["op-ours"]);
   assert.equal(seen.held, null);
+});
+
+// The host answered and the setup is this attempt's, but the cancel does not get through: it is kept pending and
+// shown, exactly like an abandon for a reply that was never read, and the host cancels it when it hears.
+test("a known setup whose cancel cannot be sent stays pending and is shown, and is cancelled when the host hears", async () => {
+  const seen = await run("read", "during-follow-up", "no", "none", "fails", true, "lost-always");
+  assert.equal(seen.held?.attemptId, "attempt-ours");
+  assert.deepEqual(seen.pendingAbandons, [{ providerId: "svc", attemptId: "attempt-ours" }]);
+  assert.equal(seen.unresolved, 1);
+  await seen.reload();
+  assert.equal(seen.held, null);
+  assert.deepEqual(seen.cancelled.map((call) => call.operationId), ["op-ours"]);
+  assert.deepEqual(seen.pendingAbandons, []);
 });
 
 test("a setup that another tab started is not cancelled when the reply was lost", async () => {
