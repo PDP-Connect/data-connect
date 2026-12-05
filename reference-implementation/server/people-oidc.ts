@@ -155,7 +155,7 @@ export async function startOidc(
 				payload.nonce !== nonce || !payload.sub || !/^[\x01-\x7f]{1,255}$/u.test(payload.sub)) {
 				throw new Error("ID token did not match the sign-in");
 			}
-			return { issuer: client.issuer, subject: payload.sub, email: typeof payload.email === "string" ? payload.email : null };
+			return { issuer: client.issuer, subject: payload.sub, email: typeof payload.email === "string" && payload.email_verified === true ? payload.email : null };
 		},
 	};
 }

@@ -34,6 +34,7 @@ const people = new Map([
       preferred_username: "maya",
       groups: ["family"],
       email: "maya@household.invalid",
+      email_verified: true,
     },
   ],
   [
@@ -45,6 +46,7 @@ const people = new Map([
       preferred_username: "maya.other",
       groups: ["family"],
       email: "maya@household.invalid",
+      email_verified: false,
     },
   ],
 ])

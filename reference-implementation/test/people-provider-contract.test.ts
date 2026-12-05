@@ -280,7 +280,8 @@ peopleTest("provider-sign-in-matches-issuer-and-subject-never-email", () => onCo
 	// Nor can it take Maya's seat by being invited: it joins as its own person.
 	const second = await world.invite("Alex");
 	const alexJoining = await world.authorize(await world.post("/owner/provider/invite", { token: second }), "maya-other");
-	const alexProof = await (await world.get(alexJoining.callback, alexJoining.browser)).json() as { confirmation: string };
+	const alexProof = await (await world.get(alexJoining.callback, alexJoining.browser)).json() as { confirmation: string; email: string | null };
+	assert.equal(alexProof.email, null, "an email the provider has not verified is never shown as who is joining");
 	const alexJoined = await world.post("/owner/provider/confirm", { confirmation: alexProof.confirmation }, alexJoining.browser);
 	assert.equal(alexJoined.status, 303);
 	const alexSession = cookieOf(alexJoined, SESSION_COOKIE);
