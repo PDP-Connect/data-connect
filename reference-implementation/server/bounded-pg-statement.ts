@@ -29,11 +29,61 @@ export interface BoundedPool {
   connect(): Promise<BoundedClient>;
 }
 
+/** What set a statement's limit: the run's own deadline (the time it had left), or a configured limit. */
+export type StatementLimit = "deadline" | "configured";
+
 export interface StatementBounds {
   /** How long one phase (acquire, BEGIN, set, statement, COMMIT) may take before it is given up on. */
   phaseTimeoutMs: number;
   /** The server-side limit for the statement itself. */
   statementTimeoutMs: number;
+  /**
+   * What set `statementTimeoutMs`. Kept with a timeout error, so a caller can tell the run's deadline cancelling the
+   * statement (`endedByDeadline`) from a configured limit or another cancellation. Default behaviour is unchanged.
+   */
+  limitedBy?: StatementLimit;
+}
+
+interface TimeoutOrigin {
+  boundMs: number;
+  limitedBy: StatementLimit | undefined;
+  phase: string;
+  ranMs: number;
+}
+
+/** Which bound, in which phase and after how long, a timeout error came from. Kept beside the error, never on it. */
+const timeoutOrigins = new WeakMap<object, TimeoutOrigin>();
+
+/** How much of its limit a cancelled statement must have used to count as having reached it. */
+const REACHED_LIMIT_SHARE = 0.9;
+
+/**
+ * True only when the server cancelled the statement itself (SQLSTATE 57014), the statement's limit was the run's
+ * deadline, and it ran for about that limit. A configured limit, a phase limit (acquire, BEGIN, COMMIT, or a
+ * server that did not answer the cancel) and a cancellation that arrives early for another reason are not.
+ */
+export function endedByDeadline(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) {
+    return false;
+  }
+  const origin = timeoutOrigins.get(error);
+  return (
+    origin?.limitedBy === "deadline" &&
+    origin.phase === "statement" &&
+    (error as { code?: unknown }).code === "57014" &&
+    origin.ranMs >= origin.boundMs * REACHED_LIMIT_SHARE
+  );
+}
+
+function noteOrigin(error: unknown, phase: string, startedAt: number, bounds: StatementBounds): void {
+  if (typeof error === "object" && error !== null && isBoundTimeout(error)) {
+    timeoutOrigins.set(error, {
+      boundMs: bounds.statementTimeoutMs,
+      limitedBy: bounds.limitedBy,
+      phase,
+      ranMs: Date.now() - startedAt,
+    });
+  }
 }
 
 class PhaseTimeoutError extends Error {
@@ -72,9 +122,11 @@ export async function boundedPostgresStatement(
   const { phaseTimeoutMs, statementTimeoutMs } = bounds;
   const connecting = pool.connect();
   let client: BoundedClient;
+  const acquiring = Date.now();
   try {
     client = await within(connecting, "acquire", phaseTimeoutMs);
   } catch (error) {
+    noteOrigin(error, "acquire", acquiring, bounds);
     // A connection that arrives after the bound is given straight back; it is not used.
     connecting.then(
       (late) => late.release(),
@@ -85,9 +137,11 @@ export async function boundedPostgresStatement(
 
   let destroy = false;
   const step = async <T>(phase: string, work: Promise<T>): Promise<T> => {
+    const startedAt = Date.now();
     try {
       return await within(work, phase, phaseTimeoutMs);
     } catch (error) {
+      noteOrigin(error, phase, startedAt, bounds);
       destroy ||= error instanceof PhaseTimeoutError;
       throw error;
     }

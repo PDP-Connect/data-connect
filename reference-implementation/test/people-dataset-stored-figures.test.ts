@@ -751,6 +751,129 @@ eachBackend("a seeding statement is given the time the run has left, and a run t
   assert.ok(cold.every((row) => Number(row.initialised) === 0), "the connection is not marked initialised");
 });
 
+/**
+ * Makes the write of one stream's row hang, as a stuck write does, and no other stream's: a trigger that sleeps
+ * until the statement is cancelled. Dropping the trigger lets the write through.
+ */
+async function hangWritesOfStream(stream: string): Promise<{ release(): Promise<void> }> {
+  await exec(
+    `CREATE FUNCTION hang_stream_write() RETURNS trigger LANGUAGE plpgsql AS $$
+     BEGIN IF NEW.stream = '${stream}' THEN PERFORM pg_sleep(60); END IF; RETURN NEW; END $$`
+  );
+  await exec("CREATE TRIGGER hang_stream_write BEFORE INSERT ON retained_size_stream FOR EACH ROW EXECUTE FUNCTION hang_stream_write()");
+  let released = false;
+  return {
+    release: async () => {
+      if (released) {
+        return;
+      }
+      released = true;
+      await exec("DROP TRIGGER hang_stream_write ON retained_size_stream");
+      await exec("DROP FUNCTION hang_stream_write()");
+    },
+  };
+}
+
+async function seededStreamsOf(connection: string): Promise<string[]> {
+  return (
+    await rows<{ stream: string }>(
+      `SELECT stream FROM retained_size_stream WHERE connector_instance_id = '${connection}' ORDER BY stream`
+    )
+  ).map((row) => row.stream);
+}
+
+async function coldWithThreeStreams(connection: string): Promise<void> {
+  await addConnection(connection);
+  for (const stream of ["stream_a", "stream_b", "stream_c"]) {
+    // biome-ignore lint/performance/noAwaitInLoops: Records are written one after another.
+    await save(`k_${stream}`, stream, "one", "2026-01-01T00:00:00.000Z", connection);
+  }
+  await forget();
+}
+
+eachBackend("a stream whose write the run's time cancels is put behind the others, so repeated stops still make progress", async () => {
+  if (!isPostgresStorageBackend()) {
+    return; // SQLite cannot cancel a statement; its seeding checks the clock between statements.
+  }
+  await coldWithThreeStreams("cin_stuck");
+  await logStreamInserts();
+  const hung = await hangWritesOfStream("stream_b");
+  try {
+    const scope = ownerScope(OWNER);
+    const initialised = async () =>
+      (await rows<{ initialised: number | string }>("SELECT initialised FROM retained_size_connection WHERE connector_instance_id = 'cin_stuck'")).some(
+        (row) => Number(row.initialised) !== 0
+      );
+    const stops: Awaited<ReturnType<typeof reconcilePersonalRetainedSize>>[] = [];
+    // Each run has 700 ms and the default 30 s statement limit: the run's time ends the write of stream_b, every run.
+    for (let run = 0; run < 3; run += 1) {
+      // biome-ignore lint/performance/noAwaitInLoops: Runs are sequential.
+      stops.push(await reconcilePersonalRetainedSize(scope, { budget: workBudget({ milliseconds: 700, units: 10 }) }));
+    }
+    assert.ok(stops.every((result) => result.residual), "every stop says the connection is still cold");
+    assert.deepEqual(
+      await seededStreamsOf("cin_stuck"),
+      ["stream_a", "stream_c"],
+      "the stuck stream is tried last, so the stream behind it is seeded by the second run"
+    );
+    assert.equal(await initialised(), false, "the connection is not initialised while a stream is unseeded");
+    await hung.release();
+    const finished = await reconcilePersonalRetainedSize(scope, { budget: workBudget({ milliseconds: 60_000, units: 10 }) });
+    assert.equal(finished.residual, undefined, "once the write can go through, the next run finishes");
+    assert.equal(await initialised(), true);
+    assert.deepEqual(
+      (await rows<{ stream: string }>("SELECT stream FROM seed_attempts ORDER BY stream")).map((row) => row.stream),
+      ["stream_a", "stream_b", "stream_c"],
+      "each stream was written once across all the runs"
+    );
+  } finally {
+    await hung.release();
+  }
+});
+
+eachBackend("a stream whose write is cancelled by the configured limit is an error the run reports, and the other streams are still seeded", async () => {
+  if (!isPostgresStorageBackend()) {
+    return;
+  }
+  await coldWithThreeStreams("cin_limit");
+  const hung = await hangWritesOfStream("stream_a");
+  try {
+    const scope = ownerScope(OWNER);
+    // The run has 240 ms and the statement limit is 100 ms. The limit cancels the write of stream_a while the run is
+    // inside the last 250 ms of its time: the limit, not the run's time, armed that statement, so it is a failure
+    // and must not pass for a clean stop.
+    const budget: WorkBudget = {
+      exhausted: () => false,
+      remainingMs: () => 240,
+      take: () => true,
+      unitsLeft: () => 1000,
+    };
+    let failure: unknown;
+    try {
+      await reconcilePersonalRetainedSize(scope, { budget, readTimeoutMs: 100 });
+    } catch (error) {
+      failure = error;
+    }
+    assert.ok(failure, "a write cancelled by the configured limit is reported, whatever the clock says");
+    assert.match(String((failure as { code?: string }).code ?? failure), /57014|statement timeout/u);
+    assert.deepEqual(
+      await seededStreamsOf("cin_limit"),
+      ["stream_b", "stream_c"],
+      "the streams after the failing one were seeded by the same run"
+    );
+    const cold = await rows<{ initialised: number | string }>("SELECT initialised FROM retained_size_connection WHERE connector_instance_id = 'cin_limit'");
+    assert.ok(cold.every((row) => Number(row.initialised) === 0), "a connection with a failed stream is not initialised");
+    // The failure repeats while the stream stays stuck, and each run still reports it.
+    await assert.rejects(reconcilePersonalRetainedSize(scope, { budget: workBudget({ milliseconds: 60_000, units: 10 }), readTimeoutMs: 300 }), /57014|statement timeout/u);
+    await hung.release();
+    const finished = await reconcilePersonalRetainedSize(scope, { budget: workBudget({ milliseconds: 60_000, units: 10 }) });
+    assert.equal(finished.residual, undefined);
+    assert.deepEqual(await seededStreamsOf("cin_limit"), ["stream_a", "stream_b", "stream_c"]);
+  } finally {
+    await hung.release();
+  }
+});
+
 eachBackend("with one unit, seeding and measuring take turns, so a stream that is always dirty does not starve seeding", async () => {
   await addConnection("cin_cold");
   await addConnection("cin_known");

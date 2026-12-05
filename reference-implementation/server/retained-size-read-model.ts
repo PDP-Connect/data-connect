@@ -13,7 +13,7 @@
  */
 
 import type { PoolClient, QueryResultRow } from "pg";
-import { boundedPostgresStatement, isBoundTimeout } from "./bounded-pg-statement.ts";
+import { boundedPostgresStatement, endedByDeadline } from "./bounded-pg-statement.ts";
 import { getDb } from "./db.ts";
 import { getPostgresPool, isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "./postgres-storage.ts";
 import {
@@ -2184,11 +2184,18 @@ const REFRESH_PHASE_GRACE_MS = 5000;
 
 /**
  * The statements of one refresh run. On PostgreSQL each runs in its own transaction with a statement timeout, so a
- * read that hangs is cancelled, the run ends with an error, and the caller's single-flight job is cleared. SQLite
- * statements are synchronous and cannot be cancelled; the run's budget bounds them instead.
+ * read that hangs is cancelled, the run ends with an error, and the caller's single-flight job is cleared.
+ *
+ * The run's time is a limit checked between statements, not a total deadline. SQLite statements are synchronous and
+ * cannot be cancelled, so `withinMs` does nothing there: a statement that is already running finishes, and the run
+ * stops before the next one. On PostgreSQL `withinMs` arms the server's statement timeout, but each phase around the
+ * statement (getting a connection, BEGIN, COMMIT, and the server answering a cancel) may take up to
+ * `REFRESH_PHASE_GRACE_MS` more, so a run can end that much past its time. It is not made tighter because a real
+ * total deadline would need the shared helper's phase limits changed, which #1134 owns; the overrun is bounded
+ * by one grace per phase of the one statement in flight.
  */
 interface RefreshSql {
-  /** `withinMs`, when given, caps this one statement: it is cancelled when that time is spent, if that is sooner than the run's own limit. */
+  /** `withinMs`, when given, caps this one statement: it is cancelled when that time is spent, if that is sooner than the configured limit. SQLite ignores it. */
   all<T extends QueryResultRow = RetainedSizeRow>(sql: string, params?: readonly unknown[], withinMs?: number): Promise<T[]>;
   run(sql: string, params?: readonly unknown[], withinMs?: number): Promise<number>;
 }
@@ -2203,6 +2210,8 @@ function refreshSql(options: ReconcileOptions): RefreshSql {
   const timed = (sql: string, params: readonly unknown[], withinMs: number | undefined) => {
     const timeoutMs = Math.max(1, Math.trunc(Math.min(configuredMs, withinMs ?? Number.POSITIVE_INFINITY)));
     return boundedPostgresStatement(getPostgresPool(), forPostgres(sql), params, {
+      // Which bound armed the statement is kept with its timeout error: only the run's own deadline is a clean stop.
+      limitedBy: withinMs !== undefined && withinMs < configuredMs ? "deadline" : "configured",
       phaseTimeoutMs: timeoutMs + REFRESH_PHASE_GRACE_MS,
       statementTimeoutMs: timeoutMs,
     });
@@ -2251,7 +2260,33 @@ export async function reconcilePersonalRetainedSize(
   const keepUnits = budget && measuringWaits ? unitsKeptForMeasuring(scope, budget) : 0;
   const seeded = await seedColdConnections(scope, options, db, keepUnits, seedUntil);
   const result = await reconcileStored(scope, options, db);
-  return seeded ? result : { ...result, residual: 1 };
+  if (seeded.failure !== undefined) {
+    // A stream's write that the configured limit cancelled: the other streams were seeded and measured first, so
+    // the run made what progress it could, and the failure is reported instead of hidden.
+    throw seeded.failure;
+  }
+  return seeded.complete ? result : { ...result, residual: 1 };
+}
+
+/**
+ * Streams whose seeding write was cancelled, by the run's time or by the configured limit, and how often in a row.
+ * The next run writes the streams that have not been cancelled first, so one slow stream cannot take every run's
+ * turn and keep the ones behind it, and the connection, from advancing. In memory: a restart starts over, which only
+ * puts the stream back in order. A stream leaves the map when its row is written.
+ */
+const seedDeferrals = new Map<string, number>();
+const SEED_DEFERRALS_CAP = 10_000;
+
+function deferSeeding(key: string): void {
+  if (seedDeferrals.size >= SEED_DEFERRALS_CAP) {
+    seedDeferrals.clear();
+  }
+  seedDeferrals.set(key, (seedDeferrals.get(key) ?? 0) + 1);
+}
+
+/** The server cancelled the statement (SQLSTATE 57014), for whatever reason. A phase limit is a different error. */
+function isStatementCancel(error: unknown): boolean {
+  return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "57014";
 }
 
 /** The people whose turn it is to seed, the next time a one-unit run finds both seeding and measuring waiting. */
@@ -2603,8 +2638,11 @@ export const CONNECTION_STREAMS = {
        UNION SELECT DISTINCT stream FROM record_rejections WHERE owner_subject_id = ? AND connector_instance_id = ?`,
 } as const;
 
-/** A statement the clock cancelled ends at about the time it was given, a little either side: within this it is a stop. */
-const SEED_STOP_SLACK_MS = 250;
+/** What a seeding pass did: `complete` when every cold connection was seeded; `failure` when a stream's write was cancelled by the configured limit. */
+interface SeedOutcome {
+  complete: boolean;
+  failure?: unknown;
+}
 
 /**
  * Initialise a cold connection's stored figures: a dirty row for every stream it holds anything in that has none
@@ -2613,10 +2651,13 @@ const SEED_STOP_SLACK_MS = 250;
  *
  * The seeding is resumable and bounded by `seedUntil` (a clock reading in milliseconds) and by the run's own clock.
  * Before each stream, and before the connection row, the time left is read: when none is left the run stops, and when some is, that is the
- * most the next statement may take. A statement cancelled by that bound ends the run as a stop, not a failure. The
- * next run lists the streams again, skips the ones that have rows, and writes only the rest, so no stream is
- * written twice. Each connection a run starts costs one unit of its budget; false means a connection is still cold.
- * Nothing but the stored rows is lost if the run stops or the process restarts: the cold and dirty state is durable.
+ * most the next statement may take. Only a statement that the run's own deadline armed and cancelled (`endedByDeadline`)
+ * is a clean stop: the stream goes behind the others for the next run, and what is left stays cold. A write the
+ * configured limit cancels, or any other cancellation, is a failure: it is kept, the streams behind it are still
+ * seeded, the connection stays cold, and the failure is reported when the pass ends; any other error is thrown at
+ * once. The next run lists the streams again, skips the ones that have rows, and writes only the rest, so no stream
+ * is written twice. Each connection a run starts costs one unit of its budget. Nothing but the stored rows is lost
+ * if the run stops or the process restarts: the cold and dirty state is durable.
  */
 async function seedColdConnections(
   scope: PersonScope,
@@ -2624,17 +2665,19 @@ async function seedColdConnections(
   db: RefreshSql,
   keepUnits: number,
   seedUntil: number
-): Promise<boolean> {
+): Promise<SeedOutcome> {
   const { personId } = requirePersonScope(scope);
   // The time this run's seeding may still use: its own share, and never more than the whole run has left.
   const left = () => Math.min(seedUntil - Date.now(), options.budget?.remainingMs() ?? Number.POSITIVE_INFINITY);
+  let failure: unknown;
+  let complete = true;
   try {
     if (left() <= 0) {
-      return false;
+      return { complete: false };
     }
     for (const { connector_id: connectorId, connector_instance_id: id } of await coldConnections(scope, db, left())) {
       if (left() <= 0 || (options.budget && !options.budget.take(keepUnits))) {
-        return false;
+        return { complete: false, ...(failure === undefined ? {} : { failure }) };
       }
       // biome-ignore lint/performance/noAwaitInLoops: One connection is seeded before the next.
       const found = await db.all<{ stream: string }>(CONNECTION_STREAMS.sql, CONNECTION_STREAMS.params(id, scope), left());
@@ -2647,22 +2690,46 @@ async function seedColdConnections(
           )
         ).map((row) => row.stream)
       );
-      for (const { stream } of found.filter((row) => !have.has(row.stream)).sort((x, y) => (x.stream < y.stream ? -1 : 1))) {
+      const deferred = (stream: string) => seedDeferrals.get(`${id}\u0000${stream}`) ?? 0;
+      const missing = found
+        .filter((row) => !have.has(row.stream))
+        .sort((x, y) => deferred(x.stream) - deferred(y.stream) || (x.stream < y.stream ? -1 : 1));
+      let everyStreamSeeded = true;
+      for (const { stream } of missing) {
         if (left() <= 0) {
-          return false;
+          return { complete: false, ...(failure === undefined ? {} : { failure }) };
         }
-        // biome-ignore lint/performance/noAwaitInLoops: Rows of one connection are written in order.
-        await db.run(
-          `INSERT INTO retained_size_stream(connector_instance_id, connector_id, stream, dirty)
-           SELECT CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS TEXT), 1
-            WHERE CAST(? AS TEXT) IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?)
-           ON CONFLICT (connector_instance_id, stream) DO NOTHING`,
-          [id, connectorId, stream, id, personId],
-          left()
-        );
+        try {
+          // biome-ignore lint/performance/noAwaitInLoops: Rows of one connection are written in order.
+          await db.run(
+            `INSERT INTO retained_size_stream(connector_instance_id, connector_id, stream, dirty)
+             SELECT CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS TEXT), 1
+              WHERE CAST(? AS TEXT) IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?)
+             ON CONFLICT (connector_instance_id, stream) DO NOTHING`,
+            [id, connectorId, stream, id, personId],
+            left()
+          );
+          seedDeferrals.delete(`${id}\u0000${stream}`);
+        } catch (error) {
+          if (!isStatementCancel(error)) {
+            throw error;
+          }
+          deferSeeding(`${id}\u0000${stream}`);
+          if (endedByDeadline(error)) {
+            // The run's time is spent: stop cleanly. The stream is behind the others next time.
+            return { complete: false, ...(failure === undefined ? {} : { failure }) };
+          }
+          failure ??= error;
+          everyStreamSeeded = false;
+        }
+      }
+      if (!everyStreamSeeded) {
+        // A connection with a stream that failed stays cold; the connections behind it are still seeded.
+        complete = false;
+        continue;
       }
       if (left() <= 0) {
-        return false;
+        return { complete: false, ...(failure === undefined ? {} : { failure }) };
       }
       await db.run(
         `INSERT INTO retained_size_connection(connector_instance_id, connector_id, dirty, initialised)
@@ -2674,11 +2741,11 @@ async function seedColdConnections(
         left()
       );
     }
-    return true;
+    return { complete, ...(failure === undefined ? {} : { failure }) };
   } catch (error) {
-    // A statement the clock cancelled is the run reaching its time, not a fault: what is left stays cold for the next run.
-    if (isBoundTimeout(error) && left() <= SEED_STOP_SLACK_MS) {
-      return false;
+    // A statement the run's own deadline cancelled is the run reaching its time, not a fault: what is left stays cold.
+    if (endedByDeadline(error)) {
+      return { complete: false, ...(failure === undefined ? {} : { failure }) };
     }
     throw error;
   }
