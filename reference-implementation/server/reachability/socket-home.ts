@@ -61,10 +61,11 @@ export type MoveFiles = {
   /** How a path is looked at, and a folder listed, when a start or a reset decides what is there. */
   lstat: typeof lstat;
   readdir: typeof readdir;
+  chmod: typeof chmod;
 };
 /** How a path is resolved to where it really is. */
 type RealPath = (path: string) => Promise<string>;
-const realFiles: MoveFiles = { link, rename, cp: copyTreeSynced, rm, mkdir, readFile, writeFile, lstat, readdir };
+const realFiles: MoveFiles = { link, rename, cp: copyTreeSynced, rm, mkdir, readFile, writeFile, lstat, readdir, chmod };
 const filesOf = (where: { files?: Partial<MoveFiles> }): MoveFiles => ({ ...realFiles, ...where.files });
 
 export type HomeWhere = {
@@ -97,13 +98,16 @@ const fileIdentity: Identify = async (path) => {
   return { id: identityOf(info), isFolder: info.isDirectory() };
 };
 
+/** Something a finished move could not clean up, with the cause and the path that blocked it. */
+export type Leftover = { path: string; why: string };
+
 /** The home to start with. `conflict` is set when two sets of files exist and the earlier one was kept. */
 export type SettledHome = {
   /** The home in use: the one the result names is always the authoritative copy. */
   home: string;
   conflict?: { kept: string; other: string };
-  /** After a move: the earlier folder, no longer used, that could not be removed, and why. It is tried again at the next start. */
-  leftover?: { path: string; why: string };
+  /** What a move left behind that could not be removed (the earlier folder, or its marker), and why. The home above is the one in use. It is tried again at the next start. */
+  leftover?: Leftover;
 };
 
 /**
@@ -426,10 +430,7 @@ async function reconcile(legacy: string, target: string, files: MoveFiles): Prom
   if (!ours) return conflict;
   // The reads above took time: if the destination changed meanwhile, it is not the copy that was verified.
   if (!(await stillSealed(target, { id, from: marker?.from }, files))) return conflict;
-  const leftover = await removeEarlier(legacy, target, files);
-  if (leftover !== null) return { home: target, leftover }; // the marker stays: it is how the next start knows which folder is which
-  await files.rm(join(target, MARKER), { force: true });
-  return { home: target };
+  return finishMove(legacy, target, files, null);
 }
 
 /** One step of the move, with the lock held and the state read fresh. */
@@ -445,8 +446,8 @@ async function moveLocked(legacy: string, target: string, files: MoveFiles): Pro
   if (hasLegacy && await notAFolder(target)) return { home: legacy, conflict: { kept: legacy, other: target } };
   const hasTarget = await occupied(target);
   if (!hasLegacy) {
-    if (hasTarget) await files.rm(join(target, MARKER), { force: true });
-    return { home: target };
+    const leftover = hasTarget ? await removeMarker(target, files) : null;
+    return leftover === null ? { home: target } : { home: target, leftover };
   }
   if (hasTarget) return reconcile(legacy, target, files);
   const original = await treeDigest(legacy);
@@ -497,42 +498,83 @@ async function moveLocked(legacy: string, target: string, files: MoveFiles): Pro
   if ((await treeDigest(target)) !== original) throw new Error("The published remote access files differ from the original");
   // Replaced since the rename: not the copy that was checked, so the earlier folder stays.
   if (published === undefined || !(await stillSealed(target, published, files))) return { home: legacy, conflict: { kept: legacy, other: target } };
-  // From here the new home is the one in use. Removing the earlier folder is cleanup: when it fails, the new home is
-  // still returned, with what was left over, and the marker stays so the next start tries again.
-  const leftover = await removeEarlier(legacy, target, files);
-  if (leftover !== null) return { home: target, leftover };
-  await files.rm(join(target, MARKER), { force: true });
-  // The earlier folder's own mode goes last: the marker above needed a folder that could be written to. The
-  // app keeps writing in its home (the owner mark, the record), so its owner always keeps full access.
-  await chmod(target, rootMode | 0o700);
-  return { home: target };
+  // From here the new home is the one in use. Everything after is cleanup that can fail without stopping anything.
+  return finishMove(legacy, target, files, rootMode);
+}
+
+/** Something that failed in cleanup, as what is left over: the path, the cause, and which home is in use. */
+function leftoverOf(path: string, error: unknown, target: string, note: string, also = ""): Leftover {
+  const { code, path: at } = error as { code?: string; path?: string };
+  const where = at === undefined || at === path ? "" : ` at ${at}`;
+  return { path, why: `${code ?? (error as Error).message}${where}${also}. DataConnect uses ${target}; ${note}. This is tried again at every start` };
+}
+const EARLIER_NOTE = "this earlier folder is not used: delete it when you can";
+
+/**
+ * The cleanup after a verified, published copy, with the new home already the one in use: remove the earlier
+ * folder, then the marker, then give the new home its earlier mode (`rootMode`, when this move made it). Each
+ * step is best-effort: the first failure is returned with what blocked it, and the marker stays when the earlier
+ * folder does, so a restart knows which copy is the real one.
+ */
+async function finishMove(legacy: string, target: string, files: MoveFiles, rootMode: number | null): Promise<SettledHome> {
+  const leftover = (await removeEarlier(legacy, target, files)) ?? (await removeMarker(target, files)) ?? (rootMode === null ? null : await applyRootMode(target, rootMode, files));
+  return leftover === null ? { home: target } : { home: target, leftover };
+}
+
+async function removeMarker(target: string, files: MoveFiles): Promise<Leftover | null> {
+  const marker = join(target, MARKER);
+  try { await files.rm(marker, { force: true }); return null; } catch (error) {
+    return leftoverOf(marker, error, target, "this note that the move finished is harmless: delete it when you can");
+  }
+}
+
+/** The earlier folder's own mode goes last: the marker needed a folder that could be written to. The app keeps writing in its home, so its owner always keeps full access. */
+async function applyRootMode(target: string, rootMode: number, files: MoveFiles): Promise<Leftover | null> {
+  try { await files.chmod(target, rootMode | 0o700); return null; } catch (error) {
+    return leftoverOf(target, error, target, "its folder mode could not be set to the earlier folder's");
+  }
 }
 
 /**
  * Remove the earlier folder, whose copy is published and checked. Best-effort: a failure is returned, never thrown,
  * with the path that blocked it. A folder that cannot be written to cannot have its entries removed, so the root is
- * made writable only when the first removal has failed on it, for the one retry, and put back if that fails too.
+ * made writable only when the first removal has failed on it, for the one retry, and put back if that fails too
+ * (a mode that cannot be put back is said too).
  */
-async function removeEarlier(legacy: string, target: string, files: MoveFiles): Promise<{ path: string; why: string } | null> {
+async function removeEarlier(legacy: string, target: string, files: MoveFiles): Promise<Leftover | null> {
   const attempt = () => files.rm(legacy, { recursive: true, force: true });
-  const leftover = (error: unknown) => {
-    const { code, path } = error as { code?: string; path?: string };
-    const where = path === undefined || path === legacy ? "" : ` at ${path}`;
-    return {
-      path: legacy,
-      why: `${code ?? (error as Error).message}${where}. DataConnect uses ${target}; this earlier folder is not used. Delete it when you can: removal is tried again at every start`,
-    };
-  };
   try { await attempt(); return null; } catch (first) {
     const code = (first as NodeJS.ErrnoException).code;
     const info = code === "EACCES" || code === "EPERM" ? await lstat(legacy).catch(() => null) : null;
-    if (info === null || (info.mode & 0o200) !== 0) return leftover(first);
+    if (info === null || (info.mode & 0o200) !== 0) return leftoverOf(legacy, first, target, EARLIER_NOTE);
     const mode = info.mode & 0o7777;
-    await chmod(legacy, mode | 0o700).catch(() => undefined);
+    await files.chmod(legacy, mode | 0o700).catch(() => undefined);
     try { await attempt(); return null; } catch (second) {
-      await chmod(legacy, mode).catch(() => undefined);
-      return leftover(second);
+      const restore = await files.chmod(legacy, mode).then(() => "", (error: NodeJS.ErrnoException) => `; its mode ${mode.toString(8)} could not be put back (${error.code ?? error.message})`);
+      return leftoverOf(legacy, second, target, EARLIER_NOTE, restore);
     }
+  }
+}
+
+/**
+ * The home is recorded: it is the only home, and an earlier folder still beside it is cleanup, never an
+ * alternative and never compared by content. Only a folder this install's own move marked (the marker names
+ * it) is removed; any other earlier folder is left alone and reported. A failure, including not getting the
+ * lock, is reported and never stops the home from being used.
+ */
+async function tidyAfterRecord(legacy: string, target: string, files: MoveFiles, waitMs: number): Promise<Leftover | null> {
+  try {
+    return await withMoveLock(target, async () => {
+      const marker = await readMarker(target, files);
+      if (await occupied(legacy)) {
+        if (marker?.from !== legacy) return { path: legacy, why: `an earlier folder that this install did not move is here. DataConnect uses ${target}; this folder is not used and was not removed: check it, then delete it when you can. This is checked at every start` };
+        const left = await removeEarlier(legacy, target, files);
+        if (left !== null) return left;
+      }
+      return (await present(join(target, MARKER))) ? removeMarker(target, files) : null;
+    }, waitMs);
+  } catch (error) {
+    return leftoverOf(legacy, error, target, EARLIER_NOTE);
   }
 }
 
@@ -960,9 +1002,15 @@ export async function settleDesktopGozarHome(dataDirGiven: string, where: HomeWh
     if ("home" in found) return found;
     target = found.target;
   }
-  // A leftover marker (no earlier folder) means a move stopped after removing it; clear it under the lock.
+  // The record names the home: from here it is the only home, and an earlier folder is cleanup, not a choice.
+  if (record !== null) {
+    const leftover = hasLegacy || await present(join(target, MARKER)) ? await tidyAfterRecord(legacy, target, files, waitMs) : null;
+    return leftover === null ? { home: target } : { home: target, leftover };
+  }
+  // Nothing recorded yet: the copies are compared as the move needs. A leftover marker (no earlier folder) means a
+  // move stopped after removing it; clear it under the lock.
   const settled: SettledHome = hasLegacy || await present(join(target, MARKER)) ? await moveState(legacy, target, files, waitMs) : { home: target };
-  if (record !== null || settled.conflict !== undefined || settled.home !== target) return settled;
+  if (settled.conflict !== undefined || settled.home !== target) return settled;
   // Nothing recorded yet: make the home, mark it as this install's, and record it. If that cannot be saved,
   // a later change of the state folder setting could start a second identity, so remote access stays off
   // (the caller refuses it with this message) until it can be.

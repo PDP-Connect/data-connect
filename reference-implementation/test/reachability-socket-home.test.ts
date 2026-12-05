@@ -1231,6 +1231,112 @@ test("a removal that fails is reported with its path and cause on every platform
   assert.equal(await exists(join(target, ".moved-from.json")), false);
 });
 
+// --- Once the record names the new home, it is the only home -------------------------------------------
+//
+// Before the record names the new home, a start decides between the two copies by comparing them. After it,
+// and once the ownership checks pass, the new home is the only runnable home: an earlier folder that is still
+// there is cleanup that needs attention, never an alternative and never compared by content.
+
+/** An install whose move left the earlier folder behind (its removal fails), recorded, with the new home then changed by the running app. */
+async function moveWithLeftover(t: test.TestContext) {
+  const { dataDir, ...where } = await scratch(t);
+  const target = await remoteHome(dataDir, where);
+  let failing = true;
+  const files = crossDiskFiles(where, {
+    rm: (async (path: string, options: never) => {
+      if (failing && path === where.legacy) throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES", path: join(path, "custody", "sealed") });
+      return rm(path, options);
+    }) as MoveFiles["rm"],
+  });
+  const first = await settleWithConflict(dataDir, { ...where, files });
+  assert.equal(first.home, target);
+  assert.equal(first.leftover?.path, where.legacy);
+  return { dataDir, where, target, files, heal: () => { failing = false; } };
+}
+
+test("a file in the new home that the running app changed does not make the earlier folder win a restart (injected)", async (t) => {
+  const { dataDir, where, target, files, heal } = await moveWithLeftover(t);
+  await writeFile(join(target, "embedding-state.json"), '{"instanceId":"changed-by-the-running-app"}'); // the earlier folder still holds the old bytes
+  const again = await settleWithConflict(dataDir, { ...where, files });
+  assert.equal(again.home, target, "the recorded home stays the home");
+  assert.equal(again.conflict, undefined, "nothing is compared by content any more");
+  assert.equal(again.leftover?.path, where.legacy);
+  assert.equal(JSON.parse(await readFile(join(target, "embedding-state.json"), "utf8")).instanceId, "changed-by-the-running-app");
+  heal();
+  assert.deepEqual(await settleWithConflict(dataDir, { ...where, files }), { home: target }, "when it can be removed, it is, whatever the new home holds");
+  assert.equal(await exists(where.legacy), false);
+  assert.equal(await exists(join(target, ".moved-from.json")), false);
+});
+
+test("a read-only folder left in the earlier folder, then a changed file in the new home: the new home stays the home", { skip: asRoot || process.platform === "win32" }, async (t) => {
+  const { dataDir, ...where } = await scratch(t);
+  const target = await remoteHome(dataDir, where);
+  const files = crossDiskFiles(where);
+  const nested = join(where.legacy, "custody");
+  await chmod(nested, 0o500);
+  try {
+    assert.equal((await settleWithConflict(dataDir, { ...where, files })).leftover?.path, where.legacy);
+    await chmod(join(target, "custody"), 0o700);
+    await writeFile(join(target, "custody", "sealed"), "changed-by-the-running-app"); // the file the earlier folder kept
+    const again = await settleWithConflict(dataDir, { ...where, files });
+    assert.equal(again.home, target);
+    assert.equal(again.conflict, undefined);
+    assert.equal(again.leftover?.path, where.legacy);
+    assert.equal(await readFile(join(target, "custody", "sealed"), "utf8"), "changed-by-the-running-app");
+  } finally { await chmod(nested, 0o700); await chmod(join(target, "custody"), 0o700); }
+});
+
+test("an earlier folder this install did not move is not used and not removed once the new home is recorded", async (t) => {
+  const { dataDir, ...where } = await scratch(t); // its earlier folder is too long to use, so it moves
+  const first = await settleWithConflict(dataDir, where);
+  const legacy = join(dataDir, "reachability");
+  assert.equal(await exists(legacy), false);
+  await mkdir(legacy, { recursive: true });
+  await writeFile(join(legacy, "embedding-state.json"), '{"instanceId":"from-another-install"}');
+  const again = await settleWithConflict(dataDir, where);
+  assert.equal(again.home, first.home);
+  assert.equal(again.leftover?.path, legacy);
+  assert.equal(await readFile(join(legacy, "embedding-state.json"), "utf8"), '{"instanceId":"from-another-install"}', "not removed: it is not a copy this install made");
+});
+
+test("a marker that cannot be removed after a verified move is reported, and the home is still returned (injected)", async (t) => {
+  const { dataDir, ...where } = await scratch(t);
+  const target = await remoteHome(dataDir, where);
+  const files = crossDiskFiles(where, {
+    rm: (async (path: string, options: never) => {
+      if (path === join(target, ".moved-from.json")) throw Object.assign(new Error("EBUSY: resource busy"), { code: "EBUSY", path });
+      return rm(path, options);
+    }) as MoveFiles["rm"],
+  });
+  const settled = await settleWithConflict(dataDir, { ...where, files });
+  assert.equal(settled.home, target);
+  assert.equal(settled.leftover?.path, join(target, ".moved-from.json"));
+  assert.match(settled.leftover?.why ?? "", /EBUSY/);
+  assert.equal(await exists(where.legacy), false, "the earlier folder itself was removed");
+});
+
+test("a mode that cannot be put back on the earlier folder is part of what is reported (injected)", { skip: asRoot || process.platform === "win32" }, async (t) => {
+  const { dataDir, ...where } = await scratch(t);
+  await chmod(join(where.legacy, "custody"), 0o500);
+  await chmod(where.legacy, 0o500);
+  const target = await remoteHome(dataDir, where);
+  try {
+    const files = crossDiskFiles(where, {
+      chmod: (async (path: string, mode: number) => {
+        if (path === where.legacy && mode === 0o500) throw Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" });
+        return chmod(path, mode);
+      }) as MoveFiles["chmod"],
+    });
+    const settled = await settleWithConflict(dataDir, { ...where, files });
+    assert.equal(settled.home, target);
+    assert.match(settled.leftover?.why ?? "", /put back|restore/i);
+    assert.match(settled.leftover?.why ?? "", /EPERM/);
+  } finally {
+    await chmod(where.legacy, 0o700); await chmod(join(where.legacy, "custody"), 0o700);
+    await chmod(join(target, "custody"), 0o700);
+  }
+});
+
 // --- Making the home: only what this start made is its to take back ---------------------------------------
 
 /** A saved record from another start, put in place just before this start links its own. */
