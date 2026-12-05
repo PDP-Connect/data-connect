@@ -77,7 +77,7 @@ export async function startSetup<Fresh>(deps: SetupAttemptDeps<Fresh>): Promise<
   }
   const abandon = () => settle(deps, sent);
   if (failed) return { stopped: false, failed, failure, fresh: null, abandon };
-  let fresh: Fresh | null = null;
+  let fresh: Fresh | null;
   try {
     fresh = await deps.readFresh();
   } catch {
