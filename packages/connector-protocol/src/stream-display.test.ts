@@ -164,6 +164,19 @@ test("a file's name is read only from the single string primary-title property o
     { field: "files" },
   ]);
   assert.deepEqual(attachmentFields(list({ n: { type: "string" } })), [{ field: "files" }]);
+  // Text that may be null still names the file; any other type does not.
+  assert.deepEqual(attachmentFields(list({ n: { type: ["string", "null"], x_pdpp_role: "primary-title" } })), [
+    { field: "files", nameKey: "n" },
+  ]);
+  assert.deepEqual(attachmentFields(list({ n: { type: ["null", "string"], x_pdpp_role: "primary-title" } })), [
+    { field: "files", nameKey: "n" },
+  ]);
+  assert.deepEqual(attachmentFields(list({ n: { type: ["string", "integer"], x_pdpp_role: "primary-title" } })), [
+    { field: "files" },
+  ]);
+  assert.deepEqual(attachmentFields(list({ n: { type: ["null"], x_pdpp_role: "primary-title" } })), [
+    { field: "files" },
+  ]);
 });
 
 test("what a record itself says: declared title, text, amount, blob and attachments, and nothing guessed from names", () => {

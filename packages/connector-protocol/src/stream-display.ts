@@ -166,9 +166,17 @@ export interface AttachmentField {
   nameKey?: string;
 }
 
+/** Text, or text that may be null: `"string"` or `["string", "null"]` in either order. */
+function isTextType(type: unknown): boolean {
+  if (type === "string") {
+    return true;
+  }
+  return Array.isArray(type) && type.length === 2 && type.includes("string") && type.includes("null");
+}
+
 /**
  * The property of a list's item schema that names the file: the one string property declaring role
- * "primary-title". With none, two, a non-string one, or any other role on an item property, the items
+ * "primary-title". With none, two, one that is not text, or any other role on an item property, the items
  * declare no name (the manifest validator refuses those shapes), and the files are counted.
  */
 function attachmentNameKey(items: unknown): string | undefined {
@@ -182,7 +190,7 @@ function attachmentNameKey(items: unknown): string | undefined {
   }
   const [name, schema] = only;
   const declared = schema as { type?: unknown; x_pdpp_role?: unknown };
-  return declared.x_pdpp_role === "primary-title" && declared.type === "string" ? name : undefined;
+  return declared.x_pdpp_role === "primary-title" && isTextType(declared.type) ? name : undefined;
 }
 
 /** The attachments fields among a stream's schema properties (a manifest's, or a read contract's per-field schemas). */

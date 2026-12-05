@@ -30,6 +30,14 @@ test("a message with only files is shown in a list, worded from the names when d
   assert.deepEqual(await asList(manifestWith(declaredIds), { files: ["f1"] }), { shown: true, title: "1 file" });
 });
 
+test("a file name declared as nullable text still names the file, in a list and in the conversation", async () => {
+  const nullable = { type: "array", x_pdpp_role: "attachments", items: { type: "object", properties: { filename: { type: ["string", "null"], x_pdpp_role: "primary-title" } } } };
+  assert.deepEqual(await asList(manifestWith(nullable), { files: [{ filename: "report.pdf" }] }), { shown: true, title: "report.pdf" });
+  assert.deepEqual(await asList(manifestWith(nullable), { files: [{ filename: "report.pdf" }, { filename: null }] }), { shown: true, title: "report.pdf and 1 more" });
+  const notText = { type: "array", x_pdpp_role: "attachments", items: { type: "object", properties: { filename: { type: ["integer", "null"], x_pdpp_role: "primary-title" } } } };
+  assert.deepEqual(await asList(manifestWith(notText), { files: [{ filename: "report.pdf" }] }), { shown: true, title: "1 file" });
+});
+
 test("files named only in part, or with a null name, are worded from the named ones and the rest counted", async () => {
   const mixed = { files: [{ id: "x", filename: "a" }, { id: "y", filename: null }, { id: "z" }] };
   assert.deepEqual(await asList(manifestWith(declaredNames), mixed), { shown: true, title: "a and 2 more" });
@@ -57,6 +65,8 @@ test("inside the conversation the same record reads with the same words", () => 
     });
   assert.equal(exploreRecordRow(part(declaredNames, threeNamed)).title, "a, b and 1 more");
   assert.equal(exploreRecordRow(part(declaredIds, threeIds)).title, "3 files");
+  const nullable = { type: "array", x_pdpp_role: "attachments", items: { type: "object", properties: { filename: { type: ["string", "null"], x_pdpp_role: "primary-title" } } } };
+  assert.equal(exploreRecordRow(part(nullable, { files: [{ filename: "report.pdf" }] })).title, "report.pdf");
   assert.equal(exploreRecordRow(part(declaredNames, { files: [{ filename: "a" }, { id: "y" }] })).title, "a and 1 more");
   assert.equal(exploreRecordRow(part({ type: "array" }, threeIds)).title.startsWith("Message from"), true, "no role: not worded as files");
 });
