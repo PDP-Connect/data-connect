@@ -249,13 +249,17 @@ export function AppsPending({ appsHref }: { appsHref: string }) {
   );
 }
 
-/** Needs that began more than a week ago, in one quiet line under the records; the Data sources list still shows each. */
+/** Needs that began more than a week ago, one quiet line per kind under the records, each linking to where that kind is listed. */
 function OlderNeedsLine({ data }: { data: HomeData }) {
   if (data.olderNeeds === null) return null;
   return (
-    <Link className="rr-g-second underline underline-offset-4 hover:text-foreground" href={data.olderNeeds.href}>
-      {data.olderNeeds.line}
-    </Link>
+    <>
+      {data.olderNeeds.map((older) => (
+        <Link key={older.href} className="rr-g-second underline underline-offset-4 hover:text-foreground" href={older.href}>
+          {older.line}
+        </Link>
+      ))}
+    </>
   );
 }
 

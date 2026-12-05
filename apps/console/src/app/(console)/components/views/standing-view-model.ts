@@ -199,7 +199,8 @@ export interface HomeData {
   sourceTotalLink: string | null;
   subtitle: string | null;
   /** Needs that began more than a week ago: one quiet line under the records, linking to the list that still shows them. */
-  olderNeeds: { href: string; line: string } | null;
+  /** One quiet line per kind of older need, each linking to the page that shows that kind; null when none. */
+  olderNeeds: { href: string; line: string }[] | null;
   tokensHref: string;
   warning: boolean;
 }
@@ -379,6 +380,14 @@ export function homeSummaryFeedback(summary: HomeSummaryRead, hasRecordTotal: bo
 /** The apps the reads describe, grouped as the Apps section and the subtitle both show them. */
 export function homeAppGroups(reads: HomeAppsReads, now: number): ProjectedApp[] {
   return reads.projectedApps ?? groupGrantAccessByApp(reads.appRegistrations ?? [], now);
+}
+
+/**
+ * The apps the subtitle may name. The newest read is only known when every grant and trace was read: with a
+ * failed read or more grants than the page holds, a newer read could be missing, so Home says nothing about apps.
+ */
+export function homeActivityApps(reads: HomeAppsReads, now: number): ProjectedApp[] | null {
+  return reads.grantsFailed || reads.grantsHaveMore || reads.tracesFailed ? null : homeAppGroups(reads, now);
 }
 
 export function buildHomeViewModel(input: HomeInputs): HomeData {
@@ -563,7 +572,10 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
     summaryError,
     serverUnreachable: input.serverUnreachable,
     olderNeeds: olderSourceCount + olderApprovalCount > 0
-      ? { href: olderSourceCount > 0 ? input.hrefs.sources : input.hrefs.grants, line: homeWaitingLongLine(olderSourceCount, olderApprovalCount) }
+      ? [
+          ...(olderSourceCount > 0 ? [{ href: input.hrefs.sources, line: homeWaitingLongLine(olderSourceCount, 0) }] : []),
+          ...(olderApprovalCount > 0 ? [{ href: input.hrefs.grants, line: homeWaitingLongLine(0, olderApprovalCount) }] : []),
+        ]
       : null,
     tokensHref: input.hrefs.deploymentTokens,
     warning,

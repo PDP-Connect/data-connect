@@ -29,6 +29,7 @@ import {
   APPS_NOT_READ,
   buildHomeViewModel,
   grantReads,
+  homeActivityApps,
   homeAppGroups,
   type HomeAppsReads,
   type HomeHrefs,
@@ -1560,11 +1561,11 @@ test("a need from 3 days ago leads Home as a row, and the quiet line stays away"
 test("needs from 20 and 95 days ago fold into one quiet line with the right count, linking to the Data sources list", () => {
   const home = homeOf([needSince(ago(3), "Library"), needSince(ago(20), "Orders"), needSince(ago(95), "Photos")]);
   assert.deepEqual(home.needs.map((need) => need.name), ["Library"], "only this week's need is a row");
-  assert.deepEqual(home.olderNeeds, { href: "/sources", line: "2 data sources have been waiting more than a week" });
+  assert.deepEqual(home.olderNeeds, [{ href: "/sources", line: "2 data sources have been waiting more than a week" }]);
 
   const onlyOld = homeOf([needSince(ago(95), "Photos")]);
   assert.equal(onlyOld.needsVisible, false, "no recent need: Needs you is not shown");
-  assert.equal(onlyOld.olderNeeds?.line, "1 data source has been waiting more than a week");
+  assert.equal(onlyOld.olderNeeds?.[0]?.line, "1 data source has been waiting more than a week");
   assert.equal(onlyOld.needingSources.length, 1, "the full group stays counted for the Data sources list");
 });
 
@@ -1573,9 +1574,12 @@ test("a need is recent for exactly seven days, and a request is dated by when it
   assert.ok(homeOf([needSince(new Date(NOW.getTime() - 7 * DAY - 60_000).toISOString(), "Edge")]).olderNeeds);
   const home = homeOf([needSince(ago(20), "Orders")], { approvals: [approval("a-new", "Atlas", ago(1)), approval("a-old", "Northstar", ago(10))] });
   assert.deepEqual(home.needs.map((need) => need.kind), ["approval"]);
-  assert.deepEqual(home.olderNeeds, { href: "/sources", line: "1 data source and 1 request have been waiting more than a week" });
+  assert.deepEqual(home.olderNeeds, [
+    { href: "/sources", line: "1 data source has been waiting more than a week" },
+    { href: "/apps", line: "1 request has been waiting more than a week" },
+  ], "one line per kind, each linking to the page that lists that kind, so the request can be reached");
   const requestOnly = homeOf([], { approvals: [approval("a-old", "Northstar", ago(10))] });
-  assert.deepEqual(requestOnly.olderNeeds, { href: "/apps", line: "1 request has been waiting more than a week" });
+  assert.deepEqual(requestOnly.olderNeeds, [{ href: "/apps", line: "1 request has been waiting more than a week" }]);
 });
 
 test("a failure streak is dated by when the streak began, only while it is the streak behind the need", () => {
@@ -1601,6 +1605,11 @@ test("a failure streak is dated by when the streak began, only while it is the s
   // One failure that is not a streak is dated by the failed run itself.
   assert.equal(homeOf([streak(null, ago(95), 1)]).olderNeeds, null);
   assert.ok(homeOf([needSince(ago(40), "Library", { scheduled_failure_streak: 1 })]).olderNeeds);
+  // One failure, even when the reference reports a start for it: the failed run's end dates it, not its start.
+  // A long run that began 8 days ago and failed today began needing the person today.
+  const longRun = needSince(ago(0.04), "Library", { scheduled_failure_streak: 1, scheduled_failure_streak_since: ago(8) });
+  assert.equal(homeOf([longRun]).olderNeeds, null);
+  assert.deepEqual(homeOf([longRun]).needs.map((need) => need.name), ["Library"]);
 });
 
 test("an older need is still a need: Home is not first run or empty while one waits", () => {
@@ -1658,6 +1667,16 @@ test("the subtitle names two sources read at once, counts more, and without the 
   assert.equal(line(["Slack"], ago(0.125), null), "ChatGPT read your Slack 3 hours ago.");
   assert.equal(line(["Slack"], ago(1.25), null), "counts", "30 hours ago is not today");
   assert.equal(line(["Slack"], ago(0.7), 0), "counts", "yesterday's evening is not today for a person at UTC");
+});
+
+test("the subtitle names an app only when every grant and trace was read", () => {
+  const inputs = base({ grants: [readingGrant("ChatGPT", "Slack", ago(0.04))] });
+  const reads = appsReadsOf(inputs);
+  assert.deepEqual(homeActivityApps(reads, NOW.getTime())?.map((app) => app.name), ["ChatGPT"]);
+  // A newer read could be missing from a page that was cut short or a trace read that failed.
+  for (const patch of [{ grantsHaveMore: true }, { tracesFailed: true }, { grantsFailed: true }]) {
+    assert.equal(homeActivityApps({ ...reads, ...patch }, NOW.getTime()), null, JSON.stringify(patch));
+  }
 });
 
 test("phone order: subtitle, recent needs, new records, apps, the quiet line, then the Data sources line", () => {

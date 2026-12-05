@@ -22,7 +22,7 @@ function time(value: string | null | undefined): number | null {
  * The instant a data source started needing the person, or null when no stored fact says.
  *
  * - A step to finish (`waiting`): the run that asked for it, `last_run.started_at`.
- * - A failure behind a scheduled streak: the reference says when the streak began, the `started_at` of the
+ * - A failure behind a scheduled streak of two or more: the reference says when the streak began, the `started_at` of the
  *   first failed scheduled run after the last success (`scheduled_failure_streak_since`), and sends it only
  *   when the newest settled run is that streak's own last failure. A source that sat idle for a month and
  *   then failed twice today began needing the person today.
@@ -37,8 +37,11 @@ function time(value: string | null | undefined): number | null {
 export function needingSince(source: RefConnectorSummary, kind: NeedKind): string | null {
   const run = source.last_run;
   if (kind === "waiting") return run?.started_at ?? source.owner_state?.evidence_as_of ?? null;
-  if (time(source.scheduled_failure_streak_since) !== null) return source.scheduled_failure_streak_since ?? null;
-  if (source.scheduled_failure_streak_since === undefined && (source.scheduled_failure_streak ?? 0) >= 2) return null;
+  const streak = source.scheduled_failure_streak ?? 0;
+  if (streak >= 2) {
+    if (time(source.scheduled_failure_streak_since) !== null) return source.scheduled_failure_streak_since ?? null;
+    if (source.scheduled_failure_streak_since === undefined) return null;
+  }
   return source.owner_state?.evidence_as_of ?? run?.last_at ?? run?.finished_at ?? run?.started_at ?? null;
 }
 

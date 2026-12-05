@@ -27,7 +27,7 @@ import {
   buildHomeViewModel,
   APPS_NOT_READ,
   homeHasVisibleSource,
-  homeAppGroups,
+  homeActivityApps,
   homeSummaryFeedback,
   type HomeSummaryRead,
   type HomeAppsReads,
@@ -307,7 +307,7 @@ async function HomeActivityLine({ apps, records, counts, now, offset, clock }: {
   clock: ReturnType<typeof reportedPersonClock>;
 }) {
   const [appsRead, recordsRead] = await Promise.all([apps?.catch(() => null) ?? null, records?.catch(() => null) ?? null]);
-  const appGroups = appsRead === null || appsRead.grantsFailed ? null : homeAppGroups(appsRead, now);
+  const appGroups = appsRead === null ? null : homeActivityApps(appsRead, now);
   const today = recordsRead?.kind === "ready" && !recordsRead.failed
     ? homeTodayRecords(recordsRead.entries, { offset, timeZone: clock?.timeZone, hiddenKinds: recordsRead.hiddenKinds, hasMore: recordsRead.hasMore, now })
     : null;

@@ -39,6 +39,7 @@ mock.module(new URL("./components/views/standing-view-model.ts", import.meta.url
   buildHomeViewModel: () => ({ firstRun: false, noSources: false, activeTokenCount: 1, recordPlaceholderRows: placeholderRows, dataSourceError: false, appError: false, summaryError: false }),
   homeHasVisibleSource: (sources: readonly unknown[]) => sources.length > 0,
   homeAppGroups: (reads: { projectedApps?: unknown[] }) => reads.projectedApps ?? [],
+  homeActivityApps: (reads: { projectedApps?: unknown[] }) => reads.projectedApps ?? [],
 } });
 mock.module("@pdpp/operator-ui/explore/explore-data-assembler", { exports: {
   presentTimelineRecords: async (_rows: unknown[], sources: { connection_id: string }[]) => { presentations++; if (blocked === "presentation") await gate; assert.equal(sources[0]?.connection_id, "account-1"); return _rows.length ? [{ recordId: "record-1", connectorId: "steam", connectionId: "account-1", stream: "owned_games", displayAt: "2026-11-29T12:00:00Z", emittedAt: "2026-11-29T12:00:00Z", displayIsSemantic: false, feedRole: "row", preview: { author: "Practice author" } }] : []; },
