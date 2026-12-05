@@ -9,11 +9,11 @@ import { appendFile, readFile, readdir, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const INTERVAL_MS = 3000;
 const isEnabled = (value) => /^(1|true|yes)$/i.test(value ?? '');
-let stopSampler = () => {};
 
 async function readText(file) {
   try { return await readFile(file, 'utf8'); } catch { return null; }
@@ -137,16 +137,16 @@ const percentile = (values, p) => {
   return sorted[Math.max(0, Math.ceil(p * sorted.length) - 1)];
 };
 
-async function sampleResources() {
+// Samples until `signal` aborts. The caller owns the signal from before the test
+// command starts, so a command that exits or fails to spawn during the first
+// procfs scan still stops sampling. `postgresStats` is replaceable for tests.
+export async function sampleResources(signal, { postgresStats = postgresProcessStats } = {}) {
   const cpuSamples = [];
   const memorySamples = [];
   const pgSamples = [];
-  let previousPostgres = await postgresProcessStats();
+  let previousPostgres = await postgresStats();
   let postgresCpuTicks = 0;
   let postgresPeakRssKb = 0;
-  const controller = new AbortController();
-  let stopped = false;
-  stopSampler = () => { stopped = true; controller.abort(); };
   const jobCgroupRoot = await getCgroupRoot();
   let cgroupRoot = jobCgroupRoot;
   const requestedSlice = process.env.PDPP_TEST_RESOURCE_CGROUP;
@@ -171,10 +171,9 @@ async function sampleResources() {
   let peakMemoryBytes = 0;
   let sampleCount = 0;
 
-  while (!stopped) {
-    try { await delay(INTERVAL_MS, undefined, { signal: controller.signal }); }
-    catch { if (stopped) break; }
-    if (stopped) break;
+  while (!signal.aborted) {
+    try { await delay(INTERVAL_MS, undefined, { signal }); }
+    catch { break; }
     try {
       const sampleAt = process.hrtime.bigint();
       if (!sliceFound && sliceSearches < 5) {
@@ -202,7 +201,7 @@ async function sampleResources() {
           peakMemoryBytes = 0;
           sampledMemorySource = 'unavailable';
           sampleCount = 0;
-          previousPostgres = await postgresProcessStats();
+          previousPostgres = await postgresStats();
           postgresCpuTicks = 0;
           postgresPeakRssKb = 0;
           continue;
@@ -232,7 +231,7 @@ async function sampleResources() {
       }
       const postgresCount = await processCount('postgres');
       if (postgresCount !== null) pgSamples.push(postgresCount);
-      const currentPostgres = await postgresProcessStats();
+      const currentPostgres = await postgresStats();
       for (const [pid, current] of currentPostgres) {
         const prior = previousPostgres.get(pid);
         if (prior) postgresCpuTicks += Math.max(0, current.cpuTicks - prior.cpuTicks);
@@ -244,7 +243,6 @@ async function sampleResources() {
       // Sampling is diagnostic only; a missing procfs or cgroup field is not a job failure.
     }
   }
-  stopSampler = () => {};
 
   if (!peakMemoryBytes && memorySamples.length) peakMemoryBytes = Math.max(...memorySamples);
   const finalCpuUse = readCpuUse(await readText(path.join(cgroupRoot, 'cpu.stat')));
@@ -256,7 +254,7 @@ async function sampleResources() {
   const finalMemoryEvents = parseEvents(await readText(path.join(cgroupRoot, 'memory.events')));
   const memoryEvents = subtractCounters(finalMemoryEvents, initialMemoryEvents);
   const finalPeakBytes = Number((await readText(path.join(cgroupRoot, 'memory.peak')))?.trim());
-  const finalPostgres = await postgresProcessStats();
+  const finalPostgres = await postgresStats();
   for (const [pid, current] of finalPostgres) {
     const prior = previousPostgres.get(pid);
     if (prior) postgresCpuTicks += Math.max(0, current.cpuTicks - prior.cpuTicks);
@@ -343,17 +341,20 @@ async function main() {
     return;
   }
 
-  const sampling = sampleResources();
+  const stop = new AbortController();
+  const sampling = sampleResources(stop.signal);
   const child = spawn(command, args, { stdio: 'inherit', env: process.env });
   const exit = await new Promise((resolve, reject) => {
     child.once('error', reject);
     child.once('exit', (code, signal) => resolve({ code, signal }));
   }).catch((error) => ({ code: 1, signal: null, error }));
-  stopSampler();
+  stop.abort();
   const summary = await sampling.catch((error) => { console.error(`resource sampling unavailable: ${error.message}`); return null; });
   if (summary) await report(summary).catch(() => {});
   if (exit.error) console.error(exit.error.message);
   process.exitCode = exit.code ?? 1;
 }
 
-main().catch((error) => { console.error(error.message); process.exitCode = 1; });
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  main().catch((error) => { console.error(error.message); process.exitCode = 1; });
+}
