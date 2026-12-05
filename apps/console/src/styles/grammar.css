@@ -984,6 +984,17 @@ button.rr-g-chip:focus-visible {
 /* Record fields read as text, including multi-paragraph source content. */
 .rr-g-record-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
 
+/* A record's children read in order: who wrote each, then the text. */
+.rr-g-reading__list { list-style: none; margin: 0; padding: 0; }
+.rr-g-reading__item { padding-block: var(--pad-block); border-bottom: var(--hairline) solid var(--border); scroll-margin-block: var(--anchor-offset); }
+.rr-g-reading__item:last-child { border-bottom: 0; }
+.rr-g-reading__item[data-focus] { padding-inline: var(--gap-stack); margin-inline: calc(var(--gap-stack) * -1); background: var(--accent); border-radius: var(--gap-inline); }
+.rr-g-reading__who, .rr-g-record-author { margin: 0 0 var(--gap-tight); font-size: var(--text-second); font-weight: var(--weight-label); line-height: var(--leading-second); color: var(--muted-foreground); }
+.rr-g-reading__notice { margin: 0; padding-block: var(--pad-block); font-size: var(--text-second); line-height: var(--leading-second); color: var(--muted-foreground); }
+.rr-g-reading__steps { padding-block: var(--gap-tight); }
+.rr-g-reading__step { margin-block: var(--gap-tight); padding-inline-start: var(--gap-stack); border-inline-start: var(--hairline) solid var(--border); color: var(--muted-foreground); }
+.rr-g-reading__step[data-focus] { background: var(--accent); }
+
 /* Read-only record fields keep the same vertical rhythm as ordinary rows. */
 .rr-g-group__body > .rr-g-field { padding-block: var(--pad-block); }
 
