@@ -693,6 +693,11 @@ export interface RelationKeyIndexMaintenanceReceipt {
 let latestReceipt: RelationKeyIndexMaintenanceReceipt | null = null;
 
 /** Forget the receipt (tests, and a storage close). */
+/** What the last background pass did (the report adds the live index state to it). */
+export function readRelationKeyIndexMaintenanceReceipt(): RelationKeyIndexMaintenanceReceipt | null {
+	return latestReceipt;
+}
+
 export function resetRelationKeyIndexMaintenanceReceipt(): void {
 	latestReceipt = null;
 }
@@ -839,6 +844,7 @@ export function createPostgresRelationKeyIndexMaintainer({
 						`will try again in ${formatDuration(delay)} (retry ${retryAttempt + 1} of ${retryDelaysMs.length}).`,
 					);
 				} else if (canRetry) {
+					nextAt = new Date(Date.now() + resumeAfterMs).toISOString();
 					prefix(
 						`no more quick retries after ${retryDelaysMs.length}; it is checked again about every ${formatDuration(resumeAfterMs)} while the indexes are missing, or run the build command.`,
 					);
@@ -855,12 +861,25 @@ export function createPostgresRelationKeyIndexMaintainer({
 				};
 			} catch (error) {
 				const message = error instanceof Error ? error.message : String(error);
-				prefix(`pass failed: ${message}`);
+				// A pass that throws (the connection could not be made) ends like any other: the time of the attempt
+				// counts, so a resume that failed is paced like one that skipped, never retried on the next check. An
+				// owed build stays owed (`resumable` stays set) and the receipt says when it is looked at again.
+				lastFinishedAtMs = Date.now();
+				if (trigger === "retry") {
+					resumable = true;
+				}
+				const looksAgain = resumable && !stopped;
+				const nextAt = looksAgain
+					? new Date(Date.now() + resumeAfterMs).toISOString()
+					: null;
+				prefix(
+					`pass failed: ${message}${looksAgain ? `; it is checked again in about ${formatDuration(resumeAfterMs)}` : ""}`,
+				);
 				latestReceipt = {
 					built: [],
 					failed: [{ error: message, field: "" }],
 					finished_at: new Date().toISOString(),
-					retry: retryState(false, false, null),
+					retry: retryState(false, looksAgain, nextAt),
 					skipped: [],
 					state: "settled",
 					trigger,

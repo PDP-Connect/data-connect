@@ -8624,10 +8624,9 @@ export async function startServer(
   });
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.storageOpenAndBootstrap);
   if (storageBackend.backend !== "postgres" && opts.relationKeyIndexMaintenance !== false) {
-    // SQLite cannot build an index without holding its one write lock, so a small store builds the indexes the
-    // installed connectors declare here, before anything listens or writes; a store above the worker line builds them
-    // once here too, because this is the only moment a long build cannot block a write (sqlite-relation-key-indexes.ts).
-    // The middle range is built by a worker thread after start-up.
+    // SQLite cannot build an index without holding its one write lock, so the indexes the installed connectors declare
+    // are built here, before anything listens or writes, at any size: this is the only moment a long build cannot block
+    // a write (sqlite-relation-key-indexes.ts). While the app runs, only a small store builds them.
     const preparingMarker = createPreparingRecordsMarker(
       preparingRecordsMarkerPath(process.env, sqliteInitPath)
     );
@@ -9219,7 +9218,6 @@ export async function startServer(
       ? createSqliteRelationKeyIndexMaintainer({
           getDb: () => getDb() as unknown as SqliteIndexDatabase,
           log: relationKeyIndexLog,
-          ...(typeof opts.sqliteBusyTimeoutMs === "number" ? { busyTimeoutMs: opts.sqliteBusyTimeoutMs } : {}),
         })
       : null;
   const relationKeyIndexManifestTimer =

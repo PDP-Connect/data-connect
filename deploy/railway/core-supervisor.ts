@@ -151,7 +151,7 @@ function recordReferenceStartAttempt(startFile: string): string {
 }
 
 /**
- * How long this start may take before the console stops calling it "starting". A SQLite store of more than one million
+ * How long this start may take before the console stops calling it "starting". A SQLite store of more than 200,000
  * records builds its record lookups once before the server listens (about 45 s for 8 million records, in a file of about
  * 2.6 GiB), so the allowance grows with the database file: 120 s plus 120 s per GiB, at most 30 minutes more.
  * PostgreSQL has no such build and no database file here, so it keeps the 120 s base.

@@ -15,10 +15,8 @@ import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test, { type TestContext } from "node:test";
+import test from "node:test";
 import { registerConnector } from "../server/auth.ts";
-import { SqliteDriver } from "../server/sqlite-driver.ts";
-import { openSqliteDatabase } from "../server/sqlite-encryption.ts";
 import {
 	createPreparingRecordsMarker,
 	PREPARING_RECORDS_MESSAGE,
@@ -29,14 +27,13 @@ import {
 	getDb,
 	initDb,
 } from "../server/db.ts";
-import { getRecord, ingestRecord, queryRecords } from "../server/records.ts";
+import { getRecord, ingestRecord } from "../server/records.ts";
 import { relationKeyIndexName } from "../server/relation-key-index-declarations.ts";
 import {
 	createSqliteRelationKeyIndexMaintainer,
 	readSqliteDeclaredRelationKeyIndexes,
 	readSqliteRelationKeyIndexStatuses,
 	SQLITE_INLINE_BUILD_MAX_ROWS,
-	SQLITE_WORKER_BUILD_MAX_ROWS,
 	settleSqliteRelationKeyIndexes,
 } from "../server/sqlite-relation-key-indexes.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
@@ -114,11 +111,8 @@ function relationshipManifest(
 	);
 }
 
-test("the SQLite inline build line is 200,000 rows, and a worker builds only up to 1,000,000", () => {
+test("the SQLite inline build line is 200,000 rows", () => {
 	assert.equal(SQLITE_INLINE_BUILD_MAX_ROWS, 200_000);
-	// A save that lands during a worker build waits for it with the event loop held (the driver is synchronous), so the
-	// worker line is the size whose measured wait is under two seconds; above it the build runs once at start-up.
-	assert.equal(SQLITE_WORKER_BUILD_MAX_ROWS, 1_000_000);
 });
 
 test("SQLite: the declared index is built at start-up, used by the expansion, and rebuilt when defined differently", async (t) => {
@@ -242,28 +236,7 @@ test("SQLite: the declared index is built at start-up, used by the expansion, an
 		);
 	});
 
-	await t.test("between the two lines, both phases hand the build to a worker instead of building on the spot", () => {
-		for (const phase of ["start", "running"] as const) {
-			const outcome = settleSqliteRelationKeyIndexes(db, {
-				log,
-				maxInlineRows: 100,
-				maxWorkerRows: 100_000,
-				phase,
-			});
-			assert.deepEqual(outcome.built, []);
-			assert.deepEqual(outcome.deferred, []);
-			assert.deepEqual(
-				outcome.forWorker.map((step) => step.index.field),
-				["message_id"],
-			);
-		}
-		assert.equal(
-			db.prepare("SELECT 1 FROM sqlite_master WHERE name = ?").get(indexName),
-			undefined,
-		);
-	});
-
-	await t.test("above the worker line, a running app leaves the build for the next start and says why; start-up builds it", () => {
+	await t.test("above the inline line, a running app leaves the build for the next start and says why; start-up builds it, with the Preparing note", () => {
 		const markerDir = mkdtempSync(join(tmpdir(), "pdpp-marker-"));
 		const markerPath = join(markerDir, "pdpp.sqlite.preparing-records");
 		const real = createPreparingRecordsMarker(markerPath);
@@ -285,7 +258,6 @@ test("SQLite: the declared index is built at start-up, used by the expansion, an
 		const deferred = settleSqliteRelationKeyIndexes(db, {
 			log,
 			maxInlineRows: 100,
-			maxWorkerRows: 1000,
 			phase: "running",
 			preparing,
 		});
@@ -302,7 +274,6 @@ test("SQLite: the declared index is built at start-up, used by the expansion, an
 		const built = settleSqliteRelationKeyIndexes(db, {
 			log,
 			maxInlineRows: 100,
-			maxWorkerRows: 1000,
 			phase: "start",
 			preparing,
 		});
@@ -385,179 +356,4 @@ test("SQLite: the declared index is built at start-up, used by the expansion, an
 		await maintainer.checkManifests();
 		assert.equal(builds.length, 2);
 	});
-});
-
-async function bigSqliteStore(t: TestContext) {
-	const dataDir = mkdtempSync(join(tmpdir(), "pdpp-relkey-sqlite-"));
-	const connectorId = `sqlite_relkey_big_${Date.now()}`;
-	const parentStream = "messages";
-	const childStream = "message_bodies";
-	const manifest = relationshipManifest(connectorId, "message_id");
-	const grant = {
-		streams: [
-			{ fields: ["id", "received_at"], name: parentStream },
-			{
-				fields: ["id", "message_id", "body_text", "received_at"],
-				name: childStream,
-			},
-		],
-	};
-	initDb(join(dataDir, "pdpp.sqlite"));
-	t.after(() => {
-		closeDb();
-		rmSync(dataDir, { force: true, recursive: true });
-	});
-	await registerConnector(manifest);
-	await ingestRecord(connectorId, {
-		data: { id: "m_target", received_at: "2026-02-01T00:00:00Z" },
-		key: "m_target",
-		stream: parentStream,
-	});
-	await ingestRecord(connectorId, {
-		data: {
-			body_text: "the body",
-			id: "b_target",
-			message_id: "m_target",
-			received_at: "2026-02-01T00:00:00Z",
-		},
-		key: "b_target",
-		stream: childStream,
-	});
-	const db = getDb();
-	const instance = db
-		.prepare(
-			"SELECT DISTINCT connector_instance_id AS id FROM records WHERE connector_id = ?",
-		)
-		.get(connectorId) as { id: string };
-	// Above SQLITE_INLINE_BUILD_MAX_ROWS, so building it on the server's connection would hold the loop and the write lock.
-	const fillerRows = SQLITE_INLINE_BUILD_MAX_ROWS + 50_000;
-	db.exec(
-		`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${fillerRows})
-     INSERT INTO records (connector_id, connector_instance_id, stream, record_key, record_json, emitted_at)
-     SELECT '${connectorId}', '${instance.id}', '${childStream}', 'b_' || i,
-            json_object('id', 'b_' || i, 'message_id', 'm_' || i, 'body_text', 'x'), '2026-01-01T00:00:00Z'
-       FROM n`,
-	);
-	const indexName = relationKeyIndexName("message_id");
-	const present = () =>
-		db.prepare("SELECT 1 FROM sqlite_master WHERE name = ?").get(indexName) !==
-		undefined;
-	assert.equal(present(), false);
-
-	return {
-		childStream,
-		connectorId,
-		databasePath: join(dataDir, "pdpp.sqlite"),
-		db,
-		grant,
-		indexName,
-		manifest,
-		present,
-	};
-}
-
-test("SQLite: a store above the inline line is indexed by a background worker while pages keep answering", async (t) => {
-	const { childStream, connectorId, db, grant, manifest, present } =
-		await bigSqliteStore(t);
-	let maintainer: ReturnType<typeof createSqliteRelationKeyIndexMaintainer> | null =
-		null;
-	t.after(async () => {
-		await maintainer?.stop?.();
-	});
-	const logged: string[] = [];
-	maintainer = createSqliteRelationKeyIndexMaintainer({
-		getDb: () => db,
-		log: (line) => logged.push(line),
-	});
-	const building = maintainer.runAfterStart();
-	let settled = false;
-	void building.then(() => {
-		settled = true;
-	});
-	assert.equal(present(), false, "the start of the pass returns before the index exists");
-	// Pages are reads; they answer on the server's own connection while the worker holds the write lock.
-	let answeredWhileBuilding = 0;
-	while (!settled) {
-		const page = (await queryRecords(
-			connectorId,
-			childStream,
-			grant,
-			{ filter: { message_id: "m_target" }, limit: 10 },
-			manifest,
-		)) as { data: { id: string }[] };
-		assert.deepEqual(
-			page.data.map((row) => row.id),
-			["b_target"],
-		);
-		if (!settled) {
-			answeredWhileBuilding += 1;
-		}
-		await new Promise((resolve) => setTimeout(resolve, 1));
-	}
-	await building;
-	assert.ok(answeredWhileBuilding > 0, "a page answered while the index was building");
-	assert.equal(present(), true, `built: ${logged.join(" | ")}`);
-	assert.match(logged.join("\n"), /background/);
-});
-
-test("SQLite: a save that lands while the worker builds waits for it, within a bound, and the app answers right after", async (t) => {
-	const { childStream, connectorId, databasePath, db, present } =
-		await bigSqliteStore(t);
-	let maintainer: ReturnType<typeof createSqliteRelationKeyIndexMaintainer> | null =
-		null;
-	// A second connection that never waits for a lock: it sees the write lock only while the worker holds it.
-	const probe = openSqliteDatabase(SqliteDriver, databasePath, 0, {});
-	const workerHoldsWriteLock = () => {
-		try {
-			probe.exec("BEGIN IMMEDIATE");
-			probe.exec("ROLLBACK");
-			return false;
-		} catch (error) {
-			return /busy|locked/i.test(String((error as Error).message));
-		}
-	};
-	t.after(async () => {
-		await maintainer?.stop?.();
-		probe.close();
-	});
-	maintainer = createSqliteRelationKeyIndexMaintainer({
-		getDb: () => db,
-		log: () => undefined,
-	});
-	const building = maintainer.runAfterStart();
-	const deadline = Date.now() + 15_000;
-	while (!workerHoldsWriteLock()) {
-		assert.ok(Date.now() < deadline, "the worker took the write lock");
-		await new Promise((resolve) => setTimeout(resolve, 1));
-	}
-	assert.equal(present(), false, "the build is still running");
-
-	// A save on the server's connection now. SQLite makes it wait for the lock, and the wait holds the event loop
-	// (the driver is synchronous): the save succeeds, after about the rest of the build, far inside the busy timeout.
-	const savedAt = performance.now();
-	await ingestRecord(connectorId, {
-		data: {
-			body_text: "saved during the build",
-			id: "b_saved",
-			message_id: "m_saved",
-			received_at: "2026-02-02T00:00:00Z",
-		},
-		key: "b_saved",
-		stream: childStream,
-	});
-	const waitedMs = performance.now() - savedAt;
-	assert.ok(waitedMs < 10_000, `the save waited ${Math.round(waitedMs)} ms`);
-	assert.ok(
-		db.prepare("SELECT 1 FROM records WHERE record_key = ?").get("b_saved") !== undefined,
-		"the save landed",
-	);
-
-	// The app answers right after: a timer fires and a read returns without waiting for anything.
-	const answeredAt = performance.now();
-	await new Promise((resolve) => setTimeout(resolve, 0));
-	assert.equal((db.prepare("SELECT 1 AS ok").get() as { ok: number }).ok, 1);
-	assert.ok(performance.now() - answeredAt < 1000, "health answers right after the wait");
-
-	await building;
-	assert.equal(present(), true, "the index was built");
 });

@@ -271,19 +271,19 @@ It is the same builder, so it has the same guarantees; the default run changes n
 disk headroom needed and measured, and how to build. Exit code 0: built (or a report); 1: a build failed; 2: skipped
 or refused; 130: cancelled (Ctrl-C drops the partial index).
 
-**SQLite.** `CREATE INDEX` holds the database's one write lock for the whole build, and the driver is synchronous. A
-worker thread on its own connection keeps pages (reads) answering, but a save on the server's connection that lands in
-the window waits for the rest of it, with the whole server blocked, and fails after the 30 s busy timeout. So the size
-of `records` decides (`server/sqlite-relation-key-indexes.ts`):
+**SQLite.** `CREATE INDEX` holds the database's one write lock for the whole build, and the driver is synchronous, so
+a save that lands in a background build would wait for it with the whole server blocked, and fail after the 30 s busy
+timeout if the build is slower than that. There is no background build. The size of `records` decides
+(`server/sqlite-relation-key-indexes.ts`):
 
 | Records | What happens |
 |---|---|
 | up to 200,000 | built on the spot, at start-up or later; about one to two seconds |
-| 200,000 to 1,000,000 | built after start-up by a worker thread; pages keep answering. A save that lands meanwhile waits for the build, under two seconds, and the app answers nothing else (health checks included) while it waits |
-| more than 1,000,000 | built once at start-up, before the server listens, when nothing saves; the log gives an estimate and the desktop app and hosted console keep showing "Starting". While the app runs it is not built |
+| more than 200,000 | built once at start-up, before the server listens, when nothing saves; the log gives an estimate and the desktop app and hosted console keep showing "Starting", with a note that says why. While the app runs it is not built; the next start builds it |
 
-Measured with the worker on a file database (an indexed read every 5 ms and a save every 100 ms on the server's
-connection meanwhile):
+Measured, building the index on a second connection (a worker thread) while the first did an indexed read every 5 ms
+and a save every 100 ms. This is why the build is not moved to the background: it saves the owner about the seconds a
+start-up build costs once, and a save in the window waits that long with the server blocked, or fails:
 
 | Records | Build | Reads meanwhile | A save in the window |
 |---|---|---|---|
@@ -293,7 +293,7 @@ connection meanwhile):
 | 8,000,000 | 44.5 s | fine (worst 345 ms) | failed ("database is locked") after the 30 s timeout; server frozen 32 s |
 
 On SQLite, `filter[<foreign key>]=` is evaluated in JavaScript over the stream's rows, so these indexes serve the
-expansion only. A start-up build above 1,000,000 records can take tens of seconds, so every wait for the server to be
+expansion only. A start-up build can take tens of seconds on a very large store, so every wait for the server to be
 ready is scaled to the size of the database file (`src-tauri/src/startup_wait.rs`, `deploy/railway/core-supervisor.ts`).
 While that build runs the server leaves a one-line note, "Preparing your records. This happens once and can take a
 minute.", in `<database>.preparing-records` (or `PDPP_REFERENCE_PREPARING_FILE`), and removes it when the build ends

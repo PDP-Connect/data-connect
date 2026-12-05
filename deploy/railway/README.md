@@ -133,7 +133,7 @@ SQLite on a mounted Railway volume is a manual fallback. If used, set
 `PDPP_STORAGE_BACKEND=sqlite` and point `PDPP_DB_PATH` onto the mounted volume;
 the unmounted default path is not durable across redeploys.
 
-A SQLite store of more than one million records builds its record lookups once at start-up, before the server
+A SQLite store of more than 200,000 records builds its record lookups once at start-up, before the server
 listens (about 45 s for 8 million records, per lookup). The reference service's health check therefore waits up to
 10 minutes (`healthcheckTimeout` in `railway.reference.json`), and the console keeps showing "starting" for as long
 as the supervisor's recorded start deadline, which grows with the database file.

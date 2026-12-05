@@ -33,6 +33,7 @@ import {
 	type RelationKeyIndexBuildOptions,
 	type RelationKeyIndexReport,
 	readDeclaredRelationKeyIndexes,
+	readRelationKeyIndexMaintenanceReceipt,
 	readRelationKeyIndexReport,
 	readRelationKeyIndexStatuses,
 	relationKeyIndexDiskBudgetBytes,
@@ -169,6 +170,75 @@ function maintenance(
 		...overrides,
 	};
 }
+
+test("a resume that throws after the retries ran out is paced like one that skipped, and the receipt says when it looks again", async (t) => {
+	// A fake clock and a fake build: no database is involved, only the maintainer's bookkeeping.
+	const start = Date.parse("2026-12-04T00:00:00Z");
+	t.mock.timers.enable({ apis: ["Date"], now: start });
+	const MINUTE = 60_000;
+	let calls = 0;
+	let mode: "skip" | "throw" = "skip";
+	const fakeBuild = async () => {
+		calls += 1;
+		if (mode === "throw") {
+			throw new Error("connect ECONNREFUSED");
+		}
+		return {
+			built: [],
+			declared: [],
+			exitCode: 2,
+			failed: [],
+			skipped: [{ field: null, reason: "low disk", retryable: true }],
+		};
+	};
+	resetRelationKeyIndexMaintenanceReceipt();
+	const maintainer = createPostgresRelationKeyIndexMaintainer({
+		build: fakeBuild as unknown as typeof buildPostgresRelationKeyIndexes,
+		databaseUrl: "postgres://unused",
+		listDeclared: async () => [],
+		log: () => undefined,
+		resumeAfterMs: 30 * MINUTE,
+		retryDelaysMs: [],
+	});
+	const at = (minutes: number) =>
+		new Date(start + minutes * MINUTE).toISOString();
+	try {
+		await maintainer.runAfterStart();
+		assert.equal(calls, 1);
+		const skipped = readRelationKeyIndexMaintenanceReceipt();
+		assert.equal(skipped?.retry.state, "exhausted");
+		assert.equal(skipped?.retry.next_attempt_at, at(30), "the receipt says when it looks again");
+
+		// The periodic check runs every five minutes; nothing happens before the interval is up.
+		mode = "throw";
+		t.mock.timers.tick(5 * MINUTE);
+		await maintainer.checkManifests();
+		assert.equal(calls, 1);
+
+		// The resume at 31 minutes throws (the connection could not be made).
+		t.mock.timers.tick(26 * MINUTE);
+		await maintainer.checkManifests();
+		assert.equal(calls, 2);
+		const failed = readRelationKeyIndexMaintenanceReceipt();
+		assert.match(failed?.failed[0]?.error ?? "", /ECONNREFUSED/);
+		assert.equal(failed?.retry.state, "exhausted", "still owed, not published as settled");
+		assert.equal(failed?.retry.next_attempt_at, at(61));
+
+		// The failure counts as an attempt: the next checks, every five minutes, leave it alone until 30 minutes pass.
+		for (const minutes of [36, 41, 46, 51, 56]) {
+			t.mock.timers.tick(5 * MINUTE);
+			assert.equal(Date.now(), start + minutes * MINUTE);
+			await maintainer.checkManifests();
+			assert.equal(calls, 2, `no retry at minute ${minutes}`);
+		}
+		t.mock.timers.tick(5 * MINUTE);
+		await maintainer.checkManifests();
+		assert.equal(calls, 3, "looked again once the interval was up");
+	} finally {
+		await maintainer.stop();
+		resetRelationKeyIndexMaintenanceReceipt();
+	}
+});
 
 test("the diagnostics warn about missing indexes once the background pass is over, and say why it stopped", () => {
 	const codes = (report: RelationKeyIndexReport | null) =>
