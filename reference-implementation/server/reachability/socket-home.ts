@@ -17,7 +17,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { cp, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
 /** `/attached/att_<16 hex>/control.sock`: the longest thing Gozar adds under its home. */
 export const SOCKET_TAIL_BYTES = Buffer.byteLength("/attached/att_0123456789abcdef/control.sock");
@@ -149,7 +149,8 @@ export async function remoteHome(dataDir: string, where: HomeWhere = {}): Promis
 async function homeCandidates(dataDir: string, where: HomeWhere): Promise<{ state: string; dot: string }> {
   const env = where.env ?? process.env;
   const account = await resolved(where.userHome ?? homedir());
-  const name = `remote-${createHash("sha256").update(await resolved(dataDir)).digest("hex").slice(0, 8)}`;
+  // Made absolute first: a relative spelling must name the same home as the same folder written in full.
+  const name = `remote-${createHash("sha256").update(await resolved(resolve(dataDir))).digest("hex").slice(0, 8)}`;
   // `~/.dataconnect` may be a link to another folder; Gozar refuses a link inside its path.
   const dot = join(await resolved(join(account, ".dataconnect")), name);
   const configured = env.XDG_STATE_HOME?.trim();
@@ -159,21 +160,86 @@ async function homeCandidates(dataDir: string, where: HomeWhere): Promise<{ stat
 
 const MARKER = ".moved-from.json";
 
+/** What is at a place the home may be: a real folder with files in it, a real folder with none, or something that cannot be used (a file, a link, a path that fails to read). */
+type Place = "files" | "free" | "unusable";
+
+async function placeOf(path: string): Promise<Place> {
+  try {
+    const info = await lstat(path);
+    if (!info.isDirectory()) return "unusable";
+    return (await readdir(path)).length > 0 ? "files" : "free";
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? "free" : "unusable";
+  }
+}
+
+/** A start that must not go on: the owner has to put something right first. `code` is HOME_UNUSABLE, so the host refuses remote access with this text. */
+const mustFix = (message: string) => Object.assign(new Error(message), { code: HOME_UNUSABLE });
+
+// --- Where the home is: one record in the data folder ---------------------------------------------
+//
+// Which of the places `remoteHome` offers is the default depends on settings that can change between
+// starts (the state folder variable, the account's name), and an identity saved somewhere else would
+// then be outside every place that is looked at, so a second one would start. So the data folder, which
+// belongs to this install and moves with it, records where the home is, and it is read first. The places
+// `remoteHome` offers are looked at only when nothing is recorded. A recorded home that is gone, or
+// cannot be used, is never replaced silently: the start is refused, with what to do.
+//
+// The move marker (`.moved-from.json`) cannot carry this: it lives inside the new home and is removed
+// when a move ends. A reset removes the data folder, so it removes the record with it.
+
+export const HOME_RECORD = "reachability-home.json";
+const recordPath = (dataDir: string) => join(dataDir, HOME_RECORD);
+
+async function readRecord(dataDir: string): Promise<string | null> {
+  const path = recordPath(dataDir);
+  let text: string;
+  try { text = await readFile(path, "utf8"); } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw mustFix(`DataConnect cannot read the file that says where remote access keeps its files (${path}). Restore it, or delete it and start DataConnect again: it then looks in the usual places.`);
+  }
+  let home: unknown;
+  try { home = (JSON.parse(text) as { home?: unknown }).home; } catch { home = undefined; }
+  if (typeof home !== "string" || !isAbsolute(home)) {
+    throw mustFix(`The file that says where remote access keeps its files (${path}) is not readable. Restore it, or delete it and start DataConnect again: it then looks in the usual places.`);
+  }
+  return home;
+}
+
+async function writeRecord(dataDir: string, home: string): Promise<void> {
+  const path = recordPath(dataDir);
+  const staged = `${path}.tmp-${process.pid}-${randomBytes(4).toString("hex")}`;
+  await writeFile(staged, JSON.stringify({ version: 1, home }), { mode: 0o600 });
+  await rename(staged, path);
+}
+
+/** The recorded home, for a reset: a record that cannot be read names nothing. */
+const recordedHome = (dataDir: string) => readRecord(dataDir).catch(() => null);
+
 /**
- * Where this install's remote access home is. Which of the two places `remoteHome` picks depends on
- * settings that can change between starts (the state folder variable, the account's name), so an
- * identity already saved at either place is used, never a second one started at the other. Found at
- * both, it is a conflict: the default place is kept, and nothing is removed.
+ * Where this install's remote access home is when nothing is recorded: an identity already saved at
+ * either of the places `remoteHome` offers is used, never a second one started at the other. Found at
+ * both, it is a conflict: the default place is kept, and nothing is removed. A place that cannot be
+ * used (a file or a link where the folder would be, a path that fails to read) is skipped, so a valid
+ * sibling still wins; when none can be used the start is refused.
  */
-async function whereIdentityIs(dataDir: string, where: HomeWhere): Promise<{ target: string } | SettledHome> {
+async function whereIdentityIs(dataDir: string, where: HomeWhere, moving: boolean): Promise<{ target: string } | SettledHome> {
   const { state, dot } = await homeCandidates(dataDir, where);
   const places = (where.platform ?? process.platform) === "linux" ? [state, dot] : [dot];
   const preferred = await remoteHome(dataDir, where);
-  const holding: string[] = [];
-  for (const place of places) if (await occupied(place)) holding.push(place);
-  if (holding.length === 0) return { target: preferred };
-  if (holding.length === 1) return { target: holding[0] as string };
-  return { home: preferred, conflict: { kept: preferred, other: holding.find((place) => place !== preferred) as string } };
+  const ordered = [preferred, ...places.filter((place) => place !== preferred)];
+  const found = await Promise.all(ordered.map(async (place) => ({ place, state: await placeOf(place) })));
+  const usable = found.filter((entry) => entry.state !== "unusable");
+  // An earlier folder that must move goes to the default place when no identity is saved anywhere: if that
+  // place is unusable, the move itself keeps the earlier folder and reports it (see `reconcile`).
+  if (moving && !usable.some((entry) => entry.state === "files")) return { target: preferred };
+  if (usable.length === 0) {
+    throw mustFix(`DataConnect cannot use any of the places it keeps remote access files (${ordered.join(", ")}): something that is not a folder, or a path that cannot be read, is in the way. Remove it, or set ${REACHABILITY_HOME_ENV} to a folder you choose, then start DataConnect again.`);
+  }
+  const holding = usable.filter((entry) => entry.state === "files");
+  if (holding.length === 0) return { target: (usable[0] as { place: string }).place };
+  const [kept, other] = holding;
+  return kept === undefined || other === undefined ? { target: (kept ?? (usable[0] as { place: string })).place } : { home: kept.place, conflict: { kept: kept.place, other: other.place } };
 }
 
 // --- Moving an install's identity --------------------------------------------------------------
@@ -440,13 +506,15 @@ async function moveState(legacy: string, target: string, files: MoveFiles, waitM
 /** The homes this install may use, where a mover may hold a lock: the ones to lock before a reset. */
 async function homesToLock(dataDir: string, where: HomeWhere): Promise<string[]> {
   const { state, dot } = await homeCandidates(dataDir, where);
-  return [...new Set([dot, ...((where.platform ?? process.platform) === "linux" ? [state] : [])])].sort();
+  const recorded = await recordedHome(dataDir);
+  return [...new Set([dot, ...((where.platform ?? process.platform) === "linux" ? [state] : []), ...(recorded === null ? [] : [recorded])])].sort();
 }
 
 /** Every place an install's remote access home may be, on any system: the ones a reset removes. */
 async function homesToRemove(dataDir: string, where: HomeWhere): Promise<string[]> {
   const { state, dot } = await homeCandidates(dataDir, where);
-  return [...new Set([dot, state])].sort();
+  const recorded = await recordedHome(dataDir);
+  return [...new Set([dot, state, ...(recorded === null ? [] : [recorded])])].sort();
 }
 
 // --- The hand-set home --------------------------------------------------------------------------
@@ -663,28 +731,49 @@ export async function wipeUnderMoveLocks(dataDir: string, paths: string[], where
  * - `PDPP_REACHABILITY_HOME`, when set, is the owner's own choice.
  * - State an earlier version saved at `<data folder>/reachability` stays there when that path is
  *   short enough. When it is not, it moves to `remoteHome`, keeping its identity (see above).
- * - Otherwise `remoteHome`.
+ * - Otherwise the home recorded in the data folder (`HOME_RECORD`). A recorded home that is gone or
+ *   unusable refuses the start with what to do. With nothing recorded, an identity saved at either
+ *   place `remoteHome` offers is used, else `remoteHome`; the home is made and recorded.
  *
  * The caller checks the result with `socketHomeFit`; a home that is still too long is a real limit.
  */
-export async function settleDesktopGozarHome(dataDir: string, where: HomeWhere = {}): Promise<SettledHome> {
+export async function settleDesktopGozarHome(dataDirGiven: string, where: HomeWhere = {}): Promise<SettledHome> {
   const chosen = chosenPath(where);
   if (chosen !== null) {
     // Used verbatim, so a relative path would depend on the working folder: refuse it, as a reset does.
-    if (!isAbsolute(chosen)) throw Object.assign(new Error(`${homeSettingProblem(chosen, "is not an absolute path")}. Fix or unset it, then start DataConnect again`), { code: HOME_UNUSABLE });
+    if (!isAbsolute(chosen)) throw mustFix(`${homeSettingProblem(chosen, "is not an absolute path")}. Fix or unset it, then start DataConnect again`);
     return { home: chosen };
   }
+  const dataDir = resolve(dataDirGiven);
   const platform = where.platform ?? process.platform;
   const legacy = join(dataDir, "reachability");
   const files = { ...realFiles, ...where.files };
   const waitMs = where.lockWaitMs ?? 30_000;
   const hasLegacy = await occupied(legacy);
   if (hasLegacy && socketHomeFit(legacy, platform).fits) return { home: legacy };
-  const found = await whereIdentityIs(dataDir, where);
-  if ("home" in found) return found;
-  const target = found.target;
-  if (hasLegacy) return moveState(legacy, target, files, waitMs);
-  // No earlier folder. A leftover marker means a move stopped after removing it; clear it under the lock.
-  if (await present(join(target, MARKER))) return moveState(legacy, target, files, waitMs);
-  return { home: target };
+  const recorded = await readRecord(dataDir);
+  let target: string;
+  if (recorded !== null) {
+    // Made when the home was made, so a recorded home that is not there was removed by someone.
+    if ((await placeOf(recorded)) === "unusable") throw mustFix(`DataConnect saved this install's remote access files at ${recorded}, but that is not a folder it can use. Put the folder back, or delete ${recordPath(dataDir)} to start remote access again with a new identity (the old one cannot be recovered), then start DataConnect again.`);
+    if (!(await stat(recorded).then(() => true, () => false))) throw mustFix(`DataConnect saved this install's remote access files at ${recorded}, but that folder is gone. Put it back, or delete ${recordPath(dataDir)} to start remote access again with a new identity (the old one cannot be recovered), then start DataConnect again.`);
+    target = recorded;
+  } else {
+    const found = await whereIdentityIs(dataDir, where, hasLegacy);
+    if ("home" in found) return found;
+    target = found.target;
+  }
+  let settled: SettledHome;
+  // A leftover marker (no earlier folder) means a move stopped after removing it; clear it under the lock.
+  if (hasLegacy || await present(join(target, MARKER))) settled = await moveState(legacy, target, files, waitMs);
+  else {
+    settled = { home: target };
+    // Made now, so a recorded home that is not there later means someone removed it. A home that cannot be made
+    // cannot be used either (Gozar fails on its own), and is not recorded.
+    if (recorded === null && !(isAbsolute(target) && await mkdir(target, { recursive: true, mode: 0o700 }).then(() => true, () => false))) return settled;
+  }
+  // Without a record the places above are looked at again at the next start, as they were before the record
+  // existed: a record that cannot be written costs that, not the start.
+  if (recorded === null && settled.conflict === undefined && settled.home === target) await writeRecord(dataDir, target).catch(() => undefined);
+  return settled;
 }

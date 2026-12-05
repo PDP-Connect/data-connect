@@ -20,6 +20,7 @@ import {
   type MoveFiles,
   REACHABILITY_HOME_ENV,
   remoteHome,
+  remoteAccessPlan,
   settleDesktopGozarHome as settleWithConflict,
   socketHomeFit,
   socketHomeLimit,
@@ -489,8 +490,11 @@ test("an empty earlier folder holds no identity: with the real one at the new ho
     assert.deepEqual(settled, { home: target });
   }
   assert.deepEqual(await tree(target), identity, "the identity is untouched");
-  // With nothing at the new home either, the empty folder is not worth keeping a long path for.
+  // With nothing at the new home either, the empty folder is not worth keeping a long path for. The new
+  // home was recorded, so its absence is refused until the owner deletes the record.
   await rm(target, { recursive: true });
+  await assert.rejects(settleWithConflict(dataDir, where), { code: "reachability_home_unusable" });
+  await rm(join(dataDir, "reachability-home.json"));
   assert.deepEqual(await settleWithConflict(dataDir, where), { home: target });
 });
 
@@ -718,4 +722,108 @@ test("when the state folder does not fit but the account's does, or the reverse,
   const stateFolder = `/x${"s".repeat(30)}`; // its home is 60 bytes: fits, with no spare room
   const home = await remoteHome("/data/unified", { env: { XDG_STATE_HOME: stateFolder }, platform: "linux", userHome: account });
   assert.equal(home.startsWith(`${stateFolder}/dataconnect/`), true, home);
+});
+
+// --- The home is recorded where the app always looks first ---------------------------------------
+//
+// Which candidate place is the default depends on settings that can change between starts (the state
+// folder variable, the account's name). The data folder holds a record of where the home is, and the
+// candidate places are only looked at when nothing is recorded.
+
+const RECORD = "reachability-home.json";
+const refused = (pattern: RegExp) => (error: Error & { code?: string }) => {
+  assert.equal(error.code, "reachability_home_unusable");
+  assert.match(error.message, pattern);
+  return true;
+};
+
+/** The state-folder place for a given state folder: the same name as the account's own place. */
+const stateAt = async (dataDir: string, where: Awaited<ReturnType<typeof bare>>["where"], xdg: string) =>
+  join(xdg, "dataconnect", basename(await remoteHome(dataDir, { ...where, platform: "darwin" })));
+
+test("the home an install settled on is recorded in its data folder and used when the state folder setting changes", async (t) => {
+  const { dataDir, root, where } = await bare(t);
+  const first = await stateAt(dataDir, where, join(root, "s"));
+  await mkdir(first, { recursive: true });
+  await writeFile(join(first, "embedding-state.json"), '{"instanceId":"install-one"}');
+  assert.deepEqual(await settleWithConflict(dataDir, where), { home: first });
+  assert.equal(JSON.parse(await readFile(join(dataDir, RECORD), "utf8")).home, first, "the record names it");
+  // The owner points the state folder somewhere else: the identity is outside both of today's places.
+  const moved = { ...where, env: { XDG_STATE_HOME: join(root, "s2") } };
+  assert.deepEqual(await settleWithConflict(dataDir, moved), { home: first }, "the same identity, not a second one");
+  assert.deepEqual(await tree(first), { "embedding-state.json": '{"instanceId":"install-one"}' });
+});
+
+test("a recorded home that is gone is refused with what to do; nothing new is started", async (t) => {
+  const { dataDir, root, where } = await bare(t);
+  const first = await stateAt(dataDir, where, join(root, "s"));
+  await mkdir(first, { recursive: true });
+  await writeFile(join(first, "embedding-state.json"), "{}");
+  await settleWithConflict(dataDir, where);
+  await rm(first, { recursive: true });
+  const moved = { ...where, env: { XDG_STATE_HOME: join(root, "s2") } };
+  await assert.rejects(settleWithConflict(dataDir, moved), refused(new RegExp(`${first.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&")}[\\s\\S]*${RECORD}`)));
+  assert.equal(await exists(await remoteHome(dataDir, moved)), false, "no new identity was started at today's default");
+});
+
+test("a record that cannot be read or does not name an absolute folder is refused, never ignored", async (t) => {
+  const { dataDir, where } = await bare(t);
+  for (const text of ["{not json", JSON.stringify({ home: "relative/place" }), JSON.stringify({})]) {
+    await writeFile(join(dataDir, RECORD), text);
+    await assert.rejects(settleWithConflict(dataDir, where), refused(new RegExp(RECORD)));
+  }
+});
+
+test("a first start makes the home and records it, so a later start that finds it gone is refused", async (t) => {
+  const { dataDir, where } = await bare(t);
+  const { home } = await settleWithConflict(dataDir, where);
+  assert.equal(await exists(home), true, "the home exists once it is recorded");
+  assert.equal(JSON.parse(await readFile(join(dataDir, RECORD), "utf8")).home, home);
+  await rm(home, { recursive: true });
+  await assert.rejects(settleWithConflict(dataDir, where), refused(/deleted|gone|missing/i));
+});
+
+test("a place that cannot be used (a loop, a stray file) does not stop a valid place from winning, and is never removed", async (t) => {
+  const { dataDir, root, where } = await bare(t);
+  // The account's own place is behind a link that loops: looking at it fails with ELOOP.
+  await symlink(join(where.userHome, ".dataconnect"), join(where.userHome, ".dataconnect"));
+  const settled = await settleWithConflict(dataDir, where);
+  assert.equal(settled.home, await stateAt(dataDir, where, join(root, "s")));
+  assert.equal(settled.conflict, undefined);
+});
+
+test("a stray file at one place does not hide the identity at the other", async (t) => {
+  const { dataDir, root, where } = await bare(t);
+  const dot = await remoteHome(dataDir, { ...where, platform: "darwin" });
+  const state = await stateAt(dataDir, where, join(root, "s"));
+  await mkdir(join(dot, ".."), { recursive: true });
+  await writeFile(dot, "a stray file");
+  await mkdir(state, { recursive: true });
+  await writeFile(join(state, "embedding-state.json"), '{"instanceId":"real"}');
+  assert.deepEqual(await settleWithConflict(dataDir, where), { home: state });
+  assert.equal(await readFile(dot, "utf8"), "a stray file", "the stray file is left alone");
+});
+
+test("when no place can be used the start is refused with what to do", async (t) => {
+  const { dataDir, root, where } = await bare(t);
+  const dot = await remoteHome(dataDir, { ...where, platform: "darwin" });
+  const state = await stateAt(dataDir, where, join(root, "s"));
+  for (const place of [dot, state]) { await mkdir(join(place, ".."), { recursive: true }); await writeFile(place, "in the way"); }
+  await assert.rejects(settleWithConflict(dataDir, where), refused(/PDPP_REACHABILITY_HOME/));
+});
+
+test("a relative data folder names the same home as the same folder written in full", async (t) => {
+  const { where } = await bare(t);
+  const relative = join("not-here", "data", "unified");
+  assert.equal(await remoteHome(relative, where), await remoteHome(join(process.cwd(), relative), where));
+});
+
+test("a reset removes the recorded home too, even when it is outside both of today's places", async (t) => {
+  const { dataDir, root, where } = await bare(t);
+  const first = await stateAt(dataDir, where, join(root, "s"));
+  await mkdir(first, { recursive: true });
+  await writeFile(join(first, "embedding-state.json"), "{}");
+  await settleWithConflict(dataDir, where);
+  const moved = { ...where, env: { XDG_STATE_HOME: join(root, "s2") } };
+  assert.equal((await remoteAccessPlan(dataDir, moved)).remove.includes(first), true);
 });
