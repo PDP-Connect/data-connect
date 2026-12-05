@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import type { ReactNode } from "react";
 import type { PersonClock } from "../history/day-cut.ts";
 import type { ListRowData } from "../components/row.tsx";
 import { StateMark } from "../components/state-mark.tsx";
@@ -30,6 +31,13 @@ export function appLastReadPhrase(app: Pick<AppAccess, "lastRead">, now: number)
   return app.lastRead ? `Read ${formatAppLastRead(app.lastRead, now)}` : "Never read";
 }
 
+/** The second line of an app's row, wherever apps are listed: an app nobody confirmed says so before its details. */
+export function appSecondLine(app: Pick<AppAccess, "state" | "verified">, detail: string): ReactNode {
+  return app.state === "reading" && !app.verified
+    ? <span><StateMark tone="attention">{APP_UNCONFIRMED}</StateMark>{` ${detail}`}</span>
+    : detail;
+}
+
 /** Every row of the list says when the app last read (or that it never did) and what it can read, and ends in a chevron. */
 export function appRowData(
   app: AppAccess,
@@ -44,9 +52,7 @@ export function appRowData(
   ].filter(Boolean).join(" · ");
   const second = stopped
     ? `${app.stoppedReason === "expired" ? "Ended" : "Removed"}${app.stoppedAt ? ` ${formatAppLastRead(app.stoppedAt, now)}` : ""}`
-    : app.state === "reading" && !app.verified
-      ? <span><StateMark tone="attention">{APP_UNCONFIRMED}</StateMark>{` ${detail}`}</span>
-      : detail;
+    : appSecondLine(app, detail);
   const href = `/apps/${encodeURIComponent(app.hrefId)}${demo ? `?demo=${encodeURIComponent(demo)}` : ""}`;
   return { id: app.hrefId, title: app.name, second, href, label: "app" };
 }
