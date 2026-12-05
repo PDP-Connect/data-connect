@@ -7,7 +7,7 @@ import { join } from "node:path";
 import test, { mock } from "node:test";
 import { ReachabilityError } from "../server/reachability/approvals.ts";
 import { ReachabilityService } from "../server/reachability/service.ts";
-import { ReachabilitySetups } from "../server/reachability/setups.ts";
+import { ABANDONED_MAX_AGE_MS, ReachabilitySetups, SETUP_RESERVATION_DEADLINE_MS } from "../server/reachability/setups.ts";
 import { mountOwnerReachability } from "../server/routes/owner-reachability.ts";
 
 type Handler = (request: unknown, response: unknown) => Promise<unknown>;
@@ -33,15 +33,16 @@ function setupView(operationId: string, state: string, resources: unknown[] = []
 }
 
 // Mounts the real routes over a fake host service and a real journal.
-async function harness(dir: string, setups = new ReachabilitySetups(dir), passwordSet?: () => Promise<boolean>) {
+async function harness(dir: string, setups = new ReachabilitySetups(dir), passwordSet?: () => Promise<boolean>, setupReservationDeadlineMs?: number) {
   const routes = new Map<string, Handler>();
   const app = {
     get: (path: string, ...args: Handler[]) => routes.set(`GET ${path}`, args.at(-1) as Handler),
     post: (path: string, ...args: Handler[]) => routes.set(`POST ${path}`, args.at(-1) as Handler),
   };
-  const hooks: { cancel: (operationId: string) => unknown; readError: string | null } = {
+  const hooks: { cancel: (operationId: string) => unknown; readError: string | null; label: (() => Promise<string>) | null } = {
     cancel: (operationId) => setupView(operationId, "cancelled"),
     readError: null,
+    label: null,
   };
   const calls = { begin: 0, resume: 0, setupRuns: [] as string[], discards: 0 };
   const known = new Set<string>();
@@ -50,7 +51,7 @@ async function harness(dir: string, setups = new ReachabilitySetups(dir), passwo
   const service = {
     withProvider: queue.withProvider.bind(queue),
     withDraft: <T>(_id: string, run: () => Promise<T>) => queue.withProvider("svc", run),
-    providerLabel: async () => "Tunnel service",
+    providerLabel: async () => (hooks.label ? hooks.label() : "Tunnel service"),
     begin: async () => {
       calls.begin++;
       return draftFor(`d${++draftCounter}`);
@@ -96,6 +97,7 @@ async function harness(dir: string, setups = new ReachabilitySetups(dir), passwo
     operations: { scan: async () => ({ records: [], unreadable: 0 }) } as never,
     setups,
     passwordSet,
+    ...(setupReservationDeadlineMs === undefined ? {} : { setupReservationDeadlineMs }),
     requireToken: pass,
     requireOwner: pass,
     requireCsrf: pass,
@@ -289,6 +291,65 @@ test("a list of abandoned attempts that cannot be read reserves nothing, is kept
     logged.mock.restore();
     await rm(dir, { recursive: true });
   }
+});
+
+test("a setup request queued on the provider lane past its deadline is refused and reserves nothing", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "svc-journal-"));
+  try {
+    const { call, calls, setups, service } = await harness(dir, undefined, undefined, 30);
+    let release!: () => void;
+    const held = service.withProvider("svc", () => new Promise<void>((resolve) => (release = resolve)));
+    const late = await call("POST", "/setups", { ...start, attemptId: "attempt-a" });
+    assert.equal(late.payload.error?.code, "operation_in_progress");
+    release();
+    await held;
+    assert.deepEqual(await setups.list(), [], "nothing was reserved, even once the lane was free");
+    assert.deepEqual(calls.setupRuns, []);
+    // The lane still works, and a request that is not late reserves.
+    assert.equal((await call("POST", "/setups", { ...start, attemptId: "attempt-b" })).payload.data.created, true);
+  } finally {
+    await rm(dir, { recursive: true });
+  }
+});
+
+test("a setup request that waits too long for the provider's label is refused and reserves nothing", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "svc-journal-"));
+  try {
+    const { call, hooks, setups } = await harness(dir, undefined, undefined, 30);
+    hooks.label = () => new Promise((resolve) => setTimeout(() => resolve("Slow"), 200));
+    const late = await call("POST", "/setups", { ...start, attemptId: "attempt-a" });
+    assert.equal(late.payload.error?.code, "operation_in_progress");
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    assert.deepEqual(await setups.list(), []);
+  } finally {
+    await rm(dir, { recursive: true });
+  }
+});
+
+test("a caller that gave up on the provider lane does not let those behind it jump the line", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "svc-journal-"));
+  try {
+    const { service } = await harness(dir);
+    const order: string[] = [];
+    let release!: () => void;
+    const first = service.withProvider("svc", async () => {
+      await new Promise<void>((resolve) => (release = resolve));
+      order.push("first");
+    });
+    const gaveUp = service.withProvider("svc", async () => void order.push("gave-up"), { waitMs: 10 }).then(() => "ran", (error: { code?: string }) => error.code);
+    const behind = service.withProvider("svc", async () => void order.push("behind"));
+    assert.equal(await gaveUp, "operation_in_progress");
+    assert.deepEqual(order, [], "the one behind still waits for the first");
+    release();
+    await Promise.all([first, behind]);
+    assert.deepEqual(order, ["first", "behind"]);
+  } finally {
+    await rm(dir, { recursive: true });
+  }
+});
+
+test("an abandoned attempt is remembered far longer than a setup request can wait", () => {
+  assert.ok(ABANDONED_MAX_AGE_MS >= 100 * SETUP_RESERVATION_DEADLINE_MS, "retention is at least a hundred times the deadline");
 });
 
 test("an attempt id that is not a short plain token cannot be abandoned", async () => {
