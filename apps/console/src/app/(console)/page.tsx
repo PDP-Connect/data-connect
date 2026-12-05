@@ -9,7 +9,6 @@ import { HOME_RECORD_SAMPLE, homeTodayRecords, NewRecords } from "./components/v
 import { homeActivityLine } from "./components/views/home-activity.ts";
 import { presentTimelineRecords } from "@pdpp/operator-ui/explore/explore-data-assembler";
 import { loadHomeSourcePages } from "./lib/home-source-pages.ts";
-import { kindSentencesFor } from "./lib/kind-sentence.ts";
 import { historySourcesOf } from "./history/source-names.ts";
 import { loadApps } from "./apps/load-apps.ts";
 import type { AppAccess as ProjectedApp } from "./apps/app-access.ts";
@@ -219,11 +218,8 @@ async function readHomeRecords(timeline: Promise<HomeTimeline>, sources: HomeInp
   return { kind: "ready", entries: recent.value, failed: recent.issue !== null, hasMore: page?.has_more ?? false, hiddenKinds: today.hiddenTodayKinds };
 }
 
-async function HomeRecentRecords({ read, sources, now, timezoneOffset, timeZone }: { read: Extract<HomeRecordsRead, { kind: "ready" }>; sources: HomeInputs["sourcePage"]["sources"]; now: number; timezoneOffset: number | null; timeZone?: string }) {
-  // A failed read of the kinds' names only leaves bare titles as they were.
-  const kindSentences = read.entries.length === 0 ? undefined : (await safeRead("kind_names", async () =>
-    kindSentencesFor(await liveDashboardDataSource.listConnectorManifests(), read.entries), new Map<string, string>())).value;
-  return <NewRecords entries={read.entries} failed={read.failed} hiddenKinds={read.hiddenKinds} kindSentences={kindSentences} now={now} sources={historySourcesOf(sources)} timezoneOffset={timezoneOffset} timeZone={timeZone} />;
+function HomeRecentRecords({ read, sources, now, timezoneOffset, timeZone }: { read: Extract<HomeRecordsRead, { kind: "ready" }>; sources: HomeInputs["sourcePage"]["sources"]; now: number; timezoneOffset: number | null; timeZone?: string }) {
+  return <NewRecords entries={read.entries} failed={read.failed} hiddenKinds={read.hiddenKinds} now={now} sources={historySourcesOf(sources)} timezoneOffset={timezoneOffset} timeZone={timeZone} />;
 }
 
 /** The Apps section, rendered once its reads finish. Home's first paint does not wait for it. */

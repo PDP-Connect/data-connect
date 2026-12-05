@@ -102,7 +102,7 @@ test("parts, facets and accounts are never promoted to Today rows", () => {
   const titleFallback = { ...named("unnamed", "12:00"), preview: undefined, recordLabel: "Book" };
   const html = show([...excluded, titleFallback]);
   assert.equal((html.match(RECORD_NAMES) ?? []).length, 1);
-  assert.ok(html.includes(">Book<"));
+  assert.ok(html.includes(">Book from Nov 30, 2026<"));
 });
 
 test("only an eligible lookahead from the same source and day proves an overflow is incomplete", () => {

@@ -7,7 +7,6 @@ import { exploreRecordCalendarDate, isMixedFeedRow } from "../../explore/explore
 import { dayLabel, personDay } from "../../history/day-cut.ts";
 import { entryDay } from "../../explore/explore-feed-grouping.ts";
 import { recordClockLabel, recordTimeValue, writtenRecordDay } from "../../explore/record-calendar-day.ts";
-import { kindSentenceKey } from "../../lib/kind-sentence.ts";
 import { RecordRow } from "../record-row.tsx";
 import { EmptyRows, RowGroup } from "../row.tsx";
 import { readSourceName, type HistorySource } from "../../history/source-names.ts";
@@ -94,13 +93,11 @@ function homeRecordTimeLabel(value: string, offset: number | null, timeZone: str
   return Number.isFinite(Date.parse(value)) ? formatRelative(new Date(value), now) : null;
 }
 
-export function NewRecords({ entries, failed, hiddenKinds = [], now, kindSentences, sources = [], timezoneOffset, timeZone }: {
+export function NewRecords({ entries, failed, hiddenKinds = [], now, sources = [], timezoneOffset, timeZone }: {
   entries: ExplorerFeedEntry[];
   failed: boolean;
   hiddenKinds?: readonly { connectionId: string; stream: string }[];
   now: number;
-  /** The sentence for each kind (by connector and stream) that has a declared name; a record with a bare kind title shows it. */
-  kindSentences?: ReadonlyMap<string, string> | undefined;
   /** The data sources, so a line can name a service and add the account only when there are several. */
   sources?: HistorySource[];
   timezoneOffset: number | null;
@@ -120,7 +117,7 @@ export function NewRecords({ entries, failed, hiddenKinds = [], now, kindSentenc
         {offset === null || day === null || day === rows[index - 1]?.day ? null : (
           <p className="rr-g-record-day">{dayLabel(day, offset, now)}</p>
         )}
-        <RecordRow entry={entry} now={now} timeLabel={homeRecordTimeLabel(recordTimeValue(entry), offset, timeZone, now)} detail={entry.preview?.author} kindSentence={kindSentences?.get(kindSentenceKey(entry.connectorId, entry.stream))} />
+        <RecordRow entry={entry} now={now} timeLabel={homeRecordTimeLabel(recordTimeValue(entry), offset, timeZone, now)} detail={entry.preview?.author} />
         {more ? (
           <a className="rr-g-row__more hover:underline" href={entry.connectionId ? `/explore?connection=${encodeURIComponent(entry.connectionId)}` : "/explore"}>
             <span className="rr-g-second">{homeMoreRecords(more, moreFromName(sources, entry), partial)}</span>
