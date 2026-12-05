@@ -324,11 +324,13 @@ export default async function RecordDetailPage({
   // left to the technical details page. Read as a conversation, so is a field with no plain label; the fields the
   // manifest names show in the open, and dates and yes/no values sit under one fold.
   const identifiers = declaredIdentifiers(childManifestStream as Parameters<typeof declaredIdentifiers>[0]);
+  const placed = ([name, value]: readonly [string, unknown]) => fieldPlacement({ identifiers, label: fieldLabels[name], leftoverIsTechnical: Boolean(reading), name, role: fieldCapabilities.find(field => field.name === name)?.role, schema: recordMetadata?.field_capabilities?.[name]?.schema ?? fieldProperties?.[name], value });
   // The author the manifest declares, of a record that has a body, is read above the body and not again below it.
+  // An author field the manifest declares to be an identifier is never content: it stays on the technical page.
   const authorField = textPartCount > 0 ? fieldCapabilities.find(field => field.role === "actor")?.name : undefined;
   const authorValue = authorField ? record.data[authorField] : undefined;
-  const author = typeof authorValue === "string" && authorValue.trim() ? authorValue.trim() : undefined;
-  const shown = fieldEntries.filter(([name]) => !(author && name === authorField)).filter(([name, value]) => fieldPlacement({ identifiers, label: fieldLabels[name], leftoverIsTechnical: Boolean(reading), name, role: fieldCapabilities.find(field => field.name === name)?.role, schema: recordMetadata?.field_capabilities?.[name]?.schema ?? fieldProperties?.[name], value }) !== "technical");
+  const author = authorField && typeof authorValue === "string" && authorValue.trim() && placed([authorField, authorValue]) !== "technical" ? authorValue.trim() : undefined;
+  const shown = fieldEntries.filter(([name]) => !(author && name === authorField)).filter(entry => placed(entry) !== "technical");
   const namedRows = reading ? shown.filter(([name]) => fieldLabels[name]).map(renderField) : [];
   const fieldRows = (reading ? shown.filter(([name]) => !fieldLabels[name]) : shown).map(renderField);
   const recordPath = `${streamHref}/${encodeURIComponent(recordId)}`;

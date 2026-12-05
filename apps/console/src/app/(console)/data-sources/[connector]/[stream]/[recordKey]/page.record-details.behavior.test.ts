@@ -20,6 +20,7 @@ const streams = [
     name: "messages",
     primary_key: ["id"],
     query: { expand: [{ name: "body" }] },
+    relationships: [{ cardinality: "has_one", foreign_key: "sender_ref", stream: "contacts" }],
     schema: {
       properties: {
         folder: { type: "string" },
@@ -30,6 +31,8 @@ const streams = [
         is_starred: { type: "boolean" },
         labels: { items: { type: "string" }, type: "array" },
         received_at: { format: "date-time", type: "string" },
+        sender_ref: { type: "string" },
+        sender_uuid: { format: "uuid", type: "string" },
         size_bytes: { type: "integer" },
         subject: { type: "string", x_pdpp_role: "primary-title" },
         thread_ref: { format: "uuid", type: "string" },
@@ -47,12 +50,15 @@ const data = {
   is_starred: true,
   labels: ["Housing"],
   received_at: "2026-12-04T09:00:00.000Z",
+  sender_ref: "contact-7",
+  sender_uuid: "9d1c2b34-0000-4000-8000-000000000001",
   size_bytes: 1842,
   subject: "Lease renewal",
   thread_ref: "3f2c9a10-0000-4000-8000-000000000000",
 };
 const body = { data: { id: "body-1", mail_id: "m-1", text: "Hello, the renewal is attached." }, emitted_at: "2026-12-04T09:00:00.000Z", id: "body-1", object: "record", stream: "mail_bodies", warnings: [] };
 let withBody = true;
+let actorName = "from_name";
 
 mock.module(new URL("../../../../sources/connection-route.ts", import.meta.url).href, {
   namedExports: {
@@ -68,7 +74,7 @@ mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, {
     },
     getStreamMetadata: async (_c: string, stream: string) =>
       stream === "messages"
-        ? { expand_capabilities: [{ cardinality: "has_one", child_parent_key_field: "mail_id", granted: true, name: "body", stream: "mail_bodies", target_stream: "mail_bodies", usable: true }], field_capabilities: { from_name: { granted: true, role: "actor" }, subject: { role: "primary-title" } } }
+        ? { expand_capabilities: [{ cardinality: "has_one", child_parent_key_field: "mail_id", granted: true, name: "body", stream: "mail_bodies", target_stream: "mail_bodies", usable: true }], field_capabilities: { [actorName]: { granted: true, role: "actor" }, subject: { role: "primary-title" } } }
         : { expand_capabilities: [], field_capabilities: { text: { granted: true, role: "primary-title" } } },
     listConnectorManifests: async () => [{ connector_id: "c", streams }],
     queryRecords: async () => ({ data: [], has_more: false, object: "list", warnings: [] }),
@@ -106,4 +112,25 @@ test("a record with no body shows its fields in the open under the same rule", a
   assert.ok(html.includes("Alex Rivera") && html.includes("1842"));
   assert.match(html, /Starred<[\s\S]*?>Yes</);
   assert.ok(!html.includes("x-mailer") && !html.includes("3f2c9a10"));
+});
+
+for (const [declared, field, value] of [["a relationship's foreign key", "sender_ref", "contact-7"], ["a uuid format", "sender_uuid", "9d1c2b34"]] as const) {
+  test(`an author field the manifest declares as ${declared} is an identifier: not above the body, and not on the page`, async () => {
+    withBody = true;
+    actorName = field;
+    try {
+      const html = await render();
+      assert.ok(!html.includes(value), "an identifier is left to the technical details page");
+      // No author line is drawn for it: the text is the first thing under the title.
+      assert.ok(!html.includes("rr-g-record-author"));
+    } finally {
+      actorName = "from_name";
+    }
+  });
+}
+
+test("an author field with no id declaration is read above the body", async () => {
+  withBody = true;
+  const html = await render();
+  assert.ok(html.includes("rr-g-record-author") && html.indexOf("Alex Rivera") < html.indexOf("Hello, the renewal"));
 });
