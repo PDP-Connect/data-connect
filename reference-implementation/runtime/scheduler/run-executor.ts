@@ -1225,7 +1225,11 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
           );
         }
         originalOnProgress(msg);
-        deps.onProgressForTest?.();
+        try {
+          deps.onProgressForTest?.();
+        } catch {
+          // A test observer cannot change scheduler behavior.
+        }
         if (suppressedWallClock) {
           // The run just disarmed its own wall-clock watchdog. Record it through
           // the SAME progress channel the timeline already persists, so the

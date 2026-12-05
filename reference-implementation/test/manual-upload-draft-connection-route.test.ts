@@ -859,9 +859,11 @@ test("teardown waits for validation cleanup after the artifact reaches failed st
   const cleanupEntered = new Promise<void>((resolve) => {
     cleanupStarted = resolve;
   });
-  let bodyFinished!: () => void;
-  const bodyDone = new Promise<void>((resolve) => {
-    bodyFinished = resolve;
+  // The body reports its own outcome. A failed assertion must reach the test
+  // even while the held cleanup keeps teardown (and so `run`) from settling.
+  let bodySettled!: (outcome: PromiseSettledResult<void>) => void;
+  const bodyDone = new Promise<PromiseSettledResult<void>>((resolve) => {
+    bodySettled = resolve;
   });
   let tmpPath = "";
   let finished = false;
@@ -874,7 +876,16 @@ test("teardown waits for validation cleanup after the artifact reaches failed st
     return originalRm(path, options);
   });
   syncBuiltinESMExports();
-  const run = withServer(async ({ asUrl, tmp, server }) => {
+  const run = withServer(async (context) => {
+    try {
+      await uploadUntilCleanupHeld(context);
+      bodySettled({ status: "fulfilled", value: undefined });
+    } catch (error) {
+      bodySettled({ reason: error, status: "rejected" });
+      throw error;
+    }
+  });
+  async function uploadUntilCleanupHeld({ asUrl, tmp, server }: { asUrl: string; tmp: string; server: StartedServer }) {
     tmpPath = tmp;
     const originalClose = server.asServer.close;
     t.mock.method(server.asServer, "close", function (this: CloseableServer, callback?: (err?: Error) => void) {
@@ -896,16 +907,24 @@ test("teardown waits for validation cleanup after the artifact reaches failed st
     if (failed.status !== 200 || failedBody.status !== "failed") {
       throw new Error(`artifact ${artifactId} reached HTTP ${failed.status} / ${String(failedBody.status)}; expected failed`);
     }
-    bodyFinished();
-  });
+  }
   const observed = run.finally(() => {
     finished = true;
   });
   // Attach now so even a premature teardown failure cannot become unhandled.
   observed.catch(() => undefined);
   try {
-    await Promise.race([cleanupEntered, observed]);
-    await Promise.race([bodyDone, observed]);
+    // `run` settles first only if the server never started the body.
+    const bodyOutcome = await Promise.race([
+      bodyDone,
+      observed.then(
+        (): PromiseSettledResult<void> => ({ status: "fulfilled", value: undefined }),
+        (reason: unknown): PromiseSettledResult<void> => ({ reason, status: "rejected" })
+      ),
+    ]);
+    if (bodyOutcome.status === "rejected") {
+      throw bodyOutcome.reason;
+    }
     // Flush the callback continuation so teardown reaches its task wait.
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(closeStarted, false, "server closure must wait for the actual task");

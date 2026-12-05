@@ -336,7 +336,7 @@ async function startWebServer({ webOrigin, asUrl, rsUrl }: StartWebServerOptions
 
   try {
     await waitForConsoleReady(child, () => output);
-    const response = await fetch(`${webOrigin}/owner/login`, { redirect: "manual" });
+    const response = await fetch(`${webOrigin}/owner/login`, { redirect: "manual", signal: AbortSignal.timeout(30_000) });
     if (response.status !== 200) {
       throw new Error(`Console returned HTTP ${response.status} for /owner/login`);
     }
