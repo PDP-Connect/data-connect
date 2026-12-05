@@ -121,29 +121,29 @@ test("expired invites are absent from the list and their tokens are refused", as
   assert.deepEqual(await expired.json(), await madeUp.json());
 });
 
-test("the preview says the recovery kit opens the stored data only when a kit can be exported and holds the database key", async () => {
+test("the preview says what the recovery kit unlocks: nothing without a credential key, the saved sign-ins with one, and the stored data too with a database key on SQLite", async () => {
   const names = [CREDENTIAL_ENCRYPTION_KEY_ENV, CREDENTIAL_ENCRYPTION_KEY_FILE_ENV, DATABASE_ENCRYPTION_KEY_ENV];
   const saved = names.map((name) => [name, process.env[name]] as const);
   const { token } = await issue("Kit check");
-  async function opens(env: Record<string, string | undefined>) {
+  async function scope(env: Record<string, string | undefined>) {
     for (const name of names) {
       if (env[name] === undefined) delete process.env[name];
       else process.env[name] = env[name];
     }
     const response = await request(previewPath, { token });
     assert.equal(response.status, 200, "the preview never fails because of the kit");
-    return (await response.json() as { recoveryKitOpensStoredData: unknown }).recoveryKitOpensStoredData;
+    return (await response.json() as { recoveryKit: unknown }).recoveryKit;
   }
   const sqlite = getStorageBackendKind() === "sqlite";
   try {
-    assert.equal(await opens({ [CREDENTIAL_ENCRYPTION_KEY_ENV]: "credential-key", [DATABASE_ENCRYPTION_KEY_ENV]: "database-key" }), sqlite);
-    assert.equal(await opens({ [CREDENTIAL_ENCRYPTION_KEY_ENV]: "credential-key" }), false);
-    assert.equal(await opens({ [DATABASE_ENCRYPTION_KEY_ENV]: "database-key" }), false, "no credential key: no kit can be exported");
-    assert.equal(await opens({}), false);
+    assert.equal(await scope({ [CREDENTIAL_ENCRYPTION_KEY_ENV]: "credential-key", [DATABASE_ENCRYPTION_KEY_ENV]: "database-key" }), sqlite ? "saved-sign-ins-and-data" : "saved-sign-ins");
+    assert.equal(await scope({ [CREDENTIAL_ENCRYPTION_KEY_ENV]: "credential-key" }), "saved-sign-ins");
+    assert.equal(await scope({ [DATABASE_ENCRYPTION_KEY_ENV]: "database-key" }), "none", "no credential key: no kit can be exported");
+    assert.equal(await scope({}), "none");
     assert.equal(
-      await opens({ [CREDENTIAL_ENCRYPTION_KEY_FILE_ENV]: "/definitely/missing/credential-key-file", [DATABASE_ENCRYPTION_KEY_ENV]: "database-key" }),
-      false,
-      "an unreadable key file is a no, not an error",
+      await scope({ [CREDENTIAL_ENCRYPTION_KEY_FILE_ENV]: "/definitely/missing/credential-key-file", [DATABASE_ENCRYPTION_KEY_ENV]: "database-key" }),
+      "none",
+      "an unreadable key file is a no kit, not an error",
     );
   } finally {
     for (const [name, value] of saved) {
@@ -176,7 +176,7 @@ test("only one concurrent acceptance creates a person and gives them their own s
   const preview = await request(previewPath, { token });
   assert.equal(preview.status, 200);
   assert.equal(preview.headers.get("Cache-Control"), "no-store");
-  assert.deepEqual(Object.keys(await preview.json() as object).sort(), ["expiresAt", "invitedBy", "name", "recoveryKitOpensStoredData"]);
+  assert.deepEqual(Object.keys(await preview.json() as object).sort(), ["expiresAt", "invitedBy", "name", "recoveryKit"]);
   assert.equal((await request(previewPath, { token }, admin)).status, 409);
   assert.equal((await accept(token, "maya", admin)).status, 409);
   const attempts = await Promise.all([accept(token, "maya"), accept(token, "maya-other")]);

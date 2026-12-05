@@ -8,7 +8,7 @@ import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { InviteFlow, suggestSignInName } from "./invite-flow.tsx";
 
-const preview = { name: "Maya", invitedBy: "Sam", expiresAt: 1000 };
+const preview = { name: "Maya", invitedBy: "Sam", expiresAt: 1000, recoveryKit: "saved-sign-ins" };
 const token = "synthetic-invitation-token";
 const expectedCopy1 = /Sam invited you/;
 const expectedCopy3 = /signed in as Sam/;
@@ -178,6 +178,26 @@ test("offers provider sign-in through a native same-origin form when configured"
       providerReads += 1;
       return Response.json({ provider: { label: "Vana" }, csrfToken: "synthetic-csrf" });
     }
+  );
+});
+
+test("joining through the sign-in service ends the saved invite, as joining with a password does", async () => {
+  await withInvite(
+    () => Response.json(preview),
+    async (container, dom) => {
+      await act(async () => button(container, "Continue").click());
+      const form = container.querySelector<HTMLFormElement>('form[action="/owner/provider/invite"]');
+      assert.ok(form);
+      assert.equal(dom.window.sessionStorage.getItem("dataconnect-invite-token"), token, "control: the invite is saved until the form is sent");
+      assert.equal(form.querySelector<HTMLInputElement>('[name="token"]')?.value, token);
+      await act(async () => {
+        form.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
+      });
+      assert.equal(dom.window.sessionStorage.getItem("dataconnect-invite-token"), null, "the invite now travels in the posted form, not the tab");
+      assert.equal(form.querySelector<HTMLInputElement>('[name="token"]')?.value, token, "the posted token is still there");
+    },
+    `#token=${token}`,
+    () => Response.json({ provider: { label: "Vana" }, csrfToken: "synthetic-csrf" })
   );
 });
 
@@ -484,11 +504,32 @@ test("the intro puts the promise and its exception in the open text and the deta
 
 test("the intro says the backup key can open a copy of the data only when this server's kit can", async () => {
   await withInvite(
-    () => Response.json({ ...preview, recoveryKitOpensStoredData: true }),
+    () => Response.json({ ...preview, recoveryKit: "saved-sign-ins-and-data" }),
     (container) => {
       const text = container.querySelector("details")?.textContent ?? "";
       assert.match(text, /Sam keeps the server backup key\. It can unlock the saved sign-ins for everyone’s sources here\. It can also open a copy of everything stored here\./);
       assert.doesNotMatch(container.textContent ?? "", /SQLite|database key/, "the invitee never sees the owner wording");
+    }
+  );
+});
+
+test("a server that cannot export any recovery kit does not claim an admin's backup key", async () => {
+  await withInvite(
+    () => Response.json({ ...preview, recoveryKit: "none" }),
+    (container) => {
+      const text = container.querySelector("details")?.textContent ?? "";
+      assert.match(text, /This server has no backup key that unlocks saved sign-ins\./);
+      assert.doesNotMatch(container.textContent ?? "", /keeps the server backup key|can unlock the saved sign-ins|open a copy/, "no kit, no claim that a key opens anything");
+    }
+  );
+});
+
+test("an invite preview that names a kit scope the page does not know is not shown", async () => {
+  await withInvite(
+    () => Response.json({ ...preview, recoveryKit: "everything" }),
+    (container) => {
+      assert.doesNotMatch(container.textContent ?? "", /backup key/);
+      assert.match(container.textContent ?? "", /Couldn’t check/);
     }
   );
 });

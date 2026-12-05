@@ -54,19 +54,23 @@ export function recoveryKitContents(
   return { credentialEncryptionKey, databaseEncryptionKey }
 }
 
+/** What an exported kit would unlock: nothing (no kit), the saved sign-ins only, or the saved sign-ins and the stored data. */
+export type RecoveryKitScope = "none" | "saved-sign-ins" | "saved-sign-ins-and-data"
+
 /**
- * True when a kit can be exported and it holds the key that opens the stored data (a copy of the database).
- * A credential key file that cannot be read means no kit can be exported, so it is false, never a throw:
- * an invite page asks this and must not fail because of it.
+ * The scope of the kit this server can export. A credential key file that cannot be read means no kit can
+ * be exported, so it is "none", never a throw: an invite page asks this and must not fail because of it.
  */
-export function recoveryKitOpensStoredData(
+export function recoveryKitScope(
   env: NodeJS.ProcessEnv = process.env,
   getStorageBackend: () => string = getStorageBackendKind,
-): boolean {
+): RecoveryKitScope {
   try {
-    return recoveryKitContents(env, getStorageBackend)?.databaseEncryptionKey != null
+    const contents = recoveryKitContents(env, getStorageBackend)
+    if (!contents) return "none"
+    return contents.databaseEncryptionKey != null ? "saved-sign-ins-and-data" : "saved-sign-ins"
   } catch {
-    return false
+    return "none"
   }
 }
 
