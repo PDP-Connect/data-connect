@@ -31,8 +31,8 @@ else
 fi
 echo ""
 
-# Kill running app
-if pgrep -x "DataConnect" > /dev/null 2>&1; then
+# Kill running app (FRESH_START_NO_KILL=1 skips this; the test of this script sets it)
+if [ -z "${FRESH_START_NO_KILL:-}" ] && pgrep -x "DataConnect" > /dev/null 2>&1; then
   echo -e "  ${YELLOW}Stopping DataConnect...${NC}"
   killall "DataConnect" 2>/dev/null || true
   sleep 1
@@ -53,13 +53,24 @@ DIRS=(
 )
 
 # Remote access keeps its files in a short folder of its own, outside the data folder
-# (reference-implementation/server/reachability/socket-home.ts). Remove those too, and only
-# the `remote-*` folders: `~/.dataconnect` can hold other things. The patterns also match a
-# half-finished move (`remote-<hex>.incoming`).
-for path in "$HOME"/.dataconnect/remote-* "${XDG_STATE_HOME:-$HOME/.local/state}"/dataconnect/remote-*; do
-  if [ -e "$path" ]; then
-    DIRS+=("$path")
-  fi
+# (reference-implementation/server/reachability/socket-home.ts): `remote-<first 8 hex of the
+# sha256 of this install's data folder>`. Remove exactly this install's folder and any
+# half-finished copy of it (`remote-<hex>.incoming-*`), never another install's, and only real
+# directories: `~/.dataconnect` can hold other things.
+sha8() {
+  if command -v sha256sum > /dev/null 2>&1; then sha256sum; else shasum -a 256; fi | cut -c1-8
+}
+DATA_DIR="$HOME/Library/Application Support/dev.dataconnect/unified"
+if [ -d "$DATA_DIR" ]; then
+  DATA_DIR="$(cd "$DATA_DIR" && pwd -P)"
+fi
+REMOTE_NAME="remote-$(printf '%s' "$DATA_DIR" | sha8)"
+for parent in "$HOME/.dataconnect" "${XDG_STATE_HOME:-$HOME/.local/state}/dataconnect"; do
+  for path in "$parent/$REMOTE_NAME" "$parent/$REMOTE_NAME".incoming-*; do
+    if [ -d "$path" ] && [ ! -L "$path" ]; then
+      DIRS+=("$path")
+    fi
+  done
 done
 
 # App paths (only for --uninstall)

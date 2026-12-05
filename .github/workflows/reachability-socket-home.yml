@@ -7,6 +7,9 @@ on:
       - "reference-implementation/server/reachability/socket-home.ts"
       - "reference-implementation/server/reachability/desktop-host.ts"
       - "reference-implementation/test/reachability-socket-home.test.ts"
+      - "reference-implementation/test/reachability-fresh-start.test.ts"
+      - "reference-implementation/test/fixtures/reachability-move-child.ts"
+      - "scripts/fresh-start.sh"
   push:
     branches:
       - main
@@ -46,4 +49,4 @@ jobs:
 
       - name: Test socket placement
         working-directory: reference-implementation
-        run: node --test test/reachability-socket-home.test.ts
+        run: node --test test/reachability-socket-home.test.ts test/reachability-fresh-start.test.ts

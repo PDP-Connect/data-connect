@@ -8,16 +8,19 @@
 // Nothing here reads or writes a real account folder. Paths for account names are made up and no
 // file operation runs on them; real file work happens in a scratch folder the test makes and removes.
 import assert from "node:assert/strict";
+import { execFile, spawn } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import net from "node:net";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join, win32 } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import test from "node:test";
 import {
   type MoveFiles,
   REACHABILITY_HOME_ENV,
   remoteHome,
-  settleDesktopGozarHome,
+  settleDesktopGozarHome as settleWithConflict,
   socketHomeFit,
   socketHomeLimit,
 } from "../server/reachability/socket-home.ts";
@@ -39,6 +42,9 @@ const accounts = [
   { platform: "win32", home: "C:\\Users\\tnunamak" },
   { platform: "win32", home: "C:\\Users\\Jane Doe" },
 ] as const;
+
+// Most tests want only where the app starts; `settleWithConflict` also says when two sets exist.
+const settleDesktopGozarHome = async (...args: Parameters<typeof settleWithConflict>) => (await settleWithConflict(...args)).home;
 
 // Paths in these tests are written with `/`; on Windows `join` makes `\\`.
 const posix = (path: string) => path.replaceAll("\\", "/");
@@ -227,15 +233,94 @@ test("a move stopped halfway through removing the old folder finishes on the nex
   assert.equal(await exists(where.legacy), false);
 });
 
-test("a folder already at the new home is never overwritten, and the old one is left alone", async (t) => {
+test("an unmarked folder at the new home is another identity: the earlier one stays in use and the conflict is reported", async (t) => {
   const { dataDir, ...where } = await scratch(t);
   const target = await remoteHome(dataDir, where);
   await mkdir(target, { recursive: true });
   await writeFile(join(target, "embedding-state.json"), '{"instanceId":"other"}');
-  const home = await settleDesktopGozarHome(dataDir, where);
-  assert.equal(home, target);
-  assert.deepEqual(await tree(home), { "embedding-state.json": '{"instanceId":"other"}' });
-  assert.deepEqual(await tree(where.legacy), identity);
+  const settled = await settleWithConflict(dataDir, where);
+  assert.deepEqual(settled, { home: where.legacy, conflict: { kept: where.legacy, other: target } });
+  assert.deepEqual(await tree(target), { "embedding-state.json": '{"instanceId":"other"}' }, "not overwritten");
+  assert.deepEqual(await tree(where.legacy), identity, "not removed");
+  // A marker that names some other earlier folder is the same conflict.
+  await writeFile(join(target, ".moved-from.json"), JSON.stringify({ from: "/elsewhere/reachability" }));
+  assert.deepEqual((await settleWithConflict(dataDir, where)).conflict, { kept: where.legacy, other: target });
+});
+
+// --- Two app starts at once ------------------------------------------------------------------
+
+const here = fileURLToPath(new URL(".", import.meta.url));
+const child = join(here, "fixtures", "reachability-move-child.ts");
+const run = promisify(execFile);
+
+const sorted = (files: Record<string, string>) => JSON.stringify(Object.entries(files).sort(([a], [b]) => (a < b ? -1 : 1)));
+const complete = async (folder: string) => {
+  try {
+    return sorted(await tree(folder)) === sorted(identity);
+  } catch {
+    return false;
+  }
+};
+
+test("two app starts moving at once end with one identity, and the old folder goes only after a complete publish", async (t) => {
+  const { dataDir, ...where } = await scratch(t);
+  const target = await remoteHome(dataDir, where);
+  let neverComplete = 0;
+  let sampling = true;
+  const sampler = (async () => {
+    while (sampling) {
+      // At every instant a whole copy of the identity must exist: the old folder, or the new one.
+      if (!(await complete(where.legacy)) && !(await complete(target))) neverComplete += 1;
+      await new Promise((resolve) => setTimeout(resolve, 2));
+    }
+  })();
+  const start = () => run(process.execPath, [child, dataDir, where.userHome], { env: { ...process.env, COPY_PAUSE_MS: "300" } });
+  const [first, second] = await Promise.all([start(), start()]).finally(async () => {
+    sampling = false;
+    await sampler;
+  });
+  for (const out of [first.stdout, second.stdout]) assert.deepEqual(JSON.parse(out), { home: target });
+  assert.equal(neverComplete, 0, "a moment with no complete copy of the identity");
+  assert.deepEqual(await tree(target), identity);
+  assert.equal(await exists(where.legacy), false, "one identity, not two");
+  assert.deepEqual((await readdir(join(target, ".."))).sort(), [target.split(/[\\/]/).at(-1)], "no stage, lock or marker left");
+  assert.equal(await exists(join(target, ".moved-from.json")), false);
+});
+
+test("a lock left by a process that no longer runs is taken over", async (t) => {
+  const { dataDir, ...where } = await scratch(t);
+  const target = await remoteHome(dataDir, where);
+  await mkdir(join(target, ".."), { recursive: true });
+  const gone = spawn(process.execPath, ["-e", ""]);
+  await new Promise((resolve) => gone.once("exit", resolve));
+  await writeFile(`${target}.lock`, JSON.stringify({ pid: gone.pid, nonce: "old" }));
+  assert.equal(await settleDesktopGozarHome(dataDir, where), target);
+  assert.deepEqual(await tree(target), identity);
+  assert.equal(await exists(`${target}.lock`), false);
+});
+
+test("a lock held by a running process is waited for, then the state is read again", async (t) => {
+  const { dataDir, ...where } = await scratch(t);
+  const target = await remoteHome(dataDir, where);
+  await mkdir(join(target, ".."), { recursive: true });
+  await writeFile(`${target}.lock`, JSON.stringify({ pid: process.pid, nonce: "held" }));
+  // The holder finishes the move itself, then lets go; this start must adopt that result.
+  setTimeout(async () => {
+    await rename(where.legacy, target);
+    await rm(`${target}.lock`);
+  }, 150);
+  const started = Date.now();
+  assert.equal(await settleDesktopGozarHome(dataDir, where), target);
+  assert.equal(Date.now() - started >= 100, true, "it waited");
+  assert.deepEqual(await tree(target), identity);
+  // A holder that never lets go ends the wait with an error, never with a second move.
+  await writeFile(`${target}.lock`, JSON.stringify({ pid: process.pid, nonce: "stuck" }));
+  await mkdir(where.legacy, { recursive: true });
+  await writeFile(join(where.legacy, "embedding-state.json"), "{}");
+  await rm(target, { recursive: true });
+  await assert.rejects(settleDesktopGozarHome(dataDir, { ...where, lockWaitMs: 200 }), /Another DataConnect process is moving/);
+  assert.equal(await exists(target), false);
+  assert.equal(await exists(where.legacy), true);
 });
 
 test("state saved under the data folder by an earlier version stays there when the path fits", async (t) => {
@@ -250,24 +335,31 @@ test("state saved under the data folder by an earlier version stays there when t
   assert.deepEqual(await readdir(legacy), ["embedding-state.json"]);
 });
 
-// The kernel decides: on the runner's real account, bind both sockets Gozar makes
-// (`<home>/resolver-<12 hex>.sock` and `<home>/attached/att_<16 hex>/control.sock`) under the home
-// chosen for a default install. The account folder is a scratch folder made inside the real home, so
-// the real data folders are never touched. Only CI runs this. Not on Windows: Node treats a path given
-// to `listen` there as a named-pipe name, so no folder path binds at all.
-test("both Gozar sockets bind under the home chosen for a default install", { skip: !process.env.CI || process.platform === "win32" }, async (t) => {
+// The kernel decides. On this machine, in a scratch account folder (never the real home), bind both
+// sockets Gozar makes (`<home>/resolver-<12 hex>.sock` and `<home>/attached/att_<16 hex>/control.sock`)
+// under the home chosen for a default install, and show the kernel refuses the same sockets under the
+// old placement inside the data folder. The scratch folder is under `/tmp` so its own path is short,
+// like a short account name; not on Windows, where Node reads a path given to `listen` as a pipe name.
+test("the kernel binds both Gozar sockets at the chosen home and refuses them at the old placement", { skip: process.platform === "win32" }, async (t) => {
   const platform = process.platform as keyof typeof defaultDataDir;
-  const account = await mkdtemp(join(await realpath(homedir()), "dc-"));
+  const account = await mkdtemp(join(await realpath("/tmp"), "dc-"));
   t.after(() => rm(account, { recursive: true, force: true }));
-  const home = await settleDesktopGozarHome(defaultDataDir[platform](account), { env: {}, userHome: account });
+  const bind = (folder: string) => async () => {
+    const control = join(folder, "attached", "att_0123456789abcdef");
+    await mkdir(control, { recursive: true });
+    for (const path of [join(folder, "resolver-0123456789ab.sock"), join(control, "control.sock")]) {
+      await new Promise<void>((resolve, reject) => {
+        const server = net.createServer();
+        server.once("error", reject);
+        server.listen(path, () => server.close(() => resolve()));
+      });
+    }
+  };
+  const dataDir = defaultDataDir[platform](account);
+  const home = await settleDesktopGozarHome(dataDir, { env: {}, userHome: account });
   assert.equal(socketHomeFit(home).fits, true, home);
-  const control = join(home, "attached", "att_0123456789abcdef");
-  await mkdir(control, { recursive: true });
-  for (const path of [join(home, "resolver-0123456789ab.sock"), join(control, "control.sock")]) {
-    await new Promise<void>((resolve, reject) => {
-      const server = net.createServer();
-      server.once("error", reject);
-      server.listen(path, () => server.close(() => resolve()));
-    });
-  }
+  await assert.doesNotReject(bind(home)());
+  // The old placement, where it is over the limit (macOS: always; a short Linux scratch folder may fit).
+  const old = join(dataDir, "reachability");
+  if (!socketHomeFit(old).fits) await assert.rejects(bind(old)(), "the old placement is too long for a socket");
 });

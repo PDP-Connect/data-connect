@@ -93,3 +93,10 @@ test("Technical details shows no folder line when the host does not name one", a
   assert.equal(await renderFiles({ ok: false, code: "host_runtime_unavailable" }), "")
   assert.equal(await renderFiles({ ok: true, data: { paths: [], command: null } }), "")
 })
+
+test("Technical details names a second set of remote access files and says the first was kept", async () => {
+  const text = await renderFiles({ ok: true, data: { paths: [], command: null, home: "/home/jo/data/reachability", conflict: { kept: "/home/jo/data/reachability", other: "/home/jo/.dataconnect/remote-0123abcd" } } })
+  assert.match(text, /A second set of remote access files is at \/home\/jo\/\.dataconnect\/remote-0123abcd\./)
+  assert.match(text, /kept using the first/)
+  assert.match(text, /Remove or rename the second folder, then restart DataConnect\./)
+})

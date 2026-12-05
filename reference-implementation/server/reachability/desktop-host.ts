@@ -87,7 +87,8 @@ export async function startDesktopReachability(input: {
   if (reference?.pid !== launcherPid()) return;
   // A move that fails leaves the earlier folder whole; starting from it makes `prepare` say why
   // remote access cannot turn on, instead of the server failing to start.
-  const home = await settleDesktopGozarHome(dataDir).catch(() => join(dataDir, "reachability"));
+  const settled = await settleDesktopGozarHome(dataDir).catch(() => ({ home: join(dataDir, "reachability"), conflict: undefined }));
+  const { home, conflict } = settled;
   const passwordReady = async () => input.passwordConfigured && await ownerPasswordOwnerSet(dataDir);
   const observe = () => observedConsole(dataDir, proofKey).catch(() => null);
   const config = createRemoteAccessConfigStore(dataDir);
@@ -159,7 +160,10 @@ export async function startDesktopReachability(input: {
   service.observeHostConfinement({ known: true, value: true });
   return {
     service,
-    statePaths: { inspect: () => inspectStatePaths(home, dataDir), fix: () => fixStatePaths(home, dataDir) },
+    statePaths: {
+      inspect: async () => ({ ...await inspectStatePaths(home, dataDir), ...(conflict ? { conflict } : {}) }),
+      fix: () => fixStatePaths(home, dataDir),
+    },
     passwordSet: passwordReady,
     usage(kind) {
       if (kind === "attached") return { kind };
