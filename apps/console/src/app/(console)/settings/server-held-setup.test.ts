@@ -24,15 +24,24 @@ mock.module(new URL("./reachability-client.ts", import.meta.url).href, {
 
 const settingsDir = new URL(".", import.meta.url)
 
+// The one place a tab keeps anything: the ids of setup attempts it gave up on that the host has not yet
+// acknowledged, in session storage, so a reload sends the abandon again. No setup, draft or credential is kept.
+const PENDING_ABANDONS = "pending-abandons.ts"
+
 test("settings sources keep no setup or draft state in browser storage", () => {
   const sources = readdirSync(settingsDir).filter(
     name => /\.tsx?$/.test(name) && !/\.test\.tsx?$/.test(name)
   )
   assert.ok(sources.includes("remote-access-setting.tsx"))
-  for (const name of sources) {
+  assert.ok(sources.includes(PENDING_ABANDONS))
+  for (const name of sources.filter(name => name !== PENDING_ABANDONS)) {
     const text = readFileSync(new URL(name, settingsDir), "utf8")
     assert.doesNotMatch(text, /localStorage|sessionStorage/, name)
   }
+  const kept = readFileSync(new URL(PENDING_ABANDONS, settingsDir), "utf8")
+  assert.doesNotMatch(kept, /localStorage/)
+  // What it stores is the shape of a pending abandon, and nothing about a setup.
+  assert.doesNotMatch(kept, /operationId|draftId|credential|password|secret|token/i)
 })
 
 function entry(providerId: string, operationId: string): ServiceEntry {

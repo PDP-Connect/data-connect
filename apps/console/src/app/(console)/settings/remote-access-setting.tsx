@@ -54,7 +54,8 @@ import {
 } from "./prepare-remote-access.ts";
 import { wayList } from "./choose-way.ts";
 import { OriginForm, isOriginInput } from "./origin-form.tsx";
-import { type SetupStarted, startSetup } from "./setup-attempt.ts";
+import { type AbandonDeps, confirmAbandon, type SetupStarted, startSetup } from "./setup-attempt.ts";
+import { browserPendingAbandons } from "./pending-abandons.ts";
 import { WaysList } from "./choose-way.tsx";
 import {
   type Blocks,
@@ -217,6 +218,7 @@ function recoveryBlockedWords(reason: string | null): string {
 export function RemoteAccessSetting({
   assistantName,
   prepareDeadlineMs = PREPARE_DEADLINE_MS,
+  abandonWait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
   assistantReach,
   home = "desktop",
   request = requestReachability,
@@ -231,6 +233,8 @@ export function RemoteAccessSetting({
   assistantName?: string;
   /** How long getting the selected way ready may take before the page stops waiting and offers Try again. */
   prepareDeadlineMs?: number;
+  /** Waits between tries of an abandon the host did not acknowledge. */
+  abandonWait?: (ms: number) => Promise<void>;
   /** Set when the assistant being connected runs on the internet: only ways that give an internet address are offered. */
   assistantReach?: "internet";
   home?: DataHome;
@@ -335,6 +339,31 @@ export function RemoteAccessSetting({
   // second refresh for it.
   const refreshing = useRef<string | null>(null);
   const mounted = useRef(true);
+  // Setup attempts this tab gave up on that the host has not acknowledged: kept in session storage, so a reload retries them.
+  const [pendingStore] = useState(browserPendingAbandons);
+  const [abandonUnresolved, setAbandonUnresolved] = useState(false);
+  const abandonDeps = (): AbandonDeps => ({
+    send: async (entry) => {
+      const sent = await request("/setups/abandon", entry);
+      if (!sent.ok) throw new Error("abandon failed");
+    },
+    pending: pendingStore,
+    wait: abandonWait,
+  });
+  // Retries every abandon still pending, on load and when the person asks.
+  async function settlePending() {
+    const entries = pendingStore.list();
+    const results = await Promise.all(entries.map((entry) => confirmAbandon(abandonDeps(), entry)));
+    if (mounted.current) setAbandonUnresolved(results.some((confirmed) => !confirmed));
+  }
+  // Kept current after every render; the effect below runs the latest one once, when the page opens.
+  const settlePendingNow = useRef(settlePending);
+  useEffect(() => {
+    settlePendingNow.current = settlePending;
+  });
+  useEffect(() => {
+    void settlePendingNow.current();
+  }, []);
   // The poll, so a repair can read the host again at once.
   const loadRef = useRef<(() => Promise<void>) | null>(null);
   useEffect(() => {
@@ -791,10 +820,7 @@ export function RemoteAccessSetting({
               const fresh = await attemptRequest("/state");
               return fresh.ok ? { ticket, data: fresh.data as State } : null;
             },
-            abandonAttempt: async () => {
-              const sent = await request("/setups/abandon", { providerId: wayId, attemptId });
-              if (!sent.ok) throw new Error("abandon failed");
-            },
+            abandon: { ...abandonDeps(), unresolved: () => setAbandonUnresolved(true) },
             isCurrent: wanted,
             // Nobody is looking once the card is gone or another way is on screen.
             looking: () => mounted.current && wayIdNow.current === wayId,
@@ -1439,6 +1465,16 @@ export function RemoteAccessSetting({
             {/* The selected way's one action, or the reason it has none. Nothing else may sit here empty. */}
             <div className="grid gap-4" data-way-action="">
               {recoveryBlock ? recoveryNotice : null}
+              {abandonUnresolved ? (
+                <section aria-label="Setup not confirmed cancelled" className="grid gap-3 border-y border-border/70 py-3">
+                  <p className="rr-g-text-body" role="alert">DataConnect could not confirm the setup was cancelled.</p>
+                  <div className="flex flex-wrap gap-3">
+                    <Button tone="filled" onClick={() => void settlePending()} type="button">
+                      Try again
+                    </Button>
+                  </div>
+                </section>
+              ) : null}
               {(readyToPrepare || !capabilitiesRead) && !done && !prepError ? <p className="rr-g-text-body text-muted-foreground" role="status">Checking this computer…</p> : null}
               <RecoveryContext.Provider value={recover}>
                 {prepError && !error ? <ErrorNotice action="prepare" error={prepError} /> : null}

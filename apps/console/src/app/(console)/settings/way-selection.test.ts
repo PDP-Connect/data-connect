@@ -135,9 +135,12 @@ async function withScreen<T>(
   }) => Promise<T>,
   // The page opens on the temporary address. A test about another way starts by choosing it, as a person would.
   startOn?: RegExp,
-  props: Record<string, unknown> = {}
+  props: Record<string, unknown> = {},
+  // What the browser held before the page opened (a tab that reloaded).
+  seed?: (window: Window) => void
 ): Promise<T> {
   const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost" });
+  seed?.(dom.window as unknown as Window);
   Object.assign(globalThis, { React, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true, Element: dom.window.Element, HTMLElement: dom.window.HTMLElement, HTMLButtonElement: dom.window.HTMLButtonElement });
   const { RemoteAccessSetting } = await import("./remote-access-setting.tsx");
   const container = dom.window.document.querySelector("#root")!;
@@ -368,6 +371,74 @@ test("choosing another way while a setup request is in flight tells the host to 
       assert.deepEqual(cancelsOf(calls), [], "the host cancels what it reserved; the page cancels nothing by guessing");
     },
     /^\s*Cloudflare/
+  );
+});
+
+const pendingKey = "pdpp.pending-setup-abandons";
+const pendingIn = (window: Window): unknown => JSON.parse(window.sessionStorage.getItem(pendingKey) ?? "[]");
+const noWait = { abandonWait: async () => {} };
+
+test("an abandon the host does not acknowledge stays pending and is shown with a retry, and the retry settles it", async () => {
+  let abandonOk = false;
+  let attemptId: unknown;
+  const handler = host(() => tailscaleReady, {
+    "/drafts": cloudflareSignIn,
+    "/setups": (call) => {
+      attemptId = call.body?.attemptId;
+      return new Promise<Result>((resolve) => call.signal?.addEventListener("abort", () => resolve(fail("reachability_unavailable"))));
+    },
+    "/setups/abandon": () => (abandonOk ? ok({ abandoned: true, cancelled: false }) : fail("reachability_unavailable")),
+  });
+  await withScreen(
+    handler,
+    async ({ calls, container, pickRadio, settle, text }) => {
+      await pickRadio(/Temporary address/);
+      await settle();
+      assert.equal(abandonsOf(calls).length, 4, "tried again with a wait between tries, then stopped");
+      assert.match(text(), /DataConnect could not confirm the setup was cancelled\./);
+      const view = container.ownerDocument.defaultView as unknown as Window;
+      assert.deepEqual(pendingIn(view), [{ providerId: "cloudflare-named", attemptId }], "kept where a reload finds it");
+      abandonOk = true;
+      const before = abandonsOf(calls).length;
+      const retry = [...container.querySelectorAll("section[aria-label='Setup not confirmed cancelled'] button")].find((node) => node.textContent === "Try again");
+      assert.ok(retry, "the notice has a retry");
+      await act(async () => (retry as HTMLButtonElement).click());
+      await settle();
+      assert.equal(abandonsOf(calls).length, before + 1);
+      assert.doesNotMatch(text(), /could not confirm the setup was cancelled/);
+      assert.deepEqual(pendingIn(view), [], "forgotten once the host acknowledged");
+    },
+    /^\s*Cloudflare/,
+    noWait
+  );
+});
+
+test("a tab that reloads with an abandon still pending sends it again, and says so while the host cannot be reached", async () => {
+  let reachable = false;
+  const handler = host(() => tailscaleReady, { "/setups/abandon": () => (reachable ? ok({ abandoned: true, cancelled: true }) : fail("reachability_unavailable")) });
+  const entry = { providerId: "cloudflare-named", attemptId: "earlier-attempt" };
+  const seed = (window: Window) => window.sessionStorage.setItem(pendingKey, JSON.stringify([entry]));
+  await withScreen(
+    handler,
+    async ({ calls, text }) => {
+      assert.deepEqual(abandonsOf(calls).map((call) => call.body), [entry, entry, entry, entry]);
+      assert.match(text(), /could not confirm the setup was cancelled/);
+    },
+    undefined,
+    noWait,
+    seed
+  );
+  reachable = true;
+  await withScreen(
+    handler,
+    async ({ calls, container, text }) => {
+      assert.deepEqual(abandonsOf(calls).map((call) => call.body), [entry]);
+      assert.doesNotMatch(text(), /could not confirm the setup was cancelled/);
+      assert.deepEqual(pendingIn(container.ownerDocument.defaultView as unknown as Window), []);
+    },
+    undefined,
+    noWait,
+    seed
   );
 });
 
