@@ -494,7 +494,7 @@
     "server/routes/rs-read.ts#mountRsBlobRead.app.get(callback)": 1,
     "server/routes/rs-read.ts#mountRsConnectors.app.get(callback).listConnectorItems": 2,
     "server/routes/rs-read.ts#mountRsConnectors.app.get(callback).listConnectorItems.connectorIds.map(callback)": 1,
-    "server/routes/rs-read.ts#mountRsRecordDetail.app.get(callback).getRecord": 1,
+    "server/routes/rs-read.ts#mountRsRecordDetail.app.get(callback)": 1,
     "server/routes/rs-read.ts#mountRsRecordFieldWindow.app.get(callback)": 1,
     "server/routes/rs-read.ts#scanBlobBindingMatches.resolveAddressableForStream": 1,
     "server/source-descriptor.ts#getOwnerTokenSubjectId": 1

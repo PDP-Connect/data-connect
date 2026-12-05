@@ -95,7 +95,7 @@ export type SceneStep =
    * `as` names the grant for a later `revokeGrant`. Set `allConnections` to request all
    * accounts of this service added earlier in the scene.
    */
-  | { readonly grant: { readonly allConnections?: true; readonly client: string; readonly source: ConnectorKey; readonly streams: readonly string[]; readonly as: string; readonly readStream?: string } }
+  | { readonly grant: { readonly allConnections?: true; readonly sameClient?: true; readonly client: string; readonly source: ConnectorKey; readonly streams: readonly string[]; readonly as: string; readonly readStream?: string } }
   /**
    * The owner fills the connector's own setup form in the console and presses its button, as a person
    * does. The scene connector answers the first sync with `first` (a failed DONE is a rejected key).
