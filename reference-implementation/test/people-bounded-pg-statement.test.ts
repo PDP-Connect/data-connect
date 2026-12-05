@@ -11,7 +11,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { type BoundedPool, boundedPostgresStatement, endedByDeadline, timeoutOriginOf } from "../server/bounded-pg-statement.ts";
+import {
+  type BoundedPool,
+  boundedPostgresStatement,
+  type CancelClient,
+  cancelOnNewConnection,
+  cancelsOpen,
+  endedByDeadline,
+  MAX_CANCELS_IN_FLIGHT,
+  timeoutOriginOf,
+} from "../server/bounded-pg-statement.ts";
 
 type Step = "begin" | "set" | "pid" | "statement" | "commit" | "rollback";
 
@@ -159,6 +168,7 @@ async function withDeadline(options: {
   cancel: (abort: (message: string) => void) => Promise<boolean>;
   externalAfterMs?: number;
   externalMessage?: string;
+  phaseTimeoutMs?: number;
   runsMs: number;
 }) {
   const fake = fakePool({ statementRunsMs: options.runsMs });
@@ -174,7 +184,7 @@ async function withDeadline(options: {
         return sent;
       },
     },
-    phaseTimeoutMs: 2000,
+    phaseTimeoutMs: options.phaseTimeoutMs ?? 2000,
     statementTimeoutMs: 1000,
   }).then(
     (result) => ({ error: undefined, result }),
@@ -236,6 +246,48 @@ test("a cancel that found nothing running does not leave the statement marked: a
   });
   assert.ok(cancels.length >= 2, "the helper asked again while the statement ran");
   assert.equal(endedByDeadline(error), false);
+});
+
+test("a 57014 that arrives while our cancel is still being made waits for the cancel's answer, with a bound: only true is ours", async () => {
+  // The configured limit fires (its own words) while our cancel is pending, and our cancel then answers false or fails.
+  const pendingMs = 80;
+  const answer = (sent: boolean | "throws") => async () => {
+    await new Promise((resolve) => setTimeout(resolve, pendingMs));
+    if (sent === "throws") {
+      throw new Error("the cancel connection failed");
+    }
+    return sent;
+  };
+  for (const sent of [false, "throws"] as const) {
+    const { error } = await withDeadline({
+      afterMs: 20,
+      cancel: answer(sent),
+      externalAfterMs: 40,
+      externalMessage: "canceling statement due to statement timeout",
+      runsMs: 5000,
+    });
+    assert.equal(endedByDeadline(error), false, `our cancel answered ${String(sent)}`);
+  }
+  // The same moment, and our cancel does go through: ours.
+  const { error: ours } = await withDeadline({
+    afterMs: 20,
+    cancel: answer(true),
+    externalAfterMs: 40,
+    externalMessage: "canceling statement due to statement timeout",
+    runsMs: 5000,
+  });
+  assert.equal(endedByDeadline(ours), true, "our cancel returned true: the stop is ours");
+  // A cancel that never answers: the wait is bounded and the stop is a failure.
+  const started = performance.now();
+  const { error: hung } = await withDeadline({
+    afterMs: 20,
+    cancel: () => new Promise<boolean>(() => undefined),
+    externalAfterMs: 40,
+    phaseTimeoutMs: 150,
+    runsMs: 5000,
+  });
+  assert.equal(endedByDeadline(hung), false);
+  assert.ok(performance.now() - started < 1000, "the wait for the cancel is bounded");
 });
 
 test("a statement that finishes first is never cancelled, and a cancel in flight is waited for before anything else is sent", async () => {
@@ -307,4 +359,82 @@ test("the time a statement ran is measured on a monotonic clock, so a clock step
   } finally {
     Date.now = realNow;
   }
+});
+
+/** A cancel client whose steps can be made to hang or fail, that counts what was done to it. */
+function fakeCancelClient(options: { connect?: "hang" | "fail"; end?: "hang"; query?: "hang" | "fail"; sent?: boolean }) {
+  const events: string[] = [];
+  const never = () => new Promise<never>(() => undefined);
+  const client: CancelClient = {
+    connect: () => {
+      events.push("connect");
+      return options.connect === "hang" ? never() : options.connect === "fail" ? Promise.reject(new Error("no connection")) : Promise.resolve();
+    },
+    destroy: () => {
+      events.push("destroy");
+    },
+    end: () => {
+      events.push("end");
+      return options.end === "hang" ? never() : Promise.resolve();
+    },
+    query: () => {
+      events.push("query");
+      return options.query === "hang"
+        ? never()
+        : options.query === "fail"
+          ? Promise.reject(new Error("query failed"))
+          : Promise.resolve({ rows: [{ sent: options.sent ?? true }] });
+    },
+  };
+  return { client, events };
+}
+
+test("a cancel connection is bounded in every step, destroyed when it is past its bound, and counted until it is gone", async () => {
+  const boundMs = 40;
+  const run = async (options: Parameters<typeof fakeCancelClient>[0]) => {
+    const { client, events } = fakeCancelClient(options);
+    const cancel = cancelOnNewConnection({ options: {} }, { boundMs, newClient: () => client });
+    const started = performance.now();
+    const sent = await cancel(4242, "deadline-x");
+    return { elapsed: performance.now() - started, events, open: cancelsOpen(), sent };
+  };
+  const fine = await run({});
+  assert.deepEqual([fine.sent, fine.events, fine.open], [true, ["connect", "query", "end"], 0]);
+  assert.equal((await run({ sent: false })).sent, false, "pg_cancel_backend found nothing: false");
+  for (const [name, options] of [
+    ["connect hangs", { connect: "hang" }],
+    ["query hangs", { query: "hang" }],
+    ["connect fails", { connect: "fail" }],
+    ["query fails", { query: "fail" }],
+  ] as const) {
+    const outcome = await run(options);
+    assert.equal(outcome.sent, false, name);
+    assert.ok(outcome.events.includes("destroy"), `${name}: the client is destroyed`);
+    assert.ok(!outcome.events.includes("end"), `${name}: no polite close of a client that is past its bound`);
+    assert.ok(outcome.elapsed < boundMs * 10, `${name}: bounded`);
+    assert.equal(outcome.open, 0, `${name}: the connection is no longer counted`);
+  }
+  const closing = await run({ end: "hang" });
+  assert.equal(closing.sent, true, "the cancel was sent before the close hung");
+  assert.ok(closing.events.includes("destroy"), "a close that hangs ends in a destroyed client");
+  assert.equal(closing.open, 0);
+});
+
+test("no more cancel connections are open than the process cap, and a refused cancel creates none", async () => {
+  const created: string[] = [];
+  const cancel = cancelOnNewConnection(
+    { options: {} },
+    {
+      boundMs: 60,
+      newClient: () => {
+        created.push("client");
+        return fakeCancelClient({ connect: "hang" }).client;
+      },
+    }
+  );
+  const calls = Array.from({ length: MAX_CANCELS_IN_FLIGHT + 3 }, () => cancel(1, "deadline-y"));
+  assert.equal(cancelsOpen(), MAX_CANCELS_IN_FLIGHT, "the cap is reached and held");
+  assert.equal(created.length, MAX_CANCELS_IN_FLIGHT, "the calls over the cap opened no connection");
+  assert.deepEqual(await Promise.all(calls), calls.map(() => false));
+  assert.equal(cancelsOpen(), 0, "every connection is gone once its bound has passed");
 });

@@ -2189,7 +2189,7 @@ const REFRESH_PHASE_GRACE_MS = 5000;
  * The run's time is a limit checked between statements, not a total deadline. SQLite statements are synchronous and
  * cannot be cancelled, so `withinMs` does nothing there: a statement that is already running finishes, and the run
  * stops before the next one. On PostgreSQL `withinMs` is a deadline the statement helper owns: it cancels the statement then,
- * after recording that it did, while the server's own statement timeout stays at the configured limit. Each phase around the
+ * with its own cancel, while the server's own statement timeout stays at the configured limit. Each phase around the
  * statement (getting a connection, BEGIN, COMMIT, and the server answering a cancel) may take up to
  * `REFRESH_PHASE_GRACE_MS` more, so a run can end that much past its time. It is not made tighter because a real
  * total deadline would need the shared helper's phase limits changed, which #1134 owns; the overrun is bounded
@@ -2228,8 +2228,8 @@ function refreshSql(options: ReconcileOptions): RefreshSql {
 }
 
 /**
- * A seeding statement the run's own deadline ended: a quiet stop. It is one only when the statement helper recorded
- * that it cancelled that statement for the run's deadline, before it sent the cancel (`endedByDeadline`). PostgreSQL
+ * A seeding statement the run's own deadline ended: a quiet stop. It is one only when the statement helper's own
+ * cancel returned true for that statement at the run's deadline (`endedByDeadline`). PostgreSQL
  * gives an administrator's `pg_cancel_backend` and the configured statement timeout the same SQLSTATE (57014), and
  * those are failures the caller sees. The server's message is kept so the stop can be read back from the result.
  */
