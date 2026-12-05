@@ -133,6 +133,51 @@ SQLite on a mounted Railway volume is a manual fallback. If used, set
 `PDPP_STORAGE_BACKEND=sqlite` and point `PDPP_DB_PATH` onto the mounted volume;
 the unmounted default path is not durable across redeploys.
 
+### The separate reference image keeps the server's identity on a volume
+
+The `reference` image (`reference.Dockerfile`) keeps the server's identity file,
+`instance-identity.json`, in `PDPP_DATA_DIR` (`/var/lib/pdpp` unless you set it). Invitation
+links and attached desktops depend on that file, so it must sit on a volume: in the container's
+own folder it is new after every redeploy. The Core image already keeps it on its own volume.
+
+A Railway service takes one volume, so that one volume holds the identity file and, with
+SQLite, the database:
+
+- **Postgres (recommended):** attach a volume at `/var/lib/pdpp`.
+- **SQLite:** attach the volume at `/var/lib/pdpp` and set
+  `PDPP_DB_PATH=/var/lib/pdpp/pdpp.sqlite`. A service that already keeps its SQLite file on a
+  volume at another path, such as `/data`, keeps that volume and sets `PDPP_DATA_DIR` to the
+  same path (`PDPP_DATA_DIR=/data`).
+
+**Upgrading a reference service that already exists.** Before this image the identity file was
+in the container's own folder, `/app/data/instance-identity.json` (or under your `PDPP_DATA_DIR`,
+if you had set one), and a redeploy made a new one. To keep the invitation links you have already
+sent, take the file with you. It holds the server's private key: keep it private, and delete your
+copy afterwards. Every path below is the configured data folder, `PDPP_DATA_DIR`.
+
+1. Before changing anything, read the file out of the running service:
+   `(umask 077; mkdir identity-backup && railway ssh -- sh -c 'base64 -w0 "${PDPP_DATA_DIR:-/app/data}/instance-identity.json"' > identity-backup/identity.b64)`
+   The file holds the server's private key: whoever can read it can act as the server. The command
+   makes a folder only you can open (mode 700) and writes the file inside it, readable only by you.
+2. If the service uses SQLite, check where the database is. A database file outside the volume
+   you are about to attach is lost with the old container: copy it onto the volume too
+   (`PDPP_DB_PATH` names it).
+3. Keep the new image from starting the server until the file is back. In the service settings set
+   the start command to `sleep 86400`, attach the volume, set `PDPP_DATA_DIR` if the volume is not
+   at `/var/lib/pdpp`, and deploy the new image. It runs, but the server does not, so nothing makes
+   a new identity or records one in the database.
+4. Put the identity file on the volume. One command checks the mount and writes the file, and writes
+   nothing if the data folder is not a mounted volume:
+
+   ```sh
+   railway ssh -- sh -c 'set -e; d="${PDPP_DATA_DIR:-/var/lib/pdpp}"; grep -q " $d " /proc/mounts || { echo "$d is not a mounted volume; nothing written"; exit 1; }; f="$d/instance-identity.json"; base64 -d > "$f.tmp"; chmod 600 "$f.tmp"; grep -q private_key "$f.tmp"; mv "$f.tmp" "$f"; echo "restored $f"' < identity-backup/identity.b64
+   ```
+
+5. Remove the start command and redeploy. The server now starts with the old identity. Delete
+   the `identity-backup` folder and the file in it.
+
+The `railway` commands are not run by any test.
+
 ## Security posture
 
 - With no `PDPP_OWNER_PASSWORD`, the public instance boots locked and prints a

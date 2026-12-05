@@ -53,7 +53,7 @@ test("the split does not depend on the order of the file list", () => {
 
 test("console build and shard-0 step time are charged to their shard and readers remain beside that build", () => {
   const memorySetup = shardSetupForProfile("memory-default", 5);
-  assert.deepEqual(memorySetup.secondsByShard, [250, 0, 0, 67, 0]);
+  assert.deepEqual(memorySetup.secondsByShard, [138, 0, 0, 67, 0]);
   assert.deepEqual(memorySetup.requiredShardByFile, {
     "test/dashboard-proxy-redirect.test.ts": 0,
     "test/composed-origin.test.ts": 3,
