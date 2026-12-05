@@ -9,6 +9,7 @@
 // file operation runs on them; real file work happens in a scratch folder the test makes and removes.
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync } from "node:fs";
 import { chmod, cp, link, lstat, mkdir, open, mkdtemp, readdir, readFile, readlink, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import net from "node:net";
 import { tmpdir } from "node:os";
@@ -834,6 +835,16 @@ test("a reset removes the recorded home too, even when it is outside both of tod
 
 const MARK = ".dataconnect-owner.json";
 const asRoot = process.getuid?.() === 0;
+/** macOS refuses to rename a folder its owner cannot write to, even inside one parent; Linux allows it. Found by trying it in a scratch folder. */
+const renameNeedsWriteAccess = (() => {
+  const root = mkdtempSync(join(realpathSync(tmpdir()), "rn-"));
+  try {
+    mkdirSync(join(root, "a"), { mode: 0o500 });
+    chmodSync(join(root, "a"), 0o500);
+    renameSync(join(root, "a"), join(root, "b"));
+    return false;
+  } catch { return true; } finally { rmSync(root, { recursive: true, force: true }); }
+})();
 
 /** An install whose home is outside both of today's places, settled and recorded. */
 async function recordedInstall(t: test.TestContext) {
@@ -1103,9 +1114,18 @@ test("a move across disks finishes when a file in the tree is read-only, and kee
   assert.equal(await exists(where.legacy), false);
 });
 
-test("a move across disks finishes when the earlier folder itself cannot be written to (0500), and the new folder takes its other modes last, the owner keeping full access", { skip: asRoot || process.platform === "win32" }, async (t) => {
+test("a move across disks finishes when the earlier folder itself cannot be written to (0500), and the new folder takes its other modes last, the owner keeping full access; where the system will not rename such a folder, the start is refused and nothing is changed", { skip: asRoot || process.platform === "win32" }, async (t) => {
   const { dataDir, ...where } = await scratch(t);
   await chmod(where.legacy, 0o500);
+  if (renameNeedsWriteAccess) {
+    try {
+      await assert.rejects(settleDesktopGozarHome(dataDir, { ...where, files: crossDiskFiles(where) }), refused(/set the earlier remote access folder[\s\S]*Nothing was changed/));
+      assert.deepEqual(await custodyOf(where.legacy), []);
+      assert.equal(await exists(await remoteHome(dataDir, where)), false);
+      assert.equal((await stat(where.legacy)).mode & 0o777, 0o500, "the folder's mode is as it was");
+    } finally { await chmod(where.legacy, 0o700); }
+    return;
+  }
   const home = await settleDesktopGozarHome(dataDir, { ...where, files: crossDiskFiles(where) });
   assert.deepEqual(await tree(home), identity);
   assert.equal((await stat(home)).mode & 0o777, 0o700, "the owner keeps full access to the home: the app writes its owner mark and record in it");
@@ -1184,7 +1204,7 @@ test("a read-only folder inside the earlier folder does not stop the move: the n
   assert.equal(await exists(join(target, ".moved-from.json")), false);
 });
 
-test("a custody folder that cannot be written to is made writable only for the removal, and put back when the removal still fails", { skip: asRoot || process.platform === "win32" }, async (t) => {
+test("a custody folder that cannot be written to is made writable only for the removal, and put back when the removal still fails", { skip: asRoot || process.platform === "win32" || renameNeedsWriteAccess }, async (t) => {
   const { dataDir, ...where } = await scratch(t);
   await chmod(join(where.legacy, "custody"), 0o500);
   await chmod(where.legacy, 0o500);
@@ -1311,7 +1331,7 @@ test("a marker that cannot be removed after a verified move is reported, and the
   assert.deepEqual(await custodyOf(where.legacy), [], "the custody folder itself was removed");
 });
 
-test("a mode that cannot be put back on the custody folder is part of what is reported (injected)", { skip: asRoot || process.platform === "win32" }, async (t) => {
+test("a mode that cannot be put back on the custody folder is part of what is reported (injected)", { skip: asRoot || process.platform === "win32" || renameNeedsWriteAccess }, async (t) => {
   const { dataDir, ...where } = await scratch(t);
   await chmod(join(where.legacy, "custody"), 0o500);
   await chmod(where.legacy, 0o500);
