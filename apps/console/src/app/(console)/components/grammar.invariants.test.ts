@@ -277,8 +277,8 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   // First-answer brief B: embeds the existing remote-access component; its inherited counts are recorded here.
   // Chat embeds its own thread, record sheet and model settings (not yet drawn from shapes); the counts are what they hold today.
   "(console)/chat/page.tsx": [94, 35, 0, 5, 0],
-  // The list of ways ends in a "More ways" fold: the design decision that the three ways stay in view and the rest stay one step away.
-  "(console)/connect-an-app/page.tsx": [117, 25, 0, 1, 24],
+  // Two folds, by design: the list of ways ends in "More ways" (three ways stay in view), and a way that is on offers "Use a different way".
+  "(console)/connect-an-app/page.tsx": [118, 25, 0, 2, 24],
   // The page now reaches the shared outage component as well as its own timeline panels.
   "(console)/activity/[traceId]/page.tsx": [18, 8, 1, 0, 0],
   "(console)/activity/day/page.tsx": [4, 0, 1, 0, 1],
@@ -317,9 +317,9 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   "(console)/search/page.tsx": [10, 11, 1, 0, 0],
   "(console)/settings/data-source-updates/page.tsx": [3, 0, 0, 0, 0],
   "(console)/settings/page.tsx": [16, 13, 0, 0, 1],
-  "(console)/settings/remote-access/page.tsx": [115, 25, 0, 1, 23],
+  "(console)/settings/remote-access/page.tsx": [116, 25, 0, 2, 23],
   "(console)/settings/password-and-sign-in/page.tsx": [13, 6, 0, 0, 4],
-  "(console)/settings/technical/page.tsx": [115, 25, 0, 1, 23],
+  "(console)/settings/technical/page.tsx": [116, 25, 0, 2, 23],
   "(console)/data-sources/[connector]/[stream]/[recordKey]/page.tsx": [0, 0, 0, 2, 0],
   "(console)/data-sources/[connector]/[stream]/health/page.tsx": [5, 2, 0, 0, 0],
   "(console)/data-sources/[connector]/[stream]/page.tsx": [38, 15, 3, 0, 0],

@@ -7,6 +7,7 @@ import { Field } from "../components/field.tsx";
 import { ApprovalDisclosure, ConsentDisclosures, ConsentFacts, PlainDisclosure, readDisclosure, splitFacts, UnknownFactsCount } from "./reachability-consent.tsx";
 import { type Action, type Draft, type FactKind, formatDisclosures, effectLines, type Review, shortFactLines } from "./prepare-remote-access.ts";
 import { plain } from "./plain-text.ts";
+import { serviceName } from "./way-text.ts";
 import { Button } from "../components/button.tsx";
 
 // The icon each short fact line carries, as in the approved mockups: who must
@@ -94,7 +95,7 @@ export function TurnOnCard({
   const details = complete ? (
     <div className="grid gap-2" data-disclosure="">
       <h4 className="rr-g-text-body cursor-pointer text-muted-foreground">
-        Details · everything {plain(candidate.display.label)} tells us about this connection
+        Details · everything {serviceName(candidate.providerId)} tells us about this connection
       </h4>
       <div className="grid gap-3">
         {consent.scope?.query.target ? <p className="pdpp-caption break-words">Connects to: {consent.scope.query.target}</p> : null}
@@ -111,7 +112,7 @@ export function TurnOnCard({
         <PlainDisclosure value={bound} except={lines} providerId={candidate.providerId} />
         <ConsentDisclosures value={consent.disclosures} providerId={candidate.providerId} />
         <ConsentFacts facts={shown} providerId={candidate.providerId} />
-        <UnknownFactsCount count={unknown} service={candidate.display.label} />
+        <UnknownFactsCount count={unknown} service={serviceName(candidate.providerId)} />
         {steps.map((step) => (
           <div className="grid gap-2" key={step.id}>
             <h4 className="pdpp-label">{plain(step.label)}</h4>

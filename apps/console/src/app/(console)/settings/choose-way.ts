@@ -7,6 +7,7 @@
 // dependency wrote about a way reaches the page.
 import type { DataHome } from "../sources/add/data-home.ts";
 import { type Inventory, pickUsage } from "./prepare-remote-access.ts";
+import { WAY_TEXT } from "./way-text.ts";
 
 type Provider = Inventory["providers"][number];
 type Capabilities = Parameters<typeof pickUsage>[1];
@@ -31,38 +32,6 @@ const INTERNET_REACHES: ReadonlySet<string> = new Set(["internet", "unknown"]);
 const tailscaleDownload = "https://tailscale.com/download";
 const funnelHelp = "https://tailscale.com/kb/1223/funnel";
 
-/** `{assistant}` in a line is the assistant the person is connecting, or "your assistant". */
-type WayText = { title: string; line: string };
-
-/**
- * The only words a person reads for a way, in the order the list shows them. The first three
- * are the ones offered up front, always in this order. A way the dependency declares that has
- * no entry here is not listed; choose-way.test.ts fails until it has one.
- */
-const WAY_TEXT: Readonly<Record<string, WayText>> = {
-  "localhost-run": {
-    title: "Temporary address",
-    line: "Free. No account. The address changes when DataConnect restarts, and you then add it to {assistant} again.",
-  },
-  "tailscale-funnel": { title: "Tailscale · public address", line: "Free account. Keeps the same address." },
-  "own-address": { title: "Your own address", line: "Needs a web address you already use." },
-  "cloudflare-named": { title: "Cloudflare", line: "Needs a domain you own." },
-  "ngrok-https-edge": { title: "ngrok", line: "Free. Needs an ngrok account." },
-  "tunnl-gg": { title: "Temporary hosted address", line: "Free. Needs a tunnl.gg account." },
-  "tailscale-private": {
-    title: "Tailscale · my devices only",
-    line: "Free. Needs the Tailscale app on your phone and computer.",
-  },
-  lan: { title: "Same Wi-Fi only", line: "Free. Your phone and computer need the same Wi-Fi." },
-  "ngrok-tls-passthrough": {
-    title: "ngrok encrypted web address",
-    line: "Needs an ngrok account. Check your plan for cost. The connection stays encrypted until it reaches this computer.",
-  },
-  "ngrok-tcp-passthrough": {
-    title: "ngrok network address",
-    line: "Needs an ngrok account. Check your plan for cost. Uses an address without a domain name. The connection stays encrypted until it reaches this computer.",
-  },
-};
 /** The way ids this console has words for, in list order. */
 export const WAY_IDS: readonly string[] = Object.keys(WAY_TEXT);
 /** Offered up front, in this order: the first three entries of the table. */

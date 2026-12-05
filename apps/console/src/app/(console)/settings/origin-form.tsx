@@ -51,6 +51,10 @@ export function OriginForm({ action, draft, busy, onAllow }: {
       <p className="rr-g-text-body text-muted-foreground">
         DataConnect checks that this address reaches this computer. It changes nothing on your side.
       </p>
+      <ul className="rr-g-stack" aria-label="What is true before any check">
+        <li className="rr-g-text-body">People who open the address must sign in with your password. Apps also need your permission.</li>
+        <li className="rr-g-text-body">DataConnect charges nothing for this. Your own domain and hosting cost whatever you pay for them.</li>
+      </ul>
       {complete ? null : (
         <p className="rr-g-text-body" role="status">
           We couldn't load this step's details. Try again.

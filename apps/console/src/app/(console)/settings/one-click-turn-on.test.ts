@@ -499,7 +499,7 @@ test("the recommended way's radio has a name and every way's radio carries its p
 
 test("the Turn on click sends the review id and digest whose facts are on screen", async () => {
   await withScreen(host({ "/operations": ok({ operationId: "op-1" }) }), async ({ calls, press, text }) => {
-    assert.match(text(), /Tunnel service can see what passes through\./);
+    assert.match(text(), /The service that provides the temporary address can see what passes through\./);
     await press(/^Turn on remote access$/);
     assert.deepEqual(approvals(calls).map((call) => call.body), [
       { reviewId: "rev-1", kind: "route", consentFactsDigest: "digest-1", acknowledgeDisconnect: true },
@@ -654,7 +654,7 @@ test("Turning on shows the three steps in place of the operation card", async ()
   await withScreen(host({ "/state": turningOn() }), async ({ text }) => {
     assert.match(text(), /Turning on/);
     assert.match(text(), /Checked this computer/);
-    assert.match(text(), /Connecting to Tunnel service/);
+    assert.match(text(), /Connecting to Temporary address/);
     assert.match(text(), /Checking it works from the internet/);
     assert.doesNotMatch(text(), /Working on it|Check again|Turn on remote access/);
   });
@@ -1161,7 +1161,7 @@ test("real trial-consent action: Turn on shows the trial's own facts, and one cl
     icon(0, "lock");
     assert.match(factLines[0] ?? "", /must sign in with your password\. Apps also need your permission\./);
     icon(1, "eye");
-    assert.match(factLines[1] ?? "", /Tunnel service can see what passes through\./);
+    assert.match(factLines[1] ?? "", /The service that provides the temporary address can see what passes through\./);
     icon(2, "timer");
     assert.match(factLines[2] ?? "", /Free\. The address changes each time and turns off by itself\./);
     // The trial's own review heading and paragraph moved into the closed Details below the button.
