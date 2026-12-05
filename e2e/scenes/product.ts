@@ -143,7 +143,7 @@ export function prepareProduct(product: string, log: (line: string) => void, reb
   if (rebuild || builtFrom !== headOf(source) || !existsSync(join(build, "apps/console/.next/BUILD_ID"))) {
     log("building the console in the copy")
     const started = Date.now()
-    const result = spawnSync(process.execPath, [join(build, "node_modules/next/dist/bin/next"), "build", "--webpack"], {
+    const result = spawnSync(process.execPath, [join(build, "apps/console/node_modules/next/dist/bin/next"), "build", "--webpack"], {
       cwd: join(build, "apps/console"),
       encoding: "utf8",
       env: { HOME: process.env.HOME, NEXT_TELEMETRY_DISABLED: "1", PATH: process.env.PATH },

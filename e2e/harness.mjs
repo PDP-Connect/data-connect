@@ -355,7 +355,7 @@ async function startStack({ root, launch, signal, ownCleanup }, args) {
   // server.js via launch.mjs (scripts/ensure-console-stack.js); staging through
   // stageConsoleStack is a follow-up. `next start` prints a warning because
   // next.config.ts sets `output: "standalone"`; it still serves the build.
-  const next = join(repo, "node_modules/next/dist/bin/next")
+  const next = join(repo, "apps/console/node_modules/next/dist/bin/next")
   const consoleBuild = consoleDev
     ? null
     : await createOwnedConsoleBuild(join(repo, "apps/console"))

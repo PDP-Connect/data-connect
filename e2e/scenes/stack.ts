@@ -223,7 +223,7 @@ async function startStackOn(
       await symlink(join(codeRoot, "apps/console", entry), join(consoleCwd, entry))
   }
   const web = launch(
-    ["--import", clock, join(codeRoot, "node_modules/next/dist/bin/next"), "start", "--hostname", "127.0.0.1", "--port", String(webPort)],
+    ["--import", clock, join(codeRoot, "apps/console/node_modules/next/dist/bin/next"), "start", "--hostname", "127.0.0.1", "--port", String(webPort)],
     {
       cwd: consoleCwd,
       extraEnv: {

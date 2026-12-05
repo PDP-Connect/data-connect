@@ -12,6 +12,7 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { test } from "node:test"
 
 const root = new URL("../", import.meta.url)
@@ -41,8 +42,11 @@ export function fixtureWorkspaceYaml(policyText, { without = [] } = {}) {
 function installFixture({ without = [] } = {}) {
   const scratch = mkdtempSync(join(tmpdir(), "vendor-build-race-"))
   const pnpm = args =>
-    execFileSync("pnpm", args, {
-      cwd: scratch,
+    // Run from the repository root so Corepack picks the pinned pnpm, and point
+    // pnpm at the fixture with `--dir`. A `packageManager` pin inside the
+    // fixture would make pnpm fetch its own metadata, which `--offline` forbids.
+    execFileSync("pnpm", ["--dir", scratch, ...args], {
+      cwd: fileURLToPath(root),
       encoding: "utf8",
       timeout: 60_000,
       shell: process.platform === "win32",
@@ -60,11 +64,6 @@ function installFixture({ without = [] } = {}) {
       JSON.stringify({
         name: "vendor-build-race-fixture",
         private: true,
-        // Corepack picks the pnpm version from this field; without it the
-        // fixture would run whichever version Corepack ships as its default.
-        packageManager: JSON.parse(
-          readFileSync(new URL("package.json", root), "utf8")
-        ).packageManager,
       })
     )
     // Keep the real prepare commands and MCP -> CLI invocation. Replace only

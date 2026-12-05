@@ -220,7 +220,7 @@ async function doctor() {
   report.builtWorkspaceDist = built
   if (flags.has("build") || buildIsStale(root)) {
     const started = Date.now()
-    const result = spawnSync(process.execPath, [join(root, "node_modules/next/dist/bin/next"), "build", "--webpack"], {
+    const result = spawnSync(process.execPath, [join(root, "apps/console/node_modules/next/dist/bin/next"), "build", "--webpack"], {
       cwd: join(root, "apps/console"),
       encoding: "utf8",
       env: { HOME: process.env.HOME, NEXT_TELEMETRY_DISABLED: "1", PATH: process.env.PATH },
