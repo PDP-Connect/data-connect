@@ -27,6 +27,9 @@ type Load =
   | "unreadable"
   | null
 
+/** Refusals of the typed password: they belong under the password field, which stays open. */
+const PASSWORD_OUTCOMES: ReadonlySet<string> = new Set(["provider_link_password_required", "provider_password_rate_limited"])
+
 /** A read that has not answered by now is treated as unreadable, so the section shows its error and retry. */
 const READ_DEADLINE_MS = 8_000
 
@@ -41,7 +44,7 @@ function outcomeText(outcome: string | undefined, label: string): string | null 
     case "provider_no_other_way_in":
       return `${label} is the only way you sign in. Set a password first, then unlink it.`
     case "provider_link_password_required":
-      return "That password didn’t match. Try again."
+      return "That password didn’t match."
     case "provider_password_rate_limited":
       return "Too many attempts. Wait a moment before you try again."
     case "provider_identity_already_linked":
@@ -69,9 +72,11 @@ export function ProviderLinkSetting({
   readDeadlineMs?: number
 }) {
   const [load, setLoad] = useState<Load>(null)
-  const [open, setOpen] = useState(false)
-  const [unlinking, setUnlinking] = useState(false)
   const [attempt, setAttempt] = useState(0)
+  // A refused password sends the person back here: the form they typed it into stays open, and which form
+  // it was follows from whether the provider is linked.
+  const passwordRefused = outcome !== undefined && PASSWORD_OUTCOMES.has(outcome)
+  const [asking, setAsking] = useState(passwordRefused)
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` is the retry trigger.
   useEffect(() => {
@@ -124,6 +129,10 @@ export function ProviderLinkSetting({
     )
   }
   const message = outcomeText(outcome, load.label)
+  const underField = passwordRefused ? message : null
+  const alsoBelow = passwordRefused ? null : message
+  const unlinking = asking && load.linked
+  const open = asking && !load.linked
   return (
     <RowGroup id="provider-link" label="Ways to sign in">
       <Row label="provider" name={load.label} second={load.linked ? "Linked" : "Not linked"} />
@@ -134,19 +143,22 @@ export function ProviderLinkSetting({
               <input name="_csrf" type="hidden" value={load.csrfToken} />
               <p>Type your password to unlink {load.label}. You will sign in with your password instead.</p>
               <Field id="provider-unlink-password" label="Your password">
-                <input autoComplete="current-password" id="provider-unlink-password" name="currentPassword" required type="password" />
+                <input autoComplete="current-password" autoFocus={passwordRefused} id="provider-unlink-password" name="currentPassword" required type="password" />
               </Field>
+              {underField ? <p role="alert">{underField}</p> : null}
               <div className="rr-g-form__submit">
                 <Button type="submit">Unlink {load.label}</Button>
-                <Button onClick={() => setUnlinking(false)} tone="outlined">
+                <Button onClick={() => setAsking(false)} tone="outlined">
                   Cancel
                 </Button>
               </div>
             </form>
           ) : (
-            <Button onClick={() => setUnlinking(true)} tone="outlined">
-              Unlink
-            </Button>
+            <div className="rr-g-form__submit">
+              <Button onClick={() => setAsking(true)} tone="outlined">
+                Unlink
+              </Button>
+            </div>
           )
         ) : null
       ) : open ? (
@@ -154,19 +166,24 @@ export function ProviderLinkSetting({
           <input name="_csrf" type="hidden" value={load.csrfToken} />
           <p>Type your password to link {load.label}.</p>
           <Field id="provider-link-password" label="Your password">
-            <input autoComplete="current-password" id="provider-link-password" name="currentPassword" required type="password" />
+            <input autoComplete="current-password" autoFocus={passwordRefused} id="provider-link-password" name="currentPassword" required type="password" />
           </Field>
+          {underField ? <p role="alert">{underField}</p> : null}
           <div className="rr-g-form__submit">
             <Button type="submit">Continue with {load.label}</Button>
-            <Button onClick={() => setOpen(false)} tone="outlined">
+            <Button onClick={() => setAsking(false)} tone="outlined">
               Cancel
             </Button>
           </div>
         </form>
       ) : (
-        <Button onClick={() => setOpen(true)}>Link {load.label}</Button>
+        <div className="rr-g-form__submit">
+          <Button onClick={() => setAsking(true)} tone="outlined">
+            Link {load.label}
+          </Button>
+        </div>
       )}
-      {message ? <p role={outcome === "success" || outcome === "unlinked" ? "status" : "alert"}>{message}</p> : null}
+      {alsoBelow ? <p role={outcome === "success" || outcome === "unlinked" ? "status" : "alert"}>{alsoBelow}</p> : null}
     </RowGroup>
   )
 }

@@ -23,6 +23,8 @@ const active = {
 const testPassed = /Test sign-in passed/;
 const dependentPerson = /Jo Rivera signs in only with Pocket ID/;
 const dependencyRefusal = /needs to add a password or be removed/;
+/** What is said when a change may or may not have been saved: no instruction to reload the page. */
+const unconfirmed = "Couldn’t confirm the change. It may have been saved.";
 const discoveryFailure = /address didn’t answer/;
 const inviteOnly = /Only people you invite can join/;
 /** A request that never answers: it ends only when the page gives up on it. */
@@ -468,8 +470,8 @@ test("turning the service on, with no answer, ends in a reload-first state inste
     async (container) => {
       await act(async () => button(container, "Turn on Pocket ID").click());
       await act(async () => new Promise((resolve) => setTimeout(resolve, 120)));
-      assert.match(container.querySelector('[role="alert"]')?.textContent ?? "", /Reload the page to check before trying again/);
-      assert.ok(button(container, "Try again"), "reading the settings again is one press away");
+      assert.equal(container.querySelector('[role="alert"]')?.textContent, unconfirmed);
+      assert.ok(button(container, "Check"), "reading the saved settings again is one press away");
     },
     "?test=success",
     true,
@@ -488,7 +490,8 @@ test("turning the service off, with a body that never arrives, ends in a reload-
       password(container).value = "the admin password";
       await act(async () => button(container, "Turn off Pocket ID").click());
       await act(async () => new Promise((resolve) => setTimeout(resolve, 120)));
-      assert.match(container.querySelector('[role="alert"]')?.textContent ?? "", /Reload the page to check before trying again/);
+      assert.equal(container.querySelector('[role="alert"]')?.textContent, unconfirmed);
+      assert.ok(button(container, "Check"));
     },
     "",
     true,
@@ -550,7 +553,9 @@ test("a draft save whose connection breaks may have been saved: no raw error, no
       assert.doesNotMatch(text, /Failed to fetch|secret internal detail/, "the raw exception is not shown");
       assert.equal(container.querySelector("form"), null, "nothing can be written until the settings are read again");
       assert.deepEqual(writes, ["/owner/provider/config"]);
-      await act(async () => button(container, "Try again").click());
+      assert.equal(container.querySelector('[role="alert"]')?.textContent, unconfirmed);
+      assert.doesNotMatch(container.textContent ?? "", /reload/i, "it does not send the person off to reload the page");
+      await act(async () => button(container, "Check").click());
       assert.ok(button(container, "Test sign-in"), "after a fresh read the form is back");
       assert.deepEqual(writes, ["/owner/provider/config"], "reading is not writing");
     }
@@ -574,7 +579,8 @@ test("a draft that was saved, then could not be read back, leaves no stale draft
       await act(async () => new Promise((resolve) => setTimeout(resolve, 120)));
       assert.match(container.querySelector('[role="alert"]')?.textContent ?? "", /may have been saved/);
       assert.equal(container.querySelector("form"), null, "the old page, with its stale draft, is gone");
-      assert.equal(container.querySelectorAll("button").length, 1, "only Try again");
+      assert.equal(container.querySelectorAll("button").length, 1, "only Check");
+      assert.ok(button(container, "Check"));
       assert.deepEqual(writes, ["/owner/provider/config"]);
     },
     "",
@@ -605,7 +611,7 @@ test("turning the service on over a broken connection may have worked: reload fi
         : Response.json({ active: null, callback, csrfToken: "csrf", draft: { ...active, tested: true } }),
     async (container) => {
       await act(async () => button(container, "Turn on Pocket ID").click());
-      assert.match(container.querySelector('[role="alert"]')?.textContent ?? "", /may have been saved/);
+      assert.equal(container.querySelector('[role="alert"]')?.textContent, unconfirmed);
       assert.doesNotMatch(container.textContent ?? "", /Failed to fetch/);
       assert.equal(container.querySelector("form"), null);
     },
@@ -660,5 +666,73 @@ test("turned off, but the settings could not be read back: it still says it is o
     "",
     true,
     40
+  );
+});
+
+test("Check re-reads the saved state in place: a failed check keeps the note, a good one shows the page as it is", async () => {
+  let reads = 0;
+  await withSettings(
+    (path) => {
+      if (path === "/owner/provider/enable") return broken;
+      reads += 1;
+      if (reads === 1) return Response.json({ active: null, callback, csrfToken: "csrf", draft: { ...active, tested: true } });
+      // The change was in fact saved: the second good read shows the service on.
+      return reads === 2 ? new Response("down", { status: 503 }) : Response.json({ active, callback, csrfToken: "csrf", draft: null });
+    },
+    async (container, dom) => {
+      const before = dom.window.document;
+      await act(async () => button(container, "Turn on Pocket ID").click());
+      const note = () => container.querySelector('[role="alert"]')?.textContent;
+      assert.equal(note(), unconfirmed);
+      await act(async () => button(container, "Check").click());
+      assert.equal(note(), unconfirmed, "a check that cannot read leaves what is known, and Check to press again");
+      assert.ok(button(container, "Check"));
+      await act(async () => button(container, "Check").click());
+      assert.equal(container.querySelector('[role="alert"]'), null);
+      assert.ok(container.querySelector('[aria-label="Who gets in"]'), "the page now shows the service on");
+      assert.equal(dom.window.document, before, "the page was not reloaded");
+    },
+    "?test=success"
+  );
+});
+
+test("while the service is on, the setup form is one folded line; the return address is inside the fold", async () => {
+  await withSettings(
+    () => Response.json({ active, callback, csrfToken: "csrf", draft: null, providerOnlyPeople: [] }),
+    (container) => {
+      const folds = [...container.querySelectorAll("details")].filter((fold) => fold.querySelector("summary")?.textContent === "Change Pocket ID settings");
+      assert.equal(folds.length, 1, "one fold, named for the service");
+      const [fold] = folds;
+      assert.ok(fold);
+      assert.equal(fold.open, false, "closed until opened");
+      assert.ok(fold.querySelector("#provider-issuer"), "the form is inside it");
+      assert.match(fold.textContent ?? "", /Return address/, "the return address is inside it");
+      assert.equal(container.querySelector("h2"), null, "no second heading over the form");
+      const outside = (container.textContent ?? "").replace(fold.textContent ?? "", "");
+      assert.doesNotMatch(outside, /Return address|Provider address|Client ID/);
+    }
+  );
+});
+
+test("before the service is on, the setup form is open, with the return address at the top", async () => {
+  await withSettings(
+    () => Response.json({ active: null, callback, csrfToken: "csrf", draft: null }),
+    (container) => {
+      assert.equal([...container.querySelectorAll("details")].some((fold) => fold.querySelector("summary")?.textContent?.startsWith("Change")), false);
+      assert.match(container.textContent ?? "", /Return address/);
+      assert.ok(container.querySelector("#provider-issuer"));
+    }
+  );
+});
+
+test("the fold opens by itself when there is a test result to act on", async () => {
+  await withSettings(
+    () => Response.json({ active, callback, csrfToken: "csrf", draft: { ...active, revision: "r2", tested: true }, providerOnlyPeople: [] }),
+    (container) => {
+      const fold = [...container.querySelectorAll("details")].find((candidate) => candidate.querySelector("summary")?.textContent === "Change Pocket ID settings");
+      assert.ok(fold);
+      assert.equal(fold.open, true);
+    },
+    "?test=success"
   );
 });

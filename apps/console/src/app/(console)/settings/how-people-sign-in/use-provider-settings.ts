@@ -27,13 +27,14 @@ const errorSchema = z.object({ error: z.object({ code: z.string() }) });
 
 type Config = z.infer<typeof configSchema>;
 type Fields = Pick<z.infer<typeof slot>, "issuer" | "clientId" | "label">;
-type Load = { config: Config } | { problem: string } | null;
+/** `unconfirmed`: a change may have been saved, so what is offered is "Check", which reads the saved state again. */
+type Load = { config: Config } | { problem: string; unconfirmed: boolean } | null;
 const base = "/owner/provider";
 
 /** A request that has not finished, body included, by now is given up on. */
 const DEADLINE_MS = 10_000;
 
-const unconfirmedMessage = "Couldn’t confirm the change. It may have been saved. Reload the page to check before trying again.";
+const unconfirmedMessage = "Couldn’t confirm the change. It may have been saved.";
 const loadFailedMessage = "Couldn’t load the sign-in settings. Try again.";
 
 /**
@@ -257,13 +258,13 @@ export function useProviderSettings(testResult?: string, deadlineMs: number = DE
 
   function loadFailed(error: unknown) {
     const message = error instanceof Error ? error.message : "Couldn’t load the sign-in settings. Try again.";
-    setLoad({ problem: outcomeNote.current ?? message });
+    setLoad({ problem: outcomeNote.current ?? message, unconfirmed: outcomeNote.current === unconfirmedMessage });
   }
 
   /** The change may or may not have gone through: only reading the settings again can say. */
   function uncertain() {
     outcomeNote.current = unconfirmedMessage;
-    setLoad({ problem: unconfirmedMessage });
+    setLoad({ problem: unconfirmedMessage, unconfirmed: true });
   }
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: the first load runs once; `deadlineMs` is fixed for the page.
@@ -389,7 +390,7 @@ export function useProviderSettings(testResult?: string, deadlineMs: number = DE
       return;
     }
     if (written.kind === "unknown") {
-      // No form, no buttons: only "Try again", which reads the settings and shows what is really there.
+      // No form, no buttons: only "Check", which reads the saved settings and shows what is really there.
       uncertain();
     } else if (written.kind === "refused") {
       await refusal(written.code);

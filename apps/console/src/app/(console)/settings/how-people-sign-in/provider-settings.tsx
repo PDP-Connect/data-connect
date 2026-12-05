@@ -19,6 +19,7 @@ export function ProviderSettings({
   deadlineMs?: number;
 }) {
   const settings = useProviderSettings(testResult, deadlineMs);
+  const [unfolded, setUnfolded] = useState(false);
   const { load } = settings;
   if (!load) {
     return <p role="status">Loading sign-in settings…</p>;
@@ -28,7 +29,7 @@ export function ProviderSettings({
       <div className="rr-g-stack">
         <p role="alert">{load.problem}</p>
         <Button onClick={settings.retry} tone="outlined">
-          Try again
+          {load.unconfirmed ? "Check" : "Try again"}
         </Button>
       </div>
     );
@@ -60,21 +61,8 @@ export function ProviderSettings({
 
   const providerLabel = fields.label.trim() || "your provider";
   const returnAddress = loopback(callback) ? null : callback;
-  return (
-    <div className="rr-g-stack">
-      {active ? (
-        <section aria-label="Who gets in" className="rr-g-prose">
-          <p>{active.label} is on.</p>
-          <p>Only people you invite can join. Passwords remain available.</p>
-          <TurnOff
-            busy={settings.busy}
-            label={active.label}
-            people={providerOnlyPeople}
-            turnOff={settings.turnOff}
-          />
-        </section>
-      ) : null}
-
+  const setup = (
+    <>
       {returnAddress ? (
         <Field label={`Return address · copy this into ${providerLabel}`}>
           <CopyField label="Return address" value={returnAddress} />
@@ -86,7 +74,6 @@ export function ProviderSettings({
       )}
 
       <form className="rr-g-form" method="post" onSubmit={onTest}>
-        {active ? <h2>Change the provider address</h2> : null}
         <Field id="provider-issuer" label="Provider address">
           <input
             autoCapitalize="none"
@@ -171,6 +158,33 @@ export function ProviderSettings({
         {feedback ? <p role="alert">{feedback}</p> : null}
         {!feedback && settings.tested ? <p role="status">Test sign-in passed.</p> : null}
       </form>
+    </>
+  );
+  // While the service is on, the setup form is folded to one line. It stays open once there is something to
+  // act on in it: a test result, a passed test to save, or a change in progress.
+  const open = unfolded || Boolean(feedback) || settings.tested || settings.busy;
+  return (
+    <div className="rr-g-stack">
+      {active ? (
+        <>
+          <section aria-label="Who gets in" className="rr-g-prose">
+            <p>{active.label} is on.</p>
+            <p>Only people you invite can join. Passwords remain available.</p>
+            <TurnOff
+              busy={settings.busy}
+              label={active.label}
+              people={providerOnlyPeople}
+              turnOff={settings.turnOff}
+            />
+          </section>
+          <details onToggle={(event) => setUnfolded(event.currentTarget.open)} open={open}>
+            <summary>Change {active.label} settings</summary>
+            <div className="rr-g-stack">{setup}</div>
+          </details>
+        </>
+      ) : (
+        setup
+      )}
     </div>
   );
 }

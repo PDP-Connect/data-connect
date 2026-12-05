@@ -151,3 +151,47 @@ test("an answer that leaves out whether you are linked is unreadable, not \"Not 
     assert.ok([...root.querySelectorAll("button")].some((button) => button.textContent === "Try again"))
   })
 })
+
+test("Link and Unlink are outlined buttons of their own width, not the page's one filled button", async () => {
+  await withSetting({ ...available, linked: false, hasPassword: true }, undefined, (root) => {
+    const link = [...root.querySelectorAll("button")].find((button) => button.textContent === "Link Pocket ID")
+    assert.ok(link)
+    assert.equal(link.dataset.tone, "outlined")
+    assert.ok(link.parentElement?.classList.contains("rr-g-form__submit"), "in the row that keeps a button to its label's width")
+  })
+  await withSetting({ ...available, linked: true, hasPassword: true }, undefined, (root) => {
+    const unlink = [...root.querySelectorAll("button")].find((button) => button.textContent === "Unlink")
+    assert.ok(unlink)
+    assert.equal(unlink.dataset.tone, "outlined")
+    assert.ok(unlink.parentElement?.classList.contains("rr-g-form__submit"))
+  })
+})
+
+test("a wrong password keeps the password field open, with the refusal under it", async () => {
+  await withSetting({ ...available, linked: false, hasPassword: true }, "provider_link_password_required", (root) => {
+    const form = root.querySelector("form")
+    assert.ok(form, "the field is still open")
+    assert.equal(form.getAttribute("action"), "/owner/provider/link")
+    assert.equal([...root.querySelectorAll("button")].some((button) => button.textContent === "Link Pocket ID"), false)
+    const refusal = form.querySelector('[role="alert"]')
+    assert.equal(refusal?.textContent, "That password didn’t match.")
+    const field = form.querySelector("input[name=currentPassword]")
+    assert.ok(field && refusal && field.compareDocumentPosition(refusal) & 4, "the message is under the field")
+    assert.equal(root.querySelectorAll('[role="alert"]').length, 1, "said once")
+  })
+})
+
+test("a wrong password while unlinking keeps that form open too", async () => {
+  await withSetting({ ...available, linked: true, hasPassword: true }, "provider_link_password_required", (root) => {
+    const form = root.querySelector("form")
+    assert.ok(form)
+    assert.equal(form.getAttribute("action"), "/owner/provider/unlink")
+    assert.equal(form.querySelector('[role="alert"]')?.textContent, "That password didn’t match.")
+  })
+})
+
+test("too many attempts is said under the open field as well", async () => {
+  await withSetting({ ...available, linked: false, hasPassword: true }, "provider_password_rate_limited", (root) => {
+    assert.match(root.querySelector("form [role=alert]")?.textContent ?? "", /Too many attempts/)
+  })
+})
