@@ -36,7 +36,7 @@ test("a picked day in Los Angeles is that Los Angeles day, and the chip names it
   assert.equal(since, "2026-12-04T08:00:00.000Z");
   assert.equal(until, "2026-12-05T08:00:00.000Z");
   assert.ok(RECORD >= Date.parse(since) && RECORD < Date.parse(until));
-  assert.equal(dateChipLabel(since, until, NOW, LA), "Dec 4 – Dec 4");
+  assert.equal(dateChipLabel(since, until, NOW, LA), "Dec 4");
   assert.deepEqual(customRangeInputs(since, until, LA), { from: "2026-12-04", to: "2026-12-04" });
 });
 

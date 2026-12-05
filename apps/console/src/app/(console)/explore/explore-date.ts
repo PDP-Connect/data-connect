@@ -40,7 +40,7 @@
  * Pure; no React, no Next, no client imports. Co-located test: `explore-date.test.ts`.
  */
 
-import { startOfNextZoneDayMs, startOfZoneDayMs } from "@pdpp/operator-ui/explore/zone-day";
+import { startOfNextZoneDayMs, startOfZoneDayMs, zoneDayOfMs } from "@pdpp/operator-ui/explore/zone-day";
 import { sinceForRange } from "./explore-control-state.ts";
 
 /** The canonical day zone — MUST match the feed grouping zone (see module doc). */
@@ -200,6 +200,16 @@ function monthDayLabel(ms: number, timeZone: string): string {
   return monthDayFormatter(timeZone).format(new Date(ms));
 }
 
+/** The instant a `since`/`until` value stands for: a bare day ("2021-04-03") is that day in the zone, anything else is an instant. */
+function labelInstantMs(value: string, timeZone: string): number {
+  return YMD_RE.test(value) ? startOfZoneDayMs(value, timeZone) : Date.parse(value);
+}
+
+/** An instant inside the last day a window holds: `until` is exclusive as an instant and inclusive as a bare day. */
+function inclusiveEndInstantMs(until: string, timeZone: string): number {
+  return YMD_RE.test(until) ? startOfZoneDayMs(until, timeZone) : Date.parse(until) - 1;
+}
+
 /** Whether `since` is a relative-preset `since` whose end is "now" (a sliding window). */
 function matchSlidingPreset(since: string, nowMs: number, timeZone: string): string | null {
   if (since === sinceForRange("today", nowMs, timeZone)) {
@@ -238,19 +248,22 @@ export function dateChipLabel(
   }
   // Fixed window: both ends set. Render the INCLUSIVE end day (until is exclusive).
   if (since && until) {
-    const sinceMs = Date.parse(since);
-    const inclusiveEndMs = Date.parse(until) - 1;
-    return `${monthDayLabel(sinceMs, timeZone)} – ${monthDayLabel(inclusiveEndMs, timeZone)}`;
+    const sinceMs = labelInstantMs(since, timeZone);
+    const lastMs = inclusiveEndInstantMs(until, timeZone);
+    const first = monthDayLabel(sinceMs, timeZone);
+    // One whole day reads as that day, not as "Dec 4 – Dec 4". (Compared by day: "Jan 1" a year apart is two days.)
+    return zoneDayOfMs(sinceMs, timeZone) === zoneDayOfMs(lastMs, timeZone)
+      ? first
+      : `${first} – ${monthDayLabel(lastMs, timeZone)}`;
   }
   // Until-only (no since): everything up to the inclusive end day.
   if (!since && until) {
-    const inclusiveEndMs = Date.parse(until) - 1;
-    return `Until ${monthDayLabel(inclusiveEndMs, timeZone)}`;
+    return `Until ${monthDayLabel(inclusiveEndInstantMs(until, timeZone), timeZone)}`;
   }
   // Since-only: a sliding preset reads by its rolling name; otherwise it is growing.
   const preset = matchSlidingPreset(since, now, timeZone);
   if (preset) {
     return preset;
   }
-  return `Since ${monthDayLabel(Date.parse(since), timeZone)}`;
+  return `Since ${monthDayLabel(labelInstantMs(since, timeZone), timeZone)}`;
 }

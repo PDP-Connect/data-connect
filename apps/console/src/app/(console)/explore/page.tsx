@@ -73,6 +73,9 @@ export const dynamic = "force-dynamic";
 
 type ExploreCanvasProps = ComponentProps<typeof ExploreCanvas>;
 
+/** The moment this request is served, read once and sent down as the page's one clock (see `ExploreClock`). */
+const requestTime = (): number => Date.now();
+
 /** The live page's markup. It is built here, outside the outage handling, so a render error is not caught as one. */
 function renderExplore({
   now,
@@ -222,7 +225,7 @@ export default async function RecordsExplorerPage({
       dayOffset,
       dayZone,
       kindTotal,
-      now: Date.now(),
+      now: requestTime(),
       order,
       peekRelationships,
     });

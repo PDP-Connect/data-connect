@@ -6,12 +6,29 @@ import { test } from "node:test";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { dateChipLabel } from "./explore-date.ts";
 import { chartHeading, OverTimeChart } from "./over-time-chart.tsx";
 
-test("chart headings describe the actual granularity and range", () => {
+const HEADING_NOW = Date.parse("2026-12-05T12:00:00Z");
+
+test("chart headings describe the actual granularity and range, in the chip's words", () => {
   assert.equal(chartHeading("day", "", ""), "Records per day, last month");
-  assert.equal(chartHeading("month", "2025-01-01", "2026-01-01"), "Records per month, 2025-01-01 – 2026-01-01");
-  assert.equal(chartHeading("year", "2020-01-01", ""), "Records per year, 2020-01-01 – now");
+  assert.equal(chartHeading("month", "2025-01-01", "2025-06-30"), "Records per month · Jan 1 – Jun 30");
+  assert.equal(chartHeading("year", "2020-01-01", "", "UTC", HEADING_NOW), "Records per year · Since Jan 1");
+});
+
+test("a one-day window reads as one date in the chart caption and not as a range", () => {
+  const LA = "America/Los_Angeles";
+  // Dec 4 in Los Angeles: 08:00Z on the 4th to 08:00Z on the 5th.
+  const since = "2026-12-04T08:00:00.000Z";
+  const until = "2026-12-05T08:00:00.000Z";
+  assert.equal(chartHeading("day", since, until, LA, HEADING_NOW), "Records per day · Dec 4");
+  assert.equal(dateChipLabel(since, until, HEADING_NOW, LA), "Dec 4");
+  assert.equal(
+    chartHeading("day", since, "2026-12-08T08:00:00.000Z", LA, HEADING_NOW),
+    `Records per day · ${dateChipLabel(since, "2026-12-08T08:00:00.000Z", HEADING_NOW, LA)}`
+  );
+  assert.equal(dateChipLabel(since, "2026-12-08T08:00:00.000Z", HEADING_NOW, LA), "Dec 4 – Dec 7");
 });
 
 test("captured chart brushes ignore other pointers, cancel without committing and retain click toggle", async () => {

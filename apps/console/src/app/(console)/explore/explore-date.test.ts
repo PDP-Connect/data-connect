@@ -184,7 +184,7 @@ test("a picked day across the spring clock change ends at the next local midnigh
   assert.equal(since, "2026-03-08T08:00:00.000Z"); // 00:00 PST
   assert.equal(until, "2026-03-09T07:00:00.000Z"); // 00:00 PDT: the day was 23 hours
   assert.deepEqual(customRangeInputs(since, until, la), { from: "2026-03-08", to: "2026-03-08" });
-  assert.equal(dateChipLabel(since, until, NOW_MS, la), "Mar 8 – Mar 8");
+  assert.equal(dateChipLabel(since, until, NOW_MS, la), "Mar 8");
 });
 
 test("a picked day across the autumn clock change ends at the next local midnight, not 24 hours on", () => {
