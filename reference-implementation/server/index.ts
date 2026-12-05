@@ -9463,7 +9463,7 @@ export async function startServer(
   // Token checks now carry per-app instance handles and reads depend on them, so a failure to prepare identity state
   // closes the listener and fails the start (startPairwiseAfterListen), as it did before this change. One account or
   // instance that cannot be recorded is not such a failure: it is isolated, reported and retried below.
-  await bootPairwiseIdentity(pairwiseShutdown, () => startPairwiseAfterListen({
+  const pairwisePrepared = await bootPairwiseIdentity(pairwiseShutdown, () => startPairwiseAfterListen({
       backfill: async () => {
         const outcome = await pairwiseShutdown.track(pairwiseBindingProducer.backfill(pairwiseShutdown.signal));
         if (outcome.undeclared.length > 0) {
@@ -9498,6 +9498,12 @@ export async function startServer(
           onIssuerMismatch: (mismatch) => logger.warn?.(mismatch, describePairwiseIssuerMismatch(mismatch)),
         }),
     }));
+  if (!pairwisePrepared) {
+    // Shutdown began after the AS bound and before identity state was prepared. Serving now would answer token checks
+    // with no identity context, and the RS would be built on it, so the start is cancelled and the listener closed.
+    await new Promise<void>((resolve) => asServer.close(() => resolve()));
+    throw new Error("pairwise identity: start cancelled because shutdown began before identity state was prepared");
+  }
   const bindUrlHost = bindHost.includes(":") && !bindHost.startsWith("[") ? `[${bindHost}]` : bindHost;
   const selfCallUrlHost = selfCallUrlHostForBindHost(bindHost);
   asPublicUrl ||= defaultAsPublicUrl(bindHost, asPort);
