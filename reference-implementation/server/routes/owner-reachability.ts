@@ -5,7 +5,7 @@ import type { Usage } from "@tnunamak/gozar";
 import { ReachabilityError, type UnsupportedReason } from "../reachability/approvals.ts";
 import { projectHostSettings, validateHostSettingsInput } from "../reachability/host-settings.ts";
 import { type OperationRecord, type ReachabilityOperations, sameHandle } from "../reachability/operations.ts";
-import type { ReachabilitySetups } from "../reachability/setups.ts";
+import { type ReachabilitySetups, SETUP_RESERVATION_DEADLINE_MS } from "../reachability/setups.ts";
 import {
   projectCandidate,
   projectConfiguration,
@@ -48,6 +48,8 @@ export type OwnerReachabilityContext = {
   passwordSet?: () => Promise<boolean>;
   /** How long /state waits for the operation journal before it answers degraded. */
   stateJournalTimeoutMs?: number;
+  /** How long a setup request may wait before it reserves a setup. Defaults to SETUP_RESERVATION_DEADLINE_MS; a test shortens it. */
+  setupReservationDeadlineMs?: number;
 };
 const STATE_JOURNAL_TIMEOUT_MS = 2000;
 const safeCodes = new Set([
@@ -328,7 +330,25 @@ export function mountOwnerReachability(app: App, ctx: OwnerReachabilityContext):
   );
   // Starts a service's setup. A service has one setup: calling this again resumes it.
   post("/setups", async (request) => {
+    // A request that cannot reserve within the deadline is refused and reserves nothing. That bound is what lets an
+    // abandoned attempt's id be forgotten after SETUP_RESERVATION_DEADLINE_MS plus the reservation write (see setups.ts).
+    const deadlineMs = ctx.setupReservationDeadlineMs ?? SETUP_RESERVATION_DEADLINE_MS;
+    const arrived = Date.now();
+    const remaining = () => deadlineMs - (Date.now() - arrived);
+    const refuseIfLate = () => {
+      if (remaining() <= 0) throw new ReachabilityError("operation_in_progress");
+    };
+    // The provider's label may take a while to read; waiting for it counts against the same deadline.
+    const labelWithin = (read: Promise<string>): Promise<string> => {
+      refuseIfLate();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new ReachabilityError("operation_in_progress")), remaining());
+      });
+      return Promise.race([read, late]).finally(() => clearTimeout(timer));
+    };
     return service().withProvider(text(body(request).providerId), async () => {
+      refuseIfLate();
       const input = body(request);
       const current = service();
       const providerId = text(input.providerId);
@@ -339,10 +359,12 @@ export function mountOwnerReachability(app: App, ctx: OwnerReachabilityContext):
       // The console's own id for this request, kept with the setup so the console can tell it from another tab's.
       const attemptId = typeof input.attemptId === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(input.attemptId) ? input.attemptId : null;
       const known = await ctx.setups.get(providerId);
+      const providerLabel = known?.providerLabel ?? (await labelWithin(current.providerLabel(providerId)));
+      refuseIfLate();
       const { entry: reserved, created, abandoned } = await ctx.setups.reserveSetup({
         attemptId,
         providerId,
-        providerLabel: known?.providerLabel ?? (await current.providerLabel(providerId)),
+        providerLabel,
         draftId,
         usage,
         actionId,
@@ -360,7 +382,7 @@ export function mountOwnerReachability(app: App, ctx: OwnerReachabilityContext):
           )
         : await current.readSetupOperation({ operationId, providerId });
       return { created, entry, view: await settled(projectSetupOperation(view)) };
-    });
+    }, { waitMs: deadlineMs });
   });
   // A console gives up on a setup request. If the request has not been reserved yet it never will be; if it has,
   // the setup it created is cancelled. The record is kept, so this holds whichever request reaches the host first.

@@ -100,14 +100,19 @@ async function syncDirectory(path: string): Promise<void> {
   }
 }
 
+// How long a setup request may wait before it reserves a setup: for the provider lane, then for the provider's
+// label. Past it the host refuses the request and reserves nothing (the /setups route enforces it). This is the
+// bound that makes the retention below safe: an abandoned attempt's id only has to outlive the last request that
+// could still reserve for it, and no request can reserve later than this after it arrived.
+export const SETUP_RESERVATION_DEADLINE_MS = 2 * 60 * 1000;
+
 // Attempt ids a console gave up on. A setup request that was still on its way to the host when the console
 // abandoned it arrives later; if its id is here, no setup is reserved for it. Kept in their own file, in the same
-// order of writes as the journal. A request waits in the host's memory (on the provider lane), so it cannot outlive
-// the process, and a lane runs one operation at a time under that operation's own deadline: a day is far longer
-// than any wait. That is a chosen bound, not a proven one. An id is dropped only when it is older than that; when
-// the list is full of live ids the host refuses a new abandon and the console keeps it pending, so no live id is
-// ever evicted to make room.
-const ABANDONED_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+// order of writes as the journal. Retention must be at least SETUP_RESERVATION_DEADLINE_MS plus the reservation
+// step itself (one write to the journal); a day is more than a hundred times that, and a test holds the relation.
+// An id is dropped only when it is older than that; when the list is full of live ids the host refuses a new abandon
+// and the console keeps it pending, so no live id is ever evicted to make room.
+export const ABANDONED_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const ABANDONED_LIMIT = 4096;
 type AbandonedAttempt = { attemptId: string; at: number };
 
