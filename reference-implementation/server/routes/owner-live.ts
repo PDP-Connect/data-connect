@@ -25,6 +25,7 @@
 // and cannot prove the channel is alive.
 
 import { randomBytes } from "node:crypto"
+import { ADMIN_LIVE_TOPICS, type LiveTopic } from "../live-topics.ts"
 import type { LiveRevisions } from "../live-revisions.ts"
 import { ownDataOwner, type ReadAuthority, type ReadAuthorityRequest } from "../read-authority.ts"
 import type { MiddlewareHandler, RouteArg } from "./_route-contract.ts"
@@ -64,6 +65,8 @@ interface AppLike {
 type PdppError = (res: RouteResponse, status: number, code: string, message: string) => unknown
 
 export interface MountOwnerLiveAsContext {
+  /** Whether the person on this request may receive the install-wide admin topics (`ADMIN_LIVE_TOPICS`). */
+  callerSeesAdminTopics: (req: RouteRequest) => Promise<boolean>
   readCurrentSubject: (req: ReadAuthorityRequest) => Promise<string | null>
   live: LiveRevisions
   now?: () => number
@@ -134,7 +137,7 @@ export function mountOwnerLiveAs(app: AppLike, ctx: MountOwnerLiveAsContext): vo
           if (closed) return
           try {
             const eventData = await data
-            if (closed) return
+            if (closed || eventData === null) return
             if (await ctx.readCurrentSubject(req) !== liveToken.ownerSubjectId) {
               close()
               return
@@ -149,8 +152,16 @@ export function mountOwnerLiveAs(app: AppLike, ctx: MountOwnerLiveAsContext): vo
       }
 
       // Subscribe before the snapshot so a change between the two is not lost.
-      const unsubscribe = ctx.live.subscribe((topic, revision) => send("invalidate", { revision, topic }), liveToken.ownerSubjectId)
-      const hello = send("hello", ctx.live.snapshot(liveToken.ownerSubjectId).then(revisions => ({ revisions })))
+      // A person who is not an admin gets only their own topic; the install-wide topics are checked at each send,
+      // so a person demoted while attached stops receiving them.
+      const unsubscribe = ctx.live.subscribe((topic, revision) => {
+        const event = { revision, topic }
+        void send("invalidate", ADMIN_LIVE_TOPICS.includes(topic as LiveTopic)
+          ? ctx.callerSeesAdminTopics(req).then(allowed => (allowed ? event : null))
+          : event)
+      }, liveToken.ownerSubjectId)
+      const hello = send("hello", ctx.callerSeesAdminTopics(req).then(adminTopics =>
+        ctx.live.snapshot(liveToken.ownerSubjectId, { adminTopics }).then(revisions => ({ revisions }))))
       let pingPending = false
       const ping = setInterval(() => {
         if (closed || pingPending) return
@@ -179,6 +190,8 @@ export function mountOwnerLiveAs(app: AppLike, ctx: MountOwnerLiveAsContext): vo
 }
 
 export interface MountOwnerLiveRsContext {
+  /** Whether the person behind this owner bearer may read the install-wide admin topics (`ADMIN_LIVE_TOPICS`). */
+  callerSeesAdminTopics: (req: RouteRequest) => Promise<boolean>
   live: LiveRevisions
   ownerSubjectId: (req: RouteRequest) => string
   requireOwner: MiddlewareHandler
@@ -192,7 +205,7 @@ export function mountOwnerLiveRs(app: AppLike, ctx: MountOwnerLiveRsContext): vo
     ctx.requireOwner,
     async (req: RouteRequest, res: RouteResponse) => {
       res.setHeader("Cache-Control", "private, no-store")
-      const revisions = await ctx.live.snapshot(ctx.ownerSubjectId(req))
+      const revisions = await ctx.live.snapshot(ctx.ownerSubjectId(req), { adminTopics: await ctx.callerSeesAdminTopics(req) })
       return res.json({ data: { revisions }, object: "owner_live_revisions" })
     }
   )

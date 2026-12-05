@@ -1460,13 +1460,10 @@
 			"readAuthority": "function"
 		},
 		"AS POST /oauth/par": {
-			"class": "person",
-			"evidence": "replayed",
-			"result": "known_red",
-			"note": "Observed: B's call changed A's things.",
-			"slice": "S2",
-			"reads": "pending grant requests (pending consents)",
-			"readAuthority": "pending:S2"
+			"class": "public",
+			"evidence": "test",
+			"result": "not_applicable",
+			"reason": "A client's pushed authorization request is anonymous by protocol. It is accepted whatever connection it names and answered alike for a connection nobody has, so no one can probe for one; the person whose connection it names (or, on a one-person install, the only person) sees it in their approvals and no one else does (people-risks.test.ts, a pushed authorization request names a person's connection)."
 		},
 		"AS POST /oauth/register": {
 			"class": "public",
@@ -1934,7 +1931,7 @@
 			"evidence": "replayed",
 			"result": "cannot_drive",
 			"code": "control_sees_no_seed",
-			"reason": "A's own answer to this read holds none of A's seeded names, so B's empty or different answer does not show B was kept from A's data. Install-wide: Opaque revision counters for the shared topics plus the caller's own app-read revision; no ids or content. A shared counter changes when anyone's data changes, so it shows that something changed, never what.",
+			"reason": "A's own answer to this read holds none of A's seeded names, so B's empty or different answer does not show B was kept from A's data. Each person gets only the counter of their own app reads; the install-wide topics (desktop settings, remote access) go to an admin alone (people-risks.test.ts, live revisions give a member only their own counter).",
 			"readAuthority": "pending:S2"
 		},
 		"RS GET /v1/owner/reachability/catalog": {

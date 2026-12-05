@@ -10,3 +10,10 @@
 export const LIVE_TOPICS = ["app-reads", "desktop.autostart", "desktop.app-config", "remote-access"] as const
 
 export type LiveTopic = (typeof LIVE_TOPICS)[number]
+
+/**
+ * The topics that back install-wide admin pages (desktop settings, remote access). A person who is
+ * not an admin never receives them: their revisions move when an admin changes the host, which would
+ * tell a member when another person is active. `app-reads` is each person's own and goes to them alone.
+ */
+export const ADMIN_LIVE_TOPICS: readonly LiveTopic[] = ["desktop.autostart", "desktop.app-config", "remote-access"]

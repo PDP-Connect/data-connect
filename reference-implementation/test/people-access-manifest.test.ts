@@ -54,7 +54,7 @@ const CONSOLE_SESSION_ISOLATION_TESTS = [
 ];
 const PEOPLE_TEST_START = ["people", "Test"].join("");
 
-const RED_BUDGET = { conflict: 0, known_red: 9, needs_decision: 0 };
+const RED_BUDGET = { conflict: 0, known_red: 8, needs_decision: 0 };
 
 /**
  * Entries that hold today. A route moves between these and the red budget only
@@ -63,12 +63,12 @@ const RED_BUDGET = { conflict: 0, known_red: 9, needs_decision: 0 };
 const SETTLED_BUDGET = {
 	cannot_drive: 146,
 	green_guard: 175,
-	not_applicable: 89,
+	not_applicable: 90,
 	refused: 180,
 };
 
 /** How many entries each class holds. A route cannot change class without a reviewer changing this. */
-const CLASS_BUDGET = { admin: 83, person: 447, public: 69 };
+const CLASS_BUDGET = { admin: 83, person: 446, public: 70 };
 
 /**
  * Entries the generic replay could not send a request to, by reason code. The
@@ -99,7 +99,7 @@ const CANNOT_DRIVE_BUDGET: Record<string, number> = {
  * this number; a new route cannot start as pending without a reviewer raising it.
  */
 
-const READ_AUTHORITY_BUDGET = { function: 158, "pending:S2": 161, "pending:S3": 4 };
+const READ_AUTHORITY_BUDGET = { function: 158, "pending:S2": 160, "pending:S3": 4 };
 
 
 let world: PeopleWorld;

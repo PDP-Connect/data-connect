@@ -49,7 +49,7 @@ import {
 	peopleTest,
 	registerCompletenessCheck,
 } from "./helpers/people/known-red.ts";
-import { B_PASSWORD, OWNER_PASSWORD, signInAs, type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
+import { B_PASSWORD, gmailManifest, OWNER_PASSWORD, signInAs, type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
 import { COLLECTOR_PROTOCOL_VERSION } from "../server/collector-protocol.ts";
 import { issueOwnerToken } from "../server/auth.ts";
 import { createOwnerPasswordVerifier } from "../server/owner-password-verifier.ts";
@@ -128,6 +128,19 @@ test("foreign record reads never map another person's connection", async (t) => 
 	} finally {
 		await sqlAll("UPDATE connector_instances SET source_binding_json = ? WHERE connector_instance_id = ? RETURNING connector_instance_id", [row.source_binding_json, A().connectionId]);
 	}
+});
+
+test("live revisions give a member only their own counter, and an admin also the install-wide ones", async () => {
+	const revisionsOf = async (person: "A" | "B") => {
+		const reply = await actAs(world, credentialActor(person, world.people[person].subject, "owner_token")).rs("/v1/owner/live/revisions");
+		assert.equal(reply.status, 200, `control: ${person} reads the live revisions`);
+		return (reply.body as { data: { revisions: Record<string, string> } }).data.revisions;
+	};
+	const admin = await revisionsOf("A");
+	assert.ok(Object.keys(admin).some((topic) => topic !== "app-reads"), "control: the admin gets the install-wide topics");
+	const member = await revisionsOf("B");
+	assert.deepEqual(Object.keys(member), ["app-reads"], "B gets only the counter of B's own app reads");
+	assert.equal(member["app-reads"], "absent", "B's counter has not moved: A's activity cannot move it");
 });
 
 peopleTest("sign-out-removes-this-browsers-push-registration", async () => {
@@ -546,6 +559,36 @@ peopleTest("review-10-live-token-belongs-to-its-active-maker", async () => {
 		[],
 		"live attach token is usable by another person or after its owner was removed",
 	);
+});
+
+test("a pushed authorization request names a person's connection: only that person sees it, and nobody can probe for it", async () => {
+	const parBody = (instanceId: string, purpose: string) => ({
+		authorization_details: [{
+			access_mode: "continuous", purpose_code: "https://pdpp.dev/purpose/personalization", purpose_description: purpose,
+			source: { id: gmailManifest().source.id, kind: "connector" },
+			streams: [{ fields: ["id"], instance_ids: [instanceId], name: "messages" }],
+			type: "https://pdpp.dev/data-access",
+		}],
+		client_id: "longview",
+	});
+	const a = actAs(world, personActor(world, "A"));
+	const b = asB();
+	const seen = async (who: typeof a, purpose: string) => JSON.stringify((await who.as("/_ref/approvals")).body).includes(purpose);
+	const post = (body: Record<string, unknown>) => actAs(world, personActor(world, "B")).as("/oauth/par", { method: "POST", body });
+	const forA = await post(parBody(A().connectionId, "par-marker-for-a"));
+	await post(parBody(B().connectionId, "par-marker-for-b"));
+	const forNobody = await post(parBody("cin_nobody_has_this_connection", "par-marker-for-nobody"));
+	const shape = (reply: { status: number; body: unknown }) => JSON.stringify({
+		status: reply.status,
+		keys: Object.keys((reply.body ?? {}) as object).sort(),
+		error: ((reply.body ?? {}) as { error?: { code?: string } }).error?.code ?? null,
+	});
+	assert.equal(forA.status, 201, `control: the request that names A's connection is accepted: ${forA.text}`);
+	assert.equal(shape(forNobody), shape(forA), "the answer for a connection nobody has is the same as for A's: no one can probe for a connection");
+	assert.equal(await seen(a, "par-marker-for-a"), true, "control: A sees the request that names A's connection");
+	assert.equal(await seen(b, "par-marker-for-a"), false, "B does not see a request that names A's connection");
+	assert.equal(await seen(a, "par-marker-for-b"), false, "A does not see a request that names B's connection");
+	assert.equal(await seen(b, "par-marker-for-b"), true, "control: B sees the request that names B's connection");
 });
 
 test("run status answers a person only for runs of their own connections", async () => {

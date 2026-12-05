@@ -138,6 +138,7 @@ test("pings are real events on the configured interval", async () => {
     post: (path: string, ...args: unknown[]) => routes.set(`POST ${path}`, args.at(-1) as Handler),
   }
   mountOwnerLiveAs(app, {
+    callerSeesAdminTopics: async () => true,
     readCurrentSubject: async () => LIVE_SUBJECT,
     live: createLiveRevisions(),
     onSessionLogout: () => () => undefined,
@@ -170,6 +171,65 @@ test("pings are real events on the configured interval", async () => {
   assert.ok(!chunks.some(chunk => chunk.startsWith(":")), "no comment-only keepalives")
 })
 
+test("a snapshot for a person who is not an admin leaves out the install-wide topics", async () => {
+  const live = createLiveRevisions()
+  live.register("desktop.autostart", async () => "autostart-rev")
+  live.register("remote-access", async () => "remote-rev")
+  live.bumpAppReads(LIVE_SUBJECT)
+  const admin = await live.snapshot(LIVE_SUBJECT)
+  assert.deepEqual(Object.keys(admin).sort(), ["app-reads", "desktop.autostart", "remote-access"])
+  const member = await live.snapshot(LIVE_SUBJECT, { adminTopics: false })
+  assert.deepEqual(Object.keys(member), ["app-reads"], "a member sees only the revision of their own app reads")
+})
+
+for (const admin of [true, false]) {
+  test(`the live stream ${admin ? "carries" : "withholds"} install-wide topics ${admin ? "for an admin" : "from a member"} and always carries their own`, async () => {
+    type Handler = (req: unknown, res: unknown) => unknown
+    const routes = new Map<string, Handler>()
+    const app = {
+      get: (path: string, ...args: unknown[]) => routes.set(`GET ${path}`, args.at(-1) as Handler),
+      post: (path: string, ...args: unknown[]) => routes.set(`POST ${path}`, args.at(-1) as Handler),
+    }
+    const live = createLiveRevisions({ tickMs: 60_000 })
+    live.register("desktop.autostart", async () => "autostart-rev")
+    mountOwnerLiveAs(app, {
+      callerSeesAdminTopics: async () => admin,
+      readCurrentSubject: async () => LIVE_SUBJECT,
+      live,
+      onSessionLogout: () => () => undefined,
+      pdppError: () => undefined,
+      pingIntervalMs: 60_000,
+      requireOwnerSession: () => undefined,
+      requireReadAuthority: () => undefined,
+    })
+    let minted = { events_path: "" }
+    const jsonRes = { json: (body: { events_path: string }) => (minted = body), status: () => jsonRes }
+    const request = await liveRouteRequest()
+    await routes.get("POST /_ref/owner-live/sessions")?.(request, jsonRes)
+    const chunks: string[] = []
+    let onClose = () => undefined as void
+    await routes.get("GET /_ref/owner-live/:token/events")?.(
+      { ...request, params: { token: minted.events_path.split("/")[3] ?? "" }, raw: { on: (_event: string, listener: () => void) => (onClose = listener) } },
+      {
+        hijack: () => undefined,
+        json: () => undefined,
+        raw: { end: () => undefined, setHeader: () => undefined, statusCode: 0, write: (chunk: string) => chunks.push(chunk) },
+        status: () => undefined,
+      }
+    )
+    await sleep(30)
+    live.bump("desktop.autostart")
+    live.bumpAppReads(LIVE_SUBJECT)
+    await sleep(60)
+    onClose()
+    const topics = chunks.filter(chunk => chunk.startsWith("event: invalidate")).map(chunk => JSON.parse(chunk.split("data: ")[1] ?? "{}").topic)
+    const hello = JSON.parse(chunks[0]?.split("data: ")[1] ?? "{}") as { revisions: Record<string, string> }
+    assert.deepEqual(Object.keys(hello.revisions).includes("desktop.autostart"), admin)
+    assert.deepEqual(topics.includes("desktop.autostart"), admin)
+    assert.ok(topics.includes("app-reads"), "a person's own app-read revision always arrives")
+  })
+}
+
 interface StartedServer {
   asPort: number
   asServer: { close: (cb: () => void) => void; closeAllConnections: () => void }
@@ -196,6 +256,7 @@ for (const outcome of ["revoked", "subject-changed", "store-error", "logout-duri
     let ended = 0
     const chunks: string[] = []
     mountOwnerLiveAs(app, {
+      callerSeesAdminTopics: async () => true,
       readCurrentSubject: async () => {
         readCount += 1
         if (!expired) return LIVE_SUBJECT
