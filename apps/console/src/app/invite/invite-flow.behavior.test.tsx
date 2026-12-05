@@ -181,23 +181,43 @@ test("offers provider sign-in through a native same-origin form when configured"
   );
 });
 
-test("joining through the sign-in service ends the saved invite, as joining with a password does", async () => {
+test("sending the invite to the sign-in service keeps it until the person is found signed in, so Back finds it", async () => {
+  let signedIn = false;
   await withInvite(
-    () => Response.json(preview),
+    () => (signedIn ? Response.json({ error: { code: "already_signed_in" } }, { status: 409 }) : Response.json(preview)),
     async (container, dom) => {
+      const saved = () => dom.window.sessionStorage.getItem("dataconnect-invite-token");
       await act(async () => button(container, "Continue").click());
       const form = container.querySelector<HTMLFormElement>('form[action="/owner/provider/invite"]');
       assert.ok(form);
-      assert.equal(dom.window.sessionStorage.getItem("dataconnect-invite-token"), token, "control: the invite is saved until the form is sent");
-      assert.equal(form.querySelector<HTMLInputElement>('[name="token"]')?.value, token);
       await act(async () => {
         form.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
       });
-      assert.equal(dom.window.sessionStorage.getItem("dataconnect-invite-token"), null, "the invite now travels in the posted form, not the tab");
+      assert.equal(saved(), token, "sending the form does not end the invite: the service's page may be left by Back, or fail to load");
       assert.equal(form.querySelector<HTMLInputElement>('[name="token"]')?.value, token, "the posted token is still there");
+
+      // Back (or a navigation that failed): the page loads again with no address fragment, and the invite is still there.
+      await refresh(dom, (again) => assert.match(again.textContent ?? "", expectedCopy1));
+      assert.equal(saved(), token);
+
+      // The person joined through the service: the server now answers the page as signed in, and that invite ends.
+      signedIn = true;
+      await refresh(dom, (again) => assert.match(again.textContent ?? "", expectedCopy3));
+      assert.equal(saved(), null, "a person who joined with this invite does not keep it in the tab");
+      assert.equal(dom.window.sessionStorage.getItem("dataconnect-invite-provider-token"), null);
     },
     `#token=${token}`,
     () => Response.json({ provider: { label: "Vana" }, csrfToken: "synthetic-csrf" })
+  );
+});
+
+test("a person who is signed in and never sent the invite to a sign-in service keeps it, for signing out and using it", async () => {
+  await withInvite(
+    () => Response.json({ error: { code: "already_signed_in" } }, { status: 409 }),
+    async (container, dom) => {
+      assert.match(container.textContent ?? "", expectedCopy3);
+      assert.equal(dom.window.sessionStorage.getItem("dataconnect-invite-token"), token);
+    }
   );
 });
 
@@ -520,6 +540,17 @@ test("a server that cannot export any recovery kit does not claim an admin's bac
       const text = container.querySelector("details")?.textContent ?? "";
       assert.match(text, /This server has no backup key that unlocks saved sign-ins\./);
       assert.doesNotMatch(container.textContent ?? "", /keeps the server backup key|can unlock the saved sign-ins|open a copy/, "no kit, no claim that a key opens anything");
+    }
+  );
+});
+
+test("a backup key that cannot be read right now is not described as missing", async () => {
+  await withInvite(
+    () => Response.json({ ...preview, recoveryKit: "unreadable" }),
+    (container) => {
+      const text = container.querySelector("details")?.textContent ?? "";
+      assert.match(text, /No backup key is available from this server right now\./);
+      assert.doesNotMatch(container.textContent ?? "", /has no backup key|keeps the server backup key|can unlock the saved sign-ins|open a copy/, "no claim either way about a key it could not read");
     }
   );
 });

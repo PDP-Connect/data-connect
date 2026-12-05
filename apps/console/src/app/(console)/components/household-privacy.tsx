@@ -7,12 +7,12 @@
  * page knows them) it says it of that person by name; without, of "the person who runs this server".
  *
  * The backup-key sentence names its condition. A server's recovery kit holds nothing when no credential
- * key can be read (no kit can be exported), the key that unlocks saved source sign-ins when one can, and
+ * key is set up (no kit can be exported), nothing for now when one is set up but cannot be read, the key that unlocks saved source sign-ins when one can, and
  * the database key as well only when the server stores data in SQLite with an encryption key set
  * (server/routes/owner-recovery-kit.ts). An invitee's page knows which (`kit`, from the invite preview)
  * and says only that; owner pages keep the technical wording about encrypted SQLite.
  */
-export type KitScope = "none" | "saved-sign-ins" | "saved-sign-ins-and-data";
+export type KitScope = "none" | "unreadable" | "saved-sign-ins" | "saved-sign-ins-and-data";
 
 export function HouseholdPrivacy({ admin, kit = "saved-sign-ins" }: { admin?: string; kit?: KitScope }) {
   return (
@@ -47,6 +47,8 @@ export function HouseholdPrivacy({ admin, kit = "saved-sign-ins" }: { admin?: st
               <p>DataConnect gives {admin} no page for reading your data.</p>
               {kit === "none" ? (
                 <p>This server has no backup key that unlocks saved sign-ins.</p>
+              ) : kit === "unreadable" ? (
+                <p>No backup key is available from this server right now.</p>
               ) : (
                 <p>
                   {admin} keeps the server backup key. It can unlock the saved sign-ins for everyone’s sources here.
