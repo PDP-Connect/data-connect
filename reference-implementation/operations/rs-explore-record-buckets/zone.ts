@@ -78,17 +78,29 @@ function offsetMsAt(ms: number, timeZone: string): number {
   return wallAsUtcMs(ms, timeZone) - Math.floor(ms / 1000) * 1000;
 }
 
+const DAY_MS = 86_400_000;
+
 /**
  * The instant a wall clock reads `year-month-day hour:00` in `timeZone`. `month`
- * and `day` may overflow (month 13, day 0): `Date.UTC` normalizes them. The offset
- * is read at the guess and again at the corrected instant, so the answer holds
- * across a daylight-saving change.
+ * and `day` may overflow (month 13, day 0): `Date.UTC` normalizes them.
+ *
+ * A wall time can happen twice (the hour the clocks go back) or never (the hour they
+ * go forward, or a whole date, as Samoa skipped 30 Dec 2011). The offsets a day before
+ * and a day after the wall time are the two a transition near it switches between.
+ * An instant is an answer when the zone really is at that offset there. When two
+ * answers exist the earlier is taken. When none exists, the wall time is read with the
+ * offset from before the gap, which is the first instant after it: the start of a
+ * skipped date is the moment the clocks jumped over it, never an instant of the day before.
  */
 function instantOfWall(year: number, month: number, day: number, hour: number, timeZone: string): number {
   const asIfUtc = Date.UTC(year, month - 1, day, hour);
-  const first = asIfUtc - offsetMsAt(asIfUtc, timeZone);
-  const second = asIfUtc - offsetMsAt(first, timeZone);
-  return second;
+  const before = offsetMsAt(asIfUtc - DAY_MS, timeZone);
+  const after = offsetMsAt(asIfUtc + DAY_MS, timeZone);
+  const answers = [...new Set([before, after])]
+    .map((offset) => asIfUtc - offset)
+    .filter((instant) => offsetMsAt(instant, timeZone) === asIfUtc - instant)
+    .sort((a, b) => a - b);
+  return answers[0] ?? asIfUtc - before;
 }
 
 /** The start (an instant, ms) of the calendar unit of `granularity` containing `ms` in `timeZone`. */

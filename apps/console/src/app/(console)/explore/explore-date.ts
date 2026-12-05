@@ -40,6 +40,7 @@
  * Pure; no React, no Next, no client imports. Co-located test: `explore-date.test.ts`.
  */
 
+import { startOfNextZoneDayMs, startOfZoneDayMs } from "@pdpp/operator-ui/explore/zone-day";
 import { sinceForRange } from "./explore-control-state.ts";
 
 /** The canonical day zone — MUST match the feed grouping zone (see module doc). */
@@ -48,7 +49,6 @@ export const DAY_TZ = "UTC";
 /** The resting Date-chip label (no window). Single source of truth for "no filter". */
 export const ANY_TIME_LABEL = "Any time";
 
-const DAY_MS = 86_400_000;
 const YMD_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 /** A local calendar day as `{ year, month (1-12), day }`. */
@@ -84,34 +84,16 @@ function calendarDayInZone(ms: number, timeZone: string): CalendarDay {
 }
 
 /**
- * The UTC-epoch ms of the START (00:00:00.000) of a calendar `day` AS OBSERVED in
- * `timeZone`. We find the zone's offset at the target day by probing a UTC guess and
- * reading back the wall-clock parts, then correcting — robust across DST because the
- * correction is computed from the actual rendered offset, not a fixed assumption.
+ * The UTC-epoch ms of the START of a calendar `day` as observed in `timeZone`, and of the day after it.
+ * One day function (`zone-day.ts`) serves the picker, the chip, the presets and the chart, so a day is 23 or
+ * 25 hours wherever the clocks change and a skipped date still starts where the clocks jumped.
  */
 function startOfDayMs(day: CalendarDay, timeZone: string): number {
-  // First guess: treat the wall-clock as if it were UTC.
-  const utcGuess = Date.UTC(day.year, day.month - 1, day.day, 0, 0, 0, 0);
-  // Read what wall-clock the zone shows for that instant, derive the offset, correct.
-  const shown = wallClockMsInZone(utcGuess, timeZone);
-  const offset = shown - utcGuess;
-  return utcGuess - offset;
+  return startOfZoneDayMs(formatYmd(day), timeZone);
 }
 
-/** The wall-clock instant (as if-UTC ms) that `timeZone` displays for epoch `ms`. */
-function wallClockMsInZone(ms: number, timeZone: string): number {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    day: "2-digit",
-    hour: "2-digit",
-    hourCycle: "h23",
-    minute: "2-digit",
-    month: "2-digit",
-    second: "2-digit",
-    timeZone,
-    year: "numeric",
-  }).formatToParts(new Date(ms));
-  const get = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? "0");
-  return Date.UTC(get("year"), get("month") - 1, get("day"), get("hour"), get("minute"), get("second"));
+function startOfNextDayMs(day: CalendarDay, timeZone: string): number {
+  return startOfNextZoneDayMs(formatYmd(day), timeZone);
 }
 
 /** Format a calendar day back to `YYYY-MM-DD`. */
@@ -145,7 +127,7 @@ export function resolveCustomRange(
   }
   const since = fromDay ? new Date(startOfDayMs(fromDay, timeZone)).toISOString() : "";
   // Exclusive upper bound = START of the day AFTER `to`.
-  const until = toDay ? new Date(startOfDayMs(toDay, timeZone) + DAY_MS).toISOString() : "";
+  const until = toDay ? new Date(startOfNextDayMs(toDay, timeZone)).toISOString() : "";
   return { since, until };
 }
 

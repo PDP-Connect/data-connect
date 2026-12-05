@@ -170,16 +170,23 @@ function denseBuckets(
   const startMs = bucketStartMsInZone(parseStoredInstantMs(first.extentStart), granularity, timeZone);
   const endMs = bucketStartMsInZone(parseStoredInstantMs(first.extentEnd), granularity, timeZone);
   const buckets: ExploreRecordBucket[] = [];
-  for (let cursor = startMs; cursor <= endMs; cursor = nextBucketStartMsInZone(cursor, granularity, timeZone)) {
+  let cursor = startMs;
+  while (cursor <= endMs) {
     if (buckets.length >= MAX_DENSE_BUCKETS) {
       throw new InvalidExploreRecordBucketsRequestError(`bucket response would exceed ${MAX_DENSE_BUCKETS} buckets`);
     }
     const key = new Date(cursor).toISOString();
+    const next = nextBucketStartMsInZone(cursor, granularity, timeZone);
+    if (!(next > cursor)) {
+      // A step that does not move forward would never end: that is a bug in the boundary math, not a request.
+      throw new Error(`bucket boundary did not advance in ${timeZone} at ${key} (${granularity})`);
+    }
     buckets.push({
       count: counts.get(key) ?? 0,
-      end: new Date(nextBucketStartMsInZone(cursor, granularity, timeZone)).toISOString(),
+      end: new Date(next).toISOString(),
       start: key,
     });
+    cursor = next;
   }
   return buckets;
 }

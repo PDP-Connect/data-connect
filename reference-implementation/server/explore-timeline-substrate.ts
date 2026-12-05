@@ -1331,8 +1331,12 @@ function sqliteFetchExploreBucketRows(
 function postgresBucketStartExpression(granularityExpr: string, semanticExpr: string, timeZoneExpr: string): string {
   const unit = (name: string) =>
     `date_trunc('${name}', ${semanticExpr} AT TIME ZONE ${timeZoneExpr}) AT TIME ZONE ${timeZoneExpr}`;
+  // An hour is cut on the instant, not on the wall clock: the wall hour that repeats when the clocks go back is
+  // two buckets. The minutes and seconds past the local hour are taken off the instant itself.
+  const local = `(${semanticExpr} AT TIME ZONE ${timeZoneExpr})`;
+  const hourStart = `(${semanticExpr}) - (${local} - date_trunc('hour', ${local}))`;
   return `CASE ${granularityExpr}
-    WHEN 'hour' THEN ${unit("hour")}
+    WHEN 'hour' THEN ${hourStart}
     WHEN 'day' THEN ${unit("day")}
     WHEN 'week' THEN ${unit("week")}
     WHEN 'month' THEN ${unit("month")}

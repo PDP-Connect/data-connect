@@ -175,3 +175,38 @@ test("dateNavFromLift → clear: dropping the window returns to Any time, no sin
   assert.deepEqual(dateNavFromLift(null, null, DAY_TZ), {});
   assert.equal(dateChipLabel("", "", NOW_MS, DAY_TZ), "Any time");
 });
+
+// ─── a day is 23 or 25 hours where the clocks change ─────────────────────────
+
+test("a picked day across the spring clock change ends at the next local midnight, not 24 hours on", () => {
+  const la = "America/Los_Angeles";
+  const { since, until } = resolveCustomRange("2026-03-08", "2026-03-08", la);
+  assert.equal(since, "2026-03-08T08:00:00.000Z"); // 00:00 PST
+  assert.equal(until, "2026-03-09T07:00:00.000Z"); // 00:00 PDT: the day was 23 hours
+  assert.deepEqual(customRangeInputs(since, until, la), { from: "2026-03-08", to: "2026-03-08" });
+  assert.equal(dateChipLabel(since, until, NOW_MS, la), "Mar 8 – Mar 8");
+});
+
+test("a picked day across the autumn clock change ends at the next local midnight, not 24 hours on", () => {
+  const la = "America/Los_Angeles";
+  const { since, until } = resolveCustomRange("2026-11-01", "2026-11-01", la);
+  assert.equal(since, "2026-11-01T07:00:00.000Z"); // 00:00 PDT
+  assert.equal(until, "2026-11-02T08:00:00.000Z"); // 00:00 PST: the day was 25 hours
+  assert.deepEqual(customRangeInputs(since, until, la), { from: "2026-11-01", to: "2026-11-01" });
+  // A multi-day window across the change ends on its last day's midnight too.
+  assert.equal(resolveCustomRange("2026-10-30", "2026-11-01", la).until, "2026-11-02T08:00:00.000Z");
+});
+
+test("the typed after:/before: pair takes the same day boundaries as the picker", () => {
+  const la = "America/Los_Angeles";
+  assert.deepEqual(dateNavFromLift("2026-03-08", "2026-03-08", la), resolveCustomRange("2026-03-08", "2026-03-08", la));
+});
+
+test("a date a zone skipped starts where the clocks jumped over it, and the day before it ends there", () => {
+  const apia = "Pacific/Apia"; // 30 Dec 2011 never happened there
+  const { since, until } = resolveCustomRange("2011-12-29", "2011-12-29", apia);
+  assert.equal(since, "2011-12-29T10:00:00.000Z");
+  assert.equal(until, "2011-12-30T10:00:00.000Z");
+  assert.equal(resolveCustomRange("2011-12-30", "", apia).since, "2011-12-30T10:00:00.000Z");
+  assert.equal(resolveCustomRange("2011-12-31", "2011-12-31", apia).since, "2011-12-30T10:00:00.000Z");
+});
