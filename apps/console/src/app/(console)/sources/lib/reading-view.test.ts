@@ -11,6 +11,7 @@ import {
   readingEntries,
   readingParentOf,
   readingViewEdge,
+  singularKind,
 } from "./reading-view.ts";
 
 // The pinned ChatGPT manifest with the declarations the connector repo still has to add (see
@@ -89,11 +90,17 @@ test("a child with no declared order is not read in order", () => {
   assert.equal(readingViewEdge(streams as never, "threads"), null);
 });
 
-test("a message finds the conversation it belongs to from the declared foreign key", () => {
-  assert.deepEqual(readingParentOf(manifest.streams as never, "messages", { conversation_id: "c-1", role: "user" }), {
+test("a message on the path read finds its conversation; one off the path says so", () => {
+  assert.deepEqual(readingParentOf(manifest.streams as never, "messages", { conversation_id: "c-1", on_current_branch: true, role: "user" }), {
+    onPath: true,
     parentKey: "c-1",
     parentStream: "conversations",
   });
+  assert.equal(readingParentOf(manifest.streams as never, "messages", { conversation_id: "c-1", on_current_branch: false })?.onPath, false);
+  // A record that does not say is not on the path: the reading query filters it out too.
+  assert.equal(readingParentOf(manifest.streams as never, "messages", { conversation_id: "c-1" })?.onPath, false);
+  // No declared path: every child is on it.
+  assert.equal(readingParentOf(noPath.streams as never, "messages", { conversation_id: "c-1", on_current_branch: false })?.onPath, true);
   assert.equal(readingParentOf(manifest.streams as never, "messages", { role: "user" }), null);
   assert.equal(readingParentOf(manifest.streams as never, "memories", { conversation_id: "c-1" }), null);
 });
@@ -156,7 +163,7 @@ test("text in the declared safe-escape encoding is decoded; other text is left a
 
 // An in-memory resource server: one conversation of 5,000 messages and some from other conversations.
 // It implements the same filter / range / order / limit / cursor contract the records API documents.
-function store(total: number) {
+function store(total: number, extra: { id: string; data: Record<string, unknown> }[] = []) {
   const rows = [
     ...Array.from({ length: total }, (_, n) =>
       record(`conv-big:node-${String(n).padStart(5, "0")}`, {
@@ -177,6 +184,7 @@ function store(total: number) {
         role: "assistant",
       }),
     ),
+    ...extra,
     record("conv-other:node-1", { content: "elsewhere", conversation_id: "conv-other", create_time: "2026-12-04T00:00:00.000Z", role: "user" }),
   ];
   const calls: Parameters<ReadingQuery>[0][] = [];
@@ -255,6 +263,59 @@ test("asking to read around the very first message shows no earlier link", async
   assert.equal(window.earlierId, null);
 });
 
+// Messages recorded in the same second: the server breaks the tie by record id, so a timestamp can
+// hold more records than a page. Twenty before, fifty at one timestamp, sixty after.
+const TIE_TIME = "2026-12-04T12:00:00.000Z";
+const at = (n: number) => new Date(Date.UTC(2026, 11, 4, 0, 0, n)).toISOString();
+const tied = [
+  ...Array.from({ length: 20 }, (_, n) => record(`conv-big:a-before-${String(n).padStart(3, "0")}`, { conversation_id: "conv-big", create_time: at(n), on_current_branch: true })),
+  ...Array.from({ length: 50 }, (_, n) => record(`conv-big:b-tie-${String(n).padStart(3, "0")}`, { conversation_id: "conv-big", create_time: TIE_TIME, on_current_branch: true })),
+  ...Array.from({ length: 60 }, (_, n) => record(`conv-big:c-after-${String(n).padStart(3, "0")}`, { conversation_id: "conv-big", create_time: new Date(Date.UTC(2026, 11, 4, 13, 0, n)).toISOString(), on_current_branch: true })),
+];
+const tieId = (n: number) => `conv-big:b-tie-${String(n).padStart(3, "0")}`;
+
+for (const [label, n] of [["in the middle", 25], ["the last", 49], ["near the start", 3]] as const) {
+  test(`a message opened from a timestamp shared by fifty others is in its window, ${label}`, async () => {
+    const { calls, query } = store(0, tied);
+    const window = await loadReadingWindow({ around: { id: tieId(n), orderValue: TIE_TIME }, edge: pathEdge, parentKey: "conv-big", query, size: 40 });
+    const ids = window.records.map((r) => r.id);
+    assert.ok(ids.includes(tieId(n)), "the opened message is on the page");
+    assert.equal(new Set(ids).size, ids.length, "no message twice");
+    assert.deepEqual(ids, [...ids].sort(), "in the server's order: time, then record id");
+    assert.ok(ids.length <= 2 * 40, `${ids.length} records`);
+    assert.ok(calls.length <= 8, `${calls.length} reads`);
+    assert.ok(calls.every((call) => call.limit <= 40));
+    assert.equal(window.found, true);
+    // Something earlier exists in every case, and the window starts a few before the message.
+    assert.equal(window.earlierId, ids[0]);
+    assert.ok(ids.indexOf(tieId(n)) <= 12 + 9 || ids[0]?.startsWith("conv-big:b-tie"), "a few messages before it, not the whole timestamp");
+  });
+}
+
+test("the page after a window around a message in a shared timestamp carries on from the next message", async () => {
+  const { query } = store(0, tied);
+  const around = { id: tieId(49), orderValue: TIE_TIME };
+  const first = await loadReadingWindow({ around, edge: pathEdge, parentKey: "conv-big", query, size: 40 });
+  assert.ok(first.nextCursor);
+  const next = await loadReadingWindow({ around, cursor: first.nextCursor, edge: pathEdge, parentKey: "conv-big", query, size: 40 });
+  // The next page starts at the message right after the last one shown, with no gap and no repeat.
+  const order = [...tied].sort((a, b) => String(a.data.create_time).localeCompare(String(b.data.create_time)) || a.id.localeCompare(b.id)).map((r) => r.id);
+  assert.equal(next.records[0]?.id, order[order.indexOf(first.records.at(-1)?.id ?? "") + 1]);
+});
+
+test("a message that is not among the children asked for is reported as not found, with the start of the conversation shown", async () => {
+  const { query } = store(300);
+  const window = await loadReadingWindow({
+    around: { id: "conv-big:alt-00003", orderValue: new Date(Date.UTC(2026, 11, 4, 0, 0, 3, 500)).toISOString() },
+    edge: pathEdge,
+    parentKey: "conv-big",
+    query,
+    size: 40,
+  });
+  assert.equal(window.found, false);
+  assert.equal(window.records[0]?.id, "conv-big:node-00000");
+});
+
 test("a message with no order value opens at the start of its conversation", async () => {
   const { query } = store(100);
   const window = await loadReadingWindow({ around: { id: "conv-big:x", orderValue: null }, edge: pathEdge, parentKey: "conv-big", query, size: 40 });
@@ -304,4 +365,11 @@ test("a page after a window around a message keeps that window's bound, so the s
 
 test("reading-path is read from the manifest and is not a card slot, so no record card changes", () => {
   assert.equal(parseFieldRole("reading-path"), null);
+});
+
+test("the kind of a parent is named in the singular for the link back to it", () => {
+  assert.equal(singularKind("Your conversations"), "conversation");
+  assert.equal(singularKind("Threads"), "thread");
+  assert.equal(singularKind("Address"), "address");
+  assert.equal(singularKind("Chat"), "chat");
 });

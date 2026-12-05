@@ -118,18 +118,26 @@ export function readingParentOf(
   streams: readonly ReadingStream[],
   childStream: string,
   data: Record<string, unknown>,
-): { parentStream: string; parentKey: string } | null {
+): { parentStream: string; parentKey: string; /** False when the manifest declares a reading path and this record is not on it. */ onPath: boolean } | null {
   const child = streams.find((stream) => stream.name === childStream);
   for (const relation of child?.relationships ?? []) {
     if (relation.cardinality !== "has_one" || !relation.stream || !relation.foreign_key) {
       continue;
     }
     const key = data[relation.foreign_key];
-    if (typeof key === "string" && key && edgeFor(child as ReadingStream, relation.stream)) {
-      return { parentKey: key, parentStream: relation.stream };
+    const edge = typeof key === "string" && key ? edgeFor(child as ReadingStream, relation.stream) : null;
+    if (typeof key === "string" && edge) {
+      // The reading query keeps only records where the path field is true, so only those are found in it.
+      return { onPath: edge.pathField ? data[edge.pathField] === true : true, parentKey: key, parentStream: relation.stream };
     }
   }
   return null;
+}
+
+/** A kind's list name as one thing, for a link back to it: "Your conversations" becomes "conversation". */
+export function singularKind(label: string): string {
+  const plain = label.replace(/^your\s+/i, "").trim().toLowerCase();
+  return /s$/.test(plain) && !/ss$/.test(plain) ? plain.slice(0, -1) : plain;
 }
 
 // Only these code units are ever written as \uXXXX escapes by the safe-escape encoding.
@@ -217,12 +225,23 @@ export interface ReadingWindow<T> {
   nextCursor: string | null;
   /** The record to read around to go further back, when there is anything earlier. */
   earlierId: string | null;
+  /** False when a record to read around was asked for and is not among the children read. */
+  found: boolean;
 }
+
+// A timestamp can hold more records than a page. Reads past the first stop here, so a pathological
+// timestamp ends the search instead of reading a whole conversation.
+const READING_SCAN_PAGES = 8;
 
 /**
  * One page of a parent's children, oldest first. Never the whole conversation: a page from the
  * start, a page after a server cursor, or a page around one child (a few before it, the rest from
  * it on). `size` caps every read.
+ *
+ * The server orders by the order field and then by record id, and a range filter can only bound the
+ * order field, so a window around one child starts at the first record with its order value and
+ * reads on, by the server's cursor, until it reaches the child. That keeps the child in the window
+ * however many records share its order value.
  */
 export async function loadReadingWindow<T extends { id: string; data: Record<string, unknown> }>(args: {
   edge: ReadingEdge;
@@ -237,17 +256,35 @@ export async function loadReadingWindow<T extends { id: string; data: Record<str
   const filter = { [edge.foreignKey]: parentKey, ...(edge.pathField ? { [edge.pathField]: "true" } : {}) };
   const orderValue = args.around?.orderValue ?? null;
 
-  if (orderValue && !args.cursor) {
+  if (args.around && orderValue && !args.cursor) {
     const lead = Math.min(READING_LEAD, size - 1);
-    const [before, from] = await Promise.all([
-      query({ filter, limit: lead, order: "desc", range: { [edge.orderField]: { lt: orderValue } } }),
-      query({ filter, limit: size - lead, order: "asc", range: { [edge.orderField]: { gte: orderValue } } }),
-    ]);
-    const earlier = [...before.data].reverse();
-    const records = [...earlier, ...from.data];
+    const bound = { [edge.orderField]: { gte: orderValue } };
+    const from: T[] = [];
+    let cursor: string | undefined;
+    let last = await query({ filter, limit: size - lead, order: "asc", range: bound });
+    from.push(...last.data);
+    let at = from.findIndex((record) => record.id === args.around?.id);
+    for (let pages = 1; last.has_more && last.next_cursor && pages < READING_SCAN_PAGES && (at < 0 || from.length - at < size - lead); pages++) {
+      cursor = last.next_cursor;
+      last = await query({ cursor, filter, limit: size, order: "asc", range: bound });
+      from.push(...last.data);
+      at = from.findIndex((record) => record.id === args.around?.id);
+    }
+    if (at < 0) {
+      const start = await loadReadingWindow<T>({ edge, parentKey, query, size });
+      return { ...start, found: false };
+    }
+    // Records before it that share its order value are already read; fewer earlier ones are needed.
+    const shown = from.slice(Math.max(0, at - lead));
+    const wanted = at >= lead ? 0 : Math.max(1, lead - at);
+    const before = wanted ? await query({ filter, limit: wanted, order: "desc", range: { [edge.orderField]: { lt: orderValue } } }) : null;
+    const earlier = before ? [...before.data].reverse() : [];
+    const records = [...earlier, ...shown];
+    const earlierExists = before ? before.has_more === true || (before.has_more === undefined && earlier.length === wanted) : true;
     return {
-      earlierId: before.has_more === true || (before.has_more === undefined && earlier.length === lead) ? (records[0]?.id ?? null) : null,
-      nextCursor: from.has_more ? (from.next_cursor ?? null) : null,
+      earlierId: earlierExists ? (records[0]?.id ?? null) : null,
+      found: true,
+      nextCursor: last.has_more ? (last.next_cursor ?? null) : null,
       records,
     };
   }
@@ -257,6 +294,7 @@ export async function loadReadingWindow<T extends { id: string; data: Record<str
   const page = await query({ cursor: args.cursor, filter, limit: size, order: "asc", ...(range ? { range } : {}) });
   return {
     earlierId: args.cursor ? (page.data[0]?.id ?? null) : null,
+    found: true,
     nextCursor: page.has_more ? (page.next_cursor ?? null) : null,
     records: page.data,
   };

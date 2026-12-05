@@ -59,7 +59,7 @@ import { sourceRecordLabel } from "../../../../lib/source-record-label.ts";
 import { partLinksForRecord } from "../../../../explore/explore-peek-relationships.ts";
 import { RecordPage } from "../../../../components/record-page.tsx";
 import { ReadingView } from "../../../../components/reading-view.tsx";
-import { type ReadingStream, readingParentOf, readingViewEdge } from "../../../../sources/lib/reading-view.ts";
+import { type ReadingStream, readingParentOf, readingViewEdge, singularKind } from "../../../../sources/lib/reading-view.ts";
 import { readReadingPage } from "../../../../sources/lib/reading-view-read.ts";
 import { recordTitlePreview } from "../../../../sources/[connector]/[stream]/[recordKey]/record-title.ts";
 
@@ -174,10 +174,17 @@ export default async function RecordDetailPage({
   // Where a manifest declares that this kind belongs to another that is read in order (a message in a
   // conversation), the record is read inside its parent, scrolled to. Only when the parent can be read.
   const readingStreams = connectorStreams as unknown as ReadingStream[];
+  // A record the parent's reading does not include (a regenerated reply off the path read) stays on its own
+  // page, with a link to the conversation, rather than opening a conversation that does not show it.
+  let parentLink: { href: string; name: string } | null = null;
   if (!technical) {
     const parent = readingParentOf(readingStreams, streamName, record.data);
     if (parent && (await optionalServerData(getRecord(connectorId, parent.parentStream, parent.parentKey, { connectionId, connectorInstanceId: readInstanceId })))) {
-      redirect(`/data-sources/${encodeURIComponent(connectionId)}/${encodeURIComponent(parent.parentStream)}/${encodeURIComponent(parent.parentKey)}?around=${encodeURIComponent(record.id)}`);
+      const parentHref = `/data-sources/${encodeURIComponent(connectionId)}/${encodeURIComponent(parent.parentStream)}/${encodeURIComponent(parent.parentKey)}`;
+      if (parent.onPath) {
+        redirect(`${parentHref}?around=${encodeURIComponent(record.id)}`);
+      }
+      parentLink = { href: parentHref, name: `Open the ${singularKind(sourceRecordLabel(parent.parentStream, connectorStreams as never))}` };
     }
   }
   const readingEdge = technical ? null : readingViewEdge(readingStreams, streamName);
@@ -348,6 +355,7 @@ export default async function RecordDetailPage({
         text={<>{readingNode}{parts.filter(part => part.texts.length).map(part => <RowGroup key={part.relation ?? part.stream} label={textPartCount > 1 ? humanizeFieldLabel(part.stream) : undefined}>{part.texts.map(text => <p key={text} className="rr-g-record-text">{text}</p>)}</RowGroup>)}</>}
         fields={fieldRows.length ? fieldRows : null}
         related={<>
+          {parentLink ? <RowGroup><Row href={parentLink.href} name={parentLink.name} /></RowGroup> : null}
           {parts.filter(part => part.rows.length).map(part => <RowGroup key={part.relation ?? part.stream} label={humanizeFieldLabel(part.stream)}>
           {part.rows.map(child => {
             const metadata = partMetadata[part.stream];

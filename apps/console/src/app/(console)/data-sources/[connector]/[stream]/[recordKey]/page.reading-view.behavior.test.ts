@@ -34,6 +34,11 @@ const messages = [
   data: { ...data, children_ids: ["x"], conversation_id: "conv-big", id: `conv-big:node-${n}`, node_id: `node-${n}`, on_current_branch: true },
   emitted_at: at(TOTAL), id: `conv-big:node-${n}`, object: "record", stream: "messages", warnings: [],
 }));
+// A regenerated reply: in the conversation, off the path read.
+messages.push({
+  data: { children_ids: [], content: "regenerated-reply-text", conversation_id: "conv-big", create_time: at(40), id: "conv-big:alt-1", node_id: "alt-1", on_current_branch: false, role: "assistant" },
+  emitted_at: at(TOTAL), id: "conv-big:alt-1", object: "record", stream: "messages", warnings: [],
+});
 const queries: { filter?: Record<string, string>; limit?: number; range?: unknown }[] = [];
 
 mock.module(new URL("../../../../sources/connection-route.ts", import.meta.url).href, {
@@ -57,6 +62,7 @@ mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, {
     queryRecords: async (_c: string, _s: string, options: { cursor?: string; filter?: Record<string, string>; limit?: number; order?: "asc" | "desc"; range?: Record<string, { gte?: string; lt?: string }> }) => {
       queries.push({ filter: options.filter, limit: options.limit, range: options.range });
       let rows = messages.filter((m) => m.data.conversation_id === options.filter?.conversation_id && typeof m.data.create_time === "string");
+      if (options.filter?.on_current_branch) rows = rows.filter((m) => String(m.data.on_current_branch) === options.filter?.on_current_branch);
       const bounds = options.range?.create_time;
       if (bounds) rows = rows.filter((m) => (bounds.gte === undefined || (m.data.create_time as string) >= bounds.gte) && (bounds.lt === undefined || (m.data.create_time as string) < bounds.lt));
       if (options.order === "desc") rows = [...rows].reverse();
@@ -80,6 +86,16 @@ test("a message opens inside its conversation, at that message", async () => {
     assert.ok(String(error.digest).includes("/data-sources/cin_1/conversations/conv-big?around=conv-big%3Anode-4322"));
     return true;
   });
+});
+
+test("a message off the path read stays on its own page, with a link to the conversation", async () => {
+  queries.length = 0;
+  const html = await render("messages", "conv-big:alt-1");
+  assert.ok(html.includes("regenerated-reply-text"));
+  assert.match(html, /<a [^>]*href="\/data-sources\/cin_1\/conversations\/conv-big"[^>]*>[\s\S]*?Open the conversation/);
+  assert.equal(queries.length, 0);
+  // The same message on the path is read inside its conversation, so it has no such link.
+  await assert.rejects(render("messages", "conv-big:node-4322"), (error: { digest?: string }) => /NEXT_REDIRECT/.test(String(error.digest)));
 });
 
 test("a conversation page reads the conversation, with the fields nobody named folded under Details", async () => {

@@ -45,7 +45,7 @@ export async function readReadingPage(args: {
     return {
       earlierId: window.earlierId,
       items: readingEntries(window.records, edge),
-      ...(focus ? { focusId: focus.id } : {}),
+      ...(focus && window.found ? { focusId: focus.id } : {}),
       nextCursor: window.nextCursor,
     };
   } catch (error) {
