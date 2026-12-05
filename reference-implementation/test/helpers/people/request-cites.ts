@@ -4,6 +4,10 @@
 /**
  * Which requests a named test sends, read from its source: the route a proof test claims to exercise.
  *
+ * This is a lint over honestly written tests, not a proof. Test code written to fool it can (a `const` read only in an
+ * assertion message or a short-circuit, a response mutated before it is asserted), and the walker does not try to stop
+ * that. The proof of whose data comes back is the replay harness and the executed two-person tests, not this ratchet.
+ *
  * This backs a request-citation ratchet: each `protocol_credential` manifest entry must cite a test that sends a request
  * with that method and path and uses the answer in an assertion. It does not show whose data came back: a status check
  * passes the first gate, and any identity assertion in the test passes the second. The proof of whose data came back is
