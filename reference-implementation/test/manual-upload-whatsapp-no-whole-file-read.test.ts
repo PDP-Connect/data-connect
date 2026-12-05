@@ -21,9 +21,10 @@
  *    import-mock-only proof — see the independent review that flagged it).
  *
  * 2. An OUTCOME-based memory proof that doesn't care which API caused the
- *    buffering: a 1.9 GiB WhatsApp .txt export (realistic message density,
- *    ~13.6M messages — the exact scale an independent review flagged as
- *    still crashing) is uploaded via node:http + a Readable stream, with
+ *    buffering: a WhatsApp .txt export with realistic message density
+ *    (about 200 MiB on pull requests; 1.9 GiB, ~13.6M messages -- the exact
+ *    scale an independent review flagged as still crashing -- on integration
+ *    pushes and nightly) is uploaded via node:http + a Readable stream, with
  *    `global.gc()` forced immediately before and after the upload settles
  *    (this test runs the server in-process via `withServer`, so GC can be
  *    forced directly rather than relying on RSS sampling, eliminating
@@ -345,13 +346,24 @@ test("production staged WhatsApp .txt upload never calls fs/promises.readFile on
   });
 });
 
-test("outcome proof (H3): a 1.9 GiB staged WhatsApp .txt upload with realistic message density does not raise server external memory anywhere near the file size", {
+// Pull requests stream about 200 MiB; integration pushes and the nightly run stream
+// 1.9 GiB (PDPP_TEST_FULL_SCALE_UPLOAD=1, .github/workflows/large-upload-proof.yml).
+// Both sizes catch whole-file buffering (external memory) and per-message retention
+// (heap after GC and peak heap); only the full size catches a failure that needs the
+// size itself, such as a Buffer or string length limit near 2 GiB.
+const FULL_SCALE_UPLOAD = process.env.PDPP_TEST_FULL_SCALE_UPLOAD === "1";
+const H3_UPLOAD_BYTES = FULL_SCALE_UPLOAD ? Math.floor(1.9 * 1024 * 1024 * 1024) : 200 * 1024 * 1024;
+const MIB = 1024 * 1024;
+const HEAP_AFTER_GC_LIMIT_MIB = 32;
+const PEAK_LIVE_HEAP_LIMIT_MIB = 32;
+
+test("outcome proof (H3): a large staged WhatsApp .txt upload with realistic message density does not grow server memory with the file or its message count", {
   skip: typeof global.gc === "function" ? false : "requires --expose-gc (npm run test:whatsapp-no-whole-file-read)",
 }, async () => {
   const originalCap = process.env.WHATSAPP_MAX_MESSAGE_COUNT;
   // Realistic message DENSITY (not the pathological single-multi-line-
-  // message shape the smaller predecessor test used), at a scale (1.9 GiB,
-  // ~13.6M messages) that reproduces the exact scenario an independent
+  // message shape the smaller predecessor test used). At full size (1.9 GiB,
+  // ~13.6M messages) this reproduces the exact scenario an independent
   // review flagged as still crashing: WHATSAPP_MAX_MESSAGE_COUNT is raised
   // so the run isn't short-circuited by H1's cap before this test's memory
   // proof (about raw file bytes, not message count) gets to run.
@@ -361,48 +373,53 @@ test("outcome proof (H3): a 1.9 GiB staged WhatsApp .txt upload with realistic m
       await registerConnector(asUrl, "whatsapp");
       const cookie = await login(asUrl);
       const port = Number(new URL(asUrl).port);
-
-      const targetBytes = Math.floor(1.9 * 1024 * 1024 * 1024);
-      const oneMessage =
-        "[6/5/24, 9:15:22 AM] Alice: This is a realistic conversational message with a moderate amount of text content.\n";
-      const chunkText = oneMessage.repeat(200);
-      const chunkBytes = Buffer.byteLength(chunkText, "utf8");
-      let sent = 0;
-      const bodyStream = new Readable({
-        read() {
-          if (sent >= targetBytes) {
-            this.push(null);
-            return;
-          }
-          this.push(Buffer.from(chunkText, "utf8"));
-          sent += chunkBytes;
-        },
-      });
+      const bodyStream = largeWhatsAppBodyStream(H3_UPLOAD_BYTES);
 
       global.gc?.();
       const before = process.memoryUsage();
+      // Live heap only: collect before each sample, so garbage the parser
+      // has already dropped does not count (uncollected garbage alone
+      // reached ~350 MiB on a correct 200 MiB run).
+      let peakLiveHeapUsed = before.heapUsed;
+      const sampler = setInterval(() => {
+        global.gc?.();
+        peakLiveHeapUsed = Math.max(peakLiveHeapUsed, process.memoryUsage().heapUsed);
+      }, 200);
 
-      const uploadResp = await httpRequestStream(
-        {
-          headers: { Accept: "application/json", "Content-Type": "application/vnd.pdpp.manual-upload", Cookie: cookie },
-          hostname: "localhost",
-          method: "POST",
-          path: `/_ref/connectors/whatsapp/manual-upload-staged-artifact?file_name=${encodeURIComponent("WhatsApp Chat - HeapDelta.txt")}`,
-          port,
-        },
-        bodyStream
-      );
-      const staged = JSON.parse(uploadResp.body) as ArtifactBody;
-      assert.equal(uploadResp.status, 202, JSON.stringify(staged));
-      assert.ok(staged.artifact_id, "expected an artifact_id");
-
-      const done = await waitForArtifact(asUrl, cookie, staged.artifact_id ?? "", ["staged", "failed"], 6000);
+      let done: ArtifactBody;
+      try {
+        const uploadResp = await httpRequestStream(
+          {
+            headers: {
+              Accept: "application/json",
+              "Content-Type": "application/vnd.pdpp.manual-upload",
+              Cookie: cookie,
+            },
+            hostname: "localhost",
+            method: "POST",
+            path: `/_ref/connectors/whatsapp/manual-upload-staged-artifact?file_name=${encodeURIComponent("WhatsApp Chat - HeapDelta.txt")}`,
+            port,
+          },
+          bodyStream
+        );
+        const staged = JSON.parse(uploadResp.body) as ArtifactBody;
+        assert.equal(uploadResp.status, 202, JSON.stringify(staged));
+        assert.ok(staged.artifact_id, "expected an artifact_id");
+        done = await waitForArtifact(asUrl, cookie, staged.artifact_id ?? "", ["staged", "failed"], 6000);
+      } finally {
+        clearInterval(sampler);
+      }
       assert.equal(done.status, "staged", JSON.stringify(done));
       assert.equal(done.validation?.status, "valid");
 
       global.gc?.();
       const after = process.memoryUsage();
-      const externalGrowthBytes = after.external - before.external;
+      const growth = {
+        externalMiB: Math.round((after.external - before.external) / MIB),
+        heapAfterGcMiB: Math.round((after.heapUsed - before.heapUsed) / MIB),
+        peakLiveHeapMiB: Math.round((peakLiveHeapUsed - before.heapUsed) / MIB),
+      };
+      const detail = `${JSON.stringify(growth)} for a ${Math.round(H3_UPLOAD_BYTES / MIB)} MiB upload`;
 
       // `external` (V8's own accounting of ArrayBuffer/Buffer-backed
       // allocations), NOT `heapUsed` or `rss`: a whole-file readFileSync()/
@@ -413,16 +430,21 @@ test("outcome proof (H3): a 1.9 GiB staged WhatsApp .txt upload with realistic m
       // readFileSync() regression measured a SIMILAR rss delta to the
       // correct streaming path at some scales (page-cache/paging effects
       // swamp the signal), while `external` cleanly separated them at the
-      // 200 MiB scale this test was originally calibrated at (~0-1 MiB
-      // legitimate vs. ~200-202 MiB regression, reproducible). 300 MiB is
-      // asserted here (not the measured legitimate delta) to leave real
-      // margin at this larger 1.9 GiB scale while staying far below "a
-      // whole-file-scale buffer got retained".
+      // 200 MiB scale (~0-1 MiB legitimate vs. ~200-202 MiB regression,
+      // reproducible).
       assert.ok(
-        externalGrowthBytes < 300 * 1024 * 1024,
-        `expected server external (Buffer/ArrayBuffer) memory to grow by well under the 1.9 GiB file size, grew by ${String(
-          Math.round(externalGrowthBytes / 1024 / 1024)
-        )} MiB -- staged-upload path may be buffering the whole artifact`
+        growth.externalMiB < 100,
+        `server external (Buffer/ArrayBuffer) memory grew with the upload: ${detail} -- staged-upload path may be buffering the whole artifact`
+      );
+      // The heap bounds catch what `external` cannot: JS objects or strings
+      // kept per message. HEAP_BOUNDS_PLACEHOLDER
+      assert.ok(
+        growth.heapAfterGcMiB < HEAP_AFTER_GC_LIMIT_MIB,
+        `server heap kept growth after the upload settled: ${detail} -- validation may retain per-message state`
+      );
+      assert.ok(
+        growth.peakLiveHeapMiB < PEAK_LIVE_HEAP_LIMIT_MIB,
+        `server heap peaked with the upload: ${detail} -- validation may collect messages before releasing them`
       );
     });
   } finally {

@@ -1,0 +1,67 @@
+name: large-upload-proof
+
+# Pull requests run the staged-upload memory proof at about 200 MiB (shard 0 of
+# reference-implementation.yml). This workflow runs it at the full 1.9 GiB, the
+# size an independent review once saw crash the server, on integration pushes
+# that touch the server or its packages and every night.
+on:
+  push:
+    branches: [integration]
+    paths:
+      - reference-implementation/**
+      - packages/**
+      - package.json
+      - package-lock.json
+      - .github/actions/reference-dependencies/action.yml
+      - .github/workflows/large-upload-proof.yml
+  schedule:
+    - cron: "47 6 * * *"
+  workflow_dispatch: {}
+
+concurrency:
+  # A newer push replaces a waiting run but never cancels one in progress.
+  group: large-upload-proof-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  full-scale-upload:
+    name: staged upload at 1.9 GiB
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.22.1"
+          package-manager-cache: false
+
+      - name: Install reference dependencies
+        id: reference-dependencies
+        uses: ./.github/actions/reference-dependencies
+
+      - name: Build workspace packages
+        if: steps.reference-dependencies.outputs.cache-hit == 'true'
+        # npm ci runs workspace prepare scripts on a cache miss. The installed
+        # tree cache does not store those outputs, so rebuild only after a hit.
+        run: |
+          npm --prefix packages/connector-protocol run build
+          npm --prefix packages/collector-runtime run build
+          npm --prefix reference-implementation/vendor/read-core run build
+          npm --prefix reference-implementation/vendor/mcp-server run build
+
+      - name: Test staged uploads at full size
+        working-directory: reference-implementation
+        timeout-minutes: 12
+        env:
+          PDPP_TEST_PROFILE: memory-default
+          PDPP_SKIP_AUTO_SCHEDULE_ENROLLMENT: "1"
+          PDPP_TEST_FULL_SCALE_UPLOAD: "1"
+        run: npm run test:manual-upload-no-whole-file-read
