@@ -189,7 +189,11 @@ test("owner-device code-guess budget survives a restart on SQLite", async () => 
   }
 });
 
-test("owner-device code-guess budget on PostgreSQL", { skip: !TEST_POSTGRES_URL }, async () => {
+test("owner-device code-guess budget on PostgreSQL", {
+  skip: TEST_POSTGRES_URL
+    ? false
+    : "PDPP_TEST_POSTGRES_URL is unset; run with PDPP_TEST_PROFILE=postgres to cover the PostgreSQL backend",
+}, async () => {
   assert.ok(TEST_POSTGRES_URL);
   const databaseName = `pdpp_test_owner_device_guess_${randomBytes(4).toString("hex")}_1`;
   await withTemporaryPostgresDatabase({ connectionString: TEST_POSTGRES_URL, databaseName }, async (databaseUrl) => {

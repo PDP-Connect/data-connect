@@ -99,6 +99,25 @@ async function rejectsWithNotFound(promise: Promise<unknown>) {
   await assert.rejects(promise, (err: unknown) => err instanceof Error && "code" in err && err.code === "not_found");
 }
 
+/** Give work that is already queued a few turns to run, without one long sleep. */
+async function letPendingWorkRun(turns = 10) {
+  for (let turn = 0; turn < turns; turn += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+}
+
+/** Poll the database's clock until it is past `targetMs`, failing after a deadline rather than waiting forever. */
+async function untilDatabaseClockPast(
+  client: { query: (sql: string, values: unknown[]) => Promise<{ rows: { past: boolean }[] }> },
+  targetMs: number
+) {
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    const { rows } = await client.query("SELECT clock_timestamp() > to_timestamp($1::double precision / 1000.0) AS past", [targetMs]);
+    if (rows[0]?.past) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error("the database clock never passed the expiry");
+}
+
 async function runScenarios(backend: Backend) {
   assert.equal(OWNER_DEVICE_MAX_WRONG_CODES, 5);
 
@@ -215,7 +234,7 @@ async function runScenarios(backend: Backend) {
       settled = true;
       return x;
     });
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    await letPendingWorkRun();
     assert.equal(settled, false, "the fifth wrong code waits for the approval that holds the row");
     await held.finish();
     assert.equal(await fifth, null);
@@ -280,7 +299,11 @@ test("owner-device wrong_attempts is added to an existing SQLite database with z
   }
 });
 
-test("owner-device wrong-code budget on PostgreSQL", { skip: !TEST_POSTGRES_URL }, async () => {
+test("owner-device wrong-code budget on PostgreSQL", {
+  skip: TEST_POSTGRES_URL
+    ? false
+    : "PDPP_TEST_POSTGRES_URL is unset; run with PDPP_TEST_PROFILE=postgres to cover the PostgreSQL backend",
+}, async () => {
   assert.ok(TEST_POSTGRES_URL);
   const databaseName = `pdpp_test_owner_device_wrong_${randomBytes(4).toString("hex")}_1`;
   await withTemporaryPostgresDatabase({ connectionString: TEST_POSTGRES_URL, databaseName }, async (databaseUrl) => {
@@ -349,12 +372,14 @@ test("owner-device wrong-code budget on PostgreSQL", { skip: !TEST_POSTGRES_URL 
         let counted: Promise<unknown> = Promise.resolve("never ran");
         await withPostgresTransaction(async (client) => {
           await client.query("SELECT 1 FROM owner_device_auth WHERE device_code = $1 FOR UPDATE", [r.deviceCode]);
+          const expiresAtMs = Date.now() + 700;
           await client.query("UPDATE owner_device_auth SET expires_at = $1 WHERE device_code = $2", [
-            new Date(Date.now() + 700).toISOString(),
+            new Date(expiresAtMs).toISOString(),
             r.deviceCode,
           ]);
           counted = recordOwnerDeviceWrongCode(r.approvalId);
-          await new Promise((resolve) => setTimeout(resolve, 1000));
+          // Hold the lock until the database's own clock is past the expiry, polling with a deadline.
+          await untilDatabaseClockPast(client, expiresAtMs);
         });
         assert.equal(await counted, null, "the request expired while the wrong code waited, so it counted nothing");
         assert.deepEqual(await pgBackend.row(r.deviceCode), { status: "pending", token_id: null, wrong_attempts: 0 });
