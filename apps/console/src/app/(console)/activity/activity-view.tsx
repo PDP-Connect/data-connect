@@ -1,6 +1,5 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { canonicalConnectorKey } from "pdpp-reference-implementation/connection-setup-plan";
 import { ListPage } from "../components/page-kinds.tsx";
 import { EmptyRows, type ListGroupData, type ListRowData, RowGroup, RowGroups } from "../components/row.tsx";
 import Link from "next/link";
@@ -13,7 +12,7 @@ import type { AppAccess } from "../apps/app-access.ts";
 import { appSourceName } from "../apps/app-access.ts";
 import { approvalAllowed, approvalRefused } from "@pdpp/display";
 import { dayLabel, historyHref, historyTime, visibleDays } from "../history/day-cut.ts";
-import { readSourceName, sourceName, type HistorySource } from "../history/source-names.ts";
+import { readSourceName, serviceKey, sourceName, type HistorySource } from "../history/source-names.ts";
 import type { NamedAppDay } from "../history/history-apps.ts";
 export function appDayHref(row: NamedAppDay, demo?: string, connection?: string): string {
   return historyHref("/activity/day",{}, { app: row.app.hrefId, day: row.day, ...(connection ? {connection_id:connection} : {}), ...(demo ? { demo: demo==="seven-fifty"?"seven-fifty":"history-reads",fixture:demo } : {}) });
@@ -49,7 +48,7 @@ function currentAccessNames(app:AppAccess,sources:HistorySource[]):string[] {
 const OWN_SYNC_CLIENT_IDS = new Set(["dataconnect-connector-runtime", "dataconnect-console"]);
 export function changeSentence(change: AccessChange, app: AppAccess, sources: HistorySource[]): string {
 
-  const sameService=(left:string,right:string)=>canonicalConnectorKey(left).replaceAll("_","-")===canonicalConnectorKey(right).replaceAll("_","-");
+  const sameService=(left:string,right:string)=>serviceKey(left)===serviceKey(right);
   const storedSources = change.sources ?? (change.source_id ? [{source_id:change.source_id,connection_id:change.connection_id,source_kind:change.source_kind}] : []);
   const rawSources = storedSources;
   const names = [...new Set(rawSources.map(raw => {

@@ -8,17 +8,34 @@ export function historySourceDetailHref(source?: HistorySource): string | undefi
   return source && !source.setupFailed ? `/data-sources/${encodeURIComponent(source.id)}` : undefined;
 }
 
+/**
+ * The service an id names: a connector key, a connector address or a source address.
+ * "https://registry.example/sources/whatsapp" and "whatsapp" are the same service.
+ */
+export function serviceKey(id: string | null | undefined): string {
+  const key = canonicalConnectorKey(id ?? "").replaceAll("_", "-");
+  try {
+    const path = new URL(key).pathname.split("/").filter(Boolean).at(-1);
+    return (path ?? key).replaceAll("_", "-");
+  } catch {
+    return key;
+  }
+}
+
 export function sourceName(sources: HistorySource[], id: string | null, connector?: string | null): string {
   const known = sources.find(source => source.id === id);
   if (known?.name) { return connectionDisplayName(known.name, known.serviceName ?? known.name, known.connector); }
-  const service = connector ?? sources.find(source=>canonicalConnectorKey(source.connector).replaceAll("_","-")===canonicalConnectorKey(id ?? "").replaceAll("_","-"))?.connector;
-  if (service) { return connectionDisplayName(null,sources.find(source=>canonicalConnectorKey(source.connector).replaceAll("_","-")===canonicalConnectorKey(service).replaceAll("_","-"))?.serviceName ?? formatConnectorKeyForDisplay(formatConnectorKeyForDisplay(canonicalConnectorKey(service))),service); }
+  const service = connector ?? sources.find(source => serviceKey(source.connector) === serviceKey(id))?.connector;
+  if (service) {
+    const sameService = sources.find(source => serviceKey(source.connector) === serviceKey(service));
+    return connectionDisplayName(null, sameService?.serviceName ?? formatConnectorKeyForDisplay(formatConnectorKeyForDisplay(canonicalConnectorKey(service))), service);
+  }
   return "Data source";
 }
 
 export function historyKindName(sources: HistorySource[], id: string | null, kind: string | null): string {
   if (!kind) { return "records"; }
-  const entry = sources.find(source=>source.id===id || canonicalConnectorKey(source.connector).replaceAll("_","-")===canonicalConnectorKey(id ?? "").replaceAll("_","-"))?.kinds?.find(entry=>entry.name===kind);
+  const entry = sources.find(source=>source.id===id || serviceKey(source.connector)===serviceKey(id))?.kinds?.find(entry=>entry.name===kind);
   const label = streamDisplayLabel(kind,entry);
   return label === kind ? humanizeFieldLabel(kind) : label;
 }

@@ -22,3 +22,10 @@ test("a registry URL fallback never prints its underscore key",()=>{
    assert.ok(!name.includes("_"));
  }
 });
+
+test("a read recorded under a source address names the service, not the raw id", () => {
+  const sources = [{ id: "c1", connector: "https://registry.pdpp.dev/connectors/whatsapp", name: "WhatsApp (chat export)", serviceName: "WhatsApp (chat export)" }];
+  for (const id of ["https://registry.pdpp.dev/sources/whatsapp", "https://registry.pdpp.dev/connectors/whatsapp", "whatsapp"]) {
+    assert.equal(sourceName(sources, id, id), "WhatsApp (chat export)", id);
+  }
+});

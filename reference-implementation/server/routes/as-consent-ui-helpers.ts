@@ -3667,7 +3667,7 @@ export async function renderHostedMcpSourceSelection(
   ).join("")}.</noscript>`;
   const submit = rows.length
     ? `<div class="hosted-ui-consent-pair hosted-ui-decision-actions" data-approval-bar="flow">
-          <p data-approval-summary data-hosted-mcp-picker-selection-note>${approvalPickerNeedsSource}${noScriptLength}</p>
+          <p data-approval-summary data-hosted-mcp-picker-selection-note><a href="#hosted-mcp-sources" data-hosted-mcp-jump>${approvalPickerNeedsSource}</a>${noScriptLength}</p>
           <button type="submit" class="hosted-ui-button" data-variant="primary" name="decision" value="allow">${approvalLabels.allow}</button>
           <button type="submit" class="hosted-ui-button" data-variant="ghost" name="decision" value="cancel" formaction="/oauth/authorize/mcp-package/cancel" formnovalidate>${approvalLabels.deny}</button>
         </div>`
@@ -3788,6 +3788,11 @@ export async function renderHostedMcpSourceSelection(
 }
 .hosted-ui-picker-error {
   margin: 0 0 1rem;
+}
+[data-hosted-mcp-picker-selection-note] a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
 }
 .hosted-ui-picker-duration .hosted-ui-access-mode {
   padding-block: 0;
@@ -4058,6 +4063,24 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
   const clientId = form.querySelector('input[name="client_id"]')?.value || "";
   let currentSelection = { count: 0, hasSelection: false };
 
+  // With nothing ticked the note is the way to the list: the list can sit below the fold.
+  const jumpToSources = (event) => {
+    event.preventDefault();
+    const list = document.getElementById("hosted-mcp-sources");
+    const first = sourceBoxes()[0];
+    (list || first)?.scrollIntoView?.({ block: "start" });
+    first?.focus?.({ preventScroll: true });
+  };
+  const showNeedsSource = () => {
+    if (!summary) return;
+    const link = document.createElement("a");
+    link.href = "#hosted-mcp-sources";
+    link.setAttribute("data-hosted-mcp-jump", "");
+    link.textContent = needsSource;
+    link.addEventListener("click", jumpToSources);
+    summary.replaceChildren(link);
+  };
+
   const durationSentenceFor = (chosen) => {
     const length = chosen?.dataset.length || "";
     if (!length) return "";
@@ -4080,9 +4103,11 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
     }
     if (summary) {
       const summarySentence = sentence.endsWith(".") ? sentence.slice(0, -1) : sentence;
-      summary.textContent = currentSelection.hasSelection && sentence
-        ? currentSelection.count + " " + (currentSelection.count === 1 ? words.source.one : words.source.other) + words.separator + summarySentence.replace(/^./u, letter => letter.toLowerCase())
-        : needsSource;
+      if (currentSelection.hasSelection && sentence) {
+        summary.textContent = currentSelection.count + " " + (currentSelection.count === 1 ? words.source.one : words.source.other) + words.separator + summarySentence.replace(/^./u, letter => letter.toLowerCase());
+      } else {
+        showNeedsSource();
+      }
     }
   };
 
@@ -4360,7 +4385,7 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
               ${validationBanner}
               ${duration}
               ${rows.length ? renderAfterYouAllow(renderApprovalCopies(clientName, ui, [buildHostedMcpRetentionSentence(clientName)])) : ""}
-              <section class="hosted-ui-picker-sources" aria-label="Data sources">
+              <section class="hosted-ui-picker-sources" id="hosted-mcp-sources" aria-label="Data sources">
                 <h2 class="pdpp-title">Choose data sources</h2>
                 <p class="pdpp-caption">${approvalPickerNote}</p>
                 ${sourceSelection}

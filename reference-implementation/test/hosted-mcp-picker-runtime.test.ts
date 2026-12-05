@@ -322,6 +322,13 @@ test("picker runtime: all sources render collapsed by default (no auto-expand)",
     assert.equal(p.form.querySelector('button[value="cancel"]')?.disabled, false);
     assert.equal(p.errorEl()?.hidden, true);
     assert.equal(p.form.querySelector("[data-hosted-mcp-picker-selection-note]")?.textContent, approvalPickerNeedsSource);
+    // With nothing ticked the hint is the way to the list, which can sit below the fold.
+    const hint = mustExist(p.form.querySelector("[data-hosted-mcp-picker-selection-note] a"), "the hint is a link");
+    assert.equal(hint.getAttribute("href"), "#hosted-mcp-sources");
+    assert.ok(p.document.getElementById("hosted-mcp-sources"), "the link points at the source list");
+    hint.click();
+    assert.equal(p.document.activeElement, p.form.querySelector("[data-hosted-mcp-source-checkbox]"), "following it lands on the first source");
+    assert.equal(p.form.querySelector("[data-hosted-mcp-source-checkbox]")?.checked, false, "nothing is ticked for the person");
     assert.ok(p.sources().length >= 2, "fixture should render at least two sources");
     assert.ok(
       p.sources().every((s) => !s.open),
