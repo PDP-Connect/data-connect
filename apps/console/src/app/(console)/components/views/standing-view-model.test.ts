@@ -1695,9 +1695,29 @@ test("the subtitle names an app only when every grant and trace was read", () =>
   const reads = appsReadsOf(inputs);
   assert.deepEqual(homeActivityApps(reads, NOW.getTime())?.map((app) => app.name), ["ChatGPT"]);
   // A newer read could be missing from a page that was cut short or a trace read that failed.
-  for (const patch of [{ grantsHaveMore: true }, { tracesFailed: true }, { grantsFailed: true }]) {
+  for (const patch of [{ grantsHaveMore: true }, { tracesHaveMore: true }, { tracesFailed: true }, { grantsFailed: true }]) {
     assert.equal(homeActivityApps({ ...reads, ...patch }, NOW.getTime()), null, JSON.stringify(patch));
   }
+});
+
+test("a read dated in the future is not the newest activity, in either clock mode, and cannot hide a real read", () => {
+  const future = new Date(NOW.getTime() + 25 * 3_600_000).toISOString();
+  const real = new Date(NOW.getTime() - 5 * 60_000).toISOString();
+  const line = (grants: GrantSummary[], offset: number | null) =>
+    homeActivityLine({ apps: homeAppGroups(appsReadsOf(base({ grants })), NOW.getTime()), records: null, counts: "counts", now: NOW.getTime(), offset, clock: null });
+  for (const offset of [null, 0]) {
+    // Control: a normal read from the same day is named.
+    assert.equal(line([readingGrant("ChatGPT", "Slack", real)], offset), "ChatGPT read your Slack 5 minutes ago.", `offset ${offset}`);
+    // Alone, a read 25 hours ahead is no activity at all.
+    assert.equal(line([readingGrant("Claude", "Gmail", future)], offset), "counts", `offset ${offset}`);
+    // Beside a real read, it neither wins nor hides the real one.
+    assert.equal(line([readingGrant("Claude", "Gmail", future), readingGrant("ChatGPT", "Slack", real)], offset), "ChatGPT read your Slack 5 minutes ago.", `offset ${offset}`);
+  }
+  // Within one app too: its future read on one source does not hide its real read on another.
+  assert.equal(
+    line([readingGrant("ChatGPT", "Gmail", future), readingGrant("ChatGPT", "Slack", real)], null),
+    "ChatGPT read your Slack 5 minutes ago."
+  );
 });
 
 test("phone order: subtitle, recent needs, new records, apps, the quiet line, then the Data sources line", () => {
