@@ -37,7 +37,7 @@ if (mode === "list") {
     const waitMs = Number(process.env.FRESH_START_LOCK_WAIT_MS ?? 30_000)
     const skipped = []
     for (const path of await wipeUnderMoveLocks(dataDir, paths, { waitMs, skipped })) console.log(`  removed ${path}`)
-    for (const why of skipped) console.log(`  left in place, could not be checked against the folder you chose: ${why}`)
+    for (const why of skipped) console.log(`  left in place: ${why}`)
     if (skipped.length) process.exit(4)
   } catch (error) {
     const removed = error && typeof error === "object" && Array.isArray(error.removed) ? error.removed : []

@@ -136,7 +136,7 @@ node "$WIPE" wipe "$DATA_DIR" "${WIPE_PATHS[@]}" || status=$?
 if [ "$status" -ne 0 ]; then
   if [ "$status" -eq 4 ]; then
     # Folders that could not be checked were left in place and are listed above.
-    echo -e "  ${RED}Some folders were left in place because they could not be checked against the folder you chose (listed above). What was removed is listed above too; fix the problem and run it again.${NC}"
+    echo -e "  ${RED}Some folders were left in place, or the reset was blocked, because the folder you chose could not be checked (listed above). What was removed is listed above too; fix the problem and run it again.${NC}"
   elif [ "$status" -eq 1 ]; then
     # A file-system error after earlier removals: what was removed is listed above.
     echo -e "  ${RED}The reset stopped part-way. What was removed is listed above; fix the problem and run it again.${NC}"

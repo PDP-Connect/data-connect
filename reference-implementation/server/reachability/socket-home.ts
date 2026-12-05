@@ -72,10 +72,15 @@ export type HomeWhere = {
 
 /** What a folder is, apart from how it is spelled: on a case-insensitive volume `Data` and `data` are one folder. */
 export type Identify = (path: string) => Promise<string>;
-const fileIdentity: Identify = async (path) => {
-  const info = await stat(path, { bigint: true });
+/**
+ * The identity of a stat result. A device or inode of 0 is an identity the platform cannot supply: it
+ * throws, so that two such folders are never "the same" and the folder is left in place.
+ */
+export function identityOf(info: { dev: bigint; ino: bigint }): string {
+  if (info.dev === 0n || info.ino === 0n) throw new Error("this file system gives no folder identity");
   return `${info.dev}:${info.ino}`;
-};
+}
+const fileIdentity: Identify = async (path) => identityOf(await stat(path, { bigint: true }));
 
 /** The home to start with. `conflict` is set when two sets of files exist and the earlier one was kept. */
 export type SettledHome = { home: string; conflict?: { kept: string; other: string } };
@@ -346,7 +351,7 @@ class Unchecked extends Error {}
 
 type HomeKeep = {
   /** The folder the configured path leads to. */
-  homeId: string | null;
+  homeId: string;
   /** The configured path itself when it is a link: the link is kept as well as what it leads to. */
   linkId: string | null;
   /** Every folder above the home, by the configured path and by its real path. */
@@ -363,7 +368,8 @@ const parentsOf = (path: string): string[] => {
 
 const linkIdentity = async (path: string): Promise<string | null> => {
   const info = await lstat(path, { bigint: true }).catch(() => null);
-  return info?.isSymbolicLink() ? `${info.dev}:${info.ino}` : null;
+  if (!info?.isSymbolicLink()) return null;
+  try { return identityOf(info); } catch { throw new Unchecked(`could not check ${path}`); }
 };
 
 /** Identity of every folder above `path`, by its spelling and by where it really is. A failed check throws `Unchecked`. */
@@ -379,15 +385,19 @@ async function aboveIds(path: string, identify: Identify): Promise<Set<string>> 
 const chosenPath = (where: HomeWhere) => (where.env ?? process.env)[REACHABILITY_HOME_ENV]?.trim() || null;
 
 async function keepOf(where: HomeWhere): Promise<HomeKeep | null> {
-  const chosen = (where.env ?? process.env)[REACHABILITY_HOME_ENV]?.trim();
-  if (!chosen || !isAbsolute(chosen)) return null;
+  const chosen = chosenPath(where);
+  if (chosen === null) return null;
+  // Startup uses a set override verbatim, so a reset that cannot turn it into an existing absolute folder
+  // does not know what to spare: it removes nothing, and says which setting blocked it.
+  const blocked = (why: string) => new Unchecked(`${REACHABILITY_HOME_ENV} is set (${chosen}) but ${why}, so nothing was removed. Fix or unset it, then run the reset again`);
+  if (!isAbsolute(chosen)) throw blocked("is not an absolute path");
   const identify = where.identify ?? fileIdentity;
-  const homeId = await identify(chosen).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
-    throw new Unchecked(`could not check ${chosen}`);
-  });
+  let homeId: string;
+  try { homeId = await identify(chosen); } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    throw blocked(code === "ENOENT" || code === "ENOTDIR" ? "is not an existing folder" : "could not be checked");
+  }
   const linkId = await linkIdentity(chosen);
-  if (homeId === null && linkId === null) return null;
   const real = await realpath(chosen).catch(() => null);
   const above = await aboveIds(chosen, identify);
   if (real !== null) for (const id of await aboveIds(real, identify)) above.add(id);
@@ -400,9 +410,11 @@ type Fate = "keep" | "descend" | "remove";
 async function fateOf(path: string, keep: HomeKeep | null, identify: Identify): Promise<Fate> {
   if (keep === null) return "remove";
   const ids = await aboveIds(path, identify);
-  if (keep.homeId !== null && ids.has(keep.homeId)) return "keep";
+  if (ids.has(keep.homeId)) return "keep";
   const info = await lstat(path, { bigint: true });
-  if (info.isSymbolicLink()) return keep.linkId === `${info.dev}:${info.ino}` ? "keep" : "remove"; // a link is removed as a link, never followed
+  if (info.isSymbolicLink()) { // a link is removed as a link, never followed
+    try { return keep.linkId === identityOf(info) ? "keep" : "remove"; } catch { throw new Unchecked(`could not check ${path}`); }
+  }
   let id: string;
   try { id = await identify(path); } catch { throw new Unchecked(`could not check ${path}`); }
   if (id === keep.homeId) return "keep";
@@ -456,8 +468,11 @@ export async function remoteAccessPlan(dataDir: string, where: HomeWhere = {}): 
   const identify = where.identify ?? fileIdentity;
   const homes = await homesToRemove(dataDir, where);
   const notes: string[] = [];
-  const keep = await keepOf(where).catch(() => undefined);
-  if (keep === undefined) return { remove: [], notes: [`The folder set by hand (${REACHABILITY_HOME_ENV}) could not be checked: remote access folders are not removed.`] };
+  let keep: HomeKeep | null;
+  try { keep = await keepOf(where); } catch (error) {
+    if (!(error instanceof Unchecked)) throw error;
+    return { remove: [], notes: [error.message] };
+  }
   const remove: string[] = [];
   for (const path of (await Promise.all(homes.map(homeFolders))).flat()) {
     const fate = await fateOf(path, keep, identify).catch(() => null);
@@ -494,7 +509,7 @@ export async function wipeUnderMoveLocks(dataDir: string, paths: string[], where
       // If the hand-set home cannot be checked, nothing can be known to be safe: remove nothing.
       const keep = await keepOf(where).catch((error: unknown) => {
         if (!(error instanceof Unchecked)) throw error;
-        skip(chosenPath(where) ?? "the folder set by hand", error.message);
+        where.skipped?.push(error.message);
         return undefined;
       });
       if (keep === undefined) return removed;

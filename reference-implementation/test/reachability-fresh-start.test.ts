@@ -11,7 +11,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { remoteHome, remoteAccessPlan, withMoveLock, wipeUnderMoveLocks } from "../server/reachability/socket-home.ts";
+import { identityOf, remoteHome, remoteAccessPlan, withMoveLock, wipeUnderMoveLocks } from "../server/reachability/socket-home.ts";
 
 const holder = fileURLToPath(new URL("./fixtures/reachability-lock-holder.ts", import.meta.url));
 
@@ -62,7 +62,7 @@ test("fresh start removes this install's remote access folder, and no other path
 // one when the data folder is reached through a link, and wherever the state folder is.
 for (const xdg of ["set", "unset"] as const) {
   test(`fresh start finds the folder the server names when the data folder is a link, XDG_STATE_HOME ${xdg}`, { skip: process.platform === "win32" }, async (t) => {
-    const home = await mkdtemp(join(await realpath("/tmp"), "f-"));
+    const home = await mkdtemp(join(await realpath(tmpdir()), "f-"));
     t.after(() => rm(home, { recursive: true, force: true }));
     // The app's data folder as the script reads it, reached through a link to a folder elsewhere.
     const real = join(home, "elsewhere", "dev.dataconnect");
@@ -90,7 +90,7 @@ for (const xdg of ["set", "unset"] as const) {
 
 // A reset takes the lock a start holds while it moves the files, so it never wipes under a live move.
 async function installWithHeldLock(t: test.TestContext, destinationExists = true) {
-  const home = await mkdtemp(join(await realpath("/tmp"), "l-"));
+  const home = await mkdtemp(join(await realpath(tmpdir()), "l-"));
   t.after(() => rm(home, { recursive: true, force: true }));
   const dataDir = join(home, "Library", "Application Support", "dev.dataconnect", "unified");
   await mkdir(dataDir, { recursive: true });
@@ -170,7 +170,7 @@ test("a reset while a mover holds the lock before any destination or staging fol
 // generic (`setup`, `identities`), so a reset never removes anything inside it. It names the folder and
 // says how to clear it. Default homes keep the full wipe, under their locks.
 async function resetScratch(t: test.TestContext) {
-  const home = await mkdtemp(join(await realpath("/tmp"), "o-"));
+  const home = await mkdtemp(join(await realpath(tmpdir()), "o-"));
   t.after(async () => { await chmod(join(home, "Library", "Logs", "dev.dataconnect", "locked"), 0o755).catch(() => undefined); await rm(home, { recursive: true, force: true }); });
   const appSupport = join(home, "Library", "Application Support", "dev.dataconnect");
   const dataDir = join(appSupport, "unified");
@@ -255,7 +255,7 @@ test("a remove that fails part-way reports that it may have removed part of the 
 const caseBlind = async (path: string) => path.toLowerCase();
 
 async function scratch(t: test.TestContext) {
-  const base = await mkdtemp(join(await realpath("/tmp"), "id-"));
+  const base = await mkdtemp(join(await realpath(tmpdir()), "id-"));
   t.after(() => rm(base, { recursive: true, force: true }));
   const where = (home: string, extra: Record<string, unknown> = {}) => ({
     env: { PDPP_REACHABILITY_HOME: home, XDG_STATE_HOME: join(base, "s") } as NodeJS.ProcessEnv,
@@ -336,7 +336,7 @@ for (const place of ["outside", "inside"] as const) {
 }
 
 test("on a case-insensitive volume, a different-case spelling of the hand-set home's folder does not defeat the guard", async (t) => {
-  const probe = await mkdtemp(join(await realpath("/tmp"), "cs-"));
+  const probe = await mkdtemp(join(await realpath(tmpdir()), "cs-"));
   t.after(() => rm(probe, { recursive: true, force: true }));
   await mkdir(join(probe, "Cc"));
   if (!(await exists(join(probe, "cC")))) return t.skip("this volume is case-sensitive");
@@ -347,4 +347,40 @@ test("on a case-insensitive volume, a different-case spelling of the hand-set ho
   await run("bash", [script, "--yes"], { env: r.env({ PDPP_REACHABILITY_HOME: spelled }) });
   assert.equal(await exists(join(real, "notes.txt")), true);
   assert.equal(await exists(join(r.dataDir, "pdpp.sqlite")), false);
+});
+
+// Startup uses the override verbatim. A reset that sees the override set but cannot turn it into an
+// existing absolute folder cannot know what it must spare, so it removes nothing and names the setting.
+for (const [name, value] of [["relative", "relative/home"], ["absolute but not there", "/does/not/exist/home"]] as const) {
+  test(`a hand-set home that is ${name} blocks the whole reset: nothing is removed and the setting is named`, async (t) => {
+    const { base, where } = await scratch(t);
+    await mkdir(join(base, "data"), { recursive: true });
+    await writeFile(join(base, "data", "a.txt"), "x");
+    const skipped: string[] = [];
+    const removed = await wipeUnderMoveLocks(join(base, "data", "unified"), [join(base, "data")], where(value, { skipped }));
+    assert.deepEqual(removed, []);
+    assert.equal(await exists(join(base, "data", "a.txt")), true);
+    assert.equal(skipped.length, 1);
+    assert.match(skipped[0] ?? "", /PDPP_REACHABILITY_HOME/);
+    const plan = await remoteAccessPlan(join(base, "data", "unified"), where(value));
+    assert.deepEqual(plan.remove, []);
+    assert.match(plan.notes.join("\n"), /PDPP_REACHABILITY_HOME/);
+  });
+}
+
+test("fresh-start with an unusable hand-set home removes nothing and says which setting blocked it", { skip: process.platform === "win32" }, async (t) => {
+  const r = await resetScratch(t);
+  await assert.rejects(run("bash", [script, "--yes"], { env: r.env({ PDPP_REACHABILITY_HOME: "relative/home" }) }), (error: { stdout?: string; stderr?: string }) => {
+    assert.match(`${error.stdout}${error.stderr}`, /PDPP_REACHABILITY_HOME/);
+    return true;
+  });
+  assert.equal(await exists(join(r.dataDir, "pdpp.sqlite")), true);
+});
+
+// An identity the platform cannot supply (device or inode 0) is unchecked, never "equal to another zero".
+test("a device or inode of 0 is no identity", () => {
+  assert.throws(() => identityOf({ dev: 0n, ino: 5n }));
+  assert.throws(() => identityOf({ dev: 7n, ino: 0n }));
+  assert.equal(identityOf({ dev: 7n, ino: 5n }), "7:5");
+  assert.notEqual(identityOf({ dev: 7n, ino: 5n }), identityOf({ dev: 5n, ino: 7n }));
 });
