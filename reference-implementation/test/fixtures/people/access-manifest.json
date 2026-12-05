@@ -1574,7 +1574,8 @@
 					"name": "an authorization code, its access token and its refresh token reach only the person who approved it",
 					"asserts": [
 						"seenA.body.subject_id, A.subject",
-						"seenB.body.subject_id, B.subject"
+						"seenB.body.subject_id, B.subject",
+						"seenViaB.body.subject_id, A.subject"
 					]
 				},
 				{
@@ -1621,7 +1622,8 @@
 					"name": "a pairing code belongs to the person who made it",
 					"asserts": [
 						"redeemed.status, 200",
-						"!idsNew.has(row.id)"
+						"!idsNew.has(row.id)",
+						"!idsViaB.has(row.id)"
 					]
 				}
 			]

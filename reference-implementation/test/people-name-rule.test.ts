@@ -241,6 +241,22 @@ test("a pairing code belongs to the person who made it", async () => {
 	}
 	// Same code twice gives nothing the second time.
 	assert.equal((await send("", "/owner/desktop-pairings/redeem", { code })).status, 401);
+
+	// B acts against A's code: redeemed with B's own session on the request, it is still A's session, listing A's
+	// devices and none of B's.
+	const second = await send(aCookie, "/owner/desktop-pairings", {});
+	assert.equal(second.status, 201, JSON.stringify(second.body));
+	const viaB = await send(bCookie, "/owner/desktop-pairings/redeem", { code: (second.body as { code?: string }).code });
+	assert.equal(viaB.status, 200, JSON.stringify(viaB.body));
+	const asViaB = await send(`${cookieName}=${(viaB.body as { session: string }).session}`, "/owner/sessions");
+	assert.equal(asViaB.status, 200);
+	const idsViaB = new Set((asViaB.body as { sessions: { id: string }[] }).sessions.map((row) => row.id));
+	const bOwn = (forB.body as { sessions: { id: string }[] }).sessions;
+	assert.ok(bOwn.length > 0, "control: B has a session of their own to look for");
+	for (const row of bOwn) assert.ok(!idsViaB.has(row.id), "a code A made, redeemed under B's sign-in, shows none of B's devices");
+	const forA = await send(aCookie, "/owner/sessions");
+	for (const row of (forA.body as { sessions: { id: string }[] }).sessions)
+		assert.ok(idsViaB.has(row.id), "and it shows A's own devices");
 });
 
 test("a pairing code made by a person who has since been removed gives no session", async () => {

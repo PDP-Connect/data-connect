@@ -154,6 +154,23 @@ test(AUTHORIZATION_CODE_PROOF, async () => {
   assert.deepEqual([...new Set(instances(seenA.body))], [A.connectionId], "A's token names only A's connection");
   assert.deepEqual([...new Set(instances(seenB.body))], [B.connectionId], "B's token names only B's connection");
 
+  // B acts against A's code: B's sign-in on the exchange does not move it. A code approved for A gives A's token.
+  const codeAForB = await approveFor("A", client);
+  const viaB = await send("/oauth/token", {
+    cookie: B.sessionCookie,
+    form: {
+      client_id: client.client_id,
+      code: codeAForB.code,
+      code_verifier: codeAForB.verifier,
+      grant_type: "authorization_code",
+      redirect_uri: REDIRECT,
+    },
+  });
+  assert.equal(viaB.status, 200, viaB.text);
+  const seenViaB = await introspectToken(viaB.body.access_token);
+  assert.equal(seenViaB.body.subject_id, A.subject, "a code approved for A is A's even when B's session is on the request");
+  assert.notEqual(seenViaB.body.subject_id, B.subject);
+
   // A code redeems once; the replay is refused and touches nobody's token.
   const replay = await exchange(client, codeA);
   assert.equal(replay.body.error, "invalid_grant");
