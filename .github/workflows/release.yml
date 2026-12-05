@@ -189,7 +189,9 @@ jobs:
           # npm bump mid-life and npm 11 shipped with Node 24.) The runner is therefore
           # windows-latest, and the build job compiles better-sqlite3 natively there.
           # Not yet exercised on this runner: a signed-installer run and publication —
-          # see PDP-Connect/data-connect#47.
+          # see PDP-Connect/data-connect#47. The install now runs through pnpm, which
+          # picks its own node-gyp for the better-sqlite3 build; the first Windows run
+          # after the npm-to-pnpm move has to show that it finds Visual Studio too.
           - platform: windows-latest
             os_family: windows
             target: x86_64-pc-windows-msvc

@@ -14,7 +14,7 @@ name: reference-implementation
 # (same job names, same classify -> per-suite -> aggregate pattern), so the single
 # `reference-implementation gate` context stays the one thing to promote if this is ever
 # made a required check here -- as of 2026-09-11 it is not; DCO is main's only required
-# status check. Adapted for this repo's package manager (npm workspaces, not pnpm) and
+# status check. Adapted for this repo's package manager (pnpm workspaces) and
 # Node floor (>=24.15.0, this repo's package.json engines field, matching pdpp's
 # node-version 24).
 #
