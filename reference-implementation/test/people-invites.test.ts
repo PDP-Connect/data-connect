@@ -141,7 +141,7 @@ test("only one concurrent acceptance creates a person and gives them their own s
   const preview = await request(previewPath, { token });
   assert.equal(preview.status, 200);
   assert.equal(preview.headers.get("Cache-Control"), "no-store");
-  assert.deepEqual(Object.keys(await preview.json() as object).sort(), ["expiresAt", "invitedBy", "name"]);
+  assert.deepEqual(Object.keys(await preview.json() as object).sort(), ["expiresAt", "invitedBy", "name", "recoveryKitOpensStoredData"]);
   assert.equal((await request(previewPath, { token }, admin)).status, 409);
   assert.equal((await accept(token, "maya", admin)).status, 409);
   const attempts = await Promise.all([accept(token, "maya"), accept(token, "maya-other")]);

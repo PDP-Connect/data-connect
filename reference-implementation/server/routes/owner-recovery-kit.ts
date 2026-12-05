@@ -38,6 +38,18 @@ export interface ServerRecoveryKitExporterOptions {
   getStorageBackend?: () => string
 }
 
+/**
+ * The database key the server's recovery kit carries: the SQLite key when the server stores data in SQLite
+ * with an encryption key set, otherwise none (PostgreSQL has no key in the kit). One rule for the kit itself
+ * and for what an invite page may say about it.
+ */
+export function recoveryKitDatabaseKey(
+  env: NodeJS.ProcessEnv = process.env,
+  getStorageBackend: () => string = getStorageBackendKind,
+): string | null {
+  return getStorageBackend() === "sqlite" ? resolveDatabaseEncryptionKey(env.PDPP_DATABASE_ENCRYPTION_KEY) : null
+}
+
 export function createServerRecoveryKitExporter({
   env = process.env,
   getStorageBackend = getStorageBackendKind,
@@ -48,8 +60,7 @@ export function createServerRecoveryKitExporter({
       if (!credentialEncryptionKey) {
         throw new Error("Credential encryption key is not configured; no server recovery kit can be exported.")
       }
-      const databaseEncryptionKey =
-        getStorageBackend() === "sqlite" ? resolveDatabaseEncryptionKey(env.PDPP_DATABASE_ENCRYPTION_KEY) : null
+      const databaseEncryptionKey = recoveryKitDatabaseKey(env, getStorageBackend)
       return encodeRecoveryKitV2({ credentialEncryptionKey, databaseEncryptionKey })
     },
   }

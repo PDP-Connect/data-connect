@@ -9,6 +9,7 @@ import {
   createServerRecoveryKitExporter,
   mountOwnerRecoveryKit,
   recoveryKitAdminRefusal,
+  recoveryKitDatabaseKey,
   type OwnerPasswordCheck,
   type ServerRecoveryKitExporter,
 } from "../server/routes/owner-recovery-kit.ts"
@@ -125,6 +126,13 @@ test("server recovery-kit exporter omits the database key for SQLite when it is 
     credentialEncryptionKey: "credential-vault-key",
     databaseEncryptionKey: null,
   })
+})
+
+test("the kit's database-key rule is one answer for the kit and for what an invite page may say about it", () => {
+  const key = { [DATABASE_ENCRYPTION_KEY_ENV]: "sqlite-db-key" }
+  assert.equal(recoveryKitDatabaseKey(key, () => "sqlite"), "sqlite-db-key")
+  assert.equal(recoveryKitDatabaseKey(key, () => "postgres"), null)
+  assert.equal(recoveryKitDatabaseKey({}, () => "sqlite"), null)
 })
 
 test("POST recovery-kit export returns a display-ready code", async () => {

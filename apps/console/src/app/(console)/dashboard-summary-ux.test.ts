@@ -68,10 +68,12 @@ test("Home renders Needs you, Data sources, then Apps that can read your data", 
 test("first run uses bundled marks and copy that does not guess the installation host", async () => {
   const overview = await readFile(SETUP_FILE, "utf8");
 
-  // First-answer brief B keeps DIRECTION.md’s first-run facts: the setup sentence uses the safe computer-you-choose wording.
-  assert.ok(overview.includes("{ADD_SOURCE_INTRO}"));
+  // First-answer brief B keeps DIRECTION.md’s first-run facts: the setup sentence uses the safe computer-you-choose wording,
+  // except for a person who joined someone's server, who is told whose server it is.
+  assert.ok(overview.includes("{addSourceIntro(serverOwner)}"));
   const copy = await readFile(`${HERE}components/views/home-copy.ts`, "utf8");
   assert.ok(copy.includes("DataConnect keeps a copy of your own data on a computer you choose."));
+  assert.ok(copy.includes("DataConnect keeps a copy of your own data on ${serverOwner}’s server."));
   // First-answer brief B keeps DIRECTION.md’s first-run facts: the visible logo row uses only services this install's catalog offers.
   assert.match(overview, FIRST_RUN_LOGOS);
   // First-answer brief B keeps DIRECTION.md’s first-run facts: the only setup button opens source setup.

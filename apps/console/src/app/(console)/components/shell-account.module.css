@@ -22,7 +22,13 @@
 
 .summary::-webkit-details-marker { display: none; }
 
+/* The chevron is an in-flow flex item. On a touch screen globals.css gives every summary an
+   invisible ::after hit area (absolute, centred); without these three lines the chevron kept that
+   position and was drawn over the middle of the name. The summary is already 44px tall. */
 .summary::after {
+  position: static;
+  top: auto;
+  left: auto;
   width: .4rem;
   height: .4rem;
   flex: none;

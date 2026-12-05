@@ -1933,11 +1933,17 @@ export function createOwnerAuthPlaceholder({
           denyOwnerAccess(req, res);
           return;
         }
+        // A member also learns who runs this server (the first active admin): the name their own invite page
+        // already gave them. An admin's own account carries no such line.
+        const serverOwner = person.isAdmin
+          ? null
+          : (await people.list()).find((candidate) => candidate.isAdmin && candidate.removedAt === null && candidate.pausedAt === null)?.name ?? null;
         res.status(200).json({
           object: "owner_account",
           name: person.name,
           csrfToken: ensureCsrfToken(req, res),
           preferencesScope: accountPreferencesScope(person),
+          ...(serverOwner ? { serverOwner } : {}),
         });
         return;
       }
