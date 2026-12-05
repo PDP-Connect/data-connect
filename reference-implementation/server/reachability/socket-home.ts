@@ -458,6 +458,25 @@ async function stillSealed(target: string, seal: Seal, files: MoveFiles): Promis
   }
 }
 
+/**
+ * Rename the earlier folder into custody. A folder another process has open (an indexer, a start reading it
+ * before it waited for the lock) cannot be renamed on Windows for a moment: that is retried briefly, and only for
+ * the errors that mean "in use" (EBUSY, and EPERM on Windows). Any other failure, such as a folder macOS will not
+ * rename because its owner cannot write to it, is final at the first try.
+ */
+async function renameAside(from: string, to: string, files: MoveFiles): Promise<void> {
+  const delays = [25, 50, 100, 200, 400, 800];
+  for (let attempt = 0; ; attempt += 1) {
+    try { return await files.rename(from, to); } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      const inUse = code === "EBUSY" || (code === "EPERM" && process.platform === "win32");
+      const delay = delays[attempt];
+      if (!inUse || delay === undefined) throw error;
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+}
+
 /** One step of the move, with the lock held and the state read fresh. */
 async function moveLocked(legacy: string, target: string, files: MoveFiles): Promise<SettledHome> {
   const parent = dirname(target);
@@ -521,7 +540,7 @@ async function moveLocked(legacy: string, target: string, files: MoveFiles): Pro
     throw mustFix(`The earlier remote access folder ${legacy} is a link or not a folder, so DataConnect will not move it. Make it a real folder, or set ${REACHABILITY_HOME_ENV} to a folder you choose, then start DataConnect again.`);
   }
   const custody = `${legacy}${CUSTODY}${randomBytes(4).toString("hex")}`;
-  try { await files.rename(legacy, custody); } catch (error) {
+  try { await renameAside(legacy, custody, files); } catch (error) {
     throw mustFix(`DataConnect could not set the earlier remote access folder (${legacy}) aside to move it (${(error as NodeJS.ErrnoException).code ?? (error as Error).message}). Nothing was changed. Fix the folder's permissions, or set ${REACHABILITY_HOME_ENV} to a folder you choose, then start DataConnect again.`);
   }
   // Until the copy is published the earlier folder is given back its name, so a failed move leaves it whole where it was.

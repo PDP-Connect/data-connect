@@ -285,11 +285,20 @@ const complete = async (folder: string) => {
     return false;
   }
 };
-/** A whole copy of the identity exists: the earlier folder (at its path, or in custody beside it) or the new home. The new home is last: it is published before the custody folder goes. */
+/**
+ * A whole copy of the identity exists: the earlier folder (at its path, or in custody beside it) or the new home.
+ * The new home is checked last: it is published before the custody folder goes. The folder can change its name
+ * (into custody, back again) between two looks of the sampler, so a miss is looked at again a few times: a copy that
+ * is really gone stays gone, one that only moved is found at the next look.
+ */
 const wholeSomewhere = async (legacy: string, target: string) => {
-  if (await complete(legacy)) return true;
-  for (const folder of await custodyOf(legacy).catch(() => [] as string[])) if (await complete(folder)) return true;
-  return complete(target);
+  for (let look = 0; look < 4; look += 1) {
+    if (await complete(legacy)) return true;
+    for (const folder of await custodyOf(legacy).catch(() => [] as string[])) if (await complete(folder)) return true;
+    if (await complete(target)) return true;
+    await new Promise((resolve) => setTimeout(resolve, 1));
+  }
+  return false;
 };
 
 test("two app starts moving at once end with one identity, and the old folder goes only after a complete publish", async (t) => {
@@ -1617,6 +1626,31 @@ test("a folder that cannot be put into custody is refused clearly, and nothing i
   assert.deepEqual(await custodyOf(where.legacy), []);
   assert.equal(await exists(await remoteHome(dataDir, where)), false);
   assert.equal(await exists(join(dataDir, RECORD)), false);
+});
+
+test("a folder another process has open for a moment is put into custody on the next try; one that stays in use is refused", async (t) => {
+  const { dataDir, ...where } = await scratch(t);
+  const target = await remoteHome(dataDir, where);
+  let busy = 2;
+  const flaky: Partial<MoveFiles> = crossDiskFiles(where, { rename: (async (from: string, to: string) => {
+    if (from === where.legacy && isCustodyPath(where.legacy, to)) {
+      if (busy > 0) { busy -= 1; throw Object.assign(new Error("EBUSY: resource busy"), { code: "EBUSY" }); }
+      return rename(from, to);
+    }
+    if (from === where.legacy) throw exdev;
+    return rename(from, to);
+  }) as MoveFiles["rename"] });
+  assert.deepEqual(await settleWithConflict(dataDir, { ...where, files: flaky }), { home: target });
+  assert.deepEqual(await tree(target), identity);
+  // One that stays in use is refused with nothing changed.
+  const second = await scratch(t);
+  const stuck: Partial<MoveFiles> = crossDiskFiles(second, { rename: (async (from: string, to: string) => {
+    if (from === second.legacy && isCustodyPath(second.legacy, to)) throw Object.assign(new Error("EBUSY: resource busy"), { code: "EBUSY" });
+    if (from === second.legacy) throw exdev;
+    return rename(from, to);
+  }) as MoveFiles["rename"] });
+  await assert.rejects(settleWithConflict(second.dataDir, { ...second, files: stuck }), refused(/set the earlier remote access folder[\s\S]*EBUSY[\s\S]*Nothing was changed/));
+  assert.deepEqual(await tree(second.legacy), identity);
 });
 
 test("a copy that fails after the earlier folder went into custody gives it back its name", async (t) => {
