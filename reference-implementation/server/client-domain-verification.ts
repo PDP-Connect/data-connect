@@ -23,6 +23,8 @@ import type { SystemScope } from "./person-scope.ts";
 
 export const CLIENT_DOMAIN_VERIFICATION_METHOD = "https_document_refetch";
 const MAX_REASON_LENGTH = 200;
+/** The evidence table; a database without it has not been upgraded by the server yet. */
+export const CLIENT_DOMAIN_VERIFICATIONS_TABLE = "client_domain_verifications";
 const ISSUER_HOSTED_PATH = "/oauth/client-metadata/";
 
 export interface ClientDomainVerificationRow {
@@ -155,6 +157,9 @@ export async function verifyClientDomains(options: VerifyClientDomainsOptions): 
   if (options.apply && !options.issuer) {
     throw new Error("An issuer (the server's public URL) is required to record verifications.");
   }
+  if (!Number.isInteger(options.limit) || options.limit < 1) {
+    throw new RangeError("limit must be a whole number of at least 1: a run that tries no client has nowhere to resume from.");
+  }
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const now = options.now ?? (() => new Date());
   // A malformed issuer would make the issuer-hosted check silently never match, and would be recorded as evidence.
@@ -173,14 +178,14 @@ export async function verifyClientDomains(options: VerifyClientDomainsOptions): 
   const pending = inScope.filter((id) => !evidenced(id));
   const startAfter = options.startAfter ?? null;
   const candidates = startAfter === null ? pending : pending.filter((id) => byClientId(id, startAfter) > 0);
-  const batch = candidates.slice(0, Math.max(0, options.limit));
+  const batch = candidates.slice(0, options.limit);
   const remaining = candidates.length - batch.length;
   const known = new Set(clientIds);
   const summary: VerifyClientDomainsSummary = {
     alreadyEvidenced: inScope.length - pending.length,
     failed: 0,
     remaining,
-    resumeAfter: remaining > 0 ? (batch.at(-1) ?? startAfter) : null,
+    resumeAfter: remaining > 0 ? (batch.at(-1) ?? null) : null,
     skipped: 0,
     unmatchedClients: [...(options.only ?? [])].filter((id) => !known.has(id)),
     verified: 0,

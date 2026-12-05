@@ -12,10 +12,11 @@
  *
  * Safety model
  *   - Dry run by default: the fetches run (they are the evidence) and nothing is written. `--apply` writes.
- *     SQLite is always an existing file, opened without schema work or migration (read-only for a dry run, read-write
- *     for `--apply`); a dry run runs Postgres with default_transaction_read_only on, so it cannot write or run DDL.
- *     A database that does not have the evidence table yet is read as "no evidence"; `--apply` refuses it, and has
- *     not changed the database when it does. Give one database: `--sqlite` with PDPP_DATABASE_URL set is refused.
+ *     SQLite is always an existing file, opened without schema work or migration (read-only for a dry run; `--apply`
+ *     checks the evidence table read-only first and only then opens read-write). A dry run runs Postgres in one READ
+ *     ONLY transaction, so it cannot write or run DDL. A database that does not have the evidence table yet is read
+ *     as "no evidence"; `--apply` refuses it without having opened it for writing. Give one database: `--sqlite`
+ *     with PDPP_DATABASE_URL set is refused. Every argument is a known flag with a value; anything else is an error.
  *   - Bounded: `--limit` clients per run (default 25), one at a time in client ID order, `--timeout-ms` per fetch
  *     (default 5000), `--pause-ms` between fetches (default 500). Never runs by itself; nothing at server start calls it.
  *   - Resumable: clients that fail stay pending, so a rerun would pick the same first page. The summary prints
@@ -39,6 +40,7 @@ import pg from "pg";
 import { isMainModule } from "../is-main-module.js";
 import { openSqliteSource } from "../migrate-storage/sqlite-source.ts";
 import {
+  CLIENT_DOMAIN_VERIFICATIONS_TABLE as EVIDENCE_TABLE,
   type ClientDomainVerificationStore,
   DEFAULT_CLIENT_VERIFICATION_TIMEOUT_MS,
   postgresClientDomainVerificationStore,
@@ -60,39 +62,65 @@ export interface VerifyClientDomainsArgs {
   timeoutMs: number;
 }
 
-function numberFlag(argv: string[], flag: string, fallback: number, max: number): number {
-  const index = argv.indexOf(flag);
-  if (index === -1) {
+const VALUE_FLAGS = ["--client", "--issuer", "--limit", "--pause-ms", "--sqlite", "--start-after", "--timeout-ms"] as const;
+type ValueFlag = (typeof VALUE_FLAGS)[number];
+
+/**
+ * Every argument is a known flag or the value of one. A value is required, non-empty and not itself a flag, so a
+ * missing value cannot swallow the next flag or fall through to a different database; an unknown argument (a typo, or
+ * `--sqlite=file`, which would otherwise be ignored and leave the run on whatever PDPP_DATABASE_URL names) is refused.
+ */
+function readFlags(argv: string[]): { apply: boolean; values: Map<ValueFlag, string[]> } {
+  let apply = false;
+  const values = new Map<ValueFlag, string[]>();
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index] as string;
+    if (arg === "--apply") {
+      apply = true;
+      continue;
+    }
+    if (!(VALUE_FLAGS as readonly string[]).includes(arg)) {
+      throw new Error(`Unknown argument ${JSON.stringify(arg)}.`);
+    }
+    const flag = arg as ValueFlag;
+    const value = argv[index + 1];
+    if (value === undefined || value === "" || value.startsWith("--")) {
+      throw new Error(`${flag} needs a value.`);
+    }
+    if (flag !== "--client" && values.has(flag)) {
+      throw new Error(`${flag} was given more than once.`);
+    }
+    values.set(flag, [...(values.get(flag) ?? []), value]);
+    index += 1;
+  }
+  return { apply, values };
+}
+
+function numberFlag(values: Map<ValueFlag, string[]>, flag: ValueFlag, fallback: number, min: number, max: number): number {
+  const given = values.get(flag)?.[0];
+  if (given === undefined) {
     return fallback;
   }
-  const value = Number(argv[index + 1]);
-  if (!Number.isInteger(value) || value < 0 || value > max) {
-    throw new Error(`${flag} must be an integer from 0 to ${max}`);
+  const value = Number(given);
+  if (!Number.isInteger(value) || value < min || value > max) {
+    throw new Error(`${flag} must be an integer from ${min} to ${max}`);
   }
   return value;
 }
-function textFlag(argv: string[], flag: string): string | null {
-  const index = argv.indexOf(flag);
-  return index === -1 ? null : (argv[index + 1] ?? null);
-}
 
 export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env): VerifyClientDomainsArgs {
-  const clients = argv.flatMap((arg, index) => (arg === "--client" && argv[index + 1] ? [argv[index + 1] as string] : []));
+  const { apply, values } = readFlags(argv);
   return {
-    apply: argv.includes("--apply"),
-    clients,
-    issuer: textFlag(argv, "--issuer") ?? env.AS_PUBLIC_URL ?? null,
-    limit: numberFlag(argv, "--limit", 25, 200),
-    pauseMs: numberFlag(argv, "--pause-ms", 500, 60_000),
-    sqlitePath: textFlag(argv, "--sqlite"),
-    startAfter: textFlag(argv, "--start-after"),
-    timeoutMs: numberFlag(argv, "--timeout-ms", DEFAULT_CLIENT_VERIFICATION_TIMEOUT_MS, 15_000),
+    apply,
+    clients: values.get("--client") ?? [],
+    issuer: values.get("--issuer")?.[0] ?? env.AS_PUBLIC_URL ?? null,
+    // At least 1: a run that tries nothing has no client to resume after.
+    limit: numberFlag(values, "--limit", 25, 1, 200),
+    pauseMs: numberFlag(values, "--pause-ms", 500, 0, 60_000),
+    sqlitePath: values.get("--sqlite")?.[0] ?? null,
+    startAfter: values.get("--start-after")?.[0] ?? null,
+    timeoutMs: numberFlag(values, "--timeout-ms", DEFAULT_CLIENT_VERIFICATION_TIMEOUT_MS, 0, 15_000),
   };
-}
-
-/** Postgres session settings for a run: a dry run cannot write or run DDL even by mistake. */
-export function postgresPoolConfig(connectionString: string, apply: boolean): pg.PoolConfig {
-  return apply ? { connectionString, max: 1 } : { connectionString, max: 1, options: "-c default_transaction_read_only=on" };
 }
 
 export interface OpenedStore {
@@ -100,23 +128,49 @@ export interface OpenedStore {
   store: ClientDomainVerificationStore;
 }
 
+type PoolLike = Pick<pg.Pool, "connect" | "end">;
+
 /**
  * Open the database for this run, and only the one it was told to: `--sqlite` together with PDPP_DATABASE_URL is refused
  * before either is opened, so an inherited environment variable cannot redirect a run to another database.
- * SQLite must be an existing file; this command never creates one. A dry run opens it read-only, `--apply` opens it
- * read-write, and neither builds or migrates a schema (the evidence table is checked before the first write, see
- * verifyClientDomains). Postgres is held read-only in a dry run.
+ * SQLite must be an existing file; this command never creates one. A dry run opens it read-only; `--apply` first checks
+ * for the evidence table on a read-only handle and only then opens read-write, so a file that is missing it (or is
+ * in use by a running server) is never opened for writing. Neither builds or migrates a schema.
+ * Postgres: the connection string is used exactly as given (its own options stay in force); a dry run runs every
+ * statement in one READ ONLY transaction that is rolled back, so it cannot write or run DDL whatever the URL says.
  */
-export function openStore(args: VerifyClientDomainsArgs, env: NodeJS.ProcessEnv = process.env): OpenedStore {
+export function openStore(
+  args: VerifyClientDomainsArgs,
+  env: NodeJS.ProcessEnv = process.env,
+  deps: { createPool?: (connectionString: string) => PoolLike } = {}
+): OpenedStore {
   const databaseUrl = env.PDPP_DATABASE_URL ?? null;
   if (databaseUrl && args.sqlitePath) {
     throw new Error("Both PDPP_DATABASE_URL and --sqlite are set. Pass one: unset PDPP_DATABASE_URL to use the SQLite file, or drop --sqlite.");
   }
   if (databaseUrl) {
-    const pool = new Pool(postgresPoolConfig(databaseUrl, args.apply));
+    const pool = (deps.createPool ?? ((connectionString) => new Pool({ connectionString, max: 1 })))(databaseUrl);
+    let client: pg.PoolClient | null = null;
     return {
-      close: () => pool.end(),
-      store: postgresClientDomainVerificationStore((sql, values) => pool.query(sql, values as unknown[])),
+      async close() {
+        try {
+          if (client && !args.apply) {
+            await client.query("ROLLBACK").catch(() => undefined);
+          }
+          client?.release();
+        } finally {
+          await pool.end();
+        }
+      },
+      store: postgresClientDomainVerificationStore(async (sql, values) => {
+        if (!client) {
+          client = await pool.connect();
+          if (!args.apply) {
+            await client.query("BEGIN READ ONLY");
+          }
+        }
+        return client.query(sql, values as unknown[]);
+      }),
     };
   }
   if (!args.sqlitePath) {
@@ -125,7 +179,7 @@ export function openStore(args: VerifyClientDomainsArgs, env: NodeJS.ProcessEnv 
   if (!existsSync(args.sqlitePath)) {
     throw new Error(`No SQLite database at ${args.sqlitePath}; this command never creates one.`);
   }
-  const source = openSqliteSource(args.sqlitePath, { writable: args.apply });
+  const source = openSqliteSource(args.sqlitePath, args.apply ? { writable: true, requireTable: EVIDENCE_TABLE } : {});
   return { close: () => Promise.resolve(source.close()), store: sqliteClientDomainVerificationStore(source.handle as never) };
 }
 

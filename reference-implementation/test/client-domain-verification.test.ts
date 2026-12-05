@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { mock } from "node:test";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
-import { openStore, parseArgs, postgresPoolConfig, type VerifyClientDomainsArgs } from "../scripts/repair/verify-client-domains.ts";
+import { openStore, parseArgs, type VerifyClientDomainsArgs } from "../scripts/repair/verify-client-domains.ts";
 import * as spine from "../lib/spine.ts";
 import { readAppHistory } from "../lib/app-history.ts";
 import {
@@ -17,6 +17,7 @@ import {
 } from "../server/client-domain-verification.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { systemScope } from "../server/person-scope.ts";
+import { closePostgresStorage, initPostgresStorage } from "../server/postgres-storage.ts";
 
 const OWNER = "verify_owner";
 const NOW = "2026-12-04T12:00:00.000Z";
@@ -245,8 +246,6 @@ test("a rerun can move past clients that keep failing: --start-after resumes whe
     // A cursor past the end tries nothing and says nothing remains.
     const past = run({ apply: false, startAfter: "https://zzz.example/c.json" });
     assert.deepEqual(await past.result, { alreadyEvidenced: 1, failed: 0, remaining: 0, resumeAfter: null, skipped: 0, unmatchedClients: [], verified: 0 });
-    // With limit 0 the resume point stays where it was.
-    assert.equal((await run({ apply: false, limit: 0, startAfter: ids.down }).result).resumeAfter, ids.down);
   } finally {
     closeDb();
   }
@@ -323,7 +322,7 @@ test("a dry run against a SQLite file writes nothing: the file is byte-for-byte 
   }
 });
 
-test("the command never creates a SQLite file, and holds a Postgres dry run read-only", () => {
+test("the command never creates a SQLite file", () => {
   const dir = mkdtempSync(join(tmpdir(), "verify-client-domains-"));
   try {
     const missing = join(dir, "nope", "missing.sqlite");
@@ -335,8 +334,6 @@ test("the command never creates a SQLite file, and holds a Postgres dry run read
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-  assert.match(postgresPoolConfig("postgres://x", false).options ?? "", /default_transaction_read_only=on/);
-  assert.equal(postgresPoolConfig("postgres://x", true).options, undefined);
 });
 
 async function runAgainst(opened: ReturnType<typeof openStore>, apply: boolean) {
@@ -387,7 +384,7 @@ test("--apply on an older SQLite file without the evidence table refuses and lea
     getDb().exec("DROP TABLE client_domain_verifications");
     closeDb();
     const before = fileHash(path);
-    await assert.rejects(runAgainst(openStore(fileArgs(path, true), {}), true), /client_domain_verifications does not exist/);
+    await assert.rejects(async () => runAgainst(openStore(fileArgs(path, true), {}), true), /client_domain_verifications does not exist/);
     assert.equal(fileHash(path), before, "no migration ran and the table was not created");
     initDb(path);
     const recreated = getDb().prepare("SELECT 1 FROM sqlite_master WHERE name = 'client_domain_verifications'").all().length;
@@ -413,6 +410,152 @@ test("--apply on a current SQLite file writes only the verification rows and doe
     initDb(path);
     assert.equal(schema(), before);
     assert.deepEqual(recordedRows().map((row) => row.client_id), [ids.second, ids.valid]);
+  } finally {
+    closeDb();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a limit of 0 is refused: it tries nothing, so it has no place to resume from", async () => {
+  assert.throws(() => parseArgs(["--limit", "0"], {}), /--limit/);
+  initDb();
+  try {
+    seedAll();
+    await assert.rejects(run({ apply: false, limit: 0 }).result, /limit/);
+    await assert.rejects(run({ apply: false, limit: 0, startAfter: ids.down }).result, /limit/);
+    // Whatever the limit, a cursor is only ever a client that was actually tried.
+    for (const limit of [1, 2, 3]) {
+      const next = run({ apply: false, limit });
+      const summary = await next.result;
+      assert.equal(summary.resumeAfter, summary.remaining > 0 ? next.log.at(-1)?.client_id : null);
+    }
+  } finally {
+    closeDb();
+  }
+});
+
+test("a missing, empty or flag-looking argument is refused before any database is chosen", () => {
+  for (const argv of [
+    ["--sqlite"],
+    ["--sqlite", "--apply"],
+    ["--sqlite", ""],
+    ["--client"],
+    ["--client", "--apply"],
+    ["--issuer", "--apply"],
+    ["--issuer"],
+    ["--start-after"],
+    ["--start-after", "--limit", "5"],
+    ["--limit", "--apply"],
+    ["--pause-ms"],
+    ["--timeout-ms", "--apply"],
+  ]) {
+    assert.throws(() => parseArgs(argv, {}), /needs a value|must be an integer/, JSON.stringify(argv));
+  }
+  // An unknown argument, a typo, and the --flag=value spelling are not silently ignored.
+  for (const argv of [["--sqlite=/data/db.sqlite"], ["--aply"], ["stray"], ["--apply", "--limit=5"]]) {
+    assert.throws(() => parseArgs(argv, {}), /Unknown argument/, JSON.stringify(argv));
+  }
+  // A single-valued flag given twice is ambiguous.
+  assert.throws(() => parseArgs(["--sqlite", "a.db", "--sqlite", "b.db"], {}), /more than once/);
+  assert.throws(() => parseArgs(["--issuer", "https://a.example", "--issuer", "https://b.example"], {}), /more than once/);
+  // Valid spellings still parse, and --client may repeat.
+  assert.deepEqual(parseArgs(["--sqlite", "a.db", "--apply", "--client", "x", "--client", "y"], {}).clients, ["x", "y"]);
+});
+
+/** A pg pool double that records what is asked of it. */
+function fakePostgres() {
+  const log: string[] = [];
+  const pools: string[] = [];
+  let released = 0;
+  let ended = 0;
+  const client = {
+    query: async (sql: string) => {
+      log.push(sql);
+      return { rows: [], rowCount: 0 };
+    },
+    release: () => {
+      released += 1;
+    },
+  };
+  return {
+    log,
+    pools,
+    get released() {
+      return released;
+    },
+    get ended() {
+      return ended;
+    },
+    createPool: (connectionString: string) => {
+      pools.push(connectionString);
+      return {
+        connect: async () => client,
+        end: async () => {
+          ended += 1;
+        },
+      } as never;
+    },
+  };
+}
+
+test("a Postgres dry run is one read-only transaction on the URL exactly as given; --apply is not", async () => {
+  const url = "postgres://ops@db.example/pdpp?options=-c%20search_path%3Dpdpp%20-c%20statement_timeout%3D5000&sslmode=require";
+  const dry = fakePostgres();
+  const opened = openStore({ ...fileArgs(null as never, false), sqlitePath: null }, { PDPP_DATABASE_URL: url }, { createPool: dry.createPool });
+  await opened.store.readClients(systemScope("test"));
+  await opened.close();
+  assert.deepEqual(dry.pools, [url], "the URL, with its own options, is passed through untouched");
+  assert.equal(dry.log[0], "BEGIN READ ONLY");
+  assert.equal(dry.log.at(-1), "ROLLBACK");
+  assert.equal(dry.released, 1);
+  assert.equal(dry.ended, 1);
+
+  const live = fakePostgres();
+  const applying = openStore({ ...fileArgs(null as never, true), sqlitePath: null }, { PDPP_DATABASE_URL: url }, { createPool: live.createPool });
+  await applying.store.readClients(systemScope("test"));
+  await applying.close();
+  assert.ok(!live.log.some((sql) => /BEGIN|ROLLBACK/.test(sql)));
+  assert.deepEqual(live.pools, [url]);
+});
+
+test("a Postgres dry run's store cannot write", { skip: process.env.PDPP_TEST_POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset" }, async () => {
+  const url = process.env.PDPP_TEST_POSTGRES_URL as string;
+  await initPostgresStorage({ backend: "postgres", databaseUrl: url });
+  await closePostgresStorage();
+  const opened = openStore({ ...fileArgs(null as never, false), sqlitePath: null }, { PDPP_DATABASE_URL: url });
+  try {
+    await opened.store.readClients(systemScope("test"));
+    await assert.rejects(
+      opened.store.record({ client_id: "https://readonly.fixture.test/c.json", issuer: ISSUER, method: "https_document_refetch", verified_at: NOW }),
+      /read-only transaction/
+    );
+  } finally {
+    await opened.close();
+  }
+});
+
+test("--apply opens no read-write handle until the evidence table is known to exist", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "verify-client-domains-"));
+  try {
+    const path = join(dir, "older.sqlite");
+    initDb(path);
+    seedAll();
+    getDb().exec("DROP TABLE client_domain_verifications");
+    closeDb();
+    // The read-write open is the only one that sets a busy timeout, so a call to pragma means a writer was opened.
+    const { SqliteDriver } = await import("../server/sqlite-driver.ts");
+    const pragma = mock.method(SqliteDriver.prototype as unknown as { pragma: (source: string) => unknown }, "pragma");
+    try {
+      assert.throws(() => openStore(fileArgs(path, true), {}), /client_domain_verifications does not exist/);
+      assert.equal(pragma.mock.callCount(), 0, "a table that is not there is found out on a read-only handle");
+    } finally {
+      pragma.mock.restore();
+    }
+    // With the table present, the writer is opened.
+    initDb(path);
+    closeDb();
+    const opened = openStore(fileArgs(path, true), {});
+    await opened.close();
   } finally {
     closeDb();
     rmSync(dir, { recursive: true, force: true });
