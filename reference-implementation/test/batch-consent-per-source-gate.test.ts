@@ -431,14 +431,12 @@ test("batch consent terminal decision is exclusive across approval and denial", 
     assert.equal(review.status, 200);
     const revision = ((await review.json()) as { approval_review_revision: string }).approval_review_revision;
     const pause = createDecisionPause();
-    const denial = denyGrant(code, { beforeCasHook: pause.hook });
+    const denial = denyGrant(code, { scope: scopeFor("owner_local"), beforeCasHook: pause.hook });
     await pause.paused;
     const approval = await approveGrant(code, "owner_local", { approval_review_revision: revision });
     pause.release();
-    await assert.rejects(
-      denial,
-      (error: unknown) => error instanceof Error && "code" in error && error.code === "approval_conflict"
-    );
+    // A person's denial that loses to an approval changes nothing and says so.
+    assert.equal(await denial, false);
     assert.equal(typeof approval.token, "string");
     assert.equal(countConsentEvents(code, "consent.denied"), 0);
     assert.equal(countRows("SELECT COUNT(*) AS n FROM grant_packages"), 1);
@@ -461,7 +459,7 @@ test("batch consent terminal decision is exclusive across approval and denial", 
       method: "POST",
     });
     const revision2 = ((await review2.json()) as { approval_review_revision: string }).approval_review_revision;
-    assert.equal(await denyGrant(code2), true);
+    assert.equal(await denyGrant(code2, { scope: scopeFor("owner_local") }), true);
     await assert.rejects(
       approveGrant(code2, "owner_local", { approval_review_revision: revision2 }),
       (error: unknown) => error instanceof Error && "code" in error && error.code === "approval_conflict"

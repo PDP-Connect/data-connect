@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { scopeFor } from "./helpers/scope-for.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -1362,7 +1363,7 @@ if (POSTGRES_URL) {
         throw new Error("pending consent must have a user code");
       }
       assert.equal(pendingConsent.userCode.length > 0, true);
-      const pendingApprovals = await listPendingApprovals(ownerSubjectId, true);
+      const pendingApprovals = await listPendingApprovals(scopeFor(ownerSubjectId), true);
       assert.ok(
         pendingApprovals.some(
           (approval) =>
@@ -1442,10 +1443,10 @@ if (POSTGRES_URL) {
         baseUrl: "http://localhost:7662",
         interval: 1,
       });
-      const ownerPending = await getOwnerDeviceAuthorizationByUserCode(ownerDevice.user_code);
+      const ownerPending = await getOwnerDeviceAuthorizationByUserCode(ownerDevice.user_code, scopeFor("owner_local"));
       assert.ok(ownerPending, "owner pending authorization must exist");
       assert.equal(ownerPending.client_id, clientId);
-      const ownerApproved = await approveOwnerDeviceAuthorization(ownerDevice.user_code, ownerSubjectId);
+      const ownerApproved = await approveOwnerDeviceAuthorization(ownerDevice.user_code, scopeFor(ownerSubjectId));
       const exchangedOwner = await exchangeOwnerDeviceCode({
         clientId,
         deviceCode: ownerDevice.device_code,
@@ -1471,7 +1472,7 @@ if (POSTGRES_URL) {
         baseUrl: "http://localhost:7662",
         interval: 1,
       });
-      const dynamicOwnerApproved = await approveOwnerDeviceAuthorization(dynamicOwnerDevice.user_code, ownerSubjectId);
+      const dynamicOwnerApproved = await approveOwnerDeviceAuthorization(dynamicOwnerDevice.user_code, scopeFor(ownerSubjectId));
       const ownerClients = await listOwnerIssuedClients(ownerSubjectId);
       assert.ok(
         ownerClients.some(

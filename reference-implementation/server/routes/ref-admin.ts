@@ -107,8 +107,8 @@ export interface MountRefAdminContext {
   readonly getOwnerSubjectId: (req: RouteRequest) => string;
   /** The signed-in owner as a storage scope (server/person-scope.ts). */
   readonly ownerPersonScope: (req: RouteRequest) => PersonScope;
-  readonly getPendingApprovalDetail: (approvalId: string, subjectId: string) => Promise<RefApprovalDetail | null>;
-  readonly getConsentRequestOutcome: (approvalId: string, subjectId: string) => Promise<{ state: string; name: string | null; address: string | null; clientId: string | null; refusedByOwner?: true } | null>;
+  readonly getPendingApprovalDetail: (approvalId: string, scope: PersonScope) => Promise<RefApprovalDetail | null>;
+  readonly getConsentRequestOutcome: (approvalId: string, scope: PersonScope) => Promise<{ state: string; name: string | null; address: string | null; clientId: string | null; refusedByOwner?: true } | null>;
   readonly handleError: (res: unknown, err: unknown) => void;
   readonly listActiveTokensForOwnerClient: (
     clientId: string,
@@ -118,7 +118,7 @@ export interface MountRefAdminContext {
   readonly listOwnerIssuedClients: (subjectId: string) => Promise<readonly RefClientsListClient[]>;
   // Substrate capabilities — injected by host so the adapter never touches
   // the store handles or process.env directly.
-  readonly listPendingApprovals: (subjectId: string) => Promise<readonly RefApproval[]> | readonly RefApproval[];
+  readonly listPendingApprovals: (scope: PersonScope) => Promise<readonly RefApproval[]> | readonly RefApproval[];
   readonly listSchedules: (subjectId: string) => Promise<unknown[]>;
   readonly pdppError: PdppErrorFn;
   readonly requireOwnerSession: MiddlewareHandler;
@@ -328,7 +328,7 @@ export function mountRefApprovals(app: AppLike, ctx: MountRefAdminContext): void
     ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
-        const outcome = await ctx.getConsentRequestOutcome(req.params.approvalId || "", ownDataOwner(req));
+        const outcome = await ctx.getConsentRequestOutcome(req.params.approvalId || "", ctx.ownerPersonScope(req));
         if (!outcome) {
           ctx.pdppError(res, 404, "not_found", "Request not found");
           return;
@@ -347,7 +347,7 @@ export function mountRefApprovals(app: AppLike, ctx: MountRefAdminContext): void
     async (req: RouteRequest, res: RouteResponse) => {
       try {
         const envelope = await executeRefApprovalsList({
-          listPendingApprovals: () => ctx.listPendingApprovals(ownDataOwner(req)),
+          listPendingApprovals: () => ctx.listPendingApprovals(ctx.ownerPersonScope(req)),
         });
         res.json(envelope);
       } catch (err) {
@@ -363,7 +363,7 @@ export function mountRefApprovals(app: AppLike, ctx: MountRefAdminContext): void
     async (req: RouteRequest, res: RouteResponse) => {
       try {
         const detail = await executeRefApprovalDetail({
-          getPendingApprovalDetail: () => ctx.getPendingApprovalDetail(req.params.approvalId || "", ownDataOwner(req)),
+          getPendingApprovalDetail: () => ctx.getPendingApprovalDetail(req.params.approvalId || "", ctx.ownerPersonScope(req)),
         });
         if (!detail) {
           ctx.pdppError(res, 404, "not_found", "Pending approval not found");

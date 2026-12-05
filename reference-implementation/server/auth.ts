@@ -4125,9 +4125,10 @@ export async function getPendingConsentRowByApprovalId(approvalId: unknown): Pro
  */
 export async function getPersonalPendingConsent(
   selector: { deviceCode: string } | { approvalId: string },
-  subjectId: string,
+  scope: PersonScope,
   { allowUnbound }: { allowUnbound: boolean | "single-person" }
 ): Promise<PendingConsentRow | null> {
+  const subjectId = requirePersonScope(scope).personId;
   const postgres = isPostgresStorageBackend();
   const key = postgres ? "$1" : ":selector";
   const column = "deviceCode" in selector ? "device_code" : "approval_id";
@@ -4187,12 +4188,73 @@ export async function getPersonalPendingConsent(
   }) ?? null;
 }
 
+/** The columns of one pending-consent row that decide whether the request names a person. */
+export type PendingConsentNaming = Pick<
+  PendingConsentRow,
+  "approval_review_digest" | "approval_review_json" | "approval_review_revision" | "params_json" | "subject_id"
+>;
+
+/**
+ * A pending request names a person once it has a saved review, an approver, a stream choice on a specific
+ * connection, or a parent package (an add-source batch linked to an active package names that package's owner). The
+ * request URI alone is the key to a request that names nobody. For one that names a person, only that person may
+ * hold it: a caller with no proven person gets no answer from it.
+ *
+ * Decided from one row, so a caller that also needs the row's state reads it once and asks this of the same row.
+ */
+export function pendingRowNamesPerson(row: PendingConsentNaming): boolean {
+  if (row.subject_id || hasPersistedApprovalReview(row as PendingConsentRow)) {
+    return true;
+  }
+  let params: unknown;
+  try {
+    params = JSON.parse(row.params_json);
+  } catch {
+    // A damaged request has no readable choices; the person check at approval still runs.
+    return false;
+  }
+  if (isRecord(params) && typeof params.parent_package_id === "string" && params.parent_package_id.length > 0) {
+    return true;
+  }
+  const entries = isRecord(params) && Array.isArray(params.entries) ? params.entries : [params];
+  return entries.some((entry) => {
+    const streams = isRecord(entry) && isRecord(entry.selection) ? entry.selection.streams : null;
+    return (
+      Array.isArray(streams) &&
+      streams.some((stream) => isRecord(stream) && Array.isArray(stream.instance_ids) && stream.instance_ids.length > 0)
+    );
+  });
+}
+
+export async function pendingConsentNamesPerson(deviceCode: string): Promise<boolean> {
+  const row = await getPendingConsentRow(deviceCode);
+  return row ? pendingRowNamesPerson(row) : false;
+}
+
+/**
+ * What agent-connect registration may learn about a pending request, from ONE read of its row: the request must
+ * still be pending, unexpired and name nobody. The caller then asks again, under the row lock, at the moment it
+ * stores the registration (`createAgentConnectAttemptStore`), because the owner can approve in between.
+ */
+export async function readPendingConsentForRegistration(deviceCode: string): Promise<{ clientId: string | null } | null> {
+  const row = await getPendingConsentRow(deviceCode);
+  if (!row || row.status !== "pending" || isExpired(row) || pendingRowNamesPerson(row)) {
+    return null;
+  }
+  const request = readPendingConsentRequest(row.params_json);
+  if (!request) {
+    return null; // a damaged request is answered as unknown
+  }
+  const client = isRecord(request.client) ? request.client : null;
+  return { clientId: client && typeof client.client_id === "string" ? client.client_id : null };
+}
+
 export async function canReadPendingConsent(
   deviceCode: string,
-  subjectId: string,
+  scope: PersonScope,
   options: { allowUnbound: boolean | "single-person" }
 ): Promise<boolean> {
-  return Boolean(await getPersonalPendingConsent({ deviceCode }, subjectId, options));
+  return Boolean(await getPersonalPendingConsent({ deviceCode }, scope, options));
 }
 
 function buildConsentApprovedEventInput({
@@ -7667,7 +7729,7 @@ interface PendingConsentDisplayOptions extends Record<string, unknown> {
   confirmedApproveAll?: boolean;
   finalizeReview?: boolean;
   nativeManifest?: DbRow | null;
-  personalScope?: { subjectId: string; allowUnbound: boolean | "single-person" };
+  personalScope?: { scope: PersonScope; allowUnbound: boolean | "single-person" };
   sourceNarrowing?: Record<string, unknown>;
   subjectId?: string | null;
 }
@@ -8593,15 +8655,15 @@ export async function getPendingConsent(
   deviceCode: string,
   opts: PendingConsentDisplayOptions = {}
 ): Promise<Record<string, unknown> | null> {
-  const scope = opts.personalScope;
-  const row = scope
-    ? await getPersonalPendingConsent({ deviceCode }, scope.subjectId, scope)
+  const personal = opts.personalScope;
+  const row = personal
+    ? await getPersonalPendingConsent({ deviceCode }, personal.scope, personal)
     : await getPendingConsentRow(deviceCode);
   if (row?.status !== "pending") {
     return null;
   }
   if (isExpired(row)) {
-    if (!scope) {
+    if (!personal) {
       await markPendingConsentExpired(deviceCode);
     }
     return null;
@@ -12740,19 +12802,15 @@ export async function denyGrant(
   opts: {
     beforeCasHook?: () => void | Promise<void>;
     faultHook?: AuthorizationDecisionFaultHook;
-    subjectId?: string;
-  } = {}
+    scope: PersonScope;
+  }
 ): Promise<boolean> {
-  const pending = opts.subjectId
-    ? await getPersonalPendingConsent({ deviceCode }, opts.subjectId, { allowUnbound: true })
-    : await getPendingConsentRow(deviceCode);
+  const subjectId = requirePersonScope(opts.scope).personId;
+  const pending = await getPersonalPendingConsent({ deviceCode }, opts.scope, { allowUnbound: true });
   if (pending?.status !== "pending") {
     return false;
   }
   if (isExpired(pending)) {
-    if (!opts.subjectId) {
-      await markPendingConsentExpired(deviceCode);
-    }
     return false;
   }
   // Denying needs nothing from the request body. A damaged request is denied with what is known:
@@ -12766,7 +12824,7 @@ export async function denyGrant(
     ? { clientId: described.clientId, data: { ...described.data, user_code: pending.user_code } }
     : { clientId: "unknown", data: {} };
   const deniedEvent: AuthSpineEventInput = {
-    actor_id: opts.subjectId ?? pending.subject_id ?? "owner_local",
+    actor_id: subjectId,
     actor_type: "subject",
     client_id: deniedContext.clientId,
     data: deniedContext.data,
@@ -12776,7 +12834,8 @@ export async function denyGrant(
     request_id: traceContext.request_id,
     scenario_id: traceContext.scenario_id,
     status: "denied",
-    ...(opts.subjectId ? { subject_id: opts.subjectId, subject_type: "subject" } : {}),
+    subject_id: subjectId,
+    subject_type: "subject",
     trace_id: traceContext.trace_id,
   };
   await opts.beforeCasHook?.();
@@ -12784,7 +12843,7 @@ export async function denyGrant(
     deniedAt: nowIso(),
     deviceCode,
     event: deniedEvent,
-    ...(opts.subjectId ? { expectedOwnerState: { ...pending, subjectId: opts.subjectId } } : {}),
+    expectedOwnerState: { ...pending, subjectId },
     ...(opts.faultHook ? { faultHook: opts.faultHook } : {}),
   });
   return result.changes === 1;
@@ -12901,8 +12960,9 @@ export async function initiateOwnerDeviceAuthorization(
  */
 export async function getPersonalOwnerDeviceAuthorization(
   selector: { userCode: string } | { approvalId: string },
-  subjectId: string
+  scope: PersonScope
 ): Promise<OwnerDeviceAuthRow | null> {
+  const subjectId = requirePersonScope(scope).personId;
   const byCode = "userCode" in selector;
   const column = byCode ? "user_code" : "approval_id";
   const value = byCode ? selector.userCode : selector.approvalId;
@@ -12919,12 +12979,13 @@ export async function getPersonalOwnerDeviceAuthorization(
 }
 
 export async function getOwnerDeviceAuthorizationByUserCode(
-  userCode: unknown
+  userCode: unknown,
+  scope: PersonScope
 ): Promise<Record<string, unknown> | null> {
-  if (!userCode) {
+  if (!userCode || typeof userCode !== "string") {
     return null;
   }
-  const row = await getOwnerDeviceAuthRowByUserCode(userCode);
+  const row = await getPersonalOwnerDeviceAuthorization({ userCode }, scope);
   if (!row) {
     return null;
   }
@@ -12967,9 +13028,10 @@ interface OwnerDeviceApprovalOptions {
  */
 export async function approveOwnerDeviceAuthorization(
   userCode: unknown,
-  subjectId = "owner_local",
+  scope: PersonScope,
   opts: OwnerDeviceApprovalOptions = {}
 ): Promise<Record<string, unknown>> {
+  const subjectId = requirePersonScope(scope).personId;
   const pending = await getOwnerDeviceAuthRowByUserCode(userCode);
   if (pending?.subject_id && pending.subject_id !== subjectId) {
     throw Object.assign(new Error("Unknown user code"), { code: "not_found" });
@@ -12979,7 +13041,7 @@ export async function approveOwnerDeviceAuthorization(
     err.code = "not_found";
     throw err;
   }
-  return await approveOwnerDevicePending(pending, subjectId, opts, false);
+  return await approveOwnerDevicePending(pending, scope, opts, false);
 }
 
 /**
@@ -12990,7 +13052,7 @@ export async function approveOwnerDeviceAuthorization(
  */
 export async function issueFirstPartyOwnerBearer(
   clientId: unknown,
-  subjectId = "owner_local",
+  scope: PersonScope,
   opts: OwnerDeviceApprovalOptions = {}
 ): Promise<Record<string, unknown>> {
   if (clientId !== CONSOLE_OWNER_CLIENT_ID) {
@@ -13016,15 +13078,16 @@ export async function issueFirstPartyOwnerBearer(
     trace_id: traceContext.trace_id,
     user_code: randomBytes(3).toString("hex").toUpperCase(),
   };
-  return await approveOwnerDevicePending(pending, subjectId, opts, true);
+  return await approveOwnerDevicePending(pending, scope, opts, true);
 }
 
 async function approveOwnerDevicePending(
   pending: OwnerDeviceAuthRow,
-  subjectId: string,
+  scope: PersonScope,
   opts: OwnerDeviceApprovalOptions,
   insertPending: boolean
 ): Promise<Record<string, unknown>> {
+  const subjectId = requirePersonScope(scope).personId;
   const traceContext = ownerDeviceTraceContext(pending);
   const token = generateToken();
   const now = Date.now();
@@ -13092,9 +13155,10 @@ async function approveOwnerDevicePending(
 
 export async function denyOwnerDeviceAuthorization(
   userCode: unknown,
-  subjectId = "owner_local",
+  scope: PersonScope,
   opts: { beforeCasHook?: () => void | Promise<void>; faultHook?: AuthorizationDecisionFaultHook } = {}
 ): Promise<void> {
+  const subjectId = requirePersonScope(scope).personId;
   const pending = await getOwnerDeviceAuthRowByUserCode(userCode);
   if (pending?.subject_id && pending.subject_id !== subjectId) {
     throw Object.assign(new Error("Unknown user code"), { code: "not_found" });

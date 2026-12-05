@@ -9,7 +9,7 @@
  * caller-supplied `approval_id` to a pending `user_code`, presence
  * validation, the call into the owner-device-auth store, and HTTP error
  * mapping. The host adapter owns Express plumbing, owner-session + CSRF
- * enforcement, subject-id resolution, and HTML rendering of the result
+ * enforcement, person resolution, and HTML rendering of the result
  * page.
  *
  * Boundary rules (see openspec/changes/complete-reference-operation-refactor):
@@ -20,14 +20,18 @@
 
 export type AsDeviceDecisionAction = "approve" | "deny";
 
-export interface AsDeviceDecisionInput {
+/**
+ * `TPerson` is the person the caller proved. This module never reads it: it
+ * hands it back to `approve` and `deny`, which sit where the store lives.
+ */
+export interface AsDeviceDecisionInput<TPerson = string> {
   readonly action: AsDeviceDecisionAction;
   readonly authorizationFence?: {
     readonly credentialRevision?: string | null;
     readonly sessionIdHash?: string;
   };
   readonly approvalId: string | null | undefined;
-  readonly subjectId: string;
+  readonly person: TPerson;
   readonly userCode: string | null | undefined;
 }
 
@@ -37,13 +41,13 @@ export interface AsDeviceDecisionPendingRow {
   readonly [extra: string]: unknown;
 }
 
-export interface AsDeviceDecisionDependencies {
+export interface AsDeviceDecisionDependencies<TPerson = string> {
   approve: (
     userCode: string,
-    subjectId: string,
+    person: TPerson,
     authorizationFence?: AsDeviceDecisionInput["authorizationFence"]
   ) => Promise<unknown> | unknown;
-  deny: (userCode: string, subjectId: string) => Promise<unknown> | unknown;
+  deny: (userCode: string, person: TPerson) => Promise<unknown> | unknown;
   getByApprovalId: (
     approvalId: string
   ) => Promise<AsDeviceDecisionPendingRow | null> | AsDeviceDecisionPendingRow | null;
@@ -65,9 +69,9 @@ export interface AsDeviceDecisionFailureOutcome {
 
 export type AsDeviceDecisionOutcome = AsDeviceDecisionSuccessOutcome | AsDeviceDecisionFailureOutcome;
 
-export async function executeAsDeviceDecision(
-  input: AsDeviceDecisionInput,
-  deps: AsDeviceDecisionDependencies
+export async function executeAsDeviceDecision<TPerson = string>(
+  input: AsDeviceDecisionInput<TPerson>,
+  deps: AsDeviceDecisionDependencies<TPerson>
 ): Promise<AsDeviceDecisionOutcome> {
   let userCode = input.userCode || null;
   if (!userCode && input.approvalId) {
@@ -97,9 +101,9 @@ export async function executeAsDeviceDecision(
 
   try {
     if (input.action === "approve") {
-      await deps.approve(userCode, input.subjectId, input.authorizationFence);
+      await deps.approve(userCode, input.person, input.authorizationFence);
     } else {
-      await deps.deny(userCode, input.subjectId);
+      await deps.deny(userCode, input.person);
     }
     return { outcome: "success", userCode };
   } catch (err) {

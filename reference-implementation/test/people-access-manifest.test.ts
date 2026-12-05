@@ -62,9 +62,9 @@ const RED_BUDGET = { conflict: 0, known_red: 0, needs_decision: 0 };
  */
 const SETTLED_BUDGET = {
 	cannot_drive: 146,
-	green_guard: 175,
+	green_guard: 174,
 	not_applicable: 98,
-	refused: 180,
+	refused: 181,
 };
 
 /** How many entries each class holds. A route cannot change class without a reviewer changing this. */

@@ -1316,8 +1316,9 @@
 		"AS POST /agent-connect": {
 			"class": "person",
 			"evidence": "replayed",
-			"result": "green_guard",
-			"reason": "Replayed: B answered 201 with none of A's things.",
+			"result": "refused",
+			"status": 400,
+			"reason": "Keyed by the request URI the caller holds, with no signed-in person. A request that names a person is refused with the answer for a URI that names nothing; test/people-agent-connect-bound.test.ts shows an open request still registers.",
 			"readAuthority": "pending:S2"
 		},
 		"AS POST /agent-connect/:attemptId/token": {
