@@ -5,8 +5,8 @@ import type { PersonClock } from "../history/day-cut.ts";
 import type { ListRowData } from "../components/row.tsx";
 import { StateMark } from "../components/state-mark.tsx";
 import { newestFirst } from "../lib/newest-read.ts";
-import { type AppAccess, formatAppLastRead } from "./app-access.ts";
-import { APP_UNCONFIRMED, appAccessEndingSoon, appOriginLine } from "./app-access-words.ts";
+import { type AppAccess, appActiveConnections, formatAppLastRead } from "./app-access.ts";
+import { APP_UNCONFIRMED, appAccessEndingSoon, appConnectionsLine, appNameSharedLine, appOriginLine } from "./app-access-words.ts";
 import { appSourceCount } from "./unused-apps.ts";
 
 /** Apps that read most recently first; ties and never-read apps by name, with numbers in order (4 before 39). */
@@ -32,10 +32,19 @@ export function appLastReadPhrase(app: Pick<AppAccess, "lastRead">, now: number)
 }
 
 /** The second line of an app's row, wherever apps are listed: an app nobody confirmed says so before its details. */
-export function appSecondLine(app: Pick<AppAccess, "state" | "verified">, detail: string): ReactNode {
-  return app.state === "reading" && !app.verified
-    ? <span><StateMark tone="attention">{APP_UNCONFIRMED}</StateMark>{` ${detail}`}</span>
-    : detail;
+export function appSecondLine(
+  app: Pick<AppAccess, "connections" | "name" | "sharesName" | "state" | "verified">,
+  detail: string
+): ReactNode {
+  if (app.state !== "reading" || app.verified) return detail;
+  const joined = appActiveConnections(app).length;
+  return (
+    <span>
+      <StateMark tone="attention">{joined > 1 ? appConnectionsLine(joined) : APP_UNCONFIRMED}</StateMark>
+      {detail ? `${joined > 1 ? " · " : " "}${detail}` : ""}
+      {app.sharesName ? <> <StateMark tone="attention">{appNameSharedLine(app.name)}</StateMark></> : null}
+    </span>
+  );
 }
 
 /** Every row of the list says when the app last read (or that it never did) and what it can read, and ends in a chevron. */

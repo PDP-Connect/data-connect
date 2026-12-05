@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import test, { mock } from "node:test";
+import { JSDOM } from "jsdom";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { AppAccess as Registration } from "../../lib/ref-client.ts";
 import { groupGrantAccessByApp } from "../../apps/app-access.ts";
+import { AppAccessList } from "../../apps/app-access-list.tsx";
 Object.assign(globalThis, { React });
 mock.module("server-only", { namedExports: {} });
 mock.module("next/headers", { namedExports: { cookies: async () => ({ get: () => undefined }) } });
@@ -38,25 +40,69 @@ const render = async (registrations: Registration[]) => {
   return renderToStaticMarkup(React.createElement(SourceAppsList, { apps: groupGrantAccessByApp(registrations), connectionId: "mail" }));
 };
 const rows = (html: string) => html.match(/href="\/apps\//g)?.length ?? 0;
+const claude = (path: string, name: string, patch: Partial<Registration> = {}) =>
+  registration(`https://claude.ai/oauth/${path}`, { client_name: name, domain_control_verified: true, ...patch });
+const unconfirmedClaude = (count: number, patch: Partial<Registration> = {}) =>
+  Array.from({ length: count }, (_, index) => registration(`cli_${index}`, patch));
 
 test("two grants from one app are one row on a data source's page", async () => {
-  const twoGrants = registration("https://claude.ai/client.json", {
-    domain_control_verified: true,
+  const twoGrants = claude("claude-code-client-metadata", "Claude Code", {
     sources: [grant("g1", "2026-11-01T00:00:00Z"), grant("g2", "2026-11-09T00:00:00Z")],
   });
   assert.equal(rows(await render([twoGrants])), 1);
 });
 
-test("two registrations of one verified app are one row, as on the Apps page", async () => {
-  const html = await render([
-    registration("https://claude.ai/a.json", { domain_control_verified: true }),
-    registration("https://claude.ai/b.json", { domain_control_verified: true }),
-  ]);
-  assert.equal(rows(html), 1);
+test("two verified documents at one address are two rows, each saying it is connected through that address", async () => {
+  const html = await render([claude("claude-code-client-metadata", "Claude Code"), claude("mcp-oauth-client-metadata", "Claude")]);
+  assert.equal(rows(html), 2);
+  assert.equal(html.match(/Connected through claude\.ai/g)?.length, 2);
+  assert.match(html, />Claude Code</);
+  assert.match(html, />Claude</);
+  assert.doesNotMatch(html, /Another app also calls itself/);
 });
 
-test("two registrations nobody has confirmed stay two rows, and each says it is unconfirmed, as on the Apps page", async () => {
-  const html = await render([registration("cli_one"), registration("cli_two")]);
-  assert.equal(rows(html), 2);
-  assert.equal(html.match(/couldn’t confirm who runs this app/g)?.length, 2);
+test("fourteen registrations of one app nobody confirmed are one row with their count, and say the origin is not confirmed", async () => {
+  const html = await render(unconfirmedClaude(14));
+  assert.equal(rows(html), 1);
+  assert.match(html, /14 connections · origin not confirmed/);
+});
+
+test("a same-name registration returning elsewhere gets its own row and the warning; a verified one is unchanged", async () => {
+  const html = await render([
+    ...unconfirmedClaude(3),
+    registration("cli_other", { return_host: "lookalike.example" }),
+    claude("mcp-oauth-client-metadata", "Claude"),
+  ]);
+  assert.equal(rows(html), 3);
+  assert.match(html, /3 connections · origin not confirmed/);
+  // The two unconfirmed rows each say another app gives itself the name; the verified row does not.
+  assert.equal(html.match(/Another app also calls itself Claude\./g)?.length, 2);
+  assert.equal(html.match(/Connected through claude\.ai/g)?.length, 1);
+});
+
+test("the data source page and the Apps page list the same rows from the same inventory", async () => {
+  const inventory = [
+    claude("claude-code-client-metadata", "Claude Code"),
+    claude("mcp-oauth-client-metadata", "Claude"),
+    ...unconfirmedClaude(14),
+    registration("cli_other", { return_host: "lookalike.example" }),
+  ];
+  const apps = groupGrantAccessByApp(inventory).filter((app) => app.state === "reading");
+  const { SourceAppsList } = await import("./source-apps.tsx");
+  const source = new JSDOM(renderToStaticMarkup(React.createElement(SourceAppsList, { apps, connectionId: "mail" }))).window.document;
+  const list = new JSDOM(renderToStaticMarkup(React.createElement(AppAccessList, { apps, now: Date.parse("2026-12-05T00:00:00Z") }))).window.document;
+  const read = (document: Document) => [...document.querySelectorAll('a[href^="/apps/"]')].map((link) => link.textContent);
+  assert.equal(read(source).length, 4);
+  assert.equal(read(list).length, 4);
+  // Each line below is decided by the shared row rules: a page may add its own detail after them but not change them.
+  for (const [phrase, count] of [
+    [/Connected through claude\.ai/g, 2],
+    [/14 connections · origin not confirmed/g, 1],
+    [/DataConnect couldn’t confirm who runs this app\./g, 1],
+    [/Another app also calls itself Claude\./g, 2],
+  ] as const) {
+    for (const document of [source, list]) assert.equal(document.body.textContent?.match(phrase)?.length, count, String(phrase));
+  }
+  const names = (rowLinks: (string | null)[]) => rowLinks.map((text) => ["Claude Code", "Claude"].find((name) => text?.startsWith(name) && !(name === "Claude" && text.startsWith("Claude Code")))).sort();
+  assert.deepEqual(names(read(source)), names(read(list)));
 });

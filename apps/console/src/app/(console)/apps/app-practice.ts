@@ -89,7 +89,7 @@ export function buildAppPractice(demo: string) {
     const ended = demo === "expired" || demo === "app-ended";
     const many = demo === "app-twelve" ? 12 : demo === "thirty" ? 2 : 1;
     const suffix = index === 0 ? "" : `-${index}`;
-    const verified = !["app-unverified", "same-name", "no-address"].includes(demo);
+    const verified = !["app-unverified", "same-name", "no-address", "thirty"].includes(demo);
     const returnHost =
       demo === "no-address"
         ? null

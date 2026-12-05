@@ -50,6 +50,24 @@ export interface AppAccess {
   /** The host of the https identity DataConnect fetched and checked for this app, or null when nothing was verified. */
   verifiedHost: string | null;
   verified: boolean;
+  /** Each registration behind this row, so a row that joins several can show and remove them one by one. */
+  connections?: AppConnection[];
+  /** An app nobody confirmed whose name another row also gives itself. */
+  sharesName?: boolean;
+}
+
+/** One registration of an app: a single client id with the access it holds. */
+export interface AppConnection {
+  clientId: string;
+  inForce: boolean;
+  lastRead: string | null;
+  since: string | null;
+  sources: string[];
+}
+
+/** The connections of this row that can read now; a row that joins several says how many. */
+export function appActiveConnections(app: Pick<AppAccess, "connections">): AppConnection[] {
+  return (app.connections ?? []).filter((connection) => connection.inForce);
 }
 
 /**
@@ -181,6 +199,24 @@ export function pendingApprovalAppName(clientName: string | null | undefined, fa
   return approvalAppName(clientName, fallback);
 }
 
+/**
+ * The key of the row a registration belongs to. One function decides it for every list of apps.
+ * - Verified: the identity document, its https client id. Two documents at one address are two apps.
+ * - Unverified with a name and a return host elsewhere: the name together with that host, so a number of
+ *   registrations of one app are one row. The same name with another host is a different row, never merged.
+ * - Anything else, including no return host or a return to this computer: the registration's own client id.
+ */
+function appRowKey(
+  registration: Pick<import("../lib/ref-client.ts").AppAccess, "client_id" | "returns_to_this_computer" | "return_host">,
+  verified: boolean,
+  name: string
+): string {
+  if (!verified && name && !registration.returns_to_this_computer && registration.return_host) {
+    return JSON.stringify(["unverified", name, registration.return_host]);
+  }
+  return JSON.stringify(["registration", registration.client_id]);
+}
+
 /** Complete registrations only: access comes from permissions, never event outcomes. */
 export function groupGrantAccessByApp(
   registrations: readonly import("../lib/ref-client.ts").AppAccess[],
@@ -194,7 +230,7 @@ export function groupGrantAccessByApp(
 ): AppAccess[] {
   const sourceNames = inventory ?? new Map<string, string>();
   const groups = new Map<string, AppAccess>();
-  const givenNames = new Map<string, Map<string, number>>();
+  const named = new Set<string>();
   const sourceLabel = (row: AppAccess["sourceAccess"][number]): string => {
     const service = appSourceName(row.source, row.connector_display_name) ?? "Data source";
     return row.all_accounts
@@ -211,15 +247,9 @@ export function groupGrantAccessByApp(
     const place = registration.returns_to_this_computer
       ? "this computer"
       : registration.return_host || "no address given";
-    // One row per verified origin. A registration with no verified origin never joins one, whatever name it gives
-    // itself: its key lives in a different space, so trust is a property of how the group is built.
     const origin = ownerKey ? null : verifiedAppOrigin(registration);
     const verifiedHost = origin ? new URL(origin).host : null;
-    // Unverified registrations are keyed by their own client id: a name and a return place are only what the
-    // registration says about itself, so two unrelated registrations that give the same ones stay two apps.
-    const key = origin
-      ? JSON.stringify(["origin", origin])
-      : JSON.stringify(["registration", registration.client_id]);
+    const key = appRowKey(registration, origin !== null, name);
     let app = groups.get(key);
     if (!app) {
       app = {
@@ -241,18 +271,24 @@ export function groupGrantAccessByApp(
         status: "Removed",
       };
       groups.set(key, app);
+      if (name) named.add(key);
     }
     app.clientIds.push(registration.client_id);
-    if (origin) {
-      // The registrations of one verified address may name the app differently: the name most of them gave stands for all.
-      const given = registration.client_name_source === "client_id" ? "" : pendingApprovalAppName(name, "");
-      if (given) {
-        const counts = givenNames.get(key) ?? new Map<string, number>();
-        counts.set(given, (counts.get(given) ?? 0) + 1);
-        givenNames.set(key, counts);
-        app.name = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([each]) => each)[0] ?? app.name;
-      }
-    }
+    const rowSurvives = (row: AppAccess["sourceAccess"][number]): boolean => {
+      if (!inventory) return true;
+      const ids = row.all_accounts ? row.connection_ids ?? [] : row.source.connection_id ? [row.source.connection_id] : [];
+      return ids.length === 0 ? !row.all_accounts && row.in_force : ids.some((id) => sourceNames.has(id));
+    };
+    const live = registration.sources.filter((row) =>
+      row.in_force && (!row.expires_at || Date.parse(row.expires_at) > now) && rowSurvives(row as AppAccess["sourceAccess"][number]));
+    const issued = registration.sources.map((row) => row.first_issued_at).sort()[0] ?? null;
+    (app.connections ??= []).push({
+      clientId: registration.client_id,
+      inForce: live.length > 0,
+      lastRead: newestRead(registration.sources.map((row) => row.last_read_at), (value) => value, now)?.at ?? null,
+      since: issued,
+      sources: [...new Set(live.map((row) => sourceLabel(row as AppAccess["sourceAccess"][number])))],
+    });
     for (const row of registration.sources) {
       const inForce = row.in_force && (!row.expires_at || Date.parse(row.expires_at) > now);
       const source = canonicalAppAccessSource(row.source);
@@ -383,8 +419,10 @@ export function groupGrantAccessByApp(
       stopped?.stopped_reason ||
       (app.sourceAccess.some((row) => row.expires_at && Date.parse(row.expires_at) <= now) ? "expired" : "removed");
   }
-  for (const app of groups.values()) {
+  for (const [key, app] of groups) {
     app.showPlace = [...groups.values()].some((other) => other !== app && other.name === app.name);
+    // Only an app nobody confirmed can pass for another by a name it gave; a verified one is told apart by its address.
+    app.sharesName = !app.verified && app.showPlace && named.has(key);
   }
   const waiting = pending.map((request): AppAccess => {
     const known = [...groups.values()].find((app) => app.clientIds.includes(request.client_id || ""));

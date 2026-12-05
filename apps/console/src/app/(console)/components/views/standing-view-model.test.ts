@@ -1252,7 +1252,7 @@ test("Home uses the same later client-attributed read as Apps even without a gra
   assert.equal(home.lastRead,formatAppLastRead(app.lastRead,NOW.getTime()));
   assert.equal(home.reads,appReadsPhrase(app));
 });
-test("Home counts apps the way Apps does: client ids on one verified origin are one app, and a lookalike stays apart", async () => {
+test("Home counts apps the way Apps does: each verified document is an app, and a lookalike stays apart", async () => {
   const { groupGrantAccessByApp } = await import("../../apps/app-access.ts");
   const inputs = base({ grants: [grant("a", "Atlas")] });
   const [template] = appsReadsOf(inputs).appRegistrations!;
@@ -1268,7 +1268,7 @@ test("Home counts apps the way Apps does: client ids on one verified origin are 
   ];
   const home = buildHomeViewModel(withApps(inputs, { appRegistrations }));
   const apps = groupGrantAccessByApp(appRegistrations, NOW.getTime()).filter((app) => app.state === "reading");
-  assert.equal(apps.length, 2);
+  assert.equal(apps.length, 4);
   assert.equal(home.apps.length, apps.length);
 });
 test("Home never names apps from opaque or URL identifiers and stopped access is not readable", () => {

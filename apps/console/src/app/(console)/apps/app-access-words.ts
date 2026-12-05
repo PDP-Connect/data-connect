@@ -43,6 +43,16 @@ export function appOriginLine(app: Pick<AppAccess, "verifiedHost">): string {
 /** Said only on a row or page whose app has nothing verifiable, never over a list. */
 export const APP_UNCONFIRMED = "DataConnect couldn’t confirm who runs this app.";
 
+/** A row that joins several registrations of one app nobody confirmed says how many, then that its origin is unknown. */
+export function appConnectionsLine(count: number): string {
+  return `${count.toLocaleString("en-US")} connections · origin not confirmed`;
+}
+
+/** Said under an app nobody confirmed when another row gives itself the same name. */
+export function appNameSharedLine(name: string): string {
+  return `Another app also calls itself ${name}.`;
+}
+
 /** A waiting request as it describes itself: its name, and the address this server verified or "not verified". */
 export function waitingRequestLine(app: Pick<AppAccess, "name" | "place" | "verified">): string {
   if (app.verified) {
