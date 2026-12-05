@@ -14,7 +14,7 @@
 //
 // This file imports only Node built-ins, so a test can run it alone on any runner.
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { cp, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
+import { cp, link, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
@@ -212,13 +212,6 @@ async function readRecord(dataDir: string): Promise<Recorded | null> {
   if (found === "unreadable") throw mustFix(`DataConnect cannot read the file that says where remote access keeps its files (${recordPath(dataDir)}). Restore it, or delete it and start DataConnect again: it then looks in the usual places.`);
   if (found === "corrupt") throw mustFix(`The file that says where remote access keeps its files (${recordPath(dataDir)}) is not readable. Restore it, or delete it and start DataConnect again: it then looks in the usual places.`);
   return found;
-}
-
-/** Write a small file next to its final name, then rename it into place. */
-async function writeSmall(path: string, text: string): Promise<void> {
-  const staged = `${path}.tmp-${process.pid}-${randomBytes(4).toString("hex")}`;
-  await writeFile(staged, text, { mode: 0o600 });
-  await rename(staged, path);
 }
 
 /** Why a folder must never be a remote access home, a place a reset would remove recursively: null when it may be. */
@@ -884,25 +877,53 @@ export async function settleDesktopGozarHome(dataDirGiven: string, where: HomeWh
   // (the caller refuses it with this message) until it can be.
   const reckless = await recklessHome(target, dataDir, where);
   if (reckless !== null) throw mustFix(`DataConnect would keep remote access files at ${target}, which ${reckless}. Set ${REACHABILITY_HOME_ENV} to a folder you choose, then start DataConnect again.`);
+  type Saving = { won: true } | { won: false; winner: Recorded; ownFiles: boolean };
+  let saved: Saving;
   try {
-    // Under the move lock, and idempotent: two starts at once must end with one record and one mark.
-    await withMoveLock(target, async () => {
-      const now = await loadRecord(dataDir);
-      if (now !== null) {
-        if (typeof now === "object" && now.home === target) return; // another start recorded this home first
-        throw mustFix(`Another DataConnect start recorded where remote access keeps its files (${recordPath(dataDir)}) while this one was choosing ${target}. Start DataConnect again.`);
-      }
+    // The record is the decision. Under the lock of the chosen home (so two starts of one home do not mix their
+    // marks), create the record exclusively: the start that creates it owns the data folder's home, and any
+    // other start, whichever home it chose, uses that one.
+    saved = await withMoveLock(target, async (): Promise<Saving> => {
+      const lost = async (winner: Recorded): Promise<Saving> => {
+        if (winner.home === target) return { won: true }; // the same home: the lock above ordered the two starts
+        // Its own mark goes only if nothing else is in its folder; files of its own stay and are reported.
+        if ((await placeOf(target)) === "files") return { won: false, winner, ownFiles: true };
+        await rm(join(target, OWNER_MARK), { force: true });
+        await rmdir(target).catch(() => undefined); // only an empty folder, and only one this start made
+        return { won: false, winner, ownFiles: false };
+      };
+      const winnerOf = async (): Promise<Recorded> => {
+        const found = await readRecord(dataDir);
+        if (found === null) throw mustFix(`The file that says where remote access keeps its files (${recordPath(dataDir)}) was removed while it was being saved. Start DataConnect again.`);
+        return found;
+      };
+      const now = await readRecord(dataDir);
+      if (now !== null) return lost(now);
       await mkdir(target, { recursive: true, mode: 0o700 });
       // A mark left by a start that stopped before it recorded the home keeps its id.
       const earlier = await readFile(join(target, OWNER_MARK), "utf8").then((text) => (JSON.parse(text) as { id?: unknown }).id, () => undefined);
       const id = typeof earlier === "string" && earlier !== "" ? earlier : randomUUID();
       // Written in place: a partly written mark reads as "not ours", and the record that makes it matter comes after.
       if (id !== earlier) await writeFile(join(target, OWNER_MARK), JSON.stringify({ id }), { mode: 0o600 });
-      await writeSmall(recordPath(dataDir), JSON.stringify({ version: 1, home: target, id }));
+      const staged = `${recordPath(dataDir)}.tmp-${process.pid}-${randomBytes(4).toString("hex")}`;
+      try {
+        await files.writeFile(staged, JSON.stringify({ version: 1, home: target, id }), { mode: 0o600 });
+        try { await link(staged, recordPath(dataDir)); } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+          return lost(await winnerOf());
+        }
+      } finally { await rm(staged, { force: true }); }
+      return { won: true };
     }, waitMs);
   } catch (error) {
     if ((error as { code?: unknown }).code === HOME_UNUSABLE) throw error;
     throw mustFix(`DataConnect could not save where remote access keeps its files (${recordPath(dataDir)}): ${(error as Error).message}. Remote access stays off until it can; the rest of DataConnect works. Fix the folder's permissions or free some space, then start DataConnect again.`);
   }
-  return settled;
+  if (saved.won) return settled;
+  // Another start saved first, for another home: use that one, never this start's own.
+  const { winner } = saved;
+  const unusable = await recklessHome(winner.home, dataDir, where);
+  if (saved.ownFiles) throw mustFix(`Two DataConnect starts chose different folders for remote access files and this one holds files at ${target}, while ${winner.home} was recorded. Nothing was removed. Close DataConnect, keep only the folder you want, delete ${recordPath(dataDir)} if it is the other one, then start DataConnect again.`);
+  if (unusable !== null || (await ownership(winner.home, winner.id)) !== "ours") throw mustFix(`Another DataConnect start recorded ${winner.home} as where remote access keeps its files, but that folder cannot be used (${unusable ?? "it is not marked as this install's"}). Start DataConnect again.`);
+  return { home: winner.home };
 }

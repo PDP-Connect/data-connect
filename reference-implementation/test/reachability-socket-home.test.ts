@@ -1000,3 +1000,55 @@ test("two starts that record a first home at once end with one record and a mark
   assert.equal(JSON.parse(await readFile(join(first.home, MARK), "utf8")).id, record.id, "the mark is the record's");
   assert.deepEqual(await settleWithConflict(dataDir, where), { home: first.home }, "a later start accepts it");
 });
+
+// The record is the decision. Two starts of one data folder that pick different homes (here: two accounts'
+// own places) may both get as far as saving; the exclusive create of the record picks one, and the other
+// start uses the winner's home, never its own.
+function barrier() {
+  let open!: () => void;
+  const opened = new Promise<void>((resolve) => { open = resolve; });
+  return { open, opened };
+}
+
+/** Two starts of one data folder, each in its own account, with the second held at saving until the first has finished. */
+async function twoFirstStarts(t: test.TestContext, whileSaving?: (own: string) => Promise<void>) {
+  const { dataDir, root, where } = await bare(t);
+  const other = join(root, "account2");
+  await mkdir(other);
+  const firstAt = barrier();
+  const secondAt = barrier();
+  const saving = (arrive: () => void, wait: Promise<unknown>, own?: string) => ({
+    writeFile: (async (path: string, data: string, options: never) => {
+      if (path.includes(`${RECORD}.tmp-`)) { arrive(); await wait; if (own !== undefined) await whileSaving?.(own); }
+      return writeFile(path, data, options);
+    }) as MoveFiles["writeFile"],
+  });
+  const ownOf = async (where2: typeof where) => remoteHome(dataDir, where2);
+  const whereTwo = { ...where, userHome: other };
+  const first = settleWithConflict(dataDir, { ...where, files: saving(firstAt.open, secondAt.opened) });
+  const second = settleWithConflict(dataDir, { ...whereTwo, files: saving(secondAt.open, firstAt.opened.then(() => first.catch(() => undefined)), await ownOf(whereTwo)) });
+  const results = await Promise.allSettled([first, second]);
+  return { dataDir, results, own: [await ownOf(where), await ownOf(whereTwo)] as const };
+}
+
+test("two concurrent first starts that pick different homes end at the home the record names; the loser uses it and leaves nothing of its own", async (t) => {
+  const { dataDir, results, own } = await twoFirstStarts(t);
+  const [first, second] = results;
+  assert.equal(first.status, "fulfilled");
+  assert.equal(second.status, "fulfilled");
+  const homes = [first, second].map((result) => (result as PromiseFulfilledResult<{ home: string }>).value.home);
+  const record = JSON.parse(await readFile(join(dataDir, RECORD), "utf8")) as { home: string; id: string };
+  assert.deepEqual(homes, [record.home, record.home], "both starts use the recorded home");
+  assert.equal(record.home, own[0], "the start that saved first won");
+  assert.equal(JSON.parse(await readFile(join(record.home, MARK), "utf8")).id, record.id);
+  assert.equal(await exists(own[1]), false, "the loser's own folder and mark are gone");
+  assert.deepEqual((await readdir(dataDir)).filter((name) => name.includes(".tmp-")), [], "no staged record is left");
+});
+
+test("a start that loses the record and holds files of its own refuses, and removes nothing", async (t) => {
+  const { results, own } = await twoFirstStarts(t, async (ownFolder) => { await writeFile(join(ownFolder, "embedding-state.json"), '{"instanceId":"its-own"}'); });
+  assert.equal(results[0].status, "fulfilled");
+  assert.equal(results[1].status, "rejected");
+  assert.equal((results[1] as PromiseRejectedResult).reason.code, "reachability_home_unusable");
+  assert.equal(await readFile(join(own[1], "embedding-state.json"), "utf8"), '{"instanceId":"its-own"}');
+});
