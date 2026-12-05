@@ -29,3 +29,14 @@ export function newestRead<Item>(
   }
   return newest;
 }
+
+/**
+ * Orders times newest first by instant, a missing or unparseable time last. For times already chosen as reads (or
+ * recorded events), never to choose which read counts: that is `newestRead`'s rule alone.
+ */
+export function newestFirst(a: string | null | undefined, b: string | null | undefined): number {
+  const left = a ? Date.parse(a) : Number.NaN;
+  const right = b ? Date.parse(b) : Number.NaN;
+  const known = (value: number) => (Number.isNaN(value) ? Number.NEGATIVE_INFINITY : value);
+  return known(right) === known(left) ? 0 : known(right) > known(left) ? 1 : -1;
+}

@@ -11,7 +11,16 @@ import { newestRead } from "../../lib/newest-read.ts";
 export function newestKnownRead(
   grants: readonly { grant_id: string; last_at: string | null }[],
   childIds: ReadonlySet<string>,
-  now: number = Date.now()
+  now: number
 ): string | null {
   return newestRead(grants.filter((grant) => childIds.has(grant.grant_id)), (grant) => grant.last_at, now)?.at ?? null;
+}
+
+/** The newest known read and the one instant it was chosen at, so the page words every time on the page against that same instant. */
+export function lastReadSnapshot(
+  grants: readonly { grant_id: string; last_at: string | null }[],
+  childIds: ReadonlySet<string>
+): { lastRead: string | null; now: number } {
+  const now = Date.now();
+  return { lastRead: newestKnownRead(grants, childIds, now), now };
 }

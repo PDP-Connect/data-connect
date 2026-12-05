@@ -10,6 +10,7 @@ import {
 } from "@pdpp/display";
 import { personDay } from "../history/day-cut.ts";
 import { connectionDisplayName } from "../lib/connection-display-name.ts";
+import { newestFirst, newestRead } from "../lib/newest-read.ts";
 import {
   appAccessConnectorKey,
   canonicalAppAccessSource,
@@ -275,9 +276,7 @@ export function groupGrantAccessByApp(
         if (row.first_issued_at < previous.first_issued_at) {
           previous.first_issued_at = row.first_issued_at;
         }
-        if (row.last_read_at && (!previous.last_read_at || row.last_read_at > previous.last_read_at)) {
-          previous.last_read_at = row.last_read_at;
-        }
+        previous.last_read_at = newestRead([previous.last_read_at, row.last_read_at], (value) => value, now)?.at ?? null;
         if (row.stopped_at && (!previous.stopped_at || row.stopped_at > previous.stopped_at)) {
           previous.stopped_at = row.stopped_at;
           previous.stopped_reason = row.stopped_reason;
@@ -302,6 +301,8 @@ export function groupGrantAccessByApp(
           grant_ids: [...row.grant_ids],
           active_grant_ids: inForce ? [...row.active_grant_ids] : [],
           package_ids: [...row.package_ids],
+          // A read after now is not a read, whether this row stands alone or is merged into by a later one.
+          last_read_at: newestRead([row.last_read_at], (value) => value, now)?.at ?? null,
         });
       }
       app.grantIds = [...new Set([...app.grantIds, ...row.grant_ids])];
@@ -356,11 +357,7 @@ export function groupGrantAccessByApp(
     const visible = surviving.length ? surviving : app.sourceAccess;
     app.sources = appSourceNames(app);
     app.since = visible.map((row) => row.first_issued_at).sort()[0] || null;
-    app.lastRead =
-      visible
-        .flatMap((row) => (row.last_read_at ? [row.last_read_at] : []))
-        .sort()
-        .at(-1) || null;
+    app.lastRead = newestRead(visible, (row) => row.last_read_at, now)?.at ?? null;
     app.expiresAt =
       app.state === "reading" && surviving.every((row) => row.expires_at)
         ? surviving
@@ -405,7 +402,7 @@ export function groupGrantAccessByApp(
   return [
     ...waiting,
     ...[...groups.values()].sort(
-      (a, b) => (b.lastRead || "").localeCompare(a.lastRead || "") || a.name.localeCompare(b.name)
+      (a, b) => newestFirst(a.lastRead, b.lastRead) || a.name.localeCompare(b.name)
     ),
   ];
 }
