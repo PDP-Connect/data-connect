@@ -656,7 +656,7 @@ import {
   type PairwiseShutdownHandle,
   retryPairwiseBackfill,
 } from "./pairwise-as-bindings.ts";
-import { describeErrorForLog, pairwiseBindingLogHooks } from "./pairwise-as-logging.ts";
+import { describeErrorForLog, pairwiseBindingLogHooks, writePairwiseDiagnostic } from "./pairwise-as-logging.ts";
 import { createStartOwner, type StartOwner } from "./start-cancellation.ts";
 import {
   describePairwiseIssuerMismatch,
@@ -8595,6 +8595,9 @@ function testStartupPhaseProfilingEnabled(timingEnabled = testStartupTimingEnabl
   return timingEnabled && process.env.PDPP_TEST_STARTUP_PHASES === "1";
 }
 
+/** How long a failed start waits for pairwise backfill work to stop before it reports that it could not. */
+const START_FAILURE_DRAIN_DEADLINE_MS = 10_000;
+
 /**
  * Starts the servers. The whole start runs under one owner (`createStartOwner`): every listener and service it opens
  * is registered as it opens, and a start that fails, is cancelled by shutdown, or finishes just as shutdown began
@@ -8607,7 +8610,12 @@ export async function startServer(
   // Made before any pairwise storage work starts (see createPairwiseShutdownHandle), or the host's own.
   const pairwiseShutdown = opts.pairwiseShutdown ?? createPairwiseShutdownHandle();
   const logger = opts.logger ?? buildLogger({ quiet: !!opts.quiet });
-  const owner = createStartOwner({ logger, signal: pairwiseShutdown.signal });
+  const owner = createStartOwner({
+    // A failed start must not reject while pairwise backfill work is still writing: stop it and wait, within a limit.
+    drain: () => pairwiseShutdown.drain(START_FAILURE_DRAIN_DEADLINE_MS),
+    logger,
+    signal: pairwiseShutdown.signal,
+  });
   return await owner.run(() => startServerOwned(opts, dependencies, { logger, owner, pairwiseShutdown }));
 }
 
@@ -9518,9 +9526,11 @@ async function startServerOwned(
       backfill: async () => {
         const outcome = await pairwiseShutdown.track(pairwiseBindingProducer.backfill(pairwiseShutdown.signal));
         if (outcome.undeclared.length > 0) {
-          logger.info?.(
-            { instances: outcome.undeclared },
-            "pairwise bindings: these instances' connectors declare no source, so nothing was recorded for them"
+          writePairwiseDiagnostic(() =>
+            logger.info?.(
+              { instances: outcome.undeclared },
+              "pairwise bindings: these instances' connectors declare no source, so nothing was recorded for them"
+            )
           );
         }
         if (outcome.failures > 0 && !pairwiseShutdown.signal.aborted) {
@@ -9533,10 +9543,14 @@ async function startServerOwned(
           })
             .then((last) => {
               if (last && last.failures > 0 && !pairwiseShutdown.signal.aborted) {
-                logger.error?.({ failures: last.failures }, "pairwise bindings: the backfill still has failures after every retry");
+                writePairwiseDiagnostic(() =>
+                  logger.error?.({ failures: last.failures }, "pairwise bindings: the backfill still has failures after every retry")
+                );
               }
             })
-            .catch((err) => logger.error?.(describeErrorForLog(err), "pairwise bindings: the backfill retry failed")));
+            .catch((err) =>
+              writePairwiseDiagnostic(() => logger.error?.(describeErrorForLog(err), "pairwise bindings: the backfill retry failed"))
+            ));
         }
       },
       closeListener: () => new Promise<void>((resolve) => asServer.close(() => resolve())),

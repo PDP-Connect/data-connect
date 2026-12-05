@@ -305,3 +305,34 @@ test("a shutdown after the RS has bound leaves a caller-owned reachability servi
 	assert.equal(shutdowns, 0, "the caller's service was not shut down");
 	assert.equal((log.cancelled()?.record.released as string[] | undefined)?.includes("reachability"), false);
 });
+
+// The host's own pairwise handle is drained when the start fails, so the start does not reject while a backfill retry
+// is still writing. The refused RS bind is a real failed start after the AS listener has bound.
+test("a failed start drains the pairwise work before it rejects", async () => {
+	const blocker = net.createServer();
+	await new Promise<void>((resolve) => blocker.listen(0, "127.0.0.1", resolve));
+	const heldPort = (blocker.address() as net.AddressInfo).port;
+	try {
+		const real = createPairwiseShutdownHandle();
+		let drains = 0;
+		const handle: PairwiseShutdownHandle = {
+			abort: (reason) => real.abort(reason),
+			drain: (ms) => {
+				drains += 1;
+				return real.drain(ms);
+			},
+			signal: real.signal,
+			track: (work) => real.track(work),
+		};
+		const log = recordingLogger();
+		const { error } = await startCancelled({
+			logger: log.logger,
+			pairwiseShutdown: handle,
+			serverOpts: { bindHost: "127.0.0.1", rsPort: heldPort },
+		});
+		assert.equal((error as NodeJS.ErrnoException | undefined)?.code, "EADDRINUSE");
+		assert.equal(drains, 1, "the failed start drained the pairwise work once");
+	} finally {
+		await new Promise<void>((resolve) => blocker.close(() => resolve()));
+	}
+});

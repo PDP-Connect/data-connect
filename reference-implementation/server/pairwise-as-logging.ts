@@ -62,6 +62,18 @@ const LOGGABLE_ERROR_CODES: ReadonlySet<string> = new Set([
   "SQLITE_READONLY",
 ]);
 
+/**
+ * Writes one diagnostic line about pairwise work. A log sink that throws must not fail a start that is otherwise
+ * usable, nor turn a handled backfill failure into an unhandled one, so the write is dropped when it throws.
+ */
+export function writePairwiseDiagnostic(write: () => void): void {
+  try {
+    write();
+  } catch {
+    // the line is lost; the work it described is not affected
+  }
+}
+
 export function describeErrorForLog(err: unknown): LoggableErrorFields {
   const name = err instanceof Error ? err.name : "";
   const code = err instanceof Error ? (err as { code?: unknown }).code : undefined;

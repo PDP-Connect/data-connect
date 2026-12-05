@@ -134,3 +134,20 @@ test("the operator message names both issuers, the effect on ids, and says no mi
 	assert.match(message, /keeping the recorded issuer/iu);
 	assert.match(message, /no operator command/iu);
 });
+
+test("a notifier that throws on an issuer mismatch does not fail the boot, and the recorded issuer is still used", async () => {
+	initDb(":memory:");
+	try {
+		await boot({ ephemeralIssuer: EPHEMERAL });
+		const second = await boot({
+			configuredIssuer: CONFIGURED,
+			ephemeralIssuer: "http://localhost:50999",
+			onIssuerMismatch: () => {
+				throw new Error("the log sink is broken");
+			},
+		});
+		assert.equal(second.issuer, EPHEMERAL, "the recorded issuer still wins");
+	} finally {
+		closeDb();
+	}
+});

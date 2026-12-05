@@ -12,8 +12,44 @@ export const PAIRWISE_START_FAILED_INCOMPLETE_MESSAGE =
 type ListenerName = "as" | "rs";
 
 interface StartOwnerDeps {
+  /**
+   * How long one cleanup may take before the receipt calls it incomplete and the start's own error is rethrown
+   * anyway. Without a limit one stuck close would hide the failure that stopped the start.
+   */
+  cleanupDeadlineMs?: number;
+  /**
+   * Stops and waits for background work the start began (the pairwise backfill retry), so that a start that failed
+   * does not reject while that work is still writing. Rejecting, or outlasting the deadline, is reported as incomplete.
+   */
+  drain?: () => Promise<void>;
   logger: { warn?: (record: unknown, message: string) => void };
   signal: AbortSignal;
+}
+
+const DEFAULT_CLEANUP_DEADLINE_MS = 10_000;
+
+/** A cleanup that did not finish within its deadline. */
+class CleanupTimedOutError extends Error {
+  constructor() {
+    super("cleanup did not finish in time");
+    this.name = "CleanupTimedOutError";
+  }
+}
+
+function withDeadline(work: Promise<void>, deadlineMs: number): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new CleanupTimedOutError()), deadlineMs);
+    work.then(
+      () => {
+        clearTimeout(timer);
+        resolve();
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      }
+    );
+  });
 }
 
 /** Thrown by `checkpoint` when shutdown has begun; `run` turns it into a cleanup and a rejected start. */
@@ -93,6 +129,9 @@ const KNOWN_ERROR_CLASSES: ReadonlySet<string> = new Set([
  */
 function describeCloseFailure(error: unknown): string {
   try {
+    if (error instanceof CleanupTimedOutError) {
+      return "timeout";
+    }
     const code = (error as { code?: unknown } | null)?.code;
     if (typeof code === "string" && KNOWN_CLOSE_CODES.has(code)) {
       return code;
@@ -127,10 +166,13 @@ export function createStartOwner(deps: StartOwnerDeps): StartOwner {
   let lastPhase = "start";
 
   async function closeEverything(phase: string, message: string): Promise<void> {
-    const isolated = (cleanup: () => void | Promise<void>) => Promise.resolve().then(cleanup);
+    const deadlineMs = deps.cleanupDeadlineMs ?? DEFAULT_CLEANUP_DEADLINE_MS;
+    const isolated = (cleanup: () => void | Promise<void>) => withDeadline(Promise.resolve().then(cleanup), deadlineMs);
+    const drain = deps.drain;
     const targets = [
       ...releases.map(({ name, release }) => ({ name, outcome: isolated(release), port: undefined as number | undefined })),
       ...listeners.map(({ name, port, server }) => ({ name, outcome: isolated(() => closeStartedListener(server)), port })),
+      ...(drain ? [{ name: "pairwise work", outcome: isolated(drain), port: undefined as number | undefined }] : []),
     ];
     const outcomes = await Promise.allSettled(targets.map((target) => target.outcome));
     const closed: Partial<Record<ListenerName, number>> = {};

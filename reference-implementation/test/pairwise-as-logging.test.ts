@@ -6,7 +6,7 @@ import { inspect } from "node:util";
 import test from "node:test";
 import { PairwiseAsIdentityContextSlot } from "../server/pairwise-as-context.ts";
 import { createPairwiseBindingProducer, type PairwiseBindingInstance, type PairwiseBindingSources } from "../server/pairwise-as-bindings.ts";
-import { describeErrorForLog, pairwiseBindingLogHooks } from "../server/pairwise-as-logging.ts";
+import { describeErrorForLog, pairwiseBindingLogHooks, writePairwiseDiagnostic } from "../server/pairwise-as-logging.ts";
 
 const SENTINEL = "sentinel-subject-7f3a91c2";
 // Upper-case and code-shaped, so a filter that only checks shape lets it through.
@@ -171,4 +171,17 @@ test("describeErrorForLog keeps a listed class and a listed driver code, and dro
   assert.deepEqual(describeErrorForLog(new SubjectNamedError("x")), { errorClass: "other" });
   assert.deepEqual(describeErrorForLog(SENTINEL), { errorClass: "other" });
   assert.deepEqual(describeErrorForLog({ code: "ECONNRESET", name: "Error" }), { errorClass: "other" }, "only a real Error is read");
+});
+
+test("a diagnostic write that throws is dropped, and one that does not is made", () => {
+  let written = 0;
+  writePairwiseDiagnostic(() => {
+    written += 1;
+  });
+  assert.equal(written, 1);
+  assert.doesNotThrow(() =>
+    writePairwiseDiagnostic(() => {
+      throw new Error("the log sink is broken");
+    })
+  );
 });

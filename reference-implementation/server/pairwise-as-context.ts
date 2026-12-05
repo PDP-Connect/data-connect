@@ -64,7 +64,12 @@ export async function resolvePairwiseDeploymentIssuer(sources: {
 	const configured = sources.configuredIssuer || sources.configuredPublicUrl;
 	if (recorded) {
 		if (configured && configured !== recorded) {
-			sources.onIssuerMismatch?.({ configured, recorded });
+			// Told as a diagnostic: a notifier that throws must not fail a start that can use the recorded issuer.
+			try {
+				sources.onIssuerMismatch?.({ configured, recorded });
+			} catch {
+				// the message is lost; the recorded issuer is still the one used
+			}
 		}
 		return recorded;
 	}

@@ -21,10 +21,11 @@ function bind(): Promise<Server> {
   return new Promise<Server>((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)));
 }
 
-function setup() {
+function setup(extra: { cleanupDeadlineMs?: number; drain?: () => Promise<void> } = {}) {
   const abort = new AbortController();
   const receipts: Receipt[] = [];
   const owner = createStartOwner({
+    ...extra,
     logger: { warn: (record, message) => void receipts.push({ message, record: record as Receipt["record"] }) },
     signal: abort.signal,
   });
@@ -341,4 +342,55 @@ test("a start that rejects with a Proxy whose prototype lookup throws is still c
   assert.equal(as?.listening, false, "the listener is closed");
   assert.equal(receipts.length, 1, "one receipt is written");
   assert.equal(receipts[0]?.message, PAIRWISE_START_FAILED_MESSAGE);
+});
+
+// A cleanup that never finishes must not hide the failure that stopped the start: it is given a limit, listed as
+// incomplete with the code "timeout", and the start's own error is rethrown with everything else closed.
+test("a release that never finishes is reported as a timeout, and the start's own error is still rethrown", async () => {
+  const { owner, receipts } = setup({ cleanupDeadlineMs: 20 });
+  const failure = new Error("a later await failed");
+  let as: Server | undefined;
+  let caught: unknown;
+  try {
+    await owner.run(async () => {
+      as = await owner.openListener("as", bind);
+      owner.own("scheduler", () => new Promise<void>(() => undefined));
+      throw failure;
+    });
+  } catch (error) {
+    caught = error;
+  }
+  assert.equal(caught, failure);
+  assert.equal(as?.listening, false, "the listener was closed while the release was stuck");
+  assert.equal(receipts[0]?.message, PAIRWISE_START_FAILED_INCOMPLETE_MESSAGE);
+  assert.deepEqual(receipts[0]?.record.failed, [{ code: "timeout", what: "scheduler" }]);
+});
+
+// A start that failed must not reject while background pairwise work is still writing: the drain runs on a failed or
+// cancelled start, not on one that succeeds, and one that rejects or never finishes is reported, not hidden.
+test("the pairwise work is drained when a start fails, and a drain that does not finish is listed as incomplete", async () => {
+  let drains = 0;
+  const drained = setup({ drain: async () => void (drains += 1) });
+  await assert.rejects(
+    drained.owner.run(async () => {
+      throw new Error("a later await failed");
+    }),
+    /a later await failed/
+  );
+  assert.equal(drains, 1);
+  assert.deepEqual(drained.receipts[0]?.record.released, ["pairwise work"]);
+
+  const succeeded = setup({ drain: async () => void (drains += 1) });
+  assert.equal(await succeeded.owner.run(async () => "ready"), "ready");
+  assert.equal(drains, 1, "a start that succeeded is not drained");
+
+  const stuck = setup({ cleanupDeadlineMs: 20, drain: () => new Promise<void>(() => undefined) });
+  await assert.rejects(
+    stuck.owner.run(async () => {
+      throw new Error("a later await failed");
+    }),
+    /a later await failed/
+  );
+  assert.deepEqual(stuck.receipts[0]?.record.failed, [{ code: "timeout", what: "pairwise work" }]);
+  assert.equal(stuck.receipts[0]?.message, PAIRWISE_START_FAILED_INCOMPLETE_MESSAGE);
 });
