@@ -49,6 +49,10 @@ const accounts = [
 // Most tests want only where the app starts; `settleWithConflict` also says when two sets exist.
 const settleDesktopGozarHome = async (...args: Parameters<typeof settleWithConflict>) => (await settleWithConflict(...args)).home;
 
+// Made-up accounts are nowhere on disk: their paths are taken as written, whatever this system has at `/home` (on macOS and
+// Windows it is a real place that resolves elsewhere).
+const made = async (path: string) => path;
+
 // Paths in these tests are written with `/`; on Windows `join` makes `\\`.
 const posix = (path: string) => path.replaceAll("\\", "/");
 
@@ -68,7 +72,7 @@ test("the old placement, under the data folder, leaves no room on macOS and Wind
 test("the home fits on every default install and does not depend on the data folder", async () => {
   for (const { platform, home } of accounts) {
     const dataDir = defaultDataDir[platform](home);
-    const where = { env: {}, files: noRemoval, platform, userHome: home } as const;
+    const where = { env: {}, files: noRemoval, platform, realpath: made, userHome: home } as const;
     const chosen = await remoteHome(dataDir, where); // what a start settles on, with nothing saved: nothing here is on disk
     assert.equal(socketHomeFit(chosen, platform).fits, true, `${platform} ${home}: ${chosen}`);
     assert.equal(chosen.startsWith(dataDir), false, "the home is outside the data folder");
@@ -82,7 +86,7 @@ test("the home fits on every default install and does not depend on the data fol
 
 test("Linux uses the account's state folder when it leaves room to spare, else the home folder", async () => {
   const dataDir = defaultDataDir.linux("/home/tnunamak");
-  const where = { env: {}, platform: "linux", userHome: "/home/tnunamak" } as const;
+  const where = { env: {}, platform: "linux", realpath: made, userHome: "/home/tnunamak" } as const;
   assert.match(posix(await remoteHome(dataDir, where)), /^\/home\/tnunamak\/\.local\/state\/dataconnect\/remote-[0-9a-f]{8}$/);
   const named = posix(await remoteHome(dataDir, { ...where, env: { XDG_STATE_HOME: "/run/xdg/state" } }));
   assert.match(named, /^\/run\/xdg\/state\/dataconnect\/remote-[0-9a-f]{8}$/);
@@ -724,7 +728,7 @@ test("a data folder that is gone is named by where it would really be: a link ab
 test("when the state folder does not fit but the account's does, or the reverse, the one that fits is used", async () => {
   const account = `/h${"u".repeat(38)}`; // its home is 69 bytes: over the 64 a Linux home may have
   const stateFolder = `/x${"s".repeat(30)}`; // its home is 60 bytes: fits, with no spare room
-  const home = await remoteHome("/data/unified", { env: { XDG_STATE_HOME: stateFolder }, platform: "linux", userHome: account });
+  const home = await remoteHome("/data/unified", { env: { XDG_STATE_HOME: stateFolder }, platform: "linux", realpath: made, userHome: account });
   assert.equal(home.startsWith(`${stateFolder}/dataconnect/`), true, home);
 });
 
@@ -787,7 +791,7 @@ test("a first start makes the home and records it, so a later start that finds i
   await assert.rejects(settleWithConflict(dataDir, where), refused(/deleted|gone|missing/i));
 });
 
-test("a place that cannot be used (a loop, a stray file) does not stop a valid place from winning, and is never removed", async (t) => {
+test("a place that cannot be used (a loop, a stray file) does not stop a valid place from winning, and is never removed", { skip: process.platform === "win32" }, async (t) => { // a link needs a privilege on Windows
   const { dataDir, root, where } = await bare(t);
   // The account's own place is behind a link that loops: looking at it fails with ELOOP.
   await symlink(join(where.userHome, ".dataconnect"), join(where.userHome, ".dataconnect"));
@@ -901,7 +905,7 @@ test("a record that names a root, the account's home, or a folder that holds the
   }
 });
 
-test("a recorded home that cannot be inspected stops the reset: nothing is removed and the record stays", { skip: asRoot }, async (t) => {
+test("a recorded home that cannot be inspected stops the reset: nothing is removed and the record stays", { skip: asRoot || process.platform === "win32" }, async (t) => {
   const { dataDir, moved, point, root } = await recordedInstall(t);
   const sealed = join(root, "sealed");
   await mkdir(join(sealed, "home"), { recursive: true });
@@ -917,7 +921,7 @@ test("a recorded home that cannot be inspected stops the reset: nothing is remov
   } finally { await chmod(sealed, 0o755); }
 });
 
-test("a folder the reset must look at that cannot be inspected is not 'absent': nothing is removed", { skip: asRoot }, async (t) => {
+test("a folder the reset must look at that cannot be inspected is not 'absent': nothing is removed", { skip: asRoot || process.platform === "win32" }, async (t) => {
   const { dataDir, moved, root } = await recordedInstall(t);
   const sealed = join(root, "s2", "dataconnect");
   await mkdir(sealed, { recursive: true });
@@ -931,7 +935,7 @@ test("a folder the reset must look at that cannot be inspected is not 'absent': 
   } finally { await chmod(sealed, 0o755); }
 });
 
-test("when the record cannot be saved the start is refused with a message, and no second identity can follow", { skip: asRoot }, async (t) => {
+test("when the record cannot be saved the start is refused with a message, and no second identity can follow", { skip: asRoot || process.platform === "win32" }, async (t) => {
   const { dataDir, where } = await bare(t);
   await chmod(dataDir, 0o500); // the data folder cannot be written to
   try {
@@ -1051,4 +1055,45 @@ test("a start that loses the record and holds files of its own refuses, and remo
   assert.equal(results[1].status, "rejected");
   assert.equal((results[1] as PromiseRejectedResult).reason.code, "reachability_home_unusable");
   assert.equal(await readFile(join(own[1], "embedding-state.json"), "utf8"), '{"instanceId":"its-own"}');
+});
+
+test("a path is resolved by the system's own idea of where it is, and a made-up one by the seam", async () => {
+  const dataDir = defaultDataDir.linux("/home/tnunamak");
+  const where = { env: {}, platform: "linux", userHome: "/home/tnunamak" } as const;
+  const moved = async (path: string) => path.replace(/^\/home\//, "/System/Volumes/Data/home/");
+  assert.match(posix(await remoteHome(dataDir, { ...where, realpath: moved })), /^\/System\/Volumes\/Data\/home\/tnunamak\//);
+  assert.match(posix(await remoteHome(dataDir, { ...where, realpath: made })), /^\/home\/tnunamak\/\.local\/state\//);
+});
+
+// What a start that loses the record cleans up is only what it made itself.
+test("a start that finds the record already saved cleans nothing: an existing empty home and an old mark stay", async (t) => {
+  const { dataDir, root, where } = await bare(t);
+  const target = await remoteHome(dataDir, where);
+  await mkdir(target, { recursive: true });
+  await writeFile(join(target, MARK), JSON.stringify({ id: "left-by-an-earlier-start" }));
+  // The winner: a marked folder and a record, saved after this start looked and before it saved.
+  const winner = join(root, "winner");
+  let saved = false;
+  const realpathAndSave = async (path: string) => {
+    if (path === target && !saved) {
+      saved = true;
+      await mkdir(winner);
+      await writeFile(join(winner, MARK), JSON.stringify({ id: "winner-id" }));
+      await writeFile(join(dataDir, RECORD), JSON.stringify({ version: 1, home: winner, id: "winner-id" }));
+    }
+    return path;
+  };
+  assert.deepEqual(await settleWithConflict(dataDir, { ...where, realpath: realpathAndSave }), { home: winner });
+  assert.equal(saved, true, "the record was saved between this start's first look and its save");
+  assert.equal(JSON.parse(await readFile(join(target, MARK), "utf8")).id, "left-by-an-earlier-start", "the old mark is not this start's to remove");
+});
+
+test("a data folder whose file system has no hard links is told so, with what to do", async (t) => {
+  const { dataDir, where } = await bare(t);
+  for (const code of ["EPERM", "ENOTSUP", "EXDEV"]) {
+    const files: Partial<MoveFiles> = { link: (async () => { throw Object.assign(new Error(`${code}: operation not supported`), { code }); }) as MoveFiles["link"] };
+    await assert.rejects(settleWithConflict(dataDir, { ...where, files }), refused(/hard links[\s\S]*file system[\s\S]*Move the data folder/));
+    assert.equal(await exists(join(dataDir, RECORD)), false);
+    assert.deepEqual((await readdir(dataDir)).filter((name) => name.includes(".tmp-")), [], "the staged record is removed");
+  }
 });

@@ -50,6 +50,7 @@ export function socketHomeFit(home: string, platform: NodeJS.Platform = process.
 
 /** The file operations a move needs; a test replaces them to stop a move partway. */
 export type MoveFiles = {
+  link: typeof link;
   rename: typeof rename;
   cp: typeof cp;
   rm: typeof rm;
@@ -57,7 +58,9 @@ export type MoveFiles = {
   readFile: typeof readFile;
   writeFile: typeof writeFile;
 };
-const realFiles: MoveFiles = { rename, cp, rm, mkdir, readFile, writeFile };
+/** How a path is resolved to where it really is. */
+type RealPath = (path: string) => Promise<string>;
+const realFiles: MoveFiles = { link, rename, cp, rm, mkdir, readFile, writeFile };
 
 export type HomeWhere = {
   env?: NodeJS.ProcessEnv;
@@ -68,6 +71,8 @@ export type HomeWhere = {
   lockWaitMs?: number;
   /** A reset's one followed lookup of a path: its identity (two spellings of one folder give one answer) and whether it is a folder. Default: one stat, device and inode. A test seam. */
   identify?: Identify;
+  /** How a path is resolved to where it really is. Default: `realpath`. A test seam, for made-up accounts: on macOS and Windows `/home` is a real place, so a made-up path under it would resolve somewhere else. */
+  realpath?: RealPath;
   /** A reset adds here each folder it left in place because it could not be checked against the hand-set home. */
   skipped?: string[];
 };
@@ -94,11 +99,11 @@ export type SettledHome = { home: string; conflict?: { kept: string; other: stri
  * The real path of `path`, even when it or some folders in it are gone: the nearest folder that exists is
  * resolved and the rest is joined back, so a link above a missing folder cannot give it a second spelling.
  */
-const resolved = async (path: string): Promise<string> => {
-  try { return await realpath(path); } catch (error) {
+const resolved = async (path: string, real: RealPath = realpath): Promise<string> => {
+  try { return await real(path); } catch (error) {
     const parent = dirname(path);
     if ((error as NodeJS.ErrnoException).code !== "ENOENT" || parent === path || !isAbsolute(path)) return path;
-    return join(await resolved(parent), basename(path));
+    return join(await resolved(parent, real), basename(path));
   }
 };
 /**
@@ -149,13 +154,13 @@ export async function remoteHome(dataDir: string, where: HomeWhere = {}): Promis
  */
 async function homeCandidates(dataDir: string, where: HomeWhere): Promise<{ state: string; dot: string }> {
   const env = where.env ?? process.env;
-  const account = await resolved(where.userHome ?? homedir());
+  const account = await resolved(where.userHome ?? homedir(), where.realpath);
   // Made absolute first: a relative spelling must name the same home as the same folder written in full.
-  const name = `remote-${createHash("sha256").update(await resolved(resolve(dataDir))).digest("hex").slice(0, 8)}`;
+  const name = `remote-${createHash("sha256").update(await resolved(resolve(dataDir), where.realpath)).digest("hex").slice(0, 8)}`;
   // `~/.dataconnect` may be a link to another folder; Gozar refuses a link inside its path.
-  const dot = join(await resolved(join(account, ".dataconnect")), name);
+  const dot = join(await resolved(join(account, ".dataconnect"), where.realpath), name);
   const configured = env.XDG_STATE_HOME?.trim();
-  const state = await resolved(configured && isAbsolute(configured) ? configured : join(account, ".local", "state"));
+  const state = await resolved(configured && isAbsolute(configured) ? configured : join(account, ".local", "state"), where.realpath);
   return { state: join(state, "dataconnect", name), dot };
 }
 
@@ -217,12 +222,12 @@ async function readRecord(dataDir: string): Promise<Recorded | null> {
 /** Why a folder must never be a remote access home, a place a reset would remove recursively: null when it may be. */
 async function recklessHome(home: string, dataDir: string, where: HomeWhere): Promise<string | null> {
   if (!isAbsolute(home)) return "is not an absolute path";
-  const real = await resolved(home);
+  const real = await resolved(home, where.realpath);
   if (dirname(real) === real) return "is a root folder";
   const holds = (outer: string, inner: string) => { const path = relative(outer, inner); return path === "" || (!path.startsWith("..") && !isAbsolute(path)); };
-  const account = await resolved(where.userHome ?? homedir());
+  const account = await resolved(where.userHome ?? homedir(), where.realpath);
   if (holds(real, account)) return real === account ? "is the account's own home folder" : "holds the account's home folder";
-  if (holds(real, await resolved(dataDir))) return "holds the data folder";
+  if (holds(real, await resolved(dataDir, where.realpath))) return "holds the data folder";
   return null;
 }
 
@@ -494,7 +499,8 @@ async function syncTree(path: string): Promise<void> {
 
 async function syncPath(path: string, folder: boolean): Promise<void> {
   let handle;
-  try { handle = await open(path, "r"); } catch (error) {
+  // A file is opened for writing too: Windows refuses to sync a file that was opened read-only.
+  try { handle = await open(path, folder ? "r" : "r+"); } catch (error) {
     if (folder) return; // some systems cannot open a folder
     throw error;
   }
@@ -880,16 +886,21 @@ export async function settleDesktopGozarHome(dataDirGiven: string, where: HomeWh
   type Saving = { won: true } | { won: false; winner: Recorded; ownFiles: boolean };
   let saved: Saving;
   try {
-    // The record is the decision. Under the lock of the chosen home (so two starts of one home do not mix their
-    // marks), create the record exclusively: the start that creates it owns the data folder's home, and any
-    // other start, whichever home it chose, uses that one.
+    // The record is the decision. Under the lock of the home the start chose (so two starts of one home do not
+    // mix their marks), create the record exclusively: the start that creates it owns the data folder's home, and
+    // any other start, whichever home it chose, uses that one.
     saved = await withMoveLock(target, async (): Promise<Saving> => {
+      // Exactly what this attempt made, and nothing else, is what it may take back.
+      const made: { created: boolean; folder: string | null; markId: string | null } = { created: false, folder: null, markId: null };
       const lost = async (winner: Recorded): Promise<Saving> => {
         if (winner.home === target) return { won: true }; // the same home: the lock above ordered the two starts
-        // Its own mark goes only if nothing else is in its folder; files of its own stay and are reported.
         if ((await placeOf(target)) === "files") return { won: false, winner, ownFiles: true };
-        await rm(join(target, OWNER_MARK), { force: true });
-        await rmdir(target).catch(() => undefined); // only an empty folder, and only one this start made
+        if (made.markId !== null && made.folder !== null && (await folderId(target)) === made.folder) { // the folder it was written in, and the mark it wrote
+          const mark = await readFile(join(target, OWNER_MARK), "utf8").then((text) => (JSON.parse(text) as { id?: unknown }).id, () => undefined);
+          if (mark === made.markId) await rm(join(target, OWNER_MARK), { force: true });
+        }
+        // Non-recursive: only an empty folder this attempt made, and still the one it made.
+        if (made.created && made.folder !== null && (await folderId(target)) === made.folder) await rmdir(target).catch(() => undefined);
         return { won: false, winner, ownFiles: false };
       };
       const winnerOf = async (): Promise<Recorded> => {
@@ -898,19 +909,26 @@ export async function settleDesktopGozarHome(dataDirGiven: string, where: HomeWh
         return found;
       };
       const now = await readRecord(dataDir);
-      if (now !== null) return lost(now);
+      if (now !== null) return lost(now); // already saved when this attempt began: it made nothing
+      const existed = (await lstat(target).then(() => true, () => false));
       await mkdir(target, { recursive: true, mode: 0o700 });
-      // A mark left by a start that stopped before it recorded the home keeps its id.
+      made.created = !existed;
+      made.folder = await folderId(target);
+      // A mark left by a start that stopped before it recorded the home keeps its id, and is not this attempt's.
       const earlier = await readFile(join(target, OWNER_MARK), "utf8").then((text) => (JSON.parse(text) as { id?: unknown }).id, () => undefined);
       const id = typeof earlier === "string" && earlier !== "" ? earlier : randomUUID();
       // Written in place: a partly written mark reads as "not ours", and the record that makes it matter comes after.
-      if (id !== earlier) await writeFile(join(target, OWNER_MARK), JSON.stringify({ id }), { mode: 0o600 });
+      if (id !== earlier) { await writeFile(join(target, OWNER_MARK), JSON.stringify({ id }), { mode: 0o600 }); made.markId = id; }
       const staged = `${recordPath(dataDir)}.tmp-${process.pid}-${randomBytes(4).toString("hex")}`;
       try {
         await files.writeFile(staged, JSON.stringify({ version: 1, home: target, id }), { mode: 0o600 });
-        try { await link(staged, recordPath(dataDir)); } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-          return lost(await winnerOf());
+        try { await files.link(staged, recordPath(dataDir)); } catch (error) {
+          const code = (error as NodeJS.ErrnoException).code;
+          if (code === "EEXIST") return lost(await winnerOf());
+          if (code === "EPERM" || code === "ENOTSUP" || code === "EOPNOTSUPP" || code === "ENOSYS" || code === "EXDEV") {
+            throw mustFix(`DataConnect needs hard links to save where remote access keeps its files, and the file system of its data folder (${dataDir}) does not support them (${code}). Move the data folder to a file system that does (such as NTFS, APFS or ext4), then start DataConnect again. Remote access stays off until then; the rest of DataConnect works.`);
+          }
+          throw error;
         }
       } finally { await rm(staged, { force: true }); }
       return { won: true };
