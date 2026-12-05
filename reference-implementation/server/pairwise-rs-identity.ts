@@ -459,6 +459,15 @@ export function projectPairwiseDetailRecord(
 			"grant_invalid",
 			"Stored record is outside the authenticated instance set",
 		);
+	// The selected handle replaces whatever the envelope carries, so an instance_id that names another instance would
+	// be silently relabelled as this one. A stored envelope carries its own stored id there (records.ts sets
+	// instance_id = connection_id), and an already projected one carries the handle; anything else is refused.
+	if (record.instance_id !== undefined && record.instance_id !== handle && record.instance_id !== internalId) {
+		throw identityError(
+			"grant_invalid",
+			"Stored record envelope names a different instance",
+		);
+	}
 	const projected: Record<string, unknown> = { ...record, instance_id: handle };
 	for (const key of INTERNAL_SELECTOR_KEYS) delete projected[key];
 	// The record's own protocol-owned parts are rebuilt from the public handle; `data` and every other field the
@@ -524,13 +533,14 @@ export function localReference(url: URL, origin: string): string | null {
 /**
  * A protocol link set rebuilt from the public handle. A link is kept only if it parses, and it is rebuilt from its
  * path and query (its fragment is dropped): the stored selectors are replaced by the handle, and the link is dropped if the stored id still
- * appears anywhere else in it (a path segment, another query key or value).
+ * appears anywhere else in it (a path segment, another query key or value), or in its name.
  */
 function publicProtocolLinks(links: unknown, handle: string, internalId: string): Record<string, string> | undefined {
 	if (!links || typeof links !== "object" || Array.isArray(links)) return undefined;
 	const rebuilt: Record<string, string> = {};
 	for (const [name, link] of Object.entries(links as Record<string, unknown>)) {
-		if (typeof link !== "string") continue;
+		// A link's name is as much a part of the answer as its value, so a name that holds the stored id drops the link.
+		if (typeof link !== "string" || holdsStoredId(name, internalId)) continue;
 		try {
 			// The resource server writes protocol links as a path and query. Anything else (another scheme or host,
 			// credentials, `//host`, or `/\host`, which a URL parser reads as a host) would send the app's handle

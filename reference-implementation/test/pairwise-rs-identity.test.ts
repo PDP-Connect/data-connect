@@ -324,3 +324,54 @@ test("a stored id outside the named selector keys, in a protocol-owned part, doe
 	assert.deepEqual(projected.meta, { count: { kind: "none" }, origin: { ok: true }, warnings: ["fine"] });
 	assert.equal((projected.data as Record<string, unknown>).text, "cin_a stays in application data");
 });
+
+// The record envelope names its instance by connection_id and connector_instance_id, both checked against the
+// selected instance. An instance_id the envelope already carries was not checked: it was overwritten by the
+// selected handle, so an envelope that named another instance there was relabelled as the selected one.
+test("an envelope that names a different instance in instance_id is refused, not relabelled", () => {
+	const readMap = pairwiseOwnerReadMap({ pdpp_instance_bindings: ownerBindings });
+	const envelope = (instanceId: unknown) => ({ connection_id: "cin_a", data: {}, id: "p-1", instance_id: instanceId, object: "record" });
+	for (const other of ["public-b", "cin_b", "", "public-a ", null, 7, ["public-a"]]) {
+		assert.throws(
+			() => projectPairwiseDetailRecord(envelope(other), readMap),
+			(error: unknown) => (error as { code?: string }).code === "grant_invalid",
+			`instance_id ${JSON.stringify(other)}`
+		);
+	}
+	const same = projectPairwiseDetailRecord(envelope("public-a"), readMap) as Record<string, unknown>;
+	assert.equal(same.instance_id, "public-a", "an instance_id that is the selected handle is kept");
+	const stored = projectPairwiseDetailRecord(envelope("cin_a"), readMap) as Record<string, unknown>;
+	assert.equal(stored.instance_id, "public-a", "the stored id this envelope carries for its own instance, as the store writes it, becomes the handle");
+	const absent = projectPairwiseDetailRecord({ connection_id: "cin_a", data: {}, id: "p-1", object: "record" }, readMap) as Record<string, unknown>;
+	assert.equal(absent.instance_id, "public-a", "an envelope with none gets the handle, as before");
+});
+
+test("an expanded record that names a different instance in instance_id is refused too", () => {
+	const readMap = pairwiseOwnerReadMap({ pdpp_instance_bindings: ownerBindings });
+	const record = {
+		connection_id: "cin_a",
+		data: {},
+		expanded: { author: { connection_id: "cin_a", data: {}, id: "a-1", instance_id: "public-b", object: "record" } },
+		id: "p-1",
+		object: "record",
+	};
+	assert.throws(
+		() => projectPairwiseDetailRecord(record, readMap),
+		(error: unknown) => (error as { code?: string }).code === "grant_invalid"
+	);
+});
+
+// Link values were checked for the stored id but link names were not, so a name that is the stored id went through.
+test("a link whose name holds the stored id is dropped", () => {
+	const readMap = pairwiseOwnerReadMap({ pdpp_instance_bindings: ownerBindings });
+	const record = {
+		connection_id: "cin_a",
+		data: {},
+		id: "p-1",
+		links: { cin_a: "/x", "see-cin_a": "/y", kept: "/v1/streams/p/records/p-1" },
+		object: "record",
+	};
+	const links = (projectPairwiseDetailRecord(record, readMap) as Record<string, Record<string, string>>).links ?? {};
+	assert.deepEqual(Object.keys(links), ["kept"]);
+	assert.doesNotMatch(JSON.stringify(links), /cin_a/);
+});
