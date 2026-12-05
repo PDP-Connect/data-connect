@@ -16,6 +16,8 @@
 
 import assert from "node:assert/strict";
 import test, { afterEach, beforeEach } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import pg from "pg";
 import type { Pool, PoolClient } from "pg";
 
 import {
@@ -24,6 +26,8 @@ import {
   withConnectorInstanceWrite,
 } from "../server/connector-instance-write-coordinator.ts";
 import { __setPostgresPoolForTest, withPostgresTransaction } from "../server/postgres-storage.ts";
+import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 interface FakeClient {
   readonly statements: string[];
@@ -185,3 +189,104 @@ test("a transaction that starts in a write that is already cancelled never takes
     assert.ok(error instanceof ConnectorInstanceStalledError);
   });
 });
+
+test("a work phase limit that is reached first ends the connection, but the call still waits for the work and never commits", async () => {
+  process.env.PDPP_INGEST_WRITE_HOLD_LIMIT_MS = "5000"; // the write's own limit is far away: only the phase limit fires
+  let finish = () => {};
+  const stuck = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  let settled = false;
+  const call = withConnectorInstanceWrite(
+    "cin_pg_phase_join",
+    () => withPostgresTransaction(() => stuck.then(() => "done"), { bounds: { phaseTimeoutMs: 40 } }),
+    undefined,
+    { purpose: "other" }
+  ).then(
+    (value: unknown) => value,
+    (error: unknown) => error
+  ).then((outcome) => {
+    settled = true;
+    return outcome;
+  });
+  await delay(200); // well past the 40 ms phase limit
+  assert.equal(client.released.length, 1, "the connection is ended at the phase limit, once");
+  assert.ok(client.released[0] instanceof Error, "it is destroyed, not returned to the pool");
+  assert.equal(settled, false, "the call has not returned: its work is still running");
+  finish();
+  const outcome = await call;
+  assert.ok(outcome instanceof Error && /postgres work did not finish within 40 ms/.test(outcome.message), String(outcome));
+  assert.equal(client.statements.includes("COMMIT"), false, "a transaction whose work timed out never commits");
+  assert.equal(client.statements.includes("ROLLBACK"), false, "the ended connection rolls it back; no statement is sent on it");
+  assert.equal(client.released.length, 1, "the connection is not given up again when the work ends");
+});
+
+test("a COMMIT that does not answer within its phase limit inside a write is a commit in doubt", async () => {
+  process.env.PDPP_INGEST_WRITE_HOLD_LIMIT_MS = "5000";
+  const query = client.asClient().query;
+  const hung = {
+    query: (sql: string) => (sql === "COMMIT" ? new Promise(() => {}) : query(sql)),
+    release: (reason?: unknown) => {
+      client.released.push(reason ?? "returned");
+    },
+  };
+  __setPostgresPoolForTest({ connect: () => Promise.resolve(hung as unknown as PoolClient) } as unknown as Pool);
+  const error = await withConnectorInstanceWrite(
+    "cin_pg_commit_doubt",
+    () => withPostgresTransaction(async () => "done", { bounds: { phaseTimeoutMs: 40 } }),
+    undefined,
+    { purpose: "other" }
+  ).then(
+    () => null,
+    (caught: unknown) => caught
+  );
+  assert.ok(error instanceof ConnectorInstanceStalledError);
+  assert.equal(error.outcome, "unknown", "never reported as not saved");
+  assert.deepEqual(client.released, [true], "the connection in doubt is destroyed, once");
+});
+
+/** What Postgres reports for the limits in effect inside a transaction run by `withPostgresTransaction`. */
+async function limitsInEffect(
+  holdLimitMs: number,
+  statementTimeoutMs: number
+): Promise<{ statement: string; idle: string }> {
+  process.env.PDPP_INGEST_WRITE_HOLD_LIMIT_MS = String(holdLimitMs);
+  return await withConnectorInstanceWrite(
+    "cin_pg_limits",
+    () =>
+      withPostgresTransaction(
+        async (txClient) => ({
+          idle: (await txClient.query("SHOW idle_in_transaction_session_timeout")).rows[0].idle_in_transaction_session_timeout,
+          statement: (await txClient.query("SHOW statement_timeout")).rows[0].statement_timeout,
+        }),
+        { bounds: { phaseTimeoutMs: 30_000, statementTimeoutMs } }
+      ),
+    undefined,
+    { purpose: "other" }
+  );
+}
+
+const postgresUrl = configuredPostgresTestUrl;
+if (postgresUrl) {
+  test("inside a write the statement limit in effect is the smaller of the hold limit and the bounds' limit", async () => {
+    let pool: pg.Pool | undefined;
+    await withTemporaryPostgresDatabase(
+      {
+        closeConnections: async () => {
+          __setPostgresPoolForTest(null);
+          await pool?.end();
+        },
+        connectionString: postgresUrl,
+        databaseName: `pdpp_tx_limits_${Date.now().toString(36)}`,
+      },
+      async (url) => {
+        pool = new pg.Pool({ connectionString: url, max: 2 });
+        __setPostgresPoolForTest(pool as unknown as Pool);
+        assert.deepEqual(await limitsInEffect(7000, 3000), { idle: "7s", statement: "3s" }, "bounds smaller than the hold");
+        assert.deepEqual(await limitsInEffect(7000, 20_000), { idle: "7s", statement: "7s" }, "bounds larger than the hold");
+      }
+    );
+  });
+} else {
+  test("inside a write the statement limit in effect is the smaller one (skipped: PDPP_TEST_POSTGRES_URL unset)", { skip: true }, () => {});
+}
