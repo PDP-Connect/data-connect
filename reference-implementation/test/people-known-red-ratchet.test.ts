@@ -145,6 +145,7 @@ const GREEN_GUARD_BASELINE = [
 	"provider-link-exchange-is-cancelled-at-the-attempts-end",
 	"provider-link-whose-exchange-ends-after-the-cutoff-links-nothing",
 	"provider-link-write-refuses-past-the-cutoff-even-after-a-wait-inside-the-fence",
+	"provider-link-write-refuses-when-the-session-ends-first-during-a-slow-write",
 	"people-signing-in-together-share-one-fetch-of-the-providers-keys",
 	"the-password-page-never-waits-on-the-providers-settings",
 	"turning-the-provider-off-names-anyone-left-with-no-way-in-and-refuses-until-resolved",

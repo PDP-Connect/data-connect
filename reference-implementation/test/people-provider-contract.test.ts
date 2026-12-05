@@ -698,6 +698,41 @@ peopleTest("provider-link-write-refuses-past-the-cutoff-even-after-a-wait-inside
 	assert.equal(await linkedMaya(), true);
 })));
 
+peopleTest("provider-link-write-refuses-when-the-session-ends-first-during-a-slow-write", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+	const { fixture, people } = world;
+	const password = "a password for the expiring session";
+	await people.createPerson({
+		isAdmin: false, name: "Maya", signInName: "maya", subjectId: "person_maya_session_end",
+		verifier: await createOwnerPasswordVerifier(password),
+	});
+	const maya = await signInAs(world.origin, "maya", password);
+	const active = await readOidcConfig("active");
+	assert.ok(active);
+	const hash = sessionHash(maya);
+	// The session is live when it is read inside the fence and over before the insert, while the
+	// attempt's own proof still has plenty of time left: the shorter of the two ends the write.
+	const slowPeople = {
+		...people,
+		withPeopleWriteFence: (tables: Parameters<typeof people.withPeopleWriteFence>[0], body: Parameters<typeof people.withPeopleWriteFence>[1]) =>
+			people.withPeopleWriteFence(tables, (tx) => body({
+				...tx,
+				query: async (sql: string, params?: readonly unknown[]) => {
+					// The session is given one second left just before it is read, and read live ...
+					if (/FROM owner_sessions s/u.test(sql)) await tx.exec("UPDATE owner_sessions SET expires_at = ? WHERE id_hash = ?", [Math.floor(Date.now() / 1000) + 1, hash]);
+					const rows = await tx.query(sql, params);
+					// ... then a later read inside the fence is slow, so the session is over before the insert.
+					if (/FROM people_oidc_identities WHERE issuer = \? AND oidc_subject/u.test(sql)) await new Promise((resolve) => setTimeout(resolve, 1_600));
+					return rows;
+				},
+			} as typeof tx)),
+	} as typeof people;
+	assert.equal(await linkOidcIdentity(slowPeople, {
+		revision: active.revision, identity: { issuer: fixture.issuer, subject: "household-maya", email: null },
+		subjectId: "person_maya_session_end", sessionHash: hash, deadline: Date.now() + 60_000,
+	}), "expired");
+	assert.equal(await isOidcIdentityLinked({ issuer: fixture.issuer, subject: "household-maya", email: null }), false, "a session that ended mid-write left nothing behind");
+})));
+
 peopleTest("password-sign-in-works-while-the-provider-lookup-fails", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
 	const rename = async (from: string, to: string) => {
 		const sql = `ALTER TABLE ${from} RENAME TO ${to}`;

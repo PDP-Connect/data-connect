@@ -302,11 +302,15 @@ export async function linkOidcIdentity(people: PeopleStore, input: {
 		if (own) return "already_linked";
 		// The cutoff is the insert itself: the database's own clock, read by the
 		// statement that writes the row. Every query above may have been slow, so
-		// a check made on the way in cannot stand for the moment of the write.
+		// a check made on the way in cannot stand for the moment of the write. A row
+		// lock keeps other writers out but does not stop the clock, so the cutoff is
+		// whichever comes first: the end of the password proof, or the end of this
+		// sign-in session.
+		const cutoff = Math.min(input.deadline, Number(session.expires_at) * 1000);
 		const written = await tx.exec(
 			`INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id)
 			 SELECT ?, ?, ? WHERE ${databaseNowMs()} < ?`,
-			[input.identity.issuer, input.identity.subject, person.person_id, input.deadline],
+			[input.identity.issuer, input.identity.subject, person.person_id, cutoff],
 		);
 		return written === 1 ? "linked" : "expired";
 	});

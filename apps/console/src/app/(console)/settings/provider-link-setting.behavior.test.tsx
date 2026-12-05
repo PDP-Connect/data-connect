@@ -9,9 +9,10 @@ import { createRoot } from "react-dom/client"
 import { ProviderLinkSetting } from "./provider-link-setting.tsx"
 
 async function withSetting(
-  answer: unknown | (() => Response | Promise<Response>),
+  answer: unknown | "never" | (() => Response | Promise<Response>),
   outcome: string | undefined,
   check: (root: HTMLElement, dom: JSDOM) => void | Promise<void>,
+  readDeadlineMs?: number,
 ) {
   const dom = new JSDOM('<div id="root"></div>', { url: "https://console.example.test/settings/sign-in" })
   const globals = {
@@ -23,6 +24,11 @@ async function withSetting(
     fetch: (path: string, init: RequestInit) => {
       assert.equal(path, "/owner/provider")
       assert.equal(init.credentials, "same-origin")
+      if (answer === "never") {
+        return new Promise<Response>((_, reject) =>
+          init.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError"))),
+        )
+      }
       return Promise.resolve(typeof answer === "function" ? (answer as () => Response | Promise<Response>)() : Response.json(answer))
     },
   }
@@ -32,7 +38,7 @@ async function withSetting(
   assert.ok(container)
   const root = createRoot(container)
   try {
-    await act(async () => root.render(<ProviderLinkSetting outcome={outcome} />))
+    await act(async () => root.render(<ProviderLinkSetting outcome={outcome} {...(readDeadlineMs === undefined ? {} : { readDeadlineMs })} />))
     await check(container, dom)
   } finally {
     await act(async () => root.unmount())
@@ -105,6 +111,22 @@ test("a failed read is not the same as no sign-in service, and can be tried agai
     },
   )
   await withSetting({ provider: null }, undefined, (root) => assert.equal(root.textContent, ""), )
+})
+
+test("a read that never answers ends in the same error and retry, not a hidden section", async () => {
+  await withSetting(
+    "never",
+    undefined,
+    async (root) => {
+      assert.equal(root.textContent, "", "nothing yet while the read is still waiting")
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 120))
+      })
+      assert.match(root.querySelector('[role="alert"]')?.textContent ?? "", /Couldn’t check the sign-in service/u)
+      assert.ok([...root.querySelectorAll("button")].some((button) => button.textContent === "Try again"), "a retry is offered")
+    },
+    40,
+  )
 })
 
 test("says why a link did not finish in plain words", async () => {

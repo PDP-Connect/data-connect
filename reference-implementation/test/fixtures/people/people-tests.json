@@ -273,6 +273,12 @@
 			"slice": "S5",
 			"status": "green_guard"
 		},
+		"provider-link-write-refuses-when-the-session-ends-first-during-a-slow-write": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "The identity insert is cut off by whichever ends first, the attempt's proof or the signed-in session, even when a statement inside the fence is slow after the session was read live.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
 		"password-sign-in-works-while-the-provider-lookup-fails": {
 			"file": "people-provider-contract.test.ts",
 			"reason": "A failed provider lookup never stops the password sign-in page or a password sign-in.",

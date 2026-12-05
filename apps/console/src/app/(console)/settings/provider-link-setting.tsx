@@ -25,6 +25,9 @@ type Load =
   | "unreadable"
   | null
 
+/** A read that has not answered by now is treated as unreadable, so the section shows its error and retry. */
+const READ_DEADLINE_MS = 8_000
+
 function outcomeText(outcome: string | undefined, label: string): string | null {
   switch (outcome) {
     case undefined:
@@ -56,7 +59,13 @@ function outcomeText(outcome: string | undefined, label: string): string | null 
  * enough to attach a sign-in account to a person. Draws nothing when the
  * household has no sign-in service turned on.
  */
-export function ProviderLinkSetting({ outcome }: { outcome?: string | undefined }) {
+export function ProviderLinkSetting({
+  outcome,
+  readDeadlineMs = READ_DEADLINE_MS,
+}: {
+  outcome?: string | undefined
+  readDeadlineMs?: number
+}) {
   const [load, setLoad] = useState<Load>(null)
   const [open, setOpen] = useState(false)
   const [unlinking, setUnlinking] = useState(false)
@@ -65,6 +74,10 @@ export function ProviderLinkSetting({ outcome }: { outcome?: string | undefined 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` is the retry trigger.
   useEffect(() => {
     const request = new AbortController()
+    const giveUp = setTimeout(() => {
+      request.abort()
+      setLoad("unreadable")
+    }, readDeadlineMs)
     fetch("/owner/provider", { cache: "no-store", credentials: "same-origin", signal: request.signal })
       .then(async (response) => {
         const body = response.ok ? answer.safeParse(await response.json().catch(() => null)) : null
@@ -84,8 +97,12 @@ export function ProviderLinkSetting({ outcome }: { outcome?: string | undefined 
       .catch((cause: unknown) => {
         if (!(cause instanceof DOMException && cause.name === "AbortError")) setLoad("unreadable")
       })
-    return () => request.abort()
-  }, [attempt])
+      .finally(() => clearTimeout(giveUp))
+    return () => {
+      clearTimeout(giveUp)
+      request.abort()
+    }
+  }, [attempt, readDeadlineMs])
 
   if (load === null || load === "none") return null
   if (load === "unreadable") {
