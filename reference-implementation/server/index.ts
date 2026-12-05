@@ -278,6 +278,7 @@ import {
   type IntrospectionCallerCredentials,
 } from "./introspection-http.ts";
 import {
+  bearerChallengeHeader,
   buildAuthorizationServerMetadata,
   buildClientEventSubscriptionsCapability,
   buildHybridRetrievalCapability,
@@ -1703,10 +1704,6 @@ function rejectUntrustedMetadataHost(
   return true;
 }
 
-function httpQuotedString(value: unknown) {
-  return String(value).replace(/["\\]/g, "\\$&");
-}
-
 function resourceUnconfiguredError(): ApiError {
   return Object.assign(new Error(RESOURCE_UNCONFIGURED_MESSAGE), { code: RESOURCE_UNCONFIGURED_CODE }) as ApiError;
 }
@@ -1744,18 +1741,11 @@ function getProtectedResourceMetadataUrl(res: ResLike) {
 
 /**
  * spec-core §8 "Protected resource metadata": every RS 401 carries a
- * `WWW-Authenticate: Bearer` challenge (RFC 6750 §3). It names the metadata
- * document in `resource_metadata` (RFC 9728 §5.1) when the RS has a trusted
- * URL for it, and it adds `error="invalid_token"` when a token was presented
- * and rejected. An untrusted, host-derived URL is never echoed.
+ * `WWW-Authenticate: Bearer` challenge, built by `bearerChallengeHeader`. An
+ * untrusted, host-derived URL is never echoed.
  */
 function setProtectedResourceMetadataChallenge(res: ResLike, { tokenRejected }: { tokenRejected: boolean }) {
-  const metadataUrl = getProtectedResourceMetadataUrl(res);
-  const params = [
-    ...(metadataUrl ? [`resource_metadata="${httpQuotedString(metadataUrl)}"`] : []),
-    ...(tokenRejected ? ['error="invalid_token"'] : []),
-  ];
-  res.setHeader("WWW-Authenticate", params.length ? `Bearer ${params.join(", ")}` : "Bearer");
+  res.setHeader("WWW-Authenticate", bearerChallengeHeader(getProtectedResourceMetadataUrl(res), { tokenRejected }));
 }
 
 function sha256Hex(value: string) {
