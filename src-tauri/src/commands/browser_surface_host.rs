@@ -133,6 +133,10 @@ struct BrowserSurfaceLease {
     /// None means startup failed and process cleanup is still pending.
     response: Option<AcquireResponse>,
     browser_pid: u32,
+    /// A release could not terminate the browser. The lease is kept, but it is
+    /// no longer a usable surface: the next acquire for its connection
+    /// retries the termination before it checks for a conflict.
+    cleanup_pending: bool,
 }
 
 #[derive(Debug)]
@@ -202,7 +206,7 @@ impl HostState {
         // Failed launches own the profile even though no surface was returned.
         // Retry their cleanup before either idempotent reuse or a fresh launch.
         leases.retain(|_, lease| {
-            lease.response.is_some()
+            (lease.response.is_some() && !lease.cleanup_pending)
                 || lease.connector_id != request.connector_id
                 || lease.connection_id != request.connection_id
                 || !self.terminate_tracked_browser(lease.browser_pid)
@@ -214,7 +218,11 @@ impl HostState {
             {
                 return Err("Run id is already bound to a different browser request".into());
             }
-            return lease.response.clone().ok_or_else(BrowserLaunchError::profile_in_use);
+            return lease
+                .response
+                .clone()
+                .filter(|_| !lease.cleanup_pending)
+                .ok_or_else(BrowserLaunchError::profile_in_use);
         }
         if leases.values().any(|lease| {
             lease.connector_id == request.connector_id
@@ -258,6 +266,7 @@ impl HostState {
                             headless: request.headless,
                             response: None,
                             browser_pid,
+                            cleanup_pending: false,
                         },
                     );
                 }
@@ -281,6 +290,7 @@ impl HostState {
                 headless: request.headless,
                 response: Some(response.clone()),
                 browser_pid,
+                cleanup_pending: false,
             },
         );
 
@@ -295,15 +305,18 @@ impl HostState {
             log::error!("Browser surface lease state is poisoned during release");
             return false;
         };
-        let Some(lease) = leases.get(surface_id) else {
+        let Some(browser_pid) = leases.get(surface_id).map(|lease| lease.browser_pid) else {
             // DELETE is deliberately idempotent for RI cleanup retries.
             return true;
         };
-        if self.terminate_tracked_browser(lease.browser_pid) {
+        if self.terminate_tracked_browser(browser_pid) {
             leases.remove(surface_id);
             true
         } else {
             // The retained lease is cleanup-pending and protects the profile.
+            if let Some(lease) = leases.get_mut(surface_id) {
+                lease.cleanup_pending = true;
+            }
             log::warn!("Browser surface {surface_id} did not terminate cleanly");
             false
         }
@@ -327,13 +340,17 @@ impl HostState {
             .iter()
             .find_map(|(surface_id, lease)| (lease.run_id == run_id).then(|| surface_id.clone()));
         if let Some(surface_id) = surface_id {
-            if let Some(lease) = leases.get(&surface_id) {
-                if self.terminate_tracked_browser(lease.browser_pid) {
-                    leases.remove(&surface_id);
-                } else {
-                    log::warn!("Browser surface {surface_id} did not terminate cleanly");
-                    return false;
+            let Some(browser_pid) = leases.get(&surface_id).map(|lease| lease.browser_pid) else {
+                return true;
+            };
+            if self.terminate_tracked_browser(browser_pid) {
+                leases.remove(&surface_id);
+            } else {
+                if let Some(lease) = leases.get_mut(&surface_id) {
+                    lease.cleanup_pending = true;
                 }
+                log::warn!("Browser surface {surface_id} did not terminate cleanly");
+                return false;
             }
         }
         true
@@ -371,6 +388,7 @@ impl HostState {
             }
             let terminated = self.terminate_tracked_browser(lease.browser_pid);
             if !terminated {
+                lease.cleanup_pending = true;
                 log::warn!(
                     "Browser surface {surface_id} did not terminate cleanly during stack teardown"
                 );
@@ -1891,6 +1909,38 @@ wait "$server_pid"
         assert!(retained, "the host keeps the lease while its browser is alive");
         assert_eq!(retried.status, 204, "the retry terminates the browser and is acknowledged");
         assert_eq!(again.status, 204, "releasing an absent lease stays idempotent");
+    }
+
+    #[test]
+    fn a_failed_release_is_retried_by_the_next_acquire_on_the_profile_without_a_second_delete() {
+        for release_kind in ["lease", "run"] {
+            let temp = tempfile::tempdir().expect("tempdir");
+            let host = start_test_host(&temp);
+            let (surface_id, _, pid_a) = acquire(&host, "github");
+            let path = if release_kind == "lease" {
+                format!("{BROWSER_SURFACE_PATH}/{surface_id}")
+            } else {
+                "/browser-surface/runs/run-github-cin-github".to_string()
+            };
+
+            // Run A is ready. Its release gets a 409 because the browser cannot be terminated yet.
+            host.state.fail_termination.store(true, Ordering::Release);
+            let pending = request(&host, "DELETE", &path, Some(host_token(&host)), json!({}));
+            // Teardown becomes possible. Nobody sends a second DELETE.
+            host.state.fail_termination.store(false, Ordering::Release);
+
+            // A different run on the same profile now succeeds: its acquire retries A's cleanup first.
+            let (surface_b, _, pid_b) =
+                acquire_connection_for_run(&host, "run-b", "github", "cin-github", true, false);
+            let a_gone = !host.state.leases.lock().expect("leases").contains_key(&surface_id);
+            host.shutdown();
+            wait_for_process_exit(pid_a);
+            wait_for_process_exit(pid_b);
+
+            assert_eq!(pending.status, 409, "{release_kind}: the first release is not acknowledged");
+            assert!(a_gone, "{release_kind}: the pending lease was cleaned up by the acquire");
+            assert_ne!(surface_b, surface_id, "{release_kind}: run B has its own surface");
+        }
     }
 
     #[test]
