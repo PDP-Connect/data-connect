@@ -203,6 +203,11 @@ export function resolveSyncCause(evidence: SyncCauseEvidence, name: string, { vi
   return { sentence: unknownSyncStop(name), action: "Try again", known: false, needsPerson: false };
 }
 
+/** True for the entry a stop with no recognised cause is worded with. A fact about the stop, not about its words. */
+export function isUnknownStop(stop: WordedStop): boolean {
+  return stop === STOPS.unknown;
+}
+
 export function copiedRecords(count: number): string {
   return count === 0 ? "Nothing to copy" : `copied ${count.toLocaleString("en-US")} record${count === 1 ? "" : "s"}`;
 }
