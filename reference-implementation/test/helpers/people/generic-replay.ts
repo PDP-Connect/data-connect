@@ -104,6 +104,34 @@ export function answerText(answer: { readonly headers: Headers; readonly text: s
 	return lines.length === 0 ? answer.text : `${answer.text}\n${lines.join("\n")}`;
 }
 
+/**
+ * A's things that B's answer holds. A needle B itself put in the request and the server echoed back is not
+ * A's answer: in the answer to a change, or in an error naming the id B asked for.
+ *
+ * The one exception to "a successful read of a needle is a leak" is the hosted device page: it repeats the
+ * code typed into it, so the needle that equals the `user_code` this same request submitted is B's own input.
+ * Every other needle on that page, including a different pending code, still counts.
+ */
+export function leakedNeedles(args: {
+	readonly answer: string;
+	readonly body?: unknown;
+	readonly key: string;
+	readonly method: string;
+	readonly needles: readonly string[];
+	readonly path: string;
+	readonly status: number | "error";
+}): string[] {
+	const mutating = args.method !== "GET";
+	const submittedCode =
+		args.key === "AS GET /device" ? new URL(args.path, "http://x").searchParams.get("user_code") : null;
+	return args.needles.filter(
+		(needle) =>
+			args.answer.includes(needle) &&
+			((!mutating && ok(args.status) && needle !== submittedCode) ||
+				!(args.path + JSON.stringify(args.body ?? "")).includes(needle)),
+	);
+}
+
 export interface Observation {
 	/** A's own answer to the same GET holds one of B's things. */
 	readonly ownSawB: readonly string[];
@@ -957,17 +985,15 @@ export async function driveRoutes(
 				...(errorCodeOf(response.body) === undefined
 					? {}
 					: { errorCode: errorCodeOf(response.body) as string }),
-				leaked: targets.needlesA.filter(
-					(needle) =>
-						answerText(response).includes(needle) &&
-						// A needle B itself put in the request and the server echoed back is not A's answer:
-						// in the answer to a change, or in an error naming the id B asked for.
-						((!mutating &&
-							ok(response.status) &&
-							// The hosted device page repeats the code typed into it: B's own input, not A's answer.
-							!(key === "AS GET /device" && request.path.includes(needle))) ||
-							!(request.path + JSON.stringify(request.body ?? "")).includes(needle)),
-				),
+				leaked: leakedNeedles({
+					answer: answerText(response),
+					body: request.body,
+					key,
+					method: request.method,
+					needles: targets.needlesA,
+					path: request.path,
+					status: response.status,
+				}),
 				...(ownStatus === undefined ? {} : { ownStatus }),
 				ownSaw,
 				status: response.status,

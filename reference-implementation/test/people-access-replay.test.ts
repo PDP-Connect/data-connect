@@ -43,6 +43,7 @@ import {
 	answerText,
 	driveRoutes,
 	judge,
+	leakedNeedles,
 	openWork,
 } from "./helpers/people/generic-replay.ts";
 import { type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
@@ -302,3 +303,23 @@ test("a replay with anything undriven or known to leak is not reported complete"
 	assert.equal(openWork(manifest.entries).complete, false);
 });
 
+
+test("the hosted device page may repeat the code B typed, and nothing else of A's", () => {
+	const codeA = "WDJB-MJHT";
+	const codeOther = "ZZZZ-YYYY";
+	const page = (...codes: string[]) => `<form>${codes.map((code) => `<input value="${code}">`).join("")}</form>`;
+	const asked = (text: string, path: string, needles: readonly string[] = [codeA, codeOther], status: number | "error" = 200) =>
+		leakedNeedles({ answer: text, key: "AS GET /device", method: "GET", needles, path, status });
+	// B typed A's code and the page repeats it: B's own input.
+	assert.deepEqual(asked(page(codeA), `/device?user_code=${codeA}`), []);
+	// B typed A's code, but the page also shows another pending code of A's that B did not submit.
+	assert.deepEqual(asked(page(codeA, codeOther), `/device?user_code=${codeA}`), [codeOther]);
+	// B typed something else and the page shows A's code: not an echo.
+	assert.deepEqual(asked(page(codeA), "/device?user_code=QQQQ-RRRR"), [codeA]);
+	assert.deepEqual(asked(page(codeA), "/device"), [codeA]);
+	// The exception belongs to that page only: another route that repeats a submitted needle is still a leak.
+	assert.deepEqual(
+		leakedNeedles({ answer: page(codeA), key: "AS GET /consent", method: "GET", needles: [codeA], path: `/consent?user_code=${codeA}`, status: 200 }),
+		[codeA],
+	);
+});
