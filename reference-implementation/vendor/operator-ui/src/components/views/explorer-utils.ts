@@ -202,6 +202,8 @@ export interface ExplorerWarning {
     // ("search coverage reduced") — owner-facing copy carries no engine vocabulary.
     | "search_coverage_reduced"
     | "peek_unreachable"
+    // A date window the page could not read to its end for some source: the list is a part of it, never "none".
+    | "time_range_cut"
     | "search_meta_warning"
     | "search_page_limited"
     | "search_cursor_unavailable";

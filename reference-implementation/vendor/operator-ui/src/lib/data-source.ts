@@ -192,6 +192,8 @@ export interface DashboardDataSource {
       count?: "estimated" | "exact" | "none";
       limit?: number;
       order?: "asc" | "desc";
+      /** A range on one field, sent as `filter[field][gte]` / `filter[field][lt]`: the records in [gte, lt). */
+      range?: { field: string; gte?: string; lt?: string };
       window?: "exact" | "none";
     }
   ) => Promise<RecordsPage>;

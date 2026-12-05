@@ -60,6 +60,24 @@ test("a zone name the runtime does not know is refused", async () => {
 // Samoa skipped 30 Dec 2011: the clocks went from 23:59:59 on 29 Dec (UTC-10) to 00:00:00 on 31 Dec (UTC+14).
 const APIA = "Pacific/Apia";
 
+test("a bare date that is not on any calendar is refused, never rolled into the next month", async () => {
+  for (const day of ["2026-13-01", "2026-01-00", "2026-02-30", "2026-04-31", "2025-02-29"]) {
+    assert.throws(() => startOfZoneDayMs(day, "UTC"), RangeError, `${day} has no start`);
+    assert.throws(() => startOfNextZoneDayMs(day, LOS_ANGELES), RangeError, `${day} has no end`);
+    for (const bound of ["since", "until"] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: few cases, ordered.
+      await assert.rejects(
+        executeExploreRecordBuckets({ granularity: "day", [bound]: day, now: "2026-12-06T00:00:00.000Z" }, { fetchBucketRows: () => [] }),
+        (error) => error instanceof InvalidExploreRecordBucketsRequestError && error.code === "invalid_request",
+        `${bound}=${day}`
+      );
+    }
+  }
+  // A real leap day and the last day of a month are accepted.
+  assert.equal(iso(startOfZoneDayMs("2028-02-29", "UTC")), "2028-02-29T00:00:00.000Z");
+  assert.equal(iso(startOfNextZoneDayMs("2026-12-31", "UTC")), "2027-01-01T00:00:00.000Z");
+});
+
 test("a calendar day that never happened has no start of its own, and the day walk steps over it", () => {
   const dec29 = bucketStartMsInZone(Date.parse("2011-12-29T20:00:00Z"), "day", APIA);
   assert.equal(iso(dec29), "2011-12-29T10:00:00.000Z");
@@ -125,52 +143,64 @@ test("across Lord Howe's 30-minute fall-back no record is dropped from the hour 
     result.buckets.map((bucket) => bucket.end),
     ["2026-04-04T15:00:00.000Z", "2026-04-04T15:30:00.000Z", "2026-04-04T16:30:00.000Z"]
   );
+  // Each bucket ends where the next one starts.
+  assert.deepEqual(
+    result.buckets.slice(1).map((bucket) => bucket.start),
+    result.buckets.slice(0, -1).map((bucket) => bucket.end)
+  );
 });
 
+const quarterHours = (from: string, count: number) =>
+  Array.from({ length: count }, (_, index) => new Date(Date.parse(from) + index * 900_000).toISOString());
+
+/** Ten hours of quarter-hour records starting at each clock change, in zones that move by 15, 30 or 60 minutes. */
+const WIDE_VECTORS: readonly [string, string][] = [
+  [LORD_HOWE, "2026-04-04T12:00:00.000Z"], // fall-back, 30 minutes
+  [LORD_HOWE, "2026-10-03T13:00:00.000Z"], // spring-forward, 30 minutes
+  ["Pacific/Chatham", "2026-04-04T12:00:00.000Z"], // UTC+13:45 to +12:45
+  ["Pacific/Chatham", "2026-09-26T12:00:00.000Z"], // forward
+  [LOS_ANGELES, "2026-11-01T06:00:00.000Z"], // an ordinary one-hour fall-back
+  [LOS_ANGELES, "2026-03-08T07:00:00.000Z"], // an ordinary one-hour spring-forward
+  ["Asia/Kolkata", "2026-12-05T00:00:00.000Z"], // no change, a half hour off UTC
+  ["UTC", "2026-12-05T00:00:00.000Z"],
+];
+
+interface HourBucket {
+  count: number;
+  end: string;
+  start: string;
+}
+
+/**
+ * What a bucket list must be: every record counted once, each bucket's own bounds re-select exactly its count, and
+ * the buckets tile time with no overlap and no gap (each ends where the next starts), so a selection made from the
+ * bounds (a brushed bar, a date window) reproduces the number on the bar.
+ */
+function assertExactBuckets(instants: readonly string[], buckets: readonly HourBucket[], label: string) {
+  assert.equal(
+    buckets.reduce((sum, bucket) => sum + bucket.count, 0),
+    instants.length,
+    `${label}: every record counted once`
+  );
+  for (const [index, bucket] of buckets.entries()) {
+    assert.ok(Date.parse(bucket.end) > Date.parse(bucket.start), `${label}: ${bucket.start} ends after it starts`);
+    const selected = instants.filter(
+      (instant) => Date.parse(instant) >= Date.parse(bucket.start) && Date.parse(instant) < Date.parse(bucket.end)
+    );
+    assert.equal(selected.length, bucket.count, `${label}: [${bucket.start}, ${bucket.end}) re-selects its count`);
+    const following = buckets[index + 1];
+    if (following) {
+      assert.equal(bucket.end, following.start, `${label}: ${bucket.end} is where the next bucket starts`);
+    }
+  }
+}
+
 test("the hour fill keeps every record through a clock change, and in zones off UTC by part of an hour", async () => {
-  const quarterHours = (from: string, count: number) =>
-    Array.from({ length: count }, (_, index) => new Date(Date.parse(from) + index * 900_000).toISOString());
-  const cases: readonly [string, string][] = [
-    [LORD_HOWE, "2026-04-04T12:00:00.000Z"], // fall-back, 30 minutes
-    [LORD_HOWE, "2026-10-03T13:00:00.000Z"], // spring-forward, 30 minutes
-    ["Pacific/Chatham", "2026-04-04T12:00:00.000Z"], // UTC+13:45 to +12:45
-    ["Pacific/Chatham", "2026-09-26T12:00:00.000Z"], // forward
-    [LOS_ANGELES, "2026-11-01T06:00:00.000Z"], // an ordinary one-hour fall-back
-    [LOS_ANGELES, "2026-03-08T07:00:00.000Z"], // an ordinary one-hour spring-forward
-    ["Asia/Kolkata", "2026-12-05T00:00:00.000Z"], // no change, a half hour off UTC
-    ["UTC", "2026-12-05T00:00:00.000Z"],
-  ];
-  for (const [timeZone, from] of cases) {
+  for (const [timeZone, from] of WIDE_VECTORS) {
     const instants = quarterHours(from, 40);
     // biome-ignore lint/performance/noAwaitInLoops: few cases, ordered.
     const result = await hourFill(instants, timeZone);
-    assert.equal(
-      result.buckets.reduce((sum, bucket) => sum + bucket.count, 0),
-      instants.length,
-      `${timeZone} ${from}`
-    );
-    // A bucket's own bounds select exactly its count, and no two buckets overlap: a selection made from the bounds
-    // (a brushed bar, a date window) reproduces the number on the bar.
-    for (const bucket of result.buckets) {
-      const selected = instants.filter(
-        (instant) => Date.parse(instant) >= Date.parse(bucket.start) && Date.parse(instant) < Date.parse(bucket.end)
-      );
-      assert.equal(selected.length, bucket.count, `${timeZone} ${from} [${bucket.start}, ${bucket.end})`);
-    }
-    for (const [index, bucket] of result.buckets.entries()) {
-      const following = result.buckets[index + 1];
-      if (following) {
-        assert.ok(Date.parse(bucket.end) <= Date.parse(following.start), `${timeZone} ${from} overlap at ${bucket.end}`);
-      }
-    }
-    // Buckets are in order and each ends after it starts.
-    for (const [index, bucket] of result.buckets.entries()) {
-      assert.ok(Date.parse(bucket.end) > Date.parse(bucket.start));
-      const following = result.buckets[index + 1];
-      if (following) {
-        assert.ok(Date.parse(following.start) > Date.parse(bucket.start), `${timeZone} order`);
-      }
-    }
+    assertExactBuckets(instants, result.buckets, `${timeZone} ${from}`);
   }
 });
 
@@ -336,6 +366,49 @@ async function bucketsFor(deps: ReturnType<typeof buildSqliteExploreRecordBucket
   return out;
 }
 
+/** Seed each wide vector into the database, read its hour buckets back, and give them to `check`; each vector is isolated. */
+async function readWideVectors(
+  makeDeps: () => ReturnType<typeof buildSqliteExploreRecordBucketsDeps>,
+  partition: { connectorId: string; connectorInstanceId: string },
+  reset: () => Promise<void>
+) {
+  const out: { buckets: readonly HourBucket[]; instants: string[]; label: string }[] = [];
+  for (const [timeZone, from] of WIDE_VECTORS) {
+    const instants = quarterHours(from, 40);
+    for (const [index, emitted_at] of instants.entries()) {
+      // biome-ignore lint/performance/noAwaitInLoops: ordered setup is intentionally sequential.
+      await ingestRecord(partition, { data: { id: `w${index}` }, emitted_at, key: `w${index}`, stream: "alpha" });
+    }
+    // biome-ignore lint/performance/noAwaitInLoops: each vector reads its own records, then they are cleared.
+    const result = await executeExploreRecordBuckets(
+      { granularity: "hour", now: "2027-01-01T00:00:00.000Z", timeZone },
+      makeDeps()
+    );
+    out.push({ buckets: result.buckets, instants, label: `${timeZone} ${from}` });
+    await reset();
+  }
+  return out;
+}
+
+async function wideVectorsOnSqlite() {
+  const partition = { connectorId: "zone_connector", connectorInstanceId: "zone_instance" };
+  initDb(":memory:");
+  try {
+    return await readWideVectors(() => buildSqliteExploreRecordBucketsDeps(personScopeFromOwnerToken({})), partition, async () => {
+      closeDb();
+      initDb(":memory:");
+    });
+  } finally {
+    closeDb();
+  }
+}
+
+test("SQLite: the same clock-change vectors tile time exactly from the database's own rows", async () => {
+  for (const { buckets, instants, label } of await wideVectorsOnSqlite()) {
+    assertExactBuckets(instants, buckets, `SQLite ${label}`);
+  }
+});
+
 test("SQLite buckets match the zone's calendar for day, week, month and a half-hour zone", async () => {
   initDb(":memory:");
   try {
@@ -366,6 +439,34 @@ test("SQLite buckets match the zone's calendar for day, week, month and a half-h
 });
 
 if (configuredPostgresTestUrl) {
+  test("Postgres tiles the same clock-change vectors exactly, and matches SQLite bucket for bucket", async () => {
+    const sqlite = await wideVectorsOnSqlite();
+    const partition = { connectorId: `zone_pg_wide_${Date.now()}`, connectorInstanceId: `zone_pg_wide_instance_${Date.now()}` };
+    initDb(":memory:");
+    await initPostgresStorage({ backend: "postgres", databaseUrl: String(configuredPostgresTestUrl) });
+    try {
+      const postgres = await readWideVectors(
+        () => buildPostgresExploreRecordBucketsDeps(personScopeFromOwnerToken({})),
+        partition,
+        async () => {
+          await postgresQuery("DELETE FROM records WHERE connector_instance_id = $1", [partition.connectorInstanceId]);
+        }
+      );
+      assert.equal(postgres.length, sqlite.length);
+      for (const [index, vector] of postgres.entries()) {
+        assertExactBuckets(vector.instants, vector.buckets, `Postgres ${vector.label}`);
+        assert.deepEqual(vector.buckets, sqlite[index]?.buckets, `${vector.label}: Postgres equals SQLite`);
+      }
+    } finally {
+      await postgresQuery("DELETE FROM records WHERE connector_instance_id = $1", [partition.connectorInstanceId]).catch(
+        // biome-ignore lint/suspicious/noEmptyBlockStatements: cleanup is best effort.
+        () => {}
+      );
+      await closePostgresStorage();
+      closeDb();
+    }
+  });
+
   test("Postgres and SQLite return identical buckets in the person's zone", async () => {
     const partition = { connectorId: `zone_pg_${Date.now()}`, connectorInstanceId: `zone_pg_instance_${Date.now()}` };
     initDb(":memory:");

@@ -14,6 +14,7 @@ import {
   dayStartMsInZone,
   hourBucketEndMsInZone,
   hourBucketRunStartMsInZone,
+  isRealCalendarDay,
   isValidTimeZone,
   nextBucketStartMsInZone,
   parseStoredInstantMs,
@@ -123,6 +124,11 @@ function normalizeInstant(raw: string | null | undefined, boundary: "start" | "e
   const value = String(raw).trim();
   // biome-ignore lint/performance/useTopLevelRegex: Preserves established ordered async behavior, boundary contract, or dynamic test-harness type where a mechanical rewrite would change semantics.
   const isDay = /^\d{4}-\d{2}-\d{2}$/.test(value);
+  if (isDay && !isRealCalendarDay(value)) {
+    throw new InvalidExploreRecordBucketsRequestError(
+      `${boundary === "start" ? "since" : "until"} must be a date that exists (YYYY-MM-DD), got ${value}`
+    );
+  }
   const ms = isDay
     ? boundary === "start"
       ? dayStartMsInZone(value, timeZone)

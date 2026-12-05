@@ -103,15 +103,37 @@ export function zoneDayOfMs(ms: number, timeZone: string): string {
   return new Date(Date.UTC(wall.year, wall.month - 1, wall.day)).toISOString().slice(0, 10);
 }
 
+const CALENDAR_DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/** Whether `day` is a `YYYY-MM-DD` that exists on the calendar (not 2026-13-01, 2026-01-00 or 2026-02-30). */
+export function isRealCalendarDay(day: string): boolean {
+  const match = CALENDAR_DAY.exec(day);
+  if (!match) {
+    return false;
+  }
+  const [, year = 0, month = 0, date = 0] = match.map(Number);
+  const rolled = new Date(Date.UTC(year, month - 1, date));
+  return rolled.getUTCFullYear() === year && rolled.getUTCMonth() === month - 1 && rolled.getUTCDate() === date;
+}
+
+/** The parts of a calendar day; a day that is not on the calendar throws, so it is never rolled into the next month. */
+function calendarDayParts(day: string): [number, number, number] {
+  if (!isRealCalendarDay(day)) {
+    throw new RangeError(`"${day}" is not a calendar day (YYYY-MM-DD)`);
+  }
+  const [year = 0, month = 1, date = 1] = day.split("-").map(Number);
+  return [year, month, date];
+}
+
 /** The first instant (epoch ms) of the calendar day `YYYY-MM-DD` as observed in `timeZone`. */
 export function startOfZoneDayMs(day: string, timeZone: string): number {
-  const [year = 0, month = 1, date = 1] = day.split("-").map(Number);
+  const [year, month, date] = calendarDayParts(day);
   return instantOfWall(year, month, date, 0, timeZone);
 }
 
 /** The first instant of the day after `day` in `timeZone`: an exclusive end for the whole day. */
 export function startOfNextZoneDayMs(day: string, timeZone: string): number {
-  const [year = 0, month = 1, date = 1] = day.split("-").map(Number);
+  const [year, month, date] = calendarDayParts(day);
   return instantOfWall(year, month, date + 1, 0, timeZone);
 }
 

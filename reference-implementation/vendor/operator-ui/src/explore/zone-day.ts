@@ -8,4 +8,4 @@
  */
 
 // biome-ignore lint/performance/noBarrelFile: the console's one import for day math.
-export { startOfNextZoneDayMs, startOfZoneDayMs, zoneDayOfMs } from "@pdpp/display/zone";
+export { isRealCalendarDay, startOfNextZoneDayMs, startOfZoneDayMs, zoneDayOfMs } from "@pdpp/display/zone";

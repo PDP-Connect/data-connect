@@ -46,7 +46,13 @@ import {
 } from "../components/views/records-explorer-view.tsx";
 import type { DashboardDataSource } from "../lib/data-source.ts";
 import type { ExploreTimelinePage, RefConnectorIdentitySummary } from "../lib/ref-client.ts";
-import type { RecordsWindowMeta, SearchRecallMeta, SearchResultPage, StreamMetadata } from "../lib/rs-client.ts";
+import type {
+  RecordsPage,
+  RecordsWindowMeta,
+  SearchRecallMeta,
+  SearchResultPage,
+  StreamMetadata,
+} from "../lib/rs-client.ts";
 import {
   lookupSearchTimestampMetadata,
   pickSearchDisplayTimestamp,
@@ -58,6 +64,7 @@ import { chartIsVisible } from "./over-time-chart.ts";
 import { buildPeekReadUrl } from "./peek-read-url.ts";
 import { attributeSearchHit, shouldIncludeSearchHit } from "./search-hit-attribution.ts";
 import type { SetDescriptor } from "./set-descriptor.ts";
+import { isRealCalendarDay } from "./zone-day.ts";
 
 // Recent-lens bound. The empty-query feed is a single merged-timeline endpoint
 // call (listExploreTimeline) capped at FEED_TOTAL_CAP for a cheap first paint;
@@ -71,6 +78,8 @@ const FEED_TOTAL_CAP = 32;
 const UPCOMING_PAGE_LIMIT = 500;
 const TIME_RANGE_RECORDS_PER_STREAM = 50;
 const TIME_RANGE_TOTAL_CAP = 500;
+/** Pages of a date window read from one source before the page says the window was cut short. */
+const TIME_RANGE_MAX_PAGES_PER_STREAM = 10;
 const SEARCH_PAGE_LIMIT = 25;
 /** Shared empty set: the no-op default for the optional exclusion filter. */
 const EMPTY_SET: ReadonlySet<string> = new Set<string>();
@@ -296,8 +305,14 @@ function validateFacetPageEnvelope<T>(
   return { error: null, hasMore: validation.hasMore, items: [...validation.data], nextCursor: validation.nextCursor };
 }
 
+const BARE_CALENDAR_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
 function isValidIsoDate(value: string): boolean {
   if (!value) {
+    return false;
+  }
+  // A bare day must exist: Date.parse rolls "2026-02-30" into March, which would silently move the window.
+  if (BARE_CALENDAR_DAY.test(value) && !isRealCalendarDay(value)) {
     return false;
   }
   return !Number.isNaN(Date.parse(value));
@@ -1372,8 +1387,8 @@ function timeRangeStreamTargets(
   summary: RefConnectorIdentitySummary,
   timestampMetadata: ReadonlyMap<string, SearchTimestampMetadata>,
   filterStreams: ReadonlySet<string>
-): Array<{ consentTimeField: string; streamName: string }> {
-  const targets: Array<{ consentTimeField: string; streamName: string }> = [];
+): Array<{ consentTimeField: string; rangeFilterable: boolean; streamName: string }> {
+  const targets: Array<{ consentTimeField: string; rangeFilterable: boolean; streamName: string }> = [];
   // biome-ignore lint/suspicious/noUnnecessaryConditions: The declared public input remains defensive at this boundary; removing the guard would reduce runtime tolerance.
   for (const streamName of summary.streams ?? []) {
     if (filterStreams.size > 0 && !filterStreams.has(streamName)) {
@@ -1382,7 +1397,8 @@ function timeRangeStreamTargets(
     const metadata = lookupSearchTimestampMetadata(timestampMetadata, summary.connector_id, streamName);
     const consentTimeField = metadata?.consent_time_field;
     if (typeof consentTimeField === "string" && consentTimeField.length > 0) {
-      targets.push({ consentTimeField, streamName });
+      const operators = metadata?.consent_time_range_operators ?? [];
+      targets.push({ consentTimeField, rangeFilterable: operators.includes("gte") && operators.includes("lt"), streamName });
     }
   }
   return targets;
@@ -1399,6 +1415,8 @@ type StreamFetchResult =
       exactWindow: RecordsWindowMeta | null;
       hasMore: boolean;
       warning: ExplorerWarning | null;
+      /** The window could not be read to its end for this source: more of it exists than was read. */
+      windowCut?: boolean;
     }
   | { ok: false; failure: FanInFailure };
 
@@ -1453,10 +1471,44 @@ function collectStreamFetchResults(results: StreamFetchResult[]): CollectedStrea
   return { entries, exactWindows, failures, okCount, streamInfos, warnings };
 }
 
+/**
+ * Read one source's records for the window. With a range the pages are the window's own and are followed until the
+ * window ends or the per-source page cap is reached; without one it is a single page of the newest records.
+ * `page` is the last page read: its `has_more` says whether the source holds more than was read.
+ */
+async function readTimeRangePages(
+  dataSource: DashboardDataSource,
+  summary: RefConnectorIdentitySummary,
+  streamName: string,
+  range: { field: string; gte?: string; lt?: string } | undefined
+): Promise<{ page: RecordsPage; pages: RecordsPage[] }> {
+  const pages: RecordsPage[] = [];
+  let cursor: string | undefined;
+  for (let index = 0; index < (range ? TIME_RANGE_MAX_PAGES_PER_STREAM : 1); index += 1) {
+    // biome-ignore lint/performance/noAwaitInLoops: each page's cursor comes from the page before it.
+    const page: RecordsPage = await dataSource.queryRecords(summary.connector_id, streamName, {
+      connectorInstanceId: summary.connector_instance_id,
+      ...(cursor ? { cursor } : {}),
+      limit: TIME_RANGE_RECORDS_PER_STREAM,
+      order: "desc",
+      ...(range ? { range } : {}),
+      window: index === 0 ? "exact" : "none",
+    });
+    pages.push(page);
+    if (!(page.has_more && page.next_cursor)) {
+      return { page, pages };
+    }
+    cursor = page.next_cursor;
+  }
+  const last = pages.at(-1) as RecordsPage;
+  return { page: last, pages };
+}
+
 async function fetchOneTimeRangeStream(
   summary: RefConnectorIdentitySummary,
   streamName: string,
   consentTimeField: string,
+  rangeFilterable: boolean,
   sinceMs: number | null,
   untilMs: number | null,
   declaredFieldTypes: ReadonlyMap<string, DeclaredFieldTypes>,
@@ -1465,7 +1517,18 @@ async function fetchOneTimeRangeStream(
 ): Promise<StreamFetchResult> {
   try {
     const metaKey = searchTimestampMetadataKey(summary.connector_id, streamName);
-    const [{ metadata, warning }, page] = await Promise.all([
+    // The window goes to the source as a range on the stream's time field, so the records read are the window's own.
+    // A source that does not declare a range on that field can only hand back its newest records: the window is
+    // then read from those, and the result says so whenever the source holds more than was read.
+    const range =
+      rangeFilterable && (sinceMs !== null || untilMs !== null)
+        ? {
+            field: consentTimeField,
+            ...(sinceMs === null ? {} : { gte: new Date(sinceMs).toISOString() }),
+            ...(untilMs === null ? {} : { lt: new Date(untilMs).toISOString() }),
+          }
+        : undefined;
+    const [{ metadata, warning }, { page, pages }] = await Promise.all([
       loadStreamUiMetadata(
         dataSource,
         summary,
@@ -1473,18 +1536,14 @@ async function fetchOneTimeRangeStream(
         declaredFieldTypes.get(metaKey),
         manifestFieldNames.get(metaKey)
       ),
-      dataSource.queryRecords(summary.connector_id, streamName, {
-        connectorInstanceId: summary.connector_instance_id,
-        limit: TIME_RANGE_RECORDS_PER_STREAM,
-        order: "desc",
-        window: "exact",
-      }),
+      readTimeRangePages(dataSource, summary, streamName, range),
     ]);
     return {
       connectionId: summary.connection_id,
       connectorId: summary.connector_id,
       displayName: connectorSummaryDisplayName(summary),
-      entries: page.data
+      entries: pages
+        .flatMap((one) => one.data)
         .map((record) =>
           toTimeRangeEntry({
             consentTimeField,
@@ -1500,11 +1559,12 @@ async function fetchOneTimeRangeStream(
           })
         )
         .filter((entry): entry is ExplorerFeedEntry => entry !== null),
-      exactWindow: exactWindowFromPage(page),
+      exactWindow: exactWindowFromPage(pages[0] ?? page),
       hasMore: page.has_more,
       ok: true,
       stream: streamName,
       warning,
+      windowCut: page.has_more,
     };
   } catch (err) {
     const { expected, reason } = classifyFanInFailure(err);
@@ -1546,7 +1606,7 @@ async function loadTimeRangeFeed(
     ) {
       continue;
     }
-    for (const { consentTimeField, streamName } of timeRangeStreamTargets(summary, timestampMetadata, filterStreams)) {
+    for (const { consentTimeField, rangeFilterable, streamName } of timeRangeStreamTargets(summary, timestampMetadata, filterStreams)) {
       // EXCLUDE: skip an excluded stream.
       if (exclude.streams.size > 0 && exclude.streams.has(streamName)) {
         continue;
@@ -1556,6 +1616,7 @@ async function loadTimeRangeFeed(
           summary,
           streamName,
           consentTimeField,
+          rangeFilterable,
           sinceMs,
           untilMs,
           declaredFieldTypes,
@@ -1571,6 +1632,19 @@ async function loadTimeRangeFeed(
   warnings.push(...summarizeFanInFailures(failures));
   entries.sort((a, b) => (Date.parse(b.displayAt) || 0) - (Date.parse(a.displayAt) || 0));
   const truncated = entries.length > TIME_RANGE_TOTAL_CAP;
+  // A window the page could not read to its end is a part of the window. It is said so, and an empty list from such
+  // a read never passes as "no records".
+  const cutSources = results.flatMap((result) =>
+    result.ok && result.windowCut ? [`${result.displayName} · ${result.stream}`] : []
+  );
+  if (cutSources.length > 0 || truncated) {
+    warnings.push({
+      code: "time_range_cut",
+      message: `This date range holds more records than are shown here${
+        cutSources.length > 0 ? `: ${cutSources.join(", ")}` : ""
+      }. Open a source to see all of its records.`,
+    });
+  }
 
   const streamSeeAllLinks: ExplorerStreamSeeAllLink[] = streamInfos
     .filter((si) => si.hasMore || truncated)
@@ -2361,7 +2435,7 @@ interface ManifestStream {
   cursor_field?: unknown;
   display?: { label?: string; feed_role?: FeedRole };
   parent_streams?: string[];
-  query?: { expand?: Array<{ name: string }> };
+  query?: { expand?: Array<{ name: string }>; range_filters?: Record<string, unknown> };
   relationships?: Array<{ name: string; stream?: string }>;
   fields?: unknown;
   name: string;
@@ -2516,6 +2590,13 @@ function unionServerFilterableFields(
   return union;
 }
 
+/** The range operators a stream declares for its consent time field (the source filters a date window only through these). */
+function declaredRangeOperators(stream: ManifestStream): readonly string[] {
+  const field = stream.consent_time_field;
+  const declared = typeof field === "string" ? stream.query?.range_filters?.[field] : undefined;
+  return Array.isArray(declared) ? declared.filter((operator): operator is string => typeof operator === "string") : [];
+}
+
 /** Build the per-stream metadata for one manifest stream, mutating the maps. */
 function indexManifestStream(
   connectorId: string,
@@ -2535,6 +2616,7 @@ function indexManifestStream(
   }
   maps.timestampMetadata.set(key, {
     consent_time_field: typeof stream.consent_time_field === "string" ? stream.consent_time_field : null,
+    consent_time_range_operators: declaredRangeOperators(stream),
     cursor_field: typeof stream.cursor_field === "string" ? stream.cursor_field : null,
   });
   const props = stream.schema?.properties;

@@ -297,6 +297,8 @@ export async function queryRecords(
     filter?: Record<string, string>;
     limit?: number;
     order?: "asc" | "desc";
+    /** The records whose `field` is in [gte, lt), as `filter[field][gte]` / `filter[field][lt]`. */
+    range?: { field: string; gte?: string; lt?: string };
     window?: "exact" | "none";
   } = {}
 ): Promise<RecordsPage> {
@@ -304,6 +306,14 @@ export async function queryRecords(
   if (opts.filter) {
     for (const [field, value] of Object.entries(opts.filter)) {
       filterParams[`filter[${field}]`] = value;
+    }
+  }
+  if (opts.range) {
+    if (opts.range.gte !== undefined) {
+      filterParams[`filter[${opts.range.field}][gte]`] = opts.range.gte;
+    }
+    if (opts.range.lt !== undefined) {
+      filterParams[`filter[${opts.range.field}][lt]`] = opts.range.lt;
     }
   }
   const body = (await authedFetch(`/v1/streams/${encodeURIComponent(stream)}/records`, {

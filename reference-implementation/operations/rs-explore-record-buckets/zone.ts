@@ -19,6 +19,7 @@ export {
   bucketStartMsInZone,
   hourBucketEndMsInZone,
   hourBucketRunStartMsInZone,
+  isRealCalendarDay,
   isValidTimeZone,
   nextBucketStartMsInZone,
   startOfZoneDayMs as dayStartMsInZone,

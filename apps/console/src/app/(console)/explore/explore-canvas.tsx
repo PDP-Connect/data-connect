@@ -2093,6 +2093,8 @@ function FeedDays({
   zeroResultsProps?: {
     loadedCount: number;
     explorePath: string;
+    /** Set when the date window could not be read to its end: an empty list then says so, never "no records". */
+    windowCutMessage: string | null;
     exploreState: {
       query: string;
       connectionIds: readonly string[];
@@ -2130,7 +2132,9 @@ function FeedDays({
     }
     return (
       <div className="rr-x-empty">
-        <p className="rr-x-empty__line">{searched ? `Nothing matched “${searched}”.` : EXPLORE_EMPTY_MESSAGE}</p>
+        <p className="rr-x-empty__line">
+          {zeroResultsProps?.windowCutMessage ?? (searched ? `Nothing matched “${searched}”.` : EXPLORE_EMPTY_MESSAGE)}
+        </p>
         {emptyAction}
       </div>
     );
@@ -2391,6 +2395,7 @@ function FeedBody({
   // groups are already forward-chronological (soonest first) from the server.
   // With a kind chosen every row is that kind: no collapsed groups, no group heading, just the days.
   const kindChosen = data.selectedStreams.length > 0;
+  const windowCutMessage = data.warnings.find((warning) => warning.code === "time_range_cut")?.message ?? null;
   const now = useExploreNow();
   const zone = useViewerTimeZone(dayZone);
   const past = useMemo(
@@ -2482,8 +2487,12 @@ function FeedBody({
             until: data.until,
           },
           loadedCount: data.feed.length,
+          windowCutMessage,
         }}
       />
+
+      {/* A window the page could not read to its end: the list above is a part of it. */}
+      {windowCutMessage && data.feed.length > 0 ? <StateMark tone="attention">{windowCutMessage}</StateMark> : null}
 
       {/* ── Per-stream escape ramps: "See all N records" for bounded groups ── */}
       {!data.fromSearch && data.streamSeeAllLinks.length > 0 ? (
