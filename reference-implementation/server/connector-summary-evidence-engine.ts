@@ -178,6 +178,41 @@ export function remainingStatementBudgetMs(deadline: number | null): number | nu
 }
 
 /**
+ * The statement budget for a REPAIR unit's statement: `remainingStatementBudgetMs`,
+ * except that a spent allowance becomes the 500 ms floor instead of `0`.
+ *
+ * `0` ("no allowance, do not begin a unit") is the right answer to "may this
+ * pass START a unit?". It is the wrong answer to "may a unit that already
+ * started run its next statement?". Three things make a started repair unit
+ * reach a statement after the pass deadline has gone, none of them the
+ * database being slow:
+ *
+ *   - `repairCandidates` attempts the first selected candidate even when the
+ *     fold and discovery already spent the whole pass.
+ *   - A page waits for the connection's write gate while a search-index
+ *     backfill or a batch ingest holds it for one to three seconds, then runs
+ *     with an allowance that elapsed during the wait.
+ *   - The trailing reads after a finished scan (manifest, version counters,
+ *     retained size) run one after another against the same elapsed deadline.
+ *
+ * Refusing the statement there throws a synthetic `PostgresStatementTimeoutError`
+ * that did no database work, which `noteRepairTimeout` counts as a strike. A
+ * large source collected strike after strike and sat out a 30 minute back-off
+ * while its figures stayed stale. A source with 3,199 records, whose whole scan
+ * is milliseconds, logged the same cancellation: after a one-second hold of its
+ * write gate, its trailing reads were cancelled once the scan had finished.
+ *
+ * Each statement is still bounded: it gets the same 500 ms floor an admitted
+ * statement always had, so this raises no timeout. It only stops a started unit
+ * from throwing its own work away. Discovery keeps the refusal
+ * (`postgresDiscoveryQuery`): nothing has been spent there yet.
+ */
+function admittedRepairStatementBudgetMs(deadline: number | null): number | null {
+  const budget = remainingStatementBudgetMs(deadline);
+  return budget === 0 ? MIN_STATEMENT_TIMEOUT_MS : budget;
+}
+
+/**
  * Headroom a chunked canonical scan requires before it will START another page.
  *
  * NOT an independently-picked constant: it is one fifth of
@@ -2310,17 +2345,13 @@ function postgresRepairReadQuery<R extends Row = Row>(
   if (deadline === null) {
     return postgresQuery<R>(sql, params);
   }
-  const budget = remainingStatementBudgetMs(deadline);
+  // Never `0`: a repair unit that already started is owed the floor (see
+  // `admittedRepairStatementBudgetMs`), and `0` must never reach
+  // `postgresQueryBounded` because Postgres reads `statement_timeout = 0` as
+  // UNLIMITED.
+  const budget = admittedRepairStatementBudgetMs(deadline);
   if (budget === null) {
     return postgresQuery<R>(sql, params);
-  }
-  // A depleted allowance must NOT reach `postgresQueryBounded`: Postgres reads
-  // `statement_timeout = 0` as UNLIMITED, so passing it through would remove
-  // the very bound this path exists to enforce. Refuse admission instead —
-  // callers already treat `PostgresStatementTimeoutError` as "this round made
-  // no progress on this unit; leave its evidence untouched and retry later".
-  if (budget === 0) {
-    throw new PostgresStatementTimeoutError();
   }
   return postgresQueryBounded<R>(testOnlySlowRepairRead(sql), params, budget);
 }
@@ -2519,10 +2550,7 @@ async function postgresRepairTransactionQuery<R extends Row = Row>(
 ): Promise<{ rowCount: number | null; rows: R[] }> {
   try {
     if (deadline !== null) {
-      const budget = remainingStatementBudgetMs(deadline);
-      if (budget === 0) {
-        throw new PostgresStatementTimeoutError();
-      }
+      const budget = admittedRepairStatementBudgetMs(deadline);
       if (budget !== null) {
         await client.query(`SET LOCAL statement_timeout = ${Math.max(1, Math.floor(budget))}`);
       }
@@ -2841,11 +2869,12 @@ async function scanPostgresCanonicalStreamsChunked(
   | { readonly missing: false; readonly partial: true }
 > {
   let bankedProgressThisCall = false;
+  let scanDeadline = deadline;
   for (;;) {
     let pageResult: PostgresCanonicalScanPageResult;
     try {
       // biome-ignore lint/performance/noAwaitInLoops: Pages are intentionally sequential; each commits the durable boundary the next page reloads.
-      pageResult = await scanPostgresCanonicalStreamsPage(connectorInstanceId, deadline);
+      pageResult = await scanPostgresCanonicalStreamsPage(connectorInstanceId, scanDeadline);
     } catch (err) {
       if (bankedProgressThisCall && err instanceof PostgresStatementTimeoutError) {
         return { missing: false, partial: true };
@@ -2859,6 +2888,16 @@ async function scanPostgresCanonicalStreamsChunked(
       return { canonicalByStream: canonicalByStreamFromAccumulator(pageResult.accumulator), missing: false };
     }
     bankedProgressThisCall = true;
+    // A call that began with no allowance left (the pass spent it before this
+    // unit was attempted, or the page waited for the write gate while a
+    // search-index backfill held it) banks its first page and, with nothing
+    // left, would stop there: one page per pass, hundreds of passes for a
+    // source with millions of records. Grant such a call ONE floor of time to
+    // bank more pages. Granted once, and only when the allowance is already
+    // gone, so a unit admitted with allowance keeps exactly its own deadline.
+    if (scanDeadline !== null && scanDeadline === deadline && scanDeadline <= Date.now()) {
+      scanDeadline = Date.now() + MIN_STATEMENT_TIMEOUT_MS;
+    }
     // The page above COMMITTED its boundary. If there is no longer enough
     // allowance to START another page, stop here with that progress banked
     // rather than beginning a page that will be cancelled and re-running this
@@ -2869,7 +2908,7 @@ async function scanPostgresCanonicalStreamsChunked(
     // per-statement timeout floored at `MIN_STATEMENT_TIMEOUT_MS`, so it
     // reports 500 when only 100 ms of admission actually remains and the loop
     // would start a page it cannot finish.
-    if (admissionAllowanceExhausted(deadline)) {
+    if (admissionAllowanceExhausted(scanDeadline)) {
       return { missing: false, partial: true };
     }
   }
