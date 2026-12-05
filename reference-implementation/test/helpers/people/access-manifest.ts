@@ -17,6 +17,11 @@ export type Entry = {
 	 * `pending:S2` or `pending:S3`: it does not yet; the named slice converts it.
 	 */
 	readAuthority?: "function" | "pending:S2" | "pending:S3";
+	/**
+	 * An admin route whose refusal people-admin-gate.test.ts replays with a member's credential:
+	 * `bearer` for a route the console reads with its owner bearer, `session` for one it changes with the cookie session.
+	 */
+	adminGate?: "bearer" | "session";
 	/** A wildcard proxy's upstream: listener and path prefix whose routes have their own entries. */
 	upstream?: string;
 	kind?: string;
