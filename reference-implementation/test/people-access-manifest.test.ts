@@ -764,7 +764,8 @@ test("a proof counts only a request its test sends and asserts on", () => {
 	assert.equal(sends(wrap(`await (async () => { const r = await fetch("/oauth/token", { method: "POST" }); assert.equal(r.status, 1); })();`), post), true);
 	// A branch it cannot prove runs, is not cited: an unknown condition may skip it.
 	assert.equal(sends(wrap(`if (flag()) { const r = await fetch("/oauth/token", { method: "POST" }); assert.equal(r.status, 1); }`), post), false);
-	assert.equal(sends(wrap(`await assert.rejects(() => fetch("/oauth/token", { method: "POST" }));`), post), true);
+	// A request that must fail has no answer to assert on.
+	assert.equal(sends(wrap(`await assert.rejects(() => fetch("/oauth/token", { method: "POST" }));`), post), false);
 	// A name that is assigned again is read at its new value; a conditional assignment leaves both.
 	assert.equal(sends(wrap(`let p = "/oauth/token"; p = "/oauth/other"; const r = await fetch(p, { method: "POST" }); assert.equal(r.status, 1);`), post), false);
 	assert.equal(sends(wrap(`let p = "/oauth/other"; p = "/oauth/token"; const r = await fetch(p, { method: "POST" }); assert.equal(r.status, 1);`), post), true);
@@ -824,4 +825,40 @@ test("a proof counts a request only where the walk can prove it runs", () => {
 	assert.equal(sends(`const r = await fetch("/oauth/token", { method: "POST" }); if (flag()) { assert.equal(r.status, 1); }`), false);
 	assert.equal(sends(`const r = await fetch("/oauth/token", { method: "POST" }); if (false) { assert.equal(r.status, 1); }`), false);
 	assert.equal(sends(`const r = await fetch("/oauth/token", { method: "POST" }); [].forEach(() => assert.equal(r.status, 1));`), false);
+});
+
+test("a request counts only as a plain call whose answer is bound with const and asserted through that const", () => {
+	const title = "a proof";
+	const sends = (body: string) => sendsAssertedRequest(`test("${title}", async () => { ${body} });`, title, "AS POST /oauth/token");
+	const fetchIt = `fetch("/oauth/token", { method: "POST" })`;
+	// The plain shape counts.
+	assert.equal(sends(`const r = await ${fetchIt}; assert.equal(r.status, 1);`), true);
+	assert.equal(sends(`const { status } = await ${fetchIt}; assert.equal(status, 1);`), true);
+	assert.equal(sends(`const r = await client.post("/oauth/token", {}); assert.equal(r.status, 1);`), true);
+	// A `?.` in the callee or the receiver: the call may send nothing.
+	assert.equal(sends(`const r = await client?.post("/oauth/token", {}); assert.equal(r?.status, 1);`), false);
+	assert.equal(sends(`const r = await client?.api.post("/oauth/token", {}); assert.equal(r.status, 1);`), false);
+	assert.equal(sends(`const r = await (client?.api).post("/oauth/token", {}); assert.equal(r.status, 1);`), false);
+	assert.equal(sends(`const r = await fetch?.("/oauth/token", { method: "POST" }); assert.equal(r.status, 1);`), false);
+	assert.equal(sends(`const send = (p) => fetch(p, { method: "POST" }); const r = await send?.("/oauth/token"); assert.equal(r.status, 1);`), false);
+	// A promise callback runs later, or not at all, and its request is not the answer a const holds.
+	assert.equal(sends(`await ready().then(async () => { const r = await ${fetchIt}; assert.equal(r.status, 1); });`), false);
+	assert.equal(sends(`await ready().catch(async () => { const r = await ${fetchIt}; assert.equal(r.status, 1); });`), false);
+	assert.equal(sends(`await ready().finally(async () => { const r = await ${fetchIt}; assert.equal(r.status, 1); });`), false);
+	assert.equal(sends(`const body = await ${fetchIt}.then((r) => r.json()); assert.equal(body.token, 1);`), false);
+	// Only `const`: a name a later line may rebind is not the answer the assertion reads.
+	assert.equal(sends(`let r = await ${fetchIt}; assert.equal(r.status, 1);`), false);
+	assert.equal(sends(`var r = await ${fetchIt}; assert.equal(r.status, 1);`), false);
+	assert.equal(sends(`let r = await ${fetchIt}; r = await other(); assert.equal(r.status, 1);`), false);
+	// A namesake in another scope is not the bound name, before or after the assertion.
+	assert.equal(sends(`const r = await ${fetchIt}; { const r = await other(); assert.equal(r.status, 1); }`), false);
+	assert.equal(sends(`{ const r = await ${fetchIt}; } const r = await other(); assert.equal(r.status, 1);`), false);
+	assert.equal(sends(`const r = await ${fetchIt}; [1].forEach((r) => { assert.equal(r, 1); });`), false);
+	assert.equal(sends(`const r = await ${fetchIt}; assert.equal(other.r, 1);`), false);
+	// The same name still counts in a nested scope that does not redeclare it.
+	assert.equal(sends(`const r = await ${fetchIt}; { assert.equal(r.status, 1); }`), true);
+	// A request inside the call that is bound is not the bound answer.
+	assert.equal(sends(`const r = await wrap(await ${fetchIt}); assert.equal(r.status, 1);`), false);
+	// An answer asserted inline holds no name and is not cited: bind it with const.
+	assert.equal(sends(`assert.equal((await ${fetchIt}).status, 1);`), false);
 });
