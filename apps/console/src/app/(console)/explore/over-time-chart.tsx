@@ -98,7 +98,7 @@ function fitBucketDomain(buckets: readonly Bucket[], total: number): readonly Bu
 }
 
 export function OverTimeChart({ series, since, until, descriptorKind, onSelectRange, timeZone = "UTC" }: OverTimeChartProps) {
-  const { buckets: rawBuckets, granularity, total } = series;
+  const { buckets: rawBuckets, granularity, total, unplaced } = series;
   const brushable = chartIsBrushable(descriptorKind);
   const exploreNow = useExploreNow();
 
@@ -216,6 +216,12 @@ export function OverTimeChart({ series, since, until, descriptorKind, onSelectRa
         <span className="rr-x-chart__caption">{chartHeading(granularity, since, until, timeZone, exploreNow)}</span>
         <span className="rr-x-chart__total">Peak: {maxCount.toLocaleString()} {maxCount === 1 ? "record" : "records"}</span>
       </div>
+      {unplaced ? (
+        // Records whose date could not be read are in no bar: said, not hidden.
+        <div className="rr-x-chart__gap">
+          {unplaced.toLocaleString()} {unplaced === 1 ? "record" : "records"} without a usable date
+        </div>
+      ) : null}
       {/* The band groups the bars; each bar is a button (or a static slot when
           not brushable) carrying its day + honest count. The brush overlay is the
           focus+context band — the whole distribution stays visible. */}

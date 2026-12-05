@@ -39,6 +39,41 @@ test("dateChipLabel: until-only window → Until <inclusive end>", () => {
   assert.equal(dateChipLabel("", until, NOW_MS), "Until May 14");
 });
 
+// ─── the year: shown when the ends are in different years, or either is not in the current year ──────────────
+
+test("dateChipLabel: a range across a year names the year on both ends, never 'Jan 1 – Jan 1'", () => {
+  // NOW_MS is in June 2026. 2025-01-01 and 2026-01-01 are the same words without the year.
+  const { since, until } = resolveCustomRange("2025-01-01", "2026-01-01", DAY_TZ);
+  assert.equal(dateChipLabel(since, until, NOW_MS), "Jan 1, 2025 – Jan 1, 2026");
+  const turn = resolveCustomRange("2026-12-28", "2027-01-03", DAY_TZ);
+  assert.equal(dateChipLabel(turn.since, turn.until, NOW_MS), "Dec 28, 2026 – Jan 3, 2027");
+});
+
+test("dateChipLabel: a range with an end that is not in the current year names the year on both ends", () => {
+  const past = resolveCustomRange("2025-01-01", "2025-06-30", DAY_TZ);
+  assert.equal(dateChipLabel(past.since, past.until, NOW_MS), "Jan 1, 2025 – Jun 30, 2025");
+  const reaching = resolveCustomRange("2026-05-01", "2027-02-01", DAY_TZ);
+  assert.equal(dateChipLabel(reaching.since, reaching.until, NOW_MS), "May 1, 2026 – Feb 1, 2027");
+});
+
+test("dateChipLabel: one day outside the current year, and open-ended windows, carry the year too", () => {
+  const day = resolveCustomRange("2025-12-04", "2025-12-04", DAY_TZ);
+  assert.equal(dateChipLabel(day.since, day.until, NOW_MS), "Dec 4, 2025");
+  assert.equal(dateChipLabel("2025-03-02", "", NOW_MS), "Since Mar 2, 2025");
+  const until = resolveCustomRange("", "2025-03-09", DAY_TZ);
+  assert.equal(dateChipLabel("", until.until, NOW_MS), "Until Mar 9, 2025");
+  // In the current year there is no year.
+  assert.equal(dateChipLabel("2026-03-02", "", NOW_MS), "Since Mar 2");
+});
+
+test("dateChipLabel: the year is the person's own year, not UTC's", () => {
+  // 2026-12-31 23:30 in Los Angeles is already 2027 in UTC; NOW is 2026 in both places.
+  const la = "America/Los_Angeles";
+  const now = Date.parse("2026-12-31T23:30:00-08:00");
+  assert.equal(dateChipLabel("2026-12-20T08:00:00.000Z", "", now, la), "Since Dec 20");
+  assert.equal(dateChipLabel("2026-12-20T08:00:00.000Z", "", Date.parse("2027-01-01T08:30:00.000Z"), la), "Since Dec 20, 2026");
+});
+
 // ─── inclusivity + the timezone boundary (no UTC off-by-one) ──────────────────
 
 test("resolveCustomRange: From is inclusive from 00:00:00 of the start day", () => {

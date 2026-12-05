@@ -188,18 +188,39 @@ export function dateNavFromLift(
 
 const MONTH_DAY_FMT_CACHE = new Map<string, Intl.DateTimeFormat>();
 
-function monthDayFormatter(timeZone: string): Intl.DateTimeFormat {
-  let fmt = MONTH_DAY_FMT_CACHE.get(timeZone);
+function monthDayFormatter(timeZone: string, withYear: boolean): Intl.DateTimeFormat {
+  const key = `${withYear ? "y" : "n"}|${timeZone}`;
+  let fmt = MONTH_DAY_FMT_CACHE.get(key);
   if (!fmt) {
-    fmt = new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short", timeZone });
-    MONTH_DAY_FMT_CACHE.set(timeZone, fmt);
+    fmt = new Intl.DateTimeFormat("en-US", {
+      day: "numeric",
+      month: "short",
+      timeZone,
+      ...(withYear ? { year: "numeric" } : {}),
+    });
+    MONTH_DAY_FMT_CACHE.set(key, fmt);
   }
   return fmt;
 }
 
-/** "Jun 12" style label for an instant, in the day zone. */
-function monthDayLabel(ms: number, timeZone: string): string {
-  return monthDayFormatter(timeZone).format(new Date(ms));
+/** "Jun 12" (or "Jun 12, 2025" when `withYear`) for an instant, in the day zone. */
+function monthDayLabel(ms: number, timeZone: string, withYear: boolean): string {
+  return monthDayFormatter(timeZone, withYear).format(new Date(ms));
+}
+
+/** The calendar year an instant falls in, in the day zone. */
+function yearOfMs(ms: number, timeZone: string): number {
+  return Number(zoneDayOfMs(ms, timeZone).slice(0, 4));
+}
+
+/**
+ * Whether the labels of a date range carry the year: when its ends fall in different years ("Jan 1" a year apart must
+ * not read as one day), or when either end is not in the current year (a date with no year reads as this year's).
+ * The chip and the chart caption both come through here, so they use the same words.
+ */
+function labelsCarryYear(endsMs: readonly number[], nowMs: number, timeZone: string): boolean {
+  const currentYear = yearOfMs(nowMs, timeZone);
+  return endsMs.some((ms) => yearOfMs(ms, timeZone) !== currentYear);
 }
 
 /** The instant a `since`/`until` value stands for: a bare day ("2021-04-03") is that day in the zone, anything else is an instant. */
@@ -252,20 +273,23 @@ export function dateChipLabel(
   if (since && until) {
     const sinceMs = labelInstantMs(since, timeZone);
     const lastMs = inclusiveEndInstantMs(until, timeZone);
-    const first = monthDayLabel(sinceMs, timeZone);
+    const withYear = labelsCarryYear([sinceMs, lastMs], now, timeZone);
+    const first = monthDayLabel(sinceMs, timeZone, withYear);
     // One whole day reads as that day, not as "Dec 4 – Dec 4". (Compared by day: "Jan 1" a year apart is two days.)
     return zoneDayOfMs(sinceMs, timeZone) === zoneDayOfMs(lastMs, timeZone)
       ? first
-      : `${first} – ${monthDayLabel(lastMs, timeZone)}`;
+      : `${first} – ${monthDayLabel(lastMs, timeZone, withYear)}`;
   }
   // Until-only (no since): everything up to the inclusive end day.
   if (!since && until) {
-    return `Until ${monthDayLabel(inclusiveEndInstantMs(until, timeZone), timeZone)}`;
+    const lastMs = inclusiveEndInstantMs(until, timeZone);
+    return `Until ${monthDayLabel(lastMs, timeZone, labelsCarryYear([lastMs], now, timeZone))}`;
   }
   // Since-only: a sliding preset reads by its rolling name; otherwise it is growing.
   const preset = matchSlidingPreset(since, now, timeZone);
   if (preset) {
     return preset;
   }
-  return `Since ${monthDayLabel(labelInstantMs(since, timeZone), timeZone)}`;
+  const sinceMs = labelInstantMs(since, timeZone);
+  return `Since ${monthDayLabel(sinceMs, timeZone, labelsCarryYear([sinceMs], now, timeZone))}`;
 }

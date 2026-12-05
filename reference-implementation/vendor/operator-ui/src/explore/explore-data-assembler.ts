@@ -671,11 +671,13 @@ async function loadStreamUiMetadata(
   summary: RefConnectorIdentitySummary,
   streamName: string,
   fallbackDeclaredTypes: DeclaredFieldTypes | undefined,
-  fallbackFieldNames: readonly string[] | undefined
+  fallbackFieldNames: readonly string[] | undefined,
+  signal?: AbortSignal
 ): Promise<{ metadata: StreamUiMetadata; warning: ExplorerWarning | null }> {
   try {
     const metadata = await dataSource.getStreamMetadata(summary.connector_id, streamName, {
       connectorInstanceId: summary.connector_instance_id,
+      ...(signal ? { signal } : {}),
     });
     const fieldCapabilities = fieldCapabilitiesFromMetadata(metadata);
     return {
@@ -687,6 +689,10 @@ async function loadStreamUiMetadata(
       warning: null,
     };
   } catch (err) {
+    if (signal?.aborted) {
+      // Told to stop: the caller is no longer waiting, so this is not a metadata fault to report.
+      throw err;
+    }
     // Owner-facing copy carries no engine/implementation vocabulary and no raw
     // error detail. The source/stream name is genuinely useful and stays; the
     // raw error and impl-nouns ("grant projection", "blob affordances") are
@@ -1478,11 +1484,12 @@ function collectStreamFetchResults(results: StreamFetchResult[]): CollectedStrea
 }
 
 /**
- * Read one source's records for the window. With a range the pages are the window's own and are followed until the
- * window ends; without one it is a single page of the newest records. `cut` says the window was not read to its end:
- * the source holds more than was read, or paging stopped making progress (a cursor came back that was already used, or
- * `has_more` came without one), or the page cap or the shared deadline was reached, or the source handed back a
- * record outside the window and so did not apply the range it was sent.
+ * Read one source's records for the window, pushing each page onto `pages` as it arrives so a read that is stopped
+ * part-way still leaves the pages it finished. With a range the pages are the window's own and are followed until the
+ * window ends; without one it is a single page of the newest records. The result says the window was cut when it was
+ * not read to its end: the source holds more than was read, or paging stopped making progress (a cursor came back that
+ * was already used, or `has_more` came without one), or the page cap was reached, or the read was stopped at the
+ * shared deadline, or the source handed back a record outside the window and so did not apply the range it was sent.
  */
 async function readTimeRangePages(
   dataSource: DashboardDataSource,
@@ -1490,19 +1497,19 @@ async function readTimeRangePages(
   streamName: string,
   read: {
     consentTimeField: string;
-    deadlineAt: number;
+    pages: RecordsPage[];
     range: { field: string; gte?: string; lt?: string } | undefined;
+    signal: AbortSignal;
     sinceMs: number | null;
     untilMs: number | null;
   }
-): Promise<{ cut: boolean; pages: RecordsPage[] }> {
-  const { consentTimeField, deadlineAt, range, sinceMs, untilMs } = read;
-  const pages: RecordsPage[] = [];
+): Promise<{ cut: boolean }> {
+  const { consentTimeField, pages, range, signal, sinceMs, untilMs } = read;
   const usedCursors = new Set<string>();
   let cursor: string | undefined;
   for (let index = 0; index < (range ? TIME_RANGE_MAX_PAGES_PER_STREAM : 1); index += 1) {
-    if (index > 0 && Date.now() >= deadlineAt) {
-      return { cut: true, pages };
+    if (signal.aborted) {
+      return { cut: true };
     }
     // biome-ignore lint/performance/noAwaitInLoops: each page's cursor comes from the page before it.
     const page: RecordsPage = await dataSource.queryRecords(summary.connector_id, streamName, {
@@ -1511,23 +1518,24 @@ async function readTimeRangePages(
       limit: TIME_RANGE_RECORDS_PER_STREAM,
       order: "desc",
       ...(range ? { range } : {}),
+      signal,
       window: index === 0 ? "exact" : "none",
     });
     pages.push(page);
     if (range && page.data.some((record) => timeIsOutsideWindow(record.data, consentTimeField, sinceMs, untilMs))) {
       // A source that was sent a range and returned records outside it did not filter by date.
-      return { cut: true, pages };
+      return { cut: true };
     }
     if (!page.has_more) {
-      return { cut: false, pages };
+      return { cut: false };
     }
     if (!page.next_cursor || usedCursors.has(page.next_cursor)) {
-      return { cut: true, pages };
+      return { cut: true };
     }
     usedCursors.add(page.next_cursor);
     cursor = page.next_cursor;
   }
-  return { cut: true, pages };
+  return { cut: true };
 }
 
 /** Whether a record's own time field holds a readable time that lies outside [since, until). */
@@ -1541,41 +1549,48 @@ function timeIsOutsideWindow(
   return ms !== null && !isWithinWindow(ms, sinceMs, untilMs);
 }
 
-async function fetchOneTimeRangeStream(
+interface TimeRangeTask {
+  /**
+   * What the source reads as when it was not read to its end (not started, or still reading at the deadline): the
+   * pages it had already finished, marked cut.
+   */
+  cut: () => StreamFetchResult;
+  /** Reads the source. `signal` is aborted at the shared deadline; the read is passed it so the request can end. */
+  run: (signal: AbortSignal) => Promise<StreamFetchResult>;
+}
+
+function timeRangeTask(
+  target: { consentTimeField: string; rangeFilterable: boolean; streamName: string },
   summary: RefConnectorIdentitySummary,
-  streamName: string,
-  consentTimeField: string,
-  rangeFilterable: boolean,
-  sinceMs: number | null,
-  untilMs: number | null,
-  declaredFieldTypes: ReadonlyMap<string, DeclaredFieldTypes>,
-  manifestFieldNames: ReadonlyMap<string, readonly string[]>,
-  dataSource: DashboardDataSource,
-  deadlineAt: number
-): Promise<StreamFetchResult> {
-  try {
-    const metaKey = searchTimestampMetadataKey(summary.connector_id, streamName);
-    // The window goes to the source as a range on the stream's time field, so the records read are the window's own.
-    // A source that does not declare a range on that field can only hand back its newest records: the window is
-    // then read from those, and the result says so whenever the source holds more than was read.
-    const range =
-      rangeFilterable && (sinceMs !== null || untilMs !== null)
-        ? {
-            field: consentTimeField,
-            ...(sinceMs === null ? {} : { gte: new Date(sinceMs).toISOString() }),
-            ...(untilMs === null ? {} : { lt: new Date(untilMs).toISOString() }),
-          }
-        : undefined;
-    const [{ metadata, warning }, { cut, pages }] = await Promise.all([
-      loadStreamUiMetadata(
-        dataSource,
-        summary,
-        streamName,
-        declaredFieldTypes.get(metaKey),
-        manifestFieldNames.get(metaKey)
-      ),
-      readTimeRangePages(dataSource, summary, streamName, { consentTimeField, deadlineAt, range, sinceMs, untilMs }),
-    ]);
+  window: { sinceMs: number | null; untilMs: number | null },
+  context: {
+    dataSource: DashboardDataSource;
+    declaredFieldTypes: ReadonlyMap<string, DeclaredFieldTypes>;
+    manifestFieldNames: ReadonlyMap<string, readonly string[]>;
+  }
+): TimeRangeTask {
+  const { consentTimeField, rangeFilterable, streamName } = target;
+  const { sinceMs, untilMs } = window;
+  const { dataSource, declaredFieldTypes, manifestFieldNames } = context;
+  const metaKey = searchTimestampMetadataKey(summary.connector_id, streamName);
+  // The window goes to the source as a range on the stream's time field, so the records read are the window's own.
+  // A source that does not declare a range on that field can only hand back its newest records: the window is
+  // then read from those, and the result says so whenever the source holds more than was read.
+  const range =
+    rangeFilterable && (sinceMs !== null || untilMs !== null)
+      ? {
+          field: consentTimeField,
+          ...(sinceMs === null ? {} : { gte: new Date(sinceMs).toISOString() }),
+          ...(untilMs === null ? {} : { lt: new Date(untilMs).toISOString() }),
+        }
+      : undefined;
+  // What the read has so far; a stopped read is answered from this.
+  const pages: RecordsPage[] = [];
+  let loaded: { metadata: StreamUiMetadata; warning: ExplorerWarning | null } | null = null;
+
+  const result = (cut: boolean): StreamFetchResult => {
+    const metadata =
+      loaded?.metadata ?? streamUiMetadataFromManifest(declaredFieldTypes.get(metaKey), manifestFieldNames.get(metaKey));
     return {
       connectionId: summary.connection_id,
       connectorId: summary.connector_id,
@@ -1601,41 +1616,72 @@ async function fetchOneTimeRangeStream(
       hasMore: cut,
       ok: true,
       stream: streamName,
-      warning,
+      warning: loaded?.warning ?? null,
       windowCut: cut,
     };
-  } catch (err) {
-    const { expected, reason } = classifyFanInFailure(err);
-    return {
-      failure: {
-        connectionName: connectorSummaryDisplayName(summary),
-        expected,
-        reason,
-        stream: streamName,
-      },
-      ok: false,
-    };
-  }
-}
+  };
 
-interface TimeRangeTask {
-  /** What the source reads as when it was not read to its end (not started, or still reading at the deadline). */
-  cut: () => StreamFetchResult;
-  run: (deadlineAt: number) => Promise<StreamFetchResult>;
+  return {
+    cut: () => result(true),
+    run: async (signal) => {
+      try {
+        const [, { cut }] = await Promise.all([
+          loadStreamUiMetadata(
+            dataSource,
+            summary,
+            streamName,
+            declaredFieldTypes.get(metaKey),
+            manifestFieldNames.get(metaKey),
+            signal
+          ).then((one) => {
+            loaded = one;
+          }),
+          readTimeRangePages(dataSource, summary, streamName, {
+            consentTimeField,
+            pages,
+            range,
+            signal,
+            sinceMs,
+            untilMs,
+          }),
+        ]);
+        return result(cut);
+      } catch (err) {
+        if (signal.aborted) {
+          // Stopped at the deadline: the pages that finished stay, and the source reads as cut.
+          return result(true);
+        }
+        const { expected, reason } = classifyFanInFailure(err);
+        return {
+          failure: {
+            connectionName: connectorSummaryDisplayName(summary),
+            expected,
+            reason,
+            stream: streamName,
+          },
+          ok: false,
+        };
+      }
+    },
+  };
 }
 
 /**
- * Read the sources a few at a time, all within one deadline. A source that has not finished by the deadline, or was
- * never started, comes back as cut; the ones that finished are kept as they are.
+ * Read the sources a few at a time, all within one deadline. At the deadline every read still going is told to stop
+ * (one signal is passed down to the requests), and the answer does not wait for a read that does not stop: a source
+ * that has not finished, or was never started, comes back as cut with the pages it had finished; the ones that
+ * finished are kept as they are.
  */
 async function runTimeRangeTasks(tasks: readonly TimeRangeTask[], deadlineAt: number): Promise<StreamFetchResult[]> {
   const results: StreamFetchResult[] = [];
+  const controller = new AbortController();
   let expired = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<"expired">((resolve) => {
     timer = setTimeout(() => {
       expired = true;
       resolve("expired");
+      controller.abort();
     }, Math.max(0, deadlineAt - Date.now()));
   });
   let next = 0;
@@ -1649,7 +1695,7 @@ async function runTimeRangeTasks(tasks: readonly TimeRangeTask[], deadlineAt: nu
         continue;
       }
       // biome-ignore lint/performance/noAwaitInLoops: a worker reads one source after another.
-      const outcome = await Promise.race([task.run(deadlineAt), deadline]);
+      const outcome = await Promise.race([task.run(controller.signal), deadline]);
       results[index] = outcome === "expired" ? task.cut() : outcome;
     }
   };
@@ -1692,33 +1738,13 @@ async function loadTimeRangeFeed(
       if (exclude.streams.size > 0 && exclude.streams.has(streamName)) {
         continue;
       }
-      tasks.push({
-        cut: () => ({
-          connectionId: summary.connection_id,
-          connectorId: summary.connector_id,
-          displayName: connectorSummaryDisplayName(summary),
-          entries: [],
-          exactWindow: null,
-          hasMore: true,
-          ok: true,
-          stream: streamName,
-          warning: null,
-          windowCut: true,
-        }),
-        run: (deadlineAt) =>
-          fetchOneTimeRangeStream(
-            summary,
-            streamName,
-            consentTimeField,
-            rangeFilterable,
-            sinceMs,
-            untilMs,
-            declaredFieldTypes,
-            manifestFieldNames,
-            dataSource,
-            deadlineAt
-          ),
-      });
+      tasks.push(
+        timeRangeTask({ consentTimeField, rangeFilterable, streamName }, summary, { sinceMs, untilMs }, {
+          dataSource,
+          declaredFieldTypes,
+          manifestFieldNames,
+        })
+      );
     }
   }
 

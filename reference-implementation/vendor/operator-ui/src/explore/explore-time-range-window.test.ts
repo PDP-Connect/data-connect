@@ -42,14 +42,20 @@ interface QueryCall {
 }
 
 interface StreamSpec {
-  /** How the source misbehaves: ignores the range it was sent, repeats a cursor, says more with no cursor, or never answers. */
-  behavior?: "hang" | "ignore-range" | "no-cursor" | "repeat-cursor";
+  /**
+   * How the source misbehaves: ignores the range it was sent, repeats a cursor, says more with no cursor, or never
+   * answers. `hang` never answers even when told to stop (a read that cannot be cancelled); `hang-cancellable` answers
+   * a stop by failing the read; `hang-after-first-page` serves one full page and then stalls like `hang-cancellable`.
+   */
+  behavior?: "hang" | "hang-after-first-page" | "hang-cancellable" | "ignore-range" | "no-cursor" | "repeat-cursor";
   declareRange?: boolean;
   name: string;
   records: FakeRecord[];
 }
 
 function dataSource(opts: {
+  /** Receives the name of each stream whose read was told to stop. */
+  aborted?: string[];
   calls: QueryCall[];
   declareRange?: boolean;
   records?: FakeRecord[];
@@ -105,11 +111,28 @@ function dataSource(opts: {
       const spec = specs.find((one) => one.name === stream) as StreamSpec;
       const call = {
         ...(typeof queryOpts?.cursor === "string" ? { cursor: queryOpts.cursor } : {}),
-        ...(queryOpts?.range ? { range: queryOpts.range as QueryCall["range"] } : {}),
+        ...(queryOpts?.range ? { range: queryOpts.range as NonNullable<QueryCall["range"]> } : {}),
       };
       opts.calls.push(call);
-      if (spec.behavior === "hang") {
-        return new Promise<RecordsPage>(() => undefined);
+      const signal = queryOpts?.signal as AbortSignal | undefined;
+      const stalls =
+        spec.behavior === "hang" ||
+        spec.behavior === "hang-cancellable" ||
+        (spec.behavior === "hang-after-first-page" && call.cursor !== undefined);
+      if (stalls) {
+        return new Promise<RecordsPage>((_resolve, reject) => {
+          const stop = () => {
+            opts.aborted?.push(stream);
+            if (spec.behavior !== "hang") {
+              reject(new DOMException("The read was stopped", "AbortError"));
+            }
+          };
+          if (signal?.aborted) {
+            stop();
+          } else {
+            signal?.addEventListener("abort", stop, { once: true });
+          }
+        });
       }
       // The source honours a range filter when it is sent (unless it is the kind that ignores it).
       const range = spec.behavior === "ignore-range" ? undefined : call.range;
@@ -333,6 +356,61 @@ test("a request that runs past its deadline keeps the sources that finished and 
     assert.match(message, /not_started_c/);
     assert.match(message, /never_started_d/);
     assert.doesNotMatch(message, /fast_a/);
+  } finally {
+    Object.assign(TIME_RANGE_LIMITS, saved);
+  }
+});
+
+test("a read still waiting at the deadline is told to stop, and a read that cannot be stopped does not hold the answer", async () => {
+  const saved = { ...TIME_RANGE_LIMITS };
+  TIME_RANGE_LIMITS.concurrency = 3;
+  TIME_RANGE_LIMITS.deadlineMs = 60;
+  try {
+    const aborted: string[] = [];
+    const result = await assembleExplorerData(
+      { ...WINDOW },
+      dataSource({
+        aborted,
+        calls: [],
+        streams: [
+          { name: "fast", records: recordsAround(0, 2) },
+          { behavior: "hang-cancellable", name: "stuck_cancellable", records: [] },
+          { behavior: "hang", name: "stuck_uncancellable", records: [] },
+        ],
+      }),
+      "https://rs.test"
+    );
+    assert.deepEqual(aborted.sort(), ["stuck_cancellable", "stuck_uncancellable"]);
+    assert.equal(result.feed.filter((entry) => entry.stream === "fast").length, 2);
+    const message = cutWarning(result)?.message ?? "";
+    assert.match(message, /stuck_cancellable/);
+    assert.match(message, /stuck_uncancellable/);
+  } finally {
+    Object.assign(TIME_RANGE_LIMITS, saved);
+  }
+});
+
+test("a source that sent some pages and then stalled keeps the rows already read, and is still marked cut", async () => {
+  const saved = { ...TIME_RANGE_LIMITS };
+  TIME_RANGE_LIMITS.deadlineMs = 60;
+  try {
+    const aborted: string[] = [];
+    const result = await assembleExplorerData(
+      { ...WINDOW },
+      dataSource({
+        aborted,
+        calls: [],
+        streams: [{ behavior: "hang-after-first-page", name: "messages", records: recordsAround(0, 120) }],
+      }),
+      "https://rs.test"
+    );
+    assert.equal(result.feed.length, 50, "the first page's rows are kept");
+    assert.match(cutWarning(result)?.message ?? "", /Mail · messages/);
+    assert.deepEqual(aborted, ["messages"]);
+    assert.ok(
+      result.streamSeeAllLinks.some((link) => link.stream === "messages"),
+      "the cut source is offered in full"
+    );
   } finally {
     Object.assign(TIME_RANGE_LIMITS, saved);
   }

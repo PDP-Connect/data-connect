@@ -78,8 +78,10 @@ export interface BucketSeries {
    * undercount. (design §2 partial-source / §4.1 partial.)
    */
   partial: boolean;
-  /** Sum of all bucket counts = the true total in scope. */
+  /** Every record in scope, including the ones in `unplaced`. */
   total: number;
+  /** How many records have a time that cannot be read, so they are in no bar. Absent when none. */
+  unplaced?: number;
 }
 
 /** A single per-stream aggregate group list (the server `group_by_time` groups). */

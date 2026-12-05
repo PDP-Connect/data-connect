@@ -38,6 +38,17 @@ test("total is the EXACT reachable extent.count (count == reachability), never t
   assert.equal(mapBucketsResponseToSeries(forged, false).total, 999, "total tracks extent.count, not the bar sum");
 });
 
+test("records without a usable date are carried as the series' gap, and only when there are some", () => {
+  const withGap: ExploreRecordBucketsResponse = {
+    ...dayResponse(),
+    extent: { ...dayResponse().extent, count: 45, unplaced_count: 3 },
+  };
+  const series = mapBucketsResponseToSeries(withGap, false);
+  assert.equal(series.unplaced, 3);
+  assert.equal(series.total, 45, "the total still counts every record");
+  assert.equal("unplaced" in mapBucketsResponseToSeries(dayResponse(), false), false);
+});
+
 test("day/week/month bucket key is the YYYY-MM-DD prefix (reconciles with the feed dayKey)", () => {
   const series = mapBucketsResponseToSeries(dayResponse(), false);
   assert.deepEqual(

@@ -118,7 +118,7 @@ export interface DashboardDataSource {
   getStreamMetadata: (
     connectorId: string,
     stream: string,
-    opts?: { connectorInstanceId?: string | null }
+    opts?: { connectorInstanceId?: string | null; signal?: AbortSignal }
   ) => Promise<StreamMetadata>;
   getTraceTimeline: (traceId: string) => Promise<TimelineEnvelope | null>;
   isHybridRetrievalAdvertised: () => Promise<boolean>;
@@ -217,6 +217,8 @@ export interface DashboardDataSource {
       order?: "asc" | "desc";
       /** A range on one field, sent as `filter[field][gte]` / `filter[field][lt]`: the records in [gte, lt). */
       range?: { field: string; gte?: string; lt?: string };
+      /** Ends the request when aborted, so a read nobody is waiting for any more stops using the source. */
+      signal?: AbortSignal;
       window?: "exact" | "none";
     }
   ) => Promise<RecordsPage>;

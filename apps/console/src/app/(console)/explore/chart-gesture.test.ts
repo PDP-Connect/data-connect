@@ -13,8 +13,23 @@ const HEADING_NOW = Date.parse("2026-12-05T12:00:00Z");
 
 test("chart headings describe the actual granularity and range, in the chip's words", () => {
   assert.equal(chartHeading("day", "", ""), "Records per day, last month");
-  assert.equal(chartHeading("month", "2025-01-01", "2025-06-30"), "Records per month · Jan 1 – Jun 30");
-  assert.equal(chartHeading("year", "2020-01-01", "", "UTC", HEADING_NOW), "Records per year · Since Jan 1");
+  assert.equal(
+    chartHeading("month", "2026-01-01", "2026-06-30", "UTC", HEADING_NOW),
+    "Records per month · Jan 1 – Jun 30"
+  );
+  assert.equal(chartHeading("year", "2020-01-01", "", "UTC", HEADING_NOW), "Records per year · Since Jan 1, 2020");
+});
+
+test("a range across a year carries the year in the chart caption, in the chip's words", () => {
+  // Without the year both ends read "Jan 1".
+  const heading = chartHeading("month", "2025-01-01", "2026-01-01", "UTC", HEADING_NOW);
+  assert.equal(heading, "Records per month · Jan 1, 2025 – Jan 1, 2026");
+  assert.equal(heading, `Records per month · ${dateChipLabel("2025-01-01", "2026-01-01", HEADING_NOW, "UTC")}`);
+  // A window wholly in an earlier year names that year too.
+  assert.equal(
+    chartHeading("day", "2025-12-04", "2025-12-04", "UTC", HEADING_NOW),
+    "Records per day · Dec 4, 2025"
+  );
 });
 
 test("a one-day window reads as one date in the chart caption and not as a range", () => {
@@ -88,4 +103,28 @@ test("the daily chart needs seven populated days even when the extent spans more
   };
   assert.equal(render(6), "");
   assert.ok(render(7).includes("Records per day, last month"));
+});
+
+test("the chart says how many records have no usable date, and says nothing when none", () => {
+  const day = 86_400_000;
+  const start = Date.UTC(2026, 0, 1);
+  const buckets = Array.from({ length: 14 }, (_, index) => ({
+    key: new Date(start + index * day).toISOString(),
+    startMs: start + index * day,
+    endMs: start + (index + 1) * day,
+    count: 1,
+  }));
+  const render = (unplaced: number | undefined) =>
+    renderToStaticMarkup(
+      React.createElement(OverTimeChart, {
+        descriptorKind: "complete_chronological",
+        series: { buckets, granularity: "day", partial: false, total: 14 + (unplaced ?? 0), ...(unplaced ? { unplaced } : {}) },
+        since: "",
+        until: "",
+        onSelectRange: () => undefined,
+      })
+    );
+  assert.ok(render(3).includes("3 records without a usable date"));
+  assert.ok(render(1).includes("1 record without a usable date"));
+  assert.equal(render(undefined).includes("without a usable date"), false);
 });

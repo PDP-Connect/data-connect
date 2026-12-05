@@ -85,5 +85,6 @@ export function mapBucketsResponseToSeries(response: ExploreRecordBucketsRespons
     // fabricated/summed-bar total.
     partial,
     total: response.extent.count,
+    ...(response.extent.unplaced_count ? { unplaced: response.extent.unplaced_count } : {}),
   };
 }

@@ -74,7 +74,13 @@ export interface ExploreRecordBucketsOutput {
   readonly extent: {
     readonly start: string | null;
     readonly end: string | null;
+    /** Every record counted, including the ones in `unplaced_count`. */
     readonly count: number;
+    /**
+     * How many of those records have a time that cannot be read (old data stored as text that is not a date), so they
+     * are in no bucket. Present only when there are some.
+     */
+    readonly unplaced_count?: number;
   };
   readonly granularity: ExploreRecordBucketGranularity;
   readonly object: "explore_record_buckets";
@@ -161,33 +167,44 @@ function denseBuckets(
   rows: readonly ExploreRecordBucketSparseRow[],
   granularity: ExploreRecordBucketGranularity,
   timeZone: string
-): readonly ExploreRecordBucket[] {
+): { buckets: readonly ExploreRecordBucket[]; unplaced: number } {
   // biome-ignore lint/style/useDestructuring: Preserves established ordered async behavior, boundary contract, or dynamic test-harness type where a mechanical rewrite would change semantics.
   const first = rows[0];
   if (!(first?.extentStart && first.extentEnd) || first.extentCount === 0) {
-    return [];
+    return { buckets: [], unplaced: 0 };
   }
 
-  // Every counted record is in exactly one bucket: rows with the same bucket add up (none overwrites another), a row
-  // with no bucket is an error (its records would vanish from the chart), and what the buckets hold must add up to
-  // what the database counted for the whole extent.
+  // Every counted record is in exactly one place: rows with the same bucket add up (none overwrites another), and a
+  // row with no bucket is a record whose time cannot be read, so it is in the gap and is counted there. What the
+  // buckets hold plus the gap must add up to what the database counted for the whole extent: any other record that
+  // is missing is an error.
   const counts = new Map<string, number>();
+  let unplaced = 0;
   for (const row of rows) {
     if (!row.bucketStart) {
-      throw new Error(`bucket row without a bucket in ${timeZone} (${granularity}): ${Number(row.count ?? 0)} records`);
+      unplaced += Number(row.count ?? 0);
+      continue;
     }
     const key = new Date(row.bucketStart).toISOString();
     counts.set(key, (counts.get(key) ?? 0) + Number(row.count ?? 0));
   }
   const measured = [...counts.values()].reduce((sum, count) => sum + count, 0);
-  if (measured !== Number(first.extentCount)) {
+  if (measured + unplaced !== Number(first.extentCount)) {
     throw new Error(
-      `bucket counts do not add up to the extent in ${timeZone} (${granularity}): ${measured} of ${Number(first.extentCount)}`
+      `bucket counts do not add up to the extent in ${timeZone} (${granularity}): ${measured} placed and ${unplaced} unplaced of ${Number(first.extentCount)}`
     );
   }
+  if (counts.size === 0) {
+    return { buckets: [], unplaced };
+  }
 
-  const extentStartMs = parseStoredInstantMs(first.extentStart);
-  const extentEndMs = parseStoredInstantMs(first.extentEnd);
+  // The extent's earliest and latest are stored text, and either can be one of the unreadable values: then the walk
+  // runs from the first bucket that exists to the last.
+  const keys = [...counts.keys()].map((key) => Date.parse(key)).sort((a, b) => a - b);
+  const parsedStartMs = parseStoredInstantMs(first.extentStart);
+  const parsedEndMs = parseStoredInstantMs(first.extentEnd);
+  const extentStartMs = Number.isNaN(parsedStartMs) ? (keys[0] as number) : parsedStartMs;
+  const extentEndMs = Number.isNaN(parsedEndMs) ? (keys.at(-1) as number) : parsedEndMs;
   const buckets: ExploreRecordBucket[] = [];
   // `key` is how the database grouped the records (an instant, internal); `startMs`/`endMs` are the bucket's true
   // bounds, which is what the response returns. They differ only across a clock change shorter than an hour.
@@ -244,7 +261,7 @@ function denseBuckets(
   if (filled !== measured) {
     throw new Error(`bucket fill lost records in ${timeZone} (${granularity}): ${filled} of ${measured}`);
   }
-  return buckets;
+  return { buckets, unplaced };
 }
 
 export async function executeExploreRecordBuckets(
@@ -285,12 +302,14 @@ export async function executeExploreRecordBuckets(
   const first = rows[0];
   const granularity = first?.granularity ?? (queryInput.granularity === "auto" ? "day" : queryInput.granularity);
 
+  const { buckets, unplaced } = denseBuckets(rows, granularity, timeZone);
   return {
-    buckets: denseBuckets(rows, granularity, timeZone),
+    buckets,
     extent: {
       count: Number(first?.extentCount ?? 0),
       end: first?.extentEnd ?? null,
       start: first?.extentStart ?? null,
+      ...(unplaced > 0 ? { unplaced_count: unplaced } : {}),
     },
     granularity,
     object: "explore_record_buckets",

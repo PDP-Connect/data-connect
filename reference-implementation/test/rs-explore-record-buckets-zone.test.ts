@@ -81,10 +81,46 @@ test("rows for one bucket add up, and what the buckets hold equals what the data
     sparse("2026-12-05T01:00:00.000Z", 1, 4),
   ]);
   assert.deepEqual(added.buckets.map((bucket) => bucket.count), [3, 1]);
-  // A row with no bucket would make its records vanish from the chart: it is an error, not a silent drop.
-  await assert.rejects(run([sparse("2026-12-05T00:00:00.000Z", 1, 3), sparse(null, 2, 3)]), /without a bucket/);
   // Buckets that hold fewer records than the database counted for the extent are an error.
   await assert.rejects(run([sparse("2026-12-05T00:00:00.000Z", 1, 3)]), /do not add up to the extent/);
+  // Records the database could not place (no bucket) are a stated gap, and what is placed plus what is not still has
+  // to equal the count: 1 placed + 2 unplaced is not 4.
+  await assert.rejects(run([sparse("2026-12-05T00:00:00.000Z", 1, 4), sparse(null, 2, 4)]), /do not add up to the extent/);
+});
+
+test("records whose time cannot be read are counted as a gap, and the rest of the chart still draws", async () => {
+  const run = (rows: ReturnType<typeof sparse>[]) =>
+    executeExploreRecordBuckets({ granularity: "hour", now: "2030-01-01T00:00:00.000Z" }, { fetchBucketRows: () => rows });
+  // 1 + 1 records have a bucket, 2 have none: the chart keeps its buckets and says how many are not on it.
+  const gap = await run([
+    sparse(null, 2, 4),
+    sparse("2026-12-05T00:00:00.000Z", 1, 4),
+    sparse("2026-12-05T01:00:00.000Z", 1, 4),
+  ]);
+  assert.deepEqual(gap.buckets.map((bucket) => bucket.count), [1, 1]);
+  assert.equal(gap.extent.count, 4);
+  assert.equal(gap.extent.unplaced_count, 2);
+  // Nothing unplaced: the response has no such field.
+  const clean = await run([sparse("2026-12-05T00:00:00.000Z", 1, 2), sparse("2026-12-05T01:00:00.000Z", 1, 2)]);
+  assert.equal("unplaced_count" in clean.extent, false);
+  // The earliest and latest stored text can be the unreadable values themselves: the walk then runs between the
+  // buckets that do exist.
+  const unreadableEnds = await run([
+    { ...sparse(null, 1, 3), extentEnd: "not a date", extentStart: "2026-12-05T00:00:00.000Z" },
+    { ...sparse("2026-12-05T00:00:00.000Z", 1, 3), extentEnd: "not a date" },
+    { ...sparse("2026-12-05T02:00:00.000Z", 1, 3), extentEnd: "not a date" },
+  ]);
+  assert.deepEqual(unreadableEnds.buckets.map((bucket) => [bucket.start, bucket.count]), [
+    ["2026-12-05T00:00:00.000Z", 1],
+    ["2026-12-05T01:00:00.000Z", 0],
+    ["2026-12-05T02:00:00.000Z", 1],
+  ]);
+  assert.equal(unreadableEnds.extent.unplaced_count, 1);
+  // Every record unplaced: no buckets, all of them counted as the gap.
+  const none = await run([{ ...sparse(null, 3, 3), extentEnd: "x", extentStart: "y" }]);
+  assert.deepEqual(none.buckets, []);
+  assert.equal(none.extent.count, 3);
+  assert.equal(none.extent.unplaced_count, 3);
 });
 
 test("the zone arithmetic runs once per minute and zone, not once per row, and returns what the plain function returns", () => {
@@ -381,6 +417,35 @@ test("SQLite: a record at 23:30 on Dec 4 in Los Angeles is in the Dec 4 bucket, 
       deps
     );
     assert.equal(dec4.extent.count, 1);
+  } finally {
+    closeDb();
+  }
+});
+
+test("SQLite: a record with an unreadable time is counted as a gap, and the other days still draw", async () => {
+  initDb(":memory:");
+  try {
+    const partition = { connectorId: "zone_connector", connectorInstanceId: "zone_instance" };
+    const records = [
+      { emitted_at: "2026-12-03T20:00:00.000Z", key: "earlier" },
+      { emitted_at: "2026-12-05T07:30:00.000Z", key: "later" },
+      // Old data: a time that is not a time. It is stored as text and reads as none.
+      { emitted_at: "2026-12-04T99:99:99.000Z", key: "garbled" },
+    ];
+    for (const record of records) {
+      // biome-ignore lint/performance/noAwaitInLoops: ordered setup is intentionally sequential.
+      await ingestRecord(partition, { data: { id: record.key }, emitted_at: record.emitted_at, key: record.key, stream: "alpha" });
+    }
+    const result = await executeExploreRecordBuckets(
+      { granularity: "day", now: "2026-12-06T00:00:00.000Z" },
+      buildSqliteExploreRecordBucketsDeps(personScopeFromOwnerToken({}))
+    );
+    assert.equal(result.extent.count, 3);
+    assert.equal(result.extent.unplaced_count, 1);
+    assert.equal(
+      result.buckets.reduce((sum, bucket) => sum + bucket.count, 0),
+      2
+    );
   } finally {
     closeDb();
   }
