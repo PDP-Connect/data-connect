@@ -3968,12 +3968,10 @@
 		},
 		"job handle schedulerManager": {
 			"class": "person",
-			"evidence": "read",
-			"result": "known_red",
-			"note": "Schedules run under the scheduler's default owner, not the connection's owner (scheduler-manager-factory.ts).",
-			"slice": "S2",
-			"kind": "schedule",
-			"reads": "schedules table (scheduler default owner)"
+			"evidence": "test",
+			"result": "not_applicable",
+			"reason": "Each schedule starts as the person who holds its connection and alerts only that person's subscriptions. scheduler-escalation-production-wiring.test.ts runs the production manager with two people and checks the run token and the subscriptions read are the holder's alone.",
+			"kind": "schedule"
 		},
 		"job handle startupBackfillDone": {
 			"class": "public",
@@ -4020,11 +4018,9 @@
 		"job handle stopConnectorMaintenanceSweep": {
 			"class": "person",
 			"evidence": "test",
-			"result": "known_red",
-			"note": "Device-silence alerts use the default owner (P6 test).",
-			"slice": "S2",
-			"kind": "alert",
-			"reads": "web-push subscriptions (default owner)"
+			"result": "not_applicable",
+			"reason": "The silence sweep and its alerts carry the device owner and send only to that person's subscriptions (people-risk-push.test.ts, P6).",
+			"kind": "alert"
 		},
 		"job handle stopPostgresDerivedIndexMaintenance": {
 			"class": "public",
@@ -4042,12 +4038,10 @@
 		},
 		"job interval runtime/scheduler.ts#timer": {
 			"class": "person",
-			"evidence": "read",
-			"result": "known_red",
-			"note": "The tick starts schedules under the default owner (see job kind schedule).",
-			"slice": "S2",
-			"kind": "schedule",
-			"reads": "schedules table (scheduler default owner)"
+			"evidence": "test",
+			"result": "not_applicable",
+			"reason": "Each schedule starts as the person who holds its connection and alerts only that person's subscriptions. scheduler-escalation-production-wiring.test.ts runs the production manager with two people and checks the run token and the subscriptions read are the holder's alone.",
+			"kind": "schedule"
 		},
 		"job interval server/client-event-delivery-worker.ts#timer": {
 			"class": "public",
@@ -4101,11 +4095,9 @@
 		"job kind alert": {
 			"class": "person",
 			"evidence": "test",
-			"result": "known_red",
-			"note": "Silent-collector alert goes to the default owner's subscriptions (P6 test).",
-			"slice": "S2",
-			"kind": "alert",
-			"reads": "web-push subscriptions (default owner)"
+			"result": "not_applicable",
+			"reason": "The silence sweep and its alerts carry the device owner and send only to that person's subscriptions (people-risk-push.test.ts, P6).",
+			"kind": "alert"
 		},
 		"job kind collector_upload": {
 			"class": "person",
@@ -4124,30 +4116,24 @@
 		},
 		"job kind schedule": {
 			"class": "person",
-			"evidence": "read",
-			"result": "known_red",
-			"note": "Schedules run under the scheduler's default owner, not the connection's owner (scheduler-manager-factory.ts).",
-			"slice": "S2",
-			"kind": "schedule",
-			"reads": "schedules table (scheduler default owner)"
+			"evidence": "test",
+			"result": "not_applicable",
+			"reason": "Each schedule starts as the person who holds its connection and alerts only that person's subscriptions. scheduler-escalation-production-wiring.test.ts runs the production manager with two people and checks the run token and the subscriptions read are the holder's alone.",
+			"kind": "schedule"
 		},
 		"job kind search_index": {
 			"class": "person",
-			"evidence": "read",
-			"result": "known_red",
-			"note": "Backfill finds connections under the default owner (server/search.ts:1427), not each connection's owner.",
-			"slice": "S2",
-			"kind": "search_index",
-			"reads": "connections table and search index (default owner)"
+			"evidence": "test",
+			"result": "not_applicable",
+			"reason": "Backfill binds each connection under its own owner and invents no default scope. people-risks.test.ts: rebuilding the search index covers each person's own connection and invents no other.",
+			"kind": "search_index"
 		},
 		"job kind sync": {
 			"class": "person",
-			"evidence": "read",
-			"result": "known_red",
-			"note": "The controller's owner defaults are shared (FACTS 7.6, runtime/controller.ts): alerts about a sync's outcome go to the default owner. Read, not probed.",
-			"slice": "S2",
-			"kind": "sync",
-			"reads": "web-push subscriptions (default owner alerts)"
+			"evidence": "test",
+			"result": "not_applicable",
+			"reason": "A run must name its person once the install has several; the controller no longer falls back to the install owner. controller-run-owner.test.ts checks both the refusal and that a named run keeps its owner.",
+			"kind": "sync"
 		},
 		"job kind webhook": {
 			"class": "public",
@@ -4159,11 +4145,9 @@
 		"job timer server/index.ts#connectorMaintenanceSweepTimer": {
 			"class": "person",
 			"evidence": "test",
-			"result": "known_red",
-			"note": "Runs the device-silence stage and sends its alerts to the default owner (P6 test).",
-			"slice": "S2",
-			"kind": "alert",
-			"reads": "web-push subscriptions (default owner)"
+			"result": "not_applicable",
+			"reason": "The silence sweep and its alerts carry the device owner and send only to that person's subscriptions (people-risk-push.test.ts, P6).",
+			"kind": "alert"
 		},
 		"job timer server/index.ts#postgresDerivedIndexMaintenanceTimer": {
 			"class": "public",

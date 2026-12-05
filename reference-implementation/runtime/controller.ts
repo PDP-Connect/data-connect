@@ -17,7 +17,7 @@
 // come from `server/auth.js` directly; the controller does not re-export
 // them.
 
-import { isPersonDisabled } from "../server/stores/people-store.ts";
+import { installHasSeveralPeople, isPersonDisabled } from "../server/stores/people-store.ts";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -4574,6 +4574,11 @@ export function createController(opts: ControllerOptions = {}): Controller {
   }
 
   async function runNowUnlocked(connectorId: string, options: RunNowOptions = {}): Promise<RunNowResult> {
+    // The controller's own owner stands in only on a one-person install. With several people a run that does
+    // not say whose it is would start, and alert, as the install owner.
+    if (options.ownerSubjectId === undefined && (await installHasSeveralPeople())) {
+      throw new Error("A run on an install with several people must say whose it is.");
+    }
     const runOwnerSubjectId = options.ownerSubjectId ?? ownerSubjectId;
     const admittedConnection = await resolveAdmittedRunConnection(
       opts,
