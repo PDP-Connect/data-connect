@@ -23,6 +23,9 @@ import { createPeopleStore } from "../server/stores/people-store.ts";
 import { createApp } from "../server/transport.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
 import { mintReadAuthority } from "./helpers/people/read-authority.ts";
+import { createEphemeralInstanceIdentity } from "../server/instance-identity.ts";
+
+const ephemeralIdentity = createEphemeralInstanceIdentity();
 
 // mountRefFleetHealth only reads getFleetHealthVerdict / handleError /
 // requireOwnerSession from the shared MountRefConnectorsContext, but the
@@ -117,7 +120,7 @@ test("fleet-health route uses the real transport, contract registry, and owner-s
   initDb(":memory:");
   t.after(() => closeDb());
   const app = createApp();
-  const ownerAuth = createOwnerAuthPlaceholder({ password: OWNER_PASSWORD });
+  const ownerAuth = createOwnerAuthPlaceholder({ instanceIdentity: () => ephemeralIdentity, password: OWNER_PASSWORD });
   mountRefFleetHealth(
     app,
     fleetHealthTestContext({

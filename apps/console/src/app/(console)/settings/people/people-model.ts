@@ -1,9 +1,13 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { formatStorageBytes } from "@pdpp/operator-ui/lib/storage-footprint";
 import { z } from "zod";
 
 export const PEOPLE_PATH = "/settings/people";
+export const BEFORE_INVITE_PATH = "/settings/people/before-invite";
+/** Opens the invitation dialog over the roster once the first-invite check has passed. */
+export const INVITE_DIALOG_PATH = `${PEOPLE_PATH}?invite=1`;
 
 const person = z.object({
   id: z.string().min(1),
@@ -30,10 +34,47 @@ export const peopleRoster = z.object({
 
 export type PeopleRosterModel = z.infer<typeof peopleRoster> & { now: number };
 
+type RosterPerson = PeopleRosterModel["people"][number];
+
+/** The admin, then people who can sign in, then people who are paused, then people being removed. */
+export function rosterOrder(people: readonly RosterPerson[]): RosterPerson[] {
+  const rank = (person: RosterPerson) => {
+    if (person.state === "being removed") {
+      return 3;
+    }
+    if (person.state === "paused") {
+      return 2;
+    }
+    return person.role === "admin" ? 0 : 1;
+  };
+  return people
+    .map((person, index) => ({ person, index }))
+    .sort((a, b) => rank(a.person) - rank(b.person) || a.index - b.index)
+    .map(({ person }) => person);
+}
+
+const MEGABYTE = 1_000_000;
+
+/** Space in the words a person uses, never bytes. */
+export function spaceWords(bytes: number | null): string {
+  if (bytes === null) {
+    return "Calculating";
+  }
+  if (bytes <= 0) {
+    return "No data yet";
+  }
+  if (bytes < MEGABYTE) {
+    return "Under 1 MB";
+  }
+  return formatStorageBytes(bytes);
+}
+
 export type PeopleChange = "make-admin" | "remove-admin" | "pause" | "remove" | "restore";
 export type PeopleActionResult = { ok: true } | { ok: false; message: string };
 
 export const firstInviteState = z.object({
+  /** The admin's name as people see it; null until they choose one. */
+  displayName: z.string().nullable().default(null),
   invitingAllowed: z.boolean(),
   hasOutsideAddress: z.boolean(),
   signInName: z.string().nullable(),
@@ -43,9 +84,57 @@ export type FirstInviteState = z.infer<typeof firstInviteState>;
 
 export const firstInviteOutcome = z.object({
   invitingAllowed: z.boolean(),
+  /** The server offers "Make them mine": the caller is the admin and the only person here. */
+  claimOffered: z.boolean().default(false),
   signInName: z.string().nullable(),
-  ownership: z.object({ summary: z.string() }).nullable(),
+  ownership: z
+    .object({
+      summary: z.string(),
+      counts: z.record(z.string(), z.number()).default({}),
+      /** Rows that have no owner at all, the ones "Make them mine" assigns. */
+      claimable: z.number().int().nonnegative().default(0),
+    })
+    .nullable(),
 });
+
+function countOf(counts: Readonly<Record<string, number>>, noun: string) {
+  const value = counts[noun];
+  return typeof value === "number" && value > 0 ? value : 0;
+}
+
+/**
+ * What a passed check says is the admin's: data sources, apps and tokens, as the approved screen
+ * counts them. The server's own sentence lists every root it checked, which is more than a person reads.
+ */
+export function passedSummary(counts: Readonly<Record<string, number>>): string {
+  const parts = [
+    [countOf(counts, "sources"), "data source", "data sources"],
+    [countOf(counts, "apps"), "app", "apps"],
+    [countOf(counts, "tokens"), "token", "tokens"],
+  ].flatMap(([n, one, many]) => (n ? [`${n} ${n === 1 ? one : many}`] : []));
+  if (parts.length === 0) {
+    return "Everything here is yours.";
+  }
+  const last = parts.pop();
+  const list = parts.length ? `${parts.join(", ")} and ${last}` : last;
+  return `Everything here is yours. ${list}.`;
+}
+
+/** The sentence over "Make them mine", or over the refusal when two or more people are here. */
+export function unassignedWords(count: number, offered: boolean): string {
+  const one = count === 1;
+  const what = `${count} ${one ? "record isn’t" : "records aren’t"} assigned to anyone. ${
+    one ? "It was" : "They were"
+  } copied before this server had people.`;
+  if (!offered) {
+    return `${what} Inviting is off until ${one ? "it is" : "these are"} assigned.`;
+  }
+  return `${what} Make ${one ? "it yours" : "them yours"} to turn on inviting.`;
+}
+
+/** Said when an attempt may have made an invitation whose link never reached the admin. */
+export const UNCONFIRMED_INVITE_WORDS =
+  "Couldn’t confirm that the link was made. Trying again with the same name will not make a second invitation. If you change the name, an invitation that was made stays under Invitations until you cancel it.";
 
 export const createdInvitation = z.object({
   link: z.url(),
@@ -57,4 +146,5 @@ export type CheckFirstInviteResult =
   | { ok: false; message: string };
 export type CreateInvitationResult =
   | ({ ok: true } & z.infer<typeof createdInvitation>)
-  | { ok: false; message: string };
+  /** `ambiguous`: the server may have made the invitation although no link came back. */
+  | { ok: false; message: string; ambiguous?: true };

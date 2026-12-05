@@ -5,7 +5,6 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { ListPage } from "../../components/page-kinds.tsx";
 import { RecordroomShellWithPalette } from "../../components/recordroom-shell-with-palette.tsx";
-import { loadOwnerPasswordSet } from "../owner-password-data.ts";
 import { isManagedDesktopHost } from "../settings-host.ts";
 import { cancelInvite, changePerson } from "./people-actions.ts";
 import { loadPeople, peopleInviteTarget } from "./people-data.ts";
@@ -15,8 +14,8 @@ import { PeopleRoster } from "./people-roster.tsx";
 
 export const metadata: Metadata = { title: "People" };
 
-export default async function PeoplePage() {
-  const data = await loadPeople();
+export default async function PeoplePage({ searchParams }: { searchParams: Promise<{ invite?: string | string[] }> }) {
+  const [data, { invite }] = await Promise.all([loadPeople(), searchParams]);
   if (!data) {
     return (
       <RecordroomShellWithPalette>
@@ -29,10 +28,7 @@ export default async function PeoplePage() {
     );
   }
 
-  const [passwordSet, inviteTarget] = await Promise.all([
-    data.firstInvite.invitingAllowed || loadOwnerPasswordSet(),
-    peopleInviteTarget(),
-  ]);
+  const inviteTarget = await peopleInviteTarget();
   return (
     <RecordroomShellWithPalette>
       <PeopleRoster
@@ -43,8 +39,8 @@ export default async function PeoplePage() {
             canInvite={inviteTarget.kind !== "unavailable"}
             desktop={isManagedDesktopHost(null)}
             outside={inviteTarget.kind === "desktop" ? inviteTarget.outside : data.firstInvite.hasOutsideAddress}
-            passwordSet={passwordSet}
-            state={data.firstInvite}
+            invitingAllowed={data.firstInvite.invitingAllowed}
+            startOpen={invite === "1"}
           />
         }
         roster={data.roster}

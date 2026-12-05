@@ -3,71 +3,96 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import {
-  IcDialog,
-  IcDialogBackdrop,
-  IcDialogClose,
-  IcDialogDescription,
-  IcDialogPopup,
-  IcDialogPortal,
-  IcDialogTitle,
-  IcDialogTrigger,
-} from "@pdpp/brand-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type FormEvent, useRef, useState, useTransition } from "react";
+import { type FormEvent, useEffect, useRef, useState, useTransition } from "react";
+import {
+  Dialog,
+  DialogBackdrop,
+  DialogClose,
+  DialogDescription,
+  DialogPopup,
+  DialogPortal,
+  DialogTitle,
+  DialogTrigger,
+} from "../../../../components/ui/dialog.tsx";
 import { Button, buttonClass } from "../../components/button.tsx";
 import { CopyField } from "../../components/copy-field.tsx";
 import { Field } from "../../components/field.tsx";
-import { requestOwnerPasswordWindowAction } from "../owner-password-first-setup-actions.ts";
-import { usePasswordWindow } from "../password-gate.ts";
-import { checkFirstInvite, createInvite } from "./people-actions.ts";
-import type { FirstInviteState } from "./people-model.ts";
+import { createInvite } from "./people-actions.ts";
+import { BEFORE_INVITE_PATH, UNCONFIRMED_INVITE_WORDS } from "./people-model.ts";
 
 type InviteStep =
   | { kind: "closed" }
-  | { kind: "password" }
   | { kind: "remote-access" }
-  | { kind: "check"; result?: string }
-  | { kind: "ready"; summary: string }
   | { kind: "name" }
   | { kind: "link"; name: string; link: string };
 
+const whitespace = /\s+/;
+
+const INVITE_PARAMETER = "invite";
+
+/** One key per attempt at making an invitation; the server returns the same invitation for the same key. */
+function newAttemptKey() {
+  return `attempt-${crypto.randomUUID()}`;
+}
+
+/** The address without `invite=1`, keeping every other parameter and the hash. */
+export function withoutInviteParameter(href: string): string {
+  const url = new URL(href);
+  url.searchParams.delete(INVITE_PARAMETER);
+  return `${url.pathname}${url.search}${url.hash}`;
+}
+
+/** The mock addresses the invitee by first name: "Invite Alex", "Send it only to Alex." */
+function firstName(name: string) {
+  return name.split(whitespace)[0] || name;
+}
+
+/**
+ * The Invite control. Until the first-invite check has passed it leads to that check's page; after
+ * that it opens the invitation dialog. `startOpen` opens the dialog on arrival, for the check's own
+ * "Invite someone" button.
+ */
 export function PeopleInvite({
-  state,
+  invitingAllowed,
   desktop,
-  passwordSet,
   canInvite,
   outside,
+  startOpen,
 }: {
-  state: FirstInviteState;
+  invitingAllowed: boolean;
   desktop: boolean;
-  passwordSet: boolean;
   canInvite: boolean;
   outside: boolean;
+  startOpen: boolean;
 }) {
   const router = useRouter();
   const sentInvitation = useRef(false);
-  const [step, setStep] = useState<InviteStep>({ kind: "closed" });
-  const [checked, setChecked] = useState(false);
+  const opening: InviteStep = canInvite ? { kind: "name" } : { kind: "remote-access" };
+  const [step, setStep] = useState<InviteStep>(startOpen && invitingAllowed ? opening : { kind: "closed" });
   const [message, setMessage] = useState("");
+  // An attempt whose answer was lost may have made an invitation. It keeps its key, across closing and
+  // reopening this box, so trying again returns that invitation, with the same link, instead of making
+  // a second one. If the admin changes the name, that is a different invitation with its own key. The
+  // earlier one, if it was made, is not cancelled: it stays pending under Invitations (the list is
+  // refreshed when this box closes) until the admin cancels it, so nothing is revoked unseen.
+  const attempt = useRef<{ key: string; name: string } | null>(null);
+  const [unconfirmed, setUnconfirmed] = useState(false);
   const [pending, startTransition] = useTransition();
-  const title = inviteTitle(step);
-  const { openWindow } = usePasswordWindow(
-    requestOwnerPasswordWindowAction,
-    () => changeOpen(true),
-    "#people-invite-password-set"
-  );
 
-  async function setPassword() {
-    try {
-      const result = await openWindow();
-      if (!result.ok) {
-        setMessage(result.message);
-      }
-    } catch {
-      setMessage("Couldn’t open the password window. Try again.");
+  useEffect(() => {
+    if (startOpen) {
+      window.history.replaceState(null, "", withoutInviteParameter(window.location.href));
     }
+  }, [startOpen]);
+
+  if (!invitingAllowed) {
+    return (
+      <Link className={buttonClass({ tone: "filled" })} href={BEFORE_INVITE_PATH}>
+        Invite someone
+      </Link>
+    );
   }
 
   function changeOpen(open: boolean) {
@@ -81,38 +106,9 @@ export function PeopleInvite({
         sentInvitation.current = false;
         router.refresh();
       }
-    } else if (!(passwordSet || state.invitingAllowed || checked)) {
-      setStep({ kind: "password" });
-    } else if (!canInvite) {
-      setStep({ kind: "remote-access" });
-    } else if (state.invitingAllowed || checked) {
-      setStep({ kind: "name" });
     } else {
-      setStep({ kind: "check" });
+      setStep(opening);
     }
-  }
-
-  function runCheck(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (pending) {
-      return;
-    }
-    const name = String(new FormData(event.currentTarget).get("sign-in-name") ?? "");
-    setMessage("");
-    startTransition(async () => {
-      const result = await checkFirstInvite(name).catch(() => ({
-        ok: false as const,
-        message: "Couldn’t check. Try again.",
-      }));
-      if (!result.ok) {
-        setMessage(result.message);
-      } else if (result.invitingAllowed) {
-        setChecked(true);
-        setStep({ kind: "ready", summary: result.ownership?.summary ?? "Everything here is yours." });
-      } else {
-        setStep({ kind: "check", result: result.ownership?.summary ?? "Inviting is off until this is fixed." });
-      }
-    });
   }
 
   function makeLink(event: FormEvent<HTMLFormElement>) {
@@ -124,136 +120,97 @@ export function PeopleInvite({
     setMessage("");
     // Refresh only after closing. The solo header moves once the invitation exists.
     sentInvitation.current = true;
+    if (attempt.current?.name !== name) {
+      attempt.current = { key: newAttemptKey(), name };
+    }
+    const { key } = attempt.current;
     startTransition(async () => {
-      const result = await createInvite(name).catch(() => ({
+      const result = await createInvite(name, key).catch(() => ({
         ok: false as const,
-        message: "Couldn’t confirm that the link was made. Close this and check Invitations before trying again.",
+        message: UNCONFIRMED_INVITE_WORDS,
+        ambiguous: true as const,
       }));
       if (result.ok) {
+        attempt.current = null;
+        setUnconfirmed(false);
         setStep({ kind: "link", name, link: result.link });
-      } else {
-        setMessage(result.message);
+        return;
+      }
+      setMessage(result.message);
+      setUnconfirmed(Boolean(result.ambiguous));
+      if (!result.ambiguous) {
+        attempt.current = null;
       }
     });
   }
 
   return (
-    <IcDialog onOpenChange={changeOpen} open={step.kind !== "closed"}>
-      <IcDialogTrigger render={<Button />}>Invite someone</IcDialogTrigger>
-      <IcDialogPortal>
-        <IcDialogBackdrop />
-        <IcDialogPopup>
-          <IcDialogTitle>{title}</IcDialogTitle>
+    <Dialog onOpenChange={changeOpen} open={step.kind !== "closed"}>
+      <DialogTrigger render={<Button />}>Invite someone</DialogTrigger>
+      <DialogPortal>
+        <DialogBackdrop forceRender />
+        <DialogPopup>
+          <DialogTitle>{step.kind === "link" ? `Invite ${firstName(step.name)}` : "Invite someone"}</DialogTitle>
           <InvitePanel
+            attemptName={attempt.current?.name ?? ""}
             desktop={desktop}
             hasOutsideAddress={outside}
             makeLink={makeLink}
-            openInvite={() => setStep({ kind: "name" })}
             pending={pending}
-            runCheck={runCheck}
-            setPassword={setPassword}
-            signInName={state.signInName}
             step={step}
+            unconfirmed={unconfirmed}
           />
-          {message ? <p role="alert">{message}</p> : null}
-        </IcDialogPopup>
-      </IcDialogPortal>
-    </IcDialog>
+          {message || unconfirmed ? <p role="alert">{message || UNCONFIRMED_INVITE_WORDS}</p> : null}
+        </DialogPopup>
+      </DialogPortal>
+    </Dialog>
   );
 }
 
-function inviteTitle(step: InviteStep) {
-  switch (step.kind) {
-    case "password":
-    case "check":
-    case "ready":
-      return "Before you invite someone";
-    case "link":
-      return `Invite ${step.name}`;
-    default:
-      return "Invite someone";
+/** "Share" opens the device's own share sheet. It is absent where the browser has none. */
+function ShareLink({ link, name }: { link: string; name: string }) {
+  const [available, setAvailable] = useState(false);
+  useEffect(() => {
+    setAvailable(typeof navigator.share === "function");
+  }, []);
+  if (!available) {
+    return null;
   }
+  return (
+    <Button
+      onClick={() => {
+        navigator.share({ title: `Invite ${name}`, url: link }).catch(() => undefined);
+      }}
+      tone="outlined"
+      type="button"
+    >
+      Share
+    </Button>
+  );
 }
 
 interface InvitePanelProps {
+  attemptName: string;
   desktop: boolean;
   hasOutsideAddress: boolean;
   makeLink: (event: FormEvent<HTMLFormElement>) => void;
-  openInvite: () => void;
   pending: boolean;
-  runCheck: (event: FormEvent<HTMLFormElement>) => void;
-  setPassword: () => Promise<void>;
-  signInName: string | null;
   step: InviteStep;
+  unconfirmed: boolean;
 }
 
-function InvitePanel({
-  step,
-  signInName,
-  hasOutsideAddress,
-  desktop,
-  pending,
-  runCheck,
-  makeLink,
-  openInvite,
-  setPassword,
-}: InvitePanelProps) {
+function InvitePanel({ step, hasOutsideAddress, desktop, pending, makeLink, unconfirmed, attemptName }: InvitePanelProps) {
   switch (step.kind) {
     case "remote-access":
       return (
         <>
-          <IcDialogDescription>
+          <DialogDescription>
             This DataConnect runs on this computer. Set up an address other devices can open before you make a link.
-          </IcDialogDescription>
-          <IcDialogClose render={<Button tone="outlined" />}>Cancel</IcDialogClose>{" "}
+          </DialogDescription>
+          <DialogClose render={<Button tone="outlined" />}>Cancel</DialogClose>{" "}
           <Link className={buttonClass({ tone: "filled" })} href="/settings/remote-access">
             Remote access
           </Link>
-        </>
-      );
-    case "password":
-      return (
-        <>
-          <IcDialogDescription>Choose your own password before inviting someone.</IcDialogDescription>
-          <Button onClick={setPassword}>Set a password</Button>
-        </>
-      );
-    case "check":
-      return (
-        <>
-          <IcDialogDescription>
-            Every data source, record, app, token, collector, schedule and alert must belong to you.
-          </IcDialogDescription>
-          <form className="rr-g-form" onSubmit={runCheck}>
-            <Field
-              help="You’ll type this when you sign in. Your password stays the same."
-              id="invite-sign-in-name"
-              label="Your sign-in name"
-            >
-              <input
-                autoComplete="username"
-                autoCapitalize="none"
-                defaultValue={signInName ?? ""}
-                id="invite-sign-in-name"
-                maxLength={32}
-                minLength={2}
-                name="sign-in-name"
-                required
-                spellCheck={false}
-              />
-            </Field>
-            {step.result ? <p role="status">{step.result}</p> : null}
-            <Button disabled={pending} type="submit">
-              {pending ? "Checking…" : "Check what is already here"}
-            </Button>
-          </form>
-        </>
-      );
-    case "ready":
-      return (
-        <>
-          <IcDialogDescription>{step.summary}</IcDialogDescription>
-          <Button onClick={openInvite}>Invite someone</Button>
         </>
       );
     case "name":
@@ -261,21 +218,28 @@ function InvitePanel({
         <>
           {desktop ? <p>This DataConnect runs on this computer. Others can use it while this computer is on.</p> : null}
           {hasOutsideAddress ? null : (
-            <IcDialogDescription>
+            <DialogDescription>
               Remote access is not turned on. Other people can only reach this DataConnect on your home network.{" "}
               <Link href="/settings/remote-access">Remote access</Link>
-            </IcDialogDescription>
+            </DialogDescription>
           )}
           <form className="rr-g-form" onSubmit={makeLink}>
             <Field id="invite-person-name" label="Name">
-              <input autoComplete="off" id="invite-person-name" maxLength={100} name="invite-name" required />
+              <input
+                autoComplete="off"
+                defaultValue={attemptName}
+                id="invite-person-name"
+                maxLength={100}
+                name="invite-name"
+                required
+              />
             </Field>
             <div className="rr-g-form__submit">
-              <IcDialogClose disabled={pending} render={<Button tone="outlined" />}>
+              <DialogClose disabled={pending} render={<Button tone="outlined" />}>
                 Cancel
-              </IcDialogClose>{" "}
+              </DialogClose>{" "}
               <Button disabled={pending} type="submit">
-                {pending ? "Making link…" : "Make invite link"}
+                {pending ? "Making link…" : unconfirmed ? "Try again" : "Make invite link"}
               </Button>
             </div>
           </form>
@@ -284,10 +248,13 @@ function InvitePanel({
     case "link":
       return (
         <>
-          <IcDialogDescription>Send it only to {step.name}.</IcDialogDescription>
+          <DialogDescription>Send it only to {firstName(step.name)}.</DialogDescription>
           <CopyField label="Invite link" value={step.link} />
           <p>This link works once and expires in 7 days.</p>
-          <IcDialogClose render={<Button />}>Done</IcDialogClose>
+          <div className="rr-g-form__submit">
+            <ShareLink link={step.link} name={firstName(step.name)} />
+            <DialogClose render={<Button />}>Done</DialogClose>
+          </div>
         </>
       );
     default:

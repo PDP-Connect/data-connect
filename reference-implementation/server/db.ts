@@ -1207,7 +1207,9 @@ CREATE TABLE IF NOT EXISTS people (
 CREATE TABLE IF NOT EXISTS people_install_state (
   singleton           INTEGER PRIMARY KEY CHECK (singleton = 1),
   adopted_subject_id  TEXT,
-  inviting_allowed_at INTEGER
+  inviting_allowed_at INTEGER,
+  -- Public fingerprint of the server's identity file (instance-identity-pin.ts), written once.
+  instance_identity_fingerprint TEXT
 );
 
 CREATE TABLE IF NOT EXISTS people_oidc_config (
@@ -1236,7 +1238,8 @@ CREATE TABLE IF NOT EXISTS people_invites (
   token_hash TEXT NOT NULL UNIQUE,
   inviter_id TEXT NOT NULL REFERENCES people(person_id) ON DELETE CASCADE,
   name       TEXT NOT NULL,
-  expires_at INTEGER NOT NULL
+  expires_at INTEGER NOT NULL,
+  idempotency_key_hash TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_owner_device_auth_status_expires
@@ -6982,6 +6985,11 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
   ensureRetainedSizeRejectionColumns(raw);
   addColumnIfMissing(raw, "people", "paused_at", "INTEGER");
   addColumnIfMissing(raw, "people", "purged_at", "INTEGER");
+  addColumnIfMissing(raw, "people_install_state", "instance_identity_fingerprint", "TEXT");
+  addColumnIfMissing(raw, "people_invites", "idempotency_key_hash", "TEXT");
+  raw.exec(
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_people_invites_idempotency_hash ON people_invites(inviter_id, idempotency_key_hash) WHERE idempotency_key_hash IS NOT NULL"
+  );
   ensureConnectorMaintenanceCursorColumns(raw);
   migrateManifestWriteViolations(raw);
   // Starvation-avoidance backoff columns for search_index_dirty (see the

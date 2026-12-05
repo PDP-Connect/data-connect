@@ -12,6 +12,7 @@
  *   POST /owner/recovery-code              signed in + current password: make a new recovery code, shown once
  *   GET  /owner/people/first-invite        has the first-invite check passed?
  *   POST /owner/people/first-invite        pick the admin's sign-in name, run the check, record the result
+ *   POST /owner/people/claim-unowned       "Make them mine": give the only person the rows that have no owner, then check again
  */
 
 import {
@@ -20,6 +21,7 @@ import {
 	renderHostedDocument,
 	renderPageIntro,
 } from "./hosted-ui.ts";
+import type { InstanceIdentity } from "./instance-identity.ts";
 import { renderCsrfHiddenField } from "./owner-csrf.ts";
 import type { OwnerLoginRateLimiter } from "./owner-login-rate-limit.ts";
 import {
@@ -35,7 +37,7 @@ import {
 	hashRecoveryCode,
 } from "./owner-recovery-code.ts";
 import type { OwnerSessionPayload } from "./owner-session.ts";
-import { runFirstInviteCheck } from "./people-upgrade.ts";
+import { claimUnassigned, runFirstInviteCheck } from "./people-upgrade.ts";
 import { type ReadAuthority, readAuthorityMiddleware } from "./read-authority.ts";
 import { listPeopleRetainedBytes } from "./retained-size-read-model.ts";
 import { listActiveOidcSubjects, readOidcConfig } from "./stores/people-oidc-store.ts";
@@ -43,6 +45,7 @@ import {
 	cancelPeopleInvite,
 	changePersonAccess,
 	createPeopleInvite,
+	INVITE_IDEMPOTENCY_KEY_PATTERN,
 	listPeopleInvites,
 	PERSON_REMOVAL_RETENTION_SECONDS,
 	type PeopleStore,
@@ -91,6 +94,11 @@ export interface PeopleRouteDeps<R extends Req, S extends Res> {
 	) => Promise<PersonRecord | null>;
 	readonly finishSignIn: (req: R, res: S, person: PersonRecord) => Promise<boolean>;
 	readonly hasOutsideAddress: boolean;
+	/**
+	 * Where the invitation-link key comes from. Required: a server that cannot give one does not boot
+	 * (see `startServer`), so no route has to answer "unavailable" to an admin.
+	 */
+	readonly instanceIdentity: () => InstanceIdentity;
 	readonly loginRateLimiter: OwnerLoginRateLimiter;
 	readonly passwordMatches: (
 		person: PersonRecord,
@@ -115,6 +123,9 @@ function wantsHtml(req: Req): boolean {
 		req.headers.accept.includes("text/html")
 	);
 }
+
+/** What the install's first person is called until they choose a name (owner-password-verifier-store). */
+const PLACEHOLDER_ADMIN_NAME = "Admin";
 
 function field(req: Req, name: string): string {
 	const value = req.body?.[name];
@@ -540,6 +551,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			.setHeader("Content-Type", "application/json")
 			.json({
 				hasOutsideAddress: deps.hasOutsideAddress,
+				displayName: admin && admin.name !== PLACEHOLDER_ADMIN_NAME ? admin.name : null,
 				invitingAllowed: (await deps.people.readInvitingAllowedAt()) !== null,
 				object: "first_invite_check",
 				signInName: admin?.signInName ?? null,
@@ -558,7 +570,14 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			);
 			return;
 		}
-		const outcome = await runFirstInviteCheck(deps.people, { subjectId: adminSubject(req) }, signInName);
+		const displayName = field(req, "name").trim();
+		if (displayName.length > 100) {
+			error(res, 400, "invalid_name", "Use a name of 100 characters or fewer.");
+			return;
+		}
+		const outcome = await runFirstInviteCheck(deps.people, { subjectId: adminSubject(req) }, signInName, {
+			...(displayName ? { displayName } : {}),
+		});
 		if (outcome.kind === "name_taken") {
 			error(
 				res,
@@ -581,12 +600,61 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			.status(200)
 			.setHeader("Content-Type", "application/json")
 			.json({
+				claimOffered: !outcome.invitingAllowed && (await onlyPerson()),
 				invitingAllowed: outcome.invitingAllowed,
 				object: "first_invite_check",
 				ownership: outcome.ownership as unknown as Record<
 					string,
 					unknown
 				> | null,
+				signInName: outcome.signInName,
+			});
+	});
+
+	/**
+	 * True on a server that has only ever had one person (removed and purged ones count) and has not yet
+	 * allowed inviting: the only case where rows with no owner can only be the admin's.
+	 */
+	async function onlyPerson(): Promise<boolean> {
+		return (await deps.people.list()).length === 1 && (await deps.people.readInvitingAllowedAt()) == null;
+	}
+
+	// "Make them mine": give the admin the rows that have no owner, then run the check again.
+	post("/owner/people/claim-unowned", requireAdmin, async (req, res: S) => {
+		if (!deps.csrfAuthorized(req, res)) return;
+		const subjectId = adminSubject(req);
+		const admin = await deps.people.findBySubject(subjectId);
+		if (!admin?.signInName) {
+			error(res, 409, "first_invite_check_required", "Run the ownership check first.");
+			return;
+		}
+		const claim = await claimUnassigned(deps.people, subjectId);
+		if (claim.kind === "forbidden") {
+			error(res, 403, "not_admin", "Only an admin can do this.");
+			return;
+		}
+		if (claim.kind === "several_people") {
+			error(res, 409, "several_people", "This is only possible while you are the only person here.");
+			return;
+		}
+		if (claim.kind === "not_first_owner") {
+			error(res, 409, "not_first_owner", "This is only possible on a server that has only ever had you.");
+			return;
+		}
+		const outcome = await runFirstInviteCheck(deps.people, { subjectId }, admin.signInName);
+		if (outcome.kind !== "ok") {
+			error(res, 409, "first_invite_check_required", "Run the ownership check again.");
+			return;
+		}
+		res
+			.status(200)
+			.setHeader("Content-Type", "application/json")
+			.json({
+				claimed: claim.claimed,
+				claimOffered: false,
+				invitingAllowed: outcome.invitingAllowed,
+				object: "first_invite_check",
+				ownership: outcome.ownership as unknown as Record<string, unknown> | null,
 				signInName: outcome.signInName,
 			});
 	});
@@ -605,9 +673,21 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			error(res, 400, "invalid_name", "Enter a name of 1 to 100 characters.");
 			return;
 		}
+		const idempotencyKey = field(req, "idempotencyKey");
+		if (idempotencyKey && !INVITE_IDEMPOTENCY_KEY_PATTERN.test(idempotencyKey)) {
+			error(res, 400, "invalid_idempotency_key", "Use 32 to 64 letters, digits, dashes or underscores.");
+			return;
+		}
 		// S5 reads the fragment on the invite page and submits it in the request body.
 		const link = new URL("/invite", resolvePublicOrigin(req));
-		const invite = await createPeopleInvite(adminSubject(req), name);
+		const attempt = idempotencyKey
+			? { key: idempotencyKey, linkKey: deps.instanceIdentity().peopleInviteKey() }
+			: undefined;
+		const invite = await createPeopleInvite(adminSubject(req), name, attempt);
+		if (invite && "reused" in invite) {
+			error(res, 409, "idempotency_key_reused", "That key was used for a different invitation.");
+			return;
+		}
 		if (!invite) {
 			error(res, 409, "first_invite_check_required", "Complete the ownership check before inviting someone.");
 			return;

@@ -1,0 +1,9 @@
+/* Copyright The PDP-Connect Contributors */
+/* SPDX-License-Identifier: Apache-2.0 */
+
+.heading {
+  margin: 0;
+  font-size: var(--text-row);
+  font-weight: 600;
+  color: var(--foreground);
+}

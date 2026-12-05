@@ -374,6 +374,16 @@ async function captureHeldHome(
   }
 }
 
+/** Wait for finite animations and transitions (a dialog fading in) to end, at most three seconds. */
+async function settleAnimations(page: Page) {
+  await page.evaluate(() =>
+    Promise.race([
+      Promise.all(document.getAnimations().filter(animation => animation.effect?.getComputedTiming().iterations !== Number.POSITIVE_INFINITY).map(animation => animation.finished.catch(() => null))),
+      new Promise(resolve => setTimeout(resolve, 3_000)),
+    ])
+  )
+}
+
 async function capture(
   browser: Browser,
   owner: BrowserContext,
@@ -470,8 +480,12 @@ async function capture(
             const waitUntil = scenePage.holdFirstAction ? "domcontentloaded" : "networkidle"
             const response = await page.goto(`${stack.baseUrl}${path}`, { timeout: 60_000, waitUntil }).catch(() => null)
             for (const action of scenePage.actions ?? []) {
-              await page.getByRole(action.role, { name: action.name, exact: action.role === "button" }).first().click({ timeout: 8_000 })
+              const control = page.getByRole(action.role, { name: action.name, exact: action.role === "button" }).first()
+              if (action.fill === undefined) await control.click({ timeout: 8_000 })
+              else await control.fill(action.fill, { timeout: 8_000 })
               await page.waitForLoadState(waitUntil)
+              // A dialog the action opened fades in; the photograph waits for it to stop.
+              await settleAnimations(page)
             }
             if (scenePage.ask && process.env.SCENES_ASK_E2E === "1") {
               for (const question of scenePage.ask) {
@@ -513,6 +527,7 @@ async function capture(
               await page.getByRole("button", { exact: true, name: scenePage.press }).click()
             }
             await waitForSceneText(page, scenePage.expect)
+            if (scenePage.actions?.length) await settleAnimations(page)
           }
           if (await rejectCapture(page, errors, loading)) {
             for (const proxy of backendProxies) proxy.delayMs = 0
@@ -703,7 +718,7 @@ async function shootInto(options: ShootOptions): Promise<{ records: ShotRecord[]
   const records: ShotRecord[] = []
   const failures: SceneFailure[] = []
   const queue = options.scenes.flatMap(scene => {
-    if (!scene.pages.some(page => page.press || page.approveRequest || page.enrollCollector)) return [{ scene, options, suffix: "" }]
+    if (!scene.pages.some(page => page.press || page.changesWorld || page.approveRequest || page.enrollCollector)) return [{ scene, options, suffix: "" }]
     return options.sizes.flatMap(size => options.themes.map(theme => ({
       scene,
       options: { ...options, sizes: [size], themes: [theme] },

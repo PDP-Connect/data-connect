@@ -11,7 +11,7 @@
  * and are read and written through `owner-password-verifier-store.ts`.
  */
 
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import type { QueryResultRow } from "pg";
 import { getDb } from "../db.ts";
 import type { OwnerPasswordVerifier } from "../owner-password-verifier.ts";
@@ -95,6 +95,32 @@ export async function sqlAll<T extends QueryResultRow>(
 	return getDb()
 		.prepare(sql)
 		.all<T>(...params);
+}
+
+/** The fingerprint of the identity file this database was first started with, or null before the first start. */
+export async function readInstanceIdentityPin(): Promise<string | null> {
+	const row = (await sqlAll<{ fingerprint: string | null }>(
+		"SELECT instance_identity_fingerprint AS fingerprint FROM people_install_state WHERE singleton = 1",
+	))[0];
+	return row?.fingerprint ?? null;
+}
+
+/**
+ * Record `fingerprint`: where none is recorded yet, or where `replacing` is the one recorded. Returns
+ * whether this call wrote it, so two processes starting together on one database cannot both win.
+ */
+export async function writeInstanceIdentityPin(fingerprint: string, replacing: string | null): Promise<boolean> {
+	await sqlAll("INSERT INTO people_install_state(singleton) VALUES(1) ON CONFLICT(singleton) DO NOTHING RETURNING singleton");
+	const rows = replacing === null
+		? await sqlAll(
+			"UPDATE people_install_state SET instance_identity_fingerprint = ? WHERE singleton = 1 AND instance_identity_fingerprint IS NULL RETURNING singleton",
+			[fingerprint],
+		)
+		: await sqlAll(
+			"UPDATE people_install_state SET instance_identity_fingerprint = ? WHERE singleton = 1 AND instance_identity_fingerprint = ? RETURNING singleton",
+			[fingerprint, replacing],
+		);
+	return rows.length === 1;
 }
 
 /** Disabled subjects keep their data and identity, but cannot act on it. */
@@ -517,19 +543,93 @@ function hashInviteToken(token: string): string {
 	return createHash("sha256").update(token).digest("hex");
 }
 
-export async function createPeopleInvite(adminSubject: string, name: string) {
-	const token = randomBytes(32).toString("base64url");
+/** What an admin's client sends to make "try again" safe: a random key per attempt, kept by the client. */
+export const INVITE_IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9_-]{32,64}$/u;
+
+export interface CreatedInvite {
+	readonly id: string;
+	readonly name: string;
+	readonly expiresAt: number;
+	readonly token: string;
+}
+
+/** One attempt at making an invitation: the client's key, and the server-only key it is bound to. */
+export interface InviteAttempt {
+	readonly key: string;
+	readonly linkKey: Buffer;
+}
+
+/** Stored in place of the key. Without the server's link key a guessed key cannot be checked against it. */
+function attemptKeyHash(attempt: InviteAttempt): string {
+	return createHmac("sha256", attempt.linkKey).update(`people-invite-key-v1\0${attempt.key}`).digest("hex");
+}
+
+/**
+ * The link's token for an attempt: HMAC-SHA256 under the server-only link key of the invitation id
+ * and the attempt's key. A replay recomputes the same token, so the server keeps no copy of it. The
+ * strength is the server's (a 256-bit key the client never sees); the client's key only makes the
+ * token specific to the attempt, so a weak client key cannot weaken the link, and the id, which a
+ * roster reader can see, adds nothing an attacker can use.
+ */
+function attemptToken(attempt: InviteAttempt, inviteId: string): string {
+	return createHmac("sha256", attempt.linkKey).update(`people-invite-v1\0${inviteId}\0${attempt.key}`).digest("base64url");
+}
+
+/**
+ * Make an invitation. With an `attempt`, a second request from the same admin with the same key and
+ * name returns the same invitation: same id, expiry and link, as the first answer would have (a
+ * replay returns the original result). A link that already reached the admin keeps working. The
+ * unique index on (inviter, key hash) makes racing requests agree on one row. The same key with
+ * another name is refused. Returns null when inviting is off or the caller is not an active admin.
+ */
+export async function createPeopleInvite(adminSubject: string, name: string): Promise<CreatedInvite | null>;
+export async function createPeopleInvite(
+	adminSubject: string,
+	name: string,
+	attempt: InviteAttempt | undefined,
+): Promise<CreatedInvite | { readonly reused: true } | null>;
+export async function createPeopleInvite(
+	adminSubject: string,
+	name: string,
+	attempt?: InviteAttempt,
+): Promise<CreatedInvite | { readonly reused: true } | null> {
 	const inviteId = `inv_${randomBytes(16).toString("base64url")}`;
+	const token = attempt ? attemptToken(attempt, inviteId) : randomBytes(32).toString("base64url");
+	const keyHash = attempt ? attemptKeyHash(attempt) : null;
 	const expiresAt = nowSeconds() + INVITE_TTL_SECONDS;
+	const INVITER = `(SELECT person_id FROM people WHERE subject_id = ?)`;
+	if (keyHash) {
+		// A lapsed invitation from this admin's own earlier attempt would otherwise hold the key forever.
+		await run(
+			`DELETE FROM people_invites WHERE idempotency_key_hash = ? AND expires_at <= ? AND inviter_id = ${INVITER}`,
+			[keyHash, nowSeconds(), adminSubject],
+		);
+	}
 	// Check the ownership mark and the actor's role in the write itself.
 	const changed = await run(
-		`INSERT INTO people_invites(invite_id, token_hash, inviter_id, name, expires_at)
-		 SELECT ?, ?, person_id, ?, ? FROM people
+		`INSERT INTO people_invites(invite_id, token_hash, inviter_id, name, expires_at, idempotency_key_hash)
+		 SELECT ?, ?, person_id, ?, ?, ? FROM people
 		 WHERE subject_id = ? AND ${ACTIVE_ADMIN}
-		 AND EXISTS (SELECT 1 FROM people_install_state WHERE inviting_allowed_at IS NOT NULL)`,
-		[inviteId, hashInviteToken(token), name, expiresAt, adminSubject],
+		 AND EXISTS (SELECT 1 FROM people_install_state WHERE inviting_allowed_at IS NOT NULL)
+		 ON CONFLICT (inviter_id, idempotency_key_hash) WHERE idempotency_key_hash IS NOT NULL DO NOTHING`,
+		[inviteId, hashInviteToken(token), name, expiresAt, keyHash, adminSubject],
 	);
-	return changed === 1 ? { id: inviteId, name, expiresAt, token } : null;
+	if (changed === 1) return { id: inviteId, name, expiresAt, token };
+	if (!(attempt && keyHash)) return null;
+	const existing = await first<{ invite_id: string; name: string; expires_at: number | string }>(
+		`SELECT invite_id, name, expires_at FROM people_invites
+		 WHERE idempotency_key_hash = ? AND expires_at > ?
+		 AND inviter_id = (SELECT person_id FROM people WHERE subject_id = ? AND ${ACTIVE_ADMIN})`,
+		[keyHash, nowSeconds(), adminSubject],
+	);
+	if (!existing) return null;
+	if (existing.name !== name) return { reused: true };
+	return {
+		id: existing.invite_id,
+		name,
+		expiresAt: Number(existing.expires_at),
+		token: attemptToken(attempt, existing.invite_id),
+	};
 }
 
 export async function listPeopleInvites() {

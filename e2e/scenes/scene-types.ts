@@ -128,6 +128,18 @@ export type SceneStep =
   | { readonly providerApp: { readonly group: string; readonly values: Readonly<Record<string, string>> } }
   /** The owner revokes an app's access (the grant's own revoke call). */
   | { readonly revokeGrant: string }
+  /**
+   * The admin runs the first-invite check (People, Before you invite someone) with this sign-in name,
+   * through the server's own route. The scene fails if the check does not pass.
+   */
+  | { readonly firstInvite: { readonly signInName: string; readonly name?: string } }
+  /**
+   * The admin invites a person and they accept the link with a password, through the server's own
+   * routes. `paused` then has the admin pause them. Needs a `firstInvite` step before it.
+   */
+  | { readonly person: { readonly name: string; readonly signInName: string; readonly paused?: true } }
+  /** The admin makes an invitation and nobody opens it: it stays under Invitations. Needs a `firstInvite` step before it. */
+  | { readonly invitation: { readonly name: string } }
   /** Move the scene clock, e.g. "+2h", "-6d", "+30m". */
   | { readonly clock: string }
   /** A real owner action through the owner API. */
@@ -175,6 +187,8 @@ export interface ScenePage {
   readonly captureFault?: "error" | "loading-after-eight-seconds" | "server-unavailable"
   /** Hold the first server action so the scene captures the pending form. */
   readonly holdFirstAction?: boolean
+  /** The page's actions change what the server holds (they make an invitation, pass a check), so each size and theme starts with a fresh world. */
+  readonly changesWorld?: true
   /** Press this button before the shot. Each size and theme starts with a fresh world. */
   readonly press?: string
   /** Fail a Next server action made by the press, to photograph the page's submit error. */
@@ -183,7 +197,7 @@ export interface ScenePage {
   readonly approveRequest?: { readonly as: string; readonly readStream?: string }
   readonly name?: string
   /** Click through to a review, or change the selection before the photograph. */
-  readonly actions?: readonly { readonly role: "button" | "checkbox" | "link" | "radio"; readonly name: string }[]
+  readonly actions?: readonly { readonly role: "button" | "checkbox" | "link" | "radio" | "textbox"; readonly name: string; /** Type this into the control instead of clicking it. */ readonly fill?: string }[]
   /** Start an approval challenge and open its server-rendered picker. */
   readonly pickerForm?: boolean
   /** Copy the setup command and pair the collector, then optionally upload the practice records. */

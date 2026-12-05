@@ -10,6 +10,13 @@ import path from "node:path";
  * desktop app pins the public half when it attaches, then asks the server to
  * sign a fresh nonce before it sends a stored session. The private key never
  * leaves this process and the file that holds it.
+ *
+ * One identity belongs to one install: every server process on a database must
+ * read the same file, so they share one `PDPP_DATA_DIR`. A process with another
+ * file would sign as a different server and could not check links made by the
+ * first. The Core image and the desktop keep the directory on a persistent
+ * volume; a bare reference image with no volume gets a new identity on each
+ * redeploy, and invitation links made before it stop working (they fail closed).
  */
 
 export const INSTANCE_IDENTITY_FILE = "instance-identity.json";
@@ -17,6 +24,9 @@ export const INSTANCE_PROOF_DOMAIN = "dataconnect-instance-proof-v1";
 
 const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 const FINGERPRINT_BYTES = 10;
+const KEY_DERIVATION_SALT = "pdpp-instance-key-derivation-v1";
+/** HKDF context for the invitation-link key. The only label there is: add a method here, not a parameter, for a new purpose. */
+const PEOPLE_INVITE_LINK_KEY_LABEL = "pdpp/people-invite-link/v1";
 
 export interface InstanceIdentity {
   /** 32 raw bytes, base64url, no padding. */
@@ -25,6 +35,13 @@ export interface InstanceIdentity {
   readonly fingerprint: string;
   /** Ed25519 signature of `message`, base64url. */
   readonly sign: (message: string) => string;
+  /**
+   * The 32-byte key the server makes and checks invitation links with, derived from the private key
+   * with HKDF-SHA256 so it reveals neither the identity key nor any future purpose's key. It is a
+   * fixed capability, not "derive a key for this label", so no other caller can reuse the label.
+   * The identity file lives in the data directory, outside the database.
+   */
+  readonly peopleInviteKey: () => Buffer;
 }
 
 /** RFC 4648 base32 without padding. */
@@ -68,6 +85,10 @@ function fromPrivateKey(privateKey: crypto.KeyObject): InstanceIdentity {
     publicKey: raw.toString("base64url"),
     fingerprint: instanceFingerprint(raw),
     sign: (message) => crypto.sign(null, Buffer.from(message, "utf8"), privateKey).toString("base64url"),
+    peopleInviteKey: () => {
+      const material = privateKey.export({ format: "der", type: "pkcs8" });
+      return Buffer.from(crypto.hkdfSync("sha256", material, KEY_DERIVATION_SALT, PEOPLE_INVITE_LINK_KEY_LABEL, 32));
+    },
   };
 }
 
@@ -101,6 +122,16 @@ function readExisting(file: string): crypto.KeyObject | null {
   return key;
 }
 
+/** Flush a directory's entries, so a name given to a file survives a power loss. */
+function syncDirectory(dir: string): void {
+  const handle = fs.openSync(dir, "r");
+  try {
+    fs.fsyncSync(handle);
+  } finally {
+    fs.closeSync(handle);
+  }
+}
+
 /**
  * Loads the identity from `<dataDir>/instance-identity.json`, creating it on
  * first use. A file that exists but does not parse is an error: replacing it
@@ -119,7 +150,16 @@ export function loadOrCreateInstanceIdentity(dataDir: string): InstanceIdentity 
     private_key: privateKey.export({ format: "der", type: "pkcs8" }).toString("base64url"),
   });
   const temp = `${file}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`;
-  fs.writeFileSync(temp, `${body}\n`, { mode: 0o600, flag: "wx" });
+  // The database records this identity's fingerprint right after, so the file must be on disk first:
+  // flush the staged file before it gets its name, and the directory after, or a power loss could leave
+  // an empty identity file next to a database that already names its fingerprint.
+  const staged = fs.openSync(temp, "wx", 0o600);
+  try {
+    fs.writeSync(staged, `${body}\n`);
+    fs.fsyncSync(staged);
+  } finally {
+    fs.closeSync(staged);
+  }
   try {
     // link() fails with EEXIST instead of replacing, so a concurrent first start cannot overwrite.
     fs.linkSync(temp, file);
@@ -131,10 +171,16 @@ export function loadOrCreateInstanceIdentity(dataDir: string): InstanceIdentity 
   } finally {
     fs.rmSync(temp, { force: true });
   }
+  syncDirectory(dataDir);
   return fromPrivateKey(privateKey);
 }
 
-/** Lazy holder: nothing touches the disk until a pairing route needs the identity. */
+/** An identity that is never written to disk, for tests that need an identity but not its file. */
+export function createEphemeralInstanceIdentity(): InstanceIdentity {
+  return fromPrivateKey(crypto.generateKeyPairSync("ed25519").privateKey);
+}
+
+/** Loads the identity on first call and keeps it; a caller that wants a boot error calls it at boot. */
 export function createInstanceIdentityProvider(dataDir: string): () => InstanceIdentity {
   let cached: InstanceIdentity | null = null;
   return () => {
