@@ -719,6 +719,27 @@ describe("ensure console stack", () => {
       }
     })
 
+    it("does not take pnpm's own entries in a store package's node_modules for packages", () => {
+      const root = createStandalone()
+      try {
+        const store = join(root, "node_modules", ".pnpm")
+        // Two store entries each hold a real `.bin`, as pnpm writes when a
+        // dependency ships executables. A stray file and a dot file sit beside them.
+        for (const id of ["next@1.0.0", "styled-jsx@3.0.0"]) {
+          mkdirSync(join(store, id, "node_modules", ".bin"), { recursive: true })
+          writeFileSync(join(store, id, "node_modules", ".bin", "tool"), "#!/bin/sh\n")
+          writeFileSync(join(store, id, "node_modules", ".modules.yaml"), "layoutVersion: 5\n")
+          writeFileSync(join(store, id, "node_modules", "stray.txt"), "not a package")
+        }
+        flattenPnpmStore(root)
+        const flat = readdirSync(join(root, "node_modules")).sort()
+        expect(flat).toEqual(["@img", "next", "styled-jsx"])
+        expect(existsSync(join(root, "node_modules", "next", "package.json"))).toBe(true)
+      } finally {
+        rmSync(root, { force: true, recursive: true })
+      }
+    })
+
     it("leaves a tree with no pnpm store alone", () => {
       const root = mkdtempSync(join(tmpdir(), "pdpp-console-flatten-"))
       try {

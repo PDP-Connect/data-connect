@@ -293,10 +293,11 @@ export function flattenPnpmStore(stageRoot) {
     const modules = join(storeRoot, idEntry.name, "node_modules")
     if (!existsSync(modules)) continue
     for (const entry of readdirSync(modules, { withFileTypes: true })) {
+      if (!isPackageEntry(entry)) continue
       const packagePaths = entry.name.startsWith("@")
-        ? readdirSync(join(modules, entry.name), { withFileTypes: true }).map(
-            (scoped) => [`${entry.name}/${scoped.name}`, join(modules, entry.name, scoped.name)]
-          )
+        ? readdirSync(join(modules, entry.name), { withFileTypes: true })
+            .filter(isPackageEntry)
+            .map((scoped) => [`${entry.name}/${scoped.name}`, join(modules, entry.name, scoped.name)])
         : [[entry.name, join(modules, entry.name)]]
       for (const [name, packagePath] of packagePaths) {
         if (lstatSync(packagePath).isSymbolicLink()) continue
@@ -320,6 +321,16 @@ export function flattenPnpmStore(stageRoot) {
     renameSync(packagePath, destination)
   }
   rmSync(storeRoot, { force: true, recursive: true })
+}
+
+/**
+ * A store package's node_modules holds the package itself as a real directory,
+ * beside links to its dependencies and pnpm's own bookkeeping: `.bin` (real, one
+ * per package with dependencies that ship executables), `.modules.yaml` and
+ * other dot entries, and stray files. Only a real, non-dot directory is a package.
+ */
+function isPackageEntry(entry) {
+  return entry.isDirectory() && !entry.name.startsWith(".")
 }
 
 /** Remove the symlinks that point into the pnpm store. Any other link stays for the stage's own check to reject. */

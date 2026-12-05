@@ -45,49 +45,210 @@ function linkModules(from: string, to: string) {
   }
 }
 
+interface PlatformLimits {
+  readonly os: readonly string[]
+  readonly cpu: readonly string[]
+  readonly libc: readonly string[]
+}
+
+interface LockedEdge {
+  readonly name: string
+  /** The lock's value: a version with its peer suffix, an alias (`real@1.0.0`), or a `link:`, `file:` or URL source. */
+  readonly version: string
+  readonly optional: boolean
+}
+
+interface LockExpectations {
+  /** Importer directory (`.` is the root) to its direct dependencies. */
+  readonly importers: Map<string, LockedEdge[]>
+  /** Registry and source packages by `name@version`, with the platforms they limit themselves to. */
+  readonly packages: Map<string, PlatformLimits>
+  /** Each resolved package (peer suffix included) to the packages it needs. */
+  readonly snapshots: Map<string, LockedEdge[]>
+}
+
+const unquoted = (match: RegExpExecArray) => match[1]?.replaceAll("''", "'") ?? match[2] ?? match[3] ?? ""
+const lockList = (value: string) => value.replace(/^\[|\]$/g, "").split(",").map(item => item.trim()).filter(Boolean)
+const KEY_2 = /^ {2}(?:'((?:[^']|'')+)'|"([^"]+)"|([^\s'"].*?)):(?: \{\})?$/
+const KEY_6 = /^ {6}(?:'((?:[^']|'')+)'|"([^"]+)"|([^\s'"].*?)):$/
+const KEY_4_8 = /^ {8}version: (?:'((?:[^']|'')+)'|"([^"]+)"|(.+))$/
+
 /**
- * The root importer's direct dependencies and the exact version `pnpm-lock.yaml` records for each,
- * read as text so the scene tool needs no YAML library (this folder installs its own dependencies).
- * Workspace links, tarballs and git sources are left out: they have no registry version to compare.
+ * What `pnpm-lock.yaml` says an install must contain: each importer's direct dependencies, every
+ * resolved package with the platforms it limits itself to, and what each resolved package needs.
+ * Read as text so the scene tool needs no YAML library (this folder installs its own dependencies).
+ * Only the project document is read; pnpm writes the pinned pnpm itself as a first document.
  */
-export function lockedDirectVersions(lockText: string): Map<string, string> {
-  const versions = new Map<string, string>()
-  const lines = lockText.split("\n")
-  const start = lines.findIndex(line => line === "  .:")
-  if (start < 0) return versions
-  let name: string | null = null
-  for (const line of lines.slice(start + 1)) {
-    if (/^ {0,2}\S/.test(line)) break
-    const dependency = /^ {6}(?:'([^']+)'|"([^"]+)"|([^\s'":][^:]*)):$/.exec(line)
-    if (dependency) {
-      name = dependency[1] ?? dependency[2] ?? dependency[3] ?? null
+export function lockExpectations(lockText: string): LockExpectations {
+  const importers = new Map<string, LockedEdge[]>()
+  const packages = new Map<string, PlatformLimits>()
+  const snapshots = new Map<string, LockedEdge[]>()
+  let table: string | null = null
+  let edges: LockedEdge[] | null = null
+  let limits: { os: string[]; cpu: string[]; libc: string[] } | null = null
+  let optionalSection = false
+  let dependency: string | null = null
+  for (const line of lockText.split(/^---\s*$/m).at(-1)!.split("\n")) {
+    if (/^\S/.test(line)) {
+      table = line.slice(0, -1)
+      edges = null
+      limits = null
       continue
     }
-    const version = /^ {8}version: (.+)$/.exec(line)
-    if (version && name) {
-      const exact = version[1]!.replace(/\(.*$/, "")
-      if (/^\d/.test(exact)) versions.set(name, exact)
-      name = null
+    if (table === "importers" || table === "snapshots") {
+      const key = KEY_2.exec(line)
+      if (key) {
+        edges = []
+        ;(table === "importers" ? importers : snapshots).set(unquoted(key), edges)
+        optionalSection = false
+        dependency = null
+        continue
+      }
+      const section = /^ {4}(dependencies|devDependencies|optionalDependencies):$/.exec(line)
+      if (section) {
+        optionalSection = section[1] === "optionalDependencies"
+        dependency = null
+        continue
+      }
+      if (table === "importers") {
+        const name = KEY_6.exec(line)
+        if (name) {
+          dependency = unquoted(name)
+          continue
+        }
+        const version = KEY_4_8.exec(line)
+        if (version && edges && dependency) {
+          edges.push({ name: dependency, version: unquoted(version), optional: optionalSection })
+          dependency = null
+        }
+      } else {
+        const edge = /^ {6}(?:'((?:[^']|'')+)'|"([^"]+)"|([^\s'":][^:]*)): (?:'((?:[^']|'')+)'|"([^"]+)"|(.+))$/.exec(line)
+        if (edge && edges) edges.push({ name: edge[1]?.replaceAll("''", "'") ?? edge[2] ?? edge[3] ?? "", version: edge[4]?.replaceAll("''", "'") ?? edge[5] ?? edge[6] ?? "", optional: optionalSection })
+      }
+    } else if (table === "packages") {
+      const key = KEY_2.exec(line)
+      if (key) {
+        limits = { os: [], cpu: [], libc: [] }
+        packages.set(unquoted(key), limits)
+        continue
+      }
+      const field = /^ {4}(os|cpu|libc): (.+)$/.exec(line)
+      if (field && limits) limits[field[1] as "os" | "cpu" | "libc"] = lockList(field[2]!)
     }
   }
-  return versions
+  return { importers, packages, snapshots }
+}
+
+/** pnpm's rule for `os`, `cpu` and `libc`: empty allows all, `!x` excludes, otherwise the value must be listed. */
+function platformAllows(list: readonly string[], value: string | undefined): boolean {
+  if (list.length === 0 || value === undefined) return true
+  if (list.includes(`!${value}`)) return false
+  const allowed = list.filter(item => !item.startsWith("!"))
+  return allowed.length === 0 || allowed.includes(value)
+}
+
+interface HostPlatform {
+  readonly platform?: string
+  readonly arch?: string
+  readonly libc?: string
+}
+
+function hostPlatform(): HostPlatform {
+  const header = process.platform === "linux" ? (process.report?.getReport() as { header?: { glibcVersionRuntime?: string } } | undefined)?.header : undefined
+  return { platform: process.platform, arch: process.arch, libc: process.platform === "linux" ? (header?.glibcVersionRuntime ? "glibc" : "musl") : undefined }
+}
+
+/** The package a lock edge points at, as `name@version` (a peer suffix removed, an alias resolved to its real name). */
+const packageId = (edge: LockedEdge) => (/^[^()]*@/.test(edge.version) ? edge.version : `${edge.name}@${edge.version}`).replace(/\(.*$/, "")
+/** The snapshot key of an edge: its package with the peer suffix kept. */
+const snapshotKey = (edge: LockedEdge) => (/^[^()]*@/.test(edge.version) ? edge.version : `${edge.name}@${edge.version}`)
+
+const installedVersion = (packageDirectory: string): string | null => {
+  try {
+    return JSON.parse(readFileSync(join(packageDirectory, "package.json"), "utf8")).version ?? null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Where the install and the lock disagree, one line each. Every importer's direct dependency must be
+ * linked under that importer's own node_modules at the locked version, and every package reachable from
+ * an importer, at any depth, must be in the virtual store at the locked version. An optional edge to a
+ * package that limits itself to another platform is not expected (pnpm skips it). Anything the lock
+ * names that cannot be located is a problem, so a stale transitive package cannot pass.
+ */
+export function installProblems(source: string, lockText: string, host: HostPlatform = hostPlatform()): string[] {
+  const { importers, packages, snapshots } = lockExpectations(lockText)
+  const wanted = (edge: LockedEdge) => {
+    if (edge.version.startsWith("link:")) return true
+    const limits = packages.get(packageId(edge))
+    return !edge.optional || !limits || (platformAllows(limits.os, host.platform) && platformAllows(limits.cpu, host.arch) && platformAllows(limits.libc, host.libc))
+  }
+  const problems: string[] = []
+  const reached = new Set<string>()
+  const queue: string[] = []
+  const reach = (edge: LockedEdge) => {
+    if (edge.version.startsWith("link:") || !wanted(edge)) return
+    const key = snapshotKey(edge)
+    if (!reached.has(key)) {
+      reached.add(key)
+      queue.push(key)
+    }
+  }
+  for (const [directory, dependencies] of importers) {
+    const importerRoot = join(source, directory)
+    if (!existsSync(importerRoot)) {
+      problems.push(`${directory} is in the lockfile but not in the checkout`)
+      continue
+    }
+    const label = directory === "." ? "" : `${directory}: `
+    for (const edge of dependencies) {
+      if (!wanted(edge)) continue
+      reach(edge)
+      const installed = join(importerRoot, "node_modules", edge.name)
+      try {
+        lstatSync(installed)
+      } catch {
+        problems.push(`${label}${edge.name} is not installed`)
+        continue
+      }
+      const version = /^\d[^()]*|(?<=@)\d[^()]*$/.exec(edge.version.replace(/\(.*$/, ""))?.[0]
+      if (version && installedVersion(installed) !== version) problems.push(`${label}${edge.name} is ${installedVersion(installed) ?? "unreadable"} but the lockfile wants ${version}`)
+    }
+  }
+  for (let key = queue.pop(); key !== undefined; key = queue.pop()) for (const edge of snapshots.get(key) ?? []) reach(edge)
+  const store = join(source, "node_modules", ".pnpm")
+  const stored = existsSync(store) ? readdirSync(store) : []
+  const seen = new Set<string>()
+  for (const key of reached) {
+    const id = key.replace(/\(.*$/, "")
+    const at = id.indexOf("@", 1)
+    const name = id.slice(0, at)
+    const version = id.slice(at + 1)
+    if (!/^\d/.test(version) || seen.has(id)) continue
+    seen.add(id)
+    const prefix = `${name.replace("/", "+")}@${version}`
+    const located = stored.filter(entry => entry === prefix || entry.startsWith(`${prefix}_`)).some(entry => installedVersion(join(store, entry, "node_modules", name)) === version)
+    if (!located) problems.push(`${id} is in the lockfile but not in the install`)
+  }
+  return problems
 }
 
 /**
  * The product's installed packages may lag its lockfile (installed before the last lock change).
- * No package manager runs here, so a direct dependency whose installed version differs from the
- * lock is an error naming the package: the build never runs on dependencies the branch did not
- * lock. Install the product's dependencies first (`pnpm install --frozen-lockfile` in the product).
+ * No package manager runs here, so any difference between the lock and the install is an error
+ * naming the packages: the build never runs on dependencies the branch did not lock. Install the
+ * product's dependencies first (`pnpm install --frozen-lockfile` in the product).
  */
-function assertInstalledMatchesLock(source: string): void {
+export function assertInstalledMatchesLock(source: string): void {
   const lockFile = join(source, "pnpm-lock.yaml")
   if (!existsSync(lockFile)) return
-  for (const [name, locked] of lockedDirectVersions(readFileSync(lockFile, "utf8"))) {
-    const installed = join(source, "node_modules", name, "package.json")
-    if (!existsSync(installed)) continue
-    const version = JSON.parse(readFileSync(installed, "utf8")).version
-    if (version !== locked) throw new Error(`${name} is ${version} but the lockfile wants ${locked}. Install the product's dependencies first.`)
-  }
+  const problems = installProblems(source, readFileSync(lockFile, "utf8"))
+  if (problems.length === 0) return
+  const shown = problems.slice(0, 10).join("\n")
+  const more = problems.length > 10 ? `\n...and ${problems.length - 10} more` : ""
+  throw new Error(`The installed dependencies do not match the lockfile:\n${shown}${more}\nInstall the product's dependencies first (pnpm install --frozen-lockfile in the product).`)
 }
 
 /** A worktree's HEAD commit from its files: `.git` (a file naming the gitdir, or the dir), HEAD, the ref or packed-refs. */
