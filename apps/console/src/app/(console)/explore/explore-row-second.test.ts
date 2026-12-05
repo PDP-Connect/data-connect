@@ -20,6 +20,6 @@ test("a row names its account only when the caller passes one", () => {
 });
 
 test("a row never repeats its title on the second line", () => {
-  // A record with no name of its own is titled by its kind; the kind is not said twice.
+  // A record with no text of its own is titled "<Kind> from <date>"; the kind is not said twice.
   assert.equal(exploreRecordSecond(plain), undefined);
 });
