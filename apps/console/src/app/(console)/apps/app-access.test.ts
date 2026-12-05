@@ -33,6 +33,10 @@ function registration(id = "one", patch: Partial<Registration> = {}): Registrati
     ...patch,
   };
 }
+/** A registration whose client id is an https address, so registrations of one host are one verified app. */
+function onVerifiedHost(id: string, patch: Partial<Registration> = {}): Registration {
+  return registration(id, { client_id: `https://chatgpt.com/${id}/client.json`, ...patch });
+}
 test("inventory-aware app count excludes retired connections and includes service permissions", () => {
   const inventory = new Map(Array.from({ length: 34 }, (_, index) => [`source-${index}`, `Source ${index}`]));
   const [source] = registration().sources;
@@ -40,8 +44,8 @@ test("inventory-aware app count excludes retired connections and includes servic
   const sources: Registration["sources"] = [...inventory.keys(), "retired"].map(id => ({ ...source, source: { ...source.source, connection_id: id } }));
   for (let i = 0; i < 5; i++) sources.push({ ...source, source: { ...source.source, id: `missing-${i}`, connector_id: `missing-${i}`, connection_id: null } });
   const [app] = groupGrantAccessByApp([
-    registration("one", { sources: sources.slice(0, 20) }),
-    registration("two", { sources: sources.slice(20) }),
+    onVerifiedHost("one", { sources: sources.slice(0, 20) }),
+    onVerifiedHost("two", { sources: sources.slice(20) }),
   ], Date.now(), [], inventory);
   assert.ok(app);
   assert.equal(appSourceCount(app), 39);
@@ -185,18 +189,31 @@ test("an app lists its approvals by the day each data source was first allowed, 
   assert.deepEqual(appApprovals({ ...app!, state: "stopped" }, 0), []);
 });
 
-test("same name AND return host merge, preserving every old permission address", () => {
+test("two unverified registrations with the same name and return place stay two apps, each with its own grants", () => {
   const rows = groupGrantAccessByApp([
     registration(),
     registration("two"),
     registration("three", { return_host: "lookalike.example" }),
   ]);
-  assert.equal(rows.length, 2);
-  assert.deepEqual(rows[0]?.grantIds, ["one", "two"]);
-  assert.equal(rows[0]?.sourceAccess.length, 1);
-  assert.ok(rows.find((app) => app.grantIds.includes("two"))?.clientIds.includes("two"));
+  assert.equal(rows.length, 3);
+  assert.deepEqual(rows.map((row) => row.grantIds), [["one"], ["two"], ["three"]]);
+  assert.deepEqual(rows.map((row) => row.clientIds), [["one"], ["two"], ["three"]]);
+  assert.ok(rows.every((row) => !row.verified && row.sourceAccess.length === 1));
+  // Their access is not combined: removing one app's grants names only that app's grants.
+  assert.deepEqual(rows[0]?.sourceAccess[0]?.active_grant_ids, ["one"]);
 });
-test("loopback shares this computer; missing address groups by name; fully unnamed stands alone", () => {
+test("a registration seen twice under one client id is still one unverified app, and only verified origins group different clients", () => {
+  const rows = groupGrantAccessByApp([
+    registration("one"),
+    registration("one", { domain_control_verified: false }),
+    registration("https://chatgpt.com/a/client.json"),
+    registration("https://chatgpt.com/b/client.json"),
+  ]);
+  assert.equal(rows.length, 2);
+  assert.equal(rows.find((row) => row.verified)?.clientIds.length, 2);
+  assert.deepEqual(rows.find((row) => !row.verified)?.clientIds, ["one", "one"]);
+});
+test("loopback, a missing address and a missing name never merge different client ids", () => {
   const rows = groupGrantAccessByApp([
     registration("a", { returns_to_this_computer: true, return_host: "localhost" }),
     registration("b", { returns_to_this_computer: true, return_host: "127.0.0.1" }),
@@ -206,7 +223,7 @@ test("loopback shares this computer; missing address groups by name; fully unnam
     registration("f", { client_name: "", return_host: null }),
     registration("g", { client_name: "" }),
   ]);
-  assert.equal(rows.length, 5);
+  assert.equal(rows.length, 7);
   assert.equal(rows.filter((row) => row.name === UNKNOWN_APP_NAME).length, 2);
   assert.ok(rows.some((row) => row.name === "chatgpt.com"));
 });
@@ -221,7 +238,7 @@ test("expiry overrides in force; an event outcome is never an input", () => {
 });
 test("kinds union across merged registrations without mutating input; a registration with no verified address stays unverified", () => {
   const a = registration();
-  const b = registration("two", { domain_control_verified: false });
+  const b = registration("one", { domain_control_verified: false });
   b.sources[0]!.kinds = ["threads"];
   const before = structuredClone([a, b]);
   const app = groupGrantAccessByApp([a, b])[0]!;
@@ -301,22 +318,22 @@ test("stopped service-wide access never widens an active single-account permissi
 
 // Round 8 B1: "can read" lists only what an active grant allows; a stopped or expired sibling adds nothing.
 test("kinds from an expired grant never join the kinds an active grant can read", () => {
-  const active = registration("active");
+  const active = onVerifiedHost("active");
   active.sources[0]!.kinds = ["owned_games"];
-  const expired = registration("old");
+  const expired = onVerifiedHost("old");
   expired.sources[0]!.kinds = ["steam_profile"];
   expired.sources[0]!.expires_at = "2026-01-02T00:00:00Z";
   const now = Date.parse("2026-02-01");
   assert.deepEqual(groupGrantAccessByApp([active, expired], now)[0]?.sourceAccess[0]?.kinds, ["owned_games"]);
   assert.deepEqual(groupGrantAccessByApp([expired, active], now)[0]?.sourceAccess[0]?.kinds, ["owned_games"]);
-  const second = registration("second");
+  const second = onVerifiedHost("second");
   second.sources[0]!.kinds = ["steam_profile"];
   assert.deepEqual(groupGrantAccessByApp([active, second], now)[0]?.sourceAccess[0]?.kinds, ["owned_games", "steam_profile"]);
 });
 
 test("an app lists equivalent grant sources once across registrations", () => {
-  const bare = registration("bare");
-  const registry = registration("registry");
+  const bare = onVerifiedHost("bare");
+  const registry = onVerifiedHost("registry");
   const [row] = registry.sources;
   assert.ok(row);
   row.source.id = "https://registry.pdpp.dev/connectors/gmail";
@@ -448,4 +465,43 @@ test("active service access survives inventory and stays removable", () => {
   assert.equal(stopped.status, "Removed");
   assert.deepEqual(stopped.sourceAccess, []);
   assert.equal(deriveAppReadingView(stopped, []).showRemoveAll, false);
+});
+
+// Risk: merging two records of one app kept only the first record's connection ids and all-accounts flag, so
+// the app showed access to fewer accounts than it holds. Oracle: the merged source row, in either order.
+test("merging two records of one app keeps the union of their connection ids and all-accounts if either was", () => {
+  const wide = (id: string, ids: string[], all = true) => {
+    const reg = onVerifiedHost(id);
+    const [row] = reg.sources;
+    assert.ok(row);
+    reg.sources = [{ ...row, source: { ...row.source, connection_id: null }, all_accounts: all, connection_ids: ids }];
+    return reg;
+  };
+  for (const order of [[wide("a", ["x", "y"]), wide("b", ["y", "z"])], [wide("b", ["y", "z"]), wide("a", ["x", "y"])]]) {
+    const [app] = groupGrantAccessByApp(order);
+    assert.equal(app?.sourceAccess.length, 1);
+    assert.deepEqual([...(app?.sourceAccess[0]?.connection_ids ?? [])].sort(), ["x", "y", "z"]);
+    assert.equal(app?.sourceAccess[0]?.all_accounts, true);
+  }
+  for (const order of [[wide("a", [], false), wide("b", ["z"])], [wide("b", ["z"]), wide("a", [], false)]]) {
+    const [app] = groupGrantAccessByApp(order);
+    assert.equal(app?.sourceAccess.length, 1);
+    assert.equal(app?.sourceAccess[0]?.all_accounts, true);
+    assert.deepEqual(app?.sourceAccess[0]?.connection_ids, ["z"]);
+  }
+});
+
+test("a stopped record's accounts never widen what an active record of the same app can read", () => {
+  const active = onVerifiedHost("active");
+  const stopped = onVerifiedHost("old");
+  const [row] = active.sources;
+  assert.ok(row);
+  const service = { ...row, source: { ...row.source, connection_id: null } };
+  active.sources = [{ ...service, all_accounts: false }];
+  stopped.sources = [{ ...service, in_force: false, active_grant_ids: [], all_accounts: true, connection_ids: ["x", "y"] }];
+  for (const order of [[active, stopped], [stopped, active]]) {
+    const [app] = groupGrantAccessByApp(order);
+    assert.equal(app?.sourceAccess[0]?.all_accounts, false);
+    assert.deepEqual(app?.sourceAccess[0]?.connection_ids ?? [], []);
+  }
 });

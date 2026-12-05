@@ -14,6 +14,7 @@ import { approvalAllowed, approvalRefused } from "@pdpp/display";
 import { dayLabel, historyHref, historyTime, visibleDays } from "../history/day-cut.ts";
 import { readSourceName, serviceKey, sourceName, type HistorySource } from "../history/source-names.ts";
 import type { NamedAppDay } from "../history/history-apps.ts";
+import { newestFirst } from "../lib/newest-read.ts";
 export function appDayHref(row: NamedAppDay, demo?: string, connection?: string): string {
   return historyHref("/activity/day",{}, { app: row.app.hrefId, day: row.day, ...(connection ? {connection_id:connection} : {}), ...(demo ? { demo: demo==="seven-fifty"?"seven-fifty":"history-reads",fixture:demo } : {}) });
 }
@@ -88,7 +89,7 @@ export function activityItems({rows,changes,apps,sources,params={}}: {rows:Named
     ...rows.filter(row => params.only_access !== "true" && row.reads).map(row => ({ day: row.day, at: row.last_at ?? "", key: `read-${row.app.hrefId}`, row })),
     ...rows.filter(row => row.permission_refusals).map(row => ({ day: row.day, at: row.last_refusal_at ?? row.last_at ?? "", key: `refused-${row.app.hrefId}`, refusal: row })),
     ...[...repeats.values()].map(change => ({ day: change.day, at: change.at, key: change.id, change })),
-  ].sort((a,b) => b.at.localeCompare(a.at));
+  ].sort((a,b) => newestFirst(a.at, b.at));
 }
 /** "Gmail and Steam", "Gmail, Steam and 2 more": the data sources an app read, most-read first; null when it read none by name. */
 export function readSourcesPhrase(row: NamedAppDay, sources: HistorySource[]): string | null {

@@ -258,7 +258,7 @@ export interface MountRefManualUploadDraftConnectionContext {
   handleError: (res: unknown, err: unknown) => void;
   importBaseDir: string;
   now?: () => string;
-  onManualUploadValidationTask?: (task: Promise<void>) => void;
+  onManualUploadValidationTask?: (task: Promise<void>, artifactId: string) => void;
   pdppError: PdppErrorFn;
   requireOwnerSession: MiddlewareHandler;
   resolveActiveConnectorManifest?: (connectorId: string) => Promise<ConnectorManifestLike | null>;
@@ -630,7 +630,10 @@ async function writeUploadBodyToPath(
   const hash = createHash("sha256");
   let fileSizeBytes = 0;
   await mkdir(dirname(path), { mode: 0o700, recursive: true });
-  const out = createWriteStream(path, { flags: "wx", mode: 0o600 });
+  // HTTP request chunks are often larger than Node's default 16 KiB stream
+  // queue. A bounded 1 MiB queue amortizes drain handshakes while retaining
+  // the same backpressure and never buffering the whole upload.
+  const out = createWriteStream(path, { flags: "wx", highWaterMark: 1024 * 1024, mode: 0o600 });
   // Attached before any write -- see the doc comment above for why this
   // ordering is load-bearing, not stylistic.
   const settled = finished(out);
@@ -1560,7 +1563,7 @@ function mountPostStagedArtifact(app: AppLike, ctx: MountRefManualUploadDraftCon
         // The observer can report rejection even though the HTTP response is already 202.
         staging = null;
         validationTask.catch(() => undefined);
-        ctx.onManualUploadValidationTask?.(validationTask);
+        ctx.onManualUploadValidationTask?.(validationTask, artifactId);
 
         await emitManualUploadAudit(ctx, req, res, {
           // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
