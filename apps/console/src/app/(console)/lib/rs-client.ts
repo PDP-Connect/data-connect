@@ -503,7 +503,7 @@ export async function getRecord(
     connector_id: connectorId,
     ...(handle
       ? { instance_id: handle }
-      : { connection_id: opts.connectionId, connector_instance_id: opts.connectionId ? undefined : opts.connectorInstanceId }),
+      : { connection_id: connectionId }),
   })) as StreamRecord;
   return {
     ...body,
