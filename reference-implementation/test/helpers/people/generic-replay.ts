@@ -34,6 +34,7 @@ import { getDefaultConnectorObservationStore } from "../../../server/stores/conn
 import { createConsentChallengeStore } from "../../../server/stores/consent-challenge-store.ts";
 import { type ActorResponse, sendActorRequest } from "./actors.ts";
 import { type MarkReport, markPerson } from "./marking.ts";
+import { changedTables, hashPersonRows } from "./row-fingerprint.ts";
 import { collectIds, idsOnlyIn, openPersonalDb, readSchema } from "./personal-data.ts";
 import { sameRefusal, unknownTarget } from "./server-isolation.ts";
 import {
@@ -100,6 +101,8 @@ export interface Observation {
 	readonly unknownStatus?: number;
 	/** True when B's call changed what A's own reads return. */
 	readonly changedA: boolean;
+	/** Personal tables in which B's request added, removed or changed a row of A's (hash of A's rows before and after). */
+	readonly changedRows?: readonly string[];
 	/** The `error` string, or `error.code`, of B's answer. */
 	readonly errorCode?: string;
 	/** A's things that appear in B's answer (any status). */
@@ -789,6 +792,10 @@ export async function driveRoutes(
 		return text.join("\n");
 	}
 
+	const db = openPersonalDb(world.backend);
+	const schema = await readSchema(db);
+	const hashRows = () => hashPersonRows(db, schema, world.people.A.subject);
+
 	const rank = (key: string) =>
 		(/\/owner\/people\/leave/.test(key)
 			? 40
@@ -806,6 +813,7 @@ export async function driveRoutes(
 		const request = build(key, world, targets);
 		const mutating = request.method !== "GET";
 		const before = mutating ? await snapshotA() : "";
+		const rowsBefore = mutating ? await hashRows() : undefined;
 		let guard: ReturnType<typeof setTimeout> | undefined;
 		try {
 			const init = {
@@ -859,6 +867,8 @@ export async function driveRoutes(
 							named.map(unknownTarget),
 						));
 			}
+			// A's rows, hashed right after B's requests and before A reads anything.
+			const rowsAfter = rowsBefore === undefined ? undefined : await hashRows();
 			let ownSaw: string[] = [];
 			let ownStatus: number | undefined;
 			let bodyDiffers: boolean | undefined;
@@ -906,6 +916,9 @@ export async function driveRoutes(
 				anonLeaked,
 				...(anonStatus === undefined ? {} : { anonStatus }),
 				changedA: mutating ? (await snapshotA()) !== before : false,
+				...(rowsBefore === undefined || rowsAfter === undefined
+					? {}
+					: { changedRows: changedTables(rowsBefore, rowsAfter) }),
 				...(bodyDiffers === undefined ? {} : { bodyDiffers }),
 				...(response.text === "" ? { bodyEmpty: true } : {}),
 				...(differsFromUnknown === undefined ? {} : { differsFromUnknown }),
@@ -967,9 +980,12 @@ export function judge(cls: RouteClass, key: string, seen: Observation): Judgemen
 					: `A's own answer holds B's ${seen.ownSawB}`,
 			kind: "leak",
 		};
-	if (seen.leaked.length > 0 || seen.changedA)
+	const changedRows = seen.changedRows ?? [];
+	if (seen.leaked.length > 0 || seen.changedA || changedRows.length > 0)
 		return {
-			detail: seen.changedA
+			detail: changedRows.length > 0
+				? `B's call (${seen.status}) changed A's rows in ${changedRows}`
+				: seen.changedA
 				? `B's call (${seen.status}) changed A's things`
 				: `B's answer (${seen.status}) holds A's ${seen.leaked}`,
 			kind: "leak",
