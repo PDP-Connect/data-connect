@@ -1,21 +1,24 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { formatRelative } from "@pdpp/display";
+import type { ReactNode } from "react";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import { recordTimeValue, writtenRecordDay } from "../explore/record-calendar-day.ts";
-import { exploreRecordRow, exploreRecordSecond } from "../explore/explore-presentation.ts";
+import { exploreRecordRow, exploreRecordSecond, exploreRecordTime } from "../explore/explore-presentation.ts";
 import { Row } from "./row.tsx";
 import { ConnectorMark } from "./connector-mark.tsx";
 /** Same namer as Explore; undeclared generic fields never become a raw-data headline. */
-export function RecordRow({ entry, now, underDayHeading = false, timeLabel, detail, account, hideKind }: {
+export function RecordRow({ entry, now, underDayHeading = false, timeLabel, detail, account, hideKind, hideMark = false }: {
   entry: ExplorerFeedEntry;
   now: number;
   underDayHeading?: boolean;
   timeLabel?: string | null;
   detail?: string | undefined;
-  /** Whose account the record is from: a name, or null when the list says it already (one account). Left out, the source's full name. */
+  /** Whose it is: the source's plain name and, only when the person has two accounts of that source, the account beside it. null when the list already says it. Left out, the source's plain name. */
   account?: string | null | undefined;
+  /** A list of one source's records says whose they are once; its rows carry no icon. Mixed lists keep it. */
+  hideMark?: boolean;
   /** The page already says which kind this is (a kind is chosen), so the second line does not. */
   hideKind?: boolean;
 }) {
@@ -25,13 +28,13 @@ export function RecordRow({ entry, now, underDayHeading = false, timeLabel, deta
     ? formatRelative(new Date(displayAt), now)
     : "Unknown time";
   const time = underDayHeading ? null : writtenRecordDay(displayAt) ? row.time : relativeTime;
-  const second = detail ?? exploreRecordSecond(entry, { account: account === undefined ? entry.connectionDisplayName ?? "Data source" : account ?? undefined, hideKind });
+  const second = detail ?? exploreRecordSecond(entry, { account: account === undefined ? entry.sourceName ?? entry.connectionDisplayName ?? "Data source" : account ?? undefined, hideKind });
   return (
     <Row
       name={<span className="rr-g-record-name">{row.title}</span>}
       second={second === undefined ? undefined : <span className="rr-g-record-second" title={second}>{second}</span>}
       oneLine
-      mark={<ConnectorMark connectorId={entry.connectorId} name={row.source} />}
+      mark={hideMark ? undefined : <ConnectorMark connectorId={entry.connectorId} name={row.source} />}
       href={dashboardRoutes.record(entry.connectionId ?? entry.connectorId, entry.stream, entry.recordId)}
       time={
         <span>
@@ -40,5 +43,38 @@ export function RecordRow({ entry, now, underDayHeading = false, timeLabel, deta
         </span>
       }
     />
+  );
+}
+
+/**
+ * Consecutive records that would all read "<Kind> from <date>", as one row. It opens in place to the
+ * records themselves (`children`), so none of them becomes unreachable.
+ */
+export function RecordRunRow({ at, connectorId, label, now, open, source, hideMark = false, children }: {
+  /** The newest record's time. */
+  at: string;
+  connectorId: string;
+  label: string;
+  now: number;
+  /** The source's plain name. */
+  source: string;
+  hideMark?: boolean;
+  /** Held open while one of its records is the selected one, so keyboard selection never lands on a hidden row. */
+  open?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <details className="rr-g-run" open={open}>
+      <summary className="rr-g-run__summary">
+        <Row
+          name={<span className="rr-g-record-name">{label}</span>}
+          second={<span className="rr-g-record-second">Show them</span>}
+          oneLine
+          mark={hideMark ? undefined : <ConnectorMark connectorId={connectorId} name={source} />}
+          time={<span>{exploreRecordTime(at, now)}</span>}
+        />
+      </summary>
+      {children}
+    </details>
   );
 }

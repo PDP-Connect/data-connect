@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { streamFeedRole, type FeedRole } from "@pdpp/connector-protocol";
+import { type ChildTitleSource, streamBelongsTo, streamFeedRole, streamTitleFromChild, type FeedRole } from "@pdpp/connector-protocol";
 
 import {
   buildRecordPreview,
@@ -14,6 +14,7 @@ import {
   sourceConnectionDisplayName,
   formatConnectionDisplayName,
   humanizeFieldLabel,
+  humanRecordTitle,
   parseFieldRole,
 } from "@pdpp/display";
 import { validateListEnvelope } from "@pdpp/list-envelope";
@@ -204,6 +205,16 @@ function toConnectionFacet(summary: RefConnectorIdentitySummary): ExplorerConnec
 
 function connectorSummaryDisplayName(summary: TimelineSource): string {
   return sourceConnectionDisplayName(summary);
+}
+
+/** The account a connection is for, without the source's name in front: "me@example.com", not "ChatGPT - me@example.com". */
+function connectorAccountLabel(summary: TimelineSource, sourceName: string, connectionDisplayName: string): string | undefined {
+  const own = summary.connection_account_label?.trim();
+  if (own) {
+    return own;
+  }
+  const rest = connectionDisplayName.startsWith(`${sourceName} - `) ? connectionDisplayName.slice(sourceName.length + 3).trim() : connectionDisplayName === sourceName ? "" : connectionDisplayName;
+  return rest || undefined;
 }
 
 function summaryByConnectionId(
@@ -821,8 +832,16 @@ function timelineRecordToEntry(
   const connectionDisplayName = summary
     ? connectorSummaryDisplayName(summary)
     : formatConnectionDisplayName(null, null, rec.connector_id);
+  const connectionKnown = filteredSummaries.some(
+    (s) => s.connection_id === rec.connector_instance_id || s.connector_instance_id === rec.connector_instance_id
+  );
+  const sourceName = summary ? formatConnectionDisplayName(null, summary.connector_display_name, rec.connector_id) : undefined;
   return {
+    accountLabel: summary && sourceName ? connectorAccountLabel(summary, sourceName, connectionDisplayName) : undefined,
     blobAffordance: buildBlobAffordance(data, fieldCapabilities) ?? undefined,
+    sourceName,
+    connectionKnown,
+    presentFields: Object.entries(data).filter(([, value]) => hasValue(value)).map(([name]) => name),
     connectionDisplayName,
     connectionId,
     connectorId: rec.connector_id,
@@ -2319,6 +2338,15 @@ async function dispatchFeed(args: {
 }
 
 interface ManifestMetadata {
+  /** The fields of a stream whose value names a parent record (from relationships; see `streamBelongsTo`). */
+  parentKeys: Map<string, readonly string[]>;
+  /**
+   * The fields whose value is the record's own content: a declared title, secondary text or amount, a blob
+   * field, or a declared attachment list. Empty when the stream declares none, which means "cannot tell".
+   */
+  contentFields: Map<string, readonly string[]>;
+  /** Where a record of the stream with an empty title may borrow its name (see `streamTitleFromChild`). */
+  childTitles: Map<string, ChildTitleSource>;
   feedRoles: Map<string, FeedRole>;
   recordLabels: Map<string, string>;
   /**
@@ -2362,7 +2390,7 @@ interface ManifestStream {
   display?: { label?: string; feed_role?: FeedRole };
   parent_streams?: string[];
   query?: { expand?: Array<{ name: string }> };
-  relationships?: Array<{ name: string; stream?: string }>;
+  relationships?: Array<{ cardinality?: unknown; foreign_key?: unknown; name: string; stream?: string }>;
   fields?: unknown;
   name: string;
   schema?: { properties?: Record<string, unknown>; fields?: unknown };
@@ -2584,6 +2612,9 @@ export function manifestConnectorKey(manifest: { connector_id: string; connector
 
 async function buildManifestMetadata(dataSource: Pick<DashboardDataSource, "listConnectorManifests">): Promise<ManifestMetadata> {
   const maps = {
+    parentKeys: new Map<string, readonly string[]>(),
+    contentFields: new Map<string, readonly string[]>(),
+    childTitles: new Map<string, ChildTitleSource>(),
     feedRoles: new Map<string, FeedRole>(),
     recordLabels: new Map<string, string>(),
     declaredFieldRoles: new Map<string, DeclaredFieldRoles>(),
@@ -2601,23 +2632,139 @@ async function buildManifestMetadata(dataSource: Pick<DashboardDataSource, "list
     }
     for (const stream of (manifest.streams ?? []) as ManifestStream[]) {
       indexManifestStream(connectorKey, stream, maps);
-      maps.feedRoles.set(searchTimestampMetadataKey(connectorKey, stream.name), streamFeedRole(stream, manifest.streams as ManifestStream[]));
+      const streams = manifest.streams as ManifestStream[];
+      const key = searchTimestampMetadataKey(connectorKey, stream.name);
+      maps.feedRoles.set(key, streamFeedRole(stream, streams));
+      maps.parentKeys.set(key, streamBelongsTo(stream, streams).map((parent) => parent.foreignKey));
+      maps.contentFields.set(key, streamContentFields(stream));
+      const childTitle = streamTitleFromChild(stream, streams);
+      if (childTitle) {
+        maps.childTitles.set(key, childTitle);
+      }
     }
   }
   return maps;
+}
+
+/** A value a person could read or open: text, a number, a true flag, a list or object with something in it. */
+function hasValue(value: unknown): boolean {
+  if (typeof value === "string") return value.trim().length > 0;
+  if (typeof value === "number") return Number.isFinite(value);
+  if (typeof value === "boolean") return value;
+  if (Array.isArray(value)) return value.length > 0;
+  return value !== null && typeof value === "object" && Object.keys(value).length > 0;
+}
+
+/**
+ * The fields of a stream that make up what the record itself says: declared title, secondary text and
+ * amount, any blob (a declared blob type or blob projection), and a list or flag named for one of the
+ * stream's own relationships (`attachments`, `attachment_ids`, `has_attachments`). Checked against the
+ * record's raw values, not against how a title would be worded.
+ */
+function streamContentFields(stream: ManifestStream): string[] {
+  const fields: string[] = [];
+  const related = (stream.relationships ?? []).map((relation) => relation.name.toLowerCase());
+  for (const [name, schema] of Object.entries(stream.schema?.properties ?? {})) {
+    const declared = (schema ?? {}) as Record<string, unknown>;
+    const role = declared.x_pdpp_role;
+    const lower = name.toLowerCase();
+    const singular = (relation: string) => relation.replace(/s$/u, "");
+    if (
+      role === "primary-title" || role === "secondary" || role === "amount" ||
+      String(declared.x_pdpp_type).toLowerCase() === "blob" ||
+      Object.keys(declared).some((key) => key.startsWith("x_pdpp_blob")) ||
+      related.some((relation) => lower === relation || lower === `${singular(relation)}_ids` || lower === `has_${relation}`)
+    ) {
+      fields.push(name);
+    }
+  }
+  return fields;
+}
+
+/** The manifest's facts about a stream and this record's own values, attached to each feed entry. */
+function withManifestFacts(entry: ExplorerFeedEntry, meta: ManifestMetadata): ExplorerFeedEntry {
+  const key = searchTimestampMetadataKey(entry.connectorId, entry.stream);
+  const { presentFields, ...rest } = entry;
+  const present = new Set(presentFields ?? []);
+  const content = meta.contentFields.get(key) ?? [];
+  return {
+    ...rest,
+    // Contained only when this record's own parent key has a value: an optional parent left empty contains nothing.
+    belongsToParent: (meta.parentKeys.get(key) ?? []).some((field) => present.has(field)),
+    // Undefined when the stream declares nothing to judge by, so the record is never hidden on a guess.
+    hasOwnContent: content.length === 0 || presentFields === undefined ? undefined : content.some((field) => present.has(field)),
+    feedRole: meta.feedRoles.get(key),
+    recordLabel: meta.recordLabels.get(key),
+  };
+}
+
+/** Records of a page that may be named from a child at most this many at once; the rest keep the date. */
+const CHILD_NAME_LOOKUPS_PER_PAGE = 12;
+
+/** The text a person reads as a name: not blank, and not a placeholder such as "(no subject)". */
+function titleText(value: unknown): string | undefined {
+  return typeof value === "string" ? humanRecordTitle(value) : undefined;
+}
+
+/**
+ * Name an untitled record from the first record of the child stream its manifest declares
+ * (`streamTitleFromChild`). The lookup asks the source once per record, only for records whose
+ * own title is empty and whose connection is known exactly (a record whose connection is missing or only
+ * matched by source type could read another account's parent), and a failed or empty answer leaves
+ * the record as it was.
+ */
+async function nameEntriesFromFirstChild(
+  entries: ExplorerFeedEntry[],
+  meta: ManifestMetadata,
+  dataSource: Partial<Pick<DashboardDataSource, "queryRecords">>
+): Promise<ExplorerFeedEntry[]> {
+  const queryRecords = dataSource.queryRecords;
+  if (!queryRecords) {
+    return entries;
+  }
+  const wanted = entries
+    .map((entry, index) => ({ entry, index, source: meta.childTitles.get(searchTimestampMetadataKey(entry.connectorId, entry.stream)) }))
+    .filter((item): item is { entry: ExplorerFeedEntry; index: number; source: ChildTitleSource } =>
+      item.source !== undefined && item.entry.connectionKnown === true && !titleText(item.entry.preview?.title) && !item.entry.snippet)
+    .slice(0, CHILD_NAME_LOOKUPS_PER_PAGE);
+  if (wanted.length === 0) {
+    return entries;
+  }
+  const named = await Promise.all(wanted.map(async ({ entry, source }) => {
+    try {
+      const page = await queryRecords(entry.connectorId, source.stream, {
+        connectionId: entry.connectionId,
+        count: "none",
+        filter: { [source.foreignKey]: entry.recordId },
+        limit: 1,
+        // The child's own declared order, earliest first; a child declaring none keeps the source's default order.
+        ...(source.orderField ? { sort: source.orderField } : { order: "asc" as const }),
+      });
+      return titleText(page.data[0]?.data[source.titleField]);
+    } catch {
+      return undefined;
+    }
+  }));
+  const result = [...entries];
+  wanted.forEach(({ entry, index }, position) => {
+    const title = named[position];
+    if (title) {
+      result[index] = { ...entry, preview: { ...(entry.preview ?? { kind: "titled" }), title } as ExplorerFeedEntry["preview"] };
+    }
+  });
+  return result;
 }
 
 /** Present a bounded timeline on other owner surfaces with Explore's exact metadata and identity rules. */
 export async function presentTimelineRecords(
   records: ExploreTimelinePage["data"],
   sources: readonly TimelineSource[],
-  dataSource: Pick<DashboardDataSource, "listConnectorManifests">,
+  dataSource: Pick<DashboardDataSource, "listConnectorManifests"> & Partial<Pick<DashboardDataSource, "queryRecords">>,
 ): Promise<ExplorerFeedEntry[]> {
   const meta = await buildManifestMetadata(dataSource);
-  return records.map(record => timelineRecordToEntry(record, sources, meta.declaredFieldTypes,
-    meta.declaredFieldRoles, meta.manifestFieldNames, meta.timestampMetadata)).map(entry => ({...entry,
-      feedRole: meta.feedRoles.get(searchTimestampMetadataKey(entry.connectorId, entry.stream)),
-      recordLabel: meta.recordLabels.get(searchTimestampMetadataKey(entry.connectorId, entry.stream))}));
+  const entries = records.map(record => timelineRecordToEntry(record, sources, meta.declaredFieldTypes,
+    meta.declaredFieldRoles, meta.manifestFieldNames, meta.timestampMetadata)).map(entry => withManifestFacts(entry, meta));
+  return nameEntriesFromFirstChild(entries, meta, dataSource);
 }
 
 function resolvePeekConnection(
@@ -3278,9 +3425,7 @@ export async function assembleExplorerData(
     descriptor: feedResult.descriptor,
     excludeConnectionIds,
     excludeStreams,
-    feed: feedResult.entries.map(entry => ({...entry,
-      feedRole: manifestMetadata.feedRoles.get(searchTimestampMetadataKey(entry.connectorId, entry.stream)),
-      recordLabel: manifestMetadata.recordLabels.get(searchTimestampMetadataKey(entry.connectorId, entry.stream))})),
+    feed: await nameEntriesFromFirstChild(feedResult.entries.map(entry => withManifestFacts(entry, manifestMetadata)), manifestMetadata, dataSource),
     fromSearch: feedResult.fromSearch,
     hybridUsed: feedResult.hybridUsed,
     lens,

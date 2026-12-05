@@ -7,7 +7,9 @@ import { streamFeedRole, type FeedStream } from "@pdpp/connector-protocol";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { readServerData } from "../../lib/server-read.ts";
 import { StateMark } from "../../components/state-mark.tsx";
-import { RecordRow } from "../../components/record-row.tsx";
+import { RecordRow, RecordRunRow } from "../../components/record-row.tsx";
+import { groupDateFallbackRuns, isMixedFeedRow } from "../../explore/explore-presentation.ts";
+import { recordTimeValue } from "../../explore/record-calendar-day.ts";
 import { readPersonOffset } from "../../history/server-day.ts";
 import { buttonClass } from "../../components/button.tsx";
 import { emptyKindsLine, kindPlacement, sourceKindLine } from "../../lib/source-kind-line.ts";
@@ -194,6 +196,9 @@ function manualUploadHrefForConnection(
   const params = new URLSearchParams({ connection_id: connectionId });
   return `/connect/manual-upload/${encodeURIComponent(connectorKey)}?${params.toString()}`;
 }
+
+const NEWEST_RECORDS_SAMPLE = 12;
+const NEWEST_RECORDS_SHOWN = 3;
 
 export interface ConnectorPageModel {
   newestRecords?: ExplorerFeedEntry[];
@@ -507,7 +512,7 @@ export default async function ConnectorPage({
         import("../../lib/data-source.ts"),
       ]);
       const records = await assembleExplorerData({ connection: model.connectionId }, liveDashboardDataSource, model.providerOrigin ?? "");
-      model.newestRecords = records.feed.slice(0, 3);
+      model.newestRecords = records.feed.filter(entry => isMixedFeedRow(entry)).slice(0, NEWEST_RECORDS_SAMPLE);
     } catch (error) {
       unstable_rethrow(error);
       model.newestRecordsFailed = true;
@@ -945,7 +950,7 @@ export function ConnectorPageView({
           {!restoring ? <SyncNowButton connectionId={connectorInstanceId ?? connectionId} connectorId={connectorId} displayName={displayName} installPromptShown={installPromptShown} idleLabel="Read the files again" initialRunning={running} runningLabel="Reading the files" title="Reads the files already uploaded for this data source again." variant="outline" /> : null}
         </div> : null}
       </SourceRecords> : null}
-      {!neverConnected && (model.newestRecordsFailed || model.newestRecords !== undefined) ? <RowGroup label="Newest records">{model.newestRecordsFailed ? <p role="alert"><StateMark tone="attention">Could not load the newest records. Reload this page to try again.</StateMark></p> : model.newestRecords?.length ? model.newestRecords.map(entry => <RecordRow key={`${entry.stream}/${entry.recordId}`} entry={entry} now={renderedAt.getTime()} />) : <p>No records yet.</p>}</RowGroup> : null}
+      {!neverConnected && (model.newestRecordsFailed || model.newestRecords !== undefined) ? <RowGroup label="Newest records">{model.newestRecordsFailed ? <p role="alert"><StateMark tone="attention">Could not load the newest records. Reload this page to try again.</StateMark></p> : model.newestRecords?.length ? groupDateFallbackRuns(model.newestRecords).slice(0, NEWEST_RECORDS_SHOWN).map(item => "run" in item ? <RecordRunRow key={item.run[0]?.recordId} at={recordTimeValue(item.run[0] as ExplorerFeedEntry)} connectorId={item.run[0]?.connectorId ?? ""} label={item.label} now={renderedAt.getTime()} source={item.run[0]?.sourceName ?? "Data source"} hideMark>{item.run.map(member => <RecordRow key={member.recordId} entry={member} now={renderedAt.getTime()} hideMark />)}</RecordRunRow> : <RecordRow key={`${item.entry.stream}/${item.entry.recordId}`} entry={item.entry} now={renderedAt.getTime()} hideMark />) : <p>No records yet.</p>}</RowGroup> : null}
       {!neverConnected ? apps : null}
 
       {!archived && !neverConnected ? <RecentRunsSection recentRuns={recentRuns.filter(isRunningSync)} /> : null}
