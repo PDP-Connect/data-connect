@@ -166,7 +166,7 @@ test("the list never carries one warning over every app: only rows with nothing 
     : { ...app, verified: true, verifiedHost: "chatgpt.com" });
   const view = render(React.createElement(AppsGroups, { now: Date.now(), apps: mixed }));
   const text = view.container.textContent ?? "";
-  assert.equal(text.match(/couldn.t confirm who runs this app/g)?.length, 6);
+  assert.equal(text.match(/not confirmed/g)?.length, 6);
   assert.doesNotMatch(text, /couldn.t confirm who runs these apps/);
   assert.equal(text.match(/Connected through chatgpt\.com/g)?.length, 2);
   assert.doesNotMatch(text, /not verified/i);
