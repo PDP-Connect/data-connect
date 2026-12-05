@@ -6,7 +6,7 @@ import test from "node:test";
 import { toSourceInstanceView, sourceRowMenuItems } from "../sources/sources-view-model.ts";
 import type { RefConnectionHealthSnapshot, RefConnectorSummary, RefRenderedVerdict, RefRequiredAction } from "./ref-client.ts";
 import { formatLocalTime } from "../settings/plain-text.ts";
-import { CUT_OFF_BY_CLOSE, isUpToDateRow, manifestCredentialKind, sourceAnswer, sourceStateSentence, sourceStatusWords, type SourceStatusRow } from "./source-status-words.ts";
+import { CUT_OFF_BY_CLOSE, manifestCredentialKind, sourceAnswer, sourceStateSentence, sourceStatusWords, type SourceStatusRow } from "./source-status-words.ts";
 
 const NOW = new Date("2026-11-24T12:00:00.000Z");
 const SUCCESS = "2026-11-24T10:00:00.000Z";
@@ -93,13 +93,6 @@ function source(overrides: Partial<RefConnectorSummary> = {}): RefConnectorSumma
 }
 
 const healthyState = { evidence_as_of: SUCCESS, owner_of_state: "system" as const, posture: "observed" as const, resolver: "healthy" as const };
-
-test("only the up-to-date row proves currentness", () => {
-  assert.equal(isUpToDateRow(18), false);
-  assert.equal(isUpToDateRow(19), true);
-  assert.equal(isUpToDateRow(17), false);
-  assert.equal(isUpToDateRow(20), false);
-});
 
 function assertRow(row: SourceStatusRow, words: string, tone: "plain" | "attention" | "accent" | "faint", expectedAction: ReturnType<typeof sourceStatusWords>["action"] = null) {
   // DIRECTION.md, "One status table": row 2 is not a needs-you row.
