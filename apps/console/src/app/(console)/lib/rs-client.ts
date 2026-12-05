@@ -13,6 +13,7 @@ import { findManifestForConnectorId } from "../sources/lib/relationships.ts";
 import type { OwnerConnectorTemplateLike } from "./connection-catalog.ts";
 import { resolvePackagedConnectorAssetDir } from "./connector-manifests-dir.ts";
 import { isActiveConnectorRunSummaryStatus } from "./connector-run-summary-status.ts";
+import { type RecordRangeFilter, recordFilterParams } from "./record-filter-params.ts";
 import {
   getOwnerToken,
   getRsInternalUrl,
@@ -215,7 +216,7 @@ const FRACTIONAL_SECONDS_RE = /\.\d+Z$/;
 async function authedFetch(
   path: string,
   params?: Record<string, string | string[] | number | undefined | null>,
-  options: { redirect?: RequestRedirect } = {}
+  options: { redirect?: RequestRedirect; signal?: AbortSignal } = {}
 ) {
   // DAL gate. Memoized via React.cache, so fanned-out sibling fetches verify
   // exactly once per render — see ./verify-session.ts.
@@ -237,8 +238,13 @@ async function authedFetch(
       cache: "no-store",
       headers: { Authorization: `Bearer ${token}` },
       ...(options.redirect ? { redirect: options.redirect } : {}),
+      ...(options.signal ? { signal: options.signal } : {}),
     });
   } catch (err) {
+    if (options.signal?.aborted) {
+      // The caller stopped the request; this is not a failure of the server.
+      throw err;
+    }
     // ReferenceServerUnreachableError already threads `err` through to
     // Error's native `cause` (see its constructor in owner-token.ts); Biome's
     // syntactic check doesn't look inside a custom class to see that.
@@ -255,6 +261,8 @@ async function authedFetch(
 interface ConnectionReadOptions {
   connectionId?: string | null;
   connectorInstanceId?: string | null;
+  /** Ends the request when aborted. */
+  signal?: AbortSignal;
 }
 
 export async function listStreams(connectorId: string, opts: ConnectionReadOptions = {}): Promise<StreamSummary[]> {
@@ -277,7 +285,7 @@ export async function getStreamMetadata(
     connection_id: opts.connectionId,
     connector_id: connectorId,
     connector_instance_id: opts.connectionId ? undefined : opts.connectorInstanceId,
-  })) as StreamMetadata;
+  }, opts.signal ? { signal: opts.signal } : {})) as StreamMetadata;
 }
 
 export async function queryRecords(
@@ -296,27 +304,17 @@ export async function queryRecords(
      */
     filter?: Record<string, string>;
     /** Range filters on declared range fields, encoded as `filter[field][op]=value`. */
-    range?: Record<string, { gt?: string; gte?: string; lt?: string; lte?: string }>;
+    range?: RecordRangeFilter;
     limit?: number;
     order?: "asc" | "desc";
+    /** Ends the request when aborted. */
+    signal?: AbortSignal;
     /** Sort by this field (the stream's declared cursor field), ascending; sent as `sort=<field>`. */
     sort?: string;
     window?: "exact" | "none";
   } = {}
 ): Promise<RecordsPage> {
-  const filterParams: Record<string, string> = {};
-  for (const [field, ops] of Object.entries(opts.range ?? {})) {
-    for (const [op, value] of Object.entries(ops)) {
-      if (value !== undefined) {
-        filterParams[`filter[${field}][${op}]`] = value;
-      }
-    }
-  }
-  if (opts.filter) {
-    for (const [field, value] of Object.entries(opts.filter)) {
-      filterParams[`filter[${field}]`] = value;
-    }
-  }
+  const filterParams = recordFilterParams(opts);
   const body = (await authedFetch(`/v1/streams/${encodeURIComponent(stream)}/records`, {
     connection_id: opts.connectionId,
     connector_id: connectorId,
@@ -328,7 +326,7 @@ export async function queryRecords(
     sort: opts.sort,
     window: opts.window,
     ...filterParams,
-  })) as RecordsPage;
+  }, opts.signal ? { signal: opts.signal } : {})) as RecordsPage;
   const data = Array.isArray(body.data) ? body.data : [];
   // Single-record envelopes still wear the legacy `{ object: 'record', id, stream, data, emitted_at }`
   // shape today (canonical task 3.4 is intentionally deferred). The list path

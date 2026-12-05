@@ -43,7 +43,9 @@ import type {
   UpcomingFetchResult,
   UpcomingPartitionPosition,
 } from "../operations/rs-explore-timeline/index.ts";
+import { memoisedBucketStartIsoInZone } from "../operations/rs-explore-record-buckets/zone.ts";
 import { mapWithConcurrency } from "./concurrency.ts";
+import { getDb } from "./db.ts";
 import {
   type PersonScope,
   postgresPersonConnectionFilter,
@@ -1207,18 +1209,32 @@ function parseBucketRow(row: {
   };
 }
 
-function sqliteBucketStartExpression(granularityExpr: string, semanticExpr: string): string {
-  return `CASE ${granularityExpr}
-    WHEN 'hour' THEN strftime('%Y-%m-%dT%H:00:00.000Z', ${semanticExpr})
-    WHEN 'day' THEN strftime('%Y-%m-%dT00:00:00.000Z', ${semanticExpr})
-    WHEN 'week' THEN strftime('%Y-%m-%dT00:00:00.000Z', date(${semanticExpr}, '-' || ((CAST(strftime('%w', ${semanticExpr}) AS INTEGER) + 6) % 7) || ' days'))
-    WHEN 'month' THEN strftime('%Y-%m-01T00:00:00.000Z', ${semanticExpr})
-    WHEN 'quarter' THEN printf('%04d-%02d-01T00:00:00.000Z',
-      CAST(strftime('%Y', ${semanticExpr}) AS INTEGER),
-      CAST(((CAST(strftime('%m', ${semanticExpr}) AS INTEGER) - 1) / 3) AS INTEGER) * 3 + 1
+/**
+ * SQLite has no time-zone database, so the calendar boundary of a bucket comes from
+ * `bucketStartIsoInZone` (the function the operation's dense fill also uses, remembered per minute) through a
+ * function registered on the connection. The zone is bound as `?`.
+ */
+const ZONE_BUCKET_FUNCTION = "pdpp_zone_bucket";
+const connectionsWithZoneBucket = new WeakSet<object>();
+
+function ensureZoneBucketFunction(): void {
+  const db = getDb();
+  if (connectionsWithZoneBucket.has(db)) {
+    return;
+  }
+  const bucketStartIso = memoisedBucketStartIsoInZone();
+  db.function(ZONE_BUCKET_FUNCTION, { deterministic: true }, (value: unknown, granularity: unknown, timeZone: unknown) =>
+    bucketStartIso(
+      typeof value === "string" ? value : null,
+      granularity as ExploreRecordBucketGranularity,
+      String(timeZone)
     )
-    ELSE strftime('%Y-01-01T00:00:00.000Z', ${semanticExpr})
-  END`;
+  );
+  connectionsWithZoneBucket.add(db);
+}
+
+function sqliteBucketStartExpression(granularityExpr: string, semanticExpr: string): string {
+  return `${ZONE_BUCKET_FUNCTION}(${semanticExpr}, ${granularityExpr}, ?)`;
 }
 
 function sqliteGranularityExpression(input: ExploreRecordBucketQueryInput): string {
@@ -1264,7 +1280,10 @@ function sqliteFetchExploreBucketRows(
   }
   appendSqliteScope(whereParts, binds, person, input);
 
+  ensureZoneBucketFunction();
   const bucketExpr = sqliteBucketStartExpression("resolved.granularity", "scoped.semantic_time");
+  // The zone's `?` sits in the `bucketed` CTE, after every bind above it.
+  binds.push(input.timeZone);
   const sql = `
     WITH ${hiddenPairs} scoped AS (
       SELECT ${semExpr} AS semantic_time
@@ -1310,14 +1329,20 @@ function sqliteFetchExploreBucketRows(
   );
 }
 
-function postgresBucketStartExpression(granularityExpr: string, semanticExpr: string): string {
+function postgresBucketStartExpression(granularityExpr: string, semanticExpr: string, timeZoneExpr: string): string {
+  const unit = (name: string) =>
+    `date_trunc('${name}', ${semanticExpr} AT TIME ZONE ${timeZoneExpr}) AT TIME ZONE ${timeZoneExpr}`;
+  // An hour is cut on the instant, not on the wall clock: the wall hour that repeats when the clocks go back is
+  // two buckets. The minutes and seconds past the local hour are taken off the instant itself.
+  const local = `(${semanticExpr} AT TIME ZONE ${timeZoneExpr})`;
+  const hourStart = `(${semanticExpr}) - (${local} - date_trunc('hour', ${local}))`;
   return `CASE ${granularityExpr}
-    WHEN 'hour' THEN date_trunc('hour', ${semanticExpr} AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
-    WHEN 'day' THEN date_trunc('day', ${semanticExpr} AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
-    WHEN 'week' THEN date_trunc('week', ${semanticExpr} AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
-    WHEN 'month' THEN date_trunc('month', ${semanticExpr} AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
-    WHEN 'quarter' THEN date_trunc('quarter', ${semanticExpr} AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
-    ELSE date_trunc('year', ${semanticExpr} AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
+    WHEN 'hour' THEN ${hourStart}
+    WHEN 'day' THEN ${unit("day")}
+    WHEN 'week' THEN ${unit("week")}
+    WHEN 'month' THEN ${unit("month")}
+    WHEN 'quarter' THEN ${unit("quarter")}
+    ELSE ${unit("year")}
   END`;
 }
 
@@ -1374,7 +1399,8 @@ async function postgresFetchExploreBucketRows(
   }
   appendPostgresScope(whereParts, params, person, input);
   const granularityExpr = postgresGranularityExpression(input, params);
-  const bucketExpr = postgresBucketStartExpression("resolved.granularity", "scoped.semantic_ts");
+  params.push(input.timeZone);
+  const bucketExpr = postgresBucketStartExpression("resolved.granularity", "scoped.semantic_ts", `$${params.length}::text`);
   const sql = `
     WITH ${hiddenPairs} scoped AS (
       SELECT ${semText} AS semantic_time, ${semTs} AS semantic_ts

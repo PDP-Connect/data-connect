@@ -15,7 +15,7 @@ mock.module("server-only", { namedExports: {} });
 mock.module(new URL("../../../../components/recordroom-shell-with-palette.tsx", import.meta.url).href, {
   namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) },
 });
-mock.module(new URL("../../../../history/server-day.ts", import.meta.url).href, { namedExports: { readPersonOffset: async () => 0 } });
+mock.module(new URL("../../../../history/server-day.ts", import.meta.url).href, { namedExports: { readPersonOffset: async () => 0, readPersonZone: async () => 0 } });
 
 // The pinned ChatGPT manifest with the declarations the connector repo still has to add.
 const manifest = { streams: chatgptStreams() };

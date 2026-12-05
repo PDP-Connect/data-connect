@@ -221,6 +221,7 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/retained-size-read-model.test.ts",
   "test/rs-explore-list-partitions-loose-scan.test.ts",
   "test/rs-explore-record-buckets.test.ts",
+  "test/rs-explore-record-buckets-zone.test.ts",
   "test/rs-explore-snapshot-at-capture-time.test.ts",
   "test/rs-explore-timeline-b1-b2-b3-regression.test.ts",
   "test/rs-explore-timeline-conformance.test.ts",

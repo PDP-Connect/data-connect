@@ -97,7 +97,7 @@ function moreFromName(sources: HistorySource[], entry: ExplorerFeedEntry, twice:
 
 function homeRecordTimeLabel(value: string, offset: number | null, timeZone: string | undefined, now: number): string | null {
   if (offset !== null) return recordClockLabel(value, { offset, timeZone });
-  if (writtenRecordDay(value)) return exploreRecordCalendarDate(value);
+  if (writtenRecordDay(value)) return exploreRecordCalendarDate(value, 0); // a written day has no instant to move
   return Number.isFinite(Date.parse(value)) ? formatRelative(new Date(value), now) : null;
 }
 
@@ -129,11 +129,11 @@ export function NewRecords({ entries, failed, hiddenKinds = [], now, sources = [
           <p className="rr-g-record-day">{dayLabel(day, offset, now)}</p>
         )}
         {run ? (
-          <RecordRunRow at={recordTimeValue(entry)} connectorId={entry.connectorId} label={run.label} now={now} source={entry.sourceName ?? entry.connectionDisplayName ?? "Data source"}>
-            {run.run.map(member => <RecordRow key={member.recordId} entry={member} now={now} timeLabel={homeRecordTimeLabel(recordTimeValue(member), offset, timeZone, now)} detail={member.preview?.author} account={accountFor(member)} />)}
+          <RecordRunRow at={recordTimeValue(entry)} connectorId={entry.connectorId} label={run.label} now={now} zone={timeZone ?? offset ?? 0} source={entry.sourceName ?? entry.connectionDisplayName ?? "Data source"}>
+            {run.run.map(member => <RecordRow key={member.recordId} entry={member} now={now} zone={timeZone ?? offset ?? 0} timeLabel={homeRecordTimeLabel(recordTimeValue(member), offset, timeZone, now)} detail={member.preview?.author} account={accountFor(member)} />)}
           </RecordRunRow>
         ) : (
-          <RecordRow entry={entry} now={now} timeLabel={homeRecordTimeLabel(recordTimeValue(entry), offset, timeZone, now)} detail={entry.preview?.author} account={accountFor(entry)} />
+          <RecordRow entry={entry} now={now} zone={timeZone ?? offset ?? 0} timeLabel={homeRecordTimeLabel(recordTimeValue(entry), offset, timeZone, now)} detail={entry.preview?.author} account={accountFor(entry)} />
         )}
         {more ? (
           <a className="rr-g-row__more hover:underline" href={entry.connectionId ? `/explore?connection=${encodeURIComponent(entry.connectionId)}` : "/explore"}>

@@ -153,6 +153,7 @@ test("a long record name fits beside its time and actually paints an ellipsis", 
 		const html = renderToStaticMarkup(
 			React.createElement(RecordRow, {
 				now: 0,
+				zone: 0,
 				entry: {
 					connectorId: "gmail",
 					connectionDisplayName: "Gmail",

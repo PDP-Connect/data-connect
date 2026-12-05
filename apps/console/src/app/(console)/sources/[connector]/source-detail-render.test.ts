@@ -86,6 +86,7 @@ function SourceStatusText({ status }: { status: { words: string } }) {
 }
 
 mock.module("server-only", { namedExports: {} });
+mock.module("next/headers", { namedExports: { cookies: async () => ({ get: () => undefined }) } });
 mock.module("next/navigation", {
   namedExports: {
     ...navigation,

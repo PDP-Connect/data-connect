@@ -1,6 +1,8 @@
 import { listKindForDisplayName } from "../sources-view-model.ts";
 import { BROWSER_SESSION_CONNECTION_PARAM } from "../../connect/browser-session/browser-session-query.ts";
 import { navTrail } from "../../components/navigation-trail.ts";
+import type { PersonZone } from "../../history/day-cut.ts";
+import { recordDateLabel, sourceDateLabel } from "./source-dates.ts";
 import { PendingButton } from "../../components/pending-button.tsx";
 import { streamFeedRole, type FeedStream } from "@pdpp/connector-protocol";
 
@@ -10,7 +12,7 @@ import { StateMark } from "../../components/state-mark.tsx";
 import { RecordRow, RecordRunRow } from "../../components/record-row.tsx";
 import { groupDateFallbackRuns, isMixedFeedRow } from "../../explore/explore-presentation.ts";
 import { recordTimeValue } from "../../explore/record-calendar-day.ts";
-import { readPersonOffset } from "../../history/server-day.ts";
+import { readPersonOffset, readPersonZone } from "../../history/server-day.ts";
 import { buttonClass } from "../../components/button.tsx";
 import { emptyKindsLine, kindPlacement, sourceKindLine } from "../../lib/source-kind-line.ts";
 import { sourceRecordCount } from "../../lib/source-record-count.ts";
@@ -536,6 +538,7 @@ export default async function ConnectorPage({
       otherAccounts={otherAccounts}
       now={now}
       offset={practiceModel ? 0 : await readPersonOffset()}
+      zone={practiceModel ? 0 : await readPersonZone()}
       updateDemo={updateDemo}
       updates={updates}
       practiceState={practiceModel ? sp.demo : undefined}
@@ -778,6 +781,7 @@ export function ConnectorPageView({
   updates,
   practiceState,
   offset=0,
+  zone=0,
 }: {
   addAnotherAccountAction?: ReactNode;
   model: ConnectorPageModel;
@@ -793,6 +797,8 @@ export function ConnectorPageView({
   updates?: Promise<SourceUpdateModel | null | "unavailable">;
   practiceState?: string;
   offset?:number;
+  /** The person's own zone (named when the browser reported one); dates on this page are on that day. */
+  zone?: PersonZone;
 }) {
   const {
     activeRunId: scheduleActiveRunId,
@@ -944,13 +950,13 @@ export function ConnectorPageView({
       <Suspense fallback={null}>
         <SourceUpdateSlot demoModel={updateDemo} displayName={serviceName} mayFix={updateMayFixLastSync(answerSource)} updates={updates} version={null} />
       </Suspense>
-      {!neverConnected ? <SourceRecords action={browseRecords} model={model}>
+      {!neverConnected ? <SourceRecords action={browseRecords} model={model} zone={zone}>
         {manualUploadHref ? <div className="rr-g-buttons">
           <Link className={buttonClass({ tone: "outlined" })} href={manualUploadHref}>{source.acquisition_coverage?.latest_batch || source.last_successful_run ? "Add another export" : "Add an export"}</Link>
           {!restoring ? <SyncNowButton connectionId={connectorInstanceId ?? connectionId} connectorId={connectorId} displayName={displayName} installPromptShown={installPromptShown} idleLabel="Read the files again" initialRunning={running} runningLabel="Reading the files" title="Reads the files already uploaded for this data source again." variant="outline" /> : null}
         </div> : null}
       </SourceRecords> : null}
-      {!neverConnected && (model.newestRecordsFailed || model.newestRecords !== undefined) ? <RowGroup label="Newest records">{model.newestRecordsFailed ? <p role="alert"><StateMark tone="attention">Could not load the newest records. Reload this page to try again.</StateMark></p> : model.newestRecords?.length ? groupDateFallbackRuns(model.newestRecords).slice(0, NEWEST_RECORDS_SHOWN).map(item => "run" in item ? <RecordRunRow key={item.run[0]?.recordId} at={recordTimeValue(item.run[0] as ExplorerFeedEntry)} connectorId={item.run[0]?.connectorId ?? ""} label={item.label} now={renderedAt.getTime()} source={item.run[0]?.sourceName ?? "Data source"} hideMark>{item.run.map(member => <RecordRow key={member.recordId} entry={member} now={renderedAt.getTime()} hideMark />)}</RecordRunRow> : <RecordRow key={`${item.entry.stream}/${item.entry.recordId}`} entry={item.entry} now={renderedAt.getTime()} hideMark />) : <p>No records yet.</p>}</RowGroup> : null}
+      {!neverConnected && (model.newestRecordsFailed || model.newestRecords !== undefined) ? <RowGroup label="Newest records">{model.newestRecordsFailed ? <p role="alert"><StateMark tone="attention">Could not load the newest records. Reload this page to try again.</StateMark></p> : model.newestRecords?.length ? groupDateFallbackRuns(model.newestRecords).slice(0, NEWEST_RECORDS_SHOWN).map(item => "run" in item ? <RecordRunRow key={item.run[0]?.recordId} at={recordTimeValue(item.run[0] as ExplorerFeedEntry)} connectorId={item.run[0]?.connectorId ?? ""} label={item.label} now={renderedAt.getTime()} source={item.run[0]?.sourceName ?? "Data source"} zone={zone} hideMark>{item.run.map(member => <RecordRow key={member.recordId} entry={member} now={renderedAt.getTime()} zone={zone} hideMark />)}</RecordRunRow> : <RecordRow key={`${item.entry.stream}/${item.entry.recordId}`} entry={item.entry} now={renderedAt.getTime()} zone={zone} hideMark />) : <p>No records yet.</p>}</RowGroup> : null}
       {!neverConnected ? apps : null}
 
       {!archived && !neverConnected ? <RecentRunsSection recentRuns={recentRuns.filter(isRunningSync)} /> : null}
@@ -1032,7 +1038,7 @@ function SourceManage({ neverConnected, children }: { neverConnected: boolean; c
   return neverConnected ? children : <RowGroup label="Manage">{children}</RowGroup>;
 }
 
-function SourceRecords({ action, children, model }: { action?: ReactNode; children?: ReactNode; model: ConnectorPageModel }) {
+function SourceRecords({ action, children, model, zone }: { action?: ReactNode; children?: ReactNode; model: ConnectorPageModel; zone: PersonZone }) {
   const { connectionId, source, manifest } = model;
   const uniqueStreams = model.streams.filter((stream,index,all) => all.findIndex(candidate=>candidate.name===stream.name)===index);
   const declarations = manifest.streams as FeedStream[];
@@ -1044,7 +1050,7 @@ function SourceRecords({ action, children, model }: { action?: ReactNode; childr
   const lines = uniqueStreams.map(stream => ({ stream, kind: sourceKindLine(source, stream.name) }));
   const isEmpty = ({ kind }: (typeof lines)[number]) => kindPlacement(kind) === "empty";
   const rows = (streams: typeof uniqueStreams) => lines.filter(line => streams.includes(line.stream) && kindPlacement(line.kind) === "row").map(({ stream, kind }) => {
-    const newest = kind.count !== null && kind.count > 0 ? recordDateLabel(stream.last_updated) : null;
+    const newest = kind.count !== null && kind.count > 0 ? recordDateLabel(stream.last_updated, zone) : null;
     return <Row href={`/explore?connection=${encodeURIComponent(connectionId)}&stream=${encodeURIComponent(stream.name)}`} key={stream.name} label="kind" name={label(stream.name)} second={`${kind.line}${newest ? ` · newest ${newest}` : ""}`} />;
   });
   const emptyLine = emptyKindsLine(lines.filter(isEmpty).map(({ stream }) => label(stream.name)));
@@ -1057,18 +1063,6 @@ function SourceRecords({ action, children, model }: { action?: ReactNode; childr
     {emptyLine ? <p className="rr-g-second" data-testid="empty-kinds">{emptyLine}</p> : null}
     {children}
   </RowGroup>;
-}
-
-function recordDateLabel(value: string | null): string | null {
-  if (!value) return null;
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return null;
-  const today = new Date();
-  const days = Math.floor((Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()) - Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate())) / 86_400_000);
-  if (days === 0) return "today";
-  if (days === 1) return "yesterday";
-  if (days > 1 && days <= 7) return `${days} days ago`;
-  return sourceDateLabel(value);
 }
 
 async function OtherAccounts({ connectionId, connectorInstanceId, connectorId }: { connectionId: string; connectorInstanceId: string | null; connectorId: string }) {
@@ -1101,11 +1095,13 @@ function OlderSourceRecords({ kinds = [] }: { kinds?: RefConnectorSummary["older
   );
 }
 
-export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage }: {
+export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage, zone = 0 }: {
   model: ConnectorPageModel;
   now: string;
   dangerError?: string;
   dangerMessage?: string;
+  /** The person's own zone; dates here are on that day. */
+  zone?: PersonZone;
 }) {
   const { connectionId, connectorId, connectorInstanceId, deviceLabels, manifest, retainedStorage,
     recentRuns, schedule, connectionHealth, overview, connectionRenderedVerdict, sourceInstances,
@@ -1191,8 +1187,10 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage 
               <AcquisitionCoverageSection
                 connectionId={connectorInstanceId ?? connectionId}
                 coverage={overview.acquisitionCoverage ?? null}
+                zone={zone}
               />
               <ConnectionConfirmation
+                zone={zone}
                 acknowledgeConnectionLossAction={acknowledgeConnectionLossAction}
                 acknowledgedLoss={connectionRenderedVerdict?.detail.acknowledged_loss ?? null}
                 confirmCoverageHorizonAction={confirmCoverageHorizonAction}
@@ -1626,9 +1624,11 @@ function RenderedVerdictHeaderAction({
 function AcquisitionCoverageSection({
   connectionId,
   coverage,
+  zone,
 }: {
   connectionId: string;
   coverage: RefAcquisitionCoverageSummary | null;
+  zone: PersonZone;
 }) {
   const batches = coverage?.recent_batches ?? [];
   if (batches.length === 0) {
@@ -1641,7 +1641,7 @@ function AcquisitionCoverageSection({
     >
       <DataList ariaLabel="Collected batches">
         {batches.map((batch, index) => (
-          <AcquisitionBatchRow batch={batch} connectionId={connectionId} key={batch.batch_id} latest={index === 0} />
+          <AcquisitionBatchRow batch={batch} connectionId={connectionId} key={batch.batch_id} latest={index === 0} zone={zone} />
         ))}
       </DataList>
     </RowGroup>
@@ -1652,14 +1652,16 @@ function AcquisitionBatchRow({
   batch,
   connectionId,
   latest,
+  zone,
 }: {
   batch: RefAcquisitionBatchSummary;
   connectionId: string;
   latest: boolean;
+  zone: PersonZone;
 }) {
   const lane = acquisitionMethodLabel(batch.acquisition_method);
   const countLabel = acquisitionBatchCountLabel(batch);
-  const rangeLabel = acquisitionBatchRangeLabel(batch);
+  const rangeLabel = acquisitionBatchRangeLabel(batch, zone);
   const mediaLabel = acquisitionMediaCoverageLabel(batch.media_coverage);
   return (
     <li className="px-3 py-3">
@@ -1737,27 +1739,11 @@ function sourceTimeLabel(value: string | null | undefined): string | null {
   return Number.isNaN(date.getTime()) ? null : formatRelative(date, Date.now());
 }
 
-function sourceDateLabel(value: string | null | undefined): string | null {
-  if (!value) return null;
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "date unavailable";
-  const now = Date.now();
-  if (Math.abs(now - date.getTime()) < 7 * 24 * 60 * 60 * 1000) {
-    return formatRelative(date, now);
-  }
-  return new Intl.DateTimeFormat("en-GB", {
-    day: "numeric",
-    month: "short",
-    ...(date.getUTCFullYear() === new Date(now).getUTCFullYear() ? {} : { year: "numeric" }),
-    timeZone: "UTC",
-  }).format(date);
-}
-
-function acquisitionBatchRangeLabel(batch: RefAcquisitionBatchSummary): string | null {
+function acquisitionBatchRangeLabel(batch: RefAcquisitionBatchSummary, zone: PersonZone): string | null {
   if (!(batch.date_range.start || batch.date_range.end)) {
     return null;
   }
-  return `${sourceDateLabel(batch.date_range.start) ?? "unknown"} to ${sourceDateLabel(batch.date_range.end) ?? "unknown"}`;
+  return `${sourceDateLabel(batch.date_range.start, zone) ?? "unknown"} to ${sourceDateLabel(batch.date_range.end, zone) ?? "unknown"}`;
 }
 
 function acquisitionMediaCoverageLabel(mediaCoverage: unknown): string | null {

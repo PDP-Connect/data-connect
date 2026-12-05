@@ -77,13 +77,21 @@ function singularKind(label: string): string {
   return /[^s]s$/i.test(label) ? label.slice(0, -1) : label;
 }
 
-type TitleInput = Pick<ExplorerFeedEntry, "preview" | "stream" | "recordLabel"> & Partial<Pick<ExplorerFeedEntry, "displayAt" | "connectionDisplayName" | "sourceName">> & { snippet?: string | undefined };
+type TitleInput = Pick<ExplorerFeedEntry, "preview" | "stream" | "recordLabel"> & Partial<Pick<ExplorerFeedEntry, "displayAt" | "connectionDisplayName" | "sourceName">> & {
+  snippet?: string | undefined;
+  /** The person's own zone: the date a nameless record is "from" is that day, never the server's. Production callers always pass it; left out, the day is the UTC day. */
+  zone?: ViewerTimeZone;
+};
 
 /** The record's name, and whether it was built from the record's kind (the last resort). */
-function resolveRecordTitle({ preview, stream, recordLabel, displayAt, connectionDisplayName }: TitleInput): { fromKind: boolean; title: string } {
-  const named = humanTitleText(preview?.title) ?? firstHumanText(preview);
+function namedRecordTitle(preview: ExplorerFeedEntry["preview"]): string | undefined {
+  return humanTitleText(preview?.title) ?? firstHumanText(preview);
+}
+
+function resolveRecordTitle({ preview, stream, recordLabel, displayAt, connectionDisplayName, zone }: TitleInput): { fromKind: boolean; title: string } {
+  const named = namedRecordTitle(preview);
   if (named) return { fromKind: false, title: named };
-  const from = (displayAt ? exploreRecordCalendarDate(displayAt) : "") || connectionDisplayName?.trim();
+  const from = (displayAt ? exploreRecordCalendarDate(displayAt, zone ?? 0) : "") || connectionDisplayName?.trim();
   if (!from) return { fromKind: true, title: "Untitled record" };
   return { fromKind: true, title: `${recordLabel ?? singularKind(humanizeFieldLabel(stream))} from ${from}` };
 }
@@ -125,22 +133,22 @@ export function exploreDataSourceRows(
 }
 
 /** The one row's visible text, kept free of wire names and technical identifiers. */
-export function exploreRecordRow(entry: Pick<ExplorerFeedEntry, "connectionDisplayName" | "displayAt" | "preview" | "stream" | "recordLabel"> & Partial<Pick<ExplorerFeedEntry, "sourceName">> & { snippet?: string | undefined }, now = Date.now(), local = false) {
+export function exploreRecordRow(entry: Pick<ExplorerFeedEntry, "connectionDisplayName" | "displayAt" | "preview" | "stream" | "recordLabel"> & Partial<Pick<ExplorerFeedEntry, "sourceName">> & { snippet?: string | undefined }, now: number, zone: ViewerTimeZone) {
   return {
     kind: exploreKindLabel(entry.stream),
     source: entry.sourceName ?? entry.connectionDisplayName ?? "Data source",
-    time: exploreRecordTime(entry.displayAt, now, local ? Intl.DateTimeFormat().resolvedOptions().timeZone : 0),
-    title: exploreRecordTitle(entry),
+    time: exploreRecordTime(entry.displayAt, now, zone),
+    title: exploreRecordTitle({ ...entry, zone }),
   };
 }
 
-export function exploreRecordCalendarDate(value: string, zone: ViewerTimeZone = 0): string {
+export function exploreRecordCalendarDate(value: string, zone: ViewerTimeZone): string {
   const day = recordCalendarDay(value, zone);
   return day ? formatCalendarDate(new Date(`${day}T00:00:00Z`)) : "";
 }
 
 /** Relative times describe instants. A written calendar value stays on its original day. */
-export function exploreRecordTime(value: string, now = Date.now(), zone: ViewerTimeZone = 0): string {
+export function exploreRecordTime(value: string, now: number, zone: ViewerTimeZone): string {
   const date = new Date(value);
   const withinAWeek = Math.abs(date.getTime() - now) < 7 * 24 * 60 * 60 * 1000;
   return withinAWeek && !writtenRecordDay(value) ? formatRelative(date, now) : exploreRecordCalendarDate(value, zone);
@@ -276,7 +284,10 @@ export function exploreRecordSecond(
 ): string | undefined {
   const kind = entry.recordLabel ?? exploreKindLabel(entry.stream);
   const secondary = entry.preview?.body?.replace(/\s+/g, " ").trim() || (!entry.preview ? entry.snippet?.replace(/\s+/g, " ").trim() : undefined);
-  const { fromKind, title } = resolveRecordTitle(entry);
+  // Only whether the record has a name of its own matters here; the date a nameless one is "from" is not used.
+  const named = namedRecordTitle(entry.preview);
+  const fromKind = named === undefined;
+  const title = named ?? "";
   const own = (secondary && secondary !== title ? secondary : undefined) ?? (fromKind ? entry.preview?.author?.replace(/\s+/g, " ").trim() : undefined);
   const joined = (parts: (string | undefined)[]) => parts.filter(Boolean).join(" · ") || undefined;
   // A title built from the kind already says it; a title from the record's own text leaves the kind for here.

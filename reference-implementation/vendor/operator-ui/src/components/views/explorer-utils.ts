@@ -217,6 +217,8 @@ export interface ExplorerWarning {
     // ("search coverage reduced") — owner-facing copy carries no engine vocabulary.
     | "search_coverage_reduced"
     | "peek_unreachable"
+    // A date window the page could not read to its end for some source: the list is a part of it, never "none".
+    | "time_range_cut"
     | "search_meta_warning"
     | "search_page_limited"
     | "search_cursor_unavailable";
@@ -287,6 +289,12 @@ export interface ExploreBucketRequest {
   fromSearch: boolean;
   since: string;
   streams: string[];
+  /**
+   * The IANA zone the bars are counted in: the viewer's own, so a bar's day is the day the
+   * feed files the same record under. The browser fills it in; the assembler on the server
+   * cannot know it. Part of the request key, so a changed zone loads a new series.
+   */
+  timeZone?: string;
   until: string;
 }
 

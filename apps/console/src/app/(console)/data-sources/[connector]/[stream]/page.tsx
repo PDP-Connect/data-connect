@@ -32,6 +32,7 @@ import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroo
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
 import { ServerUnreachable } from "../../../components/server-unreachable.tsx";
 import { WarningsBanner } from "../../../components/warnings-banner.tsx";
+import { readPersonZone } from "../../../history/server-day.ts";
 import { exploreRecordRow, exploreRecordSecond, groupDateFallbackRuns } from "../../../explore/explore-presentation.ts";
 import { RecordRunRow } from "../../../components/record-row.tsx";
 import { formatStreamCollectionFacts, type StreamCollectionFacts } from "../../../lib/collection-report.ts";
@@ -141,6 +142,7 @@ export default async function StreamPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { connector, stream } = await params;
+  const zone = await readPersonZone();
   const resolvedSearchParams = await searchParams;
   const columnsParam = firstRecordPageParam(resolvedSearchParams.columns);
   const cursorsParam = firstRecordPageParam(resolvedSearchParams.cursors);
@@ -409,7 +411,7 @@ export default async function StreamPage({
               displayAt: timestamp.value,
               preview: preview ?? undefined,
               stream: streamName,
-            });
+            }, Date.now(), zone);
             return (
               <Item className="py-2" key={r.id}>
                 <Link
@@ -487,7 +489,7 @@ export default async function StreamPage({
               {items.map((item) =>
                 "run" in item ? (
                   <li key={item.run[0]?.record.id}>
-                    <RecordRunRow at={item.run[0]?.displayAt ?? ""} connectorId={connectorId} hideMark label={item.label} now={Date.now()} source={sourceLabel}>
+                    <RecordRunRow at={item.run[0]?.displayAt ?? ""} connectorId={connectorId} hideMark label={item.label} now={Date.now()} source={sourceLabel} zone={zone}>
                       {item.run.map((member) => renderRecord(member, "div"))}
                     </RecordRunRow>
                   </li>

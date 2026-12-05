@@ -16,7 +16,7 @@ import { partExpansionNames, presentRecordParts, readWithOptionalParts } from ".
 import { RecordRow } from "../../../../components/record-row.tsx";
 import { recordDateText, recordFieldEntries } from "../../../../sources/[connector]/[stream]/[recordKey]/record-fields.ts";
 import { RecordDate } from "../../../../sources/[connector]/[stream]/[recordKey]/record-date.tsx";
-import { readPersonOffset } from "../../../../history/server-day.ts";
+import { readPersonZone } from "../../../../history/server-day.ts";
 import { Field } from "../../../../components/field.tsx";
 import { Row, RowGroup } from "../../../../components/row.tsx";
 import { ThingPage, TechnicalPage } from "../../../../components/page-kinds.tsx";
@@ -226,13 +226,13 @@ export default async function RecordDetailPage({
       }
     : null;
   const semanticTs = pickSemanticTimestamp(tsMetadata, record.data);
-  const initialOffset = await readPersonOffset();
-  const now = Date.now();
+  const zone = await readPersonZone();
+  const now = new Date().getTime();
   const declaredRoles = declaredRolesFromCapabilities(fieldCapabilities);
   const display = pickSearchDisplayTimestamp({ data: record.data, emittedAt: record.emitted_at, metadata: tsMetadata });
-  const displayAt = exploreRecordCalendarDate(display.value) ? display.value : record.emitted_at;
+  const displayAt = exploreRecordCalendarDate(display.value, zone) ? display.value : record.emitted_at;
   const sourceUpdatedAt = recordEventTime(displayAt, record.data, declaredRoles);
-  const updatedAt = <RecordDate initialOffset={initialOffset} value={sourceUpdatedAt} />;
+  const updatedAt = <RecordDate zone={zone} value={sourceUpdatedAt} />;
   const inspectorRecord = {
     bodyJson: JSON.stringify(record.data, null, 2),
     connectionDisplayName: sourceLabel,
@@ -264,7 +264,7 @@ export default async function RecordDetailPage({
     detailKind,
     streamName,
     recordLabel,
-    { displayAt, sourceName: sourceLabel }
+    { displayAt, sourceName: sourceLabel, zone }
   );
   const detailRecordLabel = recordLabel ?? sourceRecordLabel(streamName, connectorStreams as never);
   // The reliable, server-declared image signal (declared blob field with a usable
@@ -313,10 +313,10 @@ export default async function RecordDetailPage({
     if (typeof value === "boolean") {
       return <Field key={name} label={yesNoLabel(fieldLabels[name] ?? humanizeFieldLabel(name))}><p className="rr-g-record-text">{yesNo(value)}</p></Field>;
     }
-    const date = recordDateText(value, recordMetadata?.field_capabilities?.[name]?.schema ?? fieldProperties?.[name], fieldCapabilities.find(field => field.name === name)?.role, now, initialOffset);
+    const date = recordDateText(value, recordMetadata?.field_capabilities?.[name]?.schema ?? fieldProperties?.[name], fieldCapabilities.find(field => field.name === name)?.role, now, zone);
     return (
       <Field key={name} label={fieldLabels[name] ?? humanizeFieldLabel(name)}>
-        <p className="rr-g-record-text">{date && typeof value === "string" ? <RecordDate initialOffset={initialOffset} now={now} value={value} /> : formatRecordFieldValue(value, name, declaredTypes[name], deriveFieldSchemaTypes(recordMetadata)[name], record.data)?.text ?? (typeof value === "object" ? JSON.stringify(value, null, 2) : String(value))}</p>
+        <p className="rr-g-record-text">{date && typeof value === "string" ? <RecordDate zone={zone} now={now} value={value} /> : formatRecordFieldValue(value, name, declaredTypes[name], deriveFieldSchemaTypes(recordMetadata)[name], record.data)?.text ?? (typeof value === "object" ? JSON.stringify(value, null, 2) : String(value))}</p>
       </Field>
     );
   };
@@ -389,7 +389,7 @@ export default async function RecordDetailPage({
           {part.rows.map(child => {
             const metadata = partMetadata[part.stream];
             const roles = declaredRolesFromCapabilities(Object.entries(metadata?.field_capabilities ?? {}).map(([name, field]) => ({name, granted: field.granted !== false, role: typeof field.role === "string" ? field.role : undefined, type: field.type})));
-            return <RecordRow key={child.id} now={Date.now()} entry={{connectionId, connectorId, connectionDisplayName: sourceLabel, stream: part.stream, recordId: child.id, displayAt: child.emitted_at, emittedAt: child.emitted_at, displayIsSemantic: false, preview: buildRecordPreview("generic", child.data, deriveDeclaredFieldTypes(metadata), roles) ?? undefined}} />;
+            return <RecordRow key={child.id} now={now} zone={zone} entry={{connectionId, connectorId, connectionDisplayName: sourceLabel, stream: part.stream, recordId: child.id, displayAt: child.emitted_at, emittedAt: child.emitted_at, displayIsSemantic: false, preview: buildRecordPreview("generic", child.data, deriveDeclaredFieldTypes(metadata), roles) ?? undefined}} />;
           })}
           {part.allLabel ? <Row href={part.href} name={part.allLabel} /> : null}
         </RowGroup>)}

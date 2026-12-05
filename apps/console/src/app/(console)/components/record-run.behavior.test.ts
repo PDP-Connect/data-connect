@@ -17,10 +17,10 @@ const members = ["m1", "m2", "m3", "m4"].map((id) => entry(id));
 /** The list as Explore draws it while the selection is on member `selected` (or on nothing, -1): the run is held open only then. */
 function list(selected: number): string {
   return renderToStaticMarkup(React.createElement("div", null,
-    React.createElement(RecordRow, { entry: entry("before", "Named before"), now: NOW }),
-    React.createElement(RecordRunRow, { at: members[0]!.displayAt, connectorId: "gmail", label: "4 messages from Mail", now: NOW, open: selected >= 0 ? true : undefined, source: "Mail",
-      children: members.map((member) => React.createElement(RecordRow, { entry: member, key: member.recordId, now: NOW })) }),
-    React.createElement(RecordRow, { entry: entry("after", "Named after"), now: NOW })));
+    React.createElement(RecordRow, { entry: entry("before", "Named before"), now: NOW, zone: 0 }),
+    React.createElement(RecordRunRow, { at: members[0]!.displayAt, connectorId: "gmail", label: "4 messages from Mail", now: NOW, zone: 0, open: selected >= 0 ? true : undefined, source: "Mail",
+      children: members.map((member) => React.createElement(RecordRow, { entry: member, key: member.recordId, now: NOW, zone: 0 })) }),
+    React.createElement(RecordRow, { entry: entry("after", "Named after"), now: NOW, zone: 0 })));
 }
 
 test("selection that moves into a closed run opens it: the run row stays put, and every arrow step lands on a visible, focusable record", async () => {

@@ -4,14 +4,17 @@ import { formatRelative } from "@pdpp/display";
 import type { ReactNode } from "react";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
+import type { PersonZone } from "../history/day-cut.ts";
 import { recordTimeValue, writtenRecordDay } from "../explore/record-calendar-day.ts";
 import { exploreRecordRow, exploreRecordSecond, exploreRecordTime } from "../explore/explore-presentation.ts";
 import { Row } from "./row.tsx";
 import { ConnectorMark } from "./connector-mark.tsx";
 /** Same namer as Explore; undeclared generic fields never become a raw-data headline. */
-export function RecordRow({ entry, now, underDayHeading = false, timeLabel, detail, account, hideKind, hideMark = false }: {
+export function RecordRow({ entry, now, zone, underDayHeading = false, timeLabel, detail, account, hideKind, hideMark = false }: {
   entry: ExplorerFeedEntry;
   now: number;
+  /** The person's own zone, so a record's date is the day it was on for them. */
+  zone: PersonZone;
   underDayHeading?: boolean;
   timeLabel?: string | null;
   detail?: string | undefined;
@@ -23,7 +26,7 @@ export function RecordRow({ entry, now, underDayHeading = false, timeLabel, deta
   hideKind?: boolean;
 }) {
   const displayAt = recordTimeValue(entry);
-  const row = exploreRecordRow({ ...entry, displayAt }, now);
+  const row = exploreRecordRow({ ...entry, displayAt }, now, zone);
   const relativeTime = Number.isFinite(Date.parse(displayAt))
     ? formatRelative(new Date(displayAt), now)
     : "Unknown time";
@@ -50,7 +53,7 @@ export function RecordRow({ entry, now, underDayHeading = false, timeLabel, deta
  * Consecutive records that would all read "<Kind> from <date>", as one row. It opens in place to the
  * records themselves (`children`), so none of them becomes unreachable.
  */
-export function RecordRunRow({ at, connectorId, label, now, open, source, hideMark = false, children }: {
+export function RecordRunRow({ at, connectorId, label, now, open, source, zone, hideMark = false, children }: {
   /** The newest record's time. */
   at: string;
   connectorId: string;
@@ -58,6 +61,8 @@ export function RecordRunRow({ at, connectorId, label, now, open, source, hideMa
   now: number;
   /** The source's plain name. */
   source: string;
+  /** The person's own zone: the day the run's time reads in. */
+  zone: PersonZone;
   hideMark?: boolean;
   /** Held open while one of its records is the selected one, so keyboard selection never lands on a hidden row. */
   open?: boolean;
@@ -71,7 +76,7 @@ export function RecordRunRow({ at, connectorId, label, now, open, source, hideMa
           second={<span className="rr-g-record-second">Show them</span>}
           oneLine
           mark={hideMark ? undefined : <ConnectorMark connectorId={connectorId} name={source} />}
-          time={<span>{exploreRecordTime(at, now)}</span>}
+          time={<span>{exploreRecordTime(at, now, zone)}</span>}
         />
       </summary>
       {children}
