@@ -336,13 +336,8 @@ async function withDeadline<T>(deadlineMs: number, run: (signal: AbortSignal) =>
 /** Tell the account provider to read the session again. The sign-out menu does not own that read. */
 export const OWNER_ACCOUNT_RECHECK_EVENT = "pdpp:owner-account-recheck";
 
-/**
- * What the session is after a sign-out that did not clearly succeed: gone, still the one the page was drawn for,
- * replaced by another, or not known. "Same" is claimed only when the server names both sessions and the names are
- * equal. The CSRF token is never identity: it is not specific to a session, so equal tokens prove nothing. When either
- * side has no session name, the answer is "unnamed": not known, and the account itself should be read again.
- */
-async function sessionAfterAmbiguousSignOut(account: SignedInOwnerAccount): Promise<"ended" | "same" | "replaced" | "unnamed" | "unknown"> {
+/** What the server says about the browser's session now: gone, a signed-in account, or no usable answer in time. */
+async function readSessionAccount(): Promise<"ended" | "unknown" | SignedInOwnerAccount> {
   try {
     return await withDeadline(SESSION_CHECK_DEADLINE_MS, async signal => {
       const response = await fetch("/owner/sessions?view=account", {
@@ -353,22 +348,37 @@ async function sessionAfterAmbiguousSignOut(account: SignedInOwnerAccount): Prom
       if (response.status === 401 || response.status === 403) return "ended";
       if (!response.ok) return "unknown";
       const current = parseOwnerAccount(await response.json());
-      if (current === null || current.csrfToken === null) return "unknown";
-      if (account.sessionRef === null || current.sessionRef === null) return "unnamed";
-      return current.sessionRef === account.sessionRef ? "same" : "replaced";
+      return current === null || current.csrfToken === null ? "unknown" : current;
     });
   } catch {
     return "unknown";
   }
 }
 
-/** One sign-out post within its deadline: the status the server answered, or null when there was no answer. */
-async function postSignOut(action: string, account: SignedInOwnerAccount, namedSession: string | null): Promise<number | null> {
+/**
+ * What the session is after a sign-out that did not clearly succeed: gone, still the one the page was drawn for,
+ * replaced by another, or not known. "Same" is claimed only when the server names both sessions and the names are
+ * equal. The CSRF token is never identity: it is not specific to a session, so equal tokens prove nothing. When either
+ * side has no session name, the answer is "unnamed": not known, and the account itself should be read again.
+ */
+async function sessionAfterAmbiguousSignOut(account: SignedInOwnerAccount): Promise<"ended" | "same" | "replaced" | "unnamed" | "unknown"> {
+  const current = await readSessionAccount();
+  if (typeof current === "string") return current;
+  if (account.sessionRef === null || current.sessionRef === null) return "unnamed";
+  return current.sessionRef === account.sessionRef ? "same" : "replaced";
+}
+
+/**
+ * One sign-out post within its deadline: the status the server answered, or null when there was no answer. It always
+ * names the session to end. A post with no name would end whatever session the cookie carries by then, so the page
+ * never sends one.
+ */
+async function postSignOut(action: string, csrfToken: string, sessionRef: string): Promise<number | null> {
   try {
     return await withDeadline(SIGN_OUT_DEADLINE_MS, async signal => {
       const response = await fetch(action, {
         method: "POST",
-        body: new URLSearchParams({ _csrf: account.csrfToken, ...(namedSession ? { session_ref: namedSession } : {}) }),
+        body: new URLSearchParams({ _csrf: csrfToken, session_ref: sessionRef }),
         cache: "no-store",
         credentials: "same-origin",
         headers: { Accept: "application/json" },
@@ -400,7 +410,36 @@ function LogoutForm({ account }: { account: SignedInOwnerAccount }) {
     setSubmitting(true);
     setFailed(false);
     const action = event.currentTarget.action;
-    const status = await postSignOut(action, account, account.sessionRef);
+    const stopWithFailure = (readAgain: boolean) => {
+      if (readAgain) window.dispatchEvent(new window.Event(OWNER_ACCOUNT_RECHECK_EVENT));
+      setFailed(true);
+      setSubmitting(false);
+    };
+    // An account view with no session name cannot say which session the click is for. Read the account first and
+    // sign out only the session the server names now; an answer that changes the account, or names nothing, ends here.
+    let named: SignedInOwnerAccount = account;
+    if (account.sessionRef === null) {
+      const fresh = await readSessionAccount();
+      if (fresh === "ended") {
+        finishSignOut();
+        return;
+      }
+      if (fresh === "unknown") {
+        stopWithFailure(false);
+        return;
+      }
+      if (fresh.sessionRef === null) {
+        stopWithFailure(true);
+        return;
+      }
+      if (fresh.name !== account.name || fresh.preferencesScope !== account.preferencesScope) {
+        window.location.reload();
+        return;
+      }
+      named = fresh;
+    }
+    const sessionRef = named.sessionRef as string;
+    const status = await postSignOut(action, named.csrfToken, sessionRef);
     if (status === 204) {
       finishSignOut();
       return;
@@ -415,7 +454,7 @@ function LogoutForm({ account }: { account: SignedInOwnerAccount }) {
     // session first, within a deadline. Send the sign-out again only when the server confirms this is still the
     // session the page was drawn for, and send it as a request that names that session, so a session that replaced it
     // in the meantime is not signed out. That one resend has the same deadline and the same failure message.
-    const session = await sessionAfterAmbiguousSignOut(account);
+    const session = await sessionAfterAmbiguousSignOut(named);
     if (session === "ended") {
       finishSignOut();
       return;
@@ -425,7 +464,7 @@ function LogoutForm({ account }: { account: SignedInOwnerAccount }) {
       return;
     }
     if (session === "same") {
-      const again = await postSignOut(action, account, account.sessionRef);
+      const again = await postSignOut(action, named.csrfToken, sessionRef);
       if (again === 204) {
         finishSignOut();
         return;

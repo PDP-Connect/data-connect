@@ -571,21 +571,53 @@ for (const [label, firstPost] of [
 
 // Risk: a CSRF token is the same across sessions, so an answer without the server's name for the session could not
 // tell this session from a replacement, and the resend then ended the replacement.
-for (const [label, account, current] of [
-  ["the page has no session name", { ...SIGNED, sessionRef: undefined }, SIGNED],
-  ["the answer has no session name", SIGNED, { ...SIGNED, sessionRef: undefined }],
-  ["neither has a session name and the tokens are equal", { ...SIGNED, sessionRef: undefined }, { ...SIGNED, sessionRef: undefined }],
-] as const) {
-  test(`when ${label}, nothing is sent again and the account is read again`, async () => {
-    const flow = mountSignOutFlow(async () => new Response("oops", { status: 500 }), async () => Response.json(current), account);
-    await flow.submit();
-    assert.equal(flow.posted.length, 1, "equal CSRF tokens are not identity");
-    assert.equal(flow.nativeSubmissions(), 0);
-    assert.equal(flow.browser.localStorage.getItem("pdpp.owner.signOut"), null);
-    assert.equal(flow.checks.length, 2, "one look at the session, one read of the account");
-    assert.match(host?.textContent ?? "", /Couldn.t sign out/);
-  });
-}
+test("when the answer after a lost sign-out has no session name, nothing is sent again and the account is read again", async () => {
+  const flow = mountSignOutFlow(async () => new Response("oops", { status: 500 }), async () => Response.json({ ...SIGNED, sessionRef: undefined }));
+  await flow.submit();
+  assert.equal(flow.posted.length, 1, "equal CSRF tokens are not identity");
+  assert.equal(flow.nativeSubmissions(), 0);
+  assert.equal(flow.browser.localStorage.getItem("pdpp.owner.signOut"), null);
+  assert.equal(flow.checks.length, 2, "one look at the session, one read of the account");
+  assert.match(host?.textContent ?? "", /Couldn.t sign out/);
+});
+
+// Risk: a tab that holds an account view with no session name sent its first sign-out with nothing to fence it, and
+// the server then ended whatever session the browser's cookie carried by then, which may be a later sign-in.
+const UNNAMED = { ...SIGNED, sessionRef: undefined };
+test("a first click with an account view that has no session name reads the account and names what the server names", async () => {
+  const flow = mountSignOutFlow(async () => new Response(null, { status: 204 }), async () => Response.json({ ...SIGNED, csrfToken: "csrf-fresh", sessionRef: "ref-fresh" }), UNNAMED);
+  await flow.submit();
+  assert.equal(flow.checks.length, 1, "the account was read before anything was sent");
+  assert.equal(flow.posted.length, 1);
+  assert.match(flow.posted[0] ?? "", /session_ref=ref-fresh/);
+  assert.match(flow.posted[0] ?? "", /_csrf=csrf-fresh/);
+  assert.ok(flow.browser.localStorage.getItem("pdpp.owner.signOut"));
+});
+
+test("a first click with an account view that has no session name sends nothing when the server still names none", async () => {
+  const flow = mountSignOutFlow(async () => new Response(null, { status: 204 }), async () => Response.json(UNNAMED), UNNAMED);
+  await flow.submit();
+  assert.equal(flow.posted.length, 0, "an unnamed sign-out would end whatever session the cookie carries");
+  assert.equal(flow.nativeSubmissions(), 0);
+  assert.equal(flow.browser.localStorage.getItem("pdpp.owner.signOut"), null);
+  assert.equal(flow.checks.length, 2, "the account was read, then read again for the page");
+  assert.match(host?.textContent ?? "", /Couldn.t sign out/);
+  assert.equal(host?.querySelector<HTMLButtonElement>('form button[type="submit"]')?.disabled, false);
+});
+
+test("a first click with an account view that has no session name sends nothing when the account has changed", async () => {
+  const flow = mountSignOutFlow(async () => new Response(null, { status: 204 }), async () => Response.json({ ...SIGNED, name: "Nina" }), UNNAMED);
+  await flow.submit();
+  assert.equal(flow.posted.length, 0, "the page was drawn for a different account than the browser holds");
+  assert.equal(flow.browser.localStorage.getItem("pdpp.owner.signOut"), null);
+});
+
+test("a first click with an account view that has no session name ends as signed out when the session is already gone", async () => {
+  const flow = mountSignOutFlow(async () => new Response(null, { status: 204 }), ended, UNNAMED);
+  await flow.submit();
+  assert.equal(flow.posted.length, 0);
+  assert.ok(flow.browser.localStorage.getItem("pdpp.owner.signOut"));
+});
 
 // Risk: the one retry was a native form submit, outside the deadlines and the message, so a stalled retry left the
 // menu spinning.
