@@ -38,7 +38,7 @@ const FORM_ACTION_RE = /action=\{revokePackageAction\}/;
 const CONFIRM_FIELD_RE = /name="confirm_revoke"/;
 const CHILD_HREF_RE = /\/apps\/\$\{encodeURIComponent\(child\.grant_id\)\}/;
 const FORBIDDEN_FIELDS_RE = /\b(access_token|refresh_token|token_hash|package_secret|client_secret)\b/;
-const PACKAGE_ID_DECODE_RE = /decodeURIComponent\(raw\)/;
+const ROUTE_PARAM_DECODE_RE = /decodeURIComponent\(/;
 const PACKAGE_SOURCE_NAMES = /appSourceName\(child\.source, sourceNames\)/g;
 
 const SERVER_DIRECTIVE_RE = /^"use server"/;
@@ -93,9 +93,9 @@ test("package page displays the returned lifecycle and active access count", asy
   assert.match(src, /active access/);
 });
 
-test("package detail page round-trips the package id through decodeURIComponent on the URL segment", async () => {
+test("source: package detail page does not decode the route param a second time (Next already did)", async () => {
   const src = await readFile(PAGE_FILE, "utf8");
-  assert.match(src, PACKAGE_ID_DECODE_RE);
+  assert.doesNotMatch(src, ROUTE_PARAM_DECODE_RE);
 });
 
 test("package detail page links children to grant detail pages with encodeURIComponent", async () => {
