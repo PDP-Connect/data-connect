@@ -37,3 +37,11 @@ export function classifyServerAddress(diagnostics: AddressDiagnostics | null): S
   }
   return { kind: "unknown" };
 }
+
+/**
+ * Host setup (the desktop's password step and its remote-access panel) is the admin's job and reads state only
+ * an admin may read. A member, and a person whose role could not be read, are shown the member flow only.
+ */
+export function isConfirmedAdmin(address: ServerAddress): boolean {
+  return address.member !== true && address.unread !== true;
+}

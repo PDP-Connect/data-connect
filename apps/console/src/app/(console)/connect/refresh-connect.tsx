@@ -9,6 +9,7 @@ import { connectedRecordKinds } from "./connect-status.ts";
 import type { ConnectModel } from "./load-connect.ts";
 import { useConnectRead, useConnectStatus } from "./use-connect-status.ts";
 import { usePasswordGate } from "../settings/password-gate.ts";
+import { isConfirmedAdmin } from "./server-address.ts";
 const passwordWindowUnavailable = async () => ({ ok: false as const, message: "Open DataConnect on this computer to set a password." });
 
 type ConnectOutcome = {
@@ -49,7 +50,9 @@ export function RefreshConnect({
   desktop?: boolean;
   openPasswordWindow?: () => Promise<{ ok: true } | { ok: false; message: string }>;
 }) {
-  const passwordGate = usePasswordGate(desktop, openPasswordWindow);
+  // Host setup is for a confirmed admin: a member or an unread role gets the member flow, and nothing here reads admin-only state.
+  const hostSetup = desktop && isConfirmedAdmin(initial.serverAddress);
+  const passwordGate = usePasswordGate(hostSetup, openPasswordWindow);
   const [statusRefresh, setStatusRefresh] = useState(0);
   const onStatusRefresh = useCallback(() => setStatusRefresh((count) => count + 1), []);
   const model = useConnectStatus(initial, appId, practice, requestId, onStatusRefresh);
@@ -80,7 +83,7 @@ export function RefreshConnect({
   if (!outcome && !practice && model.approvedGrantIds?.length) {
     return <LiveConnectRead model={model} grantIds={model.approvedGrantIds} appId={appId} />;
   }
-  return <ConnectView {...model} signedOut={model.signedOut || outcomeSignedOut} heldKinds={outcomeHeldKinds(model, outcome)} appId={appId} remoteAccess={remoteAccess} passwordGate={desktop ? passwordGate : undefined} outcome={outcome} onStartAgain={() => setOutcome(null)} />;
+  return <ConnectView {...model} signedOut={model.signedOut || outcomeSignedOut} heldKinds={outcomeHeldKinds(model, outcome)} appId={appId} remoteAccess={hostSetup ? remoteAccess : undefined} passwordGate={hostSetup ? passwordGate : undefined} outcome={outcome} onStartAgain={() => setOutcome(null)} />;
 }
 
 /** An approved request's questions come only from its own reading app: a fresh load has no wait list, and another app's kinds are not this request's. */
