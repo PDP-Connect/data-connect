@@ -175,6 +175,19 @@ function decideAdoption(input: {
 	);
 }
 
+/**
+ * The name a member is shown as the person whose server this is. An accepted invite keeps no record of who
+ * made it, so this is a rule over the people now on the install: the earliest-created admin who is neither
+ * paused nor removed (ties broken by person id). null when there is none; callers then say nothing about
+ * whose server it is.
+ */
+export function serverOwnerName(everyone: readonly PersonRecord[]): string | null {
+	const owner = everyone
+		.filter((person) => person.isAdmin && person.removedAt === null && person.pausedAt === null)
+		.sort((a, b) => a.createdAt - b.createdAt || (a.personId < b.personId ? -1 : a.personId > b.personId ? 1 : 0))[0];
+	return owner?.name ?? null;
+}
+
 export function newPersonId(): string {
 	return `per_${randomBytes(9).toString("base64url")}`;
 }

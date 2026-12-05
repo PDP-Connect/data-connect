@@ -5,6 +5,9 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { issueOwnerToken } from "../server/auth.ts";
 import { createPeopleStore, sqlAll } from "../server/stores/people-store.ts";
+import { CREDENTIAL_ENCRYPTION_KEY_ENV, CREDENTIAL_ENCRYPTION_KEY_FILE_ENV } from "../server/stores/credential-encryption.ts";
+import { DATABASE_ENCRYPTION_KEY_ENV } from "../server/sqlite-encryption.ts";
+import { getStorageBackendKind } from "../server/postgres-storage.ts";
 import { OWNER_SESSION_COOKIE_NAME } from "../server/owner-session.ts";
 import { beginStorageEpochAfterRestore } from "../server/stores/collection-revision-store.ts";
 import {
@@ -118,6 +121,38 @@ test("expired invites are absent from the list and their tokens are refused", as
   assert.deepEqual(await expired.json(), await madeUp.json());
 });
 
+test("the preview says what the recovery kit unlocks: nothing without a credential key, unreadable for a key file that cannot be read, the saved sign-ins with one, and the stored data too with a database key on SQLite", async () => {
+  const names = [CREDENTIAL_ENCRYPTION_KEY_ENV, CREDENTIAL_ENCRYPTION_KEY_FILE_ENV, DATABASE_ENCRYPTION_KEY_ENV];
+  const saved = names.map((name) => [name, process.env[name]] as const);
+  const { token } = await issue("Kit check");
+  async function scope(env: Record<string, string | undefined>) {
+    for (const name of names) {
+      if (env[name] === undefined) delete process.env[name];
+      else process.env[name] = env[name];
+    }
+    const response = await request(previewPath, { token });
+    assert.equal(response.status, 200, "the preview never fails because of the kit");
+    return (await response.json() as { recoveryKit: unknown }).recoveryKit;
+  }
+  const sqlite = getStorageBackendKind() === "sqlite";
+  try {
+    assert.equal(await scope({ [CREDENTIAL_ENCRYPTION_KEY_ENV]: "credential-key", [DATABASE_ENCRYPTION_KEY_ENV]: "database-key" }), sqlite ? "saved-sign-ins-and-data" : "saved-sign-ins");
+    assert.equal(await scope({ [CREDENTIAL_ENCRYPTION_KEY_ENV]: "credential-key" }), "saved-sign-ins");
+    assert.equal(await scope({ [DATABASE_ENCRYPTION_KEY_ENV]: "database-key" }), "none", "no credential key: no kit can be exported");
+    assert.equal(await scope({}), "none");
+    assert.equal(
+      await scope({ [CREDENTIAL_ENCRYPTION_KEY_FILE_ENV]: "/definitely/missing/credential-key-file", [DATABASE_ENCRYPTION_KEY_ENV]: "database-key" }),
+      "unreadable",
+      "an unreadable key file is not a missing key, and not an error",
+    );
+  } finally {
+    for (const [name, value] of saved) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+});
+
 test("the restore step cancels invites present in the backup", async () => {
   const { token } = await issue("Before restore");
   assert.equal((await request(previewPath, { token })).status, 200);
@@ -141,7 +176,7 @@ test("only one concurrent acceptance creates a person and gives them their own s
   const preview = await request(previewPath, { token });
   assert.equal(preview.status, 200);
   assert.equal(preview.headers.get("Cache-Control"), "no-store");
-  assert.deepEqual(Object.keys(await preview.json() as object).sort(), ["expiresAt", "invitedBy", "name"]);
+  assert.deepEqual(Object.keys(await preview.json() as object).sort(), ["expiresAt", "invitedBy", "name", "recoveryKit"]);
   assert.equal((await request(previewPath, { token }, admin)).status, 409);
   assert.equal((await accept(token, "maya", admin)).status, 409);
   const attempts = await Promise.all([accept(token, "maya"), accept(token, "maya-other")]);

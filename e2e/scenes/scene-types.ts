@@ -130,6 +130,13 @@ export type SceneStep =
   | { readonly revokeGrant: string }
   /** Move the scene clock, e.g. "+2h", "-6d", "+30m". */
   | { readonly clock: string }
+  /**
+   * The owner invites someone through the real invite route, after the first-invite check passes
+   * (the owner's sign-in name is `admin`). `as` names the link's token for `{invite:<as>}` in a page path.
+   * With `joined`, that person then opens the link, sets a password and signs in elsewhere, so the
+   * server has more than one person; their session is not the browser's.
+   */
+  | { readonly invite: { readonly as: string; readonly name: string; readonly joined?: { readonly signInName: string; readonly password: string } } }
   /** A real owner action through the owner API. */
   | { readonly owner: "pause" | "resume" | "revoke" | "rename"; readonly on: string; readonly name?: string }
   /**
@@ -148,7 +155,7 @@ export const missingBackgroundReachability = {
 export interface ScenePage {
   /**
    * Path with `{conn:<as>}`, `{run:<as>}` (the last run of that connection), `{trace:<as>}` (that run's
-   * trace id), `{grant:<as>}`, `{request:<as>}`, `{approval:<as>}` and `{date}` (the scene's day, YYYY-MM-DD)
+   * trace id), `{grant:<as>}`, `{request:<as>}`, `{approval:<as>}`, `{invite:<as>}` (an invite step's token) and `{date}` (the scene's day, YYYY-MM-DD)
    * placeholders.
    */
   readonly path: string
@@ -175,6 +182,18 @@ export interface ScenePage {
   readonly captureFault?: "error" | "loading-after-eight-seconds" | "server-unavailable"
   /** Hold the first server action so the scene captures the pending form. */
   readonly holdFirstAction?: boolean
+  /**
+   * Open the page in a browser nobody is signed in on (the owner's session is left out), as a person
+   * who was sent a link meets it.
+   */
+  readonly signedOut?: true
+  /**
+   * From the invite intro the page opens on, press Continue, choose a password, fill the form and
+   * press Continue, ending on the recovery code. With `landOnHome`, then say the code is saved and
+   * press Continue, ending on where the person lands. Acceptance spends the invite, so each size
+   * and theme starts with a fresh world.
+   */
+  readonly acceptInvite?: { readonly signInName: string; readonly password: string; readonly landOnHome?: true }
   /** Press this button before the shot. Each size and theme starts with a fresh world. */
   readonly press?: string
   /** Fail a Next server action made by the press, to photograph the page's submit error. */
@@ -182,6 +201,8 @@ export interface ScenePage {
   /** Approve while the Connect page is open, then optionally read as the app. */
   readonly approveRequest?: { readonly as: string; readonly readStream?: string }
   readonly name?: string
+  /** Open the closed disclosure whose summary has this text before the photograph. */
+  readonly open?: string
   /** Click through to a review, or change the selection before the photograph. */
   readonly actions?: readonly { readonly role: "button" | "checkbox" | "link" | "radio"; readonly name: string }[]
   /** Start an approval challenge and open its server-rendered picker. */

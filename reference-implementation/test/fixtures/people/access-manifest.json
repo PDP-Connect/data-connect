@@ -4163,9 +4163,10 @@
 			}
 		},
 		"console page /invite": {
-			"result": "not_applicable",
-			"reason": "Renders a fixed page and reads nothing from the server; the browser then asks the invite routes (see the AS /owner/invite entries) with the secret held in the link's fragment.",
-			"evidence": "read: import graph"
+			"class": "public",
+			"evidence": "test",
+			"reason": "Public shell: the page holds nothing of anyone's. The link's token stays in the address fragment and goes only to AS POST /owner/invite/preview, which answers a made-up, cancelled, used or expired token with the same refusal and a signed-in caller with 409 (test/people-invite-pages.test.ts, test/people-invites.test.ts).",
+			"result": "not_applicable"
 		},
 		"console page /notifications": {
 			"class": "person",

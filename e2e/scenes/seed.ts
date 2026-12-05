@@ -30,6 +30,8 @@ export interface Seeded {
   readonly requests: Record<string, string>
   readonly approvals: Record<string, string>
   readonly pickerQueries: Record<string, string>
+  /** Invite tokens by the `as` of an invite step. */
+  readonly invites: Record<string, string>
   readonly approveRequest: (as: string) => Promise<string>
   readonly readAsApp: (token: string, stream: string) => Promise<void>
   /** Trace ids of the last run of each connection. */
@@ -63,6 +65,8 @@ export async function signIn(context: BrowserContext, stack: Stack): Promise<voi
   await page.goto(`${stack.baseUrl}/owner/login?return_to=%2F`)
   // Still signed in: the login page sends the owner on.
   if (new URL(page.url()).pathname.startsWith("/owner/login")) {
+    // Once several people exist the form asks for a sign-in name first; the owner's is `admin` (an invite step sets it).
+    if (await page.locator("input[name=signInName]").count()) await page.locator("input[name=signInName]").fill("admin")
     await page.locator("input[type=password]").fill(stack.password)
     await Promise.all([page.waitForURL(url => !url.pathname.startsWith("/owner/login")), page.keyboard.press("Enter")])
   }
@@ -440,6 +444,8 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
   const requests: Record<string, string> = {}
   const approvals: Record<string, string> = {}
   const pickerQueries: Record<string, string> = {}
+  const invites: Record<string, string> = {}
+  let firstInvitePassed = false
   async function registerApprovalApp(clientName: string) {
     return must(
       await call(request, "POST", `${stack.baseUrl}/oauth/register`, { client_name: clientName, grant_types: ["authorization_code"], redirect_uris: ["http://127.0.0.1:9/callback"], token_endpoint_auth_method: "none" }),
@@ -503,6 +509,26 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
     const clientId = clients[name]
     if (!clientId) throw new SceneError("scene", `Unknown grant "${name}"`, "Add it with a grant step first")
     must(await call(request, "POST", `${stack.asUrl}/_ref/app-access/remove`, { client_ids: [clientId] }), "Removing the app's access", "")
+  }
+
+  /** The owner's invite through the real route; a joined person accepts it from a browser of their own. */
+  async function invite(entry: Extract<SceneStep, { invite: unknown }>["invite"]) {
+    if (!firstInvitePassed) {
+      must(await call(request, "POST", `${stack.baseUrl}/owner/people/first-invite`, { signInName: "admin" }), "The first-invite check", "Seed a source only through the owner's own routes so the owner holds everything")
+      firstInvitePassed = true
+    }
+    const created = must(await call(request, "POST", `${stack.baseUrl}/owner/people/invites`, { name: entry.name }), "Inviting", "The first-invite check must have passed")
+    const token = new URLSearchParams(new URL(String(created.link)).hash.slice(1)).get("token")
+    if (!token) throw new SceneError("scene", "The invite link has no token", "Check POST /owner/people/invites")
+    invites[entry.as] = token
+    if (!entry.joined) return
+    const accepted = await fetch(`${stack.baseUrl}/owner/invite/accept`, {
+      body: JSON.stringify({ name: entry.name, password: entry.joined.password, signInName: entry.joined.signInName, token }),
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      method: "POST",
+    })
+    if (accepted.status !== 201) throw new SceneError("scene", `The invited person could not join (${accepted.status})`, "Check POST /owner/invite/accept")
+    delete invites[entry.as]
   }
 
   async function setOffset(next: number) {
@@ -578,6 +604,7 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
       } else writeDials(stack.worldDir, next)
     }
     else if ("clock" in step) await setOffset(offset + parseOffset(step.clock))
+    else if ("invite" in step) await invite(step.invite)
     else if ("owner" in step) {
       const id = connections[step.on]
       if (!id) throw new SceneError("scene", `Unknown connection "${step.on}"`, "Add it with a connect step first")
@@ -612,7 +639,7 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
     const result = await approve(requestUri)
     return String(result.token)
   }
-  return { approvals, approveRequest, readAsApp, connections, grants, pickerQueries, requests, runStatus, runs, sceneNow: () => Date.now() + offset, traces }
+  return { approvals, approveRequest, readAsApp, connections, grants, invites, pickerQueries, requests, runStatus, runs, sceneNow: () => Date.now() + offset, traces }
 }
 
 /** Let held runs finish so shutdown does not leave a connector waiting. */

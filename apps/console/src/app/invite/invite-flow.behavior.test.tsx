@@ -6,19 +6,21 @@ import test from "node:test";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
-import { InviteFlow } from "./invite-flow.tsx";
+import { InviteFlow, suggestSignInName } from "./invite-flow.tsx";
 
-const preview = { name: "Maya", invitedBy: "Sam", expiresAt: 1000 };
+const preview = { name: "Maya", invitedBy: "Sam", expiresAt: 1000, recoveryKit: "saved-sign-ins" };
 const token = "synthetic-invitation-token";
 const expectedCopy1 = /Sam invited you/;
-const expectedCopy2 = /Set a password/;
-const expectedCopy3 = /already signed in/;
+const expectedCopy3 = /signed in as Sam/;
 const expectedCopy4 = /can’t be used/;
-const expectedCopy5 = /reopen the original link/;
+const expectedCopy5 = /Ask the person who invited you for a new one/;
 const expectedCopy6 = /Couldn’t check/;
 const expectedCopy7 = /name is taken/;
 const previewPath = "/owner/invite/preview";
 const acceptPath = "/owner/invite/accept";
+const accountPath = "/owner/sessions?view=account";
+/** What the signed-in account read answers; null is a failed read. */
+const account: { name: string | null } = { name: "Sam" };
 
 async function withInvite(
   respond: (path: string, body: unknown) => Response,
@@ -43,6 +45,10 @@ async function withInvite(
   const previous = Object.getOwnPropertyDescriptors(globalThis);
   Object.assign(globalThis, globals, {
     fetch: (input: string, init: RequestInit) => {
+      if (init.method === "GET" && input === accountPath) {
+        assert.equal(init.credentials, "same-origin");
+        return Promise.resolve(account.name === null ? new Response(null, { status: 401 }) : Response.json({ name: account.name }));
+      }
       if (init.method === "GET") {
         assert.equal(input, "/owner/provider");
         assert.equal(init.credentials, "same-origin");
@@ -114,11 +120,10 @@ test("accepts a fragment invite and waits for recovery acknowledgement before co
       assert.equal(container.querySelector("details")?.open, false);
 
       await act(async () => button(container, "Continue").click());
-      assert.equal(container.querySelector("h1")?.textContent, "How do you want to sign in?");
+      // No sign-in service is set up, so there is nothing to choose: straight to name and password.
+      assert.equal(container.querySelector("h1")?.textContent, "Your name and password");
       assert.equal(container.querySelector('form[action="/owner/provider/invite"]'), null);
       assert.equal(container.querySelector('[role="status"]'), null);
-      await act(async () => button(container, "Set a password").click());
-      assert.match(container.querySelector("h1")?.textContent ?? "", expectedCopy2);
       const signInName = container.querySelector<HTMLInputElement>('[name="signInName"]');
       const passwordField = container.querySelector<HTMLInputElement>('[name="password"]');
       assert.ok(signInName && passwordField);
@@ -128,7 +133,7 @@ test("accepts a fragment invite and waits for recovery acknowledgement before co
       passwordField.value = password;
       await act(async () => button(container, "Continue").click());
       assert.deepEqual(calls, [previewPath, acceptPath]);
-      assert.equal(container.querySelector('code[aria-label="Recovery code"]')?.textContent, recoveryCode);
+      assert.equal(container.querySelector('.rr-g-copy code')?.textContent, recoveryCode);
       assert.equal(button(container, "Continue").disabled, true);
       const download = container.querySelector<HTMLAnchorElement>("a[download]");
       assert.ok(download);
@@ -156,7 +161,7 @@ test("offers provider sign-in through a native same-origin form when configured"
     async (container) => {
       assert.equal(providerReads, 0);
       await act(async () => button(container, "Continue").click());
-      assert.match(container.querySelector("h1")?.textContent ?? "", /How do you want to sign in/);
+      assert.equal(container.querySelector("h1")?.textContent, "Choose how you’ll sign in");
       assert.equal(providerReads, 1);
       const form = container.querySelector<HTMLFormElement>('form[action="/owner/provider/invite"]');
       assert.ok(form);
@@ -165,11 +170,53 @@ test("offers provider sign-in through a native same-origin form when configured"
       assert.equal(form.querySelector<HTMLInputElement>('[name="token"]')?.value, token);
       assert.equal(form.querySelector('button[type="submit"]')?.textContent?.trim(), "Continue with Vana");
       assert.equal(button(container, "Set a password").getAttribute("data-tone"), "outlined");
+      await act(async () => button(container, "Set a password").click());
+      assert.equal(container.querySelector("h1")?.textContent, "Your name and password");
     },
     `#token=${token}`,
     () => {
       providerReads += 1;
       return Response.json({ provider: { label: "Vana" }, csrfToken: "synthetic-csrf" });
+    }
+  );
+});
+
+test("sending the invite to the sign-in service keeps it until the person is found signed in, so Back finds it", async () => {
+  let signedIn = false;
+  await withInvite(
+    () => (signedIn ? Response.json({ error: { code: "already_signed_in" } }, { status: 409 }) : Response.json(preview)),
+    async (container, dom) => {
+      const saved = () => dom.window.sessionStorage.getItem("dataconnect-invite-token");
+      await act(async () => button(container, "Continue").click());
+      const form = container.querySelector<HTMLFormElement>('form[action="/owner/provider/invite"]');
+      assert.ok(form);
+      await act(async () => {
+        form.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
+      });
+      assert.equal(saved(), token, "sending the form does not end the invite: the service's page may be left by Back, or fail to load");
+      assert.equal(form.querySelector<HTMLInputElement>('[name="token"]')?.value, token, "the posted token is still there");
+
+      // Back (or a navigation that failed): the page loads again with no address fragment, and the invite is still there.
+      await refresh(dom, (again) => assert.match(again.textContent ?? "", expectedCopy1));
+      assert.equal(saved(), token);
+
+      // The person joined through the service: the server now answers the page as signed in, and that invite ends.
+      signedIn = true;
+      await refresh(dom, (again) => assert.match(again.textContent ?? "", expectedCopy3));
+      assert.equal(saved(), null, "a person who joined with this invite does not keep it in the tab");
+      assert.equal(dom.window.sessionStorage.getItem("dataconnect-invite-provider-token"), null);
+    },
+    `#token=${token}`,
+    () => Response.json({ provider: { label: "Vana" }, csrfToken: "synthetic-csrf" })
+  );
+});
+
+test("a person who is signed in and never sent the invite to a sign-in service keeps it, for signing out and using it", async () => {
+  await withInvite(
+    () => Response.json({ error: { code: "already_signed_in" } }, { status: 409 }),
+    async (container, dom) => {
+      assert.match(container.textContent ?? "", expectedCopy3);
+      assert.equal(dom.window.sessionStorage.getItem("dataconnect-invite-token"), token);
     }
   );
 });
@@ -199,8 +246,26 @@ test("provider lookup failure offers retry and leaves password sign-in available
   );
 });
 
-test("does not wait for provider lookup before allowing password sign-in", async () => {
-  let resolveProvider!: (response: Response) => void;
+test("a retry that finds no sign-in service moves on to name and password", async () => {
+  let providerReads = 0;
+  await withInvite(
+    () => Response.json(preview),
+    async (container) => {
+      await act(async () => button(container, "Continue").click());
+      assert.match(container.textContent ?? "", /Couldn’t check/);
+      await act(async () => button(container, "Try again").click());
+      assert.equal(container.querySelector("h1")?.textContent, "Your name and password");
+    },
+    `#token=${token}`,
+    () => {
+      providerReads += 1;
+      return providerReads === 1 ? new Response(null, { status: 503 }) : Response.json({ provider: null });
+    }
+  );
+});
+
+test("a lookup that never answers ends after its time limit and leaves password sign-in available", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   await withInvite(
     (path) => {
       assert.equal(path, previewPath);
@@ -208,15 +273,15 @@ test("does not wait for provider lookup before allowing password sign-in", async
     },
     async (container) => {
       await act(async () => button(container, "Continue").click());
-      assert.match(container.textContent ?? "", /Checking for a sign-in service/);
-      await act(async () => button(container, "Set a password").click());
-      assert.equal(container.querySelector("h1")?.textContent, "Set a password");
-      resolveProvider(Response.json({ provider: { label: "Vana" }, csrfToken: "synthetic-csrf" }));
-      await act(async () => Promise.resolve());
-      assert.equal(container.querySelector('form[action="/owner/provider/invite"]'), null);
+      assert.equal(container.querySelector("h1")?.textContent, "Sam invited you to DataConnect", "it waits on the first page");
+      assert.equal(button(container, "Checking…").disabled, true);
+      await act(async () => t.mock.timers.tick(5000));
+      assert.equal(container.querySelector("h1")?.textContent, "Choose how you’ll sign in");
+      assert.match(container.textContent ?? "", /Couldn’t check/);
+      assert.ok(button(container, "Set a password"));
     },
     `#token=${token}`,
-    () => new Promise((resolve) => (resolveProvider = resolve))
+    () => new Promise<Response>(() => undefined)
   );
 });
 
@@ -240,6 +305,14 @@ test("keeps a signed-in recipient on the guard until they explicitly sign out", 
     },
     async (container) => {
       assert.match(container.textContent ?? "", expectedCopy3);
+      assert.match(
+        container.textContent ?? "",
+        /This invite is for someone else\. Send them the link, or sign out to use it yourself\./
+      );
+      assert.equal(container.querySelector("h1")?.textContent, "You’re signed in as Sam");
+      // Back to DataConnect first, Sign out second.
+      const actions = Array.from(container.querySelectorAll("a[href='/'], button")).map((item) => item.textContent);
+      assert.deepEqual(actions, ["Back to DataConnect", "Sign out"]);
       assert.equal(container.querySelector("form"), null);
       assert.deepEqual(calls, [previewPath]);
       await act(async () => button(container, "Sign out").click());
@@ -274,8 +347,9 @@ test("shows one unavailable state for a rejected invite and a refreshed page", a
     () => assert.fail("A page without the fragment must not send a request"),
     (container) => {
       assert.match(container.textContent ?? "", expectedCopy5);
+      assert.doesNotMatch(container.textContent ?? "", /refreshed/);
       assert.equal(container.querySelector("a[download]"), null);
-      assert.equal(container.querySelector('code[aria-label="Recovery code"]'), null);
+      assert.equal(container.querySelector('.rr-g-copy code'), null);
     },
     "",
     () => assert.fail("A page without an invitation fragment must not read provider metadata")
@@ -336,7 +410,6 @@ test("keeps the form after a taken name and shows unavailable if the invite then
     },
     async (container) => {
       await act(async () => button(container, "Continue").click());
-      await act(async () => button(container, "Set a password").click());
       const signInName = container.querySelector<HTMLInputElement>('[name="signInName"]');
       const password = container.querySelector<HTMLInputElement>('[name="password"]');
       assert.ok(signInName && password);
@@ -358,7 +431,7 @@ test("treats exact provider-origin errors as unavailable", async () => {
     [404, "provider_origin_unconfigured"],
     [400, "provider_origin_mismatch"],
   ] as const) {
-    let result: { title: string; statusText: string | null; providerForm: boolean; passwordChoice: boolean; passwordTone: string | null } | undefined;
+    let result: { title: string; statusText: string | null; providerForm: boolean; passwordField: boolean } | undefined;
     await withInvite(
       (path) => {
         assert.equal(path, previewPath);
@@ -370,18 +443,16 @@ test("treats exact provider-origin errors as unavailable", async () => {
           title: container.querySelector("h1")?.textContent ?? "",
           statusText: container.querySelector('[role="status"]')?.textContent ?? null,
           providerForm: container.querySelector('form[action="/owner/provider/invite"]') !== null,
-          passwordChoice: Array.from(container.querySelectorAll("button")).some((candidate) => candidate.textContent === "Set a password"),
-          passwordTone: button(container, "Set a password").getAttribute("data-tone"),
+          passwordField: container.querySelector('[name="password"]') !== null,
         };
       },
       `#token=${token}`,
       () => Response.json({ error: { code } }, { status })
     );
-    assert.equal(result?.title, "How do you want to sign in?");
+    assert.equal(result?.title, "Your name and password", "no sign-in service: the method step is skipped");
     assert.equal(result?.statusText, null, `HTTP ${status} ${code} should not show a provider error`);
     assert.equal(result?.providerForm, false);
-    assert.equal(result?.passwordChoice, true);
-    assert.equal(result?.passwordTone, "filled");
+    assert.equal(result?.passwordField, true);
   }
 });
 
@@ -406,4 +477,280 @@ test("keeps malformed and unrelated provider errors retryable", async () => {
       () => response
     );
   }
+});
+
+test("the signed-in guard names no one when the account read fails", async () => {
+  account.name = null;
+  try {
+    await withInvite(
+      () => Response.json({ error: { code: "already_signed_in" } }, { status: 409 }),
+      (container) => {
+        assert.equal(container.querySelector("h1")?.textContent, "You’re already signed in");
+        assert.ok(button(container, "Sign out"));
+      }
+    );
+  } finally {
+    account.name = "Sam";
+  }
+});
+
+test("the intro puts the promise and its exception in the open text and the detail in the fold", async () => {
+  await withInvite(
+    () => Response.json(preview),
+    (container) => {
+      assert.equal(container.querySelector("h1")?.textContent, "Sam invited you to DataConnect");
+      assert.match(container.textContent ?? "", /Your own private copy of your data from the services you use\./);
+      const details = container.querySelector("details");
+      assert.ok(details);
+      assert.equal(details.open, false);
+      assert.equal(details.querySelector("summary")?.textContent, "What that means");
+      const exception = Array.from(container.querySelectorAll("p")).find((item) =>
+        item.textContent?.includes(
+          "Sam can’t see your data, your apps or your activity in DataConnect. Sam runs this server, so they may be able to get at what it stores."
+        )
+      );
+      assert.ok(exception, "the promise and its exception are one visible sentence pair");
+      assert.equal(exception.closest("details"), null, "the exception is not inside the closed fold");
+      assert.match(
+        container.textContent ?? "",
+        /Sam can see your name, how you sign in and how much space you use, and can pause or remove you\./
+      );
+      assert.match(details.textContent ?? "", /DataConnect gives Sam no page for reading your data\./);
+      assert.match(details.textContent ?? "", /Sam keeps the server backup key\. It can unlock the saved sign-ins for everyone’s sources here\./);
+      assert.doesNotMatch(container.textContent ?? "", /SQLite|database key|open a copy/, "a kit that cannot open the data says nothing about it");
+    }
+  );
+});
+
+test("the intro says the backup key can open a copy of the data only when this server's kit can", async () => {
+  await withInvite(
+    () => Response.json({ ...preview, recoveryKit: "saved-sign-ins-and-data" }),
+    (container) => {
+      const text = container.querySelector("details")?.textContent ?? "";
+      assert.match(text, /Sam keeps the server backup key\. It can unlock the saved sign-ins for everyone’s sources here\. It can also open a copy of everything stored here\./);
+      assert.doesNotMatch(container.textContent ?? "", /SQLite|database key/, "the invitee never sees the owner wording");
+    }
+  );
+});
+
+test("a server that cannot export any recovery kit does not claim an admin's backup key", async () => {
+  await withInvite(
+    () => Response.json({ ...preview, recoveryKit: "none" }),
+    (container) => {
+      const text = container.querySelector("details")?.textContent ?? "";
+      assert.match(text, /This server has no backup key that unlocks saved sign-ins\./);
+      assert.doesNotMatch(container.textContent ?? "", /keeps the server backup key|can unlock the saved sign-ins|open a copy/, "no kit, no claim that a key opens anything");
+    }
+  );
+});
+
+test("a backup key that cannot be read right now is not described as missing", async () => {
+  await withInvite(
+    () => Response.json({ ...preview, recoveryKit: "unreadable" }),
+    (container) => {
+      const text = container.querySelector("details")?.textContent ?? "";
+      assert.match(text, /No backup key is available from this server right now\./);
+      assert.doesNotMatch(container.textContent ?? "", /has no backup key|keeps the server backup key|can unlock the saved sign-ins|open a copy/, "no claim either way about a key it could not read");
+    }
+  );
+});
+
+test("an invite preview that names a kit scope the page does not know is not shown", async () => {
+  await withInvite(
+    () => Response.json({ ...preview, recoveryKit: "everything" }),
+    (container) => {
+      assert.doesNotMatch(container.textContent ?? "", /backup key/);
+      assert.match(container.textContent ?? "", /Couldn’t check/);
+    }
+  );
+});
+
+test("the unavailable page leads with who to ask", async () => {
+  await withInvite(
+    () => Response.json({ error: { code: "invite_unavailable" } }, { status: 404 }),
+    (container) => {
+      assert.equal(container.querySelector("h1")?.textContent, "This invite can’t be used any more");
+      assert.match(container.textContent ?? "", /Ask the person who invited you for a new one\./);
+    }
+  );
+});
+
+/** A refresh: a new page load in the same tab, which has lost the address fragment but keeps the tab's storage. */
+async function refresh(dom: JSDOM, check: (container: HTMLElement) => Promise<void> | void, hash = "") {
+  dom.window.history.replaceState(null, "", `/invite${hash}`);
+  const again = dom.window.document.createElement("div");
+  dom.window.document.body.append(again);
+  const second = createRoot(again);
+  try {
+    await act(async () => second.render(<InviteFlow />));
+    await check(again);
+  } finally {
+    await act(async () => second.unmount());
+  }
+}
+
+test("a refresh before the password step succeeds shows the invite again", async () => {
+  const previews: unknown[] = [];
+  await withInvite(
+    (path, body) => {
+      assert.equal(path, previewPath);
+      previews.push(body);
+      return Response.json(preview);
+    },
+    async (container, dom) => {
+      assert.match(container.textContent ?? "", expectedCopy1);
+      await refresh(dom, (again) => {
+        assert.match(again.textContent ?? "", expectedCopy1);
+        assert.doesNotMatch(again.textContent ?? "", expectedCopy4);
+      });
+      assert.deepEqual(previews, [{ token }, { token }]);
+    }
+  );
+});
+
+/** The server knows one invite; any other token is unavailable. */
+function onlyValidTokenIsKnown(path: string, body: unknown) {
+  assert.equal(path, previewPath);
+  return (body as { token: string }).token === token
+    ? Response.json(preview)
+    : Response.json({ error: { code: "invite_unavailable", message: "This invite can't be used any more." } }, { status: 404 });
+}
+
+test("opening a made-up link does not replace the saved invite", async () => {
+  await withInvite(onlyValidTokenIsKnown, async (container, dom) => {
+    assert.match(container.textContent ?? "", expectedCopy1);
+    await refresh(dom, (again) => assert.match(again.textContent ?? "", expectedCopy4), "#token=made-up-token");
+    // The made-up link was refused; the saved invite is still the real one.
+    await refresh(dom, (again) => assert.match(again.textContent ?? "", expectedCopy1));
+  });
+});
+
+test("a link that names a token but has none ends the saved invite", async () => {
+  const asked: unknown[] = [];
+  await withInvite(
+    (path, body) => {
+      asked.push(body);
+      return onlyValidTokenIsKnown(path, body);
+    },
+    async (container, dom) => {
+      assert.match(container.textContent ?? "", expectedCopy1);
+      await refresh(dom, (again) => assert.match(again.textContent ?? "", expectedCopy4), "#token=");
+      const before = asked.length;
+      await refresh(dom, (again) => assert.match(again.textContent ?? "", expectedCopy4));
+      assert.equal(asked.length, before, "nothing is saved, so nothing is asked");
+    }
+  );
+});
+
+test("a token is saved only after the server has not called it unavailable", async () => {
+  await withInvite(
+    onlyValidTokenIsKnown,
+    async (container, dom) => {
+      assert.match(container.textContent ?? "", expectedCopy4);
+      assert.equal(dom.window.sessionStorage.getItem("dataconnect-invite-token"), null, "a made-up link is never saved");
+    },
+    "#token=made-up-token"
+  );
+});
+
+test("a refused password or a taken name does not use up the invite, and only success does", async () => {
+  const calls: string[] = [];
+  let outcome: "taken" | "joined" = "taken";
+  await withInvite(
+    (path) => {
+      calls.push(path);
+      if (path === previewPath) return Response.json(preview);
+      return outcome === "taken"
+        ? Response.json({ error: { code: "sign_in_name_taken", message: "That name is taken. Try another." } }, { status: 409 })
+        : Response.json({ recoveryCode: "SYNTHETIC-RECOVERY-CODE", signedIn: true, signInName: "maya" }, { status: 201 });
+    },
+    async (container, dom) => {
+      await act(async () => button(container, "Continue").click());
+      const passwordField = container.querySelector<HTMLInputElement>('[name="password"]');
+      assert.ok(passwordField);
+      passwordField.value = "a synthetic password for the invite";
+      await act(async () => button(container, "Continue").click());
+      assert.match(container.textContent ?? "", /That name is taken/);
+      await refresh(dom, (again) => assert.match(again.textContent ?? "", expectedCopy1));
+
+      outcome = "joined";
+      await act(async () => button(container, "Continue").click());
+      assert.equal(container.querySelector("h1")?.textContent, "Save your recovery code");
+      // The invite is spent: a refresh finds no invite, asks the server nothing, and keeps no code.
+      const before = calls.length;
+      await refresh(dom, (again) => {
+        assert.match(again.textContent ?? "", expectedCopy4);
+        assert.doesNotMatch(again.textContent ?? "", /SYNTHETIC-RECOVERY-CODE/);
+      });
+      assert.equal(calls.length, before);
+    }
+  );
+});
+
+test("the intro says when the invite expires", async () => {
+  await withInvite(
+    () => Response.json({ ...preview, expiresAt: Date.UTC(2026, 11, 11, 12) / 1000 }),
+    (container) => {
+      assert.match(container.textContent ?? "", /This invite expires on (December 11, 2026|11 December 2026)\./);
+    }
+  );
+});
+
+test("the sign-in name starts from the name", async () => {
+  await withInvite(
+    (path) => (path === previewPath ? Response.json({ ...preview, name: "María José Rivera" }) : assert.fail("no accept here")),
+    async (container) => {
+      await act(async () => button(container, "Continue").click());
+      assert.equal(container.querySelector<HTMLInputElement>('[name="name"]')?.value, "María José Rivera");
+      assert.equal(container.querySelector<HTMLInputElement>('[name="signInName"]')?.value, "maria");
+    }
+  );
+  assert.equal(suggestSignInName("Maya Rivera"), "maya");
+  assert.equal(suggestSignInName("  Zoë-Ann  Q"), "zoe-ann");
+  assert.equal(suggestSignInName("Åsa"), "asa");
+  assert.equal(suggestSignInName("李"), "", "a name with no usable letters starts the field empty");
+  assert.equal(suggestSignInName("X"), "", "one letter is too short for a sign-in name");
+});
+
+test("the password rule is stated before any error, and Show reveals the password", async () => {
+  await withInvite(
+    () => Response.json(preview),
+    async (container) => {
+      await act(async () => button(container, "Continue").click());
+      assert.equal(container.querySelector('[role="alert"]'), null);
+      assert.match(container.textContent ?? "", /Use at least 15 characters\. Common passwords are not allowed\./);
+      const password = container.querySelector<HTMLInputElement>('[name="password"]');
+      assert.equal(password?.type, "password");
+      const show = Array.from(container.querySelectorAll("label")).find((item) => item.textContent?.includes("Show password"));
+      const box = show?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+      assert.ok(box);
+      await act(async () => box.click());
+      assert.equal(container.querySelector<HTMLInputElement>('[name="password"]')?.type, "text");
+    }
+  );
+});
+
+test("the recovery step says it is shown once, offers Copy and Download as two buttons, and uses the product checkbox", async () => {
+  await withInvite(
+    (path) =>
+      path === previewPath
+        ? Response.json(preview)
+        : Response.json({ recoveryCode: "SYNTHETIC-RECOVERY-CODE", signedIn: true, signInName: "maya" }, { status: 201 }),
+    async (container) => {
+      await act(async () => button(container, "Continue").click());
+      const passwordField = container.querySelector<HTMLInputElement>('[name="password"]');
+      assert.ok(passwordField);
+      passwordField.value = "a synthetic password for the invite";
+      await act(async () => button(container, "Continue").click());
+      const text = container.textContent ?? "";
+      assert.match(text, /This is the only time this code is shown\./);
+      assert.doesNotMatch(text, /download a copy of your data/i);
+      const code = container.querySelector('.rr-g-copy code');
+      assert.equal(code?.textContent, "SYNTHETIC-RECOVERY-CODE");
+      assert.equal(code?.parentElement?.querySelector("button"), null, "the code box holds no button of its own");
+      const row = container.querySelector(".rr-g-buttons");
+      assert.deepEqual(Array.from(row?.children ?? []).map((item) => item.textContent), ["Copy", "Download as a file"]);
+      assert.ok(container.querySelector("label.rr-g-check input[type='checkbox']"));
+    }
+  );
 });

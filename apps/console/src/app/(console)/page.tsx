@@ -4,6 +4,7 @@ import "./home-records.css";
 import { cookies } from "next/headers";
 import { ConnectorMark } from "./components/connector-mark.tsx";
 import { HomeSetup } from "./components/views/home-setup.tsx";
+import { readDashboardOwnerAccountScope } from "./lib/owner-account-scope.ts";
 import { needsHomeSetup } from "./components/views/setup-state.ts";
 import { HOME_RECORD_SAMPLE, NewRecords } from "./components/views/new-records.tsx";
 import { presentTimelineRecords } from "@pdpp/operator-ui/explore/explore-data-assembler";
@@ -289,13 +290,15 @@ async function HomeBody({ contextRead, timeline, day, timeZone, skipped }: {
   const clock = reportedPersonClock(day, timeZone);
   const offset = clock ? personOffsetAt(standingInputs.now.getTime(), clock) : null;
   const timezoneOffset = offset === null ? null : -offset;
+  const account = await readDashboardOwnerAccountScope();
+  const serverOwner = account?.kind === "signed" ? account.serverOwner : null;
   let inputs = standingInputs;
-  let data = buildHomeViewModel({ ...inputs, offset, clock });
+  let data = buildHomeViewModel({ ...inputs, offset, clock, serverOwner });
   // Apps arrive after the first paint unless what Home says about first run or setup depends on them.
   const appsAfterPaint = appsRead !== null && !data.needsApps;
   if (appsRead !== null && !appsAfterPaint) {
     inputs = { ...inputs, apps: { status: "read", reads: await appsRead } };
-    data = buildHomeViewModel({ ...inputs, offset, clock });
+    data = buildHomeViewModel({ ...inputs, offset, clock, serverOwner });
   }
   // Decided from what is known at first paint: with a data source Home is Today, whether or not apps have been read.
   const setup = !skipped && needsHomeSetup({
@@ -311,7 +314,7 @@ async function HomeBody({ contextRead, timeline, day, timeZone, skipped }: {
   );
   return <>
     <DayCut />
-    {setup ? <HomeSetup data={data} offeredSourcesSlot={notice ? undefined : <Suspense fallback={null}><HomeOfferedSources /></Suspense>} /> : <StandingOverview data={data} notice={notice} recordsSlot={recordsSlot} summarySlot={summaryRead ? <Suspense fallback={null}><HomeSummaryRegion read={summaryRead} hasRecordTotal={data.recordCount !== null} deploymentHref={data.deploymentHref} reloadHref={data.reloadHref} /></Suspense> : undefined} appsSlot={appsAfterPaint ? <Suspense fallback={<AppsPending appsHref={data.appsHref} />}><HomeApps apps={appsRead!} inputs={inputs} offset={offset} clock={clock} /></Suspense> : undefined} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} />}
+    {setup ? <HomeSetup data={data} serverOwner={serverOwner} offeredSourcesSlot={notice ? undefined : <Suspense fallback={null}><HomeOfferedSources /></Suspense>} /> : <StandingOverview data={data} notice={notice} recordsSlot={recordsSlot} summarySlot={summaryRead ? <Suspense fallback={null}><HomeSummaryRegion read={summaryRead} hasRecordTotal={data.recordCount !== null} deploymentHref={data.deploymentHref} reloadHref={data.reloadHref} /></Suspense> : undefined} appsSlot={appsAfterPaint ? <Suspense fallback={<AppsPending appsHref={data.appsHref} />}><HomeApps apps={appsRead!} inputs={inputs} offset={offset} clock={clock} /></Suspense> : undefined} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} />}
   </>;
 }
 

@@ -35,7 +35,8 @@ import { readCalls } from "./world/call-log.ts"
 import { formatSee } from "./hands/see.ts"
 import { chooseReveals, findReveals, hashOf, openReveal, pictureSignature, type RevealCandidate, seeWhole, stableText } from "./reveal.ts"
 
-export const SIZES = { desktop: { height: 900, width: 1440 }, phone: { height: 844, width: 390 } } as const
+/** `narrow` is the smallest phone the console supports; every size but `desktop` is drawn as a phone. */
+export const SIZES = { desktop: { height: 900, width: 1440 }, narrow: { height: 740, width: 360 }, phone: { height: 844, width: 390 } } as const
 export type SizeName = keyof typeof SIZES
 export type Theme = "light" | "dark"
 
@@ -219,6 +220,7 @@ export function fillPath(path: string, seeded: Seeded): string {
     .replace(/\{request:([\w-]+)\}/g, (_, as) => encodeURIComponent(seeded.requests[as] ?? `missing-${as}`))
     .replace(/\{approval:([\w-]+)\}/g, (_, as) => encodeURIComponent(seeded.approvals[as] ?? `missing-${as}`))
     .replace(/\{picker:([\w-]+)\}/g, (_, as) => seeded.pickerQueries[as] ?? "")
+    .replace(/\{invite:([\w-]+)\}/g, (_, as) => encodeURIComponent(seeded.invites[as] ?? `missing-${as}`))
     .replace(/\{date\}/g, () => {
       const now = seeded.sceneNow()
       return personDay(now, -new Date(now).getTimezoneOffset())
@@ -390,12 +392,20 @@ async function capture(
   for (const sizeName of options.sizes) {
     for (const theme of options.themes) {
       const viewport = SIZES[sizeName]
-      const context = await browser.newContext({ extraHTTPHeaders: publicOriginHeaders(scene.publicOrigin), colorScheme: theme, deviceScaleFactor: sizeName === "phone" ? 2 : 1, hasTouch: sizeName === "phone", storageState, timezoneId: scene.timezoneId, viewport })
-      await simulatePublicPostOrigin(context, stack.baseUrl, scene.publicOrigin)
-      await context.addInitScript(NAME_SHIM)
-      await context.clock.setFixedTime(new Date(seeded.sceneNow()))
+      const openContext = async (signedIn: boolean) => {
+        const opened = await browser.newContext({ extraHTTPHeaders: publicOriginHeaders(scene.publicOrigin), colorScheme: theme, deviceScaleFactor: sizeName === "desktop" ? 1 : 2, hasTouch: sizeName !== "desktop", ...(signedIn ? { storageState } : {}), timezoneId: scene.timezoneId, viewport })
+        await simulatePublicPostOrigin(opened, stack.baseUrl, scene.publicOrigin)
+        await opened.addInitScript(NAME_SHIM)
+        await opened.clock.setFixedTime(new Date(seeded.sceneNow()))
+        return opened
+      }
+      const context = await openContext(true)
+      // A browser nobody is signed in on, for the pages a person meets before they have an account; made on first use.
+      let signedOutContext: BrowserContext | null = null
       for (const [index, scenePage] of pages.entries()) {
         let path = fillPath(scenePage.path, seeded)
+        // The browser this page is met in: signed out for a page declared so, in every comparison below too.
+        const browserFor = scenePage.signedOut ? (signedOutContext ??= await openContext(false)) : context
         if (scenePage.pickerForm) {
           const authorize = new URL(path, stack.baseUrl)
           authorize.pathname = "/oauth/authorize"
@@ -413,7 +423,7 @@ async function capture(
         const backendProxies = stack.proxies.slice(0, 2)
         for (const proxy of backendProxies) proxy.unavailable = serverUnavailable
         for (const loading of options.loading && !scenePage.captureFault && !scenePage.holdHomeSummary ? [true, false] : [prolongedLoading]) {
-          const page = await context.newPage()
+          const page = await browserFor.newPage()
           // Sample forbidden text during rendering as well as checking the settled page.
           if (scenePage.absent?.length) await page.addInitScript(watchForbiddenText, scenePage.absent)
           const errors: string[] = []
@@ -473,6 +483,7 @@ async function capture(
               await page.getByRole(action.role, { name: action.name, exact: action.role === "button" }).first().click({ timeout: 8_000 })
               await page.waitForLoadState(waitUntil)
             }
+            if (scenePage.open) await page.locator("summary", { hasText: scenePage.open }).first().click({ timeout: 8_000 })
             if (scenePage.ask && process.env.SCENES_ASK_E2E === "1") {
               for (const question of scenePage.ask) {
                 const box = page.getByPlaceholder("Message")
@@ -502,6 +513,22 @@ async function capture(
               const { name, mimeType, text } = scenePage.file
               await page.locator('input[type="file"]').setInputFiles({ buffer: Buffer.from(text), mimeType, name })
             }
+            if (scenePage.acceptInvite) {
+              const { landOnHome, password, signInName } = scenePage.acceptInvite
+              await page.getByRole("button", { exact: true, name: "Continue" }).click()
+              // With no sign-in service set up the method step is skipped and the form comes straight up.
+              await page.getByLabel("Sign-in name").or(page.getByRole("button", { exact: true, name: "Set a password" })).first().waitFor()
+              if (await page.getByLabel("Sign-in name").count() === 0) await page.getByRole("button", { exact: true, name: "Set a password" }).click()
+              await page.getByLabel("Sign-in name").fill(signInName)
+              await page.getByLabel("Password", { exact: true }).fill(password)
+              await page.getByRole("button", { exact: true, name: "Continue" }).click()
+              if (landOnHome) {
+                await page.getByRole("heading", { name: "Save your recovery code" }).waitFor()
+                await page.getByLabel("I saved it").check()
+                await page.getByRole("link", { exact: true, name: "Continue" }).click()
+                await page.waitForURL(url => url.pathname === "/", { timeout: 30_000 })
+              }
+            }
             if (scenePage.press) {
               if (asProxy && scenePage.failReadBeforePress)
                 asProxy.failRead = new RegExp(scenePage.failReadBeforePress)
@@ -522,7 +549,7 @@ async function capture(
           if (!loading && scenePage.expect && scenePage.approvalOrder) {
             const { mode, requireAllowEnabled } = scenePage.approvalOrder
             if (requireAllowEnabled) await showApprovalStart(page)
-            if (sizeName === "phone") {
+            if (sizeName !== "desktop") {
               const problems = await approvalOrderProblems(page, scenePage.approvalOrder)
               if (problems.length) failures.push({
                 code: "approval_order",
@@ -531,7 +558,7 @@ async function capture(
                 scene: scene.id,
               })
             }
-            if (mode !== "review" && (sizeName === "phone" || requireAllowEnabled)) {
+            if (mode !== "review" && (sizeName !== "desktop" || requireAllowEnabled)) {
               const hidden = await decisionVisibleProblems(page, { requireAllowEnabled })
               if (hidden.length) failures.push({
                 code: "approval_decision_visible",
@@ -541,7 +568,7 @@ async function capture(
               })
             }
           }
-          const facts = await checksOf(page, sizeName === "phone")
+          const facts = await checksOf(page, sizeName !== "desktop")
           const shots = await captureShots(page, viewport, { first: join(shotsDir, `${base}.png`), full: join(shotsDir, `${base}--full.png`) })
           if (loading) for (const proxy of backendProxies) proxy.delayMs = 0
           const text = await page.innerText("body").catch(() => "")
@@ -589,13 +616,14 @@ async function capture(
           if (!loading && !scenePage.captureFault) try {
             Object.assign(record, await describeState(page, viewport, join(shotsDir, `${base}.see.txt`), join(shotsDir, `${base}.png`), stack.baseUrl))
             record.see = `shots/${base}.see.txt`
-            if (options.reveal !== undefined) {
+            // Accepting an invite spends it, so a page that does is photographed once and not opened again.
+            if (options.reveal !== undefined && !scenePage.acceptInvite) {
               await page.evaluate(NAME_SHIM)
               const chosen = chooseReveals(await page.evaluate(findReveals), { firstPage: index === 0, max: options.reveal })
               const opened: string[] = []
               let stale = 0
               for (const [k, candidate] of chosen.opened.entries()) {
-                const child = await context.newPage()
+                const child = await browserFor.newPage()
                 // A control that navigates away while it is read (a link that also declares a popup)
                 // destroys the page under the reader: that state is counted as stale, not a failed scene.
                 try {
@@ -617,7 +645,7 @@ async function capture(
                   continue
                 }
                 const childBase = `${base}--open-${String(k + 1).padStart(2, "0")}`
-                const childFacts = await child.evaluate(pageChecks, sizeName === "phone")
+                const childFacts = await child.evaluate(pageChecks, sizeName !== "desktop")
                 const childShots = await captureShots(child, viewport, { first: join(shotsDir, `${childBase}.png`), full: join(shotsDir, `${childBase}--full.png`) })
                 const childText = await child.innerText("body").catch(() => "")
                 await writeFile(join(shotsDir, `${childBase}.txt`), childText)
@@ -661,14 +689,14 @@ async function capture(
         }
         // Compare each loading shot with the page that followed it.
         const pair = records.slice(-2)
-        if (pair.length === 2 && options.loading && !scenePage.captureFault && !scenePage.holdHomeSummary && pair[0].loading && !pair[1].loading) {
+        if (pair.length === 2 && options.loading && !scenePage.captureFault && !scenePage.holdHomeSummary && !scenePage.acceptInvite && pair[0].loading && !pair[1].loading) {
           const loadingFacts = (pair[0] as ShotRecord & { outline?: PageFacts }).outline
           const loadedFacts = await (async () => {
             // The fresh navigation compares the same state as the loading shot.
             if (asProxy) asProxy.failRead = initialReadFault
-            const page = await context.newPage()
+            const page = await browserFor.newPage()
             await page.goto(`${stack.baseUrl}${path}`, { waitUntil: "networkidle" }).catch(() => null)
-            const result = await checksOf(page, sizeName === "phone")
+            const result = await checksOf(page, sizeName !== "desktop")
             await page.close()
             return result
           })()
@@ -676,6 +704,7 @@ async function capture(
           delete (pair[0] as ShotRecord & { outline?: PageFacts }).outline
         }
       }
+      await signedOutContext?.close()
       await context.close()
     }
   }
@@ -703,7 +732,7 @@ async function shootInto(options: ShootOptions): Promise<{ records: ShotRecord[]
   const records: ShotRecord[] = []
   const failures: SceneFailure[] = []
   const queue = options.scenes.flatMap(scene => {
-    if (!scene.pages.some(page => page.press || page.approveRequest || page.enrollCollector)) return [{ scene, options, suffix: "" }]
+    if (!scene.pages.some(page => page.press || page.approveRequest || page.enrollCollector || page.acceptInvite)) return [{ scene, options, suffix: "" }]
     return options.sizes.flatMap(size => options.themes.map(theme => ({
       scene,
       options: { ...options, sizes: [size], themes: [theme] },

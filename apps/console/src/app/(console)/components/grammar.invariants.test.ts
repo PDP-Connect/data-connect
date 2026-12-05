@@ -277,7 +277,10 @@ function rawCssFontSizes(source: string): string[] {
  */
 const BUDGET: Record<string, readonly [number, number, number, number, number]> = {
   // Accepted Privacy proposal: storage and network details are one step away in native disclosures.
-  "(console)/privacy/page.tsx": [0, 0, 0, 1, 0],
+  // The second disclosure is HouseholdPrivacy's "What that means" (design-lead decision: the exception sits in the open text, the technical detail one step away).
+  "(console)/privacy/page.tsx": [0, 0, 0, 2, 0],
+  // The invite page: one "What that means" disclosure (HouseholdPrivacy); its filled buttons are the flow's own steps (Continue, Set a password, the provider and sign-out actions).
+  "invite/page.tsx": [0, 0, 0, 1, 10],
   // First-answer brief B: embeds the existing remote-access component; its inherited counts are recorded here.
   // Chat embeds its own thread, record sheet and model settings (not yet drawn from shapes); the counts are what they hold today.
   "(console)/chat/page.tsx": [94, 35, 0, 5, 0],

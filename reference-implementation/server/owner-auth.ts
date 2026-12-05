@@ -85,7 +85,7 @@ import {
 } from "./owner-password-verifier.ts";
 import type { OwnerPasswordVerifierStore } from "./stores/owner-password-verifier-store.ts";
 import type { OwnerPasswordCheckResult } from "./owner-password-check.ts";
-import { createPeopleStore, type PeopleStore, type PersonRecord } from "./stores/people-store.ts";
+import { createPeopleStore, type PeopleStore, type PersonRecord, serverOwnerName } from "./stores/people-store.ts";
 import { OWNER_BEARER_CACHE_ID_HEADER } from "./owner-session-constants.ts";
 import { getOwnerSessionStore, isCurrentConsoleBearer } from "./stores/owner-session-store.ts";
 
@@ -337,14 +337,14 @@ function renderLoginPage({
     <label for="hosted-ui-password">Password</label>
     <input id="hosted-ui-password" type="password" name="password" ${askSignInName ? "" : "autofocus "}autocomplete="current-password" required />
     ${providerFailure ? "" : errorBlock}
-    <p class="hosted-ui-muted">${credentialSource === "desktop"
+    ${askSignInName ? "" : `<p class="hosted-ui-muted">${credentialSource === "desktop"
       ? "Forgot it, or never set one? Open DataConnect on this computer, then Settings, then Password and sign-in."
-      : "Forgot it? Ask whoever installed DataConnect to set a new one."}</p>
+      : "Forgot it? Ask whoever installed DataConnect to set a new one."}</p>`}
   </div>
   <div class="hosted-ui-actions">
     <button type="submit" class="hosted-ui-button" data-variant="primary">Sign in</button>
-    ${askSignInName ? '<a href="/owner/recover">Forgot password?</a>' : ""}
   </div>
+  ${askSignInName ? `<p class="pdpp-body">Forgot password? <a href="/owner/recover">Use your recovery code</a> to choose a new password. If you turned on help from the person who manages this DataConnect, ask them. Need an invite? Ask them too.</p>` : ""}
 </form>`;
 
   const body = [
@@ -1933,11 +1933,14 @@ export function createOwnerAuthPlaceholder({
           denyOwnerAccess(req, res);
           return;
         }
+        // A member also learns whose server this is (`serverOwnerName`); an admin's own account carries no such line.
+        const serverOwner = person.isAdmin ? null : serverOwnerName(await people.list());
         res.status(200).json({
           object: "owner_account",
           name: person.name,
           csrfToken: ensureCsrfToken(req, res),
           preferencesScope: accountPreferencesScope(person),
+          ...(serverOwner ? { serverOwner } : {}),
         });
         return;
       }
