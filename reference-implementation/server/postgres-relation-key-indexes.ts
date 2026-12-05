@@ -72,6 +72,8 @@ const UNPROVEN_RECHECK_BASE_MS = 60 * 60_000;
 const UNPROVEN_RECHECK_MAX_MS = 24 * 60 * 60_000;
 /** The manifest check waits this long for the row estimate; a reader that has not answered by then is taken as unknown. */
 const ROW_ESTIMATE_READ_TIMEOUT_MS = 10_000;
+/** The server-side limit on the row-estimate query itself (it reads one catalog row; this is a backstop, not a budget). */
+const ROW_ESTIMATE_STATEMENT_TIMEOUT = "5s";
 
 /** The background build's deadline for a table of these sizes: see `DEADLINE_ASSUMED_BYTES_PER_SECOND`; one day at most. */
 export function defaultRelationKeyIndexDeadlineMs(sizes: {
@@ -312,6 +314,26 @@ export async function readRecordsRowEstimate(
 	);
 	const tuples = Number(stats.rows[0]?.tuples ?? -1);
 	return tuples > 0 ? tuples : null;
+}
+
+/**
+ * The same read under its own server-side `statement_timeout`, inside a transaction that is rolled back (`SET LOCAL`
+ * ends with it, so the pooled connection goes back with the pool's settings). The pool in `postgres-storage.ts` sets no
+ * statement or connect timeout of its own, so this is the reader's bound: a query that stalls is cancelled by the
+ * server and the connection is released, and the maintainer's single-flight guard allows only one such read at a time.
+ */
+export async function readRecordsRowEstimateBounded(
+	session: RelationKeyIndexSession,
+): Promise<number | null> {
+	await session.query("BEGIN");
+	try {
+		await session.query(
+			`SET LOCAL statement_timeout = '${ROW_ESTIMATE_STATEMENT_TIMEOUT}'`,
+		);
+		return await readRecordsRowEstimate(session);
+	} finally {
+		await session.query("ROLLBACK").catch(() => undefined);
+	}
 }
 
 /**
@@ -1568,6 +1590,59 @@ export function createPostgresRelationKeyIndexMaintainer({
 	let stopped = false;
 	let retryTimer: NodeJS.Timeout | null = null;
 	let retryAttempt = 0;
+	/**
+	 * The row-estimate read that has not settled yet. While it is out no check starts another: a reader that never
+	 * answers stays one outstanding call, not one more per check. A check that finds one out treats the estimate as unknown.
+	 */
+	let rowEstimateRead: Promise<number | null> | null = null;
+	/** Checks waiting on the estimate, to be let go when the maintainer stops. */
+	const stopWaiters = new Set<() => void>();
+	function startRowEstimateRead(): Promise<number | null> | null {
+		if (!readRowEstimate) {
+			return null;
+		}
+		const reader = readRowEstimate;
+		const read: Promise<number | null> = Promise.resolve()
+			.then(() => reader())
+			.catch(() => null)
+			.finally(() => {
+				if (rowEstimateRead === read) {
+					rowEstimateRead = null;
+				}
+			});
+		rowEstimateRead = read;
+		return read;
+	}
+	/** The estimate, or null (unknown) when a read is already out, the reader is slow, or the maintainer stops. */
+	async function readRowEstimateOnce(): Promise<number | null> {
+		if (rowEstimateRead || stopped) {
+			return null;
+		}
+		const read = startRowEstimateRead();
+		if (!read) {
+			return null;
+		}
+		let giveUp: NodeJS.Timeout | undefined;
+		let release: (() => void) | undefined;
+		try {
+			return await Promise.race([
+				read,
+				new Promise<null>((resolve) => {
+					giveUp = setTimeout(() => resolve(null), rowEstimateTimeoutMs);
+					giveUp.unref();
+				}),
+				new Promise<null>((resolve) => {
+					release = () => resolve(null);
+					stopWaiters.add(release);
+				}),
+			]);
+		} finally {
+			clearTimeout(giveUp);
+			if (release) {
+				stopWaiters.delete(release);
+			}
+		}
+	}
 
 	function clearRetry() {
 		if (retryTimer) {
@@ -1841,17 +1916,8 @@ export function createPostgresRelationKeyIndexMaintainer({
 					await pass("retry");
 					return;
 				}
-				// The reader is bounded: one that never answers is taken as unknown, not waited for.
-				let giveUp: NodeJS.Timeout | undefined;
-				const rows = readRowEstimate
-					? await Promise.race([
-							readRowEstimate().catch(() => null),
-							new Promise<null>((resolve) => {
-								giveUp = setTimeout(() => resolve(null), rowEstimateTimeoutMs);
-								giveUp.unref();
-							}),
-						]).finally(() => clearTimeout(giveUp))
-					: null;
+				// One read at a time, and a reader that never answers is taken as unknown, not waited for.
+				const rows = await readRowEstimateOnce();
 				const moved =
 					rows !== null &&
 					[...unproven.values()].some((then) => rowsChangedMaterially(then, rows));
@@ -1867,6 +1933,9 @@ export function createPostgresRelationKeyIndexMaintainer({
 			stopped = true;
 			clearRetry();
 			controller?.abort();
+			for (const release of [...stopWaiters]) {
+				release();
+			}
 			const running = inFlight;
 			if (running) {
 				await Promise.race([

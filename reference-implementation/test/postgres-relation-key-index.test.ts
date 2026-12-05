@@ -469,7 +469,10 @@ test("a resume that throws after the retries ran out is paced like one that skip
  * A maintainer over a fake clock, a fake build and a declared set the test controls: no database, only the bookkeeping
  * of what is built, what was attempted and when it may be tried again.
  */
-function fakeClockMaintainer(t: { mock: { timers: { enable(options: { apis: ["Date"]; now: number }): void } } }) {
+function fakeClockMaintainer(
+	t: { mock: { timers: { enable(options: { apis: ["Date"]; now: number }): void } } },
+	{ rowEstimateTimeoutMs = 40 }: { rowEstimateTimeoutMs?: number } = {},
+) {
 	const start = Date.parse("2026-12-04T00:00:00Z");
 	t.mock.timers.enable({ apis: ["Date"], now: start });
 	const state = {
@@ -488,8 +491,10 @@ function fakeClockMaintainer(t: { mock: { timers: { enable(options: { apis: ["Da
 		/** The fields that "unproven" mode leaves unsettled. */
 		unprovenFields: ["a"] as string[],
 		rowsFail: false,
-		/** The row-estimate reader never settles. */
+		/** The row-estimate reader never settles (until `releaseRows` is called). */
 		rowsHang: false,
+		rowReads: 0,
+		releaseRows: () => undefined as void,
 	};
 	const indexes = (fields: string[]) =>
 		fields.map((field) => ({ field, name: `${field}${state.suffix}` }));
@@ -596,15 +601,18 @@ function fakeClockMaintainer(t: { mock: { timers: { enable(options: { apis: ["Da
 		},
 		log: () => undefined,
 		readRowEstimate: async () => {
+			state.rowReads += 1;
 			if (state.rowsFail) {
 				throw new Error("row estimate unavailable");
 			}
 			if (state.rowsHang) {
-				return new Promise<number>(() => undefined);
+				return new Promise<number>((resolve) => {
+					state.releaseRows = () => resolve(state.rows);
+				});
 			}
 			return state.rows;
 		},
-		rowEstimateTimeoutMs: 40,
+		rowEstimateTimeoutMs,
 		resumeAfterMs: 30 * 60_000,
 		retryDelaysMs: [],
 	});
@@ -1079,6 +1087,65 @@ test("a row-estimate reader that never settles is given up on, so the manifest c
 		await maintainer.stop();
 		resetRelationKeyIndexMaintenanceReceipt();
 	}
+});
+
+test("a row-estimate reader that never settles is started once, however many checks run, and a stop leaves nothing waiting on it", async (t) => {
+	const { maintainer, state } = fakeClockMaintainer(t);
+	const MINUTE = 60_000;
+	try {
+		state.mode = "unproven";
+		state.unprovenFields = ["a"];
+		await maintainer.runAfterStart();
+		t.mock.timers.tick(5 * MINUTE);
+		state.rowsHang = true;
+		for (let check = 0; check < 12; check += 1) {
+			await settlesWithin("the manifest check", maintainer.checkManifests(), 2000);
+		}
+		assert.equal(state.rowReads, 1, "every check started another read while the first was still out");
+		assert.equal(state.calls, 1);
+		// When it finally answers, the next check reads again.
+		state.rowsHang = false;
+		state.releaseRows();
+		await new Promise<void>((resolve) => setImmediate(resolve));
+		await settlesWithin("the manifest check", maintainer.checkManifests(), 2000);
+		assert.equal(state.rowReads, 2);
+	} finally {
+		await maintainer.stop();
+		resetRelationKeyIndexMaintenanceReceipt();
+	}
+});
+
+test("a stop does not leave a manifest check waiting on a reader that never settles", async (t) => {
+	const longWaitMs = 60_000;
+	const { maintainer, state } = fakeClockMaintainer(t, { rowEstimateTimeoutMs: longWaitMs });
+	try {
+		state.mode = "unproven";
+		state.unprovenFields = ["a"];
+		await maintainer.runAfterStart();
+		state.rowsHang = true;
+		const waiting = maintainer.checkManifests();
+		await Promise.resolve();
+		await maintainer.stop();
+		await settlesWithin("the manifest check after a stop", waiting, 2000);
+	} finally {
+		await maintainer.stop();
+		resetRelationKeyIndexMaintenanceReceipt();
+	}
+});
+
+test("the row-estimate read the server makes runs under its own statement timeout and leaves the session clean", async () => {
+	const sent: string[] = [];
+	const session = {
+		async query(text: string) {
+			sent.push(text);
+			return { rowCount: 1, rows: [{ tuples: 123456 }] };
+		},
+	};
+	const rows = await relationKeyIndexes.readRecordsRowEstimateBounded(session as never);
+	assert.equal(rows, 123456);
+	assert.match(sent[0] ?? "", /^BEGIN/);
+	assert.match(sent.join("\n"), /SET LOCAL statement_timeout/);
+	assert.equal(sent.at(-1), "ROLLBACK");
 });
 
 test("a pass that could not read the declared list keeps the unproven fields and their schedules", async (t) => {
