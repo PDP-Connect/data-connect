@@ -11,7 +11,7 @@ import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../ser
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { removeAppAccess } from "../lib/remove-app-access.ts";
 import { revokeGrant, revokeGrantPackage, requirePersistedGrantState } from "../server/auth.ts";
-import { attachGrantLastReads, hasDomainControlEvidence, httpsIdentityHost, isLoopbackHost, projectAppAccess, redirectHost, type AppAccess, type AppAccessEventRow } from "../lib/app-access.ts";
+import { attachGrantLastReads, hasDomainControlEvidence, httpsIdentityHost, isLoopbackHost, projectAppAccess, type AppAccess, type AppAccessEventRow } from "../lib/app-access.ts";
 import { readAppHistory, readAppReadingProjection } from "../lib/app-history.ts";
 import { createCimdDocument, createHostedMcpGrantPackage } from "../server/auth.ts";
 import { createSqliteConsentDeviceAuthDriver } from "./helpers/sqlite-consent-device-auth-driver.ts";
@@ -779,12 +779,37 @@ test("a source is marked only when all its active access is single use", () => {
   assert.equal(project([grant("old", "continuous", "revoked"), shortLived])?.short_lived, true);
 });
 
-test("only a web redirect names a place: a custom-scheme or native-app redirect has no host to name", () => {
-  assert.equal(redirectHost(["https://App.Example.com/callback"]), "app.example.com");
-  assert.equal(redirectHost(["http://[::1]/return"]), "::1");
-  // The part after `myapp://` is the app's own label, not a machine, and `com.example.app:/cb` has none.
-  assert.equal(redirectHost(["myapp://app.example.com/callback"]), null);
-  assert.equal(redirectHost(["com.example.app:/oauth2redirect"]), null);
-  assert.equal(redirectHost(["urn:ietf:wg:oauth:2.0:oob"]), null);
-  assert.equal(redirectHost([]), null);
+test("an app's return host says whether it came from a registered redirect, a custom-scheme redirect or the client id", () => {
+  const grant = (clientId: string, metadata: unknown) => ({
+    grant_id: `g-${clientId}`,
+    client_id: clientId,
+    status: "active",
+    issued_at: ISSUED,
+    expires_at: null,
+    grant_json: { access_mode: "continuous", source: { kind: "connector", id: "mail" }, streams: [{ name: "messages" }] },
+    storage_binding_json: { connector_id: "mail" },
+    trust_signal_json: null,
+    metadata_json: metadata,
+  });
+  const projected = projectAppAccess(
+    [
+      grant("cli_web", { client_name: "Web", redirect_uris: ["https://App.Example.com/callback"] }),
+      grant("cli_native", { client_name: "Native", redirect_uris: ["myapp://app.example.com/callback"] }),
+      grant("cli_bare", { client_name: "Bare", redirect_uris: [] }),
+      // Registered before redirects were kept: only the client id says anything, and anyone can write a client id.
+      grant("https://old.example/client.json", null),
+    ],
+    [],
+    [],
+    [],
+    NOW
+  );
+  const [registered, native, bare, fallback] = ["cli_web", "cli_native", "cli_bare", "https://old.example/client.json"].map((id) =>
+    projected.find((app) => app.client_id === id)
+  );
+  assert.deepEqual([registered?.return_host, registered?.return_host_from], ["app.example.com", "web_redirect"]);
+  // Still shown, as before: it is the label the sign-in screens print. It is only never evidence.
+  assert.deepEqual([native?.return_host, native?.return_host_from], ["app.example.com", "other_redirect"]);
+  assert.deepEqual([bare?.return_host, bare?.return_host_from], [null, null]);
+  assert.deepEqual([fallback?.return_host, fallback?.return_host_from], ["old.example", "client_id"]);
 });

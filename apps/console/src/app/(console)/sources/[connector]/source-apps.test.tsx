@@ -29,6 +29,7 @@ const registration = (clientId: string, patch: Partial<Registration> = {}): Regi
   client_id: clientId,
   client_name: "Claude",
   return_host: "claude.ai",
+  return_host_from: "web_redirect",
   returns_to_this_computer: false,
   domain_control_verified: false,
   reads_last_7_days: 0,

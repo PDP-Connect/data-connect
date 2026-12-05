@@ -12,6 +12,7 @@ function registration(id = "one", patch: Partial<Registration> = {}): Registrati
     client_id: id,
     client_name: "ChatGPT",
     return_host: "chatgpt.com",
+    return_host_from: "web_redirect",
     returns_to_this_computer: false,
     domain_control_verified: true,
     reads_last_7_days: 0,
@@ -733,4 +734,27 @@ test("two separate registrations at one public host are each vouched for by the 
     assert.equal(app?.returnsToVerifiedOrigin, true, id);
     assert.equal(app?.sharesName, false, id);
   }
+});
+
+test("a client-id address or a custom-scheme redirect is where an app was named, not where it returns, so it never vouches", () => {
+  const verified = claudeDocument("mcp-oauth-client-metadata", "Claude");
+  const find = (apps: AppAccess[], id: string) => apps.find((one) => one.clientIds.includes(id));
+  // An older registration with no redirect on file: its host is the client id's own, which anyone can write.
+  const older = ofOneApp("https://claude.ai/impostor/client.json", {
+    client_name: "Claude",
+    return_host: "claude.ai",
+    return_host_from: "client_id",
+  });
+  const native = ofOneApp("cli_native", { client_name: "Claude", return_host: "claude.ai", return_host_from: "other_redirect" });
+  const apps = groupGrantAccessByApp([verified, older, native]);
+  for (const id of [older.client_id, "cli_native"]) {
+    assert.equal(find(apps, id)?.returnsToVerifiedOrigin, false, `${id}: no exemption`);
+    assert.equal(find(apps, id)?.sharesName, true, `${id}: it is warned about`);
+  }
+  // Control: the same host from a registered web redirect is vouched for.
+  const web = ofOneApp("cli_web", { client_name: "Claude", return_host: "claude.ai" });
+  assert.equal(find(groupGrantAccessByApp([verified, web]), "cli_web")?.returnsToVerifiedOrigin, true);
+  // One registration of a group that did not come from a web redirect keeps the whole group from vouching.
+  const mixed = groupGrantAccessByApp([verified, web, native]);
+  assert.equal(find(mixed, "cli_web")?.returnsToVerifiedOrigin, false);
 });

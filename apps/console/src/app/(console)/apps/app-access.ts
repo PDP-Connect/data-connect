@@ -56,6 +56,11 @@ export interface AppAccess {
   sharesName?: boolean;
   /** An app nobody confirmed whose return host is the verified address of another row. */
   returnsToVerifiedOrigin?: boolean;
+  /**
+   * Every registration behind this row came back to a registered http(s) redirect, so its return host is the place its
+   * sign-in is sent. Without it the host is only shown: a client-id host or a custom-scheme label never vouches.
+   */
+  returnsToRegisteredWebAddress?: boolean;
 }
 
 /** One registration of an app: a single client id with the access it holds. */
@@ -118,11 +123,15 @@ export function canonicalHost(host: string): string {
 /**
  * Whether a return host is one that many programs can use, so that returning to it says nothing about who the app is.
  * These are never evidence: this computer (`localhost`, `127.x.x.x`, `::1`), a private or link-local address
- * (`10.x`, `172.16-31.x`, `192.168.x`, `169.254.x`, `100.64-127.x`, `fc00::/7`, `fe80::/10`), a name that is only valid
- * inside a network (no dot, or ending in `.local`, `.localhost`, `.internal`, `.lan`, `.home.arpa`, `.localdomain`,
- * `.intranet`), and anything that is not a host at all: "this computer", "no address given", and the placeholder a
- * custom-scheme or native-app redirect leaves. Any local program can listen on such an address, so it proves nothing
- * about which app receives the sign-in. A public host is evidence, because the sign-in goes to whoever runs that host.
+ * (`10.x`, `172.16-31.x`, `192.168.x`, `169.254.x`, `100.64-127.x`, `fc00::/7`, `fe80::/10`), a name that only has
+ * meaning inside a network, and anything that is not a host at all ("this computer", "no address given"). Any local
+ * program can listen on such an address, so it proves nothing about which app receives the sign-in. A public host is
+ * evidence, because the sign-in goes to whoever runs that host.
+ *
+ * The local-name test is a SYNTAX rule on the name, nothing more: a single label (no dot) or one of the listed
+ * suffixes (`.local`, `.localhost`, `.internal`, `.lan`, `.home.arpa`, `.localdomain`, `.intranet`). It does not look
+ * the name up, so a name outside this list that happens to resolve privately is not caught here. Whether a host came
+ * from a registered web redirect at all is a separate question, decided by `return_host_from`, not by this function.
  */
 export function isSharedReturnHost(host: string): boolean {
   const url = URL.parse(`https://${host.trim()}`);
@@ -373,6 +382,7 @@ export function groupGrantAccessByApp(
       if (name) named.add(key);
     }
     app.clientIds.push(registration.client_id);
+    app.returnsToRegisteredWebAddress = (app.returnsToRegisteredWebAddress ?? true) && registration.return_host_from === "web_redirect";
     const rowSurvives = (row: AppAccess["sourceAccess"][number]): boolean => {
       if (!inventory) return true;
       const ids = row.all_accounts ? row.connection_ids ?? [] : row.source.connection_id ? [row.source.connection_id] : [];
@@ -529,10 +539,13 @@ export function groupGrantAccessByApp(
     const sameName = verifiedApps.filter((other) => nameKey(other.name) === appName);
     // One predicate for both: a verified app of this name that is reading now and sits at this address. Another
     // verified app at the same address, or a stopped one of this name, vouches for nothing. And the address is only
-    // evidence when nobody else can be there: the return host is what receives the sign-in, which tells who the app is
-    // only if it is a public host (see `isSharedReturnHost`). A loopback, private or unreadable address never vouches,
-    // however the name and the verified app match.
+    // evidence when it is where the sign-in is actually sent and nobody else can be there: the host must come from a
+    // registered http(s) redirect (an older registration with none only has the host its client id spells, and a custom
+    // scheme's label is no machine; both are shown, never trusted), and it must be a public host (see
+    // `isSharedReturnHost`), not a loopback, private or unreadable address. The name and the verified app matching is
+    // not enough without both.
     const vouchedFor =
+      app.returnsToRegisteredWebAddress === true &&
       !isSharedReturnHost(app.place) &&
       sameName.some((other) => other.state === "reading" && other.verifiedHost === app.place);
     app.returnsToVerifiedOrigin = !app.verified && vouchedFor;

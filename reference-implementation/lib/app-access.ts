@@ -39,6 +39,8 @@ export interface AppAccess {
   client_name: string;
   client_name_source?: "registration" | "stored" | "client_id" | null;
   return_host: string | null;
+  /** Where `return_host` came from; absent means unknown. Only a registered web redirect can vouch for an app. */
+  return_host_from?: ReturnHostFrom | null;
   returns_to_this_computer: boolean;
   domain_control_verified: boolean;
   sources: AppAccessSource[];
@@ -85,9 +87,8 @@ export interface AppAccessInstanceRow {
 
 /**
  * The host an app sends the owner back to: the first redirect address's host
- * and nothing else (no path, query, code or state). Only a web address (http or https) names a place: a custom-scheme
- * or native-app redirect (`myapp://...`, `com.example.app:/...`) has no machine in it, what follows the scheme is the
- * app's own label, so it has no host.
+ * and nothing else (no path, query, code or state). It is display text: a custom-scheme or native-app redirect
+ * (`myapp://label/...`) also has one, which is the app's own label, not a machine. `returnHostFrom` says which.
  */
 export function redirectHost(redirectUris: unknown): string | null {
   const redirect = Array.isArray(redirectUris) ? redirectUris[0] : null;
@@ -95,14 +96,30 @@ export function redirectHost(redirectUris: unknown): string | null {
     return null;
   }
   try {
-    const url = new URL(redirect);
-    if (url.protocol !== "https:" && url.protocol !== "http:") {
-      return null;
-    }
-    return url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+    return new URL(redirect).hostname.replace(/^\[|\]$/g, "").toLowerCase();
   } catch {
     return null;
   }
+}
+
+/**
+ * Where an app's return host came from, which decides whether it is evidence of anything:
+ * - `web_redirect`: the first registered redirect is an http(s) address, the place the sign-in is sent;
+ * - `other_redirect`: a registered redirect with a custom scheme or a native-app form, which names no machine;
+ * - `client_id`: no redirect is on file and the host is only the one written in the client id, an address nobody
+ *   observed the sign-in go to (anyone can write any client id).
+ * Only `web_redirect` can vouch for an app; the other two are shown and never trusted.
+ */
+export type ReturnHostFrom = "client_id" | "other_redirect" | "web_redirect";
+
+export function returnHostFrom(redirectUris: unknown, clientIdHost: string | null): ReturnHostFrom | null {
+  const host = redirectHost(redirectUris);
+  if (host !== null) {
+    const redirect = (redirectUris as unknown[])[0] as string;
+    const protocol = URL.parse(redirect)?.protocol;
+    return protocol === "https:" || protocol === "http:" ? "web_redirect" : "other_redirect";
+  }
+  return clientIdHost ? "client_id" : null;
 }
 
 /** The host a redirect names is this computer: `localhost`, any 127.x.x.x address, or `::1`. */
@@ -278,6 +295,7 @@ export function projectAppAccess(
         client_name: registeredName || storedName || clientHost?.replace(LEADING_WWW, "") || "",
         client_name_source: nameSource,
         return_host: host,
+        return_host_from: returnHostFrom(metadata.redirect_uris, clientHost),
         returns_to_this_computer: isLoopbackHost(host),
         // Set below, from a stored trust signal only: never from the shape of the client ID.
         domain_control_verified: false,

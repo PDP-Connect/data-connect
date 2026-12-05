@@ -43,7 +43,7 @@ const grant = (id: string) => ({
   stopped_reason: null, last_read_at: null, grant_ids: [id], active_grant_ids: [id], package_ids: [],
 });
 const registration = (clientId: string, returnHost: string) => ({
-  client_id: clientId, client_name: "Claude", return_host: returnHost, returns_to_this_computer: false,
+  client_id: clientId, client_name: "Claude", return_host: returnHost, return_host_from: "web_redirect", returns_to_this_computer: false,
   domain_control_verified: false, reads_last_7_days: 0, sources: [grant(`${clientId}-grant`)],
 });
 const fourteen = Array.from({ length: 14 }, (_, index) => registration(`cli_${index}`, "claude.ai"));
