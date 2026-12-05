@@ -9,15 +9,18 @@ import { createPairwiseBindingProducer, type PairwiseBindingInstance, type Pairw
 import { describeErrorForLog, pairwiseBindingLogHooks } from "../server/pairwise-as-logging.ts";
 
 const SENTINEL = "sentinel-subject-7f3a91c2";
+// Upper-case and code-shaped, so a filter that only checks shape lets it through.
+const CODE_SHAPED_SENTINEL = "SUBJECT_7F3A91C2";
+const SQLSTATE_SHAPED_SENTINEL = "ZZ9A1";
 
 // A storage driver error as it can arrive: the row it was working on is in the message, the cause, extra
 // properties, and a code field.
-function driverErrorCarryingSubject(): Error {
+function driverErrorCarryingSubject(code: string = SENTINEL): Error {
   const err = new Error(`duplicate key value violates constraint for owner_subject_id=${SENTINEL}`, {
     cause: new Error(`row (${SENTINEL}) failed`),
   });
   err.name = "error";
-  Object.assign(err, { code: SENTINEL, detail: `Key (owner_subject_id)=(${SENTINEL}) already exists.`, parameters: [SENTINEL] });
+  Object.assign(err, { code, detail: `Key (owner_subject_id)=(${SENTINEL}) already exists.`, parameters: [SENTINEL] });
   return err;
 }
 
@@ -54,7 +57,7 @@ test("a backfill failure on one instance logs a fixed reason and the class, and 
   const producer = createPairwiseBindingProducer(
     sources({
       declaredSource: async () => {
-        throw driverErrorCarryingSubject();
+        throw driverErrorCarryingSubject(CODE_SHAPED_SENTINEL);
       },
     }),
     pairwiseBindingLogHooks(log.logger)
@@ -67,6 +70,7 @@ test("a backfill failure on one instance logs a fixed reason and the class, and 
     },
   ]);
   assert.equal(log.everything().includes(SENTINEL), false, log.everything());
+  assert.equal(log.everything().includes(CODE_SHAPED_SENTINEL), false, log.everything());
 });
 
 test("a failure to list the owners, and a failure to list one owner's instances, log the same way", async () => {
@@ -74,7 +78,7 @@ test("a failure to list the owners, and a failure to list one owner's instances,
   await createPairwiseBindingProducer(
     sources({
       listInstanceOwners: async () => {
-        throw driverErrorCarryingSubject();
+        throw driverErrorCarryingSubject(CODE_SHAPED_SENTINEL);
       },
     }),
     pairwiseBindingLogHooks(log.logger)
@@ -84,7 +88,7 @@ test("a failure to list the owners, and a failure to list one owner's instances,
       listInstanceOwners: async () => [
         {
           instances: async () => {
-            throw driverErrorCarryingSubject();
+            throw driverErrorCarryingSubject(CODE_SHAPED_SENTINEL);
           },
         },
       ],
@@ -97,6 +101,7 @@ test("a failure to list the owners, and a failure to list one owner's instances,
     assert.equal("err" in record, false);
   }
   assert.equal(log.everything().includes(SENTINEL), false, log.everything());
+  assert.equal(log.everything().includes(CODE_SHAPED_SENTINEL), false, log.everything());
 });
 
 test("a storage error while attaching bindings logs a fixed reason and the class only", async () => {
@@ -107,7 +112,7 @@ test("a storage error while attaching bindings logs a fixed reason and the class
     sources({
       context,
       getInstance: async () => {
-        throw driverErrorCarryingSubject();
+        throw driverErrorCarryingSubject(CODE_SHAPED_SENTINEL);
       },
     }),
     pairwiseBindingLogHooks(log.logger)
@@ -122,16 +127,21 @@ test("a storage error while attaching bindings logs a fixed reason and the class
   assert.deepEqual(log.records[0]?.record, { errorClass: "other" });
   assert.equal(log.records[0]?.message, "pairwise bindings: could not build one binding; the answer went on without it");
   assert.equal(log.everything().includes(SENTINEL), false, log.everything());
+  assert.equal(log.everything().includes(CODE_SHAPED_SENTINEL), false, log.everything());
 });
 
-test("describeErrorForLog keeps a listed class and a driver-shaped code, and drops everything else", () => {
+test("describeErrorForLog keeps a listed class and a listed driver code, and drops everything else", () => {
   const sqlState = Object.assign(new Error(`x ${SENTINEL}`), { code: "23505", name: "DatabaseError" });
   assert.deepEqual(describeErrorForLog(sqlState), { errorClass: "DatabaseError", errorCode: "23505" });
-  assert.deepEqual(describeErrorForLog(Object.assign(new Error("x"), { code: "ECONNRESET" })), { errorClass: "Error", errorCode: "ECONNRESET" });
-  assert.deepEqual(describeErrorForLog(Object.assign(new Error("x"), { code: "SQLITE_BUSY" })), { errorClass: "Error", errorCode: "SQLITE_BUSY" });
-  assert.deepEqual(describeErrorForLog(driverErrorCarryingSubject()), { errorClass: "other" });
+  for (const code of ["ECONNRESET", "ECONNREFUSED", "ETIMEDOUT", "SQLITE_BUSY", "SQLITE_LOCKED", "57P01", "40P01"]) {
+    assert.deepEqual(describeErrorForLog(Object.assign(new Error("x"), { code })), { errorClass: "Error", errorCode: code });
+  }
+  for (const code of [SENTINEL, CODE_SHAPED_SENTINEL, SQLSTATE_SHAPED_SENTINEL, "SQLITE_SOMETHING_ELSE", "econnreset", ""]) {
+    assert.deepEqual(describeErrorForLog(Object.assign(new Error("x"), { code })), { errorClass: "Error" }, `code ${code}`);
+  }
+  assert.deepEqual(describeErrorForLog(driverErrorCarryingSubject(CODE_SHAPED_SENTINEL)), { errorClass: "other" });
   class SubjectNamedError extends Error {
-    override name = SENTINEL;
+    override name = CODE_SHAPED_SENTINEL;
   }
   assert.deepEqual(describeErrorForLog(new SubjectNamedError("x")), { errorClass: "other" });
   assert.deepEqual(describeErrorForLog(SENTINEL), { errorClass: "other" });

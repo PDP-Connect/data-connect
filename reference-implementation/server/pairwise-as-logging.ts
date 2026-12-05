@@ -6,10 +6,10 @@ import type { PairwiseBindingProducerOptions } from "./pairwise-as-bindings.ts";
 /**
  * What the pairwise identity paths may log about a failure. A storage driver error can carry the row it was
  * working on in its message, its cause or extra properties, and these paths work on per-person rows, so the
- * error object and message never reach the log. Only a class from a fixed list and a code of the shape drivers
- * use for codes (SQLSTATE, ECONNRESET, SQLITE_BUSY) do. The server has no shared helper for this: the
- * neighbouring ones either redact a message by pattern (`sanitizeProjectionError`) or are private to one
- * module with that module's own code list (`safeNetworkErrorCode` in streaming/routes.ts).
+ * error object and message never reach the log. Only a class and a code from the fixed lists below do. A code
+ * is checked by membership, never by shape: a string that merely looks like a code could be data. The server has
+ * no shared helper for this: the neighbouring ones either redact a message by pattern (`sanitizeProjectionError`)
+ * or are private to one module with that module's own code list (`safeNetworkErrorCode` in streaming/routes.ts).
  */
 export interface LoggableErrorFields {
   errorClass: string;
@@ -26,15 +26,48 @@ const LOGGABLE_ERROR_CLASSES: ReadonlySet<string> = new Set([
   "TypeError",
 ]);
 
-// SQLSTATE ("23505", "08006") or an upper-case driver code ("ECONNRESET", "SQLITE_BUSY", "ERR_X").
-const LOGGABLE_ERROR_CODE = /^(?:[0-9A-Z]{5}|[A-Z][A-Z0-9_]{2,39})$/;
+// The driver codes worth seeing in a log: connection loss and refusal, timeouts, lock contention, the
+// SQLSTATEs for a dropped or restarting server, a deadlock, a serialization failure and a unique violation,
+// and the SQLite busy, locked, disk and corruption results. Anything else is left out.
+const LOGGABLE_ERROR_CODES: ReadonlySet<string> = new Set([
+  "08000",
+  "08001",
+  "08003",
+  "08004",
+  "08006",
+  "08P01",
+  "23505",
+  "40001",
+  "40P01",
+  "53100",
+  "53200",
+  "53300",
+  "55P03",
+  "57014",
+  "57P01",
+  "57P02",
+  "57P03",
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "ENOTFOUND",
+  "EPIPE",
+  "ETIMEDOUT",
+  "SQLITE_BUSY",
+  "SQLITE_CANTOPEN",
+  "SQLITE_CONSTRAINT",
+  "SQLITE_CORRUPT",
+  "SQLITE_FULL",
+  "SQLITE_IOERR",
+  "SQLITE_LOCKED",
+  "SQLITE_READONLY",
+]);
 
 export function describeErrorForLog(err: unknown): LoggableErrorFields {
   const name = err instanceof Error ? err.name : "";
   const code = err instanceof Error ? (err as { code?: unknown }).code : undefined;
   return {
     errorClass: LOGGABLE_ERROR_CLASSES.has(name) ? name : "other",
-    ...(typeof code === "string" && LOGGABLE_ERROR_CODE.test(code) ? { errorCode: code } : {}),
+    ...(typeof code === "string" && LOGGABLE_ERROR_CODES.has(code) ? { errorCode: code } : {}),
   };
 }
 
