@@ -63,9 +63,13 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WIPE="$SCRIPT_DIR/fresh-start-wipe.mjs"
 DATA_DIR="$HOME/Library/Application Support/dev.dataconnect/unified"
 REMOTE_DIRS=()
+REMOTE_NOTES=()
 if command -v node > /dev/null 2>&1; then
-  while IFS= read -r path; do
-    [ -n "$path" ] && REMOTE_DIRS+=("$path")
+  while IFS=$'\t' read -r kind value; do
+    case "$kind" in
+      remove) REMOTE_DIRS+=("$value") ;;
+      note) REMOTE_NOTES+=("$value") ;;
+    esac
   done < <(node "$WIPE" list "$DATA_DIR")
 fi
 
@@ -95,6 +99,9 @@ if $UNINSTALL; then
     fi
   done
 fi
+for note in ${REMOTE_NOTES[@]+"${REMOTE_NOTES[@]}"}; do
+  echo -e "  ${YELLOW}!${NC} $note"
+done
 echo ""
 
 if [ "$found_any" = false ]; then
@@ -124,10 +131,17 @@ WIPE_PATHS=("${DIRS[@]}")
 if $UNINSTALL; then
   WIPE_PATHS+=("${APP_PATHS[@]}")
 fi
-node "$WIPE" wipe "$DATA_DIR" "${WIPE_PATHS[@]}" || {
-  echo -e "  ${RED}Nothing was removed.${NC}"
+status=0
+node "$WIPE" wipe "$DATA_DIR" "${WIPE_PATHS[@]}" || status=$?
+if [ "$status" -ne 0 ]; then
+  if [ "$status" -eq 1 ]; then
+    # A file-system error after earlier removals: what was removed is listed above.
+    echo -e "  ${RED}The reset stopped part-way. What was removed is listed above; fix the problem and run it again.${NC}"
+  else
+    echo -e "  ${RED}Nothing was removed.${NC}"
+  fi
   exit 1
-}
+fi
 
 echo ""
 if $UNINSTALL; then

@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -166,22 +166,77 @@ test("a reset while a mover holds the lock before any destination or staging fol
   mover.kill("SIGKILL");
 });
 
-// A home the owner chose by hand: the reset names it and removes it, but only when it holds remote
-// access state; `PDPP_REACHABILITY_HOME` pointing at some other folder never removes that folder.
-for (const holdsState of [true, false]) {
-  test(`a home set by hand is ${holdsState ? "named and removed" : "left alone when it holds no remote access files"}`, { skip: process.platform === "win32" }, async (t) => {
-    const home = await mkdtemp(join(await realpath("/tmp"), "o-"));
-    t.after(() => rm(home, { recursive: true, force: true }));
-    const dataDir = join(home, "Library", "Application Support", "dev.dataconnect", "unified");
-    await mkdir(dataDir, { recursive: true });
-    await writeFile(join(dataDir, "pdpp.sqlite"), "data");
-    const chosen = join(home, "chosen");
-    await mkdir(join(chosen, holdsState ? "identities" : "notes"), { recursive: true });
-    await writeFile(join(chosen, holdsState ? "embedding-state.json" : "notes.txt"), "{}");
-    const env: NodeJS.ProcessEnv = { ...process.env, FRESH_START_NO_KILL: "1", HOME: home, XDG_STATE_HOME: join(home, "s"), PDPP_REACHABILITY_HOME: chosen };
-    const { stdout } = await run("bash", [script, "--yes"], { env });
-    assert.equal(stdout.includes(chosen), holdsState, `the output ${holdsState ? "names" : "does not name"} the chosen folder`);
-    assert.equal(await exists(chosen), !holdsState);
-    assert.equal(await exists(dataDir), false, "the data folder is removed either way");
-  });
+// A home the owner chose by hand may be a folder the app did not create, so a reset never removes the
+// folder. It removes only the app's own entries inside it (Gozar's state), and leaves everything else.
+// A folder with none of those entries is named in the preview and left as it is.
+async function handChosen(t: test.TestContext, entries: Record<string, string>) {
+  const home = await mkdtemp(join(await realpath("/tmp"), "o-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const dataDir = join(home, "Library", "Application Support", "dev.dataconnect", "unified");
+  await mkdir(dataDir, { recursive: true });
+  await writeFile(join(dataDir, "pdpp.sqlite"), "data");
+  const chosen = join(home, "chosen");
+  for (const [name, text] of Object.entries(entries)) {
+    await mkdir(join(chosen, name, ".."), { recursive: true });
+    await writeFile(join(chosen, name), text);
+  }
+  const env: NodeJS.ProcessEnv = { ...process.env, FRESH_START_NO_KILL: "1", HOME: home, XDG_STATE_HOME: join(home, "s"), PDPP_REACHABILITY_HOME: chosen };
+  return { chosen, dataDir, env };
 }
+
+test("a home set by hand: only the app's own entries are removed; the folder and anything else stay", { skip: process.platform === "win32" }, async (t) => {
+  const { chosen, dataDir, env } = await handChosen(t, {
+    "identities/ed25519/key.json": "{}",
+    "embedding-state.json": "{}",
+    "custody/sealed": "x",
+    "setup/ngrok.json": "{}",
+    "attached/att_0123456789abcdef/state": "x",
+    // Not the app's: next to its entries, and they must survive.
+    "notes.txt": "mine",
+    "photos/2026/a.jpg": "jpeg",
+    "setup-notes.md": "mine",
+  });
+  const { stdout } = await run("bash", [script, "--yes"], { env });
+  assert.equal(stdout.includes(chosen), true, "the output names the chosen folder");
+  for (const gone of ["identities", "embedding-state.json", "custody", "setup", "attached"]) {
+    assert.equal(await exists(join(chosen, gone)), false, `${gone} is the app's: removed`);
+  }
+  assert.equal(await exists(chosen), true, "the folder stays");
+  for (const kept of ["notes.txt", join("photos", "2026", "a.jpg"), "setup-notes.md"]) {
+    assert.equal(await exists(join(chosen, kept)), true, `${kept} is not the app's: it stays`);
+  }
+  assert.equal(await exists(dataDir), false, "the data folder is removed");
+});
+
+test("a home set by hand with none of the app's entries is named and left as it is", { skip: process.platform === "win32" }, async (t) => {
+  const { chosen, dataDir, env } = await handChosen(t, { "notes.txt": "mine", "photos/a.jpg": "jpeg" });
+  const { stdout } = await run("bash", [script, "--yes"], { env });
+  assert.equal(stdout.includes(chosen), true, "the preview names the folder it is leaving");
+  assert.match(stdout, /not removed|left as it is/i);
+  assert.deepEqual((await readdir(chosen)).sort(), ["notes.txt", "photos"]);
+  assert.equal(await exists(dataDir), false);
+});
+
+// A file-system error after earlier removals leaves a partial wipe, and says so; no lock means nothing was removed.
+test("a failure part-way through a reset says what was removed, and is not reported as nothing removed", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async (t) => {
+  const home = await mkdtemp(join(await realpath("/tmp"), "p-"));
+  const logs = join(home, "Library", "Logs");
+  t.after(async () => { await chmod(logs, 0o755).catch(() => undefined); await rm(home, { recursive: true, force: true }); });
+  const dataDir = join(home, "Library", "Application Support", "dev.dataconnect", "unified");
+  await mkdir(dataDir, { recursive: true });
+  await writeFile(join(dataDir, "pdpp.sqlite"), "data");
+  await mkdir(join(logs, "dev.dataconnect"), { recursive: true });
+  await writeFile(join(logs, "dev.dataconnect", "app.log"), "log");
+  await chmod(logs, 0o555); // its child cannot be removed: the wipe fails after the data folder is gone
+  const env: NodeJS.ProcessEnv = { ...process.env, FRESH_START_NO_KILL: "1", HOME: home, XDG_STATE_HOME: join(home, "s") };
+  await assert.rejects(run("bash", [script, "--yes"], { env }), (error: { code?: number; stderr?: string; stdout?: string }) => {
+    const out = `${error.stdout}${error.stderr}`;
+    assert.notEqual(error.code, 0);
+    assert.match(out, /removed .*dev\.dataconnect/, "what was already removed is listed");
+    assert.match(out, /stopped part-way/i);
+    assert.doesNotMatch(out, /Nothing was removed/);
+    return true;
+  });
+  assert.equal(await exists(dataDir), false, "the earlier removal did happen");
+  assert.equal(await exists(join(logs, "dev.dataconnect", "app.log")), true);
+});
