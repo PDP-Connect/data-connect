@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { createDefaultStreamingCompanionFactory as createStreamingBackendCompanionFactory } from "../server/streaming/companion-factory.ts";
@@ -1162,12 +1162,7 @@ test("n.eko strict mode leaves a desktop 1440x900 client on the 1440x900 screen"
 });
 
 test("n.eko image screens fit a phone held sideways within the crop limit, so the stream is never stretched", async () => {
-  const xorg = await readFile(new URL("../../docker/neko/xorg.conf", import.meta.url), "utf8");
-  const shippedScreens = [...xorg.matchAll(/Modeline "(\d+)x(\d+)_30\.00"/g)].map((m) => ({
-    height: Number(m[2]),
-    rate: 30,
-    width: Number(m[1]),
-  }));
+  const shippedScreens = driverOfferedScreens(await readFile(XORG_CONF, "utf8"));
   // The stage a phone offers sideways: the full width, the height under the app header.
   for (const stage of [
     { height: 357, width: 844 },
@@ -1188,6 +1183,278 @@ test("n.eko image screens fit a phone held sideways within the crop limit, so th
     const drift = Math.abs(applied.width / applied.height / (stage.width / stage.height) - 1);
     assert.ok(drift <= 0.02, `${stage.width}x${stage.height} got ${applied.width}x${applied.height}, ${drift} off the stage shape`);
   }
+});
+
+const XORG_CONF = new URL("../../docker/neko/xorg.conf", import.meta.url);
+const XORG_BEFORE = new URL("./fixtures/neko-xorg-before-phone-series.conf", import.meta.url);
+
+/**
+ * The screens the n.eko image offers. The dummy X driver copies its RandR modes from the modelines named in the
+ * Screen section's `Modes` list (xf86-video-dummy `dummy_output_get_modes` copies `pScrn->modes`, which
+ * `xf86ValidateModes` fills from that list), so a Modeline that is not named there is never offered.
+ */
+function driverOfferedScreens(xorg: string): Array<{ height: number; rate: number; width: number }> {
+  const modelines = new Map(
+    [...xorg.matchAll(/Modeline "((\d+)x(\d+)_(\d+)\.\d+)"/g)].map((m) => [
+      m[1],
+      { height: Number(m[3]), rate: Number(m[4]), width: Number(m[2]) },
+    ])
+  );
+  const modesLine = xorg.match(/^\s*Modes\s+((?:"[^"]+"\s*)+)$/m)?.[1] ?? "";
+  return [...modesLine.matchAll(/"([^"]+)"/g)].flatMap((m) => {
+    const screen = modelines.get(m[1] ?? "");
+    return screen ? [screen] : [];
+  });
+}
+
+// Same cover-fit crop the adapter ranks by: n.eko captures whole multiples of 8 px of width; cropping the height
+// counts double.
+function coverCrop(screen: { height: number; width: number }, stage: { height: number; width: number }): number {
+  const capturedWidth = screen.width - (screen.width % 8);
+  const scale = Math.max(stage.width / capturedWidth, stage.height / screen.height);
+  const horizontalCrop = Math.max(0, capturedWidth * scale - stage.width) * stage.height;
+  const verticalCrop = Math.max(0, screen.height * scale - stage.height) * stage.width;
+  return (horizontalCrop + 2 * verticalCrop) / (stage.width * stage.height);
+}
+
+// What the server hands the adapter for a client: CSS size only (`mobile` and DPR are stripped for n.eko).
+function stageViewport(width: number, height: number): Record<string, unknown> {
+  return { deviceScaleFactor: 1, height, screenHeight: height, screenWidth: width, width };
+}
+
+test("n.eko image: the generated phone and foldable screens and their Modes names match the generator", async () => {
+  const { namingProblems, renderXorgConf } = (await import("../../docker/neko/xorg-screens.mjs")) as {
+    namingProblems: (text: string) => string[];
+    renderXorgConf: (text: string) => string;
+  };
+  const xorg = await readFile(XORG_CONF, "utf8");
+  assert.equal(renderXorgConf(xorg), xorg, "xorg.conf is stale: run node docker/neko/xorg-screens.mjs --write");
+  assert.deepEqual(namingProblems(xorg), []);
+  // A handwritten name removed from Modes, and a name with no Modeline, are both reported.
+  assert.deepEqual(namingProblems(xorg.replace(/^( *Modes [^\n]*?) "412x915_30\.00"/m, "$1")), [
+    "Modeline 412x915_30.00 is not named in Modes",
+  ]);
+  assert.deepEqual(namingProblems(xorg.replace(/^( *Modes "[^"]+")/m, '$1 "999x999_30.00"')), [
+    "Modes names 999x999_30.00, which has no Modeline",
+  ]);
+});
+
+test("n.eko image offers every screen it defines: each Modeline is named in the Screen section's Modes list", async () => {
+  const xorg = await readFile(XORG_CONF, "utf8");
+  const defined = [...xorg.matchAll(/Modeline "([^"]+)"/g)].map((m) => m[1]);
+  const named = [...(xorg.match(/^\s*Modes\s+((?:"[^"]+"\s*)+)$/m)?.[1] ?? "").matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(
+    defined.filter((name) => !named.includes(name)),
+    [],
+    "a Modeline that is not in Modes is never offered by the driver"
+  );
+  assert.deepEqual(
+    named.filter((name) => !defined.includes(name)),
+    [],
+    "a Modes entry without a Modeline is not a mode"
+  );
+  assert.equal(driverOfferedScreens(xorg).length, defined.length);
+});
+
+const PHONE_PICKS_FIXTURE = new URL("./fixtures/neko-phone-screen-picks.json", import.meta.url);
+const PHONE_GRID = { heights: { from: 600, step: 25, to: 1300 }, widths: { from: 360, step: 4, to: 460 } };
+
+/** Run-length form of the picks over the grid: per width, `[fromHeight, "WxH"]` wherever the pick changes. */
+async function phoneGridPicks(
+  screens: Array<{ height: number; rate: number; width: number }>
+): Promise<Record<string, Array<[number, string]>>> {
+  const picks: Record<string, Array<[number, string]>> = {};
+  for (let width = PHONE_GRID.widths.from; width <= PHONE_GRID.widths.to; width += PHONE_GRID.widths.step) {
+    const runs: Array<[number, string]> = [];
+    for (let height = PHONE_GRID.heights.from; height <= PHONE_GRID.heights.to; height += PHONE_GRID.heights.step) {
+      const applied = await postedScreenFor(stageViewport(width, height), screens);
+      const mode = `${applied.width}x${applied.height}`;
+      if (runs.at(-1)?.[1] !== mode) {
+        runs.push([height, mode]);
+      }
+    }
+    picks[String(width)] = runs;
+  }
+  return picks;
+}
+
+test("n.eko image: the exact screen the picker takes for every phone stage 360-460 wide, 600-1300 tall", async () => {
+  const shippedScreens = driverOfferedScreens(await readFile(XORG_CONF, "utf8"));
+  const actual = await phoneGridPicks(shippedScreens);
+  if (process.env.UPDATE_NEKO_PHONE_PICKS === "1") {
+    const lines = Object.entries(actual).map(([width, runs]) => ` ${JSON.stringify(width)}: ${JSON.stringify(runs)}`);
+    await writeFile(PHONE_PICKS_FIXTURE, `{\n${lines.join(",\n")}\n}\n`);
+  }
+  // The floor for a phone is 500 to 504 px wide: Chromium will not make a window narrower than 500, and the series is
+  // 504 wide. Every pick must be in that band and within the 2% crop limit; the fixture pins the exact mode.
+  const stages: Array<[number, number]> = [
+    [412, 600],
+    [412, 1100],
+    [412, 1300],
+    [390, 1030],
+    [448, 1300],
+    [412, 775],
+  ];
+  for (const [width, height] of stages) {
+    const applied = await postedScreenFor(stageViewport(width, height), shippedScreens);
+    assert.ok(applied.width >= 500 && applied.width <= 504, `${width}x${height} -> ${applied.width}x${applied.height}`);
+    assert.ok(coverCrop(applied, { height, width }) <= 0.02, `${width}x${height} -> ${applied.width}x${applied.height}`);
+  }
+  for (const [widthKey, runs] of Object.entries(actual)) {
+    for (const [height, mode] of runs) {
+      const [pickWidth, pickHeight] = mode.split("x").map(Number) as [number, number];
+      assert.ok(pickWidth >= 500 && pickWidth <= 504, `${widthKey}x${height} -> ${mode}`);
+      assert.ok(coverCrop({ height: pickHeight, width: pickWidth }, { height, width: Number(widthKey) }) <= 0.02, `${widthKey}x${height} -> ${mode}`);
+    }
+  }
+  const expected = JSON.parse(await readFile(PHONE_PICKS_FIXTURE, "utf8"));
+  assert.deepEqual(actual, expected, "picks changed: review them, then UPDATE_NEKO_PHONE_PICKS=1 to rewrite the fixture");
+});
+
+const FOLDABLE_PICKS_FIXTURE = new URL("./fixtures/neko-foldable-screen-picks.json", import.meta.url);
+// Foldable inner screens and small tablets held upright: clients 555 to 720 px wide, stages 1.15x to 2.45x as tall.
+const FOLDABLE_NAMED: Array<[number, number]> = [
+  [557, 951],
+  [600, 900],
+  [673, 841],
+  [600, 960],
+  [720, 1280],
+  [640, 1000],
+];
+
+async function foldableGridPicks(
+  screens: Array<{ height: number; rate: number; width: number }>
+): Promise<Record<string, Array<[number, string]> | string>> {
+  const picks: Record<string, Array<[number, string]> | string> = {};
+  for (const [width, height] of FOLDABLE_NAMED) {
+    const applied = await postedScreenFor(stageViewport(width, height), screens);
+    picks[`${width}x${height}`] = `${applied.width}x${applied.height}`;
+  }
+  for (let width = 555; width <= 720; width += 15) {
+    const runs: Array<[number, string]> = [];
+    for (let height = Math.ceil((width * 1.15) / 50) * 50; height <= width * 2.45; height += 50) {
+      const applied = await postedScreenFor(stageViewport(width, height), screens);
+      const mode = `${applied.width}x${applied.height}`;
+      if (runs.at(-1)?.[1] !== mode) {
+        runs.push([height, mode]);
+      }
+    }
+    picks[String(width)] = runs;
+  }
+  return picks;
+}
+
+test("n.eko image: a foldable or small tablet 555-720 wide gets a screen near its own width within the crop limit", async () => {
+  const shippedScreens = driverOfferedScreens(await readFile(XORG_CONF, "utf8"));
+  const actual = await foldableGridPicks(shippedScreens);
+  if (process.env.UPDATE_NEKO_PHONE_PICKS === "1") {
+    const lines = Object.entries(actual).map(([key, value]) => ` ${JSON.stringify(key)}: ${JSON.stringify(value)}`);
+    await writeFile(FOLDABLE_PICKS_FIXTURE, `{\n${lines.join(",\n")}\n}\n`);
+  }
+  // 1 remote px is about 1 CSS px: the page is shrunk no more than 10% and enlarged no more than 10%, never the
+  // 0.55x of a high-density phone screen, and the shape is within the 2% crop limit.
+  const check = (width: number, height: number, mode: string) => {
+    const [pickWidth, pickHeight] = mode.split("x").map(Number) as [number, number];
+    const scale = width / (pickWidth - (pickWidth % 8));
+    assert.ok(scale >= 0.9 && scale <= 1.1, `${width}x${height} -> ${mode} is drawn at ${scale.toFixed(2)}x`);
+    assert.ok(coverCrop({ height: pickHeight, width: pickWidth }, { height, width }) <= 0.02, `${width}x${height} -> ${mode}`);
+  };
+  for (const [key, value] of Object.entries(actual)) {
+    if (typeof value === "string") {
+      const [width, height] = key.split("x").map(Number) as [number, number];
+      check(width, height, value);
+    } else {
+      for (const [height, mode] of value) {
+        check(Number(key), height, mode);
+      }
+    }
+  }
+  // Dense: every width 555 to 720 px, every 20 px of height from 1.15x to 2.45x the width.
+  for (let width = 555; width <= 720; width += 1) {
+    for (let height = Math.ceil((width * 1.15) / 20) * 20; height <= width * 2.45; height += 20) {
+      const applied = await postedScreenFor(stageViewport(width, height), shippedScreens);
+      check(width, height, `${applied.width}x${applied.height}`);
+    }
+  }
+  const expected = JSON.parse(await readFile(FOLDABLE_PICKS_FIXTURE, "utf8"));
+  assert.deepEqual(actual, expected, "picks changed: review them, then UPDATE_NEKO_PHONE_PICKS=1 to rewrite the fixture");
+});
+
+// The picker's ordered metrics as they were before the phone series, kept here as the reference it is compared with:
+// a screen within the 2% crop limit first; then, for a fit, how far from 1:1, then crop, then area; for a misfit,
+// crop first, then how far from 1:1, then area.
+function referenceKey(config: { height: number; width: number }, targetWidth: number, targetHeight: number): number[] {
+  const width = config.width - (config.width % 8);
+  const scale = Math.max(targetWidth / width, targetHeight / config.height);
+  const horizontal = Math.max(0, width * scale - targetWidth) * targetHeight;
+  const vertical = Math.max(0, config.height * scale - targetHeight) * targetWidth;
+  const crop = (horizontal + 2 * vertical) / (targetWidth * targetHeight);
+  const areaDelta = Math.abs(width * config.height - targetWidth * targetHeight);
+  const scaleDelta = Math.abs(Math.log(scale));
+  return crop <= 0.02 ? [0, scaleDelta, crop, areaDelta] : [1, crop, scaleDelta, areaDelta];
+}
+
+function compareKeys(a: number[], b: number[]): number {
+  return a.map((part, index) => part - (b[index] ?? 0)).find(Boolean) || 0;
+}
+
+function referencePick(
+  configs: Array<{ height: number; rate: number; width: number }>,
+  targetWidth: number,
+  targetHeight: number
+): { height: number; rate: number; width: number } {
+  const usable = configs.filter((config) => config.width >= 500);
+  const ranked = [...(usable.length ? usable : configs)].sort((a, b) =>
+    compareKeys(referenceKey(a, targetWidth, targetHeight), referenceKey(b, targetWidth, targetHeight))
+  );
+  return ranked[0] as { height: number; rate: number; width: number };
+}
+
+test("n.eko image: tablets and desktops take the screen they took before the phone and foldable series", async () => {
+  const shippedScreens = driverOfferedScreens(await readFile(XORG_CONF, "utf8"));
+  // The screens the image had before the phone and foldable series: integration's own xorg.conf.
+  const before = driverOfferedScreens(await readFile(XORG_BEFORE, "utf8"));
+  assert.ok(before.length < shippedScreens.length);
+  const named: Array<[number, number, string]> = [
+    [1280, 720, "1280x720"],
+    [1440, 900, "1920x1080"],
+    [768, 1024, "768x1024"],
+    [800, 1280, "800x1280"],
+  ];
+  for (const [width, height, expected] of named) {
+    const applied = await postedScreenFor(stageViewport(width, height), shippedScreens);
+    const reference = referencePick(before, width, height);
+    assert.equal(`${applied.width}x${applied.height}`, expected, `${width}x${height}`);
+    assert.equal(`${reference.width}x${reference.height}`, expected, `${width}x${height} before the series`);
+  }
+  // 600x960 used to take 800x1280 (drawn at 0.75x); it now takes a screen about its own width.
+  const tablet = await postedScreenFor(stageViewport(600, 960), shippedScreens);
+  assert.equal(referencePick(before, 600, 960).width, 800);
+  assert.ok(tablet.width >= 560 && tablet.width <= 616, `600x960 -> ${tablet.width}x${tablet.height}`);
+  // Dense grid, old ranking on the old screens against the new picker on the shipped screens, every client 500 to
+  // 800 px wide and a wider sweep. A pick may change only for the better (the new screen is within the 2% crop
+  // limit where the old pick did not, or is drawn nearer its CSS size, or crops less). Nothing else moves.
+  const moved: string[] = [];
+  const widths: number[] = [];
+  for (let width = 500; width <= 800; width += 1) {
+    widths.push(width);
+  }
+  for (let width = 840; width <= 2600; width += 41) {
+    widths.push(width);
+  }
+  for (const width of widths) {
+    for (let height = 400; height <= 1700; height += 53) {
+      const applied = await postedScreenFor(stageViewport(width, height), shippedScreens);
+      const reference = referencePick(before, width, height);
+      if (applied.width !== reference.width || applied.height !== reference.height) {
+        // Better: the new pick ranks ahead of the old one under the same ordered metrics (the old pick is still offered).
+        const better = compareKeys(referenceKey(applied, width, height), referenceKey(reference, width, height)) < 0;
+        assert.ok(better, `${width}x${height}: ${reference.width}x${reference.height} -> ${applied.width}x${applied.height}`);
+        moved.push(`${width}x${height}`);
+      }
+    }
+  }
+  assert.ok(moved.length > 0);
 });
 
 test("n.eko adapter emits explicit screen-configuration telemetry for mobile viewport updates", async () => {

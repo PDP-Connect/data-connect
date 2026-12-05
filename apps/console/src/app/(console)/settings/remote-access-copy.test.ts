@@ -1026,12 +1026,13 @@ test("the password-store messages read as plain sentences", async () => {
 	for (const message of Object.values(ERROR_MESSAGES)) { assert.ok(!/the this /i.test(message), message); }
 });
 
-test("an unknown value reads as the neutral sentence with its code labelled", async () => {
+test("an unknown value reads as its code alone, labelled, once", async () => {
   await withScreen(world(), async ({ container, settle }) => {
     await settle();
     const text = container.textContent ?? "";
-    assert.match(text, /Connection: DataConnect doesn't have a name for this value yet\. Code: https_tunnel/);
-    assert.match(text, /Reach: DataConnect doesn't have a name for this value yet\. Code: /);
+    assert.match(text, /Connection: Code: https_tunnel/);
+    assert.match(text, /Reach: The internet/);
+    assert.doesNotMatch(text, /doesn't have a name/);
     assert.doesNotMatch(text, /Observed binding|Local confinement/);
   }, true);
 });

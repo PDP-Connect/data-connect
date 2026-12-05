@@ -104,6 +104,10 @@ input.on("line", (line) => {
     return;
   }
   if (typeof message !== "object" || message === null || !("type" in message)) return;
+  if (message.type === "probe") {
+    send({ startRequested, type: "probe" });
+    return;
+  }
   if (message.type === "stop") {
     cancelled = true;
     releaseBuilder();

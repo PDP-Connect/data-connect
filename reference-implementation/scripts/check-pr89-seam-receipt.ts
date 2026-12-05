@@ -16,6 +16,7 @@ import {
   type CaseId,
   type CaseOutput,
   canonicalJson,
+  caseCommand,
   digest,
   exactSortedValues,
   FIXED_CLOCK,
@@ -196,18 +197,6 @@ export function parseCaseOutput(value: unknown, caseId: CaseId, definition = CAS
   return value as unknown as CaseOutput;
 }
 
-function expectedCaseCommand(definition: CaseDefinition): string[] {
-  return [
-    "node",
-    "--test",
-    "--import",
-    "tsx",
-    "--test-reporter",
-    "scripts/test-accounting/node-reporter.ts",
-    definition.testFile,
-  ];
-}
-
 function evidencePath(caseId: CaseId, evidenceRoot: string): string {
   return resolve(evidenceRoot, `${caseId}.json`);
 }
@@ -271,7 +260,7 @@ export async function readCaseEvidence({
   ) {
     fail(`${caseId} evidence identity or status is invalid`);
   }
-  if (canonicalJson(value.command as Json) !== canonicalJson(expectedCaseCommand(definition))) {
+  if (canonicalJson(value.command as Json) !== canonicalJson(caseCommand(caseId))) {
     fail(`${caseId} evidence command does not match the executed case definition`);
   }
   const output = parseCaseOutput(value.case_output, caseId, definition);
@@ -331,7 +320,7 @@ function allCasePaths(selector: (definition: CaseDefinition) => readonly string[
   return CASE_IDS.flatMap((caseId) => selector(CASE_DEFINITIONS[caseId]));
 }
 
-function relevantPaths(): string[] {
+export function receiptInputPaths(): string[] {
   return exactSortedValues([
     ...RECEIPT_STATIC_PATHS,
     ...allCasePaths((definition) => definition.fixturePaths),
@@ -414,7 +403,7 @@ export async function buildReceipt({
       repositoryRoot,
       allCasePaths((definition) => definition.implementationInputPaths)
     ),
-    relevant_file_tree_digest: await fileSetDigest(repositoryRoot, relevantPaths()),
+    relevant_file_tree_digest: await fileSetDigest(repositoryRoot, receiptInputPaths()),
     response_envelopes_digest: digest(
       canonicalJson(
         Object.fromEntries(CASE_IDS.map((caseId) => [caseId, evidence[caseId].case_output.response_envelopes]))

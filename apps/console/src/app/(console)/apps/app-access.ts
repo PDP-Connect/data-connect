@@ -10,6 +10,7 @@ import {
 } from "@pdpp/display";
 import { personDay } from "../history/day-cut.ts";
 import { connectionDisplayName } from "../lib/connection-display-name.ts";
+import { newestFirst, newestRead } from "../lib/newest-read.ts";
 import {
   appAccessConnectorKey,
   canonicalAppAccessSource,
@@ -28,7 +29,6 @@ export interface AppAccess {
   lastRead: string | null;
   name: string;
   neverRead?: boolean;
-  packageIds: string[];
   pendingId?: string;
   place: string;
   readsAllSources?: boolean;
@@ -215,15 +215,11 @@ export function groupGrantAccessByApp(
     // itself: its key lives in a different space, so trust is a property of how the group is built.
     const origin = ownerKey ? null : verifiedAppOrigin(registration);
     const verifiedHost = origin ? new URL(origin).host : null;
+    // Unverified registrations are keyed by their own client id: a name and a return place are only what the
+    // registration says about itself, so two unrelated registrations that give the same ones stay two apps.
     const key = origin
       ? JSON.stringify(["origin", origin])
-      : JSON.stringify([
-          "registration",
-          !ownerKey && registration.client_name_source !== "client_id" &&
-          (name || registration.return_host || registration.returns_to_this_computer)
-            ? [name, place]
-            : registration.client_id,
-        ]);
+      : JSON.stringify(["registration", registration.client_id]);
     let app = groups.get(key);
     if (!app) {
       app = {
@@ -235,7 +231,6 @@ export function groupGrantAccessByApp(
         place: verifiedHost ?? place,
         verified: verifiedHost !== null,
         verifiedHost,
-        packageIds: [],
         sources: [],
         sourceAccess: [],
         since: null,
@@ -271,6 +266,18 @@ export function groupGrantAccessByApp(
         previous.kinds = wasInForce && !inForce ? previous.kinds
           : !wasInForce && inForce ? [...row.kinds]
           : [...new Set([...previous.kinds, ...row.kinds])];
+        // The same rule decides the accounts: a record in force widens or narrows what the app can read now,
+        // a stopped one adds nothing to an active one, and two of the same kind combine.
+        if (!wasInForce && inForce) {
+          previous.all_accounts = row.all_accounts;
+          previous.connection_ids = row.connection_ids ? [...row.connection_ids] : undefined;
+        } else if (!(wasInForce && !inForce)) {
+          if (previous.all_accounts || row.all_accounts) previous.all_accounts = true;
+          else previous.all_accounts ??= row.all_accounts;
+          if (previous.connection_ids || row.connection_ids) {
+            previous.connection_ids = [...new Set([...(previous.connection_ids ?? []), ...(row.connection_ids ?? [])])];
+          }
+        }
         previous.grant_ids = [...new Set([...previous.grant_ids, ...row.grant_ids])];
         previous.active_grant_ids = [
           ...new Set([...previous.active_grant_ids, ...(inForce ? row.active_grant_ids : [])]),
@@ -279,9 +286,7 @@ export function groupGrantAccessByApp(
         if (row.first_issued_at < previous.first_issued_at) {
           previous.first_issued_at = row.first_issued_at;
         }
-        if (row.last_read_at && (!previous.last_read_at || row.last_read_at > previous.last_read_at)) {
-          previous.last_read_at = row.last_read_at;
-        }
+        previous.last_read_at = newestRead([previous.last_read_at, row.last_read_at], (value) => value, now)?.at ?? null;
         if (row.stopped_at && (!previous.stopped_at || row.stopped_at > previous.stopped_at)) {
           previous.stopped_at = row.stopped_at;
           previous.stopped_reason = row.stopped_reason;
@@ -306,6 +311,8 @@ export function groupGrantAccessByApp(
           grant_ids: [...row.grant_ids],
           active_grant_ids: inForce ? [...row.active_grant_ids] : [],
           package_ids: [...row.package_ids],
+          // A read after now is not a read, whether this row stands alone or is merged into by a later one.
+          last_read_at: newestRead([row.last_read_at], (value) => value, now)?.at ?? null,
         });
       }
       app.grantIds = [...new Set([...app.grantIds, ...row.grant_ids])];
@@ -360,11 +367,7 @@ export function groupGrantAccessByApp(
     const visible = surviving.length ? surviving : app.sourceAccess;
     app.sources = appSourceNames(app);
     app.since = visible.map((row) => row.first_issued_at).sort()[0] || null;
-    app.lastRead =
-      visible
-        .flatMap((row) => (row.last_read_at ? [row.last_read_at] : []))
-        .sort()
-        .at(-1) || null;
+    app.lastRead = newestRead(visible, (row) => row.last_read_at, now)?.at ?? null;
     app.expiresAt =
       app.state === "reading" && surviving.every((row) => row.expires_at)
         ? surviving
@@ -393,7 +396,6 @@ export function groupGrantAccessByApp(
       place: (request.client ? request.client.return_host : known?.place) || "no address given",
       verified: request.client ? Boolean(request.client.verified_domain) : known?.verified || false,
       verifiedHost: (request.client ? request.client.verified_domain : known?.verifiedHost) || null,
-      packageIds: [],
       sources: request.grant_preview?.source ? [namePendingSource(request.grant_preview.source) || "your data"] : [],
       sourceAccess: [],
       since: request.created_at,
@@ -409,7 +411,7 @@ export function groupGrantAccessByApp(
   return [
     ...waiting,
     ...[...groups.values()].sort(
-      (a, b) => (b.lastRead || "").localeCompare(a.lastRead || "") || a.name.localeCompare(b.name)
+      (a, b) => newestFirst(a.lastRead, b.lastRead) || a.name.localeCompare(b.name)
     ),
   ];
 }
