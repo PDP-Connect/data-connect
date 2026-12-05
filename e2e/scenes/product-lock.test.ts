@@ -7,7 +7,7 @@
  */
 
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -231,3 +231,131 @@ snapshots:
   assert.deepEqual([...snapshots.keys()], ["@typescript/typescript6@6.0.2"])
 })
 
+
+const HOST = { platform: "linux", arch: "x64", libc: "glibc" } as const
+
+test("a CRLF lockfile is read the same as an LF one", () => {
+  const crlf = LOCK.replace(/\n/g, "\r\n")
+  const expected = lockExpectations(LOCK)
+  const actual = lockExpectations(crlf)
+  assert.deepEqual([...actual.importers.keys()], [...expected.importers.keys()])
+  assert.deepEqual([...actual.packages.keys()], [...expected.packages.keys()])
+  assert.deepEqual([...actual.snapshots.keys()], [...expected.snapshots.keys()])
+  assert.ok(actual.importers.size === 2 && actual.packages.size > 0)
+})
+
+test("a CRLF lockfile does not make a stale install pass", () => {
+  const store: [string, string, string][] = [
+    ["top@1.0.0", "top", "1.0.0"],
+    ["middle@1.0.0", "middle", "1.0.0"],
+    ["leaf@0.9.0", "leaf", "0.9.0"],
+    ["lib@2.0.0", "lib", "2.0.0"],
+    ["@scope+pkg@3.0.0_peer@1.0.0", "@scope/pkg", "3.0.0"],
+    ["peer@1.0.0", "peer", "1.0.0"],
+  ]
+  withFixture({ store }, root => {
+    const crlf = LOCK.replace(/\n/g, "\r\n")
+    assert.deepEqual(installProblems(root, crlf, HOST), installProblems(root, LOCK, HOST))
+    assert.ok(installProblems(root, crlf, HOST).length > 0)
+  })
+})
+
+// Dependencies that are not registry versions: a tarball in the repository, a git-hosted tarball and a
+// workspace link. The lock gives the first two a `version` in the package table and the third a path.
+const SOURCES_LOCK = `---
+packageManagerDependencies:
+  pnpm:
+    version: 12.26.0
+---
+lockfileVersion: '9.0'
+
+importers:
+
+  .:
+    dependencies:
+      tarball-dep:
+        specifier: file:vendor/tarball-dep-1.0.0.tgz
+        version: file:vendor/tarball-dep-1.0.0.tgz
+      git-dep:
+        specifier: https://codeload.github.com/o/git-dep/tar.gz/abc123
+        version: https://codeload.github.com/o/git-dep/tar.gz/abc123
+      linked:
+        specifier: workspace:*
+        version: link:packages/linked
+
+packages:
+
+  tarball-dep@file:vendor/tarball-dep-1.0.0.tgz:
+    resolution: {integrity: sha512-t, tarball: file:vendor/tarball-dep-1.0.0.tgz}
+    version: 1.0.0
+
+  git-dep@https://codeload.github.com/o/git-dep/tar.gz/abc123:
+    resolution: {gitHosted: true, integrity: sha512-g, tarball: https://codeload.github.com/o/git-dep/tar.gz/abc123}
+    version: 2.0.0
+
+snapshots:
+
+  tarball-dep@file:vendor/tarball-dep-1.0.0.tgz: {}
+
+  git-dep@https://codeload.github.com/o/git-dep/tar.gz/abc123: {}
+`
+
+/** An install that matches `SOURCES_LOCK`, with the given versions and link shape for the three source packages. */
+function sourcesFixture({ tarball = "1.0.0", git = "2.0.0", link = "symlink" }: { tarball?: string; git?: string; link?: "symlink" | "copy" | "elsewhere" } = {}) {
+  const root = mkdtempSync(join(tmpdir(), "product-lock-sources-"))
+  writeFileSync(join(root, "pnpm-lock.yaml"), SOURCES_LOCK)
+  writePackage(join(root, "packages/linked"), "0.0.0")
+  writePackage(join(root, "packages/other"), "0.0.0")
+  writePackage(join(root, "node_modules/tarball-dep"), tarball)
+  writePackage(join(root, "node_modules/git-dep"), git)
+  writePackage(join(root, "node_modules/.pnpm/tarball-dep@file+vendor+tarball-dep-1.0.0.tgz/node_modules/tarball-dep"), tarball)
+  writePackage(join(root, "node_modules/.pnpm/git-dep@https+++codeload.github.com+o+git-dep+tar.gz+abc123/node_modules/git-dep"), git)
+  if (link === "symlink") symlinkSync("../packages/linked", join(root, "node_modules/linked"))
+  else if (link === "elsewhere") symlinkSync("../packages/other", join(root, "node_modules/linked"))
+  else cpSync(join(root, "packages/linked"), join(root, "node_modules/linked"), { recursive: true })
+  return root
+}
+
+const withSources = (options: Parameters<typeof sourcesFixture>[0], body: (root: string) => void) => {
+  const root = sourcesFixture(options)
+  try {
+    body(root)
+  } finally {
+    rmSync(root, { force: true, recursive: true })
+  }
+}
+
+test("tarball, git and linked dependencies that match the lock pass", () => {
+  withSources({}, root => assert.deepEqual(installProblems(root, SOURCES_LOCK, HOST), []))
+})
+
+test("a tarball dependency installed at another version than the lock's fails", () => {
+  withSources({ tarball: "0.9.0" }, root => {
+    assert.ok(installProblems(root, SOURCES_LOCK, HOST).some(problem => /tarball-dep is 0\.9\.0 but the lockfile wants 1\.0\.0/.test(problem)))
+  })
+})
+
+test("a git-hosted dependency installed at another version than the lock's fails", () => {
+  withSources({ git: "1.0.0" }, root => {
+    assert.ok(installProblems(root, SOURCES_LOCK, HOST).some(problem => /git-dep is 1\.0\.0 but the lockfile wants 2\.0\.0/.test(problem)))
+  })
+})
+
+test("a linked workspace package that is a stale copy, not a link, fails", () => {
+  withSources({ link: "copy" }, root => {
+    assert.ok(installProblems(root, SOURCES_LOCK, HOST).some(problem => /linked is not a link to packages\/linked/.test(problem)))
+  })
+})
+
+test("a linked workspace package that links somewhere else fails", () => {
+  withSources({ link: "elsewhere" }, root => {
+    assert.ok(installProblems(root, SOURCES_LOCK, HOST).some(problem => /linked is not a link to packages\/linked/.test(problem)))
+  })
+})
+
+test("a source dependency whose lock entry has no version to compare fails closed", () => {
+  const lock = SOURCES_LOCK.replace("    version: 1.0.0\n", "")
+  withSources({}, root => {
+    assert.ok(installProblems(root, lock, HOST).some(problem => /tarball-dep.*cannot be checked/.test(problem)))
+  })
+})

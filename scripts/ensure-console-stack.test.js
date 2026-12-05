@@ -761,6 +761,38 @@ describe("ensure console stack", () => {
       }
     })
 
+    it("fails when a link into the store names a package that was not flattened", () => {
+      const root = createStandalone()
+      try {
+        const store = join(root, "node_modules", ".pnpm")
+        // The app links a package whose store entry holds no real copy of it
+        // (only pnpm's bookkeeping), so flattening finds nothing to put at its place.
+        mkdirSync(join(store, "missing@1.0.0", "node_modules", ".bin"), { recursive: true })
+        symlinkSync(
+          join("..", "..", "..", "node_modules", ".pnpm", "missing@1.0.0", "node_modules", "missing"),
+          join(root, "apps", "console", "node_modules", "missing")
+        )
+        expect(() => flattenPnpmStore(root)).toThrow(/missing/)
+      } finally {
+        rmSync(root, { force: true, recursive: true })
+      }
+    })
+
+    it("fails when a scoped link into the store names a package that was not flattened", () => {
+      const root = createStandalone()
+      try {
+        const store = join(root, "node_modules", ".pnpm")
+        mkdirSync(join(store, "@scope+gone@1.0.0", "node_modules", "@scope"), { recursive: true })
+        symlinkSync(
+          join("..", "..", "..", "node_modules", ".pnpm", "@scope+gone@1.0.0", "node_modules", "@scope", "gone"),
+          join(root, "apps", "console", "node_modules", "gone")
+        )
+        expect(() => flattenPnpmStore(root)).toThrow(/@scope\/gone/)
+      } finally {
+        rmSync(root, { force: true, recursive: true })
+      }
+    })
+
     it("does not remove a link that points outside the store", () => {
       const root = createStandalone()
       try {

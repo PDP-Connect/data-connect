@@ -49,3 +49,13 @@ test("finds every package of the committed lock", () => {
   assert.ok(packages.size > 1000)
   assert.match(packages.get("patchright@1.63.0")?.integrity ?? "", /^sha512-/)
 })
+
+test("reads a CRLF lock the same as an LF one", () => {
+  const lf = readFileSync(new URL("../pnpm-lock.yaml", import.meta.url), "utf8")
+  const crlf = lf.replace(/\r?\n/g, "\r\n")
+  const expected = lockPackages(lf)
+  const actual = lockPackages(crlf)
+  assert.ok(expected.size > 1000)
+  assert.deepEqual([...actual.keys()], [...expected.keys()])
+  assert.equal(actual.get("patchright@1.63.0")?.integrity, expected.get("patchright@1.63.0")?.integrity)
+})

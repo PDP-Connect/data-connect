@@ -61,6 +61,61 @@ describe("personal-server production dependency listing", () => {
     }
   });
 
+  describe("an install that is missing something production code needs", () => {
+    const roots = []
+    after(() => {
+      for (const root of roots) rmSync(root, { recursive: true, force: true })
+    })
+    const install = (dir, manifest) => {
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, "package.json"), JSON.stringify(manifest))
+    }
+    const newRoot = () => {
+      const root = mkdtempSync(join(tmpdir(), "personal-server-deps-"))
+      roots.push(root)
+      return root
+    }
+
+    it("fails, naming it, when a required dependency of the app is not installed", () => {
+      const root = newRoot()
+      install(root, { dependencies: { hono: "1", zod: "1" } })
+      install(join(root, "node_modules", "hono"), {})
+      assert.throws(() => listProductionDependencyPaths({ root }), /zod/)
+    })
+
+    it("fails, naming both, when a required dependency of an installed package is not installed", () => {
+      const root = newRoot()
+      install(root, { dependencies: { hono: "1" } })
+      install(join(root, "node_modules", "hono"), { dependencies: { zod: "1" } })
+      assert.throws(() => listProductionDependencyPaths({ root }), /hono[\s\S]*zod|zod[\s\S]*hono/)
+    })
+
+    it("fails when a required dependency exists only above the package root", () => {
+      const outer = newRoot()
+      install(join(outer, "node_modules", "hono"), {})
+      const root = join(outer, "app")
+      install(root, { dependencies: { hono: "1" } })
+      assert.throws(() => listProductionDependencyPaths({ root }), /hono/)
+    })
+
+    it("fails when a required peer dependency is not installed", () => {
+      const root = newRoot()
+      install(root, { dependencies: { server: "1" } })
+      install(join(root, "node_modules", "server"), { peerDependencies: { hono: "1" } })
+      assert.throws(() => listProductionDependencyPaths({ root }), /hono/)
+    })
+
+    it("still skips an optional dependency, and an optional peer, that is not installed", () => {
+      const root = newRoot()
+      install(root, { dependencies: { server: "1" }, optionalDependencies: { "native-for-another-platform": "1" } })
+      install(join(root, "node_modules", "server"), {
+        peerDependencies: { "wanted-if-present": "1" },
+        peerDependenciesMeta: { "wanted-if-present": { optional: true } },
+      })
+      assert.deepEqual(listProductionDependencyPaths({ root }), [join(root, "node_modules", "server")])
+    })
+  })
+
   it("agrees with the package manager on this package's real install", () => {
     // Only meaningful where the dependencies are installed; the build itself
     // needs them, so CI always has them.

@@ -1030,6 +1030,49 @@ fs.writeFileSync(${JSON.stringify(invocationsPath)}, JSON.stringify(invocations)
     )
   })
 
+  describe("the staged install is compared with the project's lock document, key and integrity", () => {
+    const lockFile = ({ pnpmOwn = [], project }) =>
+      `---\nlockfileVersion: '9.0'\npackages:\n${pnpmOwn
+        .map(key => `  '${key}':\n    resolution: {integrity: sha512-pnpm}\n`)
+        .join("")}---\nlockfileVersion: '9.0'\npackages:\n${project
+        .map(([key, integrity]) => `  '${key}':\n    resolution: {integrity: ${integrity}}\n`)
+        .join("")}`
+
+    function check(workspace, stage) {
+      const project = mkdtempSync(join(tmpdir(), "reference-stack-project-"))
+      temporaryRoots.push(project)
+      const stageRoot = mkdtempSync(join(tmpdir(), "reference-stack-stage-"))
+      temporaryRoots.push(stageRoot)
+      writeFileSync(join(project, "pnpm-lock.yaml"), lockFile(workspace))
+      writeFileSync(join(stageRoot, "pnpm-lock.yaml"), lockFile(stage))
+      return () => assertStageUsesWorkspaceLock(project, stageRoot)
+    }
+
+    it("does not count a package in pnpm's own first document as one the workspace pins", () => {
+      const run = check(
+        { pnpmOwn: ["zod@4.6.8"], project: [["tsx@4.23.13", "sha512-a"]] },
+        { project: [["tsx@4.23.13", "sha512-a"], ["zod@4.6.8", "sha512-z"]] }
+      )
+      expect(run).toThrow(/does not pin: zod@4\.6\.8/)
+    })
+
+    it("refuses a package the workspace pins at another integrity", () => {
+      const run = check(
+        { project: [["tsx@4.23.13", "sha512-a"]] },
+        { project: [["tsx@4.23.13", "sha512-different"]] }
+      )
+      expect(run).toThrow(/tsx@4\.23\.13/)
+    })
+
+    it("ignores the pinned pnpm's own packages in the stage's first document", () => {
+      const run = check(
+        { project: [["tsx@4.23.13", "sha512-a"]] },
+        { pnpmOwn: ["pnpm@12.26.0"], project: [["tsx@4.23.13", "sha512-a"]] }
+      )
+      expect(run).not.toThrow()
+    })
+  })
+
   it("removes the pnpm bookkeeping that would ship the store path and an install timestamp", () => {
     const stage = mkdtempSync(join(tmpdir(), "reference-stack-stage-"))
     temporaryRoots.push(stage)
