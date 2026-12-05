@@ -241,6 +241,11 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
       }
     }
 
+    function onRecheckRequested() {
+      if (document.visibilityState === "hidden" || checking) return;
+      refreshAccount(lastAccount !== null);
+    }
+
     function onStorage(event: StorageEvent) {
       if (event.key !== SIGN_OUT_SIGNAL || event.newValue === null) return;
       confirmedSignOut = true;
@@ -259,6 +264,7 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
     if (!suspended) refreshAccount();
     document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("focus", onFocus);
+    window.addEventListener(OWNER_ACCOUNT_RECHECK_EVENT, onRecheckRequested);
     window.addEventListener("pagehide", onPageHide);
     document.addEventListener("freeze", onPageHide);
     window.addEventListener("pageshow", onPageShow);
@@ -267,6 +273,7 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
       controller?.abort();
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("focus", onFocus);
+      window.removeEventListener(OWNER_ACCOUNT_RECHECK_EVENT, onRecheckRequested);
       window.removeEventListener("pagehide", onPageHide);
       document.removeEventListener("freeze", onPageHide);
       window.removeEventListener("pageshow", onPageShow);
@@ -326,12 +333,16 @@ async function withDeadline<T>(deadlineMs: number, run: (signal: AbortSignal) =>
   }
 }
 
+/** Tell the account provider to read the session again. The sign-out menu does not own that read. */
+export const OWNER_ACCOUNT_RECHECK_EVENT = "pdpp:owner-account-recheck";
+
 /**
- * What the session is after a sign-out that did not clearly succeed: gone, still the one the page was drawn for
- * (the server says so by its own name for it), or not known. A different session is "ended": the one the page was
- * drawn for is no longer the browser's.
+ * What the session is after a sign-out that did not clearly succeed: gone, still the one the page was drawn for,
+ * replaced by another, or not known. "Same" is claimed only when the server names both sessions and the names are
+ * equal. The CSRF token is never identity: it is not specific to a session, so equal tokens prove nothing. When either
+ * side has no session name, the answer is "unnamed": not known, and the account itself should be read again.
  */
-async function sessionAfterAmbiguousSignOut(account: SignedInOwnerAccount): Promise<"ended" | "same" | "unknown"> {
+async function sessionAfterAmbiguousSignOut(account: SignedInOwnerAccount): Promise<"ended" | "same" | "replaced" | "unnamed" | "unknown"> {
   try {
     return await withDeadline(SESSION_CHECK_DEADLINE_MS, async signal => {
       const response = await fetch("/owner/sessions?view=account", {
@@ -343,14 +354,31 @@ async function sessionAfterAmbiguousSignOut(account: SignedInOwnerAccount): Prom
       if (!response.ok) return "unknown";
       const current = parseOwnerAccount(await response.json());
       if (current === null || current.csrfToken === null) return "unknown";
-      // The server names each session. Without a name on either side, the page token is all there is to compare.
-      const same = account.sessionRef !== null && current.sessionRef !== null
-        ? current.sessionRef === account.sessionRef
-        : current.csrfToken === account.csrfToken;
-      return same ? "same" : "ended";
+      if (account.sessionRef === null || current.sessionRef === null) return "unnamed";
+      return current.sessionRef === account.sessionRef ? "same" : "replaced";
     });
   } catch {
     return "unknown";
+  }
+}
+
+/** One sign-out post within its deadline: the status the server answered, or null when there was no answer. */
+async function postSignOut(action: string, account: SignedInOwnerAccount, namedSession: string | null): Promise<number | null> {
+  try {
+    return await withDeadline(SIGN_OUT_DEADLINE_MS, async signal => {
+      const response = await fetch(action, {
+        method: "POST",
+        body: new URLSearchParams({ _csrf: account.csrfToken, ...(namedSession ? { session_ref: namedSession } : {}) }),
+        cache: "no-store",
+        credentials: "same-origin",
+        headers: { Accept: "application/json" },
+        redirect: "error",
+        signal,
+      });
+      return response.status;
+    });
+  } catch {
+    return null;
   }
 }
 
@@ -371,24 +399,8 @@ function LogoutForm({ account }: { account: SignedInOwnerAccount }) {
     if (submitting) return;
     setSubmitting(true);
     setFailed(false);
-    const form = event.currentTarget;
-    let status: number | null;
-    try {
-      status = await withDeadline(SIGN_OUT_DEADLINE_MS, async signal => {
-        const response = await fetch(form.action, {
-          method: "POST",
-          body: new URLSearchParams({ _csrf: account.csrfToken, ...(account.sessionRef ? { session_ref: account.sessionRef } : {}) }),
-          cache: "no-store",
-          credentials: "same-origin",
-          headers: { Accept: "application/json" },
-          redirect: "error",
-          signal,
-        });
-        return response.status;
-      });
-    } catch {
-      status = null;
-    }
+    const action = event.currentTarget.action;
+    const status = await postSignOut(action, account, account.sessionRef);
     if (status === 204) {
       finishSignOut();
       return;
@@ -399,19 +411,36 @@ function LogoutForm({ account }: { account: SignedInOwnerAccount }) {
       window.location.reload();
       return;
     }
-    // Any other answer (a dropped connection, no answer in time, a refusal) leaves the sign-out unknown, and a
-    // second post would then carry a token for a session that may be gone. Look first, within a deadline. Send it
-    // again only when the server confirms this is still the session the page was drawn for; the resend names that
-    // session (`session_ref`), so a session that replaced it in the meantime is not signed out.
+    // Any other answer (a dropped connection, no answer in time, a refusal) leaves the sign-out unknown. Look at the
+    // session first, within a deadline. Send the sign-out again only when the server confirms this is still the
+    // session the page was drawn for, and send it as a request that names that session, so a session that replaced it
+    // in the meantime is not signed out. That one resend has the same deadline and the same failure message.
     const session = await sessionAfterAmbiguousSignOut(account);
     if (session === "ended") {
       finishSignOut();
-    } else if (session === "same") {
-      form.submit();
-    } else {
-      setFailed(true);
-      setSubmitting(false);
+      return;
     }
+    if (session === "replaced") {
+      window.location.reload();
+      return;
+    }
+    if (session === "same") {
+      const again = await postSignOut(action, account, account.sessionRef);
+      if (again === 204) {
+        finishSignOut();
+        return;
+      }
+      if (again === 409) {
+        window.location.reload();
+        return;
+      }
+    } else if (session === "unnamed") {
+      // Without the server's name for this session on both sides there is nothing to compare, so nothing is sent
+      // again. Read the account again so the page does not go on showing an account it cannot confirm.
+      window.dispatchEvent(new window.Event(OWNER_ACCOUNT_RECHECK_EVENT));
+    }
+    setFailed(true);
+    setSubmitting(false);
   }
 
   return <form action="/owner/logout" method="post" onSubmit={signOut}>
