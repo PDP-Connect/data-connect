@@ -6,6 +6,8 @@ import type { AddressInfo } from "node:net";
 
 export const PAIRWISE_START_CANCELLED_MESSAGE = "pairwise identity: start cancelled by shutdown";
 export const PAIRWISE_START_FAILED_MESSAGE = "pairwise identity: start failed; what it had opened is closed";
+export const PAIRWISE_START_FAILED_INCOMPLETE_MESSAGE =
+  "pairwise identity: start failed; some of what it had opened could not be closed";
 
 type ListenerName = "as" | "rs";
 
@@ -58,17 +60,48 @@ function closeStartedListener(server: Server): Promise<void> {
   });
 }
 
+// What the receipt may say about a failed close. A close error's code or class is data from the failing component, so
+// only values on these lists are written; anything else is "unknown". Never the message.
+const KNOWN_CLOSE_CODES: ReadonlySet<string> = new Set([
+  "EACCES",
+  "EBADF",
+  "EBUSY",
+  "ECONNRESET",
+  "EINVAL",
+  "EIO",
+  "ENOTCONN",
+  "EPERM",
+  "EPIPE",
+  "ETIMEDOUT",
+  "ERR_INVALID_STATE",
+  "ERR_STREAM_DESTROYED",
+]);
+const KNOWN_ERROR_CLASSES: ReadonlySet<string> = new Set([
+  "AggregateError",
+  "Error",
+  "EvalError",
+  "RangeError",
+  "ReferenceError",
+  "SyntaxError",
+  "TypeError",
+  "URIError",
+]);
+
 /**
- * What the receipt may say about a failed close: a short code or the error's class, never its message, which could
- * carry anything the failing component was working on.
+ * Never throws: the error is whatever a failed cleanup rejected with, so reading it (a getter, a proxy) can itself
+ * throw, and that must not escape the clean-up that is reporting it.
  */
 function describeCloseFailure(error: unknown): string {
-  const code = (error as { code?: unknown } | null)?.code;
-  if (typeof code === "string" && /^[A-Za-z0-9_]{1,64}$/u.test(code)) {
-    return code;
+  try {
+    const code = (error as { code?: unknown } | null)?.code;
+    if (typeof code === "string" && KNOWN_CLOSE_CODES.has(code)) {
+      return code;
+    }
+    const name = (error as { name?: unknown } | null)?.name;
+    return typeof name === "string" && KNOWN_ERROR_CLASSES.has(name) ? name : "unknown";
+  } catch {
+    return "unknown";
   }
-  const name = (error as { name?: unknown } | null)?.name;
-  return typeof name === "string" && /^[A-Za-z0-9_]{1,64}$/u.test(name) ? name : "unknown";
 }
 
 /**
@@ -103,7 +136,10 @@ export function createStartOwner(deps: StartOwnerDeps): StartOwner {
     });
     // The receipt is a diagnostic. A logger that throws must never replace the failure the start is rejecting with.
     try {
-      deps.logger.warn?.({ closed, failed, phase, released }, message);
+      deps.logger.warn?.(
+        { closed, failed, phase, released },
+        failed.length > 0 && message === PAIRWISE_START_FAILED_MESSAGE ? PAIRWISE_START_FAILED_INCOMPLETE_MESSAGE : message
+      );
     } catch {
       // see above
     }
@@ -133,10 +169,14 @@ export function createStartOwner(deps: StartOwnerDeps): StartOwner {
         return result;
       } catch (error) {
         const cancelled = error instanceof StartCancelledError || deps.signal.aborted;
-        await closeEverything(
-          error instanceof StartCancelledError ? error.phase : lastPhase,
-          cancelled ? PAIRWISE_START_CANCELLED_MESSAGE : PAIRWISE_START_FAILED_MESSAGE
-        );
+        try {
+          await closeEverything(
+            error instanceof StartCancelledError ? error.phase : lastPhase,
+            cancelled ? PAIRWISE_START_CANCELLED_MESSAGE : PAIRWISE_START_FAILED_MESSAGE
+          );
+        } catch {
+          // Clean-up is best effort and reports itself; whatever it hit, the start rejects with its own error.
+        }
         throw error;
       }
     },

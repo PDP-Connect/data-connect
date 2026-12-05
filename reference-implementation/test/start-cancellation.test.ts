@@ -7,6 +7,7 @@ import test from "node:test";
 import {
   createStartOwner,
   PAIRWISE_START_CANCELLED_MESSAGE,
+  PAIRWISE_START_FAILED_INCOMPLETE_MESSAGE,
   PAIRWISE_START_FAILED_MESSAGE,
 } from "../server/start-cancellation.ts";
 
@@ -238,3 +239,75 @@ test("a logger that throws never replaces the failure the start is rejecting wit
   await assert.rejects(cancelled.run(async () => "ready"), new RegExp(PAIRWISE_START_CANCELLED_MESSAGE));
 });
 
+
+// The summary line follows what happened: it says everything was closed only when everything was.
+test("a failed start whose listener would not close says so in the summary line, and one that closed everything says so", async () => {
+  const stuck = setup();
+  await assert.rejects(
+    stuck.owner.run(async () => {
+      await stuck.owner.openListener("as", async () =>
+        fakeListener((callback) => callback(Object.assign(new Error("busy"), { code: "EBUSY" })))
+      );
+      throw new Error("a later await failed");
+    }),
+    /a later await failed/
+  );
+  assert.equal(stuck.receipts[0]?.message, PAIRWISE_START_FAILED_INCOMPLETE_MESSAGE);
+  assert.deepEqual(stuck.receipts[0]?.record.failed, [{ code: "EBUSY", what: "as" }]);
+
+  const clean = setup();
+  await assert.rejects(
+    clean.owner.run(async () => {
+      await clean.owner.openListener("as", bind);
+      throw new Error("a later await failed");
+    }),
+    /a later await failed/
+  );
+  assert.equal(clean.receipts[0]?.message, PAIRWISE_START_FAILED_MESSAGE);
+});
+
+// A cleanup can reject with an object whose fields throw when read. Describing it must not throw, and the start must
+// still reject with its own error, with the listeners that could be closed closed.
+test("a cleanup rejection whose code getter throws never replaces the start's own error", async () => {
+  const { owner, receipts } = setup();
+  const failure = new Error("a later await failed");
+  const hostile = {
+    get code(): string {
+      throw new Error("the code getter blew up");
+    },
+    get name(): string {
+      throw new Error("the name getter blew up");
+    },
+  };
+  let as: Server | undefined;
+  await assert.rejects(
+    owner.run(async () => {
+      as = await owner.openListener("as", bind);
+      owner.own("scheduler", () => Promise.reject(hostile));
+      throw failure;
+    }),
+    (error) => error === failure
+  );
+  assert.equal(as?.listening, false, "the other listener is still closed");
+  assert.deepEqual(receipts[0]?.record.failed, [{ code: "unknown", what: "scheduler" }]);
+});
+
+// A code or class name is data from the failing component: only known values are written, anything else is "unknown".
+test("a close failure's code and class are written only when known", async () => {
+  const { owner, receipts } = setup();
+  class CustomLeak extends Error {
+    override name = "CustomLeak";
+  }
+  await assert.rejects(
+    owner.run(async () => {
+      owner.own("a", () => Promise.reject(Object.assign(new Error("m"), { code: "sk-live-0123456789abcdef" })));
+      owner.own("b", () => Promise.reject(Object.assign(new CustomLeak("m"), { code: "ERR_TOKEN_9f8e7d6c5b4a" })));
+      owner.own("c", () => Promise.reject(Object.assign(new RangeError("m"), { code: "ab12cd34ef56" })));
+      throw new Error("a later await failed");
+    }),
+    /a later await failed/
+  );
+  const byWhat = Object.fromEntries((receipts[0]?.record.failed ?? []).map((entry) => [entry.what, entry.code]));
+  assert.deepEqual(byWhat, { a: "Error", b: "unknown", c: "RangeError" });
+  assert.equal(JSON.stringify(receipts[0]?.record).includes("sk-live"), false);
+});

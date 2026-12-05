@@ -9581,11 +9581,12 @@ async function startServerOwned(
     !!reachability?.service
   );
   // The routes this host opened itself; a reachability service the caller passed in is the caller's to close.
-  owner.own("reachability", async () => {
-    if (!opts.reachability && reachability?.service) {
-      await reachability.service.shutdown(REACHABILITY_SHUTDOWN_DEADLINE_MS, reachabilityOperations);
-    }
-  });
+  const ownedReachability = opts.reachability ? undefined : reachability?.service;
+  if (ownedReachability) {
+    owner.own("reachability", async () => {
+      await ownedReachability.shutdown(REACHABILITY_SHUTDOWN_DEADLINE_MS, reachabilityOperations);
+    });
+  }
   owner.checkpoint("reachability setup");
   // A crash or SIGKILL leaves the last owner's route behind. Close it with its
   // retained handle before any start is accepted. The call raises the start

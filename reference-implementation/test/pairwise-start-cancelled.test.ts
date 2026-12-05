@@ -256,3 +256,29 @@ test("a resource server bind that is refused closes the authorization server lis
 		await new Promise<void>((resolve) => blocker.close(() => resolve()));
 	}
 });
+
+// A reachability service the caller passed in is the caller's to close. The start registers nothing for it, so the
+// receipt never says it released a service it did not touch.
+test("a shutdown after the RS has bound leaves a caller-owned reachability service alone and does not report releasing it", async () => {
+	const handle = createPairwiseShutdownHandle();
+	const log = recordingLogger((message) => {
+		if (message === "resource server listening") handle.abort("shutdown");
+	});
+	let shutdowns = 0;
+	const service = {
+		capabilities: () => ({}),
+		reconcileAfterRestart: async () => ({ confirmed: [], unconfirmed: [] }),
+		shutdown: async () => {
+			shutdowns += 1;
+		},
+	};
+	const { error, listeners } = await startCancelled({
+		logger: log.logger,
+		pairwiseShutdown: handle,
+		serverOpts: { reachability: { service, usage: () => ({ kind: "attached" }) } },
+	});
+	assert.match(String((error as Error | undefined)?.message), /pairwise/iu);
+	assertNoneListening(listeners, 2);
+	assert.equal(shutdowns, 0, "the caller's service was not shut down");
+	assert.equal((log.cancelled()?.record.released as string[] | undefined)?.includes("reachability"), false);
+});
