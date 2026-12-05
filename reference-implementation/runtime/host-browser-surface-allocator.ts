@@ -161,7 +161,7 @@ interface OutstandingStart {
 	readonly surfaceId: string;
 	failedReleases: number;
 	quarantined: boolean;
-	retry?: ReturnType<typeof setTimeout>;
+	retry?: ReturnType<typeof setTimeout> | undefined;
 }
 
 interface HostLeaseRecord {
