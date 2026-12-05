@@ -1333,6 +1333,18 @@ test("formatSourceHeartbeat passes a within-lease status through", () => {
   assert.equal(chip.label, "Check-in · Starting");
 });
 
+test("formatSourceHeartbeat labels a health value it cannot name as unknown and keeps the code", () => {
+  const chip = formatSourceHeartbeat({
+    heartbeat_health: "wedged" as never,
+    heartbeat_lease_ms: 30 * 60 * 1000,
+    last_heartbeat_status: "starting",
+  });
+
+  assert.equal(chip.label, "Check-in · unknown");
+  assert.equal(chip.value, "wedged", "the raw code is kept for the technical details");
+  assert.doesNotMatch(chip.label, /wedged/);
+});
+
 test("formatSourceHeartbeat reports unknown when the server derived no health", () => {
   // An older reference that does not project `heartbeat_health` must degrade
   // to unknown, never fall back to the raw status it also sends.
