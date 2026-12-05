@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Every served record and tombstone carries instance_id, the grant's handle
- * for the source instance: client live list, client detail read and owner
- * read all carry the same value (the instance in the client's grant).
+ * Every served record and tombstone carries instance_id for the source instance:
+ * client live list and owner read carry the stored
+ * id of the instance in the client's grant; client detail read carries the
+ * token's handle for that instance.
  */
 
 import assert from "node:assert/strict";
@@ -17,6 +18,7 @@ import { createRequestConnectorInstanceStore } from "../server/request-store-fac
 import { makeDefaultAccountConnectorInstanceId } from "../server/stores/connector-instance-store.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
+import { instanceHandle } from "./helpers/instance-handle.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
 
 type JsonObject = Record<string, unknown>;
@@ -182,13 +184,15 @@ test("client live list, client detail read and owner read all carry the grant in
       );
     }
 
-    // Client detail read: the single record carries instance_id.
+    // Client detail read: the single record carries the token's handle for that instance, never the stored id.
+    const clientHandle = await instanceHandle(asUrl, clientToken, expectedInstanceId);
+    assert.notEqual(clientHandle, expectedInstanceId);
     const clientOne = await fetchJson(`${listPath}/repo-1`, clientAuth);
     assert.equal(clientOne.status, 200, JSON.stringify(clientOne.body));
     assert.equal(
       (clientOne.body as WireRecord).instance_id,
-      expectedInstanceId,
-      `client detail record carries the grant instance_id: ${JSON.stringify(clientOne.body)}`
+      clientHandle,
+      `client detail record carries the token's instance handle: ${JSON.stringify(clientOne.body)}`
     );
 
     // Owner read: owner responses get the same value.

@@ -10,7 +10,10 @@ import {
   isPostgresTemplateEligibleFilePath,
   POSTGRES_TEMPLATE_COLD_REQUIRED_FILES,
 } from "./postgres-template-eligibility.ts";
-import { needsOuterPostgresDatabase, needsPostgresRestoreDatabase } from "./run-tests-db-requirements.ts";
+import {
+  needsOuterPostgresDatabase,
+  needsPostgresRestoreDatabase,
+} from "./run-tests-db-requirements.ts";
 
 test("only reviewed files bypass outer allocation; restore remains separate", () => {
   assert.equal(needsOuterPostgresDatabase("test/backup-table-inventory.test.ts"), false);
@@ -21,8 +24,31 @@ test("only reviewed files bypass outer allocation; restore remains separate", ()
   assert.equal(needsOuterPostgresDatabase("test/postgres-record-index-bootstrap.test.ts"), false);
   assert.equal(needsOuterPostgresDatabase("test/unknown-postgres.test.ts"), true);
   assert.equal(needsOuterPostgresDatabase("test/backup-table-inventory-postgres.test.ts"), true);
-  assert.equal(needsPostgresRestoreDatabase("test/backup-table-inventory-postgres.test.ts"), true);
-  assert.equal(needsPostgresRestoreDatabase("test/unknown-postgres.test.ts"), false);
+  assert.deepEqual(
+    [
+      needsPostgresRestoreDatabase("test/backup-table-inventory-postgres.test.ts"),
+      needsPostgresRestoreDatabase("test/unknown-postgres.test.ts"),
+    ],
+    [true, false]
+  );
+  assert.deepEqual(
+    [
+      "test/search-lexical-catch-up-cost.postgres.test.ts",
+      "test/rename-collision-state-space.test.ts",
+      "test/local-device-coverage-revision-atomicity.test.ts",
+      "test/records-fanin-core-conformance.test.ts",
+      "test/connector-install-postgres.test.ts",
+      "test/auth-kill-boundaries.test.ts",
+      "test/retired-connector-id-migration-postgres.test.ts",
+      "test/postgres-boot-migration-resume.test.ts",
+      "test/ref-connectors-record-corpus-independence.test.ts",
+      "test/ref-connectors-retained-count-summary-profile.test.ts",
+      "test/lifecycle-await-races.test.ts",
+      "test/connector-source-identity-move.test.ts",
+      "test/device-ingest-conformance.test.ts",
+    ].map((file) => needsOuterPostgresDatabase(file)),
+    Array(13).fill(false)
+  );
   const file = "test/backup-table-inventory-postgres.test.ts";
   const fileName = file.split("/").pop() ?? file;
   const names = [

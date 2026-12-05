@@ -91,7 +91,9 @@ function seedInstance(connectorInstanceId: string, connectorId: string): void {
  *
  * `dirty = 0` + `record_snapshot_state = 'current'` is the load-bearing part
  * of the fixture: this is a row that repair classification will never revisit
- * and that the staleness downgrade will never touch.
+ * and that the staleness downgrade will never touch. It carries a source
+ * revision because a row without one cannot prove it is current and reads as
+ * waiting for a recount.
  */
 function seedPersistedEvidenceRow({
   connectorId,
@@ -112,9 +114,9 @@ function seedPersistedEvidenceRow({
          connector_instance_id, connector_id, display_name, status, source_kind,
          total_records, stream_count, stream_records_json, dirty, computed_at, state,
          record_snapshot_state, terminal_facts_state, manifest_declaration_state,
-         retained_bytes_state, stream_latest_facts_json, stream_facts_fold_version
+         retained_bytes_state, stream_latest_facts_json, stream_facts_fold_version, source_revision
        ) VALUES (?, ?, ?, 'active', 'account', 0, 0, ?, 0, ?, 'fresh',
-                 'current', 'current', 'current', 'current', ?, ?)`
+                 'current', 'current', 'current', 'current', ?, ?, 1)`
     )
     .run(
       connectorInstanceId,
