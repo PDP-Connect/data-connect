@@ -21,21 +21,25 @@ const RELOAD = /<button[^>]*>Try again</;
 const UNREACHABLE = /can’t reach its server/;
 const POLLER = /data-poller="true"/;
 
-interface Attempt { id: string; ageSeconds: number }
-interface Files { readyAttempt?: string; start?: Attempt; startConfigured?: boolean }
+interface Attempt { id: string; ageSeconds: number; deadlineSeconds?: number }
+interface Files { preparingNote?: string; readyAttempt?: string; start?: Attempt; startConfigured?: boolean }
 
 /** Start and ready files as a supervisor leaves them; returns the environment that names them. */
-function environment({ readyAttempt, start, startConfigured = true }: Files): Record<string, string | undefined> {
+function environment({ preparingNote, readyAttempt, start, startConfigured = true }: Files): Record<string, string | undefined> {
   const directory = mkdtempSync(path.join(tmpdir(), "pdpp-starting-"));
   const startFile = path.join(directory, "start");
   const readyFile = path.join(directory, "ready");
   if (start) {
-    writeFileSync(startFile, JSON.stringify({ attempt: start.id, started_at: new Date(Date.now() - start.ageSeconds * 1000).toISOString() }));
+    writeFileSync(startFile, JSON.stringify({ attempt: start.id, started_at: new Date(Date.now() - start.ageSeconds * 1000).toISOString(), ...(start.deadlineSeconds === undefined ? {} : { startup_deadline_seconds: start.deadlineSeconds }) }));
   }
   if (readyAttempt) {
     writeFileSync(readyFile, JSON.stringify({ attempt: readyAttempt }));
   }
-  return { PDPP_REFERENCE_READY_FILE: readyFile, PDPP_REFERENCE_START_FILE: startConfigured ? startFile : undefined, PDPP_REFERENCE_STARTUP_DEADLINE_SECONDS: undefined };
+  const preparingFile = path.join(directory, "preparing");
+  if (preparingNote) {
+    writeFileSync(preparingFile, `${preparingNote}\n`);
+  }
+  return { PDPP_REFERENCE_PREPARING_FILE: preparingFile, PDPP_REFERENCE_READY_FILE: readyFile, PDPP_REFERENCE_START_FILE: startConfigured ? startFile : undefined, PDPP_REFERENCE_STARTUP_DEADLINE_SECONDS: undefined };
 }
 
 function withEnv<T>(env: Record<string, string | undefined>, run: () => T): T {
@@ -75,6 +79,39 @@ test("a console restart with the server down and no fresh start attempt shows un
   const html = await markup({ start: { id: "a", ageSeconds: 600 } });
   assert.match(html, UNREACHABLE);
   assert.doesNotMatch(html, STARTING);
+});
+
+test("a supervisor-recorded deadline keeps a long start (a big store building its lookups once) on Starting, never on unreachable", async () => {
+  // Without the recorded deadline, 300 s is past the 120 s default.
+  assert.match(await markup({ start: { id: "b", ageSeconds: 300 } }), UNREACHABLE);
+  assert.match(await markup({ start: { id: "b", ageSeconds: 300, deadlineSeconds: 600 } }), STARTING);
+  // It only lengthens the wait: a started attempt older than its recorded deadline is unreachable again.
+  assert.match(await markup({ start: { id: "b", ageSeconds: 700, deadlineSeconds: 600 } }), UNREACHABLE);
+  // A shorter recorded value does not shorten the default.
+  assert.match(await markup({ start: { id: "b", ageSeconds: 60, deadlineSeconds: 10 } }), STARTING);
+});
+
+// The server writes these words (reference-implementation/server/preparing-records-marker.ts, pinned there); this pins
+// that the console shows them, in its own page and in the proxy's startup page.
+const PREPARING_SENTENCE = "Preparing your records. This happens once and can take a minute.";
+
+test("while the server prepares a large store, Starting says why, once, in plain words", async () => {
+  const html = await markup({ preparingNote: PREPARING_SENTENCE, start: { id: "b", ageSeconds: 5 } });
+  assert.match(html, STARTING);
+  assert.ok(html.includes(PREPARING_SENTENCE), html);
+  assert.doesNotMatch(html, UNREACHABLE);
+  assert.equal(html.split(PREPARING_SENTENCE).length - 1, 1);
+});
+
+test("without the note, Starting stays as it was", async () => {
+  const html = await markup({ start: { id: "b", ageSeconds: 5 } });
+  assert.doesNotMatch(html, /Preparing your records/);
+});
+
+test("a note left behind does not turn an outage into Starting", async () => {
+  const html = await markup({ preparingNote: PREPARING_SENTENCE, start: { id: "a", ageSeconds: 600 } });
+  assert.match(html, UNREACHABLE);
+  assert.doesNotMatch(html, /Preparing your records/);
 });
 
 test("a ready file from an older attempt does not count as this attempt being ready", async () => {

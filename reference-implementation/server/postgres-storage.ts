@@ -43,6 +43,7 @@ import {
   type PostgresCatalogQueryable,
   readPostgresTemplateCloneState,
 } from "./postgres-bootstrap-fingerprint.ts";
+import { RELATION_KEY_INDEX_NAME_PATTERN } from "./relation-key-index-declarations.ts";
 import {
   advancePostgresMigrationCursor,
   blockPostgresMigration,
@@ -60,6 +61,7 @@ import {
 } from "./postgres-test-database-guard.ts";
 import { RECORD_REJECTION_GENERATION, recordRejectionReplayKey } from "./record-rejection-replay-key.ts";
 import { rewriteRetiredSourceFieldActivation, rewriteRetiredSourceFieldManifest } from "./retired-source-field-migration.ts";
+import { type PostgresTransactionBounds, runPostgresTransaction } from "./postgres-transaction.ts";
 import { PRE_UPGRADE_SCHEDULE_GENERATION, QUEUED_LEASE_STATUSES_SQL } from "./schedule-generation.ts";
 import { bumpStorageGeneration, currentStorageGeneration, isCurrentStorageGeneration } from "./storage-generation.ts";
 
@@ -475,9 +477,14 @@ export const SPINE_HOME_READ_INDEXES = [
 ] as const satisfies readonly ReadPathIndex[];
 
 const READ_PATH_INDEXES: readonly ReadPathIndex[] = [...RUN_HISTORY_INSTANCE_INDEXES, ...SPINE_HOME_READ_INDEXES];
+// The per-field relationship-key indexes on `records` (relation-key-index-declarations.ts) are declared by the installed
+// connectors' manifests and built after start-up (postgres-relation-key-indexes.ts), so the bootstrap fingerprint
+// ignores them: only indexes on `records` whose whole name has the shape that module gives them, not every name that
+// starts alike.
 const POSTGRES_BOOTSTRAP_FINGERPRINT_OPTIONS = {
   ignoredIndexNames: [...READ_PATH_INDEXES.map((index) => index.name), SEMANTIC_HNSW_INDEX_NAME],
   ignoredIndexLikePatterns: [`${SEMANTIC_HOT_HNSW_INDEX_PREFIX}%`],
+  ignoredTableIndexPatterns: [{ namePattern: RELATION_KEY_INDEX_NAME_PATTERN, table: "records" }],
 };
 
 /** Fingerprint the schema bootstrap owns, excluding indexes built by later maintenance jobs. */
@@ -1591,91 +1598,42 @@ export type PostgresTransactionClient = PoolClient;
 
 export async function withPostgresTransaction<T>(
   fn: (client: PoolClient) => Promise<T>,
-  options?: { lockConnectorInstanceId?: string; lockConnectorInstanceIds?: readonly string[] }
+  options?: {
+    lockConnectorInstanceId?: string;
+    lockConnectorInstanceIds?: readonly string[];
+    /** Optional client-side bound on every phase; off by default (see `runPostgresTransaction`). */
+    bounds?: PostgresTransactionBounds | undefined;
+  }
 ): Promise<T> {
-  const client = await getPostgresPool().connect();
-  // Inside a connector-instance write the transaction shares that write's liveness bound: Postgres itself
-  // ends a statement or an idle transaction that outlives the hold limit, and when the write is aborted this
-  // transaction's connection is ended, which rolls it back and frees its locks (the gate's holder is bounded
-  // by the work that holds it, never handed to another writer by force). Outside a write nothing changes.
+  // Inside a connector-instance write the transaction shares that write's liveness bound (see
+  // `runPostgresTransaction`). Outside a write nothing changes.
   const writeSignal = currentConnectorInstanceWriteSignal();
-  let released = false;
-  // Set once COMMIT has been sent, and when this call (not the database) ended the connection.
-  let commitSent = false;
-  let endedByAbort = false;
-  const endConnection = (reason: unknown) => {
-    if (!released) {
-      released = true;
-      endedByAbort = true;
-      client.release(reason instanceof Error ? reason : new Error("connector-instance write aborted"));
-    }
-  };
-  const onAbort = () => endConnection(writeSignal?.reason);
-  if (writeSignal) {
-    if (writeSignal.aborted) {
-      endConnection(writeSignal.reason);
-      throw writeSignal.reason;
-    }
-    writeSignal.addEventListener("abort", onAbort, { once: true });
-  }
-  try {
-    await client.query("BEGIN");
-    if (writeSignal) {
-      const boundMs = connectorInstanceWriteHoldLimitMs();
-      await client.query(`SET LOCAL statement_timeout = ${boundMs}`);
-      await client.query(`SET LOCAL idle_in_transaction_session_timeout = ${boundMs}`);
-    }
-    if (options?.lockConnectorInstanceId) {
-      await acquireConnectorInstanceXactLock(client, options.lockConnectorInstanceId);
-    }
-    if (options?.lockConnectorInstanceIds) {
-      await acquireConnectorInstanceXactLocks(client, options.lockConnectorInstanceIds);
-    }
-    // The work is always waited for, also after the write is cancelled: the cancel ends this connection at
-    // once, so a query the work is waiting on fails, but work that waits on something else (a timer, another
-    // handle) is still running, and this call must not return, and so let the writer's gate go to the next
-    // writer, until it has stopped.
-    const outcome: { ok: true; value: T } | { ok: false; error: unknown } = await fn(client).then(
-      (value) => ({ ok: true as const, value }),
-      (error: unknown) => ({ error, ok: false as const })
-    );
-    if (!outcome.ok && !writeSignal?.aborted) {
-      throw outcome.error;
-    }
-    // A write cancelled while its work was finishing never sends COMMIT: its connection is being ended, so the
-    // database rolls the transaction back, and the caller is told so (nothing was saved).
-    if (writeSignal?.aborted) {
-      throw writeSignal.reason;
-    }
-    commitSent = true;
-    await client.query("COMMIT");
-    return (outcome as { ok: true; value: T }).value;
-  } catch (err) {
-    if (commitSent && endedByAbort) {
-      // The cancel arrived with COMMIT already sent, and ending the connection cannot undo a commit the
-      // database accepted. What happened is not known, so this is never reported as "not saved": the caller
-      // replays the same write, and a replay of work already committed changes nothing (every durable write
-      // here is keyed by its record identity and compared with what is stored).
-      console.error(
-        `[postgres-transaction] commit outcome unknown after the write was cancelled ${JSON.stringify({ connector_instance_id: options?.lockConnectorInstanceId ?? null })}`
-      );
-      throw new ConnectorInstanceStalledError({ cause: err, outcome: "unknown" });
-    }
-    if (!released) {
-      try {
-        await client.query("ROLLBACK");
-      } catch {
-        // Rollback failure must not hide the original transaction error.
+  return await runPostgresTransaction(getPostgresPool(), fn, {
+    bounds: options?.bounds,
+    liveness: writeSignal
+      ? {
+          boundMs: connectorInstanceWriteHoldLimitMs(),
+          commitInDoubt: (cause) => {
+            // What happened is not known, so this is never reported as "not saved": the caller replays the same
+            // write, and a replay of work already committed changes nothing (every durable write here is keyed by
+            // its record identity and compared with what is stored).
+            console.error(
+              `[postgres-transaction] commit outcome unknown after the write was cancelled ${JSON.stringify({ connector_instance_id: options?.lockConnectorInstanceId ?? null })}`
+            );
+            return new ConnectorInstanceStalledError({ cause, outcome: "unknown" });
+          },
+          signal: writeSignal,
+        }
+      : undefined,
+    prepare: async (client) => {
+      if (options?.lockConnectorInstanceId) {
+        await acquireConnectorInstanceXactLock(client, options.lockConnectorInstanceId);
       }
-    }
-    throw err;
-  } finally {
-    writeSignal?.removeEventListener("abort", onAbort);
-    if (!released) {
-      released = true;
-      client.release();
-    }
-  }
+      if (options?.lockConnectorInstanceIds) {
+        await acquireConnectorInstanceXactLocks(client, options.lockConnectorInstanceIds);
+      }
+    },
+  });
 }
 
 /**

@@ -149,6 +149,7 @@ import {
   rejectFiltersWithChangesFeed,
   type TimeConstraint,
 } from "./record-filters.ts";
+import { sqliteRecordJsonTextExpression } from "./relation-key-index-declarations.ts";
 import {
   applyRetainedSizeRecordDelta,
   markRetainedSizeConnectionDirty,
@@ -3882,8 +3883,7 @@ function jsonExtractExpr(field: string): string {
 
 function sqliteTopLevelJsonExpr(field: string): string {
   assertNonEmptyJsonField(field, "json_extract");
-  const path = jsonPathForTopLevelField(field).replace(/'/g, "''");
-  return `json_extract(record_json, '${path}')`;
+  return sqliteRecordJsonTextExpression(field);
 }
 
 function appendSqliteGrantTimeConstraint(

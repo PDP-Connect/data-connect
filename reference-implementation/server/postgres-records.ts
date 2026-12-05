@@ -40,6 +40,7 @@ import {
   withPostgresSnapshotRead,
   withPostgresTransaction,
 } from "./postgres-storage.ts";
+import { postgresRecordJsonTextExpression } from "./relation-key-index-declarations.ts";
 import {
   assertExpansionInstanceAuthorized,
   assertNonEmptyJsonField,
@@ -1374,8 +1375,7 @@ function jsonStringExpr(field: string): string {
 
 function postgresTopLevelJsonExpr(field: string): string {
   assertNonEmptyJsonField(field, "json_string");
-  const literal = field.replace(/'/g, "''");
-  return `(record_json->>'${literal}')`;
+  return postgresRecordJsonTextExpression(field);
 }
 
 function postgresJsonKeyLiteral(field: string): string {
@@ -1554,11 +1554,14 @@ async function hydratePostgresExpansion({
   expansion,
   parentRows,
   manifest,
+  execute = postgresQuery,
 }: {
   connectorInstanceId: string;
   expansion: ExpansionEntry;
   parentRows: ResponseRow[];
   manifest: ConnectorManifest | null;
+  /** Runs the statement; a test passes one that records it instead of sending it. */
+  execute?: (sql: string, params: unknown[]) => Promise<{ rows: PgRow[] }>;
 }): Promise<void> {
   if (!parentRows.length) {
     return;
@@ -1631,9 +1634,50 @@ async function hydratePostgresExpansion({
       WHERE __rn <= $${params.length}
     `;
 
-  const result = await postgresQuery(sql, params);
+  const result = await execute(sql, params);
 
   attachPostgresExpansionRows(expansion, parentRows, childFields, childStream, result.rows);
+}
+
+/**
+ * Test seam: the statement and parameters `expand[]=<relation>` sends to PostgreSQL for the given parent keys. It runs
+ * the real function with an executor that records the statement, so the test of the relationship-key index plans exactly
+ * what the server sends. The statement is built, and so judged by the person-scope ratchet, in that one function.
+ */
+export async function __buildPostgresExpansionQueryForTest(args: {
+  connectorInstanceId: string;
+  grant: unknown;
+  manifest: ConnectorManifest;
+  parentKeys: string[];
+  relation: string;
+  stream: string;
+}): Promise<{ params: unknown[]; sql: string }> {
+  const manifestStream = args.manifest.streams?.find((entry) => entry.name === args.stream);
+  const [expansion] = normalizeExpandRequest(
+    { expand: args.relation } as unknown as Parameters<typeof normalizeExpandRequest>[0],
+    args.stream,
+    args.grant as Parameters<typeof normalizeExpandRequest>[2],
+    manifestStream as unknown as Parameters<typeof normalizeExpandRequest>[3],
+    "DESC"
+  );
+  if (!expansion) {
+    throw new Error(`expand relation '${args.relation}' did not resolve`);
+  }
+  let captured: { params: unknown[]; sql: string } | null = null;
+  await hydratePostgresExpansion({
+    connectorInstanceId: args.connectorInstanceId,
+    execute: async (sql, params) => {
+      captured = { params, sql };
+      return { rows: [] };
+    },
+    expansion,
+    manifest: args.manifest,
+    parentRows: args.parentKeys.map((record_key) => ({ record_key, responseRecord: {} }) as unknown as ResponseRow),
+  });
+  if (!captured) {
+    throw new Error("the expansion sent no statement");
+  }
+  return captured;
 }
 
 /**
