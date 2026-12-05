@@ -73,7 +73,10 @@ export function PeopleInvite({
   const [step, setStep] = useState<InviteStep>(startOpen && invitingAllowed ? opening : { kind: "closed" });
   const [message, setMessage] = useState("");
   // An attempt whose answer was lost may have made an invitation. It keeps its key, across closing and
-  // reopening this box, so trying again returns that invitation instead of making a second one.
+  // reopening this box, so trying again returns that invitation, with the same link, instead of making
+  // a second one. If the admin changes the name, that is a different invitation with its own key. The
+  // earlier one, if it was made, is not cancelled: it stays pending under Invitations (the list is
+  // refreshed when this box closes) until the admin cancels it, so nothing is revoked unseen.
   const attempt = useRef<{ key: string; name: string } | null>(null);
   const [unconfirmed, setUnconfirmed] = useState(false);
   const [pending, startTransition] = useTransition();

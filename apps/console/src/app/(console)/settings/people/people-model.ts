@@ -133,7 +133,8 @@ export function unassignedWords(count: number, offered: boolean): string {
 }
 
 /** Said when an attempt may have made an invitation whose link never reached the admin. */
-export const UNCONFIRMED_INVITE_WORDS = "Couldn’t confirm that the link was made. Trying again with the same name will not make a second invitation.";
+export const UNCONFIRMED_INVITE_WORDS =
+  "Couldn’t confirm that the link was made. Trying again with the same name will not make a second invitation. If you change the name, an invitation that was made stays under Invitations until you cancel it.";
 
 export const createdInvitation = z.object({
   link: z.url(),

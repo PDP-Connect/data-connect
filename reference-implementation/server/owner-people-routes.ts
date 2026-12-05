@@ -662,7 +662,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		}
 		const idempotencyKey = field(req, "idempotencyKey");
 		if (idempotencyKey && !INVITE_IDEMPOTENCY_KEY_PATTERN.test(idempotencyKey)) {
-			error(res, 400, "invalid_idempotency_key", "Use 16 to 64 letters, digits, dashes or underscores.");
+			error(res, 400, "invalid_idempotency_key", "Use 32 to 64 letters, digits, dashes or underscores.");
 			return;
 		}
 		// S5 reads the fragment on the invite page and submits it in the request body.

@@ -7,9 +7,10 @@ import { JSDOM } from "jsdom";
 import * as React from "react";
 
 mock.module("next/navigation", {
-  exports: { usePathname: () => "/settings/people", useRouter: () => ({ refresh: () => undefined }) },
+  exports: { usePathname: () => "/settings/people", useRouter: () => ({ refresh: () => void refreshes.push("refresh") }) },
 });
 const creates: { key: string; name: string }[] = [];
+const refreshes: string[] = [];
 let createAnswer: unknown = { ok: false, message: "unused" };
 let hold: Promise<void> | undefined;
 mock.module("./people-actions.ts", {
@@ -160,8 +161,9 @@ test("a create that is still running when the admin presses again sends nothing 
   }
 });
 
-test("a different name is a different invitation and gets its own key; a made link ends the attempt", async () => {
+test("a different name is a different invitation with its own key; the earlier attempt is not cancelled, and closing refreshes Invitations so it shows", async () => {
   creates.length = 0;
+  refreshes.length = 0;
   createAnswer = unconfirmed;
   const { dom, root } = await open(true);
   try {
@@ -172,6 +174,10 @@ test("a different name is a different invitation and gets its own key; a made li
     await submit();
     assert.notEqual(creates[1]?.key, creates[0]?.key);
     assert.match(dialog().textContent ?? "", /Send it only to Bo\./);
+    assert.deepEqual(creates.map((create) => create.name), ["Alex Rivera", "Bo Chen"], "no call cancels the earlier attempt");
+    assert.equal(refreshes.length, 0);
+    await React.act(async () => buttonNamed("Done")!.click());
+    assert.equal(refreshes.length, 1, "closing re-reads the list, where an invitation that was made for Alex Rivera shows");
   } finally {
     await React.act(async () => root.unmount());
     dom.window.close();

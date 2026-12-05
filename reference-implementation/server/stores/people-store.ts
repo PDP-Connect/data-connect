@@ -11,7 +11,7 @@
  * and are read and written through `owner-password-verifier-store.ts`.
  */
 
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import type { QueryResultRow } from "pg";
 import { getDb } from "../db.ts";
 import type { OwnerPasswordVerifier } from "../owner-password-verifier.ts";
@@ -517,8 +517,8 @@ function hashInviteToken(token: string): string {
 	return createHash("sha256").update(token).digest("hex");
 }
 
-/** What an admin's client sends to make "try again" safe: a stable key per attempt. */
-export const INVITE_IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9_-]{16,64}$/u;
+/** What an admin's client sends to make "try again" safe: a random key per attempt, kept by the client. */
+export const INVITE_IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9_-]{32,64}$/u;
 
 export interface CreatedInvite {
 	readonly id: string;
@@ -527,12 +527,27 @@ export interface CreatedInvite {
 	readonly token: string;
 }
 
+function hashIdempotencyKey(key: string): string {
+	return createHash("sha256").update("pdpp-invite-key-v1\0").update(key).digest("hex");
+}
+
+/**
+ * With a key, the link's token is derived from the key and the invitation's id, so a retry
+ * recomputes the same link instead of the server having to keep it. Only the hash of the token and
+ * the hash of the key are stored: reading the database gives neither. The key is a random value the
+ * admin's own client made, so the token is as hard to guess as one the server draws itself.
+ */
+function inviteTokenFor(key: string, inviteId: string): string {
+	return createHmac("sha256", key).update(`pdpp-invite-token-v1\0${inviteId}`).digest("base64url");
+}
+
 /**
  * Make an invitation. With an `idempotencyKey`, a second request from the same admin with the same
- * key and name returns the same invitation (same id and expiry) with a new link: the first link
- * never reached anyone, because the caller is retrying, so it stops working. The unique index on
- * (inviter, key) makes racing requests agree on one row. The same key with another name is refused.
- * Returns null when inviting is off or the caller is not an active admin.
+ * key and name returns the same invitation: same id, expiry and link, as the first answer would have
+ * (the model Stripe uses: a replay returns the original result). A link that already reached
+ * the admin keeps working. The unique index on (inviter, key hash) makes racing requests agree on
+ * one row. The same key with another name is refused. Returns null when inviting is off or the
+ * caller is not an active admin.
  */
 export async function createPeopleInvite(adminSubject: string, name: string): Promise<CreatedInvite | null>;
 export async function createPeopleInvite(
@@ -545,35 +560,39 @@ export async function createPeopleInvite(
 	name: string,
 	idempotencyKey?: string,
 ): Promise<CreatedInvite | { readonly reused: true } | null> {
-	const token = randomBytes(32).toString("base64url");
 	const inviteId = `inv_${randomBytes(16).toString("base64url")}`;
+	const token = idempotencyKey ? inviteTokenFor(idempotencyKey, inviteId) : randomBytes(32).toString("base64url");
+	const keyHash = idempotencyKey ? hashIdempotencyKey(idempotencyKey) : null;
 	const expiresAt = nowSeconds() + INVITE_TTL_SECONDS;
+	if (keyHash) {
+		// A lapsed invitation from the same attempt would otherwise hold the key forever.
+		await run("DELETE FROM people_invites WHERE idempotency_key_hash = ? AND expires_at <= ?", [keyHash, nowSeconds()]);
+	}
 	// Check the ownership mark and the actor's role in the write itself.
 	const changed = await run(
-		`INSERT INTO people_invites(invite_id, token_hash, inviter_id, name, expires_at, idempotency_key)
+		`INSERT INTO people_invites(invite_id, token_hash, inviter_id, name, expires_at, idempotency_key_hash)
 		 SELECT ?, ?, person_id, ?, ?, ? FROM people
 		 WHERE subject_id = ? AND ${ACTIVE_ADMIN}
 		 AND EXISTS (SELECT 1 FROM people_install_state WHERE inviting_allowed_at IS NOT NULL)
-		 ON CONFLICT (inviter_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING`,
-		[inviteId, hashInviteToken(token), name, expiresAt, idempotencyKey ?? null, adminSubject],
+		 ON CONFLICT (inviter_id, idempotency_key_hash) WHERE idempotency_key_hash IS NOT NULL DO NOTHING`,
+		[inviteId, hashInviteToken(token), name, expiresAt, keyHash, adminSubject],
 	);
 	if (changed === 1) return { id: inviteId, name, expiresAt, token };
-	if (!idempotencyKey) return null;
-	const replayed = await sqlAll<{ invite_id: string; expires_at: number | string }>(
-		`UPDATE people_invites SET token_hash = ?
-		 WHERE idempotency_key = ? AND name = ? AND expires_at > ?
-		 AND inviter_id = (SELECT person_id FROM people WHERE subject_id = ? AND ${ACTIVE_ADMIN})
-		 RETURNING invite_id, expires_at`,
-		[hashInviteToken(token), idempotencyKey, name, nowSeconds(), adminSubject],
-	);
-	const row = replayed[0];
-	if (row) return { id: row.invite_id, name, expiresAt: Number(row.expires_at), token };
-	const other = await first(
-		`SELECT 1 FROM people_invites WHERE idempotency_key = ?
+	if (!(idempotencyKey && keyHash)) return null;
+	const existing = await first<{ invite_id: string; name: string; expires_at: number | string }>(
+		`SELECT invite_id, name, expires_at FROM people_invites
+		 WHERE idempotency_key_hash = ? AND expires_at > ?
 		 AND inviter_id = (SELECT person_id FROM people WHERE subject_id = ? AND ${ACTIVE_ADMIN})`,
-		[idempotencyKey, adminSubject],
+		[keyHash, nowSeconds(), adminSubject],
 	);
-	return other ? { reused: true } : null;
+	if (!existing) return null;
+	if (existing.name !== name) return { reused: true };
+	return {
+		id: existing.invite_id,
+		name,
+		expiresAt: Number(existing.expires_at),
+		token: inviteTokenFor(idempotencyKey, existing.invite_id),
+	};
 }
 
 export async function listPeopleInvites() {
