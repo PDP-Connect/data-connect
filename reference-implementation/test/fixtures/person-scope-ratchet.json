@@ -529,7 +529,7 @@
     "server/auth.ts#revokeByTokenId": 1,
     "server/auth.ts#revokeClientAccessArtifacts": 2,
     "server/auth.ts#revokeGrantStorage.withPostgresTransaction(callback)": 3,
-    "server/auth.ts#rotatePostgresOAuthRefreshToken.withPostgresTransaction(callback)": 6,
+    "server/auth.ts#rotatePostgresOAuthRefreshToken.withPostgresTransaction(callback)": 5,
     "server/auth.ts#updateLastPolled": 2,
     "server/connector-id-rename-migration.ts#collisionWrites": 2,
     "server/connector-id-rename-migration.ts#migrateRenamedConnectorIdsPostgres": 1,
