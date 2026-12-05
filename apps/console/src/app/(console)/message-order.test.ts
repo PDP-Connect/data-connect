@@ -6,7 +6,7 @@ import test from "node:test";
 import { JSDOM } from "jsdom";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { buildDemoInputs } from "./components/views/standing-demo-data.ts";
+import { buildDemoInputs, demoAppsReads } from "./components/views/standing-demo-data.ts";
 import { buildHomeViewModel } from "./components/views/standing-view-model.ts";
 Object.assign(globalThis, { React });
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
@@ -25,21 +25,21 @@ test("source list uses the shared row and breadcrumb keeps its full trail", () =
 const ZERO_TOTALS = /\b0 (data sources|records)\b/;
 
 const homeHrefs = {
-  addSource: "/sources/add",
-  approval: (id: string) => `/grants/approvals/${id}`,
-  connect: "/connect",
-  deployment: "/deployment",
-  deploymentTokens: "/deployment/tokens",
-  grant: (id: string) => `/grants/${id}`,
-  grants: "/grants",
-  source: (id: string) => `/sources/${id}`,
-  sources: "/sources",
+  addSource: "/data-sources/add",
+  approval: (id: string) => `/apps/approvals/${id}`,
+  connect: "/connect-an-app",
+  deployment: "/server-checks",
+  deploymentTokens: "/server-checks/access-for-scripts-and-tools",
+  grant: (id: string) => `/apps/${id}`,
+  grants: "/apps",
+  source: (id: string) => `/data-sources/${id}`,
+  sources: "/data-sources",
 };
 
 for (const { sources, apps, primaryHref, primaryLabel } of [
-  { sources: false, apps: false, primaryHref: "/sources/add", primaryLabel: "Add a data source" },
-  { sources: false, apps: true, primaryHref: "/sources/add", primaryLabel: "Add a data source" },
-  { sources: true, apps: false, primaryHref: "/connect", primaryLabel: "Connect an app" },
+  { sources: false, apps: false, primaryHref: "/data-sources/add", primaryLabel: "Add a data source" },
+  { sources: false, apps: true, primaryHref: "/data-sources/add", primaryLabel: "Add a data source" },
+  { sources: true, apps: false, primaryHref: "/connect-an-app", primaryLabel: "Connect your assistant" },
   { sources: true, apps: true, primaryHref: null, primaryLabel: null },
 ]) {
   test(`Today message order with sources=${sources} and apps=${apps}`, async () => {
@@ -48,12 +48,10 @@ for (const { sources, apps, primaryHref, primaryLabel } of [
       inputs.sourcePage = { kind: "ok", hasMore: false, sources: [] };
     }
     if (!apps) {
-      inputs.appRegistrations = [];
-      inputs.grants = [];
-      inputs.ownerClients = [];
+      Object.assign(demoAppsReads(inputs), { appRegistrations: [], ownerClients: [] });
       if (sources) {
         // Several source syncs fill another page of Activity without any app access.
-        inputs.tracesHaveMore = true;
+        demoAppsReads(inputs).tracesHaveMore = true;
       }
     }
     const data = buildHomeViewModel(inputs);
@@ -67,15 +65,17 @@ for (const { sources, apps, primaryHref, primaryLabel } of [
 
     assert.deepEqual(filled.map((link) => [link.getAttribute("href"), link.textContent]), primaryHref ? [[primaryHref, primaryLabel]] : []);
     if (primaryHref) {
-      assert.ok(header.querySelector(`a[href="${primaryHref}"].pdpp-btn`));
+      // The head leads with Add a data source; with sources and no apps the Apps section's own call is the primary button.
+      const inHeader = !sources;
+      assert.equal(Boolean(header.querySelector(`a[href="${primaryHref}"].pdpp-btn`)), inHeader);
+      assert.equal(Boolean(document.querySelector(`section a[href="${primaryHref}"].pdpp-btn`)), !inHeader);
     }
 
     const text = document.body.textContent ?? "";
     const headings = [...document.querySelectorAll("h2")].map((heading) => heading.textContent);
     // Every Today section shows, with one line when it is empty.
-    // (With sources and no apps, the head's Connect an app button is that section's one action.)
     assert.ok(headings.includes("Data sources"));
-    assert.equal(headings.includes("Apps that can read your data"), apps || !sources);
+    assert.ok(headings.includes("Apps that can read your data"));
     if (!apps) {
       assert.ok(!text.includes("0 apps can read your data"));
     }
@@ -83,10 +83,10 @@ for (const { sources, apps, primaryHref, primaryLabel } of [
       assert.doesNotMatch(text, ZERO_TOTALS);
       assert.ok(!text.includes("DataConnect keeps a copy of your own data"));
       assert.ok(text.includes("No data sources yet."));
-      assert.equal(document.querySelector('header a[href="/sources/add"]')?.textContent, "Add a data source");
+      assert.equal(document.querySelector('header a[href="/data-sources/add"]')?.textContent, "Add a data source");
       if (!apps) {
         assert.ok(text.includes("No app can read your data yet."));
-        assert.equal(document.querySelector('a.rr-g-row[href="/connect"]'), null, "no lone Connect an app row");
+        assert.equal(document.querySelector('a.rr-g-row[href="/connect-an-app"]'), null, "no lone Connect an app row");
       }
     }
     if (sources) {
@@ -97,15 +97,12 @@ for (const { sources, apps, primaryHref, primaryLabel } of [
 
 test("Today reports an unavailable app read instead of prompting as if there were no apps", async () => {
   const inputs = buildDemoInputs("calm", homeHrefs);
-  inputs.appRegistrations = [];
-  inputs.grants = [];
-  inputs.ownerClients = [];
-  inputs.grantsFailed = true;
+  Object.assign(demoAppsReads(inputs), { appRegistrations: [], ownerClients: [], grantsFailed: true });
   const data = buildHomeViewModel(inputs);
   const { StandingOverview } = await import("./components/views/standing-overview.tsx");
   const html = renderToStaticMarkup(React.createElement(StandingOverview, { data }));
   const { document } = new JSDOM(html).window;
 
-  assert.equal(document.querySelector('header a[href="/connect"]'), null);
+  assert.equal(document.querySelector('header a[href="/connect-an-app"]'), null);
   assert.ok(document.body.textContent?.includes("Couldn’t check app access"));
 });

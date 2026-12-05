@@ -6,8 +6,8 @@ import React from "react";
 import {renderToStaticMarkup} from "react-dom/server";
 import {SyncDayRows} from "../syncs/day/sync-day-view.tsx";
 import {readPractice} from "./practice.ts";
-import {groupReadLines} from "../audit/day/read-day-rows.tsx";
-import {readSentence} from "../audit/day/read-sentence.ts";
+import {groupReadLines} from "../activity/day/read-day-rows.tsx";
+import {readSentence} from "../activity/day/read-sentence.ts";
 
 Object.assign(globalThis,{React});
 test("failed rows do not say Nothing to copy and unknown missing kinds use a sentence",()=>{

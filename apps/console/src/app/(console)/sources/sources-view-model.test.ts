@@ -49,13 +49,13 @@ const CHURN_CLASSIFIED_RE = /classified/;
 const CHURN_NEEDS_REVIEW_RE = /needs review/;
 const RECORDS_42_RE = /42 records/;
 const RECORDS_0_RE = /0 records/;
-const RECORDS_42_UNVERIFIED_RE = /42 records \(unverified\)/;
+const RECORDS_42_UNVERIFIED_RE = /42 records \(being recounted\)/;
 const RECORDS_42_BARE_RE = /42 records ·/;
-const RECORDS_0_UNVERIFIED_RE = /0 records \(unverified\)/;
+const RECORDS_0_UNVERIFIED_RE = /0 records \(being recounted\)/;
 const RECORDS_UNAVAILABLE_RE = /records unavailable/;
 const NUMERIC_RECORDS_RE = /\d records/;
-const PASSPORT_42_UNVERIFIED_RE = /42.*unverified/;
-const PASSPORT_0_UNVERIFIED_RE = /0.*unverified/;
+const PASSPORT_42_UNVERIFIED_RE = /42.*being recounted/;
+const PASSPORT_0_UNVERIFIED_RE = /0.*being recounted/;
 const BANNED_WORDS_RE = /\b(verdict|coverage|fleet|projection|grant|bearer|manifest|run|stream|connector|instance|reference server)\b/i;
 
 const EMPTY_AXES = {
@@ -255,7 +255,7 @@ test("local-device View this device action keeps the data source route when the 
   }));
   assert.equal(local.statusWords.action?.kind, "view_device");
   assert.equal(local.statusWords.action?.label, "View this device");
-  assert.equal(local.detailHref, "/sources/conn_1");
+  assert.equal(local.detailHref, "/data-sources/conn_1");
 });
 
 test("toSourceInstanceView treats pending last_run as running and keeps terminal or unknown statuses out", () => {
@@ -1000,7 +1000,7 @@ test("toSourceInstanceView keeps the connector type when only a generic word mat
 
 test("toSourceInstanceView links the detail page, never a raw action target", () => {
   const view = toSourceInstanceView(summary({ connection_id: "conn x/y" }));
-  assert.equal(view.detailHref, "/sources/conn%20x%2Fy");
+  assert.equal(view.detailHref, "/data-sources/conn%20x%2Fy");
 });
 
 // ─── draft (setup_in_progress) connection routing ──────────────────────────
@@ -1021,7 +1021,7 @@ function draftSummary(partial: Partial<RefConnectorSummary> = {}): RefConnectorS
 
 test("sourceDetailHrefFor routes a draft connection to /connect/status/:id, not /sources/:id", () => {
   assert.equal(sourceDetailHrefFor("conn_1", draftSummary()), "/connect/status/conn_1");
-  assert.equal(sourceDetailHrefFor("conn_1", summary()), "/sources/conn_1");
+  assert.equal(sourceDetailHrefFor("conn_1", summary()), "/data-sources/conn_1");
 });
 
 test("toSourceInstanceView projects a draft connection as pending, links /connect/status/:id, and offers Continue setup", () => {
@@ -1494,7 +1494,7 @@ test("duplicate source review flags same-type unnamed active sources without hid
     },
     {
       connectorId: "amazon",
-      firstUnnamedHref: "/sources/cin_a",
+      firstUnnamedHref: "/data-sources/cin_a",
       kind: "Amazon",
       total: 3,
       unnamed: 2,

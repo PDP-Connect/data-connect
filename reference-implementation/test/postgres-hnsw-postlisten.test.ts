@@ -2,6 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { spawn, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
+import { createConnection, createServer } from "node:net";
+import { dirname } from "node:path";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 // biome-ignore lint/correctness/noUnresolvedImports: the test runner resolves this runtime fixture import outside Biome static resolution.
@@ -29,25 +35,202 @@ function databaseName(prefix: string): string {
   return `pdpp_hnsw_postlisten_${prefix}_${process.pid}_${databaseCounter}`;
 }
 
-async function withTempDatabase(fn: (url: string) => Promise<void>): Promise<void> {
+async function withTempDatabase(
+  fn: (url: string) => Promise<void>,
+  assertSafeToDrop: () => void = () => {}
+): Promise<void> {
   if (!POSTGRES_URL) {
     throw new Error("withTempDatabase requires PDPP_TEST_POSTGRES_URL");
   }
   await withTemporaryPostgresDatabase(
-    { closeConnections: closePostgresStorage, connectionString: POSTGRES_URL, databaseName: databaseName("test") },
+    {
+      assertSafeToDrop,
+      closeConnections: closePostgresStorage,
+      connectionString: POSTGRES_URL,
+      databaseName: databaseName("test"),
+    },
     fn
   );
 }
 
+interface HnswChildMessage {
+  type: string;
+  [key: string]: unknown;
+}
+
+interface HnswChild {
+  process: ChildProcess;
+  waitFor: (types: readonly string[], timeoutMs: number) => Promise<HnswChildMessage>;
+  send: (type: "probe" | "start" | "stop") => void;
+  exit: Promise<[number | null, NodeJS.Signals | null]>;
+}
+
+function startHnswChild(url: string, mode: "normal" | "reject" | "late", asPort: number, rsPort: number): HnswChild {
+  const childPath = fileURLToPath(new URL("./helpers/postgres-hnsw-postlisten-child.ts", import.meta.url));
+  const referenceRoot = dirname(dirname(fileURLToPath(import.meta.url)));
+  const child = spawn(process.execPath, ["--import", "tsx", childPath], {
+    cwd: referenceRoot,
+    env: {
+      ...process.env,
+      PDPP_HNSW_CHILD_AS_PORT: String(asPort),
+      PDPP_HNSW_CHILD_DATABASE_URL: url,
+      PDPP_HNSW_CHILD_MODE: mode,
+      PDPP_HNSW_CHILD_RS_PORT: String(rsPort),
+    },
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  const output = createInterface({ input: child.stdout as NodeJS.ReadableStream });
+  const queued: HnswChildMessage[] = [];
+  const waiters: Array<{
+    types: readonly string[];
+    resolve: (message: HnswChildMessage) => void;
+    reject: (error: Error) => void;
+    timer: ReturnType<typeof setTimeout>;
+  }> = [];
+  let stderr = "";
+  child.stderr?.on("data", (chunk: Buffer) => {
+    stderr = `${stderr}${chunk.toString()}`.slice(-2000);
+  });
+  output.on("line", (line) => {
+    let message: HnswChildMessage;
+    try {
+      const parsed: unknown = JSON.parse(line);
+      if (typeof parsed !== "object" || parsed === null || typeof (parsed as { type?: unknown }).type !== "string") {
+        return;
+      }
+      message = parsed as HnswChildMessage;
+    } catch {
+      return;
+    }
+    const index = waiters.findIndex((waiter) => waiter.types.includes(message.type));
+    const waiter = index === -1 ? undefined : waiters.splice(index, 1)[0];
+    if (waiter) {
+      clearTimeout(waiter.timer);
+      waiter.resolve(message);
+    } else {
+      queued.push(message);
+    }
+  });
+  const exit = once(child, "close") as Promise<[number | null, NodeJS.Signals | null]>;
+  child.on("error", (error) => {
+    for (const waiter of waiters.splice(0)) {
+      clearTimeout(waiter.timer);
+      waiter.reject(error);
+    }
+  });
+  child.on("close", (code, signal) => {
+    for (const waiter of waiters.splice(0)) {
+      clearTimeout(waiter.timer);
+      waiter.reject(new Error(`HNSW startup child exited before ${waiter.types.join("/")} (code=${code}, signal=${signal}; ${stderr})`));
+    }
+  });
+  return {
+    process: child,
+    exit,
+    send(type) {
+      child.stdin?.write(`${JSON.stringify({ type })}\n`);
+    },
+    waitFor(types, timeoutMs) {
+      const queuedIndex = queued.findIndex((message) => types.includes(message.type));
+      if (queuedIndex !== -1) return Promise.resolve(queued.splice(queuedIndex, 1)[0] as HnswChildMessage);
+      return new Promise((resolve, reject) => {
+        const waiter = {
+          types,
+          resolve,
+          reject,
+          timer: setTimeout(() => {
+            const index = waiters.indexOf(waiter);
+            if (index !== -1) waiters.splice(index, 1);
+            reject(new Error(`timed out waiting for HNSW startup child ${types.join("/")} after ${timeoutMs}ms`));
+          }, timeoutMs),
+        };
+        waiters.push(waiter);
+      });
+    },
+  };
+}
+
+async function unusedPorts(count: number): Promise<number[]> {
+  const listeners = Array.from({ length: count }, () => createServer());
+  try {
+    await Promise.all(listeners.map((listener) => new Promise<void>((resolve, reject) => {
+      listener.once("error", reject);
+      listener.listen(0, "127.0.0.1", resolve);
+    })));
+    return listeners.map((listener) => {
+      const address = listener.address();
+      assert.ok(address && typeof address !== "string");
+      return address.port;
+    });
+  } finally {
+    await Promise.all(listeners.map((listener) => new Promise<void>((resolve, reject) => {
+      if (!listener.listening) return resolve();
+      listener.close((error) => (error ? reject(error) : resolve()));
+    })));
+  }
+}
+
+async function portIsListening(port: number): Promise<boolean> {
+  return await new Promise((resolve) => {
+    const probe = createConnection({ host: "127.0.0.1", port });
+    probe.once("connect", () => {
+      probe.destroy();
+      resolve(true);
+    });
+    probe.once("error", () => {
+      probe.destroy();
+      resolve(false);
+    });
+  });
+}
+
+// Exception: child exit is an OS event, so this deadline catches a process that ignores both shutdown signals.
+function childExitWithin(child: HnswChild, timeoutMs: number): Promise<[number | null, NodeJS.Signals | null] | undefined> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => resolve(undefined), timeoutMs);
+    void child.exit.then(
+      (exit) => {
+        clearTimeout(timer);
+        resolve(exit);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      }
+    );
+  });
+}
+
+async function stopHnswChild(child: HnswChild, force = false): Promise<{ closed: boolean; code: number | null; signal: NodeJS.Signals | null }> {
+  child.send("stop");
+  let closed = false;
+  let exited: [number | null, NodeJS.Signals | null] | undefined;
+  if (!force) {
+    try {
+      await child.waitFor(["closed"], 5000);
+      closed = true;
+      exited = await childExitWithin(child, 5000);
+    } catch {
+      // A stuck startup cannot retain the temporary database: the isolated child is killed below.
+    }
+  }
+  if (!exited) {
+    if (child.process.exitCode === null && child.process.signalCode === null) child.process.kill("SIGKILL");
+    exited = await childExitWithin(child, 5000);
+  }
+  if (!exited) throw new Error("HNSW startup child did not exit after SIGKILL; refusing temporary database teardown");
+  const [code, signal] = exited;
+  return { closed, code, signal };
+}
+
 async function closeStartedServer(server: Awaited<ReturnType<typeof startServer>>): Promise<void> {
   await Promise.allSettled(
-    [server.asServer, server.rsServer].map(
-      (httpServer) =>
-        new Promise<void>((resolve) => {
-          httpServer.closeAllConnections?.();
-          httpServer.close(() => resolve());
-          setTimeout(resolve, 2000);
-        })
+    [server.asServer, server.rsServer].map((httpServer) =>
+      new Promise<void>((resolve, reject) => {
+        if (!httpServer.listening) return resolve();
+        httpServer.close((error) => (error ? reject(error) : resolve()));
+        httpServer.closeAllConnections?.();
+      })
     )
   );
   closeDb();
@@ -55,48 +238,80 @@ async function closeStartedServer(server: Awaited<ReturnType<typeof startServer>
 }
 
 if (POSTGRES_URL) {
-  test("Postgres listeners bind while the optional HNSW builder is still running", async () => {
+  test("Postgres listeners stay ready during HNSW maintenance and startup cleanup is bounded", async () => {
+    const childrenExited = { late: true, normal: true, reject: true };
     await withTempDatabase(async (url) => {
-      let releaseBuilder = () => {
-        /* assigned below */
-      };
-      const builderGate = new Promise<void>((resolve) => {
-        releaseBuilder = resolve;
-      });
-      let builderStarted = false;
-      const postgresSemanticHnswMaintenanceImpl = () => {
-        builderStarted = true;
-        return builderGate;
-      };
-      const server = await startServer({
-        asPort: 0,
-        autoEnrollEligibleSchedules: false,
-        databaseUrl: url,
-        postgresSemanticHnswMaintenanceImpl,
-        reconcilePolyfillManifests: false,
-        rsPort: 0,
-        storageBackend: "postgres",
-      });
+      const [asPort, rsPort] = await unusedPorts(2);
+      const normalChild = startHnswChild(url, "normal", asPort as number, rsPort as number);
+      childrenExited.normal = false;
+      let forceKill = false;
       try {
-        assert.equal(builderStarted, true, "the optional builder is scheduled during post-listen startup");
-        const [asResponse, rsResponse] = await Promise.all([
-          fetch(`http://127.0.0.1:${server.asPort}/.well-known/oauth-authorization-server`),
-          fetch(`http://127.0.0.1:${server.rsPort}/.well-known/oauth-protected-resource`),
-        ]);
-        assert.equal(asResponse.status, 200, "AS is ready before HNSW maintenance completes");
-        assert.equal(rsResponse.status, 200, "RS is ready before HNSW maintenance completes");
+        const outcome = await normalChild.waitFor(["started", "rejected"], 30_000);
+        if (outcome.type === "rejected") {
+          forceKill = true;
+          throw new Error(`PostgreSQL startServer() rejected in child (${String(outcome.name)})`);
+        }
+        assert.equal(outcome.builderStarted, true, "the optional builder is scheduled during post-listen startup");
+        assert.equal(outcome.asPort, asPort);
+        assert.equal(outcome.rsPort, rsPort);
+        assert.equal(outcome.asStatus, 200, "AS is ready before HNSW maintenance completes");
+        assert.equal(outcome.rsStatus, 200, "RS is ready before HNSW maintenance completes");
       } finally {
-        releaseBuilder();
-        await server.postgresSemanticHnswMaintenanceDone;
-        await Promise.allSettled([
-          server.manifestReconciliationDone,
-          server.startupBackfillDone,
-          server.startupRunHistoryBackfillDone,
-          server.startupSummaryEvidenceSweepDone,
-        ]);
-        await closeStartedServer(server);
+        const stopped = await stopHnswChild(normalChild, forceKill);
+        childrenExited.normal = true;
+        assert.equal(stopped.closed, !forceKill, "the child closes the server before it exits when startup succeeds");
+        assert.equal(await portIsListening(asPort as number), false, "AS listener is closed before database teardown");
+        assert.equal(await portIsListening(rsPort as number), false, "RS listener is closed before database teardown");
+        if (!forceKill) {
+          assert.equal(stopped.code, 0);
+          assert.equal(stopped.signal, null);
+        }
       }
-    });
+
+      const [rejectAsPort] = await unusedPorts(1);
+      const rejectChild = startHnswChild(url, "reject", rejectAsPort as number, 0);
+      childrenExited.reject = false;
+      try {
+        await rejectChild.waitFor(["rejected"], 30_000);
+        assert.equal(await portIsListening(rejectAsPort as number), true, "AS bound before the invalid RS port rejected startup");
+      } finally {
+        const stopped = await stopHnswChild(rejectChild, true);
+        childrenExited.reject = true;
+        assert.equal(stopped.signal, "SIGKILL");
+        assert.equal(await portIsListening(rejectAsPort as number), false, "the rejected startup's AS listener is gone");
+      }
+
+      const [lateAsPort, lateRsPort] = await unusedPorts(2);
+      assert.ok(lateAsPort !== undefined, "a free AS port was allocated");
+      assert.ok(lateRsPort !== undefined, "a free RS port was allocated");
+      const lateChild = startHnswChild(url, "late", lateAsPort, lateRsPort);
+      childrenExited.late = false;
+      try {
+        await lateChild.waitFor(["waiting"], 5000);
+        lateChild.send("probe");
+        const initialState = await lateChild.waitFor(["probe"], 5000);
+        assert.equal(initialState.startRequested, false, "late startup waits for the explicit start message");
+        lateChild.send("stop");
+        lateChild.send("start");
+        const late = await lateChild.waitFor(["late-started"], 30_000);
+        assert.equal(late.asPort, lateAsPort);
+        assert.equal(late.rsPort, lateRsPort);
+        await lateChild.waitFor(["closed"], 5000);
+        const exited = await childExitWithin(lateChild, 5000);
+        assert.ok(exited, "late server closes and child exits within the cleanup bound");
+        childrenExited.late = true;
+        assert.equal(exited[0], 0);
+        assert.equal(exited[1], null);
+        assert.equal(await portIsListening(lateAsPort), false);
+        assert.equal(await portIsListening(lateRsPort), false);
+      } finally {
+        if (!childrenExited.late) {
+          const stopped = await stopHnswChild(lateChild, true);
+          childrenExited.late = true;
+          assert.ok(stopped.code !== null || stopped.signal !== null);
+        }
+      }
+    }, () => assert.deepEqual(childrenExited, { late: true, normal: true, reject: true }, "all startup children exit before the temporary database is dropped"));
   });
 
   test("an optional post-listen builder rejection does not unbind either listener", async () => {
@@ -343,6 +558,7 @@ if (POSTGRES_URL) {
       const admin = new pg.Pool({ connectionString: url });
       const holder = await admin.connect();
       const previousTimeout = process.env.PDPP_PG_SEMANTIC_HNSW_BUILD_TIMEOUT_MS;
+      // Exception: this PostgreSQL case verifies that the server cancels a genuinely blocked statement at its deadline.
       process.env.PDPP_PG_SEMANTIC_HNSW_BUILD_TIMEOUT_MS = "100";
       try {
         await holder.query("BEGIN");

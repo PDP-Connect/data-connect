@@ -31,6 +31,7 @@ import { startServer } from "../server/index.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
+import { configureNativeManifest, registerConnector } from "../server/auth.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { listedReadableFields } from "./helpers/listed-readable-fields.ts";
 
@@ -118,19 +119,8 @@ async function issueOwnerToken(asUrl: string, subjectId = "owner_local"): Promis
 
 async function withHarness(
   fn: (handles: TestHarness) => Promise<void>,
-  options: { ownerSubjectId?: string; mutateManifest?: (manifest: JsonObject) => void } = {}
+  options: { ownerSubjectId?: string; mutateManifest?: (manifest: JsonObject) => void; native?: boolean } = {}
 ): Promise<void> {
-  const server = await startServer({
-    ...(options.ownerSubjectId ? { ownerAuthSubjectId: options.ownerSubjectId } : {}),
-    asPort: 0,
-    dbPath: ":memory:",
-    dynamicClientRegistrationInitialAccessTokens: [TEST_DCR_INITIAL_ACCESS_TOKEN],
-    preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
-    quiet: true,
-    rsPort: 0,
-  });
-  const asUrl = `http://localhost:${server.asPort}`;
-  const rsUrl = `http://localhost:${server.rsPort}`;
   const spotifyManifest = JSON.parse(
     readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/spotify.json"), "utf8")
   ) as JsonObject;
@@ -148,16 +138,46 @@ async function withHarness(
     },
   };
   options.mutateManifest?.(spotifyManifest);
+  const server = await startServer({
+    ...(options.ownerSubjectId ? { ownerAuthSubjectId: options.ownerSubjectId } : {}),
+    asPort: 0,
+    // A native source has no per-connection rebinding of the owner's storage binding.
+    ...(options.native
+      ? {
+          nativeManifest: {
+            source_declaration: withFixtureSourceDeclaration(spotifyManifest).source_declaration,
+            storage_binding: { connector_id: canonicalConnectorKey(spotifyManifest.connector_id) ?? spotifyManifest.connector_id },
+            streams: spotifyManifest.streams,
+          },
+          reconcilePolyfillManifests: false,
+        }
+      : {}),
+    dbPath: ":memory:",
+    dynamicClientRegistrationInitialAccessTokens: [TEST_DCR_INITIAL_ACCESS_TOKEN],
+    preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
+    quiet: true,
+    rsPort: 0,
+  });
+  const asUrl = `http://localhost:${server.asPort}`;
+  const rsUrl = `http://localhost:${server.rsPort}`;
   try {
-    const registerResp = await fetch(`${asUrl}/connectors`, {
-      body: JSON.stringify(spotifyManifest),
-      headers: { "Content-Type": "application/json" },
-      method: "POST",
-    });
-    assert.equal(registerResp.status, 201, "register connector");
+    if (options.native) {
+      // The native server does not serve POST /connectors.
+      await registerConnector(withFixtureSourceDeclaration(spotifyManifest));
+    } else {
+      const registerResp = await fetch(`${asUrl}/connectors`, {
+        body: JSON.stringify(spotifyManifest),
+        headers: { "Content-Type": "application/json" },
+        method: "POST",
+      });
+      assert.equal(registerResp.status, 201, "register connector");
+    }
     await fn({ asUrl, rsUrl, server, spotifyManifest });
   } finally {
     await closeServer(server);
+    if (options.native) {
+      configureNativeManifest(null);
+    }
   }
 }
 
@@ -244,11 +264,14 @@ function addTestRefreshPolicy(manifest: JsonObject, overrides: JsonObject = {}):
 
 async function emitSyntheticRun({
   connectorId: rawConnectorId,
+  connectorInstanceId,
   runId,
   status,
   occurredAt,
 }: {
   connectorId: string;
+  /** The connection the run belongs to. Defaults to a synthetic one no record is stored under. */
+  connectorInstanceId?: string;
   runId: string;
   status: string;
   occurredAt: string;
@@ -277,7 +300,7 @@ async function emitSyntheticRun({
     actor_id: connectorId,
     actor_type: "runtime",
     data: {
-      connector_instance_id: `cin_synthetic_${connectorId}`,
+      connector_instance_id: connectorInstanceId ?? `cin_synthetic_${connectorId}`,
       scope: { streams: [{ name: "top_artists" }] },
       scope_streams: ["top_artists"],
       source: { id: connectorId, kind: "connector" },
@@ -1149,8 +1172,12 @@ test("schema discovery and stream list derive current freshness from connector r
       const ownerToken = await issueOwnerToken(asUrl);
       const connectorId = spotifyManifest.connector_id;
       const runAt = new Date(Date.now() - 60_000).toISOString();
+      // Freshness is scoped to the connection holding the records, so the run
+      // must belong to that same connection.
+      await materializeSpotifyConnection(connectorId);
       await emitSyntheticRun({
         connectorId,
+        connectorInstanceId: "cin_query_contract_spotify",
         occurredAt: runAt,
         runId: "run_freshness_schema_success",
         status: "succeeded",
@@ -1183,6 +1210,180 @@ test("schema discovery and stream list derive current freshness from connector r
       assert.equal(listStream.freshness.last_attempted_at, runAt);
     },
     { mutateManifest: addTestRefreshPolicy }
+  );
+});
+
+test("a grant shows each stream the last sync of that stream's own connection", async () => {
+  await withHarness(
+    async ({ asUrl, rsUrl, spotifyManifest }) => {
+      const connectorId = spotifyManifest.connector_id;
+      const ownerSubject = "freshness_scope_owner";
+      const connectionA = "cin_freshness_scope_a";
+      const connectionB = "cin_freshness_scope_b";
+      for (const [connectorInstanceId, displayName] of [
+        [connectionA, "Spotify A"],
+        [connectionB, "Spotify B"],
+      ] as const) {
+        await materializeConnection({ connectorId, connectorInstanceId, displayName, ownerSubjectId: ownerSubject });
+      }
+      const bAt = new Date(Date.now() - 120_000).toISOString();
+      const aAt = new Date(Date.now() - 60_000).toISOString();
+      await emitSyntheticRun({
+        connectorId,
+        connectorInstanceId: connectionB,
+        occurredAt: bAt,
+        runId: "run_scope_b",
+        status: "succeeded",
+      });
+      await emitSyntheticRun({
+        connectorId,
+        connectorInstanceId: connectionA,
+        occurredAt: aAt,
+        runId: "run_scope_a",
+        status: "succeeded",
+      });
+      const grantFor = (streams: JsonObject[]) =>
+        approveGrant(asUrl, ownerSubject, {
+          access_mode: "continuous",
+          client_id: "longview",
+          purpose_code: "https://pdpp.dev/purpose/analytics",
+          purpose_description: "per-stream freshness scope test",
+          source: { id: spotifyManifest.source.id, kind: "connector" },
+          streams,
+        });
+      const attempted = (rows: JsonObject[], name: string) =>
+        rows.find((row) => row.name === name)?.freshness?.last_attempted_at;
+
+      // Different connections per stream: top_artists only on B, saved_tracks only on A.
+      const split = await grantFor([
+        { fields: ["id", "name"], instance_ids: [connectionB], name: "top_artists" },
+        { fields: ["id"], instance_ids: [connectionA], name: "saved_tracks" },
+      ]);
+      assert.ok(split.token, JSON.stringify(split));
+      const list = await fetchJson(`${rsUrl}/v1/streams`, { headers: { Authorization: `Bearer ${split.token}` } });
+      assert.equal(list.status, 200);
+      assert.equal(attempted(list.body.data, "top_artists"), bAt);
+      assert.equal(attempted(list.body.data, "saved_tracks"), aAt);
+      const discovery = await fetchJson(`${rsUrl}/v1/connectors`, {
+        headers: { Authorization: `Bearer ${split.token}` },
+      });
+      assert.equal(discovery.status, 200);
+      assert.equal(attempted(discovery.body.data[0].streams, "top_artists"), bAt);
+      assert.equal(attempted(discovery.body.data[0].streams, "saved_tracks"), aAt);
+      const detail = await fetchJson(`${rsUrl}/v1/streams/top_artists`, {
+        headers: { Authorization: `Bearer ${split.token}` },
+      });
+      assert.equal(detail.status, 200);
+      assert.equal(detail.body.freshness.last_attempted_at, bAt);
+
+      // Request-time connection_id narrows a stream granted on both connections.
+      const both = await grantFor([{ fields: ["id", "name"], instance_ids: [connectionA, connectionB], name: "top_artists" }]);
+      assert.ok(both.token, JSON.stringify(both));
+      const narrowed = await fetchJson(`${rsUrl}/v1/streams?connection_id=${connectionB}`, {
+        headers: { Authorization: `Bearer ${both.token}` },
+      });
+      assert.equal(narrowed.status, 200);
+      assert.equal(attempted(narrowed.body.data, "top_artists"), bAt);
+
+      // The schema applies its connection selector before computing freshness.
+      const schema = await fetchJson(`${rsUrl}/v1/schema?connection_id=${connectionB}`, {
+        headers: { Authorization: `Bearer ${both.token}` },
+      });
+      assert.equal(schema.status, 200, JSON.stringify(schema.body));
+      assert.equal(attempted(schema.body.connectors[0].streams, "top_artists"), bAt);
+    },
+    { mutateManifest: addTestRefreshPolicy, ownerSubjectId: "freshness_scope_owner" }
+  );
+});
+
+test("an owner list narrowed to one connection shows that connection's last sync, not a sibling's newer one", async () => {
+  await withHarness(
+    async ({ asUrl, rsUrl, spotifyManifest }) => {
+      const ownerToken = await issueOwnerToken(asUrl);
+      const connectorId = spotifyManifest.connector_id;
+      const connectionA = "cin_owner_scope_a";
+      const connectionB = "cin_owner_scope_b";
+      for (const [connectorInstanceId, displayName] of [
+        [connectionA, "Spotify A"],
+        [connectionB, "Spotify B"],
+      ] as const) {
+        await materializeConnection({ connectorId, connectorInstanceId, displayName });
+      }
+      const bAt = new Date(Date.now() - 120_000).toISOString();
+      const aAt = new Date(Date.now() - 60_000).toISOString();
+      await emitSyntheticRun({
+        connectorId,
+        connectorInstanceId: connectionB,
+        occurredAt: bAt,
+        runId: "run_owner_scope_b",
+        status: "succeeded",
+      });
+      await emitSyntheticRun({
+        connectorId,
+        connectorInstanceId: connectionA,
+        occurredAt: aAt,
+        runId: "run_owner_scope_a",
+        status: "succeeded",
+      });
+      const list = async (query: string) =>
+        fetchJson(`${rsUrl}/v1/streams?connector_id=${encodeURIComponent(connectorId)}${query}`, {
+          headers: { Authorization: `Bearer ${ownerToken}` },
+        });
+
+      const narrowed = await list(`&connection_id=${connectionB}`);
+      assert.equal(narrowed.status, 200);
+      const narrowedStream = narrowed.body.data.find((row: JsonObject) => row.name === "top_artists");
+      assert.equal(narrowedStream.freshness.last_attempted_at, bAt);
+
+      // Without narrowing the owner list stays owner-wide: the newest run of any connection.
+      const wide = await list("");
+      assert.equal(wide.status, 200);
+      const wideTimes = wide.body.data
+        .filter((row: JsonObject) => row.name === "top_artists")
+        .map((row: JsonObject) => row.freshness.last_attempted_at);
+      assert.ok(wideTimes.length > 0 && wideTimes.every((at: string) => at === aAt), JSON.stringify(wideTimes));
+    },
+    { mutateManifest: addTestRefreshPolicy }
+  );
+});
+
+test("a native source's owner list narrowed to one connection shows that connection's last sync", async () => {
+  await withHarness(
+    async ({ asUrl, rsUrl, spotifyManifest }) => {
+      const ownerToken = await issueOwnerToken(asUrl);
+      const connectorId = spotifyManifest.connector_id;
+      const connectionA = "cin_native_scope_a";
+      const connectionB = "cin_native_scope_b";
+      for (const [connectorInstanceId, displayName] of [
+        [connectionA, "Native A"],
+        [connectionB, "Native B"],
+      ] as const) {
+        await materializeConnection({ connectorId, connectorInstanceId, displayName });
+      }
+      const bAt = new Date(Date.now() - 120_000).toISOString();
+      const aAt = new Date(Date.now() - 60_000).toISOString();
+      await emitSyntheticRun({
+        connectorId,
+        connectorInstanceId: connectionB,
+        occurredAt: bAt,
+        runId: "run_native_scope_b",
+        status: "succeeded",
+      });
+      await emitSyntheticRun({
+        connectorId,
+        connectorInstanceId: connectionA,
+        occurredAt: aAt,
+        runId: "run_native_scope_a",
+        status: "succeeded",
+      });
+      const narrowed = await fetchJson(`${rsUrl}/v1/streams?connection_id=${connectionB}`, {
+        headers: { Authorization: `Bearer ${ownerToken}` },
+      });
+      assert.equal(narrowed.status, 200, JSON.stringify(narrowed.body));
+      const stream = narrowed.body.data.find((row: JsonObject) => row.name === "top_artists");
+      assert.equal(stream.freshness.last_attempted_at, bAt);
+    },
+    { mutateManifest: addTestRefreshPolicy, native: true }
   );
 });
 

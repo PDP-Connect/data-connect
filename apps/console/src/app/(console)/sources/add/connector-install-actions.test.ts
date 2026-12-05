@@ -72,6 +72,28 @@ test("a stale release offers retry without installing the new release automatica
   assert.equal(request.mock.callCount(), 1);
 });
 
+test("an update refused over the source's identity returns its own reason, matched by code", async (t) => {
+  const { updateConnectorAction } = await actions;
+  const cases: { body: unknown; status: number; reason: string; message: string }[] = [
+    { body: { error: { code: "connector_source_identity_refused", message: "wording that must not matter" } }, status: 409, reason: "source_identity", message: "wording that must not matter" },
+    { body: { error: { code: "connector_source_identity_collision", message: "wording that must not matter" } }, status: 409, reason: "source_collision", message: "wording that must not matter" },
+    // An unknown or missing code is not proof of either refusal, so it keeps the neutral reason.
+    { body: { error: { code: "some_future_conflict", message: "future wording" } }, status: 409, reason: "unknown", message: "future wording" },
+    { body: { error: { message: "no code at all" } }, status: 409, reason: "unknown", message: "no code at all" },
+    // The same words under another status or code are not this refusal.
+    { body: { error: { code: "invalid_request", message: "already bound to source" } }, status: 400, reason: "unknown", message: "already bound to source" },
+  ];
+  for (const { body, status, reason, message } of cases) {
+    const request = t.mock.method(globalThis, "fetch", async () => Response.json(body, { status }));
+    try {
+      assert.deepEqual(await updateConnectorAction("chatgpt"), { message, ok: false, reason });
+      assert.equal(request.mock.callCount(), 1);
+    } finally {
+      request.mock.restore();
+    }
+  }
+});
+
 test("the action returns an install failure when the server cannot register the manifest", async (t) => {
   t.mock.method(globalThis, "fetch", async () => Response.json(
     { error: { code: "server_error", message: "Could not register the manifest" } },

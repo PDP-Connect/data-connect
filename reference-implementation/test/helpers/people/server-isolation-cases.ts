@@ -443,7 +443,7 @@ function request(
       body.approval_review_revision = ids.approvalReviewRevision;
     }
   }
-  if (template === "/device/approve" || template === "/device/deny") {
+  if (template === "/device/approve" || template === "/device/deny" || template === "/device/lookup") {
     body = { user_code: value("userCode") };
   }
   if (template === "/device") {
@@ -604,7 +604,10 @@ function findLeak(
   different: boolean,
   counts: { own: number | null | undefined; shared: number | null }
 ): LeakFinding | null {
-  const text = foreign.status < 400 ? foreign.text : JSON.stringify(normalizeReply(foreign, selectors).body);
+  // A hosted page repeats the code the caller typed; that echo is the caller's own input, not B's data.
+  const text = foreign.status < 400 && typeof foreign.body !== "string"
+    ? foreign.text
+    : JSON.stringify(normalizeReply(foreign, selectors).body);
   if (foreignMarkers.some((needle) => containsTarget(text, needle))) {
     return { leak: "content", reason: "response contains B's seeded thing" };
   }

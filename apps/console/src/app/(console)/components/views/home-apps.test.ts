@@ -22,8 +22,8 @@ const HREFS = {
     connect: "/connect",
     deployment: "/deployment",
     deploymentTokens: "/deployment/tokens",
-    grant: (id: string) => `/grants/${id}`,
-    approval: (id: string) => `/grants/approvals/${id}`, grants: "/grants",
+    grant: (id: string) => `/apps/${id}`,
+    approval: (id: string) => `/apps/approvals/${id}`, grants: "/apps",
     source: (id: string) => `/sources/${id}`,
     sources: "/sources",
   };
@@ -36,7 +36,7 @@ test("Home shows three app names and reading times, then links to the remaining 
   data.apps = Array.from({ length: 8 }, (_, index) => ({
     id: `app-${index}`,
     clientId: `app-${index}`,
-    href: `/grants/app-${index}`,
+    href: `/apps/app-${index}`,
     name: `Practice app ${index}`,
     reads: "9 data sources",
     lastRead: index === 0 ? null : `${index} hours ago`,
@@ -128,7 +128,7 @@ test("a sign-in with full access is described as a script or tool that can read 
   const data = buildHomeViewModel(buildDemoInputs("calm", HREFS));
   data.activeTokenCount = 1;
   const html = renderToStaticMarkup(React.createElement(StandingOverview, { data }));
-  assert.match(html, /href="\/grants"[^>]*>1 script or tool can read everything</);
+  assert.match(html, /href="\/apps"[^>]*>1 script or tool can read everything</);
   data.activeTokenCount = 3;
   assert.ok(renderToStaticMarkup(React.createElement(StandingOverview, { data })).includes("3 scripts or tools can read everything"));
 });

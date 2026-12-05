@@ -2,7 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { RecordRejectionReceiptPage, RunRecordOutcomes } from "../../lib/ref-client.ts";
-import { formatGapReason } from "../../lib/run-gaps.ts";
+
+const REJECTION_SENTENCES: Readonly<Record<string, string>> = {
+  record_rejection_payload_too_large: "The record was too large for the server to accept.",
+};
+
+export function rejectionSentence(code: string): string {
+  return REJECTION_SENTENCES[code] ?? "";
+}
 
 function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
@@ -41,20 +48,21 @@ export function RejectedRecordsSection({
             </p>
           )}
           {receipts === null ? (
-            <p className="pdpp-caption mt-2 text-muted-foreground">The receipt list is unavailable.</p>
+            <p className="pdpp-caption mt-2 text-muted-foreground">The list of rejected records is unavailable.</p>
           ) : null}
           {listedReceipts.length > 0 ? (
             <ul className="mt-2 space-y-2">
               {listedReceipts.map((receipt) => (
                 <li className="rounded-md border border-border/70 bg-background/70 px-3 py-2" key={receipt.receiptId}>
                   <div className="pdpp-caption flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                    <span className="text-muted-foreground">stream</span>
+                    <span className="text-muted-foreground">Type of data:</span>
                     <code>{receipt.stream}</code>
-                    <span className="text-muted-foreground">reason</span>
-                    <code>{formatGapReason(receipt.reasonCode)}</code>
+                    {rejectionSentence(receipt.reasonCode) ? <span>{rejectionSentence(receipt.reasonCode)}</span> : null}
+                    <span className="text-muted-foreground">Code:</span>
+                    <code>{receipt.reasonCode}</code>
                     {receipt.firstInputIndex === null ? null : (
                       <>
-                        <span className="text-muted-foreground">position in batch</span>
+                        <span className="text-muted-foreground">Place in the upload:</span>
                         <code>{receipt.firstInputIndex}</code>
                       </>
                     )}
@@ -89,7 +97,7 @@ export function RejectedRecordsSection({
             {unaccounted.map(([stream, count]) => (
               <li className="rounded-md border border-border/70 bg-background/70 px-3 py-2" key={stream}>
                 <div className="pdpp-caption flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                  <span className="text-muted-foreground">stream</span>
+                  <span className="text-muted-foreground">Type of data:</span>
                   <code>{stream}</code>
                   <span className="text-foreground">{plural(count, "unaccounted record")}</span>
                 </div>

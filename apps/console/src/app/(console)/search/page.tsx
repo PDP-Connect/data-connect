@@ -29,12 +29,12 @@ interface SearchResult {
 function exactMatchRedirectTarget(exact: { id: string; kind: "trace" | "grant" | "run" }): string {
   const { kind, id } = exact;
   if (kind === "trace") {
-    return `/audit/${encodeURIComponent(id)}`;
+    return `/activity/${encodeURIComponent(id)}`;
   }
   if (kind === "grant") {
-    return `/grants/${encodeURIComponent(id)}`;
+    return `/apps/${encodeURIComponent(id)}`;
   }
-  return `/syncs/${encodeURIComponent(id)}`;
+  return `/sync-history/${encodeURIComponent(id)}`;
 }
 
 interface LoadSearchOutput {

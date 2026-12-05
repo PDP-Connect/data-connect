@@ -413,8 +413,11 @@ test("owner-auth placeholder: when PDPP_OWNER_PASSWORD unset, /consent and /devi
     const device = await initiateOwnerDeviceAuthorization("longview", {
       baseUrl: asUrl,
     });
-    const devicePage = await fetch(`${asUrl}/device?user_code=${device.user_code}`, {
-      headers: { Accept: "text/html" },
+    // The link shows the code to confirm; the lookup the owner submits shows the app.
+    const devicePage = await fetch(`${asUrl}/device/lookup`, {
+      body: new URLSearchParams({ user_code: String(device.user_code) }).toString(),
+      headers: { Accept: "text/html", "Content-Type": "application/x-www-form-urlencoded" },
+      method: "POST",
       redirect: "manual",
     });
     assert.equal(devicePage.status, 200);
@@ -441,8 +444,10 @@ test("device approval shows a registered app name and keeps the app id in Detail
       const device = await initiateOwnerDeviceAuthorization(clientId, { baseUrl: asUrl });
       const userCode = device.user_code;
       assert.ok(typeof userCode === "string");
-      const response = await fetch(`${asUrl}/device?user_code=${encodeURIComponent(userCode)}`, {
-        headers: { Accept: "text/html" },
+      const response = await fetch(`${asUrl}/device/lookup`, {
+        body: new URLSearchParams({ user_code: userCode }).toString(),
+        headers: { Accept: "text/html", "Content-Type": "application/x-www-form-urlencoded" },
+        method: "POST",
       });
       const html = await response.text();
       assert.equal(response.status, 200);

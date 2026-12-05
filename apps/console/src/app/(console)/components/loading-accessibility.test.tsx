@@ -31,7 +31,7 @@ async function skeletons(): Promise<Record<string, React.ReactElement>> {
     sources: createElement(SourcesLoadingSkeleton),
     syncs: createElement(SyncHistoryLoadingSkeleton),
     table: createElement(route.TableLoadingSkeleton, { label: "a" }),
-    titled: createElement(titled.TitledDetailLoadingSkeleton, { breadcrumbs: navTrail("/sources"), label: "a" }),
+    titled: createElement(titled.TitledDetailLoadingSkeleton, { breadcrumbs: navTrail("/data-sources"), label: "a" }),
   };
 }
 

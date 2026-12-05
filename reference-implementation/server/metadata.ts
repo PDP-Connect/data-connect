@@ -27,6 +27,7 @@ export interface ResolvePublicUrlRequest {
 // Hoisted to module scope: Biome's `useTopLevelRegex` rule (and the
 // matching V8 perf characteristic) prefers the literal compiled once.
 const TRAILING_SLASH_RE = /\/+$/;
+const HTTP_QUOTED_SPECIALS_RE = /["\\]/g;
 const HEADER_LIST_SEPARATOR_RE = /\s*,\s*/;
 const TRUSTED_HOST_SEPARATOR_RE = /[\s,]+/;
 const URL_SCHEME_RE = /^[a-z][a-z0-9+.-]*:\/\//i;
@@ -236,6 +237,23 @@ export function protectedResourceMetadataUrlForResource(resource: string): strin
   const parsed = new URL(resource);
   const resourcePath = parsed.pathname === "/" ? "" : parsed.pathname;
   return `${parsed.origin}/.well-known/oauth-protected-resource${resourcePath}${parsed.search}`;
+}
+
+/**
+ * The one `WWW-Authenticate: Bearer` challenge (RFC 6750 §3) every RS 401 uses.
+ * It names the protected resource metadata document in `resource_metadata`
+ * (RFC 9728 §5.1) when the caller has a trusted URL for it, and adds
+ * `error="invalid_token"` when a presented token was rejected.
+ */
+export function bearerChallengeHeader(
+  metadataUrl: string | null | undefined,
+  { tokenRejected }: { tokenRejected: boolean }
+): string {
+  const params = [
+    ...(metadataUrl ? [`resource_metadata="${metadataUrl.replace(HTTP_QUOTED_SPECIALS_RE, "\\$&")}"`] : []),
+    ...(tokenRejected ? ['error="invalid_token"'] : []),
+  ];
+  return params.length ? `Bearer ${params.join(", ")}` : "Bearer";
 }
 
 export function shouldUseDirectRequestOrigin(req: ResolvePublicUrlRequest, explicitUrl?: string | null): boolean {

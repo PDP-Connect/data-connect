@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 const source = (file: string) => readFileSync(new URL(file,import.meta.url),"utf8");
 test("legacy peek links redirect before history reads", () => {
-  const page = source("./page.tsx");
+  const page = source("../sync-history/page.tsx");
   assert.ok(page.indexOf("if (params.peek)") < page.indexOf("await loadSyncHistory(params)"));
   assert.ok(page.includes("encodeURIComponent(params.peek)"));
   assert.ok(!page.includes("getRunTimeline"));
@@ -25,7 +25,7 @@ test("history keeps technical facts off its day rows and uses connection identit
   assert.ok(view.includes('name="connection_id"'));
   assert.ok(view.includes("Only problems"));
   assert.ok(!view.includes("Any result"));
-  assert.ok(view.includes('"/syncs/day"'));
+  assert.ok(view.includes('"/sync-history/day"'));
 });
 test("source choices follow server identity pages and use account names", () => {
   const loader = source("../history/load-sources.ts");

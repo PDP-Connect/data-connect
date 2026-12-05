@@ -57,7 +57,7 @@ interface SyncToast {
 
 function syncRunHref(runId: string | undefined): string | null {
   const normalizedRunId = runId?.trim();
-  return normalizedRunId ? `/syncs/${encodeURIComponent(normalizedRunId)}` : null;
+  return normalizedRunId ? `/sync-history/${encodeURIComponent(normalizedRunId)}` : null;
 }
 
 export function SyncNowButton({

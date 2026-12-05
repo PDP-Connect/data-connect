@@ -617,11 +617,30 @@ if (POSTGRES_URL) {
       assert.equal(summary.event_count, NUMBERED_COUNT + 5);
     });
   });
-  test("status-only run page keeps the original page and uses bounded recent discovery", async () => {
+  // A run is live for a person only while its lease's connection is theirs.
+  async function ownConnections(pool: ReturnType<typeof getPostgresPool>, instances: readonly (readonly [string, string])[]) {
+    for (const [instance, connector] of instances) {
+      // biome-ignore lint/performance/noAwaitInLoops: the fixture rows are few.
+      await pool.query(
+        `INSERT INTO connectors(connector_id, manifest, created_at) VALUES ($1, '{}'::jsonb, '2026-01-01T00:00:00Z') ON CONFLICT DO NOTHING`,
+        [connector]
+      );
+      await pool.query(
+        `INSERT INTO connector_instances
+          (connector_instance_id, owner_subject_id, connector_id, display_name, status, source_kind, source_binding_key,
+           source_binding_json, created_at, updated_at)
+         VALUES ($1, 'owner_local', $2, $1, 'active', 'account', $1, '{}'::jsonb, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')
+         ON CONFLICT DO NOTHING`,
+        [instance, connector]
+      );
+    }
+  }
+  test("status=in_progress run page lists every leased unfinished run, behind any number of newer finished runs, and has_more stays true while more remain", async () => {
     await withTempDb(async (url) => {
       await initPostgresStorage({ backend: "postgres", databaseUrl: url });
       await createPeopleStore().adoptInstallOwner("owner_local");
       const pool = getPostgresPool();
+      // 20,000 finished runs, all newer than the two oldest running ones below.
       await pool.query(`INSERT INTO spine_events
         (event_id, event_type, occurred_at, recorded_at, scenario_id, trace_id, actor_type, actor_id,
          object_type, object_id, status, run_id, source_kind, source_id, data_json, version)
@@ -632,61 +651,166 @@ if (POSTGRES_URL) {
       await pool.query(`INSERT INTO spine_events
         (event_id, event_type, occurred_at, recorded_at, scenario_id, trace_id, actor_type, actor_id,
          object_type, object_id, status, run_id, source_kind, source_id, data_json, version)
-        SELECT id, type, at, at, 'scn', 'trace', 'runtime', 'test', 'run', id, status, id,
+        SELECT event_id, type, at, at, 'scn', 'trace', 'runtime', 'test', 'run', run, status, run,
           'connector', source, '{}'::jsonb, '1'
         FROM (VALUES
-          ('live', 'run.started', '2026-06-05T00:00:00Z', 'started', 'one'),
-          ('orphan', 'run.started', '2026-06-04T00:00:00Z', 'started', 'two'),
-          ('abandoned', 'run.abandoned', '2026-06-03T00:00:00Z', 'failed', 'one'),
-          ('failed', 'run.failed', '2026-06-02T00:00:00Z', 'failed', 'two'),
-          ('partial', 'run.progress', '2026-06-01T00:00:00Z', 'in_progress', 'two')
-        ) AS events(id, type, at, status, source)`);
-      // A run is live for a person only while its lease's connection is theirs.
-      await pool.query(`INSERT INTO connectors(connector_id, manifest, created_at) VALUES ('one', '{}'::jsonb, '2026-01-01T00:00:00Z')`);
-      await pool.query(`INSERT INTO connector_instances
-        (connector_instance_id, owner_subject_id, connector_id, display_name, status, source_kind, source_binding_key,
-         source_binding_json, created_at, updated_at)
-        VALUES ('instance', 'owner_local', 'one', 'One', 'active', 'account', 'one', '{}'::jsonb, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`);
+          ('live-1', 'live', 'run.started', '2026-06-05T00:00:00Z', 'started', 'one'),
+          ('live3-1', 'live3', 'run.started', '2025-01-02T00:00:00Z', 'started', 'one'),
+          ('live2-1', 'live2', 'run.started', '2025-01-01T00:00:00Z', 'started', 'two'),
+          ('ended-1', 'ended', 'run.started', '2026-06-04T00:00:00Z', 'started', 'one'),
+          ('ended-2', 'ended', 'run.completed', '2026-06-04T00:01:00Z', 'succeeded', 'one'),
+          ('orphan-1', 'orphan', 'run.started', '2026-06-04T00:00:00Z', 'started', 'two'),
+          ('abandoned-1', 'abandoned', 'run.abandoned', '2026-06-03T00:00:00Z', 'failed', 'one'),
+          ('failed-1', 'failed', 'run.failed', '2026-06-02T00:00:00Z', 'failed', 'two'),
+          ('partial-1', 'partial', 'run.progress', '2026-06-01T00:00:00Z', 'in_progress', 'two')
+        ) AS events(event_id, run, type, at, status, source)`);
+      // Leases: three runs that are unfinished, and one ('ended') whose terminal event has landed. 'orphan' and
+      // 'partial' hold no lease, so they are not running.
+      await ownConnections(pool, [["i1", "one"], ["i2", "one"], ["i3", "two"], ["i4", "one"]]);
       await pool.query(`INSERT INTO controller_active_runs
         (connector_instance_id, connector_id, run_id, trace_id, scenario_id, started_at)
-        VALUES ('instance', 'one', 'live', 'trace', 'scn', '2026-06-05T00:00:00Z')`);
-      const expected = await postgresListSpineCorrelations("run", { limit: 4, sourceKind: "connector", status: "in_progress", subjectId: "owner_local" });
-      await pool.query("ANALYZE spine_events");
-      if (process.env.PDPP_EXPLAIN_LIVE_RUNS) {
-        for (const query of [
-          "SELECT run_id AS id, MIN(occurred_at), MAX(occurred_at) AS last_at, COUNT(*) FROM spine_events WHERE run_id IS NOT NULL GROUP BY run_id ORDER BY last_at DESC, id ASC LIMIT 101",
-          "SELECT run_id AS id, occurred_at, event_seq FROM spine_events WHERE run_id IS NOT NULL ORDER BY occurred_at DESC, event_seq DESC LIMIT 2020",
-          `SELECT run_id AS id, MIN(occurred_at), MAX(occurred_at), COUNT(*) FROM spine_events WHERE run_id = ANY(ARRAY['live','orphan','abandoned','failed','partial']) GROUP BY run_id`,
-        ]) {
-          // biome-ignore lint/performance/noAwaitInLoops: the plans are measured sequentially.
-          const plan = await pool.query(`EXPLAIN (ANALYZE, BUFFERS) ${query}`);
-          process.stdout.write(`${plan.rows.map((row: Record<string, string>) => row["QUERY PLAN"]).join("\n")}\n`);
+        VALUES ('i1', 'one', 'live', 'trace', 'scn', '2026-06-05T00:00:00Z'),
+               ('i2', 'one', 'live3', 'trace', 'scn', '2025-01-02T00:00:00Z'),
+               ('i3', 'two', 'live2', 'trace', 'scn', '2025-01-01T00:00:00Z'),
+               ('i4', 'one', 'ended', 'trace', 'scn', '2026-06-04T00:00:00Z')`);
+
+      const ids = (page: { summaries: { id?: string | null }[] }) => page.summaries.map((summary) => summary.id);
+      // Newest last event first. The two oldest are found although 20,000 newer runs sit between them and the top.
+      const all = await postgresListSpineCorrelations("run", { subjectId: "owner_local", limit: 10, status: "in_progress" });
+      assert.deepEqual(ids(all), ["live", "live3", "live2"]);
+      assert.equal(all.hasMore, false);
+      assert.equal(all.nextCursor, null);
+
+      // Exactly a page: nothing more.
+      const exact = await postgresListSpineCorrelations("run", { subjectId: "owner_local", limit: 3, status: "in_progress" });
+      assert.deepEqual(ids(exact), ["live", "live3", "live2"]);
+      assert.equal(exact.hasMore, false);
+
+      // More runs than the page holds: has_more is true, with a cursor, and the pages together are the whole list.
+      const first = await postgresListSpineCorrelations("run", { subjectId: "owner_local", limit: 2, status: "in_progress" });
+      assert.deepEqual(ids(first), ["live", "live3"]);
+      assert.equal(first.hasMore, true);
+      assert.ok(first.nextCursor, "a page with more behind it carries a cursor");
+      const second = await postgresListSpineCorrelations("run", { cursor: first.nextCursor, subjectId: "owner_local", limit: 2, status: "in_progress" });
+      assert.deepEqual(ids(second), ["live2"]);
+      assert.equal(second.hasMore, false);
+      assert.equal(second.nextCursor, null);
+
+      // One at a time reaches all three in the same order.
+      const singles: (string | null | undefined)[] = [];
+      let cursor: string | null = null;
+      for (let page = 0; page < 5; page += 1) {
+        const one: Awaited<ReturnType<typeof postgresListSpineCorrelations>> = await postgresListSpineCorrelations("run", {
+          ...(cursor ? { cursor } : {}),
+          limit: 1,
+          subjectId: "owner_local",
+          status: "in_progress",
+        });
+        singles.push(...ids(one));
+        if (!(one.hasMore && one.nextCursor)) {
+          break;
         }
+        cursor = one.nextCursor;
       }
-      const original = pool.query.bind(pool);
-      const sql: string[] = [];
-      pool.query = ((query: string, ...args: unknown[]) => {
-        sql.push(query);
-        return (original as (...params: unknown[]) => unknown)(query, ...args);
-      }) as typeof pool.query;
-      try {
-        const actual = await postgresListSpineCorrelations("run", { limit: 4, status: "in_progress", subjectId: "owner_local" });
-        assert.deepEqual(actual, expected);
-        assert.deepEqual(actual.summaries.map((summary) => summary.id), ["live"]);
-        assert.equal(actual.hasMore, true);
-        assert.ok(sql.some((query) => query.includes("ORDER BY occurred_at DESC, event_seq DESC")), "must use recent event discovery");
-        await pool.query(`UPDATE spine_events SET occurred_at = '2026-06-05T00:00:00Z' WHERE run_id IN ('live', 'orphan', 'abandoned', 'failed', 'partial')`);
-        const tiedExpected = await postgresListSpineCorrelations("run", { limit: 2, sourceKind: "connector", status: "in_progress", subjectId: "owner_local" });
-        assert.deepEqual(await postgresListSpineCorrelations("run", { limit: 2, status: "in_progress", subjectId: "owner_local" }), tiedExpected);
-        await pool.query('ALTER TABLE spine_events ALTER COLUMN event_seq DROP NOT NULL');
-        await pool.query(`UPDATE spine_events SET event_seq = NULL WHERE run_id = 'live'`);
-        const nullExpected = await postgresListSpineCorrelations("run", { limit: 2, sourceKind: "connector", status: "in_progress", subjectId: "owner_local" });
-        sql.length = 0;
-        assert.deepEqual(await postgresListSpineCorrelations("run", { limit: 2, status: "in_progress", subjectId: "owner_local" }), nullExpected);
-        assert.ok(sql.some((query) => query.includes("GROUP BY run_id") && !query.includes("run_id IN (")), "null sequence falls back to the original aggregate");
-      } finally {
-        pool.query = original as typeof pool.query;
+      assert.deepEqual(singles, ["live", "live3", "live2"]);
+
+      // A run leaves the list when its terminal event lands, even though its lease row is still there.
+      await pool.query(`INSERT INTO spine_events
+        (event_id, event_type, occurred_at, recorded_at, scenario_id, trace_id, actor_type, actor_id,
+         object_type, object_id, status, run_id, source_kind, source_id, data_json, version)
+        VALUES ('live3-2', 'run.completed', '2025-01-02T00:05:00Z', '2025-01-02T00:05:00Z', 'scn', 'trace', 'runtime', 'test',
+          'run', 'live3', 'succeeded', 'live3', 'connector', 'one', '{}'::jsonb, '1')`);
+      assert.deepEqual(ids(await postgresListSpineCorrelations("run", { subjectId: "owner_local", limit: 10, status: "in_progress" })), ["live", "live2"]);
+    });
+  });
+
+  test("status=in_progress pages ties, filters and lifecycle the way every other run list does", async () => {
+    await withTempDb(async (url) => {
+      await initPostgresStorage({ backend: "postgres", databaseUrl: url });
+      await createPeopleStore().adoptInstallOwner("owner_local");
+      const pool = getPostgresPool();
+      const insertEvent = (eventId: string, runId: string, type: string, at: string, status: string, source: string) =>
+        pool.query(
+          `INSERT INTO spine_events
+            (event_id, event_type, occurred_at, recorded_at, scenario_id, trace_id, actor_type, actor_id,
+             object_type, object_id, status, run_id, source_kind, source_id, data_json, version)
+           VALUES ($1, $2, $3, $3, 'scn', 'trace', 'runtime', 'test', 'run', $4, $5, $4, 'connector', $6, '{}'::jsonb, '1')`,
+          [eventId, type, at, runId, status, source]
+        );
+      const lease = async (instance: string, runId: string, source: string) => {
+        await ownConnections(pool, [[instance, source]]);
+        return pool.query(
+          `INSERT INTO controller_active_runs (connector_instance_id, connector_id, run_id, trace_id, scenario_id, started_at)
+           VALUES ($1, $2, $3, 'trace', 'scn', '2026-06-01T00:00:00Z')`,
+          [instance, source, runId]
+        );
+      };
+      // Two runs whose last events share one instant, one newer run, and one on another source. The tied pair has many events
+      // each, so a join that repeated a run per event would show.
+      const tiedAt = "2026-06-02T00:00:00Z";
+      for (const run of ["tie-b", "tie-a"]) {
+        await insertEvent(`${run}-1`, run, "run.started", "2026-06-01T00:00:00Z", "started", "one");
+        await insertEvent(`${run}-2`, run, "run.progress", "2026-06-01T12:00:00Z", "in_progress", "one");
+        await insertEvent(`${run}-3`, run, "run.progress", tiedAt, "in_progress", "one");
+        await lease(`i-${run}`, run, "one");
       }
+      await insertEvent("new-1", "new", "run.started", "2026-06-03T00:00:00Z", "started", "one");
+      await lease("i-new", "new", "one");
+      await insertEvent("other-1", "other", "run.started", "2026-05-01T00:00:00Z", "started", "two");
+      await lease("i-other", "other", "two");
+      // Finished and then seen again under a live lease: the terminal event decides, here and in the run's own summary.
+      await insertEvent("redo-1", "redo", "run.started", "2026-06-04T00:00:00Z", "started", "one");
+      await insertEvent("redo-2", "redo", "run.completed", "2026-06-04T00:01:00Z", "succeeded", "one");
+      await insertEvent("redo-3", "redo", "run.started", "2026-06-04T00:02:00Z", "started", "one");
+      await lease("i-redo", "redo", "one");
+
+      const ids = (page: { summaries: { id?: string | null }[] }) => page.summaries.map((summary) => summary.id);
+      const whole = await postgresListSpineCorrelations("run", { subjectId: "owner_local", limit: 10, status: "in_progress" });
+      // Newest last event first, ties by id ascending, each run once.
+      assert.deepEqual(ids(whole), ["new", "tie-a", "tie-b", "other"]);
+      assert.deepEqual(
+        whole.summaries.map((summary) => summary.event_count),
+        [1, 3, 3, 1],
+        "each run is counted from all its events, once"
+      );
+
+      // The tie sits across a one-run page boundary: every run turns up exactly once, in the same order.
+      const walked: (string | null | undefined)[] = [];
+      let cursor: string | null = null;
+      for (let page = 0; page < 6; page += 1) {
+        const one: Awaited<ReturnType<typeof postgresListSpineCorrelations>> = await postgresListSpineCorrelations("run", {
+          ...(cursor ? { cursor } : {}),
+          limit: 1,
+          subjectId: "owner_local",
+          status: "in_progress",
+        });
+        walked.push(...ids(one));
+        if (!(one.hasMore && one.nextCursor)) {
+          break;
+        }
+        cursor = one.nextCursor;
+      }
+      assert.deepEqual(walked, ["new", "tie-a", "tie-b", "other"]);
+
+      // A source filter narrows the same list, with the same order and has_more.
+      const connector = await postgresListSpineCorrelations("run", { subjectId: "owner_local", limit: 10, sourceKind: "connector", status: "in_progress" });
+      assert.deepEqual(connector, whole);
+      assert.deepEqual(ids(await postgresListSpineCorrelations("run", { subjectId: "owner_local", limit: 10, sourceId: "two", status: "in_progress" })), ["other"]);
+      const oneSource = await postgresListSpineCorrelations("run", { subjectId: "owner_local", limit: 2, sourceId: "one", sourceKind: "connector", status: "in_progress" });
+      assert.deepEqual(ids(oneSource), ["new", "tie-a"]);
+      assert.equal(oneSource.hasMore, true);
+
+      // One lease per run and per instance: the table refuses a second, so no run can be listed twice.
+      await assert.rejects(lease("i-tie-a-2", "tie-a", "one"), /unique|duplicate/i);
+      await assert.rejects(lease("i-new", "other", "two"), /unique|duplicate|primary/i);
+
+      // The finished run is not listed, and its own summary agrees.
+      assert.ok(!ids(whole).includes("redo"));
+      const redo = await postgresListSpineCorrelations("run", { subjectId: "owner_local", limit: 10, q: "redo" });
+      assert.deepEqual(
+        redo.summaries.map((summary) => [summary.id, summary.status]),
+        [["redo", "succeeded"]]
+      );
     });
   });
 } else {

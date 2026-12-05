@@ -12,7 +12,7 @@ const dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost" 
 Object.assign(globalThis, { React, document: dom.window.document, window: dom.window, HTMLElement: dom.window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true });
 Object.defineProperty(globalThis, "navigator", { configurable: true, value: dom.window.navigator });
 const confirmations: unknown[] = [];
-mock.module("next/navigation", { namedExports: { usePathname: () => "/sources", useRouter: () => ({ refresh() {} }) } });
+mock.module("next/navigation", { namedExports: { usePathname: () => "/data-sources", useRouter: () => ({ refresh() {} }) } });
 mock.module(new URL("./config-actions.ts", import.meta.url).href, {
   namedExports: {
     confirmConfigAction: async (input: unknown) => { confirmations.push(input); throw new Error("unexpected confirmation"); },

@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 Object.assign(globalThis, { React });
 mock.module("server-only", { exports: {} });
 let offsetCookie: string | undefined;
-mock.module("next/headers", { exports: { cookies: async () => ({ get: (name: string) => name === "dc-setup-skipped" ? { value: "1" } : name === "dc-day-offset" && offsetCookie !== undefined ? { value: offsetCookie } : undefined }) } });
+mock.module("next/headers", { exports: { cookies: async () => ({ get: (name: string) => name === "dc-day-offset" && offsetCookie !== undefined ? { value: offsetCookie } : undefined }) } });
 let blocked = "";
 let gate = Promise.resolve();
 let timelineCalls = 0;
@@ -27,24 +27,39 @@ mock.module(new URL("./lib/data-source.ts", import.meta.url).href, { exports: { 
   },
 } } });
 mock.module(new URL("./lib/ref-client.ts", import.meta.url).href, { exports: { listAppAccess: async () => list(), listAppLastReads: async () => [], listOwnerIssuedClients: async () => list() } });
+mock.module(new URL("./apps/load-apps.ts", import.meta.url).href, { exports: { loadApps: async () => ({ apps: [] }) } });
 mock.module(new URL("./components/connector-summary-page.tsx", import.meta.url).href, { exports: {
   loadConnectorSummaryPage: async () => { if (blocked === "sources") await gate; return { kind: "ok", items: [{ connection_id: "account-1" }], hasMore: false }; },
 } });
 mock.module(new URL("./sources/add/add-source-catalog-read.ts", import.meta.url).href, { exports: { readAddSourceCatalog: async () => { if (blocked === "catalog") { await gate; } return { catalog: [], catalogTransientlyUnavailable: false, existingConnectionIds: {}, lifecycleFor: () => null }; } } });
 mock.module(new URL("./history/day-cut-client.tsx", import.meta.url).href, { exports: { DayCut: () => null } });
 mock.module(new URL("./lib/owner-token.ts", import.meta.url).href, { exports: { getReferencePublicOrigin: async () => "https://console.example", ReferenceServerUnreachableError: class extends Error {} } });
-mock.module(new URL("./components/views/standing-view-model.ts", import.meta.url).href, { exports: { buildHomeViewModel: () => ({ firstRun: false, noSources: false, activeTokenCount: 1, recordPlaceholderRows: placeholderRows, dataSourceError: false, appError: false, summaryError: false }) } });
+mock.module(new URL("./lib/show-on-today.ts", import.meta.url).href, { exports: { readTodayKindChoices: async () => ({ hidden: [], state: "ready" }) } });
+mock.module(new URL("./components/views/standing-view-model.ts", import.meta.url).href, { exports: {
+  buildHomeViewModel: () => ({ firstRun: false, noSources: false, activeTokenCount: 1, recordPlaceholderRows: placeholderRows, dataSourceError: false, appError: false, summaryError: false }),
+  homeHasVisibleSource: (sources: readonly unknown[]) => sources.length > 0,
+  homeAppGroups: (reads: { projectedApps?: unknown[] }) => reads.projectedApps ?? [],
+  homeActivityApps: (reads: { projectedApps?: unknown[] }) => reads.projectedApps ?? [],
+} });
 mock.module("@pdpp/operator-ui/explore/explore-data-assembler", { exports: {
   presentTimelineRecords: async (_rows: unknown[], sources: { connection_id: string }[]) => { presentations++; if (blocked === "presentation") await gate; assert.equal(sources[0]?.connection_id, "account-1"); return _rows.length ? [{ recordId: "record-1", connectorId: "steam", connectionId: "account-1", stream: "owned_games", displayAt: "2026-11-29T12:00:00Z", emittedAt: "2026-11-29T12:00:00Z", displayIsSemantic: false, feedRole: "row", preview: { author: "Practice author" } }] : []; },
 } });
 mock.module(new URL("./components/views/standing-overview.tsx", import.meta.url).href, { exports: { StandingOverview: ({ records = [], recordsFailed, recordsSlot }: { records?: unknown[]; recordsFailed: boolean; recordsSlot?: React.ReactNode }) => React.createElement("div", { "data-records": records.length, "data-failed": recordsFailed }, recordsSlot) } });
 mock.module(new URL("./components/views/home-setup.tsx", import.meta.url).href, { exports: { HomeSetup: () => React.createElement("p", null, "Setup") } });
 mock.module(new URL("./components/recordroom-shell-with-palette.tsx", import.meta.url).href, { exports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) } });
+async function homeOverview(result: Awaited<ReturnType<Awaited<typeof page>["default"]>>) {
+  const home = result.props.children.props.children;
+  const fragment = await home.type(home.props);
+  return fragment.props.children[1];
+}
+
 async function recordsHtml(result: any) {
-  const slot = result.props.children[1].props.recordsSlot;
+  const overview = await homeOverview(result);
+  const slot = overview.props.recordsSlot;
   if (!slot) return renderToStaticMarkup(result);
-  const recordComponent = slot.props.children.props.children;
-  return renderToStaticMarkup(await recordComponent.type(recordComponent.props));
+  const region = slot.props.children.props.children;
+  const records = await region.type(region.props);
+  return renderToStaticMarkup(await records.type(records.props));
 }
 const page = import("./page.tsx");
 for (const delayed of ["summary", "sources"]) {
@@ -63,7 +78,7 @@ for (const delayed of ["summary", "sources"]) {
     const html = await recordsHtml(result);
     assert.equal(timelineCalls, 1);
     assert.equal(presentations, 1);
-    assert.match(html, /href="\/sources\/account-1\/owned_games\/record-1"/);
+    assert.match(html, /href="\/data-sources\/account-1\/owned_games\/record-1"/);
   });
 }
 test("fictional Home demos never read live newest records", async () => {
@@ -100,11 +115,11 @@ test("Home returns its standing sections while newest records remain pending", a
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(settled, true, "standing Home must render before the timeline resolves");
     const result = await pending;
-    const standing = result.props.children[1];
+    const standing = await homeOverview(result);
     assert.ok(standing.props.recordsSlot, "the timeline has its own render boundary");
     assert.match(renderToStaticMarkup(standing.props.recordsSlot.props.children.props.fallback), /aria-busy="true"/);
     assert.equal(presentations, 0);
-    assert.equal(standing.props.recordsSlot.props.children.props.fallback.props.className, "rr-home-records__pending");
+    assert.match(renderToStaticMarkup(standing.props.recordsSlot.props.children.props.fallback), /class="rr-home-records__pending"/);
   } finally { release(); await pending; blocked = ""; }
 });
 
@@ -126,14 +141,15 @@ for (const count of [0, 3]) {
     gate = new Promise<void>(resolve => { release = resolve; });
     try {
       const result = await Page({ searchParams: Promise.resolve({}) });
-      const fallback = result.props.children[1].props.recordsSlot.props.children.props.fallback;
+      const fallback = (await homeOverview(result)).props.recordsSlot.props.children.props.fallback;
       if (count === 0) {
-        assert.equal(fallback.props.className, undefined);
-        assert.match(renderToStaticMarkup(fallback), /Loading recent records/);
-        assert.doesNotMatch(renderToStaticMarkup(fallback), /Your newest records will appear here/);
+        const html = renderToStaticMarkup(fallback);
+        assert.doesNotMatch(html, /class="rr-home-records__pending"/);
+        assert.match(html, /Loading recent records/);
+        assert.doesNotMatch(html, /Your newest records will appear here/);
         release();
         assert.match(await recordsHtml(result), /Couldn’t load new records/);
-      } else assert.equal(fallback.props.style["--home-record-rows"], 3);
+      } else assert.match(renderToStaticMarkup(fallback), /--home-record-rows:3/);
     } finally { release(); placeholderRows = 8; blocked = ""; timelineFails = false; }
   });
 }
@@ -162,6 +178,48 @@ test("the first Home response shows relative time until the browser reports its 
   assert.match(local, /06:00/);
   assert.match(local, /Practice author/);
   assert.doesNotMatch(local, /46 minutes ago|12:00/);
+});
+
+type AsyncSlot = React.ReactElement<Record<string, unknown>, (props: Record<string, unknown>) => Promise<React.ReactElement>>;
+
+async function activityText(overview: React.ReactElement<{ activitySlot: React.ReactElement<{ children: AsyncSlot }> }>) {
+  const slot = overview.props.activitySlot.props.children;
+  return renderToStaticMarkup(await slot.type(slot.props));
+}
+
+test("the subtitle counts today's records from the one newest-records read, and waits in its own boundary", async (t) => {
+  const { default: Page } = await page;
+  const previousTimezone = process.env.TZ;
+  process.env.TZ = "UTC";
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-29T12:46:00Z") });
+  t.after(() => {
+    offsetCookie = undefined; blocked = "";
+    if (previousTimezone === undefined) delete process.env.TZ; else process.env.TZ = previousTimezone;
+  });
+  blocked = ""; timelineCalls = 0; presentations = 0;
+  offsetCookie = "0";
+  const overview = await homeOverview(await Page({ searchParams: Promise.resolve({}) }));
+  assert.equal(await activityText(overview), "1 new record today from 1 data source.");
+  const region = overview.props.recordsSlot.props.children.props.children;
+  const records = await region.type(region.props);
+  assert.match(renderToStaticMarkup(await records.type(records.props)), /Practice author/, "the records section shows the record");
+  assert.equal(timelineCalls, 1, "the subtitle and the records section share one read");
+  assert.equal(presentations, 1, "and one presentation of it");
+  // Until the browser reports its day, "today" is not known: no count is claimed.
+  offsetCookie = undefined;
+  assert.equal(await activityText(await homeOverview(await Page({ searchParams: Promise.resolve({}) }))), "");
+});
+
+test("a slow newest-records read holds only the subtitle's own line, not Home", async () => {
+  const { default: Page } = await page;
+  blocked = "records"; timelineCalls = 0; presentations = 0; timelineFails = false;
+  let release!: () => void;
+  gate = new Promise<void>(resolve => { release = resolve; });
+  try {
+    const result = await Page({ searchParams: Promise.resolve({}) });
+    const slot = (await homeOverview(result)).props.activitySlot;
+    assert.match(renderToStaticMarkup(slot.props.fallback), /aria-busy="true"[^>]*>Checking recent activity…/);
+  } finally { release(); blocked = ""; }
 });
 
 test("Home returns while the offered-source catalog is pending", async () => {

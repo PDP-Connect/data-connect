@@ -76,6 +76,13 @@ export interface BrowserSurfaceLeaseStore {
     fencingToken: number
   ) => Promise<BrowserSurfaceWithPersistenceMetadata | null>;
   getLease: (leaseId: string) => Promise<BrowserSurfaceLease | null>;
+  /**
+   * The schedule generation an automatic run was admitted under, kept on the
+   * run's open lease row so a promotion from the queue, in this process or after
+   * a restart, can be admitted again. Null for a manual run or an unknown run.
+   * Optional so test fakes without it keep working.
+   */
+  getRunScheduleGeneration?: (runId: string) => Promise<string | null>;
   getSurface: (surfaceId: string) => Promise<BrowserSurfaceWithPersistenceMetadata | null>;
   listLeases: () => Promise<BrowserSurfaceLease[]>;
   listNonTerminalLeases: () => Promise<BrowserSurfaceLease[]>;
@@ -84,6 +91,7 @@ export interface BrowserSurfaceLeaseStore {
     identities: readonly BrowserSurfaceConnectionIdentity[]
   ) => Promise<BrowserSurfaceConnectionIdentityBatch>;
   repairStaleSurfaceActiveLeases: () => Promise<void>;
+  setRunScheduleGeneration?: (runId: string, generation: string) => Promise<void>;
   updateBrowserGenerationHash: (surfaceId: string, browserGenerationHash: string) => Promise<void>;
   updateLeaseTerminal: (
     leaseId: string,
@@ -515,6 +523,26 @@ class SqliteBrowserSurfaceLeaseStore implements BrowserSurfaceLeaseStore {
     return Promise.resolve(mapLease(row));
   }
 
+  setRunScheduleGeneration(runId: string, generation: string): Promise<void> {
+    // REVIEWED-DYNAMIC: static run-id mutation of the open lease row.
+    execDynamicSqlAcknowledged(
+      `UPDATE browser_surface_leases SET schedule_generation = ?
+       WHERE run_id = ? AND status NOT IN (${TERMINAL_STATUS_SQL})`,
+      [generation, runId]
+    );
+    return Promise.resolve();
+  }
+
+  getRunScheduleGeneration(runId: string): Promise<string | null> {
+    // REVIEWED-DYNAMIC: static run-id lookup of the open lease row.
+    const row = firstDynamicRow<{ schedule_generation: string | null }>(
+      `SELECT schedule_generation FROM browser_surface_leases
+       WHERE run_id = ? AND status NOT IN (${TERMINAL_STATUS_SQL})`,
+      [runId]
+    );
+    return Promise.resolve(row?.schedule_generation ?? null);
+  }
+
   listLeases(): Promise<BrowserSurfaceLease[]> {
     // REVIEWED-DYNAMIC: browser leases are a small controller-owned runtime table.
     const rows = allDynamicRows<BrowserSurfaceLeaseRow>(
@@ -764,6 +792,23 @@ class PostgresBrowserSurfaceLeaseStore implements BrowserSurfaceLeaseStore {
   async getLease(leaseId: string): Promise<BrowserSurfaceLease | null> {
     const result = await this.#query("SELECT * FROM browser_surface_leases WHERE lease_id = $1", [leaseId]);
     return mapLease(result.rows[0] as BrowserSurfaceLeaseRow | undefined);
+  }
+
+  async setRunScheduleGeneration(runId: string, generation: string): Promise<void> {
+    await this.#query(
+      `UPDATE browser_surface_leases SET schedule_generation = $1
+       WHERE run_id = $2 AND status NOT IN (${TERMINAL_STATUS_SQL})`,
+      [generation, runId]
+    );
+  }
+
+  async getRunScheduleGeneration(runId: string): Promise<string | null> {
+    const result = await this.#query(
+      `SELECT schedule_generation FROM browser_surface_leases
+       WHERE run_id = $1 AND status NOT IN (${TERMINAL_STATUS_SQL})`,
+      [runId]
+    );
+    return (result.rows[0] as { schedule_generation: string | null } | undefined)?.schedule_generation ?? null;
   }
 
   async listLeases(): Promise<BrowserSurfaceLease[]> {

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ConnectorIconLike } from "@pdpp/brand-react";
+import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import Link from "next/link";
 import { buttonClass } from "../../../components/button.tsx";
 import { PendingButton } from "../../../components/pending-button.tsx";
@@ -99,7 +100,7 @@ export function FirstSyncBody({
               <RowGroup label={outcome.collectedLabel ?? words.copied}>
                 {collected.map((kind) => (
                   <Row
-                    href={`/sources/${encodeURIComponent(connectionId)}/${encodeURIComponent(kind.stream)}`}
+                    href={dashboardRoutes.stream(connectionId, kind.stream)}
                     key={kind.stream}
                     label="arrived"
                     name={kind.label}

@@ -41,7 +41,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
-const LIST_PAGE = `${HERE}page.tsx`;
+const LIST_PAGE = `${HERE}../../../data-sources/[connector]/[stream]/page.tsx`;
 
 // Source-pin regexes for the wiring tests, hoisted to module scope per the
 // project's `useTopLevelRegex` lint rule and the sibling

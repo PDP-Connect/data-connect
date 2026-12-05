@@ -1,0 +1,425 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import {
+  approvalAppName,
+  formatConnectorNameForDisplay,
+  formatRelative,
+  humanizeFieldLabel,
+  type SourceDisplayInput,
+} from "@pdpp/display";
+import { personDay } from "../history/day-cut.ts";
+import { connectionDisplayName } from "../lib/connection-display-name.ts";
+import { newestFirst, newestRead } from "../lib/newest-read.ts";
+import {
+  appAccessConnectorKey,
+  canonicalAppAccessSource,
+  connectorDisplayNamesFromManifests,
+  mergeAppAccessSources,
+} from "pdpp-reference-implementation/app-access";
+import { LEGACY_POLYFILL_OWNER_CLIENT_ID, LEGACY_POLYFILL_OWNER_KEY_LABEL } from "pdpp-reference-implementation/reference-local-defaults";
+import type { GrantPackageChild, GrantSummary, OwnerIssuedClient } from "../lib/ref-client.ts";
+
+export interface AppAccess {
+  offset?: number;
+  clientIds: string[];
+  expiresAt: string | null;
+  grantIds: string[];
+  hrefId: string;
+  lastRead: string | null;
+  name: string;
+  neverRead?: boolean;
+  pendingId?: string;
+  place: string;
+  readsAllSources?: boolean;
+  showPlace?: boolean;
+  since: string | null;
+  sourceAccess: (import("../lib/ref-client.ts").AppAccessSource & {
+    name?: string;
+    declaredSourceId?: string;
+    kindNames?: string[];
+    accountNames?: string[];
+    neverRead?: boolean;
+  })[];
+  sources: string[];
+  sourceCount?: number;
+  state: "reading" | "stopped" | "waiting";
+  status: string | null;
+  stoppedAt: string | null;
+  stoppedReason: "removed" | "expired" | null;
+  /** The host of the https identity DataConnect fetched and checked for this app, or null when nothing was verified. */
+  verifiedHost: string | null;
+  verified: boolean;
+}
+
+/**
+ * The origin (scheme, host and port) of the https client ID address the server verified, or null.
+ * Only the client ID can prove it: a name or return host the app gave about itself never does, and a
+ * generated registration id (cli_…) is not an address, so it never has an origin.
+ */
+export function verifiedAppOrigin(
+  registration: Pick<import("../lib/ref-client.ts").AppAccess, "client_id" | "domain_control_verified">
+): string | null {
+  if (!registration.domain_control_verified) return null;
+  const url = URL.parse(registration.client_id);
+  return url && url.protocol === "https:" && !url.username && !url.password ? url.origin : null;
+}
+
+/** One approval inside an app: the data sources the person first allowed on one day. */
+export interface AppApproval {
+  day: string;
+  sourceCount: number;
+}
+
+/** The approvals behind a reading app, newest first. Stopped apps have none in force. */
+export function appApprovals(app: Pick<AppAccess, "sourceAccess" | "state">, offset: number): AppApproval[] {
+  if (app.state !== "reading") return [];
+  const byDay = new Map<string, number>();
+  for (const row of app.sourceAccess) {
+    if (!row.in_force) continue;
+    const day = personDay(row.first_issued_at, offset);
+    byDay.set(day, (byDay.get(day) ?? 0) + (row.all_accounts ? Math.max(row.connection_ids?.length ?? 0, 1) : 1));
+  }
+  return [...byDay].map(([day, sourceCount]) => ({ day, sourceCount })).sort((a, b) => b.day.localeCompare(a.day));
+}
+
+/** Active permissions can be pinned to one connection or cover several accounts of a service. */
+export function appConnectionIds(app: Pick<AppAccess, "sourceAccess">): Set<string> {
+  return new Set(app.sourceAccess.filter(row => row.in_force).flatMap(row =>
+    row.source.connection_id ? [row.source.connection_id] : row.connection_ids ?? []
+  ));
+}
+
+export function appSourceNames(app: Pick<AppAccess, "sourceAccess" | "state">): string[] {
+  return [...new Set(app.sourceAccess
+    .filter(row => app.state !== "reading" || row.in_force)
+    .flatMap(row => row.accountNames?.length ? row.accountNames : [row.name || "Data source"]))];
+}
+
+/** Current app access with successful local removals applied before refresh. */
+export function deriveAppReadingView(app: Pick<AppAccess, "state" | "sourceAccess">, removed: readonly string[]) {
+  const removals = new Set(removed);
+  const waiting = app.state === "waiting";
+  const currentRows = app.state === "reading" && !removals.has("all")
+    ? app.sourceAccess.filter(row => row.in_force && !removals.has(JSON.stringify(row.source)))
+    : [];
+  const reading = currentRows.length > 0;
+  const stopped = !waiting && !reading;
+  return {
+    currentRows, reading, stopped,
+    showRemoveAll: reading,
+    justRemoved: app.state === "reading" && stopped && removed.length > 0,
+    /** The last data source it could read went one by one, not through "Remove access". */
+    lastSourceRemoved: app.state === "reading" && stopped && removed.length > 0 && !removals.has("all"),
+    visibleRows: waiting ? [] : reading ? currentRows : app.sourceAccess,
+  };
+}
+
+export function appSourceName(
+  source: SourceDisplayInput | null | undefined,
+  displayNameOrSourceNames?: string | null | ReadonlyMap<string, string>,
+): string | null {
+  if (!source) {
+    return null;
+  }
+  const name = typeof displayNameOrSourceNames === "string" ? displayNameOrSourceNames.trim() : source.connection_id ? displayNameOrSourceNames?.get(source.connection_id) : undefined;
+  if (name) {
+    return name;
+  }
+  const connectorId = source.connector_id ?? source.id;
+  const service = formatConnectorNameForDisplay({ connectorId });
+  return connectionDisplayName(
+    null,
+    service === service.toLowerCase() ? humanizeFieldLabel(service) : service,
+    connectorId
+  );
+}
+
+export type AppSourceNamer = (source: SourceDisplayInput | null | undefined, sourceNames?: ReadonlyMap<string, string>) => string | null;
+
+export function appSourceNamer(manifests: readonly { connector_id?: string; display_name?: string | null }[]): AppSourceNamer {
+  const names = connectorDisplayNamesFromManifests(manifests);
+  return (source, sourceNames) => {
+    const key = appAccessConnectorKey(source);
+    const accountName = source?.connection_id ? sourceNames?.get(source.connection_id) : undefined;
+    return appSourceName(source, accountName || (key ? names.get(key) : undefined));
+  };
+}
+
+export function activePackageAccesses<T extends Pick<GrantPackageChild, "grant_status" | "member_status">>(
+  children: readonly T[]
+): T[] {
+  return children.filter((child) => child.grant_status === "active" && child.member_status === "active");
+}
+
+/** Index app display names from grant and owner-client reads by client id. */
+export function appNamesByClientId(
+  grants: readonly Pick<GrantSummary, "client" | "client_id">[],
+  clients: readonly OwnerIssuedClient[] = []
+): Map<string, string> {
+  const names = new Map<string, string>();
+  for (const grant of grants) {
+    const name = approvalAppName(grant.client?.client_name, "");
+    if (grant.client_id && name) {
+      names.set(grant.client_id, name);
+    }
+  }
+  for (const client of clients) {
+    const name = approvalAppName(client.client_name, "");
+    if (name && !names.has(client.client_id)) {
+      names.set(client.client_id, name);
+    }
+  }
+  return names;
+}
+
+/** The one name every page uses for an app that did not give a usable name. */
+export const UNKNOWN_APP_NAME = "An app that gave no name";
+
+/** Never turn a return host or client id into the name an app gave. */
+export function pendingApprovalAppName(clientName: string | null | undefined, fallback = UNKNOWN_APP_NAME): string {
+  return approvalAppName(clientName, fallback);
+}
+
+/** Complete registrations only: access comes from permissions, never event outcomes. */
+export function groupGrantAccessByApp(
+  registrations: readonly import("../lib/ref-client.ts").AppAccess[],
+  now = Date.now(),
+  pending: readonly import("../lib/ref-client.ts").PendingApproval[] = [],
+  inventory: ReadonlyMap<string, string> | undefined = undefined,
+  { includeOwnerKey = false, namePendingSource = appSourceName }: {
+    includeOwnerKey?: boolean;
+    namePendingSource?: AppSourceNamer;
+  } = {}
+): AppAccess[] {
+  const sourceNames = inventory ?? new Map<string, string>();
+  const groups = new Map<string, AppAccess>();
+  const givenNames = new Map<string, Map<string, number>>();
+  const sourceLabel = (row: AppAccess["sourceAccess"][number]): string => {
+    const service = appSourceName(row.source, row.connector_display_name) ?? "Data source";
+    return row.all_accounts
+      ? `All ${service} accounts`
+      : sourceNames.get(row.source.connection_id ?? "") || service;
+  };
+  for (const registration of registrations) {
+    const ownerKey = registration.client_id === LEGACY_POLYFILL_OWNER_CLIENT_ID;
+    if (ownerKey && !includeOwnerKey) continue;
+    const suppliedName = registration.client_name.trim();
+    const name = ownerKey ? LEGACY_POLYFILL_OWNER_KEY_LABEL
+      : registration.client_name_source === "client_id" && suppliedName === registration.client_id
+        ? "" : suppliedName;
+    const place = registration.returns_to_this_computer
+      ? "this computer"
+      : registration.return_host || "no address given";
+    // One row per verified origin. A registration with no verified origin never joins one, whatever name it gives
+    // itself: its key lives in a different space, so trust is a property of how the group is built.
+    const origin = ownerKey ? null : verifiedAppOrigin(registration);
+    const verifiedHost = origin ? new URL(origin).host : null;
+    // Unverified registrations are keyed by their own client id: a name and a return place are only what the
+    // registration says about itself, so two unrelated registrations that give the same ones stay two apps.
+    const key = origin
+      ? JSON.stringify(["origin", origin])
+      : JSON.stringify(["registration", registration.client_id]);
+    let app = groups.get(key);
+    if (!app) {
+      app = {
+        clientIds: [],
+        grantIds: [],
+        hrefId: "",
+        lastRead: null,
+        name: pendingApprovalAppName(name, verifiedHost ?? (place === "no address given" ? UNKNOWN_APP_NAME : place)),
+        place: verifiedHost ?? place,
+        verified: verifiedHost !== null,
+        verifiedHost,
+        sources: [],
+        sourceAccess: [],
+        since: null,
+        expiresAt: null,
+        stoppedAt: null,
+        stoppedReason: null,
+        state: "stopped",
+        status: "Removed",
+      };
+      groups.set(key, app);
+    }
+    app.clientIds.push(registration.client_id);
+    if (origin) {
+      // The registrations of one verified address may name the app differently: the name most of them gave stands for all.
+      const given = registration.client_name_source === "client_id" ? "" : pendingApprovalAppName(name, "");
+      if (given) {
+        const counts = givenNames.get(key) ?? new Map<string, number>();
+        counts.set(given, (counts.get(given) ?? 0) + 1);
+        givenNames.set(key, counts);
+        app.name = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([each]) => each)[0] ?? app.name;
+      }
+    }
+    for (const row of registration.sources) {
+      const inForce = row.in_force && (!row.expires_at || Date.parse(row.expires_at) > now);
+      const source = canonicalAppAccessSource(row.source);
+      const identity = JSON.stringify(source);
+      const previous = app.sourceAccess.find((item) => JSON.stringify(item.source) === identity);
+      if (previous) {
+        const wasInForce = previous.in_force;
+        previous.in_force ||= inForce;
+        previous.connector_display_name ??= row.connector_display_name;
+        // Only grants in force say what the app can read now; a stopped one adds nothing to an active one.
+        previous.kinds = wasInForce && !inForce ? previous.kinds
+          : !wasInForce && inForce ? [...row.kinds]
+          : [...new Set([...previous.kinds, ...row.kinds])];
+        // The same rule decides the accounts: a record in force widens or narrows what the app can read now,
+        // a stopped one adds nothing to an active one, and two of the same kind combine.
+        if (!wasInForce && inForce) {
+          previous.all_accounts = row.all_accounts;
+          previous.connection_ids = row.connection_ids ? [...row.connection_ids] : undefined;
+        } else if (!(wasInForce && !inForce)) {
+          if (previous.all_accounts || row.all_accounts) previous.all_accounts = true;
+          else previous.all_accounts ??= row.all_accounts;
+          if (previous.connection_ids || row.connection_ids) {
+            previous.connection_ids = [...new Set([...(previous.connection_ids ?? []), ...(row.connection_ids ?? [])])];
+          }
+        }
+        previous.grant_ids = [...new Set([...previous.grant_ids, ...row.grant_ids])];
+        previous.active_grant_ids = [
+          ...new Set([...previous.active_grant_ids, ...(inForce ? row.active_grant_ids : [])]),
+        ];
+        previous.package_ids = [...new Set([...previous.package_ids, ...row.package_ids])];
+        if (row.first_issued_at < previous.first_issued_at) {
+          previous.first_issued_at = row.first_issued_at;
+        }
+        previous.last_read_at = newestRead([previous.last_read_at, row.last_read_at], (value) => value, now)?.at ?? null;
+        if (row.stopped_at && (!previous.stopped_at || row.stopped_at > previous.stopped_at)) {
+          previous.stopped_at = row.stopped_at;
+          previous.stopped_reason = row.stopped_reason;
+        }
+        if (inForce) {
+          if (row.short_lived && (!wasInForce || previous.short_lived)) previous.short_lived = true;
+          else delete previous.short_lived;
+          previous.expires_at = wasInForce
+            ? previous.expires_at && row.expires_at
+              ? previous.expires_at > row.expires_at
+                ? previous.expires_at
+                : row.expires_at
+              : null
+            : row.expires_at;
+        }
+      } else {
+        app.sourceAccess.push({
+          ...row,
+          source,
+          in_force: inForce,
+          kinds: [...row.kinds],
+          grant_ids: [...row.grant_ids],
+          active_grant_ids: inForce ? [...row.active_grant_ids] : [],
+          package_ids: [...row.package_ids],
+          // A read after now is not a read, whether this row stands alone or is merged into by a later one.
+          last_read_at: newestRead([row.last_read_at], (value) => value, now)?.at ?? null,
+        });
+      }
+      app.grantIds = [...new Set([...app.grantIds, ...row.grant_ids])];
+    }
+  }
+  for (const app of groups.values()) {
+    const current = app.sourceAccess.filter((source) => source.in_force);
+    app.hrefId = app.grantIds[0] || app.clientIds[0] || "";
+    app.state = current.length ? "reading" : "stopped";
+    app.status = current.length ? null : "Removed";
+    const connections = appConnectionIds(app);
+    app.readsAllSources =
+      sourceNames.size > 0 && [...sourceNames.keys()].every(id => connections.has(id));
+    if (inventory) {
+      const expanded = app.sourceAccess.flatMap(row => {
+        const ids = row.all_accounts ? (row.connection_ids ?? []).filter(id => sourceNames.has(id)) : [];
+        if (!ids.length) {
+          return !row.all_accounts && (row.source.connection_id ? sourceNames.has(row.source.connection_id) : row.in_force) ? [row] : [];
+        }
+        return ids.map(id => ({ ...row, all_accounts: false, connection_ids: [id], source: { ...row.source, connection_id: id } }));
+      });
+      let rows: AppAccess["sourceAccess"] = mergeAppAccessSources(expanded.filter(row => app.state !== "reading" || row.in_force));
+      if (!app.readsAllSources) {
+        for (const wide of app.sourceAccess.filter(row => row.all_accounts && (app.state !== "reading" || row.in_force))) {
+          const ids = (wide.connection_ids ?? []).filter(id => sourceNames.has(id));
+          if (ids.length < 2) { continue; }
+          const accounts = rows.filter(row => ids.includes(row.source.connection_id || ""));
+          const [combined] = mergeAppAccessSources(accounts.map(row => ({...row, source: {...wide.source, connection_id: null}})));
+          if (!combined) { continue; }
+          rows = rows.filter(row => !ids.includes(row.source.connection_id || ""));
+          rows.push({
+            ...combined, all_accounts: true, connection_ids: ids,
+            accountNames: [...new Set(ids.flatMap(id => sourceNames.get(id) ?? []))],
+            name: `All ${appSourceName(wide.source)} accounts`,
+          });
+        }
+      }
+      app.sourceAccess = rows;
+      app.sourceCount = [...appConnectionIds(app)].filter(id => inventory.has(id)).length +
+        rows.filter(row => row.in_force && !row.all_accounts && !row.source.connection_id).length;
+      if (app.state === "reading" && !rows.some((row) => row.in_force)) {
+        // Every in-force source was dropped by the inventory (removed): no current read remains.
+        app.state = "stopped";
+        app.status = "Removed";
+      }
+    }
+    for (const row of app.sourceAccess) {
+      row.name = sourceLabel(row);
+    }
+    // Time labels come from the rows that survived the inventory filter above, so a dropped removed source cannot shift them.
+    const surviving = app.sourceAccess.filter((source) => source.in_force);
+    const visible = surviving.length ? surviving : app.sourceAccess;
+    app.sources = appSourceNames(app);
+    app.since = visible.map((row) => row.first_issued_at).sort()[0] || null;
+    app.lastRead = newestRead(visible, (row) => row.last_read_at, now)?.at ?? null;
+    app.expiresAt =
+      app.state === "reading" && surviving.every((row) => row.expires_at)
+        ? surviving
+            .map((row) => row.expires_at as string)
+            .sort()
+            .at(-1) || null
+        : null;
+    const stopped = app.sourceAccess
+      .filter((row) => row.stopped_at)
+      .sort((a, b) => (b.stopped_at || "").localeCompare(a.stopped_at || ""))[0];
+    app.stoppedAt = stopped?.stopped_at || null;
+    app.stoppedReason =
+      stopped?.stopped_reason ||
+      (app.sourceAccess.some((row) => row.expires_at && Date.parse(row.expires_at) <= now) ? "expired" : "removed");
+  }
+  for (const app of groups.values()) {
+    app.showPlace = [...groups.values()].some((other) => other !== app && other.name === app.name);
+  }
+  const waiting = pending.map((request): AppAccess => {
+    const known = [...groups.values()].find((app) => app.clientIds.includes(request.client_id || ""));
+    return {
+      clientIds: request.client_id ? [request.client_id] : [],
+      grantIds: [],
+      hrefId: request.approval_id,
+      name: pendingApprovalAppName(request.client ? request.client.display_name : known?.name),
+      place: (request.client ? request.client.return_host : known?.place) || "no address given",
+      verified: request.client ? Boolean(request.client.verified_domain) : known?.verified || false,
+      verifiedHost: (request.client ? request.client.verified_domain : known?.verifiedHost) || null,
+      sources: request.grant_preview?.source ? [namePendingSource(request.grant_preview.source) || "your data"] : [],
+      sourceAccess: [],
+      since: request.created_at,
+      expiresAt: null,
+      lastRead: null,
+      stoppedAt: null,
+      stoppedReason: null,
+      state: "waiting",
+      status: "Waiting for you",
+      pendingId: request.approval_id,
+    };
+  });
+  return [
+    ...waiting,
+    ...[...groups.values()].sort(
+      (a, b) => newestFirst(a.lastRead, b.lastRead) || a.name.localeCompare(b.name)
+    ),
+  ];
+}
+
+export function formatAppLastRead(value: string | null, now = Date.now()): string {
+  if (!value) {
+    return "Has not read anything yet";
+  }
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "Time not available" : formatRelative(date, now);
+}

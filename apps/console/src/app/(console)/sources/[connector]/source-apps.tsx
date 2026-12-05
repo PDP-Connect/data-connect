@@ -5,8 +5,8 @@ import { StateMark } from "../../components/state-mark.tsx";
 import { personDate } from "../../history/day-cut.ts";
 import { readPersonOffset } from "../../history/server-day.ts";
 import { EmptyRows, Row, RowGroup } from "../../components/row.tsx";
-import type { AppAccess } from "../../grants/app-access.ts";
-import { groupGrantAccessByApp } from "../../grants/app-access.ts";
+import type { AppAccess } from "../../apps/app-access.ts";
+import { groupGrantAccessByApp } from "../../apps/app-access.ts";
 import { listAppAccess } from "../../lib/ref-client.ts";
 export async function SourceApps({ connectionId }: { connectionId: string }) {
   const read = await readServerData(listAppAccess());
@@ -26,7 +26,7 @@ export function SourceAppsList({ apps, connectionId,offset=0 }: { apps: AppAcces
       {allowed.length ? (
         allowed.map(({ app, since }) => (
           <Row
-            href={`/grants/${encodeURIComponent(app.hrefId)}`}
+            href={`/apps/${encodeURIComponent(app.hrefId)}`}
             key={app.hrefId}
             label="app"
             name={app.name}
@@ -37,7 +37,7 @@ export function SourceAppsList({ apps, connectionId,offset=0 }: { apps: AppAcces
           />
         ))
       ) : (
-        <EmptyRows add={{ href: "/connect", label: "Connect an app" }} note="No app can read this yet." />
+        <EmptyRows add={{ href: "/connect-an-app", label: "Connect an app" }} note="No app can read this yet." />
       )}
     </RowGroup>
   );

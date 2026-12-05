@@ -13,7 +13,7 @@ mock.module("@/app/(console)/components/recordroom-shell-with-palette.tsx", {
 mock.module("./add-source-header.tsx", {
 	namedExports: { AddSourceTask: ({ children }: { children: React.ReactNode }) => React.createElement("section", null, children) },
 });
-const boundary = import("./error.tsx");
+const boundary = import("../../data-sources/add/error.tsx");
 
 test("a failed source setup refresh shows an error and a retry action", async () => {
 	const { default: AddSourceError } = await boundary;

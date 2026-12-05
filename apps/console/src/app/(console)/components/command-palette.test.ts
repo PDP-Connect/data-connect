@@ -83,11 +83,11 @@ const HEAD_CRUMB_CLASS_RE = /rr-head__crumb/;
 const BLOCK_COMMENT_RE = /\/\*[\s\S]*?\*\//g;
 const LINE_COMMENT_RE = /^\s*\/\/.*$/gm;
 const PALETTE_IMPL_FILE_RE = /command-palette.*\.tsx$/;
-const CLEAN_SANDBOX_SEGMENT_LEAK_RE = /\/(sources|syncs|audit)(\b|\/|\?|#)/;
+const CLEAN_SANDBOX_SEGMENT_LEAK_RE = /\/(apps|sources|syncs|activity)(\b|\/|\?|#)/;
 const NAV_HREF_RE = (href: string) => new RegExp(`href:\\s*["']${href.replaceAll("/", "\\/")}["']`);
 
 const BANNED_VISIBLE_COMMAND_WORDS_RE = /\b(?:trace|grant|run|connector|manifest|cursor|projection)\b/i;
-const APPS_NAV_LINK_RE = /label:\s*["']Apps["'],\s*href:\s*["']\/grants["']/;
+const APPS_NAV_LINK_RE = /label:\s*["']Apps["'],\s*href:\s*["']\/apps["']/;
 const SHELL_JUMP_BUTTON_RE = /<span>Search or jump to…<\/span>/;
 const SHELL_JUMP_KEY_LABEL_RE = /<span className="rr-kbd">\{label\}<\/span>/;
 const SECTION_CHILDREN_RE = /item\.children && item\.section === section/;
@@ -98,16 +98,16 @@ const HOST_BUILD_CRUMB_RE = /\{host\}\s*·\s*\{build\}/;
 const TODAY_MENU_HREFS = [
   "/",
   "/explore",
-  "/sources",
-  "/syncs",
+  "/data-sources",
+  "/sync-history",
   "/schedules",
-  "/connect",
-  "/grants",
-  "/audit",
+  "/connect-an-app",
+  "/apps",
+  "/activity",
   "/notifications",
-  "/deployment",
+  "/server-checks",
   "/device-exporters",
-  "/event-subscriptions",
+  "/webhooks",
   "/settings",
 ];
 
@@ -220,7 +220,7 @@ test("empty query returns the full mode-scoped command list (sensible default se
 test("the jump list keeps one entry for Explore and Data sources, using their menu names", () => {
   const commands = listDashboardCommands({ basePath: "", mode: "live", segments: CONSOLE_SEGMENTS });
   const explore = commands.filter((command) => command.href === "/explore");
-  const sources = commands.filter((command) => command.href === "/sources");
+  const sources = commands.filter((command) => command.href === "/data-sources");
 
   // DIRECTION.md, "The frame and the menu": use menu names and avoid duplicate destinations.
   assert.deepEqual(explore.map((command) => command.title), ["Explore"]);
@@ -284,10 +284,10 @@ test("every current shell address stays in the menu and the jump dialog", async 
 
 test("live command hrefs are clean top-level routes", () => {
   const live = listDashboardCommands({ basePath: "", mode: "live", segments: CONSOLE_SEGMENTS });
-  // Sources/Syncs/Audit resolve to their clean segments, not the legacy ones.
-  assert.equal(live.find((c) => c.id === "nav-records")?.href, "/sources");
-  assert.equal(live.find((c) => c.id === "nav-runs")?.href, "/syncs");
-  assert.equal(live.find((c) => c.id === "nav-traces")?.href, "/audit");
+  // Apps/Sources/Syncs/Activity resolve to their clean segments, not the legacy ones.
+  assert.equal(live.find((c) => c.id === "nav-records")?.href, "/data-sources");
+  assert.equal(live.find((c) => c.id === "nav-runs")?.href, "/sync-history");
+  assert.equal(live.find((c) => c.id === "nav-traces")?.href, "/activity");
   assert.equal(live.find((c) => c.id === "nav-notifications")?.href, "/notifications");
   // Overview is the clean root.
   assert.equal(live.find((c) => c.id === "nav-overview")?.href, "/");
@@ -327,7 +327,7 @@ test("actions registry exposes quick-owner-token in live mode pointing to /deplo
   const all = listDashboardCommands({ basePath: "", mode: "live", segments: CONSOLE_SEGMENTS });
   const ownerToken = all.find((c) => c.id === "quick-owner-token");
   assert.ok(ownerToken, "quick-owner-token must exist in live mode");
-  assert.equal(ownerToken.href, "/deployment/tokens");
+  assert.equal(ownerToken.href, "/server-checks/access-for-scripts-and-tools");
   assert.equal(ownerToken.section, "Quick action");
 });
 
@@ -356,7 +356,7 @@ test("Event subscriptions nav command is present in live mode", () => {
   const all = listDashboardCommands({ basePath: "", mode: "live", segments: CONSOLE_SEGMENTS });
   const eventSubs = all.find((c) => c.id === "nav-event-subscriptions");
   assert.ok(eventSubs, "nav-event-subscriptions must exist in live mode");
-  assert.equal(eventSubs.href, "/event-subscriptions");
+  assert.equal(eventSubs.href, "/webhooks");
 });
 
 test("Schedules nav command is present in live mode", () => {
@@ -372,7 +372,7 @@ test("runs route is labeled Sync history in the command palette to match the men
   const syncs = all.find((c) => c.id === "nav-runs");
   assert.ok(syncs, "nav-runs command must exist");
   assert.equal(syncs.title, "Sync history");
-  assert.equal(syncs.href, "/syncs");
+  assert.equal(syncs.href, "/sync-history");
   assert.equal(
     all.some((c) => c.title === "Runs"),
     false,
@@ -386,7 +386,7 @@ test("traces route is labeled Activity in the command palette to match the menu"
   const audit = all.find((c) => c.id === "nav-traces");
   assert.ok(audit, "nav-traces command must exist");
   assert.equal(audit.title, "Activity");
-  assert.equal(audit.href, "/audit");
+  assert.equal(audit.href, "/activity");
   assert.equal(
     all.some((c) => c.title === "Traces"),
     false,
@@ -398,7 +398,7 @@ test("Deployment nav command is present in live mode", () => {
   const all = listDashboardCommands({ basePath: "", mode: "live", segments: CONSOLE_SEGMENTS });
   const deployment = all.find((c) => c.id === "nav-deployment");
   assert.ok(deployment, "nav-deployment must exist");
-  assert.equal(deployment.href, "/deployment");
+  assert.equal(deployment.href, "/server-checks");
 });
 
 test("Notifications nav command is present in live mode", () => {
@@ -429,15 +429,15 @@ test("Connect nav command is present in live mode", () => {
   const all = listDashboardCommands({ basePath: "", mode: "live", segments: CONSOLE_SEGMENTS });
   const connect = all.find((c) => c.id === "nav-connect");
   assert.ok(connect, "nav-connect must exist in live mode");
-  assert.equal(connect.href, "/connect");
+  assert.equal(connect.href, "/connect-an-app");
 });
 
 // mock-owner / sandbox mode
 //
 // These model the REAL sandbox caller (`apps/site/src/app/dashboard/components/
 // shell.tsx`), which passes `basePath: "/sandbox"` AND `segments:
-// LEGACY_SEGMENTS` so the sandbox keeps its legacy `records`/`runs`/`traces`
-// folder routes. Passing the legacy segments here (rather than relying on the
+// LEGACY_SEGMENTS` so the sandbox keeps its legacy `grants`/`records`/`runs`/
+// `traces` folder routes. Passing the legacy segments here (rather than relying on the
 // clean-console default) keeps the tests faithful to what the sandbox renders.
 const SANDBOX_OPTS = { basePath: "/sandbox", mode: "mock-owner", segments: LEGACY_SEGMENTS } as const;
 
@@ -450,7 +450,9 @@ test("quick-owner-token is absent in mock-owner mode", () => {
 test("sandbox commands keep the legacy folder segments, not the clean console ones", () => {
   const all = listDashboardCommands(SANDBOX_OPTS);
   // The sandbox's physical routes are still /sandbox/records, /sandbox/runs,
-  // /sandbox/traces — the clean Sources/Syncs/Audit segments must NOT leak here.
+  // /sandbox/traces, /sandbox/grants — the clean Apps/Sources/Syncs/Activity
+  // segments must NOT leak here.
+  assert.equal(all.find((c) => c.id === "nav-grants")?.href, "/sandbox/grants");
   assert.equal(all.find((c) => c.id === "nav-records")?.href, "/sandbox/records");
   assert.equal(all.find((c) => c.id === "nav-runs")?.href, "/sandbox/runs");
   assert.equal(all.find((c) => c.id === "nav-traces")?.href, "/sandbox/traces");

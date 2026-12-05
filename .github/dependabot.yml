@@ -50,6 +50,20 @@ updates:
         patterns:
           - "*"
 
+  - package-ecosystem: npm
+    directory: /release-tooling
+    schedule:
+      interval: weekly
+    groups:
+      release-tooling:
+        applies-to: version-updates
+        patterns:
+          - "*"
+      release-tooling-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
+
   - package-ecosystem: cargo
     directory: /src-tauri
     schedule:

@@ -219,11 +219,11 @@ function SourceRow({
         setToast({
           kind: "ok",
           message: reprocess ? "Import started." : "Sync started.",
-          syncHref: result.run_id ? `/syncs/${encodeURIComponent(result.run_id)}` : undefined,
+          syncHref: result.run_id ? `/sync-history/${encodeURIComponent(result.run_id)}` : undefined,
         });
         router.refresh();
       } else if (result.reason === "already_running") {
-        setToast({ kind: "ok", message: result.message, syncHref: result.run_id ? `/syncs/${encodeURIComponent(result.run_id)}` : undefined });
+        setToast({ kind: "ok", message: result.message, syncHref: result.run_id ? `/sync-history/${encodeURIComponent(result.run_id)}` : undefined });
         router.refresh();
       } else {
         setToast(result.reason === "connector_not_installed" || result.reason === "connector_install_invalid"
@@ -311,7 +311,7 @@ function RowAction({ instance, interactive, pending, onSync, resumeAction, resum
   }
   if (action.kind === "set_up_again") {
     return (
-      <Link className={`${buttonClass({ tone })} rr-g-need-action`} href={`/sources/add?source_q=${encodeURIComponent(instance.connectorId)}`}>
+      <Link className={`${buttonClass({ tone })} rr-g-need-action`} href={`/data-sources/add?source_q=${encodeURIComponent(instance.connectorId)}`}>
         {action.label}
       </Link>
     );

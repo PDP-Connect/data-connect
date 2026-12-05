@@ -58,7 +58,7 @@ for (const connectorId of ["gmail", "steam", "jellyfin", "apple_contacts"]) {
 }
 
 test("sourceDetailHref and sourceRecordsHref still carry the connection identity", () => {
-  assert.equal(sourceDetailHref(status()), "/sources/steam?connection_id=cin_1f446755642eec0161a7c55f");
+  assert.equal(sourceDetailHref(status()), "/data-sources/steam?connection_id=cin_1f446755642eec0161a7c55f");
   assert.equal(sourceRecordsHref(status()), "/explore?connection=cin_1f446755642eec0161a7c55f");
 });
 
@@ -67,7 +67,7 @@ test("browser repair keeps the active account, draft continuation launches that 
   assert.equal(setupHref(status({ setup_kind: "browser_session", status: "active" }), { repair: true }), "/connect/browser-session/steam?connection_id=cin_1f446755642eec0161a7c55f");
   assert.equal(setupHref(status({ setup_kind: "browser_session" }), { repair: true }), "/connect/browser-session/steam/launch?connection_id=cin_1f446755642eec0161a7c55f&draft=1");
   for (const setup_kind of ["browser_session", "manual_upload", "static_secret"]) {
-    assert.equal(setupHref(status({ setup_kind, status: "revoked" })), "/sources/add/steam");
+    assert.equal(setupHref(status({ setup_kind, status: "revoked" })), "/data-sources/add/steam");
   }
 });
 

@@ -126,6 +126,44 @@ function text(value: unknown): string | null {
 
 const LEADING_WWW = /^www\./;
 
+/** Clients the server re-validated after the fact (scripts/repair/verify-client-domains.ts). One small table, read whole. */
+export const CLIENT_DOMAIN_VERIFICATIONS_SQL =
+  "SELECT client_id FROM client_domain_verifications WHERE status = 'domain_control_verified'";
+
+/**
+ * The one predicate for "the server verified this client's domain", used by Apps and by Activity.
+ * It says yes only on positive stored evidence, from either of two places:
+ *  - the trust signal the server recorded on a grant when it fetched and validated the client's metadata
+ *    document at issuance, naming this exact client (grants issued before d67e6587c2, 2026-09-25, have none);
+ *  - a client_domain_verifications row, written when the same validation was re-run for that client later.
+ * A client ID that merely looks like an https address, a missing registration row, missing metadata or an
+ * unrecognised signal is not evidence.
+ */
+export function hasDomainControlEvidence(
+  clientId: string,
+  trustSignalJson: unknown,
+  recordedClientIds: ReadonlySet<string> = NO_CLIENTS,
+): boolean {
+  if (recordedClientIds.has(clientId)) {
+    return true;
+  }
+  const signal = jsonObject(trustSignalJson);
+  return signal.status === "domain_control_verified" && signal.subject === clientId;
+}
+const NO_CLIENTS: ReadonlySet<string> = new Set();
+
+/** The host of a client ID that is a non-root https address, for naming an app that gave no name. Not evidence of anything. */
+export function httpsIdentityHost(clientId: string): string | null {
+  try {
+    const url = new URL(clientId);
+    return url.protocol === "https:" && !url.username && !url.password && !url.hash && url.pathname !== "/"
+      ? url.hostname.toLowerCase()
+      : null;
+  } catch {
+    return null; // not a web-address identity
+  }
+}
+
 /** Keep provider-native identities opaque unless their binding names a connector. */
 export function appAccessConnectorKey(source: {
   kind?: string | null;
@@ -180,6 +218,7 @@ export function projectAppAccess(
   instances: AppAccessInstanceRow[],
   now: string,
   connections: { connector_id: string; connector_instance_id: string }[] = [],
+  recordedClientIds: ReadonlySet<string> = NO_CLIENTS,
 ): AppAccess[] {
   const apps = new Map<string, AppAccess>();
   const byGrant = new Map<string, AppAccessEventRow[]>();
@@ -218,17 +257,7 @@ export function projectAppAccess(
       const metadata = jsonObject(row.metadata_json);
       const registeredName = text(metadata.client_name)?.trim();
       const storedName = storedNames.get(row.client_id)?.name;
-      let clientHost: string | null = null;
-      if (row.metadata_json === null) {
-        try {
-          const url = new URL(row.client_id);
-          if (url.protocol === "https:" && !url.username && !url.password && !url.hash && url.pathname !== "/") {
-            clientHost = url.hostname.toLowerCase();
-          }
-        } catch {
-          /* not a web-address identity */
-        }
-      }
+      const clientHost = row.metadata_json === null ? httpsIdentityHost(row.client_id) : null;
       const host = redirectHost(metadata.redirect_uris) ?? clientHost;
       let nameSource: AppAccess["client_name_source"] = null;
       if (registeredName) {
@@ -244,15 +273,14 @@ export function projectAppAccess(
         client_name_source: nameSource,
         return_host: host,
         returns_to_this_computer: isLoopbackHost(host),
-        // Unregistered HTTPS identities passed CIMD resolution before issuance:
-        // exact-URL HTTPS fetch (no redirects), or issuer-owned same-origin storage.
-        domain_control_verified: clientHost !== null,
+        // Set below, from a stored trust signal only: never from the shape of the client ID.
+        domain_control_verified: false,
         sources: [],
         reads_last_7_days: 0,
       };
       apps.set(row.client_id, app);
     }
-    app.domain_control_verified ||= jsonObject(row.trust_signal_json).status === "domain_control_verified";
+    app.domain_control_verified ||= hasDomainControlEvidence(row.client_id, row.trust_signal_json, recordedClientIds);
     const grantEvents = byGrant.get(row.grant_id) ?? [];
     const revokedAt = grantEvents.reduce<string | null>(
       (value, event) => later(value, event.revoked_at),

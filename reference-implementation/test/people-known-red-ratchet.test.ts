@@ -119,11 +119,6 @@ const KNOWN_RED_BASELINE = [
 	"open-install-live-token-stops-when-a-second-person-joins",
 	"hosted-open-mode-refuses-ambiguous-people",
 	"hosted-open-mode-uses-the-only-active-person",
-	"console-connection-config-bearer-belongs-to-caller",
-	"console-stream-bearer-belongs-to-caller",
-	"console-lexical-search-bearer-belongs-to-caller",
-	"console-semantic-search-bearer-belongs-to-caller",
-	"console-hybrid-search-bearer-belongs-to-caller",
 
 	"sign-out-removes-this-browsers-push-registration",
 	"review-10-live-token-belongs-to-its-active-maker",
@@ -134,7 +129,6 @@ const KNOWN_RED_BASELINE = [
 	"review-8-provider-app-settings-require-admin",
 	"review-13-semantic-query-cache-separates-people",
 	"review-9-unbound-source-webhook-does-not-choose-configured-owner",
-	"P1-console-bearer-belongs-to-the-asking-person",
 	"P3-authorize-picker-offers-only-the-signed-in-persons-connections",
 	"P6-silent-collector-alert-goes-to-its-owner",
 	"P7-token-reveal-flow-is-private-to-the-person-who-started-it",
@@ -154,6 +148,12 @@ const GREEN_GUARD_BASELINE = [
 	"P10-collector-queues-and-browser-profiles-do-not-cross-people",
 	"P5-changing-my-password-does-not-change-another-persons",
 	"P9b-owner-token-record-reads-refuse-another-persons-connection",
+	"console-connection-config-bearer-belongs-to-caller",
+	"console-stream-bearer-belongs-to-caller",
+	"console-lexical-search-bearer-belongs-to-caller",
+	"console-semantic-search-bearer-belongs-to-caller",
+	"console-hybrid-search-bearer-belongs-to-caller",
+	"P1-console-bearer-belongs-to-the-asking-person",
 ];
 
 test("the reviewed red baseline holds", () => {

@@ -23,12 +23,12 @@ function errorMessage(err: unknown): string {
  * outcome.
  */
 export async function rebuildDatasetSummaryAction() {
-  await requireDashboardAccess("/deployment");
-  let target = "/deployment?notice=dataset_summary_rebuilt";
+  await requireDashboardAccess("/server-checks");
+  let target = "/server-checks?notice=dataset_summary_rebuilt";
   try {
     await rebuildDatasetSummary();
   } catch (err) {
-    target = `/deployment?error=${encodeURIComponent(errorMessage(err))}`;
+    target = `/server-checks?error=${encodeURIComponent(errorMessage(err))}`;
   }
   redirect(target);
 }

@@ -31,14 +31,14 @@ test("parseConnectorSummaryPageState: parses a single opaque cursor", () => {
 });
 
 test("buildNextPageHref: page 1 -> page 2 carries the new cursor, no other pager param", () => {
-  const href = buildNextPageHref("/sources", {}, "c1");
+  const href = buildNextPageHref("/data-sources", {}, "c1");
   const url = new URL(href, "https://example.test");
   assert.equal(url.searchParams.get("page_cursor"), "c1");
   assert.equal(url.searchParams.has("nav"), false, "no nav/session token is ever emitted");
 });
 
 test("buildNextPageHref: replaces the prior cursor rather than accumulating one — no history param anywhere in the output", () => {
-  const href = buildNextPageHref("/sources", { page_cursor: "c1" }, "c2");
+  const href = buildNextPageHref("/data-sources", { page_cursor: "c1" }, "c2");
   const url = new URL(href, "https://example.test");
   assert.equal(url.searchParams.get("page_cursor"), "c2");
   assert.equal(url.searchParams.get("page_stack"), null, "no page_stack/history param may ever appear in the URL");
@@ -46,27 +46,27 @@ test("buildNextPageHref: replaces the prior cursor rather than accumulating one 
 });
 
 test("buildNextPageHref: preserves every OTHER current search param verbatim (query text, filters, selections)", () => {
-  const href = buildNextPageHref("/sources/add", { page_cursor: "c1", source_q: "gmail" }, "c2");
+  const href = buildNextPageHref("/data-sources/add", { page_cursor: "c1", source_q: "gmail" }, "c2");
   const url = new URL(href, "https://example.test");
   assert.equal(url.searchParams.get("source_q"), "gmail", "an unrelated param must survive paging forward");
   assert.equal(url.searchParams.get("page_cursor"), "c2");
 });
 
 test("buildNextPageHref: preserves EVERY value of a repeated param, not just the first", () => {
-  const href = buildNextPageHref("/sources", { page_cursor: "c1", tag: ["a", "b"] }, "c2");
+  const href = buildNextPageHref("/data-sources", { page_cursor: "c1", tag: ["a", "b"] }, "c2");
   const url = new URL(href, "https://example.test");
   assert.deepEqual(url.searchParams.getAll("tag"), ["a", "b"], "both repeated values must survive paging forward");
   assert.equal(url.searchParams.get("page_cursor"), "c2");
 });
 
 test("buildNextPageHref: drops undefined-valued params rather than serializing the literal string 'undefined'", () => {
-  const href = buildNextPageHref("/sources", { connection_id: undefined, page_cursor: "c1" }, "c2");
+  const href = buildNextPageHref("/data-sources", { connection_id: undefined, page_cursor: "c1" }, "c2");
   const url = new URL(href, "https://example.test");
   assert.equal(url.searchParams.has("connection_id"), false);
 });
 
 test("buildRestartHref: drops the cursor, returning the bare base path when no other params are present", () => {
-  assert.equal(buildRestartHref("/sources", { page_cursor: "c1" }), "/sources");
+  assert.equal(buildRestartHref("/data-sources", { page_cursor: "c1" }), "/data-sources");
 });
 
 test("buildRestartHref: preserves every OTHER current search param", () => {
@@ -80,7 +80,7 @@ test("buildRestartHref: preserves every OTHER current search param", () => {
 });
 
 test("buildRestartHref: preserves EVERY value of a repeated param", () => {
-  const href = buildRestartHref("/sources", { page_cursor: "c3", tag: ["a", "b"] });
+  const href = buildRestartHref("/data-sources", { page_cursor: "c3", tag: ["a", "b"] });
   const url = new URL(href, "https://example.test");
   assert.deepEqual(url.searchParams.getAll("tag"), ["a", "b"]);
   assert.equal(url.searchParams.has("page_cursor"), false);
@@ -213,7 +213,7 @@ test("adversarial: a rejected/malformed cursor (thrown by the fetcher) surfaces 
 test("adversarial: the URL contract itself cannot carry an oversized/unbounded history — no page_stack field exists to populate", () => {
   // There is no builder that accepts a stack/history array — the only way to
   // advance is buildNextPageHref(basePath, currentParams, ONE cursor).
-  const href = buildNextPageHref("/sources", { page_cursor: "c1" }, "c2");
+  const href = buildNextPageHref("/data-sources", { page_cursor: "c1" }, "c2");
   const url = new URL(href, "https://example.test");
   assert.equal(url.searchParams.getAll("page_cursor").length, 1);
   assert.equal(url.searchParams.has("nav"), false);
@@ -275,7 +275,7 @@ test(">100 fleet: sequential Next navigation reaches every page and every identi
   let state = parseConnectorSummaryPageState({});
   let requestsSoFar = 0;
   let pagesVisited = 0;
-  const basePath = "/sources";
+  const basePath = "/data-sources";
 
   for (let guard = 0; guard < 10; guard += 1) {
     // biome-ignore lint/performance/noAwaitInLoops: each page's render depends on the previous page's cursor, simulating real sequential navigation.
@@ -318,7 +318,7 @@ test(">100 fleet: sequential Next navigation reaches every page and every identi
 test("Restart always returns to page 1 regardless of how many pages were visited (no dependence on accumulated history)", () => {
   // Simulate having paged forward several times, ending on some arbitrary cursor.
   const deepState = { page_cursor: "c-deep-in-the-fleet", source_q: "gmail" };
-  const restartHref = buildRestartHref("/sources/add", deepState);
+  const restartHref = buildRestartHref("/data-sources/add", deepState);
   const url = new URL(restartHref, "https://example.test");
   assert.equal(url.searchParams.has("page_cursor"), false, "Restart must always drop the cursor entirely");
   assert.equal(url.searchParams.get("source_q"), "gmail", "Restart still preserves unrelated params");
@@ -330,8 +330,20 @@ test("browser Back still works after Next: Next never mutates history, it is an 
   // <Link>, so the browser's native back-stack is untouched by definition.
   // This test documents that invariant structurally: neither builder takes
   // or references `window.history`/`router` in any form.
-  const nextHref = buildNextPageHref("/sources", {}, "c1");
-  const restartHref = buildRestartHref("/sources", { page_cursor: "c1" });
+  const nextHref = buildNextPageHref("/data-sources", {}, "c1");
+  const restartHref = buildRestartHref("/data-sources", { page_cursor: "c1" });
   assert.equal(typeof nextHref, "string");
   assert.equal(typeof restartHref, "string");
+});
+
+test("loadConnectorSummaryPage: a server that did not answer is 'unreachable', not a failure with a response", async () => {
+  const { ReferenceServerUnreachableError } = await import("../lib/reference-server-unreachable.ts");
+  const down = await loadConnectorSummaryPage({ cursor: undefined }, async () => {
+    throw new ReferenceServerUnreachableError("Cannot reach authorization server", new Error("ECONNREFUSED"));
+  });
+  assert.equal(down.kind, "unreachable");
+  const refused = await loadConnectorSummaryPage({ cursor: undefined }, async () => {
+    throw new Error("500 Internal Server Error");
+  });
+  assert.equal(refused.kind, "error", "a server that answered with a failure is still 'error'");
 });

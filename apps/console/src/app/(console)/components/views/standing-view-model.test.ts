@@ -5,6 +5,8 @@ import { setupAttemptVisibility } from "../../lib/setup-attempt-visibility.ts";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import * as React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import type {
   DatasetSummary,
   GrantSummary,
@@ -20,11 +22,16 @@ import { buildSyncsViewModel } from "../../syncs/syncs-model.ts";
 import { sourceStatusWords } from "../../lib/source-status-words.ts";
 import { toSourcesView } from "../../sources/sources-view-model.ts";
 import { joinHuman } from "../../lib/join-human.ts";
-import { ADD_SOURCE_INTRO } from "./home-copy.ts";
 import { buildDemoInputs, type DemoScenario } from "./standing-demo-data.ts";
+import { homeActivityLine } from "./home-activity.ts";
+import { StandingOverview } from "./standing-overview.tsx";
 import {
+  APPS_NOT_READ,
   buildHomeViewModel,
   grantReads,
+  homeActivityApps,
+  homeAppGroups,
+  type HomeAppsReads,
   type HomeHrefs,
   type HomeInputs,
 } from "./standing-view-model.ts";
@@ -34,12 +41,12 @@ const SUCCESS = "2026-11-24T10:00:00.000Z";
 
 const HREFS: HomeHrefs = {
   addSource: "/sources/add",
-  approval: (id) => `/grants/approvals/${id}`,
+  approval: (id) => `/apps/approvals/${id}`,
   connect: "/connect",
   deployment: "/deployment",
   deploymentTokens: "/deployment/tokens",
-  grant: (id) => `/grants/${id}`,
-  grants: "/grants",
+  grant: (id) => `/apps/${id}`,
+  grants: "/apps",
   source: (id) => `/sources/${id}`,
   sources: "/sources",
 };
@@ -310,32 +317,55 @@ const SUMMARY: DatasetSummary = {
   total_retained_bytes: 0,
 };
 
-function base(overrides: Partial<HomeInputs> = {}): HomeInputs {
-  return {
-    approvals: [],
-    approvalsFailed: false,
-    approvalsHaveMore: false,
-    grants: [],
+const APPS_READ_KEYS = ["projectedApps", "appRegistrations", "grantsFailed", "grantsHaveMore", "ownerClients", "ownerClientsFailed", "ownerClientsHaveMore", "traces", "tracesFailed", "tracesHaveMore"] as const;
+/** Apps overrides are the reads' own fields; `grants` is shorthand for registrations derived from grant summaries. */
+type BaseOverrides = Partial<Extract<HomeInputs, { summaryFailed: boolean }>> & Partial<HomeAppsReads> & { grants?: GrantSummary[] };
+
+/** Inputs for a person whose apps were read and are none, with the given overrides; apps overrides are the reads' own fields. */
+function base(overrides: BaseOverrides = {}): HomeInputs {
+  const { apps, grants = [], ...rest } = overrides;
+  const appsOverrides: Partial<HomeAppsReads> = {};
+  for (const key of APPS_READ_KEYS) {
+    if (key in rest) Object.assign(appsOverrides, { [key]: rest[key] });
+    delete (rest as Record<string, unknown>)[key];
+  }
+  const reads: HomeAppsReads = {
     grantsFailed: false,
     grantsHaveMore: false,
-    hrefs: HREFS,
-    now: NOW,
     ownerClients: [],
     ownerClientsFailed: false,
     ownerClientsHaveMore: false,
-    reloadHref: "/?demo=calm",
-    sourcePage: { hasMore: false, kind: "ok", sources: [] },
-    summary: SUMMARY,
-    summaryFailed: false,
     traces: [],
     tracesFailed: false,
     tracesHaveMore: false,
-    ...overrides,
-    appRegistrations: overrides.appRegistrations ?? (overrides.grants ?? []).map((grant) => ({
+    ...appsOverrides,
+    appRegistrations: appsOverrides.appRegistrations ?? grants.map((grant) => ({
       client_id: grant.client_id || grant.grant_id, client_name: grant.client?.client_name || grant.client_id || "", return_host: "assistant.example", returns_to_this_computer: false, domain_control_verified: true, reads_last_7_days: 0,
       sources: [{ source: { kind: grant.source?.kind || "connector", id: grant.source?.id || grant.connector_id || "unknown", connector_id: grant.source?.connector_id || (grant.source ? grant.source.id : grant.connector_id) || null, connection_id: grant.source?.connection_id || null }, kinds: grant.kinds, in_force: grant.status === "active" || grant.status === "issued", first_issued_at: grant.first_at, expires_at: null, stopped_at: null, stopped_reason: null, last_read_at: grant.last_at, grant_ids: [grant.grant_id], active_grant_ids: [grant.grant_id], package_ids: [] }],
     })),
   };
+  return {
+    approvals: [],
+    approvalsFailed: false,
+    approvalsHaveMore: false,
+    hrefs: HREFS,
+    now: NOW,
+    reloadHref: "/?demo=calm",
+    sourcePage: { hasMore: false, kind: "ok", sources: [] },
+    summary: SUMMARY,
+    summaryFailed: false,
+    ...rest,
+    apps: apps ?? { status: "read", reads },
+  };
+}
+
+function appsReadsOf(inputs: HomeInputs): HomeAppsReads {
+  assert.equal(inputs.apps.status, "read");
+  return (inputs.apps as Extract<HomeInputs["apps"], { status: "read" }>).reads;
+}
+
+function withApps(inputs: HomeInputs, patch: Partial<HomeAppsReads>): HomeInputs {
+  return { ...inputs, apps: { status: "read", reads: { ...appsReadsOf(inputs), ...patch } } };
 }
 
 function approval(id: string, clientId: string, createdAt: string): PendingApproval {
@@ -409,7 +439,7 @@ test("Home source labels use shared names and preserve all sources", () => {
 test("a damaged request still counts as a need and links to its page, which can dismiss it", () => {
   const damaged: PendingApproval = { approval_id: "a_damaged", batch: false, client_id: null, created_at: SUCCESS, damaged: true, grant_preview: { source: null, streams: [] }, kind: "consent", object: "approval" };
   const home = buildHomeViewModel(base({ approvals: [damaged, approval("a1", "Atlas Mortgage", SUCCESS)] }));
-  assert.equal(home.title, "2 requests need you");
+  assert.equal(home.needs.filter((need) => need.kind === "approval").length, 2);
   const row = home.needs.find((need) => need.id === "approval:a_damaged");
   assert.ok(row?.kind === "approval", "the damaged request is a Needs you row");
   assert.equal(row.href, row.actionHref);
@@ -418,16 +448,92 @@ test("a damaged request still counts as a need and links to its page, which can 
   assert.doesNotMatch(row.detail ?? "", /Asks to read/);
 });
 
-test("the title answers first run, one or many needs, sync, current data, and a neutral state", () => {
-  // DIRECTION.md, Home § First run: no configured data sources gets its own title.
-  assert.equal(buildHomeViewModel(base()).title, ADD_SOURCE_INTRO);
+// A recorded gap reason is DataConnect's own retry: Home and the Data sources list must not move the source into Needs you.
+test("a source whose only issue is a retryable rate-limit gap with a recorded reason is not in Needs you, on Home or the list", () => {
+  const gapSource = (withReason: boolean): RefConnectorSummary => {
+    const { schedule: _none, ...healthy } = statusSource(19, "Library");
+    return {
+      ...healthy,
+      collection_report: [
+        {
+          checkpoint: "committed",
+          collected: 2,
+          considered: "unknown",
+          coverage_condition: "retryable_gap",
+          detail_gap_retry: "pending",
+          forward_disposition: "resumable",
+          pending_detail_gaps: 1,
+          skipped: null,
+          stream: "mail_stream",
+        },
+      ] as never,
+      owner_state: { ...HEALTHY_STATE, resolver: "system_degraded" },
+      rendered_verdict: {
+        ...verdict("Missing data", [requiredAction({ audience: "none", kind: "wait", surface: { kind: "none" }, satisfied_when: { kind: "none" } })]),
+        streams: [
+          {
+            action_ref: null,
+            collected: 2,
+            considered: null,
+            coverage: "retryable_gap",
+            disposition: "resumable",
+            ...(withReason ? { gap_reason: "rate_limited" } : {}),
+            statement: "The next run is expected to fill the rest.",
+            stream_id: "mail_stream",
+          },
+        ],
+      },
+      schedule: {
+        active_run_id: null,
+        automation_mode: "unattended",
+        automation_summary: "Automatic",
+        connector_id: "library",
+        created_at: SUCCESS,
+        effective_mode: "automatic",
+        enabled: true,
+        human_attention_needed: false,
+        ineligibility_reason: null,
+        interval_seconds: 3600,
+        jitter_seconds: 0,
+        last_error_code: null,
+        last_finished_at: SUCCESS,
+        last_started_at: SUCCESS,
+        last_successful_at: SUCCESS,
+        minimum_interval_warning: null,
+        next_due_at: "2026-11-24T12:10:00.000Z",
+        notification_posture: "none",
+        object: "schedule",
+        recommended_policy: null,
+        scheduler_backoff: null,
+        trigger_kind: "scheduled",
+        updated_at: SUCCESS,
+      },
+    } as RefConnectorSummary;
+  };
+  const homeFor = (source: RefConnectorSummary) =>
+    buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources: [source] } }));
 
-  // DIRECTION.md, Home § Needs you: the title count is the number of visible rows.
+  const reasoned = gapSource(true);
+  const [listed] = toSourcesView([reasoned], { now: NOW });
+  assert.equal(listed?.statusWords.needsYou, false, "the Data sources list does not mark it as needing you");
+  const home = homeFor(reasoned);
+  assert.deepEqual(home.needs, [], "Home's Needs you is empty");
+  const without = homeFor(gapSource(false));
+  assert.equal(home.subtitle, without.subtitle);
+  assert.deepEqual(home.needs, without.needs);
+});
+
+test("Home answers first run, one or many needs, and no need", () => {
+  // DIRECTION.md, Home § First run: no configured data sources gets the first-run page, not a need.
+  const empty = buildHomeViewModel(base());
+  assert.equal(empty.noSources || empty.firstRun, true);
+  assert.equal(empty.needsVisible, false);
+
   const oneNeed = buildHomeViewModel(base({ approvals: [approval("a1", "Atlas Mortgage", SUCCESS)] }));
-  assert.equal(oneNeed.title, "1 request needs you");
+  assert.deepEqual(oneNeed.needs.map((need) => need.kind), ["approval"]);
   const oneSource = buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources: [statusSource(4, "Library")] } }));
-  assert.equal(oneSource.title, "1 data source needs you");
-  // DIRECTION.md, Home § Needs you: multiple visible rows use a plural count.
+  assert.equal(oneSource.needs.length, 1);
+  // DIRECTION.md, Home § Needs you: each need is a row.
   const multipleNeeds = buildHomeViewModel(
     base({
       approvals: [approval("a1", "Atlas Mortgage", SUCCESS)],
@@ -438,54 +544,15 @@ test("the title answers first run, one or many needs, sync, current data, and a 
       },
     }),
   );
-  assert.equal(multipleNeeds.title, "1 data source and 1 request need you");
+  assert.equal(multipleNeeds.needs.length, 2);
 
-  // DIRECTION.md, Home: one active sync names its data source.
-  assert.equal(
-    buildHomeViewModel(
-      base({
-        sourcePage: {
-          hasMore: false,
-          kind: "ok",
-          sources: [statusSource(11, "Amazon")],
-        },
-      }),
-    ).title,
-    "Syncing Amazon",
-  );
-  // DIRECTION.md, Home: multiple active syncs show their count.
-  assert.equal(
-    buildHomeViewModel(
-      base({
-        sourcePage: {
-          hasMore: false,
-          kind: "ok",
-          sources: [statusSource(11, "Amazon"), statusSource(11, "Spotify")],
-        },
-      }),
-    ).title,
-    "Syncing 2 data sources",
-  );
-
-  // A one-time import does not prove currentness.
-  const current = [statusSource(19, "Spotify")];
-  assert.equal(
-    buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources: current } })).title,
-    "Everything is up to date",
-  );
-  // DIRECTION.md, Home: other non-action states do not claim all data is current.
-  assert.equal(
-    buildHomeViewModel(
-      base({
-        sourcePage: {
-          hasMore: false,
-          kind: "ok",
-          sources: [statusSource(20, "Oura")],
-        },
-      }),
-    ).title,
-    "Nothing needs you",
-  );
+  // DIRECTION.md, Home: states with no action are not needs.
+  for (const row of [19, 20]) {
+    assert.equal(
+      buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources: [statusSource(row, "Oura")] } })).needsVisible,
+      false,
+    );
+  }
 });
 
 test("the row-22 never-synced state does not create an alarm on Home", () => {
@@ -498,8 +565,8 @@ test("the row-22 never-synced state does not create an alarm on Home", () => {
       base({
         sourcePage: { hasMore: false, kind: "ok", sources: [neverSynced] },
       }),
-    ).title,
-    "Nothing needs you",
+    ).needsVisible,
+    false,
   );
 });
 
@@ -531,8 +598,8 @@ test("the prior fleet alarm maps never-synced rows into an audit failure, while 
       },
     }),
   );
-  // DIRECTION.md, Home: source rows provide the title and never-synced rows are not an alarm.
-  assert.equal(home.title, "Nothing needs you");
+  // DIRECTION.md, Home: never-synced rows are not an alarm.
+  assert.equal(home.needsVisible, false);
 });
 
 test("needs-you rows contain their source or request details and follow the required order", () => {
@@ -596,7 +663,6 @@ test("needs-you rows contain their source or request details and follow the requ
     data.needs.map((need) => need.name),
     ["2 data sources are waiting for you to finish a step.", "Atlas Mortgage", "Northstar HR", "Amazon"],
   );
-  assert.equal(data.title, "4 data sources and 2 requests need you");
   assert.equal(data.moreSourceNeeds, "1 more data source needs you");
   assert.equal(data.needs[0]?.detail, "Calendar and Browser");
   assert.equal(data.needs[0]?.syncNote, null);
@@ -638,7 +704,7 @@ test("a waiting request from an app that gave no name says who it is, and Review
   const approvalRows = rows.filter((need) => need.kind !== "group");
   const byId = (id: string) => approvalRows.find((need) => need.id === `approval:${id}`);
   assert.equal(byId("a9")?.name, "An app that gave no name");
-  assert.equal(byId("a9")?.href, "/grants/approvals/a9");
+  assert.equal(byId("a9")?.href, "/apps/approvals/a9");
   assert.equal(byId("a9")?.who, "Sends you back to tools.example · not verified · registered 3 minutes ago");
   assert.equal(byId("a8")?.who, "claude.ai · verified domain · registered 2 minutes ago");
   assert.equal(byId("a7")?.name, "Acme Notes");
@@ -739,7 +805,7 @@ test("each seeded sample's counts agree with its own rows", () => {
   assert.ok(words.some((status) => status.row === 18));
   // Calm shows the calm title, so no calm row syncs; "Syncing <name>" stays pinned by its own test.
   assert.ok(words.every((status) => status.row !== 11));
-  assert.equal(buildHomeViewModel(buildDemoInputs("calm", HREFS)).title, "Nothing needs you");
+  assert.equal(buildHomeViewModel(buildDemoInputs("calm", HREFS)).needsVisible, false);
   // A paused row would stop the calm title, so calm has none.
   assert.ok(words.every((status) => status.row !== 10));
   assert.ok(words.every((status) => !status.needsYou));
@@ -773,8 +839,6 @@ test("bounded or failed source and approval reads cannot prove an all-clear", ()
       sourcePage: { hasMore: true, kind: "ok", sources: currentSources },
     }),
   );
-  // DIRECTION.md, Home: a continuation makes the title neutral.
-  assert.equal(paged.title, "Data sources");
   // DIRECTION.md, Home § Data sources: the continuation is discoverable.
   assert.equal(paged.showMoreSources, true);
 
@@ -788,8 +852,6 @@ test("bounded or failed source and approval reads cannot prove an all-clear", ()
       },
     }),
   );
-  // DIRECTION.md, Home: a failed source read cannot claim what it might have shown.
-  assert.equal(sourceFailed.title, "Data sources");
   // DIRECTION.md, Home: source failure gets a section-local error state.
   assert.equal(sourceFailed.dataSourceError, true);
   // DIRECTION.md, Home § First run: failed reads do not turn into the first-run page.
@@ -801,8 +863,6 @@ test("bounded or failed source and approval reads cannot prove an all-clear", ()
       sourcePage: { hasMore: false, kind: "ok", sources: currentSources },
     }),
   );
-  // DIRECTION.md, Home: a failed approval read makes the title neutral.
-  assert.equal(approvalFailed.title, "Data sources");
   // DIRECTION.md, Home: the needs-you section reports the failed read.
   assert.equal(approvalFailed.needsError, true);
 });
@@ -869,16 +929,13 @@ test("Home does not show the page warning for failures in section-local reads", 
   // DIRECTION.md, Home: a failed approval read remains visible in Needs you.
   assert.equal(data.needsError, true);
   // DIRECTION.md, Home: failed app reads remain visible in the Apps section.
-  assert.equal(data.appError, true);
+  assert.equal((data.appsState === "failed"), true);
 });
 
 test("each read that no longer raises the page warning never reads as an empty fact", () => {
   const healthy = { hasMore: false, kind: "ok" as const, sources: [statusSource(19, "Spotify")] };
-  const calm = ["Nothing needs you", "Everything is up to date"];
 
   const approvals = buildHomeViewModel(base({ approvalsFailed: true, sourcePage: healthy }));
-  // Intake round56 item 1: a failed approvals read must not say that nothing needs the owner.
-  assert.ok(!calm.includes(approvals.title));
   // Intake round56 item 1: Needs you stays on screen and says it could not load.
   assert.equal(approvals.needsVisible, true);
   assert.equal(approvals.needsError, true);
@@ -886,9 +943,9 @@ test("each read that no longer raises the page warning never reads as an empty f
   for (const failed of ["grantsFailed", "tracesFailed", "ownerClientsFailed"] as const) {
     const apps = buildHomeViewModel(base({ [failed]: true, sourcePage: healthy }));
     // Intake round56 item 1: a failed app read does not claim that no app can read the data.
-    assert.equal(apps.appsEmpty, false, failed);
+    assert.equal((apps.appsState === "empty"), false, failed);
     // Intake round56 item 1: the Apps section says it could not load.
-    assert.equal(apps.appError, true, failed);
+    assert.equal((apps.appsState === "failed"), true, failed);
     assert.equal(apps.firstRun, false, failed);
   }
 
@@ -898,7 +955,6 @@ test("each read that no longer raises the page warning never reads as an empty f
   assert.equal(sources.noSources, false);
   // Intake round56 item 1: the Data sources section says it could not load.
   assert.equal(sources.dataSourceError, true);
-  assert.ok(!calm.includes(sources.title));
 });
 
 test("apps group active grants, say what can be read, and include only matching successful recent reads", () => {
@@ -960,19 +1016,26 @@ test("single app links, token links, and empty-state conditions are exact", () =
   // DIRECTION.md, Home § Apps that can read your data: access tokens have their own management address.
   assert.equal(withTokens.tokensHref, HREFS.deploymentTokens);
   // DIRECTION.md, Home § Apps that can read your data: an active owner token prevents the no-app empty state.
-  assert.equal(withTokens.appsEmpty, false);
+  assert.equal((withTokens.appsState === "empty"), false);
 
   const empty = buildHomeViewModel(base());
   // DIRECTION.md, Home § Apps that can read your data: the no-app message appears only when both access reads are complete.
-  assert.equal(empty.appsEmpty, true);
+  assert.equal((empty.appsState === "empty"), true);
   const grantsIncomplete = buildHomeViewModel(base({ grantsHaveMore: true }));
   // DIRECTION.md, Home § Apps that can read your data: incomplete permission data cannot claim no app has access.
-  assert.equal(grantsIncomplete.appsEmpty, false);
+  assert.equal((grantsIncomplete.appsState === "empty"), false);
+  // An incomplete read that listed no app is neither "some apps" nor "none": it has its own state.
+  assert.equal(grantsIncomplete.appsState, "incomplete");
+  assert.equal(grantsIncomplete.apps.length, 0);
+  const clientsIncomplete = buildHomeViewModel(base({ ownerClientsHaveMore: true }));
+  assert.equal(clientsIncomplete.appsState, "incomplete");
+  const incompleteWithApp = buildHomeViewModel(base({ grants: [grant("g1", "Atlas")], grantsHaveMore: true }));
+  assert.equal(incompleteWithApp.appsState, "some", "an app was listed, so it is some");
   const ownerClientsFailed = buildHomeViewModel(base({ ownerClientsFailed: true }));
   // DIRECTION.md, Home § Apps that can read your data: a failed token read cannot claim no app has access.
-  assert.equal(ownerClientsFailed.appsEmpty, false);
+  assert.equal((ownerClientsFailed.appsState === "empty"), false);
   // DIRECTION.md, Home: affected app data carries a retry state.
-  assert.equal(ownerClientsFailed.appError, true);
+  assert.equal((ownerClientsFailed.appsState === "failed"), true);
 });
 
 test("the apps section links to all apps at twelve permissions and suppresses false empty states", () => {
@@ -985,9 +1048,9 @@ test("the apps section links to all apps at twelve permissions and suppresses fa
 
   const tracesFailed = buildHomeViewModel(base({ tracesFailed: true }));
   // DIRECTION.md, Home § Apps that can read your data: incomplete reads suppress the no-app message.
-  assert.equal(tracesFailed.appsEmpty, false);
+  assert.equal((tracesFailed.appsState === "empty"), false);
   // DIRECTION.md, Home: failed reads remain visible as a soft error.
-  assert.equal(tracesFailed.appError, true);
+  assert.equal((tracesFailed.appsState === "failed"), true);
 });
 
 test("the seeded demos exercise every active status row through the shared status function", () => {
@@ -1022,8 +1085,6 @@ test("a read with more than it returned is not a failure: show what was read and
   assert.equal(moreApprovals.needsError, false);
   assert.equal(moreApprovals.needsMore, true);
   assert.equal(moreApprovals.warning, false);
-  // DIRECTION.md, Home: "When there is more than it read, it never says 'everything' or 'no'".
-  assert.equal(moreApprovals.title, "Data sources");
 
   const moreClients = buildHomeViewModel(
     base({
@@ -1033,17 +1094,17 @@ test("a read with more than it returned is not a failure: show what was read and
     }),
   );
   // Lead decision (deputy-fixes-1 E4): `has_more` on owner-made clients is not "This could not be loaded."
-  assert.equal(moreClients.appError, false);
+  assert.equal((moreClients.appsState === "failed"), false);
   assert.equal(moreClients.warning, false);
   // DIRECTION.md, Home: "No count is ever made by subtraction"; a short page gives a link, not a count.
-  assert.equal(moreClients.activeTokenCount, 0);
+  assert.equal(moreClients.activeTokenCount, null, "a short page of clients is not a count of tokens");
   assert.equal(moreClients.allTokensLink, true);
-  assert.equal(moreClients.appsEmpty, false);
+  assert.equal((moreClients.appsState === "empty"), false);
   assert.equal(moreClients.apps.length, 1);
 
   const failedClients = buildHomeViewModel(base({ ownerClientsFailed: true }));
   // A real failure still reports itself and gives no full-list link.
-  assert.equal(failedClients.appError, true);
+  assert.equal((failedClients.appsState === "failed"), true);
   assert.equal(failedClients.allTokensLink, false);
 });
 
@@ -1052,13 +1113,12 @@ test("no data sources but an app: the top says so with the one filled button", (
   // Lead decision (deputy-fixes-1 E5): not first run, and not "Nothing needs you".
   assert.equal(data.firstRun, false);
   assert.equal(data.noSources, true);
-  assert.equal(data.title, ADD_SOURCE_INTRO);
 
   const withRequest = buildHomeViewModel(
     base({ approvals: [approval("a1", "Atlas Mortgage", SUCCESS)], grants: [grant("g1", "Atlas")] }),
   );
-  // DIRECTION.md, Home: a thing that needs the person keeps the title and its own filled button.
-  assert.equal(withRequest.title, "1 request needs you");
+  // DIRECTION.md, Home: a thing that needs the person is a row of its own.
+  assert.equal(withRequest.needs.length, 1);
   assert.equal(withRequest.noSources, false);
 });
 
@@ -1097,7 +1157,6 @@ test("Home names a connection by the shared rule: a saved connector key is not a
   const data = buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources: [keyNamed, syncing] } }));
 
   assert.deepEqual(data.dataSources.map((row) => row.name), ["GitHub", "Reddit"]);
-  assert.equal(data.title, "Syncing GitHub");
 });
 
 
@@ -1161,9 +1220,9 @@ test("the empty Data sources line agrees with what is listed above", async () =>
   assert.equal(sourcesEmptyLine({ needingSources: [], total: 1 }), "No active data sources.");
 });
 
-test("one-time imports alone or beside current sources keep a neutral headline", () => {
+test("one-time imports alone or beside current sources are not needs", () => {
   for (const sources of [[statusSource(18, "Pocket")], [statusSource(18, "Pocket"), statusSource(19, "Spotify")]]) {
-    assert.equal(buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources } })).title, "Nothing needs you");
+    assert.equal(buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources } })).needsVisible, false);
     assert.match(sourceStatusWords(sources[0]!, { now: NOW }).words, /Imported/);
     assert.equal(sources[0]!.total_records, 20);
   }
@@ -1172,54 +1231,71 @@ test("one-time imports alone or beside current sources keep a neutral headline",
 
 test("Home uses the successful app-scoped read time and gives denied-only apps no last read", () => {
   const inputs = base({ grants: [grant("a", "Atlas"), grant("b", "Beacon")] });
-  const registrations = inputs.appRegistrations!.map((app, index) => ({
+  const registrations = appsReadsOf(inputs).appRegistrations!.map((app, index) => ({
     ...app,
     sources: app.sources.map((row) => ({ ...row, last_read_at: index === 0 ? SUCCESS : null })),
   }));
-  const data = buildHomeViewModel({
-    ...inputs,
+  const data = buildHomeViewModel(withApps(inputs, {
     appRegistrations: registrations,
     traces: [
       trace("Atlas", "succeeded", SUCCESS),
       trace("Atlas", "denied", "2026-11-24T11:59:00Z"),
       trace("Beacon", "denied", "2026-11-24T11:59:00Z"),
     ],
-  });
+  }));
   assert.equal(data.apps.find((app) => app.name === "Atlas")?.lastRead, "2 hours ago");
   assert.equal(data.apps.find((app) => app.name === "Beacon")?.lastRead, null);
 });
 test("Home uses the same later client-attributed read as Apps even without a grant on that read", async () => {
-  const { groupGrantAccessByApp, formatAppLastRead } = await import("../../grants/app-access.ts");
-  const { applyAppReading } = await import("../../grants/app-reading.ts");
-  const { appReadsPhrase } = await import("../../grants/app-rows.tsx");
+  const { groupGrantAccessByApp, formatAppLastRead } = await import("../../apps/app-access.ts");
+  const { applyAppReading } = await import("../../apps/app-reading.ts");
+  const { appReadsPhrase } = await import("../../apps/app-rows.tsx");
   const inputs = base({grants:[grant("a","Atlas")]});
   const lastReads = [{client_id:"Atlas",last_at:"2026-11-24T11:30:00.000Z",sources:[]}];
-  const projectedApps = groupGrantAccessByApp(inputs.appRegistrations!,NOW.getTime()).map(app=>applyAppReading(app,lastReads));
+  const projectedApps = groupGrantAccessByApp(appsReadsOf(inputs).appRegistrations!,NOW.getTime()).map(app=>applyAppReading(app,lastReads));
   const app = projectedApps.find(row=>row.name==="Atlas")!;
-  const home = buildHomeViewModel({...inputs,projectedApps}).apps.find(row=>row.name==="Atlas")!;
+  const home = buildHomeViewModel(withApps(inputs,{projectedApps})).apps.find(row=>row.name==="Atlas")!;
   assert.equal(app.lastRead,lastReads[0]!.last_at);
   assert.equal(home.lastRead,formatAppLastRead(app.lastRead,NOW.getTime()));
   assert.equal(home.reads,appReadsPhrase(app));
 });
+test("Home counts apps the way Apps does: client ids on one verified origin are one app, and a lookalike stays apart", async () => {
+  const { groupGrantAccessByApp } = await import("../../apps/app-access.ts");
+  const inputs = base({ grants: [grant("a", "Atlas")] });
+  const [template] = appsReadsOf(inputs).appRegistrations!;
+  const named = (client_id: string, client_name: string, verified: boolean) => ({
+    ...template!, client_id, client_name, return_host: "chatgpt.com", domain_control_verified: verified,
+    sources: template!.sources.map((row) => ({ ...row, grant_ids: [client_id], active_grant_ids: [client_id] })),
+  });
+  const appRegistrations = [
+    named("https://chatgpt.com/metadata/a", "ChatGPT", true),
+    named("https://chatgpt.com/metadata/b", "ChatGPT", true),
+    named("https://chatgpt.com/metadata/c", "ChatGPT", true),
+    named("cli_lookalike", "ChatGPT", false),
+  ];
+  const home = buildHomeViewModel(withApps(inputs, { appRegistrations }));
+  const apps = groupGrantAccessByApp(appRegistrations, NOW.getTime()).filter((app) => app.state === "reading");
+  assert.equal(apps.length, 2);
+  assert.equal(home.apps.length, apps.length);
+});
 test("Home never names apps from opaque or URL identifiers and stopped access is not readable", () => {
   for (const id of ["client_8f7150a998", "https://untrusted.example/oauth/client"]) {
     const inputs = base({ grants: [grant("g", id)] });
-    const registrations = inputs.appRegistrations!.map((app) => ({
+    const registrations = appsReadsOf(inputs).appRegistrations!.map((app) => ({
       ...app,
       client_name: id,
       client_name_source: "client_id" as const,
       return_host: null,
     }));
-    const data = buildHomeViewModel({ ...inputs, appRegistrations: registrations });
+    const data = buildHomeViewModel(withApps(inputs, { appRegistrations: registrations }));
     assert.ok(data.apps.every((app) => !app.name.includes(id)));
     assert.equal(
-      buildHomeViewModel({
-        ...inputs,
+      buildHomeViewModel(withApps(inputs, {
         appRegistrations: registrations.map((app) => ({
           ...app,
           sources: app.sources.map((row) => ({ ...row, in_force: false, active_grant_ids: [] })),
         })),
-      }).apps.length,
+      })).apps.length,
       0,
     );
   }
@@ -1282,7 +1358,7 @@ test("Home and Data sources agree about stopped sources and explicit retry evide
     toSourcesView(sources, { now: NOW }).filter(row => row.statusWords.needsYou).map(row => row.displayName),
     ["Unconfirmed retry", "Stopped without a next step"],
   );
-  assert.equal(data.title, "2 data sources need you");
+  assert.equal(data.needingSources.length, 2);
   assert.equal(data.dataSources.find(row => row.name === "Retry in progress")?.status.row, 16);
 });
 
@@ -1292,7 +1368,6 @@ test("Home groups multiple sources with the same action and keeps links to each 
   })];
   const data = buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources } }));
   assert.equal(data.needs.length, 1);
-  assert.equal(data.title, "2 data sources need you");
   assert.equal(data.needs[0]?.name, "2 data sources need installing again.");
   const [group] = data.needs;
   assert.ok(group?.kind === "group");
@@ -1319,7 +1394,7 @@ test("Home caps Sources at five and orders syncing, retrying and last synced", (
 test("Home counts distinct readable data sources, including overlap with an all-accounts permission", () => {
   const sources = [statusSource(20, "Messenger work"), statusSource(20, "Messenger home")];
   const inputs = base({ grants: [grant("a", "Reader")], sourcePage: { hasMore: false, kind: "ok", sources } });
-  const registration = inputs.appRegistrations?.[0];
+  const registration = appsReadsOf(inputs).appRegistrations?.[0];
   const source = registration?.sources[0];
   const [first] = sources;
   assert.ok(registration && source && first);
@@ -1336,12 +1411,12 @@ test("Home counts distinct readable data sources, including overlap with an all-
 });
 
 test("Home uses the same app projection as Apps for counts and last read", async () => {
-  const { buildAppPractice } = await import("../../grants/app-practice.ts");
-  const { appReadsPhrase } = await import("../../grants/app-rows.tsx");
-  const { formatAppLastRead } = await import("../../grants/app-access.ts");
+  const { buildAppPractice } = await import("../../apps/app-practice.ts");
+  const { appReadsPhrase } = await import("../../apps/app-rows.tsx");
+  const { formatAppLastRead } = await import("../../apps/app-access.ts");
   const app = buildAppPractice("five").apps[0]!;
   app.lastRead = "2026-11-21T00:00:00Z";
-  const home = buildHomeViewModel({ ...base(), projectedApps: [app] });
+  const home = buildHomeViewModel(base({ projectedApps: [app] }));
   assert.equal(home.apps[0]?.reads, appReadsPhrase(app));
   assert.equal(home.apps[0]?.lastRead, formatAppLastRead(app.lastRead, NOW.getTime()));
 });
@@ -1409,19 +1484,21 @@ test("a source that needs you on a later page of the read is in Needs you, not l
   const data = buildHomeViewModel(base({ sourcePage: { hasMore: read.hasMore, kind: "ok", sources: [...read.items] } }));
   assert.equal(data.needsVisible, true);
   assert.equal(data.needs[0]?.name, "Late one");
-  assert.notEqual(data.title, "Nothing needs you");
-  // A read cut short never says nothing needs the person.
-  const cut = buildHomeViewModel(base({ sourcePage: { hasMore: true, kind: "ok", sources: [statusSource(20, "Fine one")] } }));
-  assert.notEqual(cut.title, "Nothing needs you");
+  // The count comes from every source the fold read, not from the first page's length.
+  assert.equal(data.needingSources.length, 1);
+  assert.equal(data.needingSources[0]?.name, "Late one");
+  assert.match(data.sourcesSummary ?? "", /^2 data sources/);
+  assert.equal(data.dataSourceCount, "2");
 });
 
 
 test("Home and Apps show active service access and omit removed connections", async () => {
-  const { groupGrantAccessByApp } = await import("../../grants/app-access.ts");
-  const { appReadsPhrase, appRowData } = await import("../../grants/app-rows.tsx");
-  const { appSourceCount } = await import("../../grants/unused-apps.ts");
+  const { groupGrantAccessByApp } = await import("../../apps/app-access.ts");
+  const { appReadsPhrase, appRowData } = await import("../../apps/app-rows.tsx");
+  const { appSourceCount } = await import("../../apps/unused-apps.ts");
+  const { renderToStaticMarkup } = await import("react-dom/server");
   const inputs = base({ grants: [grant("a", "Atlas")] });
-  const [registration] = inputs.appRegistrations ?? [];
+  const [registration] = appsReadsOf(inputs).appRegistrations ?? [];
   assert.ok(registration);
   const [source] = registration.sources;
   assert.ok(source);
@@ -1431,10 +1508,11 @@ test("Home and Apps show active service access and omit removed connections", as
   for (const sources of [[service], [service, removed]]) {
     const projectedApps = groupGrantAccessByApp([{ ...registration, sources }], NOW.getTime(), [], inventory);
     const [app] = projectedApps;
-    const [home] = buildHomeViewModel({ ...inputs, projectedApps }).apps;
+    const [home] = buildHomeViewModel(withApps(inputs, { projectedApps })).apps;
     assert.ok(app && home);
     assert.equal(home.reads, appReadsPhrase(app));
-    assert.ok(String(appRowData(app, { now: NOW.getTime() }).second).includes(home.reads));
+    const second = appRowData(app, { now: NOW.getTime() }).second;
+    assert.ok((typeof second === "string" ? second : renderToStaticMarkup(second as never)).includes(home.reads));
     assert.equal(home.lastRead, "2 hours ago");
     assert.equal(app.sourceAccess.length, 1);
     assert.equal(appSourceCount(app), 1);
@@ -1442,5 +1520,227 @@ test("Home and Apps show active service access and omit removed connections", as
   }
   const projectedApps = groupGrantAccessByApp([{ ...registration, sources: [removed] }], NOW.getTime(), [], inventory);
   assert.equal(projectedApps[0]?.status, "Removed");
-  assert.equal(buildHomeViewModel({ ...inputs, projectedApps }).apps.length, 0);
+  assert.equal(buildHomeViewModel(withApps(inputs, { projectedApps })).apps.length, 0);
+});
+
+test("Home waits for the apps reads only when the source read succeeded and shows no data source", () => {
+  const some = buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources: [statusSource(20, "Fine one")] } }));
+  assert.equal(some.needsApps, false);
+  assert.equal(some.firstRun, false);
+  assert.equal(some.noSources, false);
+  assert.equal(buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources: [] } })).needsApps, true);
+  // A failed source read rules setup out by itself, so Home does not wait on the apps for it.
+  assert.equal(buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "error", sources: [] } })).needsApps, false);
+});
+
+test("the stand-in for unread apps changes nothing Home says about sources, needs or its subtitle", () => {
+  const sources = [statusSource(20, "Fine one"), statusSource(4, "Late one")];
+  const read = buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources }, grants: [grant("a", "Atlas")] }));
+  const standIn = buildHomeViewModel(base({ apps: APPS_NOT_READ, sourcePage: { hasMore: false, kind: "ok", sources } }));
+  for (const key of ["subtitle", "needs", "dataSources", "sourcesSummary", "firstRun", "noSources", "needsVisible", "recordCount"] as const) {
+    assert.deepEqual(standIn[key], read[key], key);
+  }
+});
+
+test("unread apps are not read-and-empty: three distinct states, and unread apps state nothing", () => {
+  const sources = [statusSource(20, "Fine one")];
+  const sourcePage = { hasMore: false, kind: "ok" as const, sources };
+  const unread = buildHomeViewModel(base({ apps: APPS_NOT_READ, sourcePage }));
+  const empty = buildHomeViewModel(base({ sourcePage }));
+  const failed = buildHomeViewModel(base({ sourcePage, grantsFailed: true }));
+  assert.deepEqual([unread.appsState, empty.appsState, failed.appsState], ["not-read", "empty", "failed"]);
+  assert.deepEqual(unread.apps, []);
+  // Unread is not zero: a count Home has not read must not look like "no tokens".
+  assert.equal(unread.activeTokenCount, null);
+  assert.equal(empty.activeTokenCount, 0, "a read that found none is zero");
+  assert.equal(unread.allAppsLink, null);
+  assert.equal(unread.allTokensLink, false);
+  // With no source and the apps unread, Home cannot call this a first run: first run says no app has ever read.
+  const noSource = buildHomeViewModel(base({ apps: APPS_NOT_READ }));
+  assert.equal(noSource.firstRun, false);
+  assert.equal(noSource.appsState, "not-read");
+});
+
+// ─── Home opens on what the product just did (design pass 1204, item 5) ───────────────────────────────
+
+Object.assign(globalThis, { React });
+const DAY = 86_400_000;
+const ago = (days: number) => new Date(NOW.getTime() - days * DAY).toISOString();
+
+/** A source that needs installing again, whose need is dated `at` by the failed run that surfaced it. */
+function needSince(at: string, name: string, overrides: Partial<RefConnectorSummary> = {}): RefConnectorSummary {
+  const source = statusSource(4, name);
+  return {
+    ...source,
+    last_run: { ...source.last_run!, finished_at: at, last_at: at, started_at: at, status: "failed" },
+    owner_state: { ...HEALTHY_STATE, evidence_as_of: at, posture: "frozen-since-last-run" },
+    ...overrides,
+  };
+}
+
+const homeOf = (sources: RefConnectorSummary[], extra: Partial<HomeInputs> = {}) =>
+  buildHomeViewModel({ ...base({ sourcePage: { hasMore: false, kind: "ok", sources } }), ...extra } as HomeInputs);
+
+test("a need from 3 days ago leads Home as a row, and the quiet line stays away", () => {
+  const home = homeOf([needSince(ago(3), "Library")]);
+  assert.deepEqual(home.needs.map((need) => need.name), ["Library"]);
+  assert.equal(home.needsVisible, true);
+  assert.equal(home.olderNeeds, null);
+});
+
+test("needs from 20 and 95 days ago fold into one quiet line with the right count, linking to the Data sources list", () => {
+  const home = homeOf([needSince(ago(3), "Library"), needSince(ago(20), "Orders"), needSince(ago(95), "Photos")]);
+  assert.deepEqual(home.needs.map((need) => need.name), ["Library"], "only this week's need is a row");
+  assert.deepEqual(home.olderNeeds, [{ href: "/sources", line: "2 data sources have been waiting more than a week" }]);
+
+  const onlyOld = homeOf([needSince(ago(95), "Photos")]);
+  assert.equal(onlyOld.needsVisible, false, "no recent need: Needs you is not shown");
+  assert.equal(onlyOld.olderNeeds?.[0]?.line, "1 data source has been waiting more than a week");
+  assert.equal(onlyOld.needingSources.length, 1, "the full group stays counted for the Data sources list");
+});
+
+test("a need is recent for exactly seven days, and a request is dated by when it was made", () => {
+  assert.equal(homeOf([needSince(new Date(NOW.getTime() - 7 * DAY).toISOString(), "Edge")]).olderNeeds, null);
+  assert.ok(homeOf([needSince(new Date(NOW.getTime() - 7 * DAY - 60_000).toISOString(), "Edge")]).olderNeeds);
+  const home = homeOf([needSince(ago(20), "Orders")], { approvals: [approval("a-new", "Atlas", ago(1)), approval("a-old", "Northstar", ago(10))] });
+  assert.deepEqual(home.needs.map((need) => need.kind), ["approval"]);
+  assert.deepEqual(home.olderNeeds, [
+    { href: "/sources", line: "1 data source has been waiting more than a week" },
+    { href: "/apps", line: "1 request has been waiting more than a week" },
+  ], "one line per kind, each linking to the page that lists that kind, so the request can be reached");
+  const requestOnly = homeOf([], { approvals: [approval("a-old", "Northstar", ago(10))] });
+  assert.deepEqual(requestOnly.olderNeeds, [{ href: "/apps", line: "1 request has been waiting more than a week" }]);
+});
+
+test("a failure streak is dated by when the streak began, only while it is the streak behind the need", () => {
+  const streak = (since: string | null, lastSuccess: string | null, count = 3) => needSince(ago(0.04), "Library", {
+    connection_health: health({ last_success_at: lastSuccess }),
+    scheduled_failure_streak: count,
+    ...(since === null ? {} : { scheduled_failure_streak_since: since }),
+  });
+  // Idle for a month after the last success, then two failures today: a need that is hours old, not a month old.
+  assert.equal(homeOf([streak(ago(0.05), ago(30), 2)]).olderNeeds, null);
+  assert.deepEqual(homeOf([streak(ago(0.05), ago(30), 2)]).needs.map((need) => need.name), ["Library"]);
+  // Failing since 95 days ago, though the last attempt was an hour ago: old.
+  assert.ok(homeOf([streak(ago(95), ago(96))]).olderNeeds);
+  assert.equal(homeOf([streak(ago(95), ago(96))]).needsVisible, false);
+  // A reference that does not say when the streak began: two or more failures are of unknown age and stay a row.
+  assert.equal(homeOf([streak(null, ago(95))]).olderNeeds, null);
+  assert.equal(homeOf([streak(null, ago(95))]).needsVisible, true);
+  // The reference says the streak is not behind the failure shown (a later manual run): the current run dates it.
+  const manual = (failedAt: string) => needSince(failedAt, "Library", { connection_health: health({ last_success_at: ago(95) }), scheduled_failure_streak: 3, scheduled_failure_streak_since: null });
+  assert.equal(homeOf([manual(ago(0.04))]).olderNeeds, null, "a manual failure today is a row, whatever old scheduled streak sits behind it");
+  assert.deepEqual(homeOf([manual(ago(0.04))]).needs.map((need) => need.name), ["Library"]);
+  assert.ok(homeOf([manual(ago(40))]).olderNeeds, "and a manual failure 40 days ago is old, not unknown");
+  // One failure that is not a streak is dated by the failed run itself.
+  assert.equal(homeOf([streak(null, ago(95), 1)]).olderNeeds, null);
+  assert.ok(homeOf([needSince(ago(40), "Library", { scheduled_failure_streak: 1 })]).olderNeeds);
+  // One failure, even when the reference reports a start for it: the failed run's end dates it, not its start.
+  // A long run that began 8 days ago and failed today began needing the person today.
+  const longRun = needSince(ago(0.04), "Library", { scheduled_failure_streak: 1, scheduled_failure_streak_since: ago(8) });
+  assert.equal(homeOf([longRun]).olderNeeds, null);
+  assert.deepEqual(homeOf([longRun]).needs.map((need) => need.name), ["Library"]);
+});
+
+test("an older need is still a need: Home is not first run or empty while one waits", () => {
+  const home = homeOf([], { approvals: [approval("a-old", "Northstar", ago(30))] });
+  assert.equal(home.firstRun, false);
+  assert.equal(home.noSources, false);
+  assert.equal(homeOf([]).noSources || homeOf([]).firstRun, true);
+});
+
+test("a need with no date is shown rather than folded away", () => {
+  const undated = needSince(ago(95), "Library", { last_run: null, owner_state: { ...HEALTHY_STATE, evidence_as_of: null, posture: "frozen-since-last-run" } });
+  assert.deepEqual(homeOf([undated]).needs.map((need) => need.name), ["Library"]);
+});
+
+/** An app that read `readAt`, through one in-force permission on the named source. */
+function readingGrant(client: string, source: string, readAt: string): GrantSummary {
+  return { ...grant(`g-${client}-${source}`, client), connector_id: source.toLowerCase(), last_at: readAt };
+}
+
+test("the subtitle names the app that read most recently, and the source, when it read today", () => {
+  const inputs = base({ grants: [readingGrant("ChatGPT", "Slack", new Date(NOW.getTime() - 34 * 60_000).toISOString()), readingGrant("Claude", "Gmail", ago(2))] });
+  const groups = homeAppGroups(appsReadsOf(inputs), NOW.getTime());
+  const line = homeActivityLine({ apps: groups, records: { partial: false, records: 127, sources: 6 }, counts: "34 data sources", now: NOW.getTime(), offset: 0, clock: null });
+  assert.equal(line, "ChatGPT read your Slack 34 minutes ago.");
+});
+
+test("with no app read today the subtitle counts the new records today, and says at least when the page was cut short", () => {
+  const inputs = base({ grants: [readingGrant("ChatGPT", "Slack", ago(1.5))] });
+  const apps = homeAppGroups(appsReadsOf(inputs), NOW.getTime());
+  const line = (records: { partial: boolean; records: number; sources: number } | null) =>
+    homeActivityLine({ apps, records, counts: "34 data sources", now: NOW.getTime(), offset: 0, clock: null });
+  assert.equal(line({ partial: false, records: 127, sources: 6 }), "127 new records today from 6 data sources.");
+  assert.equal(line({ partial: false, records: 1, sources: 1 }), "1 new record today from 1 data source.");
+  assert.equal(line({ partial: true, records: 33, sources: 4 }), "At least 33 new records today from 4 data sources.");
+});
+
+test("with neither an app read nor a new record today the subtitle is the counts, and nothing when those are unknown", () => {
+  const apps = homeAppGroups(appsReadsOf(base({ grants: [readingGrant("ChatGPT", "Slack", ago(3))] })), NOW.getTime());
+  const input = { apps, counts: "34 data sources · 60 records", now: NOW.getTime(), offset: 0, clock: null };
+  assert.equal(homeActivityLine({ ...input, records: null }), "34 data sources · 60 records");
+  assert.equal(homeActivityLine({ ...input, records: { partial: false, records: 0, sources: 0 } }), "34 data sources · 60 records");
+  assert.equal(homeActivityLine({ ...input, counts: null, records: null }), null);
+  // A read that failed states nothing about its subject.
+  assert.equal(homeActivityLine({ ...input, apps: null, records: { partial: false, records: 5, sources: 2 } }), "5 new records today from 2 data sources.");
+});
+
+test("the subtitle names two sources read at once, counts more, and without the person's day reads the last 24 hours", () => {
+  const at = new Date(NOW.getTime() - 5 * 60_000).toISOString();
+  const line = (sources: string[], readAt = at, offset: number | null = 0) => {
+    const inputs = base({ grants: sources.map((source) => readingGrant("ChatGPT", source, readAt)) });
+    return homeActivityLine({ apps: homeAppGroups(appsReadsOf(inputs), NOW.getTime()), records: null, counts: "counts", now: NOW.getTime(), offset, clock: null });
+  };
+  assert.equal(line(["Slack", "Gmail"]), "ChatGPT read your Slack and Gmail 5 minutes ago.");
+  assert.equal(line(["Slack", "Gmail", "Notion"]), "ChatGPT read 3 of your data sources 5 minutes ago.");
+  assert.equal(line(["Slack"], ago(0.125), null), "ChatGPT read your Slack 3 hours ago.");
+  assert.equal(line(["Slack"], ago(1.25), null), "counts", "30 hours ago is not today");
+  assert.equal(line(["Slack"], ago(0.7), 0), "counts", "yesterday's evening is not today for a person at UTC");
+});
+
+test("the subtitle names an app only when every grant and trace was read", () => {
+  const inputs = base({ grants: [readingGrant("ChatGPT", "Slack", ago(0.04))] });
+  const reads = appsReadsOf(inputs);
+  assert.deepEqual(homeActivityApps(reads, NOW.getTime())?.map((app) => app.name), ["ChatGPT"]);
+  // A newer read could be missing from a page that was cut short or a trace read that failed.
+  for (const patch of [{ grantsHaveMore: true }, { tracesHaveMore: true }, { tracesFailed: true }, { grantsFailed: true }]) {
+    assert.equal(homeActivityApps({ ...reads, ...patch }, NOW.getTime()), null, JSON.stringify(patch));
+  }
+});
+
+test("a read dated in the future is not the newest activity, in either clock mode, and cannot hide a real read", () => {
+  const future = new Date(NOW.getTime() + 25 * 3_600_000).toISOString();
+  const real = new Date(NOW.getTime() - 5 * 60_000).toISOString();
+  const line = (grants: GrantSummary[], offset: number | null) =>
+    homeActivityLine({ apps: homeAppGroups(appsReadsOf(base({ grants })), NOW.getTime()), records: null, counts: "counts", now: NOW.getTime(), offset, clock: null });
+  for (const offset of [null, 0]) {
+    // Control: a normal read from the same day is named.
+    assert.equal(line([readingGrant("ChatGPT", "Slack", real)], offset), "ChatGPT read your Slack 5 minutes ago.", `offset ${offset}`);
+    // Alone, a read 25 hours ahead is no activity at all.
+    assert.equal(line([readingGrant("Claude", "Gmail", future)], offset), "counts", `offset ${offset}`);
+    // Beside a real read, it neither wins nor hides the real one.
+    assert.equal(line([readingGrant("Claude", "Gmail", future), readingGrant("ChatGPT", "Slack", real)], offset), "ChatGPT read your Slack 5 minutes ago.", `offset ${offset}`);
+  }
+  // Within one app too: its future read on one source does not hide its real read on another.
+  assert.equal(
+    line([readingGrant("ChatGPT", "Gmail", future), readingGrant("ChatGPT", "Slack", real)], null),
+    "ChatGPT read your Slack 5 minutes ago."
+  );
+});
+
+test("phone order: subtitle, recent needs, new records, apps, the quiet line, then the Data sources line", () => {
+  const home = homeOf([needSince(ago(2), "Library"), needSince(ago(40), "Orders"), statusSource(20, "Spotify")]);
+  const html = renderToStaticMarkup(React.createElement(StandingOverview, { activitySlot: "ChatGPT read your Slack 34 minutes ago.", data: home, now: NOW.getTime(), timezoneOffset: 0 }));
+  const places = ["ChatGPT read your Slack 34 minutes ago.", "Needs you", "New in your data", "Apps that can read your data", "1 data source has been waiting more than a week", "Data sources"].map((text) => html.indexOf(text));
+  assert.ok(places.every((at) => at >= 0), `every part is on the page: ${places.join(",")}`);
+  assert.deepEqual([...places].sort((left, right) => left - right), places, "the page is one column on a phone, so this document order is the phone order");
+  assert.equal(html.match(/>Data sources</g)?.length, 1, "one Data sources line, since needs are listed on its page");
+  assert.ok(!html.includes(">Orders<"), "the 40-day-old need is not a row on Home");
+});
+
+test("source: on a wide screen the apps stay in the second column while the lead and the rest share the first", async () => {
+  const css = await readFile(new URL("../../../../styles/grammar.css", import.meta.url), "utf8");
+  assert.match(css, /\.rr-g-split__lead,\s*\.rr-g-split__rest\s*\{\s*grid-column: 1;/);
+  assert.match(css, /\.rr-g-split__aside\s*\{\s*grid-column: 2;\s*grid-row: 1 \/ span 2;/);
 });

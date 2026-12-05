@@ -116,7 +116,6 @@ export interface OperatorBootstrapModule {
 }
 
 export interface OwnerTokenModule {
-	clearOwnerToken(): void;
 	getOwnerToken(force?: boolean): Promise<string>;
 }
 

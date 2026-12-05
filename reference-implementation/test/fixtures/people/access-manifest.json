@@ -1335,6 +1335,17 @@
 			},
 			"readAuthority": "function"
 		},
+		"AS POST /device/lookup": {
+			"class": "person",
+			"evidence": "isolation",
+			"reason": "The route resolves the signed-in person and uses their data scope.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			},
+			"readAuthority": "function"
+		},
 		"AS POST /grants/:grantId/revoke": {
 			"evidence": "replayed",
 			"result": "refused",
@@ -2475,13 +2486,85 @@
 			"result": "refused",
 			"status": 403
 		},
-		"console action (console)/audit/day/load-more-reads.tsx#loadMoreReads": {
+		"console action (console)/activity/day/load-more-reads.tsx#loadMoreReads": {
 			"result": "known_red",
 			"slice": "S2",
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
 			"evidence": "read: import graph"
 		},
-		"console action (console)/audit/load-earlier-activity.tsx#loadEarlierActivity": {
+		"console action (console)/activity/load-earlier-activity.tsx#loadEarlierActivity": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/apps/[grantId]/revoke-action.ts#revokeGrantAccessAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/apps/deny-pending-group-action.ts#denyPendingGroupAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/apps/packages/[packageId]/revoke-action.ts#revokePackageAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/apps/page.tsx#denyPracticeAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/apps/pending-actions.ts#approveReviewedPendingApprovalAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/apps/pending-actions.ts#denyPendingApprovalAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/apps/remove-app-action.ts#removeAppAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/apps/request/actions.ts#approveGrantRequestAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/apps/request/actions.ts#denyGrantRequestAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/apps/request/actions.ts#registerGrantRequestClientAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/apps/request/actions.ts#saveGrantRequestDraftAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/apps/request/actions.ts#stageGrantRequestAction": {
 			"result": "known_red",
 			"slice": "S2",
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
@@ -2578,78 +2661,6 @@
 			"evidence": "read: import graph"
 		},
 		"console action (console)/explore/actions.ts#loadExploreBuckets": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
-		},
-		"console action (console)/grants/[grantId]/revoke-action.ts#revokeGrantAccessAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
-		},
-		"console action (console)/grants/deny-pending-group-action.ts#denyPendingGroupAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
-		},
-		"console action (console)/grants/packages/[packageId]/revoke-action.ts#revokePackageAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
-		},
-		"console action (console)/grants/page.tsx#denyPracticeAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
-		},
-		"console action (console)/grants/pending-actions.ts#approveReviewedPendingApprovalAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
-		},
-		"console action (console)/grants/pending-actions.ts#denyPendingApprovalAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
-		},
-		"console action (console)/grants/remove-app-action.ts#removeAppAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
-		},
-		"console action (console)/grants/request/actions.ts#approveGrantRequestAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
-		},
-		"console action (console)/grants/request/actions.ts#denyGrantRequestAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
-		},
-		"console action (console)/grants/request/actions.ts#registerGrantRequestClientAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
-		},
-		"console action (console)/grants/request/actions.ts#saveGrantRequestDraftAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
-		},
-		"console action (console)/grants/request/actions.ts#stageGrantRequestAction": {
 			"result": "known_red",
 			"slice": "S2",
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
@@ -3084,25 +3095,73 @@
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
 			"evidence": "read: import graph"
 		},
-		"console page /audit": {
+		"console page /activity": {
 			"result": "known_red",
 			"slice": "S2",
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
 			"evidence": "read: import graph"
 		},
-		"console page /audit/:traceId": {
+		"console page /activity/:traceId": {
 			"result": "known_red",
 			"slice": "S2",
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
 			"evidence": "read: import graph"
 		},
-		"console page /audit/day": {
+		"console page /activity/day": {
 			"result": "known_red",
 			"slice": "S2",
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
 			"evidence": "read: import graph"
 		},
-		"console page /audit/technical": {
+		"console page /activity/technical": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /apps": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /apps/:grantId": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /apps/:grantId/technical": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /apps/approvals/:approvalId": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /apps/grant-packages": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /apps/grant-packages/:packageId": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /apps/request": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /apps/technical": {
 			"result": "known_red",
 			"slice": "S2",
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
@@ -3114,7 +3173,13 @@
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
 			"evidence": "read: import graph"
 		},
-		"console page /connect": {
+		"console page /connect-an-app": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /connect-an-app/technical": {
 			"result": "known_red",
 			"slice": "S2",
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
@@ -3161,12 +3226,6 @@
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
 			"evidence": "read: import graph"
 		},
-		"console page /connect/technical": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
-		},
 		"console page /consent": {
 			"class": "person",
 			"evidence": "read: import graph",
@@ -3174,31 +3233,55 @@
 			"result": "known_red",
 			"slice": "S2"
 		},
-		"console page /deployment": {
+		"console page /data-sources": {
 			"result": "known_red",
 			"slice": "S2",
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
 			"evidence": "read: import graph"
 		},
-		"console page /deployment/provider-apps": {
+		"console page /data-sources/:connector": {
 			"result": "known_red",
 			"slice": "S2",
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
 			"evidence": "read: import graph"
 		},
-		"console page /deployment/technical": {
+		"console page /data-sources/:connector/:stream": {
 			"result": "known_red",
 			"slice": "S2",
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
 			"evidence": "read: import graph"
 		},
-		"console page /deployment/tokens": {
+		"console page /data-sources/:connector/:stream/:recordKey": {
 			"result": "known_red",
 			"slice": "S2",
-			"note": "Token-reveal flow store is a process-wide map with no owner check (P7 test); also reads through the shared owner bearer (P1 test).",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
 			"evidence": "read: import graph"
 		},
-		"console page /deployment/tokens/technical": {
+		"console page /data-sources/:connector/:stream/health": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /data-sources/:connector/technical": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /data-sources/add": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /data-sources/add/:connector": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /data-sources/technical/history": {
 			"result": "known_red",
 			"slice": "S2",
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
@@ -3215,72 +3298,7 @@
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
 			"evidence": "read: import graph"
 		},
-		"console page /event-subscriptions": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
-		},
-		"console page /event-subscriptions/:subscriptionId": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
-		},
 		"console page /explore": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
-		},
-		"console page /grants": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
-		},
-		"console page /grants/:grantId": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
-		},
-		"console page /grants/:grantId/technical": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
-		},
-		"console page /grants/approvals/:approvalId": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
-		},
-		"console page /grants/bootstrap": {
-			"result": "not_applicable",
-			"reason": "Makes no call to the server: no person's data to reach.",
-			"evidence": "read: import graph"
-		},
-		"console page /grants/packages": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
-		},
-		"console page /grants/packages/:packageId": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
-		},
-		"console page /grants/request": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
-		},
-		"console page /grants/technical": {
 			"result": "known_red",
 			"slice": "S2",
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
@@ -3310,19 +3328,55 @@
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
 			"evidence": "read: import graph"
 		},
+		"console page /server-checks": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /server-checks/access-for-scripts-and-tools": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Token-reveal flow store is a process-wide map with no owner check (P7 test); also reads through the shared owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /server-checks/access-for-scripts-and-tools/technical": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /server-checks/sign-in-apps-for-data-sources": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /server-checks/technical": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
 		"console page /settings": {
 			"result": "known_red",
 			"slice": "S2",
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
 			"evidence": "read: import graph"
 		},
-		"console page /settings/developers": {
+		"console page /settings/data-source-updates": {
 			"result": "known_red",
 			"slice": "S2",
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
 			"evidence": "read: import graph"
 		},
-		"console page /settings/packages": {
+		"console page /settings/for-developers": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /settings/password-and-sign-in": {
 			"result": "known_red",
 			"slice": "S2",
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
@@ -3334,82 +3388,7 @@
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
 			"evidence": "read: import graph"
 		},
-		"console page /settings/sign-in": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
-		},
 		"console page /settings/technical": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
-		},
-		"console page /sources": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
-		},
-		"console page /sources/:connector": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
-		},
-		"console page /sources/:connector/:stream": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
-		},
-		"console page /sources/:connector/:stream/:recordKey": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
-		},
-		"console page /sources/:connector/:stream/health": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
-		},
-		"console page /sources/:connector/technical": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
-		},
-		"console page /sources/add": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
-		},
-		"console page /sources/add/:connector": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
-			"evidence": "read: import graph"
-		},
-		"console page /sources/deployment": {
-			"result": "not_applicable",
-			"reason": "Makes no call to the server: no person's data to reach.",
-			"evidence": "read: import graph"
-		},
-		"console page /sources/schedules": {
-			"result": "not_applicable",
-			"reason": "Makes no call to the server: no person's data to reach.",
-			"evidence": "read: import graph"
-		},
-		"console page /sources/stream-playground": {
-			"result": "not_applicable",
-			"reason": "Makes no call to the server: no person's data to reach.",
-			"evidence": "read: import graph"
-		},
-		"console page /sources/technical/history": {
 			"result": "known_red",
 			"slice": "S2",
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
@@ -3421,31 +3400,43 @@
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
 			"evidence": "read: import graph"
 		},
-		"console page /syncs": {
+		"console page /sync-history": {
 			"result": "known_red",
 			"slice": "S2",
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
 			"evidence": "read: import graph"
 		},
-		"console page /syncs/:runId": {
+		"console page /sync-history/:runId": {
 			"result": "known_red",
 			"slice": "S2",
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
 			"evidence": "read: import graph"
 		},
-		"console page /syncs/:runId/stream": {
+		"console page /sync-history/:runId/stream": {
 			"result": "known_red",
 			"slice": "S2",
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
 			"evidence": "read: import graph"
 		},
-		"console page /syncs/:runId/technical": {
+		"console page /sync-history/:runId/technical": {
 			"result": "known_red",
 			"slice": "S2",
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
 			"evidence": "read: import graph"
 		},
-		"console page /syncs/day": {
+		"console page /sync-history/day": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /webhooks": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /webhooks/:subscriptionId": {
 			"result": "known_red",
 			"slice": "S2",
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
@@ -3759,6 +3750,13 @@
 			"kind": "install_maintenance",
 			"evidence": "read"
 		},
+		"job handle postgresRunHistoryIndexMaintenanceDone": {
+			"class": "public",
+			"evidence": "read",
+			"result": "not_applicable",
+			"reason": "Database maintenance over derived run-history indexes; no person's data.",
+			"kind": "install_maintenance"
+		},
 		"job handle postgresSemanticHnswMaintenanceDone": {
 			"result": "not_applicable",
 			"reason": "Index maintenance over derived rows; no subject chosen.",
@@ -3861,6 +3859,13 @@
 			"evidence": "read",
 			"reason": "Tick over desktop settings files; carries revision hashes of host settings only (live-revisions.ts).",
 			"result": "not_applicable"
+		},
+		"job interval server/routes/as-consent-ui-helpers.ts#pinBar": {
+			"class": "public",
+			"evidence": "read",
+			"result": "not_applicable",
+			"reason": "A timer in the approval page's own browser script, not a server job; it reads nothing.",
+			"kind": "install_maintenance"
 		},
 		"job interval server/routes/owner-live.ts#ping": {
 			"kind": "live_stream",

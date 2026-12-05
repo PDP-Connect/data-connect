@@ -134,7 +134,11 @@ export async function replayRoutes(
 		);
 		let query = "";
 		if (/^\/v1\/(streams|blobs|ingest)/.test(template)) {
-			query = connection;
+			// A single record is selected by `instance_id`; the route refuses `connector_instance_id`. A's own
+			// connection id is one her owner scope holds, so for B the same id is an instance he cannot see.
+			query = method === "GET" && /\/records\/:id(\/field-window)?$/.test(template)
+				? `connector_id=gmail&instance_id=${a.connectionId}`
+				: connection;
 			if (/records\/:id\/field-window/.test(template))
 				query += "&field=subject";
 			if (/\/aggregate$/.test(template)) query += "&metric=count";

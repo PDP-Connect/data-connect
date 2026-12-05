@@ -361,7 +361,6 @@ export async function postgresLexicalIndexPrunePageWithClient(
        AND r.stream = $2
        AND r.record_key = p.record_key
        AND r.version = p.version
-       AND r.deleted = FALSE
        AND NOT EXISTS (
          SELECT 1 FROM unnest($5::text[], $6::text[]) AS e(record_key, field)
          WHERE e.record_key = l.record_key AND e.field = l.field
@@ -378,22 +377,32 @@ export async function postgresLexicalIndexPrunePageWithClient(
 }
 
 /**
- * End-of-scan prune for a resumable rebuild: drops rows of this stream whose
- * record is gone/deleted or whose field is no longer declared. Everything the
- * scan produced is kept untouched.
+ * One piece of the orphan sweep: within the key range (`after`, `through`] of the
+ * index's primary key (record_key, field), drops rows whose field is no longer
+ * declared or whose record is not live. Re-checks liveness in the statement
+ * itself, so a record a concurrent writer has brought back keeps its rows.
+ * Returns the rows removed.
  */
-export async function postgresLexicalIndexPruneStaleWithClient(
+export async function postgresLexicalIndexSweepRangeWithClient(
   client: PostgresTransactionClient,
   {
     connectorInstanceId,
     stream,
     declaredFields,
-  }: Required<Pick<ConnectorStreamScope, "connectorInstanceId" | "stream">> & { declaredFields: readonly string[] }
-) {
-  await client.query(
+    after,
+    through,
+  }: Required<Pick<ConnectorStreamScope, "connectorInstanceId" | "stream">> & {
+    declaredFields: readonly string[];
+    after: { field: string; recordKey: string } | null;
+    through: { field: string; recordKey: string };
+  }
+): Promise<number> {
+  const result = await client.query(
     `DELETE FROM lexical_search_index l
      WHERE l.connector_instance_id = $1
        AND l.stream = $2
+       AND ($4::text IS NULL OR (l.record_key, l.field) > ($4, $5))
+       AND (l.record_key, l.field) <= ($6, $7)
        AND (
          l.field <> ALL($3::text[])
          OR NOT EXISTS (
@@ -404,8 +413,17 @@ export async function postgresLexicalIndexPruneStaleWithClient(
              AND r.deleted = FALSE
          )
        )`,
-    [connectorInstanceId, stream, declaredFields]
+    [
+      connectorInstanceId,
+      stream,
+      declaredFields,
+      after?.recordKey ?? null,
+      after?.field ?? null,
+      through.recordKey,
+      through.field,
+    ]
   );
+  return result.rowCount ?? 0;
 }
 
 export async function postgresLexicalMetaGetFingerprint({
@@ -413,7 +431,7 @@ export async function postgresLexicalMetaGetFingerprint({
   stream,
 }: Required<Pick<ConnectorStreamScope, "connectorInstanceId" | "stream">>) {
   const result = await postgresQuery(
-    "SELECT fields_fingerprint FROM lexical_search_meta WHERE connector_instance_id = $1 AND stream = $2",
+    "SELECT fields_fingerprint, indexed_through_version::text AS indexed_through_version FROM lexical_search_meta WHERE connector_instance_id = $1 AND stream = $2",
     [connectorInstanceId, stream]
   );
   return result.rows[0] || null;
@@ -437,7 +455,12 @@ export async function postgresLexicalMetaUpsertFingerprint({
   );
 }
 
-/** Client-scoped variant — see `postgresLexicalIndexPublishWithClient`'s header. */
+/**
+ * Client-scoped variant — see `postgresLexicalIndexPublishWithClient`'s header.
+ * Records that the stream participates. An existing fingerprint is kept: it
+ * says which fields the saved position was built under, and only a finished
+ * pass (`postgresLexicalMetaPublishPassWithClient`) may change it.
+ */
 export async function postgresLexicalMetaUpsertFingerprintWithClient(
   client: PostgresTransactionClient,
   {
@@ -453,9 +476,59 @@ export async function postgresLexicalMetaUpsertFingerprintWithClient(
      VALUES($1, $2, $3, $4, $5)
      ON CONFLICT(connector_instance_id, stream) DO UPDATE SET
        connector_id = EXCLUDED.connector_id,
-       fields_fingerprint = EXCLUDED.fields_fingerprint,
        updated_at = EXCLUDED.updated_at`,
     [connectorId, connectorInstanceId, stream, fieldsFingerprint, updatedAt]
+  );
+}
+
+/**
+ * A full pass finished: publish the field fingerprint and the saved position in
+ * one statement. Neither is written before, so an aborted pass leaves the old
+ * pair and the next pass sees the same mismatch again.
+ */
+export async function postgresLexicalMetaPublishPassWithClient(
+  client: PostgresTransactionClient,
+  {
+    connectorId,
+    connectorInstanceId,
+    stream,
+    fieldsFingerprint,
+    throughVersion,
+    updatedAt,
+  }: ConnectorStreamScope & {
+    connectorInstanceId: string;
+    fieldsFingerprint: string;
+    throughVersion: number;
+    updatedAt: string;
+  }
+): Promise<void> {
+  await client.query(
+    `INSERT INTO lexical_search_meta(connector_id, connector_instance_id, stream, fields_fingerprint, updated_at, indexed_through_version)
+     VALUES($1, $2, $3, $4, $5, $6)
+     ON CONFLICT(connector_instance_id, stream) DO UPDATE SET
+       connector_id = EXCLUDED.connector_id,
+       fields_fingerprint = EXCLUDED.fields_fingerprint,
+       updated_at = EXCLUDED.updated_at,
+       indexed_through_version = EXCLUDED.indexed_through_version`,
+    [connectorId, connectorInstanceId, stream, fieldsFingerprint, updatedAt, throughVersion]
+  );
+}
+
+/** Save the position in the same transaction as the page's index write. */
+export async function postgresLexicalMetaAdvancePositionWithClient(
+  client: PostgresTransactionClient,
+  {
+    connectorInstanceId,
+    stream,
+    throughVersion,
+  }: Required<Pick<ConnectorStreamScope, "connectorInstanceId" | "stream">> & { throughVersion: number }
+): Promise<void> {
+  await client.query(
+    `UPDATE lexical_search_meta
+        SET indexed_through_version = $3
+      WHERE connector_instance_id = $1 AND stream = $2
+        AND (indexed_through_version IS NULL OR indexed_through_version < $3)`,
+    [connectorInstanceId, stream, throughVersion]
   );
 }
 
@@ -517,7 +590,7 @@ export async function postgresLexicalCountIndexableTextValues({
 
 /**
  * Bounded building blocks of the repair-mode content check (search.ts
- * `lexicalContentInSync`). Each is one indexed statement over at most one page
+ * `lexicalCanonicalRowsMatchIndex`). Each is one indexed statement over at most one page
  * of keys: no whole-stream join, hash or sort.
  */
 export async function postgresLexicalIndexRowsForKeys({
@@ -565,6 +638,51 @@ export async function postgresLexicalLiveRecordKeys({
     [connectorInstanceId, stream, recordKeys]
   );
   return new Set(result.rows.map((row) => row.record_key));
+}
+
+/** The newest change number of a stream (live or deleted); 0 when it has no records. */
+export async function postgresLexicalRecordsMaxVersion({
+  connectorInstanceId,
+  stream,
+}: Required<Pick<ConnectorStreamScope, "connectorInstanceId" | "stream">>): Promise<number> {
+  const result = await postgresQuery<{ max_version: string }>(
+    "SELECT COALESCE(MAX(version), 0)::text AS max_version FROM records WHERE connector_instance_id = $1 AND stream = $2",
+    [connectorInstanceId, stream]
+  );
+  return Number(result.rows[0]?.max_version ?? 0);
+}
+
+/**
+ * One page of records changed after `afterVersion` (tombstones included), in
+ * change order, no newer than `maxVersion`. A version is not unique in the
+ * schema, so the order and the resume point are `(version, record_key)`:
+ * `afterRecordKey` is null to start after the version alone.
+ */
+export async function postgresLexicalRecordsPageAfterVersion({
+  connectorInstanceId,
+  stream,
+  afterVersion,
+  afterRecordKey,
+  maxVersion,
+  limit,
+}: Required<Pick<ConnectorStreamScope, "connectorInstanceId" | "stream">> & {
+  afterRecordKey: string | null;
+  afterVersion: number;
+  limit: number;
+  maxVersion: number;
+}) {
+  const result = await postgresQuery(
+    `SELECT id, record_key, record_json::text AS record_json, version, deleted
+     FROM records
+     WHERE connector_instance_id = $1
+       AND stream = $2
+       AND (version > $3 OR ($4::text IS NOT NULL AND version = $3 AND record_key > $4::text))
+       AND version <= $5
+     ORDER BY version ASC, record_key ASC
+     LIMIT $6`,
+    [connectorInstanceId, stream, afterVersion, afterRecordKey, maxVersion, limit]
+  );
+  return result.rows;
 }
 
 export async function postgresLexicalRecordsPageNonDeleted({
