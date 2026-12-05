@@ -94,10 +94,13 @@ export default async function GrantPackageDetailPage({
     notFound();
   }
 
-  const [summaries, namesRead] = await Promise.all([
-    listGrants({ client_id: pkg.client_id, limit: 50 }),
+  // The app name and the last read come from a second lookup. A package that loaded can be removed whether or not that
+  // lookup answers, so any failure of it leaves those two values marked unavailable and the page still renders.
+  const [summariesRead, namesRead] = await Promise.all([
+    readServerData(listGrants({ client_id: pkg.client_id, limit: 50 }), () => true),
     readServerData(optionalServerData(loadSourceNames())),
   ]);
+  const summaries = summariesRead.available ? summariesRead.data : null;
   const sourceNames = namesRead.available ? namesRead.data ?? undefined : undefined;
   const appName = approvalAppName(
     summaries?.data.find((grant) => grant.client?.client_name?.trim())?.client?.client_name,
@@ -108,6 +111,7 @@ export default async function GrantPackageDetailPage({
   const sources = [...new Set(activeChildren.flatMap((child) => appSourceName(child.source, sourceNames) ?? []))];
   const childIds = new Set(pkg.children.map((child) => child.grant_id));
   const { lastRead, now } = lastReadSnapshot(summaries?.data ?? [], childIds);
+  const summariesUnavailable = !summariesRead.available;
 
   // Reference-experimental cumulative per-client view across the lineage this
   // package belongs to (linked by parent_package_id). Best-effort: a failure
@@ -142,6 +146,12 @@ export default async function GrantPackageDetailPage({
 
       {connectorDetailsUnavailable ? <ConnectorDetailsNotice /> : null}
 
+      {summariesUnavailable ? (
+        <p className="rr-g-text-small mb-4 text-muted-foreground" role="status">
+          The app name and last read could not be loaded. You can still remove access.
+        </p>
+      ) : null}
+
       {sp.revoke_error ? (
         <p className="rr-g-text-small mb-4 text-destructive">Access could not be removed. Try again.</p>
       ) : null}
@@ -154,7 +164,7 @@ export default async function GrantPackageDetailPage({
         <dl className="rr-g-text-body grid grid-cols-[8rem_minmax(0,1fr)] gap-x-4 gap-y-2">
           <dt className="text-muted-foreground">Data</dt><dd>{sources.length ? sources.join(", ") : "Not available"}</dd>
           <dt className="text-muted-foreground">Since</dt><dd>{relative(pkg.approved_at ?? pkg.created_at)}</dd>
-          <dt className="text-muted-foreground">Last read</dt><dd>{relative(lastRead)}</dd>
+          <dt className="text-muted-foreground">Last read</dt><dd>{summariesUnavailable ? "Could not be loaded" : relative(lastRead)}</dd>
           <dt className="text-muted-foreground">How often</dt><dd>Not shown</dd>
         </dl>
       </Section>

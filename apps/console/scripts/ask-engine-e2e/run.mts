@@ -33,6 +33,7 @@ import { build } from "vite";
 
 import { realServerTransport } from "../../src/lib/ask/harness/testing/real-server.ts";
 import { benchmarkStylesheetLinks } from "./benchmark-styles.mts";
+import { journeyProblems } from "./journey-problems.mts";
 import { runBenchmark } from "./run-benchmark.mts";
 import type { RunArgs, RunReport } from "./page.ts";
 
@@ -334,6 +335,12 @@ try {
 		);
 		console.log("backend:", report.backend);
 		console.log("device:", JSON.stringify(report.device));
+		const asked = args.questions.slice(0, args.maxQuestions);
+		const problems = journeyProblems(report, asked);
+		if (problems.length) {
+			console.error(`\nThe journey did not succeed:\n- ${problems.join("\n- ")}`);
+			process.exitCode = 1;
+		}
 	}
 } finally {
 	for (const fn of cleanup.reverse()) await fn();
