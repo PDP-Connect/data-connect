@@ -124,8 +124,9 @@ export default async function TracesPage({ searchParams }: { searchParams: Promi
     throw err;
   }
 
-  // The peek is optional: if only it fails, the list that loaded stays.
-  // Redirect and notFound still escape through unstable_rethrow.
+  // The peek is optional: if only it fails, the list that loaded stays and the
+  // page says so above the list. Redirect and notFound still escape
+  // through unstable_rethrow.
   if (params.peek) {
     try {
       peekEnvelope = await getTraceTimeline(params.peek);
@@ -448,7 +449,7 @@ function TracesPeekPanel({ traceId, envelope, listParams }: PeekPanelProps) {
           <div className="min-w-0">
             <SheetTitle as="h2">Activity</SheetTitle>
           </div>
-          <Link className={buttonClass({ tone: "outlined" })} href={closeHref} scroll={false}>
+          <Link aria-label="Close" className={buttonClass({ tone: "outlined" })} href={closeHref} scroll={false}>
             ✕
           </Link>
         </div>
@@ -459,6 +460,11 @@ function TracesPeekPanel({ traceId, envelope, listParams }: PeekPanelProps) {
           <FactRow label="What" value={what} />
           <FactRow label="When" value={firstEvent ? relativeTime(firstEvent.occurred_at) : "Time not available"} />
         </dl>
+        {envelope.truncated ? (
+          <Caption className="text-muted-foreground">
+            These facts come from the first page of a longer activity ({envelope.events.length} of {envelope.event_count} events).
+          </Caption>
+        ) : null}
         <div className="mt-4">
           <Link className={buttonClass({ tone: "filled" })} href={detailHref}>
             Full entry →
