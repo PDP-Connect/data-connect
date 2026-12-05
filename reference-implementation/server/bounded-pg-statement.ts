@@ -44,7 +44,7 @@ export interface StatementBounds {
   limitedBy?: StatementLimit;
 }
 
-interface TimeoutOrigin {
+export interface TimeoutOrigin {
   boundMs: number;
   limitedBy: StatementLimit | undefined;
   phase: string;
@@ -75,13 +75,23 @@ export function endedByDeadline(error: unknown): boolean {
   );
 }
 
+/**
+ * Which bound, in which phase and after how long a timeout error came from, or undefined for any other error. SQLSTATE
+ * 57014 is also what an explicit cancel (`pg_cancel_backend`) gives, so this says which bound was armed, not that it was
+ * the bound that fired: a caller that reports a stop reports this beside the server's own message.
+ */
+export function timeoutOriginOf(error: unknown): TimeoutOrigin | undefined {
+  return typeof error === "object" && error !== null ? timeoutOrigins.get(error) : undefined;
+}
+
+/** `startedAt` is a `performance.now()` reading: a monotonic clock, so a step of the wall clock cannot change what a statement is said to have run. */
 function noteOrigin(error: unknown, phase: string, startedAt: number, bounds: StatementBounds): void {
   if (typeof error === "object" && error !== null && isBoundTimeout(error)) {
     timeoutOrigins.set(error, {
       boundMs: bounds.statementTimeoutMs,
       limitedBy: bounds.limitedBy,
       phase,
-      ranMs: Date.now() - startedAt,
+      ranMs: performance.now() - startedAt,
     });
   }
 }
@@ -122,7 +132,7 @@ export async function boundedPostgresStatement(
   const { phaseTimeoutMs, statementTimeoutMs } = bounds;
   const connecting = pool.connect();
   let client: BoundedClient;
-  const acquiring = Date.now();
+  const acquiring = performance.now();
   try {
     client = await within(connecting, "acquire", phaseTimeoutMs);
   } catch (error) {
@@ -137,7 +147,7 @@ export async function boundedPostgresStatement(
 
   let destroy = false;
   const step = async <T>(phase: string, work: Promise<T>): Promise<T> => {
-    const startedAt = Date.now();
+    const startedAt = performance.now();
     try {
       return await within(work, phase, phaseTimeoutMs);
     } catch (error) {

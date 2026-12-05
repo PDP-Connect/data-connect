@@ -13,7 +13,7 @@
  */
 
 import type { PoolClient, QueryResultRow } from "pg";
-import { boundedPostgresStatement, endedByDeadline } from "./bounded-pg-statement.ts";
+import { boundedPostgresStatement, endedByDeadline, timeoutOriginOf } from "./bounded-pg-statement.ts";
 import { getDb } from "./db.ts";
 import { getPostgresPool, isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "./postgres-storage.ts";
 import {
@@ -2223,9 +2223,27 @@ function refreshSql(options: ReconcileOptions): RefreshSql {
   };
 }
 
+/**
+ * A seeding statement the server cancelled (SQLSTATE 57014) that the run took for reaching its own deadline: a quiet stop.
+ * PostgreSQL gives the same SQLSTATE for a statement timeout and for an explicit cancel, so the server's own message and
+ * the bound that was armed travel with it, and an ambiguous stop is visible in the result instead of silent.
+ */
+export interface SeedStop {
+  /** Which bound the statement was armed with: the run's deadline, or the configured limit. */
+  armedBy: "deadline" | "configured";
+  boundMs: number;
+  /** The server's message, as the driver gave it ("canceling statement due to statement timeout", "... due to user request"). */
+  message: string;
+  phase: string;
+  /** How long the statement ran, on a monotonic clock. */
+  ranMs: number;
+}
+
 export interface ReconcileResult {
   connections: number;
   residual?: number;
+  /** Every 57014 stop a seeding pass took for its deadline, with the server's reason. Absent when there were none. */
+  stops?: SeedStop[];
   streams: number;
 }
 
@@ -2265,7 +2283,8 @@ export async function reconcilePersonalRetainedSize(
     // the run made what progress it could, and the failure is reported instead of hidden.
     throw seeded.failure;
   }
-  return seeded.complete ? result : { ...result, residual: 1 };
+  const reported = seeded.stops.length > 0 ? { ...result, stops: seeded.stops } : result;
+  return seeded.complete ? reported : { ...reported, residual: 1 };
 }
 
 /**
@@ -2274,15 +2293,45 @@ export async function reconcilePersonalRetainedSize(
  * turn and keep the ones behind it, and the connection, from advancing. In memory: a restart starts over, which only
  * puts the stream back in order. A stream leaves the map when its row is written.
  */
-const seedDeferrals = new Map<string, number>();
-const SEED_DEFERRALS_CAP = 10_000;
+export class SeedDeferrals {
+  private readonly byPerson = new Map<string, Map<string, number>>();
 
-function deferSeeding(key: string): void {
-  if (seedDeferrals.size >= SEED_DEFERRALS_CAP) {
-    seedDeferrals.clear();
+  private readonly capPerPerson: number;
+
+  /** `capPerPerson`: how many streams one person may have deferred; past it the oldest entry goes, one at a time. */
+  constructor(capPerPerson = 1000) {
+    this.capPerPerson = capPerPerson;
   }
-  seedDeferrals.set(key, (seedDeferrals.get(key) ?? 0) + 1);
+
+  defer(personId: string, key: string): void {
+    const mine = this.byPerson.get(personId) ?? new Map<string, number>();
+    const count = (mine.get(key) ?? 0) + 1;
+    mine.delete(key); // re-inserted last, so the entries that have not been seen for longest are the ones evicted
+    mine.set(key, count);
+    while (mine.size > this.capPerPerson) {
+      mine.delete(mine.keys().next().value as string);
+    }
+    this.byPerson.set(personId, mine);
+  }
+
+  count(personId: string, key: string): number {
+    return this.byPerson.get(personId)?.get(key) ?? 0;
+  }
+
+  settle(personId: string, key: string): void {
+    const mine = this.byPerson.get(personId);
+    mine?.delete(key);
+    if (mine?.size === 0) {
+      this.byPerson.delete(personId);
+    }
+  }
+
+  size(personId: string): number {
+    return this.byPerson.get(personId)?.size ?? 0;
+  }
 }
+
+const seedDeferrals = new SeedDeferrals();
 
 /** The server cancelled the statement (SQLSTATE 57014), for whatever reason. A phase limit is a different error. */
 function isStatementCancel(error: unknown): boolean {
@@ -2642,6 +2691,19 @@ export const CONNECTION_STREAMS = {
 interface SeedOutcome {
   complete: boolean;
   failure?: unknown;
+  stops: SeedStop[];
+}
+
+/** The record of a cancelled statement the run took for its deadline: the server's message and what armed the bound. */
+function stopOf(error: unknown): SeedStop {
+  const origin = timeoutOriginOf(error);
+  return {
+    armedBy: origin?.limitedBy ?? "deadline",
+    boundMs: origin?.boundMs ?? 0,
+    message: error instanceof Error ? error.message : String(error),
+    phase: origin?.phase ?? "statement",
+    ranMs: origin?.ranMs ?? 0,
+  };
 }
 
 /**
@@ -2671,13 +2733,15 @@ async function seedColdConnections(
   const left = () => Math.min(seedUntil - Date.now(), options.budget?.remainingMs() ?? Number.POSITIVE_INFINITY);
   let failure: unknown;
   let complete = true;
+  const stops: SeedStop[] = [];
+  const finish = (done: boolean): SeedOutcome => ({ complete: done, stops, ...(failure === undefined ? {} : { failure }) });
   try {
     if (left() <= 0) {
-      return { complete: false };
+      return finish(false);
     }
     for (const { connector_id: connectorId, connector_instance_id: id } of await coldConnections(scope, db, left())) {
       if (left() <= 0 || (options.budget && !options.budget.take(keepUnits))) {
-        return { complete: false, ...(failure === undefined ? {} : { failure }) };
+        return finish(false);
       }
       // biome-ignore lint/performance/noAwaitInLoops: One connection is seeded before the next.
       const found = await db.all<{ stream: string }>(CONNECTION_STREAMS.sql, CONNECTION_STREAMS.params(id, scope), left());
@@ -2690,14 +2754,14 @@ async function seedColdConnections(
           )
         ).map((row) => row.stream)
       );
-      const deferred = (stream: string) => seedDeferrals.get(`${id}\u0000${stream}`) ?? 0;
+      const deferred = (stream: string) => seedDeferrals.count(personId, `${id}\u0000${stream}`);
       const missing = found
         .filter((row) => !have.has(row.stream))
         .sort((x, y) => deferred(x.stream) - deferred(y.stream) || (x.stream < y.stream ? -1 : 1));
       let everyStreamSeeded = true;
       for (const { stream } of missing) {
         if (left() <= 0) {
-          return { complete: false, ...(failure === undefined ? {} : { failure }) };
+          return finish(false);
         }
         try {
           // biome-ignore lint/performance/noAwaitInLoops: Rows of one connection are written in order.
@@ -2709,15 +2773,16 @@ async function seedColdConnections(
             [id, connectorId, stream, id, personId],
             left()
           );
-          seedDeferrals.delete(`${id}\u0000${stream}`);
+          seedDeferrals.settle(personId, `${id}\u0000${stream}`);
         } catch (error) {
           if (!isStatementCancel(error)) {
             throw error;
           }
-          deferSeeding(`${id}\u0000${stream}`);
+          seedDeferrals.defer(personId, `${id}\u0000${stream}`);
           if (endedByDeadline(error)) {
-            // The run's time is spent: stop cleanly. The stream is behind the others next time.
-            return { complete: false, ...(failure === undefined ? {} : { failure }) };
+            // The run's time is spent: stop cleanly, and say so with the server's reason. The stream is behind the others next time.
+            stops.push(stopOf(error));
+            return finish(false);
           }
           failure ??= error;
           everyStreamSeeded = false;
@@ -2729,7 +2794,7 @@ async function seedColdConnections(
         continue;
       }
       if (left() <= 0) {
-        return { complete: false, ...(failure === undefined ? {} : { failure }) };
+        return finish(false);
       }
       await db.run(
         `INSERT INTO retained_size_connection(connector_instance_id, connector_id, dirty, initialised)
@@ -2741,11 +2806,12 @@ async function seedColdConnections(
         left()
       );
     }
-    return { complete, ...(failure === undefined ? {} : { failure }) };
+    return finish(complete);
   } catch (error) {
     // A statement the run's own deadline cancelled is the run reaching its time, not a fault: what is left stays cold.
     if (endedByDeadline(error)) {
-      return { complete: false, ...(failure === undefined ? {} : { failure }) };
+      stops.push(stopOf(error));
+      return finish(false);
     }
     throw error;
   }

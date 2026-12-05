@@ -21,6 +21,7 @@ import {
   CONNECTION_STREAMS,
   listPersonalRetainedSizeStreams,
   reconcilePersonalRetainedSize,
+  SeedDeferrals,
   type WorkBudget,
   workBudget,
 } from "../server/retained-size-read-model.ts";
@@ -755,10 +756,16 @@ eachBackend("a seeding statement is given the time the run has left, and a run t
  * Makes the write of one stream's row hang, as a stuck write does, and no other stream's: a trigger that sleeps
  * until the statement is cancelled. Dropping the trigger lets the write through.
  */
-async function hangWritesOfStream(stream: string): Promise<{ release(): Promise<void> }> {
+async function hangWritesOfStream(stream: string, cancelledAtFraction?: number): Promise<{ release(): Promise<void> }> {
+  // With `cancelledAtFraction` the write cancels itself, as an administrator's pg_cancel_backend would, that fraction
+  // of the way to its statement timeout: late enough to look like the deadline, and not the deadline.
+  const cancelEarly =
+    cancelledAtFraction === undefined
+      ? ""
+      : `PERFORM pg_sleep(${cancelledAtFraction} * extract(epoch FROM current_setting('statement_timeout')::interval)); PERFORM pg_cancel_backend(pg_backend_pid());`;
   await exec(
     `CREATE FUNCTION hang_stream_write() RETURNS trigger LANGUAGE plpgsql AS $$
-     BEGIN IF NEW.stream = '${stream}' THEN PERFORM pg_sleep(60); END IF; RETURN NEW; END $$`
+     BEGIN IF NEW.stream = '${stream}' THEN ${cancelEarly} PERFORM pg_sleep(60); END IF; RETURN NEW; END $$`
   );
   await exec("CREATE TRIGGER hang_stream_write BEFORE INSERT ON retained_size_stream FOR EACH ROW EXECUTE FUNCTION hang_stream_write()");
   let released = false;
@@ -829,6 +836,53 @@ eachBackend("a stream whose write the run's time cancels is put behind the other
   } finally {
     await hung.release();
   }
+});
+
+eachBackend("a quiet stop at the deadline is reported with the server's reason, so a timeout and an administrator's cancel can be told apart", async () => {
+  if (!isPostgresStorageBackend()) {
+    return; // SQLite cannot cancel a statement.
+  }
+  const scope = ownerScope(OWNER);
+  await coldWithThreeStreams("cin_reason");
+  const stopOfRun = async (cancelledAtFraction?: number) => {
+    const hung = await hangWritesOfStream("stream_b", cancelledAtFraction);
+    try {
+      return await reconcilePersonalRetainedSize(scope, { budget: workBudget({ milliseconds: 1500, units: 10 }) });
+    } finally {
+      await hung.release();
+    }
+  };
+  // The same stuck write, twice. The first ends when the run's deadline cancels it. The second is cancelled by an
+  // administrator at 95% of the bound it had. Both are SQLSTATE 57014; the result tells them apart by the server's message.
+  const byTimeout = await stopOfRun();
+  const byCancel = await stopOfRun(0.95);
+  for (const result of [byTimeout, byCancel]) {
+    assert.ok(result.residual, "a stop leaves the connection cold, as before");
+    assert.equal(result.stops?.length, 1, "every 57014 stop is in the result, not only the failures");
+    assert.equal(result.stops?.[0]?.armedBy, "deadline");
+    assert.equal(result.stops?.[0]?.phase, "statement");
+    assert.equal(typeof result.stops?.[0]?.ranMs, "number");
+    assert.ok((result.stops?.[0]?.boundMs ?? 0) > 0);
+  }
+  assert.match(byTimeout.stops?.[0]?.message ?? "", /statement timeout/u, "the timeout says it was a timeout");
+  assert.match(byCancel.stops?.[0]?.message ?? "", /user request/u, "the administrator's cancel says it was a cancel");
+});
+
+eachBackend("deferrals are kept per person and evicted one at a time, so one person cannot reset another's order", async () => {
+  const deferrals = new SeedDeferrals(3);
+  deferrals.defer("person_a", "cin_1\u0000slow");
+  for (const key of ["k1", "k2", "k3", "k4", "k5"]) {
+    deferrals.defer("person_b", key);
+  }
+  assert.equal(deferrals.count("person_a", "cin_1\u0000slow"), 1, "B filling its own room does not touch A's");
+  assert.equal(deferrals.size("person_b"), 3, "B holds at most the cap");
+  assert.equal(deferrals.count("person_b", "k1"), 0, "B's oldest were evicted, one at a time");
+  assert.equal(deferrals.count("person_b", "k5"), 1);
+  deferrals.defer("person_a", "cin_1\u0000slow");
+  assert.equal(deferrals.count("person_a", "cin_1\u0000slow"), 2, "a repeat is counted");
+  deferrals.settle("person_a", "cin_1\u0000slow");
+  assert.equal(deferrals.count("person_a", "cin_1\u0000slow"), 0, "a seeded stream leaves");
+  assert.equal(deferrals.size("person_a"), 0, "a person with none left holds no room");
 });
 
 eachBackend("a stream whose write is cancelled by the configured limit is an error the run reports, and the other streams are still seeded", async () => {

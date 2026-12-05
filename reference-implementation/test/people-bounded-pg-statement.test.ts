@@ -152,3 +152,23 @@ test("a phase limit is never a deadline stop, whichever bound set the statement'
   assert.equal(endedByDeadline(new Error("not a timeout")), false);
   assert.equal(endedByDeadline(undefined), false);
 });
+
+test("the time a statement ran is measured on a monotonic clock, so a clock step cannot make an early cancel look like the deadline", async () => {
+  const realNow = Date.now;
+  let wall = realNow();
+  // A wall clock that jumps forward a second every time it is read, as when it is stepped by a time sync.
+  Date.now = () => {
+    wall += 1000;
+    return wall;
+  };
+  try {
+    const { pool } = fakePool({ cancelStatementAfterMs: 5 });
+    const early = await boundedPostgresStatement(pool, "SELECT 1", [], { limitedBy: "deadline", phaseTimeoutMs: 2000, statementTimeoutMs: 100 }).then(
+      () => assert.fail("the statement was cancelled"),
+      (error: unknown) => endedByDeadline(error)
+    );
+    assert.equal(early, false, "5 ms into a 100 ms bound is not the deadline, whatever the wall clock says");
+  } finally {
+    Date.now = realNow;
+  }
+});
