@@ -79,6 +79,9 @@ function deviceErrorSentence(action: DeviceAction, code: string, retryAfterSecon
     // The request itself can still be decided by id from the console's list of waiting requests.
     return `Too many wrong codes. ${wait} You can also allow or deny the request from the list of waiting requests in the DataConnect console.`;
   }
+  if (code === "subject_not_permitted") {
+    return "This install approves devices for its own person only. Nothing was approved.";
+  }
   if (code === "invalid_grant" || code === "not_found" || code === "expired_token") {
     return "This request is no longer available.";
   }
@@ -86,6 +89,32 @@ function deviceErrorSentence(action: DeviceAction, code: string, retryAfterSecon
     return "We could not check this code. Please try again.";
   }
   return `We could not ${action} this request. Please try again.`;
+}
+
+/**
+ * A device request is decided for the person in the read authority, never for a name in the form. A form that
+ * names that same person is the same thing and goes ahead; a form that names anyone else is refused, so nobody is
+ * told "approved for X" while the grant goes elsewhere. Returns true when it refused (and has replied).
+ */
+function refusesOtherSubject(
+  req: RouteRequest,
+  res: RouteResponse,
+  ctx: MountAsDeviceUiContext,
+  personSubjectId: string,
+  action: DeviceAction
+): boolean {
+  const named: unknown = req.body?.subject_id;
+  if (named === undefined || named === null || named === "" || named === personSubjectId) return false;
+  replyDeviceError(
+    req,
+    res,
+    ctx,
+    403,
+    "subject_not_permitted",
+    "A device request is decided for the person signed in, not for another account.",
+    action
+  );
+  return true;
 }
 
 function replyDeviceError(
@@ -377,6 +406,7 @@ ${ui.renderKeyValueList(detailRows)}
     // The person comes from the read authority (the session's person, or with sign-in off the install's only
     // person), never from the form. Their code-guess budget is theirs alone (`budgetKey`).
     const subjectId = ownDataOwner(req);
+    if (refusesOtherSubject(req, res, ctx, subjectId, "approve")) return;
     const authorizationFence = ctx.ownerAuthEnabled ? await ctx.readOwnerAuthorizationFence(req) : null;
     if (ctx.ownerAuthEnabled && !authorizationFence) {
       replyDeviceError(
@@ -446,6 +476,7 @@ ${ui.renderKeyValueList(detailRows)}
     // The person comes from the read authority (the session's person, or with sign-in off the install's only
     // person), never from the form. Their code-guess budget is theirs alone (`budgetKey`).
     const subjectId = ownDataOwner(req);
+    if (refusesOtherSubject(req, res, ctx, subjectId, "deny")) return;
     const outcome = await executeAsDeviceDecision(
       {
         action: "deny",
