@@ -230,6 +230,10 @@ const testTimingRunId = randomBytes(8).toString("hex");
 // is part of that test's behavior, so only the top-level CI runner reports
 // runner-boundary timings.
 const reportRunnerTimings = process.env.PDPP_TEST_FILE === undefined;
+const reportChildRusage = process.env.PDPP_TEST_TIMING === "1";
+if (reportRunnerTimings && reportChildRusage) {
+  effectiveArgs.push("--import", fileURLToPath(new URL("./test-accounting/child-rusage.mjs", import.meta.url)));
+}
 // A separate, wider nonce names the run's TEMPLATE. It is not the same value
 // as `runnerId` above because the two have different jobs: `runnerId` is
 // embedded in per-file database names, whose authorization grammar

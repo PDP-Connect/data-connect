@@ -38,7 +38,7 @@ import {
 } from "../../../lib/ref-client.ts";
 import { loadGrantConnectorManifests } from "../../load-grant-connector-manifests.ts";
 import { ConnectorDetailsNotice } from "../../connector-details-notice.tsx";
-import { newestKnownRead, readChildGrants } from "../last-read.ts";
+import { lastReadSnapshot, readChildGrants } from "../last-read.ts";
 import { technicalClientCaption } from "../../client-caption.ts";
 import { activePackageAccesses, appSourceNamer, UNKNOWN_APP_NAME } from "../../app-access.ts";
 import { loadSourceNames } from "../../load-source-names.ts";
@@ -112,7 +112,9 @@ export default async function GrantPackageDetailPage({
   const activeChildren = activePackageAccesses(pkg.children);
   const sources = [...new Set(activeChildren.flatMap((child) => appSourceName(child.source, sourceNames) ?? []))];
   // A newest time found among only some of the grants is not the newest read, so it is not shown.
-  const lastRead = childGrantRead.complete ? newestKnownRead(childGrants, childIds) : null;
+  const snapshot = lastReadSnapshot(childGrants, childIds);
+  const now = snapshot.now;
+  const lastRead = childGrantRead.complete ? snapshot.lastRead : null;
 
   // Reference-experimental cumulative per-client view across the lineage this
   // package belongs to (linked by parent_package_id). Best-effort: a failure
@@ -138,7 +140,7 @@ export default async function GrantPackageDetailPage({
   const relative = (value: string | null) => {
     if (!value) return "Not available";
     const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? "Not available" : formatRelative(date, Date.now());
+    return Number.isNaN(date.getTime()) ? "Not available" : formatRelative(date, now);
   };
 
   return (
