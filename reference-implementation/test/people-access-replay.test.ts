@@ -35,6 +35,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createServer } from "node:http";
 import { after, before, test } from "node:test";
 
 import { createConnectorInstallService, createFileConnectorInstallStore } from "../server/connector-install/index.ts";
@@ -45,6 +46,7 @@ import {
 	consoleReach,
 	driveConsoleSeam,
 	judgeSeam,
+	readAsSeam,
 	type Reach,
 	type SeamObservation,
 } from "./helpers/people/console-reach.ts";
@@ -286,6 +288,10 @@ test("the replay reads contract headers for a person's names, never cookies or c
 	for (const name of ["set-cookie", "cookie", "authorization", "x-pdpp-csrf", "request-id"])
 		assert.ok(!inHeader(name).includes(marker), `${name}: never read`);
 	assert.equal(answerText({ headers: new Headers(), text: "body" }), "body", "no contract header: the body alone");
+	assert.ok(
+		answerText({ headers: new Headers({ Location: `/moved?note=${encodeURIComponent("private to a")}` }), text: "" }).includes("private to a"),
+		"a name percent-encoded in a redirect is found",
+	);
 	const redirect = new Headers({ Location: `/owner/people/${marker}` });
 	assert.equal(
 		judge("person", "AS GET /example", {
@@ -336,10 +342,57 @@ test("the judge never calls an answer green when A's own control saw none of A's
 	assert.equal(judge("person", key, observation({ bodyDiffers: true, ownSaw: [] })).kind, "undriven");
 	// With a control that saw A's data, the same answers are green.
 	assert.equal(judge("person", key, observation({ bodyEmpty: true })).kind, "green");
-	// A count route proves its scope from the amounts, so a differing answer is green and an equal one leaks.
-	const count = "AS GET /_ref/dataset/summary";
-	assert.equal(judge("person", count, observation({ bodyDiffers: true, ownSaw: [] })).kind, "green");
-	assert.equal(judge("person", count, observation({ bodyDiffers: false, ownSaw: [] })).kind, "leak");
+});
+
+test("a count route is green only when each person's decoded count is the one the seed gives them", () => {
+	for (const [key, oracle] of COUNT_ORACLE) {
+		assert.notEqual(oracle.A, oracle.B, `${key}: the seed gives the two people different amounts`);
+		const seen = (over: Partial<Observation>): Observation =>
+			observation({ bodyDiffers: true, countA: oracle.A, countB: oracle.B, ownSaw: [], ...over });
+		assert.equal(judge("person", key, seen({})).kind, "green", `${key}: both counts are the seed's`);
+		// B's count is A's: B reads A's scope, whatever else differs in the text.
+		assert.equal(judge("person", key, seen({ countB: oracle.A })).kind, "leak", `${key}: B holds A's amount`);
+		// Unrelated metadata differs, the counts are equal or missing: never a pass.
+		assert.equal(judge("person", key, seen({ countA: oracle.B, countB: oracle.B })).kind, "undriven", `${key}: A's control is not A's amount`);
+		assert.equal(judge("person", key, without(without(seen({}), "countA"), "countB")).kind, "undriven", `${key}: no count at all`);
+		assert.equal(judge("person", key, without(seen({}), "countB")).kind, "undriven", `${key}: B's count is missing`);
+		assert.equal(judge("person", key, seen({ countB: oracle.B + 100 })).kind, "undriven", `${key}: B's count is nobody's`);
+		assert.equal(judge("person", key, seen({ bodyDiffers: false })).kind, "green", `${key}: the text is not the proof, the counts are`);
+		// A's names in the control do not stand in for the count.
+		assert.equal(judge("person", key, without(seen({ ownSaw: ["a"] }), "countA")).kind, "undriven", `${key}: the names are not the count`);
+		// A refusal needs A's own count to have matched the seed.
+		assert.equal(judge("person", key, observation({ countA: oracle.A, ownSaw: [], status: 404 })).kind, "refused", `${key}: refused with A's count seen`);
+		assert.equal(judge("person", key, observation({ ownSaw: ["a"], status: 404 })).kind, "undriven", `${key}: refused, A's count never seen`);
+		assert.equal(judge("person", key, observation({ countA: oracle.B, ownSaw: [], status: 404 })).kind, "undriven", `${key}: refused, A's count is not A's`);
+	}
+});
+
+test("a count is decoded from the body the route sends, and from nothing else", () => {
+	const decode = (key: string, body: unknown) => (COUNT_ORACLE.get(key) as { decode(body: unknown): number | undefined }).decode(body);
+	assert.equal(decode("AS GET /_ref/dataset/summary", { record_count: 3 }), 3);
+	assert.equal(decode("AS GET /_ref/dataset/summary", { record_count: "3" }), undefined);
+	assert.equal(decode("AS GET /_ref/dataset/summary", null), undefined);
+	assert.equal(decode("AS GET /_ref/dataset/summary/streams", { streams: [{ record_count: 1 }, { record_count: 2 }] }), 3);
+	assert.equal(decode("AS GET /_ref/dataset/summary/streams", { streams: [{ record_count: 1 }, {}] }), undefined);
+	assert.equal(decode("AS GET /_ref/dataset/top", { rows: [{ record_count: 3, scope: "connection" }, { record_count: 9, scope: "stream" }] }), 3);
+	assert.equal(decode("AS GET /_ref/dataset/size", { rows: [{ record_count: 2 }] }), 2);
+	assert.equal(decode("AS GET /_ref/grant-packages/count", { count: 2 }), 2);
+	assert.equal(decode("AS GET /_ref/explore/records/buckets", { buckets: [{ count: 7 }], extent: { count: 2 } }), 2);
+	assert.equal(decode("AS GET /_ref/explore/records/buckets", { buckets: [{ count: 7 }] }), undefined);
+});
+
+test("a state that could not be read after a call is undriven unless a leak was seen on its own", () => {
+	for (const cls of ["person", "admin"] as const) {
+		const unread = observationAfterFailure({ status: 404 }, "unknown");
+		assert.equal(unread.stateUnknown, true);
+		assert.equal(judge(cls, "AS POST /example", unread).kind, "undriven", `${cls}: a refusal with A's state unread`);
+		assert.equal(judge(cls, "AS POST /example", observationAfterFailure({ status: 200 }, "unknown")).kind, "undriven", `${cls}: an answer with A's state unread`);
+		assert.equal(judge(cls, "AS POST /example", observationAfterFailure({ changedA: true, status: 404 }, "unknown")).kind, "leak", `${cls}: a change seen before the failure`);
+		assert.equal(judge(cls, "AS POST /example", observationAfterFailure({ leaked: ["a"], status: 404 }, "unknown")).kind, "leak", `${cls}: A's name in the answer`);
+	}
+	assert.equal(judge("public", "AS POST /example", observationAfterFailure({ anonStatus: 200, status: 200 }, "unknown")).kind, "undriven");
+	// The state was read and holds: a refusal stands.
+	assert.equal(observationAfterFailure({ status: 404 }, false).stateUnknown, undefined);
 });
 
 test("a replay with anything undriven or known to leak is not reported complete", () => {
@@ -427,10 +480,12 @@ test("a GET is refused or green only when A's own answer on this route held A's 
 		judge("person", key, observation({ errorCode: "not_found", ownSaw: [], status: 410 })).kind,
 		"undriven",
 	);
-	// The only exception is a route with a declared count oracle: the two people hold different amounts.
-	const counted = [...COUNT_ORACLE][0] as string;
-	assert.equal(judge("person", counted, observation({ ownSaw: [], status: 403 })).kind, "refused");
-	assert.equal(judge("admin", counted, observation({ ownSaw: [], status: 403 })).kind, "refused");
+	// The only exception is a route with a declared count oracle, and its witness is A's decoded count, not a marker.
+	const counted = [...COUNT_ORACLE.keys()][0] as string;
+	const countedA = (COUNT_ORACLE.get(counted) as { A: number }).A;
+	assert.equal(judge("person", counted, observation({ ownSaw: [], status: 403 })).kind, "undriven");
+	assert.equal(judge("person", counted, observation({ ownSaw: [], status: 403, countA: countedA })).kind, "refused");
+	assert.equal(judge("admin", counted, observation({ ownSaw: [], status: 403, countA: countedA })).kind, "refused");
 	// A write has no own control to read; its proof is A's state and the unknown-id comparison.
 	assert.equal(judge("person", "AS POST /example", observation({ ownSaw: [], status: 404 })).kind, "refused");
 	assert.equal(judge("admin", "AS POST /example", observation({ ownSaw: [], status: 403 })).kind, "refused");
@@ -497,6 +552,41 @@ test("a read through a bearer is classified by what it shows, and an outage is n
 	for (const status of [401, 403, 404]) assert.equal(classifySeamRead(status, "", "private to a"), "kept_out", `${status}`);
 	for (const status of [400, 409, 429, 500, 502, 503, "error" as const])
 		assert.equal(classifySeamRead(status, "", "private to a"), "unavailable", `${status}`);
+});
+
+test("the sign-in proof reads the first answer, redirect included, and never follows it", async () => {
+	const marker = "private to a";
+	const server = createServer((request, response) => {
+		switch (request.url) {
+			case "/marker-in-location":
+				response.writeHead(302, { Location: `/moved?note=${encodeURIComponent(marker)}` }).end();
+				return;
+			case "/marker-in-redirect-body":
+				response.writeHead(302, { Location: "/moved" }).end(marker);
+				return;
+			case "/redirect-with-nothing":
+				response.writeHead(302, { Location: "/moved" }).end();
+				return;
+			case "/moved":
+				// What a followed redirect would read: an ordinary answer with no marker.
+				response.writeHead(200, { "Content-Type": "application/json" }).end('{"data":[]}');
+				return;
+			default:
+				response.writeHead(404).end();
+		}
+	});
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	try {
+		const { port } = server.address() as { port: number };
+		const read = (path: string) => readAsSeam(`http://127.0.0.1:${port}${path}`, "bearer", marker);
+		assert.equal(await read("/marker-in-location"), "marker_in_error", "a marker only in Location is a marker out");
+		assert.equal(await read("/marker-in-redirect-body"), "marker_in_error", "a marker only in the redirect's body is a marker out");
+		assert.equal(await read("/redirect-with-nothing"), "unavailable", "a redirect with no marker is no answer, not a refusal");
+		assert.equal(await read("/moved"), "kept_out", "a plain answer with none of the marker kept the reader out");
+		assert.equal(judgeSeam({ aReadsA: "read", bHoldsAsBearer: false, bReadsA: await read("/marker-in-location"), bReadsB: "read" }).kind, "leak");
+	} finally {
+		await new Promise<void>((resolve) => server.close(() => resolve()));
+	}
 });
 
 test("the sign-in proof: A's bearer must read A's records before B's failing to is a result", () => {

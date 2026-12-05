@@ -33,6 +33,7 @@ import ts from "typescript";
 import type { Entry } from "./access-manifest.ts";
 import { consoleKeys } from "./inventory.ts";
 import { startConsoleHarness } from "./console-harness.ts";
+import { answerText } from "./generic-replay.ts";
 import type { PeopleWorld } from "./world.ts";
 
 const CONSOLE = resolve(
@@ -315,6 +316,24 @@ export function consoleEntryProblem(
 }
 
 /**
+ * One read through a bearer, classified by what its first answer shows. A redirect is not followed: the marker may
+ * be in its `Location`, its body or one of the contract headers, and a followed redirect would show only the page it
+ * pointed to. The first answer's body and the same allowlisted headers the route replay reads are searched.
+ */
+export async function readAsSeam(url: string, bearer: string, marker: string): Promise<SeamRead> {
+	try {
+		const response = await fetch(url, {
+			headers: { Authorization: `Bearer ${bearer}` },
+			redirect: "manual",
+			signal: AbortSignal.timeout(15_000),
+		});
+		return classifySeamRead(response.status, answerText({ headers: response.headers, text: await response.text() }), marker);
+	} catch {
+		return "unavailable";
+	}
+}
+
+/**
  * A's console request mints the owner bearer first; then B's console request asks for one.
  * Each bearer is used against both people's records, and every answer is classified: an error or
  * a timeout is "unavailable", never a refusal.
@@ -323,17 +342,8 @@ export async function driveConsoleSeam(world: PeopleWorld): Promise<SeamObservat
 	const harness = await startConsoleHarness(world);
 	const bearerA = await harness.asRequest("A", () => harness.ownerToken.getOwnerToken());
 	const bearerB = await harness.asRequest("B", () => harness.ownerToken.getOwnerToken());
-	const reads = async (bearer: string, connectionId: string, marker: string): Promise<SeamRead> => {
-		try {
-			const response = await fetch(
-				`${world.rsUrl}/v1/streams/messages/records?connector_id=gmail&connector_instance_id=${connectionId}`,
-				{ headers: { Authorization: `Bearer ${bearer}` }, signal: AbortSignal.timeout(15_000) },
-			);
-			return classifySeamRead(response.status, await response.text(), marker);
-		} catch {
-			return "unavailable";
-		}
-	};
+	const reads = (bearer: string, connectionId: string, marker: string): Promise<SeamRead> =>
+		readAsSeam(`${world.rsUrl}/v1/streams/messages/records?connector_id=gmail&connector_instance_id=${connectionId}`, bearer, marker);
 	return {
 		aReadsA: await reads(bearerA, world.people.A.connectionId, "private to a"),
 		bHoldsAsBearer: bearerA === bearerB,

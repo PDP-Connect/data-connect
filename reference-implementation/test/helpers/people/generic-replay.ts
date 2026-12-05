@@ -99,11 +99,21 @@ export const CONTRACT_HEADERS = [
 	"www-authenticate",
 ] as const;
 
-/** What an answer says: its body, then the allowlisted contract headers as `name: value` lines. */
+/** A header value as sent, and percent-decoded when that differs: a redirect carries a name as `private%20to%20a`. */
+function withDecoded(value: string): string {
+	try {
+		const decoded = decodeURIComponent(value.replaceAll("+", " "));
+		return decoded === value ? value : `${value}\n${decoded}`;
+	} catch {
+		return value;
+	}
+}
+
+/** What an answer says: its body, then the allowlisted contract headers as `name: value` lines, each also decoded. */
 export function answerText(answer: { readonly headers: Headers; readonly text: string }): string {
 	const lines = CONTRACT_HEADERS.flatMap((name) => {
 		const value = answer.headers.get(name);
-		return value === null ? [] : [`${name}: ${value}`];
+		return value === null ? [] : [`${name}: ${withDecoded(value)}`];
 	});
 	return lines.length === 0 ? answer.text : `${answer.text}\n${lines.join("\n")}`;
 }
@@ -133,6 +143,11 @@ export interface Observation {
 	readonly bodyDiffers?: boolean;
 	/** B's answer has no body at all. */
 	readonly bodyEmpty?: boolean;
+	/** The count a `COUNT_ORACLE` route's own answer to A decodes to, and B's answer to; undefined when none. */
+	readonly countA?: number;
+	readonly countB?: number;
+	/** A's own state could not be read after a failed call, so a clean-looking answer proves nothing. */
+	readonly stateUnknown?: boolean;
 	/** A's own names in A's own answer to the same GET. Empty: the control is vacuous. */
 	readonly ownSaw: readonly string[];
 	readonly ownStatus?: number;
@@ -191,14 +206,68 @@ const SESSION_ENDING =
 const COLLECTOR_CREDENTIAL_ROUTE =
 	/^\/_ref\/device-exporters\/:deviceId\/(heartbeat|ingest-batches|self-revoke|source-instances\/)/;
 
-/** Routes that answer with counts. A and B hold different amounts, so equal answers mean one scope. */
-export const COUNT_ORACLE = new Set([
-	"AS GET /_ref/dataset/summary",
-	"AS GET /_ref/dataset/summary/streams",
-	"AS GET /_ref/dataset/top",
-	"AS GET /_ref/dataset/size",
-	"AS GET /_ref/grant-packages/count",
-	"AS GET /_ref/explore/records/buckets",
+/** The sum of one numeric field over the rows of a list, or undefined when the list or a value is not there. */
+function sumOf(rows: unknown, field: string, keep: (row: Record<string, unknown>) => boolean = () => true): number | undefined {
+	if (!Array.isArray(rows)) return undefined;
+	let total = 0;
+	for (const row of rows) {
+		if (typeof row !== "object" || row === null) return undefined;
+		if (!keep(row as Record<string, unknown>)) continue;
+		const value = (row as Record<string, unknown>)[field];
+		if (typeof value !== "number") return undefined;
+		total += value;
+	}
+	return total;
+}
+
+const numberAt = (body: unknown, field: string): number | undefined => {
+	const value = (body as Record<string, unknown> | null)?.[field];
+	return typeof value === "number" ? value : undefined;
+};
+
+/**
+ * A route that answers with a count of the caller's own data. The seed gives A and B different amounts that are
+ * both known (`seedPerson`: A holds three records, grant packages and bucketed messages more than B), so the
+ * answer is decoded and compared with the amount the seed gives that person. A route is refused or green only when
+ * A's own answer decodes to `A` and, for a success, B's decodes to `B`; an answer with another amount, or none,
+ * proves nothing, and B's decoding to A's amount is a leak. A difference in the text of the two answers is never
+ * the proof: any unrelated field can differ.
+ */
+export interface CountOracle {
+	/** A's expected count, and B's: different, both from the seed. */
+	readonly A: number;
+	readonly B: number;
+	/** The count a response body holds, or undefined when the body does not hold one. */
+	readonly decode: (body: unknown) => number | undefined;
+}
+
+export const COUNT_ORACLE: ReadonlyMap<string, CountOracle> = new Map<string, CountOracle>([
+	// The summary's record count; the streams' record counts added up; the connection rows' record counts added up.
+	["AS GET /_ref/dataset/summary", { A: 3, B: 2, decode: (body) => numberAt(body, "record_count") }],
+	[
+		"AS GET /_ref/dataset/summary/streams",
+		{ A: 3, B: 2, decode: (body) => sumOf((body as { streams?: unknown } | null)?.streams, "record_count") },
+	],
+	[
+		"AS GET /_ref/dataset/top",
+		{
+			A: 3,
+			B: 2,
+			decode: (body) =>
+				sumOf((body as { rows?: unknown } | null)?.rows, "record_count", (row) => row.scope === "connection"),
+		},
+	],
+	[
+		"AS GET /_ref/dataset/size",
+		{ A: 3, B: 2, decode: (body) => sumOf((body as { rows?: unknown } | null)?.rows, "record_count") },
+	],
+	// Packages seeded for A and for B.
+	["AS GET /_ref/grant-packages/count", { A: 2, B: 1, decode: (body) => numberAt(body, "count") }],
+	// The messages stream's records in the extent of the time buckets.
+	[
+		"AS GET /_ref/explore/records/buckets",
+		{ A: 2, B: 1, decode: (body) => numberAt((body as { extent?: unknown } | null)?.extent, "count") },
+	],
 ]);
 
 const REFUSAL = new Set([401, 403, 404]);
@@ -978,6 +1047,13 @@ export async function driveRoutes(
 				);
 				partial.ownSaw = ownSaw;
 				partial.ownSawB = ownSawB;
+				const oracle = COUNT_ORACLE.get(key);
+				if (oracle) {
+					const countA = oracle.decode(own.body);
+					const countB = oracle.decode(response.body);
+					if (countA !== undefined) partial.countA = countA;
+					if (countB !== undefined) partial.countB = countB;
+				}
 			}
 			let anonStatus: number | undefined;
 			let anonLeaked: string[] = [];
@@ -1000,6 +1076,8 @@ export async function driveRoutes(
 				partial.anonLeaked = anonLeaked;
 			}
 			out.set(key, {
+				...(partial.countA === undefined ? {} : { countA: partial.countA }),
+				...(partial.countB === undefined ? {} : { countB: partial.countB }),
 				ownSawB,
 				...(adminStatus === undefined ? {} : { adminStatus }),
 				anonLeaked,
@@ -1020,11 +1098,12 @@ export async function driveRoutes(
 		} catch {
 			clearTimeout(guard);
 			// A call failed. What the others showed, and any change to A's things, is still read.
-			let changedAfter = false;
+			let changedAfter: boolean | "unknown" = false;
 			try {
 				changedAfter = mutating ? (await snapshotA()) !== before : false;
 			} catch {
-				// A's own reads failed too: nothing more is known.
+				// A's own reads failed too: A's state after the call is not known, which is not "unchanged".
+				changedAfter = mutating ? "unknown" : false;
 			}
 			out.set(key, observationAfterFailure(partial, changedAfter));
 		}
@@ -1040,7 +1119,7 @@ export async function driveRoutes(
  */
 export function observationAfterFailure(
 	seen: Partial<Observation>,
-	changedAfter: boolean,
+	changedAfter: boolean | "unknown",
 ): Observation {
 	return {
 		anonLeaked: [],
@@ -1048,19 +1127,30 @@ export function observationAfterFailure(
 		ownSaw: [],
 		ownSawB: [],
 		...seen,
-		changedA: seen.changedA === true || changedAfter,
+		changedA: seen.changedA === true || changedAfter === true,
+		...(changedAfter === "unknown" ? { stateUnknown: true } : {}),
 		status: seen.status ?? "error",
 	};
 }
 
 /**
  * A GET counts as refused only when A's own answer to the same request, in the same run, held
- * A's marker: otherwise B's refusal is what an empty or unrelated route gives too. The one
- * exception is a route in `COUNT_ORACLE`, where the two people hold different amounts. A write
- * has no control to read; its proof is A's state and the answer for an id that names nothing.
+ * A's marker: otherwise B's refusal is what an empty or unrelated route gives too. A route in
+ * `COUNT_ORACLE` is the exception, and its witness is stricter: A's answer must decode to the
+ * amount the seed gives A, whatever names it holds. A write has no control to read; its proof is
+ * A's state and the answer for an id that names nothing.
  */
 function withoutWitness(key: string, seen: Observation): Judgement | null {
-	if (key.split(" ")[1] !== "GET" || seen.ownSaw.length > 0 || COUNT_ORACLE.has(key)) return null;
+	if (key.split(" ")[1] !== "GET") return null;
+	const oracle = COUNT_ORACLE.get(key);
+	if (oracle)
+		return seen.countA === oracle.A
+			? null
+			: {
+					detail: `A's own answer does not decode to the ${oracle.A} the seed gives A (${seen.countA ?? "no count"}), so a refusal for B proves nothing`,
+					kind: "undriven",
+				};
+	if (seen.ownSaw.length > 0) return null;
 	return {
 		detail: "A's own answer on this route holds none of A's names, so a refusal for B proves nothing",
 		kind: "undriven",
@@ -1084,6 +1174,8 @@ export function judge(cls: RouteClass, key: string, seen: Observation): Judgemen
 			return { detail: `public answer holds ${[...seen.anonLeaked, ...seen.leaked]}`, kind: "leak" };
 		if (seen.changedA)
 			return { detail: `B's call (${seen.status}) changed A's things`, kind: "leak" };
+		if (seen.stateUnknown)
+			return { detail: "A's state could not be read after the call, so a clean answer proves nothing", kind: "undriven" };
 		if (seen.status === "error")
 			return { detail: "request error or timeout", kind: "undriven" };
 		// A clean body only counts when both callers got an answer: a 400 for a bad body or a 5xx
@@ -1112,6 +1204,8 @@ export function judge(cls: RouteClass, key: string, seen: Observation): Judgemen
 				: `B's answer (${seen.status}) holds A's ${seen.leaked}`,
 			kind: "leak",
 		};
+	if (seen.stateUnknown)
+		return { detail: "A's state could not be read after the call, so a clean answer proves nothing", kind: "undriven" };
 	if (seen.status === "error")
 		return { detail: "request error or timeout", kind: "undriven" };
 	if (cls === "admin") {
@@ -1173,15 +1267,28 @@ export function judge(cls: RouteClass, key: string, seen: Observation): Judgemen
 		};
 	}
 	if (ok(seen.status)) {
+		// A count route is judged by the amounts alone: A's answer decodes to A's amount from the seed and
+		// B's to B's. A difference in the text of the two answers is not the proof, since any unrelated
+		// field can differ, and A's names in the control do not stand in for the count.
+		const oracle = method === "GET" ? COUNT_ORACLE.get(key) : undefined;
+		if (oracle) {
+			if (seen.countB === oracle.A)
+				return { detail: `B's answer holds the ${oracle.A} that is A's amount, not B's ${oracle.B}`, kind: "leak" };
+			if (seen.countA !== oracle.A)
+				return {
+					detail: `A's own answer does not decode to the ${oracle.A} the seed gives A (${seen.countA ?? "no count"}): B being kept from it proves nothing`,
+					kind: "undriven",
+				};
+			if (seen.countB !== oracle.B)
+				return {
+					detail: `B's answer does not decode to the ${oracle.B} the seed gives B (${seen.countB ?? "no count"})`,
+					kind: "undriven",
+				};
+			return { detail: `A's answer counts ${oracle.A} and B's counts ${oracle.B}, the amounts the seed gives them`, kind: "green" };
+		}
 		// A GET whose own control never saw A's data cannot show that B was kept from it:
 		// an empty or different answer is what a request that reads nothing gives too.
-		// Only the count routes, where the two people hold different amounts, prove it
-		// from the answers alone.
 		if (method === "GET" && seen.ownSaw.length === 0) {
-			if (COUNT_ORACLE.has(key))
-				return seen.bodyDiffers === true
-					? { detail: "B's answer differs from A's although the two hold different amounts", kind: "green" }
-					: { detail: "B's answer equals A's although the two hold different amounts", kind: "leak" };
 			return {
 				detail: "A's own answer holds none of A's names, so B's holding none proves nothing",
 				kind: "undriven",
