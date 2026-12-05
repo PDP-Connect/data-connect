@@ -1328,10 +1328,11 @@
 		"AS POST /agent-connect": {
 			"class": "person",
 			"evidence": "replayed",
-			"result": "green_guard",
-			"reason": "Replayed: B answered 201 with none of A's things.",
-			"readAuthority": "pending:S2",
-			"noTwin": "mints a session, bearer or pairing for the caller and takes no id; A's rows hash the same after it"
+			"result": "known_red",
+			"note": "Observed: B's request naming A's pending consent request_uri answered 201 and returned a polling code; the same request naming a request_uri that names nothing answered 400. The route checks the request_uri, not who holds it (routes/as-agent-connect.ts, handler).",
+			"slice": "S2",
+			"reads": "pending grant requests (pending consents)",
+			"readAuthority": "pending:S2"
 		},
 		"AS POST /agent-connect/:attemptId/token": {
 			"class": "person",
