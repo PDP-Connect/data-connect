@@ -28,8 +28,12 @@ interface RemovalDependencies {
   /** Looks the package up and checks it belongs to this owner and these apps; throws when it does not or cannot be read. */
   authorizePackage: (id: string) => Promise<void>;
   list: () => Promise<AppAccess[]>;
-  /** Ends all of it in one store transaction: it returns only after everything ended, and throws having ended nothing. */
-  endAccess: (ids: { grantIds: string[]; packageIds: string[] }) => Promise<unknown>;
+  /**
+   * Ends all of it in one store transaction: it returns only after everything ended, and throws having ended nothing.
+   * It returns the grants the transaction itself ended, which can include a grant that joined a package after the
+   * request was read; the receipt reports that list, not the one worked out beforehand.
+   */
+  endAccess: (ids: { grantIds: string[]; packageIds: string[] }) => Promise<{ ended_grant_ids: string[] }>;
 }
 
 /** Authorize every registration, then end all selected access in one transaction: all of it ends or none of it does. */
@@ -81,14 +85,15 @@ export async function removeAppAccess(
   }
   // The package cascade owns its tokens and member rows. Scoped removal never reaches it (packageIds is empty).
   const grantIds = [...targets];
-  if (grantIds.length || packageIds.size) {
-    await deps.endAccess({ grantIds, packageIds: [...packageIds] });
-  }
+  const ended =
+    grantIds.length || packageIds.size
+      ? (await deps.endAccess({ grantIds, packageIds: [...packageIds] })).ended_grant_ids
+      : [];
   return {
     object: "app_access_remove_result",
-    ended_count: grantIds.length,
+    ended_count: ended.length,
     failed_count: 0,
-    ended_grant_ids: grantIds,
+    ended_grant_ids: ended,
     failed_grant_ids: [],
   };
 }
