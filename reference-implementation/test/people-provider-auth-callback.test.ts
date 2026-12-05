@@ -95,6 +95,8 @@ after(async () => {
 async function json(path: string, init: RequestInit = {}) {
   const response = await fetch(new URL(path, world.asUrl), init);
   const text = await response.text();
+  // The answer is JSON or text depending on the route; the callers read fields by name.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let body: any = text;
   try {
     body = text ? JSON.parse(text) : null;
