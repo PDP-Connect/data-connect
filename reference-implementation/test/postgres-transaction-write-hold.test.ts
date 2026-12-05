@@ -84,13 +84,27 @@ async function cancelled(signal: AbortSignal | undefined): Promise<void> {
   await new Promise((resolve) => setImmediate(resolve)); // every promise reaction the cancel set off has run
 }
 
-test("a write cancelled for outliving its limit ends the connection at once and fails the transaction as stalled, without a COMMIT, once its work has stopped", async () => {
+/** The next writer on a source, once the gate is free: it is refused as stalled until the cancelled work has settled. */
+async function nextWriterWhenFree<T>(instance: string, operation: () => Promise<T>): Promise<T> {
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    try {
+      // biome-ignore lint/performance/noAwaitInLoops: each attempt follows the refusal of the one before.
+      return await withConnectorInstanceWrite(instance, operation);
+    } catch (error) {
+      if (!(error instanceof ConnectorInstanceStalledError)) throw error;
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  }
+  throw new Error("the gate was never freed");
+}
+
+test("a write cancelled for outliving its limit ends the connection at once and answers its caller as stalled, without a COMMIT, while its work is still going", async () => {
   let finish = () => {};
   const stuck = new Promise<void>((resolve) => {
     finish = resolve;
   });
   let signal: AbortSignal | undefined;
-  let settled = false;
+  let workEnded = false;
   let started = () => {};
   const running = new Promise<void>((resolve) => {
     started = resolve;
@@ -99,34 +113,32 @@ test("a write cancelled for outliving its limit ends the connection at once and 
     signal = currentConnectorInstanceWriteSignal();
     started();
     // The work waits on something that is not a query.
-    return withPostgresTransaction(() => stuck);
+    return withPostgresTransaction(() => stuck).finally(() => {
+      workEnded = true;
+    });
   }).then(
     () => null,
     (error: unknown) => error
   );
-  void write.then(() => {
-    settled = true;
-  });
   await running;
   await cancelled(signal);
   assert.equal(client.released.length, 1, "the connection is given up exactly once, at the cancel");
   assert.ok(client.released[0] instanceof Error, "it is destroyed, not returned to the pool for reuse");
-  assert.equal(settled, false, "the write has not ended while its work is still running");
+  assert.equal(workEnded, false, "the work is still going");
+  assert.ok((await write) instanceof ConnectorInstanceStalledError, "the caller has its answer already");
   finish();
-  const outcome = await write;
-  assert.ok(outcome instanceof ConnectorInstanceStalledError);
   assert.equal(client.statements.includes("COMMIT"), false, "a cancelled transaction never commits");
   assert.equal(
     client.statements.includes("ROLLBACK"),
     false,
     "the ended connection rolls it back; no statement is sent on it"
   );
-  assert.equal(client.released.length, 1, "and not again when the work ends");
-  // The gate is free again: the cancelled writer unwound.
-  assert.equal(await withConnectorInstanceWrite("cin_pg_cancelled", async () => "free"), "free");
+  // The gate is free again once the work has settled.
+  assert.equal(await nextWriterWhenFree("cin_pg_cancelled", async () => "free"), "free");
+  assert.equal(client.released.length, 1, "the connection is not given up again when the work ends");
 });
 
-test("the next writer does not start before a cancelled writer's work, which was waiting on a timer, has settled", async () => {
+test("the caller is answered at the limit, and the next writer does not start before the cancelled writer's work, which was waiting on a timer, has settled", async () => {
   const events: string[] = [];
   let finish = () => {};
   const timer = new Promise<void>((resolve) => {
@@ -150,6 +162,7 @@ test("the next writer does not start before a cancelled writer's work, which was
   );
   await running;
   await cancelled(signal);
+  assert.ok((await first) instanceof ConnectorInstanceStalledError, "answered while its work is pending");
   // A writer that asks while the cancelled one is still running is refused, and runs nothing.
   const second = await withConnectorInstanceWrite("cin_pg_order", async () => void events.push("second ran")).then(
     () => null,
@@ -158,8 +171,7 @@ test("the next writer does not start before a cancelled writer's work, which was
   assert.ok(second instanceof ConnectorInstanceStalledError);
   assert.equal(events.length, 0, "nothing ran while the cancelled writer's work was still going");
   finish();
-  assert.ok((await first) instanceof ConnectorInstanceStalledError);
-  await withConnectorInstanceWrite("cin_pg_order", async () => void events.push("next writer"));
+  await nextWriterWhenFree("cin_pg_order", async () => void events.push("next writer"));
   assert.deepEqual(events, ["first side effect", "next writer"]);
 });
 

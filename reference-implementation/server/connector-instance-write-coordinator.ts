@@ -116,8 +116,12 @@ interface Hold {
   readonly controller: AbortController;
   readonly phase: string;
   readonly startedAt: number;
-  admitted: boolean;
   stalled: boolean;
+  /** Answers the caller with the stalled result at the limit, while the gate stays with the writer's own work. */
+  readonly answer: Promise<never>;
+  readonly rejectAnswer: (error: Error) => void;
+  /** Set by the writer: gives back what a stuck writer must not keep from other sources (its admission slot). */
+  onStall: (() => void) | null;
   readonly timer: ReturnType<typeof setTimeout>;
 }
 
@@ -146,8 +150,6 @@ const monotonicMs = () => performance.now();
 
 let activeWriters = 0;
 let activeBackgroundWriters = 0;
-/** Admitted writers that have outlived the hold limit; when they are all of the active writers, waiting is not going to end. */
-let stalledAdmittedWriters = 0;
 /** When a record save on each source last held or released the gate. Only sources with a save inside the quiet window are kept. */
 const lastSaveAt = new Map<string, number>();
 const admissionWaiters: Waiter[] = [];
@@ -380,9 +382,6 @@ async function acquireAdmission(background: boolean, requestedAt: number): Promi
     activeWriters += 1;
     return;
   }
-  if (stalledAdmittedWriters >= activeWriters && activeWriters > 0) {
-    throw new ConnectorInstanceStalledError();
-  }
   if (queueIsFull(admissionWaiters, background)) {
     throw new ConnectorInstanceAdmissionError("queue_full");
   }
@@ -391,10 +390,7 @@ async function acquireAdmission(background: boolean, requestedAt: number): Promi
     admissionWaiters,
     background,
     waitBudgetMs(background, activeBackgroundWriters > 0, requestedAt),
-    () =>
-      stalledAdmittedWriters >= activeWriters && activeWriters > 0
-        ? new ConnectorInstanceStalledError()
-        : new ConnectorInstanceAdmissionError("gate_held"),
+    () => new ConnectorInstanceAdmissionError("gate_held"),
     requestedAt
   );
 }
@@ -468,11 +464,19 @@ function releaseKey(connectorInstanceId: string, gate: KeyedGate): void {
  */
 function beginHold(connectorInstanceId: string, gate: KeyedGate, background: boolean, phase: string): Hold {
   const controller = new AbortController();
+  let rejectAnswer: (error: Error) => void = () => undefined;
+  const answer = new Promise<never>((_resolve, reject) => {
+    rejectAnswer = reject;
+  });
+  // Never an unhandled rejection when the writer settles before the limit.
+  answer.catch(() => undefined);
   const hold: Hold = {
-    admitted: false,
+    answer,
     background,
     controller,
+    onStall: null,
     phase,
+    rejectAnswer,
     startedAt: monotonicMs(),
     stalled: false,
     timer: setTimeout(() => markStalled(connectorInstanceId, gate, hold), connectorInstanceWriteHoldLimitMs()),
@@ -484,9 +488,6 @@ function beginHold(connectorInstanceId: string, gate: KeyedGate, background: boo
 
 function markStalled(connectorInstanceId: string, gate: KeyedGate, hold: Hold): void {
   hold.stalled = true;
-  if (hold.admitted) {
-    stalledAdmittedWriters += 1;
-  }
   console.error(
     `[connector-instance-write] stalled hold ${JSON.stringify({
       connector_instance_id: connectorInstanceId,
@@ -495,17 +496,15 @@ function markStalled(connectorInstanceId: string, gate: KeyedGate, hold: Hold): 
     })}`
   );
   rejectAllWaiters(gate.waiters, () => new ConnectorInstanceStalledError());
-  if (hold.admitted && stalledAdmittedWriters >= activeWriters) {
-    rejectAllWaiters(admissionWaiters, () => new ConnectorInstanceStalledError());
-  }
+  // A stuck writer keeps its source's gate, never a slot other sources need.
+  hold.onStall?.();
   hold.controller.abort(new ConnectorInstanceStalledError());
+  // At the limit the caller cannot know whether a commit already in flight was accepted.
+  hold.rejectAnswer(new ConnectorInstanceStalledError({ outcome: "unknown" }));
 }
 
 function endHold(hold: Hold): void {
   clearTimeout(hold.timer);
-  if (hold.stalled && hold.admitted) {
-    stalledAdmittedWriters = Math.max(0, stalledAdmittedWriters - 1);
-  }
 }
 
 /**
@@ -539,13 +538,22 @@ function createOwnership(connectorInstanceId: string): ConnectorInstanceWriteOwn
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-/** Record that a save holds or has released the gate on this source, and forget sources whose last save is past the quiet window. */
+/** When `lastSaveAt` was last swept. */
+let lastSaveSweptAt = Number.NEGATIVE_INFINITY;
+
+/**
+ * Record that a save holds or has released the gate on this source. Sources whose last save is past the quiet
+ * window are forgotten, in one sweep per quiet window, not on every save: the cost does not grow with saving.
+ */
 function noteSave(connectorInstanceId: string): void {
   const now = monotonicMs();
   const { quietMs } = gateTimings();
-  for (const [source, at] of lastSaveAt) {
-    if (now - at >= quietMs) {
-      lastSaveAt.delete(source);
+  if (now - lastSaveSweptAt >= quietMs) {
+    lastSaveSweptAt = now;
+    for (const [source, at] of lastSaveAt) {
+      if (now - at >= quietMs) {
+        lastSaveAt.delete(source);
+      }
     }
   }
   lastSaveAt.set(connectorInstanceId, now);
@@ -634,10 +642,39 @@ export async function withConnectorInstanceWrite<T>(
   let releaseKey: (() => void) | null = null;
   let hold: Hold | null = null;
   let admitted = false;
+  let slotReleased = false;
   let nextOwnership: ConnectorInstanceWriteOwnership | null = null;
   let heldSince = 0;
+  let running: Promise<T> | null = null;
   const background = options.background === true;
   const requestedAt = monotonicMs();
+  /** Gives back the admission slot, once: at the limit for a stuck writer (so other sources get in), else at the end. */
+  const giveBackSlot = () => {
+    if (!admitted || slotReleased) {
+      return;
+    }
+    slotReleased = true;
+    if (background) {
+      activeBackgroundWriters = Math.max(0, activeBackgroundWriters - 1);
+    } else {
+      noteSave(connectorInstanceId);
+    }
+    releaseAdmission();
+  };
+  /** Everything the writer holds, given back when its work has really ended (settled), never before. */
+  const giveBackAll = () => {
+    if (nextOwnership) {
+      activeOwnerships.delete(nextOwnership.token);
+    }
+    if (hold) {
+      endHold(hold);
+    }
+    giveBackSlot();
+    if (releaseKey) {
+      logSlowHold(connectorInstanceId, options.phase ?? "unlabelled", heldSince);
+      releaseKey();
+    }
+  };
   try {
     if (writePhaseHookForTest) {
       await writePhaseHookForTest("before_key_acquire", { connectorInstanceId });
@@ -654,12 +691,12 @@ export async function withConnectorInstanceWrite<T>(
     }
     await acquireAdmission(background, requestedAt);
     admitted = true;
-    hold.admitted = true;
-    if (hold.stalled) {
-      stalledAdmittedWriters += 1;
-    }
     if (background) {
       activeBackgroundWriters += 1;
+    }
+    hold.onStall = giveBackSlot;
+    if (hold.stalled) {
+      giveBackSlot();
     }
     nextOwnership = createOwnership(connectorInstanceId);
     if (writePhaseHookForTest) {
@@ -667,7 +704,9 @@ export async function withConnectorInstanceWrite<T>(
     }
     const granted = nextOwnership;
     const { signal } = hold.controller;
-    return await writeScope.run({ connectorInstanceId, signal }, () => operation(granted));
+    running = writeScope.run({ connectorInstanceId, signal }, () => operation(granted));
+    // The caller is answered at the limit; the gate goes on only when the work itself has settled.
+    return await Promise.race([running, hold.answer]);
   } catch (error) {
     // A write that was cancelled for outliving the hold limit fails as stalled whatever the storage layer threw
     // when its connection was ended, so its caller is told the truth and does not wait on it as busy.
@@ -677,23 +716,11 @@ export async function withConnectorInstanceWrite<T>(
     }
     throw error;
   } finally {
-    if (nextOwnership) {
-      activeOwnerships.delete(nextOwnership.token);
-    }
-    if (hold) {
-      endHold(hold);
-    }
-    if (admitted) {
-      if (background) {
-        activeBackgroundWriters = Math.max(0, activeBackgroundWriters - 1);
-      } else {
-        noteSave(connectorInstanceId);
-      }
-      releaseAdmission();
-    }
-    if (releaseKey) {
-      logSlowHold(connectorInstanceId, options.phase ?? "unlabelled", heldSince);
-      releaseKey();
+    if (running && hold?.stalled) {
+      // Stuck past the limit: the caller has its answer, and the gate stays with the work until it settles.
+      running.then(giveBackAll, giveBackAll);
+    } else {
+      giveBackAll();
     }
   }
 }
@@ -715,12 +742,21 @@ export async function withConnectorInstanceControlPlaneWrite<T>(
   // biome-ignore lint/suspicious/noShadow: The local name follows the external payload vocabulary at this boundary.
   let releaseKey: (() => void) | null = null;
   let hold: Hold | null = null;
+  let running: Promise<T> | null = null;
+  const giveBackAll = () => {
+    if (hold) {
+      endHold(hold);
+    }
+    releaseKey?.();
+  };
   try {
     const acquired = await acquireKey(connectorInstanceId, false);
     releaseKey = acquired.release;
     hold = beginHold(connectorInstanceId, acquired.gate, false, "control-plane");
     const { signal } = hold.controller;
-    return await writeScope.run({ connectorInstanceId, signal }, operation);
+    running = writeScope.run({ connectorInstanceId, signal }, operation);
+    // The caller is answered at the limit; the gate goes on only when the work itself has settled.
+    return await Promise.race([running, hold.answer]);
   } catch (error) {
     if (hold?.stalled && !(error instanceof ConnectorInstanceStalledError)) {
       // The writer's own work ended some other way once it was cancelled; what it had committed is not known here.
@@ -728,10 +764,11 @@ export async function withConnectorInstanceControlPlaneWrite<T>(
     }
     throw error;
   } finally {
-    if (hold) {
-      endHold(hold);
+    if (running && hold?.stalled) {
+      running.then(giveBackAll, giveBackAll);
+    } else {
+      giveBackAll();
     }
-    releaseKey?.();
   }
 }
 

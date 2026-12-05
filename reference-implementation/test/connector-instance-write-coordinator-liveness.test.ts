@@ -220,6 +220,9 @@ test("a control-plane write has the same hold limit", async () => {
   const stuck = withConnectorInstanceControlPlaneWrite(
     instance,
     () => new Promise<void>((resolve) => void (settle = resolve))
+  ).then(
+    () => null,
+    (error: unknown) => error
   );
   await delay(45); // past the 30 ms limit
   const refusal = await withConnectorInstanceControlPlaneWrite(instance, async () => undefined).then(
@@ -228,7 +231,50 @@ test("a control-plane write has the same hold limit", async () => {
   );
   assert.ok(refusal instanceof ConnectorInstanceStalledError);
   settle?.();
-  await stuck;
+  assert.ok((await stuck) instanceof ConnectorInstanceStalledError, "the caller of a write past its limit is answered as stalled");
+});
+
+test("a stuck writer's caller is answered at the limit, its source stays closed until the work settles, and another source still gets in with every slot taken", async () => {
+  process.env.PDPP_INGEST_WRITE_HOLD_LIMIT_MS = "30";
+  process.env.PDPP_INGEST_ACTIVE_BATCH_LIMIT = "1"; // one slot: the stuck writer would take it all
+  const stuckSource = "cin_live_stuck_a";
+  let settle = () => {};
+  let workEnded = false;
+  const stuck = withConnectorInstanceWrite(
+    stuckSource,
+    () =>
+      new Promise<void>((resolve) => {
+        settle = () => {
+          workEnded = true;
+          resolve();
+        };
+      }),
+    undefined,
+    save
+  ).then(
+    () => null,
+    (error: unknown) => error
+  );
+  // The caller is answered stalled at the limit while its work is still pending.
+  assert.ok((await stuck) instanceof ConnectorInstanceStalledError);
+  assert.equal(workEnded, false);
+  // The same source stays closed: a new writer is refused and does not run.
+  let ranOnStuckSource = false;
+  const sameSource = await withConnectorInstanceWrite(stuckSource, async () => void (ranOnStuckSource = true), undefined, save).then(
+    () => null,
+    (error: unknown) => error
+  );
+  assert.ok(sameSource instanceof ConnectorInstanceStalledError);
+  assert.equal(ranOnStuckSource, false);
+  // Another source is not held back by the stuck one, though the only slot was the stuck writer's.
+  assert.equal(await withConnectorInstanceWrite("cin_live_stuck_b", async () => "other source", undefined, save), "other source");
+  // When the work ends the source opens again.
+  settle();
+  for (let attempt = 0; attempt < 50 && !ranOnStuckSource; attempt += 1) {
+    // biome-ignore lint/performance/noAwaitInLoops: each attempt follows the refusal of the one before.
+    await withConnectorInstanceWrite(stuckSource, async () => void (ranOnStuckSource = true), undefined, save).catch(() => delay(1));
+  }
+  assert.equal(ranOnStuckSource, true);
 });
 
 test("a gate held by a writer within its limit answers busy, with the reason", async () => {
