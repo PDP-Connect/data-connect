@@ -63,7 +63,7 @@ export interface AsDeviceDecisionDependencies {
     authorizationFence?: AsDeviceDecisionInput["authorizationFence"],
     approvalId?: string
   ) => Promise<unknown> | unknown;
-  /** Reserved per approving owner, before the code is looked up, for an approve that names no request. */
+  /** Reserved per approving owner, before the code is looked up, for any approve or deny that names no request by id. */
   codeGuessBudget: AsDeviceDecisionCodeGuessBudget;
   deny: (userCode: string, subjectId: string) => Promise<unknown> | unknown;
   getByApprovalId: (
@@ -153,11 +153,12 @@ export async function executeAsDeviceDecision(
     }
     userCode = row.user_code;
     approvalMatch = input.approvalId;
-  } else if (input.action === "approve" && userCode) {
-    // No approval_id: the code alone names the request, and a wrong one names none, so there is no row to
-    // count it on. Take a place in the approving owner's budget now, before the code is looked up. The store
-    // takes it atomically (one conditional upsert), so callers racing each other, in this process or another,
-    // cannot spend more than the budget; a right code gives its place back below.
+  } else if (userCode) {
+    // The code alone names the request (an approve with no approval_id, or any deny by code), and a wrong one
+    // names none, so there is no row to count it on. Checking a code is checking a code: every entry that can
+    // do it, deny included, takes a place in the approving owner's budget now, before the code is looked up.
+    // The store takes it atomically (one conditional upsert), so callers racing each other, in this process or
+    // another, cannot spend more than the budget; a right code gives its place back below.
     codeGuess = await deps.codeGuessBudget.reserve(input.subjectId);
     if (!codeGuess.admitted) {
       return failure(429, "too_many_attempts", TOO_MANY_ATTEMPTS);
@@ -194,12 +195,12 @@ export async function executeAsDeviceDecision(
   try {
     if (input.action === "approve") {
       await deps.approve(userCode, input.subjectId, input.authorizationFence, approvalMatch);
-      await codeGuess?.refund().catch(() => {
-        // The approval stands. A refund that fails leaves the place taken, which only errs toward refusing.
-      });
     } else {
       await deps.deny(userCode, input.subjectId);
     }
+    await codeGuess?.refund().catch(() => {
+      // The decision stands. A refund that fails leaves the place taken, which only errs toward refusing.
+    });
     return { outcome: "success", userCode };
   } catch (err) {
     // biome-ignore lint/suspicious/noUnnecessaryConditions: Preserves established ordered async behavior, boundary contract, or dynamic test-harness type where a mechanical rewrite would change semantics.
@@ -217,4 +218,45 @@ export async function executeAsDeviceDecision(
       traceId: (err as { trace_id?: string | null })?.trace_id ?? null,
     };
   }
+}
+
+export interface AsDeviceCodeLookupDependencies<Row> {
+  codeGuessBudget: AsDeviceDecisionCodeGuessBudget;
+  getByUserCode: (userCode: string) => Promise<Row | null> | Row | null;
+}
+
+export type AsDeviceCodeLookupOutcome<Row> =
+  | { readonly outcome: "found"; readonly row: Row }
+  | { readonly outcome: "not_found" }
+  | { readonly outcome: "too_many_attempts" };
+
+/**
+ * Look up the pending request a typed user code names (the hosted `/device` page's first step). Checking a code
+ * is checking a code, so this takes a place in the same per-owner budget as an approve or deny by code, before
+ * the lookup, and gives it back when the code matched. A missing, wrong or implausible code is a plain
+ * not_found; an empty code names nothing and takes nothing.
+ */
+export async function executeAsDeviceCodeLookup<Row>(
+  input: { readonly subjectId: string; readonly userCode: string | null | undefined },
+  deps: AsDeviceCodeLookupDependencies<Row>
+): Promise<AsDeviceCodeLookupOutcome<Row>> {
+  const userCode = input.userCode || null;
+  if (!userCode) {
+    return { outcome: "not_found" };
+  }
+  const reservation = await deps.codeGuessBudget.reserve(input.subjectId);
+  if (!reservation.admitted) {
+    return { outcome: "too_many_attempts" };
+  }
+  if (!plausibleUserCode(userCode)) {
+    return { outcome: "not_found" };
+  }
+  const row = await deps.getByUserCode(userCode);
+  if (row === null) {
+    return { outcome: "not_found" };
+  }
+  await reservation.refund().catch(() => {
+    // The code matched. A refund that fails leaves the place taken, which only errs toward refusing.
+  });
+  return { outcome: "found", row };
 }

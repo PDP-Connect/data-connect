@@ -22,6 +22,7 @@
 
 import {
   type AsDeviceDecisionDependencies,
+  executeAsDeviceCodeLookup,
   executeAsDeviceDecision,
 } from "../../operations/as-device-decision/index.ts";
 import type { RouteArg } from "./_route-contract.ts";
@@ -53,6 +54,9 @@ interface AppLike {
 function deviceErrorSentence(action: "approve" | "deny", code: string): string {
   if (code === "owner_session_required") {
     return "Sign in again to continue.";
+  }
+  if (code === "too_many_attempts") {
+    return "Too many wrong codes. Wait a few minutes, then try again.";
   }
   if (code === "invalid_grant" || code === "not_found" || code === "expired_token") {
     return "This request is no longer available.";
@@ -201,7 +205,16 @@ export function mountAsDeviceUi(app: AppLike, ctx: MountAsDeviceUiContext): void
   const getHandler: RouteHandler = async (req, res): Promise<void> => {
     const { ui } = ctx;
     const userCode = typeof req.query?.user_code === "string" ? req.query.user_code : "";
-    const pending = userCode ? await ctx.getByUserCode(userCode) : null;
+    // Looking a code up checks it, so it shares the owner's budget with approve and deny by code.
+    const looked = await executeAsDeviceCodeLookup(
+      { subjectId: ctx.ownerAuthEnabled ? ctx.ownerSubjectId : ctx.ownerAuthDefaultSubjectId, userCode },
+      { codeGuessBudget: ctx.deviceDecision.codeGuessBudget, getByUserCode: ctx.getByUserCode }
+    );
+    if (looked.outcome === "too_many_attempts") {
+      replyDeviceError(req, res, ctx, 429, "too_many_attempts", "Too many wrong codes.", "approve");
+      return;
+    }
+    const pending = looked.outcome === "found" ? looked.row : null;
 
     if (!(userCode && pending)) {
       const emptyBody = [

@@ -23,6 +23,7 @@ import { createFakeCodeGuessBudget } from "./helpers/fake-code-guess-budget.ts";
 import {
   type AsDeviceDecisionDependencies,
   type AsDeviceDecisionInput,
+  executeAsDeviceCodeLookup,
   executeAsDeviceDecision,
 } from "../operations/as-device-decision/index.ts";
 
@@ -498,4 +499,121 @@ test("executeAsDeviceDecision: a wrong code-only guess keeps its reservation (no
   const out = await executeAsDeviceDecision(inputFor({ action: "approve", userCode: "WRONG1" }), deps);
   assert.deepEqual(outcomeOf(out), [400, "not_found"]);
   assert.equal(refundCalls, 0);
+});
+
+// ─── Every entry that can check a code shares the owner's budget ────────────────────────────────────────────
+// Risk: a deny by code only looked the code up with no admission and answered differently for a matching and a
+// non-matching code, so it could test codes without limit. The console's own bootstrap flow and the hosted
+// /device page deny by user code, so deny by code stays, behind the same per-owner admission as approve.
+
+test("executeAsDeviceDecision: a deny by code only takes a place in the owner's budget", async () => {
+  const reserved: string[] = [];
+  const denied: string[] = [];
+  const deps = baseDeps({
+    codeGuessBudget: createFakeCodeGuessBudget({ max: 5 }),
+    // biome-ignore lint/suspicious/useAwait: async test doubles retain the Promise-returning dependency contract and its microtask timing.
+    deny: async (uc) => {
+      denied.push(uc);
+    },
+  });
+  const spy = deps.codeGuessBudget.reserve;
+  deps.codeGuessBudget.reserve = async (owner: string) => {
+    reserved.push(owner);
+    return await spy(owner);
+  };
+  const out = await executeAsDeviceDecision(inputFor({ action: "deny", subjectId: "owner-9", userCode: "RIGHT1" }), deps);
+  assert.ok(out.outcome === "success");
+  assert.deepEqual([reserved, denied], [["owner-9"], ["RIGHT1"]]);
+});
+
+test("executeAsDeviceDecision: deny by code cannot be used to test codes without limit", async () => {
+  const denied: string[] = [];
+  const deps = baseDeps({
+    codeGuessBudget: createFakeCodeGuessBudget({ max: 3 }),
+    // biome-ignore lint/suspicious/useAwait: async test doubles retain the Promise-returning dependency contract and its microtask timing.
+    deny: async (uc) => {
+      if (uc !== "RIGHT1") {
+        throw Object.assign(new Error("Unknown user code"), { code: "not_found" });
+      }
+      denied.push(uc);
+    },
+  });
+  const run = (userCode: string) => executeAsDeviceDecision(inputFor({ action: "deny", userCode }), deps);
+  assert.deepEqual([await run("W1"), await run("W2"), await run("W3")].map(outcomeOf), [
+    [400, "not_found"],
+    [400, "not_found"],
+    [400, "not_found"],
+  ]);
+  assert.deepEqual(outcomeOf(await run("RIGHT1")), [429, "too_many_attempts"], "refused even for the right code");
+  assert.deepEqual(denied, [], "and nothing was denied");
+});
+
+test("executeAsDeviceDecision: approve and deny by code spend one budget, and a right code is refunded", async () => {
+  const deps = baseDeps({
+    codeGuessBudget: createFakeCodeGuessBudget({ max: 3 }),
+    // biome-ignore lint/suspicious/useAwait: async test doubles retain the Promise-returning dependency contract and its microtask timing.
+    approve: async (uc) => {
+      if (uc !== "RIGHT1") throw Object.assign(new Error("Unknown user code"), { code: "not_found" });
+    },
+    // biome-ignore lint/suspicious/useAwait: async test doubles retain the Promise-returning dependency contract and its microtask timing.
+    deny: async (uc) => {
+      if (uc !== "RIGHT1") throw Object.assign(new Error("Unknown user code"), { code: "not_found" });
+    },
+  });
+  const act = (action: "approve" | "deny", userCode: string) => executeAsDeviceDecision(inputFor({ action, userCode }), deps);
+  for (let i = 0; i < 5; i += 1) assert.ok((await act(i % 2 ? "approve" : "deny", "RIGHT1")).outcome === "success");
+  await act("approve", "W1");
+  await act("deny", "W2");
+  await act("approve", "W3");
+  assert.deepEqual(outcomeOf(await act("deny", "RIGHT1")), [429, "too_many_attempts"]);
+  assert.deepEqual(outcomeOf(await act("approve", "RIGHT1")), [429, "too_many_attempts"]);
+});
+
+test("executeAsDeviceDecision: a deny by code with a code that is not plausible is refused without a store call", async () => {
+  let denyCalls = 0;
+  const deps = baseDeps({
+    // biome-ignore lint/suspicious/useAwait: async test doubles retain the Promise-returning dependency contract and its microtask timing.
+    deny: async () => {
+      denyCalls += 1;
+    },
+  });
+  const out = await executeAsDeviceDecision(inputFor({ action: "deny", userCode: "x".repeat(500) }), deps);
+  assert.deepEqual(outcomeOf(out), [400, "invalid_user_code"]);
+  assert.equal(denyCalls, 0);
+});
+
+test("executeAsDeviceDecision: a deny by approval_id names its request, so it takes nothing from the code budget", async () => {
+  let reserveCalls = 0;
+  const deps = baseDeps({
+    codeGuessBudget: {
+      // biome-ignore lint/suspicious/useAwait: async test doubles retain the Promise-returning dependency contract and its microtask timing.
+      reserve: async () => {
+        reserveCalls += 1;
+        return { admitted: false, refund: async () => undefined };
+      },
+    },
+  });
+  const out = await executeAsDeviceDecision(inputFor({ action: "deny", approvalId: "ap-3" }), deps);
+  assert.ok(out.outcome === "success");
+  assert.equal(reserveCalls, 0);
+});
+
+test("executeAsDeviceCodeLookup: looking a code up (the hosted page's first step) shares the budget", async () => {
+  const pending = { client_id: "c", expires_at: "x", user_code: "RIGHT1" };
+  const budget = createFakeCodeGuessBudget({ max: 3 });
+  const deps = {
+    codeGuessBudget: budget,
+    // biome-ignore lint/suspicious/useAwait: async test doubles retain the Promise-returning dependency contract and its microtask timing.
+    getByUserCode: async (uc: string) => (uc === "RIGHT1" ? pending : null),
+  };
+  const look = (userCode: string) => executeAsDeviceCodeLookup({ subjectId: "owner", userCode }, deps);
+  for (let i = 0; i < 6; i += 1) assert.deepEqual(await look("RIGHT1"), { outcome: "found", row: pending }, "a match is refunded");
+  assert.deepEqual(await look(""), { outcome: "not_found" }, "an empty code takes nothing");
+  assert.deepEqual(await look("W1"), { outcome: "not_found" });
+  assert.deepEqual(await look("x".repeat(500)), { outcome: "not_found" });
+  assert.deepEqual(await look("W2"), { outcome: "not_found" });
+  assert.deepEqual(await look("RIGHT1"), { outcome: "too_many_attempts" }, "then refused, even for a right code");
+  // The same budget: an approve by code is refused too.
+  const approve = await executeAsDeviceDecision(inputFor({ action: "approve", userCode: "RIGHT1" }), baseDeps({ codeGuessBudget: budget }));
+  assert.deepEqual(outcomeOf(approve), [429, "too_many_attempts"]);
 });

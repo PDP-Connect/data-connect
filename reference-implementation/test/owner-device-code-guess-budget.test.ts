@@ -107,6 +107,32 @@ async function runScenarios(backend: Backend) {
     const again = await Promise.all(Array.from({ length: 20 }, () => reserveOwnerDeviceCodeGuess("owner-e")));
     assert.equal(admitted(again), 5);
   }
+
+  // 5. Racing callers at a window rollover: the first to arrive starts the new window, the rest count in it.
+  // Neither a lost update (two racers both "start" the window at one) nor a double reset may let more than the
+  // limit through.
+  {
+    const filled = [];
+    for (let i = 0; i < 5; i += 1) filled.push(await reserveOwnerDeviceCodeGuess("owner-f"));
+    await backend.ageWindow("owner-f", OWNER_DEVICE_CODE_GUESS_WINDOW_SECONDS + 5);
+    const racing = await Promise.all(Array.from({ length: 20 }, () => reserveOwnerDeviceCodeGuess("owner-f")));
+    assert.equal(admitted(racing), 5, "a new window admits exactly five of twenty racers");
+    assert.deepEqual(await backend.window("owner-f"), { reserved: 5 });
+    assert.equal((await reserveOwnerDeviceCodeGuess("owner-f")).admitted, false);
+
+    for (let i = 0; i < 5; i += 1) await reserveOwnerDeviceCodeGuess("owner-g");
+    await backend.ageWindow("owner-g", OWNER_DEVICE_CODE_GUESS_WINDOW_SECONDS + 5);
+    const pair = await Promise.all([reserveOwnerDeviceCodeGuess("owner-g"), reserveOwnerDeviceCodeGuess("owner-g")]);
+    assert.deepEqual(
+      pair.map((r) => r.admitted),
+      [true, true],
+      "both racers at the rollover are admitted"
+    );
+    assert.deepEqual(await backend.window("owner-g"), { reserved: 2 }, "and both are counted: no lost update");
+    // The old window's places refund into nothing; the new window's two refund cleanly.
+    await Promise.all(pair.map((r) => r.refund()));
+    assert.deepEqual(await backend.window("owner-g"), { reserved: 0 });
+  }
 }
 
 test("owner-device code-guess budget on SQLite", async () => {

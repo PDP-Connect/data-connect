@@ -608,6 +608,36 @@ test("device approval limits wrong codes and keeps expiry and owner scope at the
     });
   });
 
+  await t.test("every entry that checks a code shares the owner's budget: approve, deny and the page lookup", async () => {
+    await withHarness(async ({ asUrl }) => {
+      const denyVia = (fields: Record<string, string>) =>
+        fetch(`${asUrl}/device/deny`, {
+          body: new URLSearchParams({ subject_id: "owner_local", ...fields }).toString(),
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          method: "POST",
+        });
+      const lookup = async (userCode: string) => (await fetch(`${asUrl}/device?user_code=${userCode}`)).status;
+      const device = await startOwnerDeviceFlow(asUrl);
+      // A right code is refunded at every entry, so looking up and denying-by-wrong-id any number of times is fine.
+      for (let i = 0; i < 7; i += 1) assert.equal(await lookup(device.user_code), 200);
+      // Wrong codes at three different entries spend one budget of five.
+      assert.equal((await denyVia({ user_code: "DDDDD1" })).status, 400);
+      assert.equal((await denyVia({ user_code: "DDDDD2" })).status, 400);
+      assert.equal(await lookup("DDDDD3"), 200, "a page for an unknown code is the plain enter-a-code page");
+      assert.equal((await approveVia(asUrl, { user_code: "DDDDD4" })).status, 400);
+      assert.equal((await denyVia({ user_code: "DDDDD5" })).status, 400);
+      // Spent: the right code is now refused by every entry, and the request is untouched.
+      assert.equal((await denyVia({ user_code: device.user_code })).status, 429, "deny by code is refused");
+      assert.equal((await approveVia(asUrl, { user_code: device.user_code })).status, 429);
+      assert.equal(await lookup(device.user_code), 429, "the page lookup is refused");
+      const [entry] = await pendingEntry(asUrl);
+      assert.ok(entry, "the request is still pending");
+      assert.notEqual((await pollToken(asUrl, device)).status, 200);
+      // A deny by approval_id names its request and needs no code, so it still works.
+      assert.equal((await denyVia({ approval_id: entry.approval_id })).status, 200);
+    });
+  });
+
   await t.test("without an owner session nothing is approved and no attempt is counted against the request", async () => {
     const server = await startServer({
       asPort: 0,
