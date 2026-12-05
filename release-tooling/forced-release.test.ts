@@ -420,7 +420,7 @@ describe("npm-release workflow wiring", () => {
     const publish = workflow.jobs.release?.steps.find(step => step.name === "Run semantic-release")
     expect(publish?.run).toContain("release-tooling/forced-release.ts")
     // Without a release_type it must still take the ordinary gated path.
-    expect(publish?.run).toContain("pnpm run release:npm")
+    expect(publish?.run).toContain("npm run release:npm")
 
     const resolveStep = workflow.jobs["resolve-version"]?.steps.find(
       step => step.name === "Determine next version"
