@@ -50,12 +50,11 @@ test("same failed-sync evidence gives every current surface the history cause an
     if(reason === "rate_limited") { assert.equal(words.action?.filled,false); assert.equal(words.needsYou,false); }
     const list=toSourceInstanceView(shared).statusWords;
     const homeModel=buildHomeViewModel({approvals:[],approvalsFailed:false,approvalsHaveMore:false,apps:{status:"not-read" as const},sourcePage:{kind:"ok",hasMore:false,sources:[shared]},summary:null,summaryFailed:false,now:new Date(),reloadHref:"/",hrefs:{addSource:"/data-sources/add",connect:"/connect-an-app",deployment:"/server-checks",deploymentTokens:"/server-checks/access-for-scripts-and-tools",grant:(id)=>`/apps/${id}`,approval:(id)=>`/apps/approvals/${id}`,grants:"/apps",source:(id)=>`/data-sources/${id}`,sources:"/data-sources"}});
-    const [need] = homeModel.needs;
-    assert.notEqual(need?.kind, "group", "a single source has its own row");
-    const item = need?.kind === "group" ? undefined : need;
-    const home = homeModel.dataSources[0]?.status ?? item?.status;
+    // The fixture's dates are old by the real clock, so Home may fold its need into the quiet line: read the status from the full list of needs.
+    const [needing] = homeModel.needingSources;
+    const home = homeModel.dataSources[0]?.status ?? needing?.status;
     assert.ok(home);
-    if (label === "Sign in again") assert.equal(item?.actionLabel, label);
+    if (label === "Sign in again") assert.equal(needing?.status.action?.label, label);
     for(const status of [list,home]) {assert.equal(status.words,sentence);assert.equal(status.action?.label ?? null,surfaceLabel);}
     assert.equal(words.words,sentence);assert.equal(words.action?.label ?? null,surfaceLabel);
   }

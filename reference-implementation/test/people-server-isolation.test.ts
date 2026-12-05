@@ -130,7 +130,8 @@ test("spine reads use the same result for foreign and unknown runs", async (t) =
       { name: "start", read: getRunStartedEvent },
       { name: "terminal event", read: getRunTerminalEvent },
       { name: "terminal status", read: getRunTerminalStatus },
-      { name: "record outcomes", read: getRunRecordOutcomes },
+      { name: "record outcomes", read: (id: string, subjectId: string) =>
+        getRunRecordOutcomes({ connectionId: A.connectionId, runId: id }, subjectId) },
       { name: "correlation search", read: correlation },
       { name: "search", read: searchSpine },
       ...(postgresUrl ? [{ name: "batched run fold", read: (id: string, subjectId: string) =>

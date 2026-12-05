@@ -44,6 +44,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   // Application queries use seeded storage; none of these tests exercise schema bootstrap.
   "test/app-access.test.ts",
   "test/app-history.test.ts",
+  // The dry-run store is read against a fixture database to show it cannot write; not schema bootstrap.
+  "test/client-domain-verification.test.ts",
   "test/history-date-bounds.test.ts",
   // Reads seeded served events before and after the background index build; the build is not part of schema bootstrap.
   "test/home-reads-combination-index.test.ts",
@@ -51,6 +53,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   // Run-list pagination over seeded spine events; Postgres is a fixture, not the schema-bootstrap subject.
   "test/ref-spine-correlations-status-pagination.test.ts",
   "test/sync-history.test.ts",
+  // Run-outcome aggregates over seeded spine events; Postgres is a fixture, not the schema-bootstrap subject.
+  "test/run-record-outcomes-scoping.test.ts",
   "test/web-push-key-config-postgres.test.ts",
   "test/approval-review-seam.test.ts",
   "test/auth-consent-device-postgres-path.test.ts",
@@ -93,6 +97,7 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   // Source identity move: Postgres is a fixture for the connectors, grants and handles rows it rewrites.
   "test/connector-source-identity-move.test.ts",
   "test/connector-summary-dirty-hooks.test.ts",
+  "test/connector-summary-evidence-admitted-unit-postgres.test.ts",
   "test/connector-summary-evidence-canonical-count-cancel-isolation.test.ts",
   "test/connector-summary-evidence-direct-write-source-revision-detection.test.ts",
   "test/connector-summary-evidence-engine-n-slope-postgres.test.ts",

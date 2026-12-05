@@ -131,7 +131,6 @@
     "server/index.ts#buildAsApp.getConnectorDetail": 1,
     "server/index.ts#buildAsApp.getConsentRequestOutcome": 1,
     "server/index.ts#buildAsApp.getFleetHealthVerdict": 1,
-    "server/index.ts#buildAsApp.getLatestRunEvent": 1,
     "server/index.ts#buildAsApp.getPendingApprovalDetail": 1,
     "server/index.ts#buildAsApp.getRunTerminalStatus": 1,
     "server/index.ts#buildAsApp.isLiveLocalAdmin": 1,

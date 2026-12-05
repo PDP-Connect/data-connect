@@ -735,6 +735,7 @@ test("resolveRecordCountDisplay renders the count normally when reliable", () =>
   const out = resolveRecordCountDisplay(baseOverview({ totalRecords: 1234 }));
   assert.equal(out.label, "1,234");
   assert.equal(out.reliable, true);
+  assert.doesNotMatch(String(out.label), /being recounted/, "a fresh figure never carries the recount words");
 });
 
 test("resolveRecordCountDisplay handles 0 records as honest 0 when there is no error", () => {
@@ -751,7 +752,7 @@ test("resolveRecordCountDisplay handles 0 records as honest 0 when there is no e
 test("resolveRecordCountDisplay marks a stale prior-nonzero count unreliable and unverified, never a bare confident number", () => {
   const out = resolveRecordCountDisplay(baseOverview({ totalRecords: 1234, totalRecordsState: "stale" }));
   assert.equal(out.reliable, false);
-  assert.match(String(out.label), /1,234.*unverified/);
+  assert.match(String(out.label), /1,234.*being recounted/);
 });
 
 test("resolveRecordCountDisplay marks a stale prior-ZERO count unreliable and unverified, never an authoritative bare 0", () => {
@@ -762,7 +763,7 @@ test("resolveRecordCountDisplay marks a stale prior-ZERO count unreliable and un
     "0",
     "a stale carried-over zero must never render as an indistinguishable authoritative '0'"
   );
-  assert.match(String(out.label), /0.*unverified/);
+  assert.match(String(out.label), /0.*being recounted/);
 });
 
 test("resolveRecordCountDisplay marks unobserved/unknown states unreliable without fabricating a number", () => {

@@ -143,6 +143,7 @@ export const INSTALL_WIDE: Readonly<Record<string, string>> = {
   accepted_source_declaration_revisions: "accepted source declarations per source, not per person",
   as_issuance_cohort: "token issuance cutover state",
   as_issuance_cutover: "token issuance cutover state",
+  client_domain_verifications: "verified web domains of registered apps",
   connector_accepted_declarations: "connector catalog",
   connector_activation_source_identity_evidence: "connector manifest activation history, per connector type",
   connector_activations: "connector manifest activations, per connector type",

@@ -17,6 +17,7 @@
  */
 
 import { introspect } from "./auth.ts";
+import { bearerChallengeHeader } from "./metadata.ts";
 import {
   emitQueryReceived,
   emitQueryRejected,
@@ -69,19 +70,8 @@ type Next = () => void;
 
 // ─── Auth-private helpers ─────────────────────────────────────────────────────
 
-function httpQuotedString(value: unknown): string {
-  return String(value).replace(/["\\]/g, "\\$&");
-}
-
-function setProtectedResourceMetadataChallenge(res: ResponseLike, invalidToken = false): void {
-  const metadataUrl = getProtectedResourceMetadataUrl(res);
-  if (!metadataUrl) {
-    return;
-  }
-  res.setHeader(
-    "WWW-Authenticate",
-    `Bearer ${invalidToken ? 'error="invalid_token", ' : ""}resource_metadata="${httpQuotedString(metadataUrl)}"`
-  );
+function setProtectedResourceMetadataChallenge(res: ResponseLike, tokenRejected = false): void {
+  res.setHeader("WWW-Authenticate", bearerChallengeHeader(getProtectedResourceMetadataUrl(res), { tokenRejected }));
 }
 
 // ─── Auth-gate query context ─────────────────────────────────────────────────

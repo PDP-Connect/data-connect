@@ -12,9 +12,11 @@ export function recordTitlePreview(
   preview: RecordPreview | null,
   kind: PreviewKind,
   streamName: string,
-  recordLabel?: string
+  recordLabel?: string,
+  /** What a record with no text of its own is named from: the date it is from, else its source. */
+  from: { displayAt?: string | undefined; sourceName?: string | undefined } = {}
 ): RecordPreview {
-  const title = exploreRecordTitle({ preview: preview ?? undefined, stream: streamName, recordLabel });
+  const title = exploreRecordTitle({ connectionDisplayName: from.sourceName, displayAt: from.displayAt, preview: preview ?? undefined, recordLabel, stream: streamName });
   return {
     ...preview,
     kind,
