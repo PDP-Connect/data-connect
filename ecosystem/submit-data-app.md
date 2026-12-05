@@ -20,7 +20,7 @@ If you are shipping a new connector in DataConnect itself, not just submitting a
 ## Preview before opening a PR
 
 1. Create or edit a file in `ecosystem/app-submissions/`.
-2. Run `npm run dev`.
+2. Run `pnpm run dev`.
 3. Open `/apps`.
 4. Confirm your app card renders correctly before you push anything.
 

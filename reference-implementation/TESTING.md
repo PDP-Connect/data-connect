@@ -2,16 +2,16 @@
 
 How to run the reference implementation (RI) tests, what each tier isolates, and what it costs.
 The root `TESTING.md` covers the desktop client, `apps/console`, `packages/*` and `e2e/`.
-Run every command below from `reference-implementation/`, or add `--workspace=reference-implementation`
+Run every command below from `reference-implementation/`, or use `pnpm --dir reference-implementation <script>`
 from the repository root.
 
 ## Tiers
 
 | Tier | Command | What runs | When | Measured |
 |---|---|---|---|---|
-| fast (heuristic) | `npm run test:fast` | Test files reachable from the changed code modules through static imports, literal `require` and `new URL(..., import.meta.url)`, ranked by import distance (default 1; `--depth N` widens). Any changed non-code file (JSON, SQL, fixtures), `package.json`, a lockfile, a `tsconfig`, the runner, hermetic guard or accounting code, or a deleted module falls back to the full suite. An added or edited test also runs the inventory tests. A static graph cannot see computed imports or paths, so this is a recall heuristic, never a merge oracle | Edit loop only | An edit to `operations/rs-records-detail/index.ts` runs 1 file (12 tests) in 1.5 s wall. `server/search.ts` selects 40 files and `server/records.ts` 139; an SQL edit falls back to all 1,190 discovered files (counts at integration cdc6b6fe2f) |
-| full, memory profile | `PDPP_TEST_PROFILE=memory-default npm test` | Every test file against the in-memory profile, inside `test-sandbox` | Before you push, and as the CI gate | Measured at 59a3fb480e (1,159 files then; 1,190 now): about 11,700 tests, 542.8 s wall, 2,769 CPU-s, 4.4 GB peak, on a 24-core host under 800% CPU (load about 26) |
-| PostgreSQL | `npm run test:postgres` | The same files against a disposable PostgreSQL 18 cluster, started for this run only, on `127.0.0.1:55447` inside the sandbox's own network namespace | Before you push a change to storage, migrations, search or records | Measured at 59a3fb480e (1,159 files): 12,072 pass, 19 skip, about 39 min at the old concurrency cap of 2. At cap 8, 80 sampled PostgreSQL files take 95 s instead of 256 s (see `docs/gate-concurrency.md`) |
+| fast (heuristic) | `pnpm run test:fast` | Test files reachable from the changed code modules through static imports, literal `require` and `new URL(..., import.meta.url)`, ranked by import distance (default 1; `--depth N` widens). Any changed non-code file (JSON, SQL, fixtures), `package.json`, a lockfile, a `tsconfig`, the runner, hermetic guard or accounting code, or a deleted module falls back to the full suite. An added or edited test also runs the inventory tests. A static graph cannot see computed imports or paths, so this is a recall heuristic, never a merge oracle | Edit loop only | An edit to `operations/rs-records-detail/index.ts` runs 1 file (12 tests) in 1.5 s wall. `server/search.ts` selects 40 files and `server/records.ts` 139; an SQL edit falls back to all 1,190 discovered files (counts at integration cdc6b6fe2f) |
+| full, memory profile | `PDPP_TEST_PROFILE=memory-default pnpm test` | Every test file against the in-memory profile, inside `test-sandbox` | Before you push, and as the CI gate | Measured at 59a3fb480e (1,159 files then; 1,190 now): about 11,700 tests, 542.8 s wall, 2,769 CPU-s, 4.4 GB peak, on a 24-core host under 800% CPU (load about 26) |
+| PostgreSQL | `pnpm run test:postgres` | The same files against a disposable PostgreSQL 18 cluster, started for this run only, on `127.0.0.1:55447` inside the sandbox's own network namespace | Before you push a change to storage, migrations, search or records | Measured at 59a3fb480e (1,159 files): 12,072 pass, 19 skip, about 39 min at the old concurrency cap of 2. At cap 8, 80 sampled PostgreSQL files take 95 s instead of 256 s (see `docs/gate-concurrency.md`) |
 | CI | pull request and push to `main` | The memory profile is the required RI gate. The PostgreSQL lane runs nightly, on every PR into `integration` and on every push to `integration`, in `.github/workflows/reference-implementation-postgres.yml`. Mutation testing is advisory and diff-aware. `test-scratch-lifecycle` checks the scratch-directory code | Reference-impacting PRs, excluding PRs into `testeng/integration`; nightly for PostgreSQL | Memory gate: test step 1,159 s, job about 21.6 min p50 on success. Nightly PostgreSQL: 12,140 tests, 0 failures, 32.6 min |
 
 CI sets `TEST_SANDBOX_DISABLE=1`, because the hosted VM is the isolation boundary. The PostgreSQL lane
@@ -28,7 +28,7 @@ below depends on that field: with `none` or `disabled` (macOS, CI) the run is no
 
 ### pgvector for local PostgreSQL runs
 
-The semantic tests need pgvector. `npm run test:postgres` uses the server's own copy. If the
+The semantic tests need pgvector. `pnpm run test:postgres` uses the server's own copy. If the
 server has none, unpack the package and name its root. This works on PostgreSQL 18 and needs no
 root access:
 
@@ -38,7 +38,7 @@ export PGVECTOR_ROOT="$(mktemp -d)"
   apt-get download postgresql-18-pgvector &&
   dpkg-deb -x postgresql-18-pgvector_*.deb .)
 # from reference-implementation/:
-PDPP_TEST_PGVECTOR_ROOT="$PGVECTOR_ROOT" npm run test:postgres
+PDPP_TEST_PGVECTOR_ROOT="$PGVECTOR_ROOT" pnpm run test:postgres
 rm -rf "$PGVECTOR_ROOT"   # when done
 ```
 
@@ -85,7 +85,7 @@ diagnostics tree:
 
 ## Rules
 
-- The oracle for a PR into `testeng/integration` that changes RI code is the full RI gate in the sandbox (`PDPP_TEST_PROFILE=memory-default npm test`, plus `npm run test:postgres` for storage, search or records changes), not `test:fast`.
+- The oracle for a PR into `testeng/integration` that changes RI code is the full RI gate in the sandbox (`PDPP_TEST_PROFILE=memory-default pnpm test`, plus `pnpm run test:postgres` for storage, search or records changes), not `test:fast`.
 - A bug fix comes with a test that fails without the fix. Prove it by seeding the fault (see
   the next section).
 - Fix a load-sensitive test at its cause: inject a clock, wait on an event, or poll with a deadline. Never add a
@@ -117,8 +117,8 @@ How a gap test is proven (2026-10-18 gap pass, 46 rows + 5 scheduler findings):
 
 Running selected RI test files: list them, one RI-relative path per line, and pass the list to
 the normal entry points, which keep the sandbox, the per-file databases and the hermetic guard:
-- memory profile: `PDPP_TEST_PROFILE=memory-default npm test -- --files-from list.txt`
-- PostgreSQL: `npm run test:postgres -- --files-from list.txt` (the private cluster, sentinel and
+- memory profile: `PDPP_TEST_PROFILE=memory-default pnpm test --files-from list.txt`
+- PostgreSQL: `pnpm run test:postgres --files-from list.txt` (the private cluster, sentinel and
   per-file database come with it; no manual setup; the exceptions listed under the isolation
   contract still apply)
 Since `test-sandbox` c1ae39d, `/tmp` paths passed as arguments are visible inside the sandbox, so the list
@@ -126,7 +126,7 @@ may live in `/tmp`.
 - New PG test file: register it in `scripts/postgres-template-eligibility.ts` (eligible if it only uses
   Postgres as seeded data; cold-required if it observes bootstrap or migration), update the counts in
   [`docs/260906-pg-profile-51-report.md`](../docs/260906-pg-profile-51-report.md), and run `test/postgres-template-eligibility-inventory.test.ts` before the PR.
-  Then run `npm run test:postgres` once: it is the check that the file works under the runner.
+  Then run `pnpm run test:postgres` once: it is the check that the file works under the runner.
 
 What the pass found (real product bugs, each fixed with its test):
 connector uninstall recovery deleting outside the data directory through a symlink (#466),

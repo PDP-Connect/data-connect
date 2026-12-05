@@ -24,7 +24,7 @@
  *
  * Usage (network required):
  *
- *   npm run pin:collection-profiles --workspace @pdpp/local-collector
+ *   pnpm --dir packages/local-collector run pin:collection-profiles
  *
  * Re-running it moves every pin to the catalog's latest release. Review the
  * diff as a connector upgrade.

@@ -10,25 +10,25 @@ gate; see
 
 | Tier | Command | What runs | When | Measured (this host, inside `test-sandbox`) |
 |---|---|---|---|---|
-| fast | `npm run test:fast` | The lanes your change probably affects, compared with `git merge-base HEAD origin/main` or `TEST_FAST_BASE` (Vitest `--changed` for client files; console tests matched by file, directory or import name, else the whole console suite; whole package for `packages/*`) | Edit loop. Not a gate | first lane 3.6 s; one client and one console file edited: 10.2 s |
-| client unit | `npm run test:unit` | Root Vitest suite, no typecheck | Before you push | 23.6 to 28.0 s wall, 83 CPU-s, about 1.0 GB peak |
-| client | `npm test` | Typecheck, then the client unit tier | Before you push | typecheck plus the above |
-| console | `npm test --workspace=apps/console` | `node --test` over `apps/console` | Before you push | 59.8 s wall, 119 CPU-s, 1.1 GB peak |
-| packages | `npm test --workspace=packages/<name>` | That package's `node --test` suite | Before you push | local-collector 3.4 to 4.2 s, connector-protocol 3.2 s, collector-runtime 8.9 s |
-| e2e | `npm run test:e2e` | The three Playwright specs against a disposable reference server and console | Before changing owner-facing pages or live settings | 59 to 75 s wall, 66 to 80 CPU-s, 2.3 to 2.8 GB peak (the console build is most of it) |
-| CI | pull request | `client-tests` (typecheck 101 s; client and console tests 233 s, of which `npm ci` 81 s and the console build 45 s), `rust-unit-tests` (399 s), OCI e2e (76 s), pack-install-run (115 s), diff-aware mutation (80 to 96 s per cohort, advisory) | Every PR | GitHub-hosted runners |
+| fast | `pnpm run test:fast` | The lanes your change probably affects, compared with `git merge-base HEAD origin/main` or `TEST_FAST_BASE` (Vitest `--changed` for client files; console tests matched by file, directory or import name, else the whole console suite; whole package for `packages/*`) | Edit loop. Not a gate | first lane 3.6 s; one client and one console file edited: 10.2 s |
+| client unit | `pnpm run test:unit` | Root Vitest suite, no typecheck | Before you push | 23.6 to 28.0 s wall, 83 CPU-s, about 1.0 GB peak |
+| client | `pnpm test` | Typecheck, then the client unit tier | Before you push | typecheck plus the above |
+| console | `pnpm --dir apps/console` test | `node --test` over `apps/console` | Before you push | 59.8 s wall, 119 CPU-s, 1.1 GB peak |
+| packages | `pnpm --dir packages/<name>` test | That package's `node --test` suite | Before you push | local-collector 3.4 to 4.2 s, connector-protocol 3.2 s, collector-runtime 8.9 s |
+| e2e | `pnpm run test:e2e` | The three Playwright specs against a disposable reference server and console | Before changing owner-facing pages or live settings | 59 to 75 s wall, 66 to 80 CPU-s, 2.3 to 2.8 GB peak (the console build is most of it) |
+| CI | pull request | `client-tests` (typecheck 101 s; client and console tests 233 s, of which `pnpm install --frozen-lockfile` 81 s and the console build 45 s), `rust-unit-tests` (399 s), OCI e2e (76 s), pack-install-run (115 s), diff-aware mutation (80 to 96 s per cohort, advisory) | Every PR | GitHub-hosted runners |
 
 The client unit tier, the console suite, `test:fast` lanes and `test:e2e` run inside the
-vendored `scripts/test-sandbox/test-sandbox` (see its README); `npm test` runs the
+vendored `scripts/test-sandbox/test-sandbox` (see its README); `pnpm test` runs the
 typecheck first, outside it. Package suites run in it through `test:fast`, or as
-`scripts/test-sandbox/test-sandbox -- npm test --workspace packages/<name>`. It puts the run in a systemd scope under one host-wide slice, so all
+`scripts/test-sandbox/test-sandbox -- pnpm --dir packages/<name>`. test It puts the run in a systemd scope under one host-wide slice, so all
 test runs on a machine share one CPU and memory budget (default per run: 400% CPU,
 8 GiB), gives it a loopback-only network and a private `/tmp`, kills every descendant
 when it ends, and prints one JSON receipt with wall time, CPU-seconds and peak memory.
 Without a systemd user manager or bubblewrap (macOS, many CI runners) it runs without those limits and says so in the receipt, except for `test:e2e`, which then refuses to start; CI sets
 `TEST_SANDBOX_DISABLE=1` because the hosted VM is the isolation boundary.
 
-`npm run test:e2e` refuses `E2E_BASE_URL`, `E2E_DATA_DIR`, `E2E_OWNER_PASSWORD`,
+`pnpm run test:e2e` refuses `E2E_BASE_URL`, `E2E_DATA_DIR`, `E2E_OWNER_PASSWORD`,
 `E2E_REMOTE_BASE_URL` and `E2E_BUFFERING_BASE_URL` and starts its own stack with its own
 data directory, database, password and ports. Do not point these specs at a running
 console. See `e2e/README.md` for what the hermetic run cannot cover (the connector
@@ -36,8 +36,8 @@ catalog comes from `ghcr.io`). After changing the harness, run
 `node --test e2e/harness-cleanup.test.mjs` once outside any sandbox: its real
 `test-sandbox` containment case skips when nested and on CI runners.
 
-The reference implementation: `npm test --workspace=reference-implementation` (SQLite
-profile) and `npm run test:postgres --workspace=reference-implementation` (a private
+The reference implementation: `pnpm --dir reference-implementation` test (SQLite
+profile) and `pnpm --dir reference-implementation` run test:postgres (a private
 PostgreSQL 18 cluster per run). It is large; `test:fast` does not run it and prints a
 pointer instead.
 

@@ -3,19 +3,19 @@
 Install dependencies and Chromium once, with network access:
 
 ```sh
-npm ci --no-audit --no-fund --allow-git=root
-npm --prefix e2e ci --no-audit --no-fund
-npm --prefix e2e exec -- playwright install chromium
+pnpm install --frozen-lockfile
+pnpm --dir e2e install --frozen-lockfile
+pnpm --dir e2e exec playwright install chromium
 ```
 
 Run from the repository root:
 
 ```sh
-npm run test:e2e
+pnpm run test:e2e
 # Equivalent:
-npm --prefix e2e run test:e2e
+pnpm --dir e2e run test:e2e
 # Select a spec:
-npm --prefix e2e run test:e2e -- live-settings.spec.ts
+pnpm --dir e2e run test:e2e live-settings.spec.ts
 ```
 
 Linux with unprivileged network namespaces is required. The one supported
@@ -24,7 +24,7 @@ run with `TEST_SANDBOX_REQUIRE=1`. If it is missing, fails, or cannot enforce
 cgroups and `bwrap`, the harness exits non-zero before it starts anything; there
 is no other fallback. When the caller is already inside `test-sandbox` (it exports
 `TEST_SANDBOX_ACTIVE=1`) and only loopback interfaces exist (for example
-`test-sandbox --net none -- npm run test:e2e`), a nested namespace is refused,
+`test-sandbox --net none -- pnpm run test:e2e`), a nested namespace is refused,
 so the harness runs in place. In-place mode trusts the caller: it refuses only
 `TEST_SANDBOX_DISABLE=1`, because `test-sandbox` exports `TEST_SANDBOX_ACTIVE=1`
 before it checks that variable or enforcement. Loopback-only interfaces alone never
@@ -82,8 +82,8 @@ omit cookie or authorization lines.
 Offline harness acceptance checks:
 
 ```sh
-npm --prefix e2e run test:harness
-npm --prefix e2e run test:harness:cleanup
+pnpm --dir e2e run test:harness
+pnpm --dir e2e run test:harness:cleanup
 ```
 
 The cleanup check records process groups and verifies no descendants survive

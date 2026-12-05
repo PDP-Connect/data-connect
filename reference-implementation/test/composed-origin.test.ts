@@ -383,7 +383,7 @@ async function ensureConsoleBuild(): Promise<ReturnType<typeof requireConsoleBui
       }
 
       ownedConsoleBuild = await createOwnedConsoleBuild(CONSOLE_DIR);
-      await runCommand("npm", ["--prefix", "apps/console", "run", "build"], {
+      await runCommand("pnpm", ["--dir", "apps/console", "run", "build"], {
         cwd: REPO_ROOT,
         env: {
           ...process.env,

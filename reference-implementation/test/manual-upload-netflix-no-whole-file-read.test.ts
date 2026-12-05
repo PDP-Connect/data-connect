@@ -28,7 +28,7 @@
  * detection (`test.mock.module` is `undefined`, not a throwing stub, when
  * `--experimental-test-module-mocks` is absent), so this file loads and
  * skips cleanly under a plain `pnpm test` run instead of crashing at
- * import time. Use `npm run test:whatsapp-no-whole-file-read` (which
+ * import time. Use `pnpm run test:whatsapp-no-whole-file-read` (which
  * passes the flag) to actually exercise this proof -- same dedicated
  * script the WhatsApp proof already uses, since both need the identical
  * flag.
@@ -214,7 +214,7 @@ function makeNetflixZip(csvContent: string): Buffer {
 test("manual-upload-terminal-redteam-0810: production validation-preview never calls fs/promises.readFile on a Netflix .zip staged artifact path", {
   skip: MODULE_MOCKS_AVAILABLE
     ? false
-    : "requires --experimental-test-module-mocks (npm run test:whatsapp-no-whole-file-read)",
+    : "requires --experimental-test-module-mocks (pnpm run test:whatsapp-no-whole-file-read)",
 }, async () => {
   await withServer(async ({ asUrl }) => {
     await registerConnector(asUrl, "netflix_export");

@@ -35,14 +35,17 @@ jobs:
           node-version: "24.22.1"
           package-manager-cache: false
 
+      - name: Set up pnpm
+        uses: ./.github/actions/setup-pnpm
+
       - name: Install Personal Server dependencies
         env:
           # No step needs onnxruntime-node's CUDA download (scripts/ci-onnxruntime-install.test.ts).
           ONNXRUNTIME_NODE_INSTALL: "skip"
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
       - name: Test Personal Server
-        run: npm test
+        run: pnpm test
 
       - name: Test Personal Server packaging and startup scripts
         run: node --test scripts/*.test.js

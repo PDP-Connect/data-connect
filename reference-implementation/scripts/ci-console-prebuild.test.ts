@@ -72,10 +72,10 @@ const REFERENCE_LANES: ReferenceLane[] = [
 ];
 
 const WORKSPACE_BUILD_COMMANDS = [
-  "npm --prefix packages/connector-protocol run build",
-  "npm --prefix packages/collector-runtime run build",
-  "npm --prefix reference-implementation/vendor/read-core run build",
-  "npm --prefix reference-implementation/vendor/mcp-server run build",
+  "pnpm --dir packages/connector-protocol run build",
+  "pnpm --dir packages/collector-runtime run build",
+  "pnpm --dir reference-implementation/vendor/read-core run build",
+  "pnpm --dir reference-implementation/vendor/mcp-server run build",
 ];
 
 test("missing console build output explains how to build it locally", async () => {
@@ -91,7 +91,7 @@ test("missing console build output explains how to build it locally", async () =
       assert.ok(error.message.includes("standalone"));
       assert.ok(error.message.includes("server.js"));
       assert.match(error.message, /in shard test-missing-build/);
-      assert.match(error.message, /npm --prefix apps\/console run build.*locally/);
+      assert.match(error.message, /pnpm --dir apps\/console run build.*locally/);
       return true;
     });
   } finally {
@@ -164,7 +164,7 @@ test("console build paths have one helper and every reader uses it", async () =>
     "console build lookup must have one exported function"
   );
   assert.match(helper, /Console build output is missing/);
-  assert.match(helper, /npm --prefix apps\/console run build/);
+  assert.match(helper, /pnpm --dir apps\/console run build/);
 
   for (const lane of REFERENCE_LANES) {
     const timings = readShardTimings(lane.profile);
@@ -219,7 +219,7 @@ test("each reference lane builds only in shards that read console output and cle
     );
     assert.match(restoreCache, /key: next-build-cache-v1-/);
     consoleCacheKeys.push(restoreCache.match(/^ {10}key: (.+)$/m)?.[1] ?? "");
-    assert.match(restoreCache, /hashFiles\('package-lock\.json'\)/);
+    assert.match(restoreCache, /hashFiles\('pnpm-lock\.yaml'\)/);
     assert.match(restoreCache, /apps\/console\/\*\*/);
     assert.match(restoreCache, /!apps\/console\/node_modules\/\*\*/);
     assert.match(restoreCache, /!apps\/console\/\.next\/\*\*/);
@@ -237,8 +237,8 @@ test("each reference lane builds only in shards that read console output and cle
     const restoreKeys = restoreCache.split("restore-keys:")[1] ?? "";
     consoleCacheRestoreKeys.push(restoreKeys.match(/^\s*(next-build-cache-v1-[^\n]+)/m)?.[1] ?? "");
     assert.match(restoreKeys, /next-build-cache-v1-/);
-    assert.match(restoreKeys, /hashFiles\('package-lock\.json'\)/);
-    assert.match(build, /run: npm --prefix apps\/console run build/);
+    assert.match(restoreKeys, /hashFiles\('pnpm-lock\.yaml'\)/);
+    assert.match(build, /run: pnpm --dir apps\/console run build/);
     assert.match(build, /NEXT_TELEMETRY_DISABLED: "1"/);
     assert.match(build, /PDPP_WEB_BUILD_WORKERS: "1"/);
     assert.match(build, /NEXT_PUBLIC_ASK_E2E: ""/);
@@ -249,7 +249,7 @@ test("each reference lane builds only in shards that read console output and cle
     assert.ok(shard.indexOf(clear) < shard.indexOf(build), "stale output must be removed before the scoped build");
     assert.ok(shard.indexOf(build) < testIndex, "the selected shard must build before its tests start");
     assert.equal(
-      (shard.match(/^\s*run: npm --prefix apps\/console run build\s*$/gm) ?? []).length,
+      (shard.match(/^\s*run: pnpm --dir apps\/console run build\s*$/gm) ?? []).length,
       1,
       "each shard job must have one inline console build step guarded by its dependent shard condition"
     );
@@ -325,7 +325,7 @@ test("the installed-tree cache includes verified connector outputs and avoids du
   assert.match(action, /sourceFiles\?\.metadata/);
   assert.match(action, /connectors\/collection-profiles/);
   assert.match(action, /paths\.add\(`connectors\/\$\{company\}`\)/);
-  assert.match(restoredLifecycle, /run: npm run postinstall/);
+  assert.match(restoredLifecycle, /run: pnpm run postinstall/);
   for (const command of WORKSPACE_BUILD_COMMANDS) {
     assert.ok(!restoredLifecycle.includes(command), `restored lifecycle must not repeat ${command}`);
   }
@@ -345,12 +345,12 @@ test("the installed-tree cache includes verified connector outputs and avoids du
     const packageJson = JSON.parse(await readFile(join(REPO_ROOT, path), "utf8")) as {
       scripts?: Record<string, string>;
     };
-    assert.match(packageJson.scripts?.prepare ?? "", /run build/, `${path} must build during npm ci`);
+    assert.match(packageJson.scripts?.prepare ?? "", /run build/, `${path} must build during pnpm install`);
   }
   const mcpServerPackage = JSON.parse(
     await readFile(join(REPO_ROOT, "reference-implementation/vendor/mcp-server/package.json"), "utf8")
   ) as { scripts?: Record<string, string> };
-  assert.match(mcpServerPackage.scripts?.build ?? "", /npm --prefix \.\.\/cli run build/);
+  assert.match(mcpServerPackage.scripts?.build ?? "", /pnpm --dir \.\.\/cli run build/);
 });
 
 test("typecheck runs beside default shards and remains required by the aggregate gate", async () => {
@@ -398,10 +398,10 @@ test("the mutation job builds the console before Stryker's dry run", async () =>
   // baseline. It is not a sharded test lane, so its one build remains in the job.
   const workflow = await readFile(MUTATION_WORKFLOW_PATH, "utf8");
 
-  const buildIndex = workflow.indexOf("npm --prefix apps/console run build");
+  const buildIndex = workflow.indexOf("pnpm --dir apps/console run build");
   assert.notEqual(buildIndex, -1, "the mutation workflow must build apps/console before the dry run");
 
-  const strykerIndex = workflow.indexOf("npx stryker run");
+  const strykerIndex = workflow.indexOf("pnpm exec stryker run");
   assert.notEqual(strykerIndex, -1, "expected the workflow to run stryker");
   assert.ok(buildIndex < strykerIndex, "the console build must come before stryker");
 });
@@ -426,7 +426,7 @@ test("PostgreSQL shard 0 publishes the retained console build and the parallel p
   assert.match(shard, /needs: \[gate\]/);
   assert.match(proofJob, /needs: \[gate\]/);
   assert.match(proofJob, /if: needs\.gate\.outputs\.run == 'true'/);
-  assert.match(baselineBuild, /run: npm --prefix apps\/console run build/);
+  assert.match(baselineBuild, /run: pnpm --dir apps\/console run build/);
   assert.match(proof, /PDPP_TEST_NEXT_DIST_DIR: \.next-test-ci-\$\{\{ github\.run_id \}\}/);
   assert.match(proof, /run: node scripts\/console-custom-distdir-proof\.mjs/);
   assert.match(proofInstall, /id: reference-dependencies/);
@@ -491,7 +491,7 @@ test("PostgreSQL lane runs on isolated custom Console proof inputs for a main-bo
     "e2e/harness-safety.mjs",
     "apps/console/next.config.mjs",
     "apps/console/package.json",
-    "package-lock.json",
+    "pnpm-lock.yaml",
   ];
   for (const changedPath of isolatedChanges) {
     assert.equal(

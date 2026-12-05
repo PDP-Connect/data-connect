@@ -41,7 +41,7 @@ Whichever tag the template names, the GHCR package must be anonymously pullable
 before the template is published:
 
 ```sh
-npm run railway:ghcr-public -- --tag <version-tag>
+pnpm run railway:ghcr-public --tag <version-tag>
 ```
 
 ## Topology
@@ -201,9 +201,9 @@ The `railway` commands are not run by any test.
 Run local checks before requesting or publishing a live Railway template:
 
 ```sh
-npm run railway:template:test
-npm run railway:env-check:test
-npm run railway:mcp-query-smoke:test
+pnpm run railway:template:test
+pnpm run railway:env-check:test
+pnpm run railway:mcp-query-smoke:test
 ```
 
 (pdpp's original gate also ran `pnpm docker:smoke`, a composed-origin metadata
@@ -242,7 +242,7 @@ For a live source project or scratch template deploy:
 Use [`template.md`](./template.md) for the publication handoff. The button is
 ready for user-facing placement after the 2026-06-06 live gate:
 
-- `npm run railway:ghcr-public` passed against the tag current at that gate
+- `pnpm run railway:ghcr-public` passed against the tag current at that gate
   (`sha-6581820`, since superseded and no longer published).
 - A source project with exactly `core` plus Postgres passes the live gate above.
 - Railway generates and publishes the template.

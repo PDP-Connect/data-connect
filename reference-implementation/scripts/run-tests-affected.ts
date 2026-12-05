@@ -526,7 +526,7 @@ function run(command: string, args: string[], cwd: string): Promise<number> {
 
 export function parseDepth(args: readonly string[]): number {
   if (args.includes("--all"))
-    throw new Error("--all was removed: no selection is complete; run the full RI gate (npm test)");
+    throw new Error("--all was removed: no selection is complete; run the full RI gate (pnpm test)");
   const depthIndex = args.indexOf("--depth");
   if (depthIndex === -1) return DEFAULT_DEPTH;
   const value = Number(args[depthIndex + 1]);
@@ -675,7 +675,7 @@ async function main(): Promise<void> {
     { depth },
   );
   console.log(
-    "[test:fast] heuristic selection: run the full RI gate (npm test) before opening a PR",
+    "[test:fast] heuristic selection: run the full RI gate (pnpm test) before opening a PR",
   );
   console.log(
     `[test:fast] ${selection.files.length} test files; ${selection.reason}${selection.fallback ? " (fallback to full discovery)" : ""}`,

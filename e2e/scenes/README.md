@@ -19,22 +19,22 @@ Run from the repository root. Output is JSON when stdout is not a terminal; `--h
 
 | Command | Example |
 |---|---|
-| `list` | `npm --prefix e2e run -s scenes -- list` (id, title, journey, states, pages, `seededBy`) |
-| `states` | `npm --prefix e2e run -s scenes -- states` (the four gates: routes, type members, connector kinds, fault variants; exit 1 on a gap) |
-| `faults` | `npm --prefix e2e run -s scenes -- faults` (shoots each scene once, reads which dependencies each page touched, writes `generated/faults.json`; `shoot --faults` adds its variants) |
-| `doctor` | `npm --prefix e2e run -s scenes -- doctor --build` (workspace builds, console build, Chromium, ports) |
-| `serve` | `npm --prefix e2e run -s scenes -- serve first-sync-running` (prints URL and password file; Ctrl-C stops) |
-| `shoot` | `npm --prefix e2e run -s scenes -- shoot --scene row-10-paused --size phone --theme dark --loading --out ~/.tmp/x` |
-| `check` | `npm --prefix e2e run -s scenes -- check --manifest ~/.tmp/x/manifest.json --min-severity medium` |
-| `facts` | `npm --prefix e2e run -s scenes -- facts w1` (a running world), or `facts one-of-each-kind --dial catalogue=down` (starts the world, prints what is so, stops). For judges only |
-| `catalogue kinds` | `npm --prefix e2e run -s scenes -- catalogue kinds` (each connector kind and its connectors) |
-| `catalogue refresh` | `npm --prefix e2e run -s scenes -- catalogue refresh --from ~/code/data-connectors` (the manifests committed at that checkout's HEAD) |
+| `list` | `pnpm --dir e2e run -s scenes list` (id, title, journey, states, pages, `seededBy`) |
+| `states` | `pnpm --dir e2e run -s scenes states` (the four gates: routes, type members, connector kinds, fault variants; exit 1 on a gap) |
+| `faults` | `pnpm --dir e2e run -s scenes faults` (shoots each scene once, reads which dependencies each page touched, writes `generated/faults.json`; `shoot --faults` adds its variants) |
+| `doctor` | `pnpm --dir e2e run -s scenes doctor --build` (workspace builds, console build, Chromium, ports) |
+| `serve` | `pnpm --dir e2e run -s scenes serve first-sync-running` (prints URL and password file; Ctrl-C stops) |
+| `shoot` | `pnpm --dir e2e run -s scenes shoot --scene row-10-paused --size phone --theme dark --loading --out ~/.tmp/x` |
+| `check` | `pnpm --dir e2e run -s scenes check --manifest ~/.tmp/x/manifest.json --min-severity medium` |
+| `facts` | `pnpm --dir e2e run -s scenes facts w1` (a running world), or `facts one-of-each-kind --dial catalogue=down` (starts the world, prints what is so, stops). For judges only |
+| `catalogue kinds` | `pnpm --dir e2e run -s scenes catalogue kinds` (each connector kind and its connectors) |
+| `catalogue refresh` | `pnpm --dir e2e run -s scenes catalogue refresh --from ~/code/data-connectors` (the manifests committed at that checkout's HEAD) |
 | `up`, `see`, `act`, `dial`, `trace`, `down`, `ls` | the hands: see "Do a job in a world" below; each takes `--help` |
-| `walk` | `npm --prefix e2e run -s scenes -- walk --job update-one --attempts 3 --out ~/.tmp/walks` (a model does a job; see "Walks") |
-| `changed` | `npm --prefix e2e run -s scenes -- changed --before ~/.tmp/a/manifest.json --after ~/.tmp/b/manifest.json` (the states a judge must see again: words changed with ids, ports and times folded, picture moved past `--picture-distance`, or new; `judge/changed.ts`) |
-| `judge`, `ledger` | `npm --prefix e2e run -s scenes -- judge truth --world one-of-each-kind --out ~/.tmp/judge --run` (see "Judges and the ledger") |
-| `switcher` | `npm --prefix e2e run -s scenes -- switcher --port 18749` (a page on this computer's LAN address for a phone: worlds and scenes by page; Open signs in; dials as buttons) |
-| `dial` | `npm --prefix e2e run -s scenes -- dial w1 catalogue=down` (a world from `up`), or `dial --world-dir <worldDir from serve> catalogue=down` |
+| `walk` | `pnpm --dir e2e run -s scenes walk --job update-one --attempts 3 --out ~/.tmp/walks` (a model does a job; see "Walks") |
+| `changed` | `pnpm --dir e2e run -s scenes changed --before ~/.tmp/a/manifest.json --after ~/.tmp/b/manifest.json` (the states a judge must see again: words changed with ids, ports and times folded, picture moved past `--picture-distance`, or new; `judge/changed.ts`) |
+| `judge`, `ledger` | `pnpm --dir e2e run -s scenes judge truth --world one-of-each-kind --out ~/.tmp/judge --run` (see "Judges and the ledger") |
+| `switcher` | `pnpm --dir e2e run -s scenes switcher --port 18749` (a page on this computer's LAN address for a phone: worlds and scenes by page; Open signs in; dials as buttons) |
+| `dial` | `pnpm --dir e2e run -s scenes dial w1 catalogue=down` (a world from `up`), or `dial --world-dir <worldDir from serve> catalogue=down` |
 
 `shoot` flags: `--scene a,b`, `--ci` (the scenes the pull-request job runs, from `ci-scope.ts`), `--page <regex>`, `--size phone,desktop`, `--theme light,dark`,
 `--device-scale 2` (double screenshot pixel density),
@@ -62,7 +62,7 @@ from a real instance stays outside the repository).
 
 A world is a running copy of DataConnect with invented data, on this computer, with no live
 outside services. You use it as a person does: look at the screen, press things, type. Run every
-command from the repository root as `npm --prefix e2e run -s scenes -- <command>`; below that
+command from the repository root as `pnpm --dir e2e run -s scenes <command>`; below that
 prefix is written `scenes`. Add `--human` to read plain text instead of JSON.
 
 1. `scenes up <world>` starts one and prints its `id` (like `w1`) when it is ready and signed in,

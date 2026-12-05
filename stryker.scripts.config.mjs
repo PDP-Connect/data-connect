@@ -29,6 +29,10 @@
 
 /** @type {import('@stryker-mutator/api/core').PartialStrykerOptions} */
 export default {
+  // Name the runner plugin. Stryker's default `@stryker-mutator/*` glob only
+  // looks beside `@stryker-mutator/core`, and under pnpm's strict layout the
+  // Vitest runner is not there, so the glob loads no test runner.
+  plugins: ["@stryker-mutator/vitest-runner"],
   testRunner: "vitest",
   // The `scripts/` tests run as part of the root Vitest project -- `test.include`
   // in vite.config.ts lists them explicitly -- so the native runner applies and

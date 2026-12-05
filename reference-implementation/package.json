@@ -122,10 +122,15 @@
   "devDependencies": {
     "@babel/parser": "8.1.3",
     "@biomejs/biome": "2.6.9",
+    "@modelcontextprotocol/sdk": "^1.32.0",
+    "@pdpp/list-envelope": "*",
     "@pdpp/polyfill-connectors": "file:./vendor/pdpp-polyfill-connectors-0.0.1.tgz",
+    "@stryker-mutator/api": "10.1.1",
     "@types/better-sqlite3": "^9.6.0",
+    "@types/jsdom": "^30.0.0",
     "jsdom": "^31.0.1",
     "pino-pretty": "^13.2.0",
+    "typescript": "npm:@typescript/typescript6@^6.0.2",
     "ultracite": "^8.3.1"
   },
   "optionalDependencies": {

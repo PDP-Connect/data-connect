@@ -22,7 +22,9 @@ import { spawnSync } from "node:child_process"
 import { homedir } from "node:os"
 import { dirname, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { dump, load, loadAll } from "js-yaml"
 import { isMainModule } from "./is-main-module.js"
+import { pnpmCommand } from "./pnpm-command.js"
 import {
   KEEP_GENERATIONS,
   collectOldStageGenerations,
@@ -170,7 +172,8 @@ function sourceInputFiles(projectRoot) {
   ]
   return [
     join(projectRoot, "package.json"),
-    join(projectRoot, "package-lock.json"),
+    join(projectRoot, "pnpm-lock.yaml"),
+    join(projectRoot, "pnpm-workspace.yaml"),
     // The recipe itself is a behavior-affecting input: changing it must
     // invalidate any cache built under the old recipe.
     join(projectRoot, "scripts", "ensure-reference-stack.js"),
@@ -300,29 +303,20 @@ function defaultNodeBinary(projectRoot) {
   )
 }
 
-function npmCommand(nodeBinary) {
-  const npmCli = process.env.npm_execpath
-  if (npmCli && existsSync(npmCli)) return [nodeBinary, npmCli]
-  return [process.platform === "win32" ? "npm.cmd" : "npm"]
-}
-
-function runNpm(nodeBinary, args, options) {
-  const [command, ...prefix] = npmCommand(nodeBinary)
-  return run(command, [...prefix, ...args], {
-    ...options,
-    shell: process.platform === "win32" && command === "npm.cmd",
-  })
+function runPnpm(nodeBinary, args, options) {
+  const { command, args: prefix, shell } = pnpmCommand({ nodePath: nodeBinary })
+  return run(command, [...prefix, ...args], { ...options, shell })
 }
 
 export function ensureHostDependencies(projectRoot, nodeBinary) {
   if (existsSync(join(projectRoot, "node_modules", ".bin", "tsx"))) return
   if (process.env.CI !== "true" && process.env.CI !== "1") {
-    fail("workspace dependencies are not provisioned; run npm ci --allow-git=all --ignore-scripts --no-audit --no-fund explicitly in the worktree or container before staging the reference stack")
+    fail("workspace dependencies are not provisioned; run pnpm install --frozen-lockfile --ignore-scripts explicitly in the worktree or container before staging the reference stack")
   }
   console.log("[ensure-reference-stack] Installing workspace dependencies")
-  runNpm(
+  runPnpm(
     nodeBinary,
-    ["ci", "--allow-git=all", "--ignore-scripts", "--no-audit", "--no-fund"],
+    ["install", "--frozen-lockfile", "--ignore-scripts"],
     {
       cwd: projectRoot,
       env: {
@@ -341,22 +335,18 @@ function buildWorkspacePackages(projectRoot, nodeBinary) {
     "reference-implementation/vendor/read-core",
     "reference-implementation/vendor/mcp-server",
   ]
-  runNpm(
-    nodeBinary,
-    [
-      "run",
-      "build",
-      ...workspaces.flatMap(workspace => ["--workspace", workspace]),
-    ],
-    {
+  // One build at a time, in this order: the packages share dist directories
+  // (mcp-server's build also builds cli), so they must not overlap.
+  for (const workspace of workspaces) {
+    runPnpm(nodeBinary, ["--dir", workspace, "run", "build"], {
       cwd: projectRoot,
       env: {
         ...process.env,
         PATCHRIGHT_SKIP_BROWSER_DOWNLOAD: "1",
         PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1",
       },
-    }
-  )
+    })
+  }
 }
 
 function localPackageSpecifier(packageName) {
@@ -531,64 +521,203 @@ export function pruneForeignLibcPackages(stageRoot, libc = hostLibc()) {
   }
 }
 
+// The stage is its own pnpm project, not a workspace member, so it carries the
+// settings the workspace gives the real install:
+//  - nodeLinker hoisted: a flat node_modules of real directories, as npm laid
+//    out. The bundler copies the tree into the app and the layout code below
+//    (prunes, native paths, the no-symlink check) reads node_modules/<name>.
+//  - the workspace overrides, so a pinned transitive range stays pinned.
+//  - every local package overridden to its staged copy. Vendored tarballs and
+//    packages name each other loosely (`*`), and with no workspace to link
+//    them, pnpm would fetch the published copy of the same name instead.
+//  - the install scripts the rebuild step runs on purpose; the install itself
+//    runs with --ignore-scripts.
+const STAGE_BUILT_PACKAGES = [
+  "better-sqlite3",
+  "sqlite-vec",
+  "patchright",
+  "patchright-core",
+]
+
+export function createStagedWorkspaceYaml(projectRoot) {
+  const workspace = load(
+    readFileSync(join(projectRoot, "pnpm-workspace.yaml"), "utf8")
+  )
+  return dump({
+    packages: ["."],
+    nodeLinker: "hoisted",
+    overrides: {
+      ...workspace.overrides,
+      ...Object.fromEntries(
+        LOCAL_PACKAGES.map(([packageName]) => [
+          packageName,
+          localPackageSpecifier(packageName),
+        ])
+      ),
+    },
+    allowBuilds: Object.fromEntries(
+      STAGE_BUILT_PACKAGES.map(packageName => [packageName, true])
+    ),
+  })
+}
+
+// pnpm writes the pinned pnpm's own packages as a first YAML document, ahead
+// of the project's. Only the project's document describes what the install
+// resolved, so read the last one: a package in the pinned pnpm's document is
+// not one the project locks.
+function resolutionId(resolution) {
+  return (
+    resolution?.integrity ??
+    resolution?.tarball ??
+    JSON.stringify(resolution ?? null)
+  )
+}
+
+function lockProject(lockPath) {
+  return loadAll(readFileSync(lockPath, "utf8")).at(-1) ?? {}
+}
+
+function lockedPackages(project) {
+  return new Map(
+    Object.entries(project.packages ?? {}).map(([key, entry]) => [
+      key,
+      resolutionId(entry?.resolution),
+    ])
+  )
+}
+
+// The packages (name@version, no peer suffix) that the runtime's importers
+// reach in the workspace lock, at any depth. The workspace lock pins one
+// version of a name per importer, so a version only another importer (the
+// console, say) pins is not one the reference implementation pinned.
+function reachableKeys(project, roots) {
+  const importers = project.importers ?? {}
+  const reached = new Set()
+  const queue = []
+  const reach = (name, version) => {
+    if (typeof version !== "string" || version.startsWith("link:")) return
+    // pnpm's rule for a lock reference: it names an aliased package in full only
+    // when an "@" comes before any ":". A git+ssh address has its "@" after one.
+    const base = version.replace(/\(.*$/, "")
+    const at = base.indexOf("@")
+    const colon = base.indexOf(":")
+    const aliased = at !== -1 && (colon === -1 || at < colon)
+    const key = aliased ? version : `${name}@${version}`
+    if (!reached.has(key)) {
+      reached.add(key)
+      queue.push(key)
+    }
+  }
+  for (const [importer, names] of roots) {
+    const entry = importers[importer]
+    if (!entry) {
+      fail(`the workspace pnpm-lock.yaml has no importer named ${importer}`)
+    }
+    for (const section of ["dependencies", "devDependencies", "optionalDependencies"]) {
+      for (const [name, locked] of Object.entries(entry[section] ?? {})) {
+        if (!names || names.includes(name)) reach(name, locked?.version)
+      }
+    }
+  }
+  for (let key = queue.pop(); key !== undefined; key = queue.pop()) {
+    const snapshot = project.snapshots?.[key]
+    for (const section of ["dependencies", "optionalDependencies"]) {
+      for (const [name, version] of Object.entries(snapshot?.[section] ?? {})) {
+        reach(name, version)
+      }
+    }
+  }
+  return new Set([...reached].map(key => key.replace(/\(.*$/, "")))
+}
+
+// The stage resolves with pnpm, seeded by the workspace lockfile, so it keeps
+// the workspace's versions only as long as pnpm finds each one in that seed.
+// Check, rather than trust, that nothing came from a new resolution: every
+// registry package the stage locked must be one the reference implementation
+// (plus the root's tsx) reaches in the workspace lock, at the same integrity.
+export function assertStageUsesWorkspaceLock(projectRoot, stageRoot) {
+  const workspaceProject = lockProject(join(projectRoot, "pnpm-lock.yaml"))
+  const reachable = reachableKeys(workspaceProject, [
+    ["reference-implementation", null],
+    [".", ["tsx"]],
+  ])
+  const workspace = new Map(
+    [...lockedPackages(workspaceProject)].filter(([key]) => reachable.has(key))
+  )
+  const localKeys = LOCAL_PACKAGES.map(([packageName]) =>
+    localPackageSpecifier(packageName)
+  )
+  const unpinned = [
+    ...lockedPackages(lockProject(join(stageRoot, "pnpm-lock.yaml"))),
+  ]
+    .filter(([key]) => !localKeys.some(local => key.endsWith(`@${local}`)))
+    .flatMap(([key, resolution]) => {
+      if (!workspace.has(key)) return [key]
+      return workspace.get(key) === resolution
+        ? []
+        : [`${key} (resolved to ${resolution}; the workspace lock pins ${workspace.get(key)})`]
+    })
+  if (unpinned.length > 0) {
+    fail(
+      `the staged install resolved packages the workspace pnpm-lock.yaml does not pin: ${unpinned.join(", ")}`
+    )
+  }
+}
+
 export function installStagedDependencies(projectRoot, stageRoot, nodeBinary) {
   writeFileSync(
     join(stageRoot, "package.json"),
     `${JSON.stringify(createStagedPackageJson(projectRoot, stageRoot), null, 2)}\n`
   )
-  // Pin the stage to the workspace's already-resolved versions instead of
-  // letting npm re-resolve semver ranges against the live registry: the
+  writeFileSync(
+    join(stageRoot, "pnpm-workspace.yaml"),
+    createStagedWorkspaceYaml(projectRoot)
+  )
+  // Seed the stage with the workspace's already-resolved versions instead of
+  // letting pnpm re-resolve semver ranges against the live registry: the
   // cache's source-input hash does not otherwise change when a transitive
   // dependency publishes a new version matching an existing range.
   copyFileSync(
-    join(projectRoot, "package-lock.json"),
-    join(stageRoot, "package-lock.json")
+    join(projectRoot, "pnpm-lock.yaml"),
+    join(stageRoot, "pnpm-lock.yaml")
   )
-  runNpm(
+  const scriptEnv = {
+    ...process.env,
+    PATCHRIGHT_SKIP_BROWSER_DOWNLOAD: "1",
+    PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1",
+  }
+  // --no-frozen-lockfile: the seed is the workspace's lock, which does not
+  // describe this project, so the install has to write its own. CI otherwise
+  // defaults to a frozen install and would refuse.
+  runPnpm(
     nodeBinary,
-    [
-      "install",
-      "--allow-git=all",
-      "--ignore-scripts",
-      "--omit=dev",
-      "--install-links",
-      "--no-audit",
-      "--no-fund",
-    ],
-    {
-      cwd: stageRoot,
-      env: {
-        ...process.env,
-        PATCHRIGHT_SKIP_BROWSER_DOWNLOAD: "1",
-        PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1",
-      },
-    }
+    ["install", "--no-frozen-lockfile", "--prod", "--ignore-scripts"],
+    { cwd: stageRoot, env: scriptEnv }
   )
-  runNpm(
-    nodeBinary,
-    [
-      "rebuild",
-      "better-sqlite3",
-      "sqlite-vec",
-      "patchright",
-      "patchright-core",
-      "--dangerously-allow-all-scripts",
-    ],
-    {
-      cwd: stageRoot,
-      env: {
-        ...process.env,
-        npm_config_build_from_source: "true",
-        npm_config_runtime: "node",
-        npm_config_target:
-          process.env.PDPP_NODE_VERSION || nodeVersion(nodeBinary),
-        PATCHRIGHT_SKIP_BROWSER_DOWNLOAD: "1",
-        PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1",
-      },
-    }
-  )
+  assertStageUsesWorkspaceLock(projectRoot, stageRoot)
+  runPnpm(nodeBinary, ["rebuild", ...STAGE_BUILT_PACKAGES], {
+    cwd: stageRoot,
+    env: {
+      ...scriptEnv,
+      npm_config_build_from_source: "true",
+      npm_config_runtime: "node",
+      npm_config_target:
+        process.env.PDPP_NODE_VERSION || nodeVersion(nodeBinary),
+    },
+  })
+  removePnpmInstallState(stageRoot)
   pruneForeignPlatformPrebuilds(stageRoot)
   pruneForeignLibcPackages(stageRoot)
+}
+
+// pnpm leaves bookkeeping in node_modules: an install timestamp, the absolute
+// path of the store it linked from, and a copy of the lockfile. None of it is
+// needed to run the staged tree, it would make two builds of the same sources
+// hash differently, and the store path would ship inside the app.
+export function removePnpmInstallState(stageRoot) {
+  for (const name of [".modules.yaml", ".pnpm", ".pnpm-workspace-state-v1.json"]) {
+    rmSync(join(stageRoot, "node_modules", name), { force: true, recursive: true })
+  }
 }
 
 function nodeVersion(nodeBinary) {
@@ -723,7 +852,7 @@ export function buildManifest({
   target,
   profile,
 }) {
-  const lockPath = join(projectRoot, "package-lock.json")
+  const lockPath = join(projectRoot, "pnpm-lock.yaml")
   const version = nodeVersion(nodeBinary)
   const nativePaths = nativeArtifactPaths(stageRoot)
   return {
@@ -735,7 +864,7 @@ export function buildManifest({
       version,
     },
     dependencyLock: {
-      path: "source-package-lock.json",
+      path: "source-pnpm-lock.yaml",
       sha256: sha256(lockPath),
     },
     inputs: { sha256: sourceInputHash(projectRoot) },
@@ -915,8 +1044,8 @@ export function stageReferenceStack({
   ) {
     fail("reference-implementation/server/index.ts is missing")
   }
-  if (!existsSync(join(resolvedProjectRoot, "package-lock.json"))) {
-    fail("package-lock.json is required for deterministic staging")
+  if (!existsSync(join(resolvedProjectRoot, "pnpm-lock.yaml"))) {
+    fail("pnpm-lock.yaml is required for deterministic staging")
   }
 
   const version = nodeVersion(nodeBinary)
@@ -960,8 +1089,8 @@ export function stageReferenceStack({
   try {
     copyRuntimeSources(resolvedProjectRoot, temporaryRoot)
     copyFileSync(
-      join(resolvedProjectRoot, "package-lock.json"),
-      join(temporaryRoot, "source-package-lock.json")
+      join(resolvedProjectRoot, "pnpm-lock.yaml"),
+      join(temporaryRoot, "source-pnpm-lock.yaml")
     )
     for (const relativePath of RI_PACKAGE_FILES) {
       if (!existsSync(join(resolvedProjectRoot, relativePath)))

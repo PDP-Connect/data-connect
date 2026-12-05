@@ -53,7 +53,7 @@ function assertDefaultBuildUnchanged(before) {
 }
 
 function runCustomBuild(distDir) {
-  const result = spawnSync("npm", ["--prefix", "apps/console", "run", "build"], {
+  const result = spawnSync("pnpm", ["--dir", "apps/console", "run", "build"], {
     cwd: REPO_ROOT,
     env: {
       ...process.env,

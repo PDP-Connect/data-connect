@@ -3,7 +3,7 @@ name: Encrypted SQLite and sqlite-vec matrix
 env:
   # onnxruntime-node's install script downloads the CUDA 12 provider binaries
   # from nuget.org on linux/x64 even on CPU-only runners; that download is the
-  # ETIMEDOUT flake that fails `npm ci`. No job here requests the CUDA execution
+  # ETIMEDOUT flake that fails `pnpm install`. No job here requests the CUDA execution
   # provider and the CPU binding ships in the package tarball, so skip it.
   # scripts/ci-onnxruntime-install.test.ts guards this setting.
   ONNXRUNTIME_NODE_INSTALL: "skip"
@@ -15,7 +15,8 @@ on:
     branches-ignore: [testeng/integration]
     paths:
       - ".github/workflows/encrypted-sqlite-matrix.yml"
-      - "package-lock.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
       - "reference-implementation/package.json"
       - "reference-implementation/server/db.ts"
       - "reference-implementation/server/sqlite-encryption.ts"
@@ -72,13 +73,13 @@ jobs:
           node-version: "24.22.1"
           package-manager-cache: false
 
-      - name: Restore npm downloads and connector release archives
+      - name: Restore pnpm store downloads and connector release archives
         uses: ./.github/actions/dependency-download-cache
 
       - name: Install dependencies
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
-      - name: Save missing npm downloads and connector release archives
+      - name: Save missing pnpm store downloads and connector release archives
         if: github.event_name == 'push'
         uses: ./.github/actions/dependency-download-cache
         with:
@@ -103,7 +104,7 @@ jobs:
         run: |
           set -o pipefail
           result=0
-          npm --prefix reference-implementation run test:sqlite-encryption-matrix 2>&1 | tee "$RUNNER_TEMP/encrypted-sqlite-matrix.txt" || result=$?
+          pnpm --dir reference-implementation run test:sqlite-encryption-matrix 2>&1 | tee "$RUNNER_TEMP/encrypted-sqlite-matrix.txt" || result=$?
           {
             echo "## ${{ matrix.name }} (${{ matrix.target }})"
             echo '```text'

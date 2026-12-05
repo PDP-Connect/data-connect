@@ -59,7 +59,7 @@ const RUNNER_MISSING_MESSAGE =
 
 const TSX_MISSING_MESSAGE =
   "@pdpp/local-collector is not built and tsx was not found to run it from source. " +
-  'Run "npm install" at the repository root, or install the published package with ' +
+  'Run "pnpm install" at the repository root, or install the published package with ' +
   '"npm i -g @pdpp/local-collector".';
 
 export type SpawnFn = (

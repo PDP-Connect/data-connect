@@ -11,7 +11,7 @@
 import { existsSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { spawnSync } from "node:child_process";
+import { spawnPnpm } from "./pnpm-command.js";
 import { platform } from "node:os";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -45,8 +45,8 @@ function isStale() {
     join(serverDir, "index.js"),
     join(serverDir, "protected-routes.js"),
     join(serverDir, "package.json"),
-    join(serverDir, "package-lock.json"),
-    // Library code — if npm updated the dependency, this will be newer
+    join(serverDir, "pnpm-lock.yaml"),
+    // Library code — if the install updated the dependency, this will be newer
     join(
       nodeModulesDir,
       "@opendatalabs",
@@ -89,7 +89,7 @@ if (!existsSync(nodeModulesDir) || hasMissingRequiredDeps) {
     );
   }
   console.log("[ensure-personal-server] Installing personal-server deps...");
-  const install = spawnSync("npm", ["install"], {
+  const install = spawnPnpm(["install", "--frozen-lockfile"], {
     cwd: serverDir,
     stdio: "inherit",
   });
@@ -100,7 +100,7 @@ if (!existsSync(nodeModulesDir) || hasMissingRequiredDeps) {
 
 // --- Build ---
 console.log("[ensure-personal-server] Building personal-server binary...");
-const build = spawnSync("npm", ["run", "build"], {
+const build = spawnPnpm(["run", "build"], {
   cwd: serverDir,
   stdio: "inherit",
 });

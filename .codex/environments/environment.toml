@@ -4,21 +4,21 @@ name = "default"
 
 [setup]
 script = '''
-npm install
-npm run prebuild:all
+pnpm install
+pnpm run prebuild:all
 '''
 
 [[actions]]
 name = "Dev App"
 icon = "run"
-command = "npm run dev:app"
+command = "pnpm run dev:app"
 
 [[actions]]
 name = "Typecheck"
 icon = "tool"
-command = "npm run typecheck"
+command = "pnpm run typecheck"
 
 [[actions]]
 name = "Test"
 icon = "test"
-command = "npm test"
+command = "pnpm test"

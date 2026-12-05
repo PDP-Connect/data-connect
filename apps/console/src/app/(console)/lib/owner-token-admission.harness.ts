@@ -52,7 +52,7 @@ export function installNextRequestMocks(t: typeof test, { renderCache = false } 
   assert.equal(
     typeof t.mock.module,
     "function",
-    "run with --experimental-test-module-mocks (npm --prefix apps/console test passes it)"
+    "run with --experimental-test-module-mocks (pnpm --dir apps/console test passes it)"
   );
   if (renderCache) {
     // React's cache is a passthrough outside an RSC render. Give zero-argument

@@ -8,7 +8,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs"
-import { pathToFileURL } from "node:url"
+import { fileURLToPath, pathToFileURL } from "node:url"
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { after, describe, it } from "node:test"
@@ -19,67 +19,125 @@ import {
   resolveImportOnlyExport,
 } from "./build.js"
 
+const packageRoot = join(dirname(fileURLToPath(import.meta.url)), "..")
+
 describe("personal-server production dependency listing", () => {
-  it("runs npm through Node and parses Windows dependency paths", () => {
-    let invocation
-    const spawn = (...args) => {
-      invocation = args
-      return {
-        status: 0,
-        stdout: [
-          "D:\\a\\data-connect\\personal-server",
-          "D:\\a\\data-connect\\personal-server\\node_modules\\hono",
-          "D:\\a\\data-connect\\personal-server\\node_modules\\zod",
-          "",
-        ].join("\r\n"),
-        stderr: "",
-      }
+  it("lists what production code reaches, nested copies included, and nothing else", () => {
+    const root = mkdtempSync(join(tmpdir(), "personal-server-deps-"));
+    try {
+      const install = (dir, manifest) => {
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, "package.json"), JSON.stringify(manifest));
+      };
+      install(root, {
+        dependencies: { hono: "1", "@scope/server": "1" },
+        optionalDependencies: { "native-for-another-platform": "1" },
+        devDependencies: { esbuild: "1" },
+      });
+      const modules = join(root, "node_modules");
+      install(join(modules, "hono"), { dependencies: { zod: "1" } });
+      install(join(modules, "zod"), {});
+      // A dev dependency and the dependency it alone brings.
+      install(join(modules, "esbuild"), { dependencies: { "dev-only-helper": "1" } });
+      install(join(modules, "dev-only-helper"), {});
+      // The scoped package pins its own, older zod, nested beside it.
+      install(join(modules, "@scope", "server"), {
+        dependencies: { zod: "0.9" },
+        peerDependencies: { hono: "1" },
+      });
+      install(join(modules, "@scope", "server", "node_modules", "zod"), {});
+
+      assert.deepEqual(
+        listProductionDependencyPaths({ root }).sort(),
+        [
+          join(modules, "@scope", "server"),
+          join(modules, "@scope", "server", "node_modules", "zod"),
+          join(modules, "hono"),
+          join(modules, "zod"),
+        ].sort()
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  describe("an install that is missing something production code needs", () => {
+    const roots = []
+    after(() => {
+      for (const root of roots) rmSync(root, { recursive: true, force: true })
+    })
+    const install = (dir, manifest) => {
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, "package.json"), JSON.stringify(manifest))
+    }
+    const newRoot = () => {
+      const root = mkdtempSync(join(tmpdir(), "personal-server-deps-"))
+      roots.push(root)
+      return root
     }
 
-    const paths = listProductionDependencyPaths({
-      root: "D:\\a\\data-connect\\personal-server",
-      platformName: "win32",
-      nodePath: "C:\\hostedtoolcache\\node.exe",
-      npmCliPath: "C:\\hostedtoolcache\\npm\\bin\\npm-cli.js",
-      spawn,
+    it("fails, naming it, when a required dependency of the app is not installed", () => {
+      const root = newRoot()
+      install(root, { dependencies: { hono: "1", zod: "1" } })
+      install(join(root, "node_modules", "hono"), {})
+      assert.throws(() => listProductionDependencyPaths({ root }), /zod/)
     })
 
-    assert.deepEqual(invocation, [
-      "C:\\hostedtoolcache\\node.exe",
-      [
-        "C:\\hostedtoolcache\\npm\\bin\\npm-cli.js",
-        "ls",
-        "--omit=dev",
-        "--all",
-        "--parseable",
-      ],
-      {
-        cwd: "D:\\a\\data-connect\\personal-server",
-        encoding: "utf8",
-        shell: false,
-      },
-    ])
-    assert.deepEqual(paths, [
-      "D:\\a\\data-connect\\personal-server\\node_modules\\hono",
-      "D:\\a\\data-connect\\personal-server\\node_modules\\zod",
-    ])
+    it("fails, naming both, when a required dependency of an installed package is not installed", () => {
+      const root = newRoot()
+      install(root, { dependencies: { hono: "1" } })
+      install(join(root, "node_modules", "hono"), { dependencies: { zod: "1" } })
+      assert.throws(() => listProductionDependencyPaths({ root }), /hono[\s\S]*zod|zod[\s\S]*hono/)
+    })
+
+    it("fails when a required dependency exists only above the package root", () => {
+      const outer = newRoot()
+      install(join(outer, "node_modules", "hono"), {})
+      const root = join(outer, "app")
+      install(root, { dependencies: { hono: "1" } })
+      assert.throws(() => listProductionDependencyPaths({ root }), /hono/)
+    })
+
+    it("fails when a required peer dependency is not installed", () => {
+      const root = newRoot()
+      install(root, { dependencies: { server: "1" } })
+      install(join(root, "node_modules", "server"), { peerDependencies: { hono: "1" } })
+      assert.throws(() => listProductionDependencyPaths({ root }), /hono/)
+    })
+
+    it("fails when a dependency is also declared as an optional peer and is not installed", () => {
+      const root = newRoot()
+      install(root, {
+        dependencies: { hono: "1" },
+        peerDependencies: { hono: "1" },
+        peerDependenciesMeta: { hono: { optional: true } },
+      })
+      assert.throws(() => listProductionDependencyPaths({ root }), /hono/)
+    })
+
+    it("still skips an optional dependency, and an optional peer, that is not installed", () => {
+      const root = newRoot()
+      install(root, { dependencies: { server: "1" }, optionalDependencies: { "native-for-another-platform": "1" } })
+      install(join(root, "node_modules", "server"), {
+        peerDependencies: { "wanted-if-present": "1" },
+        peerDependenciesMeta: { "wanted-if-present": { optional: true } },
+      })
+      assert.deepEqual(listProductionDependencyPaths({ root }), [join(root, "node_modules", "server")])
+    })
   })
 
-  it("reports process launch errors instead of an undefined message", () => {
-    assert.throws(
-      () =>
-        listProductionDependencyPaths({
-          spawn: () => ({
-            status: null,
-            stdout: undefined,
-            stderr: undefined,
-            error: new Error("spawn npm ENOENT"),
-          }),
-        }),
-      /Failed to list production dependencies: spawn npm ENOENT/
-    )
-  })
-})
+  it("agrees with the package manager on this package's real install", () => {
+    // Only meaningful where the dependencies are installed; the build itself
+    // needs them, so CI always has them.
+    if (!existsSync(join(packageRoot, "node_modules", "hono"))) return;
+    const paths = listProductionDependencyPaths({ root: packageRoot });
+    assert.ok(paths.length > 0);
+    assert.ok(paths.every(path => path.startsWith(join(packageRoot, "node_modules"))));
+    assert.ok(paths.some(path => path.endsWith(join("node_modules", "hono"))));
+    // A development dependency of the build must not be shipped.
+    assert.ok(!paths.some(path => path.endsWith(join("node_modules", "@yao-pkg", "pkg"))));
+  });
+});
 
 // Export resolution is delegated to Node, so these tests check *agreement with
 // Node* rather than the behaviour of a second implementation.

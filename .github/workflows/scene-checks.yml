@@ -16,7 +16,7 @@ name: scene-checks
 
 env:
   # onnxruntime-node's install script downloads CUDA binaries on linux/x64 even on CPU-only
-  # runners; that download is the ETIMEDOUT flake that fails `npm ci`. Nothing here needs it.
+  # runners; that download is the ETIMEDOUT flake that fails `pnpm install`. Nothing here needs it.
   ONNXRUNTIME_NODE_INSTALL: "skip"
 
 on:
@@ -101,7 +101,8 @@ jobs:
               scripts/fetch-connectors.js|\
               src/lib/open-resource.ts|\
               package.json|\
-              package-lock.json)
+              pnpm-lock.yaml|\
+              pnpm-workspace.yaml)
                 scene_impacting=true
                 break
                 ;;
@@ -134,7 +135,10 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24.22.1"
-          cache: npm
+          package-manager-cache: false
+
+      - name: Setup pnpm
+        uses: ./.github/actions/setup-pnpm
 
       # Restore the installed trees (keyed on the lockfiles) and install only on a miss, as
       # reference-implementation.yml does. The browser cache is keyed on e2e's lockfile: it
@@ -146,30 +150,41 @@ jobs:
           path: |
             node_modules
             .connector-release-cache
-            reference-implementation/node_modules
-            packages/local-collector/node_modules
             apps/console/node_modules
             e2e/node_modules
+            packages/collector-runtime/node_modules
+            packages/connector-protocol/node_modules
+            packages/local-collector/node_modules
+            packages/polyfill-connectors/node_modules
+            reference-implementation/node_modules
+            reference-implementation/vendor/brand/node_modules
+            reference-implementation/vendor/brand-react/node_modules
+            reference-implementation/vendor/cli/node_modules
+            reference-implementation/vendor/display/node_modules
+            reference-implementation/vendor/list-envelope/node_modules
+            reference-implementation/vendor/mcp-server/node_modules
+            reference-implementation/vendor/operator-ui/node_modules
+            reference-implementation/vendor/read-core/node_modules
             ~/.cache/ms-playwright
-          key: scene-node-modules-v1-${{ runner.os }}-ubuntu24.04-node24.22.1-${{ hashFiles('package-lock.json', 'connectors/lock.json', 'e2e/package-lock.json') }}
+          key: scene-node-modules-v2-${{ runner.os }}-ubuntu24.04-node24.22.1-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'connectors/lock.json', 'e2e/pnpm-lock.yaml') }}
 
       - name: Install dependencies
         if: steps.node-modules-cache.outputs.cache-hit != 'true'
         run: |
-          npm ci
-          npm --prefix e2e ci --no-audit --no-fund
+          pnpm install --frozen-lockfile
+          pnpm --dir e2e install --frozen-lockfile
 
-      # A restored tree skips npm's lifecycle scripts, so run what `npm ci` would.
+      # A restored tree skips pnpm's lifecycle scripts, so run what `pnpm install` would.
       - name: Run install lifecycle scripts on a restored tree
         if: steps.node-modules-cache.outputs.cache-hit == 'true'
-        run: npm run postinstall
+        run: pnpm run postinstall
 
       # Try the pinned browser on the runner's existing libraries before asking APT.
       # A failed smoke gets the official dependency install and must pass a fresh launch.
       - name: Install the scene browser
         timeout-minutes: 8
         run: |
-          npm --prefix e2e exec -- playwright install chromium-headless-shell
+          pnpm --dir e2e exec playwright install chromium-headless-shell
 
           check_browser() {
             (
@@ -189,7 +204,7 @@ jobs:
           }
 
           if ! check_browser; then
-            timeout --kill-after=15s 3m npm --prefix e2e exec -- playwright install-deps chromium-headless-shell
+            timeout --kill-after=15s 3m pnpm --dir e2e exec playwright install-deps chromium-headless-shell
             check_browser
           fi
 
@@ -198,7 +213,7 @@ jobs:
       - name: Build the workspace packages and the console
         env:
           NEXT_TELEMETRY_DISABLED: "1"
-        run: npm --prefix e2e run -s scenes -- doctor --build --human
+        run: pnpm --dir e2e run -s scenes doctor --build --human
 
       # The ledger's source grounding (e2e/scenes/ledger/ground.ts) shells out to ripgrep.
       - name: Install ripgrep
@@ -243,7 +258,7 @@ jobs:
         run: |
           scope=(--ci)
           if [[ "$SCOPE" == "all" ]]; then scope=(); fi
-          npm --prefix e2e run -s scenes -- shoot "${scope[@]}" --size phone,desktop --theme "$THEME" --jobs 2 --out "$RUNNER_TEMP/scenes"
+          pnpm --dir e2e run -s scenes shoot "${scope[@]}" --size phone,desktop --theme "$THEME" --jobs 2 --out "$RUNNER_TEMP/scenes"
 
       - name: Upload the scene manifest and pictures
         if: always()

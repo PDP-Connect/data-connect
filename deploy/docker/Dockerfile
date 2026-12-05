@@ -4,7 +4,7 @@
 # from its new home in data-connect, targeting the same runtime contract
 # PDP-Connect/pdpp's own Dockerfile documents (AS_PORT=7662, RS_PORT=7663,
 # PDPP_REFERENCE_REVISION build-arg, the "core" hosted image). Adapted for
-# this repo's npm workspaces (pdpp uses pnpm) and its own path layout
+# this repo's pnpm workspaces and its own path layout
 # (reference-implementation/vendor/* here, packages/* there).
 
 ARG NODE_VERSION=24.22.1-bookworm-slim@sha256:55fb5f5a527ea2c5c4a95f963e48ef90aa38c7b346054fdc8ee9957a2b55d205
@@ -21,6 +21,14 @@ RUN apt-get update \
 
 FROM base AS deps
 
+# pnpm comes from Corepack at the version the root package.json pins in
+# "packageManager", so the image and CI install with the same pnpm. This lives
+# in `deps`, not `base`, so the browser layers do not rebuild when only
+# package.json changes.
+COPY package.json /tmp/package-manager/package.json
+RUN cd /tmp/package-manager && corepack enable && pnpm --version \
+  && rm -rf /tmp/package-manager
+
 # Skip Patchright's postinstall browser download during the manifest-only
 # install: it needs network access this stage should not depend on, and the
 # browser this image actually needs is installed explicitly in the
@@ -29,7 +37,7 @@ FROM base AS deps
 ENV PATCHRIGHT_SKIP_BROWSER_DOWNLOAD=1 \
     PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 
-COPY package.json package-lock.json ./
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY packages/collector-runtime/package.json packages/collector-runtime/package.json
 COPY packages/connector-protocol/package.json packages/connector-protocol/package.json
 COPY packages/local-collector/package.json packages/local-collector/package.json
@@ -49,13 +57,12 @@ COPY reference-implementation/vendor/read-core/package.json reference-implementa
 # into this image; production installs resolve them from the signed catalog.
 COPY reference-implementation/vendor/pdpp-reference-contract-0.1.0.tgz reference-implementation/vendor/
 
-# --allow-git=all: this repo declares a git-sourced devDependency
-# (@opendatalabs/data-connectors-tools); the manifest-only tree above is
-# enough for npm to resolve it. --ignore-scripts here for the same reason
-# as the Patchright env vars: native rebuilds happen explicitly below, after
-# the full source tree exists, not against a manifest-only skeleton.
-RUN npm install --allow-git=all --omit=dev --ignore-scripts \
-  && npm rebuild better-sqlite3 esbuild onnxruntime-node protobufjs
+# --frozen-lockfile installs exactly what pnpm-lock.yaml records. --prod leaves
+# devDependencies (including the git-sourced @opendatalabs/data-connectors-tools)
+# out. --ignore-scripts here for the same reason as the Patchright env vars:
+# native rebuilds happen explicitly below, not against a manifest-only skeleton.
+RUN pnpm install --frozen-lockfile --prod --ignore-scripts \
+  && pnpm rebuild better-sqlite3 esbuild onnxruntime-node protobufjs
 
 FROM deps AS source
 
@@ -67,22 +74,39 @@ COPY . .
 # compatibility dependency.
 RUN rm -f /app/reference-implementation/vendor/pdpp-polyfill-connectors-0.0.1.tgz
 
+# The runtime install above leaves out devDependencies, but the builds below
+# need the toolchain (tsc, tsx). Install it here, after the full tree exists,
+# for every project except reference-implementation: one of its devDependencies
+# is a tarball this image deliberately excludes (.dockerignore), and the
+# reference server needs only the production dependencies installed above.
+RUN pnpm install --frozen-lockfile --ignore-scripts \
+    --filter '!pdpp-reference-implementation'
+
 # mcp-server ships as dist/-built output (not source-resolved), and depends
 # on both vendor/cli and vendor/read-core (also dist/-built) -- mcp-server's
 # own build script builds cli first, but not read-core, so that one needs
 # its own explicit build step. Confirmed live: without vendor/read-core's
 # build, the server crashes at boot with ERR_MODULE_NOT_FOUND on
 # @pdpp/read-core/dist/index.js, imported from mcp-server's own dist output.
-RUN npm run build --workspace=packages/connector-protocol --workspace=packages/collector-runtime \
-  && npm run build --workspace=reference-implementation/vendor/read-core \
-  && npm run build --workspace=reference-implementation/vendor/mcp-server
+RUN pnpm --dir packages/connector-protocol run build \
+  && pnpm --dir packages/collector-runtime run build \
+  && pnpm --dir reference-implementation/vendor/read-core run build \
+  && pnpm --dir reference-implementation/vendor/mcp-server run build
 
 # Build the hosted console against the completed workspace tree. The console's
 # standalone output traces its workspace dependencies, so it must be built
 # after the reference and shared-package outputs above exist.
+# Runtime stages copy this tree, not `source`: the same install without
+# devDependencies drops the build toolchain again and leaves the built dist/
+# output in place.
+FROM source AS runtime-source
+
+RUN pnpm install --frozen-lockfile --prod --ignore-scripts \
+  && pnpm rebuild better-sqlite3 esbuild onnxruntime-node protobufjs
+
 FROM source AS console-builder
 
-RUN npm run build --workspace=apps/console
+RUN pnpm --dir apps/console run build
 
 FROM base AS reference
 
@@ -107,7 +131,7 @@ RUN mkdir -p /var/lib/pdpp
 # The source stage's node_modules already resolves collector-runtime and
 # connector-protocol to real, built dist/ output (via workspace symlinks) —
 # retain that full tree rather than a manifest-only overlay.
-COPY --from=source /app /app
+COPY --from=runtime-source /app /app
 
 # Declares the folder; on its own this is an anonymous volume that does not survive the container being
 # recreated. Run with a named one: docker run -v pdpp-data:/var/lib/pdpp (deploy/docker/README.md).
@@ -198,7 +222,7 @@ ENV NODE_ENV=production \
 # working. Keep the folder on a volume.
 RUN mkdir -p /var/lib/pdpp
 
-COPY --from=source /app /app
+COPY --from=runtime-source /app /app
 
 # Declares the folder; on its own this is an anonymous volume that does not survive the container being
 # recreated. Run with a named one: docker run -v pdpp-data:/var/lib/pdpp (deploy/docker/README.md).

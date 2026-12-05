@@ -61,8 +61,9 @@ function fail(message: string): never {
 }
 
 function parseBackend(argv: string[]): "postgresql" {
-  const args = argv[0] === "--" ? argv.slice(1) : argv;
-  if (args.length !== 2 || args[0] !== "--backend" || args[1] !== "postgresql") {
+  // Exactly these two arguments: a stray "--" from a package manager's argument
+  // forwarding is a wrong invocation, not something to skip.
+  if (argv.length !== 2 || argv[0] !== "--backend" || argv[1] !== "postgresql") {
     fail("use exactly --backend postgresql");
   }
   return "postgresql";

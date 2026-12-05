@@ -15,7 +15,8 @@ on:
       - scripts/test-scratch/**
       - connectors/lock.json
       - package.json
-      - package-lock.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
       - .github/actions/reference-dependencies/action.yml
       - .github/workflows/large-upload-proof.yml
   schedule:
@@ -55,13 +56,13 @@ jobs:
 
       - name: Build workspace packages
         if: steps.reference-dependencies.outputs.cache-hit == 'true'
-        # npm ci runs workspace prepare scripts on a cache miss. The installed
+        # pnpm install runs workspace prepare scripts on a cache miss. The installed
         # tree cache does not store those outputs, so rebuild only after a hit.
         run: |
-          npm --prefix packages/connector-protocol run build
-          npm --prefix packages/collector-runtime run build
-          npm --prefix reference-implementation/vendor/read-core run build
-          npm --prefix reference-implementation/vendor/mcp-server run build
+          pnpm --dir packages/connector-protocol run build
+          pnpm --dir packages/collector-runtime run build
+          pnpm --dir reference-implementation/vendor/read-core run build
+          pnpm --dir reference-implementation/vendor/mcp-server run build
 
       - name: Test staged uploads at full size
         working-directory: reference-implementation
@@ -70,4 +71,4 @@ jobs:
           PDPP_TEST_PROFILE: memory-default
           PDPP_SKIP_AUTO_SCHEDULE_ENROLLMENT: "1"
           PDPP_TEST_FULL_SCALE_UPLOAD: "1"
-        run: npm run test:manual-upload-no-whole-file-read
+        run: pnpm run test:manual-upload-no-whole-file-read

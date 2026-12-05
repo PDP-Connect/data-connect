@@ -123,7 +123,7 @@ async function main() {
     options: { all: { type: "boolean" }, build: { type: "boolean" }, help: { type: "boolean" }, out: { type: "string" }, "update-baseline": { type: "boolean" } },
   })
   if (values.help) {
-    console.log("Usage: npm --prefix e2e run -s verify-console-change -- [--all] [--build] [--out DIR] [--update-baseline] [REPO_RELATIVE_FILE ...]")
+    console.log("Usage: pnpm --dir e2e run -s verify-console-change [--all] [--build] [--out DIR] [--update-baseline] [REPO_RELATIVE_FILE ...]")
     return
   }
   const root = resolve(repoRoot)

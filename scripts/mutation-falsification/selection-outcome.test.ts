@@ -122,8 +122,8 @@ function repository(
     join(directory, "node_modules")
   )
   writeFileSync(
-    join(directory, "package-lock.json"),
-    readFileSync(join(REPOSITORY_ROOT, "package-lock.json"))
+    join(directory, "pnpm-lock.yaml"),
+    readFileSync(join(REPOSITORY_ROOT, "pnpm-lock.yaml"))
   )
   return directory
 }

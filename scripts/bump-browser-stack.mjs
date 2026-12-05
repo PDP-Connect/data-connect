@@ -25,7 +25,7 @@ export const MANIFESTS = [
 	{ path: "playwright-runner/package.json", name: "playwright" },
 ];
 
-/** Folders whose lock file `npm install --package-lock-only` must regenerate. */
+/** Folders whose lock file `pnpm install --lockfile-only` must regenerate. */
 export const LOCK_FOLDERS = [".", "pdpp-runtime", "playwright-runner"];
 
 /** Rewrites one dependency's version in manifest text, keeping a leading `^` or `~`. */

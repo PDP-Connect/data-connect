@@ -1,5 +1,5 @@
 name: Install reference dependencies
-description: Restore npm downloads and installed dependencies for the reference test lanes.
+description: Set up pnpm, then restore pnpm store downloads and installed dependencies for the reference test lanes.
 inputs:
   save:
     description: Save on a cache miss during a push or warm workflow dispatch.
@@ -14,14 +14,17 @@ outputs:
 runs:
   using: composite
   steps:
+    - name: Set up pnpm
+      uses: ./.github/actions/setup-pnpm
+
     - name: Determine cache inputs
       id: runtime
       shell: bash
       run: |
-        npm_cache=$(npm config get cache)
+        pnpm_store=$(pnpm store path)
         node_version=$(node -p process.versions.node)
         arch=$(node -p process.arch)
-        echo "npm-cache=${npm_cache}" >> "$GITHUB_OUTPUT"
+        echo "pnpm-store=${pnpm_store}" >> "$GITHUB_OUTPUT"
         echo "node-version=${node_version}" >> "$GITHUB_OUTPUT"
         echo "arch=${arch}" >> "$GITHUB_OUTPUT"
         connector_paths=$(node --input-type=commonjs <<'NODE'
@@ -47,11 +50,14 @@ runs:
         )
         {
           echo 'installed-paths<<PATHS'
+          # Every workspace project keeps its own node_modules of symlinks into the
+          # root node_modules/.pnpm store, so each one is cached with it.
           echo 'node_modules'
           echo '.connector-release-cache'
-          echo 'reference-implementation/node_modules'
-          echo 'packages/local-collector/node_modules'
           echo 'apps/console/node_modules'
+          echo 'packages/*/node_modules'
+          echo 'reference-implementation/node_modules'
+          echo 'reference-implementation/vendor/*/node_modules'
           echo '~/.cache/ms-playwright'
           echo "$connector_paths"
           echo 'PATHS'
@@ -63,17 +69,17 @@ runs:
       with:
         path: ${{ steps.runtime.outputs.installed-paths }}
         # All callers use Ubuntu 24.04 for the native packages and Patchright.
-        key: node-modules-v6-${{ runner.os }}-ubuntu24.04-node${{ steps.runtime.outputs.node-version }}-${{ hashFiles('package-lock.json', 'connectors/lock.json') }}
+        key: node-modules-v6-${{ runner.os }}-ubuntu24.04-node${{ steps.runtime.outputs.node-version }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'connectors/lock.json') }}
         lookup-only: ${{ inputs.warm-only }}
 
-    - name: Restore npm downloads
-      id: npm
+    - name: Restore pnpm store downloads
+      id: pnpm
       if: steps.installed.outputs.cache-hit != 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ${{ steps.runtime.outputs.npm-cache }}
-        # Match setup-node's npm key so existing download caches remain usable.
-        key: node-cache-${{ runner.os }}-${{ steps.runtime.outputs.arch }}-npm-${{ hashFiles('package-lock.json') }}
+        path: ${{ steps.runtime.outputs.pnpm-store }}
+        # Same key as the dependency-download-cache action, so the two share one store entry.
+        key: pnpm-store-v1-${{ runner.os }}-${{ steps.runtime.outputs.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
 
     - name: Install dependencies
       if: steps.installed.outputs.cache-hit != 'true'
@@ -81,7 +87,7 @@ runs:
       env:
         # The CPU binding ships in the tarball. Skip the unused CUDA download.
         ONNXRUNTIME_NODE_INSTALL: skip
-      run: npm ci
+      run: pnpm install --frozen-lockfile
 
     # A restored tree must match the connector lock exactly. Postinstall would
     # quietly reinstall a mismatched connector; on a cache hit a mismatch means
@@ -96,13 +102,13 @@ runs:
     - name: Run install lifecycle scripts on a restored tree
       if: inputs.warm-only != 'true' && steps.installed.outputs.cache-hit == 'true'
       shell: bash
-      run: npm run postinstall
+      run: pnpm run postinstall
 
     - name: Install Patchright Chromium before saving
       id: prepare-save
       if: inputs.save == 'true' && steps.installed.outputs.cache-hit != 'true' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/integration' && inputs.warm-only == 'true'))
       shell: bash
-      run: npx --no-install patchright install chromium
+      run: pnpm exec patchright install chromium
 
     - name: Save installed node_modules
       if: steps.prepare-save.outcome == 'success'
@@ -111,9 +117,9 @@ runs:
         path: ${{ steps.runtime.outputs.installed-paths }}
         key: ${{ steps.installed.outputs.cache-primary-key }}
 
-    - name: Save npm downloads
-      if: steps.prepare-save.outcome == 'success' && steps.npm.outputs.cache-hit != 'true'
+    - name: Save pnpm store downloads
+      if: steps.prepare-save.outcome == 'success' && steps.pnpm.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ${{ steps.runtime.outputs.npm-cache }}
-        key: ${{ steps.npm.outputs.cache-primary-key }}
+        path: ${{ steps.runtime.outputs.pnpm-store }}
+        key: ${{ steps.pnpm.outputs.cache-primary-key }}

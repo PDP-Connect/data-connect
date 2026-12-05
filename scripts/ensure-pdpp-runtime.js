@@ -6,6 +6,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { isMainModule } from "./is-main-module.js"
+import { pnpmCommand } from "./pnpm-command.js"
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 const runtimeRoot = join(root, "pdpp-runtime")
@@ -13,26 +14,17 @@ const runtimeRoot = join(root, "pdpp-runtime")
 function runtimeStamp(root) {
   return createHash("sha256")
     .update(readFileSync(join(root, "package.json")))
-    .update(readFileSync(join(root, "package-lock.json")))
+    .update(readFileSync(join(root, "pnpm-lock.yaml")))
+    .update(readFileSync(join(root, "pnpm-workspace.yaml")))
     .digest("hex")
 }
 
-export function npmInstallCommand(options = {}) {
-  const {
-    platformName = process.platform,
-    nodePath = process.execPath,
-  } = options
-  const npmCliPath = Object.hasOwn(options, "npmCliPath")
-    ? options.npmCliPath
-    : process.env.npm_execpath
+export function pnpmInstallCommand(options = {}) {
+  const { command, args, shell } = pnpmCommand(options)
   return {
-    command: npmCliPath
-      ? nodePath
-      : platformName === "win32"
-        ? "npm.cmd"
-        : "npm",
-    args: [...(npmCliPath ? [npmCliPath] : []), "ci", "--ignore-scripts"],
-    shell: !npmCliPath && platformName === "win32",
+    command,
+    args: [...args, "install", "--frozen-lockfile", "--ignore-scripts"],
+    shell,
   }
 }
 
@@ -42,10 +34,8 @@ export function runEnsurePdppRuntime(options = {}) {
     spawn = spawnSync,
     platformName = process.platform,
     nodePath = process.execPath,
+    env = process.env,
   } = options
-  const npmCliPath = Object.hasOwn(options, "npmCliPath")
-    ? options.npmCliPath
-    : process.env.npm_execpath
   const required = ["p-queue", "patchright"].map(name =>
     join(root, "node_modules", name, "package.json")
   )
@@ -60,11 +50,7 @@ export function runEnsurePdppRuntime(options = {}) {
     return 0
   }
 
-  const installCommand = npmInstallCommand({
-    platformName,
-    nodePath,
-    npmCliPath,
-  })
+  const installCommand = pnpmInstallCommand({ env, nodePath, platformName })
   const install = spawn(installCommand.command, installCommand.args, {
     cwd: root,
     stdio: "inherit",
@@ -77,7 +63,7 @@ export function runEnsurePdppRuntime(options = {}) {
   }
   if (install.status !== 0) {
     throw new Error(
-      `Failed to install PDPP runtime dependencies: npm exited with status ${install.status ?? "unknown"}`
+      `Failed to install PDPP runtime dependencies: pnpm exited with status ${install.status ?? "unknown"}`
     )
   }
   writeFileSync(stampPath, `${stamp}\n`)

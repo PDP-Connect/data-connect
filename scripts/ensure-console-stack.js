@@ -14,14 +14,17 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
+  realpathSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs"
 import { spawnSync } from "node:child_process"
-import { dirname, join, resolve, sep } from "node:path"
+import { basename, dirname, join, relative, resolve, sep } from "node:path"
 import { fileURLToPath } from "node:url"
 import { assertStagedConsoleConnectors } from "./check-staged-console-connectors.mjs"
 import { isMainModule } from "./is-main-module.js"
+import { pnpmCommand } from "./pnpm-command.js"
 import {
   KEEP_GENERATIONS,
   collectOldStageGenerations,
@@ -44,18 +47,38 @@ const CONSOLE_STAGE_NAME = STAGE_DIRECTORY[STAGE_DIRECTORY.length - 1]
 // static import, so Next's standalone output tracer never bundles it. Copy
 // it into the staged node_modules explicitly so the packaged app is
 // self-contained and does not need a monorepo checkout to find manifests.
-const CONNECTOR_MANIFEST_PACKAGE = join(
-  "node_modules",
-  "@pdpp",
-  "polyfill-connectors"
-)
+const CONNECTOR_MANIFEST_PACKAGE = "@pdpp/polyfill-connectors"
 
 // resolve-connector-icon-simple-icons.ts reads this package the same way —
 // dynamic fs paths against a resolved install root, not a static import — so
 // it hits the identical standalone-tracing gap and needs the same explicit
 // copy. Icons are looked up by name once a manifest's own bundled icon is
 // absent (see NOTICE for the third-party-brand posture this vendors under).
-const SIMPLE_ICONS_PACKAGE = join("node_modules", "simple-icons")
+const SIMPLE_ICONS_PACKAGE = "simple-icons"
+
+// Where an install may have put a package. pnpm links a package only into the
+// workspace projects that declare it (the connector package into
+// reference-implementation, simple-icons into apps/console), where npm's
+// hoisting also left a copy at the root. Look in each place, root first.
+const INSTALL_DIRECTORIES = [".", "apps/console", "reference-implementation"]
+
+function installedPackageDirectory(root, packageName) {
+  for (const directory of INSTALL_DIRECTORIES) {
+    const candidate = join(
+      root,
+      directory,
+      "node_modules",
+      ...packageName.split("/")
+    )
+    // pnpm installs a package as a link into its store; stage the real directory.
+    if (existsSync(join(candidate, "package.json"))) return realpathSync(candidate)
+  }
+  return undefined
+}
+
+function stagedPackageDirectory(stagedRuntimeDirectory, packageName) {
+  return join(stagedRuntimeDirectory, "node_modules", ...packageName.split("/"))
+}
 
 // The console bundles reference-implementation/server/polyfill-connectors-
 // runtime.ts, which requires optional @pdpp/polyfill-connectors subpaths at
@@ -127,13 +150,14 @@ function runConsoleBuild({
   spawn = spawnSync,
   env = process.env,
 }) {
+  const pnpm = pnpmCommand({ env })
   const result = spawn(
-    process.platform === "win32" ? "npm.cmd" : "npm",
-    ["run", "build", "--workspace=apps/console"],
+    pnpm.command,
+    [...pnpm.args, "--dir", "apps/console", "run", "build"],
     {
       cwd: projectRoot,
       env: { ...env, NODE_ENV: "production" },
-      shell: process.platform === "win32",
+      shell: pnpm.shell,
       stdio: "inherit",
     }
   )
@@ -152,9 +176,12 @@ function requireDirectory(directory, label) {
 }
 
 function stageConnectorManifestsPackage(root, stagedRuntimeDirectory) {
-  const sourcePackageDirectory = join(root, CONNECTOR_MANIFEST_PACKAGE)
+  const sourcePackageDirectory = installedPackageDirectory(
+    root,
+    CONNECTOR_MANIFEST_PACKAGE
+  )
   requireDirectory(
-    sourcePackageDirectory,
+    sourcePackageDirectory ?? join(root, "node_modules", CONNECTOR_MANIFEST_PACKAGE),
     "connector manifests package (@pdpp/polyfill-connectors)"
   )
   const sourceManifestsDirectory = join(sourcePackageDirectory, "manifests")
@@ -162,7 +189,7 @@ function stageConnectorManifestsPackage(root, stagedRuntimeDirectory) {
     sourceManifestsDirectory,
     "connector manifests directory"
   )
-  const targetPackageDirectory = join(
+  const targetPackageDirectory = stagedPackageDirectory(
     stagedRuntimeDirectory,
     CONNECTOR_MANIFEST_PACKAGE
   )
@@ -194,8 +221,11 @@ function stageConnectorManifestsPackage(root, stagedRuntimeDirectory) {
 }
 
 function stageSimpleIconsPackage(root, stagedRuntimeDirectory) {
-  const sourcePackageDirectory = join(root, SIMPLE_ICONS_PACKAGE)
-  if (!existsSync(sourcePackageDirectory)) {
+  const sourcePackageDirectory = installedPackageDirectory(
+    root,
+    SIMPLE_ICONS_PACKAGE
+  )
+  if (!sourcePackageDirectory) {
     // simple-icons is the layer-2 vendored-icon lookup, not a hard
     // dependency of the console booting: a manifest without a bundled icon
     // (layer 1) and no simple-icons match (layer 2) still renders the
@@ -203,7 +233,10 @@ function stageSimpleIconsPackage(root, stagedRuntimeDirectory) {
     // the whole stage.
     return
   }
-  const targetPackageDirectory = join(stagedRuntimeDirectory, SIMPLE_ICONS_PACKAGE)
+  const targetPackageDirectory = stagedPackageDirectory(
+    stagedRuntimeDirectory,
+    SIMPLE_ICONS_PACKAGE
+  )
   mkdirSync(targetPackageDirectory, { recursive: true })
   // Stage only what resolve-connector-icon-simple-icons.ts needs: package.json
   // (root detection), data/simple-icons.json (slug lookup), and icons/ (the
@@ -233,6 +266,129 @@ function findServer(standaloneDirectory) {
     }
   }
   fail(`Next standalone server.js was not found under ${standaloneDirectory}`)
+}
+
+/**
+ * Turn the standalone output's pnpm virtual store into a flat node_modules of
+ * real directories.
+ *
+ * Next copies the traced packages as pnpm laid them out:
+ * node_modules/.pnpm/<id>/node_modules/<name>, with sibling packages and the
+ * app's own node_modules entries as relative symlinks into that store. The
+ * staged tree is copied into the app bundle, and every copy step here
+ * (walkFiles, cpSync, the bundler) needs real files. A flat tree resolves the
+ * way Node does with no links: <name> sits at node_modules/<name>.
+ *
+ * Flattening is only correct when each package name occurs once in the store.
+ * A second version (or a different peer set) of one name would be silently
+ * misresolved, so that case fails the build instead.
+ */
+export function flattenPnpmStore(stageRoot) {
+  const storeRoot = join(stageRoot, "node_modules", ".pnpm")
+  if (!existsSync(storeRoot)) return
+  const removedLinks = []
+  removeStoreSymlinks(stageRoot, storeRoot, removedLinks)
+  const found = new Map()
+  for (const idEntry of readdirSync(storeRoot, { withFileTypes: true })) {
+    if (!idEntry.isDirectory()) continue
+    const modules = join(storeRoot, idEntry.name, "node_modules")
+    if (!existsSync(modules)) continue
+    for (const entry of readdirSync(modules, { withFileTypes: true })) {
+      if (!isPackageEntry(entry)) continue
+      const packagePaths = entry.name.startsWith("@")
+        ? readdirSync(join(modules, entry.name), { withFileTypes: true })
+            .filter(isPackageEntry)
+            .map((scoped) => [`${entry.name}/${scoped.name}`, join(modules, entry.name, scoped.name)])
+        : [[entry.name, join(modules, entry.name)]]
+      for (const [name, packagePath] of packagePaths) {
+        if (lstatSync(packagePath).isSymbolicLink()) continue
+        if (found.has(name)) {
+          fail(
+            `standalone output holds two copies of ${name} (${found.get(name)} and ${packagePath}); ` +
+              "it cannot be flattened without picking one"
+          )
+        }
+        found.set(name, packagePath)
+      }
+    }
+  }
+  // Every link into the store was removed above, so each package it named must
+  // now exist as a flattened real copy. One that was not found would otherwise
+  // leave the app with a require that resolves to nothing.
+  for (const { linkPath, name } of removedLinks) {
+    if (!found.has(name)) {
+      fail(
+        `${linkPath} linked to ${name} in the pnpm store, but the store holds no real copy of it to flatten`
+      )
+    }
+  }
+  const flatRoot = join(stageRoot, "node_modules")
+  for (const [name, packagePath] of found) {
+    const destination = join(flatRoot, name)
+    if (existsSync(destination)) {
+      fail(`standalone output already has node_modules/${name} beside the pnpm store`)
+    }
+    mkdirSync(dirname(destination), { recursive: true })
+    renameSync(packagePath, destination)
+  }
+  rmSync(storeRoot, { force: true, recursive: true })
+}
+
+/**
+ * A store package's node_modules holds the package itself as a real directory,
+ * beside links to its dependencies and pnpm's own bookkeeping: `.bin` (real, one
+ * per package with dependencies that ship executables), `.modules.yaml` and
+ * other dot entries, and stray files. Only a real, non-dot directory is a package.
+ */
+function isPackageEntry(entry) {
+  return entry.isDirectory() && !entry.name.startsWith(".")
+}
+
+/**
+ * Remove the links that name a package: a link whose parent folder is a
+ * node_modules folder, or a scope folder (@scope) in one, and that points into
+ * the pnpm store. Each is recorded with the package it named. The store is not
+ * entered (it is deleted once flattened) and neither are package folders, so a
+ * package's own links, such as bin/foo -> ../lib/cli.js, stay. Any other link
+ * stays for the stage's own check to reject.
+ */
+function removeStoreSymlinks(directory, storeRoot, removed) {
+  const inNodeModules = basename(directory) === "node_modules"
+  const inScope =
+    basename(directory).startsWith("@") &&
+    basename(dirname(directory)) === "node_modules"
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const entryPath = join(directory, entry.name)
+    if (entry.isSymbolicLink()) {
+      if (!inNodeModules && !inScope) continue
+      const target = resolve(dirname(entryPath), readlinkSync(entryPath))
+      if (target === storeRoot || target.startsWith(storeRoot + sep)) {
+        // <store>/<id>/node_modules/<name...>: the package is what follows node_modules.
+        const parts = relative(storeRoot, target).split(sep)
+        const modulesAt = parts.indexOf("node_modules")
+        const name = modulesAt === -1 ? "" : parts.slice(modulesAt + 1).join("/")
+        // The link's own name is what code requires. Flattening puts the package
+        // at its real name, so a link under another name (an alias) would stop
+        // resolving once the link is gone.
+        const linkParts = entryPath.split(sep)
+        const linkName = linkParts.slice(linkParts.lastIndexOf("node_modules") + 1).join("/")
+        if (name && linkName !== name) {
+          fail(
+            `${entryPath} is the alias ${linkName} for ${name} in the pnpm store; flattening would leave nothing at node_modules/${linkName}`
+          )
+        }
+        if (name) removed.push({ linkPath: entryPath, name })
+        rmSync(entryPath, { force: true })
+      }
+    } else if (entry.isDirectory()) {
+      if (entryPath === storeRoot) continue
+      // Inside node_modules only a scope folder can hold more package links;
+      // inside a scope folder every folder is a package.
+      const packageFolder = inNodeModules ? !entry.name.startsWith("@") : inScope
+      if (packageFolder) continue
+      removeStoreSymlinks(entryPath, storeRoot, removed)
+    }
+  }
 }
 
 function toPosixPath(value) {
@@ -446,7 +602,14 @@ export function stageConsoleStack({
   const temporaryDirectory = mkdtempSync(join(targetParent, ".console-stage-"))
 
   try {
-    cpSync(standaloneDirectory, temporaryDirectory, { recursive: true })
+    // verbatimSymlinks keeps each store link relative. Without it cpSync
+    // rewrites the target to an absolute path in the build tree, which no
+    // longer points into the copy.
+    cpSync(standaloneDirectory, temporaryDirectory, {
+      recursive: true,
+      verbatimSymlinks: true,
+    })
+    flattenPnpmStore(temporaryDirectory)
     const stagedRuntimeDirectory = join(
       temporaryDirectory,
       runtimeRelativeDirectory
@@ -488,9 +651,10 @@ export function stageConsoleStack({
   // so this also catches a corrupted rename on filesystems with non-atomic
   // directory replace semantics.
   const stagedManifestsDirectory = join(
-    targetDirectory,
-    runtimeRelativeDirectory,
-    CONNECTOR_MANIFEST_PACKAGE,
+    stagedPackageDirectory(
+      join(targetDirectory, runtimeRelativeDirectory),
+      CONNECTOR_MANIFEST_PACKAGE
+    ),
     "manifests"
   )
   requireDirectory(stagedManifestsDirectory, "staged connector manifests directory")

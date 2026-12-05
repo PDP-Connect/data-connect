@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Point the RI postgres profile at the private cluster that
-# `test-sandbox --pg N` starts, then exec the command. `npm run test:postgres`
+# `test-sandbox --pg N` starts, then exec the command. `pnpm run test:postgres`
 # uses it; nothing outside a sandbox should call it.
 #
 # The cluster lives in the sandbox's own network namespace, so binding
@@ -14,7 +14,7 @@
 set -euo pipefail
 
 if [[ -z "${TEST_SANDBOX_ACTIVE:-}" || -z "${PGPORT:-}" ]]; then
-  echo "test-postgres-private.sh: run it through test-sandbox --pg (npm run test:postgres)" >&2
+  echo "test-postgres-private.sh: run it through test-sandbox --pg (pnpm run test:postgres)" >&2
   exit 2
 fi
 

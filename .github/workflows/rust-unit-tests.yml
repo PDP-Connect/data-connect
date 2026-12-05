@@ -24,7 +24,8 @@ on:
       - "scripts/is-main-module.js"
       - "scripts/resolve-connectors.js"
       - "package.json"
-      - "package-lock.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
       - ".github/workflows/rust-unit-tests.yml"
       - ".github/actions/dependency-download-cache/action.yml"
   push:
@@ -67,11 +68,11 @@ jobs:
       - name: Check Rust test path filter
         run: node --test scripts/rust-test-path-filter.test.mjs
 
-      - name: Restore npm downloads and connector release archives
+      - name: Restore pnpm store downloads and connector release archives
         uses: ./.github/actions/dependency-download-cache
 
       - name: Install connector tooling
-        run: npm ci --ignore-scripts
+        run: pnpm install --frozen-lockfile --ignore-scripts
 
       - name: Build workspace packages
         # The real-RI test in src-tauri/src/unified.rs boots
@@ -80,15 +81,15 @@ jobs:
         # build as reference-implementation.yml, plus read-core, whose dist/
         # that workflow gets from the `prepare` script this job skips.
         run: |
-          npm --prefix reference-implementation/vendor/read-core run build
-          npm --prefix packages/connector-protocol run build
-          npm --prefix packages/collector-runtime run build
-          npm --prefix reference-implementation/vendor/mcp-server run build
+          pnpm --dir reference-implementation/vendor/read-core run build
+          pnpm --dir packages/connector-protocol run build
+          pnpm --dir packages/collector-runtime run build
+          pnpm --dir reference-implementation/vendor/mcp-server run build
 
       - name: Resolve locked connector fixtures
         run: node scripts/fetch-connectors.js
 
-      - name: Save missing npm downloads and connector release archives
+      - name: Save missing pnpm store downloads and connector release archives
         if: github.event_name == 'push'
         uses: ./.github/actions/dependency-download-cache
         with:

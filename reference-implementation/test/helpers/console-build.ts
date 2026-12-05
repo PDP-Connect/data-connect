@@ -34,8 +34,8 @@ export function requireConsoleBuild(
     const shardLabel = shard === undefined ? "" : " in shard " + shard;
     const remedy =
       shard === undefined
-        ? "run `npm --prefix apps/console run build` before this test"
-        : "the shard must build apps/console first (run `npm --prefix apps/console run build` locally)";
+        ? "run `pnpm --dir apps/console run build` before this test"
+        : "the shard must build apps/console first (run `pnpm --dir apps/console run build` locally)";
     throw new Error(
       "Console build output is missing " +
         missing.join(", ") +

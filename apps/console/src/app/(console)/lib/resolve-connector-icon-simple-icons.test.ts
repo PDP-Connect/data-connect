@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { cpSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -38,7 +38,7 @@ test("returns null for an empty or blank connector key", async () => {
 // names data/simple-icons.json and icons/*.svg), never the package's own
 // package.json. The lookup must not require a file the build does not ship.
 test("resolves from a standalone-style layout that ships no package.json", async () => {
-  const source = join(process.cwd(), "..", "..", "node_modules", "simple-icons");
+  const source = join(process.cwd(), "node_modules", "simple-icons");
   const root = mkdtempSync(join(tmpdir(), "standalone-layout-"));
   const previous = process.cwd();
   try {
@@ -55,5 +55,19 @@ test("resolves from a standalone-style layout that ships no package.json", async
   } finally {
     process.chdir(previous);
     rmSync(root, { force: true, recursive: true });
+  }
+});
+
+// The standalone build ships only what outputFileTracingIncludes names, and the
+// resolver reads that corpus by path at runtime. A pnpm install links simple-icons
+// under this app's own node_modules, so a glob that points anywhere else matches
+// nothing and the build silently ships no icons.
+test("the standalone tracing includes name files that exist in this install", () => {
+  const config = readFileSync(join(process.cwd(), "next.config.mjs"), "utf8");
+  const includes = [...config.matchAll(/"([^"]*simple-icons\/[^"]+)"/g)].map((match) => match[1] ?? "");
+  assert.ok(includes.length >= 2, "expected the data and icons includes");
+  for (const include of includes) {
+    const directory = include.replace(/\/\*\.svg$/, "");
+    assert.ok(existsSync(join(process.cwd(), directory)), `${include} matches nothing from ${process.cwd()}`);
   }
 });

@@ -167,7 +167,7 @@ function* sparseTimelineChunks(pointCount: number): Generator<string> {
 test("production validation-preview never calls fs/promises.readFile on a large sparse Google Maps Timeline staged artifact path", {
   skip: MODULE_MOCKS_AVAILABLE
     ? false
-    : "requires --experimental-test-module-mocks (npm run test:whatsapp-no-whole-file-read)",
+    : "requires --experimental-test-module-mocks (pnpm run test:whatsapp-no-whole-file-read)",
 }, async () => {
   await withServer(async ({ asUrl }) => {
     await registerConnector(asUrl, "google_maps");

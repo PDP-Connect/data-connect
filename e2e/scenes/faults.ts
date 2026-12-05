@@ -52,7 +52,7 @@ export function faultVariants(shots: readonly ShotTouch[]): FaultVariant[] {
  */
 export function variantScene(variant: FaultVariant, original: Scene): Scene {
   const page = original.pages.find(item => item.path === variant.page)
-  if (!page) throw new Error(`Fault variant ${variant.id}: ${original.id} has no page ${variant.page}. The fault table is stale: npm --prefix e2e run scenes -- faults`)
+  if (!page) throw new Error(`Fault variant ${variant.id}: ${original.id} has no page ${variant.page}. The fault table is stale: pnpm --dir e2e run scenes faults`)
   return {
     ...original,
     dials: { ...(original.dials ?? {}), [variant.dependency]: variant.dial },

@@ -434,7 +434,7 @@ async function capture(
             const message = `${label} on ${path} (${sizeName}, ${theme}${isLoading ? ", loading shot" : ""})`
             failures.push({
               code,
-              hint: `Open it: npm --prefix e2e run scenes -- serve ${scene.id}`,
+              hint: `Open it: pnpm --dir e2e run scenes serve ${scene.id}`,
               message: consoleErrors.length ? `${message}. ${consoleErrors[0]}` : message,
               scene: scene.id,
             })
@@ -753,7 +753,7 @@ async function shootInto(options: ShootOptions): Promise<{ records: ShotRecord[]
               if (missing.length)
                 failures.push({
                   code: "expect_missing",
-                  hint: `Open it: npm --prefix e2e run scenes -- serve ${current.id}`,
+                  hint: `Open it: pnpm --dir e2e run scenes serve ${current.id}`,
                   message: missing[0].expect.problems?.[0]
                     ? `${missing[0].expect.problems[0]} on ${missing[0].url}`
                     : `Expected text "${missing[0].expect.text}" not on ${missing[0].url}`,
@@ -779,7 +779,7 @@ async function shootInto(options: ShootOptions): Promise<{ records: ShotRecord[]
         const known = error instanceof SceneError
         failures.push({
           code: known ? error.code : "scene",
-          hint: known ? error.hint : `Run it alone: npm --prefix e2e run scenes -- shoot --scene ${current.id}`,
+          hint: known ? error.hint : `Run it alone: pnpm --dir e2e run scenes shoot --scene ${current.id}`,
           message: (error as Error).message.slice(0, 1200),
           scene: current.id,
         })

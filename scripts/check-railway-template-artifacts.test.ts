@@ -55,7 +55,7 @@ test("the core image and Railway supervisor share the runtime layout", () => {
   const supervisor = read("deploy/railway/core-supervisor.ts");
 
   assert.match(dockerfile, /FROM browsers AS core/);
-  assert.match(dockerfile, /COPY --from=source \/app \/app/);
+  assert.match(dockerfile, /COPY --from=runtime-source \/app \/app/);
   assert.match(dockerfile, /COPY --from=console-builder \/app\/apps\/console\/\.next\/standalone \/console/);
   assert.match(supervisor, /\/app\/reference-implementation\/server\/index\.ts/);
   assert.match(supervisor, /\/console\/apps\/console\/server\.js/);

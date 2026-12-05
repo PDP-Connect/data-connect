@@ -51,8 +51,8 @@ One retained line cannot exceed the hosted request ceiling. The current ceiling 
 The 50 MiB value is a buffered hosted request/line ceiling, not a universal container memory bound. The current Fastify/Node hosted path buffers the request body before operation-level LF slicing and stores durable rejection payload bytes in the same process. The split-cgroup hard-memory oracle runs the server in a constrained Docker container and the load generator in the host process:
 
 ```bash
-pnpm --dir reference-implementation run test:hosted-ingest-memory-cgroup -- --memory 512m --line-bytes 52428800 --no-trailing-newline --expect success
-pnpm --dir reference-implementation run test:hosted-ingest-memory-cgroup -- --memory 512m --line-bytes 52428801 --no-trailing-newline --expect refusal
+pnpm --dir reference-implementation run test:hosted-ingest-memory-cgroup --memory 512m --line-bytes 52428800 --no-trailing-newline --expect success
+pnpm --dir reference-implementation run test:hosted-ingest-memory-cgroup --memory 512m --line-bytes 52428801 --no-trailing-newline --expect refusal
 ```
 
 Measured on Docker `node:22-bookworm-slim` with server memory and swap both capped, a read-only repo mount, and a tmpfs server workspace: with the ceiling lowered to 50 MiB, a 512 MiB server container completes an exact 50 MiB invalid-UTF-8 request body and returns exact 413 with `FST_ERR_CTP_BODY_TOO_LARGE` for a 50 MiB + 1 byte body. Each successful run also verifies protected-resource metadata after the request. These are representative oracle facts for the reference container shape, not a portable deployment guarantee. Larger buffered payload support requires materially higher memory evidence or a streaming follow-up.

@@ -10,7 +10,7 @@
 //
 // Blocking (same result on any date for the same commit):
 //   1. Digest: the tarball's SHA-256 matches vendor/SHA256SUMS and its SHA-512 SRI
-//      matches the package-lock.json integrity.
+//      matches the pnpm-lock.yaml integrity.
 //   2. Accepted pin: the README pin is on data-connectors main and is not newer than
 //      LAST_ACCEPTED_PIN, the last upstream commit whose manifests this reference
 //      implementation accepts.
@@ -40,14 +40,16 @@ import {
 import { tmpdir } from "node:os"
 import { basename, dirname, join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
+import { lockPackages } from "./pnpm-lock-packages.mjs"
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 const VENDOR_DIR = join(ROOT, "reference-implementation", "vendor")
 const README_PATH = join(VENDOR_DIR, "README.md")
 const TARBALL_PATH = join(VENDOR_DIR, "pdpp-polyfill-connectors-0.0.1.tgz")
 const SUMS_PATH = join(VENDOR_DIR, "SHA256SUMS")
-const LOCK_PATH = join(ROOT, "package-lock.json")
-const LOCK_KEY = "node_modules/@pdpp/polyfill-connectors"
+const LOCK_PATH = join(ROOT, "pnpm-lock.yaml")
+const LOCK_KEY =
+  "@pdpp/polyfill-connectors@file:reference-implementation/vendor/pdpp-polyfill-connectors-0.0.1.tgz"
 const UPSTREAM_REMOTE =
   process.env.DATA_CONNECTORS_REMOTE ??
   "https://github.com/PDP-Connect/data-connectors.git"
@@ -63,6 +65,10 @@ const HOST_PROVIDED_DEPENDENCIES = [
 ]
 const PIN_PATTERN = /pin moved.*?commit\s*\n?`([0-9a-f]{40})`/gs
 const TAG = "[check-polyfill-connectors-tarball-freshness]"
+
+export function lockedTarballIntegrity(lockText) {
+  return lockPackages(lockText).get(LOCK_KEY)?.integrity
+}
 
 export function currentPin(readmeText) {
   const matches = [...readmeText.matchAll(PIN_PATTERN)]
@@ -185,7 +191,7 @@ export function evaluate({
   }
   if (tarballIntegrity !== lockIntegrity) {
     errors.push(
-      `tarball integrity ${tarballIntegrity} does not match package-lock.json (${lockIntegrity ?? "no entry"})`
+      `tarball integrity ${tarballIntegrity} does not match pnpm-lock.yaml (${lockIntegrity ?? "no entry"})`
     )
   }
   if (!pinOnUpstreamMain) {
@@ -284,7 +290,7 @@ function rebuildDigests(pin, scratch) {
     force: true,
   })
   applyHostCdpPatch(join(unpacked, "package"))
-  // Whole extraction root: npm strips the first path component of every entry,
+  // Whole extraction root: npm and pnpm strip the first path component of every entry,
   // so a root other than package/ would still install.
   return fileDigests(unpacked)
 }
@@ -315,9 +321,7 @@ function report({ errors, warnings }) {
 function main() {
   const pin = currentPin(readFileSync(README_PATH, "utf8"))
   const tarball = readFileSync(TARBALL_PATH)
-  const lockEntry = JSON.parse(readFileSync(LOCK_PATH, "utf8")).packages[
-    LOCK_KEY
-  ]
+  const lockIntegrity = lockedTarballIntegrity(readFileSync(LOCK_PATH, "utf8"))
 
   run("git", ["fetch", "--quiet", UPSTREAM_REMOTE, pin, LAST_ACCEPTED_PIN])
   run("git", ["fetch", "--quiet", UPSTREAM_REMOTE, "main"])
@@ -350,7 +354,7 @@ function main() {
         basename(TARBALL_PATH)
       ),
       tarballIntegrity: `sha512-${createHash("sha512").update(tarball).digest("base64")}`,
-      lockIntegrity: lockEntry?.integrity,
+      lockIntegrity,
       pinOnUpstreamMain: isAncestor(pin, mainSha),
       pinWithinAcceptedRange: isAncestor(pin, LAST_ACCEPTED_PIN),
       contentDifferences,

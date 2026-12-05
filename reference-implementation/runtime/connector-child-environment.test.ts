@@ -755,7 +755,7 @@ test("the connector with the longest installed namespace owns a nested key", () 
 test("omitting the installed-connector inventory is a compile error, not an empty list", () => {
   // The guard's namespace ownership needs the inventory. If these lines stop
   // being errors, the type has made the inventory optional again and a caller
-  // can silently turn the guard off; `npm run typecheck` fails on the unused
+  // can silently turn the guard off; `pnpm run typecheck` fails on the unused
   // directive.
   const withoutInventory = () =>
     // @ts-expect-error installedConnectorKeys is required

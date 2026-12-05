@@ -5063,7 +5063,7 @@ PDPP_TEST_ACCOUNTING_EVENT {"type":"test:pass","details":{"type":"test","name":"
 PDPP_TEST_ACCOUNTING_EVENT {"type":"test:pass","details":{"type":"test","name":"genuinely concurrent claim: two independent processes racing claimForSweep on the SAME artifact -- exactly one wins, never both, never neither"}}
 
 ==> test/manual-upload-google-maps-no-whole-file-read.test.ts
-PDPP_TEST_ACCOUNTING_EVENT {"type":"test:pass","details":{"type":"test","name":"production validation-preview never calls fs/promises.readFile on a large sparse Google Maps Timeline staged artifact path","skip":"requires --experimental-test-module-mocks (npm run test:whatsapp-no-whole-file-read)"}}
+PDPP_TEST_ACCOUNTING_EVENT {"type":"test:pass","details":{"type":"test","name":"production validation-preview never calls fs/promises.readFile on a large sparse Google Maps Timeline staged artifact path","skip":"requires --experimental-test-module-mocks (pnpm run test:whatsapp-no-whole-file-read)"}}
 
 ==> test/manual-upload-import-dir-missing.test.ts
 PDPP_TEST_ACCOUNTING_EVENT {"type":"test:pass","details":{"type":"test","name":"resolves the import-dir env var when the directory exists"}}
@@ -5073,7 +5073,7 @@ PDPP_TEST_ACCOUNTING_EVENT {"type":"test:pass","details":{"type":"test","name":"
 PDPP_TEST_ACCOUNTING_EVENT {"type":"test:pass","details":{"type":"test","name":"a transplanted historical_archive envelope is not claimed by the manual-upload resolver"}}
 
 ==> test/manual-upload-netflix-no-whole-file-read.test.ts
-PDPP_TEST_ACCOUNTING_EVENT {"type":"test:pass","details":{"type":"test","name":"manual-upload-terminal-redteam-0810: production validation-preview never calls fs/promises.readFile on a Netflix .zip staged artifact path","skip":"requires --experimental-test-module-mocks (npm run test:whatsapp-no-whole-file-read)"}}
+PDPP_TEST_ACCOUNTING_EVENT {"type":"test:pass","details":{"type":"test","name":"manual-upload-terminal-redteam-0810: production validation-preview never calls fs/promises.readFile on a Netflix .zip staged artifact path","skip":"requires --experimental-test-module-mocks (pnpm run test:whatsapp-no-whole-file-read)"}}
 
 ==> test/manual-upload-setup-projection.test.ts
 PDPP_TEST_ACCOUNTING_EVENT {"type":"test:pass","details":{"type":"test","name":"manualUploadSetupFromManifest: gate returns null unless modality is manual_or_upload"}}
@@ -5086,11 +5086,11 @@ PDPP_TEST_ACCOUNTING_EVENT {"type":"test:pass","details":{"type":"test","name":"
 PDPP_TEST_ACCOUNTING_EVENT {"type":"test:pass","details":{"type":"test","name":"manualUploadSetupFromManifest: validation_expectations keeps only non-blank strings"}}
 
 ==> test/manual-upload-whatsapp-no-whole-file-read.test.ts
-PDPP_TEST_ACCOUNTING_EVENT {"type":"test:pass","details":{"type":"test","name":"production staged WhatsApp .txt upload never calls fs/promises.readFile on the staged artifact path","skip":"requires --experimental-test-module-mocks (npm run test:whatsapp-no-whole-file-read)"}}
-PDPP_TEST_ACCOUNTING_EVENT {"type":"test:pass","details":{"type":"test","name":"outcome proof (H3): a 1.9 GiB staged WhatsApp .txt upload with realistic message density does not raise server external memory anywhere near the file size","skip":"requires --expose-gc (npm run test:whatsapp-no-whole-file-read)"}}
-PDPP_TEST_ACCOUNTING_EVENT {"type":"test:pass","details":{"type":"test","name":"manual-upload-final-redteam-0810 #1: production validation-preview never calls fs/promises.readFile on the staged artifact path","skip":"requires --experimental-test-module-mocks (npm run test:whatsapp-no-whole-file-read)"}}
-PDPP_TEST_ACCOUNTING_EVENT {"type":"test:pass","details":{"type":"test","name":"manual-upload-final-redteam-0810 #1: outcome proof, a 150 MiB validation-preview upload does not raise server external memory anywhere near the file size","skip":"requires --expose-gc (npm run test:whatsapp-no-whole-file-read)"}}
-PDPP_TEST_ACCOUNTING_EVENT {"type":"test:pass","details":{"type":"test","name":"manual-upload-final-redteam-0810 #1: outcome proof, a 150 MiB legacy manual-upload-draft-connection upload does not raise server external memory anywhere near the file size","skip":"requires --expose-gc (npm run test:whatsapp-no-whole-file-read)"}}
+PDPP_TEST_ACCOUNTING_EVENT {"type":"test:pass","details":{"type":"test","name":"production staged WhatsApp .txt upload never calls fs/promises.readFile on the staged artifact path","skip":"requires --experimental-test-module-mocks (pnpm run test:whatsapp-no-whole-file-read)"}}
+PDPP_TEST_ACCOUNTING_EVENT {"type":"test:pass","details":{"type":"test","name":"outcome proof (H3): a 1.9 GiB staged WhatsApp .txt upload with realistic message density does not raise server external memory anywhere near the file size","skip":"requires --expose-gc (pnpm run test:whatsapp-no-whole-file-read)"}}
+PDPP_TEST_ACCOUNTING_EVENT {"type":"test:pass","details":{"type":"test","name":"manual-upload-final-redteam-0810 #1: production validation-preview never calls fs/promises.readFile on the staged artifact path","skip":"requires --experimental-test-module-mocks (pnpm run test:whatsapp-no-whole-file-read)"}}
+PDPP_TEST_ACCOUNTING_EVENT {"type":"test:pass","details":{"type":"test","name":"manual-upload-final-redteam-0810 #1: outcome proof, a 150 MiB validation-preview upload does not raise server external memory anywhere near the file size","skip":"requires --expose-gc (pnpm run test:whatsapp-no-whole-file-read)"}}
+PDPP_TEST_ACCOUNTING_EVENT {"type":"test:pass","details":{"type":"test","name":"manual-upload-final-redteam-0810 #1: outcome proof, a 150 MiB legacy manual-upload-draft-connection upload does not raise server external memory anywhere near the file size","skip":"requires --expose-gc (pnpm run test:whatsapp-no-whole-file-read)"}}
 
 ==> test/manual-upload-write-stream-error.test.ts
 PDPP_TEST_ACCOUNTING_EVENT {"type":"test:pass","details":{"type":"test","name":"manual-upload-terminal-redteam-0810 #1: a write-stream ENOSPC mid-upload does not crash the server process","skip":"requires --experimental-test-module-mocks (spawns test/fixtures/manual-upload-write-error-server.ts directly)"}}
@@ -9369,7 +9369,7 @@ PDPP_TEST_ACCOUNTING_EVENT {"type":"test:pass","details":{"type":"test","name":"
 PDPP_TEST_ACCOUNTING_EVENT {"type":"test:pass","details":{"type":"test","name":"managed scheduled success records the run before clearing an announced back-off streak"}}
 
 ==> test/run-generation-fencing-terminal-write-failure.test.ts
-PDPP_TEST_ACCOUNTING_EVENT {"type":"test:pass","details":{"type":"test","name":"zombie run is refused when its OWN watchdog terminal write failed (runAlreadyTerminal is false; only the generation check protects the stream)","skip":"requires --experimental-test-module-mocks (npm run test:run-generation-fencing-terminal-write-failure)"}}
+PDPP_TEST_ACCOUNTING_EVENT {"type":"test:pass","details":{"type":"test","name":"zombie run is refused when its OWN watchdog terminal write failed (runAlreadyTerminal is false; only the generation check protects the stream)","skip":"requires --experimental-test-module-mocks (pnpm run test:run-generation-fencing-terminal-write-failure)"}}
 
 ==> test/run-generation-fencing.test.ts
 PDPP_TEST_ACCOUNTING_EVENT {"type":"test:pass","details":{"type":"test","name":"first admitted run for a connector_instance gets run_generation=1"}}

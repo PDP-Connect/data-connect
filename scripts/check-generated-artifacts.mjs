@@ -68,7 +68,7 @@ assertGeneratedArtifactCurrent({
 const missing = missingConnectorSourceFiles();
 if (missing.length > 0) {
   console.warn(
-    `[generated-artifacts:check] skipped platform registry check; connector source files are not present in this checkout (${missing[0]}${missing.length > 1 ? ` and ${missing.length - 1} more` : ""}). Run npm run connectors:resolve before this check in a full artifact-bearing checkout.`
+    `[generated-artifacts:check] skipped platform registry check; connector source files are not present in this checkout (${missing[0]}${missing.length > 1 ? ` and ${missing.length - 1} more` : ""}). Run pnpm run connectors:resolve before this check in a full artifact-bearing checkout.`
   );
 } else {
   run("node", ["scripts/generate-platform-registry.js"]);

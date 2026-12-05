@@ -5,7 +5,7 @@ name: client-tests
 # Node is pinned to 24.22.1 to match every other workflow in this directory and to
 # stay inside the root package.json `engines` range (>=24.15.0).
 #
-# Two jobs, not one: the root `npm test` script is `npm run typecheck && vitest run`,
+# Two jobs, not one: the root `pnpm test` script is `pnpm run typecheck && pnpm run test:unit`,
 # which short-circuits -- a typecheck error means the suite never runs and CI reports
 # a single fused red. Splitting them keeps the typecheck result readable independently
 # of the suite result, so a type error cannot mask a suite regression (or vice versa).
@@ -25,7 +25,7 @@ name: client-tests
 env:
   # onnxruntime-node's install script downloads the CUDA 12 provider binaries
   # from nuget.org on linux/x64 even on CPU-only runners; that download is the
-  # ETIMEDOUT flake that fails `npm ci`. No job here requests the CUDA execution
+  # ETIMEDOUT flake that fails `pnpm install`. No job here requests the CUDA execution
   # provider and the CPU binding ships in the package tarball, so skip it.
   # scripts/ci-onnxruntime-install.test.ts guards this setting.
   ONNXRUNTIME_NODE_INSTALL: "skip"
@@ -64,13 +64,13 @@ jobs:
           node-version: "24.22.1"
           package-manager-cache: false
 
-      - name: Restore npm downloads and connector release archives
+      - name: Restore pnpm store downloads and connector release archives
         uses: ./.github/actions/dependency-download-cache
 
       - name: Install dependencies
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
-      - name: Save missing npm downloads and connector release archives
+      - name: Save missing pnpm store downloads and connector release archives
         if: github.event_name == 'push'
         uses: ./.github/actions/dependency-download-cache
         with:
@@ -78,11 +78,11 @@ jobs:
 
       - name: Check bundled connectors and generated files
         run: |
-          npm run connectors:check
-          npm run generated-artifacts:check
+          pnpm run connectors:check
+          pnpm run generated-artifacts:check
 
       - name: Typecheck and build client
-        run: npm run build
+        run: pnpm run build
 
   test-client:
     name: test client and console
@@ -100,16 +100,19 @@ jobs:
           node-version: "24.22.1"
           package-manager-cache: false
 
+      - name: Set up pnpm
+        uses: ./.github/actions/setup-pnpm
+
       - name: Check vendored build serialization
         run: timeout 900 node --test scripts/vendor-build-race.test.mjs
 
-      - name: Restore npm downloads and connector release archives
+      - name: Restore pnpm store downloads and connector release archives
         uses: ./.github/actions/dependency-download-cache
 
       - name: Install dependencies
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
-      - name: Save missing npm downloads and connector release archives
+      - name: Save missing pnpm store downloads and connector release archives
         if: github.event_name == 'push'
         uses: ./.github/actions/dependency-download-cache
         with:
@@ -125,19 +128,19 @@ jobs:
           scripts/docker-neko-dynamic-allocator-smoke.test.mjs
 
       - name: Typecheck console
-        run: npm run types:check --workspace=apps/console
+        run: pnpm --dir apps/console run types:check
 
       - name: Build console standalone server
         env:
           NEXT_TELEMETRY_DISABLED: "1"
-        run: npm run build --workspace=apps/console
+        run: pnpm --dir apps/console run build
 
       # The hosted runner is a disposable VM, which is the isolation boundary here;
       # test-sandbox runs the command directly.
       - name: Test console Node suite
         env:
           TEST_SANDBOX_DISABLE: "1"
-        run: npm test --workspace=apps/console
+        run: pnpm --dir apps/console test
 
       - name: Test copied standalone skill routes
         env:
@@ -146,7 +149,7 @@ jobs:
 
       - name: Test e2e harness (no browser)
         run: |
-          npm --prefix e2e ci --no-audit --no-fund
+          pnpm --dir e2e install --frozen-lockfile
           node --test e2e/harness.test.mjs e2e/harness-cleanup.test.mjs \
             e2e/harness-teardown-deadline.test.mjs e2e/harness-teardown-timer.test.mjs
 
@@ -166,7 +169,7 @@ jobs:
         run: |
           set -euo pipefail
           for pkg in operator-ui brand-react display list-envelope; do
-            npm test --workspace "reference-implementation/vendor/${pkg}"
+            pnpm --dir "reference-implementation/vendor/${pkg}" test
           done
 
       - name: Test playwright-runner
@@ -174,7 +177,7 @@ jobs:
 
       - name: Test retained connector source
         run: |
-          npm run build --workspace=@pdpp/connector-protocol
+          pnpm --dir packages/connector-protocol run build
           node --import tsx scripts/test-scratch/run-command.ts -- node --import tsx --test \
             'packages/polyfill-connectors/connectors/**/*.test.ts' 'packages/polyfill-connectors/src/*.test.ts'
 
@@ -205,7 +208,7 @@ jobs:
       # Vitest actually collected and executed, so a dropped file is visible in the log
       # and in the artifact rather than hidden behind a total that still looks plausible.
       - name: Test client
-        run: npx vitest run --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/vitest-results.json"
+        run: pnpm exec vitest run --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/vitest-results.json"
 
       - name: Report collected and executed files
         if: always()
@@ -254,11 +257,16 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24.22.1"
-          cache: npm
+          package-manager-cache: false
+
+      - name: Setup pnpm
+        uses: ./.github/actions/setup-pnpm
 
       - name: Install dependencies
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
+      # Node 26 bundles no Corepack, so the release tooling installs and runs
+      # with npm, which ships with it.
       - name: Setup Node.js for release tooling
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:

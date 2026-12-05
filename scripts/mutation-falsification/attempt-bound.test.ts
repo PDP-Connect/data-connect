@@ -318,7 +318,7 @@ describe("run-intent with an attempt bound", () => {
     git(directory, "add", ".")
     git(directory, "commit", "--quiet", "-m", "head")
     execFileSync("ln", ["-s", join(REPOSITORY_ROOT, "node_modules"), join(directory, "node_modules")])
-    writeFileSync(join(directory, "package-lock.json"), readFileSync(join(REPOSITORY_ROOT, "package-lock.json")))
+    writeFileSync(join(directory, "pnpm-lock.yaml"), readFileSync(join(REPOSITORY_ROOT, "pnpm-lock.yaml")))
     return directory
   }
 
@@ -424,7 +424,7 @@ describe("run-intent with an attempt bound", () => {
     git(directory, "add", ".")
     git(directory, "commit", "--quiet", "-m", "head")
     execFileSync("ln", ["-s", join(REPOSITORY_ROOT, "node_modules"), join(directory, "node_modules")])
-    writeFileSync(join(directory, "package-lock.json"), readFileSync(join(REPOSITORY_ROOT, "package-lock.json")))
+    writeFileSync(join(directory, "pnpm-lock.yaml"), readFileSync(join(REPOSITORY_ROOT, "pnpm-lock.yaml")))
 
     const { stdout, intent, tests } = runIntent(directory, [
       "--max-changed-lines",
@@ -466,7 +466,7 @@ describe("run-intent with an attempt bound", () => {
     git(directory, "add", ".")
     git(directory, "commit", "--quiet", "-m", "head")
     execFileSync("ln", ["-s", join(REPOSITORY_ROOT, "node_modules"), join(directory, "node_modules")])
-    writeFileSync(join(directory, "package-lock.json"), readFileSync(join(REPOSITORY_ROOT, "package-lock.json")))
+    writeFileSync(join(directory, "pnpm-lock.yaml"), readFileSync(join(REPOSITORY_ROOT, "pnpm-lock.yaml")))
     return directory
   }
 

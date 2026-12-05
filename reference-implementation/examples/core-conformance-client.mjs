@@ -32,7 +32,7 @@ const runtimeFiles = packages.flatMap((name) => {
   );
   return [`${root}/package.json`, ...files.map((path) => `${root}/dist/${path}`)];
 });
-const runtime = [...runtimeFiles, "package-lock.json"].sort().map((path) => [path, fileHash(join(targetRoot, path))]);
+const runtime = [...runtimeFiles, "pnpm-lock.yaml"].sort().map((path) => [path, fileHash(join(targetRoot, path))]);
 const reviewIdentity = {
   deploymentSha256: sha256(JSON.stringify([targetVersion, process.version, runtime])),
   adapterFixtureSha256: sha256(JSON.stringify([
@@ -42,7 +42,7 @@ const reviewIdentity = {
   ])),
 };
 
-const require = createRequire(join(targetRoot, "package.json"));
+const require = createRequire(join(packageDirectory, "package.json"));
 const { Client } = require("@modelcontextprotocol/sdk/client/index.js");
 const { StdioClientTransport } = require("@modelcontextprotocol/sdk/client/stdio.js");
 const harnessModule = (name) =>

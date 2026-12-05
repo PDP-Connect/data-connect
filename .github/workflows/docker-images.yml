@@ -5,11 +5,10 @@ name: docker-images
 #
 # Ported from PDP-Connect/pdpp's own docker-images.yml (pre-Move-B commit
 # 206abe0b57^) against the root Dockerfile restored in this same change (see
-# that file's header comment for the pnpm->npm / packages/*->real-path
-# conversion notes). Converted here for this repo's npm workspaces (not
-# pnpm), package-lock.json (not pnpm-lock.yaml/pnpm-workspace.yaml), Node
-# Node version (24.22.1, matching this repo's package.json engines field),
-# and GHCR org (ghcr.io/pdp-connect/data-connect,
+# that file's header comment for the packages/*->real-path conversion notes).
+# This repo's Dockerfiles install with pnpm, from pnpm-lock.yaml and
+# pnpm-workspace.yaml, on the Node version (24.22.1, matching this repo's
+# package.json engines field), and the GHCR org (ghcr.io/pdp-connect/data-connect,
 # not ghcr.io/pdp-connect/pdpp).
 #
 # There is no `tags: ["v*"]` trigger. This repo's own release workflow
@@ -44,7 +43,8 @@ on:
       - "docker/chrome-policy/**"
       - "docker-compose*.yml"
       - "package.json"
-      - "package-lock.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
       - "packages/**"
       - "scripts/check-dockerfile-copy-paths.ts"
       - "scripts/core-headed-patchright-runtime-oracle.*"
@@ -80,7 +80,8 @@ on:
       - "docker/chrome-policy/**"
       - "docker-compose*.yml"
       - "package.json"
-      - "package-lock.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
       - "packages/**"
       - "scripts/check-dockerfile-copy-paths.ts"
       - "scripts/core-headed-patchright-runtime-oracle.*"

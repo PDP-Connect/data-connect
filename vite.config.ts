@@ -14,6 +14,8 @@ export default defineConfig({
       "scripts/test-fast.test.mjs",
       "scripts/create-macos-dmg.test.mjs",
       "scripts/ensure-pdpp-runtime.test.mjs",
+      "scripts/pnpm-command.test.js",
+      "scripts/docker-pnpm-version.test.ts",
       "scripts/release-github.test.mjs",
       "scripts/release-workflow.test.ts",
       "scripts/ci-onnxruntime-install.test.ts",
