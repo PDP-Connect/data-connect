@@ -131,6 +131,46 @@ const isString = (value: unknown): value is string => typeof value === "string";
 const everyObject = (value: unknown, check: (entry: Record<string, unknown>) => boolean): boolean =>
 	Array.isArray(value) && value.every((entry) => isObject(entry) && check(entry));
 
+/**
+ * One item of a tool result's `content`, by the type it names (MCP content types).
+ * An unknown type, or a known one missing a field it must have, is not valid.
+ */
+export function validContent(item: Record<string, unknown>): boolean {
+	switch (item.type) {
+		case "text":
+			return isString(item.text);
+		case "image":
+		case "audio":
+			return isString(item.data) && isString(item.mimeType);
+		case "resource": {
+			const resource = item.resource;
+			return isObject(resource) && isString(resource.uri) && (isString(resource.text) || isString(resource.blob));
+		}
+		case "resource_link":
+			return isString(item.uri) && isString(item.name);
+		default:
+			return false;
+	}
+}
+
+/**
+ * The hits of a successful `search` answer whose own text holds `marker`: results of
+ * `structuredContent.results` with an id, whose snippet or match window text (highlight
+ * tags removed) contains it. A marker elsewhere in the answer is not a hit.
+ */
+export function hitsHolding(answer: McpAnswer, marker: string): string[] {
+	if (answer.outcome !== "success") return [];
+	const results = (answer.result?.structuredContent as { results?: unknown } | undefined)?.results;
+	if (!Array.isArray(results)) return [];
+	const plain = (value: unknown) => (isString(value) ? value.replace(/<\/?mark>/g, "") : "");
+	return results.flatMap((hit) => {
+		if (!isObject(hit) || !isString(hit.id)) return [];
+		const windows = Array.isArray(hit.match_windows) ? hit.match_windows : [];
+		const texts = [hit.snippet, ...windows.map((window) => (isObject(window) ? window.text : undefined))];
+		return texts.some((text) => plain(text).includes(marker)) ? [hit.id] : [];
+	});
+}
+
 /** A resource read that the server answers with 200 and an error document as the content. */
 function resourceErrorDocument(entry: Record<string, unknown>): boolean {
 	try {
@@ -174,7 +214,7 @@ function judgeResult(method: string, result: Record<string, unknown>): "refused"
 		case "tools/call": {
 			const content = result.content;
 			if (!Array.isArray(content) || content.length === 0) return undefined;
-			if (!everyObject(content, (item) => isString(item.type) && (item.type !== "text" || isString(item.text)))) return undefined;
+			if (!everyObject(content, validContent)) return undefined;
 			if (result.isError !== undefined && typeof result.isError !== "boolean") return undefined;
 			if (result.structuredContent !== undefined && !isObject(result.structuredContent)) return undefined;
 			return result.isError === true ? "refused" : "success";

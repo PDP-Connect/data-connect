@@ -29,7 +29,9 @@ import {
 	type McpCase,
 	type McpCredentialName,
 	METHOD_KINDS,
+	hitsHolding,
 	mcpCases,
+	validContent,
 	needlesHeldBeyondRequest,
 	readReply,
 	rpc,
@@ -58,7 +60,7 @@ after(async () => {
 /**
  * Search is indexed in the background (on PostgreSQL a search made right after
  * seeding can answer "0 hits" while the index catches up). Each person's
- * assistant searches for its own marker until a hit holds it, so no control
+ * assistant searches for its own marker until a returned hit (a result with an id whose snippet holds it) does, so no control
  * below reads a not-yet-indexed answer as "this person has no data". Every
  * request and every sleep is clipped to the time left, so the wait ends at its
  * deadline and not up to a request's own limit after it.
@@ -77,7 +79,7 @@ async function searchIsReady(): Promise<void> {
 				assert.ok(left() > 0, `${who} ${credential}: search finds no hit holding the person's own marker ${own.marker} after ${READY_WITHIN_MS / 1000} s; last answer: ${last}`);
 				const answer = await rpc(world, tokenOf(who, credential), mcpCase.method, mcpCase.params, left());
 				last = `${answer.outcome} ${answer.text.slice(0, 600)}`;
-				if (answer.outcome === "success" && needlesHeldBeyondRequest(answer, mcpCase, [own.marker]).length > 0) break;
+				if (hitsHolding(answer, own.marker).length > 0) break;
 				await new Promise((resolve) => setTimeout(resolve, Math.max(0, Math.min(500, left()))));
 			}
 		}
@@ -512,6 +514,47 @@ test("a reply must be exactly one well-formed envelope with typed content; a loo
 	// A notification beside the reply is fine; the credential refusal is its own outcome, not a JSON-RPC refusal.
 	assert.equal(reply({ status: 401, text: REPLY(TOOL_OK) }).outcome, "credential_refused");
 	assert.equal(reply({ text: wrap({ error: { code: -32000, message: "no" } }) }).outcome, "refused");
+});
+
+test("every content type a tool result may carry is checked for its own fields, and an unknown type is not a success", () => {
+	const wrap = (content: unknown[]) => reply({ text: REPLY({ content }) }).outcome;
+	assert.equal(wrap([{ text: "x", type: "text" }]), "success");
+	assert.equal(wrap([{ data: "AA==", mimeType: "image/png", type: "image" }]), "success");
+	assert.equal(wrap([{ data: "AA==", mimeType: "audio/wav", type: "audio" }]), "success");
+	assert.equal(wrap([{ resource: { text: "t", uri: "pdpp://x" }, type: "resource" }]), "success");
+	assert.equal(wrap([{ name: "n", type: "resource_link", uri: "pdpp://x" }]), "success");
+	// Each type missing a field it must have, or of the wrong type.
+	assert.equal(wrap([{ type: "image" }]), "inconclusive", "image with no data");
+	assert.equal(wrap([{ data: "AA==", type: "image" }]), "inconclusive", "image with no mime type");
+	assert.equal(wrap([{ data: 1, mimeType: "audio/wav", type: "audio" }]), "inconclusive", "audio data that is not a string");
+	assert.equal(wrap([{ type: "resource" }]), "inconclusive", "resource with no resource");
+	assert.equal(wrap([{ resource: { uri: "pdpp://x" }, type: "resource" }]), "inconclusive", "resource with no body");
+	assert.equal(wrap([{ resource: { text: "t" }, type: "resource" }]), "inconclusive", "resource with no address");
+	assert.equal(wrap([{ type: "resource_link", uri: "pdpp://x" }]), "inconclusive", "link with no name");
+	assert.equal(wrap([{ text: "x", type: "hologram" }]), "inconclusive", "unknown type");
+	assert.equal(wrap([{ text: "x" }]), "inconclusive", "no type");
+	assert.equal(wrap([{ text: "x", type: "text" }, { type: "image" }]), "inconclusive", "one bad item among good ones");
+	assert.equal(validContent({ text: "x", type: "text" }), true);
+	assert.equal(validContent({ type: "text" }), false);
+});
+
+test("readiness counts a hit that holds the marker, not a marker anywhere in the answer", () => {
+	const marker = "MARK-A-records-record_json-subject";
+	const answerWith = (structuredContent: unknown, text = "search") =>
+		readReply({ contentType: "application/json", id: 1, method: "tools/call", status: 200, text: REPLY({ content: [{ text, type: "text" }], structuredContent }) });
+	const hit = { id: "cin/messages:m1", snippet: "<mark>MARK</mark>-<mark>A</mark>-<mark>records</mark>-<mark>record</mark>_<mark>json</mark>-<mark>subject</mark>" };
+	assert.deepEqual(hitsHolding(answerWith({ results: [hit] }), marker), ["cin/messages:m1"], "a highlighted snippet of a returned hit");
+	assert.deepEqual(hitsHolding(answerWith({ results: [{ id: "x", match_windows: [{ text: marker }] }] }), marker), ["x"], "a match window");
+	// The marker in the prose, in the metadata, in a hit with no id, or in a field that is not the hit's text.
+	assert.deepEqual(hitsHolding(answerWith({ results: [] }, `search: 0 hit(s) for ${marker}`), marker), [], "prose");
+	assert.deepEqual(hitsHolding(answerWith({ data: { links: { self: `/v1/search?q=${marker}` } }, results: [] }), marker), [], "an echo in the metadata");
+	assert.deepEqual(hitsHolding(answerWith({ results: [{ snippet: marker }] }), marker), [], "a result with no id");
+	assert.deepEqual(hitsHolding(answerWith({ results: [{ id: "x", title: marker }] }), marker), [], "the marker only in a title");
+	assert.deepEqual(hitsHolding(answerWith({ results: "none" }), marker), [], "results that is not a list");
+	assert.deepEqual(hitsHolding(answerWith({ results: [null, 3, hit] }), marker), ["cin/messages:m1"], "malformed entries are skipped");
+	// A refusal holds no hit.
+	const refused = readReply({ contentType: "application/json", id: 1, method: "tools/call", status: 200, text: REPLY({ content: [{ text: "no", type: "text" }], isError: true, structuredContent: { results: [hit] } }) });
+	assert.deepEqual(hitsHolding(refused, marker), []);
 });
 
 test("an answer is scanned whole except in the fields where a server repeats the request", () => {
