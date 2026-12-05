@@ -463,12 +463,12 @@ async function stillSealed(target: string, seal: Seal, files: MoveFiles): Promis
 }
 
 /**
- * Rename the earlier folder into custody. A folder another process has open (an indexer, a start reading it
+ * Rename a folder of the move (into custody, or into place). A folder another process has open (an indexer, a start reading it
  * before it waited for the lock) cannot be renamed on Windows for a moment: that is retried briefly, and only for
  * the errors that mean "in use" (EBUSY, and EPERM on Windows). Any other failure, such as a folder macOS will not
  * rename because its owner cannot write to it, is final at the first try.
  */
-async function renameAside(from: string, to: string, files: MoveFiles): Promise<void> {
+async function renameRetrying(from: string, to: string, files: MoveFiles): Promise<void> {
   const delays = [25, 50, 100, 200, 400, 800];
   for (let attempt = 0; ; attempt += 1) {
     try { return await files.rename(from, to); } catch (error) {
@@ -554,7 +554,7 @@ async function moveLocked(legacy: string, target: string, files: MoveFiles): Pro
   try {
     if (!(await stillFree())) return await taken();
     await clearEmpty();
-    await files.rename(source, target);
+    await renameRetrying(source, target, files);
     return { home: target };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
@@ -566,7 +566,7 @@ async function moveLocked(legacy: string, target: string, files: MoveFiles): Pro
   let custody = found;
   if (custody === undefined) {
     custody = `${legacy}${CUSTODY}${randomBytes(4).toString("hex")}`;
-    try { await renameAside(legacy, custody, files); } catch (error) {
+    try { await renameRetrying(legacy, custody, files); } catch (error) {
       throw mustFix(`DataConnect could not set the earlier remote access folder (${legacy}) aside to move it (${(error as NodeJS.ErrnoException).code ?? (error as Error).message}). Nothing was changed. Fix the folder's permissions, or set ${REACHABILITY_HOME_ENV} to a folder you choose, then start DataConnect again.`);
     }
   }

@@ -12,7 +12,7 @@ const [dataDir, userHome] = process.argv.slice(2) as [string, string];
 const legacy = join(dataDir, "reachability");
 const files = {
   rename: (async (from: string, to: string) => {
-    if (from === legacy && !to.startsWith(`${legacy}.moving-`)) throw Object.assign(new Error("cross-device link"), { code: "EXDEV" });
+    if ((from === legacy || from.startsWith(`${legacy}.moving-`)) && !to.startsWith(`${legacy}.moving-`)) throw Object.assign(new Error("cross-device link"), { code: "EXDEV" });
     return rename(from, to);
   }) as typeof rename,
   cp: (async (from: string, to: string, options: Parameters<MoveFiles["cp"]>[2]) => {

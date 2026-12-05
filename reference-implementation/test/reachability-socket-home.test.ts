@@ -157,6 +157,8 @@ const identity = { ...saved } as Record<string, string>;
 const custodyOf = async (legacy: string) =>
   (await readdir(dirname(legacy))).filter((name) => name.startsWith(`${basename(legacy)}.moving-`)).sort().map((name) => join(dirname(legacy), name));
 const isCustodyPath = (legacy: string, path: string) => path.startsWith(`${legacy}.moving-`);
+/** A rename from the earlier folder (at its path, or in custody) to anywhere but a custody name crosses to another disk, in these tests. */
+const crossesDisks = (legacy: string, from: string, to: string) => (from === legacy || isCustodyPath(legacy, from)) && !isCustodyPath(legacy, to);
 /** Where the earlier identity is while a move is under way: its own path, or the one folder in custody. */
 const earlier = async (legacy: string) => ((await exists(legacy)) ? legacy : ((await custodyOf(legacy))[0] ?? legacy));
 /** The one folder in custody beside `legacy`. */
@@ -179,7 +181,7 @@ test("an earlier install's state moves to the new home with its identity, on one
 test("the same move across disks copies, then removes the old folder and leaves no marker", async (t) => {
   const { dataDir, ...where } = await scratch(t);
   const files: Partial<MoveFiles> = { rename: (async (from: string, to: string) => {
-    if (from === where.legacy && !to.startsWith(`${where.legacy}.moving-`)) throw exdev; // a rename beside the folder stays on its disk
+    if (crossesDisks(where.legacy, from, to)) throw exdev; // a rename beside the folder stays on its disk
     return rename(from, to);
   }) as MoveFiles["rename"] };
   const home = await settleDesktopGozarHome(dataDir, { ...where, files });
@@ -194,7 +196,7 @@ test("a move stopped while copying leaves the earlier folder whole in custody, a
   const target = await remoteHome(dataDir, where);
   const stopped: Partial<MoveFiles> = {
     rename: (async (from: string, to: string) => {
-      if (from === where.legacy && !to.startsWith(`${where.legacy}.moving-`)) throw exdev; // a rename beside the folder stays on its disk
+      if (crossesDisks(where.legacy, from, to)) throw exdev; // a rename beside the folder stays on its disk
       return rename(from, to);
     }) as MoveFiles["rename"],
     // A copy that wrote some files, then stopped.
@@ -448,7 +450,7 @@ test("starts racing with kills at random moments never lose or split the identit
 
 const crossDiskFiles = (where: { legacy: string }, extra: Partial<MoveFiles> = {}): Partial<MoveFiles> => ({
   rename: (async (from: string, to: string) => {
-    if (from === where.legacy && !to.startsWith(`${where.legacy}.moving-`)) throw exdev; // a rename beside the folder stays on its disk
+    if (crossesDisks(where.legacy, from, to)) throw exdev; // a rename beside the folder stays on its disk
     return rename(from, to);
   }) as MoveFiles["rename"],
   ...extra,
@@ -645,7 +647,7 @@ test("a destination swapped after the copy was published is not adopted: both fo
   const { dataDir, ...where } = await scratch(t);
   const target = await remoteHome(dataDir, where);
   const files: Partial<MoveFiles> = { rename: (async (from: string, to: string) => {
-    if (from === where.legacy && !isCustodyPath(where.legacy, to)) throw exdev; // a rename beside the folder stays on its disk
+    if (crossesDisks(where.legacy, from, to)) throw exdev; // a rename beside the folder stays on its disk
     await rename(from, to);
     if (to === target) await swapForCopy(target);
   }) as MoveFiles["rename"] };
@@ -659,7 +661,7 @@ test("a destination swapped during the final marker read is not adopted: both fo
   const target = await remoteHome(dataDir, where);
   const files: Partial<MoveFiles> = {
     rename: (async (from: string, to: string) => {
-      if (from === where.legacy && !isCustodyPath(where.legacy, to)) throw exdev; // a rename beside the folder stays on its disk
+      if (crossesDisks(where.legacy, from, to)) throw exdev; // a rename beside the folder stays on its disk
       return rename(from, to);
     }) as MoveFiles["rename"],
     readFile: (async (path: string, ...rest: unknown[]) => {
