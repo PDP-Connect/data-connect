@@ -353,6 +353,7 @@ import {
 import {
   createPostgresRelationKeyIndexMaintainer,
   readDeclaredRelationKeyIndexes,
+  readRecordsRowEstimate,
   readRelationKeyIndexReport,
 } from "./postgres-relation-key-indexes.ts";
 import { createPreparingRecordsMarker, preparingRecordsMarkerPath } from "./preparing-records-marker.ts";
@@ -9300,6 +9301,7 @@ export async function startServer(
           databaseUrl: storageBackend.databaseUrl,
           listDeclared: () => withPostgresRelationKeyIndexSession((session) => readDeclaredRelationKeyIndexes(session)),
           log: relationKeyIndexLog,
+          readRowEstimate: () => withPostgresRelationKeyIndexSession((session) => readRecordsRowEstimate(session)),
           scope: relationKeyIndexScope,
         })
       : null;

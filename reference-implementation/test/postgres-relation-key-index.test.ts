@@ -38,6 +38,7 @@ import {
 	readRelationKeyIndexReport,
 	readRelationKeyIndexStatuses,
 	estimateRelationKeyIndexSpace,
+	rowsChangedMaterially,
 	SPACE_ESTIMATE_MIN_MATCHES,
 	readRelationKeyIndexSpaceEstimates,
 	readRecordsSizes,
@@ -213,8 +214,11 @@ test("with few matching rows in the sample the estimate takes the widest key and
 
 /** A session that answers the estimate's statements from a script, so each branch of the estimate is exercised without a database. */
 function scriptedEstimateSession(script: {
-	exists: "found" | "none" | "timeout";
-	matchedInSample: number;
+	/** What the one probe scan says for each field: found a row, none, or the scan times out. */
+	probe: ("found" | "none")[] | "timeout";
+	/** Matches in the sample for each field. */
+	matchedInSample: number[];
+	rows?: number;
 }) {
 	const statements: string[] = [];
 	return {
@@ -222,24 +226,29 @@ function scriptedEstimateSession(script: {
 			async query(text: string) {
 				statements.push(text);
 				if (/pg_class/.test(text)) {
-					return { rowCount: 1, rows: [{ tuples: 1_000_000 }] };
+					return { rowCount: 1, rows: [{ tuples: script.rows ?? 1_000_000 }] };
 				}
 				if (/pg_settings/.test(text)) {
 					return { rowCount: 1, rows: [{ bytes: String(64 * 1024 ** 2) }] };
 				}
 				if (/TABLESAMPLE/.test(text)) {
-					return {
-						rowCount: 1,
-						rows: [{ m0: script.matchedInSample, sampled: 20_000, w0: 100, w_instance: 40, w_stream: 10, x0: 1500 }],
-					};
+					const row: Record<string, number> = { sampled: 20_000, w_instance: 40, w_stream: 10 };
+					script.matchedInSample.forEach((matched, position) => {
+						row[`m${position}`] = matched;
+						row[`w${position}`] = 100;
+						row[`x${position}`] = 1500;
+					});
+					return { rowCount: 1, rows: [row] };
 				}
-				if (/LIMIT 1$/.test(text.trim())) {
-					if (script.exists === "timeout") {
+				if (/bool_or/.test(text)) {
+					if (script.probe === "timeout") {
 						throw new Error("canceling statement due to statement timeout");
 					}
-					return script.exists === "found"
-						? { rowCount: 1, rows: [{ "?column?": 1 }] }
-						: { rowCount: 0, rows: [] };
+					const row: Record<string, boolean> = {};
+					script.probe.forEach((found, position) => {
+						row[`f${position}`] = found === "found";
+					});
+					return { rowCount: 1, rows: [row] };
 				}
 				return { rowCount: 0, rows: [] };
 			},
@@ -248,45 +257,102 @@ function scriptedEstimateSession(script: {
 	};
 }
 
-test("zero matching rows in the sample is unknown until one bounded check proves there is none", async () => {
-	const index = { field: "message_id", name: "idx_records_relkey_message_id_0123456789abcdef" };
-	const read = async (script: Parameters<typeof scriptedEstimateSession>[0]) => {
-		const { session, statements } = scriptedEstimateSession(script);
+const scriptedIndexes = (count: number) =>
+	Array.from({ length: count }, (_, position) => ({
+		field: `field_${position}`,
+		name: `idx_records_relkey_field_${position}_0123456789abcdef`,
+	}));
+
+test("every field with no match in the sample is checked by one scan under one deadline", async () => {
+	const indexes = scriptedIndexes(6);
+	const { session, statements } = scriptedEstimateSession({
+		matchedInSample: [0, 0, 0, 0, 0, 0],
+		probe: ["found", "none", "none", "found", "none", "none"],
+	});
+	const space = await readRelationKeyIndexSpaceEstimates(
+		session as never,
+		indexes,
+		500 * 1024 ** 2,
+		scope,
+	);
+	const probes = statements.filter((statement) => /bool_or/.test(statement));
+	assert.equal(probes.length, 1, "one scan for all six, not one scan each");
+	assert.equal(
+		statements.filter((statement) => /SET LOCAL statement_timeout/.test(statement)).length,
+		2,
+		"the sample's deadline and the one probe's deadline, not one per field",
+	);
+	for (const [position, index] of indexes.entries()) {
+		assert.match(probes[0] ?? "", new RegExp(`bool_or\\(e${position} IS NOT NULL\\) AS f${position}`));
+		const outcome = space.get(index.name);
+		if (position === 0 || position === 3) {
+			assert.equal(outcome?.kind, "unknown");
+			assert.match(outcome?.kind === "unknown" ? outcome.reason : "", /a check found one/);
+			assert.equal(outcome?.kind === "unknown" ? outcome.rowsEstimate : undefined, 1_000_000);
+		} else {
+			assert.equal(outcome?.kind, "estimated", "proved absent: empty, built on the floor");
+		}
+	}
+	const text = statements.join("\n");
+	assert.match(text, /BEGIN[\s\S]*SET LOCAL statement_timeout = '30s'[\s\S]*bool_or[\s\S]*ROLLBACK/);
+});
+
+test("a probe that times out is its own outcome, recorded with the row estimate, for every field it covered", async () => {
+	const indexes = scriptedIndexes(3);
+	const { session } = scriptedEstimateSession({
+		matchedInSample: [0, 0, 0],
+		probe: "timeout",
+		rows: 2_000_000,
+	});
+	const space = await readRelationKeyIndexSpaceEstimates(session as never, indexes, 500 * 1024 ** 2, scope);
+	for (const index of indexes) {
+		const outcome = space.get(index.name);
+		assert.equal(outcome?.kind, "unknown");
+		assert.match(
+			outcome?.kind === "unknown" ? outcome.reason : "",
+			/could not finish \(canceling statement due to statement timeout\).*when the table's row estimate changes by a quarter/,
+		);
+		assert.equal(outcome?.kind === "unknown" ? outcome.rowsEstimate : undefined, 2_000_000);
+	}
+});
+
+test("a field whose proof could not be settled is not scanned again until the row estimate moves by a quarter", async () => {
+	const indexes = scriptedIndexes(2);
+	const run = async (unproven: Map<string, number> | undefined, rows: number) => {
+		const { session, statements } = scriptedEstimateSession({
+			matchedInSample: [0, 0],
+			probe: ["none", "none"],
+			rows,
+		});
 		const space = await readRelationKeyIndexSpaceEstimates(
 			session as never,
-			[index],
+			indexes,
 			500 * 1024 ** 2,
 			scope,
+			unproven ? { unproven } : {},
 		);
-		return { space: space.get(index.name), statements };
+		return { probes: statements.filter((statement) => /bool_or/.test(statement)), space };
 	};
-
-	// A row exists that the sample missed (relationship rows cluster by source and import): no estimate.
-	const found = await read({ exists: "found", matchedInSample: 0 });
-	assert.equal(found.space?.kind, "unknown");
-	assert.match(
-		found.space?.kind === "unknown" ? found.space.reason : "",
-		/found no row that carries message_id, but a check found one/,
-	);
-	// The check could not finish (a large table): no estimate either.
-	const timedOut = await read({ exists: "timeout", matchedInSample: 0 });
-	assert.equal(timedOut.space?.kind, "unknown");
-	assert.match(
-		timedOut.space?.kind === "unknown" ? timedOut.space.reason : "",
-		/a check that there is none could not finish \(canceling statement due to statement timeout\)/,
-	);
-	// Proven none: the index is empty, and the floor is all it needs.
-	const none = await read({ exists: "none", matchedInSample: 0 });
-	assert.equal(none.space?.kind, "estimated");
-	assert.equal(none.space?.kind === "estimated" ? none.space.indexBytes : -1, 0);
-	assert.equal(none.space?.kind === "estimated" ? none.space.requiredFreeBytes : 0, GIB);
-	// The check runs under the sample's timeout, in a transaction that is rolled back.
-	const text = none.statements.join("\n");
-	assert.match(text, /BEGIN[\s\S]*SET LOCAL statement_timeout = '30s'[\s\S]*IS NOT NULL LIMIT 1[\s\S]*ROLLBACK/);
-	// A sample with matches asks for no check at all.
-	const matched = await read({ exists: "found", matchedInSample: 100 });
-	assert.equal(matched.space?.kind, "estimated");
-	assert.ok(!matched.statements.some((statement) => /IS NOT NULL LIMIT 1/.test(statement)));
+	// An operator's run has no memory: it scans.
+	const operator = await run(undefined, 1_000_000);
+	assert.equal(operator.probes.length, 1);
+	// The same table: field_0 is remembered and left alone; only field_1 is scanned for.
+	const same = await run(new Map([["field_0", 1_000_000]]), 1_050_000);
+	assert.equal(same.probes.length, 1);
+	assert.match(same.probes[0] ?? "", /AS f0/);
+	assert.doesNotMatch(same.probes[0] ?? "", /AS f1/, "one field, one expression");
+	const kept = same.space.get(indexes[0]?.name ?? "");
+	assert.equal(kept?.kind, "unknown");
+	assert.equal(kept?.kind === "unknown" ? kept.rowsEstimate : undefined, 1_000_000, "the basis stays the first attempt's, so slow growth adds up");
+	assert.match(kept?.kind === "unknown" ? kept.reason : "", /an earlier check could not settle it.*not checked again/);
+	// Every field remembered and the table unchanged: no scan at all.
+	const quiet = await run(new Map([["field_0", 1_000_000], ["field_1", 1_000_000]]), 1_100_000);
+	assert.equal(quiet.probes.length, 0);
+	// The table moved by a quarter (up or down): scanned again.
+	assert.equal((await run(new Map([["field_0", 1_000_000], ["field_1", 1_000_000]]), 1_250_000)).probes.length, 1);
+	assert.equal((await run(new Map([["field_0", 1_000_000], ["field_1", 1_000_000]]), 700_000)).probes.length, 1);
+	assert.equal(rowsChangedMaterially(1_000_000, 1_249_999), false);
+	assert.equal(rowsChangedMaterially(1_000_000, 1_250_000), true);
 });
 
 function diagnosticsWith(report: RelationKeyIndexReport | null) {
@@ -405,14 +471,27 @@ function fakeClockMaintainer(t: { mock: { timers: { enable(options: { apis: ["Da
 		calls: 0,
 		declared: ["a"] as string[],
 		listFails: false,
-		mode: "ok" as "ok" | "throw" | "catalog" | "skip",
+		mode: "ok" as "ok" | "throw" | "catalog" | "skip" | "unproven",
+		rows: 1_000_000,
+		unprovenSeen: [] as (ReadonlyMap<string, number> | undefined)[],
 	};
 	const indexes = (fields: string[]) =>
 		fields.map((field) => ({ field, name: field }));
-	const fakeBuild = async () => {
+	const fakeBuild = async (options?: { unproven?: ReadonlyMap<string, number> }) => {
 		state.calls += 1;
+		state.unprovenSeen.push(options?.unproven);
 		if (state.mode === "throw") {
 			throw new Error("connect ECONNREFUSED");
+		}
+		if (state.mode === "unproven") {
+			// An index that could not be proved empty: not a skip that clears by waiting.
+			return {
+				built: [],
+				declared: indexes(state.declared),
+				exitCode: 2,
+				failed: [],
+				skipped: [{ field: "a", reason: "a check could not settle it", retryable: false, rowsEstimate: state.rows }],
+			};
 		}
 		if (state.mode === "skip") {
 			return {
@@ -447,6 +526,7 @@ function fakeClockMaintainer(t: { mock: { timers: { enable(options: { apis: ["Da
 			return indexes(state.declared);
 		},
 		log: () => undefined,
+		readRowEstimate: async () => state.rows,
 		resumeAfterMs: 30 * 60_000,
 		retryDelaysMs: [],
 	});
@@ -534,6 +614,45 @@ test("both catalog reads fail at the first pass: the set is unread, so the next 
 		await maintainer.checkManifests();
 		assert.equal(state.calls, 2, "tried again once 30 minutes had passed");
 		assert.deepEqual(readRelationKeyIndexMaintenanceReceipt()?.built, ["a"]);
+	} finally {
+		await maintainer.stop();
+		resetRelationKeyIndexMaintenanceReceipt();
+	}
+});
+
+test("an index that could not be proved empty is not retried by waiting: only a moved row estimate, a changed set, or an operator run tries it again", async (t) => {
+	const { maintainer, state } = fakeClockMaintainer(t);
+	const MINUTE = 60_000;
+	try {
+		state.mode = "unproven";
+		await maintainer.runAfterStart();
+		assert.equal(state.calls, 1);
+		assert.equal(readRelationKeyIndexMaintenanceReceipt()?.retry.state, "none", "not a retry that waiting clears");
+		// An hour of five-minute checks with the table unchanged: no pass at all, not even a quick one.
+		for (let minutes = 5; minutes <= 60; minutes += 5) {
+			t.mock.timers.tick(5 * MINUTE);
+			await maintainer.checkManifests();
+		}
+		assert.equal(state.calls, 1, "an unchanged estimate is never retried, however long it waits");
+		// A drift under a quarter does not move it either.
+		state.rows = 1_200_000;
+		t.mock.timers.tick(5 * MINUTE);
+		await maintainer.checkManifests();
+		assert.equal(state.calls, 1);
+		// A quarter or more does, once, and the pass is told what was already settled so it does not scan for it again.
+		state.rows = 1_250_000;
+		t.mock.timers.tick(5 * MINUTE);
+		await maintainer.checkManifests();
+		assert.equal(state.calls, 2, "the table moved by a quarter");
+		assert.deepEqual([...(state.unprovenSeen[1] ?? [])], [["a", 1_000_000]], "the second pass was handed the first's unsettled field and its basis");
+		// The new attempt is the basis now: the same table is left alone again.
+		t.mock.timers.tick(5 * MINUTE);
+		await maintainer.checkManifests();
+		assert.equal(state.calls, 3 - 1, "unchanged again: no pass");
+		// A changed declared set is built at once.
+		state.declared = ["a", "b"];
+		await maintainer.checkManifests();
+		assert.equal(state.calls, 3, "a changed declared set tries again");
 	} finally {
 		await maintainer.stop();
 		resetRelationKeyIndexMaintenanceReceipt();
@@ -1179,8 +1298,13 @@ if (POSTGRES_URL) {
 					sample: sampleOptions,
 				});
 				assert.equal(deferred.exitCode, 2, output.join("\n"));
-				assert.equal(deferred.skipped[0]?.retryable, true);
-				assert.match(deferred.skipped[0]?.reason ?? "", /found no row that carries message_id, but a check found one/);
+				assert.equal(deferred.skipped[0]?.retryable, false, "waiting does not change what is in the table");
+				assert.equal(
+					typeof deferred.skipped[0]?.rowsEstimate,
+					"number",
+					"recorded with the row estimate, so a changed table is what retries it",
+				);
+				assert.match(deferred.skipped[0]?.reason ?? "", /found no row that carries message_id, and a check found one/);
 				const built = await postgresQuery(
 					"SELECT 1 FROM pg_indexes WHERE schemaname = 'pdpp_cluster' AND indexname = $1",
 					[indexName],

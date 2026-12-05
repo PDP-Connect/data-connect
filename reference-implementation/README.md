@@ -245,10 +245,17 @@ The builder (`server/postgres-relation-key-indexes.ts`):
   1 GiB is always required. A heap-based rule cannot do this: a store whose bodies live in TOAST has a small heap and
   wide keys. A table that was never analyzed has no row count, so the build defers, says so, and is retried (an empty
   table needs nothing). A sample with no matching row does not mean an empty index: relationship rows cluster by source
-  and import, and a sample of whole pages can miss a compact one. One bounded check (`SELECT 1 ... WHERE <expression>
-  IS NOT NULL LIMIT 1`, same timeout, rolled back) settles it: none found means the index is empty and is built; a row
-  found, or a check that times out (a large table with no such row is read to the end), means no estimate, so that
-  index defers, says why, and is retried while the others go on. With fewer than 30 matching rows in the sample the
+  and import, and a sample of whole pages can miss a compact one. One scan of `records` per pass settles every such field at once
+  (`SELECT bool_or(<expression 1> IS NOT NULL), bool_or(<expression 2> IS NOT NULL), ... FROM records`, one read of each row, each
+  expression tested, 30 s timeout shared by all of them, rolled back; so six absent fields cost one scan, not six). A field
+  with none found is empty and is built on the floor. A field with a row found, or any field when the scan times out (a large
+  table with no such row is read to the end), has no estimate, so that index defers and says why, while the others go on.
+  Neither outcome clears by waiting, so neither is retried on a timer: the server keeps the table's row estimate
+  from that attempt and tries the field again only when the estimate has moved by a quarter or more (up or down: the scan
+  reads the whole table, so what it costs grows with the table, and what it found does not change until the table does; a
+  quarter is the 1.25 margin the estimate itself carries), when the declared set changes, or when an operator runs the
+  build command (which has no memory and always scans). Slow growth adds up: the first attempt stays the basis until a
+  retry. A table that was never analyzed, or whose sample cannot be read, still retries on the schedule below. With fewer than 30 matching rows in the sample the
   average width and the share are noise (thirty values is where a mean becomes reliable), so the estimate uses the
   widest key seen and an upper bound for the count, matched + 3 sqrt(matched) + 3. The report (no `--apply`) prints
   each estimate. The estimate trails the table by what changed

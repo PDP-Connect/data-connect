@@ -129,6 +129,14 @@ export interface RelationKeyIndexSpaceEstimate {
 export interface RelationKeyIndexSpaceUnknown {
 	readonly kind: "unknown";
 	readonly reason: string;
+	/**
+	 * Set when the index could not be sized because a field with no match in the sample could not be proved absent
+	 * (the check timed out, or it found a row the sample missed): the table's row estimate at that check. Waiting does
+	 * not change either outcome, so such an index is retried only when the table's row estimate has moved
+	 * (`rowsChangedMaterially`), the declared set changes, or an operator runs the command. Absent for an unknown that
+	 * clears by itself (the table was never analyzed, a sample could not be read).
+	 */
+	readonly rowsEstimate?: number;
 }
 
 export type RelationKeyIndexSpace =
@@ -196,46 +204,101 @@ export function estimateRelationKeyIndexSpace(input: {
 	};
 }
 
-/** The test seam for the sample: a seed makes the pages it picks repeatable, and a page count sizes it. */
+/**
+ * An index that could not be proved empty is tried again when the table's row estimate has moved by this share of what
+ * it was at the check, up or down. The check reads the whole table, so its cost grows with the table, and what it
+ * found does not change while the table does not: one more try per quarter of growth or shrinkage keeps a growing
+ * install to a handful of scans in its life, and 25% is the margin the size estimate itself carries (1.25), the point
+ * where the numbers the last attempt was made on no longer describe the table.
+ */
+export const SPACE_ROWS_RETRY_CHANGE = 0.25;
+
+/** Whether `now` is far enough from the row estimate an attempt was made at to try that attempt again. */
+export function rowsChangedMaterially(then: number, now: number): boolean {
+	return then <= 0 || Math.abs(now - then) / then >= SPACE_ROWS_RETRY_CHANGE;
+}
+
+/** The test seam for the sample (a seed makes the pages it picks repeatable, a page count sizes it), and what the pass remembers. */
 export interface RelationKeyIndexSampleOptions {
 	pages?: number;
 	seed?: number;
+	/**
+	 * Fields whose proof of absence could not be settled by an earlier pass, with the row estimate at that attempt.
+	 * They are not checked again while the table's row estimate stays within `SPACE_ROWS_RETRY_CHANGE` of it.
+	 */
+	unproven?: ReadonlyMap<string, number>;
+}
+
+/** The table's row estimate (`reltuples`), or null when it was never analyzed. */
+export async function readRecordsRowEstimate(
+	session: RelationKeyIndexSession,
+): Promise<number | null> {
+	const stats = await session.query<{ tuples: number }>(
+		"SELECT reltuples::float8 AS tuples FROM pg_class WHERE oid = to_regclass('records')",
+	);
+	const tuples = Number(stats.rows[0]?.tuples ?? -1);
+	return tuples > 0 ? tuples : null;
 }
 
 /**
- * One bounded check that no row carries the field: `SELECT 1 ... WHERE <expression> IS NOT NULL LIMIT 1`, in a
- * transaction that is rolled back, under the sample's timeout. On a table that has no such row it reads the whole
- * table, so on a large one it times out, which is not a proof.
+ * One bounded scan for every field that needs a proof of absence: a row is read once and each expression is tested,
+ * `bool_or(<expression> IS NOT NULL)` for each, in a transaction that is rolled back, under one statement timeout for
+ * the whole pass. A field that is `false` has no row: proved. `true` is a row the sample missed. A scan that does not
+ * finish settles none of them (a large table with no such row is read to the end), and the timed-out proof is
+ * recorded with the table's row estimate so it is not repeated on every retry.
  */
-async function proveNoRowCarriesField(
+async function proveNoRowCarriesFields(
 	session: RelationKeyIndexSession,
-	index: DeclaredRelationKeyIndex,
+	indexes: readonly DeclaredRelationKeyIndex[],
+	rowsEstimate: number,
 	scope: SystemScope,
-): Promise<RelationKeyIndexSpace | null> {
+): Promise<Map<string, RelationKeyIndexSpaceUnknown | null>> {
 	if (scope.kind !== "system") {
 		throw new TypeError("looking for a field in every person's records needs an install-wide scope");
 	}
+	const outcome = new Map<string, RelationKeyIndexSpaceUnknown | null>();
+	if (indexes.length === 0) {
+		return outcome;
+	}
+	const unknown = (index: DeclaredRelationKeyIndex, why: string): RelationKeyIndexSpaceUnknown => ({
+		kind: "unknown",
+		reason: `a sample of records found no row that carries ${index.field}, and ${why}; it is checked again when the table's row estimate changes by a quarter, when the declared set changes, or when you run the build command`,
+		rowsEstimate,
+	});
+	const columns = indexes.map((index, position) => ({
+		expression: postgresRecordJsonTextExpression(index.field),
+		index,
+		position,
+	}));
 	await session.query("BEGIN");
 	try {
 		await session.query(`SET LOCAL statement_timeout = '${SAMPLE_TIMEOUT}'`);
-		const found = await session.query(
-			`SELECT 1 FROM records WHERE ${postgresRecordJsonTextExpression(index.field)} IS NOT NULL LIMIT 1`,
-		);
-		if (found.rows.length === 0) {
-			return null;
+		const row = (
+			await session.query<Record<string, boolean | null>>(
+				`SELECT ${columns.map(({ position }) => `bool_or(e${position} IS NOT NULL) AS f${position}`).join(", ")}
+  FROM (SELECT ${columns.map(({ expression, position }) => `${expression} AS e${position}`).join(", ")} FROM records) rows`,
+			)
+		).rows[0];
+		for (const { index, position } of columns) {
+			outcome.set(
+				index.name,
+				row?.[`f${position}`] === true
+					? unknown(index, "a check found one, so its size cannot be estimated from the sample")
+					: null,
+			);
 		}
-		return {
-			kind: "unknown",
-			reason: `a sample of records found no row that carries ${index.field}, but a check found one, so its size cannot be estimated from the sample; it is tried again later`,
-		};
 	} catch (error) {
-		return {
-			kind: "unknown",
-			reason: `a sample of records found no row that carries ${index.field}, and a check that there is none could not finish (${error instanceof Error ? error.message : String(error)}); it is tried again later`,
-		};
+		const message = error instanceof Error ? error.message : String(error);
+		for (const { index } of columns) {
+			outcome.set(
+				index.name,
+				unknown(index, `a check that there is none could not finish (${message})`),
+			);
+		}
 	} finally {
 		await session.query("ROLLBACK").catch(() => undefined);
 	}
+	return outcome;
 }
 
 /**
@@ -277,10 +340,7 @@ export async function readRelationKeyIndexSpaceEstimates(
 			}),
 		);
 	}
-	const stats = await session.query<{ tuples: number }>(
-		"SELECT reltuples::float8 AS tuples FROM pg_class WHERE oid = to_regclass('records')",
-	);
-	const tuples = Number(stats.rows[0]?.tuples ?? -1);
+	const tuples = (await readRecordsRowEstimate(session)) ?? -1;
 	if (!(tuples > 0)) {
 		return all({
 			kind: "unknown",
@@ -338,15 +398,34 @@ export async function readRelationKeyIndexSpaceEstimates(
 		});
 	}
 	const byName = new Map<string, RelationKeyIndexSpace>();
+	// Fields with no match in the sample are unknown, not empty. One whole-pass scan settles them together, except those
+	// an earlier pass could not settle on a table that has not changed materially since.
+	const toProve: DeclaredRelationKeyIndex[] = [];
 	for (const { index, position } of columns) {
+		if (Number(row[`m${position}`] ?? 0) > 0) {
+			continue;
+		}
+		const recorded = sample.unproven?.get(index.field);
+		if (recorded !== undefined && !rowsChangedMaterially(recorded, tuples)) {
+			byName.set(index.name, {
+				kind: "unknown",
+				reason: `a sample of records found no row that carries ${index.field}, and an earlier check could not settle it; the table has not changed by a quarter since (about ${Math.round(recorded).toLocaleString("en-US")} rows then, ${Math.round(tuples).toLocaleString("en-US")} now), so it is not checked again until it does, the declared set changes, or you run the build command`,
+				rowsEstimate: recorded,
+			});
+		} else {
+			toProve.push(index);
+		}
+	}
+	const proofs = await proveNoRowCarriesFields(session, toProve, tuples, scope);
+	for (const { index, position } of columns) {
+		if (byName.has(index.name)) {
+			continue;
+		}
 		const matched = Number(row[`m${position}`] ?? 0);
 		if (matched === 0) {
-			// Unknown, not zero: the rows may sit in pages the sample missed.
-			// biome-ignore lint/performance/noAwaitInLoops: a few bounded statements on one connection.
-			const proof = await proveNoRowCarriesField(session, index, scope);
 			byName.set(
 				index.name,
-				proof ??
+				proofs.get(index.name) ??
 					estimateRelationKeyIndexSpace({
 						keyBytes: 0,
 						maintenanceWorkMemBytes,
@@ -556,6 +635,8 @@ export interface RelationKeyIndexBuildOptions {
 	log: (line: string) => void;
 	/** Test seam: a seed and a page count make the space sample repeatable. */
 	sample?: RelationKeyIndexSampleOptions;
+	/** Fields an earlier pass could not prove absent, with the row estimate then: not checked again until that moves. */
+	unproven?: ReadonlyMap<string, number>;
 	/** The build indexes, and samples, every person's rows: install-wide work. */
 	scope: SystemScope;
 	/** Aborting cancels the build in progress and drops its partial index. */
@@ -567,6 +648,11 @@ export interface RelationKeyIndexSkip {
 	reason: string;
 	/** True when the cause can clear on its own (space freed, a lock released), so a later pass may succeed. */
 	retryable: boolean;
+	/**
+	 * Set when waiting changes nothing: the field could not be proved absent. The table's row estimate at the check; the
+	 * index is retried when that estimate has moved materially, the declared set changes, or an operator runs the command.
+	 */
+	rowsEstimate?: number;
 }
 
 export interface RelationKeyIndexBuildResult {
@@ -716,8 +802,18 @@ export async function buildPostgresRelationKeyIndexes(
 		failed: [],
 		skipped: [],
 	};
-	const skip = (field: string | null, reason: string, retryable: boolean) => {
-		result.skipped.push({ field, reason, retryable });
+	const skip = (
+		field: string | null,
+		reason: string,
+		retryable: boolean,
+		rowsEstimate?: number,
+	) => {
+		result.skipped.push({
+			field,
+			reason,
+			retryable,
+			...(rowsEstimate === undefined ? {} : { rowsEstimate }),
+		});
 		log(`skipped${field ? ` ${field}` : ""}: ${reason}`);
 	};
 	const client = new Client({
@@ -801,7 +897,7 @@ export async function buildPostgresRelationKeyIndexes(
 			todo.map((status) => status.index),
 			sizes.heapBytes,
 			options.scope,
-			options.sample,
+			{ ...options.sample, ...(options.unproven ? { unproven: options.unproven } : {}) },
 		);
 		if (!options.apply) {
 			const free = dataDir ? await measureFree(dataDir) : null;
@@ -847,7 +943,12 @@ export async function buildPostgresRelationKeyIndexes(
 			const estimate = estimates.get(status.index.name);
 			if (estimate?.kind === "unknown") {
 				// The others are sized separately, so one that cannot be sized does not hold them back.
-				skip(status.index.field, estimate.reason, true);
+				skip(
+					status.index.field,
+					estimate.reason,
+					estimate.rowsEstimate === undefined,
+					estimate.rowsEstimate,
+				);
 				continue;
 			}
 			if (estimate && free < estimate.requiredFreeBytes) {
@@ -1026,6 +1127,7 @@ export function createPostgresRelationKeyIndexMaintainer({
 	build = buildPostgresRelationKeyIndexes,
 	overrides = {},
 	retryDelaysMs = DEFAULT_RELATION_KEY_INDEX_RETRY_DELAYS_MS,
+	readRowEstimate,
 	resumeAfterMs = RESUME_AFTER_RETRIES_MS,
 	scope,
 }: {
@@ -1035,6 +1137,8 @@ export function createPostgresRelationKeyIndexMaintainer({
 	listDeclared: () => Promise<readonly DeclaredRelationKeyIndex[]>;
 	lockTimeoutMs?: number;
 	log: (message: string) => void;
+	/** The table's row estimate now, read cheaply (through the pool); null when unknown. */
+	readRowEstimate?: () => Promise<number | null>;
 	/** The build indexes, and samples, every person's rows: install-wide work. */
 	scope: SystemScope;
 	/** Test seams for the build core. */
@@ -1065,6 +1169,9 @@ export function createPostgresRelationKeyIndexMaintainer({
 		signature: string;
 		nextAtMs: number;
 	} | null = null;
+	// Fields whose proof of absence could not be settled, with the table's row estimate at the attempt. They are passed
+	// to every later pass so it does not scan for them again, and they are retried when that estimate moves.
+	let unproven = new Map<string, number>();
 	let started = false;
 	let controller: AbortController | null = null;
 	let inFlight: Promise<void> | null = null;
@@ -1134,8 +1241,16 @@ export function createPostgresRelationKeyIndexMaintainer({
 					log: prefix,
 					scope,
 					signal: own.signal,
+					unproven: new Map(unproven),
 					...overrides,
 				});
+				unproven = new Map(
+					result.skipped.flatMap((entry) =>
+						entry.field !== null && entry.rowsEstimate !== undefined
+							? [[entry.field, entry.rowsEstimate] as const]
+							: [],
+					),
+				);
 				// A pass that failed before it declared anything (its catalog read, say) attempted the set read before it ran.
 				const passFailed =
 					result.failed.some((failure) => failure.field === "") ||
@@ -1262,6 +1377,17 @@ export function createPostgresRelationKeyIndexMaintainer({
 				Date.now() >= lastAttempt.nextAtMs
 			) {
 				await pass("retry");
+				return;
+			}
+			// Indexes that could not be proved empty: waiting changes nothing, a table that has moved might.
+			if (unproven.size > 0 && readRowEstimate) {
+				const rows = await readRowEstimate().catch(() => null);
+				if (
+					rows !== null &&
+					[...unproven.values()].some((then) => rowsChangedMaterially(then, rows))
+				) {
+					await pass("retry");
+				}
 			}
 		},
 		runAfterStart() {
