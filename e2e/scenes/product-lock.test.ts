@@ -471,3 +471,41 @@ test("two source dependencies of one name and version, from different addresses,
     assert.deepEqual(installProblems(root, sameVersion, HOST), [])
   })
 })
+
+test("os, cpu and libc lists are read without their YAML quotes", () => {
+  const lock = `---
+lockfileVersion: '9.0'
+
+importers:
+
+  .:
+    optionalDependencies:
+      native:
+        specifier: ^1.0.0
+        version: 1.0.0
+
+packages:
+
+  native@1.0.0:
+    resolution: {integrity: sha512-n}
+    os: ['!win32', "plan9", 'it''s']
+    cpu: ["x64"]
+
+snapshots:
+
+  native@1.0.0: {}
+`
+  const limits = lockExpectations(lock).packages.get("native@1.0.0")
+  assert.deepEqual(limits?.os, ["!win32", "plan9", "it's"])
+  assert.deepEqual(limits?.cpu, ["x64"])
+  // On linux an optional package that excludes only win32 is expected, so its absence is reported;
+  // on win32 it is not expected.
+  const root = mkdtempSync(join(tmpdir(), "product-lock-quoted-"))
+  try {
+    writeFileSync(join(root, "pnpm-lock.yaml"), lock)
+    assert.ok(installProblems(root, lock, { platform: "linux", arch: "x64", libc: "glibc" }).some(problem => /native is not installed/.test(problem)))
+    assert.deepEqual(installProblems(root, lock, { platform: "win32", arch: "x64" }), [])
+  } finally {
+    rmSync(root, { force: true, recursive: true })
+  }
+})

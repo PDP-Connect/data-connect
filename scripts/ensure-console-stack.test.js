@@ -809,16 +809,34 @@ describe("ensure console stack", () => {
       }
     })
 
-    it("fails when a link between store entries is an alias", () => {
+    it("leaves a package's own internal link alone", () => {
       const root = createStandalone()
       try {
         const store = join(root, "node_modules", ".pnpm")
-        writePackage(join(store, "real@1.0.0", "node_modules", "real"))
-        symlinkSync(
-          join("..", "..", "real@1.0.0", "node_modules", "real"),
-          join(store, "next@1.0.0", "node_modules", "alias")
-        )
-        expect(() => flattenPnpmStore(root)).toThrow(/alias/)
+        const pkg = join(store, "next@1.0.0", "node_modules", "next")
+        mkdirSync(join(pkg, "lib"), { recursive: true })
+        mkdirSync(join(pkg, "bin"), { recursive: true })
+        writeFileSync(join(pkg, "lib", "cli.js"), "// cli\n")
+        symlinkSync(join("..", "lib", "cli.js"), join(pkg, "bin", "foo"))
+        flattenPnpmStore(root)
+        const kept = join(root, "node_modules", "next", "bin", "foo")
+        expect(lstatSync(kept).isSymbolicLink()).toBe(true)
+        expect(existsSync(kept)).toBe(true)
+      } finally {
+        rmSync(root, { force: true, recursive: true })
+      }
+    })
+
+    it("leaves a link inside a package under an app's node_modules alone", () => {
+      const root = createStandalone()
+      try {
+        const pkg = join(root, "apps", "console", "node_modules", "plain")
+        mkdirSync(join(pkg, "lib"), { recursive: true })
+        mkdirSync(join(pkg, "bin"), { recursive: true })
+        writeFileSync(join(pkg, "lib", "cli.js"), "// cli\n")
+        symlinkSync(join("..", "lib", "cli.js"), join(pkg, "bin", "foo"))
+        flattenPnpmStore(root)
+        expect(lstatSync(join(pkg, "bin", "foo")).isSymbolicLink()).toBe(true)
       } finally {
         rmSync(root, { force: true, recursive: true })
       }
