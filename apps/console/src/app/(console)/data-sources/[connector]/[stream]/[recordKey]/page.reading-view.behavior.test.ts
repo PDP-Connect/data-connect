@@ -64,6 +64,12 @@ const extra = [
 ];
 const hiddenFromQueries = new Set(["conv-tie:z-ghost"]);
 for (const data of extra) messages.push({ data, emitted_at: at(TOTAL), id: data.id, object: "record", stream: "messages", warnings: [] });
+// A conversation whose messages all have blank bodies: the reading view has nothing to read in it.
+const conversationBlank = { ...conversation, data: { ...conversation.data, id: "conv-blank", title: "Attachments only" }, id: "conv-blank" };
+for (let n = 0; n < 3; n++) {
+  const id = `conv-blank:node-${n}`;
+  messages.push({ data: { children_ids: ["x"], content: n === 1 ? null : " \n ", conversation_id: "conv-blank", create_time: at(100 + n), id, node_id: `node-${n}`, on_current_branch: true, role: "user" } as never, emitted_at: at(TOTAL), id, object: "record", stream: "messages", warnings: [] });
+}
 const queries: { filter?: Record<string, string>; limit?: number; range?: unknown }[] = [];
 
 mock.module(new URL("../../../../sources/connection-route.ts", import.meta.url).href, {
@@ -75,7 +81,7 @@ mock.module(new URL("../../../../sources/connection-route.ts", import.meta.url).
 mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, {
   namedExports: {
     getRecord: async (_c: string, stream: string, id: string) => {
-      const found = (stream === "conversations" ? [conversation, tieConversation] : messages).find((record) => record.id === id);
+      const found = (stream === "conversations" ? [conversation, tieConversation, conversationBlank] : messages).find((record) => record.id === id);
       if (!found) throw Object.assign(new Error("not found"), { name: "ResourceServerHttpError", status: 404 });
       return found;
     },
@@ -280,4 +286,18 @@ test("a true/false field on a record page reads Yes or No under a label without 
   const html = await render("messages", "conv-big:alt-1");
   assert.ok(!html.includes(">false<"));
   assert.match(html, /On current branch<[\s\S]*?>No</);
+});
+
+test("a conversation whose messages have nothing to read draws no reading view, so the page stays the plain record page", async () => {
+  const html = await render("conversations", "conv-blank");
+  assert.ok(html.includes("Attachments only"));
+  assert.ok(!html.includes("rr-g-reading"));
+  // The page is the plain record page, with whatever list of its messages that page already offers.
+  assert.ok(html.includes("Technical details"));
+});
+
+test("a page reached by a redirect from a child is not sent on again", async () => {
+  // A message page carrying `around` came from a parent redirect: it renders, it does not redirect back or on.
+  const html = await render("messages", "conv-big:node-4322", { around: "conv-big:node-4322" });
+  assert.ok(html.includes("message-number-4321") || html.includes("Open the conversation"));
 });

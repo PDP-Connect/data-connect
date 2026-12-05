@@ -47,11 +47,16 @@ export async function readReadingPage(args: {
       query: (options) => queryRecords(connectorId, edge.childStream, { ...scope, count: "none", ...options }),
     });
     const farIn = Boolean(focus && !window.found && window.far);
+    const items = readingEntries(farIn && focus ? [focus] : window.records, edge);
+    // Children with nothing to read leave nothing to draw: the page keeps its plain list of them.
+    if (!items.length && !(focus && !window.found && !window.far)) {
+      return null;
+    }
     return {
       earlierId: window.earlierId,
       farIn,
       unplaced: Boolean(focus && !window.found && !window.far),
-      items: readingEntries(farIn && focus ? [focus] : window.records, edge),
+      items,
       ...(focus ? { focusId: focus.id } : {}),
       nextCursor: window.nextCursor,
     };

@@ -130,7 +130,8 @@ export function readingParentOf(
 ): { parentStream: string; parentKey: string; /** False when the reading view cannot draw this record (see `isReadableChild`). */ readable: boolean } | null {
   const child = streams.find((stream) => stream.name === childStream);
   for (const relation of child?.relationships ?? []) {
-    if (relation.cardinality !== "has_one" || !relation.stream || !relation.foreign_key) {
+    // A stream related to itself has no parent to read inside, and following it could loop.
+    if (relation.cardinality !== "has_one" || !relation.stream || !relation.foreign_key || relation.stream === childStream) {
       continue;
     }
     const key = data[relation.foreign_key];
@@ -284,13 +285,14 @@ export async function loadReadingWindow<T extends { id: string; data: Record<str
     const lead = Math.min(READING_LEAD, size - 1);
     const bound = { [edge.orderField]: { gte: orderValue } };
     const from: T[] = [];
-    let cursor: string | undefined;
+    // The server cursor that continues after `at` records of `from`: every page boundary read so far.
+    const boundaries: { at: number; cursor: string }[] = [];
     let last = await query({ filter, limit: size - lead, order: "asc", range: bound });
     from.push(...last.data);
     let at = from.findIndex((record) => record.id === args.around?.id);
-    for (let pages = 1; last.has_more && last.next_cursor && pages < READING_SCAN_PAGES && (at < 0 || from.length - at < size - lead); pages++) {
-      cursor = last.next_cursor;
-      last = await query({ cursor, filter, limit: size, order: "asc", range: bound });
+    for (let pages = 1; at < 0 && last.has_more && last.next_cursor && pages < READING_SCAN_PAGES; pages++) {
+      boundaries.push({ at: from.length, cursor: last.next_cursor });
+      last = await query({ cursor: last.next_cursor, filter, limit: size, order: "asc", range: bound });
       from.push(...last.data);
       at = from.findIndex((record) => record.id === args.around?.id);
     }
@@ -300,17 +302,41 @@ export async function loadReadingWindow<T extends { id: string; data: Record<str
       return { earlierId: null, far: Boolean(last.has_more && last.next_cursor), found: false, nextCursor: null, records: [] };
     }
     // Records before it that share its order value are already read; fewer earlier ones are needed.
-    const shown = from.slice(Math.max(0, at - lead));
+    const start = Math.max(0, at - lead);
     const wanted = at >= lead ? 0 : Math.max(1, lead - at);
     const before = wanted ? await query({ filter, limit: wanted, order: "desc", range: { [edge.orderField]: { lt: orderValue } } }) : null;
     const earlier = before ? [...before.data].reverse() : [];
-    const records = [...earlier, ...shown];
+    const end = start + (size - earlier.length);
+    // The window ends at `end`, and its next cursor must continue from exactly there: read on to it, or read
+    // again from the last page boundary before it, so the cursor is issued for the end the page shows.
+    let nextCursor: string | null;
+    if (from.length < end) {
+      const more = last.has_more && last.next_cursor ? last.next_cursor : null;
+      if (more) {
+        const rest = await query({ cursor: more, filter, limit: end - from.length, order: "asc", range: bound });
+        from.push(...rest.data);
+        nextCursor = rest.has_more ? (rest.next_cursor ?? null) : null;
+      } else {
+        nextCursor = null;
+      }
+    } else if (from.length === end) {
+      nextCursor = last.has_more ? (last.next_cursor ?? null) : null;
+    } else {
+      const boundary = boundaries.filter((item) => item.at <= end).at(-1);
+      if (boundary?.at === end) {
+        nextCursor = boundary.cursor;
+      } else {
+        const cut = await query({ ...(boundary ? { cursor: boundary.cursor } : {}), filter, limit: end - (boundary?.at ?? 0), order: "asc", range: bound });
+        nextCursor = cut.has_more ? (cut.next_cursor ?? null) : null;
+      }
+    }
+    const records = [...earlier, ...from.slice(start, end)];
     const earlierExists = before ? before.has_more === true || (before.has_more === undefined && earlier.length === wanted) : true;
     return {
       earlierId: earlierExists ? (records[0]?.id ?? null) : null,
       far: false,
       found: true,
-      nextCursor: last.has_more ? (last.next_cursor ?? null) : null,
+      nextCursor,
       records,
     };
   }

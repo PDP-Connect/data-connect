@@ -90,6 +90,12 @@ test("a child with no declared order is not read in order", () => {
   assert.equal(readingViewEdge(streams as never, "threads"), null);
 });
 
+test("a relationship from a stream to itself is not a parent to read inside", () => {
+  const self = { ...manifest.streams.find((s) => s.name === "messages"), relationships: [{ cardinality: "has_one", foreign_key: "parent_id", name: "parent", stream: "messages" }] };
+  const drawn = { content: "Hello", create_time: "2026-12-04T00:00:00.000Z", on_current_branch: true, parent_id: "m-0", role: "user" };
+  assert.equal(readingParentOf([self] as never, "messages", drawn), null);
+});
+
 test("a message the reading view can draw finds its conversation; one it cannot says so", () => {
   const drawn = { content: "Hello", conversation_id: "c-1", create_time: "2026-12-04T00:00:00.000Z", on_current_branch: true, role: "user" };
   assert.deepEqual(readingParentOf(manifest.streams as never, "messages", drawn), { parentKey: "c-1", parentStream: "conversations", readable: true });
@@ -285,7 +291,7 @@ for (const [label, n] of [["in the middle", 25], ["the last", 49], ["near the st
     assert.ok(ids.includes(tieId(n)), "the opened message is on the page");
     assert.equal(new Set(ids).size, ids.length, "no message twice");
     assert.deepEqual(ids, [...ids].sort(), "in the server's order: time, then record id");
-    assert.ok(ids.length <= 2 * 40, `${ids.length} records`);
+    assert.ok(ids.length <= 40, `${ids.length} records`);
     assert.ok(calls.length <= 8, `${calls.length} reads`);
     assert.ok(calls.every((call) => call.limit <= 40));
     assert.equal(window.found, true);
@@ -305,6 +311,22 @@ test("the page after a window around a message in a shared timestamp carries on 
   const order = [...tied].sort((a, b) => String(a.data.create_time).localeCompare(String(b.data.create_time)) || a.id.localeCompare(b.id)).map((r) => r.id);
   assert.equal(next.records[0]?.id, order[order.indexOf(first.records.at(-1)?.id ?? "") + 1]);
 });
+
+// The window never shows more than a page, wherever the opened message falls in what the scan read, and its
+// next cursor continues from the last message shown.
+for (const n of [0, 12, 26, 27, 28, 39, 40, 49]) {
+  test(`a window around message ${n} of fifty at one time is at most a page and its next page starts right after it`, async () => {
+    const { query } = store(0, tied);
+    const around = { id: tieId(n), orderValue: TIE_TIME };
+    const window = await loadReadingWindow({ around, edge: pathEdge, parentKey: "conv-big", query, size: 40 });
+    assert.ok(window.records.length <= 40, `${window.records.length} records`);
+    assert.ok(window.records.some((r) => r.id === tieId(n)));
+    assert.ok(window.nextCursor);
+    const next = await loadReadingWindow({ around, cursor: window.nextCursor ?? "", edge: pathEdge, parentKey: "conv-big", query, size: 40 });
+    const order = [...tied].sort((a, b) => String(a.data.create_time).localeCompare(String(b.data.create_time)) || a.id.localeCompare(b.id)).map((r) => r.id);
+    assert.equal(next.records[0]?.id, order[order.indexOf(window.records.at(-1)?.id ?? "") + 1], "no gap and no repeat");
+  });
+}
 
 test("a message that is not among the children asked for is reported as not found", async () => {
   const { query } = store(300);

@@ -183,7 +183,8 @@ export default async function RecordDetailPage({
     const parent = readingParentOf(readingStreams, streamName, record.data);
     if (parent && (await optionalServerData(getRecord(connectorId, parent.parentStream, parent.parentKey, { connectionId, connectorInstanceId: readInstanceId })))) {
       const parentHref = `/data-sources/${encodeURIComponent(connectionId)}/${encodeURIComponent(parent.parentStream)}/${encodeURIComponent(parent.parentKey)}`;
-      if (parent.readable && query?.own !== "1") {
+      // A page reached by a parent redirect carries `around`; it is never sent on again, so two records that name each other cannot loop.
+      if (parent.readable && query?.own !== "1" && !query?.around) {
         redirect(`${parentHref}?around=${encodeURIComponent(record.id)}`);
       }
       parentLink = { href: parentHref, name: `Open the ${singularKind(sourceRecordLabel(parent.parentStream, connectorStreams as never))}` };
