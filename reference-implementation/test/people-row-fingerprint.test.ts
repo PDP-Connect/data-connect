@@ -95,7 +95,7 @@ test("each column left out of the hash has a reason, and exists", () => {
 	}
 });
 
-test("source_revision moves only through the database's own triggers, never by a write of the server's", async () => {
+test("source_revision: the database's triggers move it, and no server file contains a direct UPDATE of it (a text scan, not a database guarantee)", async () => {
 	// 1. The database moves it: a write that touches none of A's rows (the
 	//    connector's manifest, shared by every connection to it) advances it.
 	const row = async () =>
@@ -117,8 +117,12 @@ test("source_revision moves only through the database's own triggers, never by a
 		["connector_instances (source_revision)"],
 		"while a hash that keeps the column does",
 	);
-	// 2. The server does not: no file under server/ writes connector_instances.source_revision
-	//    except the two that define the triggers and the migration that backfills it.
+	// 2. A text scan, not a constraint: no file under server/ contains an
+	//    `UPDATE connector_instances SET source_revision` statement except the two
+	//    that define the triggers and the migration that backfills it. Another write
+	//    form (a helper that builds the statement, an upsert) would not be caught here;
+	//    the proof leaves the column out of the hash on the strength of the trigger
+	//    test above and this scan together, and says so in its verdict.
 	const writers: string[] = [];
 	const walk = (dir: string): string[] =>
 		readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>

@@ -35,9 +35,9 @@
 
 /** What the values a rule leaves alone must look like. */
 export type Shape =
-	| "address" // a URL or a path-like address, or a JSON list of them; no whitespace
+	| "address" // a URL, a URN or a path, or a JSON list of them; no whitespace. Also watched for by exact value
 	| "number" // digits
-	| "opaque" // a hash, key, secret or code: no whitespace
+	| "opaque" // a hash, key, secret or code: no whitespace. Broad, so the replay also watches for each value kept under it by its exact value
 	| "timestamp" // a time the date parser reads
 	| "token" // one fixed word: letters, digits and `_ . : - / *`
 	| "tokens"; // several such words separated by spaces
@@ -47,7 +47,8 @@ export const hasShape = (shape: Shape, value: string): boolean => value === "" |
 
 export const SHAPES: Readonly<Record<Shape, (value: string) => boolean>> = {
 	address: (value) => {
-		const one = (text: string) => /^\S+$/.test(text);
+		// A scheme and no whitespace (`https://...`, `urn:...`), or an absolute or relative path.
+		const one = (text: string) => /^(?:[a-z][a-z0-9+.-]*:|\.{0,2}\/)\S*$/i.test(text);
 		if (value.trimStart().startsWith("[")) {
 			try {
 				const list: unknown = JSON.parse(value);
@@ -158,15 +159,16 @@ export const SKIP_RULES: readonly SkipRule[] = [
 	{ expects: "address", match: "*_uri", reason: ADDRESS },
 	{ expects: "address", match: "*_uris", reason: ADDRESS },
 	{ expects: "opaque", match: "*_secret", reason: "a secret the server uses to sign or open something" },
-	{ expects: "opaque", match: "secret_text", reason: "a secret the server uses to sign a delivery" },
-	{ expects: "opaque", match: "token", reason: "a credential the server compares" },
-	{ expects: "opaque", match: "code", reason: "a one-time code the server looks the row up by" },
-	{ expects: "opaque", match: "p256dh", reason: "a push key; a marker is not a valid key, so the push service would refuse it" },
-	{ expects: "opaque", match: "auth", reason: "a push key; a marker is not a valid key, so the push service would refuse it" },
-	{ expects: "opaque", match: "code_challenge", reason: "a PKCE challenge the server compares" },
-	{ expects: "token", match: "code_challenge_method", reason: "a PKCE method the server branches on" },
-	{ expects: "opaque", match: "*_path", reason: "a path on disk or in a document the server opens" },
-	{ expects: "token", match: "ip_address", reason: "an address the server compares to the request's" },
+	{ columnOnly: true, expects: "opaque", match: "secret_text", reason: "a secret the server uses to sign a delivery" },
+	{ columnOnly: true, expects: "opaque", match: "token", reason: "a credential the server compares" },
+	{ columnOnly: true, expects: "opaque", match: "code", reason: "a one-time code the server looks the row up by" },
+	{ columnOnly: true, expects: "opaque", match: "p256dh", reason: "a push key; a marker is not a valid key, so the push service would refuse it" },
+	{ columnOnly: true, expects: "opaque", match: "auth", reason: "a push key; a marker is not a valid key, so the push service would refuse it" },
+	{ columnOnly: true, expects: "opaque", match: "code_challenge", reason: "a PKCE challenge the server compares" },
+	{ columnOnly: true, expects: "token", match: "code_challenge_method", reason: "a PKCE method the server branches on" },
+	{ columnOnly: true, expects: "opaque", match: "*_path", reason: "a path on disk or in a document the server opens" },
+	{ expects: "token", jsonOnly: true, match: "issuance_path", reason: "inside an audit event, the fixed name of the route a token was issued through" },
+	{ columnOnly: true, expects: "token", match: "ip_address", reason: "an address the server compares to the request's" },
 	// Correlation ids. They are not keys of the table that holds them, but the server looks
 	// rows up by them and answers with them, so they are watched for as ids.
 	{ expects: "opaque", match: "trace_id", reason: "a correlation id the server looks rows up by; it is watched for as an id, not marked", scan: true },

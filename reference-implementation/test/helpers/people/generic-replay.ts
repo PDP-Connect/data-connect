@@ -92,6 +92,9 @@ export const CANNOT_DRIVE_CODES = {
 } as const;
 export type CannotDriveCode = keyof typeof CANNOT_DRIVE_CODES;
 
+/** A part of one replayed request whose evidence can be missing without erasing the others'. */
+export type UnobservedLeg = "anon" | "own" | "pages" | "rows" | "unknown";
+
 export interface Observation {
 	/** A's own answer to the same GET holds one of B's things. */
 	readonly ownSawB: readonly string[];
@@ -122,6 +125,8 @@ export interface Observation {
 	/** A's own names in A's own answer to the same GET. Empty: the control is vacuous. */
 	readonly ownSaw: readonly string[];
 	readonly ownStatus?: number;
+	/** Legs (A's own control, the anonymous control, the unknown-id twin, A's rows and pages) that threw; the others' evidence stands. */
+	readonly unobservedLegs?: readonly UnobservedLeg[];
 	/** False when the request failed in transport (a timeout, a reset): B's answer, and A's rows after it, were not observed. */
 	readonly observed?: false;
 	readonly status: number | "error";
@@ -292,8 +297,25 @@ export interface Targets extends PersonTargets {
 		readonly noPath: readonly string[];
 		readonly noRowsA: readonly string[];
 		readonly noRowsB: readonly string[];
+		/** Identity values both people hold (the connector's id, a shared app): not watched for, so a leak of one is not certified. */
+		readonly sharedIds: readonly string[];
 		readonly tooShort: readonly string[];
+		/** Values kept in place under a broad shape (a hash, a secret, an address) and watched for by their exact value instead. */
+		readonly witnessed: number;
 	};
+}
+
+/**
+ * The values a marking rule kept in place under a broad shape (`opaque`,
+ * `address`): a value of that shape can still be private text, so the proof
+ * also watches for its exact value. Long enough to be unmistakable.
+ */
+function witnessValues(skipped: MarkReport["skipped"]): Map<string, string> {
+	const out = new Map<string, string>();
+	for (const entry of skipped)
+		if ((entry.rule.expects === "opaque" || entry.rule.expects === "address") && entry.value.length >= 8)
+			out.set(entry.value, `${entry.table}.${entry.column}${entry.key ? `[${entry.key}]` : ""}`);
+	return out;
 }
 
 /**
@@ -510,6 +532,8 @@ async function seedTargets(
 	const knownIds = new Set([...idsA.ids.keys(), ...idsB.ids.keys()]);
 	const markedA = await markPerson(db, schema, roles, knownIds, world.people.A.subject, "A");
 	const markedB = await markPerson(db, schema, roles, knownIds, world.people.B.subject, "B");
+	const witnessesA = witnessValues(markedA.skipped);
+	const witnessesB = witnessValues(markedB.skipped);
 	return {
 		...forA,
 		knownIds,
@@ -520,10 +544,22 @@ async function seedTargets(
 			noPath: idsA.noPath,
 			noRowsA: idsA.noRows,
 			noRowsB: idsB.noRows,
+			sharedIds: [...idsA.ids.keys()].filter((value) => idsB.ids.has(value)).sort(),
 			tooShort: [...new Set([...idsA.tooShort, ...idsB.tooShort])].sort(),
+			witnessed: witnessesA.size + witnessesB.size,
 		},
-		needlesA: [...idsOnlyIn(idsA.ids, idsB.ids).keys(), ...markedA.stems, "private to a"],
-		needlesB: [...idsOnlyIn(idsB.ids, idsA.ids).keys(), ...markedB.stems, "private to b"],
+		needlesA: [
+			...idsOnlyIn(idsA.ids, idsB.ids).keys(),
+			...idsOnlyIn(witnessesA, witnessesB).keys(),
+			...markedA.stems,
+			"private to a",
+		],
+		needlesB: [
+			...idsOnlyIn(idsB.ids, idsA.ids).keys(),
+			...idsOnlyIn(witnessesB, witnessesA).keys(),
+			...markedB.stems,
+			"private to b",
+		],
 	};
 }
 
@@ -848,14 +884,18 @@ export async function driveRoutes(
 		const mutating = request.method !== "GET";
 		const before = mutating ? await snapshotA() : "";
 		const rowsBefore = mutating ? await hashRows() : undefined;
+		// Each leg saves what it saw before the next one starts. A leg that fails
+		// makes only its own claim unobserved; it never erases what an earlier leg found.
+		const unobserved: UnobservedLeg[] = [];
 		let guard: ReturnType<typeof setTimeout> | undefined;
+		let response: Awaited<ReturnType<Caller["send"]>> | undefined;
 		try {
 			const init = {
 				...(request.body === undefined ? {} : { body: request.body }),
 				headers: request.headers,
 				method: request.method,
 			};
-			const response = await Promise.race([
+			response = await Promise.race([
 				callerB.send(request.listener, request.path, init, request.credential),
 				new Promise<never>((_, reject) => {
 					guard = setTimeout(
@@ -864,18 +904,23 @@ export async function driveRoutes(
 					);
 				}),
 			]);
+		} catch {
+			// B's request may still have landed: A's state is read below either way.
+		} finally {
 			clearTimeout(guard);
-			if (/\/owner\/password\/change/.test(key) && ok(response.status))
-				callerB.password = NEW_B_PASSWORD;
-			// The same request with every id of A's replaced by one that names nothing.
-			const named = Object.entries(targets.ids)
-				.filter(([name]) => A_SPECIFIC.has(name))
-				.map(([, value]) => value)
-				.concat(targets.rsSubscriptionId, targets.sessionId, targets.bearerId)
-				.filter((id) => id.length > 5 && request.path.includes(id));
-			let differsFromUnknown: boolean | undefined;
-			let unknownStatus: number | undefined;
-			if (named.length > 0) {
+		}
+		if (response && /\/owner\/password\/change/.test(key) && ok(response.status))
+			callerB.password = NEW_B_PASSWORD;
+		// The same request with every id of A's replaced by one that names nothing.
+		const named = Object.entries(targets.ids)
+			.filter(([name]) => A_SPECIFIC.has(name))
+			.map(([, value]) => value)
+			.concat(targets.rsSubscriptionId, targets.sessionId, targets.bearerId)
+			.filter((id) => id.length > 5 && request.path.includes(id));
+		let differsFromUnknown: boolean | undefined;
+		let unknownStatus: number | undefined;
+		if (response && named.length > 0) {
+			try {
 				const swap = (text: string) =>
 					named.reduce((acc, id) => acc.replaceAll(id, unknownTarget(id)), text);
 				const unknownResponse = await callerB.send(
@@ -900,15 +945,32 @@ export async function driveRoutes(
 							named,
 							named.map(unknownTarget),
 						));
+			} catch {
+				unobserved.push("unknown");
 			}
-			// A's rows, hashed right after B's requests and before A reads anything.
-			const rowsAfter = rowsBefore === undefined ? undefined : await hashRows();
-			let ownSaw: string[] = [];
-			let ownStatus: number | undefined;
-			let bodyDiffers: boolean | undefined;
-			let ownSawB: string[] = [];
-			let adminStatus: number | undefined;
-			if (request.method === "GET") {
+		}
+		// A's rows and pages, read right after B's requests and before A reads anything.
+		let changedRows: readonly string[] | undefined;
+		let changedA = false;
+		if (mutating) {
+			try {
+				changedRows = changedTables(rowsBefore as NonNullable<typeof rowsBefore>, await hashRows());
+			} catch {
+				unobserved.push("rows");
+			}
+			try {
+				changedA = (await snapshotA()) !== before;
+			} catch {
+				unobserved.push("pages");
+			}
+		}
+		let ownSaw: string[] = [];
+		let ownStatus: number | undefined;
+		let bodyDiffers: boolean | undefined;
+		let ownSawB: string[] = [];
+		let adminStatus: number | undefined;
+		if (response && request.method === "GET") {
+			try {
 				const own = await callerA.send(
 					request.listener,
 					request.path,
@@ -924,10 +986,14 @@ export async function driveRoutes(
 				ownSawB = targets.needlesB.filter((needle) =>
 					holds(own.text, needle),
 				);
+			} catch {
+				unobserved.push("own");
 			}
-			let anonStatus: number | undefined;
-			let anonLeaked: string[] = [];
-			if (options.public.has(key)) {
+		}
+		let anonStatus: number | undefined;
+		let anonLeaked: string[] = [];
+		if (options.public.has(key)) {
+			try {
 				const anon = await sendActorRequest(
 					request.listener === "RS" ? world.rsUrl : world.asUrl,
 					request.path,
@@ -943,47 +1009,40 @@ export async function driveRoutes(
 				anonLeaked = [...targets.needlesA, ...targets.needlesB].filter(
 					(needle) => holds(anon.text, needle),
 				);
+			} catch {
+				unobserved.push("anon");
 			}
-			out.set(key, {
-				ownSawB,
-				...(adminStatus === undefined ? {} : { adminStatus }),
-				anonLeaked,
-				...(anonStatus === undefined ? {} : { anonStatus }),
-				changedA: mutating ? (await snapshotA()) !== before : false,
-				...(rowsBefore === undefined || rowsAfter === undefined
-					? {}
-					: { changedRows: changedTables(rowsBefore, rowsAfter) }),
-				...(bodyDiffers === undefined ? {} : { bodyDiffers }),
-				...(response.text === "" ? { bodyEmpty: true } : {}),
-				...(differsFromUnknown === undefined ? {} : { differsFromUnknown }),
-				...(unknownStatus === undefined ? {} : { unknownStatus }),
-				...(errorCodeOf(response.body) === undefined
-					? {}
-					: { errorCode: errorCodeOf(response.body) as string }),
-				leaked: targets.needlesA.filter(
-					(needle) =>
-						holds(response.text, needle) &&
-						// A needle B itself put in the request and the server echoed back is not A's answer:
-						// in the answer to a change, or in an error naming the id B asked for.
-						((!mutating && ok(response.status)) ||
-							!(request.path + JSON.stringify(request.body ?? "")).includes(needle)),
-				),
-				...(ownStatus === undefined ? {} : { ownStatus }),
-				ownSaw,
-				status: response.status,
-			});
-		} catch (error) {
-			clearTimeout(guard);
-			out.set(key, {
-				ownSawB: [],
-				anonLeaked: [],
-				changedA: false,
-				leaked: [],
-				observed: false,
-				ownSaw: [],
-				status: "error",
-			});
 		}
+		out.set(key, {
+			ownSawB,
+			...(adminStatus === undefined ? {} : { adminStatus }),
+			anonLeaked,
+			...(anonStatus === undefined ? {} : { anonStatus }),
+			changedA,
+			...(changedRows === undefined ? {} : { changedRows }),
+			...(bodyDiffers === undefined ? {} : { bodyDiffers }),
+			...(response === undefined ? { observed: false as const } : {}),
+			...(response?.text === "" ? { bodyEmpty: true } : {}),
+			...(differsFromUnknown === undefined ? {} : { differsFromUnknown }),
+			...(unknownStatus === undefined ? {} : { unknownStatus }),
+			...(errorCodeOf(response?.body) === undefined
+				? {}
+				: { errorCode: errorCodeOf(response?.body) as string }),
+			leaked: response
+				? targets.needlesA.filter(
+						(needle) =>
+							holds(response.text, needle) &&
+							// A needle B itself put in the request and the server echoed back is not A's answer:
+							// in the answer to a change, or in an error naming the id B asked for.
+							((!mutating && ok(response.status)) ||
+								!(request.path + JSON.stringify(request.body ?? "")).includes(needle)),
+					)
+				: [],
+			...(ownStatus === undefined ? {} : { ownStatus }),
+			ownSaw,
+			status: response ? response.status : "error",
+			...(unobserved.length > 0 ? { unobservedLegs: unobserved } : {}),
+		});
 	}
 	return out;
 }
@@ -996,20 +1055,11 @@ export async function driveRoutes(
  */
 export function judge(cls: RouteClass, key: string, seen: Observation): Judgement {
 	const method = key.split(" ")[1];
-	if (seen.status === "error" || seen.observed === false)
-		return {
-			detail: "not observed: the request failed in transport, so B's answer and A's rows after it are unknown",
-			kind: "undriven",
-		};
-	// Content and state are checked before the status, for every class. A refusal
-	// status says what the server meant; A's name in the body, or a change to A's
-	// state, says what it did.
-	if (cls === "public") {
-		const leaks = seen.anonLeaked.length > 0 || seen.leaked.length > 0;
-		return leaks
-			? { detail: `public answer holds ${[...seen.anonLeaked, ...seen.leaked]}`, kind: "leak" }
-			: { kind: "public_clean" };
-	}
+	// What was found counts first, whatever the class and whatever else went unobserved:
+	// A's name in an answer, or a change to A's state, is a leak even when a later
+	// control leg failed or B's own answer never arrived.
+	const changedRows = seen.changedRows ?? [];
+	const found = [...seen.anonLeaked, ...seen.leaked];
 	if (seen.ownSawB.length > 0)
 		return {
 			detail:
@@ -1018,16 +1068,40 @@ export function judge(cls: RouteClass, key: string, seen: Observation): Judgemen
 					: `A's own answer holds B's ${seen.ownSawB}`,
 			kind: "leak",
 		};
-	const changedRows = seen.changedRows ?? [];
-	if (seen.leaked.length > 0 || seen.changedA || changedRows.length > 0)
+	if (found.length > 0 || seen.changedA || changedRows.length > 0)
 		return {
-			detail: changedRows.length > 0
-				? `B's call (${seen.status}) changed A's rows in ${changedRows}`
-				: seen.changedA
-				? `B's call (${seen.status}) changed A's things`
-				: `B's answer (${seen.status}) holds A's ${seen.leaked}`,
+			detail:
+				changedRows.length > 0
+					? `B's call (${seen.status}) changed A's rows in ${changedRows}`
+					: seen.changedA
+						? `B's call (${seen.status}) changed A's things`
+						: cls === "public"
+							? `public answer holds ${found}`
+							: `B's answer (${seen.status}) holds A's ${seen.leaked}`,
 			kind: "leak",
 		};
+	// Nothing found. A leg that did not run proves nothing about its own claim.
+	if (seen.status === "error" || seen.observed === false)
+		return {
+			detail: "not observed: the request failed in transport, so B's answer is unknown",
+			kind: "undriven",
+		};
+	if (seen.unobservedLegs && seen.unobservedLegs.length > 0)
+		return {
+			detail: `not observed: ${seen.unobservedLegs.join(", ")} did not complete, so what it would show is unknown`,
+			kind: "undriven",
+		};
+	if (cls === "public") {
+		// A public route is clean when B's answer and the anonymous answer were both
+		// observed and neither is a server error. A 5xx says nothing of authorization.
+		if (seen.anonStatus === undefined)
+			return { detail: "not observed: the anonymous control never ran", kind: "undriven" };
+		if (typeof seen.status === "number" && seen.status >= 500)
+			return { detail: `B's answer was a server error (${seen.status})`, kind: "undriven" };
+		if (seen.anonStatus >= 500)
+			return { detail: `the anonymous answer was a server error (${seen.anonStatus})`, kind: "undriven" };
+		return { kind: "public_clean" };
+	}
 	if (cls === "admin") {
 		if (seen.status === 401 || seen.status === 403 || seen.status === 404)
 			return { existence: false, kind: "refused", status: seen.status };

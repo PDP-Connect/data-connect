@@ -129,13 +129,28 @@ test("every driven route behaves as its manifest entry says", (t) => {
 	}
 	const open = openWork(manifest.entries);
 	t.diagnostic(open.summary);
-	// Clean decisions, known failures and routes nobody could drive are three different things:
-	// the first is the only one that says "kept out".
-	const tally = { clean: 0, known_red: 0, not_driven: open.cannotDrive };
-	for (const entry of Object.values(manifest.entries)) {
-		if (entry.result === "known_red") tally.known_red += 1;
-		else if (entry.result !== "cannot_drive") tally.clean += 1;
+	// What was observed, not what the manifest declares: a route the manifest calls
+	// clean that the replay saw leak is counted as a leak, and a failing run says so.
+	// Clean decisions, known failures and routes nobody could drive are different things;
+	// only the first says "kept out".
+	const observed = { clean: 0, known_red_leaks: 0, new_leaks: 0, undriven: 0 };
+	for (const [key, value] of Object.entries(out)) {
+		const kind = (value as { judged: Judgement }).judged.kind;
+		const declared = manifest.entries[key]?.result;
+		if (kind === "leak") observed[declared === "known_red" ? "known_red_leaks" : "new_leaks"] += 1;
+		else if (kind === "undriven") observed.undriven += 1;
+		else observed.clean += 1;
 	}
+	const tally = { ...observed, not_driven: open.cannotDrive, passed: problems.length === 0 };
+	// What no marker or hash can certify: tables with no owner path, and ids both people hold.
+	const uncertified = {
+		sharedIds: seeded?.scope.sharedIds,
+		tablesWithNoOwnerPath: seeded?.scope.noPath,
+		valuesKeptUnderBroadShapes: seeded?.scope.witnessed,
+	};
+	t.diagnostic(
+		`observed: ${tally.clean} clean, ${tally.known_red_leaks} known leaks, ${tally.new_leaks} new leaks, ${tally.undriven} undriven, ${tally.not_driven} not driven; UNCERTIFIED: ${uncertified.tablesWithNoOwnerPath?.length ?? "?"} tables with no owner path, ${uncertified.sharedIds?.length ?? "?"} shared ids`,
+	);
 	if (process.env.PEOPLE_REPLAY_OUT)
 		writeFileSync(
 			process.env.PEOPLE_REPLAY_OUT,
@@ -143,11 +158,13 @@ test("every driven route behaves as its manifest entry says", (t) => {
 				{
 					...out,
 					_open: open,
+					_uncertified: uncertified,
 					_scope: {
 						ids: {
 							noOwnerPath: seeded?.scope.noPath,
 							noRowsA: seeded?.scope.noRowsA,
 							noRowsB: seeded?.scope.noRowsB,
+							sharedIds: seeded?.scope.sharedIds,
 							tooShortToScan: seeded?.scope.tooShort,
 						},
 						marking: {
@@ -221,6 +238,7 @@ test("the console's owner bearer: whose data it reads decides every console entr
 function observation(over: Partial<Observation>): Observation {
 	return {
 		anonLeaked: [],
+		anonStatus: 200,
 		changedA: false,
 		leaked: [],
 		ownSaw: ["a"],
@@ -283,6 +301,33 @@ test("the judge reads the body and A's state before the status, for every class"
 	// A refusal that holds nothing of A's and changes nothing is still a refusal.
 	assert.equal(judge("admin", key, observation({ status: 403 })).kind, "refused");
 	assert.equal(judge("person", key, observation({ status: 404 })).kind, "refused");
+});
+
+test("a public route is clean only when its anonymous leg was observed, and a change to A's state comes first", () => {
+	const key = "AS POST /public-example";
+	// A request with no marker in the answer that changed A's stored state is not clean.
+	assert.equal(judge("public", key, observation({ changedA: true })).kind, "leak");
+	assert.equal(judge("public", key, observation({ changedRows: ["grants (status)"] })).kind, "leak");
+	// A public server error is not an authorization answer, and a missing anonymous control proves nothing.
+	for (const status of [500, 502])
+		assert.equal(judge("public", key, observation({ anonStatus: status })).kind, "undriven", `anon ${status}`);
+	assert.equal(judge("public", key, observation({ status: 503 })).kind, "undriven");
+	const { anonStatus: _missing, ...noAnon } = observation({});
+	assert.equal(judge("public", key, noAnon).kind, "undriven");
+	assert.equal(judge("public", key, observation({})).kind, "public_clean");
+});
+
+test("a leg that was not observed makes only its own claim undriven: what the other legs saw still counts", () => {
+	const key = "AS GET /example";
+	// B's answer held A's text and A's control then failed: the leak stands.
+	assert.equal(judge("person", key, observation({ leaked: ["a"], unobservedLegs: ["own"] })).kind, "leak");
+	// B changed A's rows and the anonymous leg failed: the change stands.
+	assert.equal(judge("public", key, observation({ changedRows: ["grants (status)"], unobservedLegs: ["anon"] })).kind, "leak");
+	// Nothing found, and a leg missing: nothing is proved.
+	assert.equal(judge("person", key, observation({ unobservedLegs: ["own"] })).kind, "undriven");
+	assert.equal(judge("person", key, observation({ unobservedLegs: ["unknown"] })).kind, "undriven");
+	// A request that failed in transport after changing A's rows is a leak, not "not observed".
+	assert.equal(judge("person", "AS POST /example", observation({ changedRows: ["grants (status)"], observed: false, status: "error" })).kind, "leak");
 });
 
 test("the judge never calls an answer green when A's own control saw none of A's data", () => {

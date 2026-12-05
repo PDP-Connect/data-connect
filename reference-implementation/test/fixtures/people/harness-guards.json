@@ -27,11 +27,11 @@
 			"file": "test/helpers/people/generic-replay.ts",
 			"mustContain": [
 				"const before = mutating ? await snapshotA() : \"\"",
-				"changedA: mutating ? (await snapshotA()) !== before : false",
+				"changedA = (await snapshotA()) !== before",
 				"holds(response.text, needle)",
 				"collectIds(db, schema, roles, world.people.A.subject, scanned)",
 				"markPerson(db, schema, roles, knownIds, world.people.A.subject",
-				"changedRows: changedTables(rowsBefore, rowsAfter)",
+				"changedRows = changedTables(rowsBefore as NonNullable<typeof rowsBefore>, await hashRows())",
 				"differsFromUnknown",
 				"ownSawB",
 				"adminStatus",
