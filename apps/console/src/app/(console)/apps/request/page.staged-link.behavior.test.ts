@@ -60,12 +60,20 @@ async function render(url: unknown) {
 }
 
 test("an authorization address that is not http or https is shown as text, never as a link", async () => {
-  for (const bad of ["javascript:alert(1)", "JaVaScRiPt:alert(1)", "data:text/html,<b>x</b>", "/relative/path"]) {
-    const html = await render(bad);
-    assert.doesNotMatch(html, /href="(?:javascript|data):/i, bad);
-    assert.doesNotMatch(html, /href="\/relative\/path"/, bad);
+  const bad: [string, string][] = [
+    ["javascript:alert(1)", "alert(1)"],
+    ["JaVaScRiPt:alert(2)", "alert(2)"],
+    ["data:text/html,<b>x</b>", "data:text/html"],
+    ["/relative/path", "/relative/path"],
+  ];
+  for (const [url, marker] of bad) {
+    const html = await render(url);
+    // No anchor holds the value anywhere (its address or its text), whatever it was rewritten to.
+    const anchors = [...html.matchAll(/<a\b[^>]*>[\s\S]*?<\/a>/g)].map((match) => match[0]);
+    assert.ok(anchors.every((anchor) => !anchor.includes(marker)), `${url} is in an anchor`);
+    // It is still shown to the owner, as plain text outside any anchor.
+    assert.ok(html.replace(/<a\b[^>]*>[\s\S]*?<\/a>/g, "").includes(marker.replace("<b>x</b>", "")), `${url} is not shown`);
   }
-  assert.match(await render("javascript:alert(1)"), /javascript:alert\(1\)/);
 });
 
 test("an http or https authorization address is still a link", async () => {

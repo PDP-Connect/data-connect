@@ -324,6 +324,9 @@ export function ApprovalReview({
   const sources = artifact?.version === BATCH_ARTIFACT_VERSION ? artifact.sources.map(({ source }) => source) : [];
   const sourceNames = sources.map((source) => nameSource(source) || "this data source");
   // A batch request keeps its hand-off to the hosted page, where each source is chosen.
+  // An owner-device request can only be allowed by someone who can match the code the device shows. When the
+  // code could not be read (the pending list failed or did not hold this request), the owner can still say no.
+  const deviceCodeShown = detail.kind === "owner_device" && Boolean(userCode);
   const decisionControl = detail.kind === "consent" ? (
     <>
       <p>Open this request in the hosted approval page to choose which data sources to share.</p>
@@ -333,9 +336,14 @@ export function ApprovalReview({
     </>
   ) : (
     <div className="rr-g-stack">
-      {confirm ? <p>{appName} will be able to control this device.</p> : null}
+      {detail.kind === "owner_device" && !deviceCodeShown ? (
+        <p role="alert">
+          <StateMark tone="attention">We can't show which device is asking, so this request can't be allowed here. You can say no, or reload this page to try again.</StateMark>
+        </p>
+      ) : null}
+      {confirm && deviceCodeShown ? <p>{appName} will be able to control this device.</p> : null}
       <div className="rr-g-buttons">
-        {confirm ? (
+        {!deviceCodeShown ? null : confirm ? (
           <form action={approveAction}>
             <input name="approval_confirmation" type="hidden" value="approve" />
             <input name="approval_id" type="hidden" value={detail.approval_id} />
@@ -347,7 +355,7 @@ export function ApprovalReview({
         ) : (
           <Link className={buttonClass({ size: "large", tone: "filled" })} href={`${reviewHref}?confirm=1`}>{approvalLabels.allow}</Link>
         )}
-        {confirm ? (
+        {confirm && deviceCodeShown ? (
           <a className={buttonClass({ size: "large" })} href={reviewHref}>Back</a>
         ) : (
           <form action={denyAction}>
@@ -376,11 +384,15 @@ export function ApprovalReview({
         <RowGroup label="Owner device control">
           <p>This request authorizes control of the owner's device. There is no data access to review.</p>
           {pendingApprovalAppName(givenName, "") ? (
-            <p>App: {appName}</p>
+            <p>
+              App: {appName}{" "}
+              {client?.verified_domain ? `(verified: ${client.verified_domain})` : "(the app's own name, not checked)"}
+            </p>
           ) : (
-            <p>App: {UNKNOWN_APP_NAME} (id {detail.client_id})</p>
+            <p>App: {UNKNOWN_APP_NAME}</p>
           )}
-          {userCode ? <p>Code shown on the device: <strong>{userCode}</strong></p> : null}
+          <p>App id: {detail.client_id}</p>
+          {userCode ? <p>Code shown on the device: <strong>{userCode}</strong>. Match this code with the one on your device before you allow.</p> : null}
           <p>Asked <IcTimestamp value={detail.created_at} />.</p>
           <p>Request expires at <IcTimestamp value={detail.expires_at} />.</p>
         </RowGroup>

@@ -30,6 +30,7 @@ const grants = Array.from({ length: 60 }, (_, index) => ({
   last_at: index === 54 ? new Date(NOW - 2 * 60 * 60 * 1000).toISOString() : null,
 }));
 const asked: Record<string, unknown>[] = [];
+let failingGrant: string | null = null;
 
 mock.module(new URL("../../../lib/ref-client.ts", import.meta.url).href, {
   namedExports: {
@@ -53,6 +54,7 @@ mock.module(new URL("../../../lib/ref-client.ts", import.meta.url).href, {
     // Like the server: filters by client and grant id, then cuts to the limit.
     listGrants: async (query: { client_id?: string; grant_id?: string; limit?: number }) => {
       asked.push(query);
+      if (query.grant_id && query.grant_id === failingGrant) throw new Error("grant read failed");
       const rows = grants.filter((grant) => (!query.client_id || grant.client_id === query.client_id) && (!query.grant_id || grant.grant_id === query.grant_id));
       return { data: rows.slice(0, query.limit ?? 50), has_more: false, next_cursor: null };
     },
@@ -65,4 +67,16 @@ test("a package's app name and last read come from its own grants, however many 
   assert.match(html, /Notes app/);
   assert.match(html, /Last read<\/dt><dd>(?!Not available)/);
   assert.ok(asked.length > 0);
+});
+
+test("a child that cannot be read leaves the page and its controls, and says Last read is unavailable", async () => {
+  const { default: Page } = await import("./page.tsx");
+  failingGrant = "grant_54";
+  try {
+    const html = renderToStaticMarkup(await Page({ params: Promise.resolve({ packageId: "pkg_1" }), searchParams: Promise.resolve({}) }));
+    assert.match(html, /Last read<\/dt><dd>Couldn&#x27;t be read right now/);
+    assert.match(html, /What it can read/);
+  } finally {
+    failingGrant = null;
+  }
 });

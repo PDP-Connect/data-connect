@@ -205,7 +205,7 @@ test("two owner-device requests render distinguishably, naming the app and the d
     object: "approval_review",
   });
   const named = (name: string | null): PendingApprovalClient => ({ display_name: name, registered_at: null, return_host: null, verified_domain: null });
-  const text = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
+  const text = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ");
 
   const one = render(request("apr_1", "client_one"), false, named("Desk Helper"), false, false, "WDJB-MJHT");
   const two = render(request("apr_2", "client_two"), false, named("Phone Sync"), false, false, "QXRK-LPNV");
@@ -226,6 +226,58 @@ test("two owner-device requests render distinguishably, naming the app and the d
   const unnamed = text(render(request("apr_3", "client_three"), false, named(null), false, false, "ZZZZ-YYYY"));
   assert.match(unnamed, /gave no name/);
   assert.match(unnamed, /client_three/);
+});
+
+// Risk: when the pending-list lookup failed or missed the request, the device code and the asking app's name
+// vanished but Allow stayed, so the owner allowed control of their device without being able to check who asked.
+// Oracle: what the page renders (Allow, or no Allow) for each way the lookup can end.
+test("an owner-device request is not offered for Allow unless the device code can be shown", () => {
+  const request: ApprovalReview = {
+    approval_id: "apr_dev",
+    client_id: "client_dev",
+    created_at: "2026-08-11T12:00:00.000Z",
+    expires_at: "2026-08-11T12:10:00.000Z",
+    kind: "owner_device",
+    object: "approval_review",
+  };
+  const named: PendingApprovalClient = { display_name: "Desk Helper", registered_at: null, return_host: null, verified_domain: null };
+  const offersAllow = (html: string) => />Allow</.test(html) || /confirm=1/.test(html);
+  const text = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ");
+
+  // The list lookup missed the request, or failed.
+  for (const html of [render(request), render(request, false, null, true), render(request, true, null, true)]) {
+    assert.ok(!offersAllow(html), "no Allow without a device code");
+    assert.match(text(html), /can't show which device is asking/);
+    assert.match(text(html), new RegExp(approvalLabels.deny.replace("'", "['’]")));
+  }
+  // A name alone, with no code, is not enough: two apps can give the same name.
+  for (const html of [render(request, false, named), render(request, true, named)]) {
+    assert.ok(!offersAllow(html), "no Allow on a name alone");
+    assert.match(text(html), /can't show which device is asking/);
+  }
+  // With the code, Allow is offered and the owner is told to match it.
+  const withCode = render(request, false, named, false, false, "WDJB-MJHT");
+  assert.ok(offersAllow(withCode));
+  assert.match(text(withCode), /Match this code with the one on your device/);
+  assert.match(text(withCode), /WDJB-MJHT/);
+});
+
+test("an app's own name on an owner-device request is not shown as proof of who is asking", () => {
+  const request: ApprovalReview = {
+    approval_id: "apr_dev",
+    client_id: "client_dev",
+    created_at: "2026-08-11T12:00:00.000Z",
+    expires_at: "2026-08-11T12:10:00.000Z",
+    kind: "owner_device",
+    object: "approval_review",
+  };
+  const text = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ");
+  const supplied = text(render(request, false, { display_name: "Desk Helper", registered_at: null, return_host: null, verified_domain: null }, false, false, "WDJB-MJHT"));
+  assert.match(supplied, /Desk Helper \(the app's own name, not checked\)/);
+  assert.match(supplied, /client_dev/);
+  const verified = text(render(request, false, { display_name: "Desk Helper", registered_at: null, return_host: "desk.example", verified_domain: "desk.example" }, false, false, "WDJB-MJHT"));
+  assert.match(verified, /Desk Helper \(verified: desk\.example\)/);
+  assert.doesNotMatch(verified, /not checked/);
 });
 
 test("visible approval copy avoids system words in review and confirmation states", () => {
