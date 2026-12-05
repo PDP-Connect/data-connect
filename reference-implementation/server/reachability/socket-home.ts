@@ -420,7 +420,7 @@ async function reconcile(legacy: string, target: string, files: MoveFiles): Prom
   if (!ours) return conflict;
   // The reads above took time: if the destination changed meanwhile, it is not the copy that was verified.
   if (!(await stillSealed(target, { id, from: marker?.from }, files))) return conflict;
-  await files.rm(legacy, { recursive: true, force: true });
+  await removeEarlier(legacy, files);
   await files.rm(join(target, MARKER), { force: true });
   return { home: target };
 }
@@ -443,6 +443,7 @@ async function moveLocked(legacy: string, target: string, files: MoveFiles): Pro
   }
   if (hasTarget) return reconcile(legacy, target, files);
   const original = await treeDigest(legacy);
+  const rootMode = (await lstat(legacy)).mode & 0o7777;
   // Look again just before publishing, still under the lock. Rename replaces an empty folder, which
   // is fine, and refuses one with files in it, which is an error; this check turns the second case
   // into the same kept-original conflict as a folder found at the start.
@@ -489,9 +490,18 @@ async function moveLocked(legacy: string, target: string, files: MoveFiles): Pro
   if ((await treeDigest(target)) !== original) throw new Error("The published remote access files differ from the original");
   // Replaced since the rename: not the copy that was checked, so the earlier folder stays.
   if (published === undefined || !(await stillSealed(target, published, files))) return { home: legacy, conflict: { kept: legacy, other: target } };
-  await files.rm(legacy, { recursive: true, force: true });
+  await removeEarlier(legacy, files);
   await files.rm(join(target, MARKER), { force: true });
+  // The earlier folder's own mode goes last: the marker above needed a folder that could be written to. The
+  // app keeps writing in its home (the owner mark, the record), so its owner always keeps full access.
+  await chmod(target, rootMode | 0o700);
   return { home: target };
+}
+
+/** Remove the earlier folder, whose copy is published and checked. A folder that cannot be written to cannot have its entries removed, so it is made writable first. */
+async function removeEarlier(legacy: string, files: MoveFiles): Promise<void> {
+  await chmod(legacy, 0o700).catch(() => undefined);
+  await files.rm(legacy, { recursive: true, force: true });
 }
 
 /**
@@ -501,25 +511,37 @@ async function moveLocked(legacy: string, target: string, files: MoveFiles): Pro
  * comes after the sync for the same reason. A folder is synced once its entries are in it; a system that will
  * not open a folder to sync it (Windows) is skipped. A file that fails to sync stops the move, with the
  * original still whole. Links are copied as links; `filter` leaves out what is not a file, folder or link.
+ * The mode of the root folder itself is not applied here (see `moveLocked`).
  */
-export async function copyTreeSynced(from: string, to: string, options: { filter: (source: string) => Promise<boolean> }): Promise<void> {
+export async function copyTreeSynced(from: string, to: string, options: { filter: (source: string) => Promise<boolean>; open?: typeof open }): Promise<void> {
+  await copyEntry(from, to, options, true);
+}
+
+async function copyEntry(from: string, to: string, options: { filter: (source: string) => Promise<boolean>; open?: typeof open }, root: boolean): Promise<void> {
   if (!(await options.filter(from))) return;
+  const openFile = options.open ?? open;
   const info = await lstat(from);
   if (info.isSymbolicLink()) {
     await symlink(await readlink(from), to);
   } else if (info.isDirectory()) {
     await mkdir(to, { mode: 0o700 });
-    for (const name of await readdir(from)) await copyTreeSynced(join(from, name), join(to, name), options);
+    for (const name of await readdir(from)) await copyEntry(join(from, name), join(to, name), options, false);
     await syncPath(to, true);
-    await chmod(to, info.mode & 0o7777);
+    // The root stays 0700 for the caller: it still writes the marker into it, and cleans it up on an error.
+    if (!root) await chmod(to, info.mode & 0o7777);
   } else {
-    const written = await open(to, "wx", 0o600);
+    const written = await openFile(to, "wx", 0o600);
     try {
-      const source = await open(from, "r");
+      const source = await openFile(from, "r");
       try {
         const buffer = Buffer.allocUnsafe(1 << 20);
         for (let read = await source.read(buffer, 0, buffer.length, null); read.bytesRead > 0; read = await source.read(buffer, 0, buffer.length, null)) {
-          await written.write(buffer, 0, read.bytesRead);
+          // A write may take fewer bytes than it was given: write the rest, and fail when nothing is written.
+          for (let done = 0; done < read.bytesRead;) {
+            const { bytesWritten } = await written.write(buffer, done, read.bytesRead - done);
+            if (bytesWritten <= 0) throw new Error(`The copy of ${from} made no progress at byte ${done}`);
+            done += bytesWritten;
+          }
         }
       } finally { await source.close(); }
       await written.sync();

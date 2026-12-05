@@ -9,7 +9,7 @@
 // file operation runs on them; real file work happens in a scratch folder the test makes and removes.
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { chmod, cp, link, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, cp, link, lstat, mkdir, open, mkdtemp, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { basename, join, win32 } from "node:path";
@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import test, { after } from "node:test";
 import {
+  copyTreeSynced,
   type MoveFiles,
   REACHABILITY_HOME_ENV,
   remoteHome,
@@ -1110,6 +1111,46 @@ test("a move across disks finishes when a file in the tree is read-only, and kee
   assert.deepEqual(await tree(home), identity);
   assert.equal((await stat(join(home, "embedding-state.json"))).mode & 0o777, 0o400, "the file's mode is the source's");
   assert.equal(await exists(where.legacy), false);
+});
+
+test("a move across disks finishes when the earlier folder itself cannot be written to (0500), and the new folder takes its other modes last, the owner keeping full access", { skip: asRoot || process.platform === "win32" }, async (t) => {
+  const { dataDir, ...where } = await scratch(t);
+  await chmod(where.legacy, 0o500);
+  const home = await settleDesktopGozarHome(dataDir, { ...where, files: crossDiskFiles(where) });
+  assert.deepEqual(await tree(home), identity);
+  assert.equal((await stat(home)).mode & 0o777, 0o700, "the owner keeps full access to the home: the app writes its owner mark and record in it");
+  assert.equal(await exists(where.legacy), false);
+  assert.equal(await exists(join(home, ".moved-from.json")), false);
+});
+
+// A write may take fewer bytes than it was given. The copy writes the rest, and a write that makes no
+// progress is an error, not a silently shorter file.
+const shortWrites = (step: number): typeof open => (async (path: string, flags: string, mode: number) => {
+  const handle = await open(path, flags as never, mode);
+  if (flags !== "wx") return handle;
+  return new Proxy(handle, {
+    get(target, key) {
+      if (key !== "write") { const value = Reflect.get(target, key) as unknown; return typeof value === "function" ? value.bind(target) : value; }
+      return async (buffer: Buffer, offset: number, length: number) => target.write(buffer, offset, Math.min(length, step));
+    },
+  });
+}) as typeof open;
+
+test("a copy that is given short writes writes every byte", async (t) => {
+  const { dataDir } = await scratch(t);
+  const source = join(dataDir, "source.bin");
+  const data = Buffer.from("0123456789".repeat(1000));
+  await writeFile(source, data);
+  const to = join(dataDir, "copy.bin");
+  await copyTreeSynced(source, to, { filter: async () => true, open: shortWrites(7) });
+  assert.deepEqual(await readFile(to), data);
+});
+
+test("a copy whose write makes no progress fails instead of leaving a shorter file", async (t) => {
+  const { dataDir } = await scratch(t);
+  const source = join(dataDir, "source.bin");
+  await writeFile(source, "some bytes");
+  await assert.rejects(copyTreeSynced(source, join(dataDir, "copy.bin"), { filter: async () => true, open: shortWrites(0) }), /no progress/);
 });
 
 // --- Making the home: only what this start made is its to take back ---------------------------------------
