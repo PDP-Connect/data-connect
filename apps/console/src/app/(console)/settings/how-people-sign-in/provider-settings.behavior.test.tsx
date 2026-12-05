@@ -375,7 +375,7 @@ test("turns the provider off once nobody is left with no way in", async () => {
       off = true;
       return new Response(null, { status: 204 });
     },
-    async (container, dom) => {
+    async (container) => {
       await act(async () => button(container, "Turn off Pocket ID").click());
       assert.match(container.textContent ?? "", /People who use it will sign in with their passwords/);
       await act(async () => button(container, "Turn off Pocket ID").click());
@@ -398,7 +398,7 @@ test("a person who joined while the page was open still blocks turning it off", 
       }
       return Response.json({ error: { code: "provider_only_people" } }, { status: 409 });
     },
-    async (container, dom) => {
+    async (container) => {
       await act(async () => button(container, "Turn off Pocket ID").click());
       password(container).value = "the admin password";
       await act(async () => button(container, "Turn off Pocket ID").click());
@@ -415,7 +415,7 @@ test("a wrong password leaves the provider on and says so", async () => {
       path === configPath
         ? Response.json({ active, callback, csrfToken: "csrf", draft: null, providerOnlyPeople: [] })
         : Response.json({ error: { code: "provider_link_password_required" } }, { status: 401 }),
-    async (container, dom) => {
+    async (container) => {
       await act(async () => button(container, "Turn off Pocket ID").click());
       password(container).value = "a guess";
       await act(async () => button(container, "Turn off Pocket ID").click());
@@ -483,7 +483,7 @@ test("turning the service off, with a body that never arrives, ends in a reload-
       path === "/owner/provider/disable"
         ? stalledBody
         : Response.json({ active, callback, csrfToken: "csrf", draft: null, providerOnlyPeople: [] }),
-    async (container, dom) => {
+    async (container) => {
       await act(async () => button(container, "Turn off Pocket ID").click());
       password(container).value = "the admin password";
       await act(async () => button(container, "Turn off Pocket ID").click());
