@@ -39,5 +39,5 @@ test("the app page lists the rows deriveAppReadingView returns, not its own filt
 
 test("removal is an action row in its own final group", () => {
   const source = read("./app-page.tsx");
-  assert.match(source, /<RowGroup label="Remove">\s*<Row[\s\S]*?name="Remove access"/);
+  assert.match(source, /<RowGroup label="Remove">\s*<Row[\s\S]*?name=\{removeAllLabel\}/);
 });
