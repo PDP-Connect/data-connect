@@ -1115,3 +1115,13 @@ button.rr-g-chip:focus-visible {
   .rr-g-need-row > .rr-g-need-action,
   .rr-g-need-row > .rr-g-need-action > button { width: 100%; max-width: none; min-height: var(--button-large); }
 }
+
+/* A run of records that would all read the same date fallback: one row that opens to the records. */
+.rr-g-run > .rr-g-run__summary { cursor: pointer; list-style: none; }
+.rr-g-run > .rr-g-run__summary::-webkit-details-marker { display: none; }
+.rr-g-run + .rr-g-row,
+.rr-g-row + .rr-g-run,
+.rr-g-run + .rr-g-run,
+.rr-g-run > .rr-g-run__summary + .rr-g-row {
+  border-top: var(--hairline) solid var(--border);
+}
