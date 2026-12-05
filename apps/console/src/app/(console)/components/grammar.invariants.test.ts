@@ -36,7 +36,7 @@ import {
   ScriptKind,
   ScriptTarget,
 } from "typescript";
-import { APP, appFiles, PATTERNS, pageCounts, pages, SRC, sourceFiles, usesPageKind } from "./grammar-source.ts";
+import { APP, appFiles, filledButtonScreens, filledButtons, PATTERNS, pageCounts, pages, SRC, sourceFiles, usesPageKind } from "./grammar-source.ts";
 
 /** Pages no kind draws, and why. */
 const EXEMPT: Record<string, string> = {
@@ -277,7 +277,8 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   // First-answer brief B: embeds the existing remote-access component; its inherited counts are recorded here.
   // Chat embeds its own thread, record sheet and model settings (not yet drawn from shapes); the counts are what they hold today.
   "(console)/chat/page.tsx": [94, 35, 0, 5, 0],
-  "(console)/connect-an-app/page.tsx": [115, 25, 0, 0, 24],
+  // Two folds, by design: the list of ways ends in "More ways" (three ways stay in view), and a way that is on offers "Use a different way".
+  "(console)/connect-an-app/page.tsx": [118, 25, 0, 2, 24],
   // The page now reaches the shared outage component as well as its own timeline panels.
   "(console)/activity/[traceId]/page.tsx": [18, 8, 1, 0, 0],
   "(console)/activity/day/page.tsx": [4, 0, 1, 0, 1],
@@ -293,7 +294,7 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   "(console)/server-checks/page.tsx": [5, 0, 1, 2, 0],
   "(console)/server-checks/sign-in-apps-for-data-sources/page.tsx": [1, 0, 0, 0, 0],
   "(console)/server-checks/technical/page.tsx": [41, 10, 2, 1, 3],
-  "(console)/server-checks/access-for-scripts-and-tools/page.tsx": [1, 0, 0, 0, 5],
+  "(console)/server-checks/access-for-scripts-and-tools/page.tsx": [1, 0, 0, 0, 4],
   "(console)/server-checks/access-for-scripts-and-tools/technical/page.tsx": [40, 19, 0, 0, 0],
   "(console)/device-exporters/page.tsx": [47, 26, 0, 0, 1],
   "(console)/webhooks/[subscriptionId]/page.tsx": [1, 0, 0, 0, 1],
@@ -303,7 +304,7 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   "(console)/apps/[grantId]/technical/page.tsx": [3, 0, 0, 0, 0],
   // The review is the consent screen in review mode, so this page now reaches that screen's counts
   // (consent/page.tsx below holds the same ones) on top of the facts it keeps in Technical details.
-  "(console)/apps/approvals/[approvalId]/page.tsx": [24, 22, 0, 1, 4],
+  "(console)/apps/approvals/[approvalId]/page.tsx": [24, 22, 0, 1, 3],
   "(console)/apps/grant-packages/[packageId]/page.tsx": [25, 10, 2, 1, 0],
   "(console)/apps/grant-packages/page.tsx": [5, 3, 1, 0, 0],
   "(console)/apps/page.tsx": [9, 1, 0, 0, 2],
@@ -315,10 +316,10 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   "(console)/schedules/page.tsx": [34, 12, 0, 1, 1],
   "(console)/search/page.tsx": [10, 11, 1, 0, 0],
   "(console)/settings/data-source-updates/page.tsx": [3, 0, 0, 0, 0],
-  "(console)/settings/page.tsx": [18, 13, 0, 0, 2],
-  "(console)/settings/remote-access/page.tsx": [113, 25, 0, 0, 23],
-  "(console)/settings/password-and-sign-in/page.tsx": [15, 6, 0, 0, 5],
-  "(console)/settings/technical/page.tsx": [113, 25, 0, 0, 23],
+  "(console)/settings/page.tsx": [16, 13, 0, 0, 1],
+  "(console)/settings/remote-access/page.tsx": [116, 25, 0, 2, 23],
+  "(console)/settings/password-and-sign-in/page.tsx": [13, 6, 0, 0, 4],
+  "(console)/settings/technical/page.tsx": [116, 25, 0, 2, 23],
   "(console)/data-sources/[connector]/[stream]/[recordKey]/page.tsx": [0, 0, 0, 2, 0],
   "(console)/data-sources/[connector]/[stream]/health/page.tsx": [5, 2, 0, 0, 0],
   "(console)/data-sources/[connector]/[stream]/page.tsx": [38, 15, 3, 0, 0],
@@ -328,9 +329,9 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   "(console)/data-sources/add/page.tsx": [7, 0, 0, 0, 0],
   "(console)/data-sources/page.tsx": [2, 0, 0, 0, 2],
   "(console)/data-sources/technical/history/page.tsx": [19, 0, 1, 0, 2],
-  "(console)/stream-playground/page.tsx": [52, 26, 0, 1, 8],
+  "(console)/stream-playground/page.tsx": [52, 26, 0, 1, 4],
   "(console)/sync-history/[runId]/page.tsx": [128, 63, 2, 3, 5],
-  "(console)/sync-history/[runId]/stream/page.tsx": [54, 29, 0, 1, 9],
+  "(console)/sync-history/[runId]/stream/page.tsx": [54, 29, 0, 1, 5],
   "(console)/sync-history/[runId]/technical/page.tsx": [116, 57, 2, 1, 1],
   "(console)/sync-history/day/page.tsx": [2, 0, 0, 0, 2],
   "(console)/sync-history/page.tsx": [2, 0, 0, 0, 1],
@@ -582,6 +583,59 @@ test("CSS font size checks reject dimensions in fallbacks and computed values", 
 		assert.deepEqual(rawCssFontSizes(`.bad { font-size: ${value}; }`), [`font-size: ${value}`]);
 	}
 	assert.deepEqual(rawCssFontSizes(".good { font-size: var(--text-14px, var(--text-body)); }"), []);
+});
+
+test("filled buttons are counted as a person sees them at once", () => {
+  // An arrow function in a handler does not end the tag: a quiet button after it is quiet.
+  assert.equal(filledButtons(`const A = () => <Button onClick={() => go()} tone="outlined">Back</Button>;`), 0);
+  assert.equal(filledButtons(`const A = () => <Button onClick={() => go()}>Go</Button>;`), 1);
+  assert.equal(filledButtons(`const A = () => <Button tone={quiet ? "outlined" : "filled"}>Go</Button>;`), 1);
+  assert.equal(filledButtons(`const A = () => <a className={buttonClass({ tone: "filled" })}>Go</a>;`), 1);
+  // Buttons side by side add up.
+  assert.equal(filledButtons(`const A = () => <><Button>One</Button><Button>Two</Button></>;`), 2);
+  // The branches of a ternary or an if, and the cases of a switch, are different screens.
+  assert.equal(filledButtons(`const A = () => ok ? <Button>One</Button> : <Button>Two</Button>;`), 1);
+  assert.equal(filledButtons(`function A() { if (ok) { return <Button>One</Button>; } return <Button tone="outlined">Two</Button>; }`), 1);
+  assert.equal(
+    filledButtons(`function A() { switch (step) { case "a": return <Button>One</Button>; case "b": return <><Button>Two</Button></>; default: return null; } }`),
+    1
+  );
+  // A case that does not end in return, break, throw or continue runs on into the next: both show.
+  assert.equal(
+    filledButtons(`function A() { switch (step) { case "a": out = <Button>One</Button>; case "b": out = <Button>Two</Button>; break; default: return null; } }`),
+    2
+  );
+  // A path that leaves the switch does not run on: an early return in one case and a return in the next are one button each.
+  assert.equal(
+    filledButtons(`function A() { switch (step) { case 0: if (flag) return <Button>One</Button>; default: return <Button>Two</Button>; } }`),
+    1
+  );
+  // Only the path that runs on carries over: here the flag path leaves, the other path shows one and runs into the next case.
+  assert.equal(
+    filledButtons(`function A() { switch (step) { case 0: if (flag) { return <Button>One</Button>; } out = <Button>Two</Button>; default: return <Button>Three</Button>; } }`),
+    2
+  );
+  // An empty case is a label for the next one, and a case that ends in break stays apart from the next.
+  assert.equal(filledButtons(`function A() { switch (step) { case "a": case "b": return <Button>One</Button>; default: return <Button>Two</Button>; } }`), 1);
+  assert.equal(filledButtons(`function A() { switch (step) { case "a": out = <Button>One</Button>; break; case "b": out = <Button>Two</Button>; break; } }`), 1);
+  assert.equal(filledButtons(`function A() { switch (step) { case "a": { if (x) { return <Button>One</Button>; } else { throw new Error(); } } case "b": return <Button>Two</Button>; } }`), 1);
+  // A step with two filled buttons shows two, whichever step it is.
+  assert.equal(
+    filledButtons(`function A() { switch (step) { case "a": return <Button>One</Button>; default: return <><Button>Two</Button><Button>Three</Button></>; } }`),
+    2
+  );
+  // A dialog popup is a screen of its own; the page behind it is another.
+  const withDialog = `const A = () => <><Button>Open</Button><IcDialogPopup><Button>Confirm</Button></IcDialogPopup></>;`;
+  assert.deepEqual(filledButtonScreens(withDialog), { base: 1, overlays: [1] });
+  assert.equal(filledButtons(withDialog), 1);
+  assert.equal(filledButtons(`const A = () => <><IcDialogPopup><Button>Confirm</Button><Button>Also</Button></IcDialogPopup></>;`), 2);
+  // A component drawn once inside a step counts in that step, not as well as the file's own root.
+  const stepComponent = `
+    function Done() { return <Button>Done</Button>; }
+    export function Flow() { switch (step) { case "a": return <Button>One</Button>; default: return <Done />; } }`;
+  assert.equal(filledButtons(stepComponent), 1);
+  // A component drawn twice, or outside a step, stays counted once as before.
+  assert.equal(filledButtons(`function Done() { return <Button>Done</Button>; } export function Flow() { return <><Done /><Done /></>; }`), 1);
 });
 
 test("what each page reaches adds no more margins, font sizes, lists without Row, folds or filled buttons than its budget", () => {
