@@ -13,6 +13,12 @@ const SIGN_OUT_SIGNAL = "pdpp.owner.signOut";
 type AccountScope = { kind: "open" | "signed"; preferencesScope: string };
 type AccountStatus = { checking: boolean; unavailable: boolean; signedOut: boolean; rememberedView: boolean };
 const OwnerAccountScopeContext = createContext<AccountScope | null>(null);
+/**
+ * An account the caller has already confirmed, for a render that never runs effects (a test of what a
+ * page draws). Nothing in the app provides it, so a real session still starts unconfirmed and is read
+ * from the server. The gate still compares this account with the expected scope: a mismatch stays closed.
+ */
+export const ConfirmedOwnerAccountContext = createContext<OwnerAccount | null>(null);
 const OwnerAccountStatusContext = createContext<AccountStatus>({ checking: true, unavailable: false, signedOut: false, rememberedView: false });
 
 export function OwnerAccountScopeBoundary({ children, scope }: { children: ReactNode; scope: AccountScope | null }) {
@@ -62,10 +68,11 @@ function parseOwnerAccount(value: unknown): OwnerAccount | null {
 
 export function OwnerAccountProvider({ children, onSessionChange }: { children: ReactNode; onSessionChange?: () => void }) {
   const expectedScope = useContext(OwnerAccountScopeContext);
-  const [account, setAccount] = useState<OwnerAccount | null>(null);
+  const confirmed = useContext(ConfirmedOwnerAccountContext);
+  const [account, setAccount] = useState<OwnerAccount | null>(confirmed);
   const [signedOutElsewhere, setSignedOutElsewhere] = useState(false);
   const [rememberedViewSuspended, setRememberedViewSuspended] = useState(false);
-  const [checking, setChecking] = useState(true);
+  const [checking, setChecking] = useState(confirmed === null);
   const [unavailable, setUnavailable] = useState(false);
 
   useEffect(() => {
