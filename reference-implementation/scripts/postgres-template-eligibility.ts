@@ -44,6 +44,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   // Application queries use seeded storage; none of these tests exercise schema bootstrap.
   "test/app-access.test.ts",
   "test/app-history.test.ts",
+  // The dry-run store is read against a fixture database to show it cannot write; not schema bootstrap.
+  "test/client-domain-verification.test.ts",
   "test/history-date-bounds.test.ts",
   // Reads seeded served events before and after the background index build; the build is not part of schema bootstrap.
   "test/home-reads-combination-index.test.ts",

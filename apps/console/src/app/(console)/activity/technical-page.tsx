@@ -108,6 +108,7 @@ export default async function TracesPage({ searchParams }: { searchParams: Promi
 
   let result: ListResponse<TraceSummary>;
   let peekEnvelope: TimelineEnvelope | null = null;
+  let peekFailed = false;
   try {
     result = await listTraces(filters);
   } catch (err) {
@@ -128,8 +129,10 @@ export default async function TracesPage({ searchParams }: { searchParams: Promi
   if (params.peek) {
     try {
       peekEnvelope = await getTraceTimeline(params.peek);
+      peekFailed = peekEnvelope === null;
     } catch (err) {
       unstable_rethrow(err);
+      peekFailed = true;
     }
   }
 
@@ -143,6 +146,11 @@ export default async function TracesPage({ searchParams }: { searchParams: Promi
 
       <TraceFilterBand params={params} />
       {hasFilters ? <ActiveFilterChips params={params} /> : null}
+      {peekFailed ? (
+        <p className="rr-g-text-small text-destructive" role="alert">
+          That activity couldn’t be read. <a href={listHref(params)}>Try again</a> or <a href={listHref(params, { peek: undefined })}>close it</a>.
+        </p>
+      ) : null}
 
       <div
         className="rr-traces-split xl:grid xl:items-start xl:gap-6"
