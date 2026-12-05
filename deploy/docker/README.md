@@ -239,11 +239,23 @@ the old container and the `backup` folder stay until you remove them yourself af
    # Write only to a volume this step creates: a volume of that name that already exists may hold another
    # server's identity or database, and putting a copy beside it would pair the wrong files.
    if docker volume inspect "$VOLUME" >/dev/null 2>&1; then
-     echo "The volume $VOLUME already exists, so nothing was written. If it holds nothing you need, remove it yourself and run this step again; otherwise set VOLUME to another name here, and use that name in step 3."
+     echo "The volume $VOLUME already exists, so nothing was written. Set VOLUME to another name here and use that name in step 3, or, if you know it holds nothing you need, remove it yourself and run this step again."
      exit 1
    fi
    docker cp "$OLD:/app/data/instance-identity.json" ./instance-identity.json
-   docker volume create "$VOLUME"
+   # Mark the volume with an id made here, so that what is removed on a failure is only this volume.
+   MARK="pdpp-migration-$(date +%s)-$$-$RANDOM"
+   docker volume create --label "pdpp-migration=$MARK" "$VOLUME"
+   label_of() { docker volume inspect -f '{{index .Labels "pdpp-migration"}}' "$VOLUME" 2>/dev/null || true; }
+   [ "$(label_of)" = "$MARK" ] || { echo "$VOLUME is not the volume this step just created; nothing was written to it."; exit 1; }
+   undo() {
+     if [ "$(label_of)" = "$MARK" ]; then
+       docker volume rm "$VOLUME" >/dev/null && echo "Removed $VOLUME, which this step created; the old container and backup are untouched."
+     else
+       echo "Left $VOLUME alone: it is not the volume this step created."
+     fi
+   }
+   trap undo ERR
    docker run --rm -e NAME -v "$VOLUME":/var/lib/pdpp -v "$PWD":/in:ro "$IMAGE" sh -c '
      set -e
      cp /in/instance-identity.json /var/lib/pdpp/
@@ -273,14 +285,14 @@ the old container and the `backup` folder stay until you remove them yourself af
        }
        console.log("The copy on the volume matches the backup.");'
    fi
+   trap - ERR
    rm ./instance-identity.json
    ```
 
-   If this stops with an error, the old container and `backup` are untouched. If the error came after
-   the volume was created, the volume did not exist before this step, so it holds only the copies this
-   step made, and `docker volume rm pdpp-data` clears it for another try. If the error was "already
-   exists", nothing was written and nothing was created: do not remove that volume unless you know what
-   it holds.
+   If this stops with an error, the old container and `backup` are untouched. A step that fails after
+   it created the volume removes that volume itself, but only when the volume still carries the mark
+   made in this run, so it never removes a volume it did not create. If the stop was "already exists",
+   nothing was written and nothing was created. Run step 2 again after the cause is fixed.
 
 3. Only after step 2 printed "matches the backup" (or you had no SQLite file to move), remove the old
    container, and start the new one with `-v pdpp-data:/var/lib/pdpp` (the name you used in step 2), or

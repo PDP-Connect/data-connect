@@ -166,7 +166,7 @@ test("the Railway restore is one command that checks the mount, and runs before 
   assert.ok(railway.indexOf("Remove the start command and redeploy") > railway.indexOf(restore), "and released after it");
 });
 
-test("the Docker upgrade checks that the volume does not exist before it writes anything, and never says to remove a volume it did not create", () => {
+test("the Docker upgrade checks that the volume does not exist before it writes anything", () => {
   const docker = readFileSync(path.join(root, "deploy/docker/README.md"), "utf8");
   const step = docker.slice(docker.indexOf("IMAGE=ghcr.io/pdp-connect/data-connect/reference:main"), docker.indexOf("3. Only after step 2 printed"));
   const check = step.indexOf('docker volume inspect "$VOLUME"');
@@ -176,8 +176,21 @@ test("the Docker upgrade checks that the volume does not exist before it writes 
   assert.ok(writes.length >= 3, "step 2 has its writes");
   assert.ok(writes.every((index) => index > check), "every write comes after the existence check");
   assert.match(step, /\bexit 1\b/u, "an existing volume stops the step");
-  // The only advice to remove the volume is conditioned on this step having created it.
-  const removals = [...step.matchAll(/docker volume rm/gu)];
-  assert.equal(removals.length, 1);
-  assert.match(step, /did not exist before this step/u);
+});
+
+test("the Docker upgrade removes only a volume it created: never a named one, and only after the mark it made matches", () => {
+  const docker = readFileSync(path.join(root, "deploy/docker/README.md"), "utf8");
+  const step = docker.slice(docker.indexOf("IMAGE=ghcr.io/pdp-connect/data-connect/reference:main"), docker.indexOf("3. Only after step 2 printed"));
+  // The text around the step must not tell the reader to remove a volume by name either.
+  const removals = [...step.matchAll(/docker volume rm\b[^\n]*/gu)];
+  assert.equal(removals.length, 1, "one removal, in the undo function");
+  assert.match(removals[0]?.[0] ?? "", /^docker volume rm "\$VOLUME"/u, "it names $VOLUME, not a literal volume");
+  assert.doesNotMatch(step, /docker volume rm\s+(?!"\$VOLUME")/u);
+  // The volume is made with a mark generated in the step, and the removal is inside the branch that checks it.
+  assert.match(step, /MARK="pdpp-migration-\$\(date \+%s\)-\$\$-\$RANDOM"/u);
+  assert.match(step, /docker volume create --label "pdpp-migration=\$MARK" "\$VOLUME"/u);
+  const guarded = step.indexOf('if [ "$(label_of)" = "$MARK" ]; then');
+  assert.ok(guarded !== -1 && guarded < (removals[0]?.index ?? 0), "the removal comes after the mark check");
+  assert.ok(step.indexOf("trap undo ERR") > step.indexOf("label_of)\" = \"$MARK\" ] ||"), "the undo is armed only after the volume is confirmed to be this step's");
+  assert.ok(step.indexOf("trap - ERR") > step.indexOf("trap undo ERR"), "and disarmed once the step has finished");
 });
