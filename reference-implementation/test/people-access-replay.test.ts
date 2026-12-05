@@ -95,13 +95,21 @@ function describeProblem(key: string, entry: Entry, judged: Judgement): string |
 				return `${key}: B's answer for A's id ${judged.existence ? "differs from" : "now matches"} its answer for an id that names nothing; entry says existence ${entry.existence ?? "not disclosed"}`;
 			return null;
 		case "green":
-			if (entry.result === "green_guard" && JSON.stringify(entry.partial ?? null) !== JSON.stringify(judged.partial ?? null))
-				return `${key}: the replay compares all but ${JSON.stringify(judged.partial ?? [])}, the entry lists ${JSON.stringify(entry.partial ?? [])} as not compared`;
+			if (entry.result === "green_guard" && entry.partial !== undefined)
+				return `${key}: the replay now compares everything, but the entry lists ${JSON.stringify(entry.partial)} as not compared; drop "partial" from the entry`;
 			return entry.result === "green_guard"
 				? null
 				: entry.result === "known_red"
 					? `${key}: now green (${judged.detail}); a slice fixed it: flip the entry to green_guard`
 					: `${key}: green (${judged.detail}), but the entry says ${entry.result}`;
+		case "partial":
+			if (entry.result !== "green_guard")
+				return entry.result === "known_red"
+					? `${key}: now clean in all but ${JSON.stringify(judged.unpinned)} (${judged.detail}); a slice fixed it: flip the entry to green_guard with "partial"`
+					: `${key}: partly verified (${judged.detail}), but the entry says ${entry.result}`;
+			return JSON.stringify(entry.partial ?? null) === JSON.stringify(judged.unpinned)
+				? null
+				: `${key}: the replay does not compare ${JSON.stringify(judged.unpinned)}, the entry lists ${JSON.stringify(entry.partial ?? [])} as not compared`;
 		case "public_clean":
 			return entry.result === "not_applicable" && entry.class === "public"
 				? null
@@ -301,17 +309,11 @@ test("the judge never calls an answer green when A's own control saw none of A's
 		assert.equal(judge("person", count, observation({ ownSaw: [] })).kind, "undriven", count);
 });
 
-/** The fields the connector list carries that are the same for everyone or that the seed does not fix: links and freshness. A body may hold other values there without changing the verdict. */
+/** The one field of the connector list the seed does not fix: freshness. A body may hold any value there without changing the verdict. */
 const withCatalogFields = (body: unknown): unknown => {
 	const list = JSON.parse(JSON.stringify(body)) as { data: { streams: Record<string, unknown>[] }[] };
-	for (const connector of list.data) {
-		Object.assign(connector, { connector_key: "https://registry.invalid/key" });
-		for (const stream of connector.streams)
-			Object.assign(stream, {
-				capabilities: { records: true },
-				freshness: { status: "unknown" },
-			});
-	}
+	for (const connector of list.data)
+		for (const stream of connector.streams) Object.assign(stream, { freshness: { status: "unknown" } });
 	return list;
 };
 
@@ -383,6 +385,25 @@ test("the owner settings, connector list and live revisions are green only for e
 		(await verdict(connectors, withCatalogFields(listA), injected((l) => { gmailMessages(l).last_updated = gmailMessages(listA).last_updated; }))).wrong,
 		null,
 		"A's last-updated time in B's answer",
+	);
+	// The connector key and each stream's capabilities come from the shipped manifest and the connector id, never from a
+	// person: the expected answer holds them, so a foreign value, a changed flag or an extra person-specific field is wrong.
+	assert.equal((listB.data[0] as Record<string, unknown>).connector_key, listB.data[0]?.connector_id, "the key the expected answer holds is the connector id");
+	assert.ok(Object.keys(gmailMessages(listB).capabilities as object).length > 0, "the expected answer holds the shipped capabilities");
+	assert.notEqual(
+		(await verdict(connectors, withCatalogFields(listA), injected((l) => { Object.assign(l.data[0] as object, { connector_key: "https://registry.invalid/key" }); }))).wrong,
+		null,
+		"a connector key that is not the connector's",
+	);
+	assert.notEqual(
+		(await verdict(connectors, withCatalogFields(listA), injected((l) => { Object.assign(gmailMessages(l).capabilities as object, { owner_note: "A's" }); }))).wrong,
+		null,
+		"an extra person-specific field inside capabilities",
+	);
+	assert.notEqual(
+		(await verdict(connectors, withCatalogFields(listA), injected((l) => { Object.assign(gmailMessages(l).capabilities as object, { records_url: "/v1/streams/messages/records?connector_id=A" }); }))).wrong,
+		null,
+		"a capabilities link that is not the shipped one",
 	);
 	// What the seed does not fix is named, so the route reads as partly verified and not as fully proven.
 	assert.deepEqual((EXACT_ANSWER[connectors] as (typeof EXACT_ANSWER)[string]).unpinned, ["data.streams.freshness"]);
@@ -516,8 +537,25 @@ test("the dataset and explore routes are green only for the exact answer the see
 	assert.ok(exactVerdict(packages, { expectedA: { count: 1 }, expectedB: { count: 1 }, ownA: { count: 1 }, seenB: { count: 1 } }).vacuous);
 });
 
-test("a replay with anything undriven or known to leak is not reported complete", () => {
+test("an exact answer with paths that are not compared is judged partial, not green", () => {
+	const key = "RS GET /v1/connectors";
+	const judged = judge("person", key, observation({ exactUnpinned: ["data.streams.freshness"], exactWrong: null }));
+	assert.equal(judged.kind, "partial");
+	assert.deepEqual((judged as { unpinned: readonly string[] }).unpinned, ["data.streams.freshness"]);
+	assert.equal(judge("person", key, observation({ exactWrong: null })).kind, "green");
+});
+
+test("a replay with anything undriven, known to leak or only partly compared is not reported complete", () => {
 	assert.equal(openWork({ a: { result: "refused" }, b: { result: "green_guard" } }).complete, true);
+	// One route that is clean but not fully compared keeps the whole run from reading complete.
+	const withPartial = openWork({
+		a: { result: "refused" },
+		b: { result: "green_guard" },
+		c: { partial: ["data.streams.freshness"], result: "green_guard" },
+	});
+	assert.equal(withPartial.complete, false);
+	assert.equal(withPartial.partial, 1);
+	assert.match(withPartial.summary, /NOT COMPLETE.*1 partial/);
 	const withUndriven = openWork({ a: { result: "refused" }, b: { result: "cannot_drive" } });
 	assert.equal(withUndriven.complete, false);
 	assert.match(withUndriven.summary, /NOT COMPLETE.*1 cannot_drive/);

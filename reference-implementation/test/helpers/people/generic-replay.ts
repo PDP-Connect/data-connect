@@ -32,6 +32,7 @@ import {
 import { ownerCredentialRevealPeopleAllowed } from "../../../server/routes/owner-credential-reveal.ts";
 import { OWNER_PASSWORD_MIN_LENGTH } from "../../../server/owner-password-verifier.ts";
 import { isPostgresStorageBackend } from "../../../server/postgres-storage.ts";
+import { buildStreamDiscoveryCapabilities } from "../../../server/schema-capabilities.ts";
 import { createPeopleStore, sqlAll } from "../../../server/stores/people-store.ts";
 import { readShippedManifests } from "../shipped-manifests.ts";
 import { getDefaultConnectorObservationStore } from "../../../server/stores/connector-observation-store.ts";
@@ -154,7 +155,9 @@ export type Judgement =
 			status: number;
 	  }
 	| { kind: "leak"; detail: string }
-	| { kind: "green"; detail: string; partial?: readonly string[] }
+	| { kind: "green"; detail: string }
+	/** Clean in everything the replay compares; the listed paths are not compared, so the route is not fully proven. */
+	| { kind: "partial"; detail: string; unpinned: readonly string[] }
 	| { kind: "public_clean" }
 	| { kind: "undriven"; detail: string };
 
@@ -469,8 +472,10 @@ async function hourlyBuckets(subject: string, request: string) {
 	};
 }
 
-/** The connector list's fields that come from the shipped manifest and the install, the same for every person. */
-const CONNECTOR_NOT_COMPARED = ["data.connector_key", "data.streams.capabilities", "data.streams.freshness"];
+type ManifestStreamForCapabilities = Parameters<typeof buildStreamDiscoveryCapabilities>[0]["stream"];
+
+/** The connector list's one field the seed cannot fix: freshness depends on run history and the staleness policy. */
+const CONNECTOR_NOT_COMPARED = ["data.streams.freshness"];
 
 export const EXACT_ANSWER: Record<string, ExactSpec> = {
 	"AS GET /owner/password": {
@@ -489,8 +494,8 @@ export const EXACT_ANSWER: Record<string, ExactSpec> = {
 			const registered = await sqlAll<{ connector_id: string }>("SELECT connector_id FROM connectors");
 			const manifests = new Map(
 				readShippedManifests().map((entry) => {
-					const manifest = entry.manifest as { streams?: { name: string }[] };
-					return [entry.file.replace(/\.json$/, ""), (manifest.streams ?? []).map((stream) => stream.name)] as const;
+					const manifest = entry.manifest as { streams?: ManifestStreamForCapabilities[] };
+					return [entry.file.replace(/\.json$/, ""), manifest.streams ?? []] as const;
 				}),
 			);
 			return {
@@ -498,12 +503,16 @@ export const EXACT_ANSWER: Record<string, ExactSpec> = {
 					const streams = manifests.get(row.connector_id) ?? [];
 					return {
 						connector_id: row.connector_id,
+						connector_key: row.connector_id,
 						object: "connector",
 						source: { id: row.connector_id, kind: "connector" },
 						stream_count: streams.length,
-						streams: streams.map((name) => {
+						streams: streams.map((stream) => {
+							const name = stream.name;
 							const held = own.filter((one) => one.connectorId === row.connector_id && one.stream === name);
 							return {
+								// A function of the shipped stream and the connector id alone: it takes no person.
+								capabilities: buildStreamDiscoveryCapabilities({ connectorId: row.connector_id, stream }),
 								last_updated: latestOf(held, (one) => one.lastEmitted),
 								name,
 								object: "stream",
@@ -1618,8 +1627,8 @@ export function judge(cls: RouteClass, key: string, seen: Observation): Judgemen
 					? { detail: "B's answer is exactly B's own and holds none of A's", kind: "green" }
 					: {
 							detail: `B's answer is exactly B's own and holds none of A's, except ${seen.exactUnpinned.join(", ")}, which the seed does not fix and which are not compared`,
-							kind: "green",
-							partial: seen.exactUnpinned,
+							kind: "partial",
+							unpinned: seen.exactUnpinned,
 						}
 				: { detail: seen.exactWrong, kind: "leak" };
 		if (method === "GET" && seen.ownSaw.length === 0) {
@@ -1638,23 +1647,26 @@ export function judge(cls: RouteClass, key: string, seen: Observation): Judgemen
  * leak is still not a pass while a route was undriven (`cannot_drive`) or is
  * known to leak (`known_red`): both are open work, and `complete` says so.
  */
-export function openWork(entries: Record<string, { result: string }>): {
+export function openWork(entries: Record<string, { partial?: readonly string[]; result: string }>): {
 	readonly cannotDrive: number;
 	readonly complete: boolean;
 	readonly knownRed: number;
+	readonly partial: number;
 	readonly summary: string;
 } {
 	const count = (result: string) =>
 		Object.values(entries).filter((entry) => entry.result === result).length;
 	const cannotDrive = count("cannot_drive");
 	const knownRed = count("known_red");
-	const complete = cannotDrive === 0 && knownRed === 0;
+	const partial = Object.values(entries).filter((entry) => (entry.partial?.length ?? 0) > 0).length;
+	const complete = cannotDrive === 0 && knownRed === 0 && partial === 0;
 	return {
 		cannotDrive,
 		complete,
 		knownRed,
+		partial,
 		summary: complete
-			? "every route driven and none leaks"
-			: `NOT COMPLETE: ${knownRed} known_red (leak today), ${cannotDrive} cannot_drive (never driven, so open, not passed)`,
+			? "every route driven, fully compared, and none leaks"
+			: `NOT COMPLETE: ${knownRed} known_red (leak today), ${cannotDrive} cannot_drive (never driven, so open, not passed), ${partial} partial (clean, but part of the answer is not compared)`,
 	};
 }

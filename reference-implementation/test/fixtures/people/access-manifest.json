@@ -1901,7 +1901,7 @@
 			"class": "person",
 			"evidence": "replayed",
 			"result": "green_guard",
-			"reason": "Replayed: the whole list is exactly what the store gives each person: every registered connector with its manifest streams and each person's own record counts from their rows (A's two messages and B's one; an install-wide sum is three). Each stream's last-updated time is B's own too. Not compared: the transport links and manifest capabilities (the same for everyone) and each stream's freshness, which depends on run history the seed does not fix; the route is partly verified, and a foreign freshness would pass. A foreign row, count, time or field is wrong.",
+			"reason": "Replayed: the whole list is exactly what the store gives each person: every registered connector with its manifest streams and each person's own record counts from their rows (A's two messages and B's one; an install-wide sum is three). Each stream's last-updated time is B's own too. The connector key and each stream's capabilities are compared with the shipped manifest and the connector id, so a foreign value or an extra field inside capabilities is wrong. Not compared: each stream's freshness, which depends on run history the seed does not fix; the route is partly verified, and a foreign freshness would pass. A foreign row, count, time or field is wrong.",
 			"partial": ["data.streams.freshness"],
 			"readAuthority": "pending:S2"
 		},
