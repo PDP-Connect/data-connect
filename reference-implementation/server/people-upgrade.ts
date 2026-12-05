@@ -422,7 +422,9 @@ export async function runFirstInviteCheck(
 export type ClaimOutcome =
 	| { readonly kind: "claimed"; readonly claimed: number }
 	| { readonly kind: "forbidden" }
-	| { readonly kind: "several_people" };
+	| { readonly kind: "several_people" }
+	/** The server has had another person, or has already allowed inviting: unowned rows are no longer surely the admin's. */
+	| { readonly kind: "not_first_owner" };
 
 /** Set `adminSubject` as the owner of the rows of `root` that have none. Never touches a row that has an owner. */
 function claimStatement(root: Root): string {
@@ -432,9 +434,11 @@ function claimStatement(root: Root): string {
 		return `UPDATE ${root.table} SET ${root.subject} = ? WHERE ${where}`;
 	}
 	// The one root that keeps its owner inside a JSON document: an app registration's issuer.
+	// A document that is not an object (JSON null, or missing) cannot take a key, and `jsonb_set` / `json_set`
+	// would leave it as it was: the claim would report success and the check would keep failing. Start from `{}`.
 	const set = isPostgresStorageBackend()
-		? "metadata_json = jsonb_set(metadata_json, '{issuer_subject_id}', to_jsonb(?::text))"
-		: "metadata_json = json_set(metadata_json, '$.issuer_subject_id', ?)";
+		? `metadata_json = jsonb_set(CASE WHEN jsonb_typeof(metadata_json::jsonb) = 'object' THEN metadata_json::jsonb ELSE '{}'::jsonb END, '{issuer_subject_id}', to_jsonb(?::text))`
+		: `metadata_json = json_set(CASE WHEN json_type(metadata_json) = 'object' THEN metadata_json ELSE '{}' END, '$.issuer_subject_id', ?)`;
 	return `UPDATE ${root.table} SET ${set} WHERE ${where}`;
 }
 
@@ -443,7 +447,8 @@ function claimStatement(root: Root): string {
  * (they were copied in before the server had people). One transaction that excludes every other
  * writer of the tables the check reads. It re-checks inside the transaction that the caller is an
  * active admin and the install has exactly one person, sets the owner only where none is set, and
- * deletes nothing. Running it again changes nothing.
+ * deletes nothing. Running it again changes nothing. It also refuses on a server that has ever had a second
+ * person (removed or purged ones count) or has already allowed inviting.
  *
  * TODO(person-scope): annotate with `scope: SystemScope` and a purpose once server/person-scope.ts
  * lands on this branch (people-scope/person-scope-1204). It is an install-wide write by design.
@@ -457,6 +462,12 @@ export async function claimUnassigned(people: PeopleStore, adminSubject: string)
 		if (actor.length === 0) return { kind: "forbidden" };
 		const everyone = await countRow(tx, "SELECT COUNT(*) AS n FROM people WHERE purged_at IS NULL", []);
 		if (everyone !== 1) return { kind: "several_people" };
+		// Exactly one person now is not enough: if another person ever joined and was removed or purged, the rows
+		// with no owner may be theirs. Only a server that has only ever had this one person, and has not yet
+		// allowed inviting, can say they are the admin's.
+		const everHad = await countRow(tx, "SELECT COUNT(*) AS n FROM people", []);
+		const marked = (await tx.query<{ inviting_allowed_at: number | string | null }>("SELECT inviting_allowed_at FROM people_install_state WHERE singleton = 1"))[0]?.inviting_allowed_at;
+		if (everHad !== 1 || (marked !== null && marked !== undefined)) return { kind: "not_first_owner" };
 		let claimed = 0;
 		for (const root of ROOTS) {
 			claimed += await tx.exec(claimStatement(root), [adminSubject]);

@@ -178,9 +178,10 @@ export function BeforeInviteCheck({ state, passwordSet }: { state: FirstInviteSt
             Invite someone
           </Button>
         ) : null}
-        {passed || result?.kind === "failed" ? null : (
+        {/* Stays after a failed check: fix a name, press Enter or this button, and the server checks again. */}
+        {passed ? null : (
           <Button disabled={pending} type="submit">
-            {pending ? "Checking…" : "Check"}
+            {pending ? "Checking…" : result?.kind === "failed" ? "Check again" : "Check"}
           </Button>
         )}
       </div>

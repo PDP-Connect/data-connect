@@ -103,6 +103,14 @@ test("with two or more people the button is absent and the text says inviting is
     assert.equal(button("Make them mine"), undefined);
     assert.equal(button("Invite someone")?.disabled, true);
     assert.deepEqual(calls, ["check sam / Sam Rivera"]);
+    // The check stays available, and the names stay editable, so it can be run again without a reload.
+    assert.ok(button("Check again"), "Check stays after a failed check");
+    assert.equal(container.querySelector<HTMLInputElement>("#invite-sign-in-name")?.readOnly, false);
+    checkAnswer = passed;
+    await submit();
+    assert.deepEqual(calls, ["check sam / Sam Rivera", "check sam / Sam Rivera"]);
+    assert.equal(button("Check again"), undefined);
+    assert.equal(container.querySelector("a")?.getAttribute("href"), "/settings/people?invite=1");
   } finally {
     await React.act(async () => root.unmount());
     dom.window.close();
@@ -119,6 +127,7 @@ test("a refused claim says so and leaves the offer in place", async () => {
     await React.act(async () => button("Make them mine")!.click());
     assert.match(container.textContent ?? "", /only possible while you are the only person here/);
     assert.ok(button("Make them mine"));
+    assert.ok(button("Check again"), "a refused claim does not remove the check");
   } finally {
     await React.act(async () => root.unmount());
     dom.window.close();

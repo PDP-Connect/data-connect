@@ -611,9 +611,12 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			});
 	});
 
-	/** True while the install has exactly one person: the only case where unassigned rows can only be the admin's. */
+	/**
+	 * True on a server that has only ever had one person (removed and purged ones count) and has not yet
+	 * allowed inviting: the only case where rows with no owner can only be the admin's.
+	 */
 	async function onlyPerson(): Promise<boolean> {
-		return (await deps.people.list()).filter((person) => person.purgedAt === null).length === 1;
+		return (await deps.people.list()).length === 1 && (await deps.people.readInvitingAllowedAt()) == null;
 	}
 
 	// "Make them mine": give the admin the rows that have no owner, then run the check again.
@@ -632,6 +635,10 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		}
 		if (claim.kind === "several_people") {
 			error(res, 409, "several_people", "This is only possible while you are the only person here.");
+			return;
+		}
+		if (claim.kind === "not_first_owner") {
+			error(res, 409, "not_first_owner", "This is only possible on a server that has only ever had you.");
 			return;
 		}
 		const outcome = await runFirstInviteCheck(deps.people, { subjectId }, admin.signInName);
