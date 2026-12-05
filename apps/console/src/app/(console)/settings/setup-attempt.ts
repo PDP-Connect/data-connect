@@ -14,6 +14,7 @@
 //  5. When the reply was never read, the attempt tells the host to abandon its id. The host records the id, so a
 //     request still on its way reserves nothing, and cancels the setup this attempt already reserved. The attempt
 //     does not look at the host's state first: an empty answer would not mean the request will never arrive.
+//     The same abandon settles a setup the reply showed this attempt created: one way, one acknowledgement.
 //  6. The abandon stays pending until the host acknowledges it: it is kept in the tab's storage, retried with
 //     bounded backoff, retried again after a reload, and shown as unresolved with a retry when it cannot be confirmed.
 
@@ -57,7 +58,7 @@ export type SetupAttemptDeps<Fresh> = {
   readFresh: () => Promise<Fresh | null>;
   /**
    * Tells the host this attempt is over: a request with its id that has not been reserved never will be, and a
-   * setup it reserved is cancelled. Used when the reply was never read.
+   * setup it reserved is cancelled. Used when the reply was never read, and when it showed a setup this attempt made.
    */
   abandon: AbandonDeps & {
     /** The host could not be reached to confirm it: the page says so and offers a retry. */
@@ -67,7 +68,6 @@ export type SetupAttemptDeps<Fresh> = {
   isCurrent: () => boolean;
   /** Someone is looking at this service's way right now, so its setup stays for "Try again". */
   looking: () => boolean;
-  cancel: (operationId: string) => Promise<void>;
 };
 
 export type SetupAttemptResult<Fresh> =
@@ -129,15 +129,12 @@ export async function startSetup<Fresh>(deps: SetupAttemptDeps<Fresh>): Promise<
 /** The attempt ended with its request possibly received by the host. */
 async function settle(deps: SetupAttemptDeps<unknown>, sent: SetupStarted | null): Promise<void> {
   if (deps.looking()) return;
-  if (!sent) {
-    // The reply was never read: the host may hold the request, not yet reserved, or may have reserved it.
-    const entry = { providerId: deps.providerId, attemptId: deps.attemptId };
-    deps.abandon.pending.add(entry);
-    if (!(await confirmAbandon(deps.abandon, entry))) deps.abandon.unresolved();
-    return;
-  }
-  // The host answered: it created the setup only if its answer says so, and the setup is ours only if it carries our id.
-  const operationId = sent.created ? ownOperation(deps.attemptId, sent.entry?.setup) : null;
-  if (operationId === null) return;
-  await deps.cancel(operationId).catch(() => undefined);
+  // Reply never read: the host may hold the request, not yet reserved, or may have reserved it. Reply read: the host
+  // created a setup only if its answer says so, and it is ours only if it carries our id. Either way the one way to
+  // settle is the acknowledged abandon, which the host answers by cancelling the setup this attempt owns, if any.
+  const ownSetup = sent?.created ? ownOperation(deps.attemptId, sent.entry?.setup) : null;
+  if (sent && ownSetup === null) return;
+  const entry = { providerId: deps.providerId, attemptId: deps.attemptId };
+  deps.abandon.pending.add(entry);
+  if (!(await confirmAbandon(deps.abandon, entry))) deps.abandon.unresolved();
 }

@@ -290,7 +290,7 @@ const setupStarted = (operationId: string, created = true, attemptId?: unknown) 
 const cancelsOf = (calls: Call[]) => calls.filter((call) => /^\/setup-operations\/.+\/cancel$/.test(call.url));
 const pause = (ms: number) => act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });
 
-test("a setup reply that arrives after the deadline and after another way was chosen is cancelled by its id and changes nothing", async () => {
+test("a setup reply that arrives after the deadline and after another way was chosen is cancelled through the attempt's abandon and changes nothing", async () => {
   const slow = deferred<Result>();
   let attemptId: unknown;
   const handler = host(() => tailscaleReady, {
@@ -299,7 +299,7 @@ test("a setup reply that arrives after the deadline and after another way was ch
       attemptId = call.body?.attemptId;
       return slow.promise;
     },
-    "/setup-operations/op-late/cancel": () => ok({ state: "cancelled" }),
+    "/setups/abandon": () => ok({ abandoned: true, cancelled: true }),
   });
   await withScreen(
     handler,
@@ -308,16 +308,17 @@ test("a setup reply that arrives after the deadline and after another way was ch
       await pause(120);
       assert.match(text(), /taking longer than it should/i, "the deadline ended the attempt");
       assert.ok(calls.find((call) => call.url === "/setups")!.signal?.aborted, "the request was told to stop waiting");
-      assert.deepEqual(cancelsOf(calls), [], "the way is still on screen, so the host's one setup is left to resume");
+      assert.deepEqual(abandonsOf(calls), [], "the way is still on screen, so the host's one setup is left to resume");
       await pickRadio(/Temporary address/);
       const statesBefore = calls.filter((call) => call.url === "/state").length;
       await act(async () => slow.resolve(setupStarted("op-late", true, attemptId)));
       await settle();
       assert.deepEqual(
-        cancelsOf(calls).map((call) => [call.url, call.body]),
-        [["/setup-operations/op-late/cancel", { providerId: "cloudflare-named" }]],
-        "the setup the old attempt created is cancelled by the id the host returned"
+        abandonsOf(calls).map((call) => call.body),
+        [{ providerId: "cloudflare-named", attemptId }],
+        "the host is told to abandon the attempt, which cancels the setup it created"
       );
+      assert.deepEqual(cancelsOf(calls), [], "the page does not cancel by operation id itself");
       assert.equal(calls.filter((call) => call.url === "/state").length, statesBefore, "the late reply read and applied no state");
       assert.ok(container.querySelector("[aria-label='Choose a way'] input:checked"));
     },
@@ -413,6 +414,38 @@ test("an abandon the host does not acknowledge stays pending and is shown with a
   );
 });
 
+test("a setup the host confirmed whose cancel is not acknowledged stays pending and is shown with a retry", async () => {
+  let answered = false;
+  let attemptId: unknown;
+  const handler = host(() => tailscaleReady, {
+    "/drafts": cloudflareSignIn,
+    "/setups": (call) => {
+      answered = true;
+      attemptId = call.body?.attemptId;
+      return setupStarted("op-confirmed", true, attemptId);
+    },
+    "/state": (call) => {
+      if (!answered || !call.signal) return ok(idleState);
+      return new Promise<Result>((resolve) => call.signal?.addEventListener("abort", () => resolve(fail("reachability_unavailable"))));
+    },
+    "/setups/abandon": () => fail("reachability_unavailable"),
+  });
+  await withScreen(
+    handler,
+    async ({ calls, container, pickRadio, settle, text }) => {
+      await settle();
+      await pickRadio(/Temporary address/);
+      await settle();
+      assert.equal(abandonsOf(calls).length, 4, "the same tries as for a reply that was never read");
+      assert.match(text(), /DataConnect could not confirm the setup was cancelled\./);
+      const view = container.ownerDocument.defaultView as unknown as Window;
+      assert.deepEqual(pendingIn(view), [{ providerId: "cloudflare-named", attemptId }]);
+    },
+    /^\s*Cloudflare/,
+    noWait
+  );
+});
+
 test("a tab that reloads with an abandon still pending sends it again, and says so while the host cannot be reached", async () => {
   let reachable = false;
   const handler = host(() => tailscaleReady, { "/setups/abandon": () => (reachable ? ok({ abandoned: true, cancelled: true }) : fail("reachability_unavailable")) });
@@ -482,7 +515,7 @@ test("while the way stays on screen after the deadline, no abandon is sent: Try 
   );
 });
 
-test("a setup the host confirmed is cancelled when the way is left while the page reads the host's state afterwards", async () => {
+test("a setup the host confirmed is abandoned when the way is left while the page reads the host's state afterwards", async () => {
   let answered = false;
   const handler = host(() => tailscaleReady, {
     "/drafts": cloudflareSignIn,
@@ -495,20 +528,16 @@ test("a setup the host confirmed is cancelled when the way is left while the pag
       if (!answered || !call.signal) return ok(idleState);
       return new Promise<Result>((resolve) => call.signal?.addEventListener("abort", () => resolve(fail("reachability_unavailable"))));
     },
-    "/setup-operations/op-confirmed/cancel": () => ok({ state: "cancelled" }),
+    "/setups/abandon": () => ok({ abandoned: true, cancelled: true }),
   });
   await withScreen(
     handler,
     async ({ calls, pickRadio, settle }) => {
       await settle();
-      assert.deepEqual(cancelsOf(calls), [], "still on the way: the setup stays for Try again");
+      assert.deepEqual(abandonsOf(calls), [], "still on the way: the setup stays for Try again");
       await pickRadio(/Temporary address/);
       await settle();
-      assert.deepEqual(
-        cancelsOf(calls).map((call) => call.url),
-        ["/setup-operations/op-confirmed/cancel"],
-        "a confirmed setup is not lost when the attempt ends during the follow-up read"
-      );
+      assert.equal(abandonsOf(calls).length, 1, "a confirmed setup is not lost when the attempt ends during the follow-up read");
     },
     /^\s*Cloudflare/
   );

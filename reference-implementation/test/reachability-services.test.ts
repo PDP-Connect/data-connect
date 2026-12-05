@@ -326,6 +326,45 @@ test("a setup request that waits too long for the provider's label is refused an
   }
 });
 
+test("a reservation that waits in the journal queue past its deadline commits nothing", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "svc-journal-"));
+  try {
+    const setups = new ReachabilitySetups(dir);
+    const queue = setups as unknown as { enqueue: <T>(work: () => Promise<T>) => Promise<T> };
+    let release!: () => void;
+    const blocker = queue.enqueue(() => new Promise<void>((resolve) => (release = resolve)));
+    const late = setups.reserveSetup({ ...reserveInput, attemptId: "attempt-a", notAfter: Date.now() + 30 });
+    const outcome = late.then(() => "reserved", (error: { code?: string }) => error.code);
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    release();
+    await blocker;
+    assert.equal(await outcome, "operation_in_progress");
+    assert.deepEqual(await setups.list(), []);
+    // Not late: reserves as before.
+    assert.equal((await setups.reserveSetup({ ...reserveInput, attemptId: "attempt-b", notAfter: Date.now() + 60_000 })).created, true);
+  } finally {
+    await rm(dir, { recursive: true });
+  }
+});
+
+test("a reservation whose journal reads take it past the deadline commits nothing", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "svc-journal-"));
+  try {
+    const setups = new ReachabilitySetups(dir);
+    const slow = setups as unknown as { load: () => Promise<unknown[]> };
+    const load = slow.load.bind(setups);
+    slow.load = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      return load();
+    };
+    await assert.rejects(setups.reserveSetup({ ...reserveInput, attemptId: "attempt-a", notAfter: Date.now() + 30 }), { code: "operation_in_progress" });
+    slow.load = load;
+    assert.deepEqual(await setups.list(), []);
+  } finally {
+    await rm(dir, { recursive: true });
+  }
+});
+
 test("a caller that gave up on the provider lane does not let those behind it jump the line", async () => {
   const dir = await mkdtemp(join(tmpdir(), "svc-journal-"));
   try {
