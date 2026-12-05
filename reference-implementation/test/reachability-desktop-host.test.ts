@@ -86,6 +86,8 @@ test("desktop host accepts the owned console port only with the current parent l
     asPort: 0, rsPort: 0, dbPath: ":memory:", bindHost: "127.0.0.1", quiet: true,
     ownerAuthPassword: "",
     preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
+    // This test covers startup routing, not library recovery; bound its detached scan to 1ms.
+    reachabilityRecoveryRetry: { baseDelayMs: 1, maxDelayMs: 1, random: () => 0, timeoutMs: 1 },
   });
   try {
     const post = async (path: string, body: Record<string, string>) => (

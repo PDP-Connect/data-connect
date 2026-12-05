@@ -24,6 +24,7 @@ import {
   stageGrantRequestAction,
 } from "./actions.ts";
 import { buttonClass } from "../../components/button.tsx";
+import { safeHref } from "../safe-href.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -245,8 +246,13 @@ function StagedRequestAuthorizationLink({ url }: { url: unknown }) {
   if (typeof url !== "string") {
     return <>—</>;
   }
+  // The address comes from the request. Only http and https become a link; anything else is shown as text.
+  const href = safeHref(url);
+  if (!href) {
+    return <span className="break-all">{url}</span>;
+  }
   return (
-    <a className="underline-offset-2 hover:underline" href={url}>
+    <a className="underline-offset-2 hover:underline" href={href}>
       {url}
     </a>
   );

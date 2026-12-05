@@ -43,6 +43,7 @@ async function waitForDatabaseConnectionsToClose(
   if (Number(result.rows[0]?.connection_count ?? 0) === 0 || Date.now() >= deadlineMs) {
     return;
   }
+  // Exception: PostgreSQL exposes backend exit through pg_stat_activity, so teardown polls this external state.
   await new Promise((resolve) => setTimeout(resolve, 10));
   await waitForDatabaseConnectionsToClose(admin, databaseName, deadlineMs);
 }
@@ -123,6 +124,7 @@ export async function withTemporaryPostgresDatabase(
 ): Promise<unknown> {
   const testTiming = currentTestTimingContext();
   const timingStartedAt = testTiming ? Date.now() : undefined;
+  const provisionStartedAt = testTiming ? Date.now() : undefined;
   const coldReason = testTiming && (databaseOptions
     ? "database-options"
     : !templateName
@@ -182,6 +184,16 @@ export async function withTemporaryPostgresDatabase(
       // wrong -- provisionTestDatabase is idempotent -- but the whole point of
       // templating is skipping exactly this kind of extra round-trip).
       await provisionTestDatabase(createdUrl);
+    }
+    if (testTiming) {
+      writeTestTimingLine(`PDPP_TEST_DB_PROVISION ${JSON.stringify({
+        database: databaseName,
+        file: testTiming.file,
+        ms: Date.now() - (provisionStartedAt as number),
+        path: templateName ? "template-clone" : "cold-bootstrap",
+        runId: testTiming.runId,
+        ...(coldReason ? { reason: coldReason } : {}),
+      })}\n`);
     }
     result = await callback(createdUrl);
   } catch (error) {

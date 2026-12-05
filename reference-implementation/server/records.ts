@@ -376,7 +376,7 @@ interface RecordIdentity {
   connectionId?: string;
   displayName?: string;
 }
-interface ResponseRecord {
+export interface ResponseRecord {
   connection_id?: string;
   connector_instance_id?: string;
   data?: RecordData;

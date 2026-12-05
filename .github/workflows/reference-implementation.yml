@@ -119,6 +119,8 @@ jobs:
               public/desktop-ui-tokens.generated.css|\
               scripts/test-sandbox/*|\
               scripts/test-scratch/*|\
+              scripts/ci-test-resource-sampler.mjs|\
+              scripts/ci-test-resource-sampler.test.mjs|\
               reference-implementation/*|reference-implementation/**)
                 reference_impacting=true
                 break
@@ -156,20 +158,19 @@ jobs:
           package-manager-cache: false
 
       - name: Install reference dependencies
+        id: reference-dependencies
         uses: ./.github/actions/reference-dependencies
         with:
           save: ${{ github.event_name == 'push' }}
 
       - name: Build workspace packages
-        # The root tsconfig.json's project references only cover the app
-        # (tsconfig.app.json/tsconfig.node.json) -- `npx tsc -b` never
-        # touches packages/connector-protocol, packages/collector-runtime,
-        # or the vendored reference-implementation/vendor/cli+mcp-server,
-        # all of which reference-implementation depends on as `dist/`-built
-        # workspace packages (not source-resolved). Build each directly.
+        if: steps.reference-dependencies.outputs.cache-hit == 'true'
+        # npm ci runs workspace prepare scripts on a cache miss. The installed
+        # tree cache does not store those outputs, so rebuild only after a hit.
         run: |
           npm --prefix packages/connector-protocol run build
           npm --prefix packages/collector-runtime run build
+          npm --prefix reference-implementation/vendor/read-core run build
           npm --prefix reference-implementation/vendor/mcp-server run build
 
       - name: Typecheck reference implementation
@@ -191,6 +192,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # MCP provenance tests create a worktree at a pinned historical commit.
           fetch-depth: 0
           persist-credentials: false
 
@@ -201,6 +203,7 @@ jobs:
           package-manager-cache: false
 
       - name: Install reference dependencies
+        id: reference-dependencies
         uses: ./.github/actions/reference-dependencies
 
       # The browser tests launch Patchright's bundled Chromium, as the app does.
@@ -211,26 +214,39 @@ jobs:
         run: npx --no-install patchright install chromium
 
       - name: Build workspace packages
-        # The root tsconfig.json's project references only cover the app
-        # (tsconfig.app.json/tsconfig.node.json) -- `npx tsc -b` never
-        # touches packages/connector-protocol, packages/collector-runtime,
-        # or the vendored reference-implementation/vendor/cli+mcp-server,
-        # all of which reference-implementation depends on as `dist/`-built
-        # workspace packages (not source-resolved). Build each directly.
+        if: steps.reference-dependencies.outputs.cache-hit == 'true'
+        # npm ci runs workspace prepare scripts on a cache miss. The installed
+        # tree cache does not store those outputs, so rebuild only after a hit.
         run: |
           npm --prefix packages/connector-protocol run build
           npm --prefix packages/collector-runtime run build
+          npm --prefix reference-implementation/vendor/read-core run build
           npm --prefix reference-implementation/vendor/mcp-server run build
 
       - name: Remove stale console build output
         run: rm -rf apps/console/.next
 
+      - name: Restore Console build cache
+        id: console-cache
+        if: matrix.shard == 0 || matrix.shard == 3
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          # Only Next's incremental compiler cache is portable. The .next
+          # build output is always recreated by the dependent shard.
+          path: apps/console/.next/cache
+          key: next-build-cache-v1-${{ runner.os }}-node24.22.1-workers1-ask-e2e-empty-${{ hashFiles('package-lock.json') }}-${{ hashFiles('apps/console/**/*', '!apps/console/node_modules/**', '!apps/console/.next/**', 'packages/**/*', '!packages/**/node_modules/**', '!packages/**/dist/**', 'reference-implementation/**/*', '!reference-implementation/**/node_modules/**', '!reference-implementation/**/dist/**', '!reference-implementation/**/coverage/**', 'src/lib/open-resource.ts', 'public/**/*', 'docs/agent-skills/**/*.md', 'scripts/dev-origins.ts', 'package.json', '.npmrc', 'tsconfig*.json') }}
+          restore-keys: |
+            next-build-cache-v1-${{ runner.os }}-node24.22.1-workers1-ask-e2e-empty-${{ hashFiles('package-lock.json') }}-
+
       # Only shards 0 and 3 contain tests that start the console's standalone
       # server. Their assignment is checked against test timings and setup cost.
       - name: Build console for dependent tests
+        id: build-console
         if: matrix.shard == 0 || matrix.shard == 3
         env:
           NEXT_TELEMETRY_DISABLED: "1"
+          PDPP_WEB_BUILD_WORKERS: "1"
+          NEXT_PUBLIC_ASK_E2E: ""
         run: npm --prefix apps/console run build
 
       - name: Report runner CPU admission
@@ -244,10 +260,11 @@ jobs:
           PDPP_TEST_SHARD_INDEX: ${{ matrix.shard }}
           PDPP_TEST_SHARD_COUNT: "5"
           PDPP_TEST_SHARD_RECEIPT: ${{ runner.temp }}/reference-test-shard-${{ matrix.shard }}.json
+          PDPP_TEST_TIMING: "1"
           # The hosted runner is a disposable VM, which is the isolation
           # boundary here; test-sandbox runs the command directly.
           TEST_SANDBOX_DISABLE: "1"
-        run: npm --prefix reference-implementation run test
+        run: node scripts/ci-test-resource-sampler.mjs -- npm --prefix reference-implementation run test
 
       - name: Upload shard accounting receipt
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -256,6 +273,29 @@ jobs:
           path: ${{ runner.temp }}/reference-test-shard-${{ matrix.shard }}.json
           if-no-files-found: error
           retention-days: 1
+
+      # These fixtures require Node flags that the ordinary shard runs omit.
+      # Run once beside the shards. The 1.9 GiB upload exceeds their idle limit.
+      - name: Test staged uploads and run recovery
+        if: matrix.shard == 0
+        working-directory: reference-implementation
+        timeout-minutes: 10
+        env:
+          PDPP_TEST_PROFILE: memory-default
+          PDPP_SKIP_AUTO_SCHEDULE_ENROLLMENT: "1"
+        run: |
+          npm run test:run-generation-fencing-terminal-write-failure
+          npm run test:manual-upload-no-whole-file-read
+
+      - name: Check the existing MCP client contract
+        if: matrix.shard == 0
+        working-directory: reference-implementation
+        env:
+          PDPP_TEST_PROFILE: memory-default
+          PDPP_SKIP_AUTO_SCHEDULE_ENROLLMENT: "1"
+          AS_PORT: "0"
+          RS_PORT: "0"
+        run: node --import tsx ../scripts/test-scratch/run-command.ts -- npm run test:mcp-existing-client-gate
 
   test-reference-implementation:
     name: test reference implementation
@@ -287,6 +327,11 @@ jobs:
       - name: Verify complete file and skip coverage
         if: needs.test-reference-shard.result == 'success'
         run: node --experimental-strip-types reference-implementation/scripts/verify-test-shards.ts shard-receipts 5
+
+      # The shards run under this sampler, and the usage report reads its output.
+      - name: Test the CI resource sampler and usage report
+        if: needs.test-reference-shard.result == 'success'
+        run: timeout 120 node --test scripts/ci-test-resource-sampler.test.mjs scripts/ci-usage-report.test.mjs
 
       - name: Require every selected shard to pass
         env:
