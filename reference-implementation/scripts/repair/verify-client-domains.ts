@@ -12,9 +12,10 @@
  *
  * Safety model
  *   - Dry run by default: the fetches run (they are the evidence) and nothing is written. `--apply` writes.
- *     A dry run opens SQLite read-only on a file that must already exist (no schema work, no migration, no new file)
- *     and runs Postgres with default_transaction_read_only on (so it cannot write or run DDL). A database that does
- *     not have the evidence table yet is read as "no evidence"; `--apply` refuses it.
+ *     SQLite is always an existing file, opened without schema work or migration (read-only for a dry run, read-write
+ *     for `--apply`); a dry run runs Postgres with default_transaction_read_only on, so it cannot write or run DDL.
+ *     A database that does not have the evidence table yet is read as "no evidence"; `--apply` refuses it, and has
+ *     not changed the database when it does. Give one database: `--sqlite` with PDPP_DATABASE_URL set is refused.
  *   - Bounded: `--limit` clients per run (default 25), one at a time in client ID order, `--timeout-ms` per fetch
  *     (default 5000), `--pause-ms` between fetches (default 500). Never runs by itself; nothing at server start calls it.
  *   - Resumable: clients that fail stay pending, so a rerun would pick the same first page. The summary prints
@@ -44,8 +45,6 @@ import {
   sqliteClientDomainVerificationStore,
   verifyClientDomains,
 } from "../../server/client-domain-verification.ts";
-import { closeDb, initDb } from "../../server/db.ts";
-import { getDb } from "../../server/db.ts";
 import { systemScope } from "../../server/person-scope.ts";
 
 const { Pool } = pg;
@@ -102,12 +101,17 @@ export interface OpenedStore {
 }
 
 /**
- * Open the database for this run. A dry run never writes: SQLite opens read-only and must already exist (initDb would
- * create or migrate it); Postgres is held read-only. `--apply` on SQLite also needs an existing file, so a mistyped
- * path cannot create an empty database, then goes through initDb as before.
+ * Open the database for this run, and only the one it was told to: `--sqlite` together with PDPP_DATABASE_URL is refused
+ * before either is opened, so an inherited environment variable cannot redirect a run to another database.
+ * SQLite must be an existing file; this command never creates one. A dry run opens it read-only, `--apply` opens it
+ * read-write, and neither builds or migrates a schema (the evidence table is checked before the first write, see
+ * verifyClientDomains). Postgres is held read-only in a dry run.
  */
 export function openStore(args: VerifyClientDomainsArgs, env: NodeJS.ProcessEnv = process.env): OpenedStore {
   const databaseUrl = env.PDPP_DATABASE_URL ?? null;
+  if (databaseUrl && args.sqlitePath) {
+    throw new Error("Both PDPP_DATABASE_URL and --sqlite are set. Pass one: unset PDPP_DATABASE_URL to use the SQLite file, or drop --sqlite.");
+  }
   if (databaseUrl) {
     const pool = new Pool(postgresPoolConfig(databaseUrl, args.apply));
     return {
@@ -121,12 +125,8 @@ export function openStore(args: VerifyClientDomainsArgs, env: NodeJS.ProcessEnv 
   if (!existsSync(args.sqlitePath)) {
     throw new Error(`No SQLite database at ${args.sqlitePath}; this command never creates one.`);
   }
-  if (!args.apply) {
-    const source = openSqliteSource(args.sqlitePath);
-    return { close: () => Promise.resolve(source.close()), store: sqliteClientDomainVerificationStore(source.handle as never) };
-  }
-  initDb(args.sqlitePath);
-  return { close: () => Promise.resolve(closeDb()), store: sqliteClientDomainVerificationStore(getDb() as never) };
+  const source = openSqliteSource(args.sqlitePath, { writable: args.apply });
+  return { close: () => Promise.resolve(source.close()), store: sqliteClientDomainVerificationStore(source.handle as never) };
 }
 
 async function main(): Promise<void> {

@@ -338,3 +338,83 @@ test("the command never creates a SQLite file, and holds a Postgres dry run read
   assert.match(postgresPoolConfig("postgres://x", false).options ?? "", /default_transaction_read_only=on/);
   assert.equal(postgresPoolConfig("postgres://x", true).options, undefined);
 });
+
+async function runAgainst(opened: ReturnType<typeof openStore>, apply: boolean) {
+  const fixture = fixtureFetch();
+  try {
+    return await verifyClientDomains({
+      scope: systemScope("test"),
+      apply,
+      issuer: ISSUER,
+      limit: 25,
+      log: () => undefined,
+      now: () => new Date(NOW),
+      pauseMs: 0,
+      store: opened.store,
+      timeoutMs: 1000,
+      fetchDependencies: fixture.deps,
+    });
+  } finally {
+    await opened.close();
+  }
+}
+
+test("a SQLite file and PDPP_DATABASE_URL together are refused before either database is opened", () => {
+  const dir = mkdtempSync(join(tmpdir(), "verify-client-domains-"));
+  try {
+    const path = join(dir, "target.sqlite");
+    initDb(path);
+    seedAll();
+    closeDb();
+    const before = fileHash(path);
+    for (const apply of [false, true]) {
+      assert.throws(() => openStore(fileArgs(path, apply), { PDPP_DATABASE_URL: "postgres://unreachable.invalid/db" }), /Both PDPP_DATABASE_URL and --sqlite/);
+    }
+    assert.equal(fileHash(path), before);
+    assert.deepEqual(readdirSync(dir).filter((name) => !/-(wal|shm)$/.test(name)), ["target.sqlite"]);
+  } finally {
+    closeDb();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("--apply on an older SQLite file without the evidence table refuses and leaves the file byte-for-byte unchanged", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "verify-client-domains-"));
+  try {
+    const path = join(dir, "older.sqlite");
+    initDb(path);
+    seedAll();
+    getDb().exec("DROP TABLE client_domain_verifications");
+    closeDb();
+    const before = fileHash(path);
+    await assert.rejects(runAgainst(openStore(fileArgs(path, true), {}), true), /client_domain_verifications does not exist/);
+    assert.equal(fileHash(path), before, "no migration ran and the table was not created");
+    initDb(path);
+    const recreated = getDb().prepare("SELECT 1 FROM sqlite_master WHERE name = 'client_domain_verifications'").all().length;
+    closeDb();
+    assert.equal(recreated, 1, "sanity: initDb would have created it, which is what the refusal must not do");
+  } finally {
+    closeDb();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("--apply on a current SQLite file writes only the verification rows and does not touch the schema", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "verify-client-domains-"));
+  try {
+    const path = join(dir, "current.sqlite");
+    initDb(path);
+    seedAll();
+    const schema = () => JSON.stringify(getDb().prepare("SELECT type, name, sql FROM sqlite_master ORDER BY type, name").all());
+    const before = schema();
+    closeDb();
+    const summary = await runAgainst(openStore(fileArgs(path, true), {}), true);
+    assert.equal(summary.verified, 2);
+    initDb(path);
+    assert.equal(schema(), before);
+    assert.deepEqual(recordedRows().map((row) => row.client_id), [ids.second, ids.valid]);
+  } finally {
+    closeDb();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

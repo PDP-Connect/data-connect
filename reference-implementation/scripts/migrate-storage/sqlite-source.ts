@@ -15,10 +15,12 @@ interface DatabaseHandle {
   close: () => void;
   key: (key: Buffer) => number;
   loadExtension: (path: string) => void;
+  pragma: (source: string) => unknown;
   prepare: (sql: string) => {
     all: () => unknown[];
     get: () => unknown;
     iterate: () => IterableIterator<Record<string, RawValue>>;
+    run: (...values: unknown[]) => { changes: number | bigint };
   };
 }
 type DatabaseConstructor = new (path: string, options: { fileMustExist: boolean; readonly: boolean }) => DatabaseHandle;
@@ -35,13 +37,15 @@ function hasPlaintextSqliteHeader(filepath: string): boolean {
 }
 
 /**
- * Opens a read-only handle to a SQLite database.
+ * Opens a handle to an existing SQLite database: read-only unless `writable` is set. Either way it never creates the
+ * file and never builds or migrates a schema, so a caller that writes must check for what it needs first.
  * Accepts "sqlite:///abs/path", "sqlite://./relative", or a plain file path.
- * Attempts to load sqlite-vec extension; if it fails, vecLoaded is set to false.
+ * Attempts to load sqlite-vec extension (read-only opens only); if it fails, vecLoaded is set to false.
  * @param url - SQLite URL or file path
+ * @param options - `writable` opens read-write (a short busy timeout is set so a running server's writes are waited for)
  * @returns
  */
-export function openSqliteSource(url: string): {
+export function openSqliteSource(url: string, options: { writable?: boolean } = {}): {
   handle: DatabaseHandle;
   filepath: string;
   vecLoaded: boolean;
@@ -71,7 +75,7 @@ export function openSqliteSource(url: string): {
     );
   }
 
-  const handle = new Database(filepath, { fileMustExist: true, readonly: true });
+  const handle = new Database(filepath, { fileMustExist: true, readonly: !options.writable });
   if (encrypted && encryptionKey) {
     handle.key(Buffer.from(encryptionKey, "utf8"));
     try {
@@ -86,6 +90,11 @@ export function openSqliteSource(url: string): {
         { cause: error }
       );
     }
+  }
+
+  if (options.writable) {
+    handle.pragma("busy_timeout = 5000");
+    return { close: () => handle.close(), filepath, handle, vecLoaded: false };
   }
 
   let vecLoaded = false;
