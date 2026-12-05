@@ -9,7 +9,7 @@
 // on a type it cannot read, and on a value with no name, so a new declared value cannot slip past.
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import ts from "typescript";
@@ -244,14 +244,20 @@ function pageSources(roots: readonly string[] = SCANNED_ROOTS): string[] {
 
 /**
  * Reads of a property called `state`, `reach` or `transport` that belong to a type outside the contract, so no
- * name is owed. Keyed by file, then the read as written (a property access, or a destructured name).
+ * name is owed. Keyed by the file's path under `src/`, then the read as written (a property access, or a
+ * destructured name). These are the only two; each says why it is not a contract value.
  */
 const UNRELATED_READS = new Map<string, string>([
-  ["record-inspector.tsx|field.state", "the state of a record field's editor"],
-  ["page-kinds.tsx|state", "the page frame's `state` slot: a node the caller built, not a contract value"],
+  ["app/(console)/components/record-inspector.tsx|field.state", "the state of a record field's editor, a UI type of the inspector"],
+  ["app/(console)/components/page-kinds.tsx|state", "the page frame's `state` slot: a node the caller built, not a contract value"],
 ]);
+const readPlace = (path: string): string => path.replace(/^.*\/src\//, "");
 
 const NAMING_CALLS = new Set(["enumLabel", "enumReading", "enumText"]);
+
+/** JSX attributes whose value a person reads: a raw contract value here is as visible as one in a sentence. */
+const VISIBLE_TEXT_PROPS = new Set(["title", "aria-label", "alt", "placeholder", "label"]);
+const showsText = (attribute: ts.JsxAttribute): boolean => VISIBLE_TEXT_PROPS.has(attribute.name.getText());
 
 type Flow = { printed: true } | { alias: ts.Identifier } | null;
 
@@ -263,10 +269,14 @@ type Flow = { printed: true } | { alias: ts.Identifier } | null;
 function flowOf(node: ts.Node): Flow {
   let child: ts.Node = node;
   for (let parent = node.parent; parent; child = parent, parent = parent.parent) {
-    // `<ValueReading value={x.state} />` hands the value to a component that names it; only a JSX child prints it.
-    if (ts.isJsxExpression(parent)) return ts.isJsxAttribute(parent.parent) ? null : { printed: true };
-    // A template in an attribute (a React `key`) is an identity, never shown.
-    if (ts.isTemplateSpan(parent)) return ts.findAncestor(parent, ts.isJsxAttribute) ? null : { printed: true };
+    // `<ValueReading value={x.state} />` hands the value to a component that names it, so a prop is quiet; a JSX
+    // child prints it, and so does a prop a person reads (`title`, `aria-label`, `alt`, `placeholder`, `label`).
+    if (ts.isJsxExpression(parent)) return ts.isJsxAttribute(parent.parent) ? (showsText(parent.parent) ? { printed: true } : null) : { printed: true };
+    // A template in an attribute that is not read (a React `key`) is an identity, never shown.
+    if (ts.isTemplateSpan(parent)) {
+      const attribute = ts.findAncestor(parent, ts.isJsxAttribute);
+      return attribute && !showsText(attribute) ? null : { printed: true };
+    }
     if (ts.isParenthesizedExpression(parent) || ts.isNonNullExpression(parent) || ts.isAsExpression(parent) || ts.isSatisfiesExpression(parent)) continue;
     if (ts.isConditionalExpression(parent)) {
       if (parent.condition === child) return null;
@@ -316,9 +326,9 @@ function rawPrints(files: { path: string; text: string }[]): { printed: string[]
     const source = program.getSourceFile(file.path);
     assert.ok(source, `the program has no source for ${file.path}`);
     const report = (read: ts.Node, text: string) => {
-      const key = `${basename(file.path)}|${text}`;
+      const key = `${readPlace(file.path)}|${text}`;
       if (UNRELATED_READS.has(key)) excused.add(key);
-      else printed.push(`${file.path.replace(/^.*\/src\//, "")}:${source.getLineAndCharacterOfPosition(read.getStart()).line + 1} ${text}`);
+      else printed.push(`${readPlace(file.path)}:${source.getLineAndCharacterOfPosition(read.getStart()).line + 1} ${text}`);
     };
     // Every read of the variable, wherever it is rendered; a variable assigned to another is followed too.
     const followed = new Set<ts.Symbol>();
@@ -378,6 +388,14 @@ const SEEDED_PAGES: { name: string; text: string }[] = [
   { name: "a value assigned later, then rendered", text: "export const A = (v: { state: string }) => { let s = ''; s = v.state; return <p>{s}</p>; };" },
   { name: "a destructured name, then rendered", text: "export const A = (v: { state: string }) => { const { state } = v; return <p>{state}</p>; };" },
   { name: "a renamed destructured name, then rendered", text: "export const A = (v: { reach: string }) => { const { reach: where } = v; return <p>{where}</p>; };" },
+  { name: "a property read in a title", text: "export const A = (v: { state: string }) => <p title={v.state}>x</p>;" },
+  { name: "a property read in an aria-label", text: "export const A = (v: { reach: string }) => <button aria-label={v.reach}>x</button>;" },
+  { name: "a property read in alt text", text: "export const A = (v: { transport: string }) => <img alt={v.transport} src='x' />;" },
+  { name: "a property read in a placeholder", text: "export const A = (v: { state: string }) => <input placeholder={v.state} />;" },
+  { name: "a property read in a label prop", text: "export const A = (v: { state: string }) => <Field label={v.state} />;" },
+  { name: "a property read in a title template", text: "export const A = (v: { state: string }) => <p title={`now ${v.state}`}>x</p>;" },
+  { name: "a local read in an aria-label", text: "export const A = (v: { state: string }) => { const s = v.state; return <button aria-label={s}>x</button>; };" },
+  { name: "a property read in a title through a fallback", text: "export const A = (v: { state?: string }) => <p title={v.state ?? 'none'}>x</p>;" },
   { name: "a destructured parameter, then rendered", text: "export const A = ({ transport }: { transport: string }) => <p>{transport}</p>;" },
 ];
 
@@ -399,6 +417,9 @@ test("the scan leaves alone a watched value that goes through a name, a prop or 
     "export const A = (v: { state: string }) => { const { state } = v; return <p>{enumText(state)}</p>; };",
     "export const A = (v: { state: string }) => <p>{v.state === 'x' ? 'Yes' : 'No'}</p>;",
     "export const A = (v: { state: string }) => <li key={`${v.state}`}>x</li>;",
+    "export const A = (v: { state: string }) => <li data-state={v.state}>x</li>;",
+    "export const A = (v: { state: string }) => <p title={enumLabel(v.state)}>x</p>;",
+    "export const A = (v: { state: string }) => <p title={v.state === 'x' ? 'Yes' : 'No'}>x</p>;",
   ];
   for (const text of quiet) assert.deepEqual(rawPrints([{ path: join(SCANNED_ROOTS[0]!, "quiet-page.tsx"), text }]).printed, [], text);
 });
@@ -438,4 +459,11 @@ test("the sentence about a missing name is written nowhere", () => {
   };
   for (const root of roots) walk(root);
   assert.deepEqual(holders, []);
+});
+
+test("an excused read is excused only at its own path: the same file name elsewhere is scanned", () => {
+  const text = "export const A = (field: { state: string }) => <p>{field.state}</p>;";
+  const root = SCANNED_ROOTS[0]!;
+  assert.equal(rawPrints([{ path: join(root, "elsewhere", "page-kinds.tsx"), text: "export const A = (v: { state: string }) => <p>{v.state}</p>;" }]).printed.length, 1);
+  assert.equal(rawPrints([{ path: join(root, "elsewhere", "record-inspector.tsx"), text }]).printed.length, 1);
 });
