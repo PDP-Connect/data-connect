@@ -20,7 +20,7 @@ import {
   writeFileSync,
 } from "node:fs"
 import { spawnSync } from "node:child_process"
-import { dirname, join, relative, resolve, sep } from "node:path"
+import { basename, dirname, join, relative, resolve, sep } from "node:path"
 import { fileURLToPath } from "node:url"
 import { assertStagedConsoleConnectors } from "./check-staged-console-connectors.mjs"
 import { isMainModule } from "./is-main-module.js"
@@ -345,13 +345,22 @@ function isPackageEntry(entry) {
 }
 
 /**
- * Remove the symlinks that point into the pnpm store, recording each with the
- * package it named. Any other link stays for the stage's own check to reject.
+ * Remove the links that name a package: a link whose parent folder is a
+ * node_modules folder, or a scope folder (@scope) in one, and that points into
+ * the pnpm store. Each is recorded with the package it named. The store is not
+ * entered (it is deleted once flattened) and neither are package folders, so a
+ * package's own links, such as bin/foo -> ../lib/cli.js, stay. Any other link
+ * stays for the stage's own check to reject.
  */
 function removeStoreSymlinks(directory, storeRoot, removed) {
+  const inNodeModules = basename(directory) === "node_modules"
+  const inScope =
+    basename(directory).startsWith("@") &&
+    basename(dirname(directory)) === "node_modules"
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     const entryPath = join(directory, entry.name)
     if (entry.isSymbolicLink()) {
+      if (!inNodeModules && !inScope) continue
       const target = resolve(dirname(entryPath), readlinkSync(entryPath))
       if (target === storeRoot || target.startsWith(storeRoot + sep)) {
         // <store>/<id>/node_modules/<name...>: the package is what follows node_modules.
@@ -372,6 +381,11 @@ function removeStoreSymlinks(directory, storeRoot, removed) {
         rmSync(entryPath, { force: true })
       }
     } else if (entry.isDirectory()) {
+      if (entryPath === storeRoot) continue
+      // Inside node_modules only a scope folder can hold more package links;
+      // inside a scope folder every folder is a package.
+      const packageFolder = inNodeModules ? !entry.name.startsWith("@") : inScope
+      if (packageFolder) continue
       removeStoreSymlinks(entryPath, storeRoot, removed)
     }
   }

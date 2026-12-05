@@ -488,16 +488,21 @@ packages:
 
   native@1.0.0:
     resolution: {integrity: sha512-n}
-    os: ['!win32', "plan9", 'it''s']
+    os: ['!win32']
     cpu: ["x64"]
+
+  quirky@1.0.0:
+    resolution: {integrity: sha512-q}
+    os: ['it''s', "plan9"]
 
 snapshots:
 
   native@1.0.0: {}
 `
-  const limits = lockExpectations(lock).packages.get("native@1.0.0")
-  assert.deepEqual(limits?.os, ["!win32", "plan9", "it's"])
-  assert.deepEqual(limits?.cpu, ["x64"])
+  const { packages } = lockExpectations(lock)
+  assert.deepEqual(packages.get("native@1.0.0")?.os, ["!win32"])
+  assert.deepEqual(packages.get("native@1.0.0")?.cpu, ["x64"])
+  assert.deepEqual(packages.get("quirky@1.0.0")?.os, ["it's", "plan9"])
   // On linux an optional package that excludes only win32 is expected, so its absence is reported;
   // on win32 it is not expected.
   const root = mkdtempSync(join(tmpdir(), "product-lock-quoted-"))

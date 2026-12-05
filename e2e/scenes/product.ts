@@ -72,7 +72,13 @@ interface LockExpectations {
 }
 
 const unquoted = (match: RegExpExecArray) => match[1]?.replaceAll("''", "'") ?? match[2] ?? match[3] ?? ""
-const lockList = (value: string) => value.replace(/^\[|\]$/g, "").split(",").map(item => item.trim()).filter(Boolean)
+/** One list item without one pair of surrounding YAML quotes; doubled single quotes inside single quotes are one. */
+const unquotedItem = (item: string) => {
+  if (item.length >= 2 && item.startsWith("'") && item.endsWith("'")) return item.slice(1, -1).replaceAll("''", "'")
+  if (item.length >= 2 && item.startsWith('"') && item.endsWith('"')) return item.slice(1, -1)
+  return item
+}
+const lockList = (value: string) => value.replace(/^\[|\]$/g, "").split(",").map(item => unquotedItem(item.trim())).filter(Boolean)
 const KEY_2 = /^ {2}(?:'((?:[^']|'')+)'|"([^"]+)"|([^\s'"].*?)):(?: \{\})?$/
 const KEY_6 = /^ {6}(?:'((?:[^']|'')+)'|"([^"]+)"|([^\s'"].*?)):$/
 const KEY_4_8 = /^ {8}version: (?:'((?:[^']|'')+)'|"([^"]+)"|(.+))$/
