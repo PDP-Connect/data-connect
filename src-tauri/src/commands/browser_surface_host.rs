@@ -24,8 +24,6 @@ use uuid::Uuid;
 const BROWSER_SURFACE_PATH: &str = "/browser-surface/leases";
 /// `DELETE /browser-surface/profiles/<connector_id>/<connection_id>` resets one
 /// connection's persistent profile after the owner deletes or revokes it.
-/// `?legacy=remove` also removes the pre-connection per-connector profile; the
-/// RI sends it only when no other connection of the connector exists.
 const BROWSER_PROFILE_PATH: &str = "/browser-surface/profiles/";
 const MAX_HTTP_REQUEST_BYTES: usize = 64 * 1024;
 const BROWSER_START_TIMEOUT: Duration = Duration::from_secs(10);
@@ -50,10 +48,7 @@ struct AcquireRequest {
     /// The RI connection (account) the run collects for. Every connection has
     /// its own profile, so an acquire without one is refused.
     connection_id: String,
-    /// True only when this is the owner's single connection of the connector:
-    /// the old per-connector profile may then be moved to this connection.
-    #[serde(default)]
-    migrate_connector_profile: bool,
+    // Older children may still send migrate_connector_profile. Serde ignores it.
     #[serde(default)]
     headless: bool,
 }
@@ -223,11 +218,7 @@ impl HostState {
             return Err(BrowserLaunchError::profile_in_use());
         }
 
-        let profile_dir = self.profile_dir(
-            &request.connector_id,
-            &request.connection_id,
-            request.migrate_connector_profile,
-        )?;
+        let profile_dir = self.profile_dir(&request.connector_id, &request.connection_id)?;
         self.recover_or_refuse_profile(&profile_dir, &leases)?;
         let _ = fs::remove_file(profile_dir.join("DevToolsActivePort"));
 
@@ -447,16 +438,14 @@ impl HostState {
         Ok(())
     }
 
-    /// Deletes one connection's persistent profile (its logged-in session),
-    /// and the old per-connector profile when `remove_legacy` is set. Refuses
-    /// while that connection has a live lease, and holds the lease lock so an
-    /// acquire cannot race the removal. Never follows a symlink out of the
-    /// profile root. Returns whether a profile existed.
+    /// Deletes one connection's persistent profile (its logged-in session).
+    /// Refuses while that connection has a live lease, and holds the lease lock
+    /// so an acquire cannot race the removal. Never follows a symlink out of
+    /// the profile root. Returns whether the connection's profile existed.
     fn reset_profile(
         &self,
         connector_id: &str,
         connection_id: &str,
-        remove_legacy: bool,
     ) -> Result<bool, ProfileResetError> {
         validate_request_field("connector_id", connector_id).map_err(ProfileResetError::Invalid)?;
         validate_request_field("connection_id", connection_id)
@@ -470,13 +459,10 @@ impl HostState {
         {
             return Err(ProfileResetError::InUse);
         }
-        let mut removed =
-            self.remove_profile_segment(&connection_profile_segment(connector_id, connection_id))?;
-        if remove_legacy {
-            removed |= self.remove_profile_segment(&stable_segment(connector_id))?;
-        }
+        let result =
+            self.remove_profile_segment(&connection_profile_segment(connector_id, connection_id));
         drop(leases);
-        Ok(removed)
+        result
     }
 
     fn remove_profile_segment(&self, segment: &str) -> Result<bool, ProfileResetError> {
@@ -512,41 +498,15 @@ impl HostState {
         Ok(true)
     }
 
-    /// The connection's profile directory. Before profiles were keyed by
-    /// connection, the host kept one profile per connector. When this
-    /// connection has no profile yet and that old profile exists, it is moved
-    /// here only if `migrate_connector_profile` says this is the owner's single
-    /// connection of the connector; otherwise the old profile is left alone and
-    /// this connection starts clean, because it cannot be told whose it is.
-    fn profile_dir(
-        &self,
-        connector_id: &str,
-        connection_id: &str,
-        migrate_connector_profile: bool,
-    ) -> Result<PathBuf, String> {
+    /// The connection's profile directory. Old connector-wide profiles have
+    /// no recorded connection owner and stay where they are.
+    fn profile_dir(&self, connector_id: &str, connection_id: &str) -> Result<PathBuf, String> {
         fs::create_dir_all(&self.profile_root)
             .map_err(|error| format!("Failed to create browser surface root: {error}"))?;
         let canonical_root = fs::canonicalize(&self.profile_root)
             .map_err(|error| format!("Failed to confine browser surface root: {error}"))?;
         let profile_dir =
             canonical_root.join(connection_profile_segment(connector_id, connection_id));
-        let legacy_dir = canonical_root.join(stable_segment(connector_id));
-        let legacy_is_real_dir = fs::symlink_metadata(&legacy_dir)
-            .map(|metadata| metadata.is_dir() && !metadata.file_type().is_symlink())
-            .unwrap_or(false);
-        if !profile_dir.exists() && legacy_is_real_dir {
-            if migrate_connector_profile {
-                fs::rename(&legacy_dir, &profile_dir)
-                    .map_err(|error| format!("Failed to move browser profile: {error}"))?;
-                log::info!(
-                    "Moved the per-connector browser profile of {connector_id:?} to connection {connection_id:?}"
-                );
-            } else {
-                log::warn!(
-                    "Left the per-connector browser profile of {connector_id:?} in place: the owner has more than one connection of it, so connection {connection_id:?} starts with a new profile"
-                );
-            }
-        }
         fs::create_dir_all(&profile_dir)
             .map_err(|error| format!("Failed to create browser profile: {error}"))?;
         let canonical_profile = fs::canonicalize(&profile_dir)
@@ -1121,10 +1081,9 @@ fn dispatch_request(request: HttpRequest, state: Arc<HostState>) -> Vec<u8> {
             empty_response("204 No Content")
         }
         ("DELETE", path) if path.starts_with(BROWSER_PROFILE_PATH) => {
-            let (target, query) = path[BROWSER_PROFILE_PATH.len()..]
-                .split_once('?')
-                .unwrap_or((&path[BROWSER_PROFILE_PATH.len()..], ""));
-            let remove_legacy = query == "legacy=remove";
+            let target = &path[BROWSER_PROFILE_PATH.len()..];
+            // Older children may still send a query. Only the connection path matters.
+            let target = target.split_once('?').map_or(target, |(path, _)| path);
             let Some((connector_id, connection_id)) = target.split_once('/') else {
                 return json_response(
                     "400 Bad Request",
@@ -1137,7 +1096,7 @@ fn dispatch_request(request: HttpRequest, state: Arc<HostState>) -> Vec<u8> {
                     None,
                 );
             };
-            match state.reset_profile(connector_id, connection_id, remove_legacy) {
+            match state.reset_profile(connector_id, connection_id) {
                 Ok(true) => empty_response("204 No Content"),
                 Ok(false) => empty_response("404 Not Found"),
                 Err(ProfileResetError::Invalid(message)) => json_response(
@@ -1524,7 +1483,7 @@ wait "$server_pid"
 
         let profile_dir = host
             .state
-            .profile_dir("github", "cin-github", false)
+            .profile_dir("github", "cin-github")
             .expect("profile dir");
         let args = fs::read_to_string(profile_dir.join("args.txt")).expect("fake args");
         assert!(args.contains("--headless=new"));
@@ -1545,7 +1504,7 @@ wait "$server_pid"
         assert_eq!(response.status, 204);
         let profile_dir = host
             .state
-            .profile_dir("chase", "cin-chase", false)
+            .profile_dir("chase", "cin-chase")
             .expect("profile dir");
         let args = fs::read_to_string(profile_dir.join("args.txt")).expect("fake args");
         assert!(!args.contains("--headless=new"));
@@ -1714,13 +1673,12 @@ wait "$server_pid"
             "#!/bin/sh\nfor arg in \"$@\"; do\ncase \"$arg\" in\n--user-data-dir=*) profile=\"${arg#*=}\" ;;\nesac\ndone\necho $$ > \"$profile/browser.pid\"\nexec sleep 60\n",
         );
         let state = HostState::new(temp.path().join("profiles"), None, Some(browser.clone()));
-        let profile = state.profile_dir("github", "cin-github", false).expect("profile");
+        let profile = state.profile_dir("github", "cin-github").expect("profile");
         fs::write(profile.join("Cookies"), "session").expect("seed cookie");
         let acquire_request = || AcquireRequest {
             run_id: "failed-launch".into(),
             connector_id: "github".into(),
             connection_id: "cin-github".into(),
-            migrate_connector_profile: false,
             headless: true,
         };
         state.fail_termination.store(true, Ordering::Release);
@@ -1728,7 +1686,7 @@ wait "$server_pid"
         let pid: u32 = fs::read_to_string(profile.join("browser.pid"))
             .expect("launched process pid").trim().parse().expect("pid");
         let alive = unsafe { libc::kill(pid as libc::pid_t, 0) == 0 };
-        let reset = state.reset_profile("github", "cin-github", false);
+        let reset = state.reset_profile("github", "cin-github");
         let cookie = fs::read_to_string(profile.join("Cookies"));
         // No second process may launch, even for the same idempotency key.
         let refused = if matches!(reset, Err(ProfileResetError::InUse)) {
@@ -1745,7 +1703,7 @@ wait "$server_pid"
             _ => { let _ = state.acquire(acquire_request()); }
         }
         let gone = unsafe { libc::kill(pid as libc::pid_t, 0) != 0 };
-        let reset_after = state.reset_profile("github", "cin-github", false);
+        let reset_after = state.reset_profile("github", "cin-github");
         // Clean up on the unfixed implementation before reporting failures.
         if !gone {
             unsafe {
@@ -1776,7 +1734,7 @@ wait "$server_pid"
             let (surface_id, _, pid) = acquire(&host, "github");
             let run_id = host.state.leases.lock().expect("leases")
                 .get(&surface_id).expect("lease").run_id.clone();
-            let profile = host.state.profile_dir("github", "cin-github", false)
+            let profile = host.state.profile_dir("github", "cin-github")
                 .expect("profile");
             fs::write(profile.join("Cookies"), "session").expect("seed cookie");
 
@@ -1786,7 +1744,7 @@ wait "$server_pid"
                 "run" => host.state.release_run(&run_id),
                 _ => host.state.release_all_leases(),
             }
-            let reset = host.state.reset_profile("github", "cin-github", false);
+            let reset = host.state.reset_profile("github", "cin-github");
             let cookie = fs::read_to_string(profile.join("Cookies"));
             let retained = host.state.leases.lock().expect("leases")
                 .contains_key(&surface_id);
@@ -1812,7 +1770,7 @@ wait "$server_pid"
             assert_eq!(cookie.expect("profile cookie kept"), "session");
             assert!(retained, "{release_kind}: cleanup ownership is retained");
             assert!(released, "{release_kind}: successful retry releases ownership");
-            assert!(host.state.reset_profile("github", "cin-github", false)
+            assert!(host.state.reset_profile("github", "cin-github")
                 .expect("reset after verified termination"));
             assert!(!profile.exists());
         }
@@ -1825,12 +1783,12 @@ wait "$server_pid"
         let (surface_id, _, _) = acquire(&host, "amazon");
         let profile_dir = host
             .state
-            .profile_dir("amazon", "cin-amazon", false)
+            .profile_dir("amazon", "cin-amazon")
             .expect("profile dir");
         fs::write(profile_dir.join("Cookies"), "session").expect("seed cookie");
         let other_profile = host
             .state
-            .profile_dir("reddit", "cin-reddit", false)
+            .profile_dir("reddit", "cin-reddit")
             .expect("other profile dir");
 
         let refused = request(
@@ -2076,7 +2034,7 @@ wait "$server_pid"
     }
 
     #[test]
-    fn a_single_connection_takes_over_the_old_per_connector_profile() {
+    fn older_acquire_request_preserves_unverified_profile_and_reuses_the_connection_profile() {
         let temp = tempfile::tempdir().expect("tempdir");
         let host = start_test_host(&temp);
         let legacy = seed_legacy_profile(&host, "amazon");
@@ -2084,15 +2042,28 @@ wait "$server_pid"
         let (surface, _, _) = acquire_connection(&host, "amazon", "cin_only", true, true);
         release_surface(&host, &surface);
 
-        assert!(!legacy.exists(), "the old profile was moved, not copied");
-        let moved = host
-            .state
-            .profile_dir("amazon", "cin_only", false)
-            .expect("profile dir");
         assert_eq!(
-            fs::read_to_string(moved.join("Default").join("Cookies")).expect("moved cookie"),
-            "legacy-session",
-            "the owner stays signed in"
+            fs::read_to_string(legacy.join("Default").join("Cookies")).expect("legacy marker"),
+            "legacy-session"
+        );
+        let current = host
+            .state
+            .profile_dir("amazon", "cin_only")
+            .expect("profile dir");
+        let marker = current.join("Default").join("Cookies");
+        assert!(
+            !marker.exists(),
+            "the connection starts with a fresh profile"
+        );
+        fs::create_dir_all(marker.parent().expect("profile marker parent")).expect("marker parent");
+        fs::write(&marker, "connection-session").expect("connection marker");
+
+        let (next, _, _) =
+            acquire_connection_for_run(&host, "run-amazon-next", "amazon", "cin_only", true, false);
+        release_surface(&host, &next);
+        assert_eq!(
+            fs::read_to_string(marker).expect("reused marker"),
+            "connection-session"
         );
     }
 
@@ -2111,29 +2082,42 @@ wait "$server_pid"
         for connection in ["cin_a", "cin_b"] {
             let dir = host
                 .state
-                .profile_dir("amazon", connection, false)
+                .profile_dir("amazon", connection)
                 .expect("profile dir");
             assert!(!dir.join("Default").join("Cookies").exists());
         }
     }
 
     #[test]
-    fn reset_with_legacy_remove_also_deletes_the_old_per_connector_profile() {
+    fn older_reset_request_removes_only_the_connection_profile() {
         let temp = tempfile::tempdir().expect("tempdir");
         let host = start_test_host(&temp);
         let legacy = seed_legacy_profile(&host, "amazon");
-        let kept = seed_legacy_profile(&host, "reddit");
+        let current = host
+            .state
+            .profile_dir("amazon", "cin_only")
+            .expect("profile dir");
 
-        let reset = request(
-            &host,
-            "DELETE",
-            &format!("{BROWSER_PROFILE_PATH}amazon/cin_only?legacy=remove"),
-            Some(host_token(&host)),
-            json!({}),
+        let reset = || {
+            request(
+                &host,
+                "DELETE",
+                &format!("{BROWSER_PROFILE_PATH}amazon/cin_only?legacy=remove"),
+                Some(host_token(&host)),
+                json!({}),
+            )
+        };
+        assert_eq!(reset().status, 204);
+        assert!(!current.exists(), "the connection's own profile is removed");
+        assert_eq!(
+            reset().status,
+            404,
+            "an unverified profile is outside the reset"
         );
-        assert_eq!(reset.status, 204);
-        assert!(!legacy.exists());
-        assert!(kept.exists(), "another connector's profile is untouched");
+        assert_eq!(
+            fs::read_to_string(legacy.join("Default").join("Cookies")).expect("legacy marker"),
+            "legacy-session"
+        );
     }
 
     /// A browser that aborts the way Chromium does when AppArmor blocks its
@@ -2235,7 +2219,7 @@ exit 133
         let host = start_test_host(&temp);
         let profile = host
             .state
-            .profile_dir("github", "cin-github", false)
+            .profile_dir("github", "cin-github")
             .expect("profile dir");
         let mut owner = Command::new("python3")
             .args([
@@ -2286,7 +2270,7 @@ exit 133
         let host = start_test_host(&temp);
         let profile = host
             .state
-            .profile_dir("github", "cin-github", false)
+            .profile_dir("github", "cin-github")
             .expect("profile dir");
         let browser = temp.path().join("orphan-browser.sh");
         let pid_file = profile.join("orphan.pid");
@@ -2381,7 +2365,7 @@ exit 133
         .expect("start isolated test host");
         let profile = host
             .state
-            .profile_dir("reddit", "cin-isolated", false)
+            .profile_dir("reddit", "cin-isolated")
             .expect("isolated profile dir");
         let mut owner = super::super::pdpp_browser::browser_command(&browser, &profile, false)
             .stdin(Stdio::null())

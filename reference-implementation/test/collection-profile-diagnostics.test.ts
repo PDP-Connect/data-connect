@@ -2524,6 +2524,28 @@ rl.on('line', (line) => {
     }
   );
 
+  test("a never-run connector has unresolved connection health", async () => {
+    const server = await startTestServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+    const asUrl = `http://localhost:${server.asPort}`;
+    try {
+      const registration = await fetchJson(`${asUrl}/connectors`, {
+        body: JSON.stringify(withTestSourceDeclaration(MINIMAL_MANIFEST)),
+        headers: { "Content-Type": "application/json" },
+        method: "POST",
+      });
+      assert.ok(
+        [200, 201].includes(registration.status),
+        `connector registration failed: ${JSON.stringify(registration.body)}`
+      );
+      const detail = await fetchJson(`${asUrl}/_ref/connectors/${encodeURIComponent(MINIMAL_MANIFEST.connector_id)}`);
+      assert.equal(detail.status, 200);
+      assert.equal(detail.body.connection_resolution, "unresolved");
+      assert.equal(detail.body.connection_health, null);
+    } finally {
+      await closeServer(server);
+    }
+  });
+
   test("connection_health.collection_rate is null when no rate event has been emitted", async () => {
     const server = await startTestServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
     const { asPort, rsPort } = server;
@@ -2533,7 +2555,14 @@ rl.on('line', (line) => {
     // Run with a plain PROGRESS event that carries no collection_rate.
     const { connectorPath, cleanup } = createTestConnector([
       { count: 1, message: "Fetching page", stream: "items", total: 3, type: "PROGRESS" },
-      { records_emitted: 0, status: "succeeded", type: "DONE" },
+      {
+        data: { id: "item_no_rate", value: "hello" },
+        emitted_at: new Date().toISOString(),
+        key: "item_no_rate",
+        stream: "items",
+        type: "RECORD",
+      },
+      { records_emitted: 1, status: "succeeded", type: "DONE" },
     ]);
 
     try {
@@ -2552,12 +2581,21 @@ rl.on('line', (line) => {
 
       assert.equal(result.status, "succeeded");
 
+      // Admission plus a real record materializes the connection, so the
+      // resolved projection must report null when no rate event was emitted.
       const { body: connectorDetail } = await fetchJson(`${asUrl}/_ref/connectors/${encodeURIComponent(connectorId)}`);
       assert.ok(connectorDetail, "connector detail must be accessible");
-      assert.equal(connectorDetail.connection_resolution, "resolved", "run admission creates a connection");
-      const health = connectorDetail.connection_health;
-      assert.ok(health, "connection_health is present for a resolved connection");
-      assert.equal(health.collection_rate, null, "no rate is reported when the run emitted no rate event");
+      assert.equal(
+        connectorDetail.connection_resolution,
+        "resolved",
+        "run admission and a real record materialize the connection"
+      );
+      assert.ok(connectorDetail.connection_health, "resolved connection health is present");
+      assert.equal(
+        connectorDetail.connection_health.collection_rate,
+        null,
+        "no rate is reported when the run emitted no rate event"
+      );
     } finally {
       cleanup();
       await closeServer(server);

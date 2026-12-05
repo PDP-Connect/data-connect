@@ -78,7 +78,7 @@ function asPerson(
 }
 
 function answer(
-	purpose: "person_data" | "server_page",
+	purpose: "person_data" | "server_page" | "server_page_by_bearer",
 	req: ReadAuthorityRequest,
 ) {
 	return resolveReadAuthority(deps, { purpose, req, source: "request" });
@@ -210,6 +210,33 @@ test("the admin's session answers server pages only, never someone's data; a non
 			asPerson({ tokenInfo: await tokenInfoOf(A().app.accessToken) }),
 		),
 		"server_pages_need_session 403",
+	);
+});
+
+test("an admin's owner bearer opens a server page by bearer; a member's bearer, an app token and a sign-in do not", async () => {
+	assert.deepEqual(
+		await answer("server_page_by_bearer", asPerson({ tokenInfo: await tokenInfoOf(A().ownerToken) })),
+		{
+			authority: {
+				access: "server_pages_only",
+				dataOwner: null,
+				reader: { kind: "admin_owner_bearer", subjectId: A().subject },
+			},
+			ok: true,
+		},
+	);
+	const refusedCode = async (req: ReadAuthorityRequest) => {
+		const result = await answer("server_page_by_bearer", req);
+		assert.equal(result.ok, false);
+		return result.ok ? null : `${result.refusal.code} ${result.refusal.status}`;
+	};
+	assert.equal(await refusedCode(asPerson({ tokenInfo: await tokenInfoOf(B().ownerToken) })), "not_admin 403", "a member's owner bearer");
+	assert.equal(await refusedCode(asPerson({ tokenInfo: await tokenInfoOf(A().app.accessToken) })), "server_pages_need_session 403", "an app approval, even the admin's");
+	assert.equal(await refusedCode(asPerson({ headers: { cookie: A().sessionCookie } })), "server_pages_need_session 403", "a sign-in alone is not a bearer");
+	assert.equal(
+		await refusedCode(asPerson({ headers: { cookie: A().sessionCookie }, tokenInfo: await tokenInfoOf(A().ownerToken) })),
+		"server_pages_need_session 403",
+		"a sign-in and a bearer together are two credentials",
 	);
 });
 

@@ -615,7 +615,7 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
     return { deviceCode, pending };
   }
 
-  async function consentDisplayFacts(pending: PendingGrant) {
+  async function consentDisplayFacts(pending: PendingGrant, owner: string) {
     const clientId = pending.request.client?.client_id;
     const host = clientId && ctx.resolveReturnHost
       ? ctx.resolveReturnHost(clientId).then(
@@ -623,12 +623,12 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
           () => ({ returnHostUnreadable: true }),
         )
       : null;
-    const [sourceNames, returnTo] = await Promise.all([resolveSourceNames(pending), host]);
+    const [sourceNames, returnTo] = await Promise.all([resolveSourceNames(pending, owner), host]);
     return { sourceNames, pending: { ...pending, ...returnTo } };
   }
 
-  function resolveSourceNames(pending: PendingGrant): Promise<ConsentSourceName[] | undefined> {
-    return resolvePendingSourceNames(pending, ctx.resolveSourceName ?? (async () => null));
+  function resolveSourceNames(pending: PendingGrant, owner: string): Promise<ConsentSourceName[] | undefined> {
+    return resolvePendingSourceNames(pending, ctx.resolveSourceName ?? (async () => null), owner);
   }
 
   function buildConsentDecisionDeps(req: RouteRequest): AsConsentDecisionDependencies {
@@ -757,7 +757,7 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
           res.status(404).send(renderPendingConsentNotFoundHtml(ctx.providerName, ctx.consentUi));
           return;
         }
-        const display = await consentDisplayFacts(pending);
+        const display = await consentDisplayFacts(pending, ownDataOwner(req));
         const csrfToken = ctx.ownerAuth.ensureCsrfToken(req, res);
         res.send(
           renderPendingGrantConsentHtml(
@@ -834,7 +834,7 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
                 allStreamsCount: pending.consentDisplay.allStreamsCount,
                 fieldCounts: pending.consentDisplay.fieldCounts,
                 streamLabels: pending.consentDisplay.streamLabels,
-                accounts: (await resolveSourceNames(pending))?.map(source => (
+                accounts: (await resolveSourceNames(pending, ownDataOwner(req)))?.map(source => (
                   typeof source === "object" && source !== null ? { name: source.name, accountLabel: source.accountLabel } : source
                 )),
               }
@@ -848,7 +848,7 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
           });
           return;
         }
-        const display = await consentDisplayFacts(pending);
+        const display = await consentDisplayFacts(pending, ownDataOwner(req));
         const csrfToken = ctx.ownerAuth.ensureCsrfToken(req, res);
         res.send(
           renderPendingGrantConsentHtml(

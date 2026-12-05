@@ -762,6 +762,7 @@ export function WebPushSettings({
       }
       const body = (await response.json()) as {
         attempted?: number;
+        failed?: boolean;
         sent?: number;
         unavailable?: boolean;
       };
@@ -769,6 +770,8 @@ export function WebPushSettings({
         setTestStatus("Web Push is unavailable on the server.");
       } else if ((body.sent ?? 0) > 0) {
         setTestStatus(`Test notification sent to ${body.sent} subscription${body.sent === 1 ? "" : "s"}.`);
+      } else if (body.failed) {
+        setTestStatus("Push provider did not accept the test notification. Re-enable Web Push for this browser.");
       } else if ((body.attempted ?? 0) === 0) {
         setTestStatus("No devices are set up for notifications yet. Turn on notifications first.");
       } else {

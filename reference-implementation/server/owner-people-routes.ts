@@ -20,6 +20,7 @@ import {
 	renderHostedDocument,
 	renderPageIntro,
 } from "./hosted-ui.ts";
+import { renderCsrfHiddenField } from "./owner-csrf.ts";
 import type { OwnerLoginRateLimiter } from "./owner-login-rate-limit.ts";
 import {
 	isBlockedOwnerPassword,
@@ -35,27 +36,29 @@ import {
 } from "./owner-recovery-code.ts";
 import type { OwnerSessionPayload } from "./owner-session.ts";
 import { runFirstInviteCheck } from "./people-upgrade.ts";
-import { listPeopleRetainedBytes } from "./retained-size-read-model.ts";
 import { type ReadAuthority, readAuthorityMiddleware } from "./read-authority.ts";
+import { listPeopleRetainedBytes } from "./retained-size-read-model.ts";
+import { listActiveOidcSubjects, readOidcConfig } from "./stores/people-oidc-store.ts";
 import {
 	cancelPeopleInvite,
 	changePersonAccess,
 	createPeopleInvite,
 	listPeopleInvites,
-	type PeopleStore,
 	PERSON_REMOVAL_RETENTION_SECONDS,
+	type PeopleStore,
 	type PersonAccessAction,
 	type PersonRecord,
 	previewPeopleInvite,
 	redeemPeopleInvite,
-	setPersonAdmin,
 	SIGN_IN_NAME_PATTERN,
+	setPersonAdmin,
 } from "./stores/people-store.ts";
 
 interface Req {
 	readonly body?: Record<string, unknown>;
 	readonly headers: Record<string, string | undefined>;
 	readonly params?: Record<string, string | undefined>;
+	readonly query?: Record<string, unknown>;
 	readAuthority?: ReadAuthority;
 }
 interface Res {
@@ -94,6 +97,7 @@ export interface PeopleRouteDeps<R extends Req, S extends Res> {
 		submitted: string,
 	) => Promise<{ matched: boolean }>;
 	readonly onPersonAccessChanged?: (subjectId: string, action: PersonAccessAction) => void;
+	readonly onPersonAdminAccessLost?: (subjectId: string) => Promise<void>;
 	readonly people: PeopleStore;
 	readonly providerName: string;
 	readonly readSession: (req: R) => Promise<OwnerSessionPayload | null>;
@@ -180,7 +184,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			"Forgot your password?",
 			"Enter your recovery code and choose a new password. Signing in again will be needed on every device.",
 			`<form class="hosted-ui-surface" method="POST" action="/owner/recover">
-  <input type="hidden" name="csrf_token" value="${escapeHtml(csrf)}" />
+  ${renderCsrfHiddenField(csrf)}
   ${problem ? `<div class="hosted-ui-error" role="alert">${escapeHtml(problem)}</div>` : ""}
   ${askName ? '<div class="hosted-ui-field"><label for="r-name">Sign-in name</label><input id="r-name" name="signInName" autocapitalize="none" autocomplete="username" required /></div>' : ""}
   <div class="hosted-ui-field"><label for="r-code">Recovery code</label><input id="r-code" name="recoveryCode" autocomplete="off" required /></div>
@@ -351,16 +355,29 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 	}
 
 	get("/owner/people", requireAdmin, async (req, res) => {
-		const [people, totals, invites] = await Promise.all([
+		const [people, totals, invites, activeProvider] = await Promise.all([
 			deps.people.list(),
 			listPeopleRetainedBytes(),
 			listPeopleInvites(),
+			readOidcConfig("active"),
 		]);
+		const providerSubjects = new Set(
+			activeProvider ? await listActiveOidcSubjects(activeProvider.revision) : [],
+		);
+		const actor = people.find((person) => person.subjectId === adminSubject(req));
+		const now = Math.floor(Date.now() / 1000);
 		const entries = people.filter((person) => person.purgedAt === null).map((person) => ({
 			id: person.personId,
+			current: person.personId === actor?.personId,
+			canRestore: person.removedAt === null
+				? person.pausedAt !== null
+				: person.removedAt + PERSON_REMOVAL_RETENTION_SECONDS > now,
 			name: person.name,
 			signInName: person.signInName,
-			signInMethod: "Password",
+			signInMethod: [
+				deps.credentialSourceFor(person) === "disabled" ? null : "Password",
+				providerSubjects.has(person.subjectId) ? activeProvider?.label ?? null : null,
+			].filter((method): method is string => method !== null).join(" and ") || "Unavailable",
 			isAdmin: person.isAdmin,
 			removedAt: person.removedAt,
 			pausedAt: person.pausedAt,
@@ -368,8 +385,10 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		}));
 		res.setHeader("Cache-Control", "no-store");
 		if (!wantsHtml(req)) {
+			const management = req.query?.view === "management";
 			res.status(200).json({
 				people: entries.map((person) => ({
+					...(management ? { id: person.id, current: person.current, canRestore: person.canRestore } : {}),
 					name: person.name,
 					signInName: person.signInName,
 					signInMethod: person.signInMethod,
@@ -377,33 +396,37 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 					state: person.removedAt !== null ? "being removed" : person.pausedAt !== null ? "paused" : "active",
 					storageBytes: person.storageBytes,
 				})),
-				invites: invites.map((invite) => ({ name: invite.name, signInName: null, signInMethod: null, role: "person", state: "invited", storageBytes: 0 })),
+				invites: invites.map((invite) => ({
+					...(management ? { id: invite.id, expiresAt: invite.expiresAt } : {}),
+					name: invite.name,
+					signInName: null,
+					signInMethod: null,
+					role: "person",
+					state: "invited",
+					storageBytes: 0,
+				})),
 			});
 			return;
 		}
-		const actor = people.find((person) => person.subjectId === adminSubject(req));
-		const csrf = escapeHtml(deps.ensureCsrfToken(req, res));
+		const csrf = deps.ensureCsrfToken(req, res);
 		const numbers = new Intl.NumberFormat("en");
-		const now = Math.floor(Date.now() / 1000);
 		const rows = entries.map((person) => {
 			const role = person.isAdmin ? "person" : "admin";
 			const action = person.isAdmin ? "Remove admin" : "Make admin";
-			const self = person.id === actor?.personId;
+			const self = person.current;
 			const inactive = person.removedAt !== null || person.pausedAt !== null;
 			const roleForm = self || inactive ? "" :
 				`<form method="POST" action="/owner/people/${encodeURIComponent(person.id)}/role">
-					<input type="hidden" name="csrf_token" value="${csrf}" />
+					${renderCsrfHiddenField(csrf)}
 					<button type="submit" name="role" value="${role}" class="hosted-ui-button">${action}</button>
 				</form>`;
 			const accessForm = (action: PersonAccessAction, label: string) =>
 				`<form method="POST" action="/owner/people/${encodeURIComponent(person.id)}/access">
-					<input type="hidden" name="csrf_token" value="${csrf}" />
+					${renderCsrfHiddenField(csrf)}
 					<button type="submit" name="action" value="${action}" class="hosted-ui-button">${label}</button>
 				</form>`;
-			const canRestore = inactive &&
-				(person.removedAt === null || person.removedAt + PERSON_REMOVAL_RETENTION_SECONDS > now);
 			const inactiveActions = self ? "" : [
-				canRestore ? accessForm("restore", person.removedAt === null ? "Let back in" : "Bring back") : "",
+				person.canRestore ? accessForm("restore", person.removedAt === null ? "Let back in" : "Bring back") : "",
 				inactive ? "" :
 					`<details><summary>Pause</summary><p>They lose access now. Nothing is deleted.</p>${accessForm("pause", "Pause access")}</details>`,
 				person.removedAt === null ?
@@ -425,7 +448,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			`<section class="hosted-ui-surface">
 				<h2>${escapeHtml(invite.name)} · Invited</h2>
 				<form method="POST" action="/owner/people/invites/${encodeURIComponent(invite.id)}/cancel">
-					<input type="hidden" name="csrf_token" value="${csrf}" />
+					${renderCsrfHiddenField(csrf)}
 					<button type="submit" class="hosted-ui-button">Cancel invite</button>
 				</form>
 			</section>`,
@@ -441,7 +464,8 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			error(res, 400, "invalid_role", "Choose whether this person can manage the server.");
 			return;
 		}
-		switch (await setPersonAdmin(adminSubject(req), req.params?.personId ?? "", role === "admin")) {
+		const result = await setPersonAdmin(adminSubject(req), req.params?.personId ?? "", role === "admin");
+		switch (result.kind) {
 			case "forbidden":
 				error(res, 403, "not_admin", "Only an admin can change roles.");
 				return;
@@ -452,6 +476,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 				error(res, 409, "last_admin", "At least one admin must be able to manage this server.");
 				return;
 			case "changed":
+				if (role === "person") await deps.onPersonAdminAccessLost?.(result.subjectId);
 				if (wantsHtml(req)) res.status(303).setHeader("Location", "/owner/people").end();
 				else res.status(204).end();
 		}
@@ -478,6 +503,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 				return;
 			case "changed":
 				deps.onPersonAccessChanged?.(result.subjectId, input.action);
+				if (input.action !== "restore") await deps.onPersonAdminAccessLost?.(result.subjectId);
 				if (wantsHtml(req)) {
 					res.status(303).setHeader("Location", input.targetPersonId ? "/owner/people" : "/owner/login").end();
 				} else {

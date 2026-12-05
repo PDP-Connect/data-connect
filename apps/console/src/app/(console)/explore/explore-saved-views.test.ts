@@ -15,12 +15,21 @@ import {
   canSaveCurrentView,
   isAllView,
   parseSavedViews,
+  rememberedSavedViewHref,
   removeSavedView,
   type SavedView,
   sameView,
 } from "./explore-saved-views.ts";
 
 const view = (id: string, name: string, href: string): SavedView => ({ href, id, name });
+
+test("a remembered navigation scope leaves the shareable view identity intact", () => {
+  const href = "/explore?q=deploy&connection=con_1";
+  const remembered = rememberedSavedViewHref(href, "person:scope-a");
+  assert.equal(new URL(remembered, "http://localhost").searchParams.get("saved_view_scope"), "person:scope-a");
+  assert.ok(sameView(href, remembered));
+  assert.equal(rememberedSavedViewHref("/explore", "person:scope-a"), "/explore");
+});
 
 test("canonicalViewIdentity ignores volatile params (peek/cursor/anchor) and param order", () => {
   const a = "/explore?q=deploy&connection=con_1&peek=p1&cursor=c1&anchor=a1";

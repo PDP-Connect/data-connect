@@ -262,7 +262,11 @@ export async function fetchJson<T = GenericJsonBody>(url: string, opts: RequestI
   return { body, status: resp.status };
 }
 
-export async function withHarness(fn: (ctx: HarnessContext) => Promise<void>, ownerSubjectId = "cli_owner", dbPath = ":memory:") {
+export async function withHarness(
+  fn: (ctx: HarnessContext) => Promise<void>,
+  dbPath = ":memory:",
+  ownerSubjectId = "cli_owner"
+) {
   const server = await startServer({
     ownerAuthSubjectId: ownerSubjectId,
     asPort: 0,

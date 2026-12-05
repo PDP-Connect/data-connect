@@ -1,0 +1,314 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { execFile } from "node:child_process"
+import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto"
+import { once } from "node:events"
+import { mkdtemp, readFile, rm } from "node:fs/promises"
+import { createServer } from "node:https"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { promisify } from "node:util"
+import { assertLoopbackOnly } from "./harness-safety.mjs"
+
+const run = promisify(execFile)
+const loopback = "127.0.0.1"
+const clientId = "household-fixture"
+const keyId = "household-fixture-signing"
+const lifetime = 300
+const people = new Map([
+  [
+    "sam",
+    {
+      sub: "household-sam",
+      name: "Sam Rivera",
+      preferred_username: "sam",
+      groups: ["family"],
+    },
+  ],
+  [
+    "maya",
+    {
+      sub: "household-maya",
+      name: "Maya Rivera",
+      preferred_username: "maya",
+      groups: ["family"],
+      email: "maya@household.invalid",
+    },
+  ],
+])
+const challengePattern = /^[A-Za-z0-9_-]{43}$/
+const verifierPattern = /^[A-Za-z0-9._~-]{43,128}$/
+
+function opaqueValue() {
+  return randomBytes(32).toString("base64url")
+}
+
+function nowSeconds() {
+  return Math.floor(Date.now() / 1000)
+}
+
+function encodeJson(value) {
+  return Buffer.from(JSON.stringify(value)).toString("base64url")
+}
+
+function response(res, status, type, body) {
+  res.writeHead(status, { "Cache-Control": "no-store", "Content-Type": type })
+  res.end(body)
+}
+
+function json(res, status, body) {
+  response(res, status, "application/json", JSON.stringify(body))
+}
+
+async function readForm(req) {
+  if (
+    req.headers["content-type"]?.split(";")[0] !==
+    "application/x-www-form-urlencoded"
+  ) {
+    return null
+  }
+  const chunks = []
+  let length = 0
+  for await (const chunk of req) {
+    length += chunk.length
+    if (length > 8192) return null
+    chunks.push(chunk)
+  }
+  return new URLSearchParams(Buffer.concat(chunks).toString("utf8"))
+}
+
+function authorizationRequest(params, callbackUrl) {
+  const state = params.get("state")
+  const nonce = params.get("nonce")
+  const challenge = params.get("code_challenge") ?? ""
+  if (
+    params.get("client_id") !== clientId ||
+    params.get("redirect_uri") !== callbackUrl ||
+    params.get("response_type") !== "code" ||
+    !params.get("scope")?.split(" ").includes("openid") ||
+    params.get("code_challenge_method") !== "S256" ||
+    !challengePattern.test(challenge) ||
+    !state ||
+    !nonce
+  )
+    return null
+  return { challenge, nonce, state, expires: nowSeconds() + lifetime }
+}
+
+function authorizationPage(attempt) {
+  return `<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Choose a household fixture account</title>
+<main>
+<h1>Choose an account</h1>
+<form action="/authorize" method="post">
+<input type="hidden" name="attempt" value="${attempt}">
+<button type="submit" name="person" value="sam">Sam Rivera</button>
+<button type="submit" name="person" value="maya">Maya Rivera</button>
+</form>
+</main>
+</html>`
+}
+
+function fixtureHandler(callbackUrl, signingKey, publicJwk, attempts, codes) {
+  return async (req, res, issuer) => {
+    const url = new URL(req.url ?? "/", issuer)
+    const action = `${req.method} ${url.pathname}`
+
+    switch (action) {
+      case "GET /.well-known/openid-configuration":
+        return json(res, 200, {
+          issuer,
+          authorization_endpoint: `${issuer}/authorize`,
+          token_endpoint: `${issuer}/token`,
+          jwks_uri: `${issuer}/jwks`,
+          response_types_supported: ["code"],
+          response_modes_supported: ["query"],
+          grant_types_supported: ["authorization_code"],
+          subject_types_supported: ["public"],
+          scopes_supported: ["openid", "profile", "email"],
+          id_token_signing_alg_values_supported: ["RS256"],
+          token_endpoint_auth_methods_supported: ["none"],
+          code_challenge_methods_supported: ["S256"],
+        })
+      case "GET /jwks":
+        return json(res, 200, { keys: [publicJwk] })
+      case "GET /authorize": {
+        const request = authorizationRequest(url.searchParams, callbackUrl)
+        if (!request) return json(res, 400, { error: "invalid_request" })
+        const attempt = opaqueValue()
+        attempts.set(attempt, request)
+        return response(
+          res,
+          200,
+          "text/html; charset=utf-8",
+          authorizationPage(attempt)
+        )
+      }
+      case "POST /authorize": {
+        const form = await readForm(req)
+        const attempt = form?.get("attempt")
+        const request = attempts.get(attempt)
+        const person = people.get(form?.get("person"))
+        if (!request || request.expires <= nowSeconds() || !person) {
+          return json(res, 400, { error: "invalid_request" })
+        }
+        attempts.delete(attempt)
+        const code = opaqueValue()
+        codes.set(code, {
+          ...request,
+          person,
+          authenticatedAt: nowSeconds(),
+          expires: nowSeconds() + lifetime,
+        })
+        const redirect = new URL(callbackUrl)
+        redirect.searchParams.set("code", code)
+        redirect.searchParams.set("state", request.state)
+        res.writeHead(303, {
+          "Cache-Control": "no-store",
+          Location: redirect.href,
+        })
+        return res.end()
+      }
+      case "POST /token": {
+        const form = await readForm(req)
+        if (
+          !form ||
+          form.get("grant_type") !== "authorization_code" ||
+          form.get("client_id") !== clientId
+        ) {
+          return json(res, 400, { error: "invalid_request" })
+        }
+        const code = form.get("code")
+        const issued = codes.get(code)
+        const verifier = form.get("code_verifier") ?? ""
+        if (
+          !issued ||
+          issued.expires <= nowSeconds() ||
+          form.get("redirect_uri") !== callbackUrl ||
+          !verifierPattern.test(verifier) ||
+          createHash("sha256").update(verifier).digest("base64url") !==
+            issued.challenge
+        )
+          return json(res, 400, { error: "invalid_grant" })
+        codes.delete(code)
+        const issuedAt = nowSeconds()
+        const header = encodeJson({ alg: "RS256", kid: keyId, typ: "JWT" })
+        const claims = encodeJson({
+          ...issued.person,
+          iss: issuer,
+          aud: clientId,
+          auth_time: issued.authenticatedAt,
+          iat: issuedAt,
+          exp: issuedAt + lifetime,
+          nonce: issued.nonce,
+        })
+        const input = `${header}.${claims}`
+        return json(res, 200, {
+          access_token: opaqueValue(),
+          token_type: "Bearer",
+          expires_in: lifetime,
+          id_token: `${input}.${sign("RSA-SHA256", Buffer.from(input), signingKey).toString("base64url")}`,
+        })
+      }
+      default:
+        return json(res, 404, { error: "not_found" })
+    }
+  }
+}
+
+/** Starts a test issuer for one explicitly registered callback. The caller owns close(). */
+export async function startHouseholdProviderFixture({ callbackUrl }) {
+  assertLoopbackOnly()
+  const callback = new URL(callbackUrl)
+  if (
+    !["http:", "https:"].includes(callback.protocol) ||
+    callback.hostname !== loopback ||
+    callback.href !== callbackUrl ||
+    callback.username ||
+    callback.password ||
+    callback.hash ||
+    callback.search
+  ) {
+    throw new Error(
+      "Register an exact loopback callback URL without credentials, query, or fragment."
+    )
+  }
+
+  const directory = await mkdtemp(join(tmpdir(), "pdpp-household-provider-"))
+  const certificatePath = join(directory, "certificate.pem")
+  const keyPath = join(directory, "tls-key.pem")
+  try {
+    await run(
+      "openssl",
+      [
+        "req",
+        "-x509",
+        "-newkey",
+        "rsa:2048",
+        "-nodes",
+        "-sha256",
+        "-days",
+        "1",
+        "-subj",
+        `/CN=${loopback}`,
+        "-addext",
+        `subjectAltName=IP:${loopback}`,
+        "-keyout",
+        keyPath,
+        "-out",
+        certificatePath,
+      ],
+      { timeout: 10_000 }
+    )
+    const [cert, key] = await Promise.all([
+      readFile(certificatePath),
+      readFile(keyPath),
+    ])
+    await rm(keyPath)
+
+    const { privateKey, publicKey } = generateKeyPairSync("rsa", {
+      modulusLength: 2048,
+    })
+    const jwk = {
+      ...publicKey.export({ format: "jwk" }),
+      alg: "RS256",
+      kid: keyId,
+      use: "sig",
+    }
+    const attempts = new Map()
+    const codes = new Map()
+    const handle = fixtureHandler(callbackUrl, privateKey, jwk, attempts, codes)
+    let issuer
+    const server = createServer({ cert, key }, (req, res) => {
+      handle(req, res, issuer).catch(() => {
+        if (res.headersSent) res.destroy()
+        else json(res, 400, { error: "invalid_request" })
+      })
+    })
+    server.listen(0, loopback)
+    await once(server, "listening")
+    issuer = `https://${loopback}:${server.address().port}`
+
+    let closing
+    function close() {
+      closing ??= new Promise((resolve, reject) => {
+        server.close(error => (error ? reject(error) : resolve()))
+        server.closeAllConnections()
+      }).finally(async () => {
+        attempts.clear()
+        codes.clear()
+        await rm(directory, { force: true, recursive: true })
+      })
+      return closing
+    }
+
+    return { issuer, clientId, certificatePath, close }
+  } catch (error) {
+    await rm(directory, { force: true, recursive: true })
+    throw error
+  }
+}

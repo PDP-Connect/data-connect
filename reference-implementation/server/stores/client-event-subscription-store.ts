@@ -13,14 +13,15 @@
  *     and issues parameterized SQL via `postgresQuery`.
  *
  * `getDefaultClientEventSubscriptionStore()` picks the backend by reading
- * `isPostgresStorageBackend()`. Worker-facing helpers (`claimDueQueue`,
- * `updateQueueAttempt`, `insertAttempt`, `listAttemptsForQueue`,
+ * `isPostgresStorageBackend()`. Worker-facing helpers (`listDueQueue`,
+ * `claimQueueDelivery`, `finishQueueDelivery`, `listAttemptsForQueue`,
  * `listActiveSubscriptions`) are also backend-aware.
  *
  * Spec: openspec/changes/add-client-event-subscriptions/specs/
  *       reference-implementation-architecture/spec.md
  */
 
+import { randomUUID } from "node:crypto";
 import { allowUnboundedReadAcknowledged, exec, getOne, referenceQueries } from "../../lib/db.ts";
 import { isNullish } from "../../lib/nullish.ts";
 import type {
@@ -30,7 +31,9 @@ import type {
   SubscriptionRow,
   SubscriptionStatus,
 } from "../../operations/as-client-event-subscriptions/index.ts";
-import { isPostgresStorageBackend, postgresQuery } from "../postgres-storage.ts";
+import { getDb } from "../db.ts";
+import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
+import { sqlAll } from "./people-store.ts";
 
 export interface QueueRow {
   readonly attempt_count: number;
@@ -43,6 +46,7 @@ export interface QueueRow {
   readonly queue_id: number;
   readonly secret_text: string;
   readonly status: string;
+  readonly subject_id: string;
   readonly subscription_id: string;
   readonly subscription_status: SubscriptionStatus;
   readonly verification_challenge: string | null;
@@ -351,6 +355,7 @@ function pgQueueRow(raw: Record<string, unknown>): QueueRow {
     queue_id: Number(raw.queue_id),
     secret_text: String(raw.secret_text),
     status: String(raw.status),
+    subject_id: String(raw.subject_id),
     subscription_id: String(raw.subscription_id),
     subscription_status: raw.subscription_status as SubscriptionStatus,
     verification_challenge:
@@ -360,7 +365,7 @@ function pgQueueRow(raw: Record<string, unknown>): QueueRow {
   };
 }
 
-export async function claimDueQueue(beforeIso: string): Promise<QueueRow[]> {
+export async function listDueQueue(beforeIso: string): Promise<QueueRow[]> {
   if (isPostgresStorageBackend()) {
     const result = await postgresQuery<QueueRow>(
       `SELECT q.queue_id,
@@ -375,11 +380,13 @@ export async function claimDueQueue(beforeIso: string): Promise<QueueRow[]> {
               s.callback_url,
               s.secret_text,
               s.verification_challenge,
-              s.status AS subscription_status
+              s.status AS subscription_status,
+              s.subject_id
          FROM client_event_queue q
          JOIN client_event_subscriptions s ON s.subscription_id = q.subscription_id
         WHERE q.status = 'pending'
           AND q.next_attempt_at <= $1
+          AND (q.delivery_claim_until IS NULL OR q.delivery_claim_until <= $1)
         ORDER BY q.next_attempt_at, q.queue_id
         LIMIT 100`,
       [beforeIso]
@@ -387,66 +394,131 @@ export async function claimDueQueue(beforeIso: string): Promise<QueueRow[]> {
     return result.rows.map((row) => pgQueueRow(row as unknown as Record<string, unknown>));
   }
   return [
-    ...allowUnboundedReadAcknowledged<QueueRow>(referenceQueries.clientEventSubscriptionsClaimDueQueue, [beforeIso]),
+    ...allowUnboundedReadAcknowledged<QueueRow>(referenceQueries.clientEventSubscriptionsClaimDueQueue, [beforeIso, beforeIso]),
   ];
 }
 
-export async function updateQueueAttempt(
-  queueId: number,
-  attemptCount: number,
-  nextAttemptAt: string,
-  status: "pending" | "delivered" | "final_failure" | "dropped",
-  lastError: string | null
-): Promise<void> {
-  if (isPostgresStorageBackend()) {
-    await postgresQuery(
-      `UPDATE client_event_queue
-          SET attempt_count = $1,
-              next_attempt_at = $2,
-              status = $3,
-              last_error = $4
-        WHERE queue_id = $5 AND status = 'pending'`,
-      [attemptCount, nextAttemptAt, status, lastError, queueId]
-    );
-    return;
-  }
-  exec(referenceQueries.clientEventSubscriptionsUpdateQueueAttempt, [
-    attemptCount,
-    nextAttemptAt,
-    status,
-    lastError,
-    queueId,
-  ]);
+// The HTTP transport's DNS and response budgets total 15 seconds. Leave
+// time for the queue checks and persistence, and let a restarted worker
+// reclaim the row if a process dies before recording the result.
+const DELIVERY_CLAIM_MS = 60_000;
+
+export async function claimQueueDelivery(row: QueueRow, nowMs: number): Promise<string | null> {
+  const claimId = randomUUID();
+  const now = new Date(nowMs).toISOString();
+  const deadline = new Date(nowMs + DELIVERY_CLAIM_MS).toISOString();
+  const [claimed] = await sqlAll<{ queue_id: number }>(
+    `UPDATE client_event_queue SET delivery_claim_id = ?, delivery_claim_until = ?
+       WHERE queue_id = ? AND subscription_id = ? AND status = 'pending'
+         AND attempt_count = ? AND next_attempt_at = ? AND next_attempt_at <= ?
+         AND (delivery_claim_until IS NULL OR delivery_claim_until <= ?)
+       RETURNING queue_id`,
+    [claimId, deadline, row.queue_id, row.subscription_id, row.attempt_count, row.next_attempt_at, now, now]
+  );
+  return claimed ? claimId : null;
 }
 
-export async function insertAttempt(
-  queueId: number,
-  attemptedAt: string,
-  statusCode: number | null,
-  ok: boolean,
-  latencyMs: number | null,
-  error: string | null,
-  responseSnippet: string | null
-): Promise<void> {
+type QueueTransition = {
+  readonly attemptCount: number;
+  readonly nextAttemptAt: string;
+  readonly status: "pending" | "delivered" | "final_failure" | "dropped";
+  readonly lastError: string | null;
+  readonly subscriptionStatus?: "active" | "disabled_failure";
+  readonly attempt?: {
+    readonly statusCode: number | null;
+    readonly ok: boolean;
+    readonly latencyMs: number | null;
+    readonly responseSnippet: string | null;
+  };
+};
+
+export async function finishQueueDelivery(
+  row: QueueRow,
+  claimId: string,
+  now: string,
+  transition: QueueTransition
+): Promise<boolean> {
+  const { attempt, attemptCount, nextAttemptAt, status, lastError, subscriptionStatus } = transition;
+  const params = [attemptCount, nextAttemptAt, status, lastError, row.queue_id, claimId, now];
+  const attemptParams = attempt
+    ? [row.queue_id, now, attempt.statusCode, attempt.ok ? 1 : 0, attempt.latencyMs, lastError, attempt.responseSnippet]
+    : null;
+  const disable = subscriptionStatus === "disabled_failure";
+  const subscriptionParams = subscriptionStatus
+    ? [subscriptionStatus, now, disable ? now : null, disable ? "delivery_failed" : null,
+        row.subscription_id, row.subject_id, row.callback_url, row.subscription_status]
+    : null;
   if (isPostgresStorageBackend()) {
-    await postgresQuery(
-      `INSERT INTO client_event_attempts(
-         queue_id, attempted_at, status_code, ok, latency_ms, error, response_snippet
-       )
-       VALUES($1, $2, $3, $4, $5, $6, $7)`,
-      [queueId, attemptedAt, statusCode, ok ? 1 : 0, latencyMs, error, responseSnippet]
-    );
-    return;
+    return await withPostgresTransaction(async (client) => {
+      if (subscriptionParams) {
+        // Removal locks the person before dropping queue rows and deleting the
+        // subscription. Take that lock first. Serializing same-subscription
+        // transitions before locking queue rows also covers legacy subscriptions
+        // without a People row.
+        await client.query("SELECT 1 FROM people WHERE subject_id = $1 FOR UPDATE", [row.subject_id]);
+        await client.query("SELECT 1 FROM client_event_subscriptions WHERE subscription_id = $1 FOR UPDATE", [row.subscription_id]);
+      }
+      const updated = await client.query(
+        `UPDATE client_event_queue SET attempt_count = $1, next_attempt_at = $2, status = $3, last_error = $4,
+           delivery_claim_id = NULL, delivery_claim_until = NULL
+         WHERE queue_id = $5 AND status = 'pending' AND delivery_claim_id = $6 AND delivery_claim_until > $7`,
+        params
+      );
+      if (updated.rowCount !== 1) return false;
+      if (attemptParams) {
+        await client.query(
+          `INSERT INTO client_event_attempts(
+             queue_id, attempted_at, status_code, ok, latency_ms, error, response_snippet
+           ) VALUES($1, $2, $3, $4, $5, $6, $7)`,
+          attemptParams
+        );
+      }
+      if (subscriptionParams) {
+        const subscription = await client.query(
+          `UPDATE client_event_subscriptions AS s
+             SET status = $1, updated_at = $2, disabled_at = $3, disabled_reason = $4
+           WHERE subscription_id = $5 AND subject_id = $6 AND callback_url = $7 AND status = $8
+             AND NOT EXISTS (
+               SELECT 1 FROM people p WHERE p.subject_id = s.subject_id
+                 AND (p.removed_at IS NOT NULL OR p.paused_at IS NOT NULL)
+             )`,
+          subscriptionParams
+        );
+        if (disable && subscription.rowCount === 1) {
+          await client.query(
+            `UPDATE client_event_queue SET status = 'dropped', delivery_claim_id = NULL, delivery_claim_until = NULL
+             WHERE subscription_id = $1 AND status = 'pending'`,
+            [row.subscription_id]
+          );
+        }
+      }
+      return true;
+    });
   }
-  exec(referenceQueries.clientEventSubscriptionsInsertAttempt, [
-    queueId,
-    attemptedAt,
-    statusCode,
-    ok ? 1 : 0,
-    latencyMs,
-    error,
-    responseSnippet,
-  ]);
+  const db = getDb();
+  return db.transaction(() => {
+    const updated = exec(referenceQueries.clientEventSubscriptionsUpdateQueueAttempt, params);
+    if (updated.changes !== 1) return false;
+    if (attemptParams) exec(referenceQueries.clientEventSubscriptionsInsertAttempt, attemptParams);
+    if (subscriptionParams) {
+      const subscription = db.prepare(
+        `UPDATE client_event_subscriptions AS s
+           SET status = ?, updated_at = ?, disabled_at = ?, disabled_reason = ?
+         WHERE subscription_id = ? AND subject_id = ? AND callback_url = ? AND status = ?
+           AND NOT EXISTS (
+             SELECT 1 FROM people p WHERE p.subject_id = s.subject_id
+               AND (p.removed_at IS NOT NULL OR p.paused_at IS NOT NULL)
+           )`
+      ).run(...subscriptionParams);
+      if (disable && subscription.changes === 1) {
+        db.prepare(
+          `UPDATE client_event_queue SET status = 'dropped', delivery_claim_id = NULL, delivery_claim_until = NULL
+           WHERE subscription_id = ? AND status = 'pending'`
+        ).run(row.subscription_id);
+      }
+    }
+    return true;
+  })();
 }
 
 // ---------------------------------------------------------------------------

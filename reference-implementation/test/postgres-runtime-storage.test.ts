@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 
 import { emitSpineEvent, listSpineCorrelations, listSpineEventsPage, searchSpine } from "../lib/spine.ts";
+import { spineOwnerPredicate } from "../lib/spine-owner.ts";
 import {
   approveGrant,
   approveOwnerDeviceAuthorization,
@@ -2350,10 +2351,10 @@ if (POSTGRES_URL) {
     async function seed(prefix: string, traces: number, events: number, startMs: number, sameTime = false) {
       await postgresQuery(
         `INSERT INTO spine_events (event_id, event_type, occurred_at, recorded_at, scenario_id, trace_id, actor_type, actor_id,
-           object_type, object_id, status, run_id, grant_id, data_json, version, subject_id)
+           object_type, object_id, status, run_id, grant_id, subject_id, data_json, version)
          SELECT $1 || '_' || t || '_' || e, 'run.progress_reported', ${at(sameTime ? "$4::int" : "$4::int + t * 100000 + e")},
            ${at(sameTime ? "$4::int" : "$4::int + t * 100000 + e")}, $5, $1 || '_' || t, 'runtime', 'rt', 'run', 'o', 'in_progress',
-           $1 || '_' || t, $1 || '_' || t, '{}'::jsonb, 'reference.spine.v1', 'owner_local'
+           $1 || '_' || t, $1 || '_' || t, 'owner_local', '{}'::jsonb, 'reference.spine.v1'
          FROM generate_series(1, $2::int) t CROSS JOIN generate_series(1, $3::int) e`,
         [prefix, traces, events, startMs, scenario]
       );
@@ -2362,7 +2363,8 @@ if (POSTGRES_URL) {
     async function oracle(column: "trace_id" | "run_id" | "grant_id") {
       const result = await postgresQuery<{ id: string; first_at: string; last_at: string; event_count: number }>(
         `SELECT ${column} AS id, MIN(occurred_at) AS first_at, MAX(occurred_at) AS last_at, COUNT(*)::int AS event_count
-         FROM spine_events WHERE ${column} IS NOT NULL AND subject_id = 'owner_local' GROUP BY ${column} ORDER BY last_at DESC, id ASC LIMIT 7`
+         FROM spine_events WHERE ${column} IS NOT NULL AND ${spineOwnerPredicate("$1")} GROUP BY ${column} ORDER BY last_at DESC, id ASC LIMIT 7`,
+        ["owner_local"]
       );
       return result.rows;
     }
@@ -2428,17 +2430,18 @@ if (POSTGRES_URL) {
     try {
       await postgresQuery(
         `INSERT INTO spine_events (event_id, event_type, occurred_at, recorded_at, scenario_id, trace_id, actor_type, actor_id,
-           object_type, object_id, status, data_json, version, subject_id)
+           object_type, object_id, status, subject_id, data_json, version)
          SELECT $2 || '_' || id || '_' || e, 'run.progress_reported', '2999-06-01T00:00:00.000Z', '2999-06-01T00:00:00.000Z', $2, id,
-           'runtime', 'rt', 'run', 'o', 'in_progress', '{}'::jsonb, 'reference.spine.v1', 'owner_local'
+           'runtime', 'rt', 'run', 'o', 'in_progress', 'owner_local', '{}'::jsonb, 'reference.spine.v1'
          FROM unnest($1::text[]) id CROSS JOIN generate_series(1, 2) e`,
         [ids, scenario]
       );
       // The order every page after the first uses: newest first, ties by id under the database's collation.
       const oracle = (
         await postgresQuery<{ id: string }>(
-          `SELECT trace_id AS id FROM spine_events WHERE trace_id IS NOT NULL
-           GROUP BY trace_id ORDER BY MAX(occurred_at) DESC, trace_id ASC LIMIT ${ids.length}`
+          `SELECT trace_id AS id FROM spine_events WHERE trace_id IS NOT NULL AND ${spineOwnerPredicate("$1")}
+           GROUP BY trace_id ORDER BY MAX(occurred_at) DESC, trace_id ASC LIMIT ${ids.length}`,
+          ["owner_local"]
         )
       ).rows.map((row) => row.id);
       assert.deepEqual([...oracle].sort(), [...ids].sort(), "the tied ids are the newest ones");
@@ -2560,7 +2563,7 @@ if (POSTGRES_URL) {
         },
         async (databaseUrl) => {
           await initPostgresStorage({ backend: "postgres", databaseUrl });
-            await createPeopleStore().adoptInstallOwner("owner_local");
+          await createPeopleStore().adoptInstallOwner("owner_local");
           await postgresQuery(
             `INSERT INTO spine_events (event_id, event_type, occurred_at, recorded_at, scenario_id, trace_id, actor_type, actor_id,
                object_type, object_id, status, data_json, version, subject_id)

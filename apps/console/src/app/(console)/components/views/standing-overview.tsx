@@ -266,7 +266,7 @@ export function StandingOverview({ data, notice, records = [], recordsSlot, apps
       action={nextStep ? (
         <Link className={buttonClass({ tone: "filled" })} href={nextStep.href}>{nextStep.label}</Link>
       ) : undefined}
-      summary={addSourceFirst ? "Nothing needs you · No data sources yet" : [data.title, data.subtitle].filter(Boolean).join(" · ")}
+      summary={addSourceFirst ? (data.needsVisible ? "No data sources yet" : "Nothing needs you · No data sources yet") : [data.title, data.subtitle].filter(Boolean).join(" · ")}
       title="Today"
     >
       {notice ? <p className="rr-g-second">{notice}</p> : null}

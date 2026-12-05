@@ -22,6 +22,7 @@ import test from "node:test";
 import { closeDb, initDb } from "../server/db.ts";
 import { getDefaultConnectorAttentionStore } from "../server/stores/connector-attention-store.ts";
 import { getDefaultDeviceExporterStore } from "../server/stores/device-exporter-store.ts";
+import { makeDefaultAccountConnectorInstanceId } from "../server/stores/connector-instance-store.ts";
 import {
   createDeviceSilenceStage,
   DEVICE_SILENCE_REASON_CODE,
@@ -46,9 +47,11 @@ const SILENT_AT = isoAgo(DEVICE_SILENT_ESCALATION_MS * 2);
 async function seed(
   rows: ReadonlyArray<{
     connectorId?: string;
+    connectorInstanceId?: string | null;
     deviceId?: string;
     deviceStatus?: string;
     heartbeatAt?: string | null;
+    ownerSubjectId?: string;
     sourceInstanceId: string;
   }>
 ) {
@@ -63,13 +66,14 @@ async function seed(
         createdAt,
         deviceId,
         displayName: deviceId,
-        ownerSubjectId: "owner_local",
+        ownerSubjectId: row.ownerSubjectId ?? "owner_local",
         status: row.deviceStatus ?? "active",
         updatedAt: createdAt,
       });
     }
     await store.upsertSourceInstance({
       connectorId: row.connectorId ?? "claude-code",
+      connectorInstanceId: row.connectorInstanceId,
       createdAt,
       deviceId,
       localBindingId: row.sourceInstanceId,
@@ -86,6 +90,35 @@ async function seed(
     }
   }
 }
+
+test("legacy null instance ids resolve to the device owner's structured connection", async () => {
+  initDb(":memory:");
+  try {
+    await seed([
+      { deviceId: "dev_legacy_a", ownerSubjectId: "owner_a", sourceInstanceId: "dsi_legacy_a" },
+      { deviceId: "dev_legacy_b", ownerSubjectId: "owner_b", sourceInstanceId: "dsi_legacy_b" },
+    ]);
+
+    const result = await createDeviceSilenceStage().run({ nowIso: NOW });
+    assert.deepEqual(
+      result.opened.map(({ ownerSubjectId, connectionId }) => [ownerSubjectId, connectionId]).sort(),
+      [
+        ["owner_a", makeDefaultAccountConnectorInstanceId("owner_a", "claude-code")],
+        ["owner_b", makeDefaultAccountConnectorInstanceId("owner_b", "claude-code")],
+      ].sort()
+    );
+    const attentionStore = getDefaultConnectorAttentionStore();
+    for (const { ownerSubjectId, sourceInstanceId } of [
+      { ownerSubjectId: "owner_a", sourceInstanceId: "dsi_legacy_a" },
+      { ownerSubjectId: "owner_b", sourceInstanceId: "dsi_legacy_b" },
+    ]) {
+      const record = await attentionStore.getAttentionById(deviceSilenceAttentionId(sourceInstanceId, SILENT_AT));
+      assert.equal(record?.connection_id, makeDefaultAccountConnectorInstanceId(ownerSubjectId, "claude-code"));
+    }
+  } finally {
+    closeDb();
+  }
+});
 
 /**
  * Record a delivery outcome for everything a tick opened, which is what the
