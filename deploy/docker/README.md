@@ -197,40 +197,86 @@ keep the invitation links you have already sent, copy the file onto the volume b
 old container. It holds the server's private key: keep it private. Removing a container also removes
 anything it kept in its own writable layer, so check the database first.
 
+Run the steps in order in one `bash` session you can afford to lose (start it with `bash`), and stop
+at the first error. Nothing below deletes anything:
+the old container and the `backup` folder stay until you remove them yourself after step 3.
+
 1. Find where the old container keeps its database, and whether that place is kept:
 
    ```bash
-   docker exec <old-container> printenv PDPP_DATABASE_URL PDPP_DB_PATH
-   docker inspect -f '{{range .Mounts}}{{.Destination}}{{"\n"}}{{end}}' <old-container>
+   OLD=<old-container>
+   docker exec "$OLD" printenv PDPP_DATABASE_URL PDPP_DB_PATH DB_PATH
+   docker inspect -f '{{range .Mounts}}{{.Destination}}{{"\n"}}{{end}}' "$OLD"
    ```
 
    - `PDPP_DATABASE_URL` is set: the database is Postgres, outside the container. Go to step 2.
-   - `PDPP_DB_PATH` is inside one of the listed mount destinations: it is kept. Go to step 2.
+   - `PDPP_DB_PATH` (or `DB_PATH`) is inside one of the listed mount destinations: it is kept. Go to
+     step 2 and keep that setting on the new container.
+   - Neither variable is set: the server used a memory database, and there is nothing to keep.
    - Otherwise the SQLite file sits in the container's own layer. Stop the container so the file is
-     complete, copy it out with its `-wal` and `-shm` files if they exist, and restore it onto the
-     volume at step 2 (the new container then needs `PDPP_DB_PATH=/var/lib/pdpp/pdpp.sqlite`):
+     complete and copy it out, with its `-wal` and `-shm` files if they exist. The file keeps its own
+     name, whatever it is; the new container must be pointed at that same name (step 3):
 
      ```bash
-     docker stop <old-container>
+     set -euo pipefail
+     DB=<the PDPP_DB_PATH value, for example /app/data/pdpp.sqlite>
+     export NAME="$(basename "$DB")"
+     docker stop "$OLD"
      mkdir backup
-     docker cp <old-container>:"<PDPP_DB_PATH>" backup/
-     docker cp <old-container>:"<PDPP_DB_PATH>-wal" backup/ 2>/dev/null || true
-     docker cp <old-container>:"<PDPP_DB_PATH>-shm" backup/ 2>/dev/null || true
+     docker cp "$OLD:$DB" "backup/$NAME"        # the database itself must copy, or this stops
+     for ext in -wal -shm; do
+       docker cp "$OLD:$DB$ext" "backup/$NAME$ext" 2>/dev/null || echo "no $NAME$ext (normal after a clean stop)"
+     done
      ```
 
-2. Copy the identity file, and the database backup if you made one, onto the named volume:
+2. Copy the identity file, and the database backup if you made one, onto the named volume, then open
+   the copy and compare it with the backup:
 
    ```bash
-   docker cp <old-container>:/app/data/instance-identity.json ./instance-identity.json
+   set -euo pipefail
+   IMAGE=ghcr.io/pdp-connect/data-connect/reference:main
+   docker cp "$OLD:/app/data/instance-identity.json" ./instance-identity.json
    docker volume create pdpp-data
-   docker run --rm -v pdpp-data:/var/lib/pdpp -v "$PWD":/in:ro \
-     ghcr.io/pdp-connect/data-connect/reference:main \
-     sh -c 'cp /in/instance-identity.json /var/lib/pdpp/ && chmod 600 /var/lib/pdpp/instance-identity.json && if [ -d /in/backup ]; then cp /in/backup/* /var/lib/pdpp/; fi'
+   docker run --rm -e NAME -v pdpp-data:/var/lib/pdpp -v "$PWD":/in:ro "$IMAGE" sh -c '
+     set -e
+     cp /in/instance-identity.json /var/lib/pdpp/
+     chmod 600 /var/lib/pdpp/instance-identity.json
+     if [ -d /in/backup ]; then
+       [ ! -e "/var/lib/pdpp/$NAME" ] || { echo "/var/lib/pdpp/$NAME is already on the volume; not overwriting it"; exit 1; }
+       cp -p /in/backup/* /var/lib/pdpp/
+     fi'
+   if [ -d backup ]; then
+     docker run --rm -e NAME -v pdpp-data:/var/lib/pdpp -v "$PWD/backup":/backup:ro "$IMAGE" node -e '
+       const Database = require("better-sqlite3"), fs = require("fs");
+       fs.mkdirSync("/tmp/check");
+       for (const f of fs.readdirSync("/backup")) fs.copyFileSync("/backup/" + f, "/tmp/check/" + f);
+       const summary = (file) => {
+         const db = new Database(file, { fileMustExist: true });
+         const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = \x27table\x27 AND name NOT LIKE \x27sqlite_%\x27 ORDER BY name").all().map((r) => r.name);
+         const rows = Object.fromEntries(tables.map((t) => [t, db.prepare("SELECT COUNT(*) AS n FROM \"" + t + "\"").get().n]));
+         const integrity = db.pragma("integrity_check", { simple: true });
+         db.close();
+         return { integrity, tables: tables.length, rows };
+       };
+       const original = summary("/tmp/check/" + process.env.NAME), copy = summary("/var/lib/pdpp/" + process.env.NAME);
+       console.log(JSON.stringify(copy));
+       if (original.integrity !== "ok" || original.tables === 0 || JSON.stringify(original) !== JSON.stringify(copy)) {
+         console.error("The copy on the volume does not match the backup:", JSON.stringify(original));
+         process.exit(1);
+       }
+       console.log("The copy on the volume matches the backup.");'
+   fi
    rm ./instance-identity.json
    ```
 
-3. Only now remove the old container, and start the new one with `-v pdpp-data:/var/lib/pdpp` (or
-   `docker compose up`).
+   If this stops with an error, the old container and `backup` are untouched. The volume holds only
+   copies, so `docker volume rm pdpp-data` clears it for another try.
+
+3. Only after step 2 printed "matches the backup" (or you had no SQLite file to move), remove the old
+   container, and start the new one with `-v pdpp-data:/var/lib/pdpp`, or `docker compose up`. When
+   you moved a SQLite file, also set `PDPP_DB_PATH=/var/lib/pdpp/<the same name>` on it, for example
+   `-e PDPP_DB_PATH=/var/lib/pdpp/pdpp.sqlite` when the name was `pdpp.sqlite`. Keep `backup` until
+   the new server has run correctly.
 
 The image installs Chromium into `/opt/patchright-browsers` and sets
 `PLAYWRIGHT_BROWSERS_PATH` to match; do not set that variable in the

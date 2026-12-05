@@ -48,9 +48,9 @@ test("the upgrade steps copy the old identity file from where the old image kept
   const railway = readFileSync(path.join(root, "deploy/railway/README.md"), "utf8");
   const docker = readFileSync(path.join(root, "deploy/docker/README.md"), "utf8");
   assert.match(railway, /\/app\/data\/instance-identity\.json/u);
-  assert.match(docker, /docker cp <old-container>:\/app\/data\/instance-identity\.json/u);
+  assert.match(docker, /docker cp "\$OLD:\/app\/data\/instance-identity\.json"/u);
   // The restore writes to the configured data folder, so a service on another volume path gets the file there.
-  assert.match(railway, /\$\{PDPP_DATA_DIR:-\/var\/lib\/pdpp\}\/instance-identity\.json/u);
+  assert.match(railway, /d="\$\{PDPP_DATA_DIR:-\/var\/lib\/pdpp\}".*f="\$d\/instance-identity\.json"/u);
   assert.doesNotMatch(railway, /> \/var\/lib\/pdpp\/instance-identity\.json/u);
 });
 
@@ -67,9 +67,45 @@ test("the Railway SQLite example puts the database on the volume that holds the 
 
 test("the Docker upgrade checks where the SQLite database lives before the old container is removed", () => {
   const docker = readFileSync(path.join(root, "deploy/docker/README.md"), "utf8");
-  const check = docker.indexOf("printenv PDPP_DATABASE_URL PDPP_DB_PATH");
-  const backup = docker.indexOf("docker cp <old-container>:\"<PDPP_DB_PATH>\"");
-  const restore = docker.indexOf("cp /in/backup/*");
-  const remove = docker.indexOf("Only now remove the old container");
-  assert.ok(check !== -1 && backup > check && restore > backup && remove > restore, "check, then backup, then restore, then removal");
+  const check = docker.indexOf("printenv PDPP_DATABASE_URL PDPP_DB_PATH DB_PATH");
+  const backup = docker.indexOf('docker cp "$OLD:$DB" "backup/$NAME"');
+  const restore = docker.indexOf("cp -p /in/backup/* /var/lib/pdpp/");
+  const verify = docker.indexOf("The copy on the volume matches the backup.");
+  const remove = docker.indexOf("Only after step 2 printed");
+  assert.ok(check !== -1 && backup > check && restore > backup && verify > restore && remove > verify, "check, backup, restore, verify, then removal");
+});
+
+test("the Docker upgrade keeps the database's own name and tells the new container to look for it", () => {
+  const docker = readFileSync(path.join(root, "deploy/docker/README.md"), "utf8");
+  // The file is copied out and onto the volume under one name, taken from the old PDPP_DB_PATH.
+  assert.match(docker, /export NAME="\$\(basename "\$DB"\)"/u);
+  assert.match(docker, /docker cp "\$OLD:\$DB\$ext" "backup\/\$NAME\$ext"/u);
+  assert.match(docker, /PDPP_DB_PATH=\/var\/lib\/pdpp\/<the same name>/u);
+  // No step tells the new server to look for a fixed name that the copy may not have.
+  assert.doesNotMatch(docker, /needs `PDPP_DB_PATH=\/var\/lib\/pdpp\/pdpp\.sqlite`/u);
+});
+
+test("the Docker upgrade opens the copy and stops, keeping the old container and the backup, when it does not match", () => {
+  const docker = readFileSync(path.join(root, "deploy/docker/README.md"), "utf8");
+  assert.match(docker, /fileMustExist: true/u);
+  assert.match(docker, /integrity_check/u);
+  assert.match(docker, /process\.exit\(1\)/u);
+  assert.match(docker, /set -euo pipefail/u);
+  assert.match(docker, /not overwriting it/u);
+  // No step in the upgrade removes the old container or the backup.
+  const upgrade = docker.slice(docker.indexOf("Run the steps in order"), docker.indexOf("The image installs Chromium"));
+  assert.doesNotMatch(upgrade, /docker rm\b|rm -rf|docker container rm/u);
+});
+
+test("the Railway restore is one command that checks the mount, and runs before the server can start", () => {
+  const railway = readFileSync(path.join(root, "deploy/railway/README.md"), "utf8");
+  const restore = railway.split("\n").find((line) => line.includes("railway ssh") && line.includes("base64 -d"));
+  assert.ok(restore, "there is one restore command");
+  assert.match(restore, /\/proc\/mounts/u, "the mount check is in the same command");
+  assert.ok(restore.indexOf("/proc/mounts") < restore.indexOf("base64 -d"), "the check comes before the write");
+  assert.match(restore, /exit 1/u, "a missing mount stops the command");
+  // The server must not start (and record a new identity) before the file is back.
+  const holdStart = railway.indexOf("sleep 86400");
+  assert.ok(holdStart !== -1 && holdStart < railway.indexOf(restore), "the start command is held before the restore");
+  assert.ok(railway.indexOf("Remove the start command and redeploy") > railway.indexOf(restore), "and released after it");
 });

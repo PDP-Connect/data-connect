@@ -160,12 +160,19 @@ copy afterwards. Every path below is the configured data folder, `PDPP_DATA_DIR`
 2. If the service uses SQLite, check where the database is. A database file outside the volume
    you are about to attach is lost with the old container: copy it onto the volume too
    (`PDPP_DB_PATH` names it).
-3. Attach the volume, set `PDPP_DATA_DIR` if the volume is not at `/var/lib/pdpp`, and deploy the
-   new image.
-4. Check that the data folder is the volume, then put the identity file there:
-   `railway ssh -- sh -c 'grep -q " ${PDPP_DATA_DIR:-/var/lib/pdpp} " /proc/mounts && echo mounted'`
-   `railway ssh -- sh -c 'f="${PDPP_DATA_DIR:-/var/lib/pdpp}/instance-identity.json"; base64 -d > "$f" && chmod 600 "$f"' < identity.b64`
-   then restart the service.
+3. Keep the new image from starting the server until the file is back. In the service settings set
+   the start command to `sleep 86400`, attach the volume, set `PDPP_DATA_DIR` if the volume is not
+   at `/var/lib/pdpp`, and deploy the new image. It runs, but the server does not, so nothing makes
+   a new identity or records one in the database.
+4. Put the identity file on the volume. One command checks the mount and writes the file, and writes
+   nothing if the data folder is not a mounted volume:
+
+   ```sh
+   railway ssh -- sh -c 'set -e; d="${PDPP_DATA_DIR:-/var/lib/pdpp}"; grep -q " $d " /proc/mounts || { echo "$d is not a mounted volume; nothing written"; exit 1; }; f="$d/instance-identity.json"; base64 -d > "$f.tmp"; chmod 600 "$f.tmp"; grep -q private_key "$f.tmp"; mv "$f.tmp" "$f"; echo "restored $f"' < identity.b64
+   ```
+
+5. Remove the start command and redeploy. The server now starts with the old identity. Delete
+   `identity.b64`.
 
 The `railway` commands are not run by any test.
 
