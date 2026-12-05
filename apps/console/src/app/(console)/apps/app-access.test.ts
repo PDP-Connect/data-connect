@@ -171,7 +171,9 @@ test("a verified document never joins an unverified registration that gives the 
   const unverified = apps.filter((app) => !app.verified);
   assert.equal(unverified.length, 1);
   assert.deepEqual(unverified[0]?.clientIds.sort(), ["cli_one", "https://claude.ai/metadata/b"]);
-  assert.equal(unverified[0]?.sharesName, true);
+  // It returns to the verified app's own address, so it is not doubted.
+  assert.equal(unverified[0]?.sharesName, false);
+  assert.equal(unverified[0]?.returnsToVerifiedOrigin, true);
   assert.equal(verified[0]?.sharesName, false);
 });
 
@@ -207,13 +209,32 @@ test("registrations nobody confirmed that give one name and one return host are 
   assert.equal(appActiveConnections(joined).length, 14);
   assert.equal(joined.name, "Claude");
   assert.equal(joined.verified, false);
-  assert.equal(joined.sharesName, true);
+  assert.equal(joined.sharesName, false);
   assert.deepEqual(joined.grantIds.sort(), fourteen.map((r) => r.client_id).sort());
   // The one that returns elsewhere is never merged and says another app gives itself the name.
   const alone = rows.find((row) => row.clientIds[0] === "cli_other");
   assert.deepEqual(alone?.clientIds, ["cli_other"]);
-  assert.equal(alone?.sharesName, true);
+  // With no verified app of that name, a same-name registration elsewhere is not a reason to warn.
+  assert.equal(alone?.sharesName, false);
   assert.deepEqual(alone?.sourceAccess[0]?.active_grant_ids, ["cli_other"]);
+});
+
+test("the name warning needs a verified app of that name and a return host that is not its address", () => {
+  const verified = claudeDocument("mcp-oauth-client-metadata", "Claude");
+  const elsewhere = ofOneApp("cli_elsewhere", { client_name: "Claude", return_host: "claude.example.net" });
+  const sameHost = ofOneApp("cli_same", { client_name: "Claude", return_host: "claude.ai" });
+  const find = (apps: AppAccess[], id: string) => apps.find((app) => app.clientIds.includes(id));
+  // Different host from the verified app of that name: the warning.
+  assert.equal(find(groupGrantAccessByApp([verified, elsewhere]), "cli_elsewhere")?.sharesName, true);
+  // The same host as the verified app: no warning, and the row is known to return to a verified address.
+  const same = find(groupGrantAccessByApp([verified, sameHost]), "cli_same");
+  assert.equal(same?.sharesName, false);
+  assert.equal(same?.returnsToVerifiedOrigin, true);
+  // No verified app of that name: no warning.
+  assert.equal(find(groupGrantAccessByApp([elsewhere, sameHost]), "cli_elsewhere")?.sharesName, false);
+  assert.equal(find(groupGrantAccessByApp([elsewhere]), "cli_elsewhere")?.sharesName, false);
+  // A verified app is never warned about.
+  assert.equal(find(groupGrantAccessByApp([verified, elsewhere]), verified.client_id)?.sharesName, false);
 });
 
 test("an app nobody confirmed with a name no other row gives does not warn", () => {

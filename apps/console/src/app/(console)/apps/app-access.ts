@@ -52,8 +52,10 @@ export interface AppAccess {
   verified: boolean;
   /** Each registration behind this row, so a row that joins several can show and remove them one by one. */
   connections?: AppConnection[];
-  /** An app nobody confirmed whose name another row also gives itself. */
+  /** An app nobody confirmed that gives the name of a verified app but returns somewhere other than that app's address. */
   sharesName?: boolean;
+  /** An app nobody confirmed whose return host is the verified address of another row. */
+  returnsToVerifiedOrigin?: boolean;
 }
 
 /** One registration of an app: a single client id with the access it holds. */
@@ -419,10 +421,14 @@ export function groupGrantAccessByApp(
       stopped?.stopped_reason ||
       (app.sourceAccess.some((row) => row.expires_at && Date.parse(row.expires_at) <= now) ? "expired" : "removed");
   }
+  const verifiedApps = [...groups.values()].filter((other) => other.verified);
   for (const [key, app] of groups) {
     app.showPlace = [...groups.values()].some((other) => other !== app && other.name === app.name);
-    // Only an app nobody confirmed can pass for another by a name it gave; a verified one is told apart by its address.
-    app.sharesName = !app.verified && app.showPlace && named.has(key);
+    // Only an app nobody confirmed can pass for a verified one by the name it gave. It does when it returns somewhere
+    // other than the verified app's address; returning to that address is not a reason to doubt it.
+    const sameName = verifiedApps.filter((other) => other.name === app.name);
+    app.returnsToVerifiedOrigin = !app.verified && verifiedApps.some((other) => other.verifiedHost === app.place);
+    app.sharesName = !app.verified && named.has(key) && sameName.length > 0 && !sameName.some((other) => other.verifiedHost === app.place);
   }
   const waiting = pending.map((request): AppAccess => {
     const known = [...groups.values()].find((app) => app.clientIds.includes(request.client_id || ""));

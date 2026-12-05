@@ -43,12 +43,17 @@ export function appOriginLine(app: Pick<AppAccess, "verifiedHost">): string {
 /** Said only on a row or page whose app has nothing verifiable, never over a list. */
 export const APP_UNCONFIRMED = "DataConnect couldn’t confirm who runs this app.";
 
-/** A row that joins several registrations of one app nobody confirmed says how many, then that its origin is unknown. */
+/** A row that joins several registrations of one app says how many. */
 export function appConnectionsLine(count: number): string {
-  return `${count.toLocaleString("en-US")} connections · origin not confirmed`;
+  return `${count.toLocaleString("en-US")} connections`;
 }
 
-/** Said under an app nobody confirmed when another row gives itself the same name. */
+/** What is known about an app nobody confirmed: where it says it returns to, and that this was not confirmed. */
+export function appOriginUnconfirmedLine(app: Pick<AppAccess, "place">): string {
+  return app.place && app.place !== "no address given" ? `Returns to ${app.place} · not confirmed` : "Origin not confirmed";
+}
+
+/** Said under an app nobody confirmed that gives a verified app's name but returns somewhere else. */
 export function appNameSharedLine(name: string): string {
   return `Another app also calls itself ${name}.`;
 }

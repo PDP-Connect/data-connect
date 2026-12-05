@@ -47,9 +47,12 @@ const registration = (clientId: string, returnHost: string) => ({
   domain_control_verified: false, reads_last_7_days: 0, sources: [grant(`${clientId}-grant`)],
 });
 const fourteen = Array.from({ length: 14 }, (_, index) => registration(`cli_${index}`, "claude.ai"));
+const verifiedClaude = { ...registration("https://claude.ai/oauth/mcp-oauth-client-metadata", "claude.ai"), domain_control_verified: true };
 const apps = groupGrantAccessByApp([...fourteen, registration("cli_elsewhere", "lookalike.example")]);
 const group = apps.find((app) => app.clientIds.length === 14);
 assert.ok(group);
+const nextToVerified = groupGrantAccessByApp([...fourteen, verifiedClaude]).find((app) => app.clientIds.length === 14);
+assert.ok(nextToVerified);
 
 test("Remove all ends every connection of the joined row and no other app", async () => {
   render(React.createElement(AppPage, { app: group }));
@@ -64,9 +67,31 @@ test("Remove all ends every connection of the joined row and no other app", asyn
 
 test("a connection is removed on its own, and the others stay", async () => {
   render(React.createElement(AppPage, { app: group }));
+  fireEvent.click(await screen.findByRole("button", { name: "Show all 14" }));
   fireEvent.click(screen.getAllByRole("button", { name: /More actions for Connected/ })[3]!);
   fireEvent.click(await screen.findByRole("menuitem", { name: /Remove Connected/ }));
   fireEvent.click(await screen.findByRole("button", { name: "Remove connection" }));
   await waitFor(() => assert.equal(calls.length, 1));
   assert.deepEqual(calls[0]?.client_ids, ["cli_3"]);
+});
+
+test("the connections fold after three, and show all on request", async () => {
+  render(React.createElement(AppPage, { app: group }));
+  const shown = () => screen.queryAllByRole("button", { name: /More actions for Connected/ }).length;
+  assert.equal(shown(), 3);
+  fireEvent.click(screen.getByRole("button", { name: "Show all 14" }));
+  assert.equal(shown(), 14);
+  fireEvent.click(screen.getByRole("button", { name: "Show fewer" }));
+  assert.equal(shown(), 3);
+});
+
+test("a group that returns to a verified address says so quietly, and Remove all is not the first control", async () => {
+  render(React.createElement(AppPage, { app: nextToVerified }));
+  const text = document.body.textContent ?? "";
+  assert.match(text, /Returns to claude\.ai · not confirmed\./);
+  assert.doesNotMatch(text, /couldn’t confirm who runs this app|If you don’t recognize it/);
+  assert.doesNotMatch(text, /Another app also calls itself/);
+  const removeAll = screen.getByRole("button", { name: "Remove all" });
+  const firstConnection = screen.getAllByRole("button", { name: /More actions for Connected/ })[0]!;
+  assert.ok(firstConnection.compareDocumentPosition(removeAll) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING);
 });

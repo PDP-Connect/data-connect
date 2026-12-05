@@ -1,6 +1,6 @@
 "use client";
 import { navTrail } from "../../components/navigation-trail.ts";
-import { APP_UNCONFIRMED, appAccessEndLine, appAccessKindLine, appNameSharedLine, appOriginLine } from "../app-access-words.ts";
+import { APP_UNCONFIRMED, appAccessEndLine, appAccessKindLine, appNameSharedLine, appOriginLine, appOriginUnconfirmedLine } from "../app-access-words.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import Link from "next/link";
@@ -19,6 +19,9 @@ import { Button, buttonClass } from "../../components/button.tsx";
 // The source rows' "…" menu is drawn by the sources stylesheet; a page opened directly (not from Data sources) must load it too.
 import "../../sources/sources-view.css";
 
+/** A row that joins many connections lists this many before "Show all". */
+export const CONNECTIONS_SHOWN = 3;
+
 export const LAST_SOURCE_REMOVED = "The data sources this app could read were removed.";
 
 export function AppPage({
@@ -33,6 +36,7 @@ export function AppPage({
   recent?: Parameters<typeof RecentReading>[0] & { timeZone?: string };
 }) {
   const [approvalsOpen, setApprovalsOpen] = useState(false);
+  const [connectionsOpen, setConnectionsOpen] = useState(false);
   const hasRecentReading = Boolean(recent?.rows.length || recent?.records?.length || recent?.recordsFailed);
   const offset = recent?.offset ?? app.offset ?? -new Date().getTimezoneOffset();
   const date = (value: string) => personDate(value, offset);
@@ -124,7 +128,9 @@ export function AppPage({
     </>
   );
   // An app DataConnect could not confirm says "remove its access" first, so the action sits right under that sentence.
-  const unrecognized = reading && !app.verified;
+  // An app that returns to a verified address is not doubted: it says where it returns, and "Remove" keeps its place lower.
+  const unrecognized = reading && !app.verified && !app.returnsToVerifiedOrigin;
+  const unconfirmedLine = reading && app.returnsToVerifiedOrigin ? `${appOriginUnconfirmedLine(app)}.` : "";
   // A verified app says what DataConnect checked, and its removal action keeps its place lower on the page.
   const origin = reading && app.verified ? appOriginLine(app) : "";
   const approvals = appApprovals(app, offset);
@@ -134,10 +140,9 @@ export function AppPage({
     `Allowed ${personDate(day, offset, day.slice(0, 4) !== thisYear)}, ${count.toLocaleString("en-US")} data source${count === 1 ? "" : "s"}`;
   return (
     <ThingPage
-      state={<>{state}{origin ? <span className="rr-g-second">{origin}.</span> : null}{unrecognized ? (
+      state={<>{state}{origin ? <span className="rr-g-second">{origin}.</span> : null}{unconfirmedLine ? <span className="rr-g-second">{unconfirmedLine}</span> : null}{reading && app.sharesName ? <span className="rr-g-second">{appNameSharedLine(app.name)}</span> : null}{unrecognized ? (
         <>
           <span className="rr-g-second">{APP_UNCONFIRMED} If you don’t recognize it, remove its access.</span>
-          {app.sharesName ? <span className="rr-g-second">{appNameSharedLine(app.name)}</span> : null}
           <Button tone="danger" aria-expanded={removal.question === "all"} onClick={() => removal.setQuestion("all")}>
             {removeAllLabel}
           </Button>
@@ -194,7 +199,7 @@ export function AppPage({
       )}
       {joined ? (
         <RowGroup label={`${connections.length.toLocaleString("en-US")} connections`}>
-          {connections.map((connection) => {
+          {(connectionsOpen ? connections : connections.slice(0, CONNECTIONS_SHOWN)).map((connection) => {
             const key = `connection:${connection.clientId}`;
             const name = connection.since ? `Connected ${date(connection.since)}` : "Connection";
             return (
@@ -223,6 +228,13 @@ export function AppPage({
               </Row>
             );
           })}
+          {connections.length > CONNECTIONS_SHOWN ? (
+            <Row
+              expanded={connectionsOpen}
+              name={connectionsOpen ? "Show fewer" : `Show all ${connections.length.toLocaleString("en-US")}`}
+              onClick={() => setConnectionsOpen(!connectionsOpen)}
+            />
+          ) : null}
         </RowGroup>
       ) : null}
       {approvals.length > 1 ? (

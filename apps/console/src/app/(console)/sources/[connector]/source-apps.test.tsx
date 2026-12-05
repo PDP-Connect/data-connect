@@ -64,7 +64,8 @@ test("two verified documents at one address are two rows, each saying it is conn
 test("fourteen registrations of one app nobody confirmed are one row with their count, and say the origin is not confirmed", async () => {
   const html = await render(unconfirmedClaude(14));
   assert.equal(rows(html), 1);
-  assert.match(html, /14 connections · origin not confirmed/);
+  assert.match(html, /14 connections · Returns to claude\.ai · not confirmed/);
+  assert.doesNotMatch(html, /Another app also calls itself/);
 });
 
 test("a same-name registration returning elsewhere gets its own row and the warning; a verified one is unchanged", async () => {
@@ -74,9 +75,10 @@ test("a same-name registration returning elsewhere gets its own row and the warn
     claude("mcp-oauth-client-metadata", "Claude"),
   ]);
   assert.equal(rows(html), 3);
-  assert.match(html, /3 connections · origin not confirmed/);
-  // The two unconfirmed rows each say another app gives itself the name; the verified row does not.
-  assert.equal(html.match(/Another app also calls itself Claude\./g)?.length, 2);
+  assert.match(html, /3 connections · Returns to claude\.ai · not confirmed/);
+  // Only the one that returns somewhere other than the verified app's address is warned about.
+  assert.equal(html.match(/Another app also calls itself Claude\./g)?.length, 1);
+  assert.match(html, /Returns to lookalike\.example · not confirmed/);
   assert.equal(html.match(/Connected through claude\.ai/g)?.length, 1);
 });
 
@@ -97,9 +99,9 @@ test("the data source page and the Apps page list the same rows from the same in
   // Each line below is decided by the shared row rules: a page may add its own detail after them but not change them.
   for (const [phrase, count] of [
     [/Connected through claude\.ai/g, 2],
-    [/14 connections · origin not confirmed/g, 1],
-    [/DataConnect couldn’t confirm who runs this app\./g, 1],
-    [/Another app also calls itself Claude\./g, 2],
+    [/14 connections · Returns to claude\.ai · not confirmed/g, 1],
+    [/Returns to lookalike\.example · not confirmed/g, 1],
+    [/Another app also calls itself Claude\./g, 1],
   ] as const) {
     for (const document of [source, list]) assert.equal(document.body.textContent?.match(phrase)?.length, count, String(phrase));
   }
