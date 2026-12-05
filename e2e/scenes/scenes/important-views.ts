@@ -184,4 +184,34 @@ export const importantViewScenes = [
     ],
     pages: [{ path: "/activity", expect: longAccountNames[1] }],
   }),
+  defineScene({
+    id: "people-invite-unavailable",
+    title: "An invitation opened without a token",
+    steps: [],
+    pages: [{
+      path: "/invite",
+      heading: "This invite can’t be used any more.",
+      expect: "Ask the person who invited you for a new one if it still doesn’t work.",
+    }],
+  }),
+  defineScene({
+    id: "people-sign-in-settings",
+    title: "Choose how invited people sign in",
+    steps: [],
+    pages: [{
+      path: "/settings/how-people-sign-in",
+      heading: "How people sign in",
+      expect: "Use a sign-in service your home already uses.",
+    }],
+  }),
+  defineScene({
+    id: "people-roster",
+    title: "See who can sign in to this server",
+    steps: [],
+    pages: [{
+      path: "/settings/people",
+      heading: "People",
+      expect: "Name / sign-in name",
+    }],
+  }),
 ] as const
