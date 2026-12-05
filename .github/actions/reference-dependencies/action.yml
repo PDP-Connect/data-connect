@@ -83,7 +83,15 @@ runs:
         ONNXRUNTIME_NODE_INSTALL: skip
       run: npm ci
 
-    # Recheck restored connector outputs and regenerate the platform registry.
+    # A restored tree must match the connector lock exactly. Postinstall would
+    # quietly reinstall a mismatched connector; on a cache hit a mismatch means
+    # the cache is wrong, so fail the job instead.
+    - name: Verify restored connectors against the lock
+      if: inputs.warm-only != 'true' && steps.installed.outputs.cache-hit == 'true'
+      shell: bash
+      run: node scripts/resolve-connectors.js --check --check-for-install
+
+    # Regenerate the platform registry for this checkout.
     # Workspace packages are built once in the caller's explicit build step.
     - name: Run install lifecycle scripts on a restored tree
       if: inputs.warm-only != 'true' && steps.installed.outputs.cache-hit == 'true'
