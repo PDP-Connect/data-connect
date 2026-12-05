@@ -354,7 +354,10 @@ export async function assertBootReconcilesMissingInstall(
   dataDir: string,
   databaseUrl?: string
 ): Promise<void> {
-  const serverOptions = backend.name === "sqlite" ? { dbPath: join(dataDir, "upgrade.db") } : {};
+  const serverOptions = {
+    ...(backend.name === "sqlite" ? { dbPath: join(dataDir, "upgrade.db") } : {}),
+    testEffects: { scheduler: true, startupConnectorInstallReconciliation: true },
+  };
   mkdirSync(dataDir, { recursive: true });
   let downloads = 0;
   let offline = true;
