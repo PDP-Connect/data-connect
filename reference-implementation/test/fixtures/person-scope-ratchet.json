@@ -419,7 +419,7 @@
     "server/auth.ts#persistManifestAndAdvanceGenerations.transaction(callback)": 5,
     "server/auth.ts#persistManifestAndAdvanceGenerations.transaction(callback).streamsMissingSearchMeta(persistedManife…(callback)": 1,
     "server/auth.ts#persistManifestAndAdvanceGenerations.withPostgresTransaction(callback)": 6,
-    "server/auth.ts#recordWrongCode.withPostgresTransaction(callback)": 2,
+    "server/auth.ts#recordWrongCode.withPostgresTransaction(callback)": 1,
     "server/auth.ts#revokeByClientId": 1,
     "server/auth.ts#revokeByTokenId": 1,
     "server/auth.ts#revokeClientAccessArtifacts": 2,

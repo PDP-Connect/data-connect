@@ -2972,6 +2972,9 @@ function requireDynamicClientSubject(registeredClient: RegisteredClient, subject
   return registeredClient;
 }
 
+/** Thrown inside the transaction to roll back a wrong-code count that arrived after the request's lifetime. */
+const EXPIRED_BEFORE_COUNT = Symbol("owner-device-expired-before-count");
+
 const postgresOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
   approveAtomically: (input) =>
     withPostgresTransaction(async (client) => {
@@ -3226,28 +3229,38 @@ const postgresOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
     pgExec("UPDATE owner_device_auth SET status = 'expired' WHERE device_code = $1 AND status = 'pending'", [
       deviceCode,
     ]),
-  recordWrongCode: ({ approvalId, limit }) =>
-    withPostgresTransaction(async (client) => {
-      // Take the row lock first, then read the server clock, then decide and write: a wrong code that waited
-      // behind a lock is judged by the time after the wait. The clock is the server's, the one that wrote expires_at.
-      const locked = await client.query("SELECT 1 FROM owner_device_auth WHERE approval_id = $1 FOR UPDATE", [approvalId]);
-      if (locked.rowCount !== 1) {
+  recordWrongCode: async ({ approvalId, limit }) => {
+    try {
+      return await withPostgresTransaction(async (client) => {
+        // One statement. The UPDATE takes the row lock, so a wrong code that waited behind another writer reads the
+        // clock only after the wait. The clock is the server's, the one that wrote expires_at. A code past its
+        // lifetime counts nothing: the transaction is rolled back and the caller sees "no longer open".
+        const counted = await client.query<{ status: string; expires_at: string }>(
+          `UPDATE owner_device_auth
+           SET wrong_attempts = wrong_attempts + 1,
+               status = CASE WHEN wrong_attempts + 1 >= $2 THEN 'expired' ELSE status END
+           WHERE approval_id = $1
+             AND status = 'pending'
+             AND wrong_attempts < $2
+           RETURNING status, expires_at`,
+          [approvalId, limit]
+        );
+        const [row] = counted.rows;
+        if (!row) {
+          return null;
+        }
+        if (row.expires_at <= nowIso()) {
+          throw EXPIRED_BEFORE_COUNT;
+        }
+        return { closed: row.status !== "pending" };
+      });
+    } catch (err) {
+      if (err === EXPIRED_BEFORE_COUNT) {
         return null;
       }
-      const counted = await client.query<{ status: string }>(
-        `UPDATE owner_device_auth
-         SET wrong_attempts = wrong_attempts + 1,
-             status = CASE WHEN wrong_attempts + 1 >= $2 THEN 'expired' ELSE status END
-         WHERE approval_id = $1
-           AND status = 'pending'
-           AND wrong_attempts < $2
-           AND expires_at > $3
-         RETURNING status`,
-        [approvalId, limit, nowIso()]
-      );
-      const [row] = counted.rows;
-      return row ? { closed: row.status !== "pending" } : null;
-    }),
+      throw err;
+    }
+  },
   updateLastPolled: ({ deviceCode, polledAt }) =>
     pgExec("UPDATE owner_device_auth SET last_polled_at = $1 WHERE device_code = $2", [polledAt, deviceCode]),
 };
