@@ -226,7 +226,7 @@ for (const failing of ["listLocalSources", "installedConnectorIds"] as const) {
     });
     let reported: unknown;
     mountOwnerConnectorInstall(h.app, {
-      service, readinessResolver,
+      service, readinessResolver, callerIsAdmin: async () => true,
       handleError: (_res: unknown,error: unknown) => {reported = error;},
       pdppError: () => {throw new Error("unexpected request rejection");},
     } as unknown as Parameters<typeof mountOwnerConnectorInstall>[1]);
@@ -284,6 +284,28 @@ test("the wire verdict is the five fields the console reads, and the refusal mes
     assert.ok(!message.includes(String(verdict.detail)), "detail stays a diagnostic");
   });
 });
+
+for (const admin of [true, false]) {
+  test(`readiness shows the diagnostic detail to ${admin ? "an admin" : "no one else"}, and the verdict to everyone`, async () => {
+    const h = mountedHarness();
+    const verdict = {
+      action: "repair", artifact: { digest: null, source: null, state: "none", version: null }, browser_bound: true,
+      catalog: "not_consulted", connector_key: "acme-detail", detail: "store error at /srv/people/acme/state.db",
+      host: "not_evaluated", reason: "host_requirement_unmet",
+    };
+    mountOwnerConnectorInstall(h.app, {
+      service: {}, callerIsAdmin: async () => admin,
+      readinessResolver: { resolveMany: async () => [verdict] },
+      handleError: (_res: unknown, error: unknown) => { throw error; },
+      pdppError: () => { throw new Error("unexpected request rejection"); },
+    } as unknown as Parameters<typeof mountOwnerConnectorInstall>[1]);
+    await h.handlers.get("/v1/owner/connector-install/readiness")?.({ query: { connector_id: "acme-detail" } }, h.res);
+    const row = (asRecord(h.result().body).data as unknown[]).map(asRecord)[0];
+    assert.equal(row?.reason, "host_requirement_unmet", "the verdict reaches every signed-in person");
+    assert.equal(row?.action, "repair");
+    assert.equal(row?.detail, admin ? "store error at /srv/people/acme/state.db" : null);
+  });
+}
 
 test("one readiness request may name at most 50 connectors", async () => {
   await withStates({ browserHost: true }, async ({ rsUrl, token }) => {
@@ -458,7 +480,7 @@ for (const mode of ["pending", "rejected", "success"] as const) {
       installService:service,catalogTimeoutMs:10,checkHost:async () => ({ready:true}),
     });
     mountOwnerConnectorInstall(h.app, {
-      service, readinessResolver,
+      service, readinessResolver, callerIsAdmin: async () => true,
       handleError: (_res: unknown,error: unknown) => {throw error;},
       pdppError: () => {throw new Error("unexpected request rejection");},
     } as unknown as Parameters<typeof mountOwnerConnectorInstall>[1]);

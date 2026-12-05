@@ -28,7 +28,7 @@
 			"mustContain": [
 				"const before = mutating ? await snapshotA() : \"\"",
 				"changedA = (await snapshotA()) !== before",
-				"holds(response.text, needle)",
+				"holds(answerText(response), needle)",
 				"collectIds(db, schema, roles, world.people.A.subject, scanned)",
 				"markPerson(db, schema, roles, knownIds, world.people.A.subject",
 				"changedRows = changedTables(rowsBefore as NonNullable<typeof rowsBefore>, await hashRows())",

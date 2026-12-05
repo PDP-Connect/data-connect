@@ -7082,6 +7082,22 @@ export function buildAsApp(opts: ServerOpts = {}) {
     // `pnpm dev` / test harness can self-register manifests frictionlessly.
     // GET /connectors/:id (manifest read) is unchanged — it exposes no user
     // data and is needed by the unauthenticated client-side connect flow.
+    // Registering a connector is an install-wide change. A one-person install on the open posture keeps its
+    // open registry (`whenShared`); once a second person exists, only an admin's session may register.
+    const requireRegisterAdmin = (whenShared: boolean) => (req: ReqLike, res: ResLike, next: () => void) => {
+      const adminOnly = () =>
+        ownerAuth.requireOwnerSession(req as never, res as never, () => {
+          void Promise.resolve(requireServerAdmin(req as ReadAuthorityRequest, res, next)).catch((err: unknown) => handleError(res, err as ApiError));
+        });
+      if (!whenShared) {
+        adminOnly();
+        return;
+      }
+      void readAuthorityPeople.count().then(
+        (people) => (people > 1 ? adminOnly() : next()),
+        (err: unknown) => handleError(res, err as ApiError),
+      );
+    };
     const asPolyfillConnectorsContext = {
       declarationDigest: connectorDeclarationDigest,
       getAcceptedDeclarationDigest,
@@ -7090,7 +7106,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
       normalizeManifestForStorage: normalizeConnectorManifestForStorage,
       pdppError,
       registerConnector,
-      requireOwnerSessionForRegister: lockConnectorRegistry ? ownerAuth.requireOwnerSession : null,
+      requireOwnerSessionForRegister: lockConnectorRegistry ? requireRegisterAdmin(false) : requireRegisterAdmin(true),
       validateManifest: (manifest: Record<string, unknown>) => validateConnectorManifest(manifest),
     };
     mountAsPolyfillConnectorRegister(
@@ -8482,7 +8498,10 @@ function buildRsApp(opts: ServerOpts = {}) {
   const requireInstallPerson = requireSignedInSession("person_data");
   // `person_data` carries no admin flag, so an install asks the people store about the person who signed in.
   const callerIsInstallAdmin = async (req: unknown): Promise<boolean> => {
-    const subject = (req as { readAuthority?: ReadAuthority }).readAuthority?.reader.subjectId;
+    // The cookie routes carry a read authority; the bearer routes (readiness) carry the person's own owner token.
+    const subject =
+      (req as { readAuthority?: ReadAuthority }).readAuthority?.reader.subjectId ??
+      (req as { tokenInfo?: { subject_id?: string } }).tokenInfo?.subject_id;
     return subject ? (await createPeopleStore().findBySubject(subject))?.isAdmin === true : false;
   };
 

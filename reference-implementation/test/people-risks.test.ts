@@ -548,6 +548,57 @@ peopleTest("review-10-live-token-belongs-to-its-active-maker", async () => {
 	);
 });
 
+test("run status answers a person only for runs of their own connections", async () => {
+	const controller = world.server.controller as unknown as {
+		getActiveRunOwnerSubjectId: (id: string) => string | null;
+		findActiveRunByRunId: (id: string) => unknown;
+	};
+	const previous = {
+		getActiveRunOwnerSubjectId: controller.getActiveRunOwnerSubjectId,
+		findActiveRunByRunId: controller.findActiveRunByRunId,
+	};
+	const finished = "run_status_a_finished";
+	const startedOnly = "run_status_a_started_only";
+	const active = "run_status_a_active";
+	const bootEpoch = "00000000-0000-4000-8000-0000000000a2";
+	await emitSpineEvent({
+		data: { boot_epoch: bootEpoch, connector_instance_id: A().connectionId, seq: 1 }, event_type: "run.started",
+		object_id: finished, object_type: "run", run_id: finished, status: "started",
+	});
+	await emitSpineEvent({
+		data: { connector_instance_id: A().connectionId, records_emitted: 1, seq: 2 }, event_type: "run.completed",
+		object_id: finished, object_type: "run", run_id: finished, status: "succeeded",
+	});
+	await emitSpineEvent({
+		data: { boot_epoch: bootEpoch, connector_instance_id: A().connectionId, seq: 1 }, event_type: "run.started",
+		object_id: startedOnly, object_type: "run", run_id: startedOnly, status: "started",
+	});
+	controller.getActiveRunOwnerSubjectId = (id) => id === active ? A().subject : null;
+	controller.findActiveRunByRunId = (id) => id === active ? {
+		connector_id: A().connectorId, connector_instance_id: A().connectionId, run_id: active,
+		started_at: "2026-01-01T00:00:00Z", trace_id: "trace_status_a_active",
+	} : null;
+	const a = actAs(world, personActor(world, "A"));
+	const b = asB();
+	const normalized = (body: unknown, id: string) => {
+		const error = { ...(body as { error: Record<string, unknown> }).error };
+		delete error.request_id;
+		return JSON.stringify(error).replaceAll(id, "<run>");
+	};
+	try {
+		for (const [label, run] of [["finished", finished], ["started-only", startedOnly], ["active", active]] as const) {
+			assert.equal((await a.as(`/_ref/runs/${run}`)).status, 200, `control: A reads A's ${label} run`);
+			const foreign = await b.as(`/_ref/runs/${run}`);
+			const absent = await b.as("/_ref/runs/run_status_nobody_has_this");
+			assert.equal(foreign.status, 404, `B gets nothing for A's ${label} run`);
+			assert.equal(normalized(foreign.body, run), normalized(absent.body, "run_status_nobody_has_this"), `B cannot tell A's ${label} run from an absent one`);
+			assert.ok(!foreign.text.includes(A().connectionId), `B's answer for A's ${label} run names no connection of A's`);
+		}
+	} finally {
+		Object.assign(controller, previous);
+	}
+});
+
 test("an owner can inspect, answer and cancel a just-started run before its first spine event", async () => {
 	const controller = world.server.controller as unknown as {
 		getActiveRunOwnerSubjectId: (id: string) => string | null;

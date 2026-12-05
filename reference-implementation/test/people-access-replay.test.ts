@@ -38,10 +38,12 @@ import { loadManifest, type Entry } from "./helpers/people/access-manifest.ts";
 import { consoleReach, driveConsoleSeam, type SeamObservation } from "./helpers/people/console-reach.ts";
 import {
 	CANNOT_DRIVE_CODES,
+	CONTRACT_HEADERS,
 	type Judgement,
 	type Targets,
 	type Observation,
 	type RouteClass,
+	answerText,
 	driveRoutes,
 	guarded,
 	judge,
@@ -297,6 +299,34 @@ test("the judge: what counts as a leak, a refusal and a green", () => {
 	// Public routes: nobody sees A's things.
 	assert.equal(judge("public", key, observation({ anonLeaked: ["a"] })).kind, "leak");
 	assert.equal(judge("public", key, observation({})).kind, "public_clean");
+});
+
+test("the replay reads contract headers for a person's names, never cookies or credentials", () => {
+	const marker = "inert-marker-9f3c";
+	const inHeader = (name: string) => {
+		const headers = new Headers();
+		headers.set(name, `value-with-${marker}`);
+		return answerText({ headers, text: "{}" });
+	};
+	for (const name of CONTRACT_HEADERS)
+		assert.ok(inHeader(name).includes(marker), `${name}: a name in it is found`);
+	for (const name of ["set-cookie", "cookie", "authorization", "x-pdpp-csrf", "request-id"])
+		assert.ok(!inHeader(name).includes(marker), `${name}: never read`);
+	assert.equal(answerText({ headers: new Headers(), text: "body" }), "body", "no contract header: the body alone");
+	const redirect = new Headers({ Location: `/owner/people/${marker}` });
+	assert.equal(
+		judge("person", "AS GET /example", {
+			anonLeaked: [],
+			changedA: false,
+			leaked: [marker].filter((needle) => answerText({ headers: redirect, text: "" }).includes(needle)),
+			ownSaw: ["a"],
+			ownSawB: [],
+			ownStatus: 200,
+			status: 302,
+		}).kind,
+		"leak",
+		"B's redirect naming A's thing is a leak",
+	);
 });
 
 test("the judge reads the body and A's state before the status, for every class", () => {

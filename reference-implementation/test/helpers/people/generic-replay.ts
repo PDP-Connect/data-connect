@@ -92,13 +92,35 @@ export const CANNOT_DRIVE_CODES = {
 } as const;
 export type CannotDriveCode = keyof typeof CANNOT_DRIVE_CODES;
 
-/** A part of one replayed request whose evidence can be missing without erasing the others'. */
 /**
  * `timeout`: a request did not finish in time, so what it would change is not
  * known and the replay stops. `stopped`: the route was not sent because an
  * earlier request timed out.
  */
 export type UnobservedLeg = "anon" | "own" | "pages" | "rows" | "stopped" | "timeout" | "unknown";
+
+/**
+ * The response headers whose value is part of a route's contract and can carry a person's
+ * identifiers: where a redirect goes, what a download is named, which links follow, what a
+ * challenge names. A fixed list, never cookies or credentials, so a secret the server sets
+ * for the caller is not read as a leak and no credential lands in a report.
+ */
+export const CONTRACT_HEADERS = [
+	"content-disposition",
+	"content-location",
+	"link",
+	"location",
+	"www-authenticate",
+] as const;
+
+/** What an answer says: its body, then the allowlisted contract headers as `name: value` lines. */
+export function answerText(answer: { readonly headers: Headers; readonly text: string }): string {
+	const lines = CONTRACT_HEADERS.flatMap((name) => {
+		const value = answer.headers.get(name);
+		return value === null ? [] : [`${name}: ${value}`];
+	});
+	return lines.length === 0 ? answer.text : `${answer.text}\n${lines.join("\n")}`;
+}
 
 export interface Observation {
 	/** A's own answer to the same GET holds one of B's things. */
@@ -1089,10 +1111,10 @@ export async function driveRoutes(
 				const stable = (text: string) =>
 					text.replace(/"(request_id|[a-z_]*(_at|expires|now|seen)[a-z_]*)":"[^"]*"/gi, "");
 				bodyDiffers = stable(own.text) !== stable(response.text);
-				ownSaw = targets.needlesA.filter((needle) => holds(own.text, needle));
+				ownSaw = targets.needlesA.filter((needle) => holds(answerText(own), needle));
 				adminStatus = own.status;
 				ownSawB = targets.needlesB.filter((needle) =>
-					holds(own.text, needle),
+					holds(answerText(own), needle),
 				);
 			}
 		}
@@ -1126,7 +1148,7 @@ export async function driveRoutes(
 			if (anon) {
 				anonStatus = anon.status;
 				anonLeaked = [...targets.needlesA, ...targets.needlesB].filter(
-					(needle) => holds(anon.text, needle),
+					(needle) => holds(answerText(anon), needle),
 				);
 			}
 			if (anonBefore) {
@@ -1162,7 +1184,7 @@ export async function driveRoutes(
 			leaked: response
 				? targets.needlesA.filter(
 						(needle) =>
-							holds(response.text, needle) &&
+							holds(answerText(response), needle) &&
 							// A needle B itself put in the request and the server echoed back is not A's answer:
 							// in the answer to a change, or in an error naming the id B asked for.
 							((!mutating && ok(response.status)) ||

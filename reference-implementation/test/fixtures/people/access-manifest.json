@@ -1344,10 +1344,8 @@
 		"AS POST /connectors": {
 			"class": "admin",
 			"evidence": "replayed",
-			"result": "known_red",
-			"note": "Observed: member B not refused: 201.",
-			"slice": "S3",
-			"reads": "connector registry (registered manifests)",
+			"result": "refused",
+			"status": 403,
 			"readAuthority": "pending:S3"
 		},
 		"AS POST /consent/approve": {
@@ -1844,14 +1842,16 @@
 			"evidence": "replayed",
 			"readAuthority": "function",
 			"result": "refused",
-			"status": 403
+			"status": 403,
+			"adminGate": "bearer"
 		},
 		"RS GET /v1/owner/autostart": {
 			"class": "admin",
 			"evidence": "replayed",
 			"readAuthority": "function",
 			"result": "refused",
-			"status": 403
+			"status": 403,
+			"adminGate": "bearer"
 		},
 		"RS GET /v1/owner/connections": {
 			"class": "person",
@@ -1892,38 +1892,36 @@
 			"readAuthority": "pending:S2"
 		},
 		"RS GET /v1/owner/connector-install/catalog": {
-			"class": "admin",
+			"class": "person",
 			"evidence": "replayed",
-			"result": "known_red",
-			"note": "Observed: member B not refused: 200.",
-			"slice": "S3",
-			"reads": "connector install store (installed kinds, local sources)",
-			"readAuthority": "pending:S3"
+			"result": "cannot_drive",
+			"code": "needs_install_service",
+			"reason": "installs from the signed catalog through the install service, which the shared world does not configure (people-connector-install-person.test.ts drives these with a recorder). Install-wide: Install-wide: the connector packages this install offers, the same for every person.",
+			"readAuthority": "pending:S2"
 		},
 		"RS GET /v1/owner/connector-install/local-sources": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS GET /v1/owner/connector-install/readiness": {
-			"class": "admin",
+			"class": "person",
 			"evidence": "replayed",
-			"result": "known_red",
-			"note": "Observed: member B not refused: 200.",
-			"slice": "S3",
-			"reads": "connector install store (installed kinds, local sources)",
-			"readAuthority": "pending:S3"
+			"result": "cannot_drive",
+			"code": "control_sees_no_seed",
+			"reason": "A's own answer to this read holds none of A's seeded names, so B's empty or different answer does not show B was kept from A's data. Install-wide: Install-wide verdicts on whether a connector can be set up on this host. The diagnostic detail, which can name host paths, is shown only to an admin (owner-connector-install.ts readiness).",
+			"readAuthority": "pending:S2"
 		},
 		"RS GET /v1/owner/connector-install/status": {
-			"class": "admin",
+			"class": "person",
 			"evidence": "replayed",
-			"result": "known_red",
-			"note": "Observed: member B not refused: 200.",
-			"slice": "S3",
-			"reads": "connector install store (installed kinds, local sources)",
-			"readAuthority": "pending:S3"
+			"result": "cannot_drive",
+			"code": "control_sees_no_seed",
+			"reason": "A's own answer to this read holds none of A's seeded names, so B's empty or different answer does not show B was kept from A's data. Install-wide: Install-wide: which connector packages are installed and what is selected. It shows nothing tied to a person.",
+			"readAuthority": "pending:S2"
 		},
 		"RS GET /v1/owner/connector-templates": {
 			"class": "person",
@@ -1954,97 +1952,108 @@
 			"readAuthority": "function"
 		},
 		"RS GET /v1/owner/live/revisions": {
-			"class": "admin",
+			"class": "person",
 			"evidence": "replayed",
-			"result": "known_red",
-			"note": "Observed: member B not refused: 200.",
-			"slice": "S3",
-			"reads": "desktop host settings",
-			"readAuthority": "pending:S3"
+			"result": "cannot_drive",
+			"code": "control_sees_no_seed",
+			"reason": "A's own answer to this read holds none of A's seeded names, so B's empty or different answer does not show B was kept from A's data. Install-wide: Opaque revision counters for the shared topics plus the caller's own app-read revision; no ids or content. A shared counter changes when anyone's data changes, so it shows that something changed, never what.",
+			"readAuthority": "pending:S2"
 		},
 		"RS GET /v1/owner/reachability/catalog": {
 			"class": "admin",
 			"evidence": "replayed",
 			"readAuthority": "function",
 			"result": "refused",
-			"status": 403
+			"status": 403,
+			"adminGate": "bearer"
 		},
 		"RS GET /v1/owner/reachability/drafts/:id": {
 			"class": "admin",
 			"evidence": "replayed",
 			"readAuthority": "function",
 			"result": "refused",
-			"status": 403
+			"status": 403,
+			"adminGate": "bearer"
 		},
 		"RS GET /v1/owner/reachability/events": {
 			"class": "admin",
 			"evidence": "replayed",
 			"readAuthority": "function",
 			"result": "refused",
-			"status": 403
+			"status": 403,
+			"adminGate": "bearer"
 		},
 		"RS GET /v1/owner/reachability/host-capabilities": {
 			"class": "admin",
 			"evidence": "replayed",
 			"readAuthority": "function",
 			"result": "refused",
-			"status": 403
+			"status": 403,
+			"adminGate": "bearer"
 		},
 		"RS GET /v1/owner/reachability/host-settings": {
 			"class": "admin",
 			"evidence": "replayed",
 			"readAuthority": "function",
 			"result": "refused",
-			"status": 403
+			"status": 403,
+			"adminGate": "bearer"
 		},
 		"RS GET /v1/owner/reachability/operations/:id": {
 			"class": "admin",
 			"evidence": "replayed",
 			"readAuthority": "function",
 			"result": "refused",
-			"status": 403
+			"status": 403,
+			"adminGate": "bearer"
 		},
 		"RS GET /v1/owner/reachability/setup-operations/:id": {
 			"class": "admin",
 			"evidence": "replayed",
 			"readAuthority": "function",
 			"result": "refused",
-			"status": 403
+			"status": 403,
+			"adminGate": "bearer"
 		},
 		"RS GET /v1/owner/reachability/state": {
 			"class": "admin",
 			"evidence": "replayed",
 			"readAuthority": "function",
 			"result": "refused",
-			"status": 403
+			"status": 403,
+			"adminGate": "bearer"
 		},
 		"RS GET /v1/owner/reachability/state-paths": {
 			"class": "admin",
 			"evidence": "replayed",
 			"readAuthority": "function",
 			"result": "refused",
-			"status": 403
+			"status": 403,
+			"adminGate": "bearer"
 		},
 		"RS GET /v1/owner/remote-access/config": {
 			"class": "admin",
 			"evidence": "replayed",
 			"readAuthority": "function",
 			"result": "refused",
-			"status": 403
+			"status": 403,
+			"adminGate": "bearer"
 		},
 		"RS GET /v1/owner/remote-access/inspect": {
 			"class": "admin",
 			"evidence": "replayed",
 			"readAuthority": "function",
 			"result": "refused",
-			"status": 403
+			"status": 403,
+			"adminGate": "bearer"
 		},
 		"RS GET /v1/owner/remote-access/inspect/:providerId": {
 			"class": "admin",
 			"evidence": "replayed",
 			"readAuthority": "function",
 			"result": "refused",
-			"status": 403
+			"status": 403,
+			"adminGate": "bearer"
 		},
 		"RS GET /v1/owner/show-on-today": {
 			"class": "person",
@@ -2197,14 +2206,16 @@
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/autostart": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/connections/:connectionId/config/revisions": {
 			"class": "person",
@@ -2322,35 +2333,40 @@
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/connector-install/local-sources/reload": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/connector-install/local-sources/remove": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/connector-install/local-sources/select": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/connector-install/uninstall": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/connector-install/update": {
 			"class": "person",
@@ -2417,161 +2433,184 @@
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/reachability/drafts/:id/actions/:actionId": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/reachability/drafts/:id/clear/:actionId": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/reachability/drafts/:id/commit": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/reachability/drafts/:id/discard": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/reachability/drafts/:id/discard-if-stale": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/reachability/drafts/:id/review": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/reachability/host-settings": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/reachability/operations": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/reachability/operations/:id/reconcile": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/reachability/providers/:providerId/earlier-drafts/:draftId/discard": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/reachability/recovery/check": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/reachability/routes/:id/approve": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/reachability/routes/:id/check": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/reachability/routes/:id/review": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/reachability/routes/:id/stop": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/reachability/setup-operations/:id": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/reachability/setup-operations/:id/cancel": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/reachability/setup-operations/:id/handoff": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/reachability/setups": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/reachability/setups/adopt": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/reachability/setups/adopt-draft": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/reachability/state-paths/fix": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/recovery-key/export": {
 			"class": "admin",
@@ -2592,14 +2631,16 @@
 			"evidence": "replayed",
 			"readAuthority": "function",
 			"result": "refused",
-			"status": 403
+			"status": 403,
+			"adminGate": "bearer"
 		},
 		"RS POST /v1/owner/remote-access/console-port": {
 			"class": "admin",
 			"evidence": "replayed",
 			"readAuthority": "function",
 			"result": "refused",
-			"status": 403
+			"status": 403,
+			"adminGate": "bearer"
 		},
 		"RS POST /v1/owner/show-on-today": {
 			"class": "person",
