@@ -3,6 +3,7 @@
 import {CONSOLE_OWNER_CLIENT_ID} from "pdpp-reference-implementation/reference-local-defaults";
 import type { AppReadDay } from "../lib/ref-client.ts";
 import { groupGrantAccessByApp, type AppAccess } from "../apps/app-access.ts";
+import { newestFirst } from "../lib/newest-read.ts";
 import { buildAppPractice } from "../apps/app-practice.ts";
 import { APP_PRACTICE_SOURCES } from "../lib/app-practice-sources.ts";
 import { appPractice } from "./practice.ts";
@@ -22,17 +23,17 @@ export function groupAppHistory(rows: AppReadDay[], apps: AppAccess[]): NamedApp
     const key = `${row.day}\0${app.hrefId}`;
     let day = groups.get(key);
     if (!day) { day = { ...row, reads: 0, across_sources: 0, permission_refusals: 0, sources: [], app }; groups.set(key,day); }
-    if (row.last_refusal_at && row.last_refusal_at > (day.last_refusal_at ?? "")) day.last_refusal_at = row.last_refusal_at;
+    if (row.last_refusal_at && newestFirst(row.last_refusal_at, day.last_refusal_at) < 0) day.last_refusal_at = row.last_refusal_at;
     day.reads += row.reads; day.across_sources += row.across_sources; day.permission_refusals += row.permission_refusals;
-    if ((row.last_at ?? "") > (day.last_at ?? "")) day.last_at = row.last_at;
+    if (row.last_at && newestFirst(row.last_at, day.last_at) < 0) day.last_at = row.last_at;
     for (const source of row.sources) {
       const existing = day.sources.find(item => item.source_id === source.source_id && item.connection_id === source.connection_id && item.source_kind === source.source_kind);
       if (!existing) day.sources.push({...source});
-      else { if ((source.last_at ?? "") > (existing.last_at ?? "")) existing.last_at = source.last_at; existing.reads += source.reads; existing.records = existing.records === null && source.records === null ? null : (existing.records ?? 0)+(source.records ?? 0); }
+      else { if (source.last_at && newestFirst(source.last_at, existing.last_at) < 0) existing.last_at = source.last_at; existing.reads += source.reads; existing.records = existing.records === null && source.records === null ? null : (existing.records ?? 0)+(source.records ?? 0); }
     }
   }
   for (const row of groups.values()) row.sources.sort((a,b) => b.reads-a.reads);
-  return [...groups.values()].sort((a,b) => b.day.localeCompare(a.day) || (b.last_at ?? "").localeCompare(a.last_at ?? ""));
+  return [...groups.values()].sort((a,b) => b.day.localeCompare(a.day) || newestFirst(a.last_at, b.last_at));
 }
 export function practiceAppHistory(state: string, offset: number) {
   const history = appPractice(state,offset);

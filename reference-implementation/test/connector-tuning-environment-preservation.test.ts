@@ -53,8 +53,11 @@ interface ShippedConnector {
   readonly manifest: unknown;
 }
 
+const SHIPPED_MANIFESTS = readShippedManifests();
+const SHIPPED_MANIFESTS_BY_FILE = new Map(SHIPPED_MANIFESTS.map((entry) => [entry.file, entry]));
+
 function shippedConnector(file: string): ShippedConnector {
-  const entry = readShippedManifests().find((candidate) => candidate.file === file);
+  const entry = SHIPPED_MANIFESTS_BY_FILE.get(file);
   if (!entry) {
     throw new Error(`no polyfill manifest found for ${file}`);
   }
@@ -99,7 +102,7 @@ for (const [file, keys] of Object.entries(OWNED_TUNING_KEYS)) {
     });
 
     test(`${key} does not reach any other shipped connector child`, () => {
-      const others = readShippedManifests()
+      const others = SHIPPED_MANIFESTS
         .map((entry) => entry.file)
         .filter((candidate) => candidate !== file);
       assert.ok(others.length > 7, "every shipped manifest is checked, not only the owners");
