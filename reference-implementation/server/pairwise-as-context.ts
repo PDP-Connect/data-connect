@@ -5,6 +5,7 @@ import { execDynamicSqlAcknowledged } from "../lib/db.ts";
 import { getDb } from "./db.ts";
 import {
 	completePairwiseIdentityLegacyBackfill,
+	readPairwiseDeploymentIssuer,
 	initializePairwiseIdentityRootKey,
 	lookupPairwiseInstanceMapping,
 	type PairwiseGrant,
@@ -42,6 +43,51 @@ export interface PairwiseAsIdentityContext
 		| PairwiseAsSourceAuthority
 		| null
 		| Promise<PairwiseAsSourceAuthority | null>;
+}
+
+/**
+ * The issuer every per-app handle of this deployment is namespaced under. The issuer a deployment first recorded
+ * wins over a configured one: the handles an app already holds are derived from it, so starting the same install
+ * with a different configured issuer must not change them. Only an explicit issuer migration moves a recorded issuer.
+ * Before anything is recorded, the configured issuer, then the configured public URL, then the listener this boot
+ * bound (an ephemeral localhost port) name it.
+ */
+export async function resolvePairwiseDeploymentIssuer(sources: {
+	configuredIssuer?: string | null;
+	configuredPublicUrl?: string | null;
+	ephemeralIssuer: string;
+	/** Told when the configured issuer (or, with none, the configured public URL) differs from the recorded one, which then wins. */
+	onIssuerMismatch?: (mismatch: { configured: string; recorded: string }) => void;
+}): Promise<string> {
+	const recorded = await readPairwiseDeploymentIssuer();
+	// What a first boot would record, so drift is judged against the same candidate.
+	const configured = sources.configuredIssuer || sources.configuredPublicUrl;
+	if (recorded) {
+		if (configured && configured !== recorded) {
+			// Told as a diagnostic: a notifier that throws must not fail a start that can use the recorded issuer.
+			try {
+				sources.onIssuerMismatch?.({ configured, recorded });
+			} catch {
+				// the message is lost; the recorded issuer is still the one used
+			}
+		}
+		return recorded;
+	}
+	return configured || sources.ephemeralIssuer;
+}
+
+/**
+ * The start-up message for a configured issuer that differs from the recorded one. The only issuer migration in
+ * the code is `migratePairwiseIdentityIssuer` (pairwise-identity.ts), a function exercised by tests and not wired to
+ * any operator command, so the message says that rather than naming one.
+ */
+export function describePairwiseIssuerMismatch(mismatch: { configured: string; recorded: string }): string {
+	return (
+		`Pairwise identity: this install recorded the issuer ${mismatch.recorded}, but ${mismatch.configured} is configured. ` +
+		"Keeping the recorded issuer, so the person ids apps already hold do not change. " +
+		"Moving to the configured issuer needs an explicit issuer migration (migratePairwiseIdentityIssuer), which keeps every stored id; " +
+		"there is no operator command for it yet, so until one exists the configured issuer has no effect on ids."
+	);
 }
 
 /**
