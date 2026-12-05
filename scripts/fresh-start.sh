@@ -52,38 +52,22 @@ DIRS=(
   "$HOME/Library/Caches/dev.dataconnect"
 )
 
-# Remote access keeps its files in a short folder of its own, outside the data folder
-# (reference-implementation/server/reachability/socket-home.ts): `remote-<first 8 hex of the
-# sha256 of the data folder's real path>` (`pwd -P`, the same canonical path the server hashes).
-# Remove exactly this install's folder, any half-finished copy of it (`remote-<hex>.incoming-*`)
-# never another install's, and only real directories, because `~/.dataconnect` can hold other
-# things. The removal is done by `fresh-start-remote.mjs` under the exclusive lock a start holds
-# when it moves these folders, so a reset never wipes under a live move. The lock file
-# (`remote-<hex>.lock`) is tiny and is never removed: a process that still has it open would keep
-# its lock on a deleted file while a new start locked a new one.
-sha8() {
-  if command -v sha256sum > /dev/null 2>&1; then sha256sum; else shasum -a 256; fi | cut -c1-8
-}
+# Remote access keeps its files in a short folder of its own, outside the data folder (or in a folder
+# the owner chose with PDPP_REACHABILITY_HOME), and a start may be moving them at this moment. So the
+# shell decides nothing about them: `fresh-start-wipe.mjs` takes the move lock of every home this
+# install may use before it looks at or removes anything, and does the whole wipe while holding
+# them (reference-implementation/server/reachability/socket-home.ts). The lock files are tiny and
+# are never removed: a process that still has one open would keep its lock on a deleted file while a
+# new start locked a new one. The preview below only reads.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REMOTE_DIRS=()
+WIPE="$SCRIPT_DIR/fresh-start-wipe.mjs"
 DATA_DIR="$HOME/Library/Application Support/dev.dataconnect/unified"
-if [ -d "$DATA_DIR" ]; then
-  DATA_DIR="$(cd "$DATA_DIR" && pwd -P)"
+REMOTE_DIRS=()
+if command -v node > /dev/null 2>&1; then
+  while IFS= read -r path; do
+    [ -n "$path" ] && REMOTE_DIRS+=("$path")
+  done < <(node "$WIPE" list "$DATA_DIR")
 fi
-REMOTE_NAME="remote-$(printf '%s' "$DATA_DIR" | sha8)"
-REMOTE_HOMES=()
-for parent in "$HOME/.dataconnect" "${XDG_STATE_HOME:-$HOME/.local/state}/dataconnect"; do
-  found_remote=false
-  for path in "$parent/$REMOTE_NAME" "$parent/$REMOTE_NAME".incoming-*; do
-    if [ -d "$path" ] && [ ! -L "$path" ]; then
-      REMOTE_DIRS+=("$path")
-      found_remote=true
-    fi
-  done
-  if $found_remote; then
-    REMOTE_HOMES+=("$parent/$REMOTE_NAME")
-  fi
-done
 
 # App paths (only for --uninstall)
 APP_PATHS=(
@@ -130,34 +114,20 @@ fi
 
 echo ""
 
-# Remote access folders first, under the move lock. If another DataConnect process holds it, stop
-# before anything is removed.
-if [ ${#REMOTE_HOMES[@]} -gt 0 ]; then
-  if ! command -v node > /dev/null 2>&1; then
-    echo -e "  ${RED}node is needed to remove remote access files safely; nothing was removed.${NC}"
-    exit 1
-  fi
-  node "$SCRIPT_DIR/fresh-start-remote.mjs" "${REMOTE_HOMES[@]}" || {
-    echo -e "  ${RED}Nothing was removed.${NC}"
-    exit 1
-  }
+# One wipe under the move locks, taken first. If another DataConnect process holds one, nothing is
+# removed.
+if ! command -v node > /dev/null 2>&1; then
+  echo -e "  ${RED}node is needed to reset safely; nothing was removed.${NC}"
+  exit 1
 fi
-
-for path in "${DIRS[@]}"; do
-  if [ -e "$path" ]; then
-    rm -rf "$path"
-    echo -e "  ${RED}removed${NC} $path"
-  fi
-done
-
+WIPE_PATHS=("${DIRS[@]}")
 if $UNINSTALL; then
-  for path in "${APP_PATHS[@]}"; do
-    if [ -e "$path" ]; then
-      rm -rf "$path"
-      echo -e "  ${RED}removed${NC} $path"
-    fi
-  done
+  WIPE_PATHS+=("${APP_PATHS[@]}")
 fi
+node "$WIPE" wipe "$DATA_DIR" "${WIPE_PATHS[@]}" || {
+  echo -e "  ${RED}Nothing was removed.${NC}"
+  exit 1
+}
 
 echo ""
 if $UNINSTALL; then

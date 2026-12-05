@@ -89,15 +89,20 @@ for (const xdg of ["set", "unset"] as const) {
 }
 
 // A reset takes the lock a start holds while it moves the files, so it never wipes under a live move.
-async function installWithHeldLock(t: test.TestContext) {
+async function installWithHeldLock(t: test.TestContext, destinationExists = true) {
   const home = await mkdtemp(join(await realpath("/tmp"), "l-"));
   t.after(() => rm(home, { recursive: true, force: true }));
   const dataDir = join(home, "Library", "Application Support", "dev.dataconnect", "unified");
   await mkdir(dataDir, { recursive: true });
   await writeFile(join(dataDir, "pdpp.sqlite"), "data");
   const named = join(home, ".dataconnect", `remote-${createHash("sha256").update(await realpath(dataDir)).digest("hex").slice(0, 8)}`);
-  await mkdir(named, { recursive: true });
-  await writeFile(join(named, "state.json"), "{}");
+  // The earlier version's files, under the data folder: what a mover is about to move.
+  await mkdir(join(dataDir, "reachability"), { recursive: true });
+  await writeFile(join(dataDir, "reachability", "embedding-state.json"), "{}");
+  if (destinationExists) {
+    await mkdir(named, { recursive: true });
+    await writeFile(join(named, "state.json"), "{}");
+  }
   const env: NodeJS.ProcessEnv = { ...process.env, FRESH_START_NO_KILL: "1", HOME: home, XDG_STATE_HOME: join(home, "s") };
   const mover = spawn(process.execPath, [holder, named], { env });
   t.after(() => { mover.kill("SIGKILL"); });
@@ -143,3 +148,40 @@ test("a reset waits for a move that is still running, then wipes", { skip: proce
   assert.equal(await exists(named), false);
   assert.equal(await exists(dataDir), false);
 });
+
+test("a reset while a mover holds the lock before any destination or staging folder exists reports busy and removes nothing", { skip: process.platform === "win32" }, async (t) => {
+  const { dataDir, env, mover, named } = await installWithHeldLock(t, false);
+  assert.equal(await exists(named), false, "the mover has made no destination folder yet");
+  assert.deepEqual((await readdir(join(named, ".."))).filter((name) => !name.startsWith("remote-")), [], "and no staging folder");
+  await assert.rejects(
+    run("bash", [script, "--yes"], { env: { ...env, FRESH_START_LOCK_WAIT_MS: "100" } }),
+    (error: { code?: number; stderr?: string; stdout?: string }) => {
+      assert.notEqual(error.code, 0);
+      assert.match(`${error.stderr}${error.stdout}`, /Another DataConnect process is moving/);
+      return true;
+    },
+  );
+  assert.equal(await exists(join(dataDir, "reachability", "embedding-state.json")), true, "the files the mover is about to move are untouched");
+  assert.equal(await exists(join(dataDir, "pdpp.sqlite")), true, "so is the rest of the data folder");
+  mover.kill("SIGKILL");
+});
+
+// A home the owner chose by hand: the reset names it and removes it, but only when it holds remote
+// access state; `PDPP_REACHABILITY_HOME` pointing at some other folder never removes that folder.
+for (const holdsState of [true, false]) {
+  test(`a home set by hand is ${holdsState ? "named and removed" : "left alone when it holds no remote access files"}`, { skip: process.platform === "win32" }, async (t) => {
+    const home = await mkdtemp(join(await realpath("/tmp"), "o-"));
+    t.after(() => rm(home, { recursive: true, force: true }));
+    const dataDir = join(home, "Library", "Application Support", "dev.dataconnect", "unified");
+    await mkdir(dataDir, { recursive: true });
+    await writeFile(join(dataDir, "pdpp.sqlite"), "data");
+    const chosen = join(home, "chosen");
+    await mkdir(join(chosen, holdsState ? "identities" : "notes"), { recursive: true });
+    await writeFile(join(chosen, holdsState ? "embedding-state.json" : "notes.txt"), "{}");
+    const env: NodeJS.ProcessEnv = { ...process.env, FRESH_START_NO_KILL: "1", HOME: home, XDG_STATE_HOME: join(home, "s"), PDPP_REACHABILITY_HOME: chosen };
+    const { stdout } = await run("bash", [script, "--yes"], { env });
+    assert.equal(stdout.includes(chosen), holdsState, `the output ${holdsState ? "names" : "does not name"} the chosen folder`);
+    assert.equal(await exists(chosen), !holdsState);
+    assert.equal(await exists(dataDir), false, "the data folder is removed either way");
+  });
+}

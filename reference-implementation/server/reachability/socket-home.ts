@@ -102,19 +102,25 @@ const present = (path: string) => stat(path).then(() => true, (error: NodeJS.Err
  */
 export async function remoteHome(dataDir: string, where: HomeWhere = {}): Promise<string> {
   const platform = where.platform ?? process.platform;
+  const { state, dot } = await homeCandidates(dataDir, where);
+  if (platform === "linux" && Buffer.byteLength(state) + SPARE_BYTES <= socketHomeLimit(platform)) return state;
+  return dot;
+}
+
+/**
+ * Both places `remoteHome` may choose for this data folder: the state folder's (used on Linux only)
+ * and the account's `~/.dataconnect`. The name is a hash of the data folder's real path, so a link to the
+ * folder and the folder itself name one home.
+ */
+async function homeCandidates(dataDir: string, where: HomeWhere): Promise<{ state: string; dot: string }> {
   const env = where.env ?? process.env;
   const account = await resolved(where.userHome ?? homedir());
-  // The name is a hash of the data folder's real path, so a link to the folder and the folder itself
-  // name one home. `scripts/fresh-start.sh` computes it the same way (`pwd -P`).
   const name = `remote-${createHash("sha256").update(await resolved(dataDir)).digest("hex").slice(0, 8)}`;
-  if (platform === "linux") {
-    const configured = env.XDG_STATE_HOME?.trim();
-    const state = await resolved(configured && isAbsolute(configured) ? configured : join(account, ".local", "state"));
-    const home = join(state, "dataconnect", name);
-    if (Buffer.byteLength(home) + SPARE_BYTES <= socketHomeLimit(platform)) return home;
-  }
   // `~/.dataconnect` may be a link to another folder; Gozar refuses a link inside its path.
-  return join(await resolved(join(account, ".dataconnect")), name);
+  const dot = join(await resolved(join(account, ".dataconnect")), name);
+  const configured = env.XDG_STATE_HOME?.trim();
+  const state = await resolved(configured && isAbsolute(configured) ? configured : join(account, ".local", "state"));
+  return { state: join(state, "dataconnect", name), dot };
 }
 
 const MARKER = ".moved-from.json";
@@ -298,23 +304,76 @@ async function moveState(legacy: string, target: string, files: MoveFiles, waitM
   return withMoveLock(target, () => moveLocked(legacy, target, files), waitMs);
 }
 
+// --- Resetting ----------------------------------------------------------------------------------
+//
+// A reset (`scripts/fresh-start.sh`, through `fresh-start-wipe.mjs`) must never wipe under a live
+// move, and a move can start at any moment, before any destination or staging folder exists. So the
+// reset takes the move lock of every home this install may use FIRST, before it looks at or removes
+// anything, and does the whole wipe while holding them. The lock files are never removed.
+
+const GOZAR_STATE_ENTRIES = ["identities", "embedding-state.json", "custody", "setup", "attached"];
+
+/** The homes this install may use, where a mover may hold a lock: the ones to lock before a reset. */
+async function homesToLock(dataDir: string, where: HomeWhere): Promise<string[]> {
+  const { state, dot } = await homeCandidates(dataDir, where);
+  return [...new Set([dot, ...((where.platform ?? process.platform) === "linux" ? [state] : [])])].sort();
+}
+
+/** Every place an install's remote access home may be, on any system: the ones a reset removes. */
+async function homesToRemove(dataDir: string, where: HomeWhere): Promise<string[]> {
+  const { state, dot } = await homeCandidates(dataDir, where);
+  return [...new Set([dot, state])].sort();
+}
+
+/** A folder an owner chose with `PDPP_REACHABILITY_HOME` counts as remote access files only if it holds Gozar's state. */
+async function chosenHomeToRemove(where: HomeWhere): Promise<string | null> {
+  const chosen = (where.env ?? process.env)[REACHABILITY_HOME_ENV]?.trim();
+  if (!chosen || !isAbsolute(chosen)) return null;
+  const info = await lstat(chosen).catch(() => null);
+  if (!info?.isDirectory()) return null;
+  const names = await readdir(chosen).catch(() => [] as string[]);
+  return names.some((name) => GOZAR_STATE_ENTRIES.includes(name)) ? chosen : null;
+}
+
+/** A home and its half-finished copies (`<home>.incoming-*`): real folders only, never a link or a file. */
+async function homeFolders(home: string): Promise<string[]> {
+  const parent = dirname(home);
+  const names = [basename(home), ...(await readdir(parent).catch(() => [] as string[])).filter((name) => name.startsWith(`${basename(home)}.incoming-`))];
+  const found: string[] = [];
+  for (const name of names) {
+    const path = join(parent, name);
+    if ((await lstat(path).catch(() => null))?.isDirectory()) found.push(path);
+  }
+  return found;
+}
+
+/** What a reset would remove of remote access files, for its preview. Reads only; takes no lock. */
+export async function remoteAccessFolders(dataDir: string, where: HomeWhere = {}): Promise<string[]> {
+  const [homes, chosen] = await Promise.all([homesToRemove(dataDir, where), chosenHomeToRemove(where)]);
+  return [...(await Promise.all(homes.map(homeFolders))).flat(), ...(chosen ? [chosen] : [])];
+}
+
+async function holding<T>(homes: string[], work: () => Promise<T>, waitMs: number): Promise<T> {
+  const [first, ...rest] = homes;
+  return first === undefined ? work() : withMoveLock(first, () => holding(rest, work, waitMs), waitMs);
+}
+
 /**
- * Remove a remote access home and any half-finished copy of it (`<home>.incoming-*`), holding the
- * move lock for the whole removal, so a reset never wipes under a live move. Only real folders are
- * removed (never a link, never a file). The lock file stays.
+ * Wipe for a reset: take the move lock of every home first (waiting up to `waitMs` each, then throwing
+ * "Another DataConnect process is moving <name>" with nothing removed), then, holding them all, remove
+ * the remote access folders and every path in `paths`. Returns what was removed.
  */
-export async function removeRemoteHome(home: string, waitMs = 30_000): Promise<string[]> {
-  return withMoveLock(home, async () => {
-    const parent = dirname(home);
-    const names = [basename(home), ...(await readdir(parent)).filter((name) => name.startsWith(`${basename(home)}.incoming-`))];
+export async function wipeUnderMoveLocks(dataDir: string, paths: string[], where: HomeWhere & { waitMs?: number } = {}): Promise<string[]> {
+  const waitMs = where.waitMs ?? 30_000;
+  return holding(await homesToLock(dataDir, where), async () => {
     const removed: string[] = [];
-    for (const name of names) {
-      const path = join(parent, name);
-      const info = await lstat(path).catch(() => null);
-      if (info?.isDirectory()) {
-        await rm(path, { recursive: true, force: true });
-        removed.push(path);
-      }
+    const remove = async (path: string) => {
+      await rm(path, { recursive: true, force: true });
+      removed.push(path);
+    };
+    for (const path of await remoteAccessFolders(dataDir, where)) await remove(path);
+    for (const path of paths) {
+      if (await lstat(path).then(() => true, () => false)) await remove(path);
     }
     return removed;
   }, waitMs);

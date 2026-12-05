@@ -321,4 +321,5 @@ test("desktop host repairs group- and other-writable state folders inside the da
 
   const report = await host.statePaths.inspect();
   assert.deepEqual(report.paths, []);
+  assert.equal(report.home, home, "diagnostics name the home set by hand, not the default one");
 });

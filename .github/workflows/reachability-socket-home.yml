@@ -11,7 +11,7 @@ on:
       - "reference-implementation/test/fixtures/reachability-move-child.ts"
       - "reference-implementation/test/fixtures/reachability-lock-holder.ts"
       - "scripts/fresh-start.sh"
-      - "scripts/fresh-start-remote.mjs"
+      - "scripts/fresh-start-wipe.mjs"
   push:
     branches:
       - main
