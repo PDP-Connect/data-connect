@@ -44,13 +44,16 @@ import {
   createTraceContext,
   emitSpineEvent,
   generateSpineId,
+  getLatestRunEvent,
   getRunRecordOutcomes,
   getRunStartedEvent,
   getRunTerminalEvent,
   getRunTerminalStatus,
   listSpineCorrelations,
   listAppAccess,
+  listRunLifecycleConnectionIds,
   listSpineEventsPage,
+  type RunKey,
   searchSpine,
 } from "../lib/spine.ts";
 import { buildEventPayload } from "../operations/as-client-event-subscriptions/index.ts";
@@ -275,6 +278,7 @@ import {
   type IntrospectionCallerCredentials,
 } from "./introspection-http.ts";
 import {
+  bearerChallengeHeader,
   buildAuthorizationServerMetadata,
   buildClientEventSubscriptionsCapability,
   buildHybridRetrievalCapability,
@@ -642,6 +646,9 @@ import {
   semanticIndexBackfillForManifest,
   supportsDeviceSemanticAttemptDeadline,
 } from "./search-semantic.ts";
+import { createPairwiseBindingProducer } from "./pairwise-as-bindings.ts";
+import { PairwiseAsIdentityContextSlot, startPairwiseAfterListen } from "./pairwise-as-context.ts";
+import { readPairwiseDeploymentIssuer } from "./pairwise-identity.ts";
 import { requireSourceDeclaration } from "./source-declaration.ts";
 import type { AcceptedSourceDeclarationRevisionStore } from "./source-declaration-trust/revision-store.ts";
 import {
@@ -1697,10 +1704,6 @@ function rejectUntrustedMetadataHost(
   return true;
 }
 
-function httpQuotedString(value: unknown) {
-  return String(value).replace(/["\\]/g, "\\$&");
-}
-
 function resourceUnconfiguredError(): ApiError {
   return Object.assign(new Error(RESOURCE_UNCONFIGURED_MESSAGE), { code: RESOURCE_UNCONFIGURED_CODE }) as ApiError;
 }
@@ -1738,18 +1741,11 @@ function getProtectedResourceMetadataUrl(res: ResLike) {
 
 /**
  * spec-core §8 "Protected resource metadata": every RS 401 carries a
- * `WWW-Authenticate: Bearer` challenge (RFC 6750 §3). It names the metadata
- * document in `resource_metadata` (RFC 9728 §5.1) when the RS has a trusted
- * URL for it, and it adds `error="invalid_token"` when a token was presented
- * and rejected. An untrusted, host-derived URL is never echoed.
+ * `WWW-Authenticate: Bearer` challenge, built by `bearerChallengeHeader`. An
+ * untrusted, host-derived URL is never echoed.
  */
 function setProtectedResourceMetadataChallenge(res: ResLike, { tokenRejected }: { tokenRejected: boolean }) {
-  const metadataUrl = getProtectedResourceMetadataUrl(res);
-  const params = [
-    ...(metadataUrl ? [`resource_metadata="${httpQuotedString(metadataUrl)}"`] : []),
-    ...(tokenRejected ? ['error="invalid_token"'] : []),
-  ];
-  res.setHeader("WWW-Authenticate", params.length ? `Bearer ${params.join(", ")}` : "Bearer");
+  res.setHeader("WWW-Authenticate", bearerChallengeHeader(getProtectedResourceMetadataUrl(res), { tokenRejected }));
 }
 
 function sha256Hex(value: string) {
@@ -3772,6 +3768,29 @@ async function resolveRegisteredConnectorManifest(connectorId: string) {
   return manifest;
 }
 
+/**
+ * The source an instance's connector declares, the fact the binding producer and the instance authority record
+ * read. A configured native source declares for its own storage connector; every other connector declares through
+ * its registered manifest.
+ */
+async function declaredSourceForConnector(
+  connectorId: string,
+  nativeManifest: Record<string, unknown> | null | undefined
+): Promise<{ declarationVersion: string; sourceId: string } | null> {
+  const native = nativeManifest as { storage_binding?: { connector_id?: unknown } } | null | undefined;
+  const manifest =
+    native?.storage_binding?.connector_id === connectorId
+      ? nativeManifest
+      : await resolveRegisteredConnectorManifest(connectorId).catch(() => null);
+  const declaration = (manifest?.source_declaration ?? null) as {
+    declaration_version?: unknown;
+    source?: { id?: unknown };
+  } | null;
+  return typeof declaration?.source?.id === "string" && typeof declaration.declaration_version === "string"
+    ? { declarationVersion: declaration.declaration_version, sourceId: declaration.source.id }
+    : null;
+}
+
 // Keyed by the current setup binding kind; each builder returns the durable
 // replacement binding. A new setup-binding kind only needs an entry here.
 const SETUP_BINDING_PROMOTIONS: Record<
@@ -5565,18 +5584,14 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // See openspec/changes/surface-run-handle-resolvability.
   mountRefRunStatus(app, {
     controller,
-    getLatestRunEvent: async (runId: string) => {
-      const page = await listSpineEventsPage("run", runId, { limit: 20 });
-      return (page.events.at(-1) ?? null) as unknown as Parameters<
-        typeof mountRefRunStatus
-      >[1]["getLatestRunEvent"] extends (id: string) => Promise<infer R>
-        ? R
-        : never;
-    },
-    getRunRecordOutcomes: (runId: string) => getRunRecordOutcomes(runId),
-    getRunStartedEvent: (runId: string) => getRunStartedEvent(runId),
-    getRunTerminalEvent: (runId: string) => getRunTerminalEvent(runId),
+    getLatestRunEvent: (runId: string, connectionId: string | null, scope: PersonScope) =>
+      getLatestRunEvent(runId, connectionId, scope),
+    getRunRecordOutcomes: (key: RunKey) => getRunRecordOutcomes(key),
+    getRunStartedEvent: (runId: string, connectionId: string | null) => getRunStartedEvent(runId, connectionId),
+    getRunTerminalEvent: (runId: string, connectionId: string | null) => getRunTerminalEvent(runId, connectionId),
     handleError,
+    listRunConnectionIds: (runId: string, scope: PersonScope) => listRunLifecycleConnectionIds(runId, scope),
+    ownerPersonScope,
     pdppError,
     requireOwnerSession: ownerAuth.requireOwnerSession,
   } as unknown as Parameters<typeof mountRefRunStatus>[1]);
@@ -9262,6 +9277,29 @@ export async function startServer(
   const providerAuthExchanger =
     opts.providerAuthExchanger ?? buildGenericProviderAuthExchanger(createRequestConnectorInstanceCredentialStore);
 
+  const pairwiseIdentity = new PairwiseAsIdentityContextSlot();
+  const pairwiseBindingProducer = createPairwiseBindingProducer({
+    context: pairwiseIdentity,
+    declaredSource: (connectorId) => declaredSourceForConnector(connectorId, nativeConfig?.nativeManifest),
+    getInstance: async (connectorInstanceId) => (await createRequestConnectorInstanceStore().get(connectorInstanceId)) ?? null,
+    listAllInstances: async () => {
+      const sql = "SELECT DISTINCT owner_subject_id FROM connector_instances";
+      const rows = isPostgresStorageBackend()
+        ? (await postgresQuery<{ owner_subject_id: string }>(sql)).rows
+        : getDb().prepare(sql).all<{ owner_subject_id: string }>();
+      const store = createRequestConnectorInstanceStore();
+      return (await Promise.all(rows.map((row) => store.listByOwner(row.owner_subject_id)))).flat();
+    },
+    listOwnerInstances: async (token) =>
+      await createRequestConnectorInstanceStore().listByOwner(token.subject_id as string),
+  }, {
+    onBackfillError: ({ connectorId, connectorInstanceId }, err) => {
+      logger.error?.(
+        { connectorId, connectorInstanceId, err },
+        "pairwise bindings: could not record one instance's authority at boot; the others went on"
+      );
+    },
+  });
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.serviceAndRegistrySetup);
   const asApp = buildAsApp({
     acceptedCollectorProtocolVersions: opts.acceptedCollectorProtocolVersions,
@@ -9352,6 +9390,23 @@ export async function startServer(
     });
   }
   const asPort = (asServer.address() as import("net").AddressInfo).port;
+  // The pairwise issuer namespaces every per-app handle, so it must not drift between boots. An explicitly
+  // configured issuer wins; an unconfigured deployment (an ephemeral localhost port) keeps the one it first recorded.
+  // This only prepares identity state: no token check or read uses it yet, so a failure here is logged and the AS
+  // keeps serving exactly as before.
+  try {
+    await startPairwiseAfterListen({
+      backfill: () => pairwiseBindingProducer.backfill(),
+      context: pairwiseIdentity,
+      resolveIssuer: async () =>
+        configuredAsIssuer ||
+        (await readPairwiseDeploymentIssuer()) ||
+        configuredAsPublicUrl ||
+        `http://localhost:${asPort}`,
+    });
+  } catch (err) {
+    logger.error?.({ err }, "pairwise identity: preparation failed; token checks and reads are unaffected");
+  }
   const bindUrlHost = bindHost.includes(":") && !bindHost.startsWith("[") ? `[${bindHost}]` : bindHost;
   const selfCallUrlHost = selfCallUrlHostForBindHost(bindHost);
   asPublicUrl ||= defaultAsPublicUrl(bindHost, asPort);

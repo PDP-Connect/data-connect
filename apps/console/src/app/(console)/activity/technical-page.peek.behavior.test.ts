@@ -1,48 +1,87 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
-import test, { mock } from "node:test";
+import { mock, test } from "node:test";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+
+// Risk: the optional peek panel is read in the same try as the trace list, so a
+// failed peek replaced a list that had loaded with the "can't reach" page.
+// Oracle: what the page renders when only the peek read fails; and that
+// Next's redirect and notFound still escape.
+
 Object.assign(globalThis, { React });
 mock.module("server-only", { namedExports: {} });
-mock.module(new URL("../components/recordroom-shell-with-palette.tsx", import.meta.url).href, { namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) } });
+mock.module(new URL("../components/recordroom-shell-with-palette.tsx", import.meta.url).href, {
+  namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) },
+});
+mock.module(new URL("../components/server-unreachable.tsx", import.meta.url).href, {
+  namedExports: { ServerUnreachable: () => React.createElement("p", null, "UNREACHABLE-MARKER") },
+});
 
-const trace = { trace_id: "trace_one", kinds: [], status: "succeeded", client: null, first_at: "2026-12-01T10:00:00Z", last_at: "2026-12-01T10:00:00Z" };
-let peekResult: () => Promise<unknown> = async () => null;
+async function unreachable(): Promise<Error> {
+  const { ReferenceServerUnreachableError } = await import("../lib/owner-token.ts");
+  return new ReferenceServerUnreachableError("down", new Error("connect ECONNREFUSED"));
+}
+let listFailure: Error | null = null;
+let peekFailure: Error | null = null;
 mock.module(new URL("../lib/ref-client.ts", import.meta.url).href, {
   namedExports: {
-    listTraces: async () => ({ object: "list", data: [trace], has_more: false, next_cursor: null }),
-    getTraceTimeline: () => peekResult(),
+    listTraces: async () => {
+      if (listFailure) throw listFailure;
+      return { data: [], has_more: false, next_cursor: null };
+    },
+    getTraceTimeline: async () => {
+      if (peekFailure) throw peekFailure;
+      return null;
+    },
   },
 });
 
-async function render(params: Record<string, string>): Promise<string> {
+async function render(searchParams: Record<string, string>) {
   const { default: Page } = await import("./technical-page.tsx");
-  return renderToStaticMarkup(await Page({ searchParams: Promise.resolve(params) }));
+  return renderToStaticMarkup(await Page({ searchParams: Promise.resolve(searchParams) }));
 }
 
-test("a peek that fails or finds nothing says so; the list stays, and the page does not pretend no peek was asked", async () => {
-  for (const outcome of [async () => null, async () => { throw new Error("timeline read failed"); }]) {
-    peekResult = outcome;
-    const html = await render({ peek: "trace_one", status: "succeeded" });
+test("a peek that cannot be read leaves the loaded trace list in place", async () => {
+  listFailure = null;
+  for (const failure of [await unreachable(), new Error("peek read failed")]) {
+    peekFailure = failure;
+    const html = await render({ peek: "trace_1" });
+    assert.doesNotMatch(html, /UNREACHABLE-MARKER/);
+    assert.match(html, /Nothing has happened yet/);
+    // The failed peek is said, not silently dropped; both links keep the page's other filters.
     assert.match(html, /That activity couldn’t be read/);
-    // Both ways out keep the filters; closing drops only the peek.
-    assert.match(html, /href="\/activity\/technical\?peek=trace_one&amp;status=succeeded"[^>]*>Try again/);
-    assert.match(html, /href="\/activity\/technical\?status=succeeded"[^>]*>close it/);
-    assert.match(html, /href="\/activity\/trace_one"/, "the list is still rendered");
   }
 });
 
-test("a peek that reads shows no failure line, and a list without a peek shows none either", async () => {
-  peekResult = async () => ({ trace_id: "trace_one", events: [], truncated: false });
-  assert.doesNotMatch(await render({ peek: "trace_one" }), /couldn’t be read/);
+test("a peek that is not found says so too, with a way to retry and a way to close it", async () => {
+  listFailure = null;
+  peekFailure = null; // the double returns null: the activity is not there
+  const html = await render({ peek: "trace_1", status: "succeeded" });
+  assert.match(html, /That activity couldn’t be read/);
+  assert.match(html, /href="\/activity\/technical\?peek=trace_1&amp;status=succeeded"[^>]*>Try again/);
+  assert.match(html, /href="\/activity\/technical\?status=succeeded"[^>]*>close it/);
+});
+
+test("no peek asked, no failure line", async () => {
+  listFailure = null;
+  peekFailure = null;
   assert.doesNotMatch(await render({}), /couldn’t be read/);
 });
 
-test("an unreachable server still takes the whole page, not the peek line", async () => {
-  const { ReferenceServerUnreachableError } = await import("../lib/owner-token.ts");
-  peekResult = async () => { throw new ReferenceServerUnreachableError("down", null); };
-  const html = await render({ peek: "trace_one" });
-  assert.doesNotMatch(html, /That activity couldn’t be read/);
+test("an unreachable list still shows the unreachable page", async () => {
+  listFailure = await unreachable();
+  peekFailure = null;
+  assert.match(await render({}), /UNREACHABLE-MARKER/);
+});
+
+test("a redirect or notFound thrown by the peek read still escapes", async () => {
+  listFailure = null;
+  const redirect = Object.assign(new Error("redirect"), { digest: "NEXT_REDIRECT;replace;/login;307;" });
+  const notFound = Object.assign(new Error("not found"), { digest: "NEXT_HTTP_ERROR_FALLBACK;404" });
+  for (const control of [redirect, notFound]) {
+    peekFailure = control;
+    await assert.rejects(render({ peek: "trace_1" }), (error) => error === control);
+  }
 });

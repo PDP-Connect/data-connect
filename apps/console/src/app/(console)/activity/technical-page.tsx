@@ -102,35 +102,15 @@ function hasActiveFilters(params: Params): boolean {
   return Boolean(params.status || params.q || params.client_id || params.provider_id);
 }
 
-/**
- * The activity peeked at beside the list. "failed" is any peek that gave nothing to show (the read failed, or the
- * activity is not there), so the page says so instead of rendering the list as if no peek had been asked for.
- * An unreachable server and a redirect still go to the page-level handling.
- */
-async function readPeek(traceId: string): Promise<{ kind: "read"; envelope: TimelineEnvelope } | { kind: "failed" }> {
-  try {
-    const envelope = await getTraceTimeline(traceId);
-    return envelope ? { kind: "read", envelope } : { kind: "failed" };
-  } catch (err) {
-    unstable_rethrow(err);
-    if (err instanceof ReferenceServerUnreachableError) {
-      throw err;
-    }
-    return { kind: "failed" };
-  }
-}
-
 export default async function TracesPage({ searchParams }: { searchParams: Promise<Params> }) {
   const params = await searchParams;
   const filters = traceListFilters(params);
 
   let result: ListResponse<TraceSummary>;
-  let peek: Awaited<ReturnType<typeof readPeek>> | null = null;
+  let peekEnvelope: TimelineEnvelope | null = null;
+  let peekFailed = false;
   try {
     result = await listTraces(filters);
-    if (params.peek) {
-      peek = await readPeek(params.peek);
-    }
   } catch (err) {
     if (err instanceof ReferenceServerUnreachableError) {
       return (
@@ -144,8 +124,19 @@ export default async function TracesPage({ searchParams }: { searchParams: Promi
     throw err;
   }
 
+  // The peek is optional: if only it fails, the list that loaded stays.
+  // Redirect and notFound still escape through unstable_rethrow.
+  if (params.peek) {
+    try {
+      peekEnvelope = await getTraceTimeline(params.peek);
+      peekFailed = peekEnvelope === null;
+    } catch (err) {
+      unstable_rethrow(err);
+      peekFailed = true;
+    }
+  }
+
   const hasFilters = hasActiveFilters(params);
-  const peekEnvelope = peek?.kind === "read" ? peek.envelope : null;
   const peekTraceId = params.peek && peekEnvelope ? params.peek : null;
   const isPeeking = Boolean(peekTraceId);
 
@@ -155,7 +146,7 @@ export default async function TracesPage({ searchParams }: { searchParams: Promi
 
       <TraceFilterBand params={params} />
       {hasFilters ? <ActiveFilterChips params={params} /> : null}
-      {peek?.kind === "failed" ? (
+      {peekFailed ? (
         <p className="rr-g-text-small text-destructive" role="alert">
           That activity couldn’t be read. <a href={listHref(params)}>Try again</a> or <a href={listHref(params, { peek: undefined })}>close it</a>.
         </p>
