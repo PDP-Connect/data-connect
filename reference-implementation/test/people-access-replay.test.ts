@@ -11,16 +11,19 @@
  * - `public` route: B and a caller with no credential see none of A's things.
  * - Console pages, handlers and actions cannot be sent a request here. Their
  *   import graph says whether they reach the owner bearer, and that bearer is
- *   driven as A and then as B.
+ *   driven as A and then as B: one shared sign-in proof, with A's own read as its
+ *   positive control. An entry that reaches only the bearer is covered by that proof
+ *   (`sign_in_proof`, never counted as a driven page); one that also reads through
+ *   another server path is not exercised (`cannot_drive`).
  *
  * A route that leaks is `known_red` and stays red until a slice fixes it; a
  * route that stops leaking fails here until its entry is flipped. A route the
  * replay cannot send is `cannot_drive` with a code and a reason.
  *
- * Passing this file does not mean the routes are safe. The test skips
- * `cannot_drive` entries because it cannot send them, and expects `known_red`
- * ones to leak. Both are open work: the report names them and `openWork` says
- * whether anything remains.
+ * Passing this file does not mean the routes are safe. A `cannot_drive` entry gets one
+ * bounded probe (a leak fails the test, a GET that now answers makes the entry stale),
+ * but it stays open work unless the probe drives it, and `known_red` entries are
+ * expected to leak. The report names them and `openWork` says whether anything remains.
  *
  * Runs on whichever database the world picks (SQLite, or PostgreSQL when
  * PDPP_TEST_POSTGRES_URL is set). When PEOPLE_REPLAY_OUT names a file, the
@@ -29,11 +32,22 @@
  */
 
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after, before, test } from "node:test";
 
+import { createConnectorInstallService, createFileConnectorInstallStore } from "../server/connector-install/index.ts";
 import { loadManifest, type Entry } from "./helpers/people/access-manifest.ts";
-import { consoleReach, driveConsoleSeam, judgeSeam, type SeamObservation } from "./helpers/people/console-reach.ts";
+import {
+	classifySeamRead,
+	consoleEntryProblem,
+	consoleReach,
+	driveConsoleSeam,
+	judgeSeam,
+	type Reach,
+	type SeamObservation,
+} from "./helpers/people/console-reach.ts";
 import {
 	CANNOT_DRIVE_CODES,
 	CONTRACT_HEADERS,
@@ -41,6 +55,7 @@ import {
 	type Observation,
 	type RouteClass,
 	answerText,
+	cannotDriveProblem,
 	driveRoutes,
 	judge,
 	openWork,
@@ -53,14 +68,29 @@ const isServerKey = (key: string) => /^(AS|RS) /.test(key);
 let world: PeopleWorld;
 let observations: Map<string, Observation>;
 let seam: SeamObservation;
+let installDir = "";
 
 before(async () => {
-	world = await startPeopleWorld();
+	// The install service is the real one with an empty, offline catalog: the default one fetches
+	// the registry, so the catalog route would answer 200 with a network and 503 without, and the
+	// replay would judge the same route differently on a machine that has none.
+	installDir = mkdtempSync(join(tmpdir(), "people-replay-install-"));
+	world = await startPeopleWorld({
+		connectorInstallService: createConnectorInstallService({
+			catalogLoader: async () => [],
+			dataDir: installDir,
+			installArtifact: () => {
+				throw new Error("the replay installs nothing");
+			},
+			registerManifest: () => Promise.resolve(),
+			store: createFileConnectorInstallStore(installDir),
+		}),
+	});
 	// First: the route replay ends sessions (logout, revoke-all), and the seam needs both people signed in.
 	seam = await driveConsoleSeam(world);
-	const driven = Object.entries(manifest.entries)
-		.filter(([key, entry]) => isServerKey(key) && entry.result !== "cannot_drive")
-		.map(([key]) => key);
+	// Every server route, the cannot_drive ones too: each gets one bounded probe, so a route that
+	// now answers cannot hide a leak behind its entry.
+	const driven = Object.keys(manifest.entries).filter(isServerKey);
 	const classOf = (key: string): RouteClass => (manifest.entries[key] as Entry).class;
 	observations = await driveRoutes(world, driven, {
 		admin: new Set(driven.filter((key) => classOf(key) === "admin")),
@@ -70,6 +100,7 @@ before(async () => {
 
 after(async () => {
 	await world?.close();
+	if (installDir) rmSync(installDir, { force: true, recursive: true });
 });
 
 function describeProblem(key: string, entry: Entry, judged: Judgement): string | null {
@@ -128,6 +159,34 @@ test("every driven route behaves as its manifest entry says", (t) => {
 	assert.deepEqual(problems, []);
 });
 
+test("a cannot_drive entry is probed once: a leak is always a problem, and a route that now answers makes the entry stale", () => {
+	const problems: string[] = [];
+	for (const [key, entry] of Object.entries(manifest.entries)) {
+		if (!isServerKey(key) || entry.result !== "cannot_drive") continue;
+		const seen = observations.get(key);
+		if (!seen) continue;
+		const problem = cannotDriveProblem(key, entry.code, judge(entry.class, key, seen));
+		if (problem) problems.push(problem);
+	}
+	assert.deepEqual(problems, []);
+});
+
+test("a cannot_drive probe: undriven stays open, a leak or a driven answer does not stay hidden", () => {
+	const code = "needs_live_interaction";
+	const got = (key: string, judged: Judgement) => cannotDriveProblem(key, code, judged);
+	assert.equal(got("AS POST /x", { kind: "undriven", detail: "400" }), null);
+	assert.match(got("AS POST /x", { kind: "leak", detail: "B read A's" }) ?? "", /leak/);
+	assert.match(got("AS GET /x", { kind: "green", detail: "own rows" }) ?? "", /stale/);
+	// A write that answers cleanly says nothing of whether A's things can be addressed with it.
+	assert.equal(got("RS DELETE /mcp", { kind: "green", detail: "B answered 200" }), null);
+	assert.equal(got("AS POST /setup", { kind: "public_clean" }), null);
+	assert.match(got("AS GET /x", { kind: "public_clean" }) ?? "", /stale/);
+	assert.match(got("AS GET /x", { existence: false, kind: "refused", status: 403 }) ?? "", /stale/);
+	// A refused write says nothing about whether the route can now be driven: it stays open.
+	assert.equal(got("AS POST /x", { existence: false, kind: "refused", status: 403 }), null);
+	assert.equal(got("AS DELETE /x", { existence: false, kind: "refused", status: 404 }), null);
+});
+
 test("a route the replay does not drive says why, with a code from the list", () => {
 	for (const [key, entry] of Object.entries(manifest.entries)) {
 		if (entry.result !== "cannot_drive") continue;
@@ -142,11 +201,11 @@ test("a route the replay does not drive says why, with a code from the list", ()
 	}
 });
 
-test("the console's owner bearer: whose data it reads decides every console entry that reaches it", () => {
+test("the console entries: the sign-in proof covers those that read only through the owner bearer", () => {
 	const reach = consoleReach();
-	const { leaks: seamLeaks, working } = judgeSeam(seam);
-	assert.ok(working, "the bearer B is handed reads neither person's records: the seam probe is not working");
+	const verdict = judgeSeam(seam);
 	const problems: string[] = [];
+	const counts: Record<string, number> = {};
 	for (const [key, entry] of Object.entries(manifest.entries)) {
 		if (!key.startsWith("console ")) continue;
 		const found = reach.get(key);
@@ -154,31 +213,18 @@ test("the console's owner bearer: whose data it reads decides every console entr
 			problems.push(`${key}: the import graph has no entry for it`);
 			continue;
 		}
-		if (found.bearer) {
-			const want = seamLeaks ? "known_red" : null;
-			if (want ? entry.result !== want : entry.result === "known_red")
-				problems.push(
-					`${key}: reaches the owner bearer, and B's session ${seamLeaks ? "reads A's records" : "reads only B's"}; the entry says ${entry.result}`,
-				);
-		} else if (found.proxy) {
-			// A forward to a path the server has no route for answers 404 to everyone: not_applicable, no upstream.
-			if (!entry.upstream && entry.result !== "not_applicable")
-				problems.push(`${key}: forwards the request but names no upstream`);
-		} else if (found.server) {
-			if (entry.result !== "cannot_drive" || entry.code !== "console_session_forward")
-				problems.push(
-					`${key}: calls a server without the bearer; the entry must be cannot_drive console_session_forward, it says ${entry.result}`,
-				);
-		} else if (entry.result !== "not_applicable") {
-			problems.push(`${key}: reaches no server, so it reads no data; the entry says ${entry.result}`);
-		}
+		counts[entry.result] = (counts[entry.result] ?? 0) + 1;
+		const problem = consoleEntryProblem(key, entry, found, verdict);
+		if (problem) problems.push(problem);
 	}
 	assert.deepEqual(problems, []);
+	assert.notEqual(verdict.kind, "undriven", `the sign-in proof proved nothing: ${verdict.detail}`);
 });
 
 function observation(over: Partial<Observation>): Observation {
 	return {
 		anonLeaked: [],
+		anonStatus: 200,
 		changedA: false,
 		leaked: [],
 		ownSaw: ["a"],
@@ -187,6 +233,13 @@ function observation(over: Partial<Observation>): Observation {
 		status: 200,
 		...over,
 	};
+}
+
+/** The same observation with one field never recorded, as when the request was never sent. */
+function without(seen: Observation, field: keyof Observation): Observation {
+	const copy: Partial<Observation> = { ...seen };
+	delete copy[field];
+	return copy as Observation;
 }
 
 test("the judge: what counts as a leak, a refusal and a green", () => {
@@ -313,6 +366,8 @@ test("a public answer that is no authorization answer proves nothing", () => {
 		assert.equal(judge("public", key, observation({ status })).kind, "undriven", `B ${status}`);
 	for (const anonStatus of [400, 500, 503])
 		assert.equal(judge("public", key, observation({ anonStatus })).kind, "undriven", `anon ${anonStatus}`);
+	// No answer from the caller with no credential: the route was never asked as them.
+	assert.equal(judge("public", key, without(observation({}), "anonStatus")).kind, "undriven", "missing anonymous answer");
 	// An answer, a redirect and a refusal each say what the server meant.
 	for (const status of [200, 204, 302, 401, 403, 404])
 		assert.equal(judge("public", key, observation({ anonStatus: status, status })).kind, "public_clean", `public ${status}`);
@@ -320,30 +375,117 @@ test("a public answer that is no authorization answer proves nothing", () => {
 	assert.equal(judge("public", key, observation({ leaked: ["a"], status: 500 })).kind, "leak");
 });
 
-test("an admin GET whose own control fails is undriven, not refused", () => {
+test("an admin GET whose own control fails or is missing is undriven, not refused", () => {
 	const key = "AS GET /example";
 	for (const ownStatus of [400, 401, 404, 500])
 		assert.equal(judge("admin", key, observation({ ownStatus, status: 403 })).kind, "undriven", `control ${ownStatus}`);
 	assert.equal(judge("admin", key, observation({ ownStatus: 200, status: 403 })).kind, "refused");
-	// A member that is not refused is a leak whatever the control did: the handler ran for B.
-	for (const status of [200, 409, 500])
-		assert.equal(judge("admin", key, observation({ ownStatus: status === 200 ? 200 : 409, status })).kind, "leak", `member ${status}`);
+	// No control answer at all is no positive control: the refusal proves nothing.
+	assert.equal(judge("admin", key, without(observation({ status: 403 }), "ownStatus")).kind, "undriven", "missing control");
+	// A member that is answered with a success is a leak whatever the control did: the handler ran for B.
+	for (const ownStatus of [200, 409])
+		assert.equal(judge("admin", key, observation({ ownStatus, status: 200 })).kind, "leak", `member 200, control ${ownStatus}`);
 	// A write has no control GET: the refusal stands.
 	assert.equal(judge("admin", "AS POST /example", observation({ status: 403 })).kind, "refused");
-	// The same for a person route: a failed control is never a refusal or a green.
+	// The same for a person route: a failed or missing control is never a refusal or a green.
 	for (const status of [200, 403, 404])
 		assert.equal(judge("person", key, observation({ ownStatus: 404, status })).kind, "undriven", `person ${status}`);
+	assert.equal(judge("person", key, without(observation({ status: 404 }), "ownStatus")).kind, "undriven", "person, missing control");
 });
 
-test("the console seam leaks when B's session reads A's records, whatever the token text", () => {
-	// B was handed a different token that still reads A's records.
-	assert.deepEqual(judgeSeam({ bHoldsAsBearer: false, bearerReadsA: true, bearerReadsB: true }), { leaks: true, working: true });
-	// The same token, and it reads A's.
-	assert.deepEqual(judgeSeam({ bHoldsAsBearer: true, bearerReadsA: true, bearerReadsB: false }), { leaks: true, working: true });
-	// The same token text that reads none of A's records is no leak.
-	assert.deepEqual(judgeSeam({ bHoldsAsBearer: true, bearerReadsA: false, bearerReadsB: true }), { leaks: false, working: true });
-	// B's own bearer reading B's records.
-	assert.deepEqual(judgeSeam({ bHoldsAsBearer: false, bearerReadsA: false, bearerReadsB: true }), { leaks: false, working: true });
-	// A bearer that reads nobody's records means the probe itself is broken.
-	assert.deepEqual(judgeSeam({ bHoldsAsBearer: false, bearerReadsA: false, bearerReadsB: false }), { leaks: false, working: false });
+test("an admin request that gets no authorization answer is undriven, never a leak", () => {
+	for (const key of ["AS GET /example", "AS POST /example"])
+		for (const status of [400, 405, 409, 422, 429, 500, 502, 503, "error" as const])
+			assert.equal(judge("admin", key, observation({ ownStatus: 200, status })).kind, "undriven", `${key} ${status}`);
+	// A redirect says nothing about whether the member was refused or served.
+	assert.equal(judge("admin", "AS GET /example", observation({ ownStatus: 200, status: 302 })).kind, "undriven");
+	// What the member's answer holds, and what it changed, still win over any status.
+	for (const status of [400, 409, 500, 503]) {
+		assert.equal(judge("admin", "AS GET /example", observation({ leaked: ["a"], status })).kind, "leak", `data ${status}`);
+		assert.equal(judge("admin", "AS POST /example", observation({ changedA: true, status })).kind, "leak", `state ${status}`);
+		assert.equal(judge("admin", "AS GET /example", observation({ ownSawB: ["b"], status })).kind, "leak", `own ${status}`);
+	}
+	assert.equal(judge("admin", "AS POST /example", observation({ status: 204 })).kind, "leak", "a write served to a member");
+});
+
+test("a read through a bearer is classified by what it shows, and an outage is not a refusal", () => {
+	assert.equal(classifySeamRead(200, "... private to a ...", "private to a"), "read");
+	assert.equal(classifySeamRead(200, "{\"data\":[]}", "private to a"), "kept_out");
+	for (const status of [401, 403, 404]) assert.equal(classifySeamRead(status, "", "private to a"), "kept_out", `${status}`);
+	for (const status of [400, 409, 429, 500, 502, 503, "error" as const])
+		assert.equal(classifySeamRead(status, "", "private to a"), "unavailable", `${status}`);
+});
+
+test("the sign-in proof: A's bearer must read A's records before B's failing to is a result", () => {
+	const seen = (over: Partial<SeamObservation>): SeamObservation => ({
+		aReadsA: "read",
+		bHoldsAsBearer: false,
+		bReadsA: "kept_out",
+		bReadsB: "read",
+		...over,
+	});
+	// B's bearer reads A's records: a leak, whatever the token text.
+	assert.equal(judgeSeam(seen({ bReadsA: "read" })).kind, "leak");
+	assert.equal(judgeSeam(seen({ bHoldsAsBearer: true, bReadsA: "read" })).kind, "leak");
+	// An observed read wins even when the control failed.
+	assert.equal(judgeSeam(seen({ aReadsA: "unavailable", bReadsA: "read" })).kind, "leak");
+	// Both controls read their own records and B is kept out: clean.
+	assert.equal(judgeSeam(seen({})).kind, "clean");
+	assert.equal(judgeSeam(seen({ bHoldsAsBearer: true })).kind, "clean", "the same token text that reads none of A's is no leak");
+	// A's own bearer does not read A's marker: B being kept out proves nothing.
+	for (const aReadsA of ["kept_out", "unavailable"] as const)
+		assert.equal(judgeSeam(seen({ aReadsA })).kind, "undriven", `control ${aReadsA}`);
+	// B's request was not answered: an outage, not a refusal.
+	assert.equal(judgeSeam(seen({ bReadsA: "unavailable" })).kind, "undriven");
+	// B's bearer reads nobody's records: the probe itself is broken.
+	for (const bReadsB of ["kept_out", "unavailable"] as const)
+		assert.equal(judgeSeam(seen({ bReadsB })).kind, "undriven", `B's own ${bReadsB}`);
+});
+
+test("a console entry is covered by the sign-in proof only when every call it makes goes through the bearer", () => {
+	const reach = (over: Partial<Reach>): Reach => ({
+		bearer: true,
+		otherServerPaths: [],
+		paths: [],
+		proxy: false,
+		server: true,
+		...over,
+	});
+	const clean = judgeSeam({ aReadsA: "read", bHoldsAsBearer: false, bReadsA: "kept_out", bReadsB: "read" });
+	const leaking = judgeSeam({ aReadsA: "read", bHoldsAsBearer: true, bReadsA: "read", bReadsB: "read" });
+	const broken = judgeSeam({ aReadsA: "unavailable", bHoldsAsBearer: false, bReadsA: "unavailable", bReadsB: "read" });
+	const covered = { evidence: "sign_in_proof", reason: "covered by the sign-in proof", result: "sign_in_proof" } as never;
+	const notApplicable = { reason: "the import graph reaches no server", result: "not_applicable" } as never;
+	const known_red = { class: "person", note: "shares one bearer", reads: "owner bearer", result: "known_red", slice: "S2" } as never;
+	const otherPath = {
+		code: "console_other_server_path",
+		reason: "x",
+		result: "cannot_drive",
+	} as never;
+
+	// Only the bearer: covered, and nothing else may carry the proof's name or stand in for it.
+	assert.equal(consoleEntryProblem("console page /a", covered, reach({}), clean), null);
+	assert.match(consoleEntryProblem("console page /a", notApplicable, reach({}), clean) ?? "", /sign_in_proof/);
+	assert.match(consoleEntryProblem("console page /a", otherPath, reach({}), clean) ?? "", /sign_in_proof/);
+	// A bearer entry that also reads through another path is not exercised, and is never not_applicable or covered.
+	const mixed = reach({ otherServerPaths: ["src/lib/ref-client.ts"] });
+	assert.equal(consoleEntryProblem("console page /a", otherPath, mixed, clean), null);
+	assert.match(consoleEntryProblem("console page /a", covered, mixed, clean) ?? "", /another path/);
+	assert.match(consoleEntryProblem("console page /a", notApplicable, mixed, clean) ?? "", /another path/);
+	// A proof that read nothing, or got no answer, covers nothing.
+	assert.match(consoleEntryProblem("console page /a", covered, reach({}), broken) ?? "", /proved nothing/);
+	assert.equal(consoleEntryProblem("console page /a", otherPath, mixed, broken), null, "an uncovered entry does not rest on the proof");
+	// A leaking seam makes every entry that reaches the bearer known_red.
+	assert.equal(consoleEntryProblem("console page /a", known_red, reach({}), leaking), null);
+	assert.match(consoleEntryProblem("console page /a", covered, reach({}), leaking) ?? "", /known_red/);
+	assert.equal(consoleEntryProblem("console page /a", known_red, mixed, leaking), null);
+	// An entry that does not reach the bearer takes no part in the proof, and may not carry its name.
+	const noBearer = reach({ bearer: false });
+	assert.match(consoleEntryProblem("console page /a", covered, noBearer, clean) ?? "", /does not reach the owner bearer/);
+	assert.equal(
+		consoleEntryProblem("console page /a", { code: "console_session_forward", reason: "x", result: "cannot_drive" } as never, noBearer, clean),
+		null,
+	);
+	assert.match(consoleEntryProblem("console page /a", notApplicable, noBearer, clean) ?? "", /calls a server/);
+	assert.equal(consoleEntryProblem("console page /a", notApplicable, reach({ bearer: false, server: false }), clean), null);
 });

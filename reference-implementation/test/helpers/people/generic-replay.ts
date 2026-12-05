@@ -78,6 +78,10 @@ export const CANNOT_DRIVE_CODES = {
 		"A's own answer to this read holds none of A's seeded names, so B's empty or different answer does not show B was kept from A's data",
 	console_session_forward:
 		"a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed",
+	host_state_unavailable:
+		"the guards let the member through and the handler answers 409 or 500 because the world holds no desktop host state to report; the route returned no state and gave no authorization answer, so this is open: neither a pass nor a leak",
+	console_other_server_path:
+		"a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads",
 } as const;
 export type CannotDriveCode = keyof typeof CANNOT_DRIVE_CODES;
 
@@ -146,6 +150,33 @@ export type Judgement =
 	| { kind: "green"; detail: string }
 	| { kind: "public_clean" }
 	| { kind: "undriven"; detail: string };
+
+/**
+ * What a `cannot_drive` entry's one bounded probe means. The entry says the replay cannot send
+ * this route a request that proves anything. If the probe shows a leak, that is a problem the
+ * entry must not hide. If a GET is now driven (a green, a clean public answer, or a refusal that
+ * held up against a working control), the entry is stale. An undriven probe leaves it open, and
+ * so does a write: a write that answers cleanly or is refused says nothing of whether the replay
+ * can address A's things with it (a DELETE with no session to name answers 2xx to everyone).
+ */
+export function cannotDriveProblem(
+	key: string,
+	code: CannotDriveCode,
+	judged: Judgement,
+): string | null {
+	switch (judged.kind) {
+		case "undriven":
+			return null;
+		case "leak":
+			return `${key}: cannot_drive ${code}, but the probe shows a leak (${judged.detail}); mark it known_red with its slice`;
+		case "green":
+		case "public_clean":
+		case "refused":
+			return key.split(" ")[1] === "GET"
+				? `${key}: cannot_drive ${code} is stale: a GET is now driven (${judged.kind}); give it its own entry`
+				: null;
+	}
+}
 
 /** Only a guard so a hung request fails the replay instead of hanging it. */
 const REQUEST_GUARD_MS = 8000;
@@ -1011,11 +1042,15 @@ export function judge(cls: RouteClass, key: string, seen: Observation): Judgemen
 			return { detail: `public answer holds ${[...seen.anonLeaked, ...seen.leaked]}`, kind: "leak" };
 		if (seen.changedA)
 			return { detail: `B's call (${seen.status}) changed A's things`, kind: "leak" };
-		// A clean body only counts when the request got an answer: a 400 for a bad body or a 5xx
-		// is what a request that never reached the route gives too.
-		for (const [who, status] of [["B", seen.status], ["the caller with no credential", seen.anonStatus]] as const)
-			if (status !== undefined && !answered(status))
+		// A clean body only counts when both callers got an answer: a 400 for a bad body or a 5xx
+		// is what a request that never reached the route gives too, and a caller that was never
+		// asked proves nothing.
+		for (const [who, status] of [["B", seen.status], ["the caller with no credential", seen.anonStatus]] as const) {
+			if (status === undefined)
+				return { detail: `${who} was never asked, so a clean answer proves nothing`, kind: "undriven" };
+			if (!answered(status))
 				return { detail: `${who} got ${status}, which is not an answer about this route`, kind: "undriven" };
+		}
 		return { kind: "public_clean" };
 	}
 	if (seen.ownSawB.length > 0)
@@ -1035,12 +1070,21 @@ export function judge(cls: RouteClass, key: string, seen: Observation): Judgemen
 		};
 	if (cls === "admin") {
 		if (seen.status === 401 || seen.status === 403 || seen.status === 404) {
-			// A's own control failed: a refusal for B proves nothing when the admin gets no answer either.
-			if (method === "GET" && seen.ownStatus !== undefined && !ok(seen.ownStatus))
-				return { detail: `A's own control answers ${seen.ownStatus}`, kind: "undriven" };
+			// A refusal for B proves nothing when the admin gets no answer either, so a read needs a control
+			// that is known and answered: a missing one is not a pass.
+			if (method === "GET" && !(seen.ownStatus !== undefined && ok(seen.ownStatus)))
+				return {
+					detail:
+						seen.ownStatus === undefined
+							? "A's own control was never asked"
+							: `A's own control answers ${seen.ownStatus}`,
+					kind: "undriven",
+				};
 			return { existence: false, kind: "refused", status: seen.status };
 		}
-		return { detail: `member B not refused: ${seen.status}`, kind: "leak" };
+		// Served: the handler ran for a member. Anything else (a 400, a 409, a 5xx, a redirect) did not decide.
+		if (ok(seen.status)) return { detail: `member B not refused: ${seen.status}`, kind: "leak" };
+		return { detail: `B answered ${seen.status}, which is not an authorization answer`, kind: "undriven" };
 	}
 	if (
 		seen.differsFromUnknown === true &&
@@ -1061,8 +1105,12 @@ export function judge(cls: RouteClass, key: string, seen: Observation): Judgemen
 			detail: `B's request naming A's id answered ${seen.status}; the same request naming an id that names nothing answered ${seen.unknownStatus}`,
 			kind: "leak",
 		};
-	if (method === "GET" && seen.ownStatus !== undefined && !ok(seen.ownStatus))
-		return { detail: `A's own control answers ${seen.ownStatus}`, kind: "undriven" };
+	if (method === "GET" && !(seen.ownStatus !== undefined && ok(seen.ownStatus)))
+		return {
+			detail:
+				seen.ownStatus === undefined ? "A's own control was never asked" : `A's own control answers ${seen.ownStatus}`,
+			kind: "undriven",
+		};
 	if (
 		typeof seen.status === "number" &&
 		((REFUSAL.has(seen.status) && seen.status !== 401) ||

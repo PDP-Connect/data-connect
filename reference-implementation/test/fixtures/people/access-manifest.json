@@ -138,11 +138,10 @@
 		},
 		"AS GET /_ref/app-history/records": {
 			"class": "person",
-			"evidence": "read",
-			"result": "cannot_drive",
-			"code": "needs_read_audit_events",
-			"reason": "the answer is built from the read audit trail, which the world's seed reads do not write before the replay",
-			"readAuthority": "pending:S2"
+			"evidence": "replayed",
+			"reason": "Replayed: B answered 200 with none of A's things while A's own read holds A's.",
+			"readAuthority": "pending:S2",
+			"result": "green_guard"
 		},
 		"AS GET /_ref/approvals": {
 			"class": "person",
@@ -816,10 +815,9 @@
 		},
 		"AS GET /setup": {
 			"class": "public",
-			"evidence": "read",
-			"result": "cannot_drive",
-			"code": "needs_unclaimed_install",
-			"reason": "mounted only before anyone has claimed the install; this world is claimed"
+			"evidence": "replayed",
+			"reason": "Replayed: this world is claimed, so B and a caller with no credential get an answer with none of A's things. The unclaimed path stays unexercised.",
+			"result": "not_applicable"
 		},
 		"AS OPTIONS /neko": {
 			"class": "person",
@@ -1828,16 +1826,18 @@
 		},
 		"RS GET /v1/event-subscriptions": {
 			"class": "person",
+			"code": "control_sees_no_seed",
 			"evidence": "replayed",
-			"result": "green_guard",
-			"reason": "Replayed: B answered 200 with none of A's things.",
+			"reason": "A's own answer to this read holds none of A's seeded names, so B's empty or different answer does not show B was kept from A's data. Observed: B answered 200 with none of A's things, and A's own answer holds none either.",
+			"result": "cannot_drive",
 			"readAuthority": "pending:S2"
 		},
 		"RS GET /v1/event-subscriptions/:subscription_id": {
 			"class": "person",
+			"code": "control_sees_no_seed",
 			"evidence": "replayed",
-			"result": "refused",
-			"status": 404,
+			"reason": "A's own answer to this read holds none of A's seeded names, so B's empty or different answer does not show B was kept from A's data. Observed: B answered 404, and A's own read of the same id answers 404 too.",
+			"result": "cannot_drive",
 			"readAuthority": "pending:S2"
 		},
 		"RS GET /v1/owner/app-config": {
@@ -1851,11 +1851,10 @@
 		},
 		"RS GET /v1/owner/autostart": {
 			"class": "admin",
+			"code": "host_state_unavailable",
 			"evidence": "replayed",
-			"result": "known_red",
-			"note": "Observed: member B not refused: 500.",
-			"slice": "S3",
-			"reads": "desktop host settings",
+			"reason": "the guards let the member through and the handler answers 409 or 500 because the world holds no desktop host state to report; the route returned no state and gave no authorization answer, so this is open: neither a pass nor a leak. Observed: B answered 500 after the guards; it reads desktop host settings; the slice that puts it through the read authority is S3",
+			"result": "cannot_drive",
 			"readAuthority": "pending:S3"
 		},
 		"RS GET /v1/owner/connections": {
@@ -1969,110 +1968,98 @@
 		},
 		"RS GET /v1/owner/reachability/catalog": {
 			"class": "admin",
+			"code": "host_state_unavailable",
 			"evidence": "replayed",
-			"result": "known_red",
-			"note": "Observed: member B not refused: 409.",
-			"slice": "S3",
-			"reads": "host remote-access and reachability state",
+			"reason": "the guards let the member through and the handler answers 409 or 500 because the world holds no desktop host state to report; the route returned no state and gave no authorization answer, so this is open: neither a pass nor a leak. Observed: B answered 409 after the guards; it reads host remote-access and reachability state; the slice that puts it through the read authority is S3",
+			"result": "cannot_drive",
 			"readAuthority": "pending:S3"
 		},
 		"RS GET /v1/owner/reachability/drafts/:id": {
 			"class": "admin",
+			"code": "host_state_unavailable",
 			"evidence": "replayed",
-			"result": "known_red",
-			"note": "Observed: member B not refused: 409.",
-			"slice": "S3",
-			"reads": "host remote-access and reachability state",
+			"reason": "the guards let the member through and the handler answers 409 or 500 because the world holds no desktop host state to report; the route returned no state and gave no authorization answer, so this is open: neither a pass nor a leak. Observed: B answered 409 after the guards; it reads host remote-access and reachability state; the slice that puts it through the read authority is S3",
+			"result": "cannot_drive",
 			"readAuthority": "pending:S3"
 		},
 		"RS GET /v1/owner/reachability/events": {
 			"class": "admin",
+			"code": "host_state_unavailable",
 			"evidence": "replayed",
-			"result": "known_red",
-			"note": "Observed: member B not refused: 409.",
-			"slice": "S3",
-			"reads": "host remote-access and reachability state",
+			"reason": "the guards let the member through and the handler answers 409 or 500 because the world holds no desktop host state to report; the route returned no state and gave no authorization answer, so this is open: neither a pass nor a leak. Observed: B answered 409 after the guards; it reads host remote-access and reachability state; the slice that puts it through the read authority is S3",
+			"result": "cannot_drive",
 			"readAuthority": "pending:S3"
 		},
 		"RS GET /v1/owner/reachability/host-capabilities": {
 			"class": "admin",
+			"code": "host_state_unavailable",
 			"evidence": "replayed",
-			"result": "known_red",
-			"note": "Observed: member B not refused: 409.",
-			"slice": "S3",
-			"reads": "host remote-access and reachability state",
+			"reason": "the guards let the member through and the handler answers 409 or 500 because the world holds no desktop host state to report; the route returned no state and gave no authorization answer, so this is open: neither a pass nor a leak. Observed: B answered 409 after the guards; it reads host remote-access and reachability state; the slice that puts it through the read authority is S3",
+			"result": "cannot_drive",
 			"readAuthority": "pending:S3"
 		},
 		"RS GET /v1/owner/reachability/host-settings": {
 			"class": "admin",
+			"code": "host_state_unavailable",
 			"evidence": "replayed",
-			"result": "known_red",
-			"note": "Observed: member B not refused: 409.",
-			"slice": "S3",
-			"reads": "host remote-access and reachability state",
+			"reason": "the guards let the member through and the handler answers 409 or 500 because the world holds no desktop host state to report; the route returned no state and gave no authorization answer, so this is open: neither a pass nor a leak. Observed: B answered 409 after the guards; it reads host remote-access and reachability state; the slice that puts it through the read authority is S3",
+			"result": "cannot_drive",
 			"readAuthority": "pending:S3"
 		},
 		"RS GET /v1/owner/reachability/operations/:id": {
 			"class": "admin",
+			"code": "host_state_unavailable",
 			"evidence": "replayed",
-			"result": "known_red",
-			"note": "Observed: member B not refused: 409.",
-			"slice": "S3",
-			"reads": "host remote-access and reachability state",
+			"reason": "the guards let the member through and the handler answers 409 or 500 because the world holds no desktop host state to report; the route returned no state and gave no authorization answer, so this is open: neither a pass nor a leak. Observed: B answered 409 after the guards; it reads host remote-access and reachability state; the slice that puts it through the read authority is S3",
+			"result": "cannot_drive",
 			"readAuthority": "pending:S3"
 		},
 		"RS GET /v1/owner/reachability/setup-operations/:id": {
 			"class": "admin",
+			"code": "host_state_unavailable",
 			"evidence": "replayed",
-			"result": "known_red",
-			"note": "Observed: member B not refused: 409.",
-			"slice": "S3",
-			"reads": "host remote-access and reachability state",
+			"reason": "the guards let the member through and the handler answers 409 or 500 because the world holds no desktop host state to report; the route returned no state and gave no authorization answer, so this is open: neither a pass nor a leak. Observed: B answered 409 after the guards; it reads host remote-access and reachability state; the slice that puts it through the read authority is S3",
+			"result": "cannot_drive",
 			"readAuthority": "pending:S3"
 		},
 		"RS GET /v1/owner/reachability/state": {
 			"class": "admin",
+			"code": "host_state_unavailable",
 			"evidence": "replayed",
-			"result": "known_red",
-			"note": "Observed: member B not refused: 409.",
-			"slice": "S3",
-			"reads": "host remote-access and reachability state",
+			"reason": "the guards let the member through and the handler answers 409 or 500 because the world holds no desktop host state to report; the route returned no state and gave no authorization answer, so this is open: neither a pass nor a leak. Observed: B answered 409 after the guards; it reads host remote-access and reachability state; the slice that puts it through the read authority is S3",
+			"result": "cannot_drive",
 			"readAuthority": "pending:S3"
 		},
 		"RS GET /v1/owner/reachability/state-paths": {
 			"class": "admin",
+			"code": "host_state_unavailable",
 			"evidence": "replayed",
-			"result": "known_red",
-			"note": "Observed: member B not refused: 409.",
-			"slice": "S3",
-			"reads": "host remote-access and reachability state",
+			"reason": "the guards let the member through and the handler answers 409 or 500 because the world holds no desktop host state to report; the route returned no state and gave no authorization answer, so this is open: neither a pass nor a leak. Observed: B answered 409 after the guards; it reads host remote-access and reachability state; the slice that puts it through the read authority is S3",
+			"result": "cannot_drive",
 			"readAuthority": "pending:S3"
 		},
 		"RS GET /v1/owner/remote-access/config": {
 			"class": "admin",
+			"code": "host_state_unavailable",
 			"evidence": "replayed",
-			"result": "known_red",
-			"note": "Observed: member B not refused: 409.",
-			"slice": "S3",
-			"reads": "host remote-access and reachability state",
+			"reason": "the guards let the member through and the handler answers 409 or 500 because the world holds no desktop host state to report; the route returned no state and gave no authorization answer, so this is open: neither a pass nor a leak. Observed: B answered 409 after the guards; it reads host remote-access and reachability state; the slice that puts it through the read authority is S3",
+			"result": "cannot_drive",
 			"readAuthority": "pending:S3"
 		},
 		"RS GET /v1/owner/remote-access/inspect": {
 			"class": "admin",
+			"code": "host_state_unavailable",
 			"evidence": "replayed",
-			"result": "known_red",
-			"note": "Observed: member B not refused: 409.",
-			"slice": "S3",
-			"reads": "host remote-access and reachability state",
+			"reason": "the guards let the member through and the handler answers 409 or 500 because the world holds no desktop host state to report; the route returned no state and gave no authorization answer, so this is open: neither a pass nor a leak. Observed: B answered 409 after the guards; it reads host remote-access and reachability state; the slice that puts it through the read authority is S3",
+			"result": "cannot_drive",
 			"readAuthority": "pending:S3"
 		},
 		"RS GET /v1/owner/remote-access/inspect/:providerId": {
 			"class": "admin",
+			"code": "host_state_unavailable",
 			"evidence": "replayed",
-			"result": "known_red",
-			"note": "Observed: member B not refused: 409.",
-			"slice": "S3",
-			"reads": "host remote-access and reachability state",
+			"reason": "the guards let the member through and the handler answers 409 or 500 because the world holds no desktop host state to report; the route returned no state and gave no authorization answer, so this is open: neither a pass nor a leak. Observed: B answered 409 after the guards; it reads host remote-access and reachability state; the slice that puts it through the read authority is S3",
+			"result": "cannot_drive",
 			"readAuthority": "pending:S3"
 		},
 		"RS GET /v1/owner/show-on-today": {
@@ -2612,20 +2599,18 @@
 		},
 		"RS POST /v1/owner/remote-access/config": {
 			"class": "admin",
+			"code": "host_state_unavailable",
 			"evidence": "replayed",
-			"result": "known_red",
-			"note": "Observed: member B not refused: 409.",
-			"slice": "S3",
-			"reads": "host remote-access and reachability state",
+			"reason": "the guards let the member through and the handler answers 409 or 500 because the world holds no desktop host state to report; the route returned no state and gave no authorization answer, so this is open: neither a pass nor a leak. Observed: B answered 409 after the guards; it reads host remote-access and reachability state; the slice that puts it through the read authority is S3",
+			"result": "cannot_drive",
 			"readAuthority": "pending:S3"
 		},
 		"RS POST /v1/owner/remote-access/console-port": {
 			"class": "admin",
+			"code": "host_state_unavailable",
 			"evidence": "replayed",
-			"result": "known_red",
-			"note": "Observed: member B not refused: 409.",
-			"slice": "S3",
-			"reads": "host remote-access and reachability state",
+			"reason": "the guards let the member through and the handler answers 409 or 500 because the world holds no desktop host state to report; the route returned no state and gave no authorization answer, so this is open: neither a pass nor a leak. Observed: B answered 409 after the guards; it reads host remote-access and reachability state; the slice that puts it through the read authority is S3",
+			"result": "cannot_drive",
 			"readAuthority": "pending:S3"
 		},
 		"RS POST /v1/owner/show-on-today": {
@@ -2653,21 +2638,24 @@
 		},
 		"console action (console)/activity/day/load-more-reads.tsx#loadMoreReads": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console action (console)/activity/load-earlier-activity.tsx#loadEarlierActivity": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console action (console)/apps/[grantId]/revoke-action.ts#revokeGrantAccessAction": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console action (console)/apps/deny-pending-group-action.ts#denyPendingGroupAction": {
 			"class": "person",
@@ -2685,9 +2673,10 @@
 		},
 		"console action (console)/apps/page.tsx#denyPracticeAction": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/operator-approvals.ts, src/app/(console)/lib/ref-client.ts, src/app/(console)/settings/owner-sessions-data.ts",
+			"result": "cannot_drive"
 		},
 		"console action (console)/apps/pending-actions.ts#approveReviewedPendingApprovalAction": {
 			"class": "person",
@@ -2761,21 +2750,24 @@
 		},
 		"console action (console)/connect/static-secret/[connectorId]/actions.ts#createStaticSecretConnectionAction": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/operator-runs.ts, src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console action (console)/connect/static-secret/[connectorId]/actions.ts#replaceStaticSecretCredentialAction": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/operator-runs.ts, src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console action (console)/connect/status/[connectionId]/page.tsx#retryAction": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/operator-runs.ts, src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console action (console)/deployment/actions.ts#rebuildDatasetSummaryAction": {
 			"class": "person",
@@ -2821,21 +2813,24 @@
 		},
 		"console action (console)/device-exporters/actions.ts#createEnrollmentCodeAction": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console action (console)/device-exporters/actions.ts#revokeDeviceExporterAction": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console action (console)/device-exporters/actions.ts#revokeUnusedDeviceExportersAction": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console action (console)/event-subscriptions/disable-action.ts#disableSubscriptionAction": {
 			"class": "person",
@@ -2846,9 +2841,10 @@
 		},
 		"console action (console)/explore/actions.ts#loadExploreBuckets": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console action (console)/lib/live-channel-actions.ts#mintLiveChannelAction": {
 			"class": "person",
@@ -2859,27 +2855,31 @@
 		},
 		"console action (console)/schedules/actions.ts#deleteScheduleAction": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/operator-runs.ts, src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console action (console)/schedules/actions.ts#pauseScheduleAction": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/operator-runs.ts, src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console action (console)/schedules/actions.ts#resumeScheduleAction": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/operator-runs.ts, src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console action (console)/schedules/actions.ts#upsertScheduleAction": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/operator-runs.ts, src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console action (console)/settings/desktop-pairing-actions.ts#createDesktopPairingAction": {
 			"class": "person",
@@ -2890,33 +2890,33 @@
 		},
 		"console action (console)/settings/desktop-settings-actions.ts#loadAppConfigAction": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"evidence": "sign_in_proof",
+			"reason": "Covered by the shared sign-in proof, not driven itself: it reaches the owner bearer and no other server path. The console mints one bearer per request from that request's own session (owner-token.ts getOwnerToken); the proof checks that A's bearer reads A's records and B's reads B's and is kept out of A's. What the server returns is judged by that route's own entry.",
+			"result": "sign_in_proof"
 		},
 		"console action (console)/settings/desktop-settings-actions.ts#loadAutostartAction": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"evidence": "sign_in_proof",
+			"reason": "Covered by the shared sign-in proof, not driven itself: it reaches the owner bearer and no other server path. The console mints one bearer per request from that request's own session (owner-token.ts getOwnerToken); the proof checks that A's bearer reads A's records and B's reads B's and is kept out of A's. What the server returns is judged by that route's own entry.",
+			"result": "sign_in_proof"
 		},
 		"console action (console)/settings/desktop-settings-actions.ts#saveAppConfigAction": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"evidence": "sign_in_proof",
+			"reason": "Covered by the shared sign-in proof, not driven itself: it reaches the owner bearer and no other server path. The console mints one bearer per request from that request's own session (owner-token.ts getOwnerToken); the proof checks that A's bearer reads A's records and B's reads B's and is kept out of A's. What the server returns is judged by that route's own entry.",
+			"result": "sign_in_proof"
 		},
 		"console action (console)/settings/desktop-settings-actions.ts#saveAppConfigFieldAction": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"evidence": "sign_in_proof",
+			"reason": "Covered by the shared sign-in proof, not driven itself: it reaches the owner bearer and no other server path. The console mints one bearer per request from that request's own session (owner-token.ts getOwnerToken); the proof checks that A's bearer reads A's records and B's reads B's and is kept out of A's. What the server returns is judged by that route's own entry.",
+			"result": "sign_in_proof"
 		},
 		"console action (console)/settings/desktop-settings-actions.ts#setAutostartAction": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"evidence": "sign_in_proof",
+			"reason": "Covered by the shared sign-in proof, not driven itself: it reaches the owner bearer and no other server path. The console mints one bearer per request from that request's own session (owner-token.ts getOwnerToken); the proof checks that A's bearer reads A's records and B's reads B's and is kept out of A's. What the server returns is judged by that route's own entry.",
+			"result": "sign_in_proof"
 		},
 		"console action (console)/settings/owner-credential-actions.ts#revealOwnerCredentialAction": {
 			"class": "person",
@@ -3004,9 +3004,10 @@
 		},
 		"console action (console)/settings/quit-desktop-actions.ts#readRunningSyncs": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console action (console)/settings/recovery-key-actions.ts#exportRecoveryKitAction": {
 			"class": "person",
@@ -3017,231 +3018,258 @@
 		},
 		"console action (console)/sources/[connector]/[stream]/today-preference-action.ts#saveTodayKindVisibility": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"evidence": "sign_in_proof",
+			"reason": "Covered by the shared sign-in proof, not driven itself: it reaches the owner bearer and no other server path. The console mints one bearer per request from that request's own session (owner-token.ts getOwnerToken); the proof checks that A's bearer reads A's records and B's reads B's and is kept out of A's. What the server returns is judged by that route's own entry.",
+			"result": "sign_in_proof"
 		},
 		"console action (console)/sources/[connector]/actions.ts#deleteConnectionAction": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/operator-runs.ts, src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console action (console)/sources/[connector]/actions.ts#deleteConnectorScheduleAction": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/operator-runs.ts, src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console action (console)/sources/[connector]/actions.ts#pauseConnectionAction": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/operator-runs.ts, src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console action (console)/sources/[connector]/actions.ts#pauseConnectorScheduleAction": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/operator-runs.ts, src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console action (console)/sources/[connector]/actions.ts#purgeBrowserProfileAction": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/operator-runs.ts, src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console action (console)/sources/[connector]/actions.ts#reactivateConnectionAction": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/operator-runs.ts, src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console action (console)/sources/[connector]/actions.ts#removeConnectionInPlaceAction": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/operator-runs.ts, src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console action (console)/sources/[connector]/actions.ts#renameConnectionAction": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/operator-runs.ts, src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console action (console)/sources/[connector]/actions.ts#resetAndSyncConnectionAction": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/operator-runs.ts, src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console action (console)/sources/[connector]/actions.ts#resumeConnectionAction": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/operator-runs.ts, src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console action (console)/sources/[connector]/actions.ts#resumeConnectorScheduleAction": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/operator-runs.ts, src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console action (console)/sources/[connector]/actions.ts#resumeSetupConnectionAction": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/operator-runs.ts, src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console action (console)/sources/[connector]/actions.ts#revokeConnectionAction": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/operator-runs.ts, src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console action (console)/sources/[connector]/actions.ts#runConnectorNowAction": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/operator-runs.ts, src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console action (console)/sources/[connector]/actions.ts#saveConnectorScheduleAction": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/operator-runs.ts, src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console action (console)/sources/[connector]/config-actions.ts#confirmConfigAction": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"evidence": "sign_in_proof",
+			"reason": "Covered by the shared sign-in proof, not driven itself: it reaches the owner bearer and no other server path. The console mints one bearer per request from that request's own session (owner-token.ts getOwnerToken); the proof checks that A's bearer reads A's records and B's reads B's and is kept out of A's. What the server returns is judged by that route's own entry.",
+			"result": "sign_in_proof"
 		},
 		"console action (console)/sources/[connector]/config-actions.ts#proposeConfigAction": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"evidence": "sign_in_proof",
+			"reason": "Covered by the shared sign-in proof, not driven itself: it reaches the owner bearer and no other server path. The console mints one bearer per request from that request's own session (owner-token.ts getOwnerToken); the proof checks that A's bearer reads A's records and B's reads B's and is kept out of A's. What the server returns is judged by that route's own entry.",
+			"result": "sign_in_proof"
 		},
 		"console action (console)/sources/[connector]/confirmation-actions.ts#acknowledgeConnectionLossAction": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/operator-runs.ts, src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console action (console)/sources/[connector]/confirmation-actions.ts#confirmCoverageHorizonAction": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/operator-runs.ts, src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console action (console)/sources/[connector]/install-connector-action.ts#installConnectorForSourceAction": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"evidence": "sign_in_proof",
+			"reason": "Covered by the shared sign-in proof, not driven itself: it reaches the owner bearer and no other server path. The console mints one bearer per request from that request's own session (owner-token.ts getOwnerToken); the proof checks that A's bearer reads A's records and B's reads B's and is kept out of A's. What the server returns is judged by that route's own entry.",
+			"result": "sign_in_proof"
 		},
 		"console action (console)/sources/actions.ts#runConnectorNowAction": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/operator-runs.ts, src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console action (console)/sources/add/connector-install-actions.ts#addConnectorLocalSourceAction": {
 			"class": "admin",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"evidence": "sign_in_proof",
+			"reason": "Covered by the shared sign-in proof, not driven itself: it reaches the owner bearer and no other server path. The console mints one bearer per request from that request's own session (owner-token.ts getOwnerToken); the proof checks that A's bearer reads A's records and B's reads B's and is kept out of A's. What the server returns is judged by that route's own entry.",
+			"result": "sign_in_proof"
 		},
 		"console action (console)/sources/add/connector-install-actions.ts#installConnectorAction": {
 			"class": "admin",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"evidence": "sign_in_proof",
+			"reason": "Covered by the shared sign-in proof, not driven itself: it reaches the owner bearer and no other server path. The console mints one bearer per request from that request's own session (owner-token.ts getOwnerToken); the proof checks that A's bearer reads A's records and B's reads B's and is kept out of A's. What the server returns is judged by that route's own entry.",
+			"result": "sign_in_proof"
 		},
 		"console action (console)/sources/add/connector-install-actions.ts#reloadConnectorLocalSourceAction": {
 			"class": "admin",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"evidence": "sign_in_proof",
+			"reason": "Covered by the shared sign-in proof, not driven itself: it reaches the owner bearer and no other server path. The console mints one bearer per request from that request's own session (owner-token.ts getOwnerToken); the proof checks that A's bearer reads A's records and B's reads B's and is kept out of A's. What the server returns is judged by that route's own entry.",
+			"result": "sign_in_proof"
 		},
 		"console action (console)/sources/add/connector-install-actions.ts#removeConnectorLocalSourceAction": {
 			"class": "admin",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"evidence": "sign_in_proof",
+			"reason": "Covered by the shared sign-in proof, not driven itself: it reaches the owner bearer and no other server path. The console mints one bearer per request from that request's own session (owner-token.ts getOwnerToken); the proof checks that A's bearer reads A's records and B's reads B's and is kept out of A's. What the server returns is judged by that route's own entry.",
+			"result": "sign_in_proof"
 		},
 		"console action (console)/sources/add/connector-install-actions.ts#selectConnectorLocalSourceAction": {
 			"class": "admin",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"evidence": "sign_in_proof",
+			"reason": "Covered by the shared sign-in proof, not driven itself: it reaches the owner bearer and no other server path. The console mints one bearer per request from that request's own session (owner-token.ts getOwnerToken); the proof checks that A's bearer reads A's records and B's reads B's and is kept out of A's. What the server returns is judged by that route's own entry.",
+			"result": "sign_in_proof"
 		},
 		"console action (console)/sources/add/connector-install-actions.ts#uninstallConnectorAction": {
 			"class": "admin",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"evidence": "sign_in_proof",
+			"reason": "Covered by the shared sign-in proof, not driven itself: it reaches the owner bearer and no other server path. The console mints one bearer per request from that request's own session (owner-token.ts getOwnerToken); the proof checks that A's bearer reads A's records and B's reads B's and is kept out of A's. What the server returns is judged by that route's own entry.",
+			"result": "sign_in_proof"
 		},
 		"console action (console)/sources/add/connector-install-actions.ts#updateConnectorAction": {
 			"class": "admin",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"evidence": "sign_in_proof",
+			"reason": "Covered by the shared sign-in proof, not driven itself: it reaches the owner bearer and no other server path. The console mints one bearer per request from that request's own session (owner-token.ts getOwnerToken); the proof checks that A's bearer reads A's records and B's reads B's and is kept out of A's. What the server returns is judged by that route's own entry.",
+			"result": "sign_in_proof"
 		},
 		"console action (console)/sources/add/program-actions.ts#createProgramCommandAction": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console action (console)/sources/add/program-actions.ts#readProgramProgressAction": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console action (console)/sources/add/service-ready-actions.ts#serviceReadinessAction": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console action (console)/syncs/[runId]/actions.ts#cancelRunAction": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/operator-runs.ts, src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console action (console)/syncs/[runId]/actions.ts#submitRunInteractionAction": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/operator-runs.ts, src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console action (console)/syncs/[runId]/stream/actions.ts#mintStreamSessionAction": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/operator-runs.ts, src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console action (console)/syncs/[runId]/stream/actions.ts#reportStreamReachFailureAction": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/operator-runs.ts, src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console action (console)/syncs/day/load-more-syncs.tsx#loadMoreSyncs": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console action (console)/syncs/load-earlier-sync-days.tsx#loadEarlierSyncDays": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console action consent/actions.ts#acceptConsentChallenge": {
 			"class": "person",
@@ -3294,15 +3322,17 @@
 		},
 		"console page /": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console page /activity": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console page /activity/:traceId": {
 			"class": "person",
@@ -3313,9 +3343,10 @@
 		},
 		"console page /activity/day": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console page /activity/technical": {
 			"class": "person",
@@ -3326,27 +3357,31 @@
 		},
 		"console page /apps": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/operator-approvals.ts, src/app/(console)/lib/ref-client.ts, src/app/(console)/settings/owner-sessions-data.ts",
+			"result": "cannot_drive"
 		},
 		"console page /apps/:grantId": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console page /apps/:grantId/technical": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/apps/[grantId]/technical/page.tsx, src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console page /apps/approvals/:approvalId": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/operator-approvals.ts, src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console page /apps/grant-packages": {
 			"class": "person",
@@ -3357,9 +3392,10 @@
 		},
 		"console page /apps/grant-packages/:packageId": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/components/server-unreachable.tsx, src/app/(console)/lib/ref-client.ts, src/app/(console)/settings/owner-sessions-data.ts, src/app/(console)/settings/reachability-client.ts",
+			"result": "cannot_drive"
 		},
 		"console page /apps/request": {
 			"class": "person",
@@ -3370,9 +3406,10 @@
 		},
 		"console page /apps/technical": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/components/server-unreachable.tsx, src/app/(console)/lib/ref-client.ts, src/app/(console)/settings/owner-sessions-data.ts, src/app/(console)/settings/reachability-client.ts",
+			"result": "cannot_drive"
 		},
 		"console page /chat": {
 			"class": "person",
@@ -3383,45 +3420,52 @@
 		},
 		"console page /connect-an-app": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/connect/refresh-connect.tsx, src/app/(console)/connect/use-connect-status.ts, src/app/(console)/lib/owner-credential-client.ts, src/app/(console)/lib/ref-client.ts, src/app/(console)/settings/reachability-client.ts",
+			"result": "cannot_drive"
 		},
 		"console page /connect-an-app/technical": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/components/server-unreachable.tsx, src/app/(console)/lib/ref-client.ts, src/app/(console)/settings/owner-sessions-data.ts, src/app/(console)/settings/reachability-client.ts",
+			"result": "cannot_drive"
 		},
 		"console page /connect/browser-session/:connectorId": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console page /connect/browser-session/:connectorId/launch": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/connect/browser-session/[connectorId]/launch/launch-panel.tsx, src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console page /connect/manual-upload/:connectorId": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/connect/manual-upload/[connectorId]/manual-upload-form.tsx, src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console page /connect/provider-auth/:connectorId": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console page /connect/static-secret/:connectorId": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/operator-runs.ts, src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console page /connect/static-secret/:connectorId/status/:connectionId": {
 			"class": "public",
@@ -3431,9 +3475,10 @@
 		},
 		"console page /connect/status/:connectionId": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/operator-runs.ts, src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console page /consent": {
 			"class": "person",
@@ -3444,57 +3489,66 @@
 		},
 		"console page /data-sources": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/components/server-unreachable.tsx, src/app/(console)/lib/operator-runs.ts, src/app/(console)/lib/ref-client.ts, src/app/(console)/settings/owner-sessions-data.ts, src/app/(console)/settings/reachability-client.ts",
+			"result": "cannot_drive"
 		},
 		"console page /data-sources/:connector": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/components/server-unreachable.tsx, src/app/(console)/lib/operator-runs.ts, src/app/(console)/lib/ref-client.ts, src/app/(console)/settings/owner-sessions-data.ts, src/app/(console)/settings/reachability-client.ts",
+			"result": "cannot_drive"
 		},
 		"console page /data-sources/:connector/:stream": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/components/server-unreachable.tsx, src/app/(console)/lib/ref-client.ts, src/app/(console)/settings/owner-sessions-data.ts, src/app/(console)/settings/reachability-client.ts",
+			"result": "cannot_drive"
 		},
 		"console page /data-sources/:connector/:stream/:recordKey": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/components/server-unreachable.tsx, src/app/(console)/lib/ref-client.ts, src/app/(console)/settings/owner-sessions-data.ts, src/app/(console)/settings/reachability-client.ts",
+			"result": "cannot_drive"
 		},
 		"console page /data-sources/:connector/:stream/health": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/components/server-unreachable.tsx, src/app/(console)/lib/ref-client.ts, src/app/(console)/settings/owner-sessions-data.ts, src/app/(console)/settings/reachability-client.ts",
+			"result": "cannot_drive"
 		},
 		"console page /data-sources/:connector/technical": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/components/server-unreachable.tsx, src/app/(console)/lib/operator-runs.ts, src/app/(console)/lib/ref-client.ts, src/app/(console)/settings/owner-sessions-data.ts, src/app/(console)/settings/reachability-client.ts",
+			"result": "cannot_drive"
 		},
 		"console page /data-sources/add": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/ref-client.ts, src/app/(console)/settings/owner-password-data.ts",
+			"result": "cannot_drive"
 		},
 		"console page /data-sources/add/:connector": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console page /data-sources/technical/history": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/components/server-unreachable.tsx, src/app/(console)/lib/ref-client.ts, src/app/(console)/settings/owner-sessions-data.ts, src/app/(console)/settings/reachability-client.ts",
+			"result": "cannot_drive"
 		},
 		"console page /design-system": {
 			"class": "public",
@@ -3504,15 +3558,17 @@
 		},
 		"console page /device-exporters": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console page /explore": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/components/server-unreachable.tsx, src/app/(console)/explore/page.tsx, src/app/(console)/lib/ref-client.ts, src/app/(console)/settings/owner-sessions-data.ts, src/app/(console)/settings/reachability-client.ts",
+			"result": "cannot_drive"
 		},
 		"console page /notifications": {
 			"class": "person",
@@ -3530,9 +3586,10 @@
 		},
 		"console page /schedules": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/operator-runs.ts, src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console page /search": {
 			"class": "person",
@@ -3578,15 +3635,17 @@
 		},
 		"console page /settings": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/owner-credential-client.ts, src/app/(console)/lib/recovery-key-client.ts, src/app/(console)/lib/ref-client.ts, src/app/(console)/settings/desktop-pairing-actions.ts, src/app/(console)/settings/owner-password-data.ts, src/app/(console)/settings/owner-sessions-data.ts, src/app/(console)/settings/reachability-client.ts",
+			"result": "cannot_drive"
 		},
 		"console page /settings/data-source-updates": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console page /settings/for-developers": {
 			"class": "public",
@@ -3617,39 +3676,45 @@
 		},
 		"console page /stream-playground": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/components/server-unreachable.tsx, src/app/(console)/lib/operator-runs.ts, src/app/(console)/lib/ref-client.ts, src/app/(console)/settings/owner-sessions-data.ts, src/app/(console)/settings/reachability-client.ts, src/app/(console)/stream-playground/page.tsx, src/app/(console)/syncs/[runId]/stream/neko-client-config.ts, src/app/(console)/syncs/[runId]/stream/no-assistance-run-poller.tsx, src/app/(console)/syncs/[runId]/stream/stream-viewer-remote-surface-transport.ts, src/app/(console)/syncs/[runId]/stream/stream-viewer.tsx",
+			"result": "cannot_drive"
 		},
 		"console page /sync-history": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console page /sync-history/:runId": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/operator-runs.ts, src/app/(console)/lib/ref-client.ts, src/app/(console)/syncs/[runId]/stream/no-assistance-run-poller.tsx",
+			"result": "cannot_drive"
 		},
 		"console page /sync-history/:runId/stream": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/operator-runs.ts, src/app/(console)/lib/ref-client.ts, src/app/(console)/syncs/[runId]/stream/neko-client-config.ts, src/app/(console)/syncs/[runId]/stream/no-assistance-run-poller.tsx, src/app/(console)/syncs/[runId]/stream/stream-viewer-remote-surface-transport.ts, src/app/(console)/syncs/[runId]/stream/stream-viewer.tsx",
+			"result": "cannot_drive"
 		},
 		"console page /sync-history/:runId/technical": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/operator-runs.ts, src/app/(console)/lib/ref-client.ts, src/app/(console)/syncs/[runId]/stream/no-assistance-run-poller.tsx",
+			"result": "cannot_drive"
 		},
 		"console page /sync-history/day": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console page /webhooks": {
 			"class": "person",
@@ -3667,9 +3732,9 @@
 		},
 		"console route DELETE /api/chat/mcp": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"evidence": "sign_in_proof",
+			"reason": "Covered by the shared sign-in proof, not driven itself: it reaches the owner bearer and no other server path. The console mints one bearer per request from that request's own session (owner-token.ts getOwnerToken); the proof checks that A's bearer reads A's records and B's reads B's and is kept out of A's. What the server returns is judged by that route's own entry.",
+			"result": "sign_in_proof"
 		},
 		"console route DELETE /mcp": {
 			"class": "person",
@@ -3694,9 +3759,9 @@
 		},
 		"console route GET /api/chat/mcp": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"evidence": "sign_in_proof",
+			"reason": "Covered by the shared sign-in proof, not driven itself: it reaches the owner bearer and no other server path. The console mints one bearer per request from that request's own session (owner-token.ts getOwnerToken); the proof checks that A's bearer reads A's records and B's reads B's and is kept out of A's. What the server returns is judged by that route's own entry.",
+			"result": "sign_in_proof"
 		},
 		"console route GET /api/connect-outcome": {
 			"class": "person",
@@ -3707,9 +3772,10 @@
 		},
 		"console route GET /api/connect-read": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console route GET /api/connect-status": {
 			"class": "person",
@@ -3726,9 +3792,9 @@
 		},
 		"console route GET /api/reachability/*path": {
 			"class": "admin",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"evidence": "sign_in_proof",
+			"reason": "Covered by the shared sign-in proof, not driven itself: it reaches the owner bearer and no other server path. The console mints one bearer per request from that request's own session (owner-token.ts getOwnerToken); the proof checks that A's bearer reads A's records and B's reads B's and is kept out of A's. What the server returns is judged by that route's own entry.",
+			"result": "sign_in_proof"
 		},
 		"console route GET /api/reachability/console-proof": {
 			"class": "public",
@@ -3738,9 +3804,10 @@
 		},
 		"console route GET /connect/browser-session/:connectorId/launch/recover": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console route GET /consent/*path": {
 			"class": "person",
@@ -3845,15 +3912,15 @@
 		},
 		"console route POST /api/chat/mcp": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"evidence": "sign_in_proof",
+			"reason": "Covered by the shared sign-in proof, not driven itself: it reaches the owner bearer and no other server path. The console mints one bearer per request from that request's own session (owner-token.ts getOwnerToken); the proof checks that A's bearer reads A's records and B's reads B's and is kept out of A's. What the server returns is judged by that route's own entry.",
+			"result": "sign_in_proof"
 		},
 		"console route POST /api/reachability/*path": {
 			"class": "admin",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"evidence": "sign_in_proof",
+			"reason": "Covered by the shared sign-in proof, not driven itself: it reaches the owner bearer and no other server path. The console mints one bearer per request from that request's own session (owner-token.ts getOwnerToken); the proof checks that A's bearer reads A's records and B's reads B's and is kept out of A's. What the server returns is judged by that route's own entry.",
+			"result": "sign_in_proof"
 		},
 		"console route POST /api/stream-debug": {
 			"class": "public",
@@ -3863,15 +3930,17 @@
 		},
 		"console route POST /connect/browser-session/:connectorId/launch/start": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/operator-runs.ts, src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console route POST /connect/browser-session/:connectorId/start": {
 			"class": "person",
-			"evidence": "seam",
-			"result": "not_applicable",
-			"reason": "It holds no person's data itself. It reaches the owner bearer, and the console mints one per request from that request's own session (owner-token.ts getOwnerToken), so B is handed B's bearer: observed at the seam, it reads B's records and not A's. What the server then returns is judged by that route's own entry."
+			"code": "console_other_server_path",
+			"evidence": "graph",
+			"reason": "a console page, handler or action that reaches the owner bearer and also calls a server another way (the session cookie forwarded by ref-client, or a direct fetch); the sign-in proof covers only the bearer, so this entry is not exercised and the import graph cannot say what the other call reads. Other path: src/app/(console)/lib/ref-client.ts",
+			"result": "cannot_drive"
 		},
 		"console route POST /connect/provider-auth/:connectorId/start": {
 			"class": "person",

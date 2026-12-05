@@ -29,7 +29,18 @@ for base in main people/session-isolation-group4-1203; do
   expect true pull_request "$base" apps/console/next.config.mjs
   expect true pull_request "$base" docs/unrelated.md apps/console/next.config.mjs
   expect false pull_request "$base" docs/unrelated.md
-  expect false pull_request "$base" apps/console/src/app/page.tsx
+  # Console styles and docs are not People inputs; its TypeScript sources are (next block).
+  expect false pull_request "$base" apps/console/src/styles/ink-carbon.css
+  expect false pull_request "$base" apps/console/README.md
+done
+# A Console-only change selects the lane on any base: the access replay reads the Console's pages,
+# routes, actions and the modules they import, and no other lane runs for it.
+for base in main people/session-isolation-group4-1203 some/unlisted-base; do
+  expect true pull_request "$base" apps/console/src/app/page.tsx
+  expect true pull_request "$base" "apps/console/src/app/(console)/lib/owner-token.ts"
+  expect true pull_request "$base" "apps/console/src/app/(console)/apps/deny-pending-group-action.ts"
+  expect true pull_request "$base" "apps/console/src/app/api/people/route.ts"
+  expect true pull_request "$base" docs/unrelated.md apps/console/src/components/x.tsx
 done
 # The lane's own inputs select it on any base.
 for path in .github/workflows/reference-implementation-postgres.yml scripts/reachability/disk-floor.mjs \

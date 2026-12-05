@@ -44,17 +44,18 @@ const manifest = loadManifest();
  * entry, or turning one into something else, changes these counts and fails
  * `the reviewed red budget holds` until a reviewer changes the numbers here.
  */
-const RED_BUDGET = { conflict: 0, known_red: 36, needs_decision: 0 };
+const RED_BUDGET = { conflict: 0, known_red: 21, needs_decision: 0 };
 
 /**
  * Entries that hold today. A route moves between these and the red budget only
  * with a reviewer's change to both numbers.
  */
 const SETTLED_BUDGET = {
-	cannot_drive: 138,
+	cannot_drive: 237,
 	green_guard: 70,
-	not_applicable: 186,
-	refused: 154,
+	not_applicable: 82,
+	refused: 153,
+	sign_in_proof: 21,
 };
 
 /** How many entries each class holds. A route cannot change class without a reviewer changing this. */
@@ -67,8 +68,10 @@ const CLASS_BUDGET = { admin: 77, person: 443, public: 64 };
  */
 const CANNOT_DRIVE_BUDGET: Record<string, number> = {
  "capability_token": 24,
+ "console_other_server_path": 84,
  "console_session_forward": 63,
- "control_sees_no_seed": 4,
+ "host_state_unavailable": 15,
+ "control_sees_no_seed": 6,
  "needs_app_managed_password": 2,
  "needs_credential_key": 1,
  "needs_csrf_form_token": 1,
@@ -77,8 +80,8 @@ const CANNOT_DRIVE_BUDGET: Record<string, number> = {
  "needs_live_interaction": 10,
  "needs_mcp_session": 2,
  "needs_other_connector_kind": 7,
- "needs_read_audit_events": 2,
- "needs_unclaimed_install": 2,
+ "needs_read_audit_events": 1,
+ "needs_unclaimed_install": 1,
  "protocol_credential": 15,
  "webhook_signature": 1
 };
@@ -149,6 +152,13 @@ test("every entry has a class, and states its result with the field that result 
 					`${key}: refused needs a status`,
 				);
 				assert.notEqual(entry.class, "public", `${key}: a public route has nothing to refuse`);
+				break;
+			case "sign_in_proof":
+				assert.ok(
+					entry.reason.length > 10,
+					`${key}: sign_in_proof needs a reason`,
+				);
+				assert.ok(key.startsWith("console "), `${key}: only a console entry is covered by the sign-in proof`);
 				break;
 			case "not_applicable":
 				assert.ok(
@@ -279,6 +289,7 @@ test("the reviewed settled counts hold", () => {
 			green_guard: count("green_guard"),
 			not_applicable: count("not_applicable"),
 			refused: count("refused"),
+			sign_in_proof: count("sign_in_proof"),
 		},
 		SETTLED_BUDGET,
 		"the number of settled entries changed: a reviewer must change SETTLED_BUDGET in this file",

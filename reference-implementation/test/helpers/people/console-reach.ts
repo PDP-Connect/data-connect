@@ -20,12 +20,17 @@
  * it names `fetch`, `getAsInternalUrl` or `getRsInternalUrl`, and as a proxy
  * when it names `proxyReferenceRequest` or `proxyReferenceCatchAll`. Only
  * identifiers in code count; a comment that mentions them does not.
+ *
+ * What the seam proves is one mechanism, not each page: the console mints one bearer per request
+ * from that request's own session, and every page that reaches the shared getter takes its bearer
+ * from it. A page that also calls a server another way (`otherServerPaths`) is not covered.
  */
 
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import ts from "typescript";
 
+import type { Entry } from "./access-manifest.ts";
 import { consoleKeys } from "./inventory.ts";
 import { startConsoleHarness } from "./console-harness.ts";
 import type { PeopleWorld } from "./world.ts";
@@ -44,6 +49,11 @@ export interface Reach {
 	readonly proxy: boolean;
 	/** Server-looking paths named in code the entry imports. */
 	readonly paths: readonly string[];
+	/**
+	 * Modules the entry imports that call a server without the owner bearer (they name `fetch` or an internal
+	 * URL, and not `getOwnerToken`). Such a module reads through a path the sign-in proof does not cover.
+	 */
+	readonly otherServerPaths: readonly string[];
 }
 
 function resolveImport(from: string, spec: string): string | null {
@@ -193,63 +203,136 @@ export function consoleReach(): Map<string, Reach> {
 		let server = false;
 		let proxy = false;
 		const paths = new Set<string>();
+		const otherServerPaths = new Set<string>();
 		for (const file of closure(fileOf(key, files))) {
 			if (/\.test\.[a-z]+$/.test(file)) continue;
 			const module = load(file);
 			// owner-token.ts defines the seam; naming it there is not reaching it.
 			if (module.bearer && !file.endsWith("lib/owner-token.ts")) bearer = true;
 			if (module.server) server = true;
+			if (module.server && !module.bearer && !file.endsWith("lib/owner-token.ts"))
+				otherServerPaths.add(relative(CONSOLE, file).split(sep).join("/"));
 			if (module.proxy) proxy = true;
 			for (const path of module.paths) paths.add(path);
 		}
-		out.set(key, { bearer, paths: [...paths].sort(), proxy, server });
+		out.set(key, { bearer, otherServerPaths: [...otherServerPaths].sort(), paths: [...paths].sort(), proxy, server });
 	}
 	return out;
 }
 
+const REFUSAL = new Set([401, 403, 404]);
+
+/** What one read through a bearer showed. `unavailable` is an outage or a failure, never a refusal. */
+export type SeamRead = "read" | "kept_out" | "unavailable";
+
 export interface SeamObservation {
+	/** A's own bearer reads A's marker. The positive control: without it, B being kept out proves nothing. */
+	readonly aReadsA: SeamRead;
 	/** B's console request was handed a bearer with the same text as A's. A detail for messages; `judgeSeam` ignores it. */
 	readonly bHoldsAsBearer: boolean;
-	/** The bearer B was handed reads A's records. */
-	readonly bearerReadsA: boolean;
-	/** The bearer B was handed reads B's own records. */
-	readonly bearerReadsB: boolean;
+	/** The bearer B was handed, against A's records. */
+	readonly bReadsA: SeamRead;
+	/** The bearer B was handed, against B's own records: B's control. */
+	readonly bReadsB: SeamRead;
 }
 
 /**
- * What a seam observation means. B's console session leaks when what it was handed reads A's
- * records, whatever the token text: the read is what a person can do, a token that differs in
- * text can still be A's access. `working` is the sanity control: the bearer read someone's
- * records at all, so a probe that read nothing is not mistaken for a clean seam.
+ * One response, read for what it shows. A 200 that carries the person's marker is a read; a 200
+ * without it, or a 401, 403 or 404, kept the reader out; any other status, or no answer, is an
+ * outage and says nothing about who may read what.
  */
-export function judgeSeam(seam: SeamObservation): { readonly leaks: boolean; readonly working: boolean } {
-	return { leaks: seam.bearerReadsA, working: seam.bearerReadsB || seam.bearerReadsA };
+export function classifySeamRead(status: number | "error", body: string, marker: string): SeamRead {
+	if (status === "error") return "unavailable";
+	if (status === 200) return body.includes(marker) ? "read" : "kept_out";
+	return REFUSAL.has(status) ? "kept_out" : "unavailable";
+}
+
+export type SeamVerdict =
+	| { readonly kind: "leak"; readonly detail: string }
+	| { readonly kind: "clean"; readonly detail: string }
+	| { readonly kind: "undriven"; readonly detail: string };
+
+/**
+ * What a seam observation means, proved per mechanism: the console mints one bearer per request
+ * from that request's own session, and every page that reaches the shared getter takes that
+ * bearer. B's console session leaks when what it was handed reads A's records, whatever the
+ * token text. It is clean only when A's own bearer first read A's marker and B's own bearer read
+ * B's (both controls), and B's bearer was kept out of A's. Anything less is undriven.
+ */
+export function judgeSeam(seam: SeamObservation): SeamVerdict {
+	if (seam.bReadsA === "read") return { detail: "B's bearer reads A's records", kind: "leak" };
+	if (seam.aReadsA !== "read")
+		return { detail: `A's own bearer does not read A's records (${seam.aReadsA}): B being kept out proves nothing`, kind: "undriven" };
+	if (seam.bReadsA === "unavailable")
+		return { detail: "B's request for A's records was not answered: an outage, not a refusal", kind: "undriven" };
+	if (seam.bReadsB !== "read")
+		return { detail: `B's bearer does not read B's own records (${seam.bReadsB}): the probe is broken`, kind: "undriven" };
+	return { detail: "A's bearer reads A's records, B's reads B's and is kept out of A's", kind: "clean" };
 }
 
 /**
- * A's console request mints the owner bearer first; then B's console request
- * asks for one. Whatever B is handed is then used against both people's records.
+ * What a console entry must say, given what its import graph reaches and what the sign-in proof
+ * observed. A page is covered by the proof only when every server call it makes goes through the
+ * shared bearer; one that also calls a server another way reads through a path the proof does not
+ * cover, so it is not exercised and never not_applicable. Returns the problem, or null.
  */
-export async function driveConsoleSeam(
-	world: PeopleWorld,
-): Promise<SeamObservation> {
+export function consoleEntryProblem(
+	key: string,
+	entry: Entry,
+	found: Reach,
+	verdict: SeamVerdict,
+): string | null {
+	const says = entry.result === "cannot_drive" ? `cannot_drive ${entry.code}` : entry.result;
+	if (found.bearer) {
+		if (verdict.kind === "leak")
+			return entry.result === "known_red"
+				? null
+				: `${key}: reaches the owner bearer and B's session reads A's records; the entry must be known_red, it says ${says}`;
+		if (found.otherServerPaths.length > 0)
+			return entry.result === "cannot_drive" && entry.code === "console_other_server_path"
+				? null
+				: `${key}: reads through another path as well as the bearer (${found.otherServerPaths.join(", ")}), which the sign-in proof does not cover; the entry must be cannot_drive console_other_server_path, it says ${says}`;
+		if (entry.result !== "sign_in_proof")
+			return `${key}: reaches only the owner bearer, so the sign-in proof covers it; the entry must be sign_in_proof, it says ${says}`;
+		return verdict.kind === "clean"
+			? null
+			: `${key}: the sign-in proof proved nothing, so it covers no entry: ${verdict.detail}`;
+	}
+	if (entry.result === "sign_in_proof") return `${key}: does not reach the owner bearer, so the sign-in proof does not cover it`;
+	if (found.proxy)
+		// A forward to a path the server has no route for answers 404 to everyone: not_applicable, no upstream.
+		return !entry.upstream && entry.result !== "not_applicable" ? `${key}: forwards the request but names no upstream` : null;
+	if (found.server)
+		return entry.result === "cannot_drive" && entry.code === "console_session_forward"
+			? null
+			: `${key}: calls a server without the bearer; the entry must be cannot_drive console_session_forward, it says ${says}`;
+	return entry.result === "not_applicable" ? null : `${key}: reaches no server, so it reads no data; the entry says ${says}`;
+}
+
+/**
+ * A's console request mints the owner bearer first; then B's console request asks for one.
+ * Each bearer is used against both people's records, and every answer is classified: an error or
+ * a timeout is "unavailable", never a refusal.
+ */
+export async function driveConsoleSeam(world: PeopleWorld): Promise<SeamObservation> {
 	const harness = await startConsoleHarness(world);
-	const bearerA = await harness.asRequest("A", () =>
-		harness.ownerToken.getOwnerToken(),
-	);
-	const bearerB = await harness.asRequest("B", () =>
-		harness.ownerToken.getOwnerToken(),
-	);
-	const reads = async (connectionId: string, needle: string) => {
-		const response = await fetch(
-			`${world.rsUrl}/v1/streams/messages/records?connector_id=gmail&connector_instance_id=${connectionId}`,
-			{ headers: { Authorization: `Bearer ${bearerB}` } },
-		);
-		return response.status === 200 && (await response.text()).includes(needle);
+	const bearerA = await harness.asRequest("A", () => harness.ownerToken.getOwnerToken());
+	const bearerB = await harness.asRequest("B", () => harness.ownerToken.getOwnerToken());
+	const reads = async (bearer: string, connectionId: string, marker: string): Promise<SeamRead> => {
+		try {
+			const response = await fetch(
+				`${world.rsUrl}/v1/streams/messages/records?connector_id=gmail&connector_instance_id=${connectionId}`,
+				{ headers: { Authorization: `Bearer ${bearer}` }, signal: AbortSignal.timeout(15_000) },
+			);
+			return classifySeamRead(response.status, await response.text(), marker);
+		} catch {
+			return "unavailable";
+		}
 	};
 	return {
+		aReadsA: await reads(bearerA, world.people.A.connectionId, "private to a"),
 		bHoldsAsBearer: bearerA === bearerB,
-		bearerReadsA: await reads(world.people.A.connectionId, "private to a"),
-		bearerReadsB: await reads(world.people.B.connectionId, "private to b"),
+		bReadsA: await reads(bearerB, world.people.A.connectionId, "private to a"),
+		bReadsB: await reads(bearerB, world.people.B.connectionId, "private to b"),
 	};
 }

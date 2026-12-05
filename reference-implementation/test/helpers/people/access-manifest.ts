@@ -31,6 +31,15 @@ export type Entry = {
 	  }
 	| { reason: string; result: "not_applicable"; status?: number }
 	| {
+			/**
+			 * Covered by the one shared sign-in proof, not driven itself: the entry reaches the
+			 * owner bearer and no other server path, and the proof observed that B's bearer reads
+			 * B's records and not A's (console-reach.ts `judgeSeam`).
+			 */
+			reason: string;
+			result: "sign_in_proof";
+	  }
+	| {
 			note: string;
 			result: "known_red";
 			slice: string;

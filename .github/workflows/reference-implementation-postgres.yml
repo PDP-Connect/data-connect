@@ -13,7 +13,8 @@ name: reference-implementation postgres
 #
 # Every PR into feat/people or a feat/people-* branch runs the lane, and so does
 # every PR that touches People code (owner auth, invite and People routes and
-# stores, the people-*.test.ts files, their helpers and fixtures). The PR gate
+# stores, the people-*.test.ts files, their helpers and fixtures, and the Console's
+# TypeScript sources, which the access replay reads). The PR gate
 # runs those tests on SQLite alone, so this lane is the only per-PR PostgreSQL
 # check for invite redemption races and expiry, and for the route-by-route access
 # replay (test/people-access-replay.test.ts). scripts/ci/postgres-lane-gate.sh

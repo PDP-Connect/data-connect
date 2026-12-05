@@ -9,7 +9,9 @@
 # Schedule, manual and push runs always run the lane. A pull request runs it when
 # its base is integration, a design/set1-on-integration-* branch, feat/people or a
 # feat/people-* branch, or when it changes one of the lane's or People's inputs
-# below, whatever its base.
+# below, whatever its base. Console source counts as a People input (see people_inputs): the
+# access replay reads the Console's page, route and action tree and its import graph, and neither
+# it nor the regular reference lane runs for a change that touches only apps/console.
 set -euo pipefail
 event="$1"
 base="$2"
@@ -24,8 +26,12 @@ case "$base" in
     ;;
 esac
 # People code: the access replay and the invite and People tests run against PostgreSQL for every PR that
-# changes what they exercise. The server and lib trees, the people-*.test.ts files and their helpers and fixtures.
-people_inputs='reference-implementation/(lib/|server/|test/(people-[^/]*\.test\.ts$|helpers/people/|fixtures/people/))'
+# changes what they exercise. The server and lib trees, the people-*.test.ts files and their helpers and fixtures,
+# and the Console's TypeScript sources: console-reach.ts walks every page, route and action under
+# apps/console/src/app and the modules they import (the owner bearer in lib/owner-token.ts among them), so a
+# Console-only change can add a route without an entry or put a page on a new server path. Styles, images and
+# docs under apps/console are not inputs.
+people_inputs='(reference-implementation/(lib/|server/|test/(people-[^/]*\.test\.ts$|helpers/people/|fixtures/people/))|apps/console/src/.*\.(ts|tsx|mts|js|jsx|mjs)$)'
 # The lane's own workflow, runner, sandbox and Console build inputs. Every file
 # directly in reference-implementation/scripts counts, so a new runner module is
 # covered without editing this list; the test checks the runner's import closure.
