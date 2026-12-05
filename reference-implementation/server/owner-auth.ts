@@ -923,6 +923,34 @@ function replyLogoutCsrfFailure(req: AuthRequest, res: AuthResponse, providerNam
     });
 }
 
+function replyLogoutSessionChanged(req: AuthRequest, res: AuthResponse, providerName: string): void {
+  if (wantsHtml(req)) {
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.status(409).send(
+      renderHostedDocument({
+        body: renderPageIntro({
+          eyebrow: "Owner approval UI",
+          lede: "You are signed in as someone else in this browser now. Reload the page and sign out from there.",
+          title: "Sign-out not done",
+        }),
+        providerName,
+        title: `${providerName} — Sign-out not done`,
+      })
+    );
+    return;
+  }
+  res
+    .status(409)
+    .setHeader("Content-Type", "application/json")
+    .json({
+      error: {
+        code: "session_changed",
+        message: "The session this sign-out was for is not the current session.",
+        type: "invalid_request",
+      },
+    });
+}
+
 function sendOwnerLoginPage(
   res: AuthResponse,
   providerName: string,
@@ -1131,6 +1159,16 @@ async function handleOwnerLogout(req: AuthRequest, res: AuthResponse, context: O
   if (context.enabled && shouldRequireCsrf(req) && !context.csrfPairValid(req)) {
     replyLogoutCsrfFailure(req, res, context.providerName);
     return;
+  }
+  // A page that names the session it was drawn for signs out only that session. If the browser now holds another
+  // one (a sign-in that landed since), this sign-out is for a session that is gone and must not end the new one.
+  const namedSession = typeof req.body?.session_ref === "string" ? req.body.session_ref : "";
+  if (context.enabled && namedSession) {
+    const current = await context.session.readSessionRecord(req);
+    if (current && current.publicId !== namedSession) {
+      replyLogoutSessionChanged(req, res, context.providerName);
+      return;
+    }
   }
   await context.session.revokeSession(req);
   context.session.clearSession(res, req);
@@ -1938,6 +1976,9 @@ export function createOwnerAuthPlaceholder({
           name: person.name,
           csrfToken: ensureCsrfToken(req, res),
           preferencesScope: accountPreferencesScope(person),
+          // Names this session, so a sign-out can say which one it is for. Not a secret: the owner's own session
+          // list already shows it.
+          sessionRef: (await context.session.readSessionRecord(req))?.publicId ?? null,
         });
         return;
       }

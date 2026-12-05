@@ -18,7 +18,7 @@ mock.module("server-only", { namedExports: {} });
 (globalThis as Record<string, unknown>).React = React;
 
 const VIEW_HREF = "/explore?q=lunch";
-const FIRST_ACCOUNT = { name: "Maya", csrfToken: "csrf-maya", preferencesScope: "scope-maya" };
+const FIRST_ACCOUNT = { name: "Maya", csrfToken: "csrf-maya", preferencesScope: "scope-maya", sessionRef: null };
 const FIRST_STORAGE_KEY = savedViewsStorageKey("person:scope-maya");
 
 async function mountSavedViews() {
@@ -77,7 +77,7 @@ test("saved views wait for a confirmed scope and follow that person", async () =
   assert.equal(container.querySelector("select"), null);
   assert.equal(container.textContent, "");
 
-  await render({ name: "Nina", csrfToken: "csrf-nina", preferencesScope: "scope-nina" });
+  await render({ name: "Nina", csrfToken: "csrf-nina", preferencesScope: "scope-nina", sessionRef: null });
   assert.ok(container.querySelector('option[value="/explore?q=trip"]'));
   assert.equal(container.querySelector(`option[value="${VIEW_HREF}"]`), null);
   assert.doesNotMatch(container.textContent ?? "", /Lunch|Ownerless view/);

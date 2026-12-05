@@ -1331,6 +1331,50 @@ test("owner-auth placeholder: logout clears the session cookie", async () => {
   });
 });
 
+// A sign-out the page sends again after a lost answer names the session the page was drawn for, so it cannot end
+// a different session that the browser holds by then.
+test("owner-auth: a sign-out that names a session ends only that session", async () => {
+  await withServer({ ownerAuthPassword: TEST_PASSWORD }, async ({ asUrl }) => {
+    const first = await login(asUrl, TEST_PASSWORD);
+    const second = await login(asUrl, TEST_PASSWORD);
+    assert.ok(first.cookie && second.cookie);
+    const refOf = async (cookie: string) => {
+      const view = await fetchJson(`${asUrl}/owner/sessions?view=account`, {
+        headers: { Accept: "application/json", Cookie: cookie },
+      });
+      assert.equal(view.status, 200);
+      return (view.body as { sessionRef: string }).sessionRef;
+    };
+    const [firstRef, secondRef] = [await refOf(first.cookie), await refOf(second.cookie)];
+    assert.notEqual(firstRef, secondRef);
+    const signOut = (cookie: string, sessionRef?: string) =>
+      fetch(`${asUrl}/owner/logout`, {
+        body: JSON.stringify(sessionRef === undefined ? {} : { session_ref: sessionRef }),
+        headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: cookie },
+        method: "POST",
+        redirect: "manual",
+      });
+    const admitted = async (cookie: string) =>
+      (await fetch(`${asUrl}/owner/session`, { headers: { Accept: "application/json", Cookie: cookie }, redirect: "manual" })).status;
+
+    // The browser holds the second session, but the page was drawn for the first: nothing is ended.
+    const wrong = await signOut(second.cookie, firstRef);
+    assert.equal(wrong.status, 409);
+    assert.equal(((await wrong.json()) as { error: { code: string } }).error.code, "session_changed");
+    assert.equal(wrong.headers.get("set-cookie"), null, "no cookie is cleared");
+    assert.equal(await admitted(second.cookie), 204, "the session the browser holds is still signed in");
+
+    // The session it names is the one that ends.
+    assert.equal((await signOut(second.cookie, secondRef)).status, 204);
+    assert.equal(await admitted(second.cookie), 401);
+    // A sign-out with no session left to end is the same answer as before, whatever it names.
+    assert.equal((await signOut(second.cookie, secondRef)).status, 204);
+    // And one that names no session behaves as it always did.
+    assert.equal((await signOut(first.cookie)).status, 204);
+    assert.equal(await admitted(first.cookie), 401);
+  });
+});
+
 // ── /owner/session: the admission check a cookie-forwarding server asks ──────
 test("owner-auth placeholder: enabled — GET /owner/session admits only a valid session", async () => {
   await withServer({ ownerAuthPassword: TEST_PASSWORD }, async ({ asUrl }) => {
@@ -1483,15 +1527,20 @@ async function checkOwnerPreferencesScope(): Promise<void> {
     assert.notEqual(preferencesScope, owner.subjectId);
     assert.deepEqual(local.json(), { object: "owner_account", name: null, csrfToken: null, preferencesScope });
 
+    const sessionRefs: string[] = [];
     for (const cookie of [await signIn(TEST_PASSWORD), await signIn(TEST_PASSWORD)]) {
       const signedIn = await account(protectedApp, cookie);
       assert.equal(signedIn.statusCode, 200);
       const projection = signedIn.json();
       assert.equal(typeof projection.csrfToken, "string");
+      assert.equal(typeof projection.sessionRef, "string");
+      sessionRefs.push(projection.sessionRef);
       assert.deepEqual(projection, {
         object: "owner_account", name: owner.name, csrfToken: projection.csrfToken, preferencesScope,
+        sessionRef: projection.sessionRef,
       });
     }
+    assert.notEqual(sessionRefs[0], sessionRefs[1], "two sign-ins are two sessions, each named by its own ref");
 
     const memberPassword = "member-fixture-test-password";
     const member = await people.createPerson({

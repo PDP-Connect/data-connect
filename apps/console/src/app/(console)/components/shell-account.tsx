@@ -41,6 +41,11 @@ function rememberedExploreScope(): string | null {
   return new URLSearchParams(window.location.search).get(SAVED_VIEW_SCOPE_PARAM);
 }
 
+function sameAccount(a: OwnerAccount, b: OwnerAccount): boolean {
+  return a.name === b.name && a.csrfToken === b.csrfToken && a.preferencesScope === b.preferencesScope
+    && ("sessionRef" in a ? a.sessionRef : null) === ("sessionRef" in b ? b.sessionRef : null);
+}
+
 function parseOwnerAccount(value: unknown): OwnerAccount | null {
   if (typeof value !== "object" || value === null) return null;
   const account = value as Record<string, unknown>;
@@ -57,7 +62,11 @@ function parseOwnerAccount(value: unknown): OwnerAccount | null {
     typeof account.csrfToken !== "string" ||
     account.csrfToken.length === 0
   ) return null;
-  return { name: account.name, csrfToken: account.csrfToken, preferencesScope };
+  // A signed account without a valid scope cannot be matched to the page. Reloading would meet the same answer, so
+  // it is not a session change: the payload is not an account this page can use.
+  if (!preferencesScope) return null;
+  const sessionRef = typeof account.sessionRef === "string" && /^[A-Za-z0-9_-]+$/u.test(account.sessionRef) ? account.sessionRef : null;
+  return { name: account.name, csrfToken: account.csrfToken, preferencesScope, sessionRef };
 }
 
 export function OwnerAccountProvider({ children, onSessionChange }: { children: ReactNode; onSessionChange?: () => void }) {
@@ -74,6 +83,8 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
     let lastAccount: OwnerAccount | null = null;
     let suspended = document.visibilityState === "hidden";
     let confirmedSignOut = false;
+    // A tab that was hidden (not unloaded or frozen) keeps its page. It is rechecked in the background on return.
+    let recheckOnReturn = false;
     let sessionChangeDetected = false;
 
     function handleSessionChange() {
@@ -108,14 +119,22 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
       });
     }
 
-    function refreshAccount() {
+    /**
+     * Ask the server who is signed in. A foreground check clears the account first, so the gate stands in for the page
+     * until the answer arrives. A background check leaves the page and everything typed on it alone: it replaces the
+     * page only when the answer is a different session or no answer at all.
+     */
+    function refreshAccount(background = false) {
       if (sessionChangeDetected) return;
-      clearAccount();
+      if (background && (checking || lastAccount === null)) return;
+      if (!background) clearAccount();
       const nextController = new AbortController();
       controller = nextController;
       checking = true;
-      setChecking(true);
-      setUnavailable(false);
+      if (!background) {
+        setChecking(true);
+        setUnavailable(false);
+      }
       void fetch("/owner/sessions?view=account", {
         cache: "no-store",
         credentials: "same-origin",
@@ -149,15 +168,22 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
           }
           const remembered = rememberedExploreScope();
           if (remembered !== null) {
-            if (!value?.preferencesScope) return;
+            if (!value?.preferencesScope) {
+              // No usable answer for a remembered page: say so, with the retry, as any other unusable answer does.
+              setAccount(null);
+              setUnavailable(true);
+              return;
+            }
             if (savedViewPreferencesScope(value.preferencesScope, value.csrfToken === null) !== remembered) {
               handleSessionChange();
               return;
             }
             setRememberedViewSuspended(false);
           }
+          // The same session shown with a different name (or sign-in reference) still has to replace what is on screen.
+          const unchanged = background && value && lastAccount !== null && sameAccount(lastAccount, value);
           if (value) lastAccount = value;
-          setAccount(value);
+          if (!unchanged) setAccount(value);
           setUnavailable(!value);
         })
         .catch(() => {
@@ -175,14 +201,26 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
     }
 
     function resumeIfVisible() {
-      if (document.visibilityState === "hidden" || !suspended) return;
-      suspended = false;
-      refreshAccount();
+      if (document.visibilityState === "hidden") return;
+      if (suspended) {
+        suspended = false;
+        recheckOnReturn = false;
+        refreshAccount();
+      } else if (recheckOnReturn) {
+        recheckOnReturn = false;
+        refreshAccount(true);
+      }
     }
 
     function onVisibilityChange() {
-      if (document.visibilityState === "hidden") suspend();
-      else resumeIfVisible();
+      if (document.visibilityState !== "hidden") {
+        resumeIfVisible();
+      } else if (!suspended && lastAccount !== null && !checking) {
+        // The page is still alive and its account is confirmed: keep it, and recheck when the tab is shown again.
+        recheckOnReturn = true;
+      } else {
+        suspend();
+      }
     }
 
     function onPageShow(event: PageTransitionEvent) {
@@ -196,7 +234,16 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
     function onFocus() {
       if (document.visibilityState === "hidden" || checking) return;
       if (suspended) resumeIfVisible();
-      else refreshAccount();
+      else {
+        recheckOnReturn = false;
+        // A first check that failed has no confirmed account to keep on screen: check again as a normal first check.
+        refreshAccount(lastAccount !== null);
+      }
+    }
+
+    function onRecheckRequested() {
+      if (document.visibilityState === "hidden" || checking) return;
+      refreshAccount(lastAccount !== null);
     }
 
     function onStorage(event: StorageEvent) {
@@ -217,14 +264,18 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
     if (!suspended) refreshAccount();
     document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("focus", onFocus);
+    window.addEventListener(OWNER_ACCOUNT_RECHECK_EVENT, onRecheckRequested);
     window.addEventListener("pagehide", onPageHide);
+    document.addEventListener("freeze", onPageHide);
     window.addEventListener("pageshow", onPageShow);
     window.addEventListener("storage", onStorage);
     return () => {
       controller?.abort();
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("focus", onFocus);
+      window.removeEventListener(OWNER_ACCOUNT_RECHECK_EVENT, onRecheckRequested);
       window.removeEventListener("pagehide", onPageHide);
+      document.removeEventListener("freeze", onPageHide);
       window.removeEventListener("pageshow", onPageShow);
       window.removeEventListener("storage", onStorage);
     };
@@ -267,41 +318,184 @@ function AccountDetails({ account, header = false }: { account: SignedInOwnerAcc
   </details>;
 }
 
-function LogoutForm({ account }: { account: SignedInOwnerAccount }) {
-  const [submitting, setSubmitting] = useState(false);
-  async function signOut(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (submitting) return;
-    setSubmitting(true);
-    const form = event.currentTarget;
-    let response: Response;
-    try {
-      response = await fetch(form.action, {
+/** How long a sign-out, or a look at the session after one, may take before it counts as having no answer. */
+const SIGN_OUT_DEADLINE_MS = 10_000;
+const SESSION_CHECK_DEADLINE_MS = 5_000;
+
+/** Run a request that is cut off, and reported as having no answer, once its deadline passes. */
+async function withDeadline<T>(deadlineMs: number, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), deadlineMs);
+  try {
+    return await run(controller.signal);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Tell the account provider to read the session again. The sign-out menu does not own that read. */
+export const OWNER_ACCOUNT_RECHECK_EVENT = "pdpp:owner-account-recheck";
+
+/**
+ * What the server says about the browser's session now: gone (401, the only answer that means signed out), a
+ * signed-in account, or no usable answer. A 403 is not "gone": the server also answers it for a person who is paused or
+ * removed while the session is still valid, so it is "unknown".
+ */
+async function readSessionAccount(): Promise<"ended" | "unknown" | SignedInOwnerAccount> {
+  try {
+    return await withDeadline(SESSION_CHECK_DEADLINE_MS, async signal => {
+      const response = await fetch("/owner/sessions?view=account", {
+        cache: "no-store",
+        credentials: "same-origin",
+        signal,
+      });
+      if (response.status === 401) return "ended";
+      if (!response.ok) return "unknown";
+      const current = parseOwnerAccount(await response.json());
+      return current === null || current.csrfToken === null ? "unknown" : current;
+    });
+  } catch {
+    return "unknown";
+  }
+}
+
+/**
+ * What the session is after a sign-out that did not clearly succeed: gone, still the one the page was drawn for,
+ * replaced by another, or not known. "Same" is claimed only when the server names both sessions and the names are
+ * equal. The CSRF token is never identity: it is not specific to a session, so equal tokens prove nothing. When either
+ * side has no session name, the answer is "unnamed": not known, and the account itself should be read again.
+ */
+async function sessionAfterAmbiguousSignOut(account: SignedInOwnerAccount): Promise<"ended" | "same" | "replaced" | "unnamed" | "unknown"> {
+  const current = await readSessionAccount();
+  if (typeof current === "string") return current;
+  if (account.sessionRef === null || current.sessionRef === null) return "unnamed";
+  return current.sessionRef === account.sessionRef ? "same" : "replaced";
+}
+
+/**
+ * One sign-out post within its deadline: the status the server answered, or null when there was no answer. It always
+ * names the session to end. A post with no name would end whatever session the cookie carries by then, so the page
+ * never sends one.
+ */
+async function postSignOut(action: string, csrfToken: string, sessionRef: string): Promise<number | null> {
+  try {
+    return await withDeadline(SIGN_OUT_DEADLINE_MS, async signal => {
+      const response = await fetch(action, {
         method: "POST",
-        body: new URLSearchParams({ _csrf: account.csrfToken }),
+        body: new URLSearchParams({ _csrf: csrfToken, session_ref: sessionRef }),
         cache: "no-store",
         credentials: "same-origin",
         headers: { Accept: "application/json" },
         redirect: "error",
+        signal,
       });
-    } catch {
-      form.submit();
+      return response.status;
+    });
+  } catch {
+    return null;
+  }
+}
+
+function finishSignOut() {
+  try {
+    window.localStorage.setItem(SIGN_OUT_SIGNAL, crypto.randomUUID());
+  } catch {
+    // Storage can be unavailable. Sign-out has already completed.
+  }
+  window.location.replace("/owner/login");
+}
+
+function LogoutForm({ account }: { account: SignedInOwnerAccount }) {
+  const [submitting, setSubmitting] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [refreshed, setRefreshed] = useState(false);
+  async function signOut(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (submitting) return;
+    setSubmitting(true);
+    setFailed(false);
+    setRefreshed(false);
+    const action = event.currentTarget.action;
+    const stopWithFailure = () => {
+      setFailed(true);
+      setSubmitting(false);
+    };
+    // An account view with no session name cannot say which session the click is for: the same name and scope is
+    // what a fresh sign-in of the same person shows too. So that click signs nothing out. Read the account, replace
+    // the view with what the server names, and ask for the click again; only a click made against a named view posts.
+    if (account.sessionRef === null) {
+      const fresh = await readSessionAccount();
+      if (fresh === "ended") {
+        finishSignOut();
+        return;
+      }
+      if (fresh === "unknown") {
+        stopWithFailure();
+        return;
+      }
+      if (fresh.name !== account.name || fresh.preferencesScope !== account.preferencesScope) {
+        window.location.reload();
+        return;
+      }
+      window.dispatchEvent(new window.Event(OWNER_ACCOUNT_RECHECK_EVENT));
+      if (fresh.sessionRef === null) {
+        stopWithFailure();
+      } else {
+        setRefreshed(true);
+        setSubmitting(false);
+      }
       return;
     }
-    if (response.status !== 204) {
-      form.submit();
+    const named: SignedInOwnerAccount = account;
+    const sessionRef = named.sessionRef as string;
+    const status = await postSignOut(action, named.csrfToken, sessionRef);
+    if (status === 204) {
+      finishSignOut();
       return;
     }
-    try {
-      window.localStorage.setItem(SIGN_OUT_SIGNAL, crypto.randomUUID());
-    } catch {
-      // Storage can be unavailable. Sign-out has already completed.
+    if (status === 409) {
+      // The server holds a different session than the one this page was drawn for. Nothing was ended; the page is
+      // stale, so load it again rather than act for an account that is no longer the browser's.
+      window.location.reload();
+      return;
     }
-    window.location.replace("/owner/login");
+    // Any other answer (a dropped connection, no answer in time, a refusal) leaves the sign-out unknown. Look at the
+    // session first, within a deadline. Send the sign-out again only when the server confirms this is still the
+    // session the page was drawn for, and send it as a request that names that session, so a session that replaced it
+    // in the meantime is not signed out. That one resend has the same deadline and the same failure message.
+    const session = await sessionAfterAmbiguousSignOut(named);
+    if (session === "ended") {
+      finishSignOut();
+      return;
+    }
+    if (session === "replaced") {
+      window.location.reload();
+      return;
+    }
+    if (session === "same") {
+      const again = await postSignOut(action, named.csrfToken, sessionRef);
+      if (again === 204) {
+        finishSignOut();
+        return;
+      }
+      if (again === 409) {
+        window.location.reload();
+        return;
+      }
+    } else if (session === "unnamed") {
+      // Without the server's name for this session on both sides there is nothing to compare, so nothing is sent
+      // again. Read the account again so the page does not go on showing an account it cannot confirm.
+      window.dispatchEvent(new window.Event(OWNER_ACCOUNT_RECHECK_EVENT));
+    }
+    setFailed(true);
+    setSubmitting(false);
   }
 
   return <form action="/owner/logout" method="post" onSubmit={signOut}>
     <input name="_csrf" type="hidden" value={account.csrfToken} />
+    {account.sessionRef ? <input name="session_ref" type="hidden" value={account.sessionRef} /> : null}
     <button className={styles.signOut} disabled={submitting} type="submit">Sign out</button>
+    {refreshed ? <p role="status">Your session was refreshed. Choose Sign out again.</p> : null}
+    {failed ? <p role="alert">Couldn&apos;t sign out. Check your connection and try again.</p> : null}
   </form>;
 }
