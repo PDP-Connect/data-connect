@@ -5,6 +5,7 @@ import { execDynamicSqlAcknowledged } from "../lib/db.ts";
 import { getDb } from "./db.ts";
 import {
 	completePairwiseIdentityLegacyBackfill,
+	readPairwiseDeploymentIssuer,
 	initializePairwiseIdentityRootKey,
 	lookupPairwiseInstanceMapping,
 	type PairwiseGrant,
@@ -42,6 +43,26 @@ export interface PairwiseAsIdentityContext
 		| PairwiseAsSourceAuthority
 		| null
 		| Promise<PairwiseAsSourceAuthority | null>;
+}
+
+/**
+ * The issuer every per-app handle of this deployment is namespaced under. The issuer a deployment first recorded
+ * wins over a configured one: the handles an app already holds are derived from it, so starting the same install
+ * with a different configured issuer must not change them. Only an explicit issuer migration moves a recorded issuer.
+ * Before anything is recorded, the configured issuer, then the configured public URL, then the listener this boot
+ * bound (an ephemeral localhost port) name it.
+ */
+export async function resolvePairwiseDeploymentIssuer(sources: {
+	configuredIssuer?: string | null;
+	configuredPublicUrl?: string | null;
+	ephemeralIssuer: string;
+}): Promise<string> {
+	return (
+		(await readPairwiseDeploymentIssuer()) ||
+		sources.configuredIssuer ||
+		sources.configuredPublicUrl ||
+		sources.ephemeralIssuer
+	);
 }
 
 /**

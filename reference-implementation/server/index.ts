@@ -647,8 +647,11 @@ import {
   supportsDeviceSemanticAttemptDeadline,
 } from "./search-semantic.ts";
 import { createPairwiseBindingProducer } from "./pairwise-as-bindings.ts";
-import { PairwiseAsIdentityContextSlot, startPairwiseAfterListen } from "./pairwise-as-context.ts";
-import { readPairwiseDeploymentIssuer } from "./pairwise-identity.ts";
+import {
+  PairwiseAsIdentityContextSlot,
+  resolvePairwiseDeploymentIssuer,
+  startPairwiseAfterListen,
+} from "./pairwise-as-context.ts";
 import { requireSourceDeclaration } from "./source-declaration.ts";
 import type { AcceptedSourceDeclarationRevisionStore } from "./source-declaration-trust/revision-store.ts";
 import {
@@ -9390,19 +9393,20 @@ export async function startServer(
     });
   }
   const asPort = (asServer.address() as import("net").AddressInfo).port;
-  // The pairwise issuer namespaces every per-app handle, so it must not drift between boots. An explicitly
-  // configured issuer wins; an unconfigured deployment (an ephemeral localhost port) keeps the one it first recorded.
+  // The pairwise issuer namespaces every per-app handle, so it must not drift between boots. The issuer first
+  // recorded wins over a configured one until an explicit migration moves it (see resolvePairwiseDeploymentIssuer).
   // This only prepares identity state: no token check or read uses it yet, so a failure here is logged and the AS
   // keeps serving exactly as before.
   try {
     await startPairwiseAfterListen({
       backfill: () => pairwiseBindingProducer.backfill(),
       context: pairwiseIdentity,
-      resolveIssuer: async () =>
-        configuredAsIssuer ||
-        (await readPairwiseDeploymentIssuer()) ||
-        configuredAsPublicUrl ||
-        `http://localhost:${asPort}`,
+      resolveIssuer: () =>
+        resolvePairwiseDeploymentIssuer({
+          configuredIssuer: configuredAsIssuer,
+          configuredPublicUrl: configuredAsPublicUrl,
+          ephemeralIssuer: `http://localhost:${asPort}`,
+        }),
     });
   } catch (err) {
     logger.error?.({ err }, "pairwise identity: preparation failed; token checks and reads are unaffected");
