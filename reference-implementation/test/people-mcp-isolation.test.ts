@@ -550,6 +550,7 @@ test("readiness counts a hit that holds the marker, not a marker anywhere in the
 	assert.deepEqual(hitsHolding(answerWith({ data: { links: { self: `/v1/search?q=${marker}` } }, results: [] }), marker), [], "an echo in the metadata");
 	assert.deepEqual(hitsHolding(answerWith({ results: [{ snippet: marker }] }), marker), [], "a result with no id");
 	assert.deepEqual(hitsHolding(answerWith({ results: [{ id: "x", title: marker }] }), marker), [], "the marker only in a title");
+	assert.deepEqual(hitsHolding(answerWith({ results: [{ id: "", snippet: marker }] }), marker), [], "a result with an empty id");
 	assert.deepEqual(hitsHolding(answerWith({ results: "none" }), marker), [], "results that is not a list");
 	assert.deepEqual(hitsHolding(answerWith({ results: [null, 3, hit] }), marker), ["cin/messages:m1"], "malformed entries are skipped");
 	// A refusal holds no hit.

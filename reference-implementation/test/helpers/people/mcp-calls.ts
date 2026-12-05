@@ -164,7 +164,7 @@ export function hitsHolding(answer: McpAnswer, marker: string): string[] {
 	if (!Array.isArray(results)) return [];
 	const plain = (value: unknown) => (isString(value) ? value.replace(/<\/?mark>/g, "") : "");
 	return results.flatMap((hit) => {
-		if (!isObject(hit) || !isString(hit.id)) return [];
+		if (!isObject(hit) || !isString(hit.id) || hit.id === "") return [];
 		const windows = Array.isArray(hit.match_windows) ? hit.match_windows : [];
 		const texts = [hit.snippet, ...windows.map((window) => (isObject(window) ? window.text : undefined))];
 		return texts.some((text) => plain(text).includes(marker)) ? [hit.id] : [];
