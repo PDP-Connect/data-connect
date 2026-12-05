@@ -270,7 +270,7 @@ async function seedPerson(
 		manifest.connector_id,
 		label,
 	);
-	const recordKey = `msg_${label}_1`;
+	const recordKey = `message_${label}_1`;
 	await ingest(world.rsUrl, ownerToken, connectorId, connectionId, "messages", [
 		{
 			data: {

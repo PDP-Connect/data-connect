@@ -49,6 +49,11 @@ export type Entry = {
 			status?: number;
 			/** A two-person test that also proves it: a file under test/ and a test name in that file. */
 			test?: { file: string; name: string };
+			/**
+			 * The replay request names no id of A's, so there is no unknown-id twin. Says why a 2xx with no
+			 * change to A's rows still shows isolation: what the route acts on, and why nothing of A's can be named.
+			 */
+			noTwin?: string;
 	  }
 	| {
 			code: CannotDriveCode;

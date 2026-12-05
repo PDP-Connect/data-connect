@@ -27,14 +27,17 @@
 			"file": "test/helpers/people/generic-replay.ts",
 			"mustContain": [
 				"const before = mutating ? await snapshotA() : \"\"",
-				"changedA: mutating ? (await snapshotA()) !== before : false",
-				"response.text.includes(needle)",
+				"changedA = (await snapshotA()) !== before",
+				"holds(answerText(response), needle)",
+				"collectIds(db, schema, roles, world.people.A.subject, scanned)",
+				"markPerson(db, schema, roles, knownIds, world.people.A.subject",
+				"changedRows = changedTables(rowsBefore as NonNullable<typeof rowsBefore>, await hashRows())",
 				"differsFromUnknown",
 				"ownSawB",
 				"adminStatus",
 				"anonLeaked"
 			],
-			"why": "The replay compares A's state before and after B acts, searches B's answers for A's identifiers, searches A's own answer for B's, asks for an id that names nothing to find routes that disclose existence, refuses a member on admin routes, and checks a caller with no credential on public routes."
+			"why": "The replay compares A's state before and after B acts (through A's pages and through a hash of A's stored rows), searches B's answers for A's identifiers collected from the schema and for the markers put into A's text, searches A's own answer for B's, asks for an id that names nothing to find routes that disclose existence, refuses a member on admin routes, and checks a caller with no credential on public routes."
 		},
 		{
 			"file": "test/people-access-replay.test.ts",

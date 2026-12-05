@@ -1836,7 +1836,7 @@ peopleTest(
 		const search = await bToken.rs("/v1/search?q=private");
 		assert.equal(search.status, 200);
 		assert.ok(
-			search.text.includes("msg_b_1"),
+			search.text.includes(B().recordKey),
 			"control: B's search must find B's own indexed record",
 		);
 		assert.ok(
