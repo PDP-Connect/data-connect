@@ -80,7 +80,11 @@ const special = (entry: { isDirectory: () => boolean; isFile: () => boolean; isS
 
 /** A file, or a folder with something in it. An empty folder is free: publishing may take its place. */
 const occupied = (path: string) => stat(path).then(
-  async (info) => !info.isDirectory() || (await readdir(path)).length > 0,
+  // The folder can go between the stat and the read (another start finished the move): then it is not there.
+  async (info) => !info.isDirectory() || (await readdir(path).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  })).length > 0,
   (error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") return false;
     throw error;
@@ -268,10 +272,45 @@ async function moveLocked(legacy: string, target: string, files: MoveFiles): Pro
   return { home: target };
 }
 
+/** The lock file beside a home. It is never removed: see rule 1 above. */
+export const moveLockPath = (home: string) => `${home}.lock`;
+
+/**
+ * Run `work` holding the exclusive lock beside `home`: the one a move takes, and the one a reset
+ * takes before it wipes the home. Waits up to `waitMs` for a holder, then throws "Another DataConnect
+ * process is moving <name>". The lock file is created if missing and never removed, so every process
+ * that ever locks this home locks the same file.
+ */
+export async function withMoveLock<T>(home: string, work: () => Promise<T>, waitMs = 30_000): Promise<T> {
+  await mkdir(dirname(home), { recursive: true, mode: 0o700 });
+  const lock = await acquireLock(moveLockPath(home), waitMs);
+  try { return await work(); } finally { lock.release(); }
+}
+
 async function moveState(legacy: string, target: string, files: MoveFiles, waitMs: number): Promise<SettledHome> {
-  await files.mkdir(dirname(target), { recursive: true, mode: 0o700 });
-  const lock = await acquireLock(`${target}.lock`, waitMs);
-  try { return await moveLocked(legacy, target, files); } finally { lock.release(); }
+  return withMoveLock(target, () => moveLocked(legacy, target, files), waitMs);
+}
+
+/**
+ * Remove a remote access home and any half-finished copy of it (`<home>.incoming-*`), holding the
+ * move lock for the whole removal, so a reset never wipes under a live move. Only real folders are
+ * removed (never a link, never a file). The lock file stays.
+ */
+export async function removeRemoteHome(home: string, waitMs = 30_000): Promise<string[]> {
+  return withMoveLock(home, async () => {
+    const parent = dirname(home);
+    const names = [basename(home), ...(await readdir(parent)).filter((name) => name.startsWith(`${basename(home)}.incoming-`))];
+    const removed: string[] = [];
+    for (const name of names) {
+      const path = join(parent, name);
+      const info = await lstat(path).catch(() => null);
+      if (info?.isDirectory()) {
+        await rm(path, { recursive: true, force: true });
+        removed.push(path);
+      }
+    }
+    return removed;
+  }, waitMs);
 }
 
 /**

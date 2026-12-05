@@ -56,28 +56,33 @@ DIRS=(
 # (reference-implementation/server/reachability/socket-home.ts): `remote-<first 8 hex of the
 # sha256 of the data folder's real path>` (`pwd -P`, the same canonical path the server hashes).
 # Remove exactly this install's folder, any half-finished copy of it (`remote-<hex>.incoming-*`)
-# and its lock file (`remote-<hex>.lock` and SQLite's `-journal` beside it), never another
-# install's: real directories for the folder and the copies, plain files for the lock, nothing
-# else, because `~/.dataconnect` can hold other things.
+# never another install's, and only real directories, because `~/.dataconnect` can hold other
+# things. The removal is done by `fresh-start-remote.mjs` under the exclusive lock a start holds
+# when it moves these folders, so a reset never wipes under a live move. The lock file
+# (`remote-<hex>.lock`) is tiny and is never removed: a process that still has it open would keep
+# its lock on a deleted file while a new start locked a new one.
 sha8() {
   if command -v sha256sum > /dev/null 2>&1; then sha256sum; else shasum -a 256; fi | cut -c1-8
 }
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REMOTE_DIRS=()
 DATA_DIR="$HOME/Library/Application Support/dev.dataconnect/unified"
 if [ -d "$DATA_DIR" ]; then
   DATA_DIR="$(cd "$DATA_DIR" && pwd -P)"
 fi
 REMOTE_NAME="remote-$(printf '%s' "$DATA_DIR" | sha8)"
+REMOTE_HOMES=()
 for parent in "$HOME/.dataconnect" "${XDG_STATE_HOME:-$HOME/.local/state}/dataconnect"; do
+  found_remote=false
   for path in "$parent/$REMOTE_NAME" "$parent/$REMOTE_NAME".incoming-*; do
     if [ -d "$path" ] && [ ! -L "$path" ]; then
-      DIRS+=("$path")
+      REMOTE_DIRS+=("$path")
+      found_remote=true
     fi
   done
-  for path in "$parent/$REMOTE_NAME.lock" "$parent/$REMOTE_NAME.lock-journal"; do
-    if [ -f "$path" ] && [ ! -L "$path" ]; then
-      DIRS+=("$path")
-    fi
-  done
+  if $found_remote; then
+    REMOTE_HOMES+=("$parent/$REMOTE_NAME")
+  fi
 done
 
 # App paths (only for --uninstall)
@@ -89,7 +94,7 @@ APP_PATHS=(
 echo "The following paths will be removed:"
 echo ""
 found_any=false
-for path in "${DIRS[@]}"; do
+for path in "${DIRS[@]}" ${REMOTE_DIRS[@]+"${REMOTE_DIRS[@]}"}; do
   if [ -e "$path" ]; then
     size=$(du -sh "$path" 2>/dev/null | cut -f1 || echo "?")
     echo -e "  ${RED}✕${NC} $path (${size})"
@@ -124,6 +129,19 @@ if [[ "${1:-}" != "--yes" && "${1:-}" != "-y" ]]; then
 fi
 
 echo ""
+
+# Remote access folders first, under the move lock. If another DataConnect process holds it, stop
+# before anything is removed.
+if [ ${#REMOTE_HOMES[@]} -gt 0 ]; then
+  if ! command -v node > /dev/null 2>&1; then
+    echo -e "  ${RED}node is needed to remove remote access files safely; nothing was removed.${NC}"
+    exit 1
+  fi
+  node "$SCRIPT_DIR/fresh-start-remote.mjs" "${REMOTE_HOMES[@]}" || {
+    echo -e "  ${RED}Nothing was removed.${NC}"
+    exit 1
+  }
+fi
 
 for path in "${DIRS[@]}"; do
   if [ -e "$path" ]; then

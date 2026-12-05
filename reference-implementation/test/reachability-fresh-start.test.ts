@@ -3,7 +3,7 @@
 // `scripts/fresh-start.sh` removes this install's remote-access folder with the rest of its data, and
 // nothing else. It runs here with HOME and XDG_STATE_HOME pointed at a scratch folder.
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -11,7 +11,9 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { remoteHome } from "../server/reachability/socket-home.ts";
+import { remoteHome, withMoveLock } from "../server/reachability/socket-home.ts";
+
+const holder = fileURLToPath(new URL("./fixtures/reachability-lock-holder.ts", import.meta.url));
 
 const script = fileURLToPath(new URL("../../scripts/fresh-start.sh", import.meta.url));
 const run = promisify(execFile);
@@ -40,16 +42,16 @@ test("fresh start removes this install's remote access folder, and no other path
     await writeFile(join(folder, "state.json"), "{}");
   }
   await writeFile(join(home, ".dataconnect", "config.json"), "{}");
-  await writeFile(join(home, ".dataconnect", `${mine}.lock`), "lock"); // the lock file: a plain file
-  await writeFile(join(home, ".dataconnect", `${mine}.lock-journal`), "journal");
+  await withMoveLock(join(home, ".dataconnect", mine), async () => undefined); // makes the lock file, as a start does
   await writeFile(join(home, ".dataconnect", `${mine}.lockfile`), "other"); // a different name that starts the same way
   await symlink(kept, join(home, ".dataconnect", `${mine}.incoming-2-cd`)); // a link to another folder
   await run("bash", [script, "--yes"], { env: { ...process.env, FRESH_START_NO_KILL: "1", HOME: home, XDG_STATE_HOME: state } });
   for (const folder of removed) assert.equal(await exists(folder), false, `${folder} should be removed`);
   for (const folder of survives) assert.equal(await exists(folder), true, `${folder} must stay`);
   assert.equal(await exists(join(home, ".dataconnect", "config.json")), true);
-  assert.equal(await exists(join(home, ".dataconnect", `${mine}.lock`)), false, "its lock file is removed");
-  assert.equal(await exists(join(home, ".dataconnect", `${mine}.lock-journal`)), false, "and the journal beside it");
+  // The lock file is never removed: a process that still has it open would keep its lock on a deleted
+  // file while a new start locked a new one.
+  assert.equal(await exists(join(home, ".dataconnect", `${mine}.lock`)), true, "its lock file stays");
   assert.equal(await exists(join(home, ".dataconnect", `${mine}.lockfile`)), true, "another file stays");
   assert.equal(await exists(join(kept, "precious")), true, "a link is never followed");
   assert.deepEqual((await readdir(join(home, ".dataconnect"))).includes(`${mine}.incoming-2-cd`), true, "a link is left in place");
@@ -85,3 +87,59 @@ for (const xdg of ["set", "unset"] as const) {
     assert.equal(await exists(other), true, "another install's folder stays");
   });
 }
+
+// A reset takes the lock a start holds while it moves the files, so it never wipes under a live move.
+async function installWithHeldLock(t: test.TestContext) {
+  const home = await mkdtemp(join(await realpath("/tmp"), "l-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const dataDir = join(home, "Library", "Application Support", "dev.dataconnect", "unified");
+  await mkdir(dataDir, { recursive: true });
+  await writeFile(join(dataDir, "pdpp.sqlite"), "data");
+  const named = join(home, ".dataconnect", `remote-${createHash("sha256").update(await realpath(dataDir)).digest("hex").slice(0, 8)}`);
+  await mkdir(named, { recursive: true });
+  await writeFile(join(named, "state.json"), "{}");
+  const env: NodeJS.ProcessEnv = { ...process.env, FRESH_START_NO_KILL: "1", HOME: home, XDG_STATE_HOME: join(home, "s") };
+  const mover = spawn(process.execPath, [holder, named], { env });
+  t.after(() => { mover.kill("SIGKILL"); });
+  await new Promise<void>((resolve, reject) => {
+    mover.stdout.once("data", () => resolve());
+    mover.once("exit", () => reject(new Error("the lock holder stopped before it held the lock")));
+  });
+  const exited = new Promise((resolve) => mover.once("exit", resolve));
+  return { dataDir, env, exited, mover, named };
+}
+
+test("a reset while a move holds the lock reports busy and wipes nothing; once the mover is gone, it wipes", { skip: process.platform === "win32" }, async (t) => {
+  const { dataDir, env, exited, mover, named } = await installWithHeldLock(t);
+  await assert.rejects(
+    run("bash", [script, "--yes"], { env: { ...env, FRESH_START_LOCK_WAIT_MS: "100" } }),
+    (error: { code?: number; stderr?: string; stdout?: string }) => {
+      assert.notEqual(error.code, 0);
+      assert.match(`${error.stderr}${error.stdout}`, /Another DataConnect process is moving/);
+      assert.match(`${error.stdout}`, /Nothing was removed/);
+      return true;
+    },
+  );
+  assert.equal(await exists(join(named, "state.json")), true, "the remote access files are untouched");
+  assert.equal(await exists(join(dataDir, "pdpp.sqlite")), true, "so is everything else: the reset stops before it removes anything");
+  // A mover that is killed frees the lock at once; nothing is left to take over.
+  mover.kill("SIGKILL");
+  await exited;
+  await run("bash", [script, "--yes"], { env });
+  assert.equal(await exists(named), false, "the remote access folder is removed");
+  assert.equal(await exists(dataDir), false, "and so is the data folder");
+  assert.equal(await exists(`${named}.lock`), true, "the lock file stays");
+});
+
+test("a reset waits for a move that is still running, then wipes", { skip: process.platform === "win32" }, async (t) => {
+  const { dataDir, env, mover, named } = await installWithHeldLock(t);
+  let finished = false;
+  const reset = run("bash", [script, "--yes"], { env: { ...env, FRESH_START_LOCK_WAIT_MS: "30000" } }).then(() => { finished = true; });
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(finished, false, "the reset is waiting");
+  assert.equal(await exists(join(named, "state.json")), true, "nothing is wiped under the live move");
+  mover.stdin.write("done\n");
+  await reset;
+  assert.equal(await exists(named), false);
+  assert.equal(await exists(dataDir), false);
+});

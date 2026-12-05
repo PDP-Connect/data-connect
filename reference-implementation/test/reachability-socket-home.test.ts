@@ -135,6 +135,9 @@ async function tree(folder: string, prefix = ""): Promise<Record<string, string>
   }
   return found;
 }
+/** What sits beside the home, apart from the lock file and SQLite's journal for it, which stay by design. */
+const beside = async (home: string) =>
+  (await readdir(join(home, ".."))).filter((name) => name !== `${basename(home)}.lock` && name !== `${basename(home)}.lock-journal`).sort();
 const exists = (path: string) => stat(path).then(() => true, () => false);
 const exdev = Object.assign(new Error("cross-device link"), { code: "EXDEV" });
 const identity = { ...saved } as Record<string, string>;
@@ -283,7 +286,7 @@ test("two app starts moving at once end with one identity, and the old folder go
   assert.equal(neverComplete, 0, "a moment with no complete copy of the identity");
   assert.deepEqual(await tree(target), identity);
   assert.equal(await exists(where.legacy), false, "one identity, not two");
-  assert.deepEqual((await readdir(join(target, ".."))).filter((name) => name !== `${basename(target)}.lock`).sort(), [basename(target)], "no stage or marker left");
+  assert.deepEqual((await beside(target)), [basename(target)], "no stage or marker left");
   assert.equal(await exists(join(target, ".moved-from.json")), false);
 });
 
@@ -297,7 +300,7 @@ function startMove(dataDir: string, userHome: string, env: Record<string, string
   const copying = new Promise<void>((resolve) => { copyingSeen = resolve; });
   proc.stdout.on("data", (chunk) => { out += chunk; });
   proc.stderr.on("data", (chunk) => { err += chunk; if (err.includes("copying")) copyingSeen(); });
-  const done = new Promise<{ code: number | null; out: string; err: string }>((resolve) => proc.once("exit", (code) => resolve({ code, out, err })));
+  const done = new Promise<{ code: number | null; out: string; err: string }>((resolve) => proc.once("close", (code) => resolve({ code, out, err })));
   return { done, copying, kill: () => proc.kill("SIGKILL") };
 }
 const settledHome = (result: { out: string }) => JSON.parse(result.out.trim().split("\n").at(-1)!) as { home: string };
@@ -318,7 +321,7 @@ test("a mover killed while it holds the lock leaves nothing to clean up: the nex
   assert.equal(Date.now() - started < 4000, true, "no waiting for a lock to age");
   assert.deepEqual(await tree(target), identity);
   assert.equal(await exists(where.legacy), false);
-  assert.deepEqual((await readdir(join(target, ".."))).filter((name) => name !== `${basename(target)}.lock`).sort(), [basename(target)], "no stage or marker left");
+  assert.deepEqual((await beside(target)), [basename(target)], "no stage or marker left");
 });
 
 test("a start waits while a running mover holds the lock, and takes over the moment that mover is killed", async (t) => {
@@ -388,7 +391,7 @@ test("starts racing with kills at random moments never lose or split the identit
     assert.equal(neverComplete, 0, `round ${round}: a moment with no complete copy of the identity`);
     assert.deepEqual(await tree(target), identity);
     assert.equal(await exists(where.legacy), false, "one identity, not two");
-    assert.deepEqual((await readdir(join(target, ".."))).filter((name) => name !== `${basename(target)}.lock`).sort(), [basename(target)]);
+    assert.deepEqual((await beside(target)), [basename(target)]);
   }
 });
 
