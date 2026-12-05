@@ -66,6 +66,7 @@
     "test:private-network": "node --import tsx ../scripts/test-scratch/run-command.ts -- scripts/test-sandboxed.sh --cpu 800 --mem 16G -- node scripts/run-tests.ts --private-network-files",
     "test:fast": "PDPP_TEST_PROFILE=memory-default node --import tsx ../scripts/test-scratch/run-command.ts -- scripts/test-sandboxed.sh --cpu 800 --mem 16G -- node --import tsx scripts/run-tests-affected.ts",
     "test:postgres": "TEST_SANDBOX_PG=${TEST_SANDBOX_PG:-18} node --import tsx ../scripts/test-scratch/run-command.ts -- scripts/test-sandboxed.sh --pg-env PDPP_TEST_SANDBOX_PG_URL --cpu 800 --mem 16G -- scripts/test-postgres-private.sh node scripts/run-tests.ts",
+    "test:postgres:private-network": "TEST_SANDBOX_PG=${TEST_SANDBOX_PG:-18} node --import tsx ../scripts/test-scratch/run-command.ts -- scripts/test-sandboxed.sh --pg-env PDPP_TEST_SANDBOX_PG_URL --cpu 800 --mem 16G -- scripts/test-postgres-private.sh node scripts/run-tests.ts --private-network-files",
     "test:mcp-existing-client-gate": "node test/scripts/run-mcp-existing-client-gate.mjs",
     "test:mcp-audience-migration": "node --import tsx --test test/mcp-existing-client-audience-migration.test.ts",
     "refresh:hosted-ui-tokens": "node scripts/generate-hosted-ui-tokens.ts",

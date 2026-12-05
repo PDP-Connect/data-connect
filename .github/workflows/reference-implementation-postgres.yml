@@ -197,6 +197,28 @@ jobs:
             printf "%s\\n" success > "${RUNNER_TEMP}/postgres-lane.success"
           '
 
+      # The household sign-in fixture starts only on a network with no interface but loopback
+      # (e2e/harness-safety.mjs), so the shards leave its test file out (PRIVATE_NETWORK_TEST_FILES in
+      # reference-implementation/scripts/run-tests-discovery.ts), and this is the lane's only PostgreSQL run of
+      # it. As in reference-implementation.yml, sudo creates an empty network namespace and setpriv returns to
+      # the runner user with no capabilities before anything else starts. The disposable cluster is then
+      # started by test-sandbox inside that namespace, so it listens on that namespace's own 127.0.0.1.
+      - name: Test the files that need a private network (postgres)
+        if: matrix.shard == 4
+        env:
+          PDPP_OWNER_PASSWORD: reference-implementation-ci
+          TEST_SANDBOX_PG_UNSAFE_HOST: "1"
+          PDPP_TEST_TIMING: "1"
+        run: |
+          sudo -E env "PATH=$PATH" unshare --net -- bash -euo pipefail -c '
+            ip link set lo up
+            ip -o link show
+            [ "$(ip -o link show | wc -l)" = 1 ] && ip -o link show | grep -qE "^[0-9]+: lo[:@]" \
+              || { echo "::error::the private network must have lo and nothing else"; exit 1; }
+            exec setpriv --reuid="$SUDO_UID" --regid="$SUDO_GID" --init-groups --inh-caps=-all --bounding-set=-all --no-new-privs \
+              npm --prefix reference-implementation run test:postgres:private-network
+          '
+
       - name: Upload shard accounting receipt
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
