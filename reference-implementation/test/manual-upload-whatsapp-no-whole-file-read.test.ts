@@ -78,7 +78,7 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import * as realFsPromises from "node:fs/promises";
 import http from "node:http";
 import { tmpdir } from "node:os";
@@ -348,18 +348,93 @@ test("production staged WhatsApp .txt upload never calls fs/promises.readFile on
 
 // Pull requests stream about 200 MiB; integration pushes and the nightly run stream
 // 1.9 GiB (PDPP_TEST_FULL_SCALE_UPLOAD=1, .github/workflows/large-upload-proof.yml).
-// Both sizes catch whole-file buffering (external memory) and per-message retention
-// (heap after GC and peak heap); only the full size catches a failure that needs the
-// size itself, such as a Buffer or string length limit near 2 GiB.
+// Both sizes catch a whole-file read (Buffer peaks and peak RSS) and per-message
+// retention (heap after GC and peak live heap); only the full size catches a failure
+// that needs the size itself, such as a Buffer or string length limit near 2 GiB.
 const FULL_SCALE_UPLOAD = process.env.PDPP_TEST_FULL_SCALE_UPLOAD === "1";
 const H3_UPLOAD_BYTES = FULL_SCALE_UPLOAD ? Math.floor(1.9 * 1024 * 1024 * 1024) : 200 * 1024 * 1024;
 const MIB = 1024 * 1024;
-const HEAP_AFTER_GC_LIMIT_MIB = 32;
-const PEAK_LIVE_HEAP_LIMIT_MIB = 32;
+// A whole-file read holds the whole upload at once, so the Buffer and RSS peaks
+// are bounded at a fraction of the upload; correct code stays near 50-100 MiB at
+// any size (V8 frees Buffer memory lazily, so garbage shows here between GCs).
+const WHOLE_FILE_LIMIT_MIB = Math.round((H3_UPLOAD_BYTES / MIB) * 0.65);
+const MEMORY_LIMITS_MIB = {
+  externalAfterGc: 32,
+  heapAfterGc: 32,
+  peakArrayBuffers: WHOLE_FILE_LIMIT_MIB,
+  peakExternal: WHOLE_FILE_LIMIT_MIB,
+  peakLiveHeap: 32,
+  peakRss: WHOLE_FILE_LIMIT_MIB,
+} as const;
+type MemoryGrowthMiB = Record<keyof typeof MEMORY_LIMITS_MIB, number>;
+// The dedicated npm script passes --expose-gc and sets this, so a run that
+// lost the flag fails instead of skipping or measuring without collection.
+const MEMORY_PROOF_REQUIRED = process.env.PDPP_TEST_REQUIRE_GC === "1" || FULL_SCALE_UPLOAD;
+
+function requireGc(): () => void {
+  const { gc } = global;
+  assert.equal(typeof gc, "function", "run with --expose-gc (npm run test:manual-upload-no-whole-file-read)");
+  return gc as () => void;
+}
+
+/**
+ * Memory growth of this process while `work` runs, in MiB.
+ *
+ * Every 50 ms a sampler reads raw `external` and `arrayBuffers` (so a whole-file
+ * Buffer counts even after the code drops it, until it is collected), then forces
+ * a GC and reads `heapUsed` (so garbage does not count as live heap). An interval
+ * cannot fire inside synchronous work, so one more raw sample follows `work`, and
+ * the kernel's peak RSS (`maxRSS`) covers a Buffer allocated, filled and freed
+ * entirely between two samples.
+ */
+async function measureMemoryGrowth(work: () => Promise<void> | void): Promise<MemoryGrowthMiB> {
+  const gc = requireGc();
+  gc();
+  const before = process.memoryUsage();
+  const maxRssBeforeKiB = process.resourceUsage().maxRSS;
+  let peakExternal = before.external;
+  let peakArrayBuffers = before.arrayBuffers;
+  let peakLiveHeap = before.heapUsed;
+  const sample = () => {
+    const raw = process.memoryUsage();
+    peakExternal = Math.max(peakExternal, raw.external);
+    peakArrayBuffers = Math.max(peakArrayBuffers, raw.arrayBuffers);
+    gc();
+    peakLiveHeap = Math.max(peakLiveHeap, process.memoryUsage().heapUsed);
+  };
+  const sampler = setInterval(sample, 50);
+  try {
+    await work();
+  } finally {
+    clearInterval(sampler);
+  }
+  sample();
+  const after = process.memoryUsage();
+  const mib = (bytes: number) => Math.round(bytes / MIB);
+  return {
+    externalAfterGc: mib(after.external - before.external),
+    heapAfterGc: mib(after.heapUsed - before.heapUsed),
+    peakArrayBuffers: mib(peakArrayBuffers - before.arrayBuffers),
+    peakExternal: mib(peakExternal - before.external),
+    peakLiveHeap: mib(peakLiveHeap - before.heapUsed),
+    peakRss: mib((process.resourceUsage().maxRSS - maxRssBeforeKiB) * 1024),
+  };
+}
+
+function exceededMemoryLimits(growth: MemoryGrowthMiB): string[] {
+  return (Object.keys(MEMORY_LIMITS_MIB) as (keyof MemoryGrowthMiB)[]).filter(
+    (key) => growth[key] >= MEMORY_LIMITS_MIB[key]
+  );
+}
+
+const MEMORY_PROOF_SKIP =
+  typeof global.gc === "function" || MEMORY_PROOF_REQUIRED
+    ? false
+    : "requires --expose-gc (npm run test:manual-upload-no-whole-file-read)";
 
 test("outcome proof (H3): a large staged WhatsApp .txt upload with realistic message density does not grow server memory with the file or its message count", {
-  skip: typeof global.gc === "function" ? false : "requires --expose-gc (npm run test:whatsapp-no-whole-file-read)",
-}, async () => {
+  skip: MEMORY_PROOF_SKIP,
+}, async (t) => {
   const originalCap = process.env.WHATSAPP_MAX_MESSAGE_COUNT;
   // Realistic message DENSITY (not the pathological single-multi-line-
   // message shape the smaller predecessor test used). At full size (1.9 GiB,
@@ -375,19 +450,8 @@ test("outcome proof (H3): a large staged WhatsApp .txt upload with realistic mes
       const port = Number(new URL(asUrl).port);
       const bodyStream = largeWhatsAppBodyStream(H3_UPLOAD_BYTES);
 
-      global.gc?.();
-      const before = process.memoryUsage();
-      // Live heap only: collect before each sample, so garbage the parser
-      // has already dropped does not count (uncollected garbage alone
-      // reached ~350 MiB on a correct 200 MiB run).
-      let peakLiveHeapUsed = before.heapUsed;
-      const sampler = setInterval(() => {
-        global.gc?.();
-        peakLiveHeapUsed = Math.max(peakLiveHeapUsed, process.memoryUsage().heapUsed);
-      }, 200);
-
-      let done: ArtifactBody;
-      try {
+      let done: ArtifactBody | undefined;
+      const growth = await measureMemoryGrowth(async () => {
         const uploadResp = await httpRequestStream(
           {
             headers: {
@@ -406,45 +470,22 @@ test("outcome proof (H3): a large staged WhatsApp .txt upload with realistic mes
         assert.equal(uploadResp.status, 202, JSON.stringify(staged));
         assert.ok(staged.artifact_id, "expected an artifact_id");
         done = await waitForArtifact(asUrl, cookie, staged.artifact_id ?? "", ["staged", "failed"], 6000);
-      } finally {
-        clearInterval(sampler);
-      }
-      assert.equal(done.status, "staged", JSON.stringify(done));
-      assert.equal(done.validation?.status, "valid");
-
-      global.gc?.();
-      const after = process.memoryUsage();
-      const growth = {
-        externalMiB: Math.round((after.external - before.external) / MIB),
-        heapAfterGcMiB: Math.round((after.heapUsed - before.heapUsed) / MIB),
-        peakLiveHeapMiB: Math.round((peakLiveHeapUsed - before.heapUsed) / MIB),
-      };
-      const detail = `${JSON.stringify(growth)} for a ${Math.round(H3_UPLOAD_BYTES / MIB)} MiB upload`;
+      });
+      assert.equal(done?.status, "staged", JSON.stringify(done));
+      assert.equal(done?.validation?.status, "valid");
+      t.diagnostic(`memory growth MiB: ${JSON.stringify(growth)}`);
 
       // `external` (V8's own accounting of ArrayBuffer/Buffer-backed
-      // allocations), NOT `heapUsed` or `rss`: a whole-file readFileSync()/
-      // Buffer.alloc() allocates OUTSIDE the V8-managed heap `heapUsed`
-      // tracks, so a whole-file-buffered regression shows as ~0 MiB of
-      // heapUsed growth (measured) -- a threshold on heapUsed would never
-      // catch it. `rss` was tried too and rejected: an injected
-      // readFileSync() regression measured a SIMILAR rss delta to the
-      // correct streaming path at some scales (page-cache/paging effects
-      // swamp the signal), while `external` cleanly separated them at the
-      // 200 MiB scale (~0-1 MiB legitimate vs. ~200-202 MiB regression,
-      // reproducible).
-      assert.ok(
-        growth.externalMiB < 100,
-        `server external (Buffer/ArrayBuffer) memory grew with the upload: ${detail} -- staged-upload path may be buffering the whole artifact`
-      );
-      // The heap bounds catch what `external` cannot: JS objects or strings
-      // kept per message. HEAP_BOUNDS_PLACEHOLDER
-      assert.ok(
-        growth.heapAfterGcMiB < HEAP_AFTER_GC_LIMIT_MIB,
-        `server heap kept growth after the upload settled: ${detail} -- validation may retain per-message state`
-      );
-      assert.ok(
-        growth.peakLiveHeapMiB < PEAK_LIVE_HEAP_LIMIT_MIB,
-        `server heap peaked with the upload: ${detail} -- validation may collect messages before releasing them`
+      // allocations) and peak RSS catch a whole-file Buffer: it allocates
+      // OUTSIDE the V8-managed heap `heapUsed` tracks, so it shows as ~0 MiB
+      // of heapUsed growth (measured). The heap bounds catch what `external`
+      // cannot: JS objects or strings kept per message, whether kept to the
+      // end (heap after GC) or collected and then dropped (peak live heap).
+      // The control test below shows a released whole-file read still fails.
+      assert.deepEqual(
+        exceededMemoryLimits(growth),
+        [],
+        `server memory grew with the ${Math.round(H3_UPLOAD_BYTES / MIB)} MiB upload: ${JSON.stringify(growth)} against limits ${JSON.stringify(MEMORY_LIMITS_MIB)} -- the staged-upload path may buffer the artifact or keep per-message state`
       );
     });
   } finally {
@@ -456,11 +497,36 @@ test("outcome proof (H3): a large staged WhatsApp .txt upload with realistic mes
   }
 });
 
+test("memory proof control: a whole-file read that is released before the next sample exceeds the limits (runs after H3, whose peak-RSS baseline it would raise)", {
+  skip: MEMORY_PROOF_SKIP,
+}, async (t) => {
+  const dir = mkdtempSync(join(largeFixtureBaseDir(), "pdpp-memory-proof-control-"));
+  try {
+    const path = join(dir, "artifact.txt");
+    writeFileSync(path, "");
+    truncateSync(path, H3_UPLOAD_BYTES);
+    const growth = await measureMemoryGrowth(() => {
+      // Synchronous on purpose: no sampler tick can run while the file is held.
+      const whole = readFileSync(path);
+      assert.equal(whole.byteLength, H3_UPLOAD_BYTES);
+    });
+    t.diagnostic(`memory growth MiB: ${JSON.stringify(growth)}`);
+    // Peak RSS is the bound that covers synchronous work no sampler tick can see.
+    assert.ok(
+      exceededMemoryLimits(growth).includes("peakRss"),
+      `a transient whole-file read went unnoticed: ${JSON.stringify(growth)}`
+    );
+  } finally {
+    rmSync(dir, { force: true, recursive: true });
+  }
+});
+
 function largeWhatsAppBodyStream(targetBytes: number): Readable {
   const oneMessage =
     "[6/5/24, 9:15:22 AM] Alice: This is a realistic conversational message with a moderate amount of text content.\n";
-  const chunkText = oneMessage.repeat(200);
-  const chunkBytes = Buffer.byteLength(chunkText, "utf8");
+  // One constant chunk, pushed repeatedly: this in-process client then adds no
+  // Buffer garbage of its own to the server's memory measurements.
+  const chunk = Buffer.from(oneMessage.repeat(200), "utf8");
   let sent = 0;
   return new Readable({
     read() {
@@ -468,8 +534,8 @@ function largeWhatsAppBodyStream(targetBytes: number): Readable {
         this.push(null);
         return;
       }
-      this.push(Buffer.from(chunkText, "utf8"));
-      sent += chunkBytes;
+      this.push(chunk);
+      sent += chunk.byteLength;
     },
   });
 }
