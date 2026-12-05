@@ -125,3 +125,24 @@ test("a count behind a pending recount reads stale on the list and detail surfac
     const recounted = await summary();
     assert.equal(recounted.total_records_state, "known");
   }));
+
+test("a row with no source revision reads stale: it cannot prove its figure is current", () =>
+  withTempDb(async () => {
+    seed();
+    const target = { connector_id: CONNECTOR_ID, connector_instance_id: INSTANCE_ID };
+    await ingestRecord(target, { data: { id: "m1" }, emitted_at: NOW, key: "m1", stream: "messages" });
+    await reconcileConnectorSummaryEvidence(null);
+    assert.equal((await summary()).total_records_state, "known");
+
+    // The row is clean (`dirty = 0`, fresh) but carries no source revision to compare against the source.
+    getDb()
+      .prepare(
+        "UPDATE connector_summary_evidence SET source_revision = NULL, dirty = 0, state = 'fresh' WHERE connector_instance_id = ?"
+      )
+      .run(INSTANCE_ID);
+
+    const row = await summary();
+    assert.equal(row.total_records, 1, "the stored figure is kept as a hint");
+    assert.equal(row.total_records_state, "stale", "no revision means the figure cannot be vouched for");
+  }));
+

@@ -203,8 +203,9 @@ export function remainingStatementBudgetMs(deadline: number | null): number | nu
  * write gate, its trailing reads were cancelled once the scan had finished.
  *
  * Each statement is still bounded: it gets the same 500 ms floor an admitted
- * statement always had, so this raises no timeout. It only stops a started unit
- * from throwing its own work away. Discovery keeps the refusal
+ * statement always had, so this raises no timeout. The floor bounds one
+ * statement, not a whole page and not the wait for the write gate. It only
+ * stops a started unit from throwing its own work away. Discovery keeps the refusal
  * (`postgresDiscoveryQuery`): nothing has been spent there yet.
  */
 function admittedRepairStatementBudgetMs(deadline: number | null): number | null {
@@ -2746,17 +2747,25 @@ async function recordReducedPostgresRepairChunkPageSize(
   }
 }
 
+/**
+ * One page, plus whether the allowance was already spent at the moment the
+ * connection's write gate admitted it. That fact is read once, inside the gate,
+ * before any page work, so a page that merely overruns the deadline cannot
+ * change it afterwards (see `scanPostgresCanonicalStreamsChunked`).
+ */
 async function scanPostgresCanonicalStreamsPage(
   connectorInstanceId: string,
   deadline: number | null
-): Promise<PostgresCanonicalScanPageResult> {
+): Promise<{ readonly outOfAllowanceAtAdmission: boolean; readonly page: PostgresCanonicalScanPageResult }> {
   try {
-    return await withConnectorInstanceWrite(connectorInstanceId, async () =>
-      withPostgresTransaction(
+    return await withConnectorInstanceWrite(connectorInstanceId, async () => {
+      const outOfAllowanceAtAdmission = deadline !== null && deadline <= Date.now();
+      const page = await withPostgresTransaction(
         (client: Db) => readAndPersistPostgresCanonicalScanPage(client, connectorInstanceId, deadline),
         { lockConnectorInstanceId: connectorInstanceId }
-      )
-    );
+      );
+      return { outOfAllowanceAtAdmission, page };
+    });
   } catch (err) {
     // `SET LOCAL statement_timeout` remains active for the receipt upsert
     // after the bounded page read. Translate a cancellation from any
@@ -2872,9 +2881,13 @@ async function scanPostgresCanonicalStreamsChunked(
   let scanDeadline = deadline;
   for (;;) {
     let pageResult: PostgresCanonicalScanPageResult;
+    let outOfAllowanceAtAdmission: boolean;
     try {
       // biome-ignore lint/performance/noAwaitInLoops: Pages are intentionally sequential; each commits the durable boundary the next page reloads.
-      pageResult = await scanPostgresCanonicalStreamsPage(connectorInstanceId, scanDeadline);
+      ({ page: pageResult, outOfAllowanceAtAdmission } = await scanPostgresCanonicalStreamsPage(
+        connectorInstanceId,
+        scanDeadline
+      ));
     } catch (err) {
       if (bankedProgressThisCall && err instanceof PostgresStatementTimeoutError) {
         return { missing: false, partial: true };
@@ -2887,17 +2900,21 @@ async function scanPostgresCanonicalStreamsChunked(
     if (pageResult.complete) {
       return { canonicalByStream: canonicalByStreamFromAccumulator(pageResult.accumulator), missing: false };
     }
-    bankedProgressThisCall = true;
-    // A call that began with no allowance left (the pass spent it before this
-    // unit was attempted, or the page waited for the write gate while a
-    // search-index backfill held it) banks its first page and, with nothing
-    // left, would stop there: one page per pass, hundreds of passes for a
-    // source with millions of records. Grant such a call ONE floor of time to
-    // bank more pages. Granted once, and only when the allowance is already
-    // gone, so a unit admitted with allowance keeps exactly its own deadline.
-    if (scanDeadline !== null && scanDeadline === deadline && scanDeadline <= Date.now()) {
+    // A call whose FIRST page the write gate admitted with the allowance
+    // already spent (the pass used it before this unit was attempted, or the
+    // page queued behind a search-index backfill or a batch ingest) banks that
+    // page and, with nothing left, would stop there: one page per pass, hundreds
+    // of passes for a source with millions of records. Such a call gets one
+    // further window of `MIN_STATEMENT_TIMEOUT_MS` in which to START pages. The
+    // window bounds when new pages start; each statement keeps its own bound
+    // and a page's total time is not capped by it. The eligibility is latched
+    // at gate admission of the first page, never decided afterwards, so a scan
+    // admitted with time left whose first page overruns the deadline gets no
+    // window and keeps exactly its own deadline.
+    if (!bankedProgressThisCall && outOfAllowanceAtAdmission && scanDeadline !== null) {
       scanDeadline = Date.now() + MIN_STATEMENT_TIMEOUT_MS;
     }
+    bankedProgressThisCall = true;
     // The page above COMMITTED its boundary. If there is no longer enough
     // allowance to START another page, stop here with that progress banked
     // rather than beginning a page that will be cancelled and re-running this

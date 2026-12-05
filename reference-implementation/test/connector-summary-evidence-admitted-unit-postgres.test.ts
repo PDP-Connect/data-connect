@@ -257,3 +257,47 @@ test("FAIL-BEFORE/PASS-AFTER: a large source's repair banks more than one page a
   // A partial scan never publishes a count folded from a prefix.
   assert.equal(await readEvidence(), null, "a partial scan must not publish a count folded from a prefix");
 });
+
+/**
+ * FAIL-BEFORE/PASS-AFTER. The extra window to bank pages is for a scan that was
+ * admitted with its allowance already spent. A scan admitted with time left,
+ * whose first page then overruns the deadline, must not get it: it banks that
+ * one page and yields. Before the fix the grant was decided after the first
+ * page finished, so a late first page earned a second window.
+ *
+ * The first page is slowed to 0.45 s with a 300 ms admission. Postgres still
+ * allows that page (its own statement bound is the 500 ms floor), so it
+ * finishes after the deadline.
+ */
+test("FAIL-BEFORE/PASS-AFTER: a first page that overruns the deadline does not earn a second window", {
+  skip: POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL not set",
+}, async (t) => {
+  await setUp(t, LARGE_RECORDS_PER_STREAM);
+  await seedOneRowPerPageReceipt();
+
+  const previousSeconds = process.env.PDPP_TEST_SLOW_CANONICAL_SCAN_SECONDS;
+  const previousMinLimit = process.env.PDPP_TEST_SLOW_CANONICAL_SCAN_MIN_LIMIT;
+  process.env.PDPP_TEST_SLOW_CANONICAL_SCAN_SECONDS = "0.45";
+  process.env.PDPP_TEST_SLOW_CANONICAL_SCAN_MIN_LIMIT = "1";
+  t.after(() => {
+    if (previousSeconds === undefined) {
+      delete process.env.PDPP_TEST_SLOW_CANONICAL_SCAN_SECONDS;
+    } else {
+      process.env.PDPP_TEST_SLOW_CANONICAL_SCAN_SECONDS = previousSeconds;
+    }
+    if (previousMinLimit === undefined) {
+      delete process.env.PDPP_TEST_SLOW_CANONICAL_SCAN_MIN_LIMIT;
+    } else {
+      process.env.PDPP_TEST_SLOW_CANONICAL_SCAN_MIN_LIMIT = previousMinLimit;
+    }
+  });
+
+  const result = await reconcileConnectorSummaryEvidence([INSTANCE_ID], { deadline: Date.now() + ADMISSION_MS });
+
+  assert.equal(result.failed, 0);
+  assert.equal(
+    await readChunkPrefix(),
+    await minRecordId(),
+    "exactly the first page is banked: a scan admitted with time left gets no second window"
+  );
+});
