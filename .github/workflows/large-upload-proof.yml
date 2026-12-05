@@ -12,6 +12,8 @@ on:
     paths:
       - reference-implementation/**
       - packages/**
+      - scripts/test-scratch/**
+      - connectors/lock.json
       - package.json
       - package-lock.json
       - .github/actions/reference-dependencies/action.yml

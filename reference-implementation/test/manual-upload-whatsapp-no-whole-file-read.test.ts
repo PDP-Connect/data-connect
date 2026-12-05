@@ -85,6 +85,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 
 const OWNER_PASSWORD = "no-whole-file-read-owner-password";
 const OWNER_SUBJECT_ID = "owner_local";
@@ -373,7 +374,9 @@ type MemoryMeasurement = MemoryGrowthMiB & { majorGcs: number; meanMajorGcMs: nu
 // 50 ms starved the upload (H3 took 412 s on one core). The sampler therefore
 // runs a cheap minor GC every tick, which frees the upload's short-lived chunk
 // Buffers, and a full GC only after nine times the last one's duration has
-// passed, so full GCs take about a tenth of the time.
+// passed, so full GCs take about a tenth of the time. A minor GC leaves
+// old-generation garbage, so a heap above the live-heap limit after it is only
+// an upper bound: that tick runs a full GC at once to measure the live heap.
 const SAMPLE_WAIT_PER_MAJOR_GC_MS = 9;
 // The dedicated npm script passes --expose-gc and sets this, so a run that
 // lost the flag fails instead of skipping or measuring without collection.
@@ -409,12 +412,19 @@ function requireGc(): NodeJS.GCFunction {
  * Every 50 ms a sampler reads raw `external` and `arrayBuffers` (so a whole-file
  * Buffer counts even after the code drops it, until it is collected), then runs
  * a minor GC, or a full GC followed by a `heapUsed` read (so garbage does not
- * count as live heap) when the full-GC budget allows. A timer cannot fire inside
+ * count as live heap) when the full-GC budget allows or the heap after the minor
+ * GC exceeds the live-heap limit. A timer cannot fire inside
  * synchronous work, so one more raw sample follows `work`, and
  * the kernel's peak RSS (VmHWM), reset to the current RSS first, covers a
  * Buffer allocated, filled and freed entirely between two samples.
+ *
+ * `minMsBetweenFullGcs` lets a control keep every tick after the first a minor
+ * GC, so it can test the minor-GC path.
  */
-async function measureMemoryGrowth(work: () => Promise<void> | void): Promise<MemoryMeasurement> {
+async function measureMemoryGrowth(
+  work: () => Promise<void> | void,
+  { minMsBetweenFullGcs = 0 } = {}
+): Promise<MemoryMeasurement> {
   const gc = requireGc();
   assert.ok(HAS_PEAK_RSS_RESET, `the peak-RSS bound needs Linux procfs (${CLEAR_REFS}, ${PROC_STATUS})`);
   gc();
@@ -436,16 +446,20 @@ async function measureMemoryGrowth(work: () => Promise<void> | void): Promise<Me
     const raw = process.memoryUsage();
     peakExternal = Math.max(peakExternal, raw.external);
     peakArrayBuffers = Math.max(peakArrayBuffers, raw.arrayBuffers);
-    const start = performance.now();
-    if (!forceMajor && start < nextMajorGcAt) {
+    if (!forceMajor && performance.now() < nextMajorGcAt) {
       gc({ type: "minor" });
-      return;
+      const liveHeapLimit = before.heapUsed + MEMORY_LIMITS_MIB.peakLiveHeap * MIB;
+      // Once the peak is over the limit the test fails anyway; stop escalating.
+      if (process.memoryUsage().heapUsed < liveHeapLimit || peakLiveHeap >= liveHeapLimit) {
+        return;
+      }
     }
+    const start = performance.now();
     gc();
     const end = performance.now();
     majorGcs += 1;
     majorGcMsTotal += end - start;
-    nextMajorGcAt = end + (end - start) * SAMPLE_WAIT_PER_MAJOR_GC_MS;
+    nextMajorGcAt = end + Math.max((end - start) * SAMPLE_WAIT_PER_MAJOR_GC_MS, minMsBetweenFullGcs);
     peakLiveHeap = Math.max(peakLiveHeap, process.memoryUsage().heapUsed);
   };
   const sampler = setInterval(() => sample(false), 50);
@@ -598,6 +612,32 @@ test("memory proof control: memory used and freed before the measurement does no
   assert.ok(
     exceededMemoryLimits(growth).includes("peakRss"),
     `an earlier, larger peak hid a whole-file read: ${JSON.stringify(growth)}`
+  );
+});
+
+test("memory proof control: a live heap spike held through a minor-GC sample and freed before the next full GC exceeds the limits", {
+  skip: MEMORY_PROOF_SKIP,
+}, async (t) => {
+  const growth = await measureMemoryGrowth(
+    async () => {
+      // Each wait ends after the sampler's tick with the same 50 ms period (Node
+      // runs equal-period timers in the order they were set), so the first tick
+      // runs its full GC before the spike exists and the next one sees the spike.
+      await delay(50);
+      let spike: { id: number; sender: string; text: string }[] | undefined = Array.from(
+        { length: 1_000_000 },
+        (_, id) => ({ id, sender: "Alice", text: "hello" })
+      );
+      await delay(50);
+      assert.equal(spike.length, 1_000_000);
+      spike = undefined;
+    },
+    { minMsBetweenFullGcs: 60_000 }
+  );
+  t.diagnostic(`memory growth MiB (and full GCs): ${JSON.stringify(growth)}`);
+  assert.ok(
+    exceededMemoryLimits(growth).includes("peakLiveHeap"),
+    `a transient live heap spike went unnoticed: ${JSON.stringify(growth)}`
   );
 });
 
