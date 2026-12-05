@@ -341,7 +341,10 @@ test("person session cannot reach protected resource server routes without their
         const [, method, template] = key.split(" ") as [string, string, string];
         // Authentication precedes input validation; placeholders select the route when no fixture exists.
         const path = template.replace(/:([A-Za-z_]+)/g, (_, name: string) => encodeURIComponent(ids[name] ?? "people-tripwire"));
-        const reply = await person.rs(`${path}?connector_instance_id=${b.connectionId}`, { method });
+        // Record detail routes read the connection from its public selector, `connection_id`, and refuse
+        // any other spelling with a 400 before the credential check; the probe must reach that check.
+        const selector = template.includes("/records/:id") ? "connection_id" : "connector_instance_id";
+        const reply = await person.rs(`${path}?${selector}=${b.connectionId}`, { method });
         if (key === "RS POST /v1/owner/recovery-kit/export" || key === "RS POST /v1/owner/recovery-key/export") {
           assert.equal(reply.status, 403, "recovery export requires CSRF proof for a session");
         } else {

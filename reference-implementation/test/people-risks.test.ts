@@ -1795,7 +1795,7 @@ peopleTest(
 		);
 		const ownReads = [
 			`/v1/streams/messages/records?connector_id=gmail&connector_instance_id=${a.connectionId}`,
-			`/v1/streams/messages/records/${a.recordKey}?connector_id=gmail&connector_instance_id=${a.connectionId}`,
+			`/v1/streams/messages/records/${a.recordKey}?connector_id=gmail&connection_id=${a.connectionId}`,
 			`/v1/blobs/${a.blobId}?connector_id=gmail&connector_instance_id=${a.connectionId}`,
 		];
 		for (const path of ownReads) {
@@ -1808,7 +1808,7 @@ peopleTest(
 		assert.equal(bOwn.status, 200, `control: B's own read gave ${bOwn.status}`);
 		const reads = [
 			`/v1/streams/messages/records?connector_id=gmail&connector_instance_id=${a.connectionId}`,
-			`/v1/streams/messages/records/${a.recordKey}?connector_id=gmail&connector_instance_id=${a.connectionId}`,
+			`/v1/streams/messages/records/${a.recordKey}?connector_id=gmail&connection_id=${a.connectionId}`,
 			`/v1/blobs/${a.blobId}?connector_id=gmail&connector_instance_id=${a.connectionId}`,
 		];
 		for (const path of reads) {
