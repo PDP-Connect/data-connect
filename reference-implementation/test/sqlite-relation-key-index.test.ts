@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { registerConnector } from "../server/auth.ts";
+import { systemScope } from "../server/person-scope.ts";
 import {
 	createPreparingRecordsMarker,
 	PREPARING_RECORDS_MESSAGE,
@@ -110,6 +111,8 @@ function relationshipManifest(
 		{ sourceId: `https://registry.pdpp.dev/connectors/${connectorId}` },
 	);
 }
+
+const scope = systemScope("test: build the declared indexes");
 
 test("the SQLite inline build line is 200,000 rows", () => {
 	assert.equal(SQLITE_INLINE_BUILD_MAX_ROWS, 200_000);
@@ -236,6 +239,36 @@ test("SQLite: the declared index is built at start-up, used by the expansion, an
 		);
 	});
 
+	await t.test("past the start-up bound on rows times indexes, even start-up leaves the build, with no Preparing note, and says to use PostgreSQL", () => {
+		const markerEvents: string[] = [];
+		const preparing = {
+			start() {
+				markerEvents.push("start");
+			},
+			stop() {
+				markerEvents.push("stop");
+			},
+		};
+		logged.length = 0;
+		const result = settleSqliteRelationKeyIndexes(db, {
+			log,
+			maxInlineRows: 100,
+			maxStartRowIndexes: 100,
+			phase: "start",
+			preparing,
+			scope,
+		});
+		assert.deepEqual(result.built, []);
+		assert.deepEqual(result.deferred, ["message_id"]);
+		assert.deepEqual(markerEvents, [], "nothing is built, so nothing is announced");
+		assert.match(logged.join("\n"), /PostgreSQL/);
+		assert.equal(
+			db.prepare("SELECT 1 FROM sqlite_master WHERE name = ?").get(indexName),
+			undefined,
+		);
+		logged.length = 0;
+	});
+
 	await t.test("above the inline line, a running app leaves the build for the next start and says why; start-up builds it, with the Preparing note", () => {
 		const markerDir = mkdtempSync(join(tmpdir(), "pdpp-marker-"));
 		const markerPath = join(markerDir, "pdpp.sqlite.preparing-records");
@@ -260,6 +293,7 @@ test("SQLite: the declared index is built at start-up, used by the expansion, an
 			maxInlineRows: 100,
 			phase: "running",
 			preparing,
+			scope,
 		});
 		assert.deepEqual(deferred.built, []);
 		assert.deepEqual(deferred.deferred, ["message_id"]);
@@ -276,6 +310,7 @@ test("SQLite: the declared index is built at start-up, used by the expansion, an
 			maxInlineRows: 100,
 			phase: "start",
 			preparing,
+			scope,
 		});
 		assert.deepEqual(built.built, ["message_id"]);
 		assert.deepEqual(
@@ -287,7 +322,7 @@ test("SQLite: the declared index is built at start-up, used by the expansion, an
 		assert.match(logged.join("\n"), /before DataConnect starts, once/);
 		assert.match(logged.join("\n"), /shows Starting/);
 		assert.deepEqual(
-			settleSqliteRelationKeyIndexes(db, { log, phase: "start" }).built,
+			settleSqliteRelationKeyIndexes(db, { log, phase: "start", scope }).built,
 			[],
 			"a second pass has nothing to do",
 		);
@@ -313,6 +348,7 @@ test("SQLite: the declared index is built at start-up, used by the expansion, an
 		const result = settleSqliteRelationKeyIndexes(db, {
 			log,
 			phase: "start",
+			scope,
 		});
 		assert.deepEqual(result.built, ["message_id"]);
 		assert.deepEqual(
@@ -329,6 +365,7 @@ test("SQLite: the declared index is built at start-up, used by the expansion, an
 		const builds: string[] = [];
 		const maintainer = createSqliteRelationKeyIndexMaintainer({
 			getDb: () => db,
+			scope,
 			log: (line) => {
 				if (/built idx_/.test(line)) {
 					builds.push(line);

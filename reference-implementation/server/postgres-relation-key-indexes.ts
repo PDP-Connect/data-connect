@@ -199,11 +199,12 @@ export async function readRelationKeyIndexStatuses(
 	const found = await session.query<{
 		definition: string;
 		indisready: boolean;
+		indisunique: boolean;
 		indisvalid: boolean;
 		name: string;
 		on_records: boolean;
 	}>(
-		`SELECT c.relname AS name, i.indisvalid, i.indisready,
+		`SELECT c.relname AS name, i.indisvalid, i.indisready, i.indisunique,
             i.indrelid = to_regclass('records') AS on_records,
             pg_get_indexdef(i.indexrelid) AS definition
        FROM pg_class c
@@ -228,8 +229,10 @@ export async function readRelationKeyIndexStatuses(
 		if (!(row.indisvalid && row.indisready)) {
 			return { index, state: "invalid" };
 		}
+		// The declared indexes are plain; a unique index of the same name and columns enforces something else.
 		const same =
 			row.on_records &&
+			!row.indisunique &&
 			definitionTail(row.definition) === expected.get(index.name);
 		return { index, state: same ? "ok" : "different" };
 	});
@@ -667,7 +670,10 @@ export async function buildPostgresRelationKeyIndexes(
 		}
 		return result;
 	} catch (error) {
-		log(`failed: ${error instanceof Error ? error.message : String(error)}`);
+		const message = error instanceof Error ? error.message : String(error);
+		log(`failed: ${message}`);
+		// A failure of the pass itself, not of one index: the empty field says so.
+		result.failed.push({ error: message, field: "" });
 		return { ...result, exitCode: 1 };
 	} finally {
 		// Closing the session releases its advisory locks and settings.
@@ -835,7 +841,19 @@ export function createPostgresRelationKeyIndexMaintainer({
 					signal: own.signal,
 					...overrides,
 				});
-				const signature = declaredRelationKeyIndexesSignature(result.declared);
+				// A pass that failed before it declared anything (its catalog read, say) attempted the set read before it ran.
+				const passFailed =
+					result.failed.some((failure) => failure.field === "") ||
+					(result.exitCode !== 0 &&
+						result.declared.length === 0 &&
+						result.skipped.length === 0 &&
+						result.failed.length === 0);
+				const signature =
+					passFailed &&
+					result.declared.length === 0 &&
+					attemptedSignature !== null
+						? attemptedSignature
+						: declaredRelationKeyIndexesSignature(result.declared);
 				const clean =
 					result.exitCode === 0 &&
 					result.failed.length === 0 &&
@@ -844,6 +862,8 @@ export function createPostgresRelationKeyIndexMaintainer({
 					!stopped &&
 					result.failed.length === 0 &&
 					result.skipped.some((skip) => skip.retryable);
+				// Quick retries are for skips that clear on their own; a failed pass is looked at again by the periodic check only.
+				const periodic = !stopped && (canRetry || passFailed);
 				const delay = canRetry ? retryDelaysMs[retryAttempt] : undefined;
 				let nextAt: string | null = null;
 				if (delay !== undefined) {
@@ -857,7 +877,7 @@ export function createPostgresRelationKeyIndexMaintainer({
 					prefix(
 						`will try again in ${formatDuration(delay)} (retry ${retryAttempt + 1} of ${retryDelaysMs.length}).`,
 					);
-				} else if (canRetry) {
+				} else if (periodic) {
 					nextAt = new Date(Date.now() + resumeAfterMs).toISOString();
 					prefix(
 						`no more quick retries after ${retryDelaysMs.length}; it is checked again about every ${formatDuration(resumeAfterMs)} while the indexes are missing, or run the build command.`,
@@ -874,7 +894,7 @@ export function createPostgresRelationKeyIndexMaintainer({
 							delay !== undefined
 								? Date.now() + delay
 								: Date.now() + resumeAfterMs,
-						retryable: canRetry,
+						retryable: periodic,
 						signature,
 					};
 				}
@@ -882,7 +902,7 @@ export function createPostgresRelationKeyIndexMaintainer({
 					built: result.built,
 					failed: result.failed,
 					finished_at: new Date().toISOString(),
-					retry: retryState(delay !== undefined, canRetry && delay === undefined, nextAt),
+					retry: retryState(delay !== undefined, periodic && delay === undefined, nextAt),
 					skipped: result.skipped,
 					state: "settled",
 					trigger,

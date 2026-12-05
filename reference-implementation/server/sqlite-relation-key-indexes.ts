@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import type { SystemScope } from "./person-scope.ts";
 import {
 	type DeclaredRelationKeyIndex,
 	declaredRelationKeyIndexes,
@@ -40,6 +41,13 @@ import {
 
 /** Up to this many rows a build runs on the server's own connection: about a second or two. */
 export const SQLITE_INLINE_BUILD_MAX_ROWS = 200_000;
+
+/**
+ * The most row-by-index work a start-up build takes on: one index over a million rows is one million. At the slowest
+ * rate measured (5.6 microseconds a row) this is about 560 s, inside the 600 s start-up limit of the hosted reference
+ * service; beyond it the build is left alone and the log says so.
+ */
+export const SQLITE_START_BUILD_MAX_ROW_INDEXES = 100_000_000;
 
 /** Conservative seconds per row for one index, for the estimate the start-up log gives (measured: 1.7 to 5.6 microseconds). */
 const ESTIMATED_SECONDS_PER_ROW = 8e-6;
@@ -105,8 +113,15 @@ export function readSqliteRelationKeyIndexStatuses(
 	});
 }
 
-/** Rows in `records`, counted no further than `limit` so the count itself stays cheap on a large table. */
-function recordsCountUpTo(db: SqliteIndexDatabase, limit: number): number {
+/**
+ * Rows in `records` across every person, counted no further than `limit` so the count itself stays cheap on a large
+ * table. Install-wide on purpose: it decides how an index over the whole table is built.
+ */
+function recordsCountUpTo(
+	db: SqliteIndexDatabase,
+	limit: number,
+	_scope: SystemScope,
+): number {
 	const row = db
 		.prepare("SELECT count(*) AS n FROM (SELECT 1 FROM records LIMIT ?)")
 		.get(limit) as { n: number };
@@ -123,12 +138,16 @@ export interface SqliteRelationKeyIndexOutcome {
 export interface SqliteSettleOptions {
 	log: (message: string) => void;
 	maxInlineRows?: number;
+	/** See `SQLITE_START_BUILD_MAX_ROW_INDEXES`. */
+	maxStartRowIndexes?: number;
 	/** Told when the one-time build before the server listens begins and ends, so Starting can say why it is long. */
 	preparing?: { start(): void; stop(): void };
 	/**
 	 * `start`: before the server listens, when nothing else writes. `running`: while the app serves requests.
 	 */
 	phase: "start" | "running";
+	/** The build is install-wide: it indexes every person's rows. */
+	scope: SystemScope;
 }
 
 function buildInline(
@@ -176,8 +195,10 @@ export function settleSqliteRelationKeyIndexes(
 	{
 		log,
 		maxInlineRows = SQLITE_INLINE_BUILD_MAX_ROWS,
+		maxStartRowIndexes = SQLITE_START_BUILD_MAX_ROW_INDEXES,
 		phase,
 		preparing,
+		scope,
 	}: SqliteSettleOptions,
 ): SqliteRelationKeyIndexOutcome {
 	const declared = readSqliteDeclaredRelationKeyIndexes(db);
@@ -195,13 +216,22 @@ export function settleSqliteRelationKeyIndexes(
 	if (todo.length === 0) {
 		return outcome;
 	}
-	const rows = recordsCountUpTo(db, maxInlineRows + 1);
+	// Counted far enough to tell whether rows times indexes is inside the start-up bound, and no further.
+	const countLimit =
+		Math.max(maxInlineRows, Math.floor(maxStartRowIndexes / todo.length)) + 1;
+	const rows = recordsCountUpTo(db, countLimit, scope);
 	if (rows <= maxInlineRows) {
 		outcome.built = buildInline(db, todo, log, { largeTable: false });
 		return outcome;
 	}
+	if (phase === "start" && rows * todo.length > maxStartRowIndexes) {
+		outcome.deferred = todo.map(({ index }) => index.field);
+		log(
+			`[PDPP] relationship-key indexes: ${todo.length} missing, and records has more than ${Math.floor(maxStartRowIndexes / todo.length)} rows, too many to build ${todo.length === 1 ? "it" : "them"} before DataConnect starts without passing the platform's start-up limit. Reads work without ${todo.length === 1 ? "it" : "them"}. A store this large belongs on PostgreSQL.`,
+		);
+		return outcome;
+	}
 	if (phase === "start") {
-		// The count stopped at the inline line; the estimate uses a floor, and the real count only makes it longer.
 		const seconds = Math.ceil(
 			rows * ESTIMATED_SECONDS_PER_ROW * todo.length,
 		);
@@ -239,10 +269,13 @@ export function createSqliteRelationKeyIndexMaintainer({
 	getDb,
 	log,
 	maxInlineRows,
+	scope,
 }: {
 	getDb: () => SqliteIndexDatabase;
 	log: (message: string) => void;
 	maxInlineRows?: number;
+	/** The build is install-wide: it indexes every person's rows. */
+	scope: SystemScope;
 }): SqliteRelationKeyIndexMaintainer {
 	let lastSignature: string | null = null;
 	let stopped = false;
@@ -254,6 +287,7 @@ export function createSqliteRelationKeyIndexMaintainer({
 		const outcome = settleSqliteRelationKeyIndexes(getDb(), {
 			log,
 			phase: "running",
+			scope,
 			...(maxInlineRows === undefined ? {} : { maxInlineRows }),
 		});
 		lastSignature = declaredRelationKeyIndexesSignature(outcome.declared);

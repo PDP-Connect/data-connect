@@ -250,7 +250,7 @@ function fakeClockMaintainer(t: { mock: { timers: { enable(options: { apis: ["Da
 	const state = {
 		calls: 0,
 		declared: ["a"] as string[],
-		mode: "ok" as "ok" | "throw",
+		mode: "ok" as "ok" | "throw" | "catalog" | "skip",
 	};
 	const indexes = (fields: string[]) =>
 		fields.map((field) => ({ field, name: field }));
@@ -258,6 +258,19 @@ function fakeClockMaintainer(t: { mock: { timers: { enable(options: { apis: ["Da
 		state.calls += 1;
 		if (state.mode === "throw") {
 			throw new Error("connect ECONNREFUSED");
+		}
+		if (state.mode === "skip") {
+			return {
+				built: [],
+				declared: indexes(state.declared),
+				exitCode: 2,
+				failed: [],
+				skipped: [{ field: "a", reason: "not enough free space", retryable: true }],
+			};
+		}
+		if (state.mode === "catalog") {
+			// What the build returns when its own catalog read fails: it never got as far as declaring anything.
+			return { built: [], declared: [], exitCode: 1, failed: [], skipped: [] };
 		}
 		return {
 			built: [...state.declared],
@@ -309,6 +322,65 @@ test("A built, then B is declared and its first build throws: later polls wait t
 		assert.equal(state.calls, 3, "tried again once 30 minutes had passed");
 		await maintainer.checkManifests();
 		assert.equal(state.calls, 3, "built: nothing is owed");
+	} finally {
+		await maintainer.stop();
+		resetRelationKeyIndexMaintenanceReceipt();
+	}
+});
+
+test("a build whose catalog read fails still counts as an attempt of the declared set: later polls wait the interval", async (t) => {
+	const { maintainer, state } = fakeClockMaintainer(t);
+	const MINUTE = 60_000;
+	try {
+		await maintainer.runAfterStart();
+		state.declared = ["a", "b"];
+		state.mode = "catalog";
+		await maintainer.checkManifests();
+		assert.equal(state.calls, 2, "a new declared set is tried at once");
+		for (let minutes = 5; minutes < 30; minutes += 5) {
+			t.mock.timers.tick(5 * MINUTE);
+			await maintainer.checkManifests();
+			assert.equal(state.calls, 2, `no retry at minute ${minutes}`);
+		}
+		state.mode = "ok";
+		t.mock.timers.tick(5 * MINUTE);
+		await maintainer.checkManifests();
+		assert.equal(state.calls, 3, "tried again once 30 minutes had passed");
+		assert.deepEqual(readRelationKeyIndexMaintenanceReceipt()?.built, ["a", "b"]);
+	} finally {
+		await maintainer.stop();
+		resetRelationKeyIndexMaintenanceReceipt();
+	}
+});
+
+test("a retryable skip has used its quick retries, then a resume throws: the next look is a full interval after the throw", async (t) => {
+	const { maintainer, state } = fakeClockMaintainer(t);
+	const MINUTE = 60_000;
+	try {
+		state.mode = "skip";
+		await maintainer.runAfterStart();
+		assert.equal(readRelationKeyIndexMaintenanceReceipt()?.retry.state, "exhausted");
+		t.mock.timers.tick(30 * MINUTE);
+		state.mode = "throw";
+		await maintainer.checkManifests();
+		assert.equal(state.calls, 2, "resumed once the interval was up, and the resume threw");
+		const threw = readRelationKeyIndexMaintenanceReceipt();
+		assert.match(threw?.failed[0]?.error ?? "", /ECONNREFUSED/);
+		assert.equal(threw?.retry.state, "exhausted");
+		assert.equal(
+			threw?.retry.next_attempt_at,
+			new Date(Date.now() + 30 * MINUTE).toISOString(),
+			"the receipt says when it looks again",
+		);
+		for (let minutes = 5; minutes < 30; minutes += 5) {
+			t.mock.timers.tick(5 * MINUTE);
+			await maintainer.checkManifests();
+			assert.equal(state.calls, 2, `no retry at minute ${minutes} after the throw`);
+		}
+		t.mock.timers.tick(5 * MINUTE);
+		state.mode = "ok";
+		await maintainer.checkManifests();
+		assert.equal(state.calls, 3, "looked again a full interval after the throw");
 	} finally {
 		await maintainer.stop();
 		resetRelationKeyIndexMaintenanceReceipt();
@@ -659,7 +731,7 @@ if (POSTGRES_URL) {
 		};
 
 		const planExpansion = async () => {
-			const { params, sql } = __buildPostgresExpansionQueryForTest({
+			const { params, sql } = await __buildPostgresExpansionQueryForTest({
 				connectorInstanceId,
 				grant,
 				manifest: manifest as never,
@@ -880,7 +952,7 @@ if (POSTGRES_URL) {
 				await untilBuilding();
 				controller.abort();
 				// The drop waits for the same open transaction as the build; once it ends the partial index goes.
-				setTimeout(() => void writer.release(), 300);
+				setTimeout(() => void writer.release(), 25);
 				const result = await running;
 				assert.equal(result.exitCode, 130);
 				assert.match(output.join("\n"), /cancelled: /);
@@ -1040,6 +1112,29 @@ if (POSTGRES_URL) {
 				[indexName],
 			);
 			assert.match(String(rebuilt.rows[0]?.definition), /record_json/);
+		});
+
+		await t.test("a unique index with the declared name and columns is not the declared index", async () => {
+			await postgresQuery(`DROP INDEX IF EXISTS ${indexName}`);
+			assert.equal((await build()).exitCode, 0, output.join("\n"));
+			const stateOf = async () => {
+				const all = await withPoolSession((session) =>
+					readDeclaredRelationKeyIndexes(session).then((declared) =>
+						readRelationKeyIndexStatuses(session, declared),
+					),
+				);
+				return all.find((status) => status.index.field === "message_id")?.state;
+			};
+			assert.equal(await stateOf(), "ok");
+			// The same definition text, but unique: the catalog flag is the only difference.
+			const flagged = await postgresQuery(
+				"UPDATE pg_index SET indisunique = true WHERE indexrelid = to_regclass($1)",
+				[indexName],
+			);
+			assert.equal(flagged.rowCount, 1);
+			assert.equal(await stateOf(), "different");
+			await postgresQuery(`DROP INDEX ${indexName}`);
+			await build();
 		});
 
 		await t.test("the maintainer builds once after start, and again only when the declared set changes", async () => {
@@ -1211,7 +1306,8 @@ if (POSTGRES_URL) {
 			try {
 				await stillLow.runAfterStart();
 				await blind.runAfterStart();
-				await new Promise((resolve) => setTimeout(resolve, 1000));
+				await untilTrue("the bounded maintainer used its retries", async () => bounded.passes >= 3);
+				await new Promise((resolve) => setTimeout(resolve, 40));
 				assert.equal(bounded.passes, 3, "the first pass and two retries, then it stops");
 				assert.equal(unmeasurable.passes, 1, "free space that cannot be measured is not retried");
 				const report = await withPoolSession((session) =>
@@ -1269,7 +1365,7 @@ if (POSTGRES_URL) {
 			}
 		});
 
-		await t.test("a build that runs past its deadline is cancelled and says so", async () => {
+		await t.test("a build that runs past its deadline is cancelled and says so", { timeout: 30_000 }, async () => {
 			await postgresQuery(`DROP INDEX IF EXISTS ${indexName}`);
 			const writer = await holdWriter();
 			let running: ReturnType<typeof build> | undefined;
@@ -1280,11 +1376,7 @@ if (POSTGRES_URL) {
 					deadlineMs: 600,
 					lockTimeoutMs: 0,
 				} as Partial<RelationKeyIndexBuildOptions>);
-				const settled = await Promise.race([
-					running,
-					new Promise<null>((resolve) => setTimeout(() => resolve(null), 8000)),
-				]);
-				assert.ok(settled, "the build ended at its deadline");
+				const settled = await running;
 				assert.equal(settled.exitCode, 2);
 				assert.match(settled.skipped[0]?.reason ?? "", /deadline/);
 				assert.equal(await buildsRunning(), 0);

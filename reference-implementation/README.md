@@ -242,7 +242,7 @@ The builder (`server/postgres-relation-key-indexes.ts`):
 - cancels a build that runs past its deadline, `heap size / 25 MB/s` with a floor of 10 minutes (about 70 minutes for a
   100 GB table), because a volume that slow is too busy for it; the command has no deadline unless `--deadline-minutes` is given;
 - drops an index left invalid by an interrupted build, or defined differently from the declaration (judged by
-  `pg_get_indexdef`, not by name), and builds it again; a cancelled build drops its partial index;
+  `pg_get_indexdef`, not by name; a unique index of the same name and columns counts as different), and builds it again; a cancelled build drops its partial index;
 - yields to a booting process's schema bootstrap, which cancels a build in progress.
 
 The server measures free space at `PDPP_PG_DISK_PATH`, else at the server's `data_directory` setting; the
@@ -256,9 +256,11 @@ backoff, each retry going through the same lock and disk check: after 1, 2, 4, 8
 30 minutes. After those, the check of the declared set that runs every five minutes tries again, no sooner than 30
 minutes after the last attempt, for as long as the indexes are missing, so room that comes back later is used without a
 restart or a manifest change. A blocked repair drop (`DROP INDEX CONCURRENTLY` of an invalid or differently defined
-index) is a skip of this kind; any other drop error is a failure of that index. A skip that cannot clear by itself (free
-space not measurable, a deadline passed) and a failure are not retried until the declared set changes or the server
-restarts. The deployment diagnostics say when the next attempt is.
+index) is a skip of this kind; any other drop error is a failure of that index. A pass that fails as a whole (it cannot connect, or its catalog read fails) counts as an attempt of the
+declared set it was started for, and is tried again by that check no sooner than 30 minutes later, not at once. A skip
+that cannot clear by itself (free space not measurable, a deadline passed) and a failure of one index are not retried
+until the declared set changes or the server restarts. The retry pacing is kept in memory, so a restart tries again at
+once. The deployment diagnostics say when the next attempt is.
 
 **Build now.** From the repository root, with `PDPP_DATABASE_URL` set:
 
@@ -280,6 +282,7 @@ timeout if the build is slower than that. There is no background build. The size
 |---|---|
 | up to 200,000 | built on the spot, at start-up or later; about one to two seconds |
 | more than 200,000 | built once at start-up, before the server listens, when nothing saves; the log gives an estimate and the desktop app and hosted console keep showing "Starting", with a note that says why. While the app runs it is not built; the next start builds it |
+| more than 100,000,000 rows times indexes to build | not built at start-up either (`SQLITE_START_BUILD_MAX_ROW_INDEXES`, about 560 s at the slowest measured rate, inside the platform's start-up limit); the log says the store belongs on PostgreSQL |
 
 Measured, building the index on a second connection (a worker thread) while the first did an indexed read every 5 ms
 and a save every 100 ms. This is why the build is not moved to the background: it saves the owner about the seconds a

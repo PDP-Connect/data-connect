@@ -299,6 +299,7 @@ import {
   personScopeFromBearer,
   personScopeFromOwnerSession,
   personScopeFromOwnerToken,
+  systemScope,
 } from "./person-scope.ts";
 import { mountOwnerSetupRoutes } from "./owner-setup.ts";
 import { resolveOwnerExposurePosture } from "./owner-exposure-posture.ts";
@@ -8623,6 +8624,8 @@ export async function startServer(
     log: (msg: string) => logger.info(msg),
   });
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.storageOpenAndBootstrap);
+  // Building an index indexes every person's rows, so it is install-wide work, named as such.
+  const relationKeyIndexScope = systemScope("build the declared relationship-key indexes over every person's records");
   if (storageBackend.backend !== "postgres" && opts.relationKeyIndexMaintenance !== false) {
     // SQLite cannot build an index without holding its one write lock, so the indexes the installed connectors declare
     // are built here, before anything listens or writes, at any size: this is the only moment a long build cannot block
@@ -8636,6 +8639,7 @@ export async function startServer(
         log: (message) => logger.info(message),
         phase: "start",
         preparing: preparingMarker,
+        scope: relationKeyIndexScope,
       });
     } catch (err) {
       logger.warn?.(
@@ -9218,6 +9222,7 @@ export async function startServer(
       ? createSqliteRelationKeyIndexMaintainer({
           getDb: () => getDb() as unknown as SqliteIndexDatabase,
           log: relationKeyIndexLog,
+          scope: relationKeyIndexScope,
         })
       : null;
   const relationKeyIndexManifestTimer =
