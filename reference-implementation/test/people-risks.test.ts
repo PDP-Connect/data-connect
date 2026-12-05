@@ -2204,6 +2204,47 @@ test("A's live session token cannot open a stream for B", async () => {
 	assert.notEqual(response.status, 200, "B cannot attach A's live token");
 });
 
+// P11. Home reads the apps and the data sources through the console's own client, with no person id: the
+// answer must be the signed-in person's, so each person's Home is decided from their own facts. A new
+// person with nothing connected must not inherit the admin's apps or sources.
+peopleTest("home-reads-answer-for-the-person-signed-in", async () => {
+	const people = createPeopleStore();
+	const cora = { name: "Cora", password: "people-home-password-for-cora", signInName: "cora", subjectId: "owner_cora" };
+	await people.createPerson({
+		isAdmin: false, name: cora.name, signInName: cora.signInName, subjectId: cora.subjectId,
+		verifier: await createOwnerPasswordVerifier(cora.password),
+	});
+	try {
+		const coraCookie = await signInAs(world.asUrl, cora.signInName, cora.password);
+		const homeReads = (read: <T>(fn: () => Promise<T>) => Promise<T>) => Promise.all([
+			read(() => consoleHarness.refClient.listAppAccess()),
+			read(() => consoleHarness.refClient.listConnectorSummaries({ limit: 100 })),
+		]).then(([apps, sources]) => ({ apps: JSON.stringify(apps.data), appRows: apps.data.length, sourceRows: sources.data.length, sources: JSON.stringify(sources.data) }));
+		const asPerson = (person: "A" | "B") => (fn: <T>() => Promise<T>) => consoleHarness.asRequest(person, fn as never);
+		const a = await homeReads(asPerson("A") as never);
+		const b = await homeReads(asPerson("B") as never);
+		const c = await homeReads((fn) => consoleHarness.asCookie(coraCookie, fn));
+		assert.ok(a.apps.includes(A().app.grantId), "control: A's Home includes A's app grant");
+		assert.ok(a.sources.includes(A().connectionId), "control: A's Home includes A's connection");
+		assert.ok(b.apps.includes(B().app.grantId), "control: B's Home includes B's app grant");
+		assert.ok(b.sources.includes(B().connectionId), "control: B's Home includes B's connection");
+		const leaks = [
+			...(b.apps.includes(A().app.grantId) ? ["B's Home read A's app grant"] : []),
+			...(b.sources.includes(A().connectionId) ? ["B's Home read A's connection"] : []),
+			...(a.apps.includes(B().app.grantId) ? ["A's Home read B's app grant"] : []),
+			...(a.sources.includes(B().connectionId) ? ["A's Home read B's connection"] : []),
+			...(c.apps.includes(A().app.grantId) ? ["a new person's Home read A's app grant"] : []),
+			...(c.sources.includes(A().connectionId) ? ["a new person's Home read A's connection"] : []),
+			...(c.apps.includes(B().app.grantId) ? ["a new person's Home read B's app grant"] : []),
+			...(c.sources.includes(B().connectionId) ? ["a new person's Home read B's connection"] : []),
+		];
+		assert.deepEqual(leaks, [], `a person's Home read another person's apps or sources: ${leaks.join("; ")}`);
+		assert.deepEqual([c.appRows, c.sourceRows], [0, 0], "a person with nothing connected sees no apps and no sources, so their setup step is theirs alone");
+	} finally {
+		await sqlAll("DELETE FROM people WHERE subject_id = ? RETURNING subject_id", [cora.subjectId]);
+	}
+});
+
 registerCompletenessCheck("people-risks.test.ts");
 
 // Last in the file: it spends the admin's sign-in attempt budget.

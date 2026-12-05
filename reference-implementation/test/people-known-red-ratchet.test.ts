@@ -137,6 +137,7 @@ const GREEN_GUARD_BASELINE = [
 	"console-credential-reveal-requires-admin",
 	"console-reachability-requires-admin",
 	"provider-setup-and-invite-issue-person-sessions",
+	"home-reads-answer-for-the-person-signed-in",
 	"P12-resource-server-webhooks-belong-to-the-person-who-made-them",
 	"review-10-live-token-belongs-to-its-active-maker",
 	"P2-consent-approval-is-by-the-person-signed-in",
