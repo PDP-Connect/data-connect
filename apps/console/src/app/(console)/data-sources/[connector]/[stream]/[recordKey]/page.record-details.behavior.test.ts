@@ -24,6 +24,7 @@ const streams = [
     schema: {
       properties: {
         folder: { type: "string" },
+        author_kind: { type: "string", x_pdpp_actor_values: { self: ["user"], service: ["assistant"], step: ["tool"] }, x_pdpp_role: "actor" },
         from_name: { type: "string", x_pdpp_role: "actor" },
         headers: { type: "object" },
         id: { type: "string" },
@@ -41,7 +42,8 @@ const streams = [
   },
   { display: { feed_role: "part" }, name: "mail_bodies", primary_key: ["id"], relationships: [{ cardinality: "has_one", foreign_key: "mail_id", stream: "messages" }], schema: { properties: { id: { type: "string" }, mail_id: { type: "string" }, text: { type: "string", x_pdpp_role: "primary-title" } } } },
 ];
-const data = {
+const data: Record<string, unknown> = {
+  author_kind: "user",
   folder: "Inbox",
   from_name: "Alex Rivera",
   headers: { "x-mailer": "Example 1.0" },
@@ -58,7 +60,7 @@ const data = {
 };
 const body = { data: { id: "body-1", mail_id: "m-1", text: "Hello, the renewal is attached." }, emitted_at: "2026-12-04T09:00:00.000Z", id: "body-1", object: "record", stream: "mail_bodies", warnings: [] };
 let withBody = true;
-let actorName = "from_name";
+let actorNames = ["from_name"];
 
 mock.module(new URL("../../../../sources/connection-route.ts", import.meta.url).href, {
   namedExports: {
@@ -74,7 +76,7 @@ mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, {
     },
     getStreamMetadata: async (_c: string, stream: string) =>
       stream === "messages"
-        ? { expand_capabilities: [{ cardinality: "has_one", child_parent_key_field: "mail_id", granted: true, name: "body", stream: "mail_bodies", target_stream: "mail_bodies", usable: true }], field_capabilities: { [actorName]: { granted: true, role: "actor" }, subject: { role: "primary-title" } } }
+        ? { expand_capabilities: [{ cardinality: "has_one", child_parent_key_field: "mail_id", granted: true, name: "body", stream: "mail_bodies", target_stream: "mail_bodies", usable: true }], field_capabilities: { ...Object.fromEntries(actorNames.map((name) => [name, { granted: true, role: "actor" }])), subject: { role: "primary-title" } } }
         : { expand_capabilities: [], field_capabilities: { text: { granted: true, role: "primary-title" } } },
     listConnectorManifests: async () => [{ connector_id: "c", streams }],
     queryRecords: async () => ({ data: [], has_more: false, object: "list", warnings: [] }),
@@ -117,14 +119,14 @@ test("a record with no body shows its fields in the open under the same rule", a
 for (const [declared, field, value] of [["a relationship's foreign key", "sender_ref", "contact-7"], ["a uuid format", "sender_uuid", "9d1c2b34"]] as const) {
   test(`an author field the manifest declares as ${declared} is an identifier: not above the body, and not on the page`, async () => {
     withBody = true;
-    actorName = field;
+    actorNames = [field];
     try {
       const html = await render();
       assert.ok(!html.includes(value), "an identifier is left to the technical details page");
       // No author line is drawn for it: the text is the first thing under the title.
       assert.ok(!html.includes("rr-g-record-author"));
     } finally {
-      actorName = "from_name";
+      actorNames = ["from_name"];
     }
   });
 }
@@ -133,4 +135,46 @@ test("an author field with no id declaration is read above the body", async () =
   withBody = true;
   const html = await render();
   assert.ok(html.includes("rr-g-record-author") && html.indexOf("Alex Rivera") < html.indexOf("Hello, the renewal"));
+});
+
+test("the first declared author that can be shown is the one read: an identifier first does not hide a name after it", async () => {
+  withBody = true;
+  actorNames = ["sender_ref", "from_name"];
+  try {
+    const html = await render();
+    assert.ok(html.includes("rr-g-record-author") && html.indexOf("Alex Rivera") < html.indexOf("Hello, the renewal"));
+    assert.ok(!html.includes("contact-7"));
+  } finally {
+    actorNames = ["from_name"];
+  }
+});
+
+for (const [value, shown] of [["user", "You"], ["assistant", "Mail"]] as const) {
+  test(`an author value the manifest declares as ${shown === "You" ? "the owner" : "the service"} reads "${shown}" above the body, as on a conversation`, async () => {
+    withBody = true;
+    actorNames = ["author_kind"];
+    data.author_kind = value;
+    try {
+      const html = await render();
+      assert.match(html, new RegExp(`rr-g-record-author">${shown}<`));
+      assert.ok(!html.includes(`>${value}<`));
+    } finally {
+      actorNames = ["from_name"];
+      data.author_kind = "user";
+    }
+  });
+}
+
+test("an author value the manifest does not list, or lists as a step, names nobody above the body", async () => {
+  withBody = true;
+  actorNames = ["author_kind"];
+  try {
+    for (const value of ["robot", "tool"]) {
+      data.author_kind = value;
+      assert.ok(!(await render()).includes("rr-g-record-author"), value);
+    }
+  } finally {
+    actorNames = ["from_name"];
+    data.author_kind = "user";
+  }
 });

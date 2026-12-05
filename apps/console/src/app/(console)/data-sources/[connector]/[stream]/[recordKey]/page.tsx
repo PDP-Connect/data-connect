@@ -59,7 +59,7 @@ import { sourceRecordLabel } from "../../../../lib/source-record-label.ts";
 import { partLinksForRecord } from "../../../../explore/explore-peek-relationships.ts";
 import { RecordPage } from "../../../../components/record-page.tsx";
 import { ReadingView } from "../../../../components/reading-view.tsx";
-import { type ReadingStream, readingParentOf, readingViewEdge, singularKind } from "../../../../sources/lib/reading-view.ts";
+import { declaredActorValues, type ReadingStream, readingAuthorLabel, readingAuthorOf, readingParentOf, readingViewEdge, singularKind } from "../../../../sources/lib/reading-view.ts";
 import { declaredIdentifiers, fieldPlacement, yesNo, yesNoLabel } from "../../../../sources/lib/reading-details.ts";
 import { readReadingPage } from "../../../../sources/lib/reading-view-read.ts";
 import { recordTitlePreview } from "../../../../sources/[connector]/[stream]/[recordKey]/record-title.ts";
@@ -326,11 +326,18 @@ export default async function RecordDetailPage({
   const identifiers = declaredIdentifiers(childManifestStream as Parameters<typeof declaredIdentifiers>[0]);
   const placed = ([name, value]: readonly [string, unknown]) => fieldPlacement({ identifiers, label: fieldLabels[name], leftoverIsTechnical: Boolean(reading), name, role: fieldCapabilities.find(field => field.name === name)?.role, schema: recordMetadata?.field_capabilities?.[name]?.schema ?? fieldProperties?.[name], value });
   // The author the manifest declares, of a record that has a body, is read above the body and not again below it.
-  // An author field the manifest declares to be an identifier is never content: it stays on the technical page.
-  const authorField = textPartCount > 0 ? fieldCapabilities.find(field => field.role === "actor")?.name : undefined;
-  const authorValue = authorField ? record.data[authorField] : undefined;
-  const author = authorField && typeof authorValue === "string" && authorValue.trim() && placed([authorField, authorValue]) !== "technical" ? authorValue.trim() : undefined;
-  const shown = fieldEntries.filter(([name]) => !(author && name === authorField)).filter(entry => placed(entry) !== "technical");
+  // The first declared actor field that is not an identifier (never content) and names someone is the one. Where
+  // the manifest declares which values are the owner, the service or another, it reads as on a conversation.
+  const authorOf = ([name, value]: readonly [string, unknown]): string | undefined => {
+    if (typeof value !== "string" || !value.trim() || placed([name, value]) === "technical") return undefined;
+    const classes = declaredActorValues((fieldProperties?.[name] as { x_pdpp_actor_values?: unknown } | undefined)?.x_pdpp_actor_values);
+    const by = classes ? readingAuthorOf(classes, value) : null;
+    return classes ? (by ? readingAuthorLabel(by, serviceName) : undefined) : value.trim();
+  };
+  const authors = textPartCount > 0 ? fieldCapabilities.filter(field => field.role === "actor").map(field => ({ label: authorOf([field.name, record.data[field.name]]), name: field.name })) : [];
+  const chosen = authors.find(candidate => candidate.label);
+  const author = chosen?.label;
+  const shown = fieldEntries.filter(([name]) => name !== chosen?.name).filter(entry => placed(entry) !== "technical");
   const namedRows = reading ? shown.filter(([name]) => fieldLabels[name]).map(renderField) : [];
   const fieldRows = (reading ? shown.filter(([name]) => !fieldLabels[name]) : shown).map(renderField);
   const recordPath = `${streamHref}/${encodeURIComponent(recordId)}`;

@@ -37,7 +37,7 @@ const ACTOR_CLASSES: readonly ActorClass[] = ["self", "service", "other", "step"
  * value that is not a non-empty string, and a value listed under two classes, so a malformed
  * declaration names nobody rather than the wrong person.
  */
-function declaredActorValues(declared: unknown): Record<string, ActorClass> | undefined {
+export function declaredActorValues(declared: unknown): Record<string, ActorClass> | undefined {
   if (!declared || typeof declared !== "object" || Array.isArray(declared)) {
     return undefined;
   }
@@ -174,6 +174,20 @@ export function decodeDeclaredText(text: string, encoding: string | undefined): 
 /** The owner, the data source, or another actor whose declared value is shown as written. */
 export type ReadingAuthor = { who: "self" } | { who: "service" } | { who: "other"; name: string };
 
+/** Who an actor value is, by the classes the manifest declares. Null when it names nobody: not listed, or a step. */
+export function readingAuthorOf(actorValues: Record<string, ActorClass> | undefined, actor: unknown): ReadingAuthor | null {
+  const actorClass = typeof actor === "string" ? actorValues?.[actor] : undefined;
+  if (actorClass === "other" && typeof actor === "string") {
+    return { name: actor, who: "other" };
+  }
+  return actorClass === "self" || actorClass === "service" ? { who: actorClass } : null;
+}
+
+/** How an author is named to the reader: the owner "You", the service by the source's name, another as written. */
+export function readingAuthorLabel(by: ReadingAuthor, sourceName: string): string {
+  return by.who === "self" ? "You" : by.who === "service" ? sourceName : by.name;
+}
+
 /** A message to read, or a run of steps between messages that is not read unless opened. */
 export type ReadingItem =
   | { kind: "message"; id: string; /** Who wrote it, when the manifest says which actor values are whom. */ by: ReadingAuthor | null; text: string }
@@ -205,9 +219,7 @@ export function readingEntries(
         items.push({ id: record.id, kind: "steps", steps: [{ id: record.id, text }] });
       }
     } else {
-      const by: ReadingAuthor | null =
-        actorClass === "other" && typeof actor === "string" ? { name: actor, who: "other" } : actorClass === "self" || actorClass === "service" ? { who: actorClass } : null;
-      items.push({ by, id: record.id, kind: "message", text });
+      items.push({ by: readingAuthorOf(edge.actorValues, actor), id: record.id, kind: "message", text });
     }
   }
   return items;
