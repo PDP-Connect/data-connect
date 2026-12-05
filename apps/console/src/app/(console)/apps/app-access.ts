@@ -215,15 +215,11 @@ export function groupGrantAccessByApp(
     // itself: its key lives in a different space, so trust is a property of how the group is built.
     const origin = ownerKey ? null : verifiedAppOrigin(registration);
     const verifiedHost = origin ? new URL(origin).host : null;
+    // Unverified registrations are keyed by their own client id: a name and a return place are only what the
+    // registration says about itself, so two unrelated registrations that give the same ones stay two apps.
     const key = origin
       ? JSON.stringify(["origin", origin])
-      : JSON.stringify([
-          "registration",
-          !ownerKey && registration.client_name_source !== "client_id" &&
-          (name || registration.return_host || registration.returns_to_this_computer)
-            ? [name, place]
-            : registration.client_id,
-        ]);
+      : JSON.stringify(["registration", registration.client_id]);
     let app = groups.get(key);
     if (!app) {
       app = {
