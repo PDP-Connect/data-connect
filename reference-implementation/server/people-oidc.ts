@@ -2,11 +2,64 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash, randomBytes } from "node:crypto";
-import { createRemoteJWKSet, customFetch, jwtVerify } from "jose";
+import { createRemoteJWKSet, customFetch, jwtVerify, type JWTVerifyGetKey } from "jose";
 import { createCredentialCipherFromEnv } from "./stores/credential-encryption.ts";
 
 const SIGNATURE_ALGORITHMS = ["RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA"];
-const timeout = () => AbortSignal.timeout(5_000);
+const REQUEST_MS = 5_000;
+/** Each request to the provider ends by its own limit or by the attempt's deadline, whichever is first. */
+const timeout = (deadline?: number) =>
+	AbortSignal.timeout(Math.max(1, Math.min(REQUEST_MS, deadline === undefined ? REQUEST_MS : deadline - Date.now())));
+
+/**
+ * Providers' signing keys are shared by every sign-in that names the same
+ * provider, so many people signing in at once cost one key fetch, not one each.
+ * A key id nobody has seen refetches at most once per KEY_REFRESH_MS, which is
+ * how a rotated key is picked up without letting an unknown key id make the
+ * server fetch keys on every attempt.
+ */
+const KEY_REFRESH_MS = 5_000;
+const KEY_CACHE_MS = 5 * 60_000;
+const MAX_KEY_SETS = 8;
+const keySets = new Map<string, JWTVerifyGetKey>();
+
+function sharedKeys(issuer: string, jwks: URL): JWTVerifyGetKey {
+	const id = `${issuer}\n${jwks.href}`;
+	let keys = keySets.get(id);
+	if (keys) keySets.delete(id);
+	else {
+		keys = createRemoteJWKSet(jwks, {
+			timeoutDuration: REQUEST_MS,
+			cooldownDuration: KEY_REFRESH_MS,
+			cacheMaxAge: KEY_CACHE_MS,
+			[customFetch]: (url, options) => fetch(url, { ...options, redirect: "error" }),
+		});
+		if (keySets.size >= MAX_KEY_SETS) keySets.delete(keySets.keys().next().value as string);
+	}
+	keySets.set(id, keys);
+	return keys;
+}
+
+/** Tests only: forget every provider's cached keys. */
+export function forgetProviderKeys(): void {
+	keySets.clear();
+}
+
+/** The work ends by the deadline even when something it waits on, such as a key fetch, does not. */
+async function byDeadline<T>(work: Promise<T>, deadline?: number): Promise<T> {
+	if (deadline === undefined) return work;
+	let timer: NodeJS.Timeout | undefined;
+	try {
+		return await Promise.race([
+			work,
+			new Promise<never>((_, reject) => {
+				timer = setTimeout(() => reject(new Error("The sign-in ran past its deadline")), Math.max(1, deadline - Date.now()));
+			}),
+		]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
 
 export interface OidcClient {
 	issuer: string;
@@ -37,8 +90,8 @@ export function isOidcIssuer(value: string): boolean {
 	}
 }
 
-async function json(url: URL, init?: RequestInit): Promise<Record<string, unknown>> {
-	const res = await fetch(url, { ...init, redirect: "error", signal: timeout() });
+async function json(url: URL, init?: RequestInit, deadline?: number): Promise<Record<string, unknown>> {
+	const res = await fetch(url, { ...init, redirect: "error", signal: timeout(deadline) });
 	if (!res.ok) {
 		await res.body?.cancel();
 		throw new Error("OIDC endpoint refused the request");
@@ -116,7 +169,8 @@ export async function startOidc(
 
 	return {
 		authorization: authorization.href,
-		async exchange(code: string, responseIssuer: string | undefined): Promise<OidcIdentity> {
+		// `deadline` (epoch ms) is when the attempt expires. The exchange cannot run past it.
+		async exchange(code: string, responseIssuer: string | undefined, deadline?: number): Promise<OidcIdentity> {
 			if ((responseIssuer !== undefined || metadata.authorization_response_iss_parameter_supported === true) &&
 				responseIssuer !== client.issuer) throw new Error("Authorization issuer mismatch");
 			const body = new URLSearchParams({
@@ -135,17 +189,16 @@ export async function startOidc(
 				if (authMethod === "client_secret_post") body.set("client_secret", createCredentialCipherFromEnv().open(client.sealed_client_secret!));
 			}
 
-			const result = await json(token, { method: "POST", body, headers });
+			const result = await json(token, { method: "POST", body, headers }, deadline);
 			if (typeof result.id_token !== "string") throw new Error("Provider returned no ID token");
-			const keys = createRemoteJWKSet(jwks, { [customFetch]: (url, options) => fetch(url, { ...options, redirect: "error" }) });
-			const { payload } = await jwtVerify(result.id_token, keys, {
+			const { payload } = await byDeadline(jwtVerify(result.id_token, sharedKeys(client.issuer, jwks), {
 				algorithms,
 				audience: client.client_id,
 				issuer: client.issuer,
 				requiredClaims: ["sub", "iat", "exp", "nonce"],
 				maxTokenAge: "10 minutes",
 				clockTolerance: "30 seconds",
-			});
+			}), deadline);
 			if (reauthenticate && (typeof payload.auth_time !== "number" || !Number.isInteger(payload.auth_time) ||
 				payload.auth_time < requestedAt - 30 || payload.auth_time > Math.floor(Date.now() / 1000) + 30)) {
 				throw new Error("Provider did not prove a fresh sign-in");
@@ -155,7 +208,7 @@ export async function startOidc(
 				payload.nonce !== nonce || !payload.sub || !/^[\x01-\x7f]{1,255}$/u.test(payload.sub)) {
 				throw new Error("ID token did not match the sign-in");
 			}
-			return { issuer: client.issuer, subject: payload.sub, email: typeof payload.email === "string" ? payload.email : null };
+			return { issuer: client.issuer, subject: payload.sub, email: typeof payload.email === "string" && payload.email_verified === true ? payload.email : null };
 		},
 	};
 }

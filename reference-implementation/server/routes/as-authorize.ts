@@ -23,6 +23,7 @@
 //   stageOAuthAuthorizationCodeRequest — stage the PKCE authorization code
 //   issueOAuthAuthorizationCodeForPackageDeviceCode — issue code for package
 
+import { createPeopleStore } from "../stores/people-store.ts";
 import { randomBytes } from "node:crypto";
 import { approvalCopies, approvalDuration, approvalDurationChoiceLength, approvalEndSentence, approvalPickerNeedsSource } from "@pdpp/display";
 import type { MiddlewareHandler, RouteArg } from "./_route-contract.ts";
@@ -1986,7 +1987,11 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
         challenge.authorizeParams.redirect_uri,
         ctx.clientLogoFetchOptions
       );
-      return res.json(model);
+      // Where several people share this install, the page says whose approval this is, so the wrong
+      // person can say "not you". Alone, there is no one else it could be.
+      const people = createPeopleStore();
+      const [person, howMany] = await Promise.all([people.findBySubject(challenge.ownerSubjectId), people.count()]);
+      return res.json(person && howMany > 1 ? { ...model, approver: { name: person.name } } : model);
     }
   );
 

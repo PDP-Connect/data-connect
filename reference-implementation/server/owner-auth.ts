@@ -72,7 +72,7 @@ import {
 } from "./owner-session.ts";
 import { OWNER_SESSION_ABSOLUTE_MAX_SECONDS } from "./owner-session-constants.ts";
 import { attachOwnerProviderRoutes } from "./owner-provider-routes.ts";
-import { readOidcConfig } from "./stores/people-oidc-store.ts";
+import { providerPasswordFence, readOidcConfig } from "./stores/people-oidc-store.ts";
 import { attachPeopleRoutes, type PeopleRouteApp } from "./owner-people-routes.ts";
 import { ownerCredentialRevealPeopleAllowed } from "./routes/owner-credential-reveal.ts";
 import { openInstanceSession, type ReadAuthority } from "./read-authority.ts";
@@ -85,11 +85,20 @@ import {
 } from "./owner-password-verifier.ts";
 import type { OwnerPasswordVerifierStore } from "./stores/owner-password-verifier-store.ts";
 import type { OwnerPasswordCheckResult } from "./owner-password-check.ts";
-import { createPeopleStore, type PeopleStore, type PersonRecord, serverOwnerName } from "./stores/people-store.ts";
+import {
+  createPeopleStore,
+  foundAtPasswordSignIn,
+  type PeopleStore,
+  type PersonRecord,
+  serverOwnerName,
+  signInNameRequiredFor,
+} from "./stores/people-store.ts";
 import { OWNER_BEARER_CACHE_ID_HEADER } from "./owner-session-constants.ts";
 import { getOwnerSessionStore, isCurrentConsoleBearer } from "./stores/owner-session-store.ts";
 
 const DEFAULT_RETURN_TO = "/owner/login";
+/** The sign-in page waits this long for the provider's settings, then shows the password form alone. */
+const PROVIDER_LOOKUP_MS = 1500;
 
 // Minimal structural interfaces for the Express request/response surface
 // actually used inside this module. We don't import express's type tree
@@ -144,6 +153,10 @@ interface LoginPageOptions {
   /** True once several people share the install: the page then asks for a sign-in name too. */
   askSignInName?: boolean;
   providerSignInLabel?: string;
+  /** The page asked for the password form without reading the provider's settings; offer the way back to the provider. */
+  providerLinkBack?: boolean;
+  /** The person chose "Use a password instead", so the password form shows beside the provider button. */
+  passwordRequested?: boolean;
   credentialSource: OwnerCredentialSource;
   csrfToken: string;
   error: string | null;
@@ -169,9 +182,11 @@ interface SignedInPageOptions {
  * Who supplies the owner password: "env" is an operator's
  * `PDPP_OWNER_PASSWORD`, "desktop" is the DataConnect desktop keychain
  * (delivered through the same variable), "app" is a verifier stored by
- * `/setup` or a password change.
+ * `/setup` or a password change. "provider" is a person who has no password
+ * of their own and signs in only through the install's sign-in provider; they
+ * can add one (`/owner/provider/password`). "disabled" is no password at all.
  */
-export type OwnerCredentialSource = "app" | "env" | "desktop" | "disabled";
+export type OwnerCredentialSource = "app" | "env" | "desktop" | "provider" | "disabled";
 
 export interface OwnerAuthPlaceholderOptions {
   hasOtherPersonPassword?: boolean;
@@ -225,6 +240,10 @@ export interface OwnerAuthPlaceholderOptions {
   resolvePublicOrigin?: (req: AuthRequest) => string;
   hasActiveHouseholdProvider?: boolean;
   householdProviderOrigin?: { configured: string; request: (req: AuthRequest) => string };
+  /** Reads the active provider's button label. Defaults to the stored settings; tests replace it. */
+  readProviderLabel?: () => Promise<string | undefined>;
+  /** The authorize request behind a pending approval, as a path, or null when this person has none by that id. */
+  resumeApproval?: (challengeId: string, subjectId: string) => Promise<string | null>;
   /** Whether an outside address was configured for invitation links. */
   hasOutsideAddress?: boolean;
   /**
@@ -315,13 +334,36 @@ function renderLoginPage({
   themeChoice,
   credentialSource,
   providerSignInLabel,
+  providerLinkBack = false,
+  passwordRequested = false,
 }: LoginPageOptions): string {
   const safeReturnTo = typeof returnTo === "string" ? returnTo : "";
+  if (error === "provider_invite_required") {
+    // Nobody is named here, and the provider's account is not a mistake to fix with a form:
+    // say what is true, and offer the one thing that can help.
+    return renderHostedDocument({
+      body: [
+        renderPageIntro({
+          lede: "Ask whoever manages this server for an invite.",
+          title: "You don’t have a DataConnect here yet.",
+        }),
+        `<form class="hosted-ui-surface" method="POST" action="/owner/provider/login">
+      ${renderCsrfHiddenField(csrfToken)}
+      <input type="hidden" name="return_to" value="${hostedEscape(safeReturnTo)}" />
+      <button type="submit" class="hosted-ui-button" data-variant="primary" name="choose_account" value="1">Use a different account</button>
+    </form>`,
+      ].join("\n"),
+      consoleStyle: true,
+      providerName: DATACONNECT_PRODUCT_IDENTITY.name,
+      themeChoice,
+      title: "DataConnect — Sign in",
+    });
+  }
   const errorBlock = error
     ? `<div class="hosted-ui-error" role="alert">${hostedEscape(loginErrorCopy(error))}</div>`
     : "";
   const providerFailure =
-    error === "provider_invite_required" || error === "provider_person_unavailable" || error === "provider_login_incomplete";
+    error === "provider_person_unavailable" || error === "provider_login_incomplete";
   const form = `<form class="hosted-ui-surface" method="POST" action="/owner/login" data-surface="human" aria-label="Sign in to DataConnect">
   ${renderCsrfHiddenField(csrfToken)}
   <input type="hidden" name="return_to" value="${hostedEscape(safeReturnTo)}" />
@@ -347,6 +389,10 @@ function renderLoginPage({
   ${askSignInName ? `<p class="pdpp-body">Forgot password? <a href="/owner/recover">Use your recovery code</a> to choose a new password. If you turned on help from the person who manages this DataConnect, ask them. Need an invite? Ask them too.</p>` : ""}
 </form>`;
 
+  // With a sign-in service on, the page leads with it. The password form shows
+  // when the person asks for it and after any failure, so a password always works.
+  const showPassword = !providerSignInLabel || passwordRequested || error !== null;
+  const passwordHref = `/owner/login?method=password${safeReturnTo ? `&return_to=${encodeURIComponent(safeReturnTo)}` : ""}`;
   const body = [
     renderPageIntro({
       lede: providerSignInLabel ? "" : "Use your password to continue.",
@@ -357,9 +403,12 @@ function renderLoginPage({
       ${renderCsrfHiddenField(csrfToken)}
       <input type="hidden" name="return_to" value="${hostedEscape(safeReturnTo)}" />
       <button type="submit" class="hosted-ui-button" data-variant="primary">Continue with ${hostedEscape(providerSignInLabel)}</button>
-      <button type="submit" class="hosted-ui-button" data-variant="secondary" name="choose_account" value="1">Not you?</button>
+      ${showPassword ? "" : `<p class="pdpp-body"><a href="${hostedEscape(passwordHref)}">Use a password instead</a></p>`}
     </form>` : "",
-    form,
+    !providerSignInLabel && passwordRequested && providerLinkBack
+      ? `<p class="pdpp-body"><a href="${hostedEscape(`/owner/login${safeReturnTo ? `?return_to=${encodeURIComponent(safeReturnTo)}` : ""}`)}">Use your sign-in service instead</a></p>`
+      : "",
+    showPassword ? form : `<details class="hosted-ui-details"><summary>Help signing in</summary><p class="pdpp-body">Use your recovery code to choose a new password. If you turned on help from the person who manages this DataConnect, ask them. Need an invite? Ask them too.</p></details>`,
   ].join("\n");
 
   return renderHostedDocument({
@@ -376,8 +425,6 @@ function loginErrorCopy(error: string): string {
     return error;
   }
   switch (error) {
-    case "provider_invite_required":
-      return "You don’t have a DataConnect here yet. Ask whoever manages this server for an invite.";
     case "provider_person_unavailable":
       return "This sign-in isn’t available. Try a different sign-in, or use your password.";
     case "provider_login_incomplete":
@@ -693,6 +740,8 @@ interface OwnerAuthRouteContext {
   readonly ensureCsrfToken: (req: AuthRequest, res: AuthResponse) => string;
   readonly loginRateLimiter: OwnerLoginRateLimiter;
   readonly providerSignInLabel: (req: AuthRequest) => Promise<string | undefined>;
+  /** Whether this address could offer a provider sign-in. Reads nothing, so it is safe on the password page. */
+  readonly providerOffered: (req: AuthRequest) => boolean;
   readonly notifySessionLogout: (req: AuthRequest) => void;
   readonly passwordMatches: (person: PersonRecord, submitted: string) => Promise<OwnerPasswordMatch>;
   /** Burns the same time as a real check, so a wrong sign-in name answers like a wrong password. */
@@ -967,7 +1016,10 @@ async function handleOwnerLoginGet(req: AuthRequest, res: AuthResponse, context:
   const currentSession = await context.session.readSession(req);
   if (!currentSession) {
     const csrfToken = context.ensureCsrfToken(req, res);
-    const providerSignInLabel = await context.providerSignInLabel(req);
+    // An explicit password request never waits on the provider: the page that is
+    // the way in while the provider is down must not depend on reading its settings.
+    const passwordRequested = req.query?.method === "password";
+    const providerSignInLabel = passwordRequested ? undefined : await context.providerSignInLabel(req);
     res.status(200).send(
       renderLoginPage({
         ...(providerSignInLabel === undefined ? {} : { providerSignInLabel }),
@@ -976,6 +1028,8 @@ async function handleOwnerLoginGet(req: AuthRequest, res: AuthResponse, context:
         csrfToken,
         error: null,
         providerName: context.providerName,
+        passwordRequested,
+        providerLinkBack: passwordRequested && context.providerOffered(req),
         returnTo,
         themeChoice: readHostedThemeChoiceFromCookieHeader(req.headers.cookie),
       })
@@ -1412,6 +1466,8 @@ export function createOwnerAuthPlaceholder({
   csrfSecret: csrfSecretOverride = null,
   loginRateLimit = {},
   householdProviderOrigin,
+  readProviderLabel = async () => (await readOidcConfig("active"))?.label,
+  resumeApproval = async () => null,
   resolvePublicOrigin,
   hasOutsideAddress = false,
   hasOtherPersonPassword = false,
@@ -1598,7 +1654,7 @@ export function createOwnerAuthPlaceholder({
   // (`reset-owner-password <sign-in-name>`, people-admin-reset.ts).
   async function signInNameRequired(): Promise<boolean> {
     await ensureInstallOwner();
-    return (await people.count()) > 1;
+    return signInNameRequiredFor(await people.count());
   }
 
   // One person: the sole person, whatever was typed. Several: only the person
@@ -1608,13 +1664,13 @@ export function createOwnerAuthPlaceholder({
     await ensureInstallOwner();
     const everyone = await people.list();
     const found =
-      everyone.length <= 1
+      !signInNameRequiredFor(everyone.length)
         ? (everyone[0] ?? null)
         : signInName
           ? await people.findBySignInName(signInName)
           : null;
     // A removed person cannot sign in, whatever the password.
-    return found && found.removedAt === null && found.pausedAt === null ? found : null;
+    return found && found.removedAt === null && found.pausedAt === null && foundAtPasswordSignIn(found, everyone.length) ? found : null;
   }
 
   // Every failed attempt costs one password verification, whatever went wrong:
@@ -1675,7 +1731,7 @@ export function createOwnerAuthPlaceholder({
 
   function credentialSourceFor(person: PersonRecord): OwnerCredentialSource {
     if (person.subjectId === resolvedSubjectId) return credentialSource;
-    return person.hasVerifier ? "app" : "disabled";
+    return person.hasVerifier ? "app" : "provider";
   }
 
   async function changeAppPassword(
@@ -1717,8 +1773,27 @@ export function createOwnerAuthPlaceholder({
       notifySessionLogout,
       passwordMatches,
       providerName,
-      providerSignInLabel: async (req) => householdProviderOrigin && householdProviderOrigin.request(req) === householdProviderOrigin.configured
-        ? (await readOidcConfig("active"))?.label : undefined,
+      // The password page is the way in when the provider is down, so a failed
+      // provider lookup must never stop it: no label means a plain password page.
+      providerOffered: (req) =>
+        Boolean(householdProviderOrigin && householdProviderOrigin.request(req) === householdProviderOrigin.configured),
+      providerSignInLabel: async (req) => {
+        if (!householdProviderOrigin || householdProviderOrigin.request(req) !== householdProviderOrigin.configured) return undefined;
+        // A read that never settles must not hold the page either: give up on it.
+        let giveUp: NodeJS.Timeout | undefined;
+        try {
+          return await Promise.race([
+            readProviderLabel(),
+            new Promise<undefined>((resolve) => {
+              giveUp = setTimeout(() => resolve(undefined), PROVIDER_LOOKUP_MS);
+            }),
+          ]);
+        } catch {
+          return undefined;
+        } finally {
+          clearTimeout(giveUp);
+        }
+      },
       resolvedSubjectId,
       rotateCsrfCookie,
       session,
@@ -1753,6 +1828,8 @@ export function createOwnerAuthPlaceholder({
         object: "owner_password",
         source: person ? context.credentialSourceFor(person) : "disabled",
         is_admin: person?.isAdmin === true,
+        // Their own, so a person who has none (they joined through the provider) can be asked to choose one.
+        sign_in_name: person?.signInName ?? null,
         minimumLength: OWNER_PASSWORD_MIN_LENGTH,
         // Only the people-count condition; the reveal route's own checks (enablement, local proof, admin guard) stay authoritative.
         credential_reveal_people_allowed: ownerCredentialRevealPeopleAllowed(await context.people.count()),
@@ -1790,6 +1867,15 @@ export function createOwnerAuthPlaceholder({
             code: "owner_password_env_managed",
             message:
               "This password is set by PDPP_OWNER_PASSWORD. Change that environment variable and restart the server.",
+          },
+        });
+        return;
+      }
+      if (source === "provider") {
+        res.status(409).json({
+          error: {
+            code: "owner_password_provider_only",
+            message: "You have no password yet. Add one from Settings, Sign-in, and confirm it with your provider.",
           },
         });
         return;
@@ -2045,6 +2131,13 @@ export function createOwnerAuthPlaceholder({
         verifyCurrentPassword,
         appendCookie: appendSetCookie,
         returnTo: sanitizeReturnTo,
+        resumeApproval,
+        async endSession(req, res) {
+          await context.session.revokeSession(req);
+          context.session.clearSession(res, req);
+          context.rotateCsrfCookie(req, res);
+          context.notifySessionLogout(req);
+        },
         async renderLoginFailure(req, res, { error, returnTo, status }) {
           sendOwnerLoginPage(
             res,
@@ -2062,6 +2155,14 @@ export function createOwnerAuthPlaceholder({
           );
         },
         passwordBackedInstallOwner: () => credentialSource === "disabled" ? null : resolvedSubjectId,
+        canAddFirstPassword: (person) => credentialSourceFor(person) === "provider",
+        async setFirstPassword(subjectId, verifier, keepSessionIdHash, signInName, proof) {
+          if (!passwordVerifierStore || !passwordVerifierStore.isDurable()) return false;
+          return await passwordVerifierStore.writeAndRevokeAccess(
+            verifier, subjectId, keepSessionIdHash, undefined, true, signInName,
+            providerPasswordFence({ ...proof, subjectId, sessionHash: keepSessionIdHash }),
+          );
+        },
       });
     }
 

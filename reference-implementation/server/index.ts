@@ -944,6 +944,8 @@ interface ServerOpts {
   connectorPathResolver?: ((connectorId: string, manifest?: ConnectorManifest) => string | null) | null;
   controller?: Controller | null;
   onOwnerAuthReady?: (auth: ReturnType<typeof createOwnerAuthPlaceholder>) => void;
+  /** Tests only: replaces the read of the active provider's button label. */
+  readProviderLabel?: () => Promise<string | undefined>;
   recoveryOwnerAuth?: ReturnType<typeof createOwnerAuthPlaceholder> | null;
   databaseUrl?: string;
   dbPath?: string;
@@ -4732,6 +4734,15 @@ export function buildAsApp(opts: ServerOpts = {}) {
         } }
       : {}),
     hasOutsideAddress,
+    ...(opts.readProviderLabel ? { readProviderLabel: opts.readProviderLabel } : {}),
+    // "Not you?" on an approval: the request that person was approving, to start again as someone else.
+    resumeApproval: async (challengeId, subjectId) => {
+      const challenge = await createConsentChallengeStore().readPending(challengeId, subjectId);
+      if (!challenge) return null;
+      const params = new URLSearchParams();
+      for (const [name, value] of Object.entries(challenge.authorizeParams)) if (value !== null) params.set(name, value);
+      return `/oauth/authorize?${params}`;
+    },
     // Created on first use under PDPP_DATA_DIR, so a server that never pairs a desktop writes nothing.
     instanceIdentity: createInstanceIdentityProvider(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data")),
   });

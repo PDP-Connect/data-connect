@@ -83,7 +83,7 @@ export interface PeopleRouteApp<R, S> {
 export interface PeopleRouteDeps<R extends Req, S extends Res> {
 	readonly credentialSourceFor: (
 		person: PersonRecord,
-	) => "app" | "env" | "desktop" | "disabled";
+	) => "app" | "env" | "desktop" | "provider" | "disabled";
 	readonly csrfAuthorized: (req: R, res: S) => boolean;
 	readonly enabled: boolean;
 	readonly ensureCsrfToken: (req: R, res: S) => string;
@@ -376,7 +376,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			name: person.name,
 			signInName: person.signInName,
 			signInMethod: [
-				deps.credentialSourceFor(person) === "disabled" ? null : "Password",
+				["disabled", "provider"].includes(deps.credentialSourceFor(person)) ? null : "Password",
 				providerSubjects.has(person.subjectId) ? activeProvider?.label ?? null : null,
 			].filter((method): method is string => method !== null).join(" and ") || "Unavailable",
 			isAdmin: person.isAdmin,

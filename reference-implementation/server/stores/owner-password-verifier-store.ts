@@ -6,7 +6,7 @@ import { readFile, unlink } from "node:fs/promises";
 import { getDb } from "../db.ts";
 import type { OwnerPasswordVerifier } from "../owner-password-verifier.ts";
 import { OWNER_SESSION_DEFAULT_SUBJECT_ID } from "../owner-session-constants.ts";
-import { newPersonId } from "./people-store.ts";
+import { createPeopleStore, type FenceTransaction, isUniqueViolation, newPersonId } from "./people-store.ts";
 import { createOwnerPasswordVerifier, parseOwnerPasswordVerifier } from "../owner-password-verifier.ts";
 import {
   isPostgresStorageBackend,
@@ -27,6 +27,32 @@ export async function lockOwnerPasswordVerifierRevision(client: PostgresTransact
  * their password. The revision is a hash of the stored verifier, so a sign-in
  * or approval that started before a password change fails once it changes.
  */
+export class SignInNameTakenError extends Error {
+  constructor() {
+    super("That sign-in name is taken.");
+    this.name = "SignInNameTakenError";
+  }
+}
+
+/**
+ * What a first password rests on, checked in the transaction that writes it, with these tables locked so what it
+ * saw cannot change before the write. `check` returns why the write must not happen, or null to go ahead.
+ */
+export interface FirstPasswordFence {
+  readonly lockTables: readonly string[];
+  check: (tx: FenceTransaction) => Promise<string | null>;
+}
+
+/** The fence refused the first password. Nothing was written: not the name, the verifier, the sessions or the tokens. */
+export class FirstPasswordFenceError extends Error {
+  readonly reason: string;
+  constructor(reason: string) {
+    super(`The first password was not written: ${reason}.`);
+    this.name = "FirstPasswordFenceError";
+    this.reason = reason;
+  }
+}
+
 export interface OwnerPasswordVerifierStore {
   isDurable: () => boolean;
   read: () => Promise<OwnerPasswordVerifier | null>;
@@ -37,7 +63,16 @@ export interface OwnerPasswordVerifierStore {
     verifier: OwnerPasswordVerifier,
     subjectId: string,
     keepSessionIdHash?: string | null,
-    expectedRevision?: string
+    expectedRevision?: string,
+    /** The person has no password yet (they only ever signed in with a provider): give them their first one. */
+    firstPassword?: boolean,
+    /**
+     * With a first password: the sign-in name the person did not have, written in the same step. A name someone
+     * else holds throws `SignInNameTakenError` and writes nothing, not even the password.
+     */
+    signInName?: string,
+    /** With a first password: re-checked inside the write; a refusal throws `FirstPasswordFenceError` and writes nothing. */
+    fence?: FirstPasswordFence
   ) => Promise<boolean>;
 }
 
@@ -76,6 +111,66 @@ function withDurableSqliteWrite<T>(write: (database: ReturnType<typeof getDb>) =
     if (previousSynchronous !== 2) {
       database.pragma(`synchronous = ${previousSynchronous}`);
     }
+  }
+}
+
+/**
+ * A first password written under a fence: the tables are locked, `fence.check` reads what the write rests on, and
+ * only then the password (with the sign-in name, when given) is written and the person's other sessions and tokens
+ * end, all in one transaction. A refusal throws and leaves everything as it was. The conditional `UPDATE` is the
+ * same as the unfenced writer's: it holds only while the person has no password (and no sign-in name, when one is
+ * given), and a name someone else holds throws `SignInNameTakenError`.
+ */
+async function writeFirstPasswordUnderFence(input: {
+  serialized: string;
+  subjectId: string;
+  keepSessionIdHash: string | null;
+  signInName: string | undefined;
+  fence: FirstPasswordFence;
+  now: number;
+}): Promise<boolean> {
+  const { serialized, subjectId, keepSessionIdHash, signInName, fence, now } = input;
+  const run = () =>
+    createPeopleStore().withPeopleWriteFence(fence.lockTables, async (tx) => {
+      if (isPostgresStorageBackend()) await tx.exec("SET LOCAL synchronous_commit = on");
+      const refused = await fence.check(tx);
+      if (refused !== null) throw new FirstPasswordFenceError(refused);
+      let changed: number;
+      try {
+        changed =
+          signInName === undefined
+            ? await tx.exec("UPDATE people SET verifier_json = ? WHERE subject_id = ? AND verifier_json IS NULL", [serialized, subjectId])
+            : await tx.exec(
+                "UPDATE people SET verifier_json = ?, sign_in_name = ? WHERE subject_id = ? AND verifier_json IS NULL AND sign_in_name IS NULL",
+                [serialized, signInName.toLowerCase(), subjectId]
+              );
+      } catch (error) {
+        throw signInName !== undefined && isUniqueViolation(error) ? new SignInNameTakenError() : error;
+      }
+      if (changed !== 1) return false;
+      await tx.exec(
+        `UPDATE owner_sessions SET revoked_at = ?
+          WHERE subject_id = ? AND revoked_at IS NULL AND (CAST(? AS text) IS NULL OR id_hash <> ?)`,
+        [now, subjectId, keepSessionIdHash, keepSessionIdHash]
+      );
+      await tx.exec(
+        `UPDATE tokens SET revoked = ${isPostgresStorageBackend() ? "TRUE" : "1"}
+          WHERE subject_id = ? AND token_kind = 'owner' AND revoked = ${isPostgresStorageBackend() ? "FALSE" : "0"}`,
+        [subjectId]
+      );
+      return true;
+    });
+  if (isPostgresStorageBackend()) return await run();
+  const database = getDb();
+  const previousSynchronous = database.pragma("synchronous", { simple: true });
+  if (typeof previousSynchronous !== "number") {
+    throw new Error("Unable to read SQLite synchronous mode before owner password write.");
+  }
+  if (previousSynchronous !== 2) database.pragma("synchronous = FULL");
+  try {
+    return await run();
+  } finally {
+    if (previousSynchronous !== 2) database.pragma(`synchronous = ${previousSynchronous}`);
   }
 }
 
@@ -191,9 +286,13 @@ export function createOwnerPasswordVerifierStore(
             .run(newPersonId(), ownerSubjectId, serialized, now).changes === 1
       );
     },
-    async writeAndRevokeAccess(verifier, subjectId, keepSessionIdHash = null, expectedRevision): Promise<boolean> {
+    async writeAndRevokeAccess(verifier, subjectId, keepSessionIdHash = null, expectedRevision, firstPassword = false, signInName, fence): Promise<boolean> {
+      if (signInName !== undefined && !firstPassword) throw new Error("A sign-in name is only given with a first password.");
+      if (fence !== undefined && !firstPassword) throw new Error("A fence is only given with a first password.");
+      const verifierState = firstPassword ? "IS NULL" : "IS NOT NULL";
       const serialized = JSON.stringify(parseOwnerPasswordVerifier(verifier));
       const now = Math.floor(Date.now() / 1000);
+      if (fence) return await writeFirstPasswordUnderFence({ serialized, subjectId, keepSessionIdHash, signInName, fence, now });
       if (isPostgresStorageBackend()) {
         return await withPostgresTransaction(async (client) => {
           await lockOwnerPasswordVerifierRevision(client);
@@ -207,11 +306,22 @@ export function createOwnerPasswordVerifierStore(
             ).rows[0];
             if (!current || ownerPasswordVerifierRevision(current.verifier_json) !== expectedRevision) return false;
           }
-          const update = await client.query(
-            "UPDATE people SET verifier_json = $1 WHERE subject_id = $2 AND verifier_json IS NOT NULL RETURNING person_id",
-            [serialized, subjectId]
-          );
-          if (update.rows.length !== 1) throw new Error("App-managed owner password verifier is missing.");
+          // The name is written by the same statement as the password: the name taken, or the person already named
+          // or already holding a password, leaves both unwritten.
+          const update = await client
+            .query(
+              signInName === undefined
+                ? `UPDATE people SET verifier_json = $1 WHERE subject_id = $2 AND verifier_json ${verifierState} RETURNING person_id`
+                : `UPDATE people SET verifier_json = $1, sign_in_name = $3 WHERE subject_id = $2 AND verifier_json IS NULL AND sign_in_name IS NULL RETURNING person_id`,
+              signInName === undefined ? [serialized, subjectId] : [serialized, subjectId, signInName.toLowerCase()]
+            )
+            .catch((error: unknown) => {
+              throw signInName !== undefined && isUniqueViolation(error) ? new SignInNameTakenError() : error;
+            });
+          if (update.rows.length !== 1) {
+            if (firstPassword) return false;
+            throw new Error("App-managed owner password verifier is missing.");
+          }
           await client.query(
             `UPDATE owner_sessions
                 SET revoked_at = $1
@@ -235,10 +345,23 @@ export function createOwnerPasswordVerifierStore(
                 .get<VerifierRow>(subjectId);
               if (!current || ownerPasswordVerifierRevision(current.verifier_json) !== expectedRevision) return false;
             }
-            const update = database
-              .prepare("UPDATE people SET verifier_json = ? WHERE subject_id = ? AND verifier_json IS NOT NULL")
-              .run(serialized, subjectId);
-            if (update.changes !== 1) throw new Error("App-managed owner password verifier is missing.");
+            let update: { changes: number | bigint };
+            try {
+              update =
+                signInName === undefined
+                  ? database
+                      .prepare(`UPDATE people SET verifier_json = ? WHERE subject_id = ? AND verifier_json ${verifierState}`)
+                      .run(serialized, subjectId)
+                  : database
+                      .prepare("UPDATE people SET verifier_json = ?, sign_in_name = ? WHERE subject_id = ? AND verifier_json IS NULL AND sign_in_name IS NULL")
+                      .run(serialized, signInName.toLowerCase(), subjectId);
+            } catch (error) {
+              throw signInName !== undefined && isUniqueViolation(error) ? new SignInNameTakenError() : error;
+            }
+            if (update.changes !== 1) {
+              if (firstPassword) return false;
+              throw new Error("App-managed owner password verifier is missing.");
+            }
             database
               .prepare(
                 `UPDATE owner_sessions SET revoked_at = ?

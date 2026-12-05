@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { randomUUID } from "node:crypto";
+import type { QueryResultRow } from "pg";
 import type { OidcIdentity } from "../people-oidc.ts";
 import { isPostgresStorageBackend } from "../postgres-storage.ts";
 import { createCredentialCipherFromEnv } from "./credential-encryption.ts";
-import { type PeopleStore, sqlAll } from "./people-store.ts";
+import { type FenceTransaction, canSignInWithPassword, type PeopleStore, sqlAll } from "./people-store.ts";
+import type { FirstPasswordFence } from "./owner-password-verifier-store.ts";
 
 type Slot = "active" | "draft";
 
@@ -22,15 +24,33 @@ interface ProviderConfig {
 }
 
 const activeAdmin = "is_admin = 1 AND removed_at IS NULL AND paused_at IS NULL";
-const peopleDependingOnProvider = `FROM people p JOIN people_oidc_identities i ON i.person_id = p.person_id
-	WHERE i.issuer = ? AND p.removed_at IS NULL AND p.verifier_json IS NULL AND p.subject_id <> ?`;
+/**
+ * People who reach the install only through this provider: linked to it, and
+ * with no way in by password. "No way in by password" is the sign-in page's own
+ * rule (`canSignInWithPassword`), applied to what is stored, so a person who has
+ * a password but no sign-in name, in an install of several people, counts too:
+ * the password page could not find them.
+ */
+type Query = <T extends QueryResultRow>(sql: string, params: readonly unknown[]) => Promise<T[]>;
+
+async function peopleDependingOnProvider(query: Query, issuer: string, passwordBackedInstallOwner: string | null) {
+	const [linked, [count]] = await Promise.all([
+		query<{ person_id: string; name: string; has_verifier: number | boolean; sign_in_name: string | null }>(
+			`SELECT DISTINCT p.person_id, p.name, p.sign_in_name, (p.verifier_json IS NOT NULL) AS has_verifier
+			FROM people p JOIN people_oidc_identities i ON i.person_id = p.person_id
+			WHERE i.issuer = ? AND p.removed_at IS NULL AND p.subject_id <> ?`,
+			[issuer, passwordBackedInstallOwner ?? ""],
+		),
+		query<{ n: number | string }>("SELECT COUNT(*) AS n FROM people", []),
+	]);
+	const peopleCount = Number(count?.n ?? 0);
+	return linked
+		.filter((person) => !canSignInWithPassword({ hasVerifier: Boolean(person.has_verifier), signInName: person.sign_in_name }, peopleCount))
+		.sort((a, b) => a.name.localeCompare(b.name) || a.person_id.localeCompare(b.person_id));
+}
 
 export async function listProviderOnlyNames(issuer: string, passwordBackedInstallOwner: string | null): Promise<string[]> {
-	const rows = await sqlAll<{ name: string }>(
-		`SELECT DISTINCT p.person_id, p.name ${peopleDependingOnProvider} ORDER BY p.name, p.person_id`,
-		[issuer, passwordBackedInstallOwner ?? ""],
-	);
-	return rows.map(({ name }) => name);
+	return (await peopleDependingOnProvider((sql, params) => sqlAll(sql, params), issuer, passwordBackedInstallOwner)).map(({ name }) => name);
 }
 
 
@@ -110,6 +130,18 @@ export async function hasActiveOidcLink(revision: string, subjectId: string): Pr
 	return Boolean(link);
 }
 
+/** Whether this person, of any role, already has a sign-in at the active provider. */
+export async function isPersonLinkedToActiveOidc(revision: string, subjectId: string): Promise<boolean> {
+	const [link] = await sqlAll(
+		`SELECT 1 FROM people_oidc_config c
+		JOIN people_oidc_identities i ON i.issuer = c.issuer
+		JOIN people p ON p.person_id = i.person_id
+		WHERE c.slot = 'active' AND c.revision = ? AND p.subject_id = ? LIMIT 1`,
+		[revision, subjectId],
+	);
+	return Boolean(link);
+}
+
 export async function findOidcPersonSubject(identity: OidcIdentity, revision: string): Promise<string | null> {
 	const [person] = await sqlAll<{ subject_id: string }>(
 		`SELECT p.subject_id FROM people_oidc_config c
@@ -161,11 +193,7 @@ export async function enableOidc(people: PeopleStore, input: {
 		);
 		// A new client registration can use a different OIDC pairwise subject sector.
 		if (active && (active.issuer !== draft.issuer || active.client_id !== draft.client_id)) {
-			const [dependent] = await tx.query(
-				`SELECT 1 ${peopleDependingOnProvider} LIMIT 1`,
-				[active.issuer, input.passwordBackedInstallOwner ?? ""],
-			);
-			if (dependent) return "provider_only_people";
+			if ((await peopleDependingOnProvider(tx.query, active.issuer, input.passwordBackedInstallOwner)).length > 0) return "provider_only_people";
 		}
 		if (active && active.issuer !== draft.issuer) {
 			await tx.exec("DELETE FROM people_oidc_identities WHERE issuer = ?", [active.issuer]);
@@ -185,4 +213,175 @@ export async function enableOidc(people: PeopleStore, input: {
 		);
 		return "enabled";
 	});
+}
+
+/**
+ * Turn the provider off. The check that nobody is left with no way in is made
+ * inside the fence, so a person who joins through the provider while the admin
+ * is deciding is counted. People already linked keep their link: turning the
+ * same provider on again gives them back their sign-in without asking twice.
+ */
+export async function disableOidc(people: PeopleStore, input: {
+	revision: string;
+	/** The admin who asked, and the session they asked with: both are checked again inside the fence. */
+	subjectId: string;
+	sessionHash: string;
+	passwordBackedInstallOwner: string | null;
+}): Promise<"disabled" | "stale" | "admin_required" | "provider_only_people"> {
+	return people.withPeopleWriteFence(["people_oidc_config", "people", "people_oidc_identities"], async (tx) => {
+		// Same order as enable: config, People, then the exact session. An admin demoted, paused, removed or signed
+		// out while the request waited cannot turn sign-in off for everyone.
+		const [admin] = await tx.query<{ person_id: string }>(
+			`SELECT person_id FROM people WHERE subject_id = ? AND ${activeAdmin}`, [input.subjectId],
+		);
+		if (!admin) return "admin_required";
+		const sessionLock = isPostgresStorageBackend() ? "FOR UPDATE OF s" : "";
+		const [session] = await tx.query<{ expires_at: number | string; revoked_at: number | string | null }>(
+			`SELECT s.expires_at, s.revoked_at FROM owner_sessions s WHERE s.id_hash = ? AND s.subject_id = ? ${sessionLock}`,
+			[input.sessionHash, input.subjectId],
+		);
+		if (!session || session.revoked_at !== null || Number(session.expires_at) <= Math.floor(Date.now() / 1000)) {
+			return "admin_required";
+		}
+		const [active] = await tx.query<{ issuer: string }>(
+			"SELECT issuer FROM people_oidc_config WHERE slot = 'active' AND revision = ?", [input.revision],
+		);
+		if (!active) return "stale";
+		if ((await peopleDependingOnProvider(tx.query, active.issuer, input.passwordBackedInstallOwner)).length > 0) return "provider_only_people";
+		await tx.exec("DELETE FROM people_oidc_config WHERE slot = 'active' AND revision = ?", [input.revision]);
+		return "disabled";
+	});
+}
+
+/**
+ * Take the active provider out of a person's own sign-in. Only someone who
+ * also has a password can: anyone else would be left with no way in. The check
+ * is made inside the fence with the removal.
+ */
+export async function unlinkOidcIdentity(people: PeopleStore, input: {
+	revision: string;
+	subjectId: string;
+	/** The install owner's password lives outside the people table; their subject counts as having one. */
+	passwordBackedInstallOwner: string | null;
+}): Promise<"unlinked" | "stale" | "not_linked" | "no_other_way_in"> {
+	return people.withPeopleWriteFence(["people_oidc_config", "people", "people_oidc_identities"], async (tx) => {
+		const [active] = await tx.query<{ issuer: string }>(
+			"SELECT issuer FROM people_oidc_config WHERE slot = 'active' AND revision = ?", [input.revision],
+		);
+		if (!active) return "stale";
+		const [person] = await tx.query<{ person_id: string; has_password: number | boolean }>(
+			`SELECT person_id, (verifier_json IS NOT NULL) AS has_password FROM people
+			 WHERE subject_id = ? AND removed_at IS NULL AND paused_at IS NULL`, [input.subjectId],
+		);
+		if (!person) return "stale";
+		const [linked] = await tx.query(
+			"SELECT 1 FROM people_oidc_identities WHERE issuer = ? AND person_id = ?", [active.issuer, person.person_id],
+		);
+		if (!linked) return "not_linked";
+		if (!(person.has_password || input.subjectId === input.passwordBackedInstallOwner)) return "no_other_way_in";
+		await tx.exec("DELETE FROM people_oidc_identities WHERE issuer = ? AND person_id = ?", [active.issuer, person.person_id]);
+		return "unlinked";
+	});
+}
+
+interface ProviderProof {
+	revision: string;
+	identity: OidcIdentity;
+	subjectId: string;
+	sessionHash: string;
+	/** Epoch ms, on the server's clock, when the attempt's password proof runs out. The write refuses at or past it. */
+	deadline: number;
+}
+
+/**
+ * The checks every write that rests on a provider confirmation makes inside its fence, in one order: the proof has
+ * not run out, the provider is still the one configured, the person is active, and the session that asked is live.
+ * The session row stays locked (PostgreSQL) so a sign-out cannot land between these reads and the write.
+ */
+async function checkLiveProviderProof(
+	tx: FenceTransaction,
+	input: ProviderProof,
+): Promise<"expired" | "stale" | "person_unavailable" | { personId: string; sessionEndsAt: number }> {
+	// Checked inside the fence, after any wait for it, so waiting cannot extend the proof.
+	if (Date.now() >= input.deadline) return "expired";
+	const [active] = await tx.query<{ issuer: string }>(
+		"SELECT issuer FROM people_oidc_config WHERE slot = 'active' AND revision = ? AND issuer = ?",
+		[input.revision, input.identity.issuer],
+	);
+	if (!active) return "stale";
+	const [person] = await tx.query<{ person_id: string }>(
+		"SELECT person_id FROM people WHERE subject_id = ? AND removed_at IS NULL AND paused_at IS NULL",
+		[input.subjectId],
+	);
+	if (!person) return "person_unavailable";
+	const sessionLock = isPostgresStorageBackend() ? "FOR UPDATE OF s" : "";
+	const [session] = await tx.query<{ expires_at: number | string; revoked_at: number | string | null }>(
+		`SELECT s.expires_at, s.revoked_at FROM owner_sessions s WHERE s.id_hash = ? AND s.subject_id = ? ${sessionLock}`,
+		[input.sessionHash, input.subjectId],
+	);
+	if (!session || session.revoked_at !== null || Number(session.expires_at) <= Math.floor(Date.now() / 1000)) {
+		return "person_unavailable";
+	}
+	return { personId: person.person_id, sessionEndsAt: Number(session.expires_at) * 1000 };
+}
+
+/**
+ * One clock decides: the server's. It is read after the locks are held and every read is done, so waiting for the
+ * fence or a slow query cannot stand in for the moment of the write; nothing about the database's own clock is
+ * compared with the deadline, so the two cannot disagree. The cutoff is whichever comes first: the end of the
+ * password proof, or the end of this sign-in session.
+ */
+function proofRunsOut(deadline: number, sessionEndsAt: number): boolean {
+	return Date.now() >= Math.min(deadline, sessionEndsAt);
+}
+
+/**
+ * Add the active provider to a signed-in person's own sign-in. The provider
+ * account is matched by issuer and subject only. An account that already
+ * belongs to someone else is refused, and a person keeps one account per
+ * provider. The person and their session are checked inside the fence so a
+ * pause, removal or sign-out that lands first wins.
+ */
+export async function linkOidcIdentity(people: PeopleStore, input: ProviderProof): Promise<"linked" | "stale" | "expired" | "person_unavailable" | "identity_taken" | "already_linked"> {
+	return people.withPeopleWriteFence(["people_oidc_config", "people", "people_oidc_identities"], async (tx) => {
+		const proof = await checkLiveProviderProof(tx, input);
+		if (typeof proof === "string") return proof;
+		const [taken] = await tx.query<{ person_id: string }>(
+			"SELECT person_id FROM people_oidc_identities WHERE issuer = ? AND oidc_subject = ?",
+			[input.identity.issuer, input.identity.subject],
+		);
+		if (taken) return taken.person_id === proof.personId ? "linked" : "identity_taken";
+		const [own] = await tx.query(
+			"SELECT 1 FROM people_oidc_identities WHERE issuer = ? AND person_id = ?",
+			[input.identity.issuer, proof.personId],
+		);
+		if (own) return "already_linked";
+		if (proofRunsOut(input.deadline, proof.sessionEndsAt)) return "expired";
+		await tx.exec(
+			"INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id) VALUES (?, ?, ?)",
+			[input.identity.issuer, input.identity.subject, proof.personId],
+		);
+		return "linked";
+	});
+}
+
+/**
+ * What a first password, confirmed through the provider, rests on, to be re-checked in the transaction that writes
+ * it: the same proof as `linkOidcIdentity`, and that the provider account is still this person's. Any failure
+ * writes nothing.
+ */
+export function providerPasswordFence(input: ProviderProof): FirstPasswordFence {
+	return {
+		lockTables: ["people_oidc_config", "people", "people_oidc_identities"],
+		async check(tx) {
+			const proof = await checkLiveProviderProof(tx, input);
+			if (typeof proof === "string") return proof;
+			const [linked] = await tx.query(
+				"SELECT 1 FROM people_oidc_identities WHERE issuer = ? AND oidc_subject = ? AND person_id = ?",
+				[input.identity.issuer, input.identity.subject, proof.personId],
+			);
+			if (!linked) return "not_linked";
+			return proofRunsOut(input.deadline, proof.sessionEndsAt) ? "expired" : null;
+		},
+	};
 }

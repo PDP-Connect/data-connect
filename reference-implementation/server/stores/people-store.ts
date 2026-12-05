@@ -25,6 +25,29 @@ import {
 /** What a sign-in name may be: lowercase, 2 to 32 characters, starting with a letter or digit. */
 export const SIGN_IN_NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{1,31}$/u;
 
+/**
+ * THE RULE for who the password page can let in, kept in one place so the
+ * sign-in path and the check made before the provider is turned off cannot
+ * drift apart. With one person, the page finds them whatever was typed. From
+ * two people on, it finds only the person whose sign-in name was typed, so a
+ * person with no sign-in name cannot be found at all.
+ */
+export function signInNameRequiredFor(peopleCount: number): boolean {
+	return peopleCount > 1;
+}
+
+export function foundAtPasswordSignIn(person: { readonly signInName: string | null }, peopleCount: number): boolean {
+	return !signInNameRequiredFor(peopleCount) || person.signInName !== null;
+}
+
+/** Can this person sign in with a password of their own right now? Not for the install owner's environment password. */
+export function canSignInWithPassword(
+	person: { readonly hasVerifier: boolean; readonly signInName: string | null },
+	peopleCount: number,
+): boolean {
+	return person.hasVerifier && foundAtPasswordSignIn(person, peopleCount);
+}
+
 export interface PersonRecord {
 	readonly createdAt: number;
 	readonly hasRecoveryCode: boolean;
@@ -79,7 +102,7 @@ function toPerson(row: PersonRow): PersonRecord {
 }
 
 /** SQL is written with `?` placeholders; PostgreSQL wants `$n`. */
-function forPostgres(sql: string): string {
+export function forPostgres(sql: string): string {
 	let index = 0;
 	return sql.replace(/\?/gu, () => `$${++index}`);
 }
@@ -288,7 +311,7 @@ export interface PeopleStore {
 	touchSignedIn: (personId: string) => Promise<void>;
 }
 
-function isUniqueViolation(error: unknown): boolean {
+export function isUniqueViolation(error: unknown): boolean {
 	const code = (error as { code?: string } | null)?.code;
 	return (
 		code === "23505" ||

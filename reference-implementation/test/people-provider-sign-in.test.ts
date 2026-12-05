@@ -117,7 +117,7 @@ async function providerJourney(dbPath: string, databaseUrl?: string) {
 		assert.equal((await get(stale.callback, `${admin}; ${stale.browser}`)).status, 409);
 		const badNonce = await authorize(await post("/owner/provider/test", { revision: nextRevision, currentPassword: OWNER_PASSWORD }, admin), "sam", true);
 		assert.equal((await get(badNonce.callback, `${admin}; ${badNonce.browser}`)).status, 400, "a signed ID token with the wrong nonce is refused");
-		assert.deepEqual(await (await get("/owner/provider")).json(), { provider: null });
+		assert.equal(((await (await get("/owner/provider")).json()) as { provider: unknown }).provider, null);
 		assert.equal(await people.count(), 1);
 
 		const revision = (await body<{ draft: { revision: string } }>(await get("/owner/provider/config", admin))).draft.revision;
@@ -227,8 +227,9 @@ async function providerJourney(dbPath: string, databaseUrl?: string) {
 		assert.equal(refusedLogin.headers.getSetCookie().some((value) => value.startsWith("pdpp_owner_session=")), false);
 		assert.equal(await people.count(), 1, "an uninvited subject never creates a person");
 
-		const chooser = /<button[^>]*type="submit"[^>]*name="([^"]+)" value="([^"]+)"[^>]*>Not you\?<\/button>/u.exec(providerFields);
-		assert.ok(chooser, 'ordinary provider sign-in offers a native "Not you?" submit');
+		assert.equal(providerFields.includes("Not you?"), false, "the sign-in page names nobody, so it has no Not you?");
+		const chooser = /<button[^>]*type="submit"[^>]*name="([^"]+)" value="([^"]+)"[^>]*>Use a different account<\/button>/u.exec(await refusedLogin.clone().text());
+		assert.ok(chooser, 'the page for an account nobody invited offers a native "Use a different account" submit');
 		const [, chooserName, chooserValue] = chooser;
 		assert.ok(chooserName && chooserValue);
 		const chooseAccount = await submitLogin(providerAction, { return_to: providerReturnTo, [chooserName]: chooserValue });
@@ -263,7 +264,7 @@ async function providerJourney(dbPath: string, databaseUrl?: string) {
 			failedPasswordReturnTo: keptReturnTo.test(wrongPasswordHtml),
 		}, {
 			uninvitedAdvice: true,
-			uninvitedPasswordForm: true,
+			uninvitedPasswordForm: false,
 			cancelledAdvice: true,
 			cancelledPasswordForm: true,
 			cancelledReturnTo: true,
@@ -556,7 +557,7 @@ async function providerJourney(dbPath: string, databaseUrl?: string) {
 		const restored = await authorize(await post("/owner/provider/login", {}), "maya");
 		const restoredLogin = await get(restored.callback, restored.browser);
 		assert.equal(restoredLogin.status, 303, "the restored person can sign in");
-		assert.equal(await setPersonAdmin(ownerSubject, memberPerson.personId, true), "changed");
+		assert.equal((await setPersonAdmin(ownerSubject, memberPerson.personId, true)).kind, "changed");
 		const pendingDraft = await saveOidcDraft(memberPerson.subjectId, {
 			issuer: fixture.issuer, clientId: fixture.clientId, clientSecret: "", label: "Maya's draft",
 		});

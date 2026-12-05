@@ -132,6 +132,8 @@ test("approval and the first positive read update the open page without a refres
   }
   Object.assign(globalThis, { EventSource: TestEventSource });
   t.mock.method(globalThis, "fetch", (input: string | URL | Request) => {
+    // The page also asks whether a sign-in service is on (to name its button); that is not a status read.
+    if (String(input).startsWith("/owner/provider")) return Promise.resolve(Response.json({ provider: null }));
     urls.push(String(input));
     return Promise.resolve(Response.json(String(input).startsWith("/api/connect-read?") ? latest : answers.shift()));
   });
@@ -245,15 +247,17 @@ test("a verified same-name grant of another app does not stop the wait", async (
   const dom = new JSDOM('<div id="root"></div>', { url: "https://public.example/connect?app=chatgpt", pretendToBeVisual: true });
   Object.assign(globalThis, { React, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
   const root = createRoot(dom.window.document.getElementById("root")!);
-  const fetch = t.mock.method(globalThis, "fetch", () => Promise.resolve(Response.json(other)));
+  const fetch = t.mock.method(globalThis, "fetch", (input: string | URL | Request) => Promise.resolve(Response.json(String(input).startsWith("/owner/provider") ? { provider: null } : other)));
+  // Status reads only: the page also asks whether a sign-in service is on, to name its button.
+  const statusReads = () => fetch.mock.calls.filter(call => !String(call.arguments[0]).startsWith("/owner/provider")).length;
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.parse("2026-11-28T00:00:00Z") });
   try {
     await act(async () => root.render(React.createElement(RefreshConnect, { initial: { ...initial, apps: connectionApps(other) }, appId: "chatgpt" })));
     await act(async () => { t.mock.timers.tick(5000); await Promise.resolve(); });
-    assert.equal(fetch.mock.callCount(), 1);
+    assert.equal(statusReads(), 1);
     assert.match(dom.window.document.body.textContent ?? "", /Add DataConnect in ChatGPT/);
     await act(async () => { t.mock.timers.tick(5000); await Promise.resolve(); });
-    assert.equal(fetch.mock.callCount(), 2);
+    assert.equal(statusReads(), 2);
     assert.ok(!dom.window.document.body.textContent?.includes("can read your data now"));
   } finally { await act(async () => root.unmount()); t.mock.timers.reset(); dom.window.close(); }
 });

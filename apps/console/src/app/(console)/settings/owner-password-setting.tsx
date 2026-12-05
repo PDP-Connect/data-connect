@@ -10,7 +10,7 @@ import {
   changeOwnerPasswordAction,
   requestDesktopOwnerPasswordChangeAction,
 } from "./owner-password-actions.ts"
-import { OwnerCredentialSetting, PER_PERSON_SIGN_IN } from "./owner-credential-setting.tsx"
+import { OwnerCredentialSetting } from "./owner-credential-setting.tsx"
 import type { OwnerPasswordSource } from "./owner-password-data.ts"
 import { Button } from "../components/button.tsx";
 import { Field } from "../components/field.tsx";
@@ -34,7 +34,7 @@ export function OwnerPasswordSetting({
   credentialRevealPeopleAllowed?: boolean
   /** False while the owner has not chosen a password yet (desktop only). */
   passwordSet?: boolean
-  source: OwnerPasswordSource
+  source: Exclude<OwnerPasswordSource, "provider">
 }) {
   const router = useRouter()
   const [currentPassword, setCurrentPassword] = useState("")
@@ -156,7 +156,6 @@ export function OwnerPasswordSetting({
 
   return (
     <form className="rr-g-form" onSubmit={event => void submit(event)}>
-      {credentialRevealPeopleAllowed ? null : <p className="rr-g-second">{PER_PERSON_SIGN_IN}</p>}
       <p className="rr-g-second">
         Use at least 15 characters. This browser stays signed in. Your other
         devices are signed out.
