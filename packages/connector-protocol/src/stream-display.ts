@@ -166,15 +166,23 @@ export interface AttachmentField {
   nameKey?: string;
 }
 
-/** The property of a list's item schema that is declared the file's name (role "primary-title"). */
+/**
+ * The property of a list's item schema that names the file: the one string property declaring role
+ * "primary-title". With none, two, a non-string one, or any other role on an item property, the items
+ * declare no name (the manifest validator refuses those shapes), and the files are counted.
+ */
 function attachmentNameKey(items: unknown): string | undefined {
   const properties = (items as { properties?: Record<string, unknown> } | null | undefined)?.properties;
-  for (const [name, schema] of Object.entries(properties ?? {})) {
-    if ((schema as { x_pdpp_role?: unknown } | null)?.x_pdpp_role === "primary-title") {
-      return name;
-    }
+  const roled = Object.entries(properties ?? {}).filter(
+    ([, itemSchema]) => (itemSchema as { x_pdpp_role?: unknown } | null)?.x_pdpp_role !== undefined
+  );
+  const [only] = roled;
+  if (roled.length !== 1 || !only) {
+    return undefined;
   }
-  return undefined;
+  const [name, schema] = only;
+  const declared = schema as { type?: unknown; x_pdpp_role?: unknown };
+  return declared.x_pdpp_role === "primary-title" && declared.type === "string" ? name : undefined;
 }
 
 /** The attachments fields among a stream's schema properties (a manifest's, or a read contract's per-field schemas). */

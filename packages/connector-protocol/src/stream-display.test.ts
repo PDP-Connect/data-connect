@@ -147,6 +147,25 @@ test("the attachments role marks a list of file references, with the name of eac
   assert.deepEqual(attachmentFields(undefined), []);
 });
 
+test("a file's name is read only from the single string primary-title property of the item schema", () => {
+  const list = (properties: Record<string, unknown>) => ({
+    files: { type: "array", x_pdpp_role: "attachments", items: { type: "object", properties } },
+  });
+  const title = { type: "string", x_pdpp_role: "primary-title" };
+  assert.deepEqual(attachmentFields(list({ id: { type: "string" }, file_name: title })), [
+    { field: "files", nameKey: "file_name" },
+  ]);
+  // Two titles, a title that is not a string, or any other role on an item property: no declared name.
+  assert.deepEqual(attachmentFields(list({ a: title, b: title })), [{ field: "files" }]);
+  assert.deepEqual(attachmentFields(list({ n: { type: "integer", x_pdpp_role: "primary-title" } })), [
+    { field: "files" },
+  ]);
+  assert.deepEqual(attachmentFields(list({ n: title, when: { type: "string", x_pdpp_role: "event-time" } })), [
+    { field: "files" },
+  ]);
+  assert.deepEqual(attachmentFields(list({ n: { type: "string" } })), [{ field: "files" }]);
+});
+
 test("what a record itself says: declared title, text, amount, blob and attachments, and nothing guessed from names", () => {
   const stream = {
     name: "messages",
