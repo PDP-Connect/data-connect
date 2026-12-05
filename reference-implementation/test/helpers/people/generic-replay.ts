@@ -465,6 +465,7 @@ async function seedPerson(
 		id: P.recordKey,
 		key: P.recordKey,
 		personId: adminPerson?.personId ?? "no-admin",
+		requestUri: P.pendingConsent.requestUri,
 		revision: "1",
 		runId: P.runs.finished,
 		sourceInstanceId: P.collector.sourceInstanceId,
@@ -860,15 +861,46 @@ const A_SPECIFIC = new Set([
 	"documentId",
 	"grantId",
 	"id",
+	"key",
 	"packageId",
+	"personId",
 	"receiptId",
+	"requestUri",
 	"runId",
 	"sourceInstanceId",
 	"subscription_id",
 	"tokenIdPublic",
 	"traceId",
 	"registeredClientId",
+	"userCode",
 ]);
+
+/**
+ * A's ids that this request carries, in the path, the query (part of the path here)
+ * or the body, in the form they are written (an id in a query string is URL-encoded).
+ * The request's unknown-id twin swaps each of these for an id that names nothing.
+ */
+export function namedIds(
+	targets: Pick<Targets, "bearerId" | "ids" | "rsSubscriptionId" | "sessionId">,
+	carried: string,
+): string[] {
+	return Object.entries(targets.ids)
+		.filter(([name]) => A_SPECIFIC.has(name))
+		.map(([, value]) => value)
+		.concat(targets.rsSubscriptionId, targets.sessionId, targets.bearerId)
+		.filter((id) => id.length > 5 && (carried.includes(id) || carried.includes(encodeURIComponent(id))));
+}
+
+/** `text` with each of `ids` (raw or URL-encoded) replaced by an id that names nothing. */
+export function swapIds(text: string, ids: readonly string[]): string {
+	return ids.reduce(
+		(acc, id) =>
+			acc
+				.replaceAll(encodeURIComponent(id), encodeURIComponent(unknownTarget(id)))
+				.replaceAll(id, unknownTarget(id)),
+		text,
+	);
+}
 
 const VOLATILE = /(_at$|last|seen|expires|now|updated|elapsed|age_|next_|duration)/i;
 
@@ -1027,24 +1059,30 @@ export async function driveRoutes(
 			out.set(key, notJudged("timeout"));
 			continue;
 		}
+		// B's answer is classified the moment it arrives, before any control leg can fail:
+		// a leak in an answer that completed is a finding whatever happens to the legs after it.
+		const leaked = response
+			? targets.needlesA.filter(
+					(needle) =>
+						holds(answerText(response), needle) &&
+						// A needle B itself put in the request and the server echoed back is not A's answer:
+						// in the answer to a change, or in an error naming the id B asked for.
+						((!mutating && ok(response.status)) ||
+							!(request.path + JSON.stringify(request.body ?? "")).includes(needle)),
+				)
+			: [];
 		if (response && /\/owner\/password\/change/.test(key) && ok(response.status))
 			callerB.password = NEW_B_PASSWORD;
 		// The same request with every id of A's replaced by one that names nothing.
 		const carried = request.path + JSON.stringify(request.body ?? "");
-		const named = Object.entries(targets.ids)
-			.filter(([name]) => A_SPECIFIC.has(name))
-			.map(([, value]) => value)
-			.concat(targets.rsSubscriptionId, targets.sessionId, targets.bearerId)
-			// Ids can travel in the path, the query (part of the path here) or the body.
-			.filter((id) => id.length > 5 && carried.includes(id));
+		const named = namedIds(targets, carried);
 		// A request that carries parameters or a body but none of A's ids has no unknown-id twin:
 		// say so, as its own outcome, instead of passing without one.
 		const controlMissing = response !== undefined && named.length === 0 && (key.includes(":") || request.body !== undefined);
 		let differsFromUnknown: boolean | undefined;
 		let unknownStatus: number | undefined;
 		if (response && named.length > 0) {
-			const swap = (text: string) =>
-				named.reduce((acc, id) => acc.replaceAll(id, unknownTarget(id)), text);
+			const swap = (text: string) => swapIds(text, named);
 			const unknownResponse = await leg("unknown", (signal) =>
 				callerB.send(
 					request.listener,
@@ -1074,7 +1112,19 @@ export async function driveRoutes(
 			}
 		}
 		if (halted !== undefined) {
-			out.set(key, notJudged("timeout"));
+			// A control leg timed out after B's answer completed. That answer is kept as it was
+			// classified; only the legs that did not run are marked, and later routes are not sent.
+			out.set(key, {
+				anonLeaked: [],
+				changedA: false,
+				leaked,
+				ownSaw: [],
+				ownSawB: [],
+				status: response ? response.status : "error",
+				unobservedLegs: ["timeout"],
+				...(controlMissing ? { controlMissing: true as const } : {}),
+				...(errorCodeOf(response?.body) === undefined ? {} : { errorCode: errorCodeOf(response?.body) as string }),
+			});
 			continue;
 		}
 		// A's rows and pages, read right after B's requests and before A reads anything.
@@ -1181,16 +1231,7 @@ export async function driveRoutes(
 			...(errorCodeOf(response?.body) === undefined
 				? {}
 				: { errorCode: errorCodeOf(response?.body) as string }),
-			leaked: response
-				? targets.needlesA.filter(
-						(needle) =>
-							holds(answerText(response), needle) &&
-							// A needle B itself put in the request and the server echoed back is not A's answer:
-							// in the answer to a change, or in an error naming the id B asked for.
-							((!mutating && ok(response.status)) ||
-								!(request.path + JSON.stringify(request.body ?? "")).includes(needle)),
-					)
-				: [],
+			leaked,
 			...(ownStatus === undefined ? {} : { ownStatus }),
 			ownSaw,
 			status: response ? response.status : "error",
@@ -1273,7 +1314,7 @@ export function judge(cls: RouteClass, key: string, seen: Observation): Judgemen
 	}
 	if (cls === "admin") {
 		if (seen.status === 401 || seen.status === 403 || seen.status === 404)
-			return { existence: false, kind: "refused", status: seen.status };
+			return { existence: seen.differsFromUnknown === true, kind: "refused", status: seen.status };
 		return { detail: `member B not refused: ${seen.status}`, kind: "leak" };
 	}
 	if (

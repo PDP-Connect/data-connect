@@ -35,7 +35,7 @@ import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
 
 import { loadManifest, type Entry } from "./helpers/people/access-manifest.ts";
-import { consoleReach, driveConsoleSeam, type SeamObservation } from "./helpers/people/console-reach.ts";
+import { consoleReach, driveConsoleSeam, seamLeaks as bearerLeaks, type SeamObservation } from "./helpers/people/console-reach.ts";
 import {
 	CANNOT_DRIVE_CODES,
 	CONTRACT_HEADERS,
@@ -47,7 +47,9 @@ import {
 	driveRoutes,
 	guarded,
 	judge,
+	namedIds,
 	openWork,
+	swapIds,
 } from "./helpers/people/generic-replay.ts";
 import { sendActorRequest } from "./helpers/people/actors.ts";
 import { openPersonalDb, readSchema } from "./helpers/people/personal-data.ts";
@@ -214,7 +216,7 @@ test("a route the replay does not drive says why, with a code from the list", ()
 
 test("the console's owner bearer: whose data it reads decides every console entry that reaches it", () => {
 	const reach = consoleReach();
-	const seamLeaks = seam.bHoldsAsBearer && seam.bearerReadsA;
+	const seamLeaks = bearerLeaks(seam);
 	assert.ok(
 		seam.bearerReadsB || seamLeaks,
 		"the bearer B is handed reads neither person's records: the seam probe is not working",
@@ -231,7 +233,7 @@ test("the console's owner bearer: whose data it reads decides every console entr
 			const want = seamLeaks ? "known_red" : null;
 			if (want ? entry.result !== want : entry.result === "known_red")
 				problems.push(
-					`${key}: reaches the owner bearer, and B ${seamLeaks ? "is handed A's bearer" : "gets its own bearer"}; the entry says ${entry.result}`,
+					`${key}: reaches the owner bearer, and B ${seamLeaks ? "is handed a bearer that reads A's records" : "gets a bearer that reads only B's records"}; the entry says ${entry.result}`,
 				);
 		} else if (found.proxy) {
 			// A forward to a path the server has no route for answers 404 to everyone: not_applicable, no upstream.
@@ -294,7 +296,9 @@ test("the judge: what counts as a leak, a refusal and a green", () => {
 	);
 	// Admin routes: a member must be refused.
 	assert.equal(judge("admin", key, observation({ status: 200 })).kind, "leak");
-	assert.equal(judge("admin", key, observation({ status: 403 })).kind, "refused");
+	assert.deepEqual(judge("admin", key, observation({ status: 403 })), { existence: false, kind: "refused", status: 403 });
+	// A refusal that differs from the answer for an id that names nothing tells B the person exists.
+	assert.deepEqual(judge("admin", key, observation({ differsFromUnknown: true, status: 403 })), { existence: true, kind: "refused", status: 403 });
 	assert.equal(judge("admin", key, observation({ status: 403, ownSawB: ["b"] })).kind, "leak");
 	// Public routes: nobody sees A's things.
 	assert.equal(judge("public", key, observation({ anonLeaked: ["a"] })).kind, "leak");
@@ -479,4 +483,70 @@ test("after a timeout the replay sends nothing more and judges neither the route
 		assert.equal(later?.changedRows, undefined, `${key}: no row comparison was made against a dirty baseline`);
 	}
 	for (const key of keys) assert.equal(judge("person", key, seen.get(key) as Observation).kind, "undriven", key);
+});
+
+test("the console seam is a leak whenever the bearer B is handed reads A's records, whether or not it equals A's bearer", () => {
+	// A separate bearer that reads both people's records is the same reach as A's own.
+	assert.equal(bearerLeaks({ bearerReadsA: true }), true);
+	assert.equal(bearerLeaks({ bearerReadsA: false }), false);
+});
+
+test("an id of A's is found, to be swapped for an unknown one, in the path, the query and the body, in any form it travels", () => {
+	const targets = {
+		bearerId: "bearer-id-zzzz",
+		ids: {
+			connectorId: "gmail",
+			personId: "person_abcdef123456",
+			requestUri: "urn:ietf:params:oauth:request_uri:abcdef123456",
+			userCode: "ABCD-EFGH",
+		},
+		rsSubscriptionId: "no-rs-subscription-a",
+		sessionId: "session-id-yyyy",
+	};
+	// The person id of an admin route, in the path.
+	assert.ok(namedIds(targets, "/owner/people/person_abcdef123456/remove").includes("person_abcdef123456"));
+	// A request URI in a query string is URL-encoded; a user code travels in the body.
+	const carried = `/consent?request_uri=${encodeURIComponent(targets.ids.requestUri)}${JSON.stringify({ user_code: "ABCD-EFGH" })}`;
+	const found = namedIds(targets, carried);
+	assert.ok(found.includes(targets.ids.requestUri), "the encoded request URI");
+	assert.ok(found.includes("ABCD-EFGH"), "the user code in the body");
+	assert.ok(!found.includes("gmail"), "a catalog entry both people share is not A's");
+	// The swap changes both spellings.
+	const swapped = swapIds(carried, found);
+	assert.ok(!swapped.includes(encodeURIComponent(targets.ids.requestUri)) && !swapped.includes("ABCD-EFGH"));
+	assert.ok(swapped.includes(encodeURIComponent("urn:ietf:params:oauth:request_uri:abcdef123450")), "the unknown request URI keeps its shape, the last character changed");
+});
+
+test("a leak in B's completed answer is kept when its unknown-id control then times out", async () => {
+	assert.ok(seeded, "the replay seeded the world");
+	const A = world.people.A;
+	const needle = seeded.needlesA[0] as string;
+	// B's answer carries A's text at once; the same request naming an id that names nothing never answers.
+	const stub = createServer((request, response) => {
+		if (request.url?.includes(A.connectionId)) {
+			response.setHeader("content-type", "application/json");
+			response.end(JSON.stringify({ data: [{ subject: needle }] }));
+		}
+	});
+	await new Promise<void>((resolve) => stub.listen(0, "127.0.0.1", resolve));
+	const url = `http://127.0.0.1:${(stub.address() as AddressInfo).port}`;
+	const keys = ["RS GET /v1/streams", "AS GET /_ref/clients"];
+	try {
+		const seen = await driveRoutes({ ...world, asUrl: url, rsUrl: url }, keys, {
+			admin: new Set(),
+			public: new Set(),
+			requestGuardMs: 300,
+			targets: seeded,
+		});
+		const first = seen.get(keys[0] as string) as Observation;
+		assert.ok(first.leaked.includes(needle), "the completed answer was classified before the control ran");
+		assert.deepEqual(first.unobservedLegs, ["timeout"], "the control that did not answer is marked on the same observation");
+		assert.equal(first.status, 200);
+		assert.equal(judge("person", keys[0] as string, first).kind, "leak");
+		// The replay still stops: the route after it is not sent.
+		assert.deepEqual(seen.get(keys[1] as string)?.unobservedLegs, ["stopped"]);
+	} finally {
+		stub.closeAllConnections();
+		await new Promise((resolve) => stub.close(resolve));
+	}
 });
