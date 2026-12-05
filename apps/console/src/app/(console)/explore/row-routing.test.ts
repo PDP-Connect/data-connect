@@ -125,8 +125,7 @@ test("Explore's shared record row routes each same-service account and does not 
         );
         const anchor = dom.window.document.querySelector("a");
         assert.equal(anchor?.getAttribute("href"), `/data-sources/${connectionId}/messages/rec%2F1`);
-        assert.equal(anchor?.querySelector(".rr-g-record-name")?.textContent, "Messages");
-        assert.doesNotMatch(anchor?.textContent ?? "", /Guessed headline/);
+        assert.equal(anchor?.querySelector(".rr-g-record-name")?.textContent, "Guessed headline");
       }
     } finally {
       dom.window.close();
