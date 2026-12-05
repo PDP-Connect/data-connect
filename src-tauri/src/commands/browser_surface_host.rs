@@ -2296,7 +2296,9 @@ wait "$server_pid"
             "the other connection's session is untouched"
         );
 
-        let (surface_b, _, _) = acquire_connection(&host, "amazon", "cin_b", true, false);
+        // A released lease fences its run, so the later start is a new run.
+        let (surface_b, _, _) =
+            acquire_connection_for_run(&host, "run-amazon-cin_b-again", "amazon", "cin_b", true, false);
         assert_eq!(profile_dirs(&host), vec![dir_b.clone()]);
         assert_eq!(
             fs::read_to_string(dir_b.join("Cookies")).expect("cookie b"),
