@@ -1,5 +1,6 @@
 import { formatConnectionDisplayName } from "@pdpp/display";
 import { resolvePersistentWebPushConfig } from "./web-push-key-config.ts";
+import { createDeviceApprovalAttempts } from "./device-approval-attempts.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
@@ -1152,10 +1153,12 @@ interface OwnerDeviceAuthStore {
   approve: (
     userCode: string,
     subjectId?: string,
-    authorizationFence?: { credentialRevision?: string | null; sessionIdHash?: string }
+    authorizationFence?: { credentialRevision?: string | null; sessionIdHash?: string },
+    approvalId?: string
   ) => Promise<unknown>;
   deny: (userCode: string, subjectId?: string) => Promise<void>;
   exchangeDeviceCode: (input: { clientId: string; deviceCode: string }) => Promise<unknown>;
+  expireByApprovalId: (approvalId: string) => Promise<void>;
   getByApprovalId: (approvalId: string) => Promise<unknown>;
   getByUserCode: (userCode: string) => Promise<unknown>;
   initiate: (clientId: string, opts?: Record<string, unknown>) => Promise<unknown>;
@@ -5255,14 +5258,19 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // `split-reference-server-by-route-family` (§6). Behaviour-preserving:
   // same owner-session + CSRF enforcement, same subject-id resolution,
   // same hosted-UI HTML rendering, same error mapping.
+  // Wrong device codes are counted for the life of this server (see server/device-approval-attempts.ts).
+  const deviceApprovalAttempts = createDeviceApprovalAttempts();
   mountAsDeviceUi(app, {
     deviceDecision: {
       approve: (
         userCode: string,
         subjectId: string,
-        authorizationFence?: { credentialRevision?: string | null; sessionIdHash?: string }
+        authorizationFence?: { credentialRevision?: string | null; sessionIdHash?: string },
+        approvalId?: string
       ) =>
-        ownerDeviceAuthStore.approve(userCode, subjectId, authorizationFence),
+        ownerDeviceAuthStore.approve(userCode, subjectId, authorizationFence, approvalId),
+      attempts: deviceApprovalAttempts,
+      expire: (approvalId: string) => ownerDeviceAuthStore.expireByApprovalId(approvalId),
       deny: (userCode: string, subjectId: string) => ownerDeviceAuthStore.deny(userCode, subjectId),
       getByApprovalId: (approvalId: string) => ownerDeviceAuthStore.getByApprovalId(approvalId),
     },

@@ -19,6 +19,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { createDeviceApprovalAttempts } from "../server/device-approval-attempts.ts";
 import {
   type AsDeviceDecisionDependencies,
   type AsDeviceDecisionInput,
@@ -48,6 +49,9 @@ function baseDeps(overrides: Partial<AsDeviceDecisionDependencies> = {}): AsDevi
     approve: async () => {},
     // biome-ignore lint/suspicious/noEmptyBlockStatements: intentional no-op test double represents an optional side effect.
     deny: async () => {},
+    attempts: createDeviceApprovalAttempts({ max: 5 }),
+    // biome-ignore lint/suspicious/noEmptyBlockStatements: intentional no-op test double represents an optional side effect.
+    expire: async () => {},
     getByApprovalId: async () => ({ status: "pending", user_code: "UC-FROM-ROW" }),
     ...overrides,
   };
@@ -230,4 +234,124 @@ test("executeAsDeviceDecision: a thrown error with no code/message uses the defa
   assert.ok(out.outcome === "failure");
   assert.equal(out.errorCode, "invalid_request");
   assert.equal(out.errorMessage, "Device decision rejected");
+});
+
+// ─── Attempt limits ───────────────────────────────────────────────────────────────────────────
+// Risk: a user code is six hex digits and nothing limited guesses at it, so an owner session (or a script
+// holding one) could walk the space. Oracle: the outcome of each guess, and whether the request is closed.
+
+test("executeAsDeviceDecision: five wrong codes close the request, and the right code then approves nothing", async () => {
+  let status = "pending";
+  const approved: string[] = [];
+  const expired: string[] = [];
+  const deps = baseDeps({
+    // biome-ignore lint/suspicious/useAwait: async test doubles retain the Promise-returning dependency contract and its microtask timing.
+    approve: async (uc) => {
+      approved.push(uc);
+    },
+    // biome-ignore lint/suspicious/useAwait: async test doubles retain the Promise-returning dependency contract and its microtask timing.
+    expire: async (id) => {
+      expired.push(id);
+      status = "expired";
+    },
+    // biome-ignore lint/suspicious/useAwait: async test doubles retain the Promise-returning dependency contract and its microtask timing.
+    getByApprovalId: async () => ({ status, user_code: "WDJB-MJHT" }),
+  });
+  const guess = (userCode: string) => executeAsDeviceDecision(inputFor({ action: "approve", approvalId: "ap-1", userCode }), deps);
+  const outcomes = [];
+  for (const wrong of ["AAAA-0001", "AAAA-0002", "AAAA-0003", "AAAA-0004", "AAAA-0005"]) outcomes.push(await guess(wrong));
+  assert.deepEqual(outcomes.map((o) => (o.outcome === "failure" ? [o.status, o.errorCode] : "ok")), [
+    [400, "user_code_mismatch"],
+    [400, "user_code_mismatch"],
+    [400, "user_code_mismatch"],
+    [400, "user_code_mismatch"],
+    [429, "too_many_attempts"],
+  ]);
+  assert.deepEqual(expired, ["ap-1"], "the request is closed once, by the fifth wrong code");
+  const after = await guess("WDJB-MJHT");
+  assert.ok(after.outcome === "failure");
+  assert.equal(after.status, 404);
+  assert.deepEqual(approved, [], "the right code approves nothing once the request is closed");
+});
+
+test("executeAsDeviceDecision: a right code before the limit approves and clears the count", async () => {
+  const approved: string[] = [];
+  const deps = baseDeps({
+    // biome-ignore lint/suspicious/useAwait: async test doubles retain the Promise-returning dependency contract and its microtask timing.
+    approve: async (uc) => {
+      approved.push(uc);
+    },
+    getByApprovalId: async () => ({ status: "pending", user_code: "WDJB-MJHT" }),
+  });
+  const run = (userCode: string) => executeAsDeviceDecision(inputFor({ action: "approve", approvalId: "ap-1", userCode }), deps);
+  for (let i = 0; i < 4; i += 1) await run(`BAD${i}`);
+  assert.ok((await run("WDJB-MJHT")).outcome === "success");
+  for (let i = 0; i < 4; i += 1) assert.equal(((await run(`BAD${i}`)) as { status: number }).status, 400, "the count started again");
+  assert.deepEqual(approved, ["WDJB-MJHT"]);
+});
+
+test("executeAsDeviceDecision: a code that is not a plausible code is refused without a store call, and counts", async () => {
+  let approveCalls = 0;
+  const deps = baseDeps({
+    // biome-ignore lint/suspicious/useAwait: async test doubles retain the Promise-returning dependency contract and its microtask timing.
+    approve: async () => {
+      approveCalls += 1;
+    },
+    getByApprovalId: async () => ({ status: "pending", user_code: "WDJB-MJHT" }),
+  });
+  for (const bad of ["x".repeat(5000), "WDJB MJHT; DROP", "ÅÄÖ", "A".repeat(17)]) {
+    const out = await executeAsDeviceDecision(inputFor({ action: "approve", approvalId: "ap-1", userCode: bad }), deps);
+    assert.ok(out.outcome === "failure");
+    assert.equal(out.errorCode, "invalid_user_code", bad.slice(0, 20));
+    assert.equal(out.status, 400);
+  }
+  assert.equal(approveCalls, 0);
+  // Four counted already; the fifth, even a plausible one, closes the request.
+  const fifth = await executeAsDeviceDecision(inputFor({ action: "approve", approvalId: "ap-1", userCode: "ZZZZ-ZZZZ" }), deps);
+  assert.ok(fifth.outcome === "failure");
+  assert.equal(fifth.errorCode, "too_many_attempts");
+});
+
+test("executeAsDeviceDecision: wrong codes with no approval_id block that owner for a while, then clear", async () => {
+  let now = 0;
+  const approved: string[] = [];
+  const deps = baseDeps({
+    attempts: createDeviceApprovalAttempts({ blockMs: 60_000, max: 3, now: () => now }),
+    // biome-ignore lint/suspicious/useAwait: async test doubles retain the Promise-returning dependency contract and its microtask timing.
+    approve: async (uc) => {
+      if (uc !== "RIGHT1") {
+        throw Object.assign(new Error("Unknown user code"), { code: "not_found" });
+      }
+      approved.push(uc);
+    },
+  });
+  const run = (userCode: string, subjectId = "owner") => executeAsDeviceDecision(inputFor({ action: "approve", subjectId, userCode }), deps);
+  assert.deepEqual([(await run("W1")), (await run("W2")), (await run("W3"))].map((o) => (o.outcome === "failure" ? o.errorCode : "ok")), [
+    "not_found",
+    "not_found",
+    "too_many_attempts",
+  ]);
+  const blocked = await run("RIGHT1");
+  assert.ok(blocked.outcome === "failure");
+  assert.equal(blocked.status, 429);
+  assert.deepEqual(approved, [], "a blocked owner approves nothing, even with the right code");
+  assert.ok((await run("RIGHT1", "someone-else")).outcome === "success", "another owner is not blocked");
+  now += 60_000;
+  assert.ok((await run("RIGHT1")).outcome === "success", "the block ends by itself");
+});
+
+test("executeAsDeviceDecision: approve is asked for the matched request, not for any request with that code", async () => {
+  const seen: unknown[][] = [];
+  const out = await executeAsDeviceDecision(
+    inputFor({ action: "approve", approvalId: "ap-9", userCode: "wdjb mjht" }),
+    baseDeps({
+      // biome-ignore lint/suspicious/useAwait: async test doubles retain the Promise-returning dependency contract and its microtask timing.
+      approve: async (...args: unknown[]) => {
+        seen.push(args);
+      },
+      getByApprovalId: async () => ({ status: "pending", user_code: "WDJB-MJHT" }),
+    })
+  );
+  assert.ok(out.outcome === "success");
+  assert.deepEqual(seen, [["WDJB-MJHT", "owner", undefined, "ap-9"]]);
 });

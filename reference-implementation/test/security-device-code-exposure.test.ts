@@ -505,3 +505,126 @@ test("security: device-code exposure on _ref read surfaces", async (t) => {
     });
   });
 });
+
+// ─── Device approval: wrong-code limits, expiry and owner scope at the approve boundary ─────────────────────
+// Risk: a six-hex-digit user code could be walked, and an approval could land on a closed, expired or
+// unauthenticated request. Oracle: the HTTP outcome of each approve, and what the device's token poll then sees.
+
+test("device approval limits wrong codes and keeps expiry and owner scope at the approve boundary", async (t) => {
+  const approveVia = (asUrl: string, fields: Record<string, string>, headers: Record<string, string> = {}) =>
+    fetch(`${asUrl}/device/approve`, {
+      body: new URLSearchParams({ subject_id: "owner_local", ...fields }).toString(),
+      headers: { "Content-Type": "application/x-www-form-urlencoded", ...headers },
+      method: "POST",
+    });
+  const pollToken = async (asUrl: string, device: DeviceAuthorization) => {
+    const resp = await fetch(`${asUrl}/oauth/token`, {
+      body: new URLSearchParams({
+        client_id: "cli_longview",
+        device_code: device.device_code,
+        grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+      }).toString(),
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      method: "POST",
+    });
+    return { body: (await resp.json()) as { error?: string }, status: resp.status };
+  };
+  const pendingEntry = async (asUrl: string, count = 1) => {
+    const { body } = await fetchJson(`${asUrl}/_ref/approvals`);
+    return (body as ApprovalsList).data.filter((e) => e.kind === "owner_device").slice(-count);
+  };
+
+  await t.test("five wrong codes by approval_id close the request, and the right code then approves nothing", async () => {
+    await withHarness(async ({ asUrl }) => {
+      const device = await startOwnerDeviceFlow(asUrl);
+      const [entry] = await pendingEntry(asUrl);
+      assert.ok(entry);
+      const statuses: number[] = [];
+      for (const wrong of ["AAAAA1", "AAAAA2", "AAAAA3", "AAAAA4", "AAAAA5"]) {
+        statuses.push((await approveVia(asUrl, { approval_id: entry.approval_id, user_code: wrong })).status);
+      }
+      assert.deepEqual(statuses, [400, 400, 400, 400, 429]);
+      const right = await approveVia(asUrl, { approval_id: entry.approval_id, user_code: device.user_code });
+      assert.equal(right.status, 404, "the closed request cannot be approved with its own code");
+      const polled = await pollToken(asUrl, device);
+      assert.notEqual(polled.status, 200);
+      assert.equal(polled.body.error, "expired_token", "the device is told the request expired");
+    });
+  });
+
+  await t.test("a code for another request does not approve this one, and leaves that one approvable", async () => {
+    await withHarness(async ({ asUrl }) => {
+      const first = await startOwnerDeviceFlow(asUrl);
+      const second = await startOwnerDeviceFlow(asUrl);
+      // The approvals list order is not the creation order, so find each request by its device code.
+      const approvalIdOf = (d: DeviceAuthorization) =>
+        (getDb().prepare("SELECT approval_id FROM owner_device_auth WHERE device_code = ?").get(d.device_code) as { approval_id: string })
+          .approval_id;
+      const firstEntry = { approval_id: approvalIdOf(first) };
+      const secondEntry = { approval_id: approvalIdOf(second) };
+      assert.notEqual(firstEntry.approval_id, secondEntry.approval_id);
+      const crossed = await approveVia(asUrl, { approval_id: firstEntry.approval_id, user_code: second.user_code });
+      assert.equal(crossed.status, 400);
+      assert.notEqual((await pollToken(asUrl, first)).status, 200);
+      assert.notEqual((await pollToken(asUrl, second)).status, 200);
+      assert.equal((await approveVia(asUrl, { approval_id: secondEntry.approval_id, user_code: second.user_code })).status, 200);
+    });
+  });
+
+  await t.test("a request past its expiry is not approved, even with its right code", async () => {
+    await withHarness(async ({ asUrl }) => {
+      const device = await startOwnerDeviceFlow(asUrl);
+      const [entry] = await pendingEntry(asUrl);
+      assert.ok(entry);
+      getDb()
+        .prepare("UPDATE owner_device_auth SET expires_at = ? WHERE device_code = ?")
+        .run(new Date(Date.now() - 60_000).toISOString(), device.device_code);
+      const resp = await approveVia(asUrl, { approval_id: entry.approval_id, user_code: device.user_code });
+      assert.notEqual(resp.status, 200);
+      const polled = await pollToken(asUrl, device);
+      assert.notEqual(polled.status, 200, "no token was minted for an expired request");
+    });
+  });
+
+  await t.test("wrong codes without an approval_id are limited per owner, then the owner is refused for a while", async () => {
+    await withHarness(async ({ asUrl }) => {
+      const device = await startOwnerDeviceFlow(asUrl);
+      const statuses: number[] = [];
+      for (const wrong of ["BBBBB1", "BBBBB2", "BBBBB3", "BBBBB4", "BBBBB5"]) {
+        statuses.push((await approveVia(asUrl, { user_code: wrong })).status);
+      }
+      assert.deepEqual(statuses, [400, 400, 400, 400, 429]);
+      assert.equal((await approveVia(asUrl, { user_code: device.user_code })).status, 429, "blocked even with the right code");
+      assert.notEqual((await pollToken(asUrl, device)).status, 200);
+    });
+  });
+
+  await t.test("without an owner session nothing is approved and no attempt is counted against the request", async () => {
+    const server = await startServer({
+      asPort: 0,
+      dbPath: ":memory:",
+      ownerAuthPassword: "correct horse battery staple",
+      preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
+      quiet: true,
+      rsPort: 0,
+    });
+    const asUrl = `http://localhost:${server.asPort}`;
+    try {
+      const device = await startOwnerDeviceFlow(asUrl);
+      // The approvals list is owner-only too, so the request is found through the store.
+      const row = getDb().prepare("SELECT approval_id, status FROM owner_device_auth WHERE device_code = ?").get(device.device_code) as {
+        approval_id: string;
+        status: string;
+      };
+      for (const user_code of ["CCCCC1", "CCCCC2", "CCCCC3", "CCCCC4", "CCCCC5", "CCCCC6", device.user_code]) {
+        const resp = await approveVia(asUrl, { approval_id: row.approval_id, user_code });
+        assert.notEqual(resp.status, 200, "an unauthenticated approve is refused");
+        assert.notEqual(resp.status, 400, "it is refused at the owner gate, before any code is compared");
+      }
+      const after = getDb().prepare("SELECT status FROM owner_device_auth WHERE device_code = ?").get(device.device_code) as { status: string };
+      assert.equal(after.status, "pending", "the request is still pending, not closed by unauthenticated guesses");
+    } finally {
+      await closeServer(server);
+    }
+  });
+});

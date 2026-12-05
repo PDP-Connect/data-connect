@@ -75,6 +75,9 @@ export default async function ApprovalReviewPage({
   );
   // The page was asked for one request. What it found from the exact lookup and from the pending list must be
   // that same request, of the same kind, before an owner-device request can be allowed here.
+  // `listed === null` (the list is unavailable, or has no row for this id) is the exact-lookup fallback: the
+  // exact lookup alone is accepted, with no client name from the list. Allow still needs the typed device
+  // code, and the server checks that code against this exact request (as-device-decision).
   const requestsAgree =
     detail.approval_id === approvalId && (listed === null || (listed.approval_id === detail.approval_id && listed.kind === detail.kind));
   const client = requestsAgree ? (listed?.client ?? null) : null;

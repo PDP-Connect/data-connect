@@ -20,6 +20,7 @@
 
 import {
   approveOwnerDeviceAuthorization,
+  expireOwnerDeviceAuthorizationByApprovalId,
   denyOwnerDeviceAuthorization,
   exchangeOwnerDeviceCode,
   getOwnerDeviceAuthorizationByUserCode,
@@ -56,11 +57,19 @@ export function createOwnerDeviceAuthStore({
     async approve(
       userCode: string,
       subjectId?: string,
-      authorizationFence?: { credentialRevision?: string | null; sessionIdHash?: string }
+      authorizationFence?: { credentialRevision?: string | null; sessionIdHash?: string },
+      approvalId?: string
     ): Promise<unknown> {
       return approveOwnerDeviceAuthorization(userCode, subjectId, {
+        ...(approvalId === undefined ? {} : { approvalId }),
         ...(authorizationFence === undefined ? {} : { authorizationFence }),
       });
+    },
+
+    /** Close a still-pending request by its approval id, so no code can approve it any more. */
+    // biome-ignore lint/suspicious/useAwait: The async signature is part of this caller-facing contract.
+    async expireByApprovalId(approvalId: string): Promise<void> {
+      return expireOwnerDeviceAuthorizationByApprovalId(approvalId);
     },
 
     /**

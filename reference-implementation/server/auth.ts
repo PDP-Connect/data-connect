@@ -5020,6 +5020,14 @@ async function markOwnerDeviceAuthExpired(deviceCode: string): Promise<void> {
   await getOwnerDeviceAuthStore().markExpired({ deviceCode });
 }
 
+/** Close a pending owner-device request by its approval id (only a still-pending row changes). */
+export async function expireOwnerDeviceAuthorizationByApprovalId(approvalId: string): Promise<void> {
+  const row = await getOwnerDeviceAuthRowByApprovalId(approvalId);
+  if (row?.status === "pending") {
+    await markOwnerDeviceAuthExpired(row.device_code);
+  }
+}
+
 async function updateOwnerDeviceAuthLastPolled(deviceCode: string): Promise<void> {
   await getOwnerDeviceAuthStore().updateLastPolled({ deviceCode, polledAt: nowIso() });
 }
@@ -12571,6 +12579,8 @@ export async function getOwnerDeviceAuthorizationByUserCode(
 }
 
 interface OwnerDeviceApprovalOptions {
+  /** Approve this exact pending request: it must exist and hold the given user code. */
+  approvalId?: string;
   authorizationFence?: { credentialRevision?: string | null; sessionIdHash?: string };
   faultHook?: OwnerDeviceApprovalFaultHook;
 }
@@ -12583,8 +12593,10 @@ export async function approveOwnerDeviceAuthorization(
   subjectId = "owner_local",
   opts: OwnerDeviceApprovalOptions = {}
 ): Promise<Record<string, unknown>> {
-  const pending = await getOwnerDeviceAuthRowByUserCode(userCode);
-  if (!pending) {
+  const pending = opts.approvalId
+    ? await getOwnerDeviceAuthRowByApprovalId(opts.approvalId)
+    : await getOwnerDeviceAuthRowByUserCode(userCode);
+  if (!pending || (opts.approvalId && pending.user_code !== userCode)) {
     const err: AuthError = new Error("Unknown user code");
     err.code = "not_found";
     throw err;
