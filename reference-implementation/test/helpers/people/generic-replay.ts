@@ -43,6 +43,7 @@ import {
 	SIGN_IN_NAMES,
 	signInAs,
 } from "./world.ts";
+import { scopeFor } from "../scope-for.ts";
 
 export type RouteClass = "person" | "admin" | "public";
 
@@ -404,7 +405,7 @@ async function seedPerson(
 	ids.documentId = await createCimdDocument({
 		clientName: `private document of ${Label}`,
 		redirectUris: ["http://127.0.0.1/callback"],
-		subjectId: P.subject,
+		scope: scopeFor(P.subject),
 	});
 	const registered = await asCaller("/oauth/register", {
 		body: {
