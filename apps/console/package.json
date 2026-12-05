@@ -56,7 +56,6 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@pdpp/polyfill-connectors": "file:../../reference-implementation/vendor/pdpp-polyfill-connectors-0.0.1.tgz",
     "@testing-library/react": "^16.3.3",
     "@testing-library/user-event": "^14.6.8",
     "@types/jsdom": "^30.0.0",

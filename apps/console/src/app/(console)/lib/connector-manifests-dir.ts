@@ -10,9 +10,20 @@ const CONNECTOR_PACKAGE_JSON = `${CONNECTOR_PACKAGE_NAME}/package.json`
 
 type PackageExportResolver = (specifier: string) => string
 
+// The staged app and a standalone build keep the package under the console's
+// own or the root node_modules. A source checkout installed with pnpm links it
+// only into the package that declares it, the reference implementation.
 const INSTALLED_PACKAGE_ROOT_CANDIDATES = [
   join(process.cwd(), "node_modules", CONNECTOR_PACKAGE_NAME),
   join(process.cwd(), "..", "..", "node_modules", CONNECTOR_PACKAGE_NAME),
+  join(
+    process.cwd(),
+    "..",
+    "..",
+    "reference-implementation",
+    "node_modules",
+    CONNECTOR_PACKAGE_NAME
+  ),
 ]
 
 function resolvePackageRoot(resolveExport?: PackageExportResolver): string {
