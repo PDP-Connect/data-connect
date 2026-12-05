@@ -1743,7 +1743,7 @@ function createRunTrackingHost() {
 	const gates = new Map<string, () => void>();
 	const heldDeletes = new Set<string>();
 	const deleteGates = new Map<string, (() => void)[]>();
-	const state = { terminationFails: false };
+	const state = { refusePosts: false, terminationFails: false };
 	const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
 		const url = String(input);
 		if (init?.method === "DELETE") {
@@ -1768,6 +1768,12 @@ function createRunTrackingHost() {
 		}
 		const { run_id: runId } = JSON.parse(String(init?.body)) as { run_id: string };
 		calls.push(`POST ${runId}`);
+		if (state.refusePosts) {
+			// The connection never reached the host: nothing was created.
+			throw Object.assign(new TypeError("fetch failed"), {
+				cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }),
+			});
+		}
 		live.set(runId, `host-${runId}`);
 		if (heldRuns.has(runId)) {
 			await new Promise<void>((resolve) => gates.set(runId, resolve));
@@ -2300,4 +2306,54 @@ test("the reconcile interval backs off to a cap, with jitter so quarantined runs
 		}
 		t.mock.timers.reset();
 	}
+});
+
+test("a start that was ever ambiguous stays watched when its retry is refused, so a failed cleanup is retried until the browser is released", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const host = createRunTrackingHost();
+	host.unknownRuns.add("run-a");
+	const allocator = retryingAllocator(host.fetchImpl);
+	allocator.bindRunToSurface({ runId: "run-a", surfaceId: "surface_1" });
+
+	// The first POST may have reached the host: the answer is lost, and the host holds the browser.
+	assert.equal((await allocator.ensureSurface(CHASE_SURFACE_REQUEST)).health, "starting");
+	assert.deepEqual([...host.live.keys()], ["run-a"]);
+
+	// The retry never connects. That proves nothing about the first POST.
+	host.state.refusePosts = true;
+	const refused = await outcomeOf(allocator.ensureSurface(CHASE_SURFACE_REQUEST));
+	assert.ok(refused.error instanceof HostBrowserSurfaceAllocatorError);
+	assert.equal(refused.error.effect, "refused");
+
+	// The named cleanup fails once. The run must still be watched and retried.
+	host.state.terminationFails = true;
+	await assert.rejects(allocator.stopSurface({ reason: "surface_failed", runId: "run-a", surfaceId: "surface_1" }));
+	assert.deepEqual(allocator.unreconciledStarts(), [
+		{ failedReleases: 1, quarantined: false, runId: "run-a", surfaceId: "surface_1" },
+	]);
+	assert.deepEqual([...host.live.keys()], ["run-a"], "the browser is still running");
+
+	// The host recovers; the scheduled retry releases the browser with no caller left.
+	host.state.terminationFails = false;
+	t.mock.timers.tick(100);
+	await settle();
+	assert.equal(host.live.size, 0);
+	assert.deepEqual(allocator.unreconciledStarts(), []);
+});
+
+test("a start refused before it was ever sent leaves nothing outstanding", async () => {
+	const host = createRunTrackingHost();
+	host.state.refusePosts = true;
+	const allocator = hostAllocator(host.fetchImpl);
+	allocator.bindRunToSurface({ runId: "run-a", surfaceId: "surface_1" });
+
+	const refused = await outcomeOf(allocator.ensureSurface(CHASE_SURFACE_REQUEST));
+
+	assert.ok(refused.error instanceof HostBrowserSurfaceAllocatorError);
+	assert.equal(await allocator.getSurfaceStatus("surface_1"), null);
+	// Nothing is outstanding, so the next run's start on the surface sends no release for it.
+	host.state.refusePosts = false;
+	allocator.bindRunToSurface({ runId: "run-b", surfaceId: "surface_1" });
+	assert.equal((await allocator.ensureSurface(CHASE_SURFACE_REQUEST)).health, "ready");
+	assert.ok(!host.calls.some((call) => call.startsWith("DELETE")));
 });

@@ -182,6 +182,12 @@ export type HostStopBrowserSurfaceRequest = StopBrowserSurfaceRequest & {
 interface OutstandingStart {
 	readonly surface: BrowserSurface;
 	readonly surfaceId: string;
+	/**
+	 * A request for this run was ever sent and not answered with a lease, so
+	 * the host may hold a browser for it. Such a record is never dropped
+	 * except by the host's acknowledgement of a release.
+	 */
+	ambiguous: boolean;
 	failedReleases: number;
 	quarantined: boolean;
 	retry?: ReturnType<typeof setTimeout> | undefined;
@@ -403,6 +409,7 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 		}
 		if (!this.#outstandingStartsByRunId.has(runId)) {
 			this.#outstandingStartsByRunId.set(runId, {
+				ambiguous: false,
 				failedReleases: 0,
 				quarantined: false,
 				surface: this.#describeSurface(request, null),
@@ -424,15 +431,23 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 			});
 			hostLease = parseHostSurfaceLeaseResponse(response);
 		} catch (error) {
+			const outstanding = this.#outstandingStartsByRunId.get(runId);
+			if (outstanding) {
+				if (error instanceof HostBrowserSurfaceAllocatorError && error.effect === "refused") {
+					// This request never left. That says nothing about an earlier one: only a
+					// record that was never ambiguous is dropped.
+					if (!outstanding.ambiguous) {
+						this.#outstandingStartsByRunId.delete(runId);
+					}
+				} else {
+					outstanding.ambiguous = true;
+				}
+			}
 			if (error instanceof HostBrowserSurfaceAllocatorError) {
 				this.#lastStartFailureByRunId.set(runId, {
 					code: error.hostError ?? error.code,
 					message: error.knownMessage ?? error.message,
 				});
-				if (error.effect === "refused") {
-					// The request never left: the host created nothing for this run.
-					this.#outstandingStartsByRunId.delete(runId);
-				}
 				if (error.effect === "unknown") {
 					// No usable answer does not mean no browser: the host can hold, or
 					// still be starting, a lease for this run. Record the surface as
