@@ -1447,9 +1447,6 @@ if (POSTGRES_URL) {
 			assert.equal(flagged.rowCount, 1);
 			assert.equal(await stateOf(), "invalid", "set invalid by the test");
 			const writer = await holdWriter();
-			const counter = { passes: 0 };
-			// The first retry is far enough away that the receipt is read while it is still scheduled.
-			const maintainer = retryingMaintainer(BIG_DISK, [1500, 1500, 1500, 1500], counter);
 			try {
 				output.length = 0;
 				const blocked = await build({ lockTimeoutMs: 300 });
@@ -1459,19 +1456,38 @@ if (POSTGRES_URL) {
 				assert.match(blocked.skipped[0]?.reason ?? "", /before dropping/);
 				assert.equal(await stateOf(), "invalid", "nothing was changed");
 
-				// The server's own pass schedules the retry; the receipt does not read as settled.
-				await maintainer.runAfterStart();
-				assert.equal(counter.passes, 1);
-				const report = await withPoolSession((session) =>
-					readRelationKeyIndexReport(session),
-				);
-				assert.equal(report.maintenance?.retry?.state, "scheduled");
-				await writer.release();
-				await untilTrue("the retry dropped the invalid index and rebuilt it", async () => (await stateOf()) === "ok");
-				assert.ok(counter.passes >= 2);
+				// The server's own pass schedules the retry; the receipt does not read as settled. This maintainer's first
+				// retry is an hour away and its timer is cleared by stop(), so it cannot fire before the assertion, however
+				// slow the machine: nothing in this block waits on the clock.
+				const scheduling = { passes: 0 };
+				const scheduled = retryingMaintainer(BIG_DISK, [3_600_000], scheduling);
+				try {
+					await scheduled.runAfterStart();
+					assert.equal(scheduling.passes, 1);
+					const report = await withPoolSession((session) =>
+						readRelationKeyIndexReport(session),
+					);
+					assert.equal(report.maintenance?.retry?.state, "scheduled");
+					assert.equal(scheduling.passes, 1, "the hour-long retry has not fired");
+				} finally {
+					await scheduled.stop();
+				}
+
+				// A second maintainer, with a short retry, shows that the retry repairs the index once the transaction ends.
+				// It asserts only the outcome, polled with a deadline, never the receipt in between.
+				const repairing = { passes: 0 };
+				const maintainer = retryingMaintainer(BIG_DISK, [100, 100, 100, 100], repairing);
+				try {
+					await maintainer.runAfterStart();
+					assert.equal(await stateOf(), "invalid", "still blocked by the open transaction");
+					await writer.release();
+					await untilTrue("the retry dropped the invalid index and rebuilt it", async () => (await stateOf()) === "ok");
+					assert.ok(repairing.passes >= 2);
+				} finally {
+					await maintainer.stop();
+				}
 			} finally {
 				await writer.release();
-				await maintainer.stop();
 			}
 
 			// A drop that fails for another reason is a failure of that index, with the reason.
