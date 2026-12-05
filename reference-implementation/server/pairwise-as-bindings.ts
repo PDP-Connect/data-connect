@@ -432,3 +432,43 @@ export class PairwiseWorkTracker {
     }
   }
 }
+
+/**
+ * What a host needs to stop the pairwise identity work and wait for it: the signal the work watches, a way to
+ * track each piece of storage work, and `drain`, which aborts and waits (rejecting at the deadline).
+ */
+export interface PairwiseShutdownHandle {
+  readonly signal: AbortSignal;
+  /** Asks the work to stop, without waiting. */
+  abort(reason?: unknown): void;
+  /** Aborts the work, then waits for the work already tracked; rejects when it outlasts `timeoutMs`. */
+  drain(timeoutMs: number): Promise<void>;
+  /** Track one piece of storage work until it settles. */
+  track<T>(work: Promise<T>): Promise<T>;
+}
+
+/**
+ * Made before any pairwise storage work starts and handed to the host at once, so a shutdown signal that arrives
+ * while the first boot write is running reaches a drain that can wait for it.
+ */
+export function createPairwiseShutdownHandle(): PairwiseShutdownHandle {
+  const controller = new AbortController();
+  const tracker = new PairwiseWorkTracker();
+  return {
+    abort: (reason) => controller.abort(reason),
+    drain(timeoutMs) {
+      controller.abort("shutdown");
+      return tracker.drain(timeoutMs);
+    },
+    signal: controller.signal,
+    track: (work) => tracker.track(work),
+  };
+}
+
+/** Run the boot's storage work as tracked work, and not at all once shutdown has begun. */
+export async function bootPairwiseIdentity(handle: PairwiseShutdownHandle, start: () => Promise<unknown>): Promise<void> {
+  if (handle.signal.aborted) {
+    return;
+  }
+  await handle.track(start());
+}

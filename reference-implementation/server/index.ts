@@ -646,7 +646,13 @@ import {
   semanticIndexBackfillForManifest,
   supportsDeviceSemanticAttemptDeadline,
 } from "./search-semantic.ts";
-import { createPairwiseBindingProducer, PairwiseWorkTracker, retryPairwiseBackfill } from "./pairwise-as-bindings.ts";
+import {
+  bootPairwiseIdentity,
+  createPairwiseBindingProducer,
+  createPairwiseShutdownHandle,
+  type PairwiseShutdownHandle,
+  retryPairwiseBackfill,
+} from "./pairwise-as-bindings.ts";
 import {
   describePairwiseIssuerMismatch,
   PairwiseAsIdentityContextSlot,
@@ -911,6 +917,12 @@ interface MutationContext {
 }
 
 interface ServerOpts {
+  /**
+   * Called with the handle that stops the pairwise identity work and waits for it, before any of that work touches
+   * storage. A host that installs signal handlers before `startServer` resolves uses it for its own shutdown, so a
+   * signal during boot still drains the work.
+   */
+  onPairwiseShutdownHandle?: (handle: PairwiseShutdownHandle) => void;
   /** Trusted host injects one long-lived reachability service and its usage policy. */
   reachability?: StartedReachability;
   /** Which host row to start when no desktop supervisor is present. The CLI asks for "server". */
@@ -9293,6 +9305,9 @@ export async function startServer(
     opts.providerAuthExchanger ?? buildGenericProviderAuthExchanger(createRequestConnectorInstanceCredentialStore);
 
   const pairwiseIdentity = new PairwiseAsIdentityContextSlot();
+  // Made and published before any pairwise storage work starts (see createPairwiseShutdownHandle).
+  const pairwiseShutdown = createPairwiseShutdownHandle();
+  opts.onPairwiseShutdownHandle?.(pairwiseShutdown);
   const pairwiseBindingProducer = createPairwiseBindingProducer({
     context: pairwiseIdentity,
     declaredSource: (connectorId) => declaredSourceForConnector(connectorId, nativeConfig?.nativeManifest),
@@ -9408,35 +9423,31 @@ export async function startServer(
     });
   }
   const asPort = (asServer.address() as import("net").AddressInfo).port;
-  // One abort for the pairwise backfill and its retry worker, and the one worker's promise, so shutdown can stop
-  // the backfill and wait for it before storage closes (see `drainPairwiseBackfill`).
-  const pairwiseBackfillRetry = new AbortController();
-  const pairwiseWork = new PairwiseWorkTracker();
-  asServer.once("close", () => pairwiseBackfillRetry.abort());
+  asServer.once("close", () => pairwiseShutdown.abort());
   // The pairwise issuer namespaces every per-app handle, so it must not drift between boots. The issuer first
   // recorded wins over a configured one until an explicit migration moves it (see resolvePairwiseDeploymentIssuer).
   // This only prepares identity state: no token check or read uses it yet, so a failure here is logged and the AS
   // keeps serving exactly as before.
   try {
-    await startPairwiseAfterListen({
+    await bootPairwiseIdentity(pairwiseShutdown, () => startPairwiseAfterListen({
       backfill: async () => {
-        const outcome = await pairwiseWork.track(pairwiseBindingProducer.backfill(pairwiseBackfillRetry.signal));
+        const outcome = await pairwiseShutdown.track(pairwiseBindingProducer.backfill(pairwiseShutdown.signal));
         if (outcome.undeclared.length > 0) {
           logger.info?.(
             { instances: outcome.undeclared.map((instance) => instance.connectorInstanceId) },
             "pairwise bindings: these instances' connectors declare no source, so nothing was recorded for them"
           );
         }
-        if (outcome.failures > 0 && !pairwiseBackfillRetry.signal.aborted) {
+        if (outcome.failures > 0 && !pairwiseShutdown.signal.aborted) {
           // Not awaited here, so it cannot hold the AS back; it is the one retry worker, tracked in
-          // pairwiseWork so shutdown can wait for it.
-          pairwiseWork.track(retryPairwiseBackfill({
+          // pairwiseShutdown so shutdown can wait for it.
+          pairwiseShutdown.track(retryPairwiseBackfill({
             backfill: (signal) => pairwiseBindingProducer.backfill(signal),
             delaysMs: PAIRWISE_BACKFILL_RETRY_DELAYS_MS,
-            signal: pairwiseBackfillRetry.signal,
+            signal: pairwiseShutdown.signal,
           })
             .then((last) => {
-              if (last && last.failures > 0 && !pairwiseBackfillRetry.signal.aborted) {
+              if (last && last.failures > 0 && !pairwiseShutdown.signal.aborted) {
                 logger.error?.({ failures: last.failures }, "pairwise bindings: the backfill still has failures after every retry");
               }
             })
@@ -9451,7 +9462,7 @@ export async function startServer(
           ephemeralIssuer: `http://localhost:${asPort}`,
           onIssuerMismatch: (mismatch) => logger.warn?.(mismatch, describePairwiseIssuerMismatch(mismatch)),
         }),
-    });
+    }));
   } catch (err) {
     logger.error?.({ err }, "pairwise identity: preparation failed; token checks and reads are unaffected");
   }
@@ -10011,15 +10022,12 @@ export async function startServer(
   return {
     abortStartupBackfill: (reason: unknown) => {
       startupBackfillAbortController.abort(reason);
-      pairwiseBackfillRetry.abort(reason);
+      pairwiseShutdown.abort(reason);
     },
     asPort,
     // Stops the pairwise backfill and waits for the pass in progress and the retry worker to return. Rejects when a
     // write outlasts `timeoutMs`; storage must not be closed under it. See `closeStartedServerStorage`.
-    drainPairwiseBackfill: (timeoutMs: number) => {
-      pairwiseBackfillRetry.abort("shutdown");
-      return pairwiseWork.drain(timeoutMs);
-    },
+    drainPairwiseBackfill: (timeoutMs: number) => pairwiseShutdown.drain(timeoutMs),
     asServer,
     // Exposed for the CLI entrypoint and for callers that need to await
     // in-flight `runConnector` promises (`drainActiveRuns`, the watchdog,
@@ -11293,6 +11301,11 @@ if (isMainModule(import.meta.url, process.argv[1])) {
 
   startServer({
     ...(process.env.PDPP_BIND_HOST ? { bindHost: process.env.PDPP_BIND_HOST } : {}),
+    // Published before the pairwise work touches storage, so a SIGTERM during boot still drains it. The listeners
+    // above are already installed; the `.then` below only runs once startServer has resolved.
+    onPairwiseShutdownHandle: (handle) => {
+      server.drainPairwiseBackfill = (timeoutMs) => handle.drain(timeoutMs);
+    },
     logger: cliLogger,
     warmConnectorCatalog: true,
     // A standalone server process hosts remote access itself; a desktop supervisor, when present, takes precedence.
@@ -11302,7 +11315,6 @@ if (isMainModule(import.meta.url, process.argv[1])) {
       server.asServer = result.asServer;
       server.rsServer = result.rsServer;
       server.abortStartupBackfill = result.abortStartupBackfill;
-      server.drainPairwiseBackfill = result.drainPairwiseBackfill;
       server.startupBackfillDone = result.startupBackfillDone;
       server.startupRunHistoryBackfillDone = result.startupRunHistoryBackfillDone;
       server.startupSummaryEvidenceSweepDone = result.startupSummaryEvidenceSweepDone;
