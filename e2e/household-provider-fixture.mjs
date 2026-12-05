@@ -146,6 +146,8 @@ function fixtureHandler(callbackUrl, attempts, codes, state) {
 
     switch (action) {
       case "GET /.well-known/openid-configuration":
+        state.discoveryArrived?.()
+        await state.discoveryHold
         return json(res, 200, {
           issuer,
           authorization_endpoint: `${issuer}/authorize`,
@@ -321,6 +323,8 @@ export async function startHouseholdProviderFixture({ callbackUrl }) {
       jwks: [first.jwk],
       jwksRequests: 0,
       tokenHold: undefined,
+      discoveryHold: undefined,
+      discoveryArrived: undefined,
       keyHold: undefined,
       // Signs under the published key id, so only the signature is wrong.
       otherKey: generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey,
@@ -370,6 +374,16 @@ export async function startHouseholdProviderFixture({ callbackUrl }) {
       return () => { state.tokenHold = undefined; release() }
     }
 
+    /** Holds every discovery response; `arrived` settles once one is waiting, `release` lets them go. */
+    function holdDiscovery() {
+      let release
+      let arrive
+      const arrived = new Promise(resolve => { arrive = resolve })
+      state.discoveryHold = new Promise(resolve => { release = resolve })
+      state.discoveryArrived = arrive
+      return { arrived, release: () => { state.discoveryHold = undefined; state.discoveryArrived = undefined; release() } }
+    }
+
     /** Holds every key-set response until the returned function is called. */
     function holdKeys() {
       let release
@@ -378,7 +392,7 @@ export async function startHouseholdProviderFixture({ callbackUrl }) {
     }
 
     return {
-      issuer, clientId, certificatePath, close, setFault, rotateKey, holdTokens, holdKeys,
+      issuer, clientId, certificatePath, close, setFault, rotateKey, holdTokens, holdKeys, holdDiscovery,
       jwksRequests: () => state.jwksRequests,
     }
   } catch (error) {

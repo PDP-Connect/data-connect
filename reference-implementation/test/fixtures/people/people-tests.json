@@ -327,6 +327,18 @@
 			"slice": "S5",
 			"status": "green_guard"
 		},
+		"a-link-attempt-ends-600-seconds-after-the-password-however-slow-discovery-is": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "The 600 s promise counts from the password check: a slow answer from the provider cannot stretch it, so a person who returns later than that links nothing.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
+		"turning-the-provider-off-rechecks-the-admin-and-their-session-inside-the-fence": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "An admin who is demoted, paused, removed or signed out while their request waits cannot turn sign-in off for the household.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
 		"turning-the-provider-off-needs-the-admins-password-not-just-their-session": {
 			"file": "people-provider-contract.test.ts",
 			"reason": "A stolen admin session cannot turn the provider off for everyone: the admin's own password is typed again, and a wrong, missing or someone else's password changes nothing.",

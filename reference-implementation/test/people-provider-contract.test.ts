@@ -31,7 +31,7 @@ import { closePostgresStorage, initPostgresStorage, isPostgresStorageBackend, po
 import { createConsentChallengeStore } from "../server/stores/consent-challenge-store.ts";
 import { createOwnerPasswordVerifierStore } from "../server/stores/owner-password-verifier-store.ts";
 import { getOwnerSessionStore } from "../server/stores/owner-session-store.ts";
-import { isOidcIdentityLinked, linkOidcIdentity, readOidcConfig, unlinkOidcIdentity } from "../server/stores/people-oidc-store.ts";
+import { disableOidc, isOidcIdentityLinked, linkOidcIdentity, readOidcConfig, unlinkOidcIdentity } from "../server/stores/people-oidc-store.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
 import { peopleTest, registerCompletenessCheck } from "./helpers/people/known-red.ts";
@@ -764,6 +764,75 @@ peopleTest("provider-link-write-refuses-when-the-session-ends-first-during-a-slo
 		subjectId: "person_maya_session_end", sessionHash: hash, deadline: Date.now() + 60_000,
 	}), "expired");
 	assert.equal(await isOidcIdentityLinked({ issuer: fixture.issuer, subject: "household-maya", email: null }), false, "a session that ended mid-write left nothing behind");
+})));
+
+peopleTest("a-link-attempt-ends-600-seconds-after-the-password-however-slow-discovery-is", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+	const { fixture, people } = world;
+	const password = "a password for slow discovery";
+	await people.createPerson({
+		isAdmin: false, name: "Maya", signInName: "maya", subjectId: "person_maya_slow_discovery",
+		verifier: await createOwnerPasswordVerifier(password),
+	});
+	const session = await signInAs(world.origin, "maya", password);
+	// The provider's discovery answer is slow: 599 s pass between the password check and the redirect, then the
+	// person returns two seconds later. The password was typed 601 s ago, so nothing may be linked, even though
+	// the attempt only began 2 s ago.
+	const held = fixture.holdDiscovery();
+	mock.timers.enable({ apis: ["Date"], now: Date.now() });
+	try {
+		const starting = world.post("/owner/provider/link", { currentPassword: password }, session);
+		await Promise.race([held.arrived, new Promise((_, reject) => setTimeout(() => reject(new Error("discovery was never asked")), 10_000))]);
+		mock.timers.tick(599 * 1000);
+		held.release();
+		const start = await starting;
+		assert.equal(start.status, 303);
+		const attempt = await world.authorize(start, "maya");
+		mock.timers.tick(2 * 1000);
+		const late = await world.get(attempt.callback, `${session}; ${attempt.browser}`);
+		assert.equal(late.status, 400, "the password check's 600 s are over");
+		assert.ok(!late.headers.getSetCookie().some((cookie) => cookie.startsWith(`${SESSION_COOKIE}=`)));
+	} finally {
+		held.release();
+		mock.timers.reset();
+	}
+	assert.equal(await isOidcIdentityLinked({ issuer: fixture.issuer, subject: "household-maya", email: null }), false, "nothing was linked");
+})));
+
+peopleTest("turning-the-provider-off-rechecks-the-admin-and-their-session-inside-the-fence", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+	const { people, admin } = world;
+	const sql = async (text: string, params: unknown[]) => {
+		let n = 0;
+		if (isPostgresStorageBackend()) await postgresQuery(text.replace(/\?/gu, () => `$${++n}`), params);
+		else getDb().prepare(text).run(...params);
+	};
+	const password = "a password for the second admin";
+	await people.createPerson({ isAdmin: true, name: "Kai", signInName: "kai", subjectId: "person_kai_off", verifier: await createOwnerPasswordVerifier(password) });
+	const kai = await signInAs(world.origin, "kai", password);
+	const hash = sessionHash(kai);
+	const active = await readOidcConfig("active");
+	assert.ok(active);
+	const turnOff = () => disableOidc(people, { revision: active.revision, subjectId: "person_kai_off", sessionHash: hash, passwordBackedInstallOwner: ownerSubject });
+	const stillOn = async () => (await readOidcConfig("active")) !== null;
+
+	// Each of these happens after the route's own checks and before the write: none may turn sign-in off.
+	await sql("UPDATE people SET is_admin = 0 WHERE subject_id = ?", ["person_kai_off"]);
+	assert.equal(await turnOff(), "admin_required", "demoted");
+	await sql("UPDATE people SET is_admin = 1, paused_at = ? WHERE subject_id = ?", [Date.now(), "person_kai_off"]);
+	assert.equal(await turnOff(), "admin_required", "paused");
+	await sql("UPDATE people SET paused_at = NULL, removed_at = ? WHERE subject_id = ?", [Date.now(), "person_kai_off"]);
+	assert.equal(await turnOff(), "admin_required", "taken out of the household");
+	await sql("UPDATE people SET removed_at = NULL WHERE subject_id = ?", ["person_kai_off"]);
+	await sql("UPDATE owner_sessions SET revoked_at = ? WHERE id_hash = ?", [Math.floor(Date.now() / 1000), hash]);
+	assert.equal(await turnOff(), "admin_required", "signed out");
+	await sql("UPDATE owner_sessions SET revoked_at = NULL, expires_at = ? WHERE id_hash = ?", [Math.floor(Date.now() / 1000) - 5, hash]);
+	assert.equal(await turnOff(), "admin_required", "session over");
+	// Someone else's session is not this admin's.
+	await sql("UPDATE owner_sessions SET expires_at = ? WHERE id_hash = ?", [Math.floor(Date.now() / 1000) + 3600, hash]);
+	assert.equal(await disableOidc(people, { revision: active.revision, subjectId: "person_kai_off", sessionHash: sessionHash(admin), passwordBackedInstallOwner: ownerSubject }), "admin_required");
+	assert.equal(await stillOn(), true, "sign-in is still on after every refusal");
+	// With the admin and the session both live again it goes through.
+	assert.equal(await turnOff(), "disabled");
+	assert.equal(await stillOn(), false);
 })));
 
 peopleTest("password-sign-in-works-while-the-provider-lookup-fails", () => onConfiguredStorage(() => withProviderWorld(async (world) => {

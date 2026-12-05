@@ -57,7 +57,7 @@ test("draws nothing when the household has no sign-in service", async () => {
 })
 
 test("a person without the service asks for their password before adding it", async () => {
-  await withSetting({ ...available, linked: false }, undefined, async (root, dom) => {
+  await withSetting({ ...available, linked: false, hasPassword: true }, undefined, async (root, dom) => {
     assert.match(root.textContent ?? "", /Pocket ID[\s\S]*Not linked/u)
     assert.equal(root.querySelector("form"), null, "nothing asks for a password until the button is pressed")
     const link = [...root.querySelectorAll("button")].find((button) => button.textContent === "Link Pocket ID")
@@ -102,7 +102,7 @@ test("a failed read is not the same as no sign-in service, and can be tried agai
   await withSetting(
     () => {
       calls += 1
-      return calls === 1 ? new Response("down", { status: 503 }) : Response.json({ ...available, linked: false })
+      return calls === 1 ? new Response("down", { status: 503 }) : Response.json({ ...available, linked: false, hasPassword: true })
     },
     undefined,
     async (root) => {
@@ -134,10 +134,20 @@ test("a read that never answers ends in the same error and retry, not a hidden s
 })
 
 test("says why a link did not finish in plain words", async () => {
-  await withSetting({ ...available, linked: false }, "provider_identity_already_linked", (root) => {
+  await withSetting({ ...available, linked: false, hasPassword: true }, "provider_identity_already_linked", (root) => {
     assert.match(root.querySelector('[role="alert"]')?.textContent ?? "", /already belongs to someone here/u)
   })
   await withSetting({ ...available, linked: true, hasPassword: true }, "success", (root) => {
     assert.match(root.querySelector('[role="status"]')?.textContent ?? "", /one of the ways you sign in/u)
+  })
+})
+
+test("an answer that leaves out whether you are linked is unreadable, not \"Not linked\" with a password form", async () => {
+  // What the server sends when nobody is signed in: the provider and a token, and no linked or hasPassword.
+  await withSetting(available, undefined, (root) => {
+    assert.match(root.querySelector('[role="alert"]')?.textContent ?? "", /Couldn’t check the sign-in service/u)
+    assert.equal(root.querySelector("form"), null)
+    assert.doesNotMatch(root.textContent ?? "", /Not linked|Link Pocket ID/u)
+    assert.ok([...root.querySelectorAll("button")].some((button) => button.textContent === "Try again"))
   })
 })

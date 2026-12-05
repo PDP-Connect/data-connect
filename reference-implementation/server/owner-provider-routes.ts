@@ -36,7 +36,8 @@ type Purpose =
 	| { kind: "test"; admin: OwnerSessionRecord; proofExpires: number }
 	| { kind: "reauth"; admin: OwnerSessionRecord; draftRevision: string }
 	| { kind: "invite"; token: string }
-	| { kind: "link"; session: OwnerSessionRecord }
+	/** `proofExpires`: when the typed password stops being proof, 600 s after it was checked, however long the rest takes. */
+	| { kind: "link"; session: OwnerSessionRecord; proofExpires: number }
 	| { kind: "login"; returnTo: string };
 
 interface BoundAttempt {
@@ -308,7 +309,9 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 		}
 		attempts.set(state, {
 			stage: "authorization", browser, purpose, revision: config.revision,
-			expires: now + ATTEMPT_SECONDS * 1000, exchange: oidc.exchange,
+			// Slow discovery must not stretch a link attempt past the password check's own 600 s.
+			expires: Math.min(now + ATTEMPT_SECONDS * 1000, purpose.kind === "link" ? purpose.proofExpires : Number.POSITIVE_INFINITY),
+			exchange: oidc.exchange,
 		});
 		browserCookie(res, browser, ATTEMPT_SECONDS);
 		res.status(303).setHeader("Location", oidc.authorization).end();
@@ -427,8 +430,10 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 		}
 		if (password.status !== "ok") return error(res, 401, "provider_link_password_required");
 		const result = await disableOidc(deps.people, {
-			revision: field(req.body, "revision"), passwordBackedInstallOwner: deps.passwordBackedInstallOwner(),
+			revision: field(req.body, "revision"), subjectId: session.sub, sessionHash: session.idHash,
+			passwordBackedInstallOwner: deps.passwordBackedInstallOwner(),
 		});
+		if (result === "admin_required") return error(res, 403, "provider_admin_required");
 		if (result !== "disabled") return error(res, 409, result);
 		res.status(204).end();
 	});
@@ -504,7 +509,7 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 			return replyLinkFailure(req, res, 429, "provider_password_rate_limited");
 		}
 		if (password.status !== "ok") return replyLinkFailure(req, res, 401, "provider_link_password_required");
-		await begin(req, res, { kind: "link", session }, active);
+		await begin(req, res, { kind: "link", session, proofExpires: Date.now() + ATTEMPT_SECONDS * 1000 }, active);
 	});
 
 	for (const kind of ["login", "invite"] as const) {

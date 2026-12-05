@@ -14,8 +14,10 @@ const answer = z.union([
   z.object({
     provider: z.object({ label: z.string().min(1) }),
     csrfToken: z.string().min(1),
-    linked: z.boolean().optional(),
-    hasPassword: z.boolean().optional(),
+    // Both are required: the server leaves them out when nobody is signed in, and a missing answer must not
+    // be read as "not linked" with a password form.
+    linked: z.boolean(),
+    hasPassword: z.boolean(),
   }),
 ])
 
@@ -89,8 +91,8 @@ export function ProviderLinkSetting({
             : {
                 label: body.data.provider.label,
                 csrfToken: body.data.csrfToken,
-                linked: body.data.linked === true,
-                hasPassword: body.data.hasPassword === true,
+                linked: body.data.linked,
+                hasPassword: body.data.hasPassword,
               },
         )
       })
