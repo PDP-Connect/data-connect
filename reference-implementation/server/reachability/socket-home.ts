@@ -17,7 +17,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { cp, lstat, mkdir, readdir, readFile, realpath, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
-import { basename, dirname, isAbsolute, join, sep } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 
 /** `/attached/att_<16 hex>/control.sock`: the longest thing Gozar adds under its home. */
 export const SOCKET_TAIL_BYTES = Buffer.byteLength("/attached/att_0123456789abcdef/control.sock");
@@ -64,6 +64,17 @@ export type HomeWhere = {
   files?: Partial<MoveFiles>;
   /** How long to wait for another process that is moving the same folder. */
   lockWaitMs?: number;
+  /** A reset's folder identity: two spellings of one folder give one answer. Default: device and inode. A test seam. */
+  identify?: Identify;
+  /** A reset adds here each folder it left in place because it could not be checked against the hand-set home. */
+  skipped?: string[];
+};
+
+/** What a folder is, apart from how it is spelled: on a case-insensitive volume `Data` and `data` are one folder. */
+export type Identify = (path: string) => Promise<string>;
+const fileIdentity: Identify = async (path) => {
+  const info = await stat(path, { bigint: true });
+  return `${info.dev}:${info.ino}`;
 };
 
 /** The home to start with. `conflict` is set when two sets of files exist and the earlier one was kept. */
@@ -323,24 +334,105 @@ async function homesToRemove(dataDir: string, where: HomeWhere): Promise<string[
   return [...new Set([dot, state])].sort();
 }
 
-/**
- * A home an owner chose with `PDPP_REACHABILITY_HOME` may be a folder the app did not create, and the
- * app's own entry names are generic (`setup`, `identities`), so a reset never removes anything inside it.
- * This is its real path when it exists, so overlaps are compared on real paths; null otherwise.
- */
-async function chosenHome(where: HomeWhere): Promise<string | null> {
+// --- The hand-set home --------------------------------------------------------------------------
+//
+// A home an owner chose with `PDPP_REACHABILITY_HOME` may be a folder the app did not create, and the
+// app's own entry names are generic (`setup`, `identities`), so a reset never removes anything inside
+// it, nor the link to it. Whether a folder to wipe is that home, inside it, or holds it, is decided by
+// file identity (`Identify`), never by comparing spellings: on a case-insensitive volume (the macOS
+// default) one folder has many spellings. Any check that fails leaves the folder in place (fail closed).
+
+class Unchecked extends Error {}
+
+type HomeKeep = {
+  /** The folder the configured path leads to. */
+  homeId: string | null;
+  /** The configured path itself when it is a link: the link is kept as well as what it leads to. */
+  linkId: string | null;
+  /** Every folder above the home, by the configured path and by its real path. */
+  above: Set<string>;
+  /** Changes when the home is replaced: compared again before each remove. */
+  signature: string;
+};
+
+const parentsOf = (path: string): string[] => {
+  const found: string[] = [];
+  for (let up = dirname(path); up !== path && !found.includes(up); path = up, up = dirname(path)) found.push(up);
+  return found;
+};
+
+const linkIdentity = async (path: string): Promise<string | null> => {
+  const info = await lstat(path, { bigint: true }).catch(() => null);
+  return info?.isSymbolicLink() ? `${info.dev}:${info.ino}` : null;
+};
+
+/** Identity of every folder above `path`, by its spelling and by where it really is. A failed check throws `Unchecked`. */
+async function aboveIds(path: string, identify: Identify): Promise<Set<string>> {
+  const real = await realpath(dirname(path)).then((parent) => join(parent, basename(path)), () => path);
+  const ids = new Set<string>();
+  for (const folder of new Set([...parentsOf(path), ...parentsOf(real)])) {
+    try { ids.add(await identify(folder)); } catch { throw new Unchecked(`could not check ${folder}`); }
+  }
+  return ids;
+}
+
+const chosenPath = (where: HomeWhere) => (where.env ?? process.env)[REACHABILITY_HOME_ENV]?.trim() || null;
+
+async function keepOf(where: HomeWhere): Promise<HomeKeep | null> {
   const chosen = (where.env ?? process.env)[REACHABILITY_HOME_ENV]?.trim();
   if (!chosen || !isAbsolute(chosen)) return null;
-  return realpath(chosen).catch(() => null);
+  const identify = where.identify ?? fileIdentity;
+  const homeId = await identify(chosen).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
+    throw new Unchecked(`could not check ${chosen}`);
+  });
+  const linkId = await linkIdentity(chosen);
+  if (homeId === null && linkId === null) return null;
+  const real = await realpath(chosen).catch(() => null);
+  const above = await aboveIds(chosen, identify);
+  if (real !== null) for (const id of await aboveIds(real, identify)) above.add(id);
+  return { homeId, linkId, above, signature: JSON.stringify([homeId, linkId, real]) };
 }
 
-/** A path with its parents resolved, even when the path itself (or some of its parents) does not exist yet. A link at the end is kept, not followed. */
-async function canonical(path: string): Promise<string> {
-  const parent = dirname(path);
-  return parent === path ? path : join(await canonical(parent).then((p) => realpath(p).catch(() => p)), basename(path));
+type Fate = "keep" | "descend" | "remove";
+
+/** What a reset does with a folder or file `path`: leave it (it is the home, the link to it, or inside it), go through what is in it (it holds the home), or remove it. */
+async function fateOf(path: string, keep: HomeKeep | null, identify: Identify): Promise<Fate> {
+  if (keep === null) return "remove";
+  const ids = await aboveIds(path, identify);
+  if (keep.homeId !== null && ids.has(keep.homeId)) return "keep";
+  const info = await lstat(path, { bigint: true });
+  if (info.isSymbolicLink()) return keep.linkId === `${info.dev}:${info.ino}` ? "keep" : "remove"; // a link is removed as a link, never followed
+  let id: string;
+  try { id = await identify(path); } catch { throw new Unchecked(`could not check ${path}`); }
+  if (id === keep.homeId) return "keep";
+  return info.isDirectory() && keep.above.has(id) ? "descend" : "remove";
 }
 
-const inside = (path: string, folder: string) => path === folder || path.startsWith(folder.endsWith(sep) ? folder : `${folder}${sep}`);
+/**
+ * Remove `path` except the hand-set home, anything inside it and the link to it. A folder that holds the
+ * home is gone through, and what leads to the home stays. Right before each remove the home is looked up
+ * again: if the answer changed, nothing more is removed. What could not be checked is recorded in `skipped`.
+ */
+async function removeAround(path: string, keep: HomeKeep | null, where: HomeWhere, remove: (path: string) => Promise<void>, skip: (path: string, why: string) => void): Promise<void> {
+  const identify = where.identify ?? fileIdentity;
+  try {
+    const fate = await fateOf(path, keep, identify).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return "keep" as const; // gone already
+      throw error instanceof Unchecked ? error : new Unchecked(`could not check ${path}`);
+    });
+    if (fate === "keep") return;
+    if (fate === "descend") {
+      for (const name of await readdir(path)) await removeAround(join(path, name), keep, where, remove, skip);
+      return;
+    }
+    if (keep !== null && (await keepOf(where))?.signature !== keep.signature) throw new Unchecked(`the folder you chose changed while ${path} was being checked`);
+    await remove(path);
+  } catch (error) {
+    if (!(error instanceof Unchecked)) throw error;
+    skip(path, error.message);
+  }
+}
 
 /** A home and its half-finished copies (`<home>.incoming-*`): real folders only, never a link or a file. */
 async function homeFolders(home: string): Promise<string[]> {
@@ -356,30 +448,23 @@ async function homeFolders(home: string): Promise<string[]> {
 
 export type ResetPlan = { remove: string[]; notes: string[] };
 
-/** Remove `path` except `keep`, which may be the path, inside it or outside it. Compared on real paths; a link inside is removed as a link, never followed. */
-async function removeAround(path: string, keep: string | null, remove: (path: string) => Promise<void>): Promise<void> {
-  const here = await canonical(path);
-  if (keep === null || !inside(keep, here) && !inside(here, keep)) return remove(path);
-  if (inside(here, keep)) return; // the path is the hand-set home, or inside it
-  // The hand-set home is inside this path: remove everything around it, and keep the folders that lead to it.
-  const info = await lstat(path).catch(() => null);
-  if (!info?.isDirectory()) return remove(path);
-  for (const name of await readdir(path)) await removeAround(join(path, name), keep, remove);
-}
-
 /**
  * What a reset would remove of remote access files, for its preview, and what it leaves and why. Reads
  * only; takes no lock. The hand-set home (if any) is never removed, nor is anything inside it.
  */
 export async function remoteAccessPlan(dataDir: string, where: HomeWhere = {}): Promise<ResetPlan> {
-  const [homes, keep] = await Promise.all([homesToRemove(dataDir, where), chosenHome(where)]);
+  const identify = where.identify ?? fileIdentity;
+  const homes = await homesToRemove(dataDir, where);
+  const notes: string[] = [];
+  const keep = await keepOf(where).catch(() => undefined);
+  if (keep === undefined) return { remove: [], notes: [`The folder set by hand (${REACHABILITY_HOME_ENV}) could not be checked: remote access folders are not removed.`] };
   const remove: string[] = [];
   for (const path of (await Promise.all(homes.map(homeFolders))).flat()) {
-    if (keep === null || !inside(await canonical(path), keep)) remove.push(path);
+    const fate = await fateOf(path, keep, identify).catch(() => null);
+    if (fate === null) notes.push(`${path} could not be checked against the folder set by hand: not removed.`);
+    else if (fate !== "keep") remove.push(path);
   }
-  const notes = keep === null ? [] : [
-    `${keep} was set by hand (PDPP_REACHABILITY_HOME): left alone, nothing inside it is removed, even where it sits inside a folder this reset removes. To clear it, delete it yourself.`,
-  ];
+  if (keep !== null) notes.push(`${(where.env ?? process.env)[REACHABILITY_HOME_ENV]?.trim()} was set by hand (${REACHABILITY_HOME_ENV}): left alone, nothing inside it is removed, even where it sits inside a folder this reset removes. To clear it, delete it yourself.`);
   return { remove, notes };
 }
 
@@ -399,16 +484,23 @@ export async function wipeUnderMoveLocks(dataDir: string, paths: string[], where
   let attempting: string | null = null;
   try {
     return await holding(await homesToLock(dataDir, where), async () => {
-      const keep = await chosenHome(where);
       const remove = async (path: string) => {
         attempting = path;
         await rm(path, { recursive: true, force: true });
         attempting = null;
         removed.push(path);
       };
+      const skip = (path: string, why: string) => { where.skipped?.push(`${path}: ${why}`); };
+      // If the hand-set home cannot be checked, nothing can be known to be safe: remove nothing.
+      const keep = await keepOf(where).catch((error: unknown) => {
+        if (!(error instanceof Unchecked)) throw error;
+        skip(chosenPath(where) ?? "the folder set by hand", error.message);
+        return undefined;
+      });
+      if (keep === undefined) return removed;
       const roots = [...(await homesToRemove(dataDir, where).then((homes) => Promise.all(homes.map(homeFolders)))).flat(), ...paths];
       for (const path of roots) {
-        if (await lstat(path).then(() => true, () => false)) await removeAround(path, keep, remove);
+        if (await lstat(path).then(() => true, () => false)) await removeAround(path, keep, where, remove, skip);
       }
       return removed;
     }, waitMs);

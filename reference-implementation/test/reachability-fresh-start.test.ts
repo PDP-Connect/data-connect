@@ -5,13 +5,13 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmod, mkdir, mkdtemp, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { remoteHome, withMoveLock } from "../server/reachability/socket-home.ts";
+import { remoteHome, remoteAccessPlan, withMoveLock, wipeUnderMoveLocks } from "../server/reachability/socket-home.ts";
 
 const holder = fileURLToPath(new URL("./fixtures/reachability-lock-holder.ts", import.meta.url));
 
@@ -247,4 +247,104 @@ test("a remove that fails part-way reports that it may have removed part of the 
   });
   assert.equal(await exists(join(logs, "a.log")), false, "part of the tree really was removed");
   assert.equal(await exists(join(logs, "locked", "inner.log")), true);
+});
+
+// The guard compares folders by identity (device and inode), never by their spelling: on a case-insensitive
+// volume `Data` and `data` are one folder. These tests do not depend on the volume: `identify` is the one
+// seam, and here it says two spellings are one folder, the way such a volume does.
+const caseBlind = async (path: string) => path.toLowerCase();
+
+async function scratch(t: test.TestContext) {
+  const base = await mkdtemp(join(await realpath("/tmp"), "id-"));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const where = (home: string, extra: Record<string, unknown> = {}) => ({
+    env: { PDPP_REACHABILITY_HOME: home, XDG_STATE_HOME: join(base, "s") } as NodeJS.ProcessEnv,
+    userHome: join(base, "u"),
+    ...extra,
+  });
+  return { base, where };
+}
+
+test("a hand-set home is found by identity, so a different spelling of its folder does not defeat the guard", async (t) => {
+  const { base, where } = await scratch(t);
+  const real = join(base, "data", "reachability");
+  await mkdir(join(real, "identities"), { recursive: true });
+  await writeFile(join(real, "identities", "key.json"), "{}");
+  await writeFile(join(base, "data", "other.txt"), "x");
+  const spelled = join(base, "Data", "Reachability");
+  const skipped: string[] = [];
+  await wipeUnderMoveLocks(join(base, "data", "unified"), [join(base, "data")], where(spelled, { identify: caseBlind, skipped }));
+  assert.equal(await exists(join(real, "identities", "key.json")), true, "the home survives");
+  assert.equal(await exists(join(base, "data", "other.txt")), false, "the rest of the root is removed");
+  assert.deepEqual(skipped, []);
+  const plan = await remoteAccessPlan(join(base, "data", "unified"), where(spelled, { identify: caseBlind }));
+  assert.equal(plan.notes.some((note) => note.includes("left alone")), true);
+});
+
+test("a root that cannot be checked against the hand-set home is left in place and reported", async (t) => {
+  const { base, where } = await scratch(t);
+  const home = join(base, "chosen");
+  await mkdir(home, { recursive: true });
+  await mkdir(join(base, "data"), { recursive: true });
+  await writeFile(join(base, "data", "a.txt"), "x");
+  await mkdir(join(base, "fine"), { recursive: true });
+  await writeFile(join(base, "fine", "b.txt"), "x");
+  const identify = async (path: string) => {
+    if (path.endsWith("data")) throw Object.assign(new Error("EIO"), { code: "EIO" });
+    return path.toLowerCase();
+  };
+  const skipped: string[] = [];
+  const removed = await wipeUnderMoveLocks(join(base, "data", "unified"), [join(base, "data"), join(base, "fine")], where(home, { identify, skipped }));
+  assert.equal(await exists(join(base, "data", "a.txt")), true, "an unchecked root is not removed");
+  assert.equal(await exists(join(base, "fine")), false, "a checked root still is");
+  assert.deepEqual(removed, [join(base, "fine")]);
+  assert.equal(skipped.length, 1);
+  assert.match(skipped[0] ?? "", /data/);
+});
+
+test("a hand-set home whose folder changes between the check and the remove is not wiped around", async (t) => {
+  const { base, where } = await scratch(t);
+  const home = join(base, "chosen");
+  await mkdir(home, { recursive: true });
+  await mkdir(join(base, "data"), { recursive: true });
+  await writeFile(join(base, "data", "a.txt"), "x");
+  let calls = 0;
+  const identify = async (path: string) => (path === home ? `home-${calls++ === 0 ? "a" : "b"}` : path.toLowerCase());
+  const skipped: string[] = [];
+  const removed = await wipeUnderMoveLocks(join(base, "data", "unified"), [join(base, "data")], where(home, { identify, skipped }));
+  assert.deepEqual(removed, []);
+  assert.equal(await exists(join(base, "data", "a.txt")), true);
+  assert.equal(skipped.length, 1);
+});
+
+for (const place of ["outside", "inside"] as const) {
+  test(`a hand-set home that is a link keeps both the link and its target (target ${place} the wiped folder)`, { skip: process.platform === "win32" }, async (t) => {
+    const { base, where } = await scratch(t);
+    const root = join(base, "root");
+    const target = place === "inside" ? join(root, "real") : join(base, "target");
+    await mkdir(join(target, "identities"), { recursive: true });
+    await writeFile(join(target, "identities", "key.json"), "{}");
+    await mkdir(root, { recursive: true });
+    await writeFile(join(root, "other.txt"), "x");
+    const alias = join(root, "alias");
+    await symlink(target, alias);
+    await wipeUnderMoveLocks(join(root, "unified"), [root], where(alias));
+    assert.equal((await lstat(alias).catch(() => null))?.isSymbolicLink(), true, "the link is still there");
+    assert.equal(await exists(join(target, "identities", "key.json")), true, "and so is its target");
+    assert.equal(await exists(join(root, "other.txt")), false, "everything else in the root is removed");
+  });
+}
+
+test("on a case-insensitive volume, a different-case spelling of the hand-set home's folder does not defeat the guard", async (t) => {
+  const probe = await mkdtemp(join(await realpath("/tmp"), "cs-"));
+  t.after(() => rm(probe, { recursive: true, force: true }));
+  await mkdir(join(probe, "Cc"));
+  if (!(await exists(join(probe, "cC")))) return t.skip("this volume is case-sensitive");
+  const r = await resetScratch(t);
+  const real = join(r.dataDir, "reachability");
+  await put(real, { "identities/ed25519/key.json": "{}", "notes.txt": "mine" });
+  const spelled = join(r.appSupport, "UNIFIED", "REACHABILITY");
+  await run("bash", [script, "--yes"], { env: r.env({ PDPP_REACHABILITY_HOME: spelled }) });
+  assert.equal(await exists(join(real, "notes.txt")), true);
+  assert.equal(await exists(join(r.dataDir, "pdpp.sqlite")), false);
 });
