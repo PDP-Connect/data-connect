@@ -94,20 +94,23 @@ export default async function GrantPackageDetailPage({
     notFound();
   }
 
-  const [summaries, namesRead] = await Promise.all([
-    listGrants({ client_id: pkg.client_id, limit: 50 }),
+  // Read this package's own grants by id. A client's grant list is paged, so
+  // looking for them in its first page misses them once the client holds many.
+  const childIds = new Set(pkg.children.map((child) => child.grant_id));
+  const [childGrantReads, namesRead] = await Promise.all([
+    Promise.all([...childIds].map((grantId) => listGrants({ grant_id: grantId, limit: 1 }))),
     readServerData(optionalServerData(loadSourceNames())),
   ]);
+  const childGrants = childGrantReads.flatMap((read) => read.data);
   const sourceNames = namesRead.available ? namesRead.data ?? undefined : undefined;
   const appName = approvalAppName(
-    summaries?.data.find((grant) => grant.client?.client_name?.trim())?.client?.client_name,
+    childGrants.find((grant) => grant.client?.client_name?.trim())?.client?.client_name,
     UNKNOWN_APP_NAME
   );
   const appSourceName = appSourceNamer(connectorManifests);
   const activeChildren = activePackageAccesses(pkg.children);
   const sources = [...new Set(activeChildren.flatMap((child) => appSourceName(child.source, sourceNames) ?? []))];
-  const childIds = new Set(pkg.children.map((child) => child.grant_id));
-  const lastRead = newestKnownRead(summaries?.data ?? [], childIds);
+  const lastRead = newestKnownRead(childGrants, childIds);
 
   // Reference-experimental cumulative per-client view across the lineage this
   // package belongs to (linked by parent_package_id). Best-effort: a failure

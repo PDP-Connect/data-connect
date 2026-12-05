@@ -5,7 +5,7 @@ import { PendingButton } from "../../../components/pending-button.tsx";
 import { IcTimestamp } from "@pdpp/brand-react";
 import { approvalHeadline, approvalLabels, humanizeFieldLabel } from "@pdpp/display";
 import Link from "next/link";
-import { appSourceName, pendingApprovalAppName, type AppSourceNamer } from "../../app-access.ts";
+import { appSourceName, pendingApprovalAppName, UNKNOWN_APP_NAME, type AppSourceNamer } from "../../app-access.ts";
 import { ConnectorDetailsNotice } from "../../connector-details-notice.tsx";
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
 import { buttonClass } from "../../../components/button.tsx";
@@ -25,6 +25,7 @@ import type {
   SingleConsentApprovalArtifact,
   SourceDeclarationArtifact,
 } from "../../../lib/ref-client.ts";
+import { safeHref } from "../../safe-href.ts";
 
 
 function jsonLabel(value: ApprovalReviewJson | null | undefined): string {
@@ -44,18 +45,6 @@ function claimsLabel(claims: { commitments: string[] } | null): string {
 
 export function hostedApprovalHref(approvalId: string): string {
   return `/consent?approval_id=${encodeURIComponent(approvalId)}`;
-}
-
-function safeHref(value: string | null | undefined): string | null {
-  if (!value) {
-    return null;
-  }
-  try {
-    const url = new URL(value);
-    return url.protocol === "http:" || url.protocol === "https:" ? url.href : null;
-  } catch {
-    return null;
-  }
 }
 
 function sourceDeclarationEvidenceLabel(sourceDeclaration: SourceDeclarationArtifact): string {
@@ -278,6 +267,7 @@ export function ApprovalReview({
   connectorDetailsUnavailable = false,
   connectorIcons = {},
   nameSource = appSourceName,
+  userCode = null,
 }: {
   approveAction: (formData: FormData) => void | Promise<void>;
   /** Owner-device requests only: whether the owner has already pressed Allow once. */
@@ -293,6 +283,8 @@ export function ApprovalReview({
   connectorDetailsUnavailable?: boolean;
   connectorIcons?: ConnectorIconMap;
   nameSource?: AppSourceNamer;
+  /** Owner-device requests only: the code the device shows, which tells two requests apart. */
+  userCode?: string | null;
 }) {
   const reviewHref = `/apps/approvals/${encodeURIComponent(detail.approval_id)}`;
   const technicalHref = `${reviewHref}?technical=1`;
@@ -326,10 +318,8 @@ export function ApprovalReview({
       );
     }
   }
-  const appName = pendingApprovalAppName(
-    detail.kind === "consent" ? client?.display_name ?? detail.approval_review.client.client_display?.name : null,
-    "This app"
-  );
+  const givenName = detail.kind === "consent" ? client?.display_name ?? detail.approval_review.client.client_display?.name : client?.display_name;
+  const appName = pendingApprovalAppName(givenName, "This app");
   const artifact = detail.kind === "consent" ? detail.approval_review : undefined;
   const sources = artifact?.version === BATCH_ARTIFACT_VERSION ? artifact.sources.map(({ source }) => source) : [];
   const sourceNames = sources.map((source) => nameSource(source) || "this data source");
@@ -385,6 +375,13 @@ export function ApprovalReview({
       {detail.kind === "owner_device" ? (
         <RowGroup label="Owner device control">
           <p>This request authorizes control of the owner's device. There is no data access to review.</p>
+          {pendingApprovalAppName(givenName, "") ? (
+            <p>App: {appName}</p>
+          ) : (
+            <p>App: {UNKNOWN_APP_NAME} (id {detail.client_id})</p>
+          )}
+          {userCode ? <p>Code shown on the device: <strong>{userCode}</strong></p> : null}
+          <p>Asked <IcTimestamp value={detail.created_at} />.</p>
           <p>Request expires at <IcTimestamp value={detail.expires_at} />.</p>
         </RowGroup>
       ) : null}

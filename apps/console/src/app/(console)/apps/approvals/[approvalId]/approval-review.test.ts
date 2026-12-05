@@ -87,8 +87,8 @@ function consent(overrides: Partial<ConsentApprovalReview> = {}): ConsentApprova
   };
 }
 
-function render(detail: ApprovalReview, confirm = false, client?: PendingApprovalClient | null, clientUnreadable = false, technical = false): string {
-  return renderToStaticMarkup(React.createElement(ApprovalReviewView, { approveAction: noAction, client, clientUnreadable, confirm, denyAction: noAction, detail, technical }));
+function render(detail: ApprovalReview, confirm = false, client?: PendingApprovalClient | null, clientUnreadable = false, technical = false, userCode?: string | null): string {
+  return renderToStaticMarkup(React.createElement(ApprovalReviewView, { approveAction: noAction, client, clientUnreadable, confirm, denyAction: noAction, detail, technical, userCode }));
 }
 
 function visibleMarkup(html: string): string {
@@ -191,6 +191,41 @@ test("owner-device review explains the device request without exposing system te
   assert.match(html, OWNER_DEVICE_CONTROL_RE);
   assert.match(html, OWNER_DEVICE_WARNING_RE);
   assert.doesNotMatch(html, NO_OWNER_DEVICE_SCOPE_RE);
+});
+
+// Risk: a device-control request always said "This app", so the owner allowed control of their device without
+// knowing which app or device asked. Oracle: what two different pending requests render, before and after Allow.
+test("two owner-device requests render distinguishably, naming the app and the device", () => {
+  const request = (id: string, clientId: string): ApprovalReview => ({
+    approval_id: id,
+    client_id: clientId,
+    created_at: "2026-08-11T12:00:00.000Z",
+    expires_at: "2026-08-11T12:10:00.000Z",
+    kind: "owner_device",
+    object: "approval_review",
+  });
+  const named = (name: string | null): PendingApprovalClient => ({ display_name: name, registered_at: null, return_host: null, verified_domain: null });
+  const text = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
+
+  const one = render(request("apr_1", "client_one"), false, named("Desk Helper"), false, false, "WDJB-MJHT");
+  const two = render(request("apr_2", "client_two"), false, named("Phone Sync"), false, false, "QXRK-LPNV");
+  assert.match(text(one), /Desk Helper/);
+  assert.match(text(one), /WDJB-MJHT/);
+  assert.match(text(two), /Phone Sync/);
+  assert.match(text(two), /QXRK-LPNV/);
+  assert.doesNotMatch(text(one), /Phone Sync|QXRK-LPNV/);
+  assert.doesNotMatch(text(two), /Desk Helper|WDJB-MJHT/);
+  // The confirmation step still names them.
+  assert.match(text(render(request("apr_1", "client_one"), true, named("Desk Helper"), false, false, "WDJB-MJHT")), /Desk Helper will be able to control this device/);
+
+  // Two apps that gave the same name are told apart by the device code.
+  const same = (code: string) => text(render(request("apr_x", "client_x"), false, named("Desk Helper"), false, false, code));
+  assert.notEqual(same("AAAA-BBBB"), same("CCCC-DDDD"));
+
+  // An app that gave no name is not given one: the page says so and shows its id instead.
+  const unnamed = text(render(request("apr_3", "client_three"), false, named(null), false, false, "ZZZZ-YYYY"));
+  assert.match(unnamed, /gave no name/);
+  assert.match(unnamed, /client_three/);
 });
 
 test("visible approval copy avoids system words in review and confirmation states", () => {

@@ -87,6 +87,7 @@ export default async function ApprovalReviewPage({
         detail={detail}
         error={query.approval_error}
         technical={query.technical === "1"}
+        userCode={listed?.user_code ?? null}
         nameSource={appSourceNamer(connectorManifests)}
       />
     </RecordroomShellWithPalette>
