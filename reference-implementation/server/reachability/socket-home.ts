@@ -14,7 +14,7 @@
 //
 // This file imports only Node built-ins, so a test can run it alone on any runner.
 import { createHash, randomBytes } from "node:crypto";
-import { cp, lstat, mkdir, readdir, readFile, realpath, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { basename, dirname, isAbsolute, join } from "node:path";
@@ -90,7 +90,17 @@ const fileIdentity: Identify = async (path) => {
 /** The home to start with. `conflict` is set when two sets of files exist and the earlier one was kept. */
 export type SettledHome = { home: string; conflict?: { kept: string; other: string } };
 
-const resolved = (path: string) => realpath(path).catch(() => path);
+/**
+ * The real path of `path`, even when it or some folders in it are gone: the nearest folder that exists is
+ * resolved and the rest is joined back, so a link above a missing folder cannot give it a second spelling.
+ */
+const resolved = async (path: string): Promise<string> => {
+  try { return await realpath(path); } catch (error) {
+    const parent = dirname(path);
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT" || parent === path || !isAbsolute(path)) return path;
+    return join(await resolved(parent), basename(path));
+  }
+};
 /**
  * Entries that are not files or folders to keep: the Unix sockets Gozar binds under its home
  * (`resolver-<id>.sock`, `attached/<id>/control.sock`), and any other special file. A socket left behind
@@ -124,8 +134,11 @@ const present = (path: string) => stat(path).then(() => true, (error: NodeJS.Err
 export async function remoteHome(dataDir: string, where: HomeWhere = {}): Promise<string> {
   const platform = where.platform ?? process.platform;
   const { state, dot } = await homeCandidates(dataDir, where);
-  if (platform === "linux" && Buffer.byteLength(state) + SPARE_BYTES <= socketHomeLimit(platform)) return state;
-  return dot;
+  // The state folder is the first choice on Linux. Take the first place that fits with room to spare,
+  // else the first that fits at all; when none fits, the account's own is the one reported as too long.
+  const places = platform === "linux" ? [state, dot] : [dot];
+  const limit = socketHomeLimit(platform);
+  return places.find((place) => Buffer.byteLength(place) + SPARE_BYTES <= limit) ?? places.find((place) => Buffer.byteLength(place) <= limit) ?? dot;
 }
 
 /**
@@ -145,6 +158,23 @@ async function homeCandidates(dataDir: string, where: HomeWhere): Promise<{ stat
 }
 
 const MARKER = ".moved-from.json";
+
+/**
+ * Where this install's remote access home is. Which of the two places `remoteHome` picks depends on
+ * settings that can change between starts (the state folder variable, the account's name), so an
+ * identity already saved at either place is used, never a second one started at the other. Found at
+ * both, it is a conflict: the default place is kept, and nothing is removed.
+ */
+async function whereIdentityIs(dataDir: string, where: HomeWhere): Promise<{ target: string } | SettledHome> {
+  const { state, dot } = await homeCandidates(dataDir, where);
+  const places = (where.platform ?? process.platform) === "linux" ? [state, dot] : [dot];
+  const preferred = await remoteHome(dataDir, where);
+  const holding: string[] = [];
+  for (const place of places) if (await occupied(place)) holding.push(place);
+  if (holding.length === 0) return { target: preferred };
+  if (holding.length === 1) return { target: holding[0] as string };
+  return { home: preferred, conflict: { kept: preferred, other: holding.find((place) => place !== preferred) as string } };
+}
 
 // --- Moving an install's identity --------------------------------------------------------------
 //
@@ -342,8 +372,10 @@ async function moveLocked(legacy: string, target: string, files: MoveFiles): Pro
       await rm(stage, { recursive: true, force: true });
       return reconcile(legacy, target, files);
     }
+    await syncTree(stage);
     await clearEmpty();
     await files.rename(stage, target);
+    await syncPath(dirname(target), true); // the new name itself, before the original goes
   } catch (error) {
     await rm(stage, { recursive: true, force: true }).catch(() => undefined);
     throw error;
@@ -354,6 +386,29 @@ async function moveLocked(legacy: string, target: string, files: MoveFiles): Pro
   await files.rm(legacy, { recursive: true, force: true });
   await files.rm(join(target, MARKER), { force: true });
   return { home: target };
+}
+
+/**
+ * Write a copied folder to disk before it is published and the original removed: every file and folder
+ * in it. A folder that the system will not open to sync (Windows) is skipped; a file that fails to sync
+ * stops the move, with the original still whole.
+ */
+async function syncTree(path: string): Promise<void> {
+  const info = await lstat(path);
+  if (info.isSymbolicLink() || (!info.isDirectory() && !info.isFile())) return;
+  if (info.isDirectory()) for (const entry of await readdir(path)) await syncTree(join(path, entry));
+  await syncPath(path, info.isDirectory());
+}
+
+async function syncPath(path: string, folder: boolean): Promise<void> {
+  let handle;
+  try { handle = await open(path, "r"); } catch (error) {
+    if (folder) return; // some systems cannot open a folder
+    throw error;
+  }
+  try { await handle.sync(); } catch (error) {
+    if (!folder) throw error;
+  } finally { await handle.close(); }
 }
 
 /** The lock file beside a home. It is never removed: see rule 1 above. */
@@ -508,6 +563,12 @@ async function removeAround(path: string, keep: HomeKeep | null, where: HomeWher
   }
 }
 
+/** The reset leaves a whole root it was asked to remove: it is the hand-set home or lies inside it. A root that cannot be checked is not "kept" here; the wipe leaves it and says so. */
+async function keptAsHome(root: string, keep: HomeKeep | null, identify: Identify): Promise<boolean> {
+  if (keep === null || !(await lstat(root).then(() => true, () => false))) return false;
+  return (await fateOf(root, keep, identify).catch(() => null)) === "keep";
+}
+
 /** A home and its half-finished copies (`<home>.incoming-*`): real folders only, never a link or a file. */
 async function homeFolders(home: string): Promise<string[]> {
   const parent = dirname(home);
@@ -521,20 +582,20 @@ async function homeFolders(home: string): Promise<string[]> {
 }
 
 /** `blocked`: the folder set by hand cannot be used, so a reset must stop before it does anything. */
-export type ResetPlan = { remove: string[]; notes: string[]; blocked?: true };
+export type ResetPlan = { remove: string[]; notes: string[]; blocked?: true; kept: string[] };
 
 /**
  * What a reset would remove of remote access files, for its preview, and what it leaves and why. Reads
  * only; takes no lock. The hand-set home (if any) is never removed, nor is anything inside it.
  */
-export async function remoteAccessPlan(dataDir: string, where: HomeWhere = {}): Promise<ResetPlan> {
+export async function remoteAccessPlan(dataDir: string, where: HomeWhere = {}, roots: string[] = []): Promise<ResetPlan> {
   const identify = where.identify ?? fileIdentity;
   const homes = await homesToRemove(dataDir, where);
   const notes: string[] = [];
   let keep: HomeKeep | null;
   try { keep = await keepOf(where); } catch (error) {
     if (!(error instanceof Unchecked)) throw error;
-    return { remove: [], notes: [error.message], blocked: true };
+    return { remove: [], notes: [error.message], blocked: true, kept: [] };
   }
   const remove: string[] = [];
   for (const path of (await Promise.all(homes.map(homeFolders))).flat()) {
@@ -543,7 +604,9 @@ export async function remoteAccessPlan(dataDir: string, where: HomeWhere = {}): 
     else if (fate !== "keep") remove.push(path);
   }
   if (keep !== null) notes.push(`${(where.env ?? process.env)[REACHABILITY_HOME_ENV]?.trim()} was set by hand (${REACHABILITY_HOME_ENV}): left alone, nothing inside it is removed, even where it sits inside a folder this reset removes. To clear it, delete it yourself.`);
-  return { remove, notes };
+  const kept: string[] = [];
+  for (const root of roots) if (await keptAsHome(root, keep, identify)) kept.push(root);
+  return { remove, notes, kept };
 }
 
 async function holding<T>(homes: string[], work: () => Promise<T>, waitMs: number): Promise<T> {
@@ -577,8 +640,13 @@ export async function wipeUnderMoveLocks(dataDir: string, paths: string[], where
       });
       if (keep === undefined) return removed;
       const roots = [...(await homesToRemove(dataDir, where).then((homes) => Promise.all(homes.map(homeFolders)))).flat(), ...paths];
+      const identify = where.identify ?? fileIdentity;
       for (const path of roots) {
-        if (await lstat(path).then(() => true, () => false)) await removeAround(path, keep, where, remove, skip);
+        if (await lstat(path).then(() => true, () => false)) {
+          // A root the hand-set home covers is not removed, and the reset must not finish as if it had been.
+          if (paths.includes(path) && await keptAsHome(path, keep, identify)) skip(path, `lies inside the folder set by hand (${REACHABILITY_HOME_ENV}), which a reset never removes`);
+          else await removeAround(path, keep, where, remove, skip);
+        }
       }
       return removed;
     }, waitMs);
@@ -610,11 +678,12 @@ export async function settleDesktopGozarHome(dataDir: string, where: HomeWhere =
   const legacy = join(dataDir, "reachability");
   const files = { ...realFiles, ...where.files };
   const waitMs = where.lockWaitMs ?? 30_000;
-  const target = await remoteHome(dataDir, where);
-  if (await occupied(legacy)) {
-    if (socketHomeFit(legacy, platform).fits) return { home: legacy };
-    return moveState(legacy, target, files, waitMs);
-  }
+  const hasLegacy = await occupied(legacy);
+  if (hasLegacy && socketHomeFit(legacy, platform).fits) return { home: legacy };
+  const found = await whereIdentityIs(dataDir, where);
+  if ("home" in found) return found;
+  const target = found.target;
+  if (hasLegacy) return moveState(legacy, target, files, waitMs);
   // No earlier folder. A leftover marker means a move stopped after removing it; clear it under the lock.
   if (await present(join(target, MARKER))) return moveState(legacy, target, files, waitMs);
   return { home: target };

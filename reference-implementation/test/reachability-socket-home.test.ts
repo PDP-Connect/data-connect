@@ -656,3 +656,66 @@ test("a destination swapped during the final marker read keeps the earlier folde
   assert.deepEqual(settled, { home: where.legacy, conflict: { kept: where.legacy, other: target } });
   assert.deepEqual(await tree(where.legacy), identity, "the earlier folder is whole");
 });
+
+// --- Which home an install keeps, whatever the settings are today ---------------------------------
+
+async function bare(t: test.TestContext) {
+  const root = await mkdtemp(join(await realpath(tmpdir()), "bare-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const dataDir = join(root, "data", "unified"); // no earlier folder under it
+  await mkdir(dataDir, { recursive: true });
+  const userHome = join(root, "account");
+  await mkdir(userHome);
+  return { dataDir, root, where: { env: { XDG_STATE_HOME: join(root, "s") }, platform: "linux", userHome } as const };
+}
+
+// Where the default points depends on the state folder setting and the account's name, so each test
+// puts the identity at whichever of the two places is NOT the default today.
+async function places(dataDir: string, where: { env: { XDG_STATE_HOME: string }; platform: "linux"; userHome: string }) {
+  const dot = await remoteHome(dataDir, { ...where, platform: "darwin" });
+  const state = join(where.env.XDG_STATE_HOME, "dataconnect", basename(dot));
+  const preferred = await remoteHome(dataDir, where);
+  assert.ok(preferred === dot || preferred === state, "the default is one of the two places");
+  return { dot, state, preferred, other: preferred === dot ? state : dot };
+}
+
+test("an identity saved at the other place is kept when the default is somewhere else today", async (t) => {
+  const { dataDir, where } = await bare(t);
+  const { other, preferred } = await places(dataDir, where);
+  await mkdir(other, { recursive: true });
+  await writeFile(join(other, "embedding-state.json"), '{"instanceId":"install-one"}');
+  assert.deepEqual(await settleWithConflict(dataDir, where), { home: other }, "the home that holds the identity, not an empty one that would start a second");
+  assert.equal(await exists(preferred), false, "no second identity is started");
+});
+
+test("an identity at both places is a conflict, and nothing is removed", async (t) => {
+  const { dataDir, where } = await bare(t);
+  const { other, preferred } = await places(dataDir, where);
+  for (const folder of [other, preferred]) {
+    await mkdir(folder, { recursive: true });
+    await writeFile(join(folder, "embedding-state.json"), `{"at":"${basename(join(folder, ".."))}"}`);
+  }
+  assert.deepEqual(await settleWithConflict(dataDir, where), { home: preferred, conflict: { kept: preferred, other } });
+  assert.equal(await exists(join(other, "embedding-state.json")), true);
+  assert.equal(await exists(join(preferred, "embedding-state.json")), true);
+});
+
+test("a data folder that is gone is named by where it would really be: a link above it does not make a second home", async (t) => {
+  const root = await mkdtemp(join(await realpath(tmpdir()), "ln-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, "real"));
+  await mkdir(join(root, "account"));
+  await symlink(join(root, "real"), join(root, "link"));
+  const where = { env: { XDG_STATE_HOME: join(root, "s") }, platform: "linux", userHome: join(root, "account") } as const;
+  // Neither folder exists: only the spelling of the part that does exist differs.
+  const viaLink = await remoteHome(join(root, "link", "data", "unified"), where);
+  const real = await remoteHome(join(root, "real", "data", "unified"), where);
+  assert.equal(viaLink, real);
+});
+
+test("when the state folder does not fit but the account's does, or the reverse, the one that fits is used", async () => {
+  const account = `/h${"u".repeat(38)}`; // its home is 69 bytes: over the 64 a Linux home may have
+  const stateFolder = `/x${"s".repeat(30)}`; // its home is 60 bytes: fits, with no spare room
+  const home = await remoteHome("/data/unified", { env: { XDG_STATE_HOME: stateFolder }, platform: "linux", userHome: account });
+  assert.equal(home.startsWith(`${stateFolder}/dataconnect/`), true, home);
+});

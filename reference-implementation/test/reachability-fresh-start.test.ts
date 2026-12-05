@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmod, lstat, mkdir, mkdtemp, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -218,7 +218,16 @@ for (const overlap of overlaps) {
     const entries = { "identities/ed25519/key.json": "{}", "embedding-state.json": "{}", "notes.txt": "mine" };
     await put(real, entries);
     if ("link" in overlap) await symlink(real, overlap.place(r));
-    await run("bash", [script, "--yes"], { env: r.env({ PDPP_REACHABILITY_HOME: overlap.place(r) }) });
+    const env = r.env({ PDPP_REACHABILITY_HOME: overlap.place(r) });
+    if (overlap.spared === "equal" || overlap.spared === "holds") {
+      // A root the hand-set home covers is not removed, and the reset says so instead of finishing as if it was.
+      const root = overlap.spared === "equal" ? join(r.home, "Library", "Caches", "dev.dataconnect") : join(r.home, "Library", "Logs", "dev.dataconnect");
+      await assert.rejects(run("bash", [script, "--yes"], { env }), (error: { stdout?: string }) => {
+        assert.equal(error.stdout?.includes(root), true, "names the root that was kept");
+        assert.doesNotMatch(error.stdout ?? "", /Done!/);
+        return true;
+      });
+    } else await run("bash", [script, "--yes"], { env });
     for (const name of Object.keys(entries)) assert.equal(await exists(join(real, name)), true, `${name} survives the wipe around it`);
     if (overlap.spared === "inside") {
       assert.equal(await exists(join(r.dataDir, "pdpp.sqlite")), false, "everything else in the data folder is removed");
@@ -430,4 +439,41 @@ test("whether the hand-set home is a folder comes from the same lookup as its id
   const plan = await remoteAccessPlan(join(base, "data", "unified"), where(home, { identify }));
   assert.equal(plan.blocked, true, "a lookup that says it is no folder blocks the reset");
   assert.equal(looked.filter((path) => path === home).length, 1, "the home is looked up once");
+});
+
+test("a hand-set home that holds a whole root: the preview says the root is kept, the reset names it, exits non-zero and never says Done", { skip: process.platform === "win32" }, async (t) => {
+  const r = await resetScratch(t);
+  const chosen = join(r.home, "Library", "Application Support"); // a parent of the data folder
+  await put(chosen, { "notes.txt": "mine" });
+  await assert.rejects(run("bash", [script, "--yes"], { env: r.env({ PDPP_REACHABILITY_HOME: chosen }) }), (error: { stdout?: string; stderr?: string }) => {
+    const out = error.stdout ?? "";
+    const kept = join(r.appSupport);
+    assert.match(out, /will be kept/i, "the preview says so");
+    assert.equal(out.split("\n").some((line) => line.includes(kept) && line.includes("\u2715")), false, "the preview does not list it as removed");
+    assert.equal(out.includes(kept), true);
+    assert.doesNotMatch(out, /Done!/);
+    return true;
+  });
+  assert.equal(await exists(join(r.dataDir, "pdpp.sqlite")), true, "the root the home holds is left");
+  assert.equal(await exists(join(r.home, "Library", "Caches", "dev.dataconnect")), false, "other roots are removed");
+});
+
+test("the reset checks again that the app is stopped right before it wipes, and does not stop it a second time", { skip: process.platform === "win32" }, async (t) => {
+  const r = await resetScratch(t);
+  const bin = join(r.home, "bin");
+  await mkdir(bin);
+  const stops = join(r.home, "stops");
+  // The app is running before the stop and still running (or started again) after it.
+  await writeFile(join(bin, "pgrep"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  await writeFile(join(bin, "killall"), `#!/bin/sh\necho stop >> '${stops}'\n`, { mode: 0o755 });
+  const env: NodeJS.ProcessEnv = { ...r.env(), PATH: `${bin}:${process.env.PATH}` };
+  delete env.FRESH_START_NO_KILL;
+  await assert.rejects(run("bash", [script, "--yes"], { env }), (error: { stdout?: string; stderr?: string }) => {
+    const out = `${error.stdout}${error.stderr}`;
+    assert.match(out, /DataConnect is running/);
+    assert.doesNotMatch(out, /Done!/);
+    return true;
+  });
+  assert.equal(await exists(join(r.dataDir, "pdpp.sqlite")), true, "nothing was removed");
+  assert.equal((await readFile(stops, "utf8")).trim().split("\n").length, 1, "the app was asked to stop once");
 });

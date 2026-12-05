@@ -3,9 +3,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Used by fresh-start.sh. The shell decides nothing about remote access files: this does the wipe.
 //
-//   fresh-start-wipe.mjs list <data folder>
-//       Print what a reset would remove of remote access files ("remove<TAB>path"), and what it
-//       leaves and why ("note<TAB>text"). Reads only.
+//   fresh-start-wipe.mjs list <data folder> [path...]
+//       Print what a reset would remove of remote access files ("remove<TAB>path"), what it
+//       leaves and why ("note<TAB>text"), and which of the given paths it will keep because the
+//       hand-set home covers them ("keep<TAB>path"). Reads only.
 //   fresh-start-wipe.mjs wipe <data folder> [path...]
 //       Take the move lock of every home this install may use, before looking at or removing anything,
 //       then, holding them, remove the remote access folders and each path given. A start that is
@@ -25,12 +26,13 @@ import { remoteAccessPlan, wipeUnderMoveLocks } from "../reference-implementatio
 
 const [mode, dataDir, ...paths] = process.argv.slice(2)
 if ((mode !== "list" && mode !== "wipe") || !dataDir) {
-  console.error("Usage: fresh-start-wipe.mjs list <data folder> | wipe <data folder> [path...]")
+  console.error("Usage: fresh-start-wipe.mjs list <data folder> [path...] | wipe <data folder> [path...]")
   process.exit(64)
 }
 if (mode === "list") {
-  const plan = await remoteAccessPlan(dataDir)
+  const plan = await remoteAccessPlan(dataDir, {}, paths)
   for (const path of plan.remove) console.log(`remove\t${path}`)
+  for (const path of plan.kept) console.log(`keep\t${path}`)
   for (const note of plan.notes) console.log(`note\t${note}`)
   if (plan.blocked) process.exit(4)
 } else {

@@ -61,14 +61,25 @@ if ! command -v node > /dev/null 2>&1; then
   echo -e "  ${RED}node is needed to reset safely; nothing was stopped or removed.${NC}"
   exit 1
 fi
+# App paths (only for --uninstall)
+APP_PATHS=(
+  "/Applications/DataConnect.app"
+)
+WIPE_PATHS=("${DIRS[@]}")
+if $UNINSTALL; then
+  WIPE_PATHS+=("${APP_PATHS[@]}")
+fi
+KEPT_DIRS=()
+
 # The check comes first: if it is blocked (the folder set with PDPP_REACHABILITY_HOME cannot be used), the
 # script stops here, before it stops the app or lists any deletion.
 check_status=0
-plan_output="$(node "$WIPE" list "$DATA_DIR")" || check_status=$?
+plan_output="$(node "$WIPE" list "$DATA_DIR" "${WIPE_PATHS[@]}")" || check_status=$?
 while IFS=$'\t' read -r kind value; do
   case "$kind" in
     remove) REMOTE_DIRS+=("$value") ;;
     note) REMOTE_NOTES+=("$value") ;;
+    keep) KEPT_DIRS+=("$value") ;;
   esac
 done <<< "$plan_output"
 if [ "$check_status" -ne 0 ]; then
@@ -86,17 +97,20 @@ if [ -z "${FRESH_START_NO_KILL:-}" ] && pgrep -x "DataConnect" > /dev/null 2>&1;
   sleep 1
 fi
 
-# App paths (only for --uninstall)
-APP_PATHS=(
-  "/Applications/DataConnect.app"
-)
-
 # Show what will be deleted
 echo "The following paths will be removed:"
 echo ""
 found_any=false
+# A path the folder you chose covers is kept, not removed: it is listed below, not here.
+is_kept() {
+  local candidate="$1" kept
+  for kept in ${KEPT_DIRS[@]+"${KEPT_DIRS[@]}"}; do
+    [ "$kept" = "$candidate" ] && return 0
+  done
+  return 1
+}
 for path in "${DIRS[@]}" ${REMOTE_DIRS[@]+"${REMOTE_DIRS[@]}"}; do
-  if [ -e "$path" ]; then
+  if [ -e "$path" ] && ! is_kept "$path"; then
     size=$(du -sh "$path" 2>/dev/null | cut -f1 || echo "?")
     echo -e "  ${RED}✕${NC} $path (${size})"
     found_any=true
@@ -105,11 +119,19 @@ done
 
 if $UNINSTALL; then
   for path in "${APP_PATHS[@]}"; do
-    if [ -e "$path" ]; then
+    if [ -e "$path" ] && ! is_kept "$path"; then
       size=$(du -sh "$path" 2>/dev/null | cut -f1 || echo "?")
       echo -e "  ${RED}✕${NC} $path (${size})"
       found_any=true
     fi
+  done
+fi
+if [ "${#KEPT_DIRS[@]}" -gt 0 ]; then
+  echo ""
+  echo "The following paths will be kept, because they are the folder you set with PDPP_REACHABILITY_HOME or lie inside it:"
+  for path in "${KEPT_DIRS[@]}"; do
+    echo -e "  ${YELLOW}!${NC} $path"
+    found_any=true
   done
 fi
 for note in ${REMOTE_NOTES[@]+"${REMOTE_NOTES[@]}"}; do
@@ -134,18 +156,21 @@ fi
 
 echo ""
 
+# The app was stopped before the prompt, which can wait for any length of time. Look again, and do not
+# stop it a second time without asking: something started it again, or the stop did not take.
+if [ -z "${FRESH_START_NO_KILL:-}" ] && pgrep -x "DataConnect" > /dev/null 2>&1; then
+  echo -e "  ${RED}DataConnect is running again. Nothing was removed. Close it, then run the reset again.${NC}"
+  exit 1
+fi
+
 # One wipe under the move locks, taken first. If another DataConnect process holds one, nothing is
 # removed.
-WIPE_PATHS=("${DIRS[@]}")
-if $UNINSTALL; then
-  WIPE_PATHS+=("${APP_PATHS[@]}")
-fi
 status=0
 node "$WIPE" wipe "$DATA_DIR" "${WIPE_PATHS[@]}" || status=$?
 if [ "$status" -ne 0 ]; then
   if [ "$status" -eq 4 ]; then
     # Folders that could not be checked were left in place and are listed above.
-    echo -e "  ${RED}Some folders were left in place, or the reset was blocked, because the folder you chose could not be checked (listed above). What was removed is listed above too; fix the problem and run it again.${NC}"
+    echo -e "  ${RED}Some folders were left in place (listed above): the folder you chose with PDPP_REACHABILITY_HOME covers them or could not be checked. What was removed is listed above too. The reset is not finished; fix the problem and run it again.${NC}"
   elif [ "$status" -eq 1 ]; then
     # A file-system error after earlier removals: what was removed is listed above.
     echo -e "  ${RED}The reset stopped part-way. What was removed is listed above; fix the problem and run it again.${NC}"
