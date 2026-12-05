@@ -240,6 +240,14 @@ function makeLoggerOptions({
 }
 
 /**
+ * Loggers whose output goes through a worker thread (the development pretty
+ * printer). The thread is only released when its stream ends, so whoever owns
+ * such a logger has to end it, or a process that is otherwise finished keeps
+ * running.
+ */
+const LOGGERS_WITH_TRANSPORT_THREAD = new WeakSet<object>();
+
+/**
  * Build the Pino logger this transport hands to Fastify. Callers pass the
  * `quiet` flag from startServer() so test harnesses that want no stdout
  * chatter get `level: 'silent'` regardless of NODE_ENV.
@@ -251,7 +259,33 @@ export function buildLogger({
   quiet?: boolean;
   prettyTransportAvailable?: () => boolean;
 } = {}) {
-  return pino(makeLoggerOptions({ prettyTransportAvailable, quiet }));
+  const options = makeLoggerOptions({ prettyTransportAvailable, quiet });
+  const logger = pino(options);
+  if (options.transport !== undefined) {
+    LOGGERS_WITH_TRANSPORT_THREAD.add(logger);
+  }
+  return logger;
+}
+
+/**
+ * End the worker thread behind a logger built by `buildLogger`, and wait until
+ * it is gone. A logger without a worker thread (quiet, production, or one the
+ * caller supplied) is left alone, as is a logger that was already ended.
+ */
+export async function endLoggerTransport(logger: FastifyBaseLogger): Promise<void> {
+  if (!LOGGERS_WITH_TRANSPORT_THREAD.delete(logger)) {
+    return;
+  }
+  const stream = (logger as unknown as Record<symbol, unknown>)[pino.symbols.streamSym] as
+    | (NodeJS.WritableStream & { closed?: boolean })
+    | undefined;
+  if (stream === undefined || stream.closed === true) {
+    return;
+  }
+  await new Promise<void>((resolve) => {
+    stream.once("close", () => resolve());
+    stream.end();
+  });
 }
 
 export const __test = { makeLoggerOptions };
@@ -1102,6 +1136,11 @@ export function createApp({
 }: CreateAppOptions = {}) {
   const loggerInstance = logger ?? buildLogger();
   const fastify = buildFastify({ loggerInstance });
+  if (logger === undefined) {
+    // This app built its own logger, so closing the app releases the logger's
+    // worker thread. A caller that passes a logger keeps ownership of it.
+    fastify.addHook("onClose", () => endLoggerTransport(loggerInstance));
+  }
   const settings = new Map<string, unknown>();
   const globalMiddleware: ExpressHandler[] = [];
   let formbodyRegistered = false;

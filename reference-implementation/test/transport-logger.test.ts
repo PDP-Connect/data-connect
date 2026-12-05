@@ -43,6 +43,45 @@ test("development logging falls back to JSON when pino-pretty is unavailable", (
   }
 });
 
+// An app that builds its own development logger prints through a worker thread. If closing the app leaves
+// that thread running, a script or test that built the app finishes its work and never exits.
+test("closing an app that built its own logger ends the logger's worker thread", async () => {
+  const previousNodeEnv = process.env.NODE_ENV;
+  process.env.NODE_ENV = "development";
+  try {
+    // Close right after building: the thread may not have started yet, which is the case that leaked.
+    const apps = Array.from({ length: 4 }, () => createApp());
+    const streams = apps.map(
+      ({ fastify }) => (fastify.log as unknown as Record<symbol, { closed?: boolean }>)[pino.symbols.streamSym]
+    );
+    assert.deepEqual(
+      streams.map((stream) => stream?.closed),
+      [false, false, false, false],
+      "the default development logger should print through a worker thread, or this test proves nothing"
+    );
+    await Promise.all(apps.map(({ fastify }) => fastify.close()));
+    assert.deepEqual(
+      streams.map((stream) => stream?.closed),
+      [true, true, true, true]
+    );
+  } finally {
+    if (previousNodeEnv === undefined) {
+      delete process.env.NODE_ENV;
+    } else {
+      process.env.NODE_ENV = previousNodeEnv;
+    }
+  }
+});
+
+test("closing an app does not end a logger the caller passed in", async () => {
+  const records: string[] = [];
+  const logger = pino({ level: "info" }, { write: (line) => records.push(line) });
+  const { fastify } = createApp({ logger });
+  await fastify.close();
+  logger.info("still usable");
+  assert.equal(records.length, 1);
+});
+
 // Exercise the real completion hook and Pino output; logger-option tests cannot
 // detect an info-level completion emitted by the transport itself.
 test("fast successful stream input and run polls emit one debug completion with correlation fields", async () => {
