@@ -315,7 +315,7 @@ function recordsListHref(message?: string, error?: string, purgeRetryId?: string
     params.set("purge_retry", purgeRetryId);
   }
   const query = params.toString();
-  return `/sources${query ? `?${query}` : ""}`;
+  return `/data-sources${query ? `?${query}` : ""}`;
 }
 
 export async function removeConnectionInPlaceAction(formData: FormData): Promise<string | void> {

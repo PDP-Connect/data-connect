@@ -266,8 +266,7 @@ export default async function TraceDetailPage({
   params: Promise<{ traceId: string }>;
   searchParams: TimelineSearchParams;
 }) {
-  const { traceId: raw } = await params;
-  const traceId = decodeURIComponent(raw);
+  const { traceId } = await params;
   const cursor = getCursor(await searchParams);
   const rsUrl = `${getAsInternalUrl()}/_ref/traces/${encodeURIComponent(traceId)}`;
 
