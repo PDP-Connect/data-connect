@@ -37,9 +37,7 @@ permissions:
   contents: read
 
 jobs:
-  # Schedule, manual and push runs always run the lane. A PR runs it when its base
-  # is `integration` or a design/set1-on-integration-* branch, or when it changes
-  # the lane's files.
+  # scripts/ci/postgres-lane-gate.sh decides; its test runs first.
   gate:
     name: decide whether the postgres lane runs
     runs-on: ubuntu-24.04
@@ -60,16 +58,8 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: |
           set -euo pipefail
-          run=false
-          if [[ "${EVENT}" != "pull_request" || "${BASE_REF}" == integration || "${BASE_REF}" == design/set1-on-integration-* ]]; then
-            run=true
-          else
-            changes="$(git diff --name-only HEAD^1 HEAD)"
-            if grep -qE '^(\.github/(workflows/reference-implementation-postgres\.yml|actions/(reference-dependencies|pgvector-cache)/action\.yml)|reference-implementation/scripts/(test-(postgres-private|sandboxed)\.sh|run-tests(-discovery|-shard)?\.ts|verify-test-shards(\.test)?\.ts|shard-timings/postgres\.json|test-accounting/)|scripts/(test-sandbox/|console-custom-distdir-proof\.mjs|test-scratch/console-build-output\.mjs|reachability/disk-floor\.mjs)|e2e/harness(-safety)?\.mjs|apps/console/(next\.config\.mjs|package\.json)|pnpm-lock\.yaml|pnpm-workspace\.yaml|scripts/ci/postgres-skip-gate)' <<<"$changes"; then
-              run=true
-            fi
-          fi
-          echo "run=${run}" >> "$GITHUB_OUTPUT"
+          bash scripts/ci/postgres-lane-gate-test.sh
+          bash scripts/ci/postgres-lane-gate.sh "${EVENT}" "${BASE_REF}" >> "$GITHUB_OUTPUT"
 
   # The suite is split into PDPP_TEST_SHARD_COUNT slices of the runner's file
   # list (scripts/run-tests-shard.ts), each on its own runner with its own
@@ -91,6 +81,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # MCP provenance tests create a worktree at a pinned historical commit.
           fetch-depth: 0
           persist-credentials: false
 
@@ -107,6 +98,7 @@ jobs:
         uses: ./.github/actions/pgvector-cache
 
       - name: Install reference dependencies
+        id: reference-dependencies
         uses: ./.github/actions/reference-dependencies
 
       # The browser tests launch Patchright's bundled Chromium, as the app does.
@@ -114,13 +106,29 @@ jobs:
         run: pnpm exec patchright install chromium
 
       - name: Build workspace packages
+        if: steps.reference-dependencies.outputs.cache-hit == 'true'
+        # pnpm install runs workspace prepare scripts on a cache miss. The installed
+        # tree cache does not store those outputs, so rebuild only after a hit.
         run: |
           pnpm --dir packages/connector-protocol run build
           pnpm --dir packages/collector-runtime run build
+          pnpm --dir reference-implementation/vendor/read-core run build
           pnpm --dir reference-implementation/vendor/mcp-server run build
 
       - name: Remove stale console build output
         run: rm -rf apps/console/.next
+
+      - name: Restore Console build cache
+        id: console-cache
+        if: matrix.shard == 0 || matrix.shard == 4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          # Only Next's incremental compiler cache is portable. The .next
+          # build output is always recreated by the dependent shard.
+          path: apps/console/.next/cache
+          key: next-build-cache-v1-${{ runner.os }}-node24.22.1-workers1-ask-e2e-empty-${{ hashFiles('pnpm-lock.yaml') }}-${{ hashFiles('apps/console/**/*', '!apps/console/node_modules/**', '!apps/console/.next/**', 'packages/**/*', '!packages/**/node_modules/**', '!packages/**/dist/**', 'reference-implementation/**/*', '!reference-implementation/**/node_modules/**', '!reference-implementation/**/dist/**', '!reference-implementation/**/coverage/**', 'src/lib/open-resource.ts', 'public/**/*', 'docs/agent-skills/**/*.md', 'scripts/dev-origins.ts', 'package.json', '.npmrc', 'tsconfig*.json') }}
+          restore-keys: |
+            next-build-cache-v1-${{ runner.os }}-node24.22.1-workers1-ask-e2e-empty-${{ hashFiles('pnpm-lock.yaml') }}-
 
       # Only shards 0 and 4 contain tests that start the console's standalone
       # server. Their assignment is checked against test timings and setup cost.
@@ -129,7 +137,16 @@ jobs:
         if: matrix.shard == 0 || matrix.shard == 4
         env:
           NEXT_TELEMETRY_DISABLED: "1"
+          PDPP_WEB_BUILD_WORKERS: "1"
+          NEXT_PUBLIC_ASK_E2E: ""
         run: pnpm --dir apps/console run build
+
+      - name: Save Console build cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/integration' && matrix.shard == 4 && steps.build-console.outcome == 'success' && steps.console-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/console/.next/cache
+          key: ${{ steps.console-cache.outputs.cache-primary-key }}
 
       - name: Publish retained console build for People browser run
         if: matrix.shard == 0 && steps.build-console.outcome == 'success'
@@ -153,27 +170,48 @@ jobs:
           PDPP_TEST_SHARD_INDEX: ${{ matrix.shard }}
           PDPP_TEST_SHARD_COUNT: "6"
           PDPP_TEST_SHARD_RECEIPT: ${{ runner.temp }}/postgres-test-shard-${{ matrix.shard }}.json
+          PDPP_TEST_TIMING: "1"
+          PDPP_TEST_RESOURCE_CGROUP: agent-tests
         run: |
-          set -euo pipefail
-          # test-sandbox's default slice is half the cores and 35% of memory,
-          # sized for a shared workstation. This runner is a disposable VM
-          # running only this job: give the sandbox all the cores (it logged 2
-          # workers on 4 cores) and 90% of memory.
-          TEST_SANDBOX_SLICE_CPU=$(( $(nproc) * 100 ))
-          TEST_SANDBOX_SLICE_MEM=$(awk '/^MemTotal:/ { print int($2 * 1024 * 0.9) }' /proc/meminfo)
-          export TEST_SANDBOX_SLICE_CPU TEST_SANDBOX_SLICE_MEM
-          rm -f "${RUNNER_TEMP}/postgres-lane.success"
-          pnpm --dir reference-implementation run test:postgres 2>&1 | tee "${RUNNER_TEMP}/postgres-lane.log"
-          printf '%s\n' success > "${RUNNER_TEMP}/postgres-lane.success"
+          node scripts/ci-test-resource-sampler.mjs -- bash -euo pipefail -c '
+            # The test sandbox default slice is half the cores and 35% of memory,
+            # sized for a shared workstation. This runner is a disposable VM
+            # running only this job: give the sandbox all the cores (it logged 2
+            # workers on 4 cores) and 90% of memory.
+            TEST_SANDBOX_SLICE_CPU=$(( $(nproc) * 100 ))
+            TEST_SANDBOX_SLICE_MEM=$(awk "/^MemTotal:/ { print int(\$2 * 1024 * 0.9) }" /proc/meminfo)
+            export TEST_SANDBOX_SLICE_CPU TEST_SANDBOX_SLICE_MEM
+            rm -f "${RUNNER_TEMP}/postgres-lane.success"
+            pnpm --dir reference-implementation run test:postgres 2>&1 | tee "${RUNNER_TEMP}/postgres-lane.log"
+            printf "%s\\n" success > "${RUNNER_TEMP}/postgres-lane.success"
+          '
 
       - name: Upload shard accounting receipt
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: postgres-test-shard-${{ matrix.shard }}
-          path: ${{ runner.temp }}/postgres-test-shard-${{ matrix.shard }}.json
           overwrite: true
+          path: ${{ runner.temp }}/postgres-test-shard-${{ matrix.shard }}.json
           if-no-files-found: error
           retention-days: 1
+
+      - name: Verify the PR89 PostgreSQL receipt
+        if: matrix.shard == 0
+        working-directory: reference-implementation
+        timeout-minutes: 10
+        env:
+          TEST_SANDBOX_PG_UNSAFE_HOST: "1"
+        run: pnpm --filter pdpp-reference-implementation test:seam:pr89 -- --backend postgresql
+
+      - name: Upload verified PR89 receipt
+        if: matrix.shard == 0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: postgres-pr89-receipt
+          overwrite: true
+          path: reference-implementation/test/seam-spike/artifacts/pr89-receipt.json
+          if-no-files-found: error
+          retention-days: 3
 
       # Runs even when the tests failed, so the skip table is always in the
       # summary. Fails the job when a test skipped for want of the PostgreSQL
@@ -192,8 +230,8 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: postgres-count-${{ matrix.shard }}
-          path: ${{ runner.temp }}/postgres-count-${{ matrix.shard }}.txt
           overwrite: true
+          path: ${{ runner.temp }}/postgres-count-${{ matrix.shard }}.txt
           if-no-files-found: warn
           retention-days: 1
 
@@ -217,16 +255,30 @@ jobs:
           package-manager-cache: false
 
       - name: Install reference dependencies
+        id: reference-dependencies
         uses: ./.github/actions/reference-dependencies
 
       - name: Build workspace packages
+        if: steps.reference-dependencies.outputs.cache-hit == 'true'
+        # pnpm install runs workspace prepare scripts on a cache miss. The installed
+        # tree cache does not store those outputs, so rebuild only after a hit.
         run: |
           pnpm --dir packages/connector-protocol run build
           pnpm --dir packages/collector-runtime run build
+          pnpm --dir reference-implementation/vendor/read-core run build
           pnpm --dir reference-implementation/vendor/mcp-server run build
 
       - name: Remove stale console build output
         run: rm -rf apps/console/.next
+
+      - name: Restore Console build cache
+        id: console-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/console/.next/cache
+          key: next-build-cache-v1-${{ runner.os }}-node24.22.1-workers1-ask-e2e-empty-${{ hashFiles('pnpm-lock.yaml') }}-${{ hashFiles('apps/console/**/*', '!apps/console/node_modules/**', '!apps/console/.next/**', 'packages/**/*', '!packages/**/node_modules/**', '!packages/**/dist/**', 'reference-implementation/**/*', '!reference-implementation/**/node_modules/**', '!reference-implementation/**/dist/**', '!reference-implementation/**/coverage/**', 'src/lib/open-resource.ts', 'public/**/*', 'docs/agent-skills/**/*.md', 'scripts/dev-origins.ts', 'package.json', '.npmrc', 'tsconfig*.json') }}
+          restore-keys: |
+            next-build-cache-v1-${{ runner.os }}-node24.22.1-workers1-ask-e2e-empty-${{ hashFiles('pnpm-lock.yaml') }}-
 
       - name: Build default Console output for comparison
         env:

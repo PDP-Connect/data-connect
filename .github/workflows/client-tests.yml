@@ -76,8 +76,13 @@ jobs:
         with:
           save: 'true'
 
-      - name: Typecheck client
-        run: pnpm run typecheck
+      - name: Check bundled connectors and generated files
+        run: |
+          pnpm run connectors:check
+          pnpm run generated-artifacts:check
+
+      - name: Typecheck and build client
+        run: pnpm run build
 
   test-client:
     name: test client and console
@@ -148,6 +153,14 @@ jobs:
           node --test e2e/harness.test.mjs e2e/harness-cleanup.test.mjs \
             e2e/harness-teardown-deadline.test.mjs e2e/harness-teardown-timer.test.mjs
 
+      - name: Test browser namespace isolation
+        run: |
+          if ! command -v bwrap >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
+          node --test e2e/owned-root-sandbox.test.mjs
+
       # Node-test suites that no other job reaches. The hosted runner is the isolation boundary, so
       # test-sandbox runs each command directly.
       - name: Test vendored UI and display packages
@@ -161,6 +174,12 @@ jobs:
 
       - name: Test playwright-runner
         run: node --test playwright-runner/*.test.cjs playwright-runner/scripts/build-options.test.js
+
+      - name: Test retained connector source
+        run: |
+          pnpm --dir packages/connector-protocol run build
+          node --import tsx scripts/test-scratch/run-command.ts -- node --import tsx --test \
+            'packages/polyfill-connectors/connectors/**/*.test.ts' 'packages/polyfill-connectors/src/*.test.ts'
 
       # The release-gate suites in this directory (draft-boundary, host-route-history, recovery,
       # release-journey, restart-sigkill, runtime-consent, sdk-refusal, contract-preflight) need the 105 GB
