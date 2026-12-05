@@ -188,6 +188,15 @@ const snapshotKey = (edge: LockedEdge) => (isAliasReference(edge.version) ? edge
 /** The package a lock edge points at, as `name@version` (a peer suffix removed, an alias resolved to its real name). */
 const packageId = (edge: LockedEdge) => snapshotKey(edge).replace(/\(.*$/, "")
 
+/** Whether `path` is a symlink that resolves to `folder`; a path that cannot be resolved is not. */
+const isLinkTo = (path: string, folder: string): boolean => {
+  try {
+    return lstatSync(path).isSymbolicLink() && realpathSync(path) === realpathSync(folder)
+  } catch {
+    return false
+  }
+}
+
 const installedVersion = (packageDirectory: string): string | null => {
   try {
     return JSON.parse(readFileSync(join(packageDirectory, "package.json"), "utf8")).version ?? null
@@ -241,13 +250,7 @@ export function installProblems(source: string, lockText: string, host: HostPlat
       const linkTarget = /^link:(.+)$/.exec(edge.version)?.[1]
       if (linkTarget !== undefined) {
         // A workspace link must still be a link to that folder, not a copy left from an earlier install.
-        let linked = false
-        try {
-          linked = lstatSync(installed).isSymbolicLink() && realpathSync(installed) === realpathSync(resolve(importerRoot, linkTarget))
-        } catch {
-          linked = false
-        }
-        if (!linked) problems.push(`${label}${edge.name} is not a link to ${linkTarget}`)
+        if (!isLinkTo(installed, resolve(importerRoot, linkTarget))) problems.push(`${label}${edge.name} is not a link to ${linkTarget}`)
         continue
       }
       // A registry version is in the lock's value; a tarball or git source records its version in the package table.
