@@ -920,6 +920,8 @@ interface MutationContext {
   [key: string]: unknown;
 }
 
+const PAIRWISE_START_CANCELLED_MESSAGE = "pairwise identity: start cancelled by shutdown";
+
 interface ServerOpts {
   /**
    * The handle that stops the pairwise identity work and waits for it. A host that installs signal handlers before
@@ -9481,12 +9483,38 @@ export async function startServer(
   }
   const asPort = (asServer.address() as import("net").AddressInfo).port;
   asServer.once("close", () => pairwiseShutdown.abort());
+  // Start-up is cancelled by a shutdown that begins at any point after the AS has bound, not only before identity
+  // state is prepared. It is checked after each awaited phase below; a cancelled start closes what it has opened,
+  // writes one receipt of what it closed, and throws, so startServer never returns a server (and so never reports
+  // readiness) once shutdown has begun. The listeners it closes are the only ones that exist at the check.
+  const cancelStart: { rsPort?: number; rsServer?: import("http").Server } = {};
+  const closeStartedListener = (server: import("http").Server) =>
+    new Promise<void>((resolve) => {
+      server.close(() => resolve());
+      server.closeAllConnections?.();
+    });
+  const cancelStartIfShutdown = async (phase: string, closeOwned: () => Promise<void> = async () => undefined) => {
+    if (!pairwiseShutdown.signal.aborted) {
+      return;
+    }
+    (schedulerManager as { stop: () => void } | null)?.stop();
+    await Promise.allSettled([
+      closeStartedListener(asServer),
+      cancelStart.rsServer ? closeStartedListener(cancelStart.rsServer) : Promise.resolve(),
+      closeOwned(),
+    ]);
+    logger.warn?.(
+      { closed: { as: asPort, ...(cancelStart.rsPort === undefined ? {} : { rs: cancelStart.rsPort }) }, phase },
+      PAIRWISE_START_CANCELLED_MESSAGE
+    );
+    throw new Error(`${PAIRWISE_START_CANCELLED_MESSAGE} (${phase})`);
+  };
   // The pairwise issuer namespaces every per-app handle, so it must not drift between boots. The issuer first
   // recorded wins over a configured one until an explicit migration moves it (see resolvePairwiseDeploymentIssuer).
   // Token checks now carry per-app instance handles and reads depend on them, so a failure to prepare identity state
   // closes the listener and fails the start (startPairwiseAfterListen), as it did before this change. One account or
   // instance that cannot be recorded is not such a failure: it is isolated, reported and retried below.
-  const pairwisePrepared = await bootPairwiseIdentity(pairwiseShutdown, () => startPairwiseAfterListen({
+  await bootPairwiseIdentity(pairwiseShutdown, () => startPairwiseAfterListen({
       backfill: async () => {
         const outcome = await pairwiseShutdown.track(pairwiseBindingProducer.backfill(pairwiseShutdown.signal));
         if (outcome.undeclared.length > 0) {
@@ -9521,12 +9549,7 @@ export async function startServer(
           onIssuerMismatch: (mismatch) => logger.warn?.(mismatch, describePairwiseIssuerMismatch(mismatch)),
         }),
     }));
-  if (!pairwisePrepared) {
-    // Shutdown began after the AS bound and before identity state was prepared. Serving now would answer token checks
-    // with no identity context, and the RS would be built on it, so the start is cancelled and the listener closed.
-    await new Promise<void>((resolve) => asServer.close(() => resolve()));
-    throw new Error("pairwise identity: start cancelled because shutdown began before identity state was prepared");
-  }
+  await cancelStartIfShutdown("identity preparation");
   const bindUrlHost = bindHost.includes(":") && !bindHost.startsWith("[") ? `[${bindHost}]` : bindHost;
   const selfCallUrlHost = selfCallUrlHostForBindHost(bindHost);
   asPublicUrl ||= defaultAsPublicUrl(bindHost, asPort);
@@ -9565,6 +9588,13 @@ export async function startServer(
     path.join(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data"), "reachability-operations"),
     !!reachability?.service
   );
+  // The routes this host opened itself; a reachability service the caller passed in is the caller's to close.
+  const closeOwnedReachability = async () => {
+    if (!opts.reachability && reachability?.service) {
+      await reachability.service.shutdown(REACHABILITY_SHUTDOWN_DEADLINE_MS, reachabilityOperations);
+    }
+  };
+  await cancelStartIfShutdown("reachability setup", closeOwnedReachability);
   // A crash or SIGKILL leaves the last owner's route behind. Close it with its
   // retained handle before any start is accepted. The call raises the start
   // fence synchronously and returns at once; readiness does not wait for the
@@ -9638,6 +9668,8 @@ export async function startServer(
   const rsServer = await rsApp.listen(requestedRsPort, bindHost);
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.rsListenerBind);
   const rsPort = (rsServer.address() as import("net").AddressInfo).port;
+  cancelStart.rsServer = rsServer;
+  cancelStart.rsPort = rsPort;
   // Controller-managed runs are server-side work. Even in composed mode, they
   // should post ingest/state traffic directly to the local RS listener rather
   // than routing large NDJSON payloads through the browser-facing web origin.
@@ -9649,6 +9681,7 @@ export async function startServer(
     void reachability?.service?.recoverFromLibrary().catch(() => logger.warn("reachability library recovery remains unknown"));
   }
   warnIfLoopbackOriginPortDisagreesWithBoundPort("configured RS public origin", configuredRsPublicUrl, rsPort);
+  await cancelStartIfShutdown("resource server bound", closeOwnedReachability);
 
   // HNSW is a derived acceleration structure. Its durable builder is bounded,
   // advisory-locked, and retryable, but it must never join the readiness await
@@ -9782,6 +9815,7 @@ export async function startServer(
     webPushSubscriptionStore: webPushStore,
   });
   await schedulerManager.start();
+  await cancelStartIfShutdown("scheduler start", closeOwnedReachability);
   const startupBackfillAbortController = new AbortController();
   const startupBackfillGeneration = currentStorageGeneration();
   const startupBackfillDone = manifestReconciliationDone

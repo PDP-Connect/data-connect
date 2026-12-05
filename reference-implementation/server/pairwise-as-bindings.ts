@@ -485,14 +485,10 @@ export function createPairwiseShutdownHandle(): PairwiseShutdownHandle {
   };
 }
 
-/**
- * Run the boot's storage work as tracked work, and not at all once shutdown has begun. Returns whether the work ran:
- * false means shutdown came first, so the identity state was never prepared and the caller must not go on to serve.
- */
-export async function bootPairwiseIdentity(handle: PairwiseShutdownHandle, start: () => Promise<unknown>): Promise<boolean> {
+/** Run the boot's storage work as tracked work, and not at all once shutdown has begun. */
+export async function bootPairwiseIdentity(handle: PairwiseShutdownHandle, start: () => Promise<unknown>): Promise<void> {
   if (handle.signal.aborted) {
-    return false;
+    return;
   }
   await handle.track(start());
-  return true;
 }

@@ -10,61 +10,167 @@ import test from "node:test";
 import { configureNativeManifest } from "../server/auth.ts";
 import { closeDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
-import { createPairwiseShutdownHandle } from "../server/pairwise-as-bindings.ts";
+import { createPairwiseShutdownHandle, type PairwiseShutdownHandle } from "../server/pairwise-as-bindings.ts";
 import { closePostgresStorage } from "../server/postgres-storage.ts";
+import { buildLogger } from "../server/transport.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
+import { closeTestServer } from "./helpers/close-test-server.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
 
-async function freePort(): Promise<number> {
-  const probe = net.createServer();
-  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
-  const { port } = probe.address() as net.AddressInfo;
-  await new Promise<void>((resolve) => probe.close(() => resolve()));
-  return port;
+const CANCELLED = "pairwise identity: start cancelled by shutdown";
+
+interface Receipt {
+	record: Record<string, unknown>;
+	message: string;
 }
 
-function accepts(port: number): Promise<boolean> {
-  return new Promise((resolve) => {
-    const socket = net.connect({ host: "127.0.0.1", port });
-    socket.once("connect", () => {
-      socket.destroy();
-      resolve(true);
-    });
-    socket.once("error", () => resolve(false));
-  });
+/**
+ * A logger the test can read. Both listeners bind to port 0, so the ports are known only from the server's own
+ * "listening" lines and from the receipt the cancelled start writes after it has closed what it opened. No port is
+ * reserved and released by the test, so nothing else can take one between the start and the checks.
+ */
+function recordingLogger(onMessage: (message: string) => void = () => undefined) {
+	const receipts: Receipt[] = [];
+	const base = buildLogger({ quiet: true });
+	const record = (...args: unknown[]) => {
+		const [first, second] = args;
+		const message = typeof first === "string" ? first : typeof second === "string" ? second : "";
+		receipts.push({ message, record: typeof first === "object" && first ? (first as Record<string, unknown>) : {} });
+		onMessage(message);
+	};
+	const logger = Object.assign(Object.create(base), { info: record, warn: record });
+	return {
+		cancelled: () => receipts.find((receipt) => receipt.message === CANCELLED),
+		logger,
+		messages: () => receipts.map((receipt) => receipt.message),
+	};
 }
 
-// A shutdown that arrives after the AS has bound and before the identity step runs must stop the start. Leaving the
-// AS listening with no identity context, and going on to build the RS, would serve token checks that cannot carry
-// the app handles.
+/**
+ * Every listener the start opens, seen as it starts listening, so the test can read each one's own state afterwards.
+ * Probing a port over TCP would race other processes on the machine, which can take a port the moment it is freed.
+ */
+function trackListeners() {
+	const servers = new Set<net.Server>();
+	const original = net.Server.prototype.listen;
+	net.Server.prototype.listen = function (this: net.Server, ...args: unknown[]) {
+		servers.add(this);
+		return (original as (...a: unknown[]) => net.Server).apply(this, args);
+	} as typeof net.Server.prototype.listen;
+	return {
+		restore: () => {
+			net.Server.prototype.listen = original;
+		},
+		servers,
+	};
+}
+
+async function startCancelled(options: {
+	logger: unknown;
+	pairwiseShutdown: PairwiseShutdownHandle;
+}): Promise<{ error: unknown; listeners: Set<net.Server> }> {
+	const dir = mkdtempSync(join(tmpdir(), "pairwise-start-cancelled-"));
+	const tracked = trackListeners();
+	try {
+		const outcome = await startServer({
+			asPort: 0,
+			dbPath: join(dir, "pdpp.sqlite"),
+			logger: options.logger,
+			pairwiseShutdown: options.pairwiseShutdown,
+			preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
+			quiet: true,
+			reconcilePolyfillManifests: false,
+			rsPort: 0,
+			startClientEventDeliveryWorker: false,
+			...TEST_INTROSPECTION_SERVER_OPTS,
+		} as Parameters<typeof startServer>[0]).then(
+			async (server) => {
+				// A start that was not cancelled is shut down here so the test process can end; it fails the assertions.
+				await closeTestServer(server);
+				return { error: undefined, listeners: tracked.servers };
+			},
+			(error: unknown) => ({ error, listeners: tracked.servers })
+		);
+		return outcome;
+	} finally {
+		tracked.restore();
+		configureNativeManifest(null);
+		await closePostgresStorage();
+		closeDb();
+		rmSync(dir, { force: true, recursive: true });
+	}
+}
+
+function assertNoneListening(listeners: Set<net.Server>, expected: number) {
+	assert.equal(listeners.size, expected, `the start opened ${expected} listener(s)`);
+	for (const listener of listeners) assert.equal(listener.listening, false, "a listener the start opened is closed");
+}
+
+function closedPorts(receipt: Receipt | undefined): { as?: number; rs?: number } {
+	return (receipt?.record.closed ?? {}) as { as?: number; rs?: number };
+}
+
+// A shutdown that arrives after the AS has bound must stop the start wherever it lands: leaving the AS listening with
+// no identity context, going on to build the RS, or reporting the server ready after an abort would serve token checks
+// that cannot carry the app handles.
 test("a shutdown before the identity step stops the start and leaves neither listener serving", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "pairwise-start-cancelled-"));
-  const asPort = await freePort();
-  const rsPort = await freePort();
-  const shutdown = createPairwiseShutdownHandle();
-  shutdown.abort("shutdown");
-  try {
-    await assert.rejects(
-      startServer({
-        asPort,
-        dbPath: join(dir, "pdpp.sqlite"),
-        pairwiseShutdown: shutdown,
-        preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
-        quiet: true,
-        reconcilePolyfillManifests: false,
-        rsPort,
-        startClientEventDeliveryWorker: false,
-        ...TEST_INTROSPECTION_SERVER_OPTS,
-      } as Parameters<typeof startServer>[0]),
-      /pairwise/iu,
-      "the start fails as a cancelled start"
-    );
-    assert.equal(await accepts(asPort), false, "the AS listener is closed");
-    assert.equal(await accepts(rsPort), false, "the RS was never started");
-  } finally {
-    configureNativeManifest(null);
-    await closePostgresStorage();
-    closeDb();
-    rmSync(dir, { force: true, recursive: true });
-  }
+	const handle = createPairwiseShutdownHandle();
+	handle.abort("shutdown");
+	const log = recordingLogger();
+	const { error, listeners } = await startCancelled({ logger: log.logger, pairwiseShutdown: handle });
+	assert.match(String((error as Error | undefined)?.message), /pairwise/iu, "the start fails as a cancelled start");
+	const { as, rs } = closedPorts(log.cancelled());
+	assert.equal(typeof as, "number", "the receipt names the AS listener it closed");
+	assert.equal(rs, undefined, "the RS was never bound");
+	assertNoneListening(listeners, 1);
+	assert.equal(log.messages().includes("resource server listening"), false, "the RS never reported listening");
+});
+
+test("a shutdown while the identity state is being prepared stops the start and closes the AS listener", async () => {
+	const real = createPairwiseShutdownHandle();
+	// The abort lands while the tracked preparation is awaited: the first piece of work handed to track starts it.
+	const handle: PairwiseShutdownHandle = {
+		abort: (reason) => real.abort(reason),
+		drain: (ms) => real.drain(ms),
+		signal: real.signal,
+		track: (work) => {
+			real.abort("shutdown");
+			return real.track(work);
+		},
+	};
+	const log = recordingLogger();
+	const { error, listeners } = await startCancelled({ logger: log.logger, pairwiseShutdown: handle });
+	assert.match(String((error as Error | undefined)?.message), /pairwise/iu);
+	const { as, rs } = closedPorts(log.cancelled());
+	assert.equal(typeof as, "number");
+	assert.equal(rs, undefined, "the RS was never bound");
+	assertNoneListening(listeners, 1);
+	assert.equal(log.messages().includes("resource server listening"), false, "the RS never reported listening");
+});
+
+test("a shutdown between the two listeners stops the start before the RS is bound", async () => {
+	const handle = createPairwiseShutdownHandle();
+	const log = recordingLogger((message) => {
+		if (message === "authorization server listening") handle.abort("shutdown");
+	});
+	const { error, listeners } = await startCancelled({ logger: log.logger, pairwiseShutdown: handle });
+	assert.match(String((error as Error | undefined)?.message), /pairwise/iu);
+	const { as, rs } = closedPorts(log.cancelled());
+	assert.equal(typeof as, "number");
+	assert.equal(rs, undefined, "the RS was never bound");
+	assertNoneListening(listeners, 1);
+	assert.equal(log.messages().includes("resource server listening"), false, "the RS never reported listening");
+});
+
+test("a shutdown after the RS has bound closes both listeners and never reports the server ready", async () => {
+	const handle = createPairwiseShutdownHandle();
+	const log = recordingLogger((message) => {
+		if (message === "resource server listening") handle.abort("shutdown");
+	});
+	const { error, listeners } = await startCancelled({ logger: log.logger, pairwiseShutdown: handle });
+	assert.match(String((error as Error | undefined)?.message), /pairwise/iu, "startServer did not return a server");
+	const { as, rs } = closedPorts(log.cancelled());
+	assert.equal(typeof as, "number");
+	assert.equal(typeof rs, "number", "the receipt names the RS listener it closed too");
+	assertNoneListening(listeners, 2);
 });
