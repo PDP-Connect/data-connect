@@ -110,6 +110,18 @@ export async function hasActiveOidcLink(revision: string, subjectId: string): Pr
 	return Boolean(link);
 }
 
+/** Whether this person, of any role, already has a sign-in at the active provider. */
+export async function isPersonLinkedToActiveOidc(revision: string, subjectId: string): Promise<boolean> {
+	const [link] = await sqlAll(
+		`SELECT 1 FROM people_oidc_config c
+		JOIN people_oidc_identities i ON i.issuer = c.issuer
+		JOIN people p ON p.person_id = i.person_id
+		WHERE c.slot = 'active' AND c.revision = ? AND p.subject_id = ? LIMIT 1`,
+		[revision, subjectId],
+	);
+	return Boolean(link);
+}
+
 export async function findOidcPersonSubject(identity: OidcIdentity, revision: string): Promise<string | null> {
 	const [person] = await sqlAll<{ subject_id: string }>(
 		`SELECT p.subject_id FROM people_oidc_config c
@@ -184,5 +196,55 @@ export async function enableOidc(people: PeopleStore, input: {
 				tested_session_id_hash = NULL, tested_until = NULL WHERE slot = 'draft'`,
 		);
 		return "enabled";
+	});
+}
+
+/**
+ * Add the active provider to a signed-in person's own sign-in. The provider
+ * account is matched by issuer and subject only. An account that already
+ * belongs to someone else is refused, and a person keeps one account per
+ * provider. The person and their session are checked inside the fence so a
+ * pause, removal or sign-out that lands first wins.
+ */
+export async function linkOidcIdentity(people: PeopleStore, input: {
+	revision: string;
+	identity: OidcIdentity;
+	subjectId: string;
+	sessionHash: string;
+}): Promise<"linked" | "stale" | "person_unavailable" | "identity_taken" | "already_linked"> {
+	return people.withPeopleWriteFence(["people_oidc_config", "people", "people_oidc_identities"], async (tx) => {
+		const [active] = await tx.query<{ issuer: string }>(
+			"SELECT issuer FROM people_oidc_config WHERE slot = 'active' AND revision = ? AND issuer = ?",
+			[input.revision, input.identity.issuer],
+		);
+		if (!active) return "stale";
+		const [person] = await tx.query<{ person_id: string }>(
+			"SELECT person_id FROM people WHERE subject_id = ? AND removed_at IS NULL AND paused_at IS NULL",
+			[input.subjectId],
+		);
+		if (!person) return "person_unavailable";
+		const sessionLock = isPostgresStorageBackend() ? "FOR UPDATE OF s" : "";
+		const [session] = await tx.query<{ expires_at: number | string; revoked_at: number | string | null }>(
+			`SELECT s.expires_at, s.revoked_at FROM owner_sessions s WHERE s.id_hash = ? AND s.subject_id = ? ${sessionLock}`,
+			[input.sessionHash, input.subjectId],
+		);
+		if (!session || session.revoked_at !== null || Number(session.expires_at) <= Math.floor(Date.now() / 1000)) {
+			return "person_unavailable";
+		}
+		const [taken] = await tx.query<{ person_id: string }>(
+			"SELECT person_id FROM people_oidc_identities WHERE issuer = ? AND oidc_subject = ?",
+			[input.identity.issuer, input.identity.subject],
+		);
+		if (taken) return taken.person_id === person.person_id ? "linked" : "identity_taken";
+		const [own] = await tx.query(
+			"SELECT 1 FROM people_oidc_identities WHERE issuer = ? AND person_id = ?",
+			[input.identity.issuer, person.person_id],
+		);
+		if (own) return "already_linked";
+		await tx.exec(
+			"INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id) VALUES (?, ?, ?)",
+			[input.identity.issuer, input.identity.subject, person.person_id],
+		);
+		return "linked";
 	});
 }

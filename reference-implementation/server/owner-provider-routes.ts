@@ -15,6 +15,8 @@ import {
 	findOidcPersonSubject,
 	hasActiveOidcLink,
 	isOidcIdentityLinked,
+	isPersonLinkedToActiveOidc,
+	linkOidcIdentity,
 	listProviderOnlyNames,
 	readOidcConfig,
 	recordOidcTest,
@@ -24,6 +26,7 @@ import { type PeopleStore, type PersonRecord, previewPeopleInvite, redeemPeopleI
 
 const BASE = "/owner/provider";
 const SETTINGS = "/settings/how-people-sign-in";
+const MY_SIGN_IN = "/settings/sign-in";
 const ATTEMPT_SECONDS = 600;
 const MAX_ATTEMPTS = 256;
 
@@ -31,6 +34,7 @@ type Purpose =
 	| { kind: "test"; admin: OwnerSessionRecord; proofExpires: number }
 	| { kind: "reauth"; admin: OwnerSessionRecord; draftRevision: string }
 	| { kind: "invite"; token: string }
+	| { kind: "link"; session: OwnerSessionRecord }
 	| { kind: "login"; returnTo: string };
 
 interface BoundAttempt {
@@ -54,6 +58,28 @@ type TestFailure =
 	| "invalid_provider_response"
 	| "provider_verification_failed"
 	| "provider_test_conflict";
+
+/** What a signed-in person is told when adding the provider to their own sign-in fails. */
+type LinkFailure =
+	| "provider_session_required"
+	| "provider_link_password_required"
+	| "provider_password_rate_limited"
+	| "provider_disabled"
+	| "provider_already_linked"
+	| "provider_identity_already_linked"
+	| "stale_provider_config"
+	| "provider_discovery_failed"
+	| "provider_busy"
+	| "invalid_provider_attempt"
+	| "provider_cancelled"
+	| "invalid_provider_response"
+	| "provider_verification_failed"
+	| "provider_person_unavailable";
+
+const linkFailures: ReadonlySet<string> = new Set<LinkFailure>([
+	"stale_provider_config", "provider_discovery_failed", "provider_busy", "invalid_provider_attempt",
+	"provider_cancelled", "invalid_provider_response", "provider_verification_failed",
+]);
 
 type InvitePurpose = Extract<Purpose, { kind: "invite" }>;
 
@@ -98,6 +124,15 @@ function returnsHtml(req: Request): boolean {
 
 function returnToSettings(res: Response, outcome: "success" | TestFailure): void {
 	res.status(303).setHeader("Location", `${SETTINGS}?test=${outcome}`).end();
+}
+
+function returnToMySignIn(res: Response, outcome: "success" | LinkFailure): void {
+	res.status(303).setHeader("Location", `${MY_SIGN_IN}?link=${outcome}`).end();
+}
+
+function replyLinkFailure(req: Request, res: Response, status: number, failure: LinkFailure): void {
+	if (returnsHtml(req)) returnToMySignIn(res, failure);
+	else error(res, status, failure);
 }
 
 function replyTestFailure(req: Request, res: Response, status: number, failure: TestFailure): void {
@@ -203,6 +238,7 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 
 	async function bindingMatches(req: R, purpose: Purpose): Promise<boolean> {
 		const current = await deps.readSession(req);
+		if (purpose.kind === "link") return current?.idHash === purpose.session.idHash && current.sub === purpose.session.sub;
 		return purpose.kind === "test" || purpose.kind === "reauth"
 			? current?.idHash === purpose.admin.idHash && current.sub === purpose.admin.sub
 			: current === null;
@@ -220,6 +256,9 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 	async function replyAttemptError(req: R, res: S, purpose: Purpose, status: number, code: TestFailure): Promise<void> {
 		if (isAdminTest(purpose)) {
 			replyTestFailure(req, res, status, code);
+		} else if (purpose.kind === "link") {
+			// A refusal only a test can make never reaches a link attempt.
+			replyLinkFailure(req, res, status, linkFailures.has(code) ? code as LinkFailure : "invalid_provider_attempt");
 		} else if (purpose.kind === "login" && returnsHtml(req) && code !== "invalid_provider_attempt") {
 			await deps.renderLoginFailure(req, res, { error: "provider_login_incomplete", returnTo: purpose.returnTo, status });
 		} else {
@@ -238,7 +277,8 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 		const browser = newOidcSecret();
 		let oidc: Awaited<ReturnType<typeof startOidc>>;
 		try {
-			const signIn = purpose.kind === "reauth" ? "reauthenticate" : chooseAccount ? "choose-account" : "default";
+			const signIn = purpose.kind === "reauth" ? "reauthenticate"
+				: chooseAccount || purpose.kind === "link" ? "choose-account" : "default";
 			oidc = await startOidc(config, callback, state, signIn);
 		} catch {
 			if (purpose.kind === "invite" && returnsHtml(req)) {
@@ -276,7 +316,13 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 			res.json({ provider: null });
 			return;
 		}
-		res.json({ provider: { label: active.label }, csrfToken: deps.ensureCsrfToken(req, res) });
+		// A signed-in person also learns whether the provider is already part of their sign-in.
+		const session = await deps.readSession(req);
+		res.json({
+			provider: { label: active.label },
+			csrfToken: deps.ensureCsrfToken(req, res),
+			...(session ? { linked: await isPersonLinkedToActiveOidc(active.revision, session.sub) } : {}),
+		});
 	});
 
 	app.get(`${BASE}/config`, requireAdmin, async (req, res) => {
@@ -354,6 +400,32 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 		});
 		if (result !== "enabled") return error(res, 409, result);
 		res.status(204).end();
+	});
+
+	// Add the provider to the signed-in person's own sign-in. A password typed
+	// for this attempt is the proof, because a stolen session alone must not be
+	// able to attach someone else's provider account. The attempt expires with
+	// the others, so the password is good for ATTEMPT_SECONDS and one return.
+	app.post(`${BASE}/link`, async (req, res) => {
+		if (!onOrigin(req, res) || !deps.csrfAuthorized(req, res)) return;
+		const session = await deps.readSession(req);
+		if (!session) return replyLinkFailure(req, res, 401, "provider_session_required");
+		const person = await deps.people.findBySubject(session.sub);
+		if (!person || person.removedAt !== null || person.pausedAt !== null) {
+			return replyLinkFailure(req, res, 401, "provider_session_required");
+		}
+		const active = await readOidcConfig("active");
+		if (!active) return replyLinkFailure(req, res, 404, "provider_disabled");
+		if (await isPersonLinkedToActiveOidc(active.revision, session.sub)) {
+			return replyLinkFailure(req, res, 409, "provider_already_linked");
+		}
+		const password = await deps.verifyCurrentPassword(req, person, field(req.body, "currentPassword"));
+		if (password.status === "rate_limited") {
+			res.setHeader("Retry-After", String(password.retryAfterSeconds));
+			return replyLinkFailure(req, res, 429, "provider_password_rate_limited");
+		}
+		if (password.status !== "ok") return replyLinkFailure(req, res, 401, "provider_link_password_required");
+		await begin(req, res, { kind: "link", session }, active);
 	});
 
 	for (const kind of ["login", "invite"] as const) {
@@ -461,6 +533,22 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 			browserCookie(res, "", 0);
 			res.status(303).setHeader("Location", purpose.returnTo).end();
 			return;
+		}
+
+		if (purpose.kind === "link") {
+			const outcome = await linkOidcIdentity(deps.people, {
+				revision, identity, subjectId: purpose.session.sub, sessionHash: purpose.session.idHash,
+			});
+			browserCookie(res, "", 0);
+			if (outcome === "linked") {
+				if (returnsHtml(req)) returnToMySignIn(res, "success");
+				else res.json({ linked: true });
+				return;
+			}
+			const failure: LinkFailure = outcome === "identity_taken" ? "provider_identity_already_linked"
+				: outcome === "already_linked" ? "provider_already_linked"
+				: outcome === "stale" ? "stale_provider_config" : "provider_person_unavailable";
+			return replyLinkFailure(req, res, 409, failure);
 		}
 
 		const invite = await previewPeopleInvite(purpose.token);

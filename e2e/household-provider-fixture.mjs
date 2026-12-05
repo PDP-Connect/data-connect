@@ -36,6 +36,17 @@ const people = new Map([
       email: "maya@household.invalid",
     },
   ],
+  [
+    // Same email as Maya, different subject: a different account at the provider.
+    "maya-other",
+    {
+      sub: "household-maya-other",
+      name: "Maya Other",
+      preferred_username: "maya.other",
+      groups: ["family"],
+      email: "maya@household.invalid",
+    },
+  ],
 ])
 const challengePattern = /^[A-Za-z0-9_-]{43}$/
 const verifierPattern = /^[A-Za-z0-9._~-]{43,128}$/
@@ -108,12 +119,23 @@ function authorizationPage(attempt) {
 <input type="hidden" name="attempt" value="${attempt}">
 <button type="submit" name="person" value="sam">Sam Rivera</button>
 <button type="submit" name="person" value="maya">Maya Rivera</button>
+<button type="submit" name="person" value="maya-other">Maya Other</button>
 </form>
 </main>
 </html>`
 }
 
-function fixtureHandler(callbackUrl, signingKey, publicJwk, attempts, codes) {
+// What a misbehaving provider does to the next ID token. A test sets one with
+// setFault() and the token endpoint applies it; the default is an honest provider.
+const faults = new Set([
+  "none",
+  "wrong-issuer",
+  "wrong-audience",
+  "bad-signature",
+  "expired",
+])
+
+function fixtureHandler(callbackUrl, signingKey, publicJwk, attempts, codes, state) {
   return async (req, res, issuer) => {
     const url = new URL(req.url ?? "/", issuer)
     const action = `${req.method} ${url.pathname}`
@@ -196,22 +218,24 @@ function fixtureHandler(callbackUrl, signingKey, publicJwk, attempts, codes) {
           return json(res, 400, { error: "invalid_grant" })
         codes.delete(code)
         const issuedAt = nowSeconds()
+        const expired = state.fault === "expired"
         const header = encodeJson({ alg: "RS256", kid: keyId, typ: "JWT" })
         const claims = encodeJson({
           ...issued.person,
-          iss: issuer,
-          aud: clientId,
+          iss: state.fault === "wrong-issuer" ? "https://not-the-provider.invalid" : issuer,
+          aud: state.fault === "wrong-audience" ? "another-application" : clientId,
           auth_time: issued.authenticatedAt,
-          iat: issuedAt,
-          exp: issuedAt + lifetime,
+          iat: expired ? issuedAt - 2 * lifetime : issuedAt,
+          exp: expired ? issuedAt - lifetime : issuedAt + lifetime,
           nonce: issued.nonce,
         })
         const input = `${header}.${claims}`
+        const key = state.fault === "bad-signature" ? state.otherKey : signingKey
         return json(res, 200, {
           access_token: opaqueValue(),
           token_type: "Bearer",
           expires_in: lifetime,
-          id_token: `${input}.${sign("RSA-SHA256", Buffer.from(input), signingKey).toString("base64url")}`,
+          id_token: `${input}.${sign("RSA-SHA256", Buffer.from(input), key).toString("base64url")}`,
         })
       }
       default:
@@ -281,7 +305,12 @@ export async function startHouseholdProviderFixture({ callbackUrl }) {
     }
     const attempts = new Map()
     const codes = new Map()
-    const handle = fixtureHandler(callbackUrl, privateKey, jwk, attempts, codes)
+    const state = {
+      fault: "none",
+      // Signs under the published key id, so only the signature is wrong.
+      otherKey: generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey,
+    }
+    const handle = fixtureHandler(callbackUrl, privateKey, jwk, attempts, codes, state)
     let issuer
     const server = createServer({ cert, key }, (req, res) => {
       handle(req, res, issuer).catch(() => {
@@ -306,7 +335,12 @@ export async function startHouseholdProviderFixture({ callbackUrl }) {
       return closing
     }
 
-    return { issuer, clientId, certificatePath, close }
+    function setFault(fault) {
+      if (!faults.has(fault)) throw new Error(`Unknown provider fault: ${fault}`)
+      state.fault = fault
+    }
+
+    return { issuer, clientId, certificatePath, close, setFault }
   } catch (error) {
     await rm(directory, { force: true, recursive: true })
     throw error

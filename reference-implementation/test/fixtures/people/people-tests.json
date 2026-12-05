@@ -224,6 +224,30 @@
 			"reason": "Only one worker may send a queued delivery during a live claim, and removal prevents further transport.",
 			"slice": "S3",
 			"status": "green_guard"
+		},
+		"provider-sign-in-refuses-every-bad-token-and-attempt": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "A wrong issuer, audience, signature, expiry, state or PKCE verifier signs nobody in and links nothing.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
+		"provider-sign-in-matches-issuer-and-subject-never-email": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "The same email under a different provider subject is not the same person.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
+		"provider-link-needs-a-recent-password": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "A person adds the provider to their own sign-in only with a signed-in session and a password typed for that attempt.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
+		"one-invite-redeemed-twice-at-once-has-one-winner": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "Two redemptions of one invite at the same moment make one person.",
+			"slice": "S5",
+			"status": "green_guard"
 		}
 	}
 }
