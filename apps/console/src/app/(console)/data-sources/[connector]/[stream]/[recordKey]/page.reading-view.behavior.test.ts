@@ -54,6 +54,16 @@ for (const [n, row] of tieRows.entries()) {
     emitted_at: at(TOTAL), id: row.id, object: "record", stream: "messages", warnings: [],
   });
 }
+// Messages the reading view cannot draw: attachments only (no text), no time, and one the ordered read
+// does not return although it is on the path.
+const onPath = { children_ids: ["x"], conversation_id: "conv-big", on_current_branch: true };
+const extra = [
+  { ...onPath, content: " \n ", create_time: new Date(Date.UTC(2026, 11, 4, 0, 0, 100, 500)).toISOString(), id: "conv-big:attach-1", node_id: "attach-1", role: "user" },
+  { ...onPath, content: "no time", create_time: null, id: "conv-big:notime-1", node_id: "notime-1", role: "user" },
+  { children_ids: ["x"], content: "ghost-text", conversation_id: "conv-tie", create_time: at(20000), id: "conv-tie:z-ghost", node_id: "ghost", on_current_branch: true, role: "user" },
+];
+const hiddenFromQueries = new Set(["conv-tie:z-ghost"]);
+for (const data of extra) messages.push({ data, emitted_at: at(TOTAL), id: data.id, object: "record", stream: "messages", warnings: [] });
 const queries: { filter?: Record<string, string>; limit?: number; range?: unknown }[] = [];
 
 mock.module(new URL("../../../../sources/connection-route.ts", import.meta.url).href, {
@@ -77,6 +87,7 @@ mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, {
     queryRecords: async (_c: string, _s: string, options: { cursor?: string; filter?: Record<string, string>; limit?: number; order?: "asc" | "desc"; range?: Record<string, { gte?: string; lt?: string }> }) => {
       queries.push({ filter: options.filter, limit: options.limit, range: options.range });
       let rows = messages.filter((m) => m.data.conversation_id === options.filter?.conversation_id && typeof m.data.create_time === "string");
+      rows = rows.filter((m) => !hiddenFromQueries.has(m.id));
       if (options.filter?.on_current_branch) rows = rows.filter((m) => String(m.data.on_current_branch) === options.filter?.on_current_branch);
       const bounds = options.range?.create_time;
       if (bounds) rows = rows.filter((m) => (bounds.gte === undefined || (m.data.create_time as string) >= bounds.gte) && (bounds.lt === undefined || (m.data.create_time as string) < bounds.lt));
@@ -233,4 +244,40 @@ test("a message inside the scan is marked, with no notice, and its next page kee
   assert.equal((html.match(/data-focus/g) ?? []).length, 1);
   assert.ok(!html.includes("is further in"));
   assert.equal(laterParams(html).around, "conv-tie:b-010");
+});
+
+test("a message with no text to read stays on its own page, not in a conversation that would drop it", async () => {
+  const html = await render("messages", "conv-big:attach-1");
+  assert.match(html, /<a [^>]*href="\/data-sources\/cin_1\/conversations\/conv-big"[^>]*>[\s\S]*?Open the conversation/);
+});
+
+test("a message with no time stays on its own page", async () => {
+  const html = await render("messages", "conv-big:notime-1");
+  assert.ok(html.includes("no time"));
+  assert.ok(html.includes("Open the conversation"));
+});
+
+test("a conversation opened at a message it cannot draw shows its first page, marks nothing and does not say far into", async () => {
+  const html = await render("conversations", "conv-big", { around: "conv-big:attach-1" });
+  assert.ok(html.includes("message-number-0<"));
+  assert.equal((html.match(/data-focus/g) ?? []).length, 0);
+  assert.ok(!html.includes("far into"));
+});
+
+test("a message the ordered read does not return is not called far into; the person is sent to its own page", async () => {
+  await assert.rejects(render("conversations", "conv-tie", { around: "conv-tie:z-ghost" }), (error: { digest?: string }) => {
+    assert.match(String(error.digest), /NEXT_REDIRECT/);
+    assert.ok(String(error.digest).includes("/data-sources/cin_1/messages/conv-tie%3Az-ghost?own=1"));
+    return true;
+  });
+  // That page keeps the message on its own page instead of sending it back.
+  const html = await render("messages", "conv-tie:z-ghost", { own: "1" });
+  assert.ok(html.includes("ghost-text"));
+  assert.ok(html.includes("Open the conversation"));
+});
+
+test("a true/false field on a record page reads Yes or No under a label without Is, on a page that is not a conversation too", async () => {
+  const html = await render("messages", "conv-big:alt-1");
+  assert.ok(!html.includes(">false<"));
+  assert.match(html, /On current branch<[\s\S]*?>No</);
 });

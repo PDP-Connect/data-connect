@@ -3,7 +3,7 @@
 import { unstable_rethrow } from "next/navigation";
 import { getRecord, queryRecords, type StreamRecord } from "../../lib/rs-client.ts";
 import { optionalServerData } from "../../lib/server-read.ts";
-import { loadReadingWindow, type ReadingEdge, type ReadingItem, readingEntries } from "./reading-view.ts";
+import { isReadableChild, loadReadingWindow, type ReadingEdge, type ReadingItem, readingEntries } from "./reading-view.ts";
 
 export interface ReadingPage {
   items: ReadingItem[];
@@ -11,8 +11,10 @@ export interface ReadingPage {
   focusId?: string;
   earlierId: string | null;
   nextCursor: string | null;
-  /** The opened message is past what the page could scan to: it is shown alone, with a way to the start. */
+  /** The opened message is proven to be past what the page could scan to: it is shown alone, with a way to the start. */
   farIn: boolean;
+  /** The opened message could be drawn but was not found in the order: the person is sent to its own page. */
+  unplaced: boolean;
 }
 
 /**
@@ -34,8 +36,8 @@ export async function readReadingPage(args: {
     const opened = args.around
       ? await optionalServerData(getRecord(connectorId, edge.childStream, args.around, scope))
       : null;
-    // Only a child of this record, on the path read, can be opened inside it.
-    const focus = opened && opened.data[edge.foreignKey] === parentKey && (!edge.pathField || opened.data[edge.pathField] === true) ? opened : null;
+    // Only a child of this record that the reading view can draw can be opened inside it.
+    const focus = opened && opened.data[edge.foreignKey] === parentKey && isReadableChild(edge, opened) ? opened : null;
     const orderValue = focus?.data[edge.orderField];
     const window = await loadReadingWindow<StreamRecord>({
       ...(args.cursor ? { cursor: args.cursor } : {}),
@@ -44,10 +46,11 @@ export async function readReadingPage(args: {
       parentKey,
       query: (options) => queryRecords(connectorId, edge.childStream, { ...scope, count: "none", ...options }),
     });
-    const farIn = Boolean(focus && !window.found);
+    const farIn = Boolean(focus && !window.found && window.far);
     return {
       earlierId: window.earlierId,
       farIn,
+      unplaced: Boolean(focus && !window.found && !window.far),
       items: readingEntries(farIn && focus ? [focus] : window.records, edge),
       ...(focus ? { focusId: focus.id } : {}),
       nextCursor: window.nextCursor,

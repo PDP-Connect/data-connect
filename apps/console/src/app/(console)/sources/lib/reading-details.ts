@@ -5,13 +5,18 @@
  * Which of a record's other fields a person reads on the page, by the kind of value and what the
  * manifest declares about it. No field or connector is named here.
  *
- *   technical  an identifier, a structured value (object, array, JSON) or a field the manifest gives no
- *              plain label: left to the technical details page, where every raw value is.
+ *   technical  an identifier, a structured value (an object, JSON, or a list that holds objects) or, where
+ *              `leftoverIsTechnical`, a field the manifest gives no plain label: left to the technical details
+ *              page, where every raw value is.
  *   yes-no     a true/false value: read as "Yes" or "No", its label without a leading "Is".
- *   plain      a date, or a plain value the manifest labels: read as it is.
+ *   plain      a date, a list of plain values, or a plain value the manifest labels: read as it is.
  *
  * An identifier is decided by declaration, never by the shape of a value: the stream's primary key,
  * the foreign key of a declared relationship, or a schema format of uuid.
+ *
+ * `leftoverIsTechnical` is for a page whose content is read elsewhere on it (a conversation), so a field
+ * nobody labelled is a leftover. On a page whose fields are the content it is off: no shipped manifest
+ * labels a field with a `title` (none of 3,506), so the rule would empty every such page.
  */
 export type FieldPlacement = "technical" | "yes-no" | "plain";
 
@@ -46,16 +51,22 @@ export function fieldPlacement(field: {
   /** The plain label the manifest declares, when it declares one. */
   label?: string | undefined;
   identifiers: ReadonlySet<string>;
+  leftoverIsTechnical: boolean;
 }): FieldPlacement {
   const { name, value, schema } = field;
   if (typeof value === "boolean") return "yes-no";
-  if (typeof value === "object" && value !== null) return "technical";
+  if (typeof value === "object" && value !== null && !isPlainList(value)) return "technical";
   const format = declared(schema, "format");
   if (field.identifiers.has(name) || format === "uuid") return "technical";
   const media = declared(schema, "contentMediaType");
   if (typeof media === "string" && /json/i.test(media)) return "technical";
   if (typeof value === "string" && (format === "date-time" || format === "date" || field.role === "event-time")) return "plain";
-  return field.label ? "plain" : "technical";
+  return field.label || !field.leftoverIsTechnical ? "plain" : "technical";
+}
+
+/** A list of strings and numbers (labels, tags, names) reads as it is; a list holding objects does not. */
+function isPlainList(value: object): boolean {
+  return Array.isArray(value) && value.every((item) => typeof item === "string" || typeof item === "number");
 }
 
 export const yesNo = (value: boolean): string => (value ? "Yes" : "No");

@@ -113,12 +113,21 @@ export function readingViewEdge(streams: readonly ReadingStream[], parentStream:
   return null;
 }
 
+/**
+ * Whether the reading view can draw this child: on the declared path, with a time to place it by, and
+ * something to read. A child it cannot draw stays on its own record page, so a person who opens it sees it.
+ */
+export function isReadableChild(edge: ReadingEdge, record: { id: string; data: Record<string, unknown> }): boolean {
+  const order = record.data[edge.orderField];
+  return (!edge.pathField || record.data[edge.pathField] === true) && typeof order === "string" && order !== "" && readingEntries([record], edge).length > 0;
+}
+
 /** The parent a child record is read inside, from the declared foreign key. Null when it has none. */
 export function readingParentOf(
   streams: readonly ReadingStream[],
   childStream: string,
   data: Record<string, unknown>,
-): { parentStream: string; parentKey: string; /** False when the manifest declares a reading path and this record is not on it. */ onPath: boolean } | null {
+): { parentStream: string; parentKey: string; /** False when the reading view cannot draw this record (see `isReadableChild`). */ readable: boolean } | null {
   const child = streams.find((stream) => stream.name === childStream);
   for (const relation of child?.relationships ?? []) {
     if (relation.cardinality !== "has_one" || !relation.stream || !relation.foreign_key) {
@@ -128,7 +137,7 @@ export function readingParentOf(
     const edge = typeof key === "string" && key ? edgeFor(child as ReadingStream, relation.stream) : null;
     if (typeof key === "string" && edge) {
       // The reading query keeps only records where the path field is true, so only those are found in it.
-      return { onPath: edge.pathField ? data[edge.pathField] === true : true, parentKey: key, parentStream: relation.stream };
+      return { parentKey: key, parentStream: relation.stream, readable: isReadableChild(edge, { data, id: key }) };
     }
   }
   return null;
@@ -228,6 +237,8 @@ export interface ReadingWindow<T> {
   earlierId: string | null;
   /** False when a record to read around was asked for and is not among the children read; then nothing else is read. */
   found: boolean;
+  /** With `found` false: true when the scan stopped at its limit with records left, which proves the record is further in. */
+  far: boolean;
 }
 
 // A timestamp can hold more records than a page. Reads past the first stop here, so a pathological
@@ -274,7 +285,7 @@ export async function loadReadingWindow<T extends { id: string; data: Record<str
     // Past the scan: nothing is read for the child, and no cursor is offered, since a cursor belongs to the
     // query that issued it. The caller shows the child it already holds and a link to a plain first page.
     if (at < 0) {
-      return { earlierId: null, found: false, nextCursor: null, records: [] };
+      return { earlierId: null, far: Boolean(last.has_more && last.next_cursor), found: false, nextCursor: null, records: [] };
     }
     // Records before it that share its order value are already read; fewer earlier ones are needed.
     const shown = from.slice(Math.max(0, at - lead));
@@ -285,6 +296,7 @@ export async function loadReadingWindow<T extends { id: string; data: Record<str
     const earlierExists = before ? before.has_more === true || (before.has_more === undefined && earlier.length === wanted) : true;
     return {
       earlierId: earlierExists ? (records[0]?.id ?? null) : null,
+      far: false,
       found: true,
       nextCursor: last.has_more ? (last.next_cursor ?? null) : null,
       records,
@@ -296,6 +308,7 @@ export async function loadReadingWindow<T extends { id: string; data: Record<str
   const page = await query({ cursor: args.cursor, filter, limit: size, order: "asc", ...(range ? { range } : {}) });
   return {
     earlierId: args.cursor ? (page.data[0]?.id ?? null) : null,
+    far: false,
     found: true,
     nextCursor: page.has_more ? (page.next_cursor ?? null) : null,
     records: page.data,

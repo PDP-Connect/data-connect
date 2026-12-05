@@ -71,7 +71,7 @@ export default async function RecordDetailPage({
   searchParams,
 }: {
   params: Promise<{ connector: string; stream: string; recordKey: string }>;
-  searchParams?: Promise<{ technical?: string; around?: string; cursor?: string }>;
+  searchParams?: Promise<{ technical?: string; around?: string; cursor?: string; own?: string }>;
 }) {
   const { connector, stream, recordKey } = await params;
   const query = await searchParams;
@@ -175,14 +175,15 @@ export default async function RecordDetailPage({
   // Where a manifest declares that this kind belongs to another that is read in order (a message in a
   // conversation), the record is read inside its parent, scrolled to. Only when the parent can be read.
   const readingStreams = connectorStreams as unknown as ReadingStream[];
-  // A record the parent's reading does not include (a regenerated reply off the path read) stays on its own
-  // page, with a link to the conversation, rather than opening a conversation that does not show it.
+  // A record the parent's reading cannot draw (a regenerated reply off the path read, one with nothing to read
+  // or no time) stays on its own page, with a link to the conversation, rather than opening a conversation
+  // that does not show it. `own=1` is how a conversation that could not place a message sends it here.
   let parentLink: { href: string; name: string } | null = null;
   if (!technical) {
     const parent = readingParentOf(readingStreams, streamName, record.data);
     if (parent && (await optionalServerData(getRecord(connectorId, parent.parentStream, parent.parentKey, { connectionId, connectorInstanceId: readInstanceId })))) {
       const parentHref = `/data-sources/${encodeURIComponent(connectionId)}/${encodeURIComponent(parent.parentStream)}/${encodeURIComponent(parent.parentKey)}`;
-      if (parent.onPath) {
+      if (parent.readable && query?.own !== "1") {
         redirect(`${parentHref}?around=${encodeURIComponent(record.id)}`);
       }
       parentLink = { href: parentHref, name: `Open the ${singularKind(sourceRecordLabel(parent.parentStream, connectorStreams as never))}` };
@@ -192,6 +193,9 @@ export default async function RecordDetailPage({
   const reading = readingEdge
     ? await readReadingPage({ around: query?.around, connectionId, connectorId, connectorInstanceId: readInstanceId, cursor: query?.cursor, edge: readingEdge, parentKey: record.id })
     : null;
+  if (reading?.unplaced && readingEdge && query?.around) {
+    redirect(`/data-sources/${encodeURIComponent(connectionId)}/${encodeURIComponent(readingEdge.childStream)}/${encodeURIComponent(query.around)}?own=1`);
+  }
 
   const connectorHref = `/data-sources/${encodeURIComponent(connectionId)}`;
   const streamHref = `${connectorHref}/${encodeURIComponent(streamName)}`;
@@ -304,8 +308,8 @@ export default async function RecordDetailPage({
   const fieldProperties = (childManifestStream as { schema?: { properties?: Record<string, unknown> } } | undefined)?.schema?.properties;
   const fieldLabels = manifestFieldLabels(childManifestStream as Parameters<typeof manifestFieldLabels>[0]);
   const renderField = ([name, value]: readonly [string, unknown]) => {
-    // Read as a conversation, a true/false value reads Yes or No, under a label that does not start with "Is".
-    if (reading && typeof value === "boolean") {
+    // A true/false value reads Yes or No, under a label that does not start with "Is".
+    if (typeof value === "boolean") {
       return <Field key={name} label={yesNoLabel(fieldLabels[name] ?? humanizeFieldLabel(name))}><p className="rr-g-record-text">{yesNo(value)}</p></Field>;
     }
     const date = recordDateText(value, recordMetadata?.field_capabilities?.[name]?.schema ?? fieldProperties?.[name], fieldCapabilities.find(field => field.name === name)?.role, now, initialOffset);
@@ -316,15 +320,13 @@ export default async function RecordDetailPage({
     );
   };
   const fieldEntries = recordFieldEntries(record.data, fieldCapabilities, fieldProperties, detailPreview.title, semanticTs?.field, streamName === "threads");
-  // Read as a conversation, identifiers, structured values and fields with no plain label are left to the
-  // technical details page. Of the rest, the fields the manifest names show in the open; dates and yes/no
-  // values sit under one fold.
+  // One rule decides which fields a person reads here (reading-details.ts): identifiers and structured values are
+  // left to the technical details page. Read as a conversation, so is a field with no plain label; the fields the
+  // manifest names show in the open, and dates and yes/no values sit under one fold.
   const identifiers = declaredIdentifiers(childManifestStream as Parameters<typeof declaredIdentifiers>[0]);
-  const readable = reading
-    ? fieldEntries.filter(([name, value]) => fieldPlacement({ identifiers, label: fieldLabels[name], name, role: fieldCapabilities.find(field => field.name === name)?.role, schema: recordMetadata?.field_capabilities?.[name]?.schema ?? fieldProperties?.[name], value }) !== "technical")
-    : fieldEntries;
-  const namedRows = reading ? readable.filter(([name]) => fieldLabels[name]).map(renderField) : [];
-  const fieldRows = (reading ? readable.filter(([name]) => !fieldLabels[name]) : readable).map(renderField);
+  const shown = fieldEntries.filter(([name, value]) => fieldPlacement({ identifiers, label: fieldLabels[name], leftoverIsTechnical: Boolean(reading), name, role: fieldCapabilities.find(field => field.name === name)?.role, schema: recordMetadata?.field_capabilities?.[name]?.schema ?? fieldProperties?.[name], value }) !== "technical");
+  const namedRows = reading ? shown.filter(([name]) => fieldLabels[name]).map(renderField) : [];
+  const fieldRows = (reading ? shown.filter(([name]) => !fieldLabels[name]) : shown).map(renderField);
   const recordPath = `${streamHref}/${encodeURIComponent(recordId)}`;
   const readingKind = readingEdge ? sourceRecordLabel(readingEdge.childStream, connectorStreams as never).replace(/^your\s+/i, "") : "";
   const readingNode = reading && readingEdge ? (

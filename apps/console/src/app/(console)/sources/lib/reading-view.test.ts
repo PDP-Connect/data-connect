@@ -90,17 +90,20 @@ test("a child with no declared order is not read in order", () => {
   assert.equal(readingViewEdge(streams as never, "threads"), null);
 });
 
-test("a message on the path read finds its conversation; one off the path says so", () => {
-  assert.deepEqual(readingParentOf(manifest.streams as never, "messages", { conversation_id: "c-1", on_current_branch: true, role: "user" }), {
-    onPath: true,
-    parentKey: "c-1",
-    parentStream: "conversations",
-  });
-  assert.equal(readingParentOf(manifest.streams as never, "messages", { conversation_id: "c-1", on_current_branch: false })?.onPath, false);
-  // A record that does not say is not on the path: the reading query filters it out too.
-  assert.equal(readingParentOf(manifest.streams as never, "messages", { conversation_id: "c-1" })?.onPath, false);
+test("a message the reading view can draw finds its conversation; one it cannot says so", () => {
+  const drawn = { content: "Hello", conversation_id: "c-1", create_time: "2026-12-04T00:00:00.000Z", on_current_branch: true, role: "user" };
+  assert.deepEqual(readingParentOf(manifest.streams as never, "messages", drawn), { parentKey: "c-1", parentStream: "conversations", readable: true });
+  const readable = (data: Record<string, unknown>, streams = manifest.streams) => readingParentOf(streams as never, "messages", data)?.readable;
+  // Off the path read, or not saying: the reading query filters it out too.
+  assert.equal(readable({ ...drawn, on_current_branch: false }), false);
+  assert.equal(readable({ ...drawn, on_current_branch: undefined }), false);
+  // Nothing to read in it (no body, or only blanks): the conversation would drop it.
+  assert.equal(readable({ ...drawn, content: null }), false);
+  assert.equal(readable({ ...drawn, content: " \n " }), false);
+  // No time: it cannot be placed in the order.
+  assert.equal(readable({ ...drawn, create_time: null }), false);
   // No declared path: every child is on it.
-  assert.equal(readingParentOf(noPath.streams as never, "messages", { conversation_id: "c-1", on_current_branch: false })?.onPath, true);
+  assert.equal(readable({ ...drawn, on_current_branch: false }, noPath.streams), true);
   assert.equal(readingParentOf(manifest.streams as never, "messages", { role: "user" }), null);
   assert.equal(readingParentOf(manifest.streams as never, "memories", { conversation_id: "c-1" }), null);
 });
@@ -314,6 +317,8 @@ test("a message that is not among the children asked for is reported as not foun
   });
   assert.equal(window.found, false);
   assert.deepEqual(window.records, []);
+  // The scan ran out of records without finding it: nothing proves it is further in.
+  assert.equal(window.far, false);
 });
 
 test("a message with no order value opens at the start of its conversation", async () => {
@@ -379,6 +384,8 @@ test("a message past the scan reads no more, and offers no cursor and no earlier
   const { calls, query } = store(0, [...tied.slice(0, 20), ...long]);
   const missed = await loadReadingWindow({ around: { id: "conv-big:b-long-399", orderValue: TIE_TIME }, edge: pathEdge, parentKey: "conv-big", query, size: 40 });
   assert.equal(missed.found, false);
+  // The scan stopped at its limit with records left: the message is proven to be further in.
+  assert.equal(missed.far, true);
   assert.deepEqual(missed.records, []);
   assert.equal(missed.nextCursor, null);
   assert.equal(missed.earlierId, null);

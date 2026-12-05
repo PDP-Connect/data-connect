@@ -1,0 +1,105 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+import assert from "node:assert/strict";
+import { mock, test } from "node:test";
+import * as React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+
+// Risk: a record that is not a conversation lists raw ids, objects and "true"/"false" in its details.
+// Oracle: the markup a person reads, for a mail-shaped record with a body, and for one without.
+
+Object.assign(globalThis, { React });
+mock.module("server-only", { namedExports: {} });
+mock.module(new URL("../../../../components/recordroom-shell-with-palette.tsx", import.meta.url).href, {
+  namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) },
+});
+mock.module(new URL("../../../../history/server-day.ts", import.meta.url).href, { namedExports: { readPersonOffset: async () => 0 } });
+
+const streams = [
+  {
+    name: "mail",
+    primary_key: ["id"],
+    query: { expand: [{ name: "body" }] },
+    schema: {
+      properties: {
+        folder: { type: "string" },
+        from_name: { type: "string", x_pdpp_role: "actor" },
+        headers: { type: "object" },
+        id: { type: "string" },
+        is_read: { type: "boolean" },
+        is_starred: { type: "boolean" },
+        labels: { items: { type: "string" }, type: "array" },
+        received_at: { format: "date-time", type: "string" },
+        size_bytes: { type: "integer" },
+        subject: { type: "string", x_pdpp_role: "primary-title" },
+        thread_ref: { format: "uuid", type: "string" },
+      },
+    },
+  },
+  { display: { feed_role: "part" }, name: "mail_bodies", primary_key: ["id"], relationships: [{ cardinality: "has_one", foreign_key: "mail_id", stream: "mail" }], schema: { properties: { id: { type: "string" }, mail_id: { type: "string" }, text: { type: "string", x_pdpp_role: "primary-title" } } } },
+];
+const data = {
+  folder: "Inbox",
+  from_name: "Alex Rivera",
+  headers: { "x-mailer": "Example 1.0" },
+  id: "m-1",
+  is_read: false,
+  is_starred: true,
+  labels: ["Housing"],
+  received_at: "2026-12-04T09:00:00.000Z",
+  size_bytes: 1842,
+  subject: "Lease renewal",
+  thread_ref: "3f2c9a10-0000-4000-8000-000000000000",
+};
+const body = { data: { id: "body-1", mail_id: "m-1", text: "Hello, the renewal is attached." }, emitted_at: "2026-12-04T09:00:00.000Z", id: "body-1", object: "record", stream: "mail_bodies", warnings: [] };
+let withBody = true;
+
+mock.module(new URL("../../../../sources/connection-route.ts", import.meta.url).href, {
+  namedExports: {
+    connectorInstanceIdForConnection: () => "inst-1",
+    resolveConnectionForRecordsRoute: async () => ({ connection_id: "cin_1", connector_display_name: "Mail", connector_id: "c", display_name: null }),
+  },
+});
+mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, {
+  namedExports: {
+    getRecord: async (_c: string, stream: string) => {
+      if (stream === "mail_bodies") return body;
+      return { data, emitted_at: data.received_at, expanded: withBody ? { body } : {}, id: "m-1", object: "record", stream: "mail", warnings: [] };
+    },
+    getStreamMetadata: async (_c: string, stream: string) =>
+      stream === "mail"
+        ? { expand_capabilities: [{ cardinality: "has_one", child_parent_key_field: "mail_id", granted: true, name: "body", stream: "mail_bodies", target_stream: "mail_bodies", usable: true }], field_capabilities: { subject: { role: "primary-title" } } }
+        : { expand_capabilities: [], field_capabilities: { text: { granted: true, role: "primary-title" } } },
+    listConnectorManifests: async () => [{ connector_id: "c", streams }],
+    queryRecords: async () => ({ data: [], has_more: false, object: "list", warnings: [] }),
+  },
+});
+
+async function render() {
+  const { default: Page } = await import("./page.tsx");
+  const element = await Page({ params: Promise.resolve({ connector: "cin_1", recordKey: "m-1", stream: "mail" }), searchParams: Promise.resolve({}) });
+  return renderToStaticMarkup(element as React.ReactElement);
+}
+
+test("a record with a body keeps plain values and dates under Other details, reads yes/no as Yes or No, and leaves ids and objects off the page", async () => {
+  withBody = true;
+  const html = await render();
+  assert.ok(html.includes("Hello, the renewal is attached."));
+  const fold = html.indexOf("<details");
+  assert.ok(fold > html.indexOf("Hello, the renewal"), "the details sit after the text");
+  const details = html.slice(fold);
+  assert.ok(details.includes("Alex Rivera") && details.includes("Inbox") && details.includes("1842"), "plain values stay");
+  assert.match(details, /Read<[\s\S]*?>No</);
+  assert.match(details, /Starred<[\s\S]*?>Yes</);
+  assert.ok(!html.includes("Is read") && !html.includes("Is starred") && !html.includes(">true<") && !html.includes(">false<"));
+  assert.ok(!html.includes("x-mailer") && !html.includes("3f2c9a10") && !html.includes("body-1"), "objects, uuids and ids are not read here");
+});
+
+test("a record with no body shows its fields in the open under the same rule", async () => {
+  withBody = false;
+  const html = await render();
+  assert.ok(!html.includes("<details"));
+  assert.ok(html.includes("Alex Rivera") && html.includes("1842"));
+  assert.match(html, /Starred<[\s\S]*?>Yes</);
+  assert.ok(!html.includes("x-mailer") && !html.includes("3f2c9a10"));
+});
