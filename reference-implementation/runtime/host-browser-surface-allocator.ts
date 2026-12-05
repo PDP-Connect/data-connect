@@ -378,17 +378,15 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 				{ effect: "refused" },
 			);
 		}
-		// Another run may still own a start on this surface: unanswered, or in
-		// flight. Recording this run's lease over it would lose the only record
-		// of that start, and the host would keep a browser nobody releases. So
-		// release that run by its own id first. If the host cannot confirm, this
-		// start fails and asks again, and that run stays outstanding. Each wait
-		// can end with the surface handed to a third run, so the binding is
-		// checked again after every release and right before the request.
-		for (const [otherRunId, outstanding] of [...this.#outstandingStartsByRunId]) {
-			if (outstanding.surfaceId !== request.surfaceId || otherRunId === runId) {
-				continue;
-			}
+		// Another run may still hold this surface: a start unanswered or in
+		// flight, or a ready lease whose stop did not finish. Recording this run's
+		// lease over it would lose the only record of that browser, and the host
+		// would keep a browser nobody releases. So release that run by its own id
+		// first. If the host cannot confirm, this start fails and asks again, and
+		// that run stays outstanding. Each wait can end with the surface handed to
+		// a third run, so the binding is checked again after every release and
+		// right before the request.
+		for (const otherRunId of this.#otherRunsHolding(request.surfaceId, runId)) {
 			try {
 				await this.#releaseRunOnHost(otherRunId);
 			} catch (error) {
@@ -486,6 +484,22 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 		return surface;
 	}
 
+	/** Every run but `runId` that still holds `surfaceId`: outstanding, or with a lease record. */
+	#otherRunsHolding(surfaceId: string, runId: string): string[] {
+		const holders = new Set<string>();
+		for (const [otherRunId, outstanding] of this.#outstandingStartsByRunId) {
+			if (outstanding.surfaceId === surfaceId) {
+				holders.add(otherRunId);
+			}
+		}
+		const record = this.#leasesBySurfaceId.get(surfaceId);
+		if (record) {
+			holders.add(record.runId);
+		}
+		holders.delete(runId);
+		return [...holders];
+	}
+
 	#staleStart(effect?: HostRequestEffect): HostBrowserSurfaceAllocatorError {
 		return new HostBrowserSurfaceAllocatorError(
 			"host_browser_surface_stale_start",
@@ -561,13 +575,13 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 	 * order, and a late failure must not reset the count or the timer that a
 	 * success has just cleared.
 	 */
-	#releaseRunOnHost(runId: string): Promise<void> {
+	#releaseRunOnHost(runId: string, url = this.#runUrl(runId)): Promise<void> {
 		const inFlight = this.#releasesInFlightByRunId.get(runId);
 		if (inFlight) {
 			return inFlight;
 		}
-		const outstanding = this.#outstandingStartsByRunId.get(runId);
-		const release: Promise<void> = this.#sendRunRelease(runId, outstanding).finally(() => {
+		const outstanding = this.#outstandingFor(runId);
+		const release: Promise<void> = this.#sendRunRelease(runId, outstanding, url).finally(() => {
 			if (this.#releasesInFlightByRunId.get(runId) === release) {
 				this.#releasesInFlightByRunId.delete(runId);
 			}
@@ -576,12 +590,40 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 		return release;
 	}
 
+	/**
+	 * The entry that watches `runId`'s release. A run with a ready lease has no
+	 * entry, because its start was answered; but when its release fails the host
+	 * still holds the browser, so the release is watched like an ambiguous start:
+	 * retried, and quarantined if the host never acknowledges.
+	 */
+	#outstandingFor(runId: string): OutstandingStart | undefined {
+		const existing = this.#outstandingStartsByRunId.get(runId);
+		if (existing) {
+			return existing;
+		}
+		const surfaceId = this.#surfaceIdsByRunId.get(runId);
+		const record = surfaceId ? this.#leasesBySurfaceId.get(surfaceId) : undefined;
+		if (!surfaceId || record?.runId !== runId) {
+			return undefined;
+		}
+		const watched: OutstandingStart = {
+			ambiguous: true,
+			failedReleases: 0,
+			quarantined: false,
+			surface: record.surface,
+			surfaceId,
+		};
+		this.#outstandingStartsByRunId.set(runId, watched);
+		return watched;
+	}
+
 	async #sendRunRelease(
 		runId: string,
 		outstanding: OutstandingStart | undefined,
+		url: string,
 	): Promise<void> {
 		try {
-			await this.#requestNoContent("DELETE", this.#runUrl(runId));
+			await this.#requestNoContent("DELETE", url);
 		} catch (error) {
 			// A failure counts against the entry this request was sent for.
 			if (outstanding && this.#outstandingStartsByRunId.get(runId) === outstanding) {
@@ -788,16 +830,13 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 		// An unanswered start has no host surface id. Releasing its run makes
 		// the host tear down that browser when the start completes, and refuse
 		// the run from then on.
-		if (record.hostSurfaceId === null) {
-			await this.#releaseRunOnHost(record.runId);
-		} else {
-			await this.#requestNoContent(
-				"DELETE",
-				this.#leaseUrl(record.hostSurfaceId),
-			);
-			this.#forgetLease(request.surfaceId, record.runId, record);
-			this.#forgetBinding(request.surfaceId, record.runId);
-		}
+		// A ready lease is released through the same one request per run, so a
+		// failed stop is watched and retried like any other release the host
+		// does not acknowledge.
+		await this.#releaseRunOnHost(
+			record.runId,
+			record.hostSurfaceId === null ? undefined : this.#leaseUrl(record.hostSurfaceId),
+		);
 		return { ...record.surface, health: "stopping" };
 	}
 

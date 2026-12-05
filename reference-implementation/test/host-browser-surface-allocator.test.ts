@@ -653,9 +653,11 @@ test("a late surface stop does not erase the next run's ready lease", async () =
 	const stopping = allocator.stopSurface({ reason: "surface_failed", surfaceId: "surface_1" });
 	await host.deleteStarted;
 	allocator.bindRunToSurface({ runId: "run-next", surfaceId: "surface_1" });
-	const next = await allocator.ensureSurface(CHASE_SURFACE_REQUEST);
+	// The next run's start joins the stop already in flight, then starts.
+	const nextStart = allocator.ensureSurface(CHASE_SURFACE_REQUEST);
 	host.complete();
 	await stopping;
+	const next = await nextStart;
 	assert.equal(next.cdp_url, "http://127.0.0.1:9222/run-next");
 	assert.equal((await allocator.getSurfaceStatus("surface_1"))?.cdp_url, next.cdp_url);
 });
@@ -2356,4 +2358,82 @@ test("a start refused before it was ever sent leaves nothing outstanding", async
 	allocator.bindRunToSurface({ runId: "run-b", surfaceId: "surface_1" });
 	assert.equal((await allocator.ensureSurface(CHASE_SURFACE_REQUEST)).health, "ready");
 	assert.ok(!host.calls.some((call) => call.startsWith("DELETE")));
+});
+
+test("a ready lease whose stop the host refuses stays watched, and the next run releases it before it starts", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const host = createRunTrackingHost();
+	const allocator = retryingAllocator(host.fetchImpl);
+	allocator.bindRunToSurface({ runId: "run-a", surfaceId: "surface_1" });
+	assert.equal((await allocator.ensureSurface(CHASE_SURFACE_REQUEST)).health, "ready");
+
+	// The stop of run A's ready lease fails: the host is still holding the browser.
+	host.state.terminationFails = true;
+	await assert.rejects(allocator.stopSurface({ reason: "surface_failed", runId: "run-a", surfaceId: "surface_1" }));
+	assert.deepEqual(allocator.unreconciledStarts(), [
+		{ failedReleases: 1, quarantined: false, runId: "run-a", surfaceId: "surface_1" },
+	]);
+
+	// Run B takes the surface. It must not start over run A's browser.
+	allocator.bindRunToSurface({ runId: "run-b", surfaceId: "surface_1" });
+	const refused = await outcomeOf(allocator.ensureSurface(CHASE_SURFACE_REQUEST));
+	assert.ok(refused.error instanceof HostBrowserSurfaceAllocatorError);
+	assert.equal(refused.error.code, "host_browser_surface_unreconciled");
+	assert.ok(!host.calls.includes("POST run-b"), "run B sent nothing while run A's browser was held");
+	assert.deepEqual([...host.live.keys()], ["run-a"]);
+
+	// The host recovers: run B releases run A by its id, then starts.
+	host.state.terminationFails = false;
+	assert.equal((await allocator.ensureSurface(CHASE_SURFACE_REQUEST)).health, "ready");
+	assert.deepEqual([...host.live.keys()], ["run-b"], "run A's browser was released");
+	assert.deepEqual(allocator.unreconciledStarts(), []);
+	assert.ok(host.calls.indexOf("DELETE run run-a") < host.calls.indexOf("POST run-b"));
+});
+
+test("a ready lease whose stop failed is retried on its own once the host recovers, and quarantined while it does not", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const host = createRunTrackingHost();
+	const allocator = retryingAllocator(host.fetchImpl);
+	allocator.bindRunToSurface({ runId: "run-a", surfaceId: "surface_1" });
+	await allocator.ensureSurface(CHASE_SURFACE_REQUEST);
+	host.state.terminationFails = true;
+	await assert.rejects(allocator.stopSurface({ reason: "surface_failed", runId: "run-a", surfaceId: "surface_1" }));
+
+	// Backoff retries fail, then the surface is out of use.
+	for (const delay of [100, 200]) {
+		t.mock.timers.tick(delay);
+		await settle();
+	}
+	assert.deepEqual(allocator.unreconciledStarts(), [
+		{ failedReleases: 3, quarantined: true, runId: "run-a", surfaceId: "surface_1" },
+	]);
+	assert.equal((await allocator.getSurfaceStatus("surface_1"))?.health, "unhealthy");
+
+	host.state.terminationFails = false;
+	t.mock.timers.tick(1_000);
+	await settle();
+	assert.equal(host.live.size, 0);
+	assert.deepEqual(allocator.unreconciledStarts(), []);
+});
+
+test("a start whose retry was refused is released before the next run starts, so stopping the next run cannot strand it", async () => {
+	const host = createRunTrackingHost();
+	host.unknownRuns.add("run-a");
+	const allocator = hostAllocator(host.fetchImpl);
+	allocator.bindRunToSurface({ runId: "run-a", surfaceId: "surface_1" });
+	assert.equal((await allocator.ensureSurface(CHASE_SURFACE_REQUEST)).health, "starting");
+
+	// The retry never connects: that proves nothing about the first POST, which the host holds.
+	host.state.refusePosts = true;
+	const refused = await outcomeOf(allocator.ensureSurface(CHASE_SURFACE_REQUEST));
+	assert.ok(refused.error instanceof HostBrowserSurfaceAllocatorError);
+	host.state.refusePosts = false;
+	host.unknownRuns.delete("run-a");
+
+	allocator.bindRunToSurface({ runId: "run-b", surfaceId: "surface_1" });
+	assert.equal((await allocator.ensureSurface(CHASE_SURFACE_REQUEST)).health, "ready");
+	assert.deepEqual([...host.live.keys()], ["run-b"], "run A's browser was released before run B started");
+
+	await allocator.stopSurface({ reason: "surface_failed", runId: "run-b", surfaceId: "surface_1" });
+	assert.equal(host.live.size, 0, "stopping run B leaves no browser behind");
 });
