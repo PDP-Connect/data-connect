@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { mock, test } from "node:test";
+import { mock, type TestContext, test } from "node:test";
 
 let requestUrl = "";
 let verifySession: () => Promise<void> = async () => {};
@@ -84,7 +84,7 @@ test("getRecord sends the stored id as connection_id when the owner listing has 
 
 /** A fetch stub: the owner listing answers with `listing`, every other path is recorded and answers a record. */
 function stubFetch(
-  t: Parameters<Parameters<typeof test>[1]>[0],
+  t: TestContext,
   listing: () => Response | Promise<Response>
 ): URL[] {
   const recordUrls: URL[] = [];
