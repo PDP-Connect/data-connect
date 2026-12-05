@@ -395,18 +395,15 @@ test("app access uses the installed connector's display name", () => {
   assert.deepEqual(access?.sources, ["H-E-B"]);
 });
 
-test("the legacy owner key stays in Activity and is excluded from app access", () => {
+test("the legacy owner key is in no list of apps, so Activity never names it", () => {
   const label = "PDPP Polyfill Owner Bootstrap";
   const owner = registration("pdpp-polyfill-owner-bootstrap", { client_name: label, return_host: null });
   const app = registration("unrelated-app", { client_name: label, return_host: null });
-  assert.deepEqual(groupGrantAccessByApp([owner, app]).map(({ clientIds }) => clientIds), [["unrelated-app"]]);
-  const activity = groupGrantAccessByApp([owner, app], undefined, [], undefined, { includeOwnerKey: true });
-  const reads = [owner, app].map(({ client_id }) => ({
-    client_id, day: "2026-01-01", reads: 1, across_sources: 1, sources: [], last_at: null, permission_refusals: 0,
-  }));
-  const named = groupAppHistory(reads, activity);
-  assert.equal(named.find((row) => row.client_id === owner.client_id)?.app.name, "You (owner key)");
-  assert.equal(named.find((row) => row.client_id === app.client_id)?.app.name, label);
+  const apps = groupGrantAccessByApp([owner, app]);
+  assert.deepEqual(apps.map(({ clientIds }) => clientIds), [["unrelated-app"]]);
+  const read = (client_id: string) => ({ client_id, day: "2026-01-01", reads: 1, across_sources: 1, sources: [], last_at: null, permission_refusals: 0 });
+  // A read by the owner key has no app to be listed under.
+  assert.deepEqual(groupAppHistory([read(owner.client_id), read(app.client_id)], apps).map((row) => row.client_id), ["unrelated-app"]);
 });
 
 test("an app's access names each account once when its permissions overlap", () => {
