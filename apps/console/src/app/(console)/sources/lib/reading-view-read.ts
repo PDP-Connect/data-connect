@@ -3,7 +3,7 @@
 import { unstable_rethrow } from "next/navigation";
 import { getRecord, queryRecords, type StreamRecord } from "../../lib/rs-client.ts";
 import { optionalServerData } from "../../lib/server-read.ts";
-import { isReadableChild, loadReadingWindow, type ReadingEdge, type ReadingItem, readingEntries } from "./reading-view.ts";
+import { isReadableChild, loadReadingWindow, type ReadingEdge, type ReadingItem, readingEntries, validReadingBound } from "./reading-view.ts";
 
 export interface ReadingPage {
   items: ReadingItem[];
@@ -37,16 +37,21 @@ export async function readReadingPage(args: {
   const { connectorId, connectionId, connectorInstanceId, edge, parentKey } = args;
   const scope = { connectionId, connectorInstanceId };
   try {
-    // After the first page, the window is carried by its cursor and bound, not found again from the opened message.
-    const opened = args.around && !args.cursor
+    // A cursor is sent only with the bound it was issued under. A bound that is not valid, or an old link that has
+    // the opened message and a cursor but no bound, is not trusted: the cursor is dropped and the window starts
+    // again, at the opened message when the link names one, else at the start.
+    const bound = validReadingBound(edge, args.from) ? args.from : undefined;
+    const restart = Boolean(args.cursor && (args.from !== undefined ? !bound : args.around));
+    const cursor = args.cursor && !restart ? args.cursor : undefined;
+    const opened = args.around && !cursor
       ? await optionalServerData(getRecord(connectorId, edge.childStream, args.around, scope))
       : null;
     // Only a child of this record that the reading view can draw can be opened inside it.
     const focus = opened && opened.data[edge.foreignKey] === parentKey && isReadableChild(edge, opened) ? opened : null;
     const orderValue = focus?.data[edge.orderField];
     const window = await loadReadingWindow<StreamRecord>({
-      ...(args.cursor ? { cursor: args.cursor } : {}),
-      ...(args.cursor && args.from ? { bound: args.from } : {}),
+      ...(cursor ? { cursor } : {}),
+      ...(cursor && bound ? { bound } : {}),
       ...(focus ? { around: { id: focus.id, orderValue: typeof orderValue === "string" ? orderValue : null } } : {}),
       edge,
       parentKey,

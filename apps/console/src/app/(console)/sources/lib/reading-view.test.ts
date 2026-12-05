@@ -12,6 +12,7 @@ import {
   readingParentOf,
   readingViewEdge,
   singularKind,
+  validReadingBound,
 } from "./reading-view.ts";
 
 // The pinned ChatGPT manifest with the declarations the connector repo still has to add (see
@@ -30,6 +31,7 @@ test("a stream whose children declare an author and a body is read as a conversa
     childStream: "messages",
     foreignKey: "conversation_id",
     orderField: "create_time",
+    orderFormat: "date-time",
     pathField: "on_current_branch",
   });
 });
@@ -469,4 +471,57 @@ test("a window carries the bound it was issued under, and a later page uses it w
   assert.equal(next.bound, TIE_TIME);
   const plain = await loadReadingWindow({ edge: pathEdge, parentKey: "conv-big", query, size: 40 });
   assert.equal(plain.bound, null);
+});
+
+// Mutations between the reads of a cut window must never put a message on the page twice, or leave the page
+// claiming a message it does not show.
+type Row = { id: string; data: Record<string, unknown> };
+const tiedAfterScan = (change: (rows: Row[]) => void) => {
+  let changed = false;
+  const { query } = store(0, [...tied], {
+    afterRead: (reads, rows) => {
+      if (reads === 2 && !changed) {
+        changed = true;
+        change(rows);
+      }
+    },
+  });
+  return { changed: () => changed, query };
+};
+
+test("a message already read before the boundary that is re-sorted past it is shown once", async () => {
+  const { changed, query } = tiedAfterScan((rows) => {
+    const moved = rows.find((r) => r.id === tieId(20));
+    if (moved) moved.data.create_time = "2026-12-04T12:00:01.000Z";
+  });
+  const window = await loadReadingWindow({ around: { id: tieId(30), orderValue: TIE_TIME }, edge: pathEdge, parentKey: "conv-big", query, size: 40 });
+  assert.ok(changed());
+  const ids = window.records.map((r) => r.id);
+  assert.equal(new Set(ids).size, ids.length, "no message twice");
+  assert.ok(window.found && ids.includes(tieId(30)));
+});
+
+for (const [label, change] of [
+  ["deleted", (rows: Row[]) => void rows.splice(rows.findIndex((r) => r.id === tieId(30)), 1)],
+  ["pushed past the end of the window by records inserted before it", (rows: Row[]) => void rows.push(...Array.from({ length: 40 }, (_, n) => record(`conv-big:b-tie-028-${String(n).padStart(2, "0")}`, { conversation_id: "conv-big", create_time: TIE_TIME, on_current_branch: true })))],
+] as const) {
+  test(`an opened message ${label} while the window is read is reported not found, never as found`, async () => {
+    const { changed, query } = tiedAfterScan(change);
+    const window = await loadReadingWindow({ around: { id: tieId(30), orderValue: TIE_TIME }, edge: pathEdge, parentKey: "conv-big", query, size: 40 });
+    assert.ok(changed());
+    assert.equal(window.found, false);
+    assert.equal(window.far, false);
+    assert.deepEqual(window.records, []);
+    assert.equal(window.nextCursor, null);
+  });
+}
+
+test("a bound is valid for the order field's kind: a date for a date field, a plain string otherwise", () => {
+  const dated = readingViewEdge(manifest.streams as never, "conversations");
+  assert.ok(dated);
+  assert.equal(validReadingBound(dated, "2026-12-04T12:00:00.000Z"), true);
+  assert.equal(validReadingBound(dated, "tomorrow-ish"), false);
+  assert.equal(validReadingBound(dated, ""), false);
+  assert.equal(validReadingBound(dated, undefined), false);
+  assert.equal(validReadingBound(dated, "2026-12-04T12:00:00.000Z".repeat(20)), false);
 });

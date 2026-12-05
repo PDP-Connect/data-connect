@@ -330,3 +330,15 @@ test("the next page of a window still reads when the message it was opened at is
     messages.splice(at, 0, anchor as never);
   }
 });
+
+test("a cursor with a bound that is not a date is dropped, and the conversation restarts at its start", async () => {
+  const html = await render("conversations", "conv-big", { cursor: "bogus-cursor", from: "not-a-date" });
+  assert.ok(html.includes("message-number-0<"), "the first page is drawn, not nothing");
+  assert.ok(!html.includes("Earlier messages"));
+});
+
+test("an old link with a cursor and the opened message but no bound restarts at that message", async () => {
+  const html = await render("conversations", "conv-big", { around: "conv-big:node-4322", cursor: "bogus-cursor" });
+  assert.ok(html.includes("message-number-4321"));
+  assert.equal((html.match(/data-focus/g) ?? []).length, 1);
+});

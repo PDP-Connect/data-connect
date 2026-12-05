@@ -25,7 +25,7 @@ export interface ReadingStream {
   query?: { range_filters?: Record<string, readonly string[] | undefined> };
   relationships?: Array<{ name?: string; stream?: string; foreign_key?: string; cardinality?: string }>;
   schema?: {
-    properties?: Record<string, { x_pdpp_role?: unknown; x_pdpp_text_encoding?: unknown; x_pdpp_actor_values?: unknown } | undefined>;
+    properties?: Record<string, { format?: unknown; x_pdpp_role?: unknown; x_pdpp_text_encoding?: unknown; x_pdpp_actor_values?: unknown } | undefined>;
   };
 }
 
@@ -60,6 +60,8 @@ export interface ReadingEdge {
   foreignKey: string;
   /** The child field the list is ordered by. */
   orderField: string;
+  /** The schema format of the order field (date-time), when the manifest declares one. */
+  orderFormat?: string;
   /** The child field declaring who wrote it. */
   actorField: string;
   /** The child field holding the text. */
@@ -90,6 +92,7 @@ function edgeFor(child: ReadingStream, parentStream: string): ReadingEdge | null
   const pathField = fieldWithRole(child, "reading-path");
   const actorValues = declaredActorValues(child.schema?.properties?.[actorField]?.x_pdpp_actor_values);
   const encoding = child.schema?.properties?.[bodyField]?.x_pdpp_text_encoding;
+  const orderFormat = child.schema?.properties?.[child.cursor_field]?.format;
   return {
     actorField,
     ...(actorValues ? { actorValues } : {}),
@@ -98,6 +101,7 @@ function edgeFor(child: ReadingStream, parentStream: string): ReadingEdge | null
     childStream: child.name,
     foreignKey: relation.foreign_key,
     orderField: child.cursor_field,
+    ...(typeof orderFormat === "string" ? { orderFormat } : {}),
     ...(pathField ? { pathField } : {}),
   };
 }
@@ -238,6 +242,17 @@ export type ReadingQuery = (options: {
 }) => Promise<{ data: { id: string; data: Record<string, unknown> }[]; has_more?: boolean; next_cursor?: string }>;
 
 export const READING_PAGE_SIZE = 40;
+
+/**
+ * Whether a bound carried in a link can be what a window was issued under: a date where the manifest declares the
+ * order field a date, a short plain string otherwise. A link that fails this is not trusted with a cursor.
+ */
+export function validReadingBound(edge: ReadingEdge, value: string | undefined): value is string {
+  if (typeof value !== "string" || !value || value.length > 64) {
+    return false;
+  }
+  return edge.orderFormat === "date-time" || edge.orderFormat === "date" ? /^\d{4}-\d{2}-\d{2}/.test(value) && !Number.isNaN(Date.parse(value)) : true;
+}
 // How many messages before the one a person opened are shown with it.
 const READING_LEAD = 12;
 
@@ -341,7 +356,13 @@ export async function loadReadingWindow<T extends { id: string; data: Record<str
         nextCursor = cut.has_more ? (cut.next_cursor ?? null) : null;
       }
     }
-    const records = [...earlier, ...from.slice(start, end)];
+    // Records can move between the reads: a message read before the boundary may have been re-sorted into the tail.
+    // Show each once, the first time it is read, and show the opened message only if it is on the page.
+    const seen = new Set<string>();
+    const records = [...earlier, ...from.slice(start, end)].filter((record) => !seen.has(record.id) && seen.add(record.id));
+    if (!seen.has(args.around.id)) {
+      return { bound: null, earlierId: null, far: false, found: false, nextCursor: null, records: [] };
+    }
     const earlierExists = before ? before.has_more === true || (before.has_more === undefined && earlier.length === wanted) : true;
     return {
       bound: orderValue,
