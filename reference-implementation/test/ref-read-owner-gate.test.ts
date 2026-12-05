@@ -197,11 +197,18 @@ async function issueOwnerToken(asUrl: string, sessionCookie: string): Promise<st
   });
   assert.equal(deviceStatus, 200);
 
-  const approveResp = await fetch(`${asUrl}/device/approve`, {
+  // A form naming another account is refused; the signed-in person's own approval then goes through.
+  const refusedResp = await fetch(`${asUrl}/device/approve`, {
     body: JSON.stringify({
       subject_id: "owner_token_must_not_unlock_ref_reads",
       user_code: stringField(device, "user_code"),
     }),
+    headers: { "Content-Type": "application/json", Cookie: sessionCookie },
+    method: "POST",
+  });
+  assert.equal(refusedResp.status, 403);
+  const approveResp = await fetch(`${asUrl}/device/approve`, {
+    body: JSON.stringify({ user_code: stringField(device, "user_code") }),
     headers: { "Content-Type": "application/json", Cookie: sessionCookie },
     method: "POST",
   });

@@ -262,8 +262,15 @@ async function issueOwnerTokenViaDeviceFlow(asUrl: string, clientId: string, coo
   assert.equal(deviceResp.status, 200);
   const device = (await deviceResp.json()) as DeviceAuthorizationBody;
 
+  // A form naming another account is refused and checks no code; the person's own approval then goes through.
+  const refusedResp = await fetch(`${asUrl}/device/approve`, {
+    body: JSON.stringify({ subject_id: "attacker_refused_when_owner_auth_enabled", user_code: device.user_code }),
+    headers: { "Content-Type": "application/json", Cookie: cookie },
+    method: "POST",
+  });
+  assert.equal(refusedResp.status, 403);
   const approveResp = await fetch(`${asUrl}/device/approve`, {
-    body: JSON.stringify({ subject_id: "attacker_ignored_when_owner_auth_enabled", user_code: device.user_code }),
+    body: JSON.stringify({ user_code: device.user_code }),
     headers: { "Content-Type": "application/json", Cookie: cookie },
     method: "POST",
   });

@@ -1190,7 +1190,7 @@ test("owner-auth placeholder: enabled — submitted subject_id is ignored during
     );
   });
 
-  // and on /device/approve the configured subject is persisted into the owner session
+  // and on /device/approve a named other account is refused and the configured subject is persisted into the owner session
   await withServer({ ownerAuthPassword: TEST_PASSWORD, ownerAuthSubjectId: CUSTOM_SUBJECT_ID }, async ({ asUrl }) => {
     const { cookie } = await login(asUrl, TEST_PASSWORD);
     const device = await initiateOwnerDeviceAuthorization("longview", {
@@ -1202,21 +1202,23 @@ test("owner-auth placeholder: enabled — submitted subject_id is ignored during
     const csrf = await fetchHostedFormCsrf(asUrl, `/device?user_code=${encodeURIComponent(userCode)}`, cookie);
     const { csrfField } = csrf;
     assert.ok(typeof csrfField === "string", "/device GET embeds a CSRF token");
-    const approveDeviceResp = await fetch(`${asUrl}/device/approve`, {
-      body: new URLSearchParams({
-        _csrf: csrfField,
-        subject_id: "attacker_injected_subject",
-        user_code: userCode,
-      }).toString(),
-      headers: {
-        Accept: "text/html",
-        "Content-Type": "application/x-www-form-urlencoded",
-        Cookie: `${cookie}; ${csrf.csrfCookie}`,
-      },
-      method: "POST",
-      redirect: "manual",
-    });
-    assert.equal(approveDeviceResp.status, 200);
+    const approveDevice = (extra: Record<string, string>) =>
+      fetch(`${asUrl}/device/approve`, {
+        body: new URLSearchParams({ _csrf: csrfField, ...extra, user_code: userCode }).toString(),
+        headers: {
+          Accept: "text/html",
+          "Content-Type": "application/x-www-form-urlencoded",
+          Cookie: `${cookie}; ${csrf.csrfCookie}`,
+        },
+        method: "POST",
+        redirect: "manual",
+      });
+    assert.equal(
+      (await approveDevice({ subject_id: "attacker_injected_subject" })).status,
+      403,
+      "a form naming another account is refused, not approved for it"
+    );
+    assert.equal((await approveDevice({})).status, 200);
 
     const rows = getDb()
       .prepare(
