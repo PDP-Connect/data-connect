@@ -1043,7 +1043,8 @@ async function twoFirstStarts(t: test.TestContext, whileSaving?: (own: string) =
     }) as MoveFiles["writeFile"],
   });
   const ownOf = async (where2: typeof where) => remoteHome(dataDir, where2);
-  const whereTwo = { ...where, userHome: other };
+  // A different account and a different state folder, so the two starts choose different homes whatever the length of the scratch path (a short one fits the state folder for both).
+  const whereTwo = { ...where, env: { XDG_STATE_HOME: join(other, "s") }, userHome: other };
   const first = settleWithConflict(dataDir, { ...where, files: saving(firstAt.open, secondAt.opened) });
   const second = settleWithConflict(dataDir, { ...whereTwo, files: saving(secondAt.open, firstAt.opened.then(() => first.catch(() => undefined)), await ownOf(whereTwo)) });
   const results = await Promise.allSettled([first, second]);
