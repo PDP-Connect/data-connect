@@ -14,7 +14,7 @@
 //
 // This file imports only Node built-ins, so a test can run it alone on any runner.
 import { createHash, randomBytes } from "node:crypto";
-import { cp, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { basename, dirname, isAbsolute, join } from "node:path";
@@ -70,6 +70,14 @@ export type HomeWhere = {
 export type SettledHome = { home: string; conflict?: { kept: string; other: string } };
 
 const resolved = (path: string) => realpath(path).catch(() => path);
+/**
+ * Entries that are not files or folders to keep: the Unix sockets Gozar binds under its home
+ * (`resolver-<id>.sock`, `attached/<id>/control.sock`), and any other special file. A socket left behind
+ * by a stopped app holds no state, and `readFile` and `cp` both refuse it.
+ */
+const special = (entry: { isDirectory: () => boolean; isFile: () => boolean; isSymbolicLink: () => boolean }) =>
+  !entry.isDirectory() && !entry.isFile() && !entry.isSymbolicLink();
+
 /** A file, or a folder with something in it. An empty folder is free: publishing may take its place. */
 const occupied = (path: string) => stat(path).then(
   async (info) => !info.isDirectory() || (await readdir(path)).length > 0,
@@ -159,6 +167,7 @@ async function treeDigest(folder: string): Promise<string | null> {
     const entries = (await readdir(dir, { withFileTypes: true })).sort((a, b) => (a.name < b.name ? -1 : 1));
     for (const entry of entries) {
       if (prefix === "" && entry.name === MARKER) continue;
+      if (special(entry)) continue;
       const path = join(dir, entry.name);
       if (entry.isDirectory()) { hash.update(`d:${prefix}${entry.name}\0`); await walk(path, `${prefix}${entry.name}/`); }
       else { hash.update(`f:${prefix}${entry.name}\0`); hash.update(createHash("sha256").update(await readFile(path)).digest()); }
@@ -175,6 +184,7 @@ async function treeDigest(folder: string): Promise<string | null> {
 async function coveredBy(part: string, whole: string): Promise<boolean> {
   const walk = async (dir: string, other: string): Promise<boolean> => {
     for (const entry of await readdir(dir, { withFileTypes: true })) {
+      if (special(entry)) continue;
       const path = join(dir, entry.name);
       const twin = join(other, entry.name);
       if (entry.isDirectory()) {
@@ -216,7 +226,8 @@ async function moveLocked(legacy: string, target: string, files: MoveFiles): Pro
   for (const name of await readdir(parent).catch(() => [] as string[])) {
     if (name.startsWith(`${basename(target)}.incoming-`)) await files.rm(join(parent, name), { recursive: true, force: true });
   }
-  const hasLegacy = await present(legacy);
+  // An empty earlier folder (recreated after a move finished, say) holds no identity.
+  const hasLegacy = await occupied(legacy);
   const hasTarget = await occupied(target);
   if (!hasLegacy) {
     if (hasTarget) await files.rm(join(target, MARKER), { force: true });
@@ -237,7 +248,9 @@ async function moveLocked(legacy: string, target: string, files: MoveFiles): Pro
   }
   const stage = `${target}.incoming-${process.pid}-${randomBytes(4).toString("hex")}`;
   try {
-    await files.cp(legacy, stage, { recursive: true, errorOnExist: true, force: false, verbatimSymlinks: true });
+    // Sockets are not copied (see `special`); the digest check below skips them on both sides.
+    const filter = async (source: string) => !special(await lstat(source));
+    await files.cp(legacy, stage, { recursive: true, errorOnExist: true, force: false, verbatimSymlinks: true, filter });
     if ((await treeDigest(stage)) !== original) throw new Error("The copy of the remote access files differs from the original");
     await files.writeFile(join(stage, MARKER), JSON.stringify({ from: legacy }), { mode: 0o600 });
     if (!(await stillFree())) {
@@ -279,7 +292,7 @@ export async function settleDesktopGozarHome(dataDir: string, where: HomeWhere =
   const files = { ...realFiles, ...where.files };
   const waitMs = where.lockWaitMs ?? 30_000;
   const target = await remoteHome(dataDir, where);
-  if (await present(legacy)) {
+  if (await occupied(legacy)) {
     if (socketHomeFit(legacy, platform).fits) return { home: legacy };
     return moveState(legacy, target, files, waitMs);
   }

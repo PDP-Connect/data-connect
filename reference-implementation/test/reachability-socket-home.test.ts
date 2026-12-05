@@ -129,7 +129,7 @@ async function tree(folder: string, prefix = ""): Promise<Record<string, string>
   const found: Record<string, string> = {};
   for (const entry of await readdir(folder, { withFileTypes: true })) {
     const path = join(folder, entry.name);
-    if (entry.name === ".moved-from.json") continue;
+    if (entry.name === ".moved-from.json" || entry.isSocket()) continue;
     if (entry.isDirectory()) Object.assign(found, await tree(path, `${prefix}${entry.name}/`));
     else found[`${prefix}${entry.name}`] = await readFile(path, "utf8");
   }
@@ -435,6 +435,51 @@ test("an empty folder at the new home does not block the move", async (t) => {
     await rm(target, { recursive: true });
     await mkdir(target);
   }
+});
+
+// Gozar binds its sockets inside its home, and a stopped app leaves them behind. The earlier folder's
+// path is too long to bind in (that is why it moves), so a child process binds each socket from
+// inside the folder by a relative name, then is killed; the socket file stays.
+async function leaveStaleSocket(folder: string, name: string) {
+  await mkdir(folder, { recursive: true });
+  const proc = spawn(process.execPath, ["-e", `require("node:net").createServer().listen(${JSON.stringify(name)}, () => console.log("up"))`], { cwd: folder });
+  await new Promise<void>((resolve, reject) => {
+    proc.stdout.once("data", () => resolve());
+    proc.once("error", reject);
+    proc.once("exit", () => reject(new Error("the socket process stopped before it bound")));
+  });
+  const stopped = new Promise((resolve) => proc.once("exit", resolve));
+  proc.kill("SIGKILL");
+  await stopped;
+  assert.equal((await stat(join(folder, name))).isSocket(), true, "a stale socket file is left");
+}
+
+for (const crossDisk of [false, true]) {
+  test(`a stale socket in the earlier folder does not stop the move (${crossDisk ? "across disks" : "on one disk"})`, { skip: process.platform === "win32" }, async (t) => {
+    const { dataDir, ...where } = await scratch(t);
+    const target = await remoteHome(dataDir, where);
+    await leaveStaleSocket(where.legacy, "resolver-0123456789ab.sock");
+    await leaveStaleSocket(join(where.legacy, "attached", "att_0123456789abcdef"), "control.sock");
+    const settled = await settleWithConflict(dataDir, crossDisk ? { ...where, files: crossDiskFiles(where) } : where);
+    assert.deepEqual(settled, { home: target });
+    assert.deepEqual(await tree(target), identity, "every file moved; the sockets hold no state");
+    assert.equal(await exists(where.legacy), false, "one identity, not two");
+  });
+}
+
+test("an empty earlier folder holds no identity: with the real one at the new home, nothing conflicts", async (t) => {
+  const { dataDir, ...where } = await scratch(t);
+  const target = await remoteHome(dataDir, where);
+  assert.deepEqual(await settleWithConflict(dataDir, where), { home: target });
+  // Something recreates the empty folder after the move finished.
+  await mkdir(where.legacy, { recursive: true });
+  for (const settled of [await settleWithConflict(dataDir, where), await settleWithConflict(dataDir, { ...where, files: crossDiskFiles(where) })]) {
+    assert.deepEqual(settled, { home: target });
+  }
+  assert.deepEqual(await tree(target), identity, "the identity is untouched");
+  // With nothing at the new home either, the empty folder is not worth keeping a long path for.
+  await rm(target, { recursive: true });
+  assert.deepEqual(await settleWithConflict(dataDir, where), { home: target });
 });
 
 test("a folder at the new home that holds exactly the earlier files is the same identity: the move finishes", async (t) => {
