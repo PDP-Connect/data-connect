@@ -382,7 +382,7 @@ export function buildRecoveryPanelViewModel(
   return {
     evidence,
     nextEligibleAt: step === "active" ? null : nextEligibleAt,
-    primarySentence: !backlog && step === "none" ? "Couldn't check for waiting work. Reload to try again." : PRIMARY_SENTENCE[step],
+    primarySentence: !backlog && step === "none" ? "Couldn't check for waiting work." : PRIMARY_SENTENCE[step],
     progress,
     step,
   };

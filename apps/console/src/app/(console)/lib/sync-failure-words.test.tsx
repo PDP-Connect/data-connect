@@ -82,12 +82,12 @@ test("a scheduled sync that stops for these codes keeps its records and says it 
   for (const entry of RETRYING)
     for (const code of entry.codes) {
       const some = page({ code, status: entry.status, trigger: "scheduled", accepted: 1200 });
-      const kept = entry.kept ? " Copied at least 1,200 records." : "";
+      const kept = ""; // No count is said: the page never prints a figure that is not this sync's own total.
       assert.equal(some.words, `${entry.head}${kept} ${ON_ITS_OWN}`, code);
       assert.equal(some.action, null, code);
       assert.equal(some.problem, entry.failure, code);
       assert.equal(page({ code, status: entry.status, trigger: "scheduled", accepted: 0 }).words, `${entry.head} ${ON_ITS_OWN}`, code);
-      assert.match(page({ code, status: entry.status, trigger: "scheduled", accepted: 1 }).words, entry.kept ? /Copied at least 1 record\. / : /^(?!.*Copied)/, code);
+      assert.match(page({ code, status: entry.status, trigger: "scheduled", accepted: 1 }).words, /^(?!.*Copied)/, code);
     }
 });
 
@@ -95,9 +95,9 @@ test("without an armed retry the page says nothing of retrying and offers Sync a
   for (const entry of RETRYING)
     for (const code of entry.codes) {
       const byPerson = page({ code, status: entry.status, trigger: "manual", accepted: 1200 });
-      assert.equal(byPerson.words, `${entry.head}${entry.kept ? " Copied at least 1,200 records." : ""}`, code);
+      assert.equal(byPerson.words, `${entry.head}`, code);
       assert.equal(byPerson.action?.kind, "sync_now", code);
-      assert.equal(byPerson.action?.label, entry.kept ? "Sync again to copy the rest." : "Sync again", code);
+      assert.equal(byPerson.action?.label, "Sync again", code);
       const none = page({ code, status: entry.status, trigger: "manual", accepted: 0 });
       assert.equal(none.action?.label, "Sync again", code);
       const unarmed = page({ code, status: entry.status, trigger: "scheduled", accepted: 0, armed: false });
@@ -130,14 +130,15 @@ test("the connector's own error text stays out of the sentence for a failure it 
 });
 
 test("a run with no recorded trigger promises no retry, and keeps Sync again", () => {
-  for (const [code, status] of [["ingest_endpoint_saturated", "failed"], ["ingest_response_invalid", "failed"], ["controller_terminated_before_run_finished", "abandoned"]] as const) {
+  for (const [code, status] of [["ingest_response_invalid", "failed"], ["controller_terminated_before_run_finished", "abandoned"]] as const) {
     const answer = page({ code, status, accepted: 7 });
     assert.doesNotMatch(answer.words, new RegExp(ON_ITS_OWN), code);
     assert.doesNotMatch(answer.words, /try again/i, code);
-    assert.equal(answer.action?.label, "Sync again to copy the rest.", code);
+    assert.equal(answer.action?.label, "Sync again", code);
   }
 });
 
+// A busy stop is the exception: the scheduler resumes it whoever started it (see busy-sync-words.test.tsx).
 test("a stored count that is not a non-negative safe integer says nothing about what was copied", () => {
   for (const accepted of [-3, 2.5, Number.NaN, Number.MAX_SAFE_INTEGER + 1]) {
     const answer = page({ code: "ingest_response_invalid", status: "failed", trigger: "manual", accepted });
@@ -149,8 +150,8 @@ test("a stored count that is not a non-negative safe integer says nothing about 
 test("Stop: the run's owner reads 'You stopped this sync.' with what was kept, and Sync again, never Try again", () => {
   for (const code of ["owner_cancelled", "owner_cancel_forced"]) {
     const some = page({ code, status: "cancelled", trigger: "manual", accepted: 1200 });
-    assert.equal(some.words, `${YOU_STOPPED} Copied at least 1,200 records.`, code);
-    assert.equal(some.action?.label, "Sync again to copy the rest.", code);
+    assert.equal(some.words, `${YOU_STOPPED}`, code);
+    assert.equal(some.action?.label, "Sync again", code);
     assert.equal(some.action?.kind, "sync_now", code);
     const none = page({ code, status: "cancelled", trigger: "manual", accepted: 0 });
     assert.equal(none.words, YOU_STOPPED, code);
@@ -169,8 +170,8 @@ test("Stop: the run's owner reads 'You stopped this sync.' with what was kept, a
 test("Stop: anyone but the run's owner reads 'This sync was stopped.', with the same kept words and button", () => {
   for (const code of ["owner_cancelled", "owner_cancel_forced"]) {
     const other = page({ code, status: "cancelled", trigger: "manual", accepted: 1200 }, { viewerIsRunOwner: false });
-    assert.equal(other.words, `${WAS_STOPPED} Copied at least 1,200 records.`, code);
-    assert.equal(other.action?.label, "Sync again to copy the rest.", code);
+    assert.equal(other.words, `${WAS_STOPPED}`, code);
+    assert.equal(other.action?.label, "Sync again", code);
     assert.doesNotMatch(other.words, /you stopped/i, code);
     assert.equal(page({ code, status: "cancelled", trigger: "manual", accepted: 0 }, { viewerIsRunOwner: false }).words, WAS_STOPPED, code);
   }
@@ -398,16 +399,16 @@ test("a refused access promises a retry only for a scheduled sync with a schedul
   for (const [trigger, armed, retries] of [["scheduled", true, true], ["manual", true, false], ["scheduled", false, false]] as const) {
     const some = page({ code: "authentication_error", status: "failed", trigger, accepted: 1200, armed });
     const none = page({ code: "authentication_error", status: "failed", trigger, accepted: 0, armed });
-    assert.equal(some.words, `${SAVE_FAULT} Copied at least 1,200 records.${retries ? ` ${ON_ITS_OWN}` : ""}`, `${trigger} armed=${armed}`);
+    assert.equal(some.words, `${SAVE_FAULT}${retries ? ` ${ON_ITS_OWN}` : ""}`, `${trigger} armed=${armed}`);
     assert.equal(none.words, `${SAVE_FAULT}${retries ? ` ${ON_ITS_OWN}` : ""}`, `${trigger} armed=${armed}`);
-    assert.equal(some.action?.label, retries ? undefined : "Sync again to copy the rest.", `${trigger} armed=${armed}`);
+    assert.equal(some.action?.label, retries ? undefined : "Sync again", `${trigger} armed=${armed}`);
     assert.doesNotMatch(some.words + none.words, /authentication/i);
   }
   for (const [trigger, armed] of [["scheduled", true], ["manual", true], ["scheduled", false]] as const) {
     const some = page({ code: "permission_error", status: "failed", trigger, accepted: 1200, armed });
     const none = page({ code: "permission_error", status: "failed", trigger, accepted: 0, armed });
-    assert.equal(some.words, `${SAVE_FAULT} Copied at least 1,200 records.`);
-    assert.equal(some.action?.label, "Sync again to copy the rest.");
+    assert.equal(some.words, `${SAVE_FAULT}`);
+    assert.equal(some.action?.label, "Sync again");
     assert.equal(none.words, SAVE_FAULT);
     assert.equal(none.action?.label, "Sync again");
     assert.doesNotMatch(some.words + none.words, /try again|on its own|permission/i);
@@ -421,7 +422,7 @@ test("a refused access promises a retry only for a scheduled sync with a schedul
 
 test("with no viewer context the words are neutral: nobody is told they stopped or started a sync", () => {
   const neutral = sourceAnswer(endedSource({ code: "owner_cancelled", status: "cancelled", trigger: "manual", accepted: 5 }), NOW);
-  assert.equal(neutral.words, `${WAS_STOPPED} Copied at least 5 records.`);
+  assert.equal(neutral.words, `${WAS_STOPPED}`);
   const html = renderToStaticMarkup(createElement(HistoryRuns, { offset: 0, rows: [entry("owner_cancelled", "stopped", "manual")], sources: [{ connector: "gmail", id: "cin_words", lastRunId: NEWEST_RUN, name: "Northwind", retryArmed: false }] }));
   assert.doesNotMatch(html, /by you|you stopped|you started/i);
   assert.equal(startedByHandWords(undefined), "Started by hand");
@@ -476,8 +477,8 @@ test("a schedule the back-off has blocked promises no retry, so the page offers 
     },
   } as RefConnectorSummary;
   const answer = sourceAnswer(blocked, NOW);
-  assert.equal(answer.words, `${SAVE_FAULT} Copied at least 3 records.`);
-  assert.equal(answer.action?.label, "Sync again to copy the rest.");
+  assert.equal(answer.words, `${SAVE_FAULT}`);
+  assert.equal(answer.action?.label, "Sync again");
 });
 
 test("the runtime's two catch-all failure reasons have words as typed reasons, and a connector's text cannot claim them", () => {

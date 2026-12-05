@@ -17,6 +17,7 @@ import { listOwnerIssuedClients } from "../lib/ref-client.ts";
 import { loadApps, loadRefusedApp } from "./load-apps.ts";
 import { RefusalStatus } from "./refusal-status.tsx";
 import { PendingApprovalRow } from "./pending-approval-row.tsx";
+import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 export const dynamic = "force-dynamic";
 /** The time a page is drawn at; named so the clock is read in one place, outside the component. */
 const currentTime = () => Date.now();
@@ -78,7 +79,7 @@ export default async function AppsPage({
           <p role="alert">The request could not be updated. Review the request and try again.</p>
         ) : null}
         {connectorDetailsUnavailable ? <ConnectorDetailsNotice /> : null}
-        {keysIncomplete ? <p role="alert"><StateMark tone="attention">Couldn’t check all full-access apps. Reload this page to try again.</StateMark></p> : null}
+        {keysIncomplete ? <p role="alert"><StateMark tone="attention">Couldn’t check all full-access apps.</StateMark> <TryAgain /></p> : null}
         {empty ? (
           <RowGroup>
             <EmptyRows note="No app can read your data yet." />

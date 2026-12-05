@@ -61,7 +61,9 @@ test("the header shows the account line and a 48px source mark", async () => {
   const src = await readFile(PAGE_FILE, "utf8");
   // DIRECTION.md §One data source: the logo, title, and account line lead the page.
   assert.match(src, /<ThingPage\s+count=/);
-  assert.doesNotMatch(src, /intro=/);
+  // The account line (only with two connections of the source) is the one line under the title.
+  assert.match(src, /intro=\{header\.account\}/);
+  assert.match(src, /title=\{header\.title\}/);
   // DIRECTION.md §What must stay true: raw IDs stay inside folded Details.
   assert.match(src, /const accountLabel = source\.display_name \?\? source\.local_binding_name/);
   assert.doesNotMatch(src, /const accountLabel = source\.display_name \?\? source\.local_binding_name \?\? source\.device_id/);

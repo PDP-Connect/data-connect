@@ -384,6 +384,8 @@ export interface RefConnectorRunSummary {
   status: string;
   /** What started the run: manual, scheduled, retry or webhook. */
   trigger_kind?: string;
+  /** Present while a running sync waits for DataConnect to finish saving; the sync carries on by itself. */
+  waiting_for_save?: { since: string };
   yield_counts_present?: boolean;
 }
 

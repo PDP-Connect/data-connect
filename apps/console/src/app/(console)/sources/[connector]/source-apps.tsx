@@ -8,9 +8,10 @@ import { EmptyRows, Row, RowGroup } from "../../components/row.tsx";
 import type { AppAccess } from "../../apps/app-access.ts";
 import { groupGrantAccessByApp } from "../../apps/app-access.ts";
 import { listAppAccess } from "../../lib/ref-client.ts";
+import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 export async function SourceApps({ connectionId }: { connectionId: string }) {
   const read = await readServerData(listAppAccess());
-  if (!read.available) return <RowGroup label="Apps that can read this"><p role="alert"><StateMark tone="attention">Could not check which apps can read this data source. Reload this page to try again.</StateMark></p></RowGroup>;
+  if (!read.available) return <RowGroup label="Apps that can read this"><p role="alert"><StateMark tone="attention">Could not check which apps can read this data source.</StateMark> <TryAgain /></p></RowGroup>;
   const apps = groupGrantAccessByApp(read.data.data);
   return <SourceAppsList apps={apps} connectionId={connectionId} offset={await readPersonOffset()} />;
 }

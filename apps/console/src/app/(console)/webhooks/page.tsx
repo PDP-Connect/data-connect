@@ -21,6 +21,7 @@ import {
 } from "../lib/ref-client.ts"
 import { WebhookList } from "../event-subscriptions/webhook-view.tsx"
 import { type WebhookScope, buildWebhookPractice, practiceWebhookScope, webhookState } from "../event-subscriptions/webhook-model.ts"
+import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 export const dynamic = "force-dynamic"
 export const metadata = { title: "Webhooks" }
 export default async function WebhooksPage({
@@ -136,7 +137,7 @@ export default async function WebhooksPage({
         </form> : null}
         {scopesUnavailable ? <p role="alert"><StateMark tone="attention">Could not load scope for some webhooks. <a href={retryDetailHref}>Try again</a>.</StateMark></p> : null}
         {detailReadFailed ? <p role="alert"><StateMark tone="attention">Could not load this webhook. <a href={retryDetailHref}>Try again</a>.</StateMark></p> : null}
-        {labelsFailed ? <p role="alert"><StateMark tone="attention">App names could not be loaded. Reload this page to try again.</StateMark></p> : null}
+        {labelsFailed ? <p role="alert"><StateMark tone="attention">App names could not be loaded.</StateMark> <TryAgain /></p> : null}
         {failed ? (
           <div>
           <p>

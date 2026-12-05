@@ -15,6 +15,7 @@ import { madeDate, type TokenGroup, type TokenRemoval } from "./token-model.ts"
 import { EmptyRows, Row, RowGroup } from "../../components/row.tsx"
 import { Field } from "../../components/field.tsx"
 import { Button } from "../../components/button.tsx";
+import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 export function PlainTokenList({
   groups,
   practice = false,
@@ -208,12 +209,14 @@ function TokenRow({
           ) : group.count === 1 && group.tokens[0] ? (
             <RemoveOne token={group.tokens[0]} name={group.name} practice={practice} />
           ) : null}
-          {groupError ? <div role="status"><p>Some tokens could not be removed. Refresh this page to check before trying again.</p><Button tone="outlined" onClick={() => navigator.clipboard.writeText(groupError)}>Copy details for support</Button></div> : null}
+          {groupError ? <div role="status"><p>Some tokens could not be removed. Try again to check which are left.</p><TryAgain /><Button tone="outlined" onClick={() => navigator.clipboard.writeText(groupError)}>Copy details for support</Button></div> : null}
           {group.incomplete ? (
+            <>
             <p className="rr-g-second">
-              Some individual tokens could not be loaded. Refresh this page to try
-              again. You can still remove the whole script.
+              Some individual tokens could not be loaded. You can still remove the whole script.
             </p>
+            <TryAgain />
+            </>
           ) : null}
         </div>
       ) : null}

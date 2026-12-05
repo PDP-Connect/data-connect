@@ -3,6 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { LivePoller } from "./live-poller.tsx";
+import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 
 /** How often the starting view asks the server again; the reference proxy's own startup page retries every 2 s. */
 const RETRY_INTERVAL_MS = 2000;
@@ -20,13 +21,7 @@ export function ServerStarting() {
       <LivePoller enabled intervalMs={RETRY_INTERVAL_MS} />
       <h2 className="pdpp-title">Starting up</h2>
       <p className="pdpp-body mt-1 text-muted-foreground">The data service is warming up.</p>
-      <button
-        className="pdpp-caption mt-3 inline-block underline underline-offset-2 hover:text-foreground"
-        onClick={() => window.location.reload()}
-        type="button"
-      >
-        Reload
-      </button>
+      <TryAgain tone="quiet" />
     </div>
   );
 }
