@@ -44,6 +44,7 @@ import {
   withoutShardEnvironment,
 } from "./run-tests-shard.ts";
 import { containedPath, RUN_AUTHORITY_SCHEMA } from "./test-accounting/inventory.ts";
+import { namedSkipRowsOwedBy } from "./test-accounting/named-skip-files.ts";
 import { type StructuredSummary, StructuredSummaryError } from "./test-accounting/receipt.ts";
 import {
   accountingResultLine,
@@ -786,9 +787,17 @@ if (
     );
   } else {
     try {
+      const configured = riConfiguredNamedSkipMappingIdentities(selectedProfile);
+      // A run of some files owes only the rows those files emit; a row nothing emits is owed by every run.
+      const { discoverTestFiles, PRIVATE_NETWORK_TEST_FILES } = await import("./run-tests-discovery.ts");
+      const sources = new Map<string, string>();
+      for (const file of [...(await discoverTestFiles(repoRoot, testDir)), ...PRIVATE_NETWORK_TEST_FILES]) {
+        sources.set(file, await readFile(join(repoRoot, file), "utf8"));
+      }
       assertNamedSkipMappingsFullyConsumed(
         consumedMappingIdentities,
-        riConfiguredNamedSkipMappingIdentities(selectedProfile)
+        configured,
+        namedSkipRowsOwedBy(configured, new Set(testFiles), sources)
       );
     } catch (error) {
       runnerErrors.push(error);
