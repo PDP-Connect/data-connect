@@ -729,7 +729,7 @@ test("when the state folder does not fit but the account's does, or the reverse,
   const account = `/h${"u".repeat(38)}`; // its home is 69 bytes: over the 64 a Linux home may have
   const stateFolder = `/x${"s".repeat(30)}`; // its home is 60 bytes: fits, with no spare room
   const home = await remoteHome("/data/unified", { env: { XDG_STATE_HOME: stateFolder }, platform: "linux", realpath: made, userHome: account });
-  assert.equal(home.startsWith(`${stateFolder}/dataconnect/`), true, home);
+  assert.equal(posix(home).startsWith(`${stateFolder}/dataconnect/`), true, home);
 });
 
 // --- The home is recorded where the app always looks first ---------------------------------------
