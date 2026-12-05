@@ -13,6 +13,8 @@ import {
   retryPairwiseBackfill,
 } from "../server/pairwise-as-bindings.ts";
 
+const ownerOf = (label: string, instances: () => Promise<PairwiseBindingInstance[]>) => ({ instances, label });
+
 const instance = (id: string): PairwiseBindingInstance => ({
   connectorId: `connector-${id}`,
   connectorInstanceId: `cin_${id}`,
@@ -38,8 +40,7 @@ function sources(overrides: Partial<PairwiseBindingSources> & { failFor?: string
         return null;
       },
       getInstance: async () => null,
-      listInstanceOwners: async () => ["owner-a"],
-      listInstancesOfOwner: async () => [instance("a"), instance("b"), instance("c")],
+      listInstanceOwners: async () => [ownerOf("owner-a", async () => [instance("a"), instance("b"), instance("c")])],
       listOwnerInstances: async () => [instance("a"), instance("b"), instance("c")],
       ...overrides,
     },
@@ -118,7 +119,7 @@ test("a retained authority that names the declared source is kept whatever alias
     const failures: string[] = [];
     const { sources: s } = sources({
       declaredSource: async () => ({ declarationVersion: "v1", sourceId: "source-a" }),
-      listInstancesOfOwner: async () => [instance("a")],
+      listInstanceOwners: async () => [ownerOf("owner-a", async () => [instance("a")])],
     });
     await createPairwiseBindingProducer(s, { onBackfillError: (_i, e) => void failures.push((e as Error).message) }).backfill();
     assert.deepEqual(failures, []);
@@ -137,7 +138,7 @@ test("a retained authority that names a different source is a conflict", () =>
     const failures: string[] = [];
     const { sources: s } = sources({
       declaredSource: async () => ({ declarationVersion: "v1", sourceId: "source-a" }),
-      listInstancesOfOwner: async () => [instance("a")],
+      listInstanceOwners: async () => [ownerOf("owner-a", async () => [instance("a")])],
     });
     await createPairwiseBindingProducer(s, { onBackfillError: (_i, e) => void failures.push((e as Error).message) }).backfill();
     assert.equal(failures.length, 1);
@@ -157,15 +158,17 @@ test("one owner whose instances cannot be listed does not stop the other owners,
         seen.push(connectorId);
         return null;
       },
-      listInstanceOwners: async () => ["owner-1", "owner-2", "owner-3"],
-      listInstancesOfOwner: async (owner) => {
-        if (owner === "owner-2") {
-          throw new Error("this owner's rows could not be read");
-        }
-        return [ownedBy(owner.slice(-1), owner)];
-      },
+      listInstanceOwners: async () =>
+        ["owner-1", "owner-2", "owner-3"].map((owner) =>
+          ownerOf(owner, async () => {
+            if (owner === "owner-2") {
+              throw new Error("this owner's rows could not be read");
+            }
+            return [ownedBy(owner.slice(-1), owner)];
+          })
+        ),
     },
-    { onBackfillError: (scope) => void failures.push(scope.ownerSubjectId) }
+    { onBackfillError: (scope) => void failures.push(scope.owner) }
   );
   const result = await producer.backfill();
   assert.deepEqual(seen, ["connector-1", "connector-3"], "the owners after the failure are still backfilled");
@@ -198,7 +201,7 @@ test("an instance whose connector declares no source is reported apart from one 
       }
       throw new Error("manifest unreadable");
     },
-    listInstancesOfOwner: async () => [instance("a"), instance("b")],
+    listInstanceOwners: async () => [ownerOf("owner-a", async () => [instance("a"), instance("b")])],
   });
   const result = await createPairwiseBindingProducer(s, {
     onBackfillError: (scope) => void errors.push(scope.instance?.connectorInstanceId ?? "?"),
@@ -217,7 +220,7 @@ for (const [label, declared, message] of [
 ] as const) {
   test(`a connector that declares an empty ${label} is refused with a clear error`, async () => {
     const errors: string[] = [];
-    const { sources: s } = sources({ declaredSource: async () => declared, listInstancesOfOwner: async () => [instance("a")] });
+    const { sources: s } = sources({ declaredSource: async () => declared, listInstanceOwners: async () => [ownerOf("owner-a", async () => [instance("a")])] });
     const result = await createPairwiseBindingProducer(s, {
       onBackfillError: (_scope, error) => void errors.push((error as Error).message),
     }).backfill();
@@ -304,8 +307,10 @@ test("a backfill told to stop during its work stops before the next instance and
       controller.abort();
       return null;
     },
-    listInstanceOwners: async () => ["owner-1", "owner-2"],
-    listInstancesOfOwner: async (owner) => [ownedBy(`${owner.slice(-1)}1`, owner), ownedBy(`${owner.slice(-1)}2`, owner)],
+    listInstanceOwners: async () =>
+      ["owner-1", "owner-2"].map((owner) =>
+        ownerOf(owner, async () => [ownedBy(`${owner.slice(-1)}1`, owner), ownedBy(`${owner.slice(-1)}2`, owner)])
+      ),
   });
   await producer.backfill(controller.signal);
   assert.deepEqual(touched, ["connector-11"], "nothing is read or written after the stop, not the next row or owner");
@@ -320,7 +325,7 @@ test("a backfill told to stop before it starts touches nothing", async () => {
     ...s,
     listInstanceOwners: async () => {
       listed.push("owners");
-      return ["owner-1"];
+      return [ownerOf("owner-1", async () => [])];
     },
   });
   await producer.backfill(controller.signal);
@@ -369,13 +374,15 @@ test("a failure hook that throws does not stop the owners and instances after it
         touched.push(connectorId);
         throw new Error("manifest unreadable");
       },
-      listInstanceOwners: async () => ["owner-1", "owner-2", "owner-3"],
-      listInstancesOfOwner: async (owner) => {
-        if (owner === "owner-1") {
-          throw new Error("rows unreadable");
-        }
-        return [ownedBy(`${owner.slice(-1)}1`, owner), ownedBy(`${owner.slice(-1)}2`, owner)];
-      },
+      listInstanceOwners: async () =>
+        ["owner-1", "owner-2", "owner-3"].map((owner) =>
+          ownerOf(owner, async () => {
+            if (owner === "owner-1") {
+              throw new Error("rows unreadable");
+            }
+            return [ownedBy(`${owner.slice(-1)}1`, owner), ownedBy(`${owner.slice(-1)}2`, owner)];
+          })
+        ),
     },
     {
       onBackfillError: () => {

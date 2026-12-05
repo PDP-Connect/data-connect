@@ -52,10 +52,11 @@ export interface PairwiseBindingSources {
   getInstance(connectorInstanceId: string): Promise<PairwiseBindingInstance | null>;
   /** Every instance of the person the checked token belongs to. */
   listOwnerInstances(token: IntrospectionInfo): Promise<readonly PairwiseBindingInstance[]>;
-  /** Every owner on the install, for the start-up backfill, which is install-wide on purpose. */
-  listInstanceOwners(): Promise<readonly string[]>;
-  /** Every instance of one owner, for the start-up backfill. */
-  listInstancesOfOwner(ownerSubjectId: string): Promise<readonly PairwiseBindingInstance[]>;
+  /**
+   * Every owner on the install, for the start-up backfill, which is install-wide on purpose. Each owner lists its own
+   * instances, so no caller passes a raw subject id around.
+   */
+  listInstanceOwners(): Promise<readonly PairwiseBackfillOwner[]>;
 }
 
 type IntrospectionInfo = Record<string, unknown> & { active?: boolean };
@@ -81,6 +82,14 @@ export interface PairwiseBindingProducer {
   backfill(signal?: AbortSignal): Promise<PairwiseBackfillOutcome>;
 }
 
+/** One owner of the install, as the start-up backfill sees it. */
+export interface PairwiseBackfillOwner {
+  /** Every instance of this owner. */
+  instances(): Promise<readonly PairwiseBindingInstance[]>;
+  /** Names the owner in diagnostics only. */
+  label: string;
+}
+
 export interface PairwiseBackfillOutcome {
   /** How many owners or instances could not be listed or recorded this pass. */
   failures: number;
@@ -91,7 +100,8 @@ export interface PairwiseBackfillOutcome {
 /** What a failed backfill step was working on: an owner whose instances could not be listed, or one instance. */
 export interface PairwiseBackfillScope {
   instance?: PairwiseBindingInstance;
-  ownerSubjectId?: string;
+  /** The label of the owner whose instances could not be listed, or whose instance failed. */
+  owner?: string;
 }
 
 export interface PairwiseBindingProducerOptions {
@@ -309,23 +319,23 @@ export function createPairwiseBindingProducer(
       if (signal?.aborted) {
         return { failures, undeclared };
       }
-      let owners: readonly string[];
+      let owners: readonly PairwiseBackfillOwner[];
       try {
         owners = await sources.listInstanceOwners();
       } catch (error) {
         reportBackfillError({}, error);
         return { failures: 1, undeclared };
       }
-      for (const ownerSubjectId of owners) {
+      for (const owner of owners) {
         if (signal?.aborted) {
           break;
         }
         let instances: readonly PairwiseBindingInstance[];
         try {
-          instances = await sources.listInstancesOfOwner(ownerSubjectId);
+          instances = await owner.instances();
         } catch (error) {
           failures += 1;
-          reportBackfillError({ ownerSubjectId }, error);
+          reportBackfillError({ owner: owner.label }, error);
           continue;
         }
         for (const instance of instances) {
@@ -338,7 +348,7 @@ export function createPairwiseBindingProducer(
             }
           } catch (error) {
             failures += 1;
-            reportBackfillError({ instance, ownerSubjectId }, error);
+            reportBackfillError({ instance, owner: owner.label }, error);
           }
         }
       }

@@ -9317,18 +9317,21 @@ export async function startServer(
       const rows = isPostgresStorageBackend()
         ? (await postgresQuery<{ owner_subject_id: string }>(sql)).rows
         : getDb().prepare(sql).all<{ owner_subject_id: string }>();
-      return rows.map((row) => row.owner_subject_id);
+      const store = createRequestConnectorInstanceStore();
+      return rows.map((row) => ({
+        instances: async () => await store.listByOwner(row.owner_subject_id),
+        label: row.owner_subject_id,
+      }));
     },
-    listInstancesOfOwner: async (ownerSubjectId) => await createRequestConnectorInstanceStore().listByOwner(ownerSubjectId),
     listOwnerInstances: async (token) =>
       await createRequestConnectorInstanceStore().listByOwner(token.subject_id as string),
   }, {
     onAttachError: (_info, err) => {
       logger.error?.({ err }, "pairwise bindings: could not build one binding; the answer went on without it");
     },
-    onBackfillError: ({ instance, ownerSubjectId }, err) => {
+    onBackfillError: ({ instance, owner }, err) => {
       logger.error?.(
-        { connectorId: instance?.connectorId, connectorInstanceId: instance?.connectorInstanceId, ownerSubjectId, err },
+        { connectorId: instance?.connectorId, connectorInstanceId: instance?.connectorInstanceId, owner, err },
         "pairwise bindings: could not record one owner's or instance's authority; the others went on"
       );
     },
