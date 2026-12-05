@@ -9,6 +9,14 @@
  * HTTP framework or storage backend directly.
  */
 
+import {
+  bucketStartMsInZone,
+  dayStartMsInZone,
+  isValidTimeZone,
+  nextBucketStartMsInZone,
+  parseStoredInstantMs,
+} from "./zone.ts";
+
 export const EXPLORE_RECORD_BUCKET_GRANULARITIES = ["hour", "day", "week", "month", "quarter", "year"] as const;
 
 export type ExploreRecordBucketGranularity = (typeof EXPLORE_RECORD_BUCKET_GRANULARITIES)[number];
@@ -32,7 +40,8 @@ export interface ExploreRecordBucketQueryInput {
   readonly granularity: ExploreRecordBucketGranularity | "auto";
   readonly since?: string;
   readonly streams?: readonly string[];
-  readonly timeZone: "UTC";
+  /** The IANA zone whose calendar the buckets follow ("UTC" when the caller named none). */
+  readonly timeZone: string;
   readonly until: string;
 }
 
@@ -66,7 +75,7 @@ export interface ExploreRecordBucketsOutput {
   };
   readonly granularity: ExploreRecordBucketGranularity;
   readonly object: "explore_record_buckets";
-  readonly time_zone: "UTC";
+  readonly time_zone: string;
 }
 
 export class InvalidExploreRecordBucketsRequestError extends Error {
@@ -101,22 +110,32 @@ function normalizeGranularity(raw: ExploreRecordBucketsInput["granularity"]): Ex
   );
 }
 
-function normalizeUtcInstant(raw: string | null | undefined, boundary: "start" | "end"): string | undefined {
+/**
+ * A `since`/`until` bound as an ISO instant. A bare date is a calendar day in the
+ * caller's zone: its first instant for `since`, its last millisecond for `until`.
+ */
+function normalizeInstant(raw: string | null | undefined, boundary: "start" | "end", timeZone: string): string | undefined {
   if (raw === null || raw === undefined || raw === "") {
     return;
   }
   const value = String(raw).trim();
   // biome-ignore lint/performance/useTopLevelRegex: Preserves established ordered async behavior, boundary contract, or dynamic test-harness type where a mechanical rewrite would change semantics.
-  const candidate = /^\d{4}-\d{2}-\d{2}$/.test(value)
-    ? `${value}T${boundary === "start" ? "00:00:00.000" : "23:59:59.999"}Z`
-    : value;
-  const ms = Date.parse(candidate);
+  const isDay = /^\d{4}-\d{2}-\d{2}$/.test(value);
+  const ms = isDay
+    ? boundary === "start"
+      ? dayStartMsInZone(value, timeZone)
+      : nextDayStartMs(value, timeZone) - 1
+    : Date.parse(value);
   if (!Number.isFinite(ms)) {
     throw new InvalidExploreRecordBucketsRequestError(
       `${boundary === "start" ? "since" : "until"} must be a date or date-time`
     );
   }
   return new Date(ms).toISOString();
+}
+
+function nextDayStartMs(day: string, timeZone: string): number {
+  return nextBucketStartMsInZone(dayStartMsInZone(day, timeZone), "day", timeZone);
 }
 
 function normalizeNow(raw: string | null | undefined): string {
@@ -130,55 +149,10 @@ function normalizeNow(raw: string | null | undefined): string {
   return new Date(ms).toISOString();
 }
 
-function floorUtc(date: Date, granularity: ExploreRecordBucketGranularity): Date {
-  const d = new Date(date.getTime());
-  d.setUTCMinutes(0, 0, 0);
-  if (granularity === "hour") {
-    return d;
-  }
-  d.setUTCHours(0, 0, 0, 0);
-  if (granularity === "day") {
-    return d;
-  }
-  if (granularity === "week") {
-    const day = d.getUTCDay();
-    const diff = (day + 6) % 7;
-    d.setUTCDate(d.getUTCDate() - diff);
-    return d;
-  }
-  d.setUTCDate(1);
-  if (granularity === "month") {
-    return d;
-  }
-  if (granularity === "quarter") {
-    d.setUTCMonth(Math.floor(d.getUTCMonth() / 3) * 3, 1);
-    return d;
-  }
-  d.setUTCMonth(0, 1);
-  return d;
-}
-
-function addUtc(date: Date, granularity: ExploreRecordBucketGranularity): Date {
-  const d = new Date(date.getTime());
-  if (granularity === "hour") {
-    d.setUTCHours(d.getUTCHours() + 1);
-  } else if (granularity === "day") {
-    d.setUTCDate(d.getUTCDate() + 1);
-  } else if (granularity === "week") {
-    d.setUTCDate(d.getUTCDate() + 7);
-  } else if (granularity === "month") {
-    d.setUTCMonth(d.getUTCMonth() + 1);
-  } else if (granularity === "quarter") {
-    d.setUTCMonth(d.getUTCMonth() + 3);
-  } else {
-    d.setUTCFullYear(d.getUTCFullYear() + 1);
-  }
-  return d;
-}
-
 function denseBuckets(
   rows: readonly ExploreRecordBucketSparseRow[],
-  granularity: ExploreRecordBucketGranularity
+  granularity: ExploreRecordBucketGranularity,
+  timeZone: string
 ): readonly ExploreRecordBucket[] {
   // biome-ignore lint/style/useDestructuring: Preserves established ordered async behavior, boundary contract, or dynamic test-harness type where a mechanical rewrite would change semantics.
   const first = rows[0];
@@ -193,16 +167,19 @@ function denseBuckets(
     }
   }
 
-  const start = floorUtc(new Date(first.extentStart), granularity);
-  const end = floorUtc(new Date(first.extentEnd), granularity);
+  const startMs = bucketStartMsInZone(parseStoredInstantMs(first.extentStart), granularity, timeZone);
+  const endMs = bucketStartMsInZone(parseStoredInstantMs(first.extentEnd), granularity, timeZone);
   const buckets: ExploreRecordBucket[] = [];
-  for (let cursor = start; cursor.getTime() <= end.getTime(); cursor = addUtc(cursor, granularity)) {
+  for (let cursor = startMs; cursor <= endMs; cursor = nextBucketStartMsInZone(cursor, granularity, timeZone)) {
     if (buckets.length >= MAX_DENSE_BUCKETS) {
       throw new InvalidExploreRecordBucketsRequestError(`bucket response would exceed ${MAX_DENSE_BUCKETS} buckets`);
     }
-    const next = addUtc(cursor, granularity);
-    const key = cursor.toISOString();
-    buckets.push({ count: counts.get(key) ?? 0, end: next.toISOString(), start: key });
+    const key = new Date(cursor).toISOString();
+    buckets.push({
+      count: counts.get(key) ?? 0,
+      end: new Date(nextBucketStartMsInZone(cursor, granularity, timeZone)).toISOString(),
+      start: key,
+    });
   }
   return buckets;
 }
@@ -215,12 +192,12 @@ export async function executeExploreRecordBuckets(
     input.timeZone === null || input.timeZone === undefined || input.timeZone === ""
       ? "UTC"
       : String(input.timeZone).trim();
-  if (timeZone !== "UTC") {
-    throw new InvalidExploreRecordBucketsRequestError("time_zone must be UTC");
+  if (!isValidTimeZone(timeZone)) {
+    throw new InvalidExploreRecordBucketsRequestError("time_zone must be an IANA time zone name such as UTC or America/Chicago");
   }
 
-  const since = normalizeUtcInstant(input.since, "start");
-  const until = normalizeUtcInstant(input.until, "end") ?? normalizeNow(input.now);
+  const since = normalizeInstant(input.since, "start", timeZone);
+  const until = normalizeInstant(input.until, "end", timeZone) ?? normalizeNow(input.now);
   if (since && Date.parse(since) > Date.parse(until)) {
     throw new InvalidExploreRecordBucketsRequestError("since must be before until");
   }
@@ -236,7 +213,7 @@ export async function executeExploreRecordBuckets(
     ...(excludeStreams ? { excludeStreams } : {}),
     ...(since ? { since } : {}),
     granularity: normalizeGranularity(input.granularity),
-    timeZone: "UTC",
+    timeZone,
     until,
   };
 
@@ -246,7 +223,7 @@ export async function executeExploreRecordBuckets(
   const granularity = first?.granularity ?? (queryInput.granularity === "auto" ? "day" : queryInput.granularity);
 
   return {
-    buckets: denseBuckets(rows, granularity),
+    buckets: denseBuckets(rows, granularity, timeZone),
     extent: {
       count: Number(first?.extentCount ?? 0),
       end: first?.extentEnd ?? null,
@@ -254,6 +231,6 @@ export async function executeExploreRecordBuckets(
     },
     granularity,
     object: "explore_record_buckets",
-    time_zone: "UTC",
+    time_zone: timeZone,
   };
 }
