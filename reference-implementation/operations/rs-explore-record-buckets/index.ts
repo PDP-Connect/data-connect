@@ -168,11 +168,22 @@ function denseBuckets(
     return [];
   }
 
+  // Every counted record is in exactly one bucket: rows with the same bucket add up (none overwrites another), a row
+  // with no bucket is an error (its records would vanish from the chart), and what the buckets hold must add up to
+  // what the database counted for the whole extent.
   const counts = new Map<string, number>();
   for (const row of rows) {
-    if (row.bucketStart) {
-      counts.set(new Date(row.bucketStart).toISOString(), Number(row.count ?? 0));
+    if (!row.bucketStart) {
+      throw new Error(`bucket row without a bucket in ${timeZone} (${granularity}): ${Number(row.count ?? 0)} records`);
     }
+    const key = new Date(row.bucketStart).toISOString();
+    counts.set(key, (counts.get(key) ?? 0) + Number(row.count ?? 0));
+  }
+  const measured = [...counts.values()].reduce((sum, count) => sum + count, 0);
+  if (measured !== Number(first.extentCount)) {
+    throw new Error(
+      `bucket counts do not add up to the extent in ${timeZone} (${granularity}): ${measured} of ${Number(first.extentCount)}`
+    );
   }
 
   const extentStartMs = parseStoredInstantMs(first.extentStart);
@@ -229,7 +240,6 @@ function denseBuckets(
   }
 
   // No count may be lost by the fill: every bucket the database returned has to be one of the dense buckets.
-  const measured = [...counts.values()].reduce((sum, count) => sum + count, 0);
   const filled = buckets.reduce((sum, bucket) => sum + bucket.count, 0);
   if (filled !== measured) {
     throw new Error(`bucket fill lost records in ${timeZone} (${granularity}): ${filled} of ${measured}`);

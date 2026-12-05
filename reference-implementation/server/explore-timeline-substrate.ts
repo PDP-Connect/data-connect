@@ -43,7 +43,7 @@ import type {
   UpcomingFetchResult,
   UpcomingPartitionPosition,
 } from "../operations/rs-explore-timeline/index.ts";
-import { bucketStartIsoInZone } from "../operations/rs-explore-record-buckets/zone.ts";
+import { memoisedBucketStartIsoInZone } from "../operations/rs-explore-record-buckets/zone.ts";
 import { mapWithConcurrency } from "./concurrency.ts";
 import { getDb } from "./db.ts";
 import {
@@ -1211,7 +1211,7 @@ function parseBucketRow(row: {
 
 /**
  * SQLite has no time-zone database, so the calendar boundary of a bucket comes from
- * `bucketStartIsoInZone` (the function the operation's dense fill also uses) through a
+ * `bucketStartIsoInZone` (the function the operation's dense fill also uses, remembered per minute) through a
  * function registered on the connection. The zone is bound as `?`.
  */
 const ZONE_BUCKET_FUNCTION = "pdpp_zone_bucket";
@@ -1222,8 +1222,9 @@ function ensureZoneBucketFunction(): void {
   if (connectionsWithZoneBucket.has(db)) {
     return;
   }
+  const bucketStartIso = memoisedBucketStartIsoInZone();
   db.function(ZONE_BUCKET_FUNCTION, { deterministic: true }, (value: unknown, granularity: unknown, timeZone: unknown) =>
-    bucketStartIsoInZone(
+    bucketStartIso(
       typeof value === "string" ? value : null,
       granularity as ExploreRecordBucketGranularity,
       String(timeZone)

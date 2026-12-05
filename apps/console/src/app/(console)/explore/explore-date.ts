@@ -145,8 +145,10 @@ export function customRangeInputs(
   until: string,
   timeZone: string = DAY_TZ
 ): { from: string; to: string } {
-  const from = since ? formatYmd(calendarDayInZone(Date.parse(since), timeZone)) : "";
-  const to = until ? formatYmd(calendarDayInZone(Date.parse(until) - 1, timeZone)) : "";
+  // A bare day ("2026-12-04") is that day in the zone and, as an `until`, the last day included; an instant is read
+  // as it is, and an instant `until` is exclusive. The same two readings the chip uses.
+  const from = since ? formatYmd(calendarDayInZone(labelInstantMs(since, timeZone), timeZone)) : "";
+  const to = until ? formatYmd(calendarDayInZone(inclusiveEndInstantMs(until, timeZone), timeZone)) : "";
   return { from, to };
 }
 

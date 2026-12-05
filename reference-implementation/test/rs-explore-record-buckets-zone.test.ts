@@ -7,9 +7,11 @@ import {
   InvalidExploreRecordBucketsRequestError,
 } from "../operations/rs-explore-record-buckets/index.ts";
 import {
+  bucketStartIsoInZone,
   bucketStartMsInZone,
   dayStartMsInZone,
   isValidTimeZone,
+  memoisedBucketStartIsoInZone,
   nextBucketStartMsInZone,
 } from "../operations/rs-explore-record-buckets/zone.ts";
 import { startOfNextZoneDayMs, startOfZoneDayMs } from "../vendor/operator-ui/src/explore/zone-day.ts";
@@ -59,6 +61,71 @@ test("a zone name the runtime does not know is refused", async () => {
 
 // Samoa skipped 30 Dec 2011: the clocks went from 23:59:59 on 29 Dec (UTC-10) to 00:00:00 on 31 Dec (UTC+14).
 const APIA = "Pacific/Apia";
+
+const sparse = (bucketStart: string | null, count: number, extentCount: number) => ({
+  bucketStart,
+  count,
+  extentCount,
+  extentEnd: "2026-12-05T01:00:00.000Z",
+  extentStart: "2026-12-05T00:00:00.000Z",
+  granularity: "hour" as const,
+});
+
+test("rows for one bucket add up, and what the buckets hold equals what the database counted", async () => {
+  const run = (rows: ReturnType<typeof sparse>[]) =>
+    executeExploreRecordBuckets({ granularity: "hour", now: "2030-01-01T00:00:00.000Z" }, { fetchBucketRows: () => rows });
+  // Two rows with the same bucket are 1 + 2 records in it, not 2.
+  const added = await run([
+    sparse("2026-12-05T00:00:00.000Z", 1, 4),
+    sparse("2026-12-05T00:00:00.000Z", 2, 4),
+    sparse("2026-12-05T01:00:00.000Z", 1, 4),
+  ]);
+  assert.deepEqual(added.buckets.map((bucket) => bucket.count), [3, 1]);
+  // A row with no bucket would make its records vanish from the chart: it is an error, not a silent drop.
+  await assert.rejects(run([sparse("2026-12-05T00:00:00.000Z", 1, 3), sparse(null, 2, 3)]), /without a bucket/);
+  // Buckets that hold fewer records than the database counted for the extent are an error.
+  await assert.rejects(run([sparse("2026-12-05T00:00:00.000Z", 1, 3)]), /do not add up to the extent/);
+});
+
+test("the zone arithmetic runs once per minute and zone, not once per row, and returns what the plain function returns", () => {
+  let computed = 0;
+  const counting: typeof bucketStartIsoInZone = (value, granularity, timeZone) => {
+    computed += 1;
+    return bucketStartIsoInZone(value, granularity, timeZone);
+  };
+  const memoised = memoisedBucketStartIsoInZone(counting);
+  const inMinute = Array.from({ length: 1000 }, (_, index) => `2026-12-05T07:30:${String(index % 60).padStart(2, "0")}.${String(index % 1000).padStart(3, "0")}Z`);
+  for (const value of inMinute) {
+    assert.equal(memoised(value, "day", LOS_ANGELES), bucketStartIsoInZone(value, "day", LOS_ANGELES));
+  }
+  assert.equal(computed, 1, "one minute, one zone, one granularity: one computation");
+  memoised(inMinute[0] ?? null, "day", "Asia/Kolkata");
+  memoised(inMinute[0] ?? null, "hour", LOS_ANGELES);
+  memoised("2026-12-05T07:31:00.000Z", "day", LOS_ANGELES);
+  assert.equal(computed, 4, "another zone, granularity or minute is a new computation");
+  // An unparseable value is answered null and never kept.
+  assert.equal(memoised("not a time", "day", LOS_ANGELES), null);
+  assert.equal(memoised(null, "day", LOS_ANGELES), null);
+  assert.equal(computed, 4);
+});
+
+test("the memory of answered minutes is bounded", () => {
+  let computed = 0;
+  const memoised = memoisedBucketStartIsoInZone((value, granularity, timeZone) => {
+    computed += 1;
+    return bucketStartIsoInZone(value, granularity, timeZone);
+  }, 3);
+  const at = (minute: number) => new Date(Date.UTC(2026, 11, 5, 0, minute)).toISOString();
+  for (let minute = 0; minute < 10; minute += 1) {
+    memoised(at(minute), "day", "UTC");
+  }
+  assert.equal(computed, 10);
+  // The latest minutes are still remembered; the oldest were let go when the memory filled.
+  memoised(at(9), "day", "UTC");
+  assert.equal(computed, 10);
+  memoised(at(0), "day", "UTC");
+  assert.equal(computed, 11);
+});
 
 test("a bare date that is not on any calendar is refused, never rolled into the next month", async () => {
   for (const day of ["2026-13-01", "2026-01-00", "2026-02-30", "2026-04-31", "2025-02-29"]) {
@@ -249,7 +316,7 @@ test("the dense fill across a skipped day ends, with strictly increasing buckets
       {
         bucketStart: "2011-12-28T10:00:00.000Z",
         count: 1,
-        extentCount: 2,
+        extentCount: 1,
         extentEnd: "2011-12-31T20:00:00.000Z",
         extentStart: "2011-12-28T20:00:00.000Z",
         granularity: "day" as const,

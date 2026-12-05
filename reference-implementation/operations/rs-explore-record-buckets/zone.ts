@@ -48,3 +48,37 @@ export function bucketStartIsoInZone(
   const ms = parseStoredInstantMs(value);
   return Number.isNaN(ms) ? null : new Date(bucketStartMsInZone(ms, granularity, timeZone)).toISOString();
 }
+
+type BucketStartIso = typeof bucketStartIsoInZone;
+
+/**
+ * `bucketStartIsoInZone` remembered by (granularity, zone, the minute the instant falls in). A bucket is an hour or
+ * more, so every record in one minute lands in the same bucket and the zone arithmetic runs once per minute instead
+ * of once per row. The memory is bounded: when it holds `limit` entries it starts over. Only the first answer for a
+ * minute is kept; an unparseable value is never kept.
+ */
+export function memoisedBucketStartIsoInZone(compute: BucketStartIso = bucketStartIsoInZone, limit = 20_000): BucketStartIso {
+  const remembered = new Map<string, string>();
+  return (value, granularity, timeZone) => {
+    if (value === null || value === "") {
+      return null;
+    }
+    const ms = parseStoredInstantMs(value);
+    if (Number.isNaN(ms)) {
+      return null;
+    }
+    const key = `${granularity}|${timeZone}|${Math.floor(ms / 60_000)}`;
+    const known = remembered.get(key);
+    if (known !== undefined) {
+      return known;
+    }
+    const answer = compute(value, granularity, timeZone);
+    if (answer !== null) {
+      if (remembered.size >= limit) {
+        remembered.clear();
+      }
+      remembered.set(key, answer);
+    }
+    return answer;
+  };
+}

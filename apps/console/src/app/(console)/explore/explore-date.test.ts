@@ -210,3 +210,14 @@ test("a date a zone skipped starts where the clocks jumped over it, and the day 
   assert.equal(resolveCustomRange("2011-12-30", "", apia).since, "2011-12-30T10:00:00.000Z");
   assert.equal(resolveCustomRange("2011-12-31", "2011-12-31", apia).since, "2011-12-30T10:00:00.000Z");
 });
+
+test("customRangeInputs: a bare date is that day in the zone, so Custom reopens the day that was picked", () => {
+  const chicago = "America/Chicago";
+  // A bare day is a day in the person's zone (not UTC midnight, which is the evening before in Chicago).
+  assert.deepEqual(customRangeInputs("2026-12-04", "", chicago), { from: "2026-12-04", to: "" });
+  // A bare until is the last day included; an instant until is exclusive.
+  assert.deepEqual(customRangeInputs("2026-12-04", "2026-12-06", chicago), { from: "2026-12-04", to: "2026-12-06" });
+  assert.deepEqual(customRangeInputs("2026-12-04T06:00:00.000Z", "2026-12-07T06:00:00.000Z", chicago), { from: "2026-12-04", to: "2026-12-06" });
+  // East of UTC too.
+  assert.deepEqual(customRangeInputs("2026-12-04", "2026-12-04", "Asia/Kolkata"), { from: "2026-12-04", to: "2026-12-04" });
+});
