@@ -18,7 +18,7 @@ import { type ReactNode, useState } from "react";
 import { approvedFromWait } from "./connect-status.ts";
 import { claudeCodeCommand } from "./assistant-instructions.ts";
 import { AssistantRows } from "./assistant-rows.tsx";
-import { assistantNeedsAddressKind, localAssistantNames, namedAssistantName, selectedAssistant } from "./assistants.ts";
+import { assistantNeedsAddressKind, inlineAssistantName, localAssistantNames, namedAssistantName, selectedAssistant } from "./assistants.ts";
 import { MEMBER_ADDRESS_ASK, SAME_COMPUTER_ADDRESS_NOTE, SERVER_ADDRESS_UNCHECKED } from "./remote-access.ts";
 import type { ServerAddress } from "./server-address.ts";
 import { questionsForKinds } from "./questions.ts";
@@ -29,13 +29,19 @@ import type { PasswordStatus } from "../settings/password-gate.ts";
 const primaryActionClass = buttonClass({ tone: "filled", size: "large" });
 
 /** Shown instead of setup advice when it is not known whether this person runs the server. */
+function TryAgain({ href }: { href: string }) {
+  return (
+    <p className="rr-g-second">
+      <Link className="underline" href={href}>Try again</Link>
+    </p>
+  );
+}
+// Without a heading above it, the sentence is the only thing that says what failed.
 function AddressUnread({ href }: { href: string }) {
   return (
     <>
       <p className="rr-g-second">{SERVER_ADDRESS_UNCHECKED}</p>
-      <p className="rr-g-second">
-        <Link className="underline" href={href}>Try again</Link>
-      </p>
+      <TryAgain href={href} />
     </>
   );
 }
@@ -157,10 +163,11 @@ export function ConnectView({
     : undefined;
   // While an approved outcome is shown, only its own app may own the page; another app approved earlier never does.
   const readApp = outcome?.state === "approved" ? outcomeApp : approvedApp;
+  const inlineName = inlineAssistantName(assistant);
   const connectedSteps = readApp ? <Steps steps={[
     { title: "Set up DataConnect", state: "done" },
-    { title: `Add DataConnect in ${assistant.name}`, state: "done" },
-    { title: `Choose what ${assistant.name} may read`, state: "done", content: <><p>{readApp.name} can read {appSourceCount(readApp)} data {appSourceCount(readApp) === 1 ? "source" : "sources"}.</p><Link href="/apps">See it in Apps</Link></> },
+    { title: `Add DataConnect in ${inlineName}`, state: "done" },
+    { title: `Choose what ${inlineName} may read`, state: "done", content: <><p>{readApp.name} can read {appSourceCount(readApp)} data {appSourceCount(readApp) === 1 ? "source" : "sources"}.</p><Link href="/apps">See it in Apps</Link></> },
   ]} /> : null;
   if (readApp && latestRead && (!outcome || outcome.state === "approved" && outcomeApp)) {
     const names = latestRead.sourceNames.slice(0, 2);
@@ -263,12 +270,12 @@ export function ConnectView({
     steps.push({
       title: "Couldn’t check how this server is reached",
       state: "current",
-      content: <AddressUnread href={`/connect?app=${encodeURIComponent(assistant.id)}`} />,
+      content: <TryAgain href={`/connect?app=${encodeURIComponent(assistant.id)}`} />,
     });
   } else if (blocked && member) {
     // Setting up the server's address is the job of the person who runs it, not a member's.
     steps.push({
-      title: `${assistantName ?? "The app"} can’t reach this server yet`,
+      title: `${assistantName ?? "Your app"} can’t reach this server yet`,
       state: "current",
       content: (
         <p className="rr-g-second">
@@ -279,7 +286,7 @@ export function ConnectView({
   } else if (blocked) {
     const explainLoopback = sameComputer && assistant.runsOn === "internet";
     steps.push({
-      title: unknownServer ? "Check the server address" : `Get an address ${assistantName ?? "the app"} can reach`,
+      title: unknownServer ? "Check the server address" : `Get an address ${inlineName} can reach`,
       state: "current",
       content: (
         <>
@@ -312,7 +319,7 @@ export function ConnectView({
     });
   }
   steps.push({
-    title: `Add DataConnect in ${assistant.name}`,
+    title: `Add DataConnect in ${inlineName}`,
     state: blocked || passwordMissing ? "later" : "current",
     content: blocked || passwordMissing || !mcpUrl ? undefined : (
       <>
@@ -342,13 +349,13 @@ export function ConnectView({
   } else if (!pending.length) {
     requestStatus = (
       <>
-        <StateMark tone="accent">Waiting for {assistant.name} to ask to read your data.</StateMark>
-        <p className="rr-g-second">This page updates when {assistant.name} asks.</p>
+        <StateMark tone="accent">Waiting for {inlineName} to ask to read your data.</StateMark>
+        <p className="rr-g-second">This page updates when {inlineName} asks.</p>
       </>
     );
   }
   steps.push({
-    title: `Choose what ${assistant.name} may read`,
+    title: `Choose what ${inlineName} may read`,
     state: pending.length ? "current" : blocked ? "later" : "waiting",
     content: blocked && !pending.length ? undefined : requestStatus,
   });

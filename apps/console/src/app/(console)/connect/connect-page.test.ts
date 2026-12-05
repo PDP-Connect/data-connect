@@ -80,7 +80,13 @@ test("a page that could not tell who is asking gives owner setup advice to no on
   ]) {
     for (const appId of serverAddress.kind === "unknown" ? [undefined, "chatgpt"] : ["chatgpt"]) {
       const html = render({ apps: [], appId, origin: "http://127.0.0.1:18700", serverAddress });
-      assert.match(html, /could not check how this server is reached/);
+      // The chooser has no heading, so its sentence says what failed; an assistant page's heading says it and a body would repeat it.
+      if (appId) {
+        assert.match(html, /Couldn’t check how this server is reached/);
+        assert.doesNotMatch(html, /could not check how this server is reached/);
+      } else {
+        assert.match(html, /DataConnect could not check how this server is reached\./);
+      }
       assert.match(html, new RegExp(`href="/connect${appId ? `\\?app=${appId}` : ""}"[^>]*>Try again<`));
       assert.doesNotMatch(html, /Check the server address|Get an address|Server setup guide|give this server an address|Other ways|If someone else runs this server/);
     }
@@ -482,6 +488,26 @@ test("same-computer assistants copy the declared self-hosted address through eit
       assert.ok(html.includes("Waiting for"));
     }
   }
+});
+
+// "Another app" is the picker's label. Inside a sentence it would read as a name, so the sentences say "your app".
+test("with Another app chosen, every sentence that names the app says your app", () => {
+  const html = render({ origin: "http://localhost:17842", apps: [], appId: "other", serverAddress: loopbackServer });
+  for (const line of [
+    "Add DataConnect in your app",
+    "Choose what your app may read",
+    "Waiting for your app to ask to read your data.",
+    "This page updates when your app asks.",
+    "Give your app the address below.",
+  ]) {
+    assert.ok(html.includes(line), line);
+  }
+  assert.doesNotMatch(html, /in Another app|what Another app|for Another app|when Another app|the app /);
+  const member = render({ origin: "http://127.0.0.1:18700", apps: [], appId: "other", serverAddress: { kind: "unknown", member: true } });
+  assert.ok(!member.includes("Another app can"), "no sentence starts with the picker label");
+  const named = render({ origin: "http://localhost:17842", apps: [], appId: "chatgpt", serverAddress: loopbackServer });
+  assert.match(named, /Add DataConnect in ChatGPT/);
+  assert.match(named, /Choose what ChatGPT may read/);
 });
 
 test("an internet assistant keeps its address guidance and links to the local choices", () => {

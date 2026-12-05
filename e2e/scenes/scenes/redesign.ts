@@ -27,7 +27,7 @@ export const redesignScenes = [
     steps: [],
     pages: [{
       path: assistantPath,
-      expect: "could not check how this server is reached",
+      expect: "check how this server is reached",
       failRead: "^/_ref/server-address$",
       expectedConsole: [{ match: "status of 409.*\\[/api/reachability/", requireText: "background service isn't running", why: "The desktop practice host has no background service." }],
     }],
