@@ -321,7 +321,7 @@ test("a stored id outside the named selector keys, in a protocol-owned part, doe
 	assert.doesNotMatch(JSON.stringify({ links: projected.links, meta: projected.meta }), /cin_a|cin%5Fa/);
 	assert.deepEqual(Object.keys(projected.links as object), ["kept"]);
 	assert.match((projected.links as Record<string, string>).kept ?? "", /k=1&instance_id=public-a$/);
-	assert.deepEqual(projected.meta, { count: { kind: "none" }, origin: { ok: true }, warnings: ["fine"] });
+	assert.deepEqual(projected.meta, { count: { kind: "none" }, warnings: ["fine"] }, "only the protocol's own meta members remain");
 	assert.equal((projected.data as Record<string, unknown>).text, "cin_a stays in application data");
 });
 
@@ -427,4 +427,36 @@ test("an owner binding set that lists one stored instance under two sources is r
 	});
 	assert.equal(separate.byInternalId.get("cin_a"), "public-a");
 	assert.equal(separate.byInternalId.get("cin_c"), "public-c");
+});
+
+// Links are parsed and decoded before the stored id is looked for; meta was checked as the raw text only, so an
+// encoded form of the stored id stayed on the wire. Protocol-owned parts are now read through their decoded forms
+// (repeatedly, as a double-encoded value is still one), and only the members the protocol defines are kept.
+test("an encoded stored id in a protocol-owned meta value or link name is dropped, like the raw one", () => {
+	const readMap = pairwiseOwnerReadMap({ pdpp_instance_bindings: ownerBindings });
+	const record = {
+		connection_id: "cin_a",
+		data: { text: "cin%5Fa in application data stays" },
+		id: "p-1",
+		links: { "see-cin%5Fa": "/x", "see-cin%255fa": "/y", kept: "/v1/streams/p/records/p-1" },
+		meta: {
+			field_money: { amount: { currency: "USD" } },
+			internal_note: "not a protocol member",
+			warnings: [
+				{ code: "raw", message: "see cin_a" },
+				{ code: "encoded", message: "see cin%5Fa" },
+				{ code: "lower_hex", message: "see cin%5fa" },
+				{ code: "double", message: "see cin%255Fa" },
+				{ code: "fine", message: "nothing here" },
+			],
+		},
+		object: "record",
+	};
+	const projected = projectPairwiseDetailRecord(record, readMap) as Record<string, unknown>;
+	assert.deepEqual(projected.meta, {
+		field_money: { amount: { currency: "USD" } },
+		warnings: [{ code: "raw" }, { code: "encoded" }, { code: "lower_hex" }, { code: "double" }, { code: "fine", message: "nothing here" }],
+	});
+	assert.deepEqual(Object.keys(projected.links as object), ["kept"]);
+	assert.equal((projected.data as Record<string, unknown>).text, "cin%5Fa in application data stays", "application data is untouched");
 });

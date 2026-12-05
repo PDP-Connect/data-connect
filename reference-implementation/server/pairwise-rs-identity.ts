@@ -490,7 +490,10 @@ export function projectPairwiseDetailRecord(
 	// The record's own protocol-owned parts are rebuilt from the public handle; `data` and every other field the
 	// application owns pass through as they are.
 	if (record.links !== undefined) projected.links = publicProtocolLinks(record.links, handle, internalId);
-	if (record.meta !== undefined) projected.meta = publicProtocolMeta(record.meta, internalId);
+	if (record.meta !== undefined) {
+		const meta = publicProtocolMeta(record.meta, internalId);
+		if (meta !== undefined) projected.meta = meta;
+	}
 	if (expanded !== undefined) {
 		projected.expanded = projectExpandedRelations(expanded, readMap, internalId);
 	}
@@ -502,6 +505,9 @@ export function projectPairwiseDetailRecord(
  * them. Anything else is refused, so nothing of another shape reaches the answer.
  */
 function projectExpandedRelations(expanded: unknown, readMap: PairwiseReadMap, internalId: string): Record<string, unknown> {
+	// A stored record read carries `expanded` only as a map of relations (both stores write `{}` and then fill it);
+	// null appears only as one relation's value, never as the whole field. A producer that ever emits a null `expanded`
+	// must change this check together with the record-detail compatibility test.
 	if (!expanded || typeof expanded !== "object" || Array.isArray(expanded)) {
 		throw identityError("grant_invalid", "Stored record relations are invalid");
 	}
@@ -586,23 +592,55 @@ function publicProtocolLinks(links: unknown, handle: string, internalId: string)
 	return rebuilt;
 }
 
-/** Protocol-owned metadata with the stored selector keys removed, and any value that carries the stored id dropped. */
-function publicProtocolMeta(value: unknown, internalId: string): unknown {
+/**
+ * The members of a record's `meta` the protocol defines: the read warnings, the money annotation of granted fields,
+ * and the count and window of a read. Anything else a producer put there is not the protocol's to vouch for, so it
+ * is not carried to the app.
+ */
+const PROTOCOL_META_MEMBERS: ReadonlySet<string> = new Set(["count", "field_money", "warnings", "window"]);
+
+/** A record's protocol-owned metadata: only the defined members, with the stored selector keys and any value or key that carries the stored id (in any decoded form) removed. */
+function publicProtocolMeta(value: unknown, internalId: string): Record<string, unknown> | undefined {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+	return Object.fromEntries(
+		Object.entries(value as Record<string, unknown>)
+			.filter(([key]) => PROTOCOL_META_MEMBERS.has(key))
+			.map(([key, item]) => [key, publicProtocolMetaValue(item, internalId)])
+			.filter(([, item]) => item !== undefined),
+	);
+}
+
+function publicProtocolMetaValue(value: unknown, internalId: string): unknown {
 	if (typeof value === "string") return holdsStoredId(value, internalId) ? undefined : value;
-	if (Array.isArray(value)) return value.map((item) => publicProtocolMeta(item, internalId)).filter((item) => item !== undefined);
+	if (Array.isArray(value)) return value.map((item) => publicProtocolMetaValue(item, internalId)).filter((item) => item !== undefined);
 	if (value && typeof value === "object") {
 		return Object.fromEntries(
 			Object.entries(value as Record<string, unknown>)
 				.filter(([key]) => !(INTERNAL_SELECTOR_KEYS as readonly string[]).includes(key) && !holdsStoredId(key, internalId))
-				.map(([key, item]) => [key, publicProtocolMeta(item, internalId)])
+				.map(([key, item]) => [key, publicProtocolMetaValue(item, internalId)])
 				.filter(([, item]) => item !== undefined),
 		);
 	}
 	return value;
 }
 
+const MAX_DECODE_ROUNDS = 5;
+
+/**
+ * Whether `text`, or any percent-decoded form of it, contains the stored id. Percent escapes are decoded one level
+ * at a time (a double-encoded value is still one stored id), with either hex case. Text that is still changing after
+ * the last round cannot be shown to be free of it and counts as holding it. Used only on protocol-owned values; the
+ * application's own data is never passed through it.
+ */
 function holdsStoredId(text: string, internalId: string): boolean {
-	return text.includes(internalId);
+	let form = text;
+	for (let round = 0; round <= MAX_DECODE_ROUNDS; round++) {
+		if (form.includes(internalId)) return true;
+		const next = form.replace(/%([0-9a-f]{2})/giu, (_escape, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)));
+		if (next === form) return false;
+		form = next;
+	}
+	return true;
 }
 
 export function clientGrantForPairwiseDetail(
