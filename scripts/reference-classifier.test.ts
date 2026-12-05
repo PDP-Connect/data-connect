@@ -39,6 +39,8 @@ describe("reference workflow classifier", () => {
     "reference-implementation/vendor/brand/styles/tokens/approval-type.css",
     "reference-implementation/server/hosted-ui-tokens.generated.css",
     "public/desktop-ui-tokens.generated.css",
+    "scripts/ci-test-resource-sampler.mjs",
+    "scripts/ci-test-resource-sampler.test.mjs",
   ])("selects reference shards for %s", (path) => {
     expect(selectedFor(path)).toBe("reference_impacting=true")
   })
