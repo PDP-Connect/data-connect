@@ -210,10 +210,6 @@ const STEALTH_MODES = new Set(["strict", "assistive"]);
 const MAX_COVER_CROP_RATIO = 0.02;
 // Chromium will not make a window narrower than this; a narrower screen clips the page on the right.
 const MIN_BROWSER_WINDOW_WIDTH = 500;
-// The screens at the window minimum (500 to 504 px wide) exist for clients narrower than Chromium's minimum window,
-// which no screen can be narrow enough for. A client more than this much wider than 504 px is never given one while a
-// wider screen exists: the page would be enlarged and blurred, so a tablet keeps the larger screen it shrinks.
-const MAX_FLOOR_SCREEN_ENLARGEMENT = 1.1;
 // Smallest screen width the phone-shaped target is scaled up to (a multiple of 8, see estimateCapturedWidth).
 const PHONE_SHAPE_MIN_WIDTH = 504;
 const VERTICAL_CROP_WEIGHT = 2;
@@ -619,12 +615,10 @@ function rankNekoScreenConfigurations(
   targetWidth: number,
   targetHeight: number
 ): NekoScreenConfiguration[] {
-  const wideEnough = configs.filter((config) => config.width >= MIN_BROWSER_WINDOW_WIDTH);
-  const candidates = wideEnough.length ? wideEnough : configs;
-  const clientTooWideForFloorScreens = targetWidth > PHONE_SHAPE_MIN_WIDTH * MAX_FLOOR_SCREEN_ENLARGEMENT;
-  const notFloor = candidates.filter((config) => config.width > PHONE_SHAPE_MIN_WIDTH);
-  const usable = clientTooWideForFloorScreens && notFloor.length ? notFloor : candidates;
-  return [...usable].sort((a, b) => compareNekoScreenConfigurations(a, b, targetWidth, targetHeight));
+  const usable = configs.filter((config) => config.width >= MIN_BROWSER_WINDOW_WIDTH);
+  return [...(usable.length ? usable : configs)].sort((a, b) =>
+    compareNekoScreenConfigurations(a, b, targetWidth, targetHeight)
+  );
 }
 
 /**
