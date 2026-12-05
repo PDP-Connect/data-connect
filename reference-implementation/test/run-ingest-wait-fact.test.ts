@@ -136,7 +136,7 @@ test("a stored `ingest_wait: null` (what an earlier build wrote) reads as no wai
   }
 });
 
-test("PostgreSQL: the same wait is stored and cleared", { skip: !POSTGRES_URL }, async () => {
+test("PostgreSQL: the same wait is stored and cleared (skipped: dedicated PDPP_TEST_POSTGRES_URL unset)", { skip: !POSTGRES_URL }, async () => {
   assert.ok(POSTGRES_URL);
   await withTemporaryPostgresDatabase(
     { closeConnections: closePostgresStorage, connectionString: POSTGRES_URL, databaseName: `pdpp_test_ingest_wait_${process.pid}` },
