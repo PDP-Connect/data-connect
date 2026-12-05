@@ -581,3 +581,40 @@ test("startup refuses a relative PDPP_REACHABILITY_HOME with the message the res
     },
   );
 });
+
+// Something outside the app's lock can replace the destination after it was verified. The earlier
+// folder (the only real identity if the replacement is not the verified copy) is then kept.
+// `swap` puts a different folder with identical files and marker in the same place: only its
+// device and inode tell it apart, which is what the check right before the delete compares.
+async function swapForCopy(target: string) {
+  await rename(target, `${target}-swapped-out`);
+  await cp(`${target}-swapped-out`, target, { recursive: true });
+}
+
+test("a destination swapped after it was verified keeps the earlier folder (same disk, finishing a move)", async (t) => {
+  const { dataDir, ...where } = await scratch(t);
+  const target = await remoteHome(dataDir, where);
+  await cp(where.legacy, target, { recursive: true });
+  await writeFile(join(target, ".moved-from.json"), JSON.stringify({ from: where.legacy }));
+  const files: Partial<MoveFiles> = { readFile: (async (path: string, ...rest: unknown[]) => {
+    const text = await (readFile as (...args: unknown[]) => Promise<string>)(path, ...rest);
+    if (path === join(target, ".moved-from.json")) await swapForCopy(target);
+    return text;
+  }) as MoveFiles["readFile"] };
+  const settled = await settleWithConflict(dataDir, { ...where, files });
+  assert.deepEqual(settled, { home: where.legacy, conflict: { kept: where.legacy, other: target } });
+  assert.deepEqual(await tree(where.legacy), identity, "the earlier folder is whole");
+});
+
+test("a destination swapped after the copy was published keeps the earlier folder (across disks)", async (t) => {
+  const { dataDir, ...where } = await scratch(t);
+  const target = await remoteHome(dataDir, where);
+  const files: Partial<MoveFiles> = { rename: (async (from: string, to: string) => {
+    if (from === where.legacy) throw exdev;
+    await rename(from, to);
+    if (to === target) await swapForCopy(target);
+  }) as MoveFiles["rename"] };
+  const settled = await settleWithConflict(dataDir, { ...where, files });
+  assert.deepEqual(settled, { home: where.legacy, conflict: { kept: where.legacy, other: target } });
+  assert.deepEqual(await tree(where.legacy), identity, "the earlier folder is whole");
+});

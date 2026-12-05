@@ -241,17 +241,46 @@ async function readMarker(target: string, files: MoveFiles): Promise<{ from?: un
 }
 
 /**
+ * What was verified at the destination: the real folder's device and inode, and whom its marker
+ * names. Something outside the app's lock can replace the folder after it was checked, so the check
+ * is made again, against this, right before the earlier folder is deleted.
+ */
+type Seal = { id: string; from: unknown };
+
+/** The destination's folder identity (one `lstat`: a link or a file is no folder), or null. */
+async function folderId(target: string): Promise<string | null> {
+  const info = await lstat(target, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  return info?.isDirectory() ? identityOf(info) : null;
+}
+
+/** Whether the destination is still the folder that was sealed: a real folder, the same device and inode, the same marker. */
+async function stillSealed(target: string, seal: Seal, files: MoveFiles): Promise<boolean> {
+  try {
+    return (await folderId(target)) === seal.id && (await readMarker(target, files))?.from === seal.from;
+  } catch {
+    return false; // what cannot be checked is not the verified copy
+  }
+}
+
+/**
  * Both folders exist. The one at `target` is ours when a marker names `legacy` and it still holds
  * everything `legacy` holds (a stop partway through removing the original leaves a part of it), or
  * when it is the same files as `legacy` outright. Then finish the move. Anything else is another
  * identity: keep `legacy`.
  */
 async function reconcile(legacy: string, target: string, files: MoveFiles): Promise<SettledHome> {
+  const conflict = { home: legacy, conflict: { kept: legacy, other: target } };
   // A link or a file is not a copy: its digest can match trivially (a link back to `legacy`), so it is another identity.
-  if (await notAFolder(target)) return { home: legacy, conflict: { kept: legacy, other: target } };
+  const id = await folderId(target);
+  if (id === null) return conflict;
   const marker = await readMarker(target, files);
   const ours = (marker?.from === legacy && (await coveredBy(legacy, target))) || (await treeDigest(target)) === (await treeDigest(legacy));
-  if (!ours) return { home: legacy, conflict: { kept: legacy, other: target } };
+  if (!ours) return conflict;
+  // The reads above took time: if the destination changed meanwhile, it is not the copy that was verified.
+  if (!(await stillSealed(target, { id, from: marker?.from }, files))) return conflict;
   await files.rm(legacy, { recursive: true, force: true });
   await files.rm(join(target, MARKER), { force: true });
   return { home: target };
@@ -293,12 +322,17 @@ async function moveLocked(legacy: string, target: string, files: MoveFiles): Pro
     if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
   }
   const stage = `${target}.incoming-${process.pid}-${randomBytes(4).toString("hex")}`;
+  let published: Seal | undefined;
   try {
     // Sockets are not copied (see `special`); the digest check below skips them on both sides.
     const filter = async (source: string) => !special(await lstat(source));
     await files.cp(legacy, stage, { recursive: true, errorOnExist: true, force: false, verbatimSymlinks: true, filter });
     if ((await treeDigest(stage)) !== original) throw new Error("The copy of the remote access files differs from the original");
     await files.writeFile(join(stage, MARKER), JSON.stringify({ from: legacy }), { mode: 0o600 });
+    // A rename in the same folder keeps the folder's identity: this is what must be at `target` afterwards.
+    const staged = await folderId(stage);
+    if (staged === null) throw new Error("The copy of the remote access files is not a folder");
+    published = { id: staged, from: legacy };
     if (!(await stillFree())) {
       await rm(stage, { recursive: true, force: true });
       return reconcile(legacy, target, files);
@@ -310,6 +344,8 @@ async function moveLocked(legacy: string, target: string, files: MoveFiles): Pro
     throw error;
   }
   if ((await treeDigest(target)) !== original) throw new Error("The published remote access files differ from the original");
+  // Replaced since the rename: not the copy that was checked, so the earlier folder stays.
+  if (published === undefined || !(await stillSealed(target, published, files))) return { home: legacy, conflict: { kept: legacy, other: target } };
   await files.rm(legacy, { recursive: true, force: true });
   await files.rm(join(target, MARKER), { force: true });
   return { home: target };
