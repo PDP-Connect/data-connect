@@ -13,7 +13,7 @@
  */
 
 import type { PoolClient, QueryResultRow } from "pg";
-import { boundedPostgresStatement } from "./bounded-pg-statement.ts";
+import { boundedPostgresStatement, isBoundTimeout } from "./bounded-pg-statement.ts";
 import { getDb } from "./db.ts";
 import { getPostgresPool, isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "./postgres-storage.ts";
 import {
@@ -2147,11 +2147,15 @@ export interface ReconcileOptions {
  */
 export interface WorkBudget {
   exhausted(): boolean;
+  /** Milliseconds until the clock runs out; 0 once it has. A statement of the run may not be given longer. */
+  remainingMs(): number;
   /**
    * Spend one unit. False, with nothing spent, when the budget has run out, or when spending it would leave fewer
    * than `keep` units for work that must still run.
    */
   take(keep?: number): boolean;
+  /** Units not yet spent. */
+  unitsLeft(): number;
 }
 
 export function workBudget({ milliseconds, units }: { milliseconds: number; units: number }): WorkBudget {
@@ -2160,6 +2164,7 @@ export function workBudget({ milliseconds, units }: { milliseconds: number; unit
   const exhausted = () => left <= 0 || Date.now() >= deadline;
   return {
     exhausted,
+    remainingMs: () => Math.max(0, deadline - Date.now()),
     take(keep = 0) {
       if (exhausted() || left <= keep) {
         return false;
@@ -2167,6 +2172,7 @@ export function workBudget({ milliseconds, units }: { milliseconds: number; unit
       left -= 1;
       return true;
     },
+    unitsLeft: () => left,
   };
 }
 
@@ -2182,24 +2188,29 @@ const REFRESH_PHASE_GRACE_MS = 5000;
  * statements are synchronous and cannot be cancelled; the run's budget bounds them instead.
  */
 interface RefreshSql {
-  all<T extends QueryResultRow = RetainedSizeRow>(sql: string, params?: readonly unknown[]): Promise<T[]>;
-  run(sql: string, params?: readonly unknown[]): Promise<number>;
+  /** `withinMs`, when given, caps this one statement: it is cancelled when that time is spent, if that is sooner than the run's own limit. */
+  all<T extends QueryResultRow = RetainedSizeRow>(sql: string, params?: readonly unknown[], withinMs?: number): Promise<T[]>;
+  run(sql: string, params?: readonly unknown[], withinMs?: number): Promise<number>;
 }
 
 function refreshSql(options: ReconcileOptions): RefreshSql {
   if (!isPostgresStorageBackend()) {
-    return { all: (sql, params = []) => sqlAll(sql, [...params]), run: sqlRun };
+    return { all: (sql, params = []) => sqlAll(sql, [...params]), run: (sql, params) => sqlRun(sql, params) };
   }
-  const timeoutMs = Math.max(1, Math.trunc(options.readTimeoutMs ?? REFRESH_STATEMENT_TIMEOUT_MS));
-  // The server cancels a slow statement at `timeoutMs`; every other phase (getting a connection, BEGIN, COMMIT)
+  const configuredMs = Math.max(1, Math.trunc(options.readTimeoutMs ?? REFRESH_STATEMENT_TIMEOUT_MS));
+  // The server cancels a slow statement at its limit; every other phase (getting a connection, BEGIN, COMMIT)
   // has its own client-side bound a little above it, so no phase can leave the run, and the person's job, hanging.
-  const bounds = { phaseTimeoutMs: timeoutMs + REFRESH_PHASE_GRACE_MS, statementTimeoutMs: timeoutMs };
-  const timed = (sql: string, params: readonly unknown[]) =>
-    boundedPostgresStatement(getPostgresPool(), forPostgres(sql), params, bounds);
+  const timed = (sql: string, params: readonly unknown[], withinMs: number | undefined) => {
+    const timeoutMs = Math.max(1, Math.trunc(Math.min(configuredMs, withinMs ?? Number.POSITIVE_INFINITY)));
+    return boundedPostgresStatement(getPostgresPool(), forPostgres(sql), params, {
+      phaseTimeoutMs: timeoutMs + REFRESH_PHASE_GRACE_MS,
+      statementTimeoutMs: timeoutMs,
+    });
+  };
   return {
-    all: async <T extends QueryResultRow>(sql: string, params: readonly unknown[] = []) =>
-      (await timed(sql, params)).rows as T[],
-    run: async (sql, params = []) => (await timed(sql, params)).rowCount ?? 0,
+    all: async <T extends QueryResultRow>(sql: string, params: readonly unknown[] = [], withinMs?: number) =>
+      (await timed(sql, params, withinMs)).rows as T[],
+    run: async (sql, params = [], withinMs) => (await timed(sql, params, withinMs)).rowCount ?? 0,
   };
 }
 
@@ -2229,12 +2240,33 @@ export async function reconcilePersonalRetainedSize(
   options: ReconcileOptions = {}
 ): Promise<ReconcileResult> {
   const db = refreshSql(options);
-  // Seeding must not use the last unit while a stream waits to be measured: a person with many cold connections
-  // would otherwise spend every run seeding and never publish a figure. One unit is kept for measuring.
-  const measuringWaits = options.budget ? await hasDirtyStream(scope, db) : false;
-  const seeded = await seedColdConnections(scope, options, db, measuringWaits ? 1 : 0);
+  // Seeding must not take everything while a stream waits to be measured: a person with many cold connections
+  // would otherwise spend every run seeding and never publish a figure. Seeding keeps a unit, and half the time, for
+  // measuring; a one-unit budget cannot keep one, so seeding and measuring take that unit in turns.
+  const { budget } = options;
+  const measuringWaits = budget ? await hasDirtyStream(scope, db) : false;
+  const seedUntil = !budget
+    ? Number.POSITIVE_INFINITY
+    : Date.now() + (measuringWaits ? budget.remainingMs() / 2 : budget.remainingMs());
+  const keepUnits = budget && measuringWaits ? unitsKeptForMeasuring(scope, budget) : 0;
+  const seeded = await seedColdConnections(scope, options, db, keepUnits, seedUntil);
   const result = await reconcileStored(scope, options, db);
   return seeded ? result : { ...result, residual: 1 };
+}
+
+/** The people whose turn it is to seed, the next time a one-unit run finds both seeding and measuring waiting. */
+const seedingTurn = new Set<string>();
+
+function unitsKeptForMeasuring(scope: PersonScope, budget: WorkBudget): number {
+  if (budget.unitsLeft() > 1) {
+    return 1;
+  }
+  const { personId } = requirePersonScope(scope);
+  if (seedingTurn.delete(personId)) {
+    return 0;
+  }
+  seedingTurn.add(personId);
+  return 1;
 }
 
 async function hasDirtyStream(scope: PersonScope, db: RefreshSql): Promise<boolean> {
@@ -2510,7 +2542,8 @@ export async function listColdConnectionIds(scope: PersonScope): Promise<string[
 
 async function coldConnections(
   scope: PersonScope,
-  db: RefreshSql
+  db: RefreshSql,
+  withinMs?: number
 ): Promise<{ connector_id: string; connector_instance_id: string }[]> {
   return await db.all<{ connector_id: string; connector_instance_id: string }>(
     `SELECT ci.connector_instance_id AS connector_instance_id, ci.connector_id AS connector_id
@@ -2523,7 +2556,8 @@ async function coldConnections(
           OR EXISTS (SELECT 1 FROM record_changes WHERE connector_instance_id = ci.connector_instance_id)
           OR EXISTS (SELECT 1 FROM blob_bindings WHERE connector_instance_id = ci.connector_instance_id)
           OR EXISTS (SELECT 1 FROM record_rejections WHERE connector_instance_id = ci.connector_instance_id))`,
-    [requirePersonScope(scope).personId]
+    [requirePersonScope(scope).personId],
+    withinMs
   );
 }
 
@@ -2569,48 +2603,85 @@ export const CONNECTION_STREAMS = {
        UNION SELECT DISTINCT stream FROM record_rejections WHERE owner_subject_id = ? AND connector_instance_id = ?`,
 } as const;
 
+/** A statement the clock cancelled ends at about the time it was given, a little either side: within this it is a stop. */
+const SEED_STOP_SLACK_MS = 250;
+
 /**
  * Initialise a cold connection's stored figures: a dirty row for every stream it holds anything in that has none
  * (a stream a write already created keeps its row), then the connection row, marked initialised and dirty. The
- * connection row goes last, so a stop part way leaves the connection cold and the next call finishes. Each
- * connection costs one unit of the run's budget; false means the budget ran out with connections still cold.
+ * connection row goes last and only when every stream has its row, so a stop part way leaves the connection cold.
+ *
+ * The seeding is resumable and bounded by `seedUntil` (a clock reading in milliseconds) and by the run's own clock.
+ * Before each stream, and before the connection row, the time left is read: when none is left the run stops, and when some is, that is the
+ * most the next statement may take. A statement cancelled by that bound ends the run as a stop, not a failure. The
+ * next run lists the streams again, skips the ones that have rows, and writes only the rest, so no stream is
+ * written twice. Each connection a run starts costs one unit of its budget; false means a connection is still cold.
  * Nothing but the stored rows is lost if the run stops or the process restarts: the cold and dirty state is durable.
  */
 async function seedColdConnections(
   scope: PersonScope,
   options: ReconcileOptions,
   db: RefreshSql,
-  keepUnits: number
+  keepUnits: number,
+  seedUntil: number
 ): Promise<boolean> {
   const { personId } = requirePersonScope(scope);
-  for (const { connector_id: connectorId, connector_instance_id: id } of await coldConnections(scope, db)) {
-    if (options.budget && !options.budget.take(keepUnits)) {
+  // The time this run's seeding may still use: its own share, and never more than the whole run has left.
+  const left = () => Math.min(seedUntil - Date.now(), options.budget?.remainingMs() ?? Number.POSITIVE_INFINITY);
+  try {
+    if (left() <= 0) {
       return false;
     }
-    // biome-ignore lint/performance/noAwaitInLoops: One connection is seeded completely before the next.
-    const streams = (await db.all<{ stream: string }>(CONNECTION_STREAMS.sql, CONNECTION_STREAMS.params(id, scope))).map(
-      (row) => ({ connector_id: connectorId, stream: row.stream })
-    );
-    for (const { connector_id, stream } of streams) {
-      // biome-ignore lint/performance/noAwaitInLoops: Rows of one connection are written in order.
+    for (const { connector_id: connectorId, connector_instance_id: id } of await coldConnections(scope, db, left())) {
+      if (left() <= 0 || (options.budget && !options.budget.take(keepUnits))) {
+        return false;
+      }
+      // biome-ignore lint/performance/noAwaitInLoops: One connection is seeded before the next.
+      const found = await db.all<{ stream: string }>(CONNECTION_STREAMS.sql, CONNECTION_STREAMS.params(id, scope), left());
+      const have = new Set(
+        (
+          await db.all<{ stream: string }>(
+            "SELECT stream FROM retained_size_stream WHERE connector_instance_id = ?",
+            [id],
+            left()
+          )
+        ).map((row) => row.stream)
+      );
+      for (const { stream } of found.filter((row) => !have.has(row.stream)).sort((x, y) => (x.stream < y.stream ? -1 : 1))) {
+        if (left() <= 0) {
+          return false;
+        }
+        // biome-ignore lint/performance/noAwaitInLoops: Rows of one connection are written in order.
+        await db.run(
+          `INSERT INTO retained_size_stream(connector_instance_id, connector_id, stream, dirty)
+           SELECT CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS TEXT), 1
+            WHERE CAST(? AS TEXT) IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?)
+           ON CONFLICT (connector_instance_id, stream) DO NOTHING`,
+          [id, connectorId, stream, id, personId],
+          left()
+        );
+      }
+      if (left() <= 0) {
+        return false;
+      }
       await db.run(
-        `INSERT INTO retained_size_stream(connector_instance_id, connector_id, stream, dirty)
-         SELECT CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS TEXT), 1
+        `INSERT INTO retained_size_connection(connector_instance_id, connector_id, dirty, initialised)
+         SELECT CAST(? AS TEXT), CAST(? AS TEXT), 1, 1
           WHERE CAST(? AS TEXT) IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?)
-         ON CONFLICT (connector_instance_id, stream) DO NOTHING`,
-        [id, connector_id, stream, id, personId]
+         ON CONFLICT (connector_instance_id) DO UPDATE SET
+           dirty = 1, initialised = 1, generation = retained_size_connection.generation + 1`,
+        [id, connectorId, id, personId],
+        left()
       );
     }
-    await db.run(
-      `INSERT INTO retained_size_connection(connector_instance_id, connector_id, dirty, initialised)
-       SELECT CAST(? AS TEXT), CAST(? AS TEXT), 1, 1
-        WHERE CAST(? AS TEXT) IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?)
-       ON CONFLICT (connector_instance_id) DO UPDATE SET
-         dirty = 1, initialised = 1, generation = retained_size_connection.generation + 1`,
-      [id, connectorId, id, personId]
-    );
+    return true;
+  } catch (error) {
+    // A statement the clock cancelled is the run reaching its time, not a fault: what is left stays cold for the next run.
+    if (isBoundTimeout(error) && left() <= SEED_STOP_SLACK_MS) {
+      return false;
+    }
+    throw error;
   }
-  return true;
 }
 
 /** One person's stored figures, as the dataset summary reads them: no record is read. */

@@ -43,6 +43,14 @@ class PhaseTimeoutError extends Error {
   }
 }
 
+/** True when the error is a bound of this module running out: the server cancelling the statement, or a phase limit. */
+export function isBoundTimeout(error: unknown): boolean {
+  return (
+    error instanceof PhaseTimeoutError ||
+    (typeof error === "object" && error !== null && (error as { code?: unknown }).code === "57014")
+  );
+}
+
 async function within<T>(work: Promise<T>, phase: string, ms: number): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<never>((_, reject) => {

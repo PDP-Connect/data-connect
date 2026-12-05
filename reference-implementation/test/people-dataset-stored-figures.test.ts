@@ -21,6 +21,7 @@ import {
   CONNECTION_STREAMS,
   listPersonalRetainedSizeStreams,
   reconcilePersonalRetainedSize,
+  type WorkBudget,
   workBudget,
 } from "../server/retained-size-read-model.ts";
 import { eachBackend } from "./helpers/people/both-backends.ts";
@@ -555,28 +556,46 @@ eachBackend("the stream list of a large connection comes from the indexes, never
   const scansBigTable = plan.filter((line) => /\b(Seq Scan|SCAN)\b.*\b(records|record_changes|blob_bindings)\b/u.test(line));
   assert.deepEqual(scansBigTable, [], `the plan scans a big table:\n${plan.join("\n")}`);
   // Reading the connection's index entries one by one would still cost a pass over every record. The walk must
-  // instead jump from one stream to the next: an index seek on `stream > <the last stream found>`, per table.
+  // instead jump from one stream to the next, in each of the three tables: the scan type is an index scan (never a
+  // sequential scan or a table scan), and its condition holds the connection and `stream >` the last stream found.
+  const tables = ["records", "record_changes", "blob_bindings"];
   if (isPostgresStorageBackend()) {
     // PostgreSQL's EXPLAIN leaves out the subplan of a recursive term, so the two halves of the walk are checked
-    // apart: the first step takes one entry from an index (a Limit over an index scan), and the step the
-    // recursive term repeats is an index seek past the last stream.
-    const firstSteps = plan.filter((line) => /\bLimit\b/u.test(line)).length;
-    assert.ok(firstSteps >= 3, `each walk starts with one index entry:\n${plan.join("\n")}`);
-    for (const table of ["records", "record_changes", "blob_bindings"]) {
+    // apart. First step: one entry from an index, on the connection. Repeated step: an index seek past the last stream.
+    const text = plan.join("\n");
+    for (const table of tables) {
+      assert.match(
+        text,
+        new RegExp(`Index (Only )?Scan using \\S+ on ${table}\\b[^\\n]*\\n\\s*Index Cond: [^\\n]*connector_instance_id = `, "u"),
+        `the first step in ${table} is an index scan on the connection:\n${text}`
+      );
       // biome-ignore lint/performance/noAwaitInLoops: Three short EXPLAINs.
       const step = await postgresQuery<{ "QUERY PLAN": string }>(
         `EXPLAIN SELECT MIN(stream) FROM ${table} WHERE connector_instance_id = $1 AND stream > $2`,
         ["cin_big", "s0"]
       );
-      const text = step.rows.map((row) => row["QUERY PLAN"]).join("\n");
-      assert.ok(
-        /Index (Only )?Scan/u.test(text) && /stream\s*>/u.test(text) && !/Seq Scan/u.test(text),
-        `a step in ${table} seeks:\n${text}`
+      const stepText = step.rows.map((row) => row["QUERY PLAN"]).join("\n");
+      assert.match(stepText, new RegExp(`Index (Only )?Scan using \\S+ on ${table}\\b`, "u"), `a step in ${table} is an index scan:\n${stepText}`);
+      assert.match(
+        stepText,
+        /Index Cond: [^\n]*connector_instance_id = [^\n]*stream > /u,
+        `a step in ${table} seeks on the connection and past the last stream:\n${stepText}`
       );
+      assert.doesNotMatch(stepText, /Seq Scan|Bitmap Heap Scan/u, `a step in ${table} reads no table:\n${stepText}`);
     }
   } else {
-    const seeks = plan.filter((line) => /stream\s*>/u.test(line));
-    assert.ok(seeks.length >= 3, `the walk seeks past the last stream in each of three tables:\n${plan.join("\n")}`);
+    for (const table of tables) {
+      assert.ok(
+        plan.some((line) =>
+          new RegExp(`^SEARCH ${table} USING (COVERING )?INDEX \\S+ \\(connector_instance_id=\\? AND stream>\\?\\)$`, "u").test(line)
+        ),
+        `the walk seeks past the last stream in ${table}, on the connection:\n${plan.join("\n")}`
+      );
+      assert.ok(
+        plan.some((line) => new RegExp(`^SEARCH ${table} USING (COVERING )?INDEX \\S+ \\(connector_instance_id=\\?\\)$`, "u").test(line)),
+        `the walk starts from one index entry of the connection in ${table}:\n${plan.join("\n")}`
+      );
+    }
   }
 
   await reads().refreshStoredFigures({ budget: workBudget({ milliseconds: 60_000, units: 1 }) });
@@ -619,6 +638,151 @@ eachBackend("seeding cannot starve measuring: a run that seeds also measures a d
     }
   }
   assert.equal((await reads().getDatasetSummaryProjection()).metadata.state, "fresh");
+});
+
+/** A budget whose clock reads "time left" for its first `checks` readings and "none" after: a deadline that falls part way. */
+function deadlineAfter(checks: number): WorkBudget & { readings: number } {
+  const budget = {
+    exhausted: () => budget.remainingMs() === 0,
+    readings: 0,
+    remainingMs: () => {
+      budget.readings += 1;
+      return budget.readings > checks ? 0 : 60_000;
+    },
+    take: () => budget.remainingMs() > 0,
+    unitsLeft: () => 1000,
+  };
+  return budget;
+}
+
+/** Every attempt to insert a stream row, in a table of its own, so a stream written twice shows. */
+async function logStreamInserts(): Promise<void> {
+  await exec("CREATE TABLE seed_attempts(stream TEXT NOT NULL)");
+  if (isPostgresStorageBackend()) {
+    await exec(
+      `CREATE FUNCTION log_stream_insert() RETURNS trigger LANGUAGE plpgsql AS $$
+       BEGIN INSERT INTO seed_attempts(stream) VALUES (NEW.stream); RETURN NEW; END $$`
+    );
+    await exec(
+      "CREATE TRIGGER log_stream_insert BEFORE INSERT ON retained_size_stream FOR EACH ROW EXECUTE FUNCTION log_stream_insert()"
+    );
+    return;
+  }
+  await exec(
+    "CREATE TRIGGER log_stream_insert BEFORE INSERT ON retained_size_stream FOR EACH ROW BEGIN INSERT INTO seed_attempts(stream) VALUES (NEW.stream); END"
+  );
+}
+
+eachBackend("a connection with many streams is seeded in batches that stop at the deadline and resume without repeats", async () => {
+  const streamCount = 40;
+  await addConnection("cin_wide");
+  for (let i = 0; i < streamCount; i += 1) {
+    // biome-ignore lint/performance/noAwaitInLoops: Records are written one after another.
+    await save(`k${i}`, `stream_${String(i).padStart(2, "0")}`, "one", "2026-01-01T00:00:00.000Z", "cin_wide");
+  }
+  await forget();
+  await logStreamInserts();
+  const scope = ownerScope(OWNER);
+  const initialised = async () =>
+    Number(
+      (
+        await rows<{ initialised: number | string }>(
+          "SELECT initialised FROM retained_size_connection WHERE connector_instance_id = 'cin_wide'"
+        )
+      )[0]?.initialised ?? 0
+    );
+  const seededStreams = async () =>
+    (await rows<{ stream: string }>("SELECT stream FROM retained_size_stream WHERE connector_instance_id = 'cin_wide'")).length;
+
+  // The clock runs out part way through the connection: the run stops, and the connection is not marked initialised.
+  const cut = deadlineAfter(12);
+  const first = await reconcilePersonalRetainedSize(scope, { budget: cut });
+  assert.ok(first.residual, "the run says the connection is still cold");
+  const afterFirst = await seededStreams();
+  assert.ok(afterFirst > 0 && afterFirst < streamCount, `the first run seeded some streams, not all (${afterFirst})`);
+  assert.equal(await initialised(), 0, "a connection with unseeded streams is not initialised");
+  const readingsAtStop = cut.readings;
+  assert.ok(readingsAtStop > 12, "the clock was read before each stream write");
+
+  // The next run, with time, resumes and finishes; no stream is written a second time.
+  let runs = 0;
+  for (; runs < 5; runs += 1) {
+    // biome-ignore lint/performance/noAwaitInLoops: Runs are sequential.
+    const next = await reconcilePersonalRetainedSize(scope, { budget: workBudget({ milliseconds: 60_000, units: 10 }) });
+    if (!next.residual) {
+      break;
+    }
+  }
+  assert.ok(runs < 5, "the resumed runs finished");
+  assert.equal(await initialised(), 1, "every stream is seeded, so the connection is initialised");
+  assert.equal(await seededStreams(), streamCount);
+  const attempts = await rows<{ stream: string }>("SELECT stream FROM seed_attempts ORDER BY stream");
+  assert.equal(attempts.length, streamCount, "each stream is written once across the runs");
+  assert.equal(new Set(attempts.map((row) => row.stream)).size, streamCount);
+});
+
+eachBackend("a seeding statement is given the time the run has left, and a run that reaches its deadline there stops cleanly", async () => {
+  if (!isPostgresStorageBackend()) {
+    return; // SQLite statements run in the caller's own thread; its seeding checks the clock before each write.
+  }
+  await addConnection("cin_slow");
+  await save("k1", "messages", "one", "2026-01-01T00:00:00.000Z", "cin_slow");
+  await forget();
+  const scope = ownerScope(OWNER);
+  const started = Date.now();
+  let result: Awaited<ReturnType<typeof reconcilePersonalRetainedSize>> | undefined;
+  let failure: unknown;
+  await withPostgresTransaction(async (client) => {
+    // Another session holds the stream rows against writes: an insert into them waits, as a hung write would.
+    await client.query("LOCK TABLE retained_size_stream IN SHARE ROW EXCLUSIVE MODE");
+    try {
+      // The statement limit is the default 30 s; the run has 600 ms. The run's time, not the limit, ends the statement.
+      result = await reconcilePersonalRetainedSize(scope, { budget: workBudget({ milliseconds: 600, units: 5 }) });
+    } catch (error) {
+      failure = error;
+    }
+  });
+  assert.equal(failure, undefined, "reaching the deadline is a stop, not a failure");
+  assert.ok(result?.residual, "the connection is left cold for the next run");
+  assert.ok(Date.now() - started < 8000, "the statement was bound by the run's time, not by the 30 s limit");
+  const cold = await rows<{ initialised: number | string }>(
+    "SELECT initialised FROM retained_size_connection WHERE connector_instance_id = 'cin_slow'"
+  );
+  assert.ok(cold.every((row) => Number(row.initialised) === 0), "the connection is not marked initialised");
+});
+
+eachBackend("with one unit, seeding and measuring take turns, so a stream that is always dirty does not starve seeding", async () => {
+  await addConnection("cin_cold");
+  await addConnection("cin_known");
+  await save("c1", "messages", "one", "2026-01-01T00:00:00.000Z", "cin_cold");
+  await save("k1", "messages", "two", "2026-01-02T00:00:00.000Z", "cin_known");
+  await forget();
+  await exec(
+    "INSERT INTO retained_size_connection(connector_instance_id, connector_id, dirty, initialised) VALUES('cin_known', ?, 1, 1)",
+    [CONNECTOR]
+  );
+  await exec("INSERT INTO retained_size_stream(connector_instance_id, connector_id, stream, dirty) VALUES('cin_known', ?, 'messages', 1)", [
+    CONNECTOR,
+  ]);
+  const scope = ownerScope(OWNER);
+  let seeded = false;
+  let measured = false;
+  for (let run = 0; run < 4; run += 1) {
+    // biome-ignore lint/performance/noAwaitInLoops: Runs are sequential.
+    await reconcilePersonalRetainedSize(scope, { budget: workBudget({ milliseconds: 60_000, units: 1 }) });
+    const [cold] = await rows<{ initialised: number | string }>(
+      "SELECT initialised FROM retained_size_connection WHERE connector_instance_id = 'cin_cold'"
+    );
+    seeded ||= Number(cold?.initialised ?? 0) === 1;
+    const [known] = await rows<{ dirty: number | string }>(
+      "SELECT dirty FROM retained_size_stream WHERE connector_instance_id = 'cin_known' AND stream = 'messages'"
+    );
+    measured ||= Number(known?.dirty) === 0;
+    // The stream is dirty again before the next run: a person whose writes keep landing.
+    await exec("UPDATE retained_size_stream SET dirty = 1 WHERE connector_instance_id = 'cin_known'");
+  }
+  assert.ok(seeded, "the cold connection was seeded although a stream was dirty at every run");
+  assert.ok(measured, "the dirty stream was measured although a connection was cold");
 });
 
 eachBackend("repeated delta failures in one transaction do not stack savepoints", async () => {
