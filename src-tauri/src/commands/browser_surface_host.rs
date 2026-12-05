@@ -305,10 +305,21 @@ impl HostState {
             log::error!("Browser surface lease state is poisoned during release");
             return false;
         };
-        let Some(browser_pid) = leases.get(surface_id).map(|lease| lease.browser_pid) else {
+        let Some((browser_pid, run_id)) = leases
+            .get(surface_id)
+            .map(|lease| (lease.browser_pid, lease.run_id.clone()))
+        else {
             // DELETE is deliberately idempotent for RI cleanup retries.
             return true;
         };
+        // Fence the run like a run release does, so a delayed acquire for a
+        // stopped run is refused instead of starting a browser under its id.
+        let Ok(mut cancelled_runs) = self.cancelled_runs.lock() else {
+            log::error!("Browser surface cancellation state is poisoned during release");
+            return false;
+        };
+        cancelled_runs.insert(run_id);
+        drop(cancelled_runs);
         if self.terminate_tracked_browser(browser_pid) {
             leases.remove(surface_id);
             true
@@ -1751,6 +1762,16 @@ wait "$server_pid"
         failed_launch_cleanup_retry("acquire");
     }
 
+    #[test]
+    fn failed_launch_retains_profile_until_run_release_retry() {
+        failed_launch_cleanup_retry("run");
+    }
+
+    #[test]
+    fn failed_launch_retains_profile_until_another_runs_acquire_retry() {
+        failed_launch_cleanup_retry("other");
+    }
+
     fn failed_launch_cleanup_retry(retry: &str) {
         let temp = tempfile::tempdir().expect("tempdir");
         let browser = temp.path().join("not-ready.sh");
@@ -1787,6 +1808,12 @@ wait "$server_pid"
         match retry {
             "all" => state.release_all_leases(),
             "shutdown" => state.shutdown(),
+            "run" => { state.release_run("failed-launch"); }
+            "other" => {
+                let mut other = acquire_request();
+                other.run_id = "other-run".into();
+                let _ = state.acquire(other);
+            }
             _ => { let _ = state.acquire(acquire_request()); }
         }
         let gone = unsafe { libc::kill(pid as libc::pid_t, 0) != 0 };
@@ -1941,6 +1968,102 @@ wait "$server_pid"
             assert!(a_gone, "{release_kind}: the pending lease was cleaned up by the acquire");
             assert_ne!(surface_b, surface_id, "{release_kind}: run B has its own surface");
         }
+    }
+
+    #[test]
+    fn a_lease_release_fences_its_run_so_a_delayed_acquire_is_refused() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let host = start_test_host(&temp);
+        let (surface_id, _, pid_a) = acquire(&host, "github");
+        let lease_path = format!("{BROWSER_SURFACE_PATH}/{surface_id}");
+        let run_a = json!({
+            "run_id": "run-github-cin-github",
+            "connector_id": "github",
+            "connection_id": "cin-github",
+            "migrate_connector_profile": false,
+            "headless": true,
+        });
+        let run_b = json!({
+            "run_id": "run-b",
+            "connector_id": "github",
+            "connection_id": "cin-github",
+            "migrate_connector_profile": false,
+            "headless": true,
+        });
+        let post = |body: &serde_json::Value| {
+            request(&host, "POST", BROWSER_SURFACE_PATH, Some(host_token(&host)), body.clone())
+        };
+
+        // Run A is ready. Its lease release gets a 409: the browser cannot be terminated yet.
+        host.state.fail_termination.store(true, Ordering::Release);
+        let pending = request(&host, "DELETE", &lease_path, Some(host_token(&host)), json!({}));
+        // A delayed POST for A is refused, and so is run B while the profile is still held.
+        let late_a_while_failing = post(&run_a);
+        let b_while_failing = post(&run_b);
+        let b_body: serde_json::Value = serde_json::from_slice(&b_while_failing.body).expect("error body");
+
+        // Teardown becomes possible. A delayed POST for A is still refused and spawns nothing:
+        // the pending lease of A is the only lease, and no second browser is tracked.
+        host.state.fail_termination.store(false, Ordering::Release);
+        let late_a = post(&run_a);
+        let late_a_body: serde_json::Value = serde_json::from_slice(&late_a.body).expect("error body");
+        let leases_after_late_a = host.state.leases.lock().expect("leases").len();
+        let browsers_after_late_a = host.state.browsers.lock().expect("browsers").len();
+
+        // Positive control: run B succeeds, because its acquire retries A's cleanup first.
+        let (surface_b, _, pid_b) =
+            acquire_connection_for_run(&host, "run-b", "github", "cin-github", true, false);
+        host.shutdown();
+        wait_for_process_exit(pid_a);
+        wait_for_process_exit(pid_b);
+
+        assert_eq!(pending.status, 409);
+        assert_eq!(late_a_while_failing.status, 500, "a delayed acquire for A is refused");
+        assert_eq!(b_while_failing.status, 500, "run B is refused while the browser cannot be terminated");
+        assert_eq!(b_body["error"], BROWSER_PROFILE_IN_USE);
+        assert_eq!(late_a.status, 500, "a delayed acquire for A is refused after teardown became possible");
+        assert_eq!(late_a_body["message"], "Run id has already been released");
+        assert_eq!(leases_after_late_a, 1, "no lease was added for the stopped run");
+        assert_eq!(browsers_after_late_a, 1, "no browser was spawned for the stopped run");
+        assert_ne!(surface_b, surface_id);
+    }
+
+    #[test]
+    fn a_released_run_stays_fenced_and_idle_and_closed_hosts_answer_acquire_definitely() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let host = start_test_host(&temp);
+        let request_for = |run_id: &str, headless: bool| AcquireRequest {
+            run_id: run_id.into(),
+            connector_id: "github".into(),
+            connection_id: "cin-github".into(),
+            migrate_connector_profile: false,
+            headless,
+        };
+
+        // A run release with no lease still fences the run.
+        host.state.release_run("run-never-started");
+        let fenced = host.state.acquire(request_for("run-never-started", true));
+
+        // A ready run answers its own repeat, and refuses the same run id with a different request.
+        let (_, _, pid) = acquire_connection_for_run(&host, "run-x", "github", "cin-github", true, false);
+        let repeat = host.state.acquire(request_for("run-x", true));
+        let different = host.state.acquire(request_for("run-x", false));
+
+        // Once the host is closed every acquire is refused and nothing is spawned.
+        host.state.shutdown();
+        wait_for_process_exit(pid);
+        let closed = host.state.acquire(request_for("run-after-close", true));
+        let tracked = host.state.browsers.lock().expect("browsers").len();
+        host.shutdown();
+
+        assert_eq!(fenced.expect_err("a released run is refused").message, "Run id has already been released");
+        assert!(repeat.is_ok(), "the same run and request returns the same surface");
+        assert_eq!(
+            different.expect_err("a different request for the same run is refused").message,
+            "Run id is already bound to a different browser request"
+        );
+        assert_eq!(closed.expect_err("a closed host refuses").message, "Browser surface host is shutting down");
+        assert_eq!(tracked, 0, "no browser is tracked after shutdown");
     }
 
     #[test]
