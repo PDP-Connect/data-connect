@@ -395,7 +395,7 @@ export interface MountRsReadContext {
   decorateRecordBlobRefs: (record: unknown) => unknown;
   emitQueryReceived: (context: QueryContext, req: unknown) => Promise<void>;
   emitSpineEvent: (event: Record<string, unknown>) => Promise<unknown>;
-  notifyAppRead?: () => void;
+  notifyAppRead?: (ownerSubjectId: string) => void;
 
   // request/response + instrumentation helpers
   ensureRequestId: (res: unknown) => string;
@@ -738,8 +738,8 @@ async function emitDisclosureServed(
     event.stream_id = args.streamId;
   }
   const stored = await ctx.emitSpineEvent(event);
-  if (stored && sample?.records_sample?.length) {
-    ctx.notifyAppRead?.();
+  if (stored && sample?.records_sample?.length && tokenInfo.subject_id) {
+    ctx.notifyAppRead?.(tokenInfo.subject_id);
   }
   return stored;
 }

@@ -1,0 +1,73 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from "node:assert/strict";
+import { mock, test } from "node:test";
+import { JSDOM } from "jsdom";
+import { renderToStaticMarkup } from "react-dom/server";
+import type { PeopleRosterModel } from "./people-model.ts";
+
+mock.module("next/navigation", { exports: { useRouter: () => ({ refresh: () => undefined }) } });
+
+test("people roster renders identity, sign-in method, space and separate invitation expiry", async () => {
+  const { PeopleRoster } = await import("./people-roster.tsx");
+  const roster: PeopleRosterModel = {
+    now: 1_000_000,
+    people: [
+      {
+        id: "owner",
+        current: true,
+        canRestore: false,
+        name: "Sam Rivera",
+        signInName: "sam",
+        signInMethod: "Password",
+        role: "admin",
+        state: "active",
+        storageBytes: 6_400_000_000,
+      },
+      {
+        id: "member",
+        current: false,
+        canRestore: false,
+        name: "Maya Rivera",
+        signInName: "maya",
+        signInMethod: "Pocket ID",
+        role: "person",
+        state: "active",
+        storageBytes: 1_200_000_000,
+      },
+      {
+        id: "removed",
+        current: false,
+        canRestore: true,
+        name: "Jo Rivera",
+        signInName: "jo",
+        signInMethod: "Password",
+        role: "person",
+        state: "being removed",
+        storageBytes: 512,
+      },
+    ],
+    invites: [{ id: "invite", name: "Alex Rivera", expiresAt: 1_000_000 + 7 * 86_400 }],
+  };
+  const { document } = new JSDOM(
+    renderToStaticMarkup(
+      <PeopleRoster
+        cancelInvite={async () => ({ ok: true })}
+        changePerson={async () => ({ ok: true })}
+        inviteAction={<button type="button">Invite someone</button>}
+        roster={roster}
+      />
+    )
+  ).window;
+  assert.equal(document.querySelector("h1")?.textContent, "People");
+  assert.ok(document.body.textContent?.includes("6.40 GB"));
+  assert.ok(document.body.textContent?.includes("Pocket ID"));
+  assert.ok(document.body.textContent?.includes("1.20 GB"));
+  assert.equal(document.querySelector("h2")?.textContent, "Invitations");
+  assert.ok(document.body.textContent?.includes("expires in 7 days"));
+  assert.equal(document.querySelectorAll("h1").length, 1);
+  assert.ok(document.body.textContent?.includes("512 B"));
+  assert.ok(document.body.textContent?.includes("Bring back"));
+  assert.equal(document.querySelector('button[aria-label="More actions for Sam Rivera"]'), null);
+});

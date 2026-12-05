@@ -44,7 +44,7 @@ const MANIFEST = {
   version: "1.0.0",
 };
 
-async function freshDb(t: TestContext) {
+async function freshDb(t: TestContext): Promise<void> {
   const directory = mkdtempSync(join(tmpdir(), "pdpp-launch-authority-"));
   closeDb();
   initDb(join(directory, "pdpp.sqlite"));

@@ -17,6 +17,7 @@
  */
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { watch } from "node:fs";
 import { emitSpineEvent, listSpineEventsPage } from "../lib/spine.ts";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
@@ -25,7 +26,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { sqlAll } from "../server/stores/people-store.ts";
 import { configureSemanticBackend, getSemanticBackend, makeStubBackend } from "../server/search-semantic.ts";
-import { createWebPushSubscriptionStore, fanoutTestWebPush } from "../server/web-push-notifications.ts";
+import { createWebPushSubscriptionStore, fanoutTestWebPush, type WebPushSender } from "../server/web-push-notifications.ts";
 import { createAutostartStore, isCommandFileName } from "../server/autostart-store.ts";
 import { createConnectorInstallStore } from "../server/connector-install/index.ts";
 import { getGrantPackageAccess, introspect, registerConnector } from "../server/auth.ts";
@@ -49,6 +50,11 @@ import {
 	registerCompletenessCheck,
 } from "./helpers/people/known-red.ts";
 import { B_PASSWORD, OWNER_PASSWORD, signInAs, type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
+import { COLLECTOR_PROTOCOL_VERSION } from "../server/collector-protocol.ts";
+import { issueOwnerToken } from "../server/auth.ts";
+import { createOwnerPasswordVerifier } from "../server/owner-password-verifier.ts";
+import { createPeopleStore } from "../server/stores/people-store.ts";
+import { createConnectorInstanceConfigStore } from "../server/stores/connector-instance-config-store.ts";
 
 
 let world: PeopleWorld;
@@ -92,6 +98,19 @@ const A = () => world.people.A;
 const B = () => world.people.B;
 const asB = () => actAs(world, personActor(world, "B"));
 
+async function logoutWithCsrf(cookie: string): Promise<void> {
+	const loginPage = await fetch(`${world.asUrl}/owner/login`, { headers: { Cookie: cookie } });
+	const csrfCookie = loginPage.headers.getSetCookie().find((value) => value.startsWith("pdpp_owner_csrf="))?.split(";")[0];
+	assert.ok(csrfCookie);
+	const response = await fetch(`${world.asUrl}/owner/logout`, {
+		method: "POST",
+		body: new URLSearchParams({ _csrf: csrfCookie.slice("pdpp_owner_csrf=".length) }),
+		headers: { Accept: "text/html", "Content-Type": "application/x-www-form-urlencoded", Cookie: `${cookie}; ${csrfCookie}` },
+		redirect: "manual",
+	});
+	assert.equal(response.status, 302);
+}
+
 test("foreign record reads never map another person's connection", async (t) => {
 	if (world.backend !== "sqlite") return t.skip("SQLite permits malformed binding JSON for this mapping probe");
 	const [row] = await sqlAll<{ source_binding_json: string }>("SELECT source_binding_json FROM connector_instances WHERE connector_instance_id = ?", [A().connectionId]);
@@ -112,27 +131,30 @@ test("foreign record reads never map another person's connection", async (t) => 
 });
 
 peopleTest("sign-out-removes-this-browsers-push-registration", async () => {
-	const a = actAs(world, personActor(world, "A"));
 	const endpoint = "https://push.example.invalid/sub/shared-browser";
-	const registration = { subscription: { endpoint, keys: { auth: "fixture-auth", p256dh: "fixture-key" } } };
-	assert.equal((await a.as("/_ref/web-push/subscriptions", { method: "POST", body: registration })).status, 201, "control: A registers the browser");
-	const cookie = await signInAs(world.asUrl, "ada", OWNER_PASSWORD);
-	const loginPage = await fetch(`${world.asUrl}/owner/login`, { headers: { Cookie: cookie } });
+	const store = createWebPushSubscriptionStore();
+	await store.upsert(A().subject, { endpoint, keys: { auth: "fixture-auth", p256dh: "fixture-key" } });
+	const [legacy] = await sqlAll<{ owner_session_hash: string | null }>(
+		"SELECT owner_session_hash FROM web_push_subscriptions WHERE owner_subject_id = ? AND endpoint = ?",
+		[A().subject, endpoint],
+	);
+	assert.equal(legacy?.owner_session_hash, null, "simulate a pre-binding subscription which has no safe session attribution");
+	const aCookie = await signInAs(world.asUrl, "ada", OWNER_PASSWORD);
+	const loginPage = await fetch(`${world.asUrl}/owner/login`, { headers: { Cookie: aCookie } });
 	const csrfCookie = loginPage.headers.getSetCookie().find((value) => value.startsWith("pdpp_owner_csrf="))?.split(";")[0];
 	assert.ok(csrfCookie, "control: the sign-out form has a CSRF cookie");
 	const csrf = csrfCookie.slice("pdpp_owner_csrf=".length);
 	const logout = await fetch(`${world.asUrl}/owner/logout`, {
 		method: "POST", body: new URLSearchParams({ _csrf: csrf }), redirect: "manual",
-		headers: { Accept: "text/html", "Content-Type": "application/x-www-form-urlencoded", Cookie: `${cookie}; ${csrfCookie}` },
+		headers: { Accept: "text/html", "Content-Type": "application/x-www-form-urlencoded", Cookie: `${aCookie}; ${csrfCookie}` },
 	});
-	assert.equal(logout.status, 302, "control: A signs out via the browser form");
+	assert.equal(logout.status, 302, "control: A signs out through the normal CSRF form without a browser DELETE");
 	try {
 		const bCookie = await signInAs(world.asUrl, "bea", B_PASSWORD);
 		const bRegistration = await fetch(`${world.asUrl}/_ref/web-push/subscriptions`, {
-			method: "POST", body: JSON.stringify(registration), headers: { "Content-Type": "application/json", Cookie: bCookie },
+			method: "POST", body: JSON.stringify({ subscription: { endpoint, keys: { auth: "fixture-auth", p256dh: "fixture-key" } } }), headers: { "Content-Type": "application/json", Cookie: bCookie },
 		});
 		assert.equal(bRegistration.status, 201, "control: B signs in and registers the same browser");
-		const store = createWebPushSubscriptionStore();
 		const config = { enabled: true as const, privateKey: "fixture", publicKey: "fixture", subject: "mailto:test@example.invalid", unavailableReason: null };
 		const delivered: string[] = [];
 		const sender = async (subscription: { endpoint: string }) => { delivered.push(subscription.endpoint); };
@@ -144,8 +166,230 @@ peopleTest("sign-out-removes-this-browsers-push-registration", async () => {
 		assert.ok(delivered.includes(endpoint), "control: B's alert reaches the shared browser");
 		assert.equal(deliveredToA, false, "sign-out left this browser's push registration active for A");
 	} finally {
-		await asB().as("/_ref/web-push/subscriptions", { method: "DELETE", body: { endpoint } });
-		await a.as("/_ref/web-push/subscriptions", { method: "DELETE", body: { endpoint } });
+		await store.revoke(A().subject, endpoint);
+		await store.revoke(B().subject, endpoint);
+	}
+});
+
+test("a revoked owner session stops only its bound push registration", async () => {
+	const endpoint = "https://push.example.invalid/sub/bound-session-signout";
+	const aCookie = await signInAs(world.asUrl, "ada", OWNER_PASSWORD);
+	const sessionId = aCookie.slice(aCookie.indexOf("=") + 1);
+	const sessionHash = createHash("sha256").update(sessionId).digest("base64url");
+	const registration = { subscription: { endpoint, keys: { auth: "fixture-auth", p256dh: "fixture-key" } } };
+	const register = await fetch(`${world.asUrl}/_ref/web-push/subscriptions`, {
+		method: "POST", body: JSON.stringify(registration),
+		headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: aCookie },
+	});
+	assert.equal(register.status, 201);
+	const [binding] = await sqlAll<{ owner_session_hash: string | null }>(
+		"SELECT owner_session_hash FROM web_push_subscriptions WHERE owner_subject_id = ? AND endpoint = ?",
+		[A().subject, endpoint],
+	);
+	assert.equal(binding?.owner_session_hash, sessionHash, "registration stores the hash from the authenticated session");
+	const loginPage = await fetch(`${world.asUrl}/owner/login`, { headers: { Cookie: aCookie } });
+	const csrfCookie = loginPage.headers.getSetCookie().find((value) => value.startsWith("pdpp_owner_csrf="))?.split(";")[0];
+	assert.ok(csrfCookie);
+	const logout = await fetch(`${world.asUrl}/owner/logout`, {
+		method: "POST",
+		body: new URLSearchParams({ _csrf: csrfCookie.slice("pdpp_owner_csrf=".length) }),
+		headers: {
+			Accept: "text/html",
+			"Content-Type": "application/x-www-form-urlencoded",
+			Cookie: `${aCookie}; ${csrfCookie}`,
+		},
+		redirect: "manual",
+	});
+	assert.equal(logout.status, 302, "logout remains the ordinary form-backed CSRF route; no browser DELETE is sent");
+	try {
+		const store = createWebPushSubscriptionStore();
+		const config = { enabled: true as const, privateKey: "fixture", publicKey: "fixture", subject: "mailto:test@example.invalid", unavailableReason: null };
+		const delivered: string[] = [];
+		const sender = async (subscription: { endpoint: string }) => { delivered.push(subscription.endpoint); };
+		await fanoutTestWebPush({ config, ownerSubjectId: A().subject, sender, store });
+		assert.ok(delivered.includes(A().pushEndpoint), "another A session remains registered");
+		assert.equal(delivered.includes(endpoint), false, "logout's durable session revocation suppresses the bound row");
+
+		const bCookie = await signInAs(world.asUrl, "bea", B_PASSWORD);
+		const bRegistration = await fetch(`${world.asUrl}/_ref/web-push/subscriptions`, {
+			method: "POST", body: JSON.stringify(registration),
+			headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: bCookie },
+		});
+		assert.equal(bRegistration.status, 201);
+		delivered.length = 0;
+		await fanoutTestWebPush({ config, ownerSubjectId: B().subject, sender, store });
+		assert.ok(delivered.includes(endpoint), "B can register and receive the shared browser endpoint");
+	} finally {
+		await createWebPushSubscriptionStore().revoke(A().subject, endpoint);
+		await createWebPushSubscriptionStore().revoke(B().subject, endpoint);
+	}
+});
+
+test("logout during push preparation blocks the old session and preserves reassigned owners", async () => {
+	const endpoint = "https://push.example.invalid/sub/gated-signout";
+	const registration = { subscription: { endpoint, keys: { auth: "fixture-auth", p256dh: "fixture-key" } } };
+	const aCookie = await signInAs(world.asUrl, "ada", OWNER_PASSWORD);
+	const register = async (cookie: string) => fetch(`${world.asUrl}/_ref/web-push/subscriptions`, {
+		method: "POST", body: JSON.stringify(registration),
+		headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: cookie },
+	});
+	assert.equal((await register(aCookie)).status, 201);
+	let markLookupStarted!: () => void;
+	let releaseLookup!: () => void;
+	const lookupStarted = new Promise<void>((resolve) => { markLookupStarted = resolve; });
+	const lookupGate = new Promise<void>((resolve) => { releaseLookup = resolve; });
+	const dispatched: string[] = [];
+	const sender: WebPushSender = async (subscription, _payload, _config, guard) => {
+		if (subscription.endpoint === endpoint) {
+			markLookupStarted();
+			await lookupGate;
+		}
+		if (!guard || !(await guard.isStillEligible())) return false;
+		dispatched.push(subscription.endpoint);
+		return true;
+	};
+	const config = { enabled: true as const, privateKey: "fixture", publicKey: "fixture", subject: "mailto:test@example.invalid", unavailableReason: null };
+	const store = createWebPushSubscriptionStore();
+	const oldFanout = fanoutTestWebPush({ config, ownerSubjectId: A().subject, sender, store });
+	try {
+		await lookupStarted;
+		await logoutWithCsrf(aCookie);
+		const newACookie = await signInAs(world.asUrl, "ada", OWNER_PASSWORD);
+		assert.equal((await register(newACookie)).status, 201, "A can rebind the same endpoint to a new session");
+		const bCookie = await signInAs(world.asUrl, "bea", B_PASSWORD);
+		assert.equal((await register(bCookie)).status, 201, "B can register the shared endpoint independently");
+		releaseLookup();
+		const staleResult = await oldFanout;
+		assert.equal(staleResult.attempted, 1, "only A's still-active other session reaches dispatch");
+		assert.equal(staleResult.sent, 1);
+		assert.equal(dispatched.includes(endpoint), false, "the prepared A send is stopped after logout and reassignment");
+
+		dispatched.length = 0;
+		await fanoutTestWebPush({ config, ownerSubjectId: A().subject, sender, store });
+		assert.ok(dispatched.includes(endpoint), "A's new registration is eligible");
+		assert.ok(dispatched.includes(A().pushEndpoint), "A's other session remains eligible");
+		dispatched.length = 0;
+		await fanoutTestWebPush({ config, ownerSubjectId: B().subject, sender, store });
+		assert.ok(dispatched.includes(endpoint), "B's registration is eligible");
+	} finally {
+		releaseLookup();
+		await oldFanout;
+		await store.revoke(A().subject, endpoint);
+		await store.revoke(B().subject, endpoint);
+	}
+});
+
+test("late permanent send failure cannot revoke a same-owner registration rebound during dispatch", async () => {
+	const endpoint = "https://push.example.invalid/sub/rebound-in-flight";
+	const registration = { subscription: { endpoint, keys: { auth: "fixture-auth", p256dh: "fixture-key" } } };
+	const oldCookie = await signInAs(world.asUrl, "ada", OWNER_PASSWORD);
+	const register = async (cookie: string) => fetch(`${world.asUrl}/_ref/web-push/subscriptions`, {
+		method: "POST", body: JSON.stringify(registration),
+		headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: cookie },
+	});
+	assert.equal((await register(oldCookie)).status, 201);
+	const [oldRegistration] = await sqlAll<{ updated_at: string }>(
+		"SELECT updated_at FROM web_push_subscriptions WHERE owner_subject_id = ? AND endpoint = ?",
+		[A().subject, endpoint],
+	);
+	let markDispatched!: () => void;
+	let releaseResult!: () => void;
+	const dispatchStarted = new Promise<void>((resolve) => { markDispatched = resolve; });
+	const resultGate = new Promise<void>((resolve) => { releaseResult = resolve; });
+	const sender: WebPushSender = async (subscription, _payload, _config, guard) => {
+		if (subscription.endpoint === endpoint) {
+			if (!guard || !(await guard.isStillEligible())) return false;
+			guard.markDispatchStarted();
+			markDispatched();
+			await resultGate;
+			const error = new Error("old endpoint is gone") as Error & { statusCode: number };
+			error.statusCode = 410;
+			throw error;
+		}
+		if (!guard || !(await guard.isStillEligible())) return false;
+		return true;
+	};
+	const store = createWebPushSubscriptionStore();
+	const config = { enabled: true as const, privateKey: "fixture", publicKey: "fixture", subject: "mailto:test@example.invalid", unavailableReason: null };
+	const inFlight = fanoutTestWebPush({ config, ownerSubjectId: A().subject, sender, store });
+	try {
+		await dispatchStarted;
+		await logoutWithCsrf(oldCookie);
+		const newCookie = await signInAs(world.asUrl, "ada", OWNER_PASSWORD);
+		assert.equal((await register(newCookie)).status, 201);
+		await sqlAll("UPDATE web_push_subscriptions SET updated_at = ? WHERE owner_subject_id = ? AND endpoint = ? RETURNING id", [oldRegistration?.updated_at, A().subject, endpoint]);
+		const newSessionId = newCookie.slice(newCookie.indexOf("=") + 1);
+		const newSessionHash = createHash("sha256").update(newSessionId).digest("base64url");
+		releaseResult();
+		await inFlight;
+		const [rebound] = await sqlAll<{ last_failure_at: string | null; last_success_at: string | null; owner_session_hash: string | null; revoked_at: string | null }>(
+			"SELECT last_failure_at, last_success_at, owner_session_hash, revoked_at FROM web_push_subscriptions WHERE owner_subject_id = ? AND endpoint = ?",
+			[A().subject, endpoint],
+		);
+		assert.equal(rebound?.owner_session_hash, newSessionHash);
+		assert.equal(rebound?.last_failure_at, null, "the old failure does not write to the new registration");
+		assert.equal(rebound?.last_success_at, null);
+		assert.equal(rebound?.revoked_at, null, "the stale 410 response does not revoke the new registration");
+	} finally {
+		releaseResult();
+		await inFlight;
+		await store.revoke(A().subject, endpoint);
+	}
+});
+
+test("an expired but unrevoked owner session keeps its existing push registration", async () => {
+	const endpoint = "https://push.example.invalid/sub/expired-session";
+	const aCookie = await signInAs(world.asUrl, "ada", OWNER_PASSWORD);
+	const sessionId = aCookie.slice(aCookie.indexOf("=") + 1);
+	const sessionHash = createHash("sha256").update(sessionId).digest("base64url");
+	const registration = await fetch(`${world.asUrl}/_ref/web-push/subscriptions`, {
+		method: "POST",
+		body: JSON.stringify({ subscription: { endpoint, keys: { auth: "fixture-auth", p256dh: "fixture-key" } } }),
+		headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: aCookie },
+	});
+	assert.equal(registration.status, 201);
+	const [session] = await sqlAll<{ expires_at: number; revoked_at: number | null }>(
+		"SELECT expires_at, revoked_at FROM owner_sessions WHERE id_hash = ?",
+		[sessionHash],
+	);
+	assert.ok(session);
+	assert.equal(session.revoked_at, null);
+	try {
+		await sqlAll("UPDATE owner_sessions SET expires_at = 1 WHERE id_hash = ? RETURNING id_hash", [sessionHash]);
+		const delivered: string[] = [];
+		await fanoutTestWebPush({
+			config: { enabled: true, privateKey: "fixture", publicKey: "fixture", subject: "mailto:test@example.invalid", unavailableReason: null },
+			ownerSubjectId: A().subject,
+			sender: async (subscription) => { delivered.push(subscription.endpoint); },
+			store: createWebPushSubscriptionStore(),
+		});
+		assert.ok(delivered.includes(endpoint), "expiry alone does not revoke the durable push row");
+	} finally {
+		await sqlAll("UPDATE owner_sessions SET expires_at = ? WHERE id_hash = ? RETURNING id_hash", [session.expires_at, sessionHash]);
+		await createWebPushSubscriptionStore().revoke(A().subject, endpoint);
+	}
+});
+
+test("unbound legacy push rows keep their existing delivery behavior", async () => {
+	const endpoint = "https://push.example.invalid/sub/legacy-unbound";
+	const store = createWebPushSubscriptionStore();
+	await store.upsert(A().subject, { endpoint, keys: { auth: "fixture-auth", p256dh: "fixture-key" } });
+	const [row] = await sqlAll<{ owner_session_hash: string | null }>(
+		"SELECT owner_session_hash FROM web_push_subscriptions WHERE owner_subject_id = ? AND endpoint = ?",
+		[A().subject, endpoint],
+	);
+	assert.equal(row?.owner_session_hash, null, "legacy registrations remain explicitly unbound");
+	try {
+		const delivered: string[] = [];
+		await fanoutTestWebPush({
+			config: { enabled: true, privateKey: "fixture", publicKey: "fixture", subject: "mailto:test@example.invalid", unavailableReason: null },
+			ownerSubjectId: A().subject,
+			sender: async (subscription) => { delivered.push(subscription.endpoint); },
+			store,
+		});
+		assert.ok(delivered.includes(endpoint), "unbound rows remain eligible for delivery");
+	} finally {
+		await store.revoke(A().subject, endpoint);
 	}
 });
 
@@ -384,7 +628,10 @@ peopleTest("review-13-semantic-query-cache-separates-people", async () => {
 		assert.equal((await a.rs(path)).status, 200, "control: A can repeat the search");
 		assert.equal(embeddings, 1, "control: repeated searches for A reuse A's embedding");
 		assert.equal((await b.rs(path)).status, 200, "control: B can search");
-		assert.equal(embeddings, 2, "B reused A's cached query embedding");
+		assert.equal(embeddings, 2, "B gets a separate cached query embedding");
+		assert.equal((await b.rs(path)).status, 200, "control: B can repeat the search");
+		assert.equal((await a.rs(path)).status, 200, "control: A can still search after B");
+		assert.equal(embeddings, 2, "both people reuse their own cached query embedding");
 	} finally {
 		configureSemanticBackend(previous);
 	}
@@ -467,6 +714,7 @@ peopleTest("review-8-uninstall-does-not-disclose-foreign-run", async () => {
 		try {
 			const response = await uninstallAsAdmin(A().connectorId);
 			assert.equal(response.status, 409, `control: uninstall is refused while a run is active: ${response.text}`);
+			assert.equal((response.body as { error: { code: string } }).error.code, "connector_run_active");
 			assert.ok(!response.text.includes(run), "uninstall disclosed another person's active run");
 		} finally {
 			await sqlAll("DELETE FROM controller_active_runs WHERE run_id = ? RETURNING run_id", [run]);
@@ -478,7 +726,8 @@ peopleTest("review-8-uninstall-does-not-disclose-source-count", async () => {
 	await withInstalledGmail(async () => {
 		const response = await uninstallAsAdmin(A().connectorId);
 		assert.equal(response.status, 409, `control: uninstall is refused while sources exist: ${response.text}`);
-		assert.doesNotMatch(response.text, /\b\d+ sources? still use/, "uninstall disclosed the number of sources");
+		assert.equal((response.body as { error: { code: string } }).error.code, "connector_in_use");
+		assert.doesNotMatch(response.text, /\b\d+ (?:data )?sources?\b/, "uninstall disclosed the number of sources");
 	});
 });
 
@@ -612,6 +861,147 @@ peopleTest("P1-console-bearer-belongs-to-the-asking-person", async () => {
 		text.includes(B().connectionId),
 		"after the fix, B's bearer must read B's own connection",
 	);
+});
+
+// P1, alternating. Requests from two people interleave: each must carry only its own person's bearer, every time.
+test("the console hands each person's request their own bearer when two people alternate", async () => {
+	consoleHarness.ownerToken.clearOwnerToken();
+	const people = [["A", A()], ["B", B()]] as const;
+	for (const [round, [who, person], [otherWho, other]] of [
+		[1, people[0], people[1]], [2, people[1], people[0]], [3, people[0], people[1]], [4, people[1], people[0]],
+	] as const) {
+		// biome-ignore lint/performance/noAwaitInLoops: the requests must interleave in order.
+		const bearer = await consoleHarness.asRequest(who, () => consoleHarness.ownerToken.getOwnerToken());
+		const reply = await fetch(`${world.rsUrl}/v1/owner/connections`, { headers: { Accept: "application/json", Authorization: `Bearer ${bearer}` } });
+		const text = await reply.text();
+		assert.equal(reply.status, 200, `control: round ${round}, ${who}'s bearer reads connections`);
+		assert.ok(!text.includes(other.connectionId), `round ${round}: ${who}'s request carried ${otherWho}'s bearer and read ${otherWho}'s connection`);
+		assert.ok(text.includes(person.connectionId), `round ${round}: ${who}'s request must carry ${who}'s bearer, which reads ${who}'s connection`);
+	}
+});
+
+/** Reads the caller's own connections with the bearer the console hands this request. Returns what the bearer is, and what it reads. */
+async function consoleReadsConnections(who: "A" | "B"): Promise<{ who: "A" | "B"; bearer: string; text: string }> {
+	const bearer = await consoleHarness.asRequest(who, () => consoleHarness.ownerToken.getOwnerToken());
+	const reply = await fetch(`${world.rsUrl}/v1/owner/connections`, { headers: { Accept: "application/json", Authorization: `Bearer ${bearer}` } });
+	const text = await reply.text();
+	assert.equal(reply.status, 200, `control: ${who}'s bearer reads connections`);
+	return { who, bearer, text };
+}
+
+function assertReadsOwnConnectionOnly(read: { who: "A" | "B"; text: string }, label: string): void {
+	const [own, other] = read.who === "A" ? [A(), B()] : [B(), A()];
+	const otherWho = read.who === "A" ? "B" : "A";
+	assert.ok(!read.text.includes(other.connectionId), `${label}: ${read.who}'s request carried ${otherWho}'s bearer and read ${otherWho}'s connection`);
+	assert.ok(read.text.includes(own.connectionId), `${label}: ${read.who}'s request must carry ${read.who}'s bearer, which reads ${read.who}'s connection`);
+}
+
+test("the console hands B's request B's own bearer when B arrives while A's bearer is still being issued", async () => {
+	consoleHarness.ownerToken.clearOwnerToken();
+	const originalFetch = globalThis.fetch;
+	let releaseA!: () => void;
+	const aMintHeld = new Promise<void>((resolve) => { releaseA = resolve; });
+	let aMintReached!: () => void;
+	const aMintStarted = new Promise<void>((resolve) => { aMintReached = resolve; });
+	let heldOne = false;
+	globalThis.fetch = async (input, init) => {
+		const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+		// Hold only the first bearer issue (A's); B's own issue, if it makes one, goes straight through.
+		if (!heldOne && url.pathname === "/oauth/owner_bearer") {
+			heldOne = true;
+			aMintReached();
+			await aMintHeld;
+		}
+		return originalFetch(input, init);
+	};
+	try {
+		const aRead = consoleReadsConnections("A");
+		await aMintStarted;
+		const bRead = consoleReadsConnections("B");
+		// B's bearer must not wait for A's: if B waits it has joined A's issue. Release A only once B has had its chance.
+		const bFirst = await Promise.race([bRead, new Promise<"waiting">((resolve) => setTimeout(() => resolve("waiting"), 500))]);
+		releaseA();
+		const [a, b] = await Promise.all([aRead, bRead]);
+		assertReadsOwnConnectionOnly(a, "while A's bearer was being issued");
+		assertReadsOwnConnectionOnly(b, "while A's bearer was being issued");
+		assert.notEqual(a.bearer, b.bearer, "A and B must hold different bearers");
+		assert.notEqual(bFirst, "waiting", "B's request waited on A's bearer being issued, so it joined A's issue");
+	} finally {
+		releaseA();
+		globalThis.fetch = originalFetch;
+		consoleHarness.ownerToken.clearOwnerToken();
+	}
+});
+
+test("the console hands each person their own bearer when both arrive together after A's bearer is already kept", async () => {
+	consoleHarness.ownerToken.clearOwnerToken();
+	try {
+		const first = await consoleReadsConnections("A");
+		assertReadsOwnConnectionOnly(first, "A's first request");
+		const together = await Promise.all((["B", "A", "B", "A", "B", "A"] as const).map((who) => consoleReadsConnections(who)));
+		together.forEach((read, index) => assertReadsOwnConnectionOnly(read, `request ${index + 1} of 6, all started together`));
+		const bearers = new Set(together.filter((read) => read.who === "B").map((read) => read.bearer));
+		assert.ok(!bearers.has(first.bearer), "B's requests must not carry the bearer A already holds");
+	} finally {
+		consoleHarness.ownerToken.clearOwnerToken();
+	}
+});
+
+test("the console mints a bearer under the caller's own session each time, hands none to a signed-out session, and a new session for the same person gets its own", async () => {
+	consoleHarness.ownerToken.clearOwnerToken();
+	const originalFetch = globalThis.fetch;
+	const mints: string[] = [];
+	let holdNextMint = false;
+	let mintReached!: () => void;
+	let releaseMint!: () => void;
+	const mintStarted = new Promise<void>((resolve) => { mintReached = resolve; });
+	const heldMint = new Promise<void>((resolve) => { releaseMint = resolve; });
+	globalThis.fetch = async (input, init) => {
+		const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+		let holdThisMint = false;
+		if (url.pathname === "/oauth/owner_bearer") {
+			mints.push(new Headers(init?.headers).get("cookie") ?? "");
+			if (holdNextMint) {
+				holdNextMint = false;
+				holdThisMint = true;
+			}
+		}
+		const response = await originalFetch(input, init);
+		if (holdThisMint) {
+			mintReached();
+			await heldMint;
+		}
+		return response;
+	};
+	try {
+		const first = await signInAs(world.asUrl, "ada", OWNER_PASSWORD);
+		await consoleHarness.asSession(first, () => consoleHarness.ownerToken.getOwnerToken());
+		assert.deepEqual(mints, [first], "control: the first session issued one bearer, under its own cookie");
+
+		holdNextMint = true;
+		const pendingMint = consoleHarness.asSession(first, () => consoleHarness.ownerToken.getOwnerToken(true));
+		await mintStarted;
+		const logout = await fetch(`${world.asUrl}/owner/logout`, { method: "POST", body: "{}", headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: first } });
+		await logout.arrayBuffer();
+		assert.equal(logout.status, 204, "control: the first session signs out");
+		consoleHarness.ownerToken.clearOwnerToken();
+		releaseMint();
+		await pendingMint;
+		assert.deepEqual(mints, [first, first], "the held mint belonged to the signed-out session");
+		// The signed-out session is presented again (a tab that kept the old cookie): refused, and nothing is kept for it.
+		await assert.rejects(consoleHarness.asSession(first, () => consoleHarness.ownerToken.getOwnerToken()), "the signed-out session is not handed a bearer");
+
+		const second = await signInAs(world.asUrl, "ada", OWNER_PASSWORD);
+		assert.notEqual(second, first, "control: signing in again is a new session");
+		const bearer = await consoleHarness.asSession(second, () => consoleHarness.ownerToken.getOwnerToken());
+		assert.deepEqual(mints, [first, first, second], "the new session issued its own bearer; it did not reuse the signed-out session's");
+		const read = await fetch(`${world.rsUrl}/v1/owner/connections`, { headers: { Accept: "application/json", Authorization: `Bearer ${bearer}` } });
+		assert.ok((await read.text()).includes(A().connectionId), "control: the new session's bearer reads A's connections");
+	} finally {
+		releaseMint();
+		globalThis.fetch = originalFetch;
+		consoleHarness.ownerToken.clearOwnerToken();
+	}
 });
 
 // Exercise each console transport with a real cached token. The downstream response
@@ -900,6 +1290,7 @@ peopleTest(
 		});
 		const asA = actAs(world, personActor(world, "A"));
 		const aAuthorize = await asA.as(`/oauth/authorize?${query}`);
+		assert.equal(aAuthorize.status, 302, "control: authorize sends A to consent");
 		const aChallenge = new URL(aAuthorize.headers.get("location") ?? "", world.asUrl).searchParams.get("challenge");
 		assert.ok(aChallenge, "control: A starts an approval challenge");
 		const aModel = await asA.as(`/oauth/authorize/consent-challenges/${aChallenge}`);
@@ -991,6 +1382,7 @@ peopleTest(
 		assert.equal(legacyRead.status, 200, "control: legacy token reaches MCP");
 		for (const value of leakedFromA(await legacyRead.text())) extraViolations.push(`legacy token read A's ${value}`);
 		const authorize = await asB().as(`/oauth/authorize?${query}`);
+		assert.equal(authorize.status, 302, "control: authorize sends B to consent");
 		const location = authorize.headers.get("location") ?? "";
 		const challengeId = new URL(location, world.asUrl).searchParams.get(
 			"challenge",
@@ -1124,7 +1516,7 @@ peopleTest(
 	},
 );
 
-// P7. The token-reveal flow store is a process-wide map keyed by flow id.
+// P7. Each token-reveal flow belongs to the signed-in session that started it.
 peopleTest(
 	"P7-token-reveal-flow-is-private-to-the-person-who-started-it",
 	async () => {
@@ -1138,12 +1530,30 @@ peopleTest(
 			return bootstrap.exchangeOwnerBootstrapToken(started.flowId);
 		});
 		assert.ok(flow.token, "set-up: A's flow must have issued a token");
-		const seenByB = await consoleHarness.asRequest("B", async () =>
-			bootstrap.getOwnerBootstrapFlow(flow.flowId),
-		);
+		let releaseA!: () => void;
+		let aIsHeld!: () => void;
+		let bHasStarted!: () => void;
+		const holdA = new Promise<void>((resolve) => { releaseA = resolve; });
+		const held = new Promise<void>((resolve) => { aIsHeld = resolve; });
+		const bStarted = new Promise<void>((resolve) => { bHasStarted = resolve; });
+		const aStep = consoleHarness.asRequest("A", async () => {
+			aIsHeld();
+			await holdA;
+			return bootstrap.getOwnerBootstrapFlow(flow.flowId);
+		});
+		await held;
+		const bStep = consoleHarness.asRequest("B", async () => {
+			bHasStarted();
+			return bootstrap.getOwnerBootstrapFlow(flow.flowId);
+		});
+		await bStarted;
+		const both = Promise.all([aStep, bStep]);
+		const seenByB = await bStep;
+		releaseA();
+		await both;
 		assert.ok(
 			!seenByB?.token,
-			"B's request read the bearer A just issued, because flow ids carry no owner check",
+			`B's request read the bearer A just issued in the interleaved request: ${seenByB?.token ?? "no token"}`,
 		);
 		const takenByB = await consoleHarness
 			.asRequest("B", async () => bootstrap.exchangeOwnerBootstrapToken(flow.flowId))
@@ -1431,6 +1841,368 @@ peopleTest(
 		}
 	},
 );
+
+test("the mcp-package routes bind a consent challenge to the person who started it", async () => {
+	// Read every body to its end: an unread body is cut off when the server closes the socket, and Node 24's fetch then throws from a socket callback.
+	const drained = async (pending: Promise<Response>) => { const reply = await pending; await reply.arrayBuffer(); return reply; };
+	const redirectUri = "https://client.example.test/cb";
+	const registered = await fetch(`${world.asUrl}/oauth/register`, {
+		body: JSON.stringify({
+			application_type: "web", client_name: "People test client", grant_types: ["authorization_code"],
+			redirect_uris: [redirectUri], response_types: ["code"], token_endpoint_auth_method: "none",
+		}),
+		headers: { "Content-Type": "application/json" }, method: "POST",
+	});
+	const { client_id: clientId } = (await registered.json()) as { client_id: string };
+	const { createHash, randomBytes } = await import("node:crypto");
+	const challenge = createHash("sha256").update(randomBytes(32).toString("base64url")).digest("base64url");
+	const query = new URLSearchParams({
+		client_id: clientId, code_challenge: challenge, code_challenge_method: "S256",
+		redirect_uri: redirectUri, response_type: "code", state: "people",
+	});
+	const asA = actAs(world, personActor(world, "A"));
+	const start = await asA.as(`/oauth/authorize?${query}`);
+	const challengeId = new URL(start.headers.get("location") ?? "", world.asUrl).searchParams.get("challenge");
+	assert.ok(challengeId, "control: A starts a consent challenge");
+	const model = await asA.as(`/oauth/authorize/consent-challenges/${challengeId}`);
+	assert.equal(model.status, 200, "control: A reads A's challenge");
+	const picker = model.body as HostedMcpConsentChallengeModel;
+	assert.ok(picker.sources.length, "control: A's picker offers sources");
+	const loginPage = await drained(fetch(`${world.asUrl}/owner/login`, { headers: { Cookie: B().sessionCookie } }));
+	const csrfCookie = loginPage.headers.getSetCookie().find((value) => value.startsWith("pdpp_owner_csrf="))?.split(";")[0];
+	assert.ok(csrfCookie, "control: the sign-in page issues a CSRF cookie");
+	const csrf = csrfCookie.slice("pdpp_owner_csrf=".length);
+	const form = new URLSearchParams({
+		_csrf: csrf, consent_challenge: challengeId, access_mode: "continuous",
+		grant_expiry: picker.grantExpiry.defaultId, review_digest: picker.reviewDigest,
+		decision_digest: computeHostedMcpDecisionDigest({ accessMode: "continuous", clientId, grantExpiry: picker.grantExpiry.defaultId,
+			sources: picker.sources.map((source) => ({ sourceKey: source.id, streamNames: source.streams.map((stream) => stream.name).sort() })) }),
+	});
+	for (const source of picker.sources) { form.append("selection", source.selectionValue); for (const stream of source.streams) form.append("stream", stream.selectionValue); }
+	const headersFor = (cookie: string, csrfPair: boolean) => ({
+		Accept: "text/html", "Content-Type": "application/x-www-form-urlencoded", Cookie: csrfPair ? `${cookie}; ${csrfCookie}` : cookie,
+	});
+	const ownPage = await drained(fetch(`${world.asUrl}/oauth/authorize/mcp-package?consent_challenge=${challengeId}`, { headers: { Accept: "text/html", Cookie: A().sessionCookie }, redirect: "manual" }));
+	assert.equal(ownPage.status, 200, "control: A opens A's own mcp-package page");
+	const foreignPage = await drained(fetch(`${world.asUrl}/oauth/authorize/mcp-package?consent_challenge=${challengeId}`, { headers: { Accept: "text/html", Cookie: B().sessionCookie }, redirect: "manual" }));
+	assert.equal(foreignPage.status, 404, "B cannot open A's challenge");
+	const foreignApproval = await drained(fetch(`${world.asUrl}/oauth/authorize/mcp-package`, { method: "POST", body: form, redirect: "manual", headers: headersFor(B().sessionCookie, true) }));
+	assert.equal(foreignApproval.status, 404, "B cannot approve A's challenge");
+	const foreignConfirm = await drained(fetch(`${world.asUrl}/oauth/authorize/mcp-package/confirm`, { method: "POST", body: new URLSearchParams({ _csrf: csrf, consent_challenge: challengeId, confirmation_nonce: "guess" }), redirect: "manual", headers: headersFor(B().sessionCookie, true) }));
+	assert.equal(foreignConfirm.status, 404, "B cannot confirm A's challenge");
+	const foreignCancel = await drained(fetch(`${world.asUrl}/oauth/authorize/mcp-package/cancel`, { method: "POST", body: new URLSearchParams({ _csrf: csrf, consent_challenge: challengeId }), redirect: "manual", headers: headersFor(B().sessionCookie, true) }));
+	assert.equal(foreignCancel.status, 404, "B cannot cancel A's challenge");
+	const stillPending = await asA.as(`/oauth/authorize/consent-challenges/${challengeId}`);
+	assert.equal(stillPending.status, 200, "B's attempts left A's challenge pending");
+});
+
+test("sync history lists only the runs of the signed-in person's connections", async () => {
+	for (const [who, run] of [[A(), "run_sync_history_a"], [B(), "run_sync_history_b"]] as const) {
+		await emitSpineEvent({
+			data: { boot_epoch: "00000000-0000-4000-8000-0000000000a1", connector_instance_id: who.connectionId, seq: 1 }, event_type: "run.started",
+			object_id: run, object_type: "run", run_id: run, status: "started",
+		});
+		await emitSpineEvent({
+			data: { connector_instance_id: who.connectionId, records_emitted: 1, seq: 2 }, event_type: "run.completed",
+			object_id: run, object_type: "run", run_id: run, status: "succeeded",
+		});
+	}
+	const day = (offsetDays: number) => new Date(Date.now() + offsetDays * 86_400_000).toISOString().slice(0, 10);
+	const query = `first=${day(-1)}&last=${day(1)}&offset=0`;
+	const connectionsSeenBy = async (actor: ReturnType<typeof personActor>) => {
+		const reply = await actAs(world, actor).as(`/_ref/sync-history?${query}`);
+		assert.equal(reply.status, 200, `control: ${reply.text}`);
+		return ((reply.body as { data: Array<{ connection_id: string }> }).data).map((row) => row.connection_id);
+	};
+	assert.deepEqual([...new Set(await connectionsSeenBy(personActor(world, "A")))], [A().connectionId], "A sees only A's connection");
+	assert.deepEqual([...new Set(await connectionsSeenBy(personActor(world, "B")))], [B().connectionId], "B sees only B's connection");
+	const foreign = await asB().as(`/_ref/sync-history?${query}&connection_id=${A().connectionId}&day=${day(0)}`);
+	assert.equal(foreign.status, 200);
+	assert.deepEqual((foreign.body as { data: unknown[] }).data, [], "B cannot list A's connection's syncs");
+});
+
+test("the device pages list only the signed-in person's devices and sources", async () => {
+	const own = async (who: ReturnType<typeof personActor>, path: string) => {
+		const reply = await actAs(world, who).as(path);
+		assert.equal(reply.status, 200, `control: ${path} answers: ${reply.text}`);
+		return reply.text;
+	};
+	for (const path of ["/_ref/device-exporters", "/_ref/device-exporters/diagnostics", "/_ref/device-exporters/source-instances"]) {
+		const aText = await own(personActor(world, "A"), path);
+		assert.ok(aText.includes(A().collector.deviceId), `control: A's ${path} names A's device`);
+		const bText = await own(personActor(world, "B"), path);
+		assert.ok(!bText.includes(A().collector.deviceId), `B's ${path} never names A's device`);
+		assert.ok(!bText.includes(A().collector.sourceInstanceId), `B's ${path} never names A's source`);
+		assert.ok(bText.includes(B().collector.deviceId), `control: B's ${path} names B's own device`);
+	}
+});
+
+let memberComputerSetup: ReturnType<typeof buildMemberComputer> | null = null;
+/** One member's computer with a heartbeat, a record and a sync, and the two people who must not see any of it. Built once. */
+function memberComputerFixture() {
+	memberComputerSetup ??= buildMemberComputer();
+	return memberComputerSetup;
+}
+async function buildMemberComputer() {
+	const member = B();
+	const computer = member.collector;
+	// The member's computer: a heartbeat from the device, a record on its source, and a finished sync.
+	const beat = await fetch(`${world.asUrl}/_ref/device-exporters/${encodeURIComponent(computer.deviceId)}/heartbeat`, {
+		method: "POST",
+		headers: { Authorization: `Bearer ${computer.deviceToken}`, "Content-Type": "application/json", "X-PDPP-Collector-Protocol": COLLECTOR_PROTOCOL_VERSION },
+		body: JSON.stringify({ source_instances: [{ source_instance_id: computer.sourceInstanceId, status: "healthy", records_pending: 0 }] }),
+	});
+	assert.equal(beat.status, 200, `control: the device's heartbeat is accepted: ${await beat.clone().text()}`);
+	const codexId = "https://registry.pdpp.dev/connectors/codex";
+	const recordId = "member_computer_session_1";
+	const ingested = await fetch(`${world.rsUrl}/v1/ingest/sessions?${new URLSearchParams({ connector_id: codexId, connector_instance_id: computer.connectorInstanceId })}`, {
+		method: "POST", headers: { Authorization: `Bearer ${member.ownerToken}`, "Content-Type": "application/x-ndjson" },
+		body: `${JSON.stringify({ data: { id: recordId }, emitted_at: "2026-04-01T00:00:00Z", key: recordId })}\n`,
+	});
+	assert.equal(ingested.status, 200, `control: the member's computer stores a record: ${await ingested.clone().text()}`);
+	const runId = "run_member_computer_sync";
+	const syncEvent = (type: string, status: string) => ({
+		actor_id: codexId, actor_type: "runtime",
+		data: {
+			boot_epoch: "00000000-0000-4000-8000-0000000000b1", connection_id: computer.connectorInstanceId,
+			connector_instance_id: computer.connectorInstanceId, records_emitted: 1, seq: 1, source: { id: codexId, kind: "connector" },
+		},
+		event_id: `evt_${runId}_${type}`, event_type: type, object_id: runId, object_type: "run", run_id: runId, status,
+	});
+	await emitSpineEvent(syncEvent("run.started", "started"));
+	await emitSpineEvent(syncEvent("run.completed", "succeeded"));
+
+	// Readers who are not the member: the admin, and a second member made here.
+	const people = createPeopleStore();
+	await people.createPerson({ isAdmin: false, name: "C", signInName: "cleo", subjectId: "owner_c", verifier: await createOwnerPasswordVerifier(B_PASSWORD) });
+	const cleoCookie = await signInAs(world.asUrl, "cleo", B_PASSWORD);
+	const readers = [
+		{ name: "the admin", cookie: A().sessionCookie, token: A().ownerToken },
+		{ name: "another member", cookie: cleoCookie, token: await issueOwnerToken("owner_c", { clientId: "pdpp_cli" }) },
+	];
+	const day = (offsetDays: number) => new Date(Date.now() + offsetDays * 86_400_000).toISOString().slice(0, 10);
+	const history = `first=${day(-1)}&last=${day(1)}&offset=0`;
+	const markers = [computer.deviceId, computer.sourceInstanceId, computer.connectorInstanceId, "laptop-b", recordId, runId];
+	return { member, computer, codexId, recordId, runId, readers, day, history, markers };
+}
+
+test("a member's computer, sources, records, syncs and heartbeats are visible to no one else, not even the admin", async () => {
+	const { member, computer, codexId, recordId, runId, readers, day, history, markers } = await memberComputerFixture();
+	const listings = [
+		"/_ref/device-exporters", "/_ref/device-exporters/diagnostics", "/_ref/device-exporters/source-instances",
+		"/_ref/connections", "/_ref/connectors?limit=100", `/_ref/sync-history?${history}`, "/_ref/runs", "/_ref/traces", "/_ref/schedules",
+		`/_ref/search?q=${recordId}`, `/_ref/search?q=${runId}`, `/_ref/search?q=${computer.connectorInstanceId}`, `/_ref/records/timeline?first=${day(-1)}&last=${day(1)}&offset=0`,
+	];
+	const direct = [
+		`/_ref/connections/${computer.connectorInstanceId}`, `/_ref/connections/${computer.connectorInstanceId}/setup-status`,
+		`/_ref/runs/${runId}`, `/_ref/runs/${runId}/timeline`,
+		`/_ref/sync-history?${history}&run_id=${runId}`, `/_ref/sync-history?${history}&connection_id=${computer.connectorInstanceId}&day=${day(0)}`,
+	];
+	const ownCookie = member.sessionCookie;
+	const ownRecords = await fetch(`${world.rsUrl}/v1/streams/sessions/records?connector_id=${encodeURIComponent(codexId)}&connector_instance_id=${computer.connectorInstanceId}`, { headers: { Accept: "application/json", Authorization: `Bearer ${member.ownerToken}` } });
+	assert.ok((await ownRecords.text()).includes(recordId), "control: the member reads their own computer's record");
+	for (const path of listings) {
+		const own = await fetch(`${world.asUrl}${path}`, { headers: { Accept: "application/json", Cookie: ownCookie } });
+		assert.ok(own.status < 500, `control: the member can ask ${path} (${own.status})`);
+	}
+	const ownDevices = await (await fetch(`${world.asUrl}/_ref/device-exporters`, { headers: { Accept: "application/json", Cookie: ownCookie } })).text();
+	assert.ok(ownDevices.includes(computer.deviceId), "control: the member sees their own computer");
+	const ownSync = await (await fetch(`${world.asUrl}/_ref/sync-history?${history}&run_id=${runId}`, { headers: { Accept: "application/json", Cookie: ownCookie } })).text();
+	assert.ok(ownSync.includes(runId), "control: the member sees their computer's sync in Sync history");
+	const ownSearch = await (await fetch(`${world.asUrl}/_ref/search?q=${runId}`, { headers: { Accept: "application/json", Cookie: ownCookie } })).text();
+	assert.ok(ownSearch.includes(runId), `control: the member finds their computer's sync by searching its run id: ${ownSearch.slice(0, 300)}`);
+	const leaks: string[] = [];
+	for (const reader of readers) {
+		for (const path of listings) {
+			// biome-ignore lint/performance/noAwaitInLoops: a few requests, in order, to keep the failure message readable.
+			const reply = await fetch(`${world.asUrl}${path}`, { headers: { Accept: "application/json", Cookie: reader.cookie } });
+			const text = await reply.text();
+			for (const marker of markers) if (text.includes(marker)) leaks.push(`${reader.name} read ${marker} from ${path}`);
+		}
+		for (const path of direct) {
+			// biome-ignore lint/performance/noAwaitInLoops: see above.
+			const reply = await fetch(`${world.asUrl}${path}`, { headers: { Accept: "application/json", Cookie: reader.cookie } });
+			const text = await reply.text();
+			if (reply.status < 400 && markers.some((marker) => text.includes(marker))) leaks.push(`${reader.name} got ${reply.status} with the member's data from ${path}`);
+		}
+		for (const path of [
+			`/v1/streams/sessions/records?connector_id=${encodeURIComponent(codexId)}&connector_instance_id=${computer.connectorInstanceId}`,
+			`/v1/streams/sessions/records/${recordId}?connector_id=${encodeURIComponent(codexId)}&connector_instance_id=${computer.connectorInstanceId}`,
+			"/v1/streams",
+		]) {
+			// biome-ignore lint/performance/noAwaitInLoops: see above.
+			const reply = await fetch(`${world.rsUrl}${path}`, { headers: { Accept: "application/json", Authorization: `Bearer ${reader.token}` } });
+			const text = await reply.text();
+			// A refusal echoes the id the caller typed; only an answer that carries data is a leak.
+			if (reply.status < 400 && markers.some((marker) => text.includes(marker))) leaks.push(`${reader.name} read the member's records from ${path} (${reply.status})`);
+		}
+		// The device credential is the member's alone: the member's device token is no sign-in for anyone else's session reads.
+		const state = await fetch(`${world.asUrl}/_ref/device-exporters/${encodeURIComponent(computer.deviceId)}/source-instances/${encodeURIComponent(computer.sourceInstanceId)}/state`, { headers: { Accept: "application/json", Cookie: reader.cookie } });
+		if (state.status < 400) leaks.push(`${reader.name} read the computer's sync state (${state.status})`);
+	}
+	assert.deepEqual(leaks, []);
+});
+
+test("the device list shows a member's computer to no one else", async () => {
+	const { member, computer, readers, markers } = await memberComputerFixture();
+	const own = await fetch(`${world.asUrl}/_ref/device-exporters`, { headers: { Accept: "application/json", Cookie: member.sessionCookie } });
+	assert.equal(own.status, 200, "control: the member reads the device list");
+	assert.ok((await own.text()).includes(computer.deviceId), "control: the member's own list names their computer");
+	for (const reader of readers) {
+		const reply = await fetch(`${world.asUrl}/_ref/device-exporters`, { headers: { Accept: "application/json", Cookie: reader.cookie } });
+		assert.equal(reply.status, 200, `${reader.name} can ask the device list`);
+		const text = await reply.text();
+		assert.deepEqual(markers.filter((marker) => text.includes(marker)), [], `${reader.name} must not see the member's computer, sources, sync or record in the device list`);
+	}
+});
+
+test("the device diagnostics show a member's computer and heartbeat to no one else", async () => {
+	const { member, computer, readers, markers } = await memberComputerFixture();
+	const own = await fetch(`${world.asUrl}/_ref/device-exporters/diagnostics`, { headers: { Accept: "application/json", Cookie: member.sessionCookie } });
+	assert.equal(own.status, 200, "control: the member reads the device diagnostics");
+	assert.ok((await own.text()).includes(computer.deviceId), "control: the member's own list names their computer");
+	for (const reader of readers) {
+		const reply = await fetch(`${world.asUrl}/_ref/device-exporters/diagnostics`, { headers: { Accept: "application/json", Cookie: reader.cookie } });
+		assert.equal(reply.status, 200, `${reader.name} can ask the device diagnostics`);
+		const text = await reply.text();
+		assert.deepEqual(markers.filter((marker) => text.includes(marker)), [], `${reader.name} must not see the member's computer, sources, sync or record in the device diagnostics`);
+	}
+});
+
+test("the source-instance list shows a member's sources to no one else", async () => {
+	const { member, computer, readers, markers } = await memberComputerFixture();
+	const own = await fetch(`${world.asUrl}/_ref/device-exporters/source-instances`, { headers: { Accept: "application/json", Cookie: member.sessionCookie } });
+	assert.equal(own.status, 200, "control: the member reads the source-instance list");
+	assert.ok((await own.text()).includes(computer.deviceId), "control: the member's own list names their computer");
+	for (const reader of readers) {
+		const reply = await fetch(`${world.asUrl}/_ref/device-exporters/source-instances`, { headers: { Accept: "application/json", Cookie: reader.cookie } });
+		assert.equal(reply.status, 200, `${reader.name} can ask the source-instance list`);
+		const text = await reply.text();
+		assert.deepEqual(markers.filter((marker) => text.includes(marker)), [], `${reader.name} must not see the member's computer, sources, sync or record in the source-instance list`);
+	}
+});
+
+test("an enrollment code made by one member cannot be redeemed under another member's sign-in", async () => {
+	const made = await actAs(world, personActor(world, "A")).as("/_ref/device-exporters/enrollment-codes", {
+		method: "POST", body: { connector_id: "codex", local_binding_name: "laptop-enroll-guard" },
+	});
+	assert.equal(made.status, 201, `control: A makes a code: ${made.text}`);
+	const code = (made.body as { enrollment_code: string }).enrollment_code;
+	const redeem = (cookie?: string) => fetch(`${world.asUrl}/_ref/device-exporters/enroll`, {
+		method: "POST", body: JSON.stringify({ enrollment_code: code }),
+		headers: { Accept: "application/json", "Content-Type": "application/json", "X-PDPP-Collector-Protocol": COLLECTOR_PROTOCOL_VERSION, ...(cookie ? { Cookie: cookie } : {}) },
+	});
+	const asB = await redeem(B().sessionCookie);
+	assert.equal(asB.status, 403, `B cannot use A's code: ${await asB.clone().text()}`);
+	const bDevices = await (await fetch(`${world.asUrl}/_ref/device-exporters`, { headers: { Accept: "application/json", Cookie: B().sessionCookie } })).text();
+	assert.ok(!bDevices.includes("laptop-enroll-guard"), "nothing attached to B");
+	// The refusal consumed nothing: the code still enrolls for A, who made it.
+	const asA = await redeem(A().sessionCookie);
+	assert.equal(asA.status, 201, `control: A's own sign-in redeems A's code: ${await asA.clone().text()}`);
+	const aDevices = await (await fetch(`${world.asUrl}/_ref/device-exporters`, { headers: { Accept: "application/json", Cookie: A().sessionCookie } })).text();
+	assert.ok(aDevices.includes("laptop-enroll-guard"), "the computer attached to A");
+	const bAfter = await (await fetch(`${world.asUrl}/_ref/device-exporters`, { headers: { Accept: "application/json", Cookie: B().sessionCookie } })).text();
+	assert.ok(!bAfter.includes("laptop-enroll-guard"), "and not to B");
+});
+
+// Technical-pages gate. Each test reads the exact field the technical page prints,
+// as someone other than the person it belongs to.
+
+test("the web-push subscription list, which sets the push count, holds only the signed-in person's subscriptions", async () => {
+	const a = actAs(world, personActor(world, "A"));
+	const aEndpoint = "https://push.example.invalid/sub/gate-a-private-browser";
+	const bEndpoint = "https://push.example.invalid/sub/gate-b-private-browser";
+	const keys = { auth: "fixture-auth", p256dh: "fixture-key" };
+	assert.equal((await a.as("/_ref/web-push/subscriptions", { method: "POST", body: { subscription: { endpoint: aEndpoint, keys } } })).status, 201, "control: A registers a browser");
+	const aBefore = await a.as("/_ref/web-push/subscriptions");
+	assert.equal(aBefore.status, 200);
+	const aCount = (aBefore.body as { data: unknown[] }).data.length;
+	assert.ok(aCount > 0 && aBefore.text.includes(aEndpoint), "control: A has their own subscription");
+	const registered = await asB().as("/_ref/web-push/subscriptions", {
+		method: "POST", body: { subscription: { endpoint: bEndpoint, keys } },
+	});
+	assert.equal(registered.status, 201, "control: B registers a browser");
+	try {
+		const aAfter = await a.as("/_ref/web-push/subscriptions");
+		const bList = await asB().as("/_ref/web-push/subscriptions");
+		const bRows = (bList.body as { data: { endpoint?: string }[] }).data;
+		assert.equal((aAfter.body as { data: unknown[] }).data.length, aCount, "A's push count must not grow with B's browsers");
+		assert.ok(bList.text.includes(bEndpoint) && bRows.length >= 1, "control: B sees their own browser");
+		for (const [name, text] of [["A", aAfter.text], ["B", bList.text]] as const) {
+			const other = name === "A" ? [bEndpoint, B().subject] : [aEndpoint, A().subject];
+			assert.deepEqual(other.filter((needle) => text.includes(needle)), [], `${name}'s subscription list names the other person's browser or id`);
+		}
+	} finally {
+		await asB().as("/_ref/web-push/subscriptions", { method: "DELETE", body: { endpoint: bEndpoint } });
+		await a.as("/_ref/web-push/subscriptions", { method: "DELETE", body: { endpoint: aEndpoint } });
+	}
+});
+
+test("the setting history, which prints set_by and confirmed_by, is readable only by the person who owns the connection", async () => {
+	const { readers } = await memberComputerFixture();
+	const member = B();
+	const store = createConnectorInstanceConfigStore();
+	const proposed = await store.propose({
+		baseEpoch: 1, baseRevision: 0, connectorInstanceId: member.connectionId,
+		config: { gate_marker: "set-by-b" },
+		provenance: { isExplicit: true, origin: "owner", setAt: new Date().toISOString(), setBy: member.subject, sourceOfChange: "people gate test" },
+	});
+	await store.confirm({ authenticatedOwnerSubjectId: member.subject, confirmedAt: new Date().toISOString(), connectorInstanceId: member.connectionId, revision: proposed.revision });
+	const own = await actAs(world, credentialActor("B", member.subject, "owner_token")).rs(`/v1/owner/connections/${member.connectionId}/config/revisions`);
+	assert.equal(own.status, 200, `control: B reads their own setting history: ${own.text.slice(0, 200)}`);
+	assert.ok(own.text.includes(member.subject), "control: the history carries set_by and confirmed_by");
+	for (const reader of readers) {
+		for (const path of [`/v1/owner/connections/${member.connectionId}/config/revisions`, `/v1/owner/connections/${member.connectionId}/config`]) {
+			// biome-ignore lint/performance/noAwaitInLoops: two readers, two paths, in order.
+			const reply = await fetch(`${world.rsUrl}${path}`, { headers: { Accept: "application/json", Authorization: `Bearer ${reader.token}` } });
+			const text = await reply.text();
+			assert.ok(reply.status >= 400, `${reader.name} must be refused ${path} (got ${reply.status})`);
+			assert.deepEqual([member.subject, "set-by-b", "people gate test"].filter((needle) => text.includes(needle)), [], `${reader.name} sees B's set_by, confirmed_by or settings in ${path}`);
+		}
+	}
+});
+
+test("the activity trail, which prints the actor, names another person's app or account to no one but that person", async () => {
+	const { readers, computer } = await memberComputerFixture();
+	const member = B();
+	const runId = "run_gate_actor_b";
+	const traceId = "trace_gate_actor_b";
+	const bootEpoch = "00000000-0000-4000-8000-0000000000b2";
+	const actors = [{ type: "owner", id: member.subject }, { type: "device", id: computer.deviceId }];
+	for (const [index, actor] of actors.entries()) {
+		await emitSpineEvent({
+			actor_id: actor.id, actor_type: actor.type, trace_id: traceId,
+			data: { boot_epoch: bootEpoch, connection_id: member.connectionId, connector_instance_id: member.connectionId, seq: index + 1 },
+			event_id: `evt_${runId}_${index}`, event_type: index === 0 ? "run.started" : "run.completed", object_id: runId, object_type: "run", run_id: runId, status: index === 0 ? "started" : "succeeded",
+		});
+	}
+	const markers = actors.map((actor) => actor.id);
+	const paths = ["/_ref/traces", `/_ref/traces/${traceId}`, "/_ref/runs", `/_ref/runs/${runId}`, `/_ref/runs/${runId}/timeline`];
+	const own = await Promise.all(paths.map((path) => fetch(`${world.asUrl}${path}`, { headers: { Accept: "application/json", Cookie: member.sessionCookie } }).then(async (reply) => ({ path, status: reply.status, text: await reply.text() }))));
+	assert.ok(own.some((reply) => reply.status === 200 && markers.every((marker) => reply.text.includes(marker))), `control: B's own trail names the actors: ${JSON.stringify(own.map((reply) => [reply.path, reply.status]))}`);
+	const leaks: string[] = [];
+	for (const reader of readers) {
+		for (const path of paths) {
+			// biome-ignore lint/performance/noAwaitInLoops: see above.
+			const reply = await fetch(`${world.asUrl}${path}`, { headers: { Accept: "application/json", Cookie: reader.cookie } });
+			const text = await reply.text();
+			for (const marker of markers) if (text.includes(marker)) leaks.push(`${reader.name} read the actor ${marker} from ${path} (${reply.status})`);
+		}
+	}
+	assert.deepEqual(leaks, []);
+});
+
+test("A's live session token cannot open a stream for B", async () => {
+	const minted = await actAs(world, personActor(world, "A")).as("/_ref/owner-live/sessions", { method: "POST" });
+	assert.equal(minted.status, 201);
+	const path = (minted.body as { events_path: string }).events_path;
+	const response = await fetch(`${world.asUrl}${path}`, {
+		headers: { Accept: "text/event-stream", Cookie: B().sessionCookie },
+		signal: AbortSignal.timeout(5000),
+	});
+	await response.body?.cancel();
+	assert.notEqual(response.status, 200, "B cannot attach A's live token");
+});
 
 registerCompletenessCheck("people-risks.test.ts");
 

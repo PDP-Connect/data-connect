@@ -7,6 +7,9 @@ import { readSyncHistory } from "../lib/sync-history.ts";
 import { readAppHistory } from "../lib/app-history.ts";
 import { mountRefSyncHistory, type HistoryHandler, type HistoryRouteContext } from "../server/routes/ref-sync-history.ts";
 import { mountRefAppHistory } from "../server/routes/ref-app-history.ts";
+import { mintReadAuthority } from "./helpers/people/read-authority.ts";
+
+const SIGNED_IN = await mintReadAuthority("person_session", "owner");
 
 test("a cursor that is not valid JSON is owner input, with a fixed message", () => {
   assert.throws(() => decodeHistoryCursor("not-a-cursor!"), (error: unknown) =>
@@ -33,7 +36,7 @@ const badCursors = [
   [timestamp, 1], [timestamp, null], [timestamp, ""], [timestamp, {}],
 ];
 for (const [name, read, id] of [
-  ["sync", (input: typeof valid & { cursor: string }) => readSyncHistory({ ...input, day: "2026-11-25", connection_id: "account" }, "postgres", noStorage), "1"],
+  ["sync", (input: typeof valid & { cursor: string }) => readSyncHistory({ ...input, day: "2026-11-25", connection_id: "account", subject_id: "owner" }, "postgres", noStorage), "1"],
   ["app", (input: typeof valid & { cursor: string }) => readAppHistory("owner", { ...input, day: "2026-11-25", client_ids: ["app"] }, "postgres", noStorage), "evt_test"],
 ] as const) {
   test(`${name} rejects malformed cursor fields before any storage call`, async () => {
@@ -53,8 +56,9 @@ for (const [route, mount] of [
 ] as const) {
   test(`${mount.name} answers 400 for impossible dates and malformed cursors`, async () => {
     let handler!: HistoryHandler;
-    const ctx: HistoryRouteContext & { ownerSubjectId: () => string } = {
+    const ctx: HistoryRouteContext & { ownerSubjectId: () => string; requireReadAuthority: () => undefined } = {
       requireOwnerSession: () => undefined,
+      requireReadAuthority: () => undefined,
       ownerSubjectId: () => "owner",
       pdppError: (_res, status, code) => ({ status, code }),
       handleError: () => { throw new Error("invalid history input reached the server-error handler"); },
@@ -66,10 +70,10 @@ for (const [route, mount] of [
     } }, ctx);
     const res = { json: () => assert.fail("invalid input produced a success response") };
     for (const field of ["first", "last", "day", "before"]) {
-      assert.deepEqual(await handler({ query: { ...valid, [field]: "2026-13-45" } }, res), { status: 400, code: "invalid_request" });
+      assert.deepEqual(await handler({ readAuthority: SIGNED_IN, query: { ...valid, [field]: "2026-13-45" } }, res), { status: 400, code: "invalid_request" });
     }
     for (const fields of badCursors) {
-      assert.deepEqual(await handler({ query: { ...valid, day: "2026-11-25", connection_id: "account", client_ids: "app", cursor: encode(fields) } }, res), { status: 400, code: "invalid_request" });
+      assert.deepEqual(await handler({ readAuthority: SIGNED_IN, query: { ...valid, day: "2026-11-25", connection_id: "account", client_ids: "app", cursor: encode(fields) } }, res), { status: 400, code: "invalid_request" });
     }
   });
 }

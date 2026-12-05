@@ -213,6 +213,31 @@ test("mobile drawer opens as a named dialog, traps focus, and restores the trigg
   assert.equal(activeAfterEscape, trigger);
 });
 
+test("account slots render in the desktop sidebar, mobile header and real drawer only", async () => {
+  const { host, dom: currentDom } = installBrowserGlobals();
+  const currentBrowser = browser;
+  assert.ok(currentBrowser);
+  const { RecordroomShell } = await import("./shell-frame.tsx");
+  const footerSlot = createElement("div", { "data-account-slot": true }, "Desktop account");
+  const mobileHeaderSlot = createElement("div", { "data-header-account": true }, "Mobile account");
+  const mobileDrawerSlot = createElement("div", { "data-drawer-account": true }, "Sign out");
+  act(() => currentBrowser.root.render(
+    app(createElement(RecordroomShell, { footerSlot, mobileHeaderSlot, mobileDrawerSlot }, createElement("button", { type: "button" }, "Outside action")))
+  ));
+
+  assert.equal(host.querySelectorAll(".rr-side [data-account-slot]").length, 1);
+  assert.equal(host.querySelectorAll(".rr-head [data-header-account]").length, 1);
+  assert.equal(host.querySelectorAll("[hidden] [data-drawer-account]").length, 0);
+
+  const trigger = host.querySelector<HTMLButtonElement>(".rr-menu-btn");
+  assert.ok(trigger);
+  await act(async () => userEvent.setup({ delay: null, document: currentDom.window.document }).click(trigger));
+  const dialog = currentDom.window.document.querySelector<HTMLElement>('[role="dialog"]');
+  assert.ok(dialog);
+  assert.equal(dialog.querySelectorAll("[data-drawer-account]").length, 1);
+  assert.equal(host.querySelectorAll("[hidden] [data-drawer-account]").length, 0);
+});
+
 test("backdrop and close button dismiss the drawer", async () => {
   const { host } = installBrowserGlobals();
   const currentBrowser = browser;

@@ -5,6 +5,7 @@
 
 import { redirect } from "next/navigation";
 import { requireDashboardAccess } from "../../lib/dashboard-access.ts";
+import { readDashboardOwnerAccountScope } from "../../lib/owner-account-scope.ts";
 import {
   approveGrantRequestWorkspace,
   denyGrantRequestWorkspace,
@@ -38,7 +39,6 @@ function readDraft(formData: FormData) {
     clientUri: asString(formData.get("client_uri")),
     connectionId: asString(formData.get("connection_id")),
     fields: asString(formData.get("fields")),
-    initialAccessToken: asString(formData.get("initial_access_token")),
     purposeCode: asString(formData.get("purpose_code")),
     purposeDescription: asString(formData.get("purpose_description")),
     redirectUri: asString(formData.get("redirect_uri")),
@@ -47,7 +47,6 @@ function readDraft(formData: FormData) {
     sourceId: asString(formData.get("source_id")),
     sourceKind: asSourceKind(formData.get("source_kind")),
     streamName: asString(formData.get("stream_name")),
-    subjectId: asString(formData.get("subject_id")),
     view: asString(formData.get("view")),
   };
 }
@@ -64,24 +63,33 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : "Unexpected grant-request action failure";
 }
 
+async function currentPersonScope(returnTo: string): Promise<string> {
+  await requireDashboardAccess(returnTo);
+  const account = await readDashboardOwnerAccountScope();
+  if (!account?.preferencesScope.trim()) {
+    throw new Error("The current person could not be verified for this workspace.");
+  }
+  return account.preferencesScope;
+}
+
 export async function saveGrantRequestDraftAction(formData: FormData) {
   const workspaceId = asString(formData.get("workspace_id")) || undefined;
-  await requireDashboardAccess(workspaceReturnTo(workspaceId));
-  const workspace = updateGrantRequestWorkspaceDraft(workspaceId, readDraft(formData));
+  const personScope = await currentPersonScope(workspaceReturnTo(workspaceId));
+  const workspace = updateGrantRequestWorkspaceDraft(personScope, workspaceId, readDraft(formData));
   redirect(workspaceHref(workspace.workspaceId));
 }
 
 export async function registerGrantRequestClientAction(formData: FormData) {
   const workspaceId = asString(formData.get("workspace_id")) || undefined;
-  await requireDashboardAccess(workspaceReturnTo(workspaceId));
+  const personScope = await currentPersonScope(workspaceReturnTo(workspaceId));
   const draft = readDraft(formData);
+  const workspace = updateGrantRequestWorkspaceDraft(personScope, workspaceId, draft);
   let target: string;
   try {
-    const workspace = await registerGrantRequestClient(workspaceId, draft);
-    target = workspaceHref(workspace.workspaceId);
+    const registered = await registerGrantRequestClient(personScope, workspace.workspaceId, draft);
+    target = workspaceHref(registered.workspaceId);
   } catch (err) {
-    const workspace = updateGrantRequestWorkspaceDraft(workspaceId, draft);
-    setGrantRequestWorkspaceError(workspace.workspaceId, errorMessage(err));
+    setGrantRequestWorkspaceError(personScope, workspace.workspaceId, errorMessage(err));
     target = workspaceHref(workspace.workspaceId);
   }
   redirect(target);
@@ -89,15 +97,15 @@ export async function registerGrantRequestClientAction(formData: FormData) {
 
 export async function stageGrantRequestAction(formData: FormData) {
   const workspaceId = asString(formData.get("workspace_id")) || undefined;
-  await requireDashboardAccess(workspaceReturnTo(workspaceId));
+  const personScope = await currentPersonScope(workspaceReturnTo(workspaceId));
   const draft = readDraft(formData);
+  const workspace = updateGrantRequestWorkspaceDraft(personScope, workspaceId, draft);
   let target: string;
   try {
-    const workspace = await stageGrantRequest(workspaceId, draft);
-    target = workspaceHref(workspace.workspaceId);
+    const staged = await stageGrantRequest(personScope, workspace.workspaceId, draft);
+    target = workspaceHref(staged.workspaceId);
   } catch (err) {
-    const workspace = updateGrantRequestWorkspaceDraft(workspaceId, draft);
-    setGrantRequestWorkspaceError(workspace.workspaceId, errorMessage(err));
+    setGrantRequestWorkspaceError(personScope, workspace.workspaceId, errorMessage(err));
     target = workspaceHref(workspace.workspaceId);
   }
   redirect(target);
@@ -105,28 +113,30 @@ export async function stageGrantRequestAction(formData: FormData) {
 
 export async function approveGrantRequestAction(formData: FormData) {
   const workspaceId = asString(formData.get("workspace_id"));
+  const expectedRequestUri = asString(formData.get("expected_request_uri"));
   if (asString(formData.get("decision_confirmation")) !== "yes") {
     redirect(workspaceReturnTo(workspaceId));
   }
-  await requireDashboardAccess(workspaceReturnTo(workspaceId));
+  const personScope = await currentPersonScope(workspaceReturnTo(workspaceId));
   try {
-    await approveGrantRequestWorkspace(workspaceId);
+    await approveGrantRequestWorkspace(personScope, workspaceId, expectedRequestUri);
   } catch (err) {
-    setGrantRequestWorkspaceError(workspaceId, errorMessage(err));
+    setGrantRequestWorkspaceError(personScope, workspaceId, errorMessage(err));
   }
   redirect(workspaceHref(workspaceId));
 }
 
 export async function denyGrantRequestAction(formData: FormData) {
   const workspaceId = asString(formData.get("workspace_id"));
+  const expectedRequestUri = asString(formData.get("expected_request_uri"));
   if (asString(formData.get("decision_confirmation")) !== "yes") {
     redirect(workspaceReturnTo(workspaceId));
   }
-  await requireDashboardAccess(workspaceReturnTo(workspaceId));
+  const personScope = await currentPersonScope(workspaceReturnTo(workspaceId));
   try {
-    await denyGrantRequestWorkspace(workspaceId);
+    await denyGrantRequestWorkspace(personScope, workspaceId, expectedRequestUri);
   } catch (err) {
-    setGrantRequestWorkspaceError(workspaceId, errorMessage(err));
+    setGrantRequestWorkspaceError(personScope, workspaceId, errorMessage(err));
   }
   redirect(workspaceHref(workspaceId));
 }

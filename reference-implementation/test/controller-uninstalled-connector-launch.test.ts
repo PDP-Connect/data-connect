@@ -70,7 +70,7 @@ rl.on("line", (line) => {
 `;
 }
 
-async function freshDb(t: TestContext) {
+async function freshDb(t: TestContext): Promise<void> {
   closeDb();
   initDb(join(dataDir, `pdpp-${Date.now()}.sqlite`));
   await createPeopleStore().adoptInstallOwner("owner_local");

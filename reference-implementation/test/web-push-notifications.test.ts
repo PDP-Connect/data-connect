@@ -81,6 +81,8 @@ interface SendNotificationResult {
 }
 interface SendNotificationDeps {
   guardWebPushEndpointImpl?: (endpoint: string) => Promise<GuardResult>;
+  isStillEligible?: () => Promise<boolean>;
+  markDispatchStarted?: () => void;
   webPushModuleImpl?: unknown;
 }
 type DefaultSendNotificationFn = (
@@ -91,8 +93,9 @@ type DefaultSendNotificationFn = (
 ) => Promise<SendNotificationResult>;
 const defaultSendNotification = defaultSendNotificationUntyped as DefaultSendNotificationFn;
 
-type FanoutSender = (subscription: unknown, payload: unknown, config: unknown) => Promise<unknown> | unknown;
+type FanoutSender = (subscription: unknown, payload: unknown, config: unknown, guard?: { isStillEligible: () => Promise<boolean>; markDispatchStarted: () => void }) => Promise<unknown> | unknown;
 interface FanoutResult {
+  failureReasons?: string[];
   [key: string]: unknown;
 }
 type FanoutFn = (args: Record<string, unknown> & { store: unknown; sender?: FanoutSender }) => Promise<FanoutResult>;
@@ -514,6 +517,128 @@ test("defaultSendNotification blocks before ever calling into the web-push libra
     WEB_PUSH_BLOCKED_PATTERN
   );
   assert.equal(sendNotificationCalled, false, "web-push.sendNotification must never be called when the guard blocks");
+});
+
+test("defaultSendNotification checks dispatch eligibility after guarded lookup and module preparation", async () => {
+  const events: string[] = [];
+  let dispatches = 0;
+  const agent = createPinnedHttpsAgent(["127.0.0.1"]);
+  const result = await defaultSendNotification(
+    sampleSubscription("https://push.example.invalid/sub/gated", generateRealSubscriptionKeys()),
+    { hello: "world" },
+    {
+      privateKey: VAPID_PRIVATE_REAL,
+      publicKey: VAPID_PUBLIC_REAL,
+      subject: "mailto:test@example.invalid",
+    },
+    {
+      guardWebPushEndpointImpl: async () => {
+        events.push("lookup");
+        return { agent, ok: true };
+      },
+      webPushModuleImpl: {
+        sendNotification: async () => { dispatches += 1; return {}; },
+        setVapidDetails: () => { events.push("module-ready"); },
+      },
+      isStillEligible: async () => { events.push("eligibility-check"); return false; },
+    }
+  );
+  assert.equal(result, false, "a registration revoked during lookup is not dispatched");
+  assert.deepEqual(events, ["lookup", "module-ready", "eligibility-check"]);
+  assert.equal(dispatches, 0);
+});
+
+test("overlapping distinct notifications preserve one live registration snapshot", async () => {
+  const store = createMemoryWebPushSubscriptionStore();
+  const endpoint = "https://push.example.invalid/sub/overlapping-notifications";
+  await store.upsert("owner_local", sampleSubscription(endpoint), {}, "session-hash");
+  const [registration] = await store.listActiveRaw("owner_local");
+  assert.ok(registration);
+  const snapshot = {
+    id: registration.id,
+    owner_subject_id: registration.owner_subject_id,
+    owner_session_hash: registration.owner_session_hash ?? null,
+    registration_revision: registration.registration_revision ?? "",
+  };
+  const started = new Map<string, () => void>();
+  const releases = new Map<string, () => void>();
+  const gates = new Map<string, Promise<void>>();
+  for (const runId of ["run-one", "run-two"]) {
+    gates.set(runId, new Promise<void>((resolve) => { releases.set(runId, resolve); }));
+  }
+  let startedCount = 0;
+  const sender: FanoutSender = async (_subscription, payload, _config, guard) => {
+    const runId = (payload as { run_id: string }).run_id;
+    if (!(await guard!.isStillEligible())) return false;
+    guard!.markDispatchStarted();
+    startedCount += 1;
+    started.get(runId)?.();
+    await gates.get(runId);
+    return true;
+  };
+  const waiting = (runId: string) => new Promise<void>((resolve) => { started.set(runId, resolve); });
+  const runOneStarted = waiting("run-one");
+  const runOne = fanoutAssistanceWebPush({ config: { enabled: true, privateKey: VAPID_PRIVATE, publicKey: VAPID_PUBLIC, subject: "mailto:test@example.invalid" }, assistance: null, connectorDisplayName: "Connector", ownerSubjectId: "owner_local", runId: "run-one", sender, store });
+  await runOneStarted;
+  const runTwoStarted = waiting("run-two");
+  const runTwo = fanoutAssistanceWebPush({ config: { enabled: true, privateKey: VAPID_PRIVATE, publicKey: VAPID_PUBLIC, subject: "mailto:test@example.invalid" }, assistance: null, connectorDisplayName: "Connector", ownerSubjectId: "owner_local", runId: "run-two", sender, store });
+  await runTwoStarted;
+  releases.get("run-one")?.();
+  const first = await runOne;
+  assert.equal(first.attempted, 1);
+  assert.equal(first.sent, 1);
+  assert.equal(await store.isEligibleForDispatch(snapshot), true, "delivery timestamps do not invalidate the shared registration revision");
+  releases.get("run-two")?.();
+  const second = await runTwo;
+  assert.equal(second.attempted, 1);
+  assert.equal(second.sent, 1);
+  assert.equal(startedCount, 2);
+});
+
+test("fanout excludes a pre-dispatch registration guard suppression from attempted count", async () => {
+  const baseStore = createMemoryWebPushSubscriptionStore();
+  await baseStore.upsert("owner_local", sampleSubscription("https://push.example.invalid/sub/precheck-suppressed"), {}, "session-hash");
+  const store = { ...baseStore, isEligibleForDispatch: () => false };
+  let senderCalled = false;
+  const result = await fanoutTestWebPush({
+    config: { enabled: true, privateKey: VAPID_PRIVATE, publicKey: VAPID_PUBLIC, subject: "mailto:test@example.invalid" },
+    ownerSubjectId: "owner_local",
+    sender: async () => { senderCalled = true; return true; },
+    store,
+  });
+  assert.equal(senderCalled, false);
+  assert.equal(result.attempted, 0);
+  assert.equal(result.sent, 0);
+  assert.deepEqual(result.failureReasons, []);
+  assert.equal(classifyPushFanoutOutcome(result).state, "suppressed");
+});
+
+test("pre-dispatch preparation failure with an active registration remains a visible failure", async () => {
+  const store = createMemoryWebPushSubscriptionStore();
+  await store.upsert("owner_local", sampleSubscription("https://push.example.invalid/sub/prep-failed"), {}, "session-hash");
+  let networkCalls = 0;
+  const sender: FanoutSender = async (subscription, payload, config) => await defaultSendNotification(
+    subscription as { endpoint: string; keys: SubscriptionKeys },
+    payload,
+    config as { privateKey: string; publicKey: string; subject: string },
+    {
+      guardWebPushEndpointImpl: async () => { throw new Error("DNS preparation failed"); },
+      webPushModuleImpl: {
+        sendNotification: async () => { networkCalls += 1; return {}; },
+        setVapidDetails: () => undefined,
+      },
+    },
+  );
+  const result = await fanoutTestWebPush({
+    config: { enabled: true, privateKey: VAPID_PRIVATE, publicKey: VAPID_PUBLIC, subject: "mailto:test@example.invalid" },
+    ownerSubjectId: "owner_local",
+    sender,
+    store,
+  });
+  assert.equal(networkCalls, 0);
+  assert.equal(result.attempted, 0);
+  assert.equal(result.failureReasons?.length, 1);
+  assert.equal(classifyPushFanoutOutcome(result).state, "failed");
 });
 
 test("defaultSendNotification forwards the pinned agent and the exact send timeout to the real web-push call, and preserves SNI/VAPID (production seam, real socket + real crypto)", async () => {
@@ -1530,7 +1655,9 @@ test("assistance Web Push fanout targets the owner and surfaces failures as mark
     log: { warn: () => undefined },
     ownerSubjectId: "owner_local",
     runId: "run_assist",
-    sender: (subscriptionArg: unknown, payloadArg: unknown) => {
+    sender: (subscriptionArg: unknown, payloadArg: unknown, _config, dispatch) => {
+      assert.ok(dispatch);
+      dispatch.markDispatchStarted();
       const subscription = subscriptionArg as { endpoint: string };
       const payload = payloadArg as { type: unknown };
       sent.push({ endpoint: subscription.endpoint, type: payload.type });
@@ -1877,7 +2004,9 @@ test("failed push delivery updates subscription metadata without changing higher
     log: { warn: () => undefined },
     ownerSubjectId: "owner_local",
     runId: "run_state_test",
-    sender: () => {
+    sender: (_subscription, _payload, _config, dispatch) => {
+      assert.ok(dispatch);
+      dispatch.markDispatchStarted();
       const err: Error & { statusCode?: number } = new Error("upstream temporarily unavailable");
       err.statusCode = 500;
       throw err;

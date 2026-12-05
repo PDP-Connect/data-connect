@@ -42,12 +42,14 @@ interface WebPushStore {
   upsert: (
     ownerSubjectId: string,
     subscription: unknown,
-    meta: WebPushUpsertMetadata
+    meta: WebPushUpsertMetadata,
+    ownerSessionHash?: string | null
   ) => Promise<WebPushSubscriptionRecord> | WebPushSubscriptionRecord;
 }
 
 interface FanoutTestResult {
   readonly attempted: number;
+  readonly failureReasons?: readonly string[];
   readonly sent: number;
   readonly unavailable?: boolean | null;
 }
@@ -78,8 +80,10 @@ interface AppLike {
 
 export interface MountRefWebPushContext {
   fanoutTestWebPush: FanoutTestWebPush;
+  getOwnerSessionIdHash?: (req: unknown) => Promise<string | null>;
   getOwnerSubjectId: (req: unknown) => string;
   handleError: (res: unknown, err: unknown) => void;
+  ownerAuthEnabled?: boolean;
   pdppError: PdppErrorFn;
   requireOwnerSession: MiddlewareHandler;
   webPushConfig: WebPushConfig;
@@ -129,6 +133,11 @@ export function mountRefWebPushCreateSubscription(app: AppLike, ctx: MountRefWeb
         return;
       }
       const ownerSubjectId = ctx.getOwnerSubjectId(req);
+      const ownerSessionIdHash = await ctx.getOwnerSessionIdHash?.(req) ?? null;
+      if (ctx.ownerAuthEnabled && !ownerSessionIdHash) {
+        ctx.pdppError(res, 401, "owner_session_required", "Sign in to register this browser.");
+        return;
+      }
       const body = bodyOf(req);
       // Matches the original `req.body?.subscription || req.body` shape:
       // accept either a top-level subscription envelope or the bare
@@ -140,7 +149,7 @@ export function mountRefWebPushCreateSubscription(app: AppLike, ctx: MountRefWeb
         device_label: deviceLabel,
         platform,
         user_agent: req.get("user-agent") || null,
-      });
+      }, ownerSessionIdHash);
       res.status(201).json({ object: "web_push_subscription", subscription: record });
     } catch (err) {
       const e = err as { status?: number; code?: string; message?: string } | null;
@@ -189,6 +198,7 @@ export function mountRefWebPushTest(app: AppLike, ctx: MountRefWebPushContext): 
       });
       res.json({
         attempted: result.attempted,
+        failed: Boolean(result.failureReasons?.length),
         object: "web_push_test_notification",
         sent: result.sent,
         unavailable: Boolean(result.unavailable),

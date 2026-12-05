@@ -63,6 +63,10 @@ async function writerFormats(backend: "sqlite" | "postgres", databaseUrl?: strin
       }
     }
     const {readSyncHistory}=await import("../lib/sync-history.ts");
+    // History lists only runs of connections the reading person owns.
+    const seed=["INSERT INTO connectors(connector_id, manifest, created_at) VALUES ('mail','{}','2026-11-01T00:00:00.000Z') ON CONFLICT DO NOTHING",
+      "INSERT INTO connector_instances(connector_instance_id, owner_subject_id, connector_id, display_name, source_kind, source_binding_key, created_at, updated_at) VALUES ('equal-account','owner_local','mail','Mail','account','equal-account','2026-11-01T00:00:00.000Z','2026-11-01T00:00:00.000Z')"];
+    for(const sql of seed) { if(client) await client.query(sql); else getDb().prepare(sql).run(); }
     for(let index=0;index<3;index++) {
       const event={actorType:"runtime",connectorId:"mail",connectorInstanceId:"equal-account",data:{},eventType:"run.completed",occurredAt:"2026-11-28T22:30:00.000Z",runId:`equal-${index}`,status:"succeeded"};
       if(client) await writePostgresRunHistoryForSpineEvent(client,event);
@@ -72,7 +76,7 @@ async function writerFormats(backend: "sqlite" | "postgres", databaseUrl?: strin
     const seen:string[]=[];
     let cursor:string|undefined;
     for(let index=0;index<3;index++) {
-      const page=await readSyncHistory({first:"2026-11-29",last:"2026-11-29",day:"2026-11-29",offset:120,connection_id:"equal-account",limit:1,...(cursor ? {cursor} : {})},backend,query);
+      const page=await readSyncHistory({first:"2026-11-29",last:"2026-11-29",day:"2026-11-29",offset:120,connection_id:"equal-account",subject_id:"owner_local",limit:1,...(cursor ? {cursor} : {})},backend,query);
       assert.equal(page.mode,"syncs");
       assert.equal(page.data.length,1);
       if(page.mode!=="syncs")throw Error("mode");

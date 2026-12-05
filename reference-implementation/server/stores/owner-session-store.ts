@@ -119,6 +119,14 @@ function selectOwnerBearerSql(consoleSession = false, requireConsoleOwnerSession
         ORDER BY t.created_at DESC`;
 }
 
+function providerLinkQuery([revision, issuer, oidcSubject, personSubject]: string[]): string {
+  return `SELECT 1 FROM people_oidc_config c
+    JOIN people_oidc_identities i ON i.issuer = c.issuer
+    JOIN people p ON p.person_id = i.person_id
+    WHERE c.slot = 'active' AND c.revision = ${revision} AND i.issuer = ${issuer}
+      AND i.oidc_subject = ${oidcSubject} AND p.subject_id = ${personSubject}`;
+}
+
 export async function isCurrentConsoleBearer(
   subjectId: string,
   sessionIdHash: string | null,
@@ -135,14 +143,24 @@ export async function isCurrentConsoleBearer(
 
 function createDatabaseOwnerSessionStore(): OwnerSessionStore {
   return {
-    async createSession(record, expectedCredentialRevision): Promise<boolean> {
+    async createSession(record, expectedCredentialRevision, providerProof): Promise<boolean> {
       if (isPostgresStorageBackend()) {
         return await withPostgresTransaction(async (client) => {
           // Match the password-change lock order, then hold the person's row
           // until the session write commits. Pause or removal can then revoke it.
           if (expectedCredentialRevision !== undefined) await lockOwnerPasswordVerifierRevision(client);
+          if (providerProof) {
+            // Activation excludes writers of the config before taking People locks.
+            await client.query("LOCK TABLE people_oidc_config IN ROW EXCLUSIVE MODE");
+          }
           const person = await client.query("SELECT 1 FROM people WHERE subject_id = $1 AND removed_at IS NULL AND paused_at IS NULL FOR NO KEY UPDATE", [record.sub]);
           if (person.rows.length === 0) return false;
+          if (providerProof) {
+            const link = await client.query(providerLinkQuery(["$1", "$2", "$3", "$4"]), [
+              providerProof.revision, providerProof.issuer, providerProof.subject, record.sub,
+            ]);
+            if (!link.rowCount) return false;
+          }
           if (expectedCredentialRevision !== undefined) {
             const row = (
               await client.query<VerifierFenceRow>(
@@ -167,6 +185,9 @@ function createDatabaseOwnerSessionStore(): OwnerSessionStore {
       return getDb()
         .transaction(() => {
           if (!getDb().prepare("SELECT 1 AS found FROM people WHERE subject_id = ? AND removed_at IS NULL AND paused_at IS NULL").get(record.sub)) return false;
+          if (providerProof && !getDb().prepare(providerLinkQuery(["?", "?", "?", "?"])).get(
+            providerProof.revision, providerProof.issuer, providerProof.subject, record.sub,
+          )) return false;
           if (expectedCredentialRevision !== undefined) {
             const row = getDb()
               .prepare("SELECT verifier_json FROM people WHERE subject_id = ? AND verifier_json IS NOT NULL AND removed_at IS NULL AND paused_at IS NULL")

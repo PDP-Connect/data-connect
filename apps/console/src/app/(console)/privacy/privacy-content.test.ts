@@ -15,14 +15,14 @@ function render(builtInDesktopServer = false) {
   return new JSDOM(renderToStaticMarkup(createElement(PrivacyContent, { builtInDesktopServer }))).window.document;
 }
 
-test("Privacy opens with the approved overview and two closed keyboard disclosures", () => {
+test("Privacy opens with the approved overview and closed keyboard disclosures", () => {
   const document = render();
   const overview = document.querySelector('[data-testid="privacy-overview"]')?.textContent ?? "";
   assert.ok(overview.includes("Where that copy is stored depends on your setup"));
   const details = [...document.querySelectorAll("details")];
   assert.deepEqual(
     details.map((detail) => detail.querySelector("summary")?.textContent),
-    ["Storage and deletion details", "Other services DataConnect contacts"]
+    ["What that means", "Storage and deletion details", "Other services DataConnect contacts"]
   );
   for (const detail of details) {
     assert.equal(detail.open, false);
@@ -65,6 +65,33 @@ test("Privacy distinguishes future access, copies already read, and retained his
   for (const words of ["Hugging Face", "[F", "records and sync history"]) {
     assert.equal(text.includes(words), false);
   }
+});
+
+test("Privacy explains the limits of a server admin’s access in a shared household", () => {
+  const document = render();
+  const heading = [...document.querySelectorAll("h2")].find((item) => item.textContent === "Who can see your data");
+  const section = heading?.closest("section");
+  assert.ok(section, "the Privacy page shows the household disclosure");
+  const copy = section.textContent ?? "";
+  assert.ok(copy.includes("each person sees only their own data, apps and activity in DataConnect"));
+  assert.ok(copy.includes("your name, how you sign in and how much space you use"));
+  assert.ok(copy.includes("your role and access status"));
+  const details = section.querySelector("details");
+  assert.equal(details?.querySelector("summary")?.textContent, "What that means");
+  assert.equal(details?.open, false);
+  const detailCopy = details?.textContent ?? "";
+  assert.ok(detailCopy.includes("controls the server could get at what it stores"));
+  assert.ok(detailCopy.includes("encrypted database file"));
+});
+
+test("Privacy tells people what signing out does on a shared device", () => {
+  const document = render();
+  const heading = [...document.querySelectorAll("h2")].find((item) => item.textContent === "Shared devices");
+  const section = heading?.closest("section");
+  assert.ok(section, "the Privacy page shows shared-device guidance");
+  const copy = section.textContent ?? "";
+  assert.ok(copy.includes("sign out when you’re done"));
+  assert.ok(copy.includes("ends your session in this browser"));
 });
 
 test("Privacy page takes its install signal from the managed server, never the browser", async () => {
