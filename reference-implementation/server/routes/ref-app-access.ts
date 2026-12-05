@@ -34,7 +34,7 @@ export interface AppAccessRouteContext {
     scope: PersonScope,
     ids: { grantIds: string[]; packageIds: string[] },
     context: { request_id?: string },
-  ) => Promise<{ event_failures?: unknown[] } | undefined>;
+  ) => Promise<{ ended_grant_ids: string[]; event_failures?: unknown[] }>;
   getPackage: (id: string, scope: PersonScope) => Promise<Record<string, unknown> | null>;
   applyRevokeSideEffects: (id: string) => Promise<void>;
   pdppError: PdppErrorFn;
@@ -128,16 +128,22 @@ export function mountRefAppAccess(app: App, ctx: AppAccessRouteContext): void {
           endAccess: async (ids) => {
             const ended = await ctx.endAccess(personScope, ids, context);
             // The access has ended; a failed audit write or hook is logged, never reported as a failed removal.
-            for (const failure of ended?.event_failures ?? []) {
+            for (const failure of ended.event_failures ?? []) {
               ctx.warn(failure, "app removal ended access but an audit event was not written");
             }
-            for (const id of ids.grantIds) {
+            for (const id of ended.ended_grant_ids) {
               try {
                 await ctx.applyRevokeSideEffects(id);
-              } catch {
-                /* matches the single-grant route's best-effort hook */
+              } catch (error) {
+                // Best-effort, as in the single-grant route. Log which grant and what kind of failure, never the
+                // error's message or body, which can carry token or provider detail.
+                ctx.warn(
+                  { error_class: error instanceof Error ? error.name : typeof error, grant_id: id },
+                  "app removal ended a grant but its revoke hook failed",
+                );
               }
             }
+            return ended;
           },
         }),
       );

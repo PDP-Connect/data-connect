@@ -806,13 +806,6 @@ interface GrantPackageStore {
     createdAt: string;
     approvedAt: string;
   }) => MaybePromise<StoreWriteResult>;
-  insertPackageMember: (input: {
-    packageId: string;
-    grantId: string;
-    tokenId: string;
-    sourceJson: string;
-    addedAt: string;
-  }) => MaybePromise<StoreWriteResult>;
   insertPackageToken: (input: {
     tokenId: string;
     packageId: string;
@@ -8315,6 +8308,7 @@ async function persistApprovedBatchRowsAtomically(input: {
           subjectId: input.subjectId,
         });
         child.token = tokenId;
+        // Members are written only here, in the transaction that inserts their package: no writer adds to an existing package, so no package lock is needed.
         await client.query(
           `INSERT INTO grant_package_members(
              package_id, grant_id, token_id, source_json, status, added_at, revoked_at
@@ -8453,6 +8447,7 @@ async function persistApprovedBatchRowsAtomically(input: {
         subjectId: input.subjectId,
       });
       child.token = tokenId;
+      // Members are written only here, in the transaction that inserts their package: no writer adds to an existing package, so no package lock is needed.
       exec(referenceQueries.authGrantPackageMembersInsert, [
         input.packageId,
         child.grant.grant_id,
@@ -9237,13 +9232,6 @@ const postgresGrantPackageStore: GrantPackageStore = {
        ) VALUES($1, $2, $3, 'active', $4::jsonb, $5, $6, $7, $8, $9, NULL)`,
       [packageId, subjectId, clientId, packageJson, parentPackageId, traceId, scenarioId, createdAt, approvedAt]
     ),
-  insertPackageMember: ({ packageId, grantId, tokenId, sourceJson, addedAt }) =>
-    pgExec(
-      `INSERT INTO grant_package_members(
-         package_id, grant_id, token_id, source_json, status, added_at, revoked_at
-       ) VALUES($1, $2, $3, $4::jsonb, 'active', $5, NULL)`,
-      [packageId, grantId, tokenId, sourceJson, addedAt]
-    ),
   insertPackageToken: ({ tokenId, packageId, subjectId, clientId, expiresAt }) =>
     pgExec(
       `INSERT INTO tokens(token_id, grant_id, package_id, subject_id, client_id, token_kind, expires_at)
@@ -9430,8 +9418,6 @@ const sqliteGrantPackageStore: GrantPackageStore = {
       createdAt,
       approvedAt,
     ]),
-  insertPackageMember: ({ packageId, grantId, tokenId, sourceJson, addedAt }) =>
-    exec(referenceQueries.authGrantPackageMembersInsert, [packageId, grantId, tokenId, sourceJson, addedAt]),
   insertPackageToken: ({ tokenId, packageId, subjectId, clientId, expiresAt }) =>
     exec(referenceQueries.authTokensInsertMcpPackage, [tokenId, packageId, subjectId, clientId, expiresAt]),
   listActiveMembers: (packageId) =>
@@ -10145,6 +10131,7 @@ async function persistHostedPackageAtomically(input: {
           childParams(child)
         );
         child.token = (await insertPostgresGrantToken(client, tokenInput(child))).tokenId;
+        // Members are written only here, in the transaction that inserts their package: no writer adds to an existing package, so no package lock is needed.
         await client.query(
           `INSERT INTO grant_package_members(
              package_id, grant_id, token_id, source_json, status, added_at, revoked_at
@@ -10175,6 +10162,7 @@ async function persistHostedPackageAtomically(input: {
     for (const child of input.children) {
       exec(referenceQueries.authGrantsInsert, childParams(child));
       child.token = insertSqliteGrantTokenInCurrentTransaction(tokenInput(child)).tokenId;
+      // Members are written only here, in the transaction that inserts their package: no writer adds to an existing package, so no package lock is needed.
       exec(referenceQueries.authGrantPackageMembersInsert, memberParams(child));
       for (const event of childEvents(child)) {
         emitRawSpineEvent(event as SpineEventInput, db);
@@ -13939,6 +13927,11 @@ function endAppAccessSqlite(
  * "all of it ended" or "none of it did". The package members are read and the ownership checked inside that
  * transaction (see `endAppAccessPostgres`). Spine events are written after the commit; a failed event write is
  * returned, never thrown, because the access has already ended and the answer must say so.
+ *
+ * Scope of "all of it": the packages named and every grant that is a member of one of them when the transaction
+ * runs (a grant that joined after the request was read is ended too), plus the individual grants named. The grant
+ * list works from the snapshot the caller read: a standalone grant issued to the same app after that read is not
+ * in it and is not ended; the app's next listing shows it and a second removal ends it.
  */
 export async function endAppAccess(
   scope: PersonScope,
@@ -13980,5 +13973,9 @@ export async function endAppAccess(
       event_failures.push(err);
     }
   }
-  return { ended_grant_ids: ended.rows.map((row) => row.grant_id), ended_package_ids: packageIds, event_failures };
+  return {
+    ended_grant_ids: ended.rows.filter((row) => row.status === "active").map((row) => row.grant_id),
+    ended_package_ids: packageIds,
+    event_failures,
+  };
 }

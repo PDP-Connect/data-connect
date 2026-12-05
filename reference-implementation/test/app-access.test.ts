@@ -673,6 +673,7 @@ test("a multi-connection permission attributes reads to the right connection and
           list: async () => apps,
           endAccess: async () => {
             writes += 1;
+            return { ended_grant_ids: [] };
           },
         },
       ),
@@ -734,7 +735,7 @@ async function checkMergedSources(write: Write, list: () => Promise<AppAccess[]>
   assert.equal(all.all_accounts,true);
   assert.equal(all.connection_ids?.length,3);
   const revoked:string[]=[];
-  const deps={authorizePackage:async()=>undefined,list:async()=>{const apps=await list(); for(const a of apps)for(const s of a.sources)s.active_grant_ids=s.active_grant_ids.filter(id=>!revoked.includes(id));return apps;},endAccess:async(ids:{grantIds:string[];packageIds:string[]})=>{assert.deepEqual(ids.packageIds,[],'scoped removal must not cascade');revoked.push(...ids.grantIds);}};
+  const deps={authorizePackage:async()=>undefined,list:async()=>{const apps=await list(); for(const a of apps)for(const s of a.sources)s.active_grant_ids=s.active_grant_ids.filter(id=>!revoked.includes(id));return apps;},endAccess:async(ids:{grantIds:string[];packageIds:string[]})=>{assert.deepEqual(ids.packageIds,[],'scoped removal must not cascade');revoked.push(...ids.grantIds);return {ended_grant_ids:ids.grantIds};}};
   assert.equal((await removeAppAccess({client_ids:['merge_app'],source:solo.source},deps)).ended_count,2);
   assert.deepEqual(revoked.sort(),['solo_service','solo_specific']);
   revoked.length=0;
@@ -834,6 +835,7 @@ test("app removal stops before any write when a package cannot be looked up or i
           list: async () => [app],
           endAccess: async (ids) => {
             writes.push(...ids.grantIds, ...ids.packageIds);
+            return { ended_grant_ids: [] };
           },
         },
       ),
