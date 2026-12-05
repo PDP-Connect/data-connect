@@ -81,7 +81,7 @@ function host(over: Record<string, Result | Handler> = {}): Handler {
     "/catalog": ok(catalog),
     "/state": ok({ routes: [], reasons: {}, starting: false, services: [] }),
     "/host-settings": ok({ known: false, reason: "unavailable" }),
-    "/host-capabilities": ok({}),
+    "/host-capabilities": ok({ "host.platform": { known: true, value: "linux" } }),
     "/drafts": ok(draftWith([])),
     "/drafts/d-1/commit": ok(draftWith([]).configuration),
     "/drafts/d-1/review": ok(review),
@@ -119,6 +119,8 @@ async function withScreen<T>(
     dom.window.close();
   }
 }
+
+const underListButtons = (container: Element) => [...container.querySelectorAll("button")].map((node) => node.textContent ?? "");
 
 /** What sits under the list of ways: its buttons and its alerts. */
 function underList(container: Element) {
@@ -244,6 +246,31 @@ test("where remote access cannot run, the page says so in one sentence and lists
       assert.ok(container.querySelector("[aria-label='Choose a way']"), `${platform} lists its ways`);
     });
   }
+});
+
+test("turning on waits for a platform the host confirmed: missing, unknown, malformed or not yet read prepares nothing", async () => {
+  const unconfirmed: [string, Result | Handler][] = [
+    ["missing", ok({})],
+    ["unknown", ok({ "host.platform": { known: false, reason: "host-capability-undeclared" } })],
+    ["malformed: a number", ok({ "host.platform": { known: true, value: 42 } })],
+    ["malformed: empty", ok({ "host.platform": { known: true, value: "" } })],
+    ["malformed: no value", ok({ "host.platform": { known: true } })],
+    ["malformed: not an object", ok({ "host.platform": "linux" })],
+  ];
+  for (const [name, answer] of unconfirmed) {
+    await withScreen(host({ "/host-capabilities": answer }), async ({ container, calls, text }) => {
+      assert.match(text(), /can't tell what kind of computer this is, so remote access can't be turned on here\./, name);
+      assert.equal(calls.filter((call) => call.url === "/drafts").length, 0, `${name}: nothing is prepared`);
+      assert.ok(!underListButtons(container).includes("Turn on remote access"), `${name}: no way to turn on`);
+      assert.equal(container.querySelector("[aria-label='Choose a way']"), null, name);
+    });
+  }
+  const never = new Promise<Result>(() => {});
+  await withScreen(host({ "/host-capabilities": () => never }), async ({ container, calls, text }) => {
+    assert.match(text(), /Checking this computer/);
+    assert.equal(calls.filter((call) => call.url === "/drafts").length, 0, "nothing is prepared before the host says what it runs on");
+    assert.ok(![...container.querySelectorAll("button")].some((node) => /Turn on remote access|^Allow$/.test(node.textContent ?? "")));
+  });
 });
 
 test("the page names a way by our own words in sentences and errors, never by the dependency's label", async () => {

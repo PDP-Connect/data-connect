@@ -31,7 +31,7 @@ mock.module(new URL("./reachability-client.ts", import.meta.url).href, {
 });
 
 type Result = Awaited<ReturnType<typeof requestReachability>>;
-type Call = { url: string; body?: Record<string, unknown> };
+type Call = { url: string; body?: Record<string, unknown>; signal?: AbortSignal };
 type Handler = (call: Call) => Result | Promise<Result>;
 const ok = (data: unknown): Result => ({ ok: true, data });
 const fail = (code: string): Result => ({ ok: false, ...publicError(code, "server words") });
@@ -112,7 +112,7 @@ function host(catalog: () => unknown, over: Record<string, Handler> = {}): Handl
     if (path === "/catalog") return ok(catalog());
     if (path === "/state") return ok(idleState);
     if (path === "/host-settings") return ok({ known: false, reason: "unavailable" });
-    if (path === "/host-capabilities") return ok({});
+    if (path === "/host-capabilities") return ok({ "host.platform": { known: true, value: "linux" } });
     if (path === "/drafts") return ok(draftOf(String(call.body?.providerId)));
     if (path.endsWith("/commit")) return ok(configuration());
     if (path.endsWith("/review")) {
@@ -134,7 +134,8 @@ async function withScreen<T>(
     settle: () => Promise<void>;
   }) => Promise<T>,
   // The page opens on the temporary address. A test about another way starts by choosing it, as a person would.
-  startOn?: RegExp
+  startOn?: RegExp,
+  props: Record<string, unknown> = {}
 ): Promise<T> {
   const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost" });
   Object.assign(globalThis, { React, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true, Element: dom.window.Element, HTMLElement: dom.window.HTMLElement, HTMLButtonElement: dom.window.HTMLButtonElement });
@@ -142,14 +143,14 @@ async function withScreen<T>(
   const container = dom.window.document.querySelector("#root")!;
   const root = createRoot(container);
   const calls: Call[] = [];
-  const request = (async (url: string, body?: Record<string, unknown>) => {
-    const call = { url, ...(body ? { body } : {}) };
+  const request = (async (url: string, body?: Record<string, unknown>, options?: { signal?: AbortSignal }) => {
+    const call = { url, ...(body ? { body } : {}), ...(options?.signal ? { signal: options.signal } : {}) };
     calls.push(call);
     return handler(call);
   }) as typeof requestReachability;
   const settle = () => act(async () => {});
   try {
-    await act(async () => root.render(createElement(RemoteAccessSetting, { request, appVersion: "0.0.0-test" })));
+    await act(async () => root.render(createElement(RemoteAccessSetting, { request, appVersion: "0.0.0-test", ...props })));
     await settle();
     if (startOn) {
       const radio = [...container.querySelectorAll("label")].find((node) => startOn.test(node.textContent ?? ""))?.querySelector("input");
@@ -277,6 +278,88 @@ test("choosing another way while the old draft is pending sends nothing further 
       assert.ok(draftsFor(calls).includes("cloudflare-named"), `${name}: the chosen way is prepared`);
     });
   }
+});
+
+// ---------- a setup request already sent is reconciled by its id ----------
+
+const cloudflareSignIn = (call: Call) => ok(draftOf(String(call.body?.providerId), call.body?.providerId === "cloudflare-named" ? [signIn] : []));
+const setupStarted = (operationId: string, created = true) => ok({ created, entry: { setup: { operationId } }, view: {} });
+const cancelsOf = (calls: Call[]) => calls.filter((call) => /^\/setup-operations\/.+\/cancel$/.test(call.url));
+const pause = (ms: number) => act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });
+
+test("a setup reply that arrives after the deadline and after another way was chosen is cancelled by its id and changes nothing", async () => {
+  const slow = deferred<Result>();
+  const handler = host(() => tailscaleReady, {
+    "/drafts": cloudflareSignIn,
+    "/setups": () => slow.promise,
+    "/setup-operations/op-late/cancel": () => ok({ state: "cancelled" }),
+  });
+  await withScreen(
+    handler,
+    async ({ calls, container, pickRadio, settle, text }) => {
+      assert.equal(calls.filter((call) => call.url === "/setups").length, 1, "the setup was sent");
+      await pause(120);
+      assert.match(text(), /taking longer than it should/i, "the deadline ended the attempt");
+      assert.ok(calls.find((call) => call.url === "/setups")!.signal?.aborted, "the request was told to stop waiting");
+      assert.deepEqual(cancelsOf(calls), [], "the way is still on screen, so the host's one setup is left to resume");
+      await pickRadio(/Temporary address/);
+      const statesBefore = calls.filter((call) => call.url === "/state").length;
+      await act(async () => slow.resolve(setupStarted("op-late")));
+      await settle();
+      assert.deepEqual(
+        cancelsOf(calls).map((call) => [call.url, call.body]),
+        [["/setup-operations/op-late/cancel", { providerId: "cloudflare-named" }]],
+        "the setup the old attempt created is cancelled by the id the host returned"
+      );
+      assert.equal(calls.filter((call) => call.url === "/state").length, statesBefore, "the late reply read and applied no state");
+      assert.ok(container.querySelector("[aria-label='Choose a way'] input:checked"));
+    },
+    /^\s*Cloudflare/,
+    { prepareDeadlineMs: 60 }
+  );
+});
+
+test("a setup reply the host had already returned is left alone: it was not created by the old attempt", async () => {
+  const slow = deferred<Result>();
+  const handler = host(() => tailscaleReady, { "/drafts": cloudflareSignIn, "/setups": () => slow.promise });
+  await withScreen(
+    handler,
+    async ({ calls, pickRadio, settle }) => {
+      await pickRadio(/Temporary address/);
+      await act(async () => slow.resolve(setupStarted("op-existing", false)));
+      await settle();
+      assert.deepEqual(cancelsOf(calls), []);
+    },
+    /^\s*Cloudflare/
+  );
+});
+
+test("choosing another way while a setup request is in flight cancels the request's wait; with no reply read, the host's own record names the setup to cancel", async () => {
+  let received = false;
+  const handler = host(() => tailscaleReady, {
+    "/drafts": cloudflareSignIn,
+    // The host receives the request, then the wait is cut: the page never reads the reply.
+    "/setups": (call) => {
+      received = true;
+      return new Promise<Result>((resolve) => call.signal?.addEventListener("abort", () => resolve(fail("reachability_unavailable"))));
+    },
+    "/state": () => ok({ ...idleState, services: received ? [{ providerId: "cloudflare-named", providerLabel: "x", draftId: "d-cloudflare-named", usage: null, committed: false, setup: { operationId: "op-hidden", actionId: "act-1", expectedConfigurationRevision: "r2" } }] : [] }),
+    "/setup-operations/op-hidden/cancel": () => ok({ state: "cancelled" }),
+  });
+  await withScreen(
+    handler,
+    async ({ calls, pickRadio, settle }) => {
+      assert.equal(calls.filter((call) => call.url === "/setups").length, 1);
+      await pickRadio(/Temporary address/);
+      await settle();
+      assert.ok(calls.find((call) => call.url === "/setups")!.signal?.aborted, "the old request was told to stop waiting");
+      assert.deepEqual(
+        cancelsOf(calls).map((call) => [call.url, call.body]),
+        [["/setup-operations/op-hidden/cancel", { providerId: "cloudflare-named" }]]
+      );
+    },
+    /^\s*Cloudflare/
+  );
 });
 
 // ---------- defect 3: no new selection while a change is in flight ----------
@@ -499,7 +582,7 @@ for (const initialFailure of [false, true]) test(`setup polling survives ${initi
       capabilityReads++;
       if (initialFailure && capabilityReads === 1) return Promise.reject(new Error("offline"));
       if (!initialFailure && capabilityReads > 1) return never.promise;
-      return ok({});
+      return ok({ "host.platform": { known: true, value: "linux" } });
     },
     "/state": () => ok({ ...idleState, services: [{
       providerId: "tailscale-funnel", providerLabel: "Tailscale", draftId: null, usage: "session", committed: true,

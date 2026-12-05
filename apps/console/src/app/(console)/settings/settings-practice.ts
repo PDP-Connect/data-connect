@@ -237,7 +237,7 @@ export function buildSettingsPractice(
 				},
 			};
 		if (path === "/host-capabilities")
-			return { ok: true, data: { session: { known: true, value: true }, ...(name === "windows" ? { "host.platform": { known: true, value: "win32" } } : {}) } };
+			return { ok: true, data: { session: { known: true, value: true }, "host.platform": { known: true, value: name === "windows" ? "win32" : "linux" } } };
     if (name === "failed-path" && path === "/drafts") return { ok: false, ...publicError("host_path_too_long", "The server's own words") };
     if (name === "ways" && path === "/drafts" && (body as { providerId?: string } | undefined)?.providerId === "own-address") return { ok: true, data: ownAddressDraft };
     if (path === "/drafts" || path.startsWith("/drafts/practice-draft?")) return { ok: true, data: draft };

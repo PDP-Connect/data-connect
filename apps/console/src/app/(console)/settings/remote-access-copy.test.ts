@@ -405,6 +405,7 @@ function world(overrides: Partial<Record<string, Result>> = {}): Handler {
     }),
     "/host-settings": ok(host),
     "/host-capabilities": ok({
+      "host.platform": { known: true, value: "linux" },
       "installer.execute": { known: true, value: false },
       "runtime.durable": { known: false, reason: "host-capability-undeclared" },
     }),

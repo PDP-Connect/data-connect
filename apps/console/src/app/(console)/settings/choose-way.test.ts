@@ -333,7 +333,7 @@ async function withScreen<T>(
     if (path === "/catalog") return ok(catalog);
     if (path === "/state") return ok({ routes: [], reasons: {}, starting: false, services: [] });
     if (path === "/host-settings") return ok({ known: false, reason: "unavailable" });
-    if (path === "/host-capabilities") return ok({});
+    if (path === "/host-capabilities") return ok({ "host.platform": { known: true, value: "linux" } });
     if (path === "/drafts") return ok(draftFor(String(body?.providerId)));
     if (path.endsWith("/commit")) return ok(draft("x").configuration);
     if (path.endsWith("/review")) {

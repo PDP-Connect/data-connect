@@ -212,7 +212,7 @@ test("the state that showed two cards for one service renders one", async () => 
         ],
       },
       "/host-settings": { known: false, reason: "unavailable" },
-      "/host-capabilities": {},
+      "/host-capabilities": { "host.platform": { known: true, value: "linux" } },
     }
     assert.ok(Object.hasOwn(observations, url), url)
     return { ok: true, data: observations[url] }
@@ -266,7 +266,7 @@ test("a cancelled setup with everything released renders no card; one that retai
         ],
       },
       "/host-settings": { known: false, reason: "unavailable" },
-      "/host-capabilities": {},
+      "/host-capabilities": { "host.platform": { known: true, value: "linux" } },
     }
     assert.ok(Object.hasOwn(observations, url), url)
     return { ok: true, data: observations[url] }
