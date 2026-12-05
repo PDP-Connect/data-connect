@@ -6,6 +6,7 @@ import { join } from "node:path";
 import pino from "pino";
 import { getDb, initDb } from "../../reference-implementation/server/db.ts";
 import { createOwnerAuthPlaceholder } from "../../reference-implementation/server/owner-auth.ts";
+import { createInstallAdminGuard } from "../../reference-implementation/server/install-admin-guard.ts";
 import { installAdminRefusalMessage, readAuthorityMiddleware } from "../../reference-implementation/server/read-authority.ts";
 import { createPeopleStore } from "../../reference-implementation/server/stores/people-store.ts";
 import { createMemoryOwnerSessionStore } from "../../reference-implementation/server/owner-session.ts";
@@ -83,18 +84,25 @@ export async function createOwnerHttpFixture(
 		prepare: async () => {},
 		acknowledgeDisconnect,
 	});
-	// The routes are admin-only: the real server puts the install-admin check (an active admin's session, read
-	// from the same people store) in front of every owner reachability route, and the CSRF check in front of
-	// every write. This fixture signs in with a session cookie, so the same check reads that cookie. A route
-	// mounted without these guards is open to anyone, so a missing one must fail here, not pass quietly.
-	const adminGate = readAuthorityMiddleware(
+	// The routes are admin-only. Writes go through the server's own install-admin guard (the one function
+	// the server builds from), so the order of its checks cannot differ here: the CSRF pair first, then who
+	// the session belongs to. A request with no session is therefore refused 403, as on the server. The
+	// server reads the routes below with the admin's owner bearer; this fixture signs in with a cookie, so
+	// its read guard asks the same people store about the cookie's session. A route mounted without a guard
+	// is open to anyone, and the mount refuses one.
+	const refuse = (response, status, code, message) =>
+		response.status(status).json({ error: { code, message } });
+	const requireAdmin = createInstallAdminGuard({
+		ownerAuth: () => auth,
+		refuse,
+		fail: (response, error) => refuse(response, 500, "internal_error", String(error?.message ?? error)),
+	})("server_page");
+	const adminReader = readAuthorityMiddleware(
 		{ people: createPeopleStore(), readSession: (request) => auth.readOwnerSession(request) },
 		{
 			purpose: "server_page",
 			refuse: (response, refusal) =>
-				response.status(refusal.status).json({
-					error: { code: refusal.code, message: installAdminRefusalMessage(refusal.code, refusal.message) },
-				}),
+				refuse(response, refusal.status, refusal.code, installAdminRefusalMessage(refusal.code, refusal.message)),
 		},
 	);
 	const context = {
@@ -103,11 +111,8 @@ export async function createOwnerHttpFixture(
 		setups: new ReachabilitySetups(join(root, "reachability-setups")),
 		requireToken: auth.requireOwnerSession,
 		requireOwner: auth.requireOwnerSession,
-		requireAdminBearer: adminGate,
-		// Who is asking is judged before the CSRF pair, so a request with no session is a 401 and a signed-in
-		// request without the pair is a 403, which is what the journeys assert.
-		requireAdmin: (request, response, next) =>
-			adminGate(request, response, () => auth.requireCookieMutationCsrf(request, response, next)),
+		requireAdminBearer: adminReader,
+		requireAdmin,
 		requireCsrf: auth.requireCookieMutationCsrf,
 		usage: (kind) =>
 			kind === "attached"

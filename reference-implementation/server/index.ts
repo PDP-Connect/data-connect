@@ -307,7 +307,8 @@ import {
   personScopeFromReadAuthority,
 } from "./person-scope.ts";
 import { personalDatasetReads } from "./personal-dataset.ts";
-import { READS_THROUGH_READ_AUTHORITY, type ReadAuthority, type ReadAuthorityDeps, type ReadAuthorityRequest, installAdminRefusalMessage, openInstanceSession, ownDataOwner, readAuthorityMiddleware, resolveReadAuthority } from "./read-authority.ts";
+import { type ReadAuthority, type ReadAuthorityDeps, type ReadAuthorityRequest, openInstanceSession, ownDataOwner, readAuthorityMiddleware, resolveReadAuthority } from "./read-authority.ts";
+import { createInstallAdminGuard } from "./install-admin-guard.ts";
 import { purgeExpiredPeople } from "./people-purge.ts";
 import { createPeopleStore, isPersonDisabled } from "./stores/people-store.ts";
 import { readOidcConfig } from "./stores/people-oidc-store.ts";
@@ -8523,40 +8524,12 @@ function buildRsApp(opts: ServerOpts = {}) {
   // CSRF pair (the console forwards the token in a header for these internal
   // requests). `server_page` then also needs the person to be an admin;
   // `person_data` accepts any signed-in, active person.
-  const requireSignedInSession = (purpose: "person_data" | "server_page") =>
-    Object.assign((req: ReqLike, res: ResLike, next: () => void) => {
-      const auth = opts.recoveryOwnerAuth;
-      if (!auth) return pdppError(res, 401, "no_credential", installAdminRefusalMessage("no_credential", ""));
-      const check = readAuthorityMiddleware<ReadAuthorityRequest & { readAuthority?: ReadAuthority }, ResLike>(
-        {
-          people: createPeopleStore(),
-          // With owner sign-in off nobody has a session; the install's only active person is the
-          // caller, exactly as for reads (`openInstanceSession`). Two or more people refuse.
-          readSession: (request) =>
-            auth.enabled
-              ? auth.readOwnerSession(request as unknown as Parameters<typeof auth.readOwnerSession>[0])
-              : openInstanceSession(createPeopleStore(), () => undefined),
-        },
-        {
-          purpose,
-          refuse: (response, refusal) => pdppError(
-            response,
-            refusal.status,
-            refusal.code,
-            installAdminRefusalMessage(refusal.code, refusal.message),
-          ),
-        },
-      );
-      const originalBody = req.body;
-      if (req.headers?.["x-pdpp-csrf"]) {
-        req.body = { ...(req.body && typeof req.body === "object" ? req.body : {}), _csrf: req.headers["x-pdpp-csrf"] };
-      }
-      auth.requireCookieMutationCsrf(
-        req as unknown as Parameters<typeof auth.requireCookieMutationCsrf>[0],
-        res as unknown as Parameters<typeof auth.requireCookieMutationCsrf>[1],
-        () => { req.body = originalBody; void Promise.resolve(check(req as ReadAuthorityRequest, res, next)).catch((err) => handleError(res, err as ApiError)); },
-      );
-    }, { [READS_THROUGH_READ_AUTHORITY]: true as const });
+  // The guard itself lives in install-admin-guard.ts, which the remote-access test fixtures also build.
+  const requireSignedInSession = createInstallAdminGuard<ResLike>({
+    ownerAuth: () => opts.recoveryOwnerAuth,
+    refuse: (res, status, code, message) => pdppError(res, status, code, message),
+    fail: (res, error) => handleError(res, error),
+  });
   const requireInstallAdmin = requireSignedInSession("server_page");
   // The same admin check for the resource-server routes the console reads with the admin's owner bearer (no
   // cookie is sent there). Runs after `requireToken` and `requireOwner`; a member's bearer gets 403 `not_admin`.
