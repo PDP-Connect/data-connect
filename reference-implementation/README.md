@@ -250,11 +250,11 @@ The builder (`server/postgres-relation-key-indexes.ts`):
   expression tested, 30 s timeout shared by all of them, rolled back; so six absent fields cost one scan, not six). A field
   with none found is empty and is built on the floor. A field with a row found, or any field when the scan times out (a large
   table with no such row is read to the end), has no estimate, so that index defers and says why, while the others go on.
-  Neither outcome clears by waiting, so neither is retried on a timer: the server keeps the table's row estimate
-  from that attempt and tries the field again only when the estimate has moved by a quarter or more (up or down: the scan
+  Neither outcome clears by a short wait, so neither is retried on the quick timer: the server keeps the table's row estimate
+  from that attempt and tries the field again when the estimate has moved by a quarter or more (up or down: the scan
   reads the whole table, so what it costs grows with the table, and what it found does not change until the table does; a
-  quarter is the 1.25 margin the estimate itself carries), when the declared set changes, or when an operator runs the
-  build command (which has no memory and always scans). Slow growth adds up: the first attempt stays the basis until a
+  quarter is the 1.25 margin the estimate itself carries), when the declared set changes, when an operator runs the
+  build command (which has no memory and always scans), or on a slow re-check that does not depend on the row count (the rows that carry a rare key, and the lock state, can change while the total stays flat): an hour after the attempt, then after twice as long each time that still settles nothing, a day at most, and every such look scans again. Like the learned deadlines it is kept in memory, so a restart starts it over. Slow growth adds up: the first attempt stays the basis until a
   retry. A table that was never analyzed, or whose sample cannot be read, still retries on the schedule below. With fewer than 30 matching rows in the sample the
   average width and the share are noise (thirty values is where a mean becomes reliable), so the estimate uses the
   widest key seen and an upper bound for the count, matched + 3 sqrt(matched) + 3. The report (no `--apply`) prints

@@ -63,6 +63,14 @@ const DEADLINE_FLOOR_MS = 10 * 60_000;
  */
 const DEADLINE_MAX_MS = 24 * 60 * 60_000;
 
+/**
+ * An index that could not be proved empty is looked at again after this long even when the table's row count has not
+ * moved (the rows that carry a rare key, and the lock state, can change while the total stays flat); each look that still
+ * settles nothing doubles the wait, up to a day.
+ */
+const UNPROVEN_RECHECK_BASE_MS = 60 * 60_000;
+const UNPROVEN_RECHECK_MAX_MS = 24 * 60 * 60_000;
+
 /** The background build's deadline for a table of these sizes: see `DEADLINE_ASSUMED_BYTES_PER_SECOND`; one day at most. */
 export function defaultRelationKeyIndexDeadlineMs(sizes: {
 	heapBytes: number;
@@ -1532,6 +1540,9 @@ export function createPostgresRelationKeyIndexMaintainer({
 	// time, one day at most. It is cleared only when that index is built or is no longer declared, never by a skip for
 	// another reason. It is kept in memory: a restart goes back to the scaled deadline.
 	const learnedDeadlines = new Map<string, number>();
+	// When an index that could not be proved empty is looked at again whatever the row count does, and the wait after
+	// that look. Also in memory: a restart looks again at once and starts the backoff over.
+	let unprovenRecheck: { intervalMs: number; nextAtMs: number } | null = null;
 	let started = false;
 	let controller: AbortController | null = null;
 	let inFlight: Promise<void> | null = null;
@@ -1568,7 +1579,10 @@ export function createPostgresRelationKeyIndexMaintainer({
 		}
 	}
 
-	function pass(trigger: RelationKeyIndexMaintenanceReceipt["trigger"]): Promise<void> {
+	function pass(
+		trigger: RelationKeyIndexMaintenanceReceipt["trigger"],
+		unprovenDue = false,
+	): Promise<void> {
 		if (inFlight || stopped) {
 			return inFlight ?? Promise.resolve();
 		}
@@ -1576,6 +1590,11 @@ export function createPostgresRelationKeyIndexMaintainer({
 		clearRetry();
 		if (trigger !== "retry") {
 			retryAttempt = 0;
+		}
+		if (unprovenDue && unprovenRecheck) {
+			// The next look is later whatever this one does, so a pass that throws is not asked again at the next check.
+			const intervalMs = Math.min(UNPROVEN_RECHECK_MAX_MS, unprovenRecheck.intervalMs * 2);
+			unprovenRecheck = { intervalMs, nextAtMs: Date.now() + intervalMs };
 		}
 		const own = new AbortController();
 		controller = own;
@@ -1601,7 +1620,8 @@ export function createPostgresRelationKeyIndexMaintainer({
 					log: prefix,
 					scope,
 					signal: own.signal,
-					unproven: new Map(unproven),
+					// A due look scans again: handed what the last pass left unsettled, it would answer without looking.
+					unproven: unprovenDue ? new Map() : new Map(unproven),
 					deadlinesMs: new Map(learnedDeadlines),
 					...overrides,
 				});
@@ -1617,14 +1637,7 @@ export function createPostgresRelationKeyIndexMaintainer({
 						learnedDeadlines.delete(built.name);
 					}
 				}
-				if (result.declared.length > 0) {
-					const declaredNames = new Set(result.declared.map((index) => index.name));
-					for (const name of [...learnedDeadlines.keys()]) {
-						if (!declaredNames.has(name)) {
-							learnedDeadlines.delete(name);
-						}
-					}
-				}
+
 				unproven = new Map(
 					result.skipped.flatMap((entry) =>
 						entry.field !== null && entry.rowsEstimate !== undefined
@@ -1645,6 +1658,24 @@ export function createPostgresRelationKeyIndexMaintainer({
 					passFailed && result.declared.length === 0
 						? (attemptedSignature ?? UNREAD_SIGNATURE)
 						: declaredRelationKeyIndexesSignature(result.declared);
+				// What was learned holds only for what is declared. Whenever the declared list was read, an empty one
+				// included, entries for indexes no longer in it go; a pass that failed before it read the list says nothing.
+				if (!(passFailed && result.declared.length === 0)) {
+					const declaredNames = new Set(result.declared.map((index) => index.name));
+					for (const name of [...learnedDeadlines.keys()]) {
+						if (!declaredNames.has(name)) {
+							learnedDeadlines.delete(name);
+						}
+					}
+				}
+				if (unproven.size === 0) {
+					unprovenRecheck = null;
+				} else if (unprovenRecheck === null) {
+					unprovenRecheck = {
+						intervalMs: UNPROVEN_RECHECK_BASE_MS,
+						nextAtMs: Date.now() + UNPROVEN_RECHECK_BASE_MS,
+					};
+				}
 				const clean =
 					result.exitCode === 0 &&
 					result.failed.length === 0 &&
@@ -1760,14 +1791,22 @@ export function createPostgresRelationKeyIndexMaintainer({
 				await pass("retry");
 				return;
 			}
-			// Indexes that could not be proved empty: waiting changes nothing, a table that has moved might.
-			if (unproven.size > 0 && readRowEstimate) {
-				const rows = await readRowEstimate().catch(() => null);
+			// Indexes that could not be proved empty: a table that has moved might change the answer; and so might the
+			// rows that carry a rare key, which can change while the total stays flat, so they are also looked at again
+			// on a slow backoff (an hour, doubling, a day at most).
+			if (unproven.size > 0) {
+				const rows = readRowEstimate
+					? await readRowEstimate().catch(() => null)
+					: null;
 				if (
 					rows !== null &&
 					[...unproven.values()].some((then) => rowsChangedMaterially(then, rows))
 				) {
 					await pass("retry");
+					return;
+				}
+				if (unprovenRecheck !== null && Date.now() >= unprovenRecheck.nextAtMs) {
+					await pass("retry", true);
 				}
 			}
 		},

@@ -848,7 +848,7 @@ test("the space sample is sized from the row count so that its row limit rarely 
 	assert.ok(Math.abs(percentOf({ heapBytes: 100_000 * PAGE, pages: 50, tuples: 10_000_000 }) - 0.05) < 1e-9);
 });
 
-test("an index that could not be proved empty is not retried by waiting: only a moved row estimate, a changed set, or an operator run tries it again", async (t) => {
+test("an index that could not be proved empty is not retried by short waits: a moved row estimate, a changed set, an operator run, or the slow re-check tries it again", async (t) => {
 	const { maintainer, state } = fakeClockMaintainer(t);
 	const MINUTE = 60_000;
 	try {
@@ -856,31 +856,112 @@ test("an index that could not be proved empty is not retried by waiting: only a 
 		await maintainer.runAfterStart();
 		assert.equal(state.calls, 1);
 		assert.equal(readRelationKeyIndexMaintenanceReceipt()?.retry.state, "none", "not a retry that waiting clears");
-		// An hour of five-minute checks with the table unchanged: no pass at all, not even a quick one.
-		for (let minutes = 5; minutes <= 60; minutes += 5) {
+		// Under the slow re-check's first hour, with the table unchanged: no pass at all, not even a quick one.
+		for (let minutes = 5; minutes <= 50; minutes += 5) {
 			t.mock.timers.tick(5 * MINUTE);
 			await maintainer.checkManifests();
 		}
-		assert.equal(state.calls, 1, "an unchanged estimate is never retried, however long it waits");
+		assert.equal(state.calls, 1, "an unchanged estimate is not retried by a short wait");
 		// A drift under a quarter does not move it either.
 		state.rows = 1_200_000;
-		t.mock.timers.tick(5 * MINUTE);
 		await maintainer.checkManifests();
 		assert.equal(state.calls, 1);
 		// A quarter or more does, once, and the pass is told what was already settled so it does not scan for it again.
 		state.rows = 1_250_000;
-		t.mock.timers.tick(5 * MINUTE);
 		await maintainer.checkManifests();
 		assert.equal(state.calls, 2, "the table moved by a quarter");
 		assert.deepEqual([...(state.unprovenSeen[1] ?? [])], [["a", 1_000_000]], "the second pass was handed the first's unsettled field and its basis");
 		// The new attempt is the basis now: the same table is left alone again.
-		t.mock.timers.tick(5 * MINUTE);
 		await maintainer.checkManifests();
 		assert.equal(state.calls, 3 - 1, "unchanged again: no pass");
 		// A changed declared set is built at once.
 		state.declared = ["a", "b"];
 		await maintainer.checkManifests();
 		assert.equal(state.calls, 3, "a changed declared set tries again");
+	} finally {
+		await maintainer.stop();
+		resetRelationKeyIndexMaintenanceReceipt();
+	}
+});
+
+test("an index that could not be proved empty is re-checked on a slow backoff even when the row count stays flat: an hour, doubling, a day at most", async (t) => {
+	const { maintainer, state } = fakeClockMaintainer(t);
+	const MINUTE = 60_000;
+	const HOUR = 60 * MINUTE;
+	const passes: number[] = [];
+	try {
+		state.mode = "unproven";
+		await maintainer.runAfterStart();
+		passes.push(Date.now());
+		let seen = state.calls;
+		// Nine days of five-minute checks with the same row count.
+		for (let step = 0; step < 9 * 24 * 12; step += 1) {
+			t.mock.timers.tick(5 * MINUTE);
+			await maintainer.checkManifests();
+			if (state.calls !== seen) {
+				seen = state.calls;
+				passes.push(Date.now());
+			}
+		}
+		const gaps = passes.slice(1).map((at, i) => at - (passes[i] ?? at));
+		const wanted = [1, 2, 4, 8, 16, 24, 24, 24].map((hours) => hours * HOUR);
+		assert.ok(gaps.length >= wanted.length, `re-checked ${gaps.length} times: ${gaps.map((g) => g / HOUR).join(",")} h`);
+		for (const [i, want] of wanted.entries()) {
+			assert.ok(
+				gaps[i] !== undefined && gaps[i] >= want && gaps[i] < want + 5 * MINUTE + 1,
+				`gap ${i} is ${(gaps[i] ?? 0) / HOUR} h, wanted ${want / HOUR} h: ${gaps.map((g) => g / HOUR).join(",")}`,
+			);
+		}
+		// A due re-check scans again: it is not handed what the last pass left unsettled, which would answer without looking.
+		assert.equal(state.unprovenSeen[1]?.size, 0);
+	} finally {
+		await maintainer.stop();
+		resetRelationKeyIndexMaintenanceReceipt();
+	}
+});
+
+test("learned deadlines are dropped whenever the declared list was read, even when it is empty", async (t) => {
+	const { maintainer, state } = fakeClockMaintainer(t);
+	const MINUTE = 60_000;
+	try {
+		state.mode = "deadline";
+		await maintainer.runAfterStart();
+		t.mock.timers.tick(30 * MINUTE);
+		await maintainer.checkManifests();
+		assert.equal(state.deadlinesSeen[1], 1_200_000, "learned");
+		// The declared list is read and is empty: nothing is declared, so nothing is learned.
+		state.declared = [];
+		state.mode = "ok";
+		await maintainer.checkManifests();
+		// The index is declared again later: it starts from the scaled deadline, not an old one.
+		state.declared = ["a"];
+		state.mode = "deadline";
+		await maintainer.checkManifests();
+		assert.equal(state.deadlinesSeen.at(-1), undefined, "a later re-add inherited an old deadline");
+	} finally {
+		await maintainer.stop();
+		resetRelationKeyIndexMaintenanceReceipt();
+	}
+});
+
+test("a pass that could not read the declared list keeps the learned deadlines", async (t) => {
+	const { maintainer, state } = fakeClockMaintainer(t);
+	const MINUTE = 60_000;
+	try {
+		state.mode = "deadline";
+		await maintainer.runAfterStart();
+		t.mock.timers.tick(30 * MINUTE);
+		await maintainer.checkManifests();
+		assert.equal(state.deadlinesSeen[1], 1_200_000);
+		// (the second deadline skip doubles it again: 2,400,000 is what the next pass is given.)
+		// A pass whose catalog read failed returns no declaration at all, and says so as a failure of the pass itself.
+		state.mode = "catalog";
+		t.mock.timers.tick(30 * MINUTE);
+		await maintainer.checkManifests();
+		state.mode = "deadline";
+		t.mock.timers.tick(30 * MINUTE);
+		await maintainer.checkManifests();
+		assert.equal(state.deadlinesSeen.at(-1), 2_400_000, "a failed read cleared what was learned");
 	} finally {
 		await maintainer.stop();
 		resetRelationKeyIndexMaintenanceReceipt();
