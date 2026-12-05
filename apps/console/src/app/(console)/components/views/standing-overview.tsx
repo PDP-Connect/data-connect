@@ -233,6 +233,11 @@ export function AppsBlock({ data }: { data: HomeData }) {
           No app can read your data yet.
         </Text>
       ) : null}
+      {data.appsState === "incomplete" ? (
+        <Link className={`${SECOND_LINE} block py-3 underline underline-offset-4 hover:text-foreground`} href={data.allAppsHref}>
+          Some apps may not be listed here. See all apps.
+        </Link>
+      ) : null}
       {data.appsState === "failed" ? <ReadFailure href={data.reloadHref} message="Couldn’t check app access." /> : null}
     </RowGroup>
   );

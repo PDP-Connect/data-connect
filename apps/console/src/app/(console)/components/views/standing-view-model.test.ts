@@ -1024,6 +1024,13 @@ test("single app links, token links, and empty-state conditions are exact", () =
   const grantsIncomplete = buildHomeViewModel(base({ grantsHaveMore: true }));
   // DIRECTION.md, Home § Apps that can read your data: incomplete permission data cannot claim no app has access.
   assert.equal((grantsIncomplete.appsState === "empty"), false);
+  // An incomplete read that listed no app is neither "some apps" nor "none": it has its own state.
+  assert.equal(grantsIncomplete.appsState, "incomplete");
+  assert.equal(grantsIncomplete.apps.length, 0);
+  const clientsIncomplete = buildHomeViewModel(base({ ownerClientsHaveMore: true }));
+  assert.equal(clientsIncomplete.appsState, "incomplete");
+  const incompleteWithApp = buildHomeViewModel(base({ grants: [grant("g1", "Atlas")], grantsHaveMore: true }));
+  assert.equal(incompleteWithApp.appsState, "some", "an app was listed, so it is some");
   const ownerClientsFailed = buildHomeViewModel(base({ ownerClientsFailed: true }));
   // DIRECTION.md, Home § Apps that can read your data: a failed token read cannot claim no app has access.
   assert.equal((ownerClientsFailed.appsState === "empty"), false);

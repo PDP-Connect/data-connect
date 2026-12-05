@@ -147,7 +147,8 @@ export function sourcesEmptyLine(input: { needingSources: readonly { name: strin
   return "The rest are not active.";
 }
 
-export type HomeAppsState = "not-read" | "failed" | "empty" | "some";
+/** `incomplete`: the reads worked but did not finish and listed no app, so Home can say neither "some" nor "none". */
+export type HomeAppsState = "not-read" | "failed" | "empty" | "incomplete" | "some";
 
 export interface HomeData {
   addSourceHref: string;
@@ -468,7 +469,8 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
     !reads.grantsHaveMore &&
     !reads.tracesFailed &&
     !tokenReadIncomplete;
-  const appsState: HomeAppsState = reads === null ? "not-read" : appError ? "failed" : appsEmpty ? "empty" : "some";
+  const appsIncomplete = reads !== null && apps.length === 0 && (reads.grantsHaveMore || tokenReadIncomplete);
+  const appsState: HomeAppsState = reads === null ? "not-read" : appError ? "failed" : appsEmpty ? "empty" : appsIncomplete ? "incomplete" : "some";
   const needsReadFailed = input.approvalsFailed;
   const needsReadIncomplete = needsReadFailed || input.approvalsHaveMore;
   // Older needs are folded out of `needs`, but they are still needs: Home is neither first run nor empty with one waiting.
