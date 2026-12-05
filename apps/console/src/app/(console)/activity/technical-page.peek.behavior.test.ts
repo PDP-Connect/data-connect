@@ -53,6 +53,21 @@ test("a peek that cannot be read leaves the loaded trace list in place", async (
   }
 });
 
+test("a peek that cannot be read says so and offers a way to close it", async () => {
+  listFailure = null;
+  peekFailure = new Error("peek read failed");
+  const html = (await render({ peek: "trace_1", status: "failed" })).replaceAll("&amp;", "&").replaceAll("&#x27;", "'");
+  assert.match(html, /couldn't be read/);
+  // The close control returns to the list with the filters kept and the peek dropped.
+  const close = html.match(/<a[^>]*href="([^"]*)"[^>]*>\s*(?:✕|Close)/);
+  assert.ok(close, "a close control is shown");
+  assert.doesNotMatch(close[1] ?? "", /peek=/);
+  assert.match(close[1] ?? "", /status=failed/);
+  assert.match(html, /Nothing matches these filters/);
+  // A peek that was never asked for shows nothing.
+  assert.doesNotMatch(await render({}), /couldn't be read/);
+});
+
 test("an unreachable list still shows the unreachable page", async () => {
   listFailure = await unreachable();
   peekFailure = null;

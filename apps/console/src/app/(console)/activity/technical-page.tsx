@@ -108,6 +108,7 @@ export default async function TracesPage({ searchParams }: { searchParams: Promi
 
   let result: ListResponse<TraceSummary>;
   let peekEnvelope: TimelineEnvelope | null = null;
+  let peekUnreadable = false;
   try {
     result = await listTraces(filters);
   } catch (err) {
@@ -123,18 +124,20 @@ export default async function TracesPage({ searchParams }: { searchParams: Promi
     throw err;
   }
 
-  // The peek is optional: if only it fails, the list that loaded stays.
-  // Redirect and notFound still escape through unstable_rethrow.
+  // The peek is optional: if only it fails, the list that loaded stays and the
+  // panel says it could not be read. Redirect and notFound still escape
+  // through unstable_rethrow.
   if (params.peek) {
     try {
       peekEnvelope = await getTraceTimeline(params.peek);
     } catch (err) {
       unstable_rethrow(err);
+      peekUnreadable = true;
     }
   }
 
   const hasFilters = hasActiveFilters(params);
-  const peekTraceId = params.peek && peekEnvelope ? params.peek : null;
+  const peekTraceId = params.peek && (peekEnvelope || peekUnreadable) ? params.peek : null;
   const isPeeking = Boolean(peekTraceId);
 
   return (
@@ -377,8 +380,15 @@ function TracePeekSlot({
   params: Params;
   traceId: string | null;
 }) {
-  if (!(isPeeking && envelope && traceId)) {
+  if (!(isPeeking && traceId)) {
     return null;
+  }
+  if (!envelope) {
+    return (
+      <div className="hidden xl:block">
+        <TracePeekUnreadable closeHref={listHref(params, { peek: undefined })} />
+      </div>
+    );
   }
 
   return (
@@ -456,6 +466,26 @@ function TracesPeekPanel({ traceId, envelope, listParams }: PeekPanelProps) {
             Full entry →
           </Link>
         </div>
+      </SheetBody>
+    </Sheet>
+  );
+}
+
+function TracePeekUnreadable({ closeHref }: { closeHref: string }) {
+  return (
+    <Sheet>
+      <SheetHead>
+        <div className="flex items-start justify-between" style={{ gap: "var(--scale-8)" }}>
+          <div className="min-w-0">
+            <SheetTitle as="h2">Activity</SheetTitle>
+          </div>
+          <Link aria-label="Close" className={buttonClass({ tone: "outlined" })} href={closeHref} scroll={false}>
+            ✕
+          </Link>
+        </div>
+      </SheetHead>
+      <SheetBody>
+        <Body className="text-foreground">This activity couldn't be read. Try again in a moment.</Body>
       </SheetBody>
     </Sheet>
   );
