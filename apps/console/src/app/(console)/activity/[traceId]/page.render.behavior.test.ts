@@ -122,13 +122,15 @@ test("the copyable command quotes a trace id that could run other commands", asy
 
 test("a long trace whose failure is on a later page does not read as a complete trace", async () => {
   summary = { status: "failed" };
-  const events = [event("e1"), event("e2", { grant_id: "g1", run_id: "r1" })];
+  const events = [event("e1", { grant_id: "g1", run_id: "r1" }), event("e2", { grant_id: "g1", run_id: "r1" })];
   envelope = whole({ events, event_count: 40, truncated: true, next_cursor: "c2" });
   const html = unescape(await render());
   assert.match(html, /complete \(this page\)/);
   assert.doesNotMatch(html, />complete</);
   assert.match(html, /grants on this page/);
   assert.match(html, /runs on this page/);
+  assert.match(html, /App access \(this page\)/);
+  assert.match(html, /run \(this page\)/);
   // The summary read gave a whole-trace status, so it is shown as the whole trace.
   assert.match(html, /whole trace/);
   assert.match(html, /whole trace.{0,300}failed/i);

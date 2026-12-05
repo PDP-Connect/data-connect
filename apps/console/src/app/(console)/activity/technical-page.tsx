@@ -445,16 +445,7 @@ function TracesPeekPanel({ traceId, envelope, listParams }: PeekPanelProps) {
 
   return (
     <Sheet>
-      <SheetHead>
-        <div className="flex items-start justify-between" style={{ gap: "var(--scale-8)" }}>
-          <div className="min-w-0">
-            <SheetTitle as="h2">Activity</SheetTitle>
-          </div>
-          <Link className={buttonClass({ tone: "outlined" })} href={closeHref} scroll={false}>
-            ✕
-          </Link>
-        </div>
-      </SheetHead>
+      <PeekHead closeHref={closeHref} />
       <SheetBody>
         <dl className="grid gap-3 text-sm">
           {actor ? <FactRow label="Who" value={actor} /> : null}
@@ -462,7 +453,7 @@ function TracesPeekPanel({ traceId, envelope, listParams }: PeekPanelProps) {
           <FactRow label="When" value={firstEvent ? relativeTime(firstEvent.occurred_at) : "Time not available"} />
         </dl>
         {envelope.truncated ? (
-          <Caption className="mt-3 text-muted-foreground">
+          <Caption className="text-muted-foreground">
             These facts come from the first page of a longer activity ({envelope.events.length} of {envelope.event_count} events).
           </Caption>
         ) : null}
@@ -476,19 +467,25 @@ function TracesPeekPanel({ traceId, envelope, listParams }: PeekPanelProps) {
   );
 }
 
+function PeekHead({ closeHref }: { closeHref: string }) {
+  return (
+    <SheetHead>
+      <div className="flex items-start justify-between" style={{ gap: "var(--scale-8)" }}>
+        <div className="min-w-0">
+          <SheetTitle as="h2">Activity</SheetTitle>
+        </div>
+        <Link aria-label="Close" className={buttonClass({ tone: "outlined" })} href={closeHref} scroll={false}>
+          ✕
+        </Link>
+      </div>
+    </SheetHead>
+  );
+}
+
 function TracePeekUnreadable({ closeHref }: { closeHref: string }) {
   return (
     <Sheet>
-      <SheetHead>
-        <div className="flex items-start justify-between" style={{ gap: "var(--scale-8)" }}>
-          <div className="min-w-0">
-            <SheetTitle as="h2">Activity</SheetTitle>
-          </div>
-          <Link aria-label="Close" className={buttonClass({ tone: "outlined" })} href={closeHref} scroll={false}>
-            ✕
-          </Link>
-        </div>
-      </SheetHead>
+      <PeekHead closeHref={closeHref} />
       <SheetBody>
         <Body className="text-foreground">This activity couldn't be read. Try again in a moment.</Body>
       </SheetBody>

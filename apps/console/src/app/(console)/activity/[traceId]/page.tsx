@@ -363,7 +363,7 @@ export default async function TraceDetailPage({
               </KVRow>
             ) : null}
             {first?.grant_id ? (
-              <KVRow k="App access">
+              <KVRow k={`App access${pageNote}`}>
                 <a
                   className="pdpp-typed text-foreground"
                   href={`/apps/${encodeURIComponent(first.grant_id)}`}
@@ -373,7 +373,7 @@ export default async function TraceDetailPage({
               </KVRow>
             ) : null}
             {first?.run_id ? (
-              <KVRow k="run">
+              <KVRow k={`run${pageNote}`}>
                 <a
                   className="pdpp-typed text-foreground"
                   href={`/sync-history/${encodeURIComponent(first.run_id)}`}
@@ -490,7 +490,7 @@ export default async function TraceDetailPage({
                 {cliCommand}
               </pre>
             ) : (
-              <p className="pdpp-caption">This id can't be used in a command.</p>
+              <Caption>This id can't be used in a command.</Caption>
             )}
           </SheetBody>
         </Sheet>
