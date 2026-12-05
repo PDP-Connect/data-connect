@@ -98,7 +98,7 @@ import {
   acceptedRevisionEvidenceReference,
 } from "./source-declaration-trust/revision-store.ts";
 import { type PersonScope, requirePersonScope, requireStorageScope, type SystemScope, systemScope } from "./person-scope.ts";
-import { type AccessKeyQuery, lockGrantKeys, lockPackageKeys } from "./access-keys.ts";
+import { type AccessKeyQuery, lockGrantKeys, lockPackageKeys, lockPersonAccessShared } from "./access-keys.ts";
 import { getAcceptedProviderNativeDeclarationRevision } from "./source-declaration-trust/service.ts";
 import {
   createPostgresConnectorInstanceStore,
@@ -4974,6 +4974,45 @@ function parentPackageChangedError(packageId: string): AuthError {
   return err;
 }
 
+/**
+ * The person's access ended (removed or paused) before this approval wrote anything. The approval is refused
+ * (HTTP 403, `person_cannot_approve`) and creates no grant, package or token.
+ */
+function personCannotApproveError(): AuthError {
+  const err: AuthError = new Error("This person's access has ended, so this approval was not made.");
+  err.code = "person_cannot_approve";
+  return err;
+}
+
+/**
+ * Every transaction that creates a grant or package for a person (Postgres) starts here, before any other statement:
+ * it takes the person's key shared (`server/access-keys.ts`), so a person-wide ending, which takes it exclusive and
+ * then collects what to end, either waits for this transaction to commit and ends what it created, or has already
+ * committed and this check refuses. The check reads under the key (READ COMMITTED: a fresh snapshot after the lock), so
+ * it sees every ending that committed first. A person with no people row is a single-owner install and may approve, as
+ * everywhere else (`isPersonDisabled`).
+ */
+async function requirePersonMayApprovePostgres(client: PostgresTransactionClient, personKey: string): Promise<void> {
+  await lockPersonAccessShared(async (sql, params) => (await client.query(sql, params)).rows, personKey);
+  const ended = await client.query(
+    "SELECT 1 FROM people WHERE subject_id = $1 AND (removed_at IS NOT NULL OR paused_at IS NOT NULL)",
+    [personKey]
+  );
+  if (ended.rows.length > 0) {
+    throw personCannotApproveError();
+  }
+}
+
+/** SQLite: the whole transaction is one synchronous step, so only an ending that committed earlier needs checking. */
+function requirePersonMayApproveSqlite(personKey: string): void {
+  const ended = getDb()
+    .prepare("SELECT 1 FROM people WHERE subject_id = ? AND (removed_at IS NOT NULL OR paused_at IS NOT NULL)")
+    .get(personKey);
+  if (ended) {
+    throw personCannotApproveError();
+  }
+}
+
 async function persistApprovedSingleGrantAtomically({
   accessMode,
   aiTrainingConsented,
@@ -5016,6 +5055,7 @@ async function persistApprovedSingleGrantAtomically({
 
   if (isPostgresStorageBackend()) {
     return await withPostgresTransaction(async (client) => {
+      await requirePersonMayApprovePostgres(client, subjectId);
       const claim = await client.query(
         `UPDATE pending_consents
             SET status = 'approving', subject_id = $2
@@ -5079,6 +5119,7 @@ async function persistApprovedSingleGrantAtomically({
 
   return transaction(() => {
     const db = getDb();
+    requirePersonMayApproveSqlite(subjectId);
     const claim = db
       .prepare(
         `UPDATE pending_consents
@@ -8257,6 +8298,7 @@ async function persistApprovedBatchRowsAtomically(input: {
   const trustSignalJson = serializeTrustSignal(input.trustSignal);
   if (isPostgresStorageBackend()) {
     return await withPostgresTransaction(async (client) => {
+      await requirePersonMayApprovePostgres(client, input.subjectId);
       const claim = await client.query(
         `UPDATE pending_consents
             SET status = 'approving', subject_id = $2
@@ -8410,6 +8452,7 @@ async function persistApprovedBatchRowsAtomically(input: {
 
   return transaction(() => {
     const db = getDb();
+    requirePersonMayApproveSqlite(input.subjectId);
     const claim = db
       .prepare(
         `UPDATE pending_consents
@@ -9215,7 +9258,10 @@ function prepareInitialOAuthRefreshTokenForPackage({
  * The three cascades that end access (`revokeGrantStorage`, `markPackageRevokedCascade`, `endAppAccessPostgres`) take
  * both layers through `lockAccessRows`. Refresh rotation and the first code exchange take layer 1 for the one grant
  * or package of their family, then their own rows. The writers that end all of a person's access take the person's key
- * exclusive and nothing else of layer 1.
+ * exclusive and nothing else of layer 1. The writers that create a grant or package (single-grant approval, batch package
+ * approval, hosted package creation) take the person's key shared, before any other statement, then check under it that
+ * the person is not removed or paused (`requirePersonMayApprovePostgres`); a person-wide ending that took the key
+ * exclusive first has committed by then and the approval is refused, and one that waits for it ends what was created.
  * The model is `docs/formal/access-lock-order/AccessGrantKey.tla` (keys) with `AccessLockOrder.tla` (rows); the
  * two-transaction tests are `test/access-lock-order.test.ts` and `test/access-grant-key.test.ts`.
  */
@@ -10177,6 +10223,13 @@ interface PreparedHostedPackageChild {
   token: string;
 }
 
+let afterHostedPackageInsertHookForTest: (() => Promise<void>) | null = null;
+
+/** Test hook: runs inside a Postgres hosted-package creation, after every row is written and before it commits. */
+export function __setAfterHostedPackageInsertForTest(hook: (() => Promise<void>) | null): void {
+  afterHostedPackageInsertHookForTest = hook;
+}
+
 async function persistHostedPackageAtomically(input: {
   children: PreparedHostedPackageChild[];
   clientId: string;
@@ -10245,6 +10298,7 @@ async function persistHostedPackageAtomically(input: {
   };
   if (isPostgresStorageBackend()) {
     return withPostgresTransaction(async (client) => {
+      await requirePersonMayApprovePostgres(client, input.subjectId);
       await client.query(
         `INSERT INTO grant_packages(
            package_id, subject_id, client_id, status, package_json,
@@ -10281,6 +10335,7 @@ async function persistHostedPackageAtomically(input: {
       await forEachSequential(input.packageEvents(packageToken), async (event) => {
         await postgresEmitSpineEventInTransaction(client, event as SpineEventInput);
       });
+      await afterHostedPackageInsertHookForTest?.();
       crashPoint("package-create:before-commit");
       return packageToken;
     });
@@ -10288,6 +10343,7 @@ async function persistHostedPackageAtomically(input: {
   // SQLite transactions must remain synchronous, including every spine insert.
   return transaction(() => {
     const db = getDb();
+    requirePersonMayApproveSqlite(input.subjectId);
     exec(referenceQueries.authGrantPackagesInsert, packageParams);
     for (const child of input.children) {
       exec(referenceQueries.authGrantsInsert, childParams(child));

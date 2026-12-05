@@ -193,6 +193,7 @@ export const codeToStatus: Readonly<Record<string, number>> = {
   no_pending_interaction: 409,
   not_found: 404,
   owner_subject_required: 400,
+  person_cannot_approve: 403,
   // Provider-pressure cooldown is active; the run was not started. The client
   // may retry after `next_eligible_at`. 425 Too Early is the closest standard
   // status for "this request is valid but the server is not ready to act yet."
