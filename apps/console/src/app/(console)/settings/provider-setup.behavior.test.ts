@@ -124,7 +124,7 @@ for (const viaPoll of [false, true]) {
     const root = createRoot(container)
     const reservation = {
       operationId: randomUUID(),
-      providerId: randomUUID(),
+      providerId: "cloudflare-named",
       draftId: randomUUID(),
       providerLabel: "Workshop",
       actionId: "allocate",

@@ -132,7 +132,9 @@ async function withScreen<T>(
     pickRadio: (label: RegExp) => Promise<void>;
     text: () => string;
     settle: () => Promise<void>;
-  }) => Promise<T>
+  }) => Promise<T>,
+  // The page opens on the temporary address. A test about another way starts by choosing it, as a person would.
+  startOn?: RegExp
 ): Promise<T> {
   const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost" });
   Object.assign(globalThis, { React, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true, Element: dom.window.Element, HTMLElement: dom.window.HTMLElement, HTMLButtonElement: dom.window.HTMLButtonElement });
@@ -149,6 +151,12 @@ async function withScreen<T>(
   try {
     await act(async () => root.render(createElement(RemoteAccessSetting, { request, appVersion: "0.0.0-test" })));
     await settle();
+    if (startOn) {
+      const radio = [...container.querySelectorAll("label")].find((node) => startOn.test(node.textContent ?? ""))?.querySelector("input");
+      assert.ok(radio, `no radio matching ${startOn}`);
+      await act(async () => radio.click());
+      await settle();
+    }
     return await run({
       calls,
       container,
@@ -198,7 +206,7 @@ test("catalog polls do not switch the way being prepared", async (t) => {
     "/drafts": (call) => (call.body?.providerId === "tailscale-funnel" ? slow.promise : ok(draftOf(String(call.body?.providerId)))),
   });
   await withScreen(handler, async ({ calls, container, settle, text }) => {
-    assert.deepEqual(draftsFor(calls), ["tailscale-funnel"]);
+    assert.deepEqual(draftsFor(calls), ["localhost-run", "tailscale-funnel"]);
     for (const next of [tailscaleUnknown, tailscaleReady, tailscaleUnknown, tailscaleReady]) {
       catalog = next;
       await act(async () => t.mock.timers.tick(3000));
@@ -206,27 +214,27 @@ test("catalog polls do not switch the way being prepared", async (t) => {
     }
     await act(async () => slow.resolve(ok(draftOf("tailscale-funnel"))));
     await settle();
-    assert.deepEqual(draftsFor(calls), ["tailscale-funnel"], "one preparation, for one way");
+    assert.deepEqual(draftsFor(calls), ["localhost-run", "tailscale-funnel"], "one preparation for each way chosen");
     assert.deepEqual(
       calls.filter((call) => call.url.endsWith("/review")).map((call) => call.url),
-      ["/drafts/d-tailscale-funnel/review"]
+      ["/drafts/d-localhost-run/review", "/drafts/d-tailscale-funnel/review"]
     );
     assert.match(text(), /Turn on remote access/);
     assert.match(container.querySelector("[aria-label='Choose a way'] input:checked")!.closest("label")!.textContent!, /Tailscale/);
-  });
+  }, /Tailscale · public address/);
 });
 
 test("a pinned way that truly becomes unusable is replaced, and the owner is told why", async (t) => {
   t.mock.timers.enable({ apis: ["setInterval", "Date"] });
   let catalog: unknown = tailscaleReady;
   await withScreen(host(() => catalog), async ({ calls, settle, text }) => {
-    assert.deepEqual(draftsFor(calls), ["tailscale-funnel"]);
+    assert.deepEqual(draftsFor(calls), ["localhost-run", "tailscale-funnel"]);
     catalog = noTailscale;
     await act(async () => t.mock.timers.tick(3000));
     await settle();
-    assert.deepEqual(draftsFor(calls), ["tailscale-funnel", "localhost-run"]);
+    assert.deepEqual(draftsFor(calls), ["localhost-run", "tailscale-funnel", "localhost-run"]);
     assert.match(text(), /Tailscale · public address can't be used now: Needs the Tailscale app, signed in\. Using Temporary address instead\./);
-  });
+  }, /Tailscale · public address/);
 });
 
 // ---------- defect 2: switching ways stops the old preparation ----------
@@ -319,13 +327,12 @@ const funnelHost = (view: unknown) =>
     "/setup-operations/op-1": () => ok(view),
   });
 
-test("a Funnel setup blocked on the administrator step demotes Funnel and recommends the temporary address", async () => {
+test("a Funnel setup blocked on the administrator step leaves Funnel in its place, disabled with the step, and the temporary address selected", async () => {
   await withScreen(funnelHost(blockedView("tailscale-funnel-policy")), async ({ calls, container,  text }) => {
     assert.match(container.querySelector("[aria-label='Choose a way'] input:checked")!.closest("label")!.textContent!, /Temporary address/);
     assert.ok(draftsFor(calls).includes("localhost-run"), "the temporary address is prepared");
-    // RAISE rule 4: the step explains what to do without naming its protocol feature.
-    assert.match(text(), /Tailscale · public address can't be used now: An administrator needs to allow this address on the computer\. Using Temporary address instead\./);
-    assert.ok(container.querySelector("[aria-label='Choose a way']"));
+    assert.doesNotMatch(text(), /can't be used now/, "it was never the selected way, so nothing is switched away from");
+    assert.deepEqual([...container.querySelectorAll("[aria-label='Choose a way'] > label input")].map((node) => (node as HTMLInputElement).value).slice(0, 2), ["localhost-run", "tailscale-funnel"], "it keeps its place");
     const row = [...container.querySelectorAll("label")].find((node) => /Tailscale · public address/.test(node.textContent ?? ""))!;
     // RAISE rule 4: the missing step names the action in plain words.
     assert.match(row.textContent!, /An administrator needs to allow this address on the computer/);
@@ -335,11 +342,11 @@ test("a Funnel setup blocked on the administrator step demotes Funnel and recomm
   });
 });
 
-test("only the Funnel policy outcome demotes: another blocked step leaves Funnel recommended", async () => {
-  await withScreen(funnelHost(blockedView("tailscale-install")), async ({ calls, container }) => {
+test("only the Funnel policy outcome demotes: another blocked step leaves Funnel selected", async () => {
+  await withScreen(funnelHost(blockedView("tailscale-install")), async ({ container, text }) => {
     assert.match(container.querySelector("[aria-label='Choose a way'] input:checked")!.closest("label")!.textContent!, /Tailscale · public address/);
-    assert.ok(!draftsFor(calls).includes("localhost-run"));
-  });
+    assert.doesNotMatch(text(), /Using Temporary address instead/);
+  }, /Tailscale · public address/);
 });
 
 test("an administrator link that is not https falls back to the Funnel help page", async () => {
@@ -442,7 +449,7 @@ test("a final review arriving after Funnel policy demotion cannot start the old 
     assert.equal(calls.filter((call) => call.url === "/operations").length, 0);
     const other = container.querySelector<HTMLInputElement>("input[type=radio]:checked")!;
     assert.equal(other.disabled, false, "stale return clears busy");
-  });
+  }, /Tailscale · public address/);
 });
 
 test("recommendation, rows and pinned usability agree on every provider prerequisite", () => {
@@ -494,5 +501,5 @@ for (const initialFailure of [false, true]) test(`setup polling survives ${initi
     await settle();
     assert.ok(setupReads > before, "the setup tick still reads the setup");
     assert.equal(container.querySelector('[aria-label="Sign in to Tailscale"]'), null);
-  });
+  }, /Tailscale · public address/);
 });

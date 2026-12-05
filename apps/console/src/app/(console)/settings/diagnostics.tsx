@@ -4,8 +4,7 @@
 // Plain-words errors with the raw code one click away, and the collapsed
 // Details block that holds host internals. Everything inside `Diagnostics`
 // may show codes and flags; nothing outside it may.
-import { TechnicalDetailsLink } from "../components/technical-details-link.tsx";
-import { createContext, isValidElement, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, isValidElement, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { type CopyOutcome, copyFailureLine, copyText } from "./copy-text.ts";
 import { formatLocalTime } from "./plain-text.ts";
 import { type ButtonKind, recoveryFor } from "./failure-recovery.ts";
@@ -103,74 +102,79 @@ function CopyButton({ label, text }: { label: string; text: string }) {
   );
 }
 
-type PathReport = { paths: { path: string; fixable: boolean }[]; command: string | null };
+type PathReport = { paths: { path: string; fixable: boolean }[]; command?: string | null };
 
-// A folder the service refuses because others can write to it. The host repairs
-// the ones inside DataConnect's own directory; for any other it shows the command.
+/**
+ * A folder the service refuses because others can write to it. The host repairs the ones inside
+ * DataConnect's own directory, and this repairs them as soon as it sees them: the person is never
+ * asked to run a command for a folder the app made. A folder the app cannot change is named here, in plain view.
+ */
 function StatePathsFix({ recover }: { recover: Recover }) {
-  const { technical } = useContext(DiagnosticsContext);
   const [report, setReport] = useState<PathReport | "unavailable" | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
   const { request } = recover;
-  useEffect(() => {
-    let active = true;
-    void request("/state-paths").then((result) => {
-      if (active) setReport(result.ok ? result.data as PathReport : "unavailable");
-    });
-    return () => {
-      active = false;
-    };
+  // The card builds `recover` afresh on every render; only the request decides when to look again.
+  const latest = useRef(recover);
+  latest.current = recover;
+  const onRefresh = () => latest.current.onRefresh();
+  const live = useRef(true);
+  const repair = useCallback(async () => {
+    setFailed(false);
+    const result = await request("/state-paths/fix", {});
+    if (!live.current) return;
+    if (!result.ok) {
+      setFailed(true);
+      return;
+    }
+    const after = result.data as PathReport;
+    if (after.paths.length === 0) latest.current.onRefresh();
+    else setReport(after);
   }, [request]);
-  const paths = report && report !== "unavailable" ? report.paths : [];
-  const command = report && report !== "unavailable" ? report.command : null;
-  const fixable = paths.some((item) => item.fixable);
-  const hasUnfixable = paths.some((item) => !item.fixable);
-  async function fix() {
-    setBusy(true);
-    setFailed(null);
-    try {
-      const result = await request("/state-paths/fix", {});
+  useEffect(() => {
+    live.current = true;
+    void request("/state-paths").then((result) => {
+      if (!live.current) return;
       if (!result.ok) {
-        setFailed("Couldn't change the permissions. Try again, or copy the details for support.");
+        setReport("unavailable");
         return;
       }
-      const after = result.data as PathReport;
-      if (after.paths.length === 0) recover.onRefresh();
-      else setReport(after);
-    } finally {
-      setBusy(false);
-    }
-  }
+      const found = result.data as PathReport;
+      setReport(found);
+      if (found.paths.some((item) => item.fixable)) void repair();
+    });
+    return () => {
+      live.current = false;
+    };
+  }, [request, repair]);
+  const paths = report && report !== "unavailable" ? report.paths : [];
+  const unfixable = paths.filter((item) => !item.fixable);
+  const fixable = paths.some((item) => item.fixable);
   return (
     <div className="grid gap-2">
-      {fixable ? (
-        <Button tone="filled" disabled={busy} onClick={() => void fix()} type="button">
-          Fix permissions
-        </Button>
-      ) : null}
-      {report === "unavailable" || (hasUnfixable && command) ? (
-        technical && command ? <>
-          <p className="pdpp-caption">Run this command, then try again:</p>
-          <code className="rounded-lg border bg-muted/40 px-3 py-2 font-mono text-sm break-all">{command}</code>
-          <div className="flex flex-wrap gap-3">
-            <CopyButton label="Copy command" text={command} />
-            {fixable ? null : (
-              <Button tone="outlined" onClick={recover.onRefresh} type="button">
-                Try again
-              </Button>
-            )}
-          </div>
-        </> : <div className="grid gap-2">
+      {report === null || (fixable && !failed) ? <p className="rr-g-text-body text-muted-foreground" role="status">Repairing folder permissions…</p> : null}
+      {unfixable.length > 0 ? (
+        <div className="grid gap-2">
           <p className="pdpp-caption">
-            {report === "unavailable" ? "Check the DataConnect data folder and the folders above it. " : null}
-            Remove write access for other accounts from the affected folder, then try again.
+            DataConnect can't change who can write to {unfixable.length === 1 ? "this folder" : "these folders"}. Remove write access for other accounts from {unfixable.length === 1 ? "it" : "each one"}, then try again.
           </p>
-          {command ? <TechnicalDetailsLink href="/settings/technical" /> : null}
-          {!fixable ? <Button tone="outlined" onClick={recover.onRefresh} type="button">Try again</Button> : null}
+          <ul className="grid gap-1">
+            {unfixable.map((item) => (
+              <li key={item.path}>
+                <code className="font-mono text-sm break-all">{item.path}</code>
+              </li>
+            ))}
+          </ul>
         </div>
       ) : null}
-      {failed ? <p className="pdpp-caption">{failed}</p> : null}
+      {report === "unavailable" ? <p className="pdpp-caption">DataConnect couldn't tell which folder needs repair. Check the DataConnect data folder and the folders above it, then try again.</p> : null}
+      {failed ? <p className="pdpp-caption">Couldn't change the permissions.</p> : null}
+      {(unfixable.length > 0 && !fixable) || report === "unavailable" || failed ? (
+        <div>
+          <Button tone="outlined" onClick={() => void (failed && fixable ? repair() : onRefresh())} type="button">
+            Try again
+          </Button>
+        </div>
+      ) : null}
     </div>
   );
 }

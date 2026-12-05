@@ -67,7 +67,7 @@ const stateWith = (r: unknown, phase = "verified") =>
   ok({ routes: [r], reasons: {}, starting: false, services: [], lifecycle: lifecycle(phase), operations: [] });
 
 const provider = {
-  providerId: "p-tunnel",
+  providerId: "localhost-run",
   label: "Tunnel service",
   reach: "internet",
   transport: "https",

@@ -104,10 +104,10 @@ test("with a password set there is no step 1 and step 2 is open", async () => {
   }
 })
 
-test("coming back from the password restart shows the saved note once and clears the fragment", async () => {
+test("coming back from the password restart clears the fragment and says nothing about a step 2", async () => {
   const screen = await mount(true, "#remote-access-password-set")
   try {
-    assert.match(screen.container.textContent ?? "", /Password saved ✓/)
+    assert.doesNotMatch(screen.container.textContent ?? "", /Password saved|Step 2/)
     assert.equal(screen.window.location.hash, "")
     assert.equal(screen.window.location.pathname, "/settings")
   } finally {

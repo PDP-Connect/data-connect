@@ -388,7 +388,7 @@ function world(overrides: Partial<Record<string, Result>> = {}): Handler {
       observedAt: isoA,
       schemaVersion: 1,
       providers: [
-        provider("p-tunnel", "Tunnel for reachability", "internet"),
+        provider("localhost-run", "Tunnel for reachability", "internet"),
         provider("p-lan", "Local network", "lan"),
       ],
     }),
@@ -412,7 +412,7 @@ function world(overrides: Partial<Record<string, Result>> = {}): Handler {
 }
 
 const readyCandidate = {
-  providerId: "p-tunnel",
+  providerId: "localhost-run",
   display: { label: "Tunnel service", description: "", needs: "" },
   consentFactsDigest: "digest-1",
   expiresAt: "2999-01-01T00:00:00.000Z",
@@ -511,7 +511,7 @@ test("the default way opens at Turn on, in plain words, with no old setup screen
     assert.match(text, /Choose a way/);
     assert.match(text, /Tunnel service/);
     // One line per kind under the caption naming the selected way.
-    assert.match(text, /For Tunnel for remote access:/);
+    assert.match(text, /For Temporary address:/);
     assert.match(text, /People who open the address must sign in with your password\. Apps also need your permission\./);
     assert.match(text, /Tunnel service can see what passes through\./);
     assert.match(text, /Free\. The address changes each time and turns off by itself\./);
@@ -973,7 +973,7 @@ test("provider detection shows its checked time and stale state; subsequent cata
   const paths: string[] = [];
   const base = world({
     "/catalog": ok({ catalogRevision: "c1", observedAt: isoA, schemaVersion: 1, providers: [{
-      ...provider("p-tunnel", "Tunnel for reachability", "public"),
+      ...provider("localhost-run", "Tunnel for reachability", "public"),
       detection: { checkedAt: isoA, fresh: false, refreshing: false },
     }] }),
   });

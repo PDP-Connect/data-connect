@@ -50,6 +50,8 @@ import {
   runAction,
   staleReviewCodes,
 } from "./prepare-remote-access.ts";
+import { wayList } from "./choose-way.ts";
+import { OriginForm, isOriginInput } from "./origin-form.tsx";
 import { WaysList } from "./choose-way.tsx";
 import {
   type Blocks,
@@ -141,8 +143,20 @@ function OffStatusRow({ possiblyLive, framed = false, localOnly = true }: { poss
   );
 }
 
+/** Why remote access could not be checked, from the host's own reason. A reason this page has no words for is left out, not guessed. */
+function recoveryBlockedWords(reason: string | null): string {
+  const why =
+    reason === "recovery_timed_out"
+      ? "Checking addresses from before the restart took too long."
+      : reason === "routes_unsettled"
+        ? "An address from before the restart didn't finish turning on or off."
+        : null;
+  return `${why ? `${why} ` : ""}Check again before setting up an address.`;
+}
+
 export function RemoteAccessSetting({
   assistantName,
+  assistantReach,
   home = "desktop",
   request = requestReachability,
   appVersion,
@@ -154,6 +168,8 @@ export function RemoteAccessSetting({
   frame,
 }: {
   assistantName?: string;
+  /** Set when the assistant being connected runs on the internet: only ways that give an internet address are offered. */
+  assistantReach?: "internet";
   home?: DataHome;
   request?: typeof requestReachability;
   appVersion?: string;
@@ -194,7 +210,6 @@ export function RemoteAccessSetting({
   // Bumped whenever the way on screen changes. A preparation or click binds to
   // the value it started with and sends nothing positive once it has moved on.
   const selection = useRef(0);
-  const [declined, setDeclined] = useState<string | null>(null);
   const [prep, setPrep] = useState<Prep>({ status: "idle" });
   const [prepError, setPrepError] = useState<DisplayError | null>(null);
   // Bumped to run the preparation chain again.
@@ -239,6 +254,8 @@ export function RemoteAccessSetting({
   // Set by Turn on again: turn on as soon as the next review is ready, but only if it shows the
   // facts the host recorded as approved for the route being replaced (null: none recorded).
   const againPending = useRef<{ approvedDigest: string | null } | null>(null);
+  // Set by "Check and turn on": the way whose next ready review is applied at once.
+  const turnOnAfterCheck = useRef<string | null>(null);
   // One preparation at a time per selection token, never across superseded ways.
   const preparing = useRef<{ token: number; tail: Promise<unknown> } | null>(null);
   // The expired review whose refresh is under way. The expiry timer starts no
@@ -483,9 +500,8 @@ export function RemoteAccessSetting({
     return () => { active = false; };
   }, [operation, request]);
 
-  // A way the owner already set up and committed is one the host has seen working.
-  const setUp = new Set((state.services ?? []).filter((entry) => entry.committed).map((entry) => entry.providerId));
-  const recommended = inventory ? recommendedWay(inventory, capabilities, blocks, setUp) : undefined;
+  const scope = { assistantReach } as const;
+  const recommended = inventory ? recommendedWay(inventory, capabilities, blocks, scope) : undefined;
   const pinnedWay = inventory && pinned ? inventory.providers.find((item) => item.providerId === pinned) : undefined;
   // The pinned way stays until it truly cannot be used: a way whose prerequisite
   // is only unreadable for a moment is not one.
@@ -494,7 +510,7 @@ export function RemoteAccessSetting({
   const wayId = way?.providerId ?? null;
   const wayLabel = way ? plain(familyName(way.providerId, way.label)) : undefined;
   // The selected way's card title, as the Turn on card's caption reads it.
-  const wayTitle = way ? plain(wayRow(way, capabilities, blocks, home).title) : null;
+  const wayTitle = way ? plain(wayRow(way, capabilities, blocks, home, assistantName).title) : null;
   // Read by a sign-in step already under way: it must not show or open for a way the owner has left.
   const wayIdNow = useRef<string | null>(null);
   wayIdNow.current = wayId;
@@ -618,7 +634,7 @@ export function RemoteAccessSetting({
       (outcome === "done" && state.routes.length > 0 && operation.kind !== "start"));
   const recoveryPending = state.recovery?.pending === true;
   const recoveryBlocked = Boolean(state.recovery?.blockedBy);
-  const readyToPrepare = idle && !recoveryPending && !recoveryBlocked && !passwordMissing && wayId !== null && wayUsage !== null && declined !== wayId;
+  const readyToPrepare = idle && !recoveryPending && !recoveryBlocked && !passwordMissing && wayId !== null && wayUsage !== null;
 
   // Preparation for a way pins it. If that replaces a way the owner was on,
   // the old way could no longer be used: say why.
@@ -732,6 +748,13 @@ export function RemoteAccessSetting({
     }
   }, [readyReview, busy]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when a review becomes ready
+  useEffect(() => {
+    if (!readyReview || busy || turnOnAfterCheck.current !== readyReview.candidate.providerId) return;
+    turnOnAfterCheck.current = null;
+    void applyTurnOn(readyReview);
+  }, [readyReview, busy]);
+
   async function change(run: () => Promise<void>, kind: ActionKind = "turn-on") {
     if (changing.current) return;
     changing.current = true;
@@ -817,12 +840,14 @@ export function RemoteAccessSetting({
       }
     });
   }
-  async function allow(draft: Draft, action: Action, input: { value?: string; secret?: string }) {
+  async function allow(draft: Draft, action: Action, input: { value?: string; secret?: string }, thenTurnOn = false) {
     const token = selection.current;
     await change(async () => {
       requirePassword();
       if (selection.current !== token) return;
       await runAction(send, draft, action, input);
+      // "Check and turn on": the click was the person's approval, so the review that follows is applied without a second click.
+      if (thenTurnOn) turnOnAfterCheck.current = wayIdNow.current;
       setPrepRun((n) => n + 1);
     });
   }
@@ -833,14 +858,17 @@ export function RemoteAccessSetting({
     setConfirmTurnOn(null);
     setPinned(providerId);
     setSwitchNote(null);
-    setDeclined(null);
     setChanged(null);
     shownReview.current = null;
+    setPrepError(null);
     setPrepRun((n) => n + 1);
   }
+  // "Try another way" selects the next listed way this computer can run, so a way is never left selected with nothing under it.
   function chooseAnotherWay() {
-    if (wayId) setDeclined(wayId);
-    setPrep({ status: "idle" });
+    if (!inventory) return;
+    const { featured, more } = wayList(inventory, capabilities, { blocks, home, assistantReach });
+    const next = [...featured, ...more].find((row) => row.usable && row.providerId !== wayId);
+    if (next) pickWay(next.providerId);
   }
   async function stopOperation(current: Operation) {
     setCancel("stopping");
@@ -1029,7 +1057,7 @@ export function RemoteAccessSetting({
   // bring the card into view, remember it once, then clear the fragment. A plain
   // #remote-access link only scrolls here; it does not mean a password was saved.
   const sectionRef = useRef<HTMLElement>(null);
-  const { returned: returnedFromPassword, openWindow } = usePasswordWindow(openPasswordWindow, () => sectionRef.current?.scrollIntoView?.());
+  const { openWindow } = usePasswordWindow(openPasswordWindow, () => sectionRef.current?.scrollIntoView?.());
   async function setPassword() {
     // The native shell reads this address before it restarts, so the card is
     // reopened afterwards.
@@ -1101,7 +1129,6 @@ export function RemoteAccessSetting({
     ...(restart && canRestartDesktop(restart) ? { onRestart: () => restartDataConnect(restart.launchId) } : {}),
     onTryAnotherWay: () => {
       setError(null);
-      setPrepError(null);
       chooseAnotherWay();
     },
   };
@@ -1117,13 +1144,24 @@ export function RemoteAccessSetting({
     : recoveryBlocked
       ? earlierAddress
         ? "An earlier address may still work. Check remote access before starting another route."
-        : "DataConnect couldn't check remote access. Check again before setting up an address."
+        : recoveryBlockedWords(state.recovery?.blockedBy ?? null)
       : journalUnreadableWarning(state.journalUnreadable, state.journalScan);
   const cleanupUnconfirmed = state.lifecycle?.cleanup === "unconfirmed" &&
     (state.lifecycle.reason !== "unknown-possibly-live" || state.lifecycle.handle !== null);
   const possiblyLive = cleanupUnconfirmed || (earlierAddress && Boolean(addressWarning)) ||
     (state.journalUnreadable ?? 0) > 0;
   const permissionsBlocked = (error ?? prepError)?.code === "unsafe_state_path";
+  // Under the list when the list is on screen, so the selected way always has its block there; else where it always was.
+  const actionAreaShown = idle && !passwordMissing && !(operation && outcome === "did-not-turn-on");
+  const recoveryBlock = recoveryPending || recoveryBlocked;
+  const recoveryNotice = (
+    <>
+      {addressWarning && (!permissionsBlocked || possiblyLive) ? <p className="rr-g-text-body text-muted-foreground" role="status">{addressWarning}</p> : null}
+      {!permissionsBlocked && state.recovery?.actions.includes("check") ? (
+        <Button tone="filled" disabled={checkingEarlier || busy} onClick={() => void checkEarlierAddresses()}>{earlierAddress ? "Check earlier addresses" : "Check remote access"}</Button>
+      ) : null}
+    </>
+  );
   const showOffStatus = !firstAddress && (possiblyLive || !addressWarning);
   const serviceLabel = wayLabel ?? "the service";
   const done = prep.status === "done" && prep.providerId === wayId ? prep.result : null;
@@ -1210,15 +1248,12 @@ export function RemoteAccessSetting({
         <p className="rr-g-text-body">Set a password from the DataConnect app on the computer that runs it.</p>
       ) : passwordMissing ? (
         <p className="rr-g-text-body text-muted-foreground" role="status">Checking where you can set a password…</p>
-      ) : returnedFromPassword ? (
-        <p className="rr-g-text-body" role="status">Password saved ✓ Step 2: turn on.</p>
       ) : null}
       {way?.detection ? <p role="status">
         {way.detection.checkedAt ? `Checked at ${formatLocalTime(way.detection.checkedAt)}.${way.detection.fresh ? "" : " Check again."}` : "Not checked yet."}
       </p> : null}
       <RecoveryContext.Provider value={recover}>
         {error ? <ErrorNotice error={noAnswer ? { ...error, serverMessage: [error.serverMessage, diagnosticsText(noAnswer, appVersion)].filter(Boolean).join("\n") } : error} /> : null}
-        {prepError && !error ? <ErrorNotice action="prepare" error={prepError} /> : null}
       </RecoveryContext.Provider>
       {stale && !error ? (
         <div className="grid gap-1" role="status">
@@ -1245,55 +1280,66 @@ export function RemoteAccessSetting({
         <EarlierSetupCard key={provider.providerId} provider={provider} migration={provider.configuration.migration} request={request} disabled={mutationBlocked} onChange={refresh} />
       ) : null)}
       {firstAddress ? <Text as="p" role="status" size="small" weight="medium">This server has no address yet.</Text> : null}
-      {addressWarning && (!permissionsBlocked || possiblyLive) ? <p className="rr-g-text-body text-muted-foreground" role="status">{addressWarning}</p> : null}
-      {!permissionsBlocked && state.recovery?.actions.includes("check") ? (
-        <Button tone="filled" disabled={checkingEarlier || busy} onClick={() => void checkEarlierAddresses()}>{earlierAddress ? "Check earlier addresses" : "Check remote access"}</Button>
-      ) : null}
+      {!(recoveryBlock && actionAreaShown) ? recoveryNotice : null}
       {showOffStatus && idle && passwordMissing && visibleRoutes.length === 0 && !operation ? (
         <OffStatusRow localOnly={localOnly} possiblyLive={possiblyLive} />
       ) : null}
-      {idle && !passwordMissing && !(operation && outcome === "did-not-turn-on") ? (
+      {actionAreaShown ? (
         <section aria-label="Turn on remote access" className="grid gap-4">
           {showOffStatus && visibleRoutes.length === 0 && !operation && reservations.length === 0 ? <OffStatusRow localOnly={localOnly} possiblyLive={possiblyLive} /> : null}
           <div className="grid gap-4">
             <p className="rr-g-text-body text-muted-foreground">Choose whether to use DataConnect from your phone or with {assistantName ?? "an app"}.</p>
-            {inventory ? <WaysList home={home} inventory={inventory} capabilities={capabilities} blocks={blocks} disabled={mutationBlocked || recoveryPending || recoveryBlocked} pickedId={wayId} onPick={pickWay} /> : null}
+            {inventory ? <WaysList assistant={assistantName} assistantReach={assistantReach} home={home} inventory={inventory} capabilities={capabilities} blocks={blocks} disabled={mutationBlocked || recoveryPending || recoveryBlocked} pickedId={wayId} onPick={pickWay} /> : null}
             {switchNote ? <p className="rr-g-text-body text-muted-foreground" role="status">{switchNote}</p> : null}
-            {prep.status === "preparing" ? <p className="rr-g-text-body text-muted-foreground" role="status">Checking this computer…</p> : null}
-            {done?.kind === "allow" && declined !== wayId ? (
-              <AllowCard
-                action={done.action}
-                busy={mutationBlocked}
-                draft={done.draft}
-                onAllow={(action, input) => allow(done.draft, action, input)}
-                onOther={chooseAnotherWay}
-              />
-            ) : null}
-            {done?.kind === "sign-in" && !reservations.some((item) => item.providerId === wayId) ? (
-              // A step the page cannot show as a sign-in: never a blank card.
-              <section aria-label="Turn on" className="grid gap-3 border-y border-border/70 py-3">
-                <p className="rr-g-text-body" role="status">{SERVICE_DETAILS}</p>
-                <div className="flex flex-wrap gap-3">
-                  <Button tone="filled" disabled={busy} onClick={refresh} type="button">
-                    Try again
-                  </Button>
-                </div>
-              </section>
-            ) : null}
-            {done?.kind === "ready" ? (
-              <TurnOnCard
-                busy={mutationBlocked}
-                changed={changed}
-                key={done.review.id}
-                onTurnOn={(review) => turnOn(review)}
-                review={done.review}
-                steps={done.steps}
-                wayTitle={wayTitle}
-              />
-            ) : null}
-            {wayId && wayUsage === null ? (
-              <p className="rr-g-text-body text-muted-foreground" role="status">Remote access can't start with this way on this computer.</p>
-            ) : null}
+            {/* The selected way's one action, or the reason it has none. Nothing else may sit here empty. */}
+            <div className="grid gap-4" data-way-action="">
+              {recoveryBlock ? recoveryNotice : null}
+              {readyToPrepare && !done && !prepError ? <p className="rr-g-text-body text-muted-foreground" role="status">Checking this computer…</p> : null}
+              <RecoveryContext.Provider value={recover}>
+                {prepError && !error ? <ErrorNotice action="prepare" error={prepError} /> : null}
+              </RecoveryContext.Provider>
+              {done?.kind === "allow" && isOriginInput(done) ? (
+                <OriginForm
+                  action={done.action}
+                  busy={mutationBlocked}
+                  draft={done.draft}
+                  onAllow={(action, input) => allow(done.draft, action, input, true)}
+                />
+              ) : done?.kind === "allow" ? (
+                <AllowCard
+                  action={done.action}
+                  busy={mutationBlocked}
+                  draft={done.draft}
+                  onAllow={(action, input) => allow(done.draft, action, input)}
+                  onOther={chooseAnotherWay}
+                />
+              ) : null}
+              {done?.kind === "sign-in" && !reservations.some((item) => item.providerId === wayId) ? (
+                // A step the page cannot show as a sign-in: never a blank card.
+                <section aria-label="Turn on" className="grid gap-3 border-y border-border/70 py-3">
+                  <p className="rr-g-text-body" role="status">{SERVICE_DETAILS}</p>
+                  <div className="flex flex-wrap gap-3">
+                    <Button tone="filled" disabled={busy} onClick={refresh} type="button">
+                      Try again
+                    </Button>
+                  </div>
+                </section>
+              ) : null}
+              {done?.kind === "ready" ? (
+                <TurnOnCard
+                  busy={mutationBlocked}
+                  changed={changed}
+                  key={done.review.id}
+                  onTurnOn={(review) => turnOn(review)}
+                  review={done.review}
+                  steps={done.steps}
+                  wayTitle={wayTitle}
+                />
+              ) : null}
+              {wayId && wayUsage === null ? (
+                <p className="rr-g-text-body text-muted-foreground" role="status">Remote access can't start with this way on this computer.</p>
+              ) : null}
+            </div>
           </div>
         </section>
       ) : null}

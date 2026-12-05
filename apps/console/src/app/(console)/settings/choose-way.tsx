@@ -2,10 +2,11 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { DataHome } from "../sources/add/data-home.ts";
-import { type Blocks, type WayRow, otherWays } from "./choose-way.ts";
+import { useState } from "react";
+import { type Blocks, type WayRow, type WayScope, wayList } from "./choose-way.ts";
 import type { Inventory } from "./prepare-remote-access.ts";
 
-type Capabilities = Parameters<typeof otherWays>[1];
+type Capabilities = Parameters<typeof wayList>[1];
 
 function MissingStep({ row }: { row: WayRow }) {
   if (!row.missing) return null;
@@ -51,9 +52,25 @@ function WayChoice({ row, checked, onPick, disabled = false }: { row: WayRow; ch
   );
 }
 
-export function WaysList({ home, inventory, capabilities, blocks, pickedId, disabled, onPick }: {
+/** Three ways up front, in a fixed order; every other way sits under "More ways" on this page. */
+export function WaysList({ home, inventory, capabilities, blocks, pickedId, disabled, onPick, assistant, assistantReach }: {
   home: DataHome; inventory: Inventory; capabilities: Capabilities; blocks: Blocks; pickedId: string | null; disabled: boolean; onPick: (providerId: string) => void;
-}) {
-  const groups = otherWays(inventory, capabilities, null, blocks, home);
-  return <fieldset aria-label="Choose a way" className="grid gap-1" disabled={disabled}><legend className="rr-g-text-body">Choose a way</legend>{groups.flatMap(group => group.rows).map(row => <WayChoice key={row.providerId} row={row} disabled={disabled} checked={pickedId === row.providerId} onPick={onPick} />)}</fieldset>;
+  assistant?: string;
+} & WayScope) {
+  const { featured, more } = wayList(inventory, capabilities, { blocks, home, assistant, assistantReach });
+  const [expanded, setExpanded] = useState(false);
+  const pickedInMore = more.some((row) => row.providerId === pickedId);
+  const choice = (row: WayRow) => <WayChoice key={row.providerId} row={row} disabled={disabled} checked={pickedId === row.providerId} onPick={onPick} />;
+  return (
+    <fieldset aria-label="Choose a way" className="grid gap-1" disabled={disabled}>
+      <legend className="rr-g-text-body">Choose a way</legend>
+      {featured.map(choice)}
+      {more.length > 0 ? (
+        <details open={expanded || pickedInMore} onToggle={(event) => setExpanded(event.currentTarget.open)}>
+          <summary className="rr-g-text-body cursor-pointer py-3 text-muted-foreground">More ways</summary>
+          {more.map(choice)}
+        </details>
+      ) : null}
+    </fieldset>
+  );
 }

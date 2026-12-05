@@ -46,7 +46,7 @@ for (const demo of settingsPracticeNames) {
     assert.equal(container.querySelectorAll("main").length, 1);
     assert.ok(container.querySelector("#remote-access"), "keeps the #remote-access anchor");
     assert.ok(container.querySelector('a[href="/settings"]'), "links back to Settings");
-    assert.equal(container.querySelector("details"), null);
+    assert.equal(container.querySelector("details:not([aria-label='Choose a way'] details)"), null, "no disclosure other than More ways");
     if (demo === "server-address") assert.match(text, /DataConnect is reached at https:\/\/maple\.example\.test/);
     else if (demo.startsWith("server")) assert.match(text, /Server setup guide/);
     else assert.match(text, /Off|On|Turn on|Turning on|Needs your action|did not turn on|Choose your own password|Sign in|ngrok|lost track|may still|Connecting|Checked this computer/);

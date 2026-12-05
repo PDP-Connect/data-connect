@@ -15,6 +15,7 @@ import type {
 } from "pdpp-reference-implementation/reachability-projection";
 import type { requestReachability } from "./reachability-client.ts";
 import { publicError, ReachabilityFailure } from "./reachability-errors.ts";
+import { withoutVendorName } from "./plain-text.ts";
 import type { ServiceEntry } from "./setup-services.ts";
 
 type Request = typeof requestReachability;
@@ -62,7 +63,7 @@ export function effectLines(action: Action): string[] {
     if (effects.requiresPrivilege) lines.push("Needs administrator permission.");
     if (effects.restartRequired) lines.push("Needs a restart to finish.");
   }
-  if (action.disclosure.text) lines.push(action.disclosure.text);
+  if (action.disclosure.text) lines.push(withoutVendorName(action.disclosure.text));
   if (lines.length === 0) lines.push("This step can change this computer or your account.");
   return lines;
 }
