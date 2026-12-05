@@ -4187,18 +4187,22 @@ export async function getPersonalPendingConsent(
   }) ?? null;
 }
 
+/** The columns of one pending-consent row that decide whether the request names a person. */
+export type PendingConsentNaming = Pick<
+  PendingConsentRow,
+  "approval_review_digest" | "approval_review_json" | "approval_review_revision" | "params_json" | "subject_id"
+>;
+
 /**
- * A pending request names a person once it has a saved review, an approver, or
- * a stream choice on a specific connection. The request URI alone is the key to
- * a request that names nobody. For one that names a person, only that person
- * may hold it: a caller with no proven person gets no answer from it.
+ * A pending request names a person once it has a saved review, an approver, a stream choice on a specific
+ * connection, or a parent package (an add-source batch linked to an active package names that package's owner). The
+ * request URI alone is the key to a request that names nobody. For one that names a person, only that person may
+ * hold it: a caller with no proven person gets no answer from it.
+ *
+ * Decided from one row, so a caller that also needs the row's state reads it once and asks this of the same row.
  */
-export async function pendingConsentNamesPerson(deviceCode: string): Promise<boolean> {
-  const row = await getPendingConsentRow(deviceCode);
-  if (!row) {
-    return false;
-  }
-  if (row.subject_id || hasPersistedApprovalReview(row)) {
+export function pendingRowNamesPerson(row: PendingConsentNaming): boolean {
+  if (row.subject_id || hasPersistedApprovalReview(row as PendingConsentRow)) {
     return true;
   }
   let params: unknown;
@@ -4208,6 +4212,9 @@ export async function pendingConsentNamesPerson(deviceCode: string): Promise<boo
     // A damaged request has no readable choices; the person check at approval still runs.
     return false;
   }
+  if (isRecord(params) && typeof params.parent_package_id === "string" && params.parent_package_id.length > 0) {
+    return true;
+  }
   const entries = isRecord(params) && Array.isArray(params.entries) ? params.entries : [params];
   return entries.some((entry) => {
     const streams = isRecord(entry) && isRecord(entry.selection) ? entry.selection.streams : null;
@@ -4216,6 +4223,29 @@ export async function pendingConsentNamesPerson(deviceCode: string): Promise<boo
       streams.some((stream) => isRecord(stream) && Array.isArray(stream.instance_ids) && stream.instance_ids.length > 0)
     );
   });
+}
+
+export async function pendingConsentNamesPerson(deviceCode: string): Promise<boolean> {
+  const row = await getPendingConsentRow(deviceCode);
+  return row ? pendingRowNamesPerson(row) : false;
+}
+
+/**
+ * What agent-connect registration may learn about a pending request, from ONE read of its row: the request must
+ * still be pending, unexpired and name nobody. The caller then asks again, under the row lock, at the moment it
+ * stores the registration (`createAgentConnectAttemptStore`), because the owner can approve in between.
+ */
+export async function readPendingConsentForRegistration(deviceCode: string): Promise<{ clientId: string | null } | null> {
+  const row = await getPendingConsentRow(deviceCode);
+  if (!row || row.status !== "pending" || isExpired(row) || pendingRowNamesPerson(row)) {
+    return null;
+  }
+  const request = readPendingConsentRequest(row.params_json);
+  if (!request) {
+    return null; // a damaged request is answered as unknown
+  }
+  const client = isRecord(request.client) ? request.client : null;
+  return { clientId: client && typeof client.client_id === "string" ? client.client_id : null };
 }
 
 export async function canReadPendingConsent(

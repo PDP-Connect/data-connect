@@ -23,7 +23,7 @@
 
 import { createHash, timingSafeEqual } from "node:crypto";
 import { exec, getMany, getOne, referenceQueries } from "../../lib/db.ts";
-import { parsePendingConsentRequestUri } from "../auth.ts";
+import { parsePendingConsentRequestUri, pendingRowNamesPerson } from "../auth.ts";
 import { normalizeAbsentOnlyExpiry } from "../core-source-authorization.ts";
 import { applyCredentialResponseNoStoreHeaders } from "../credential-response-cache.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
@@ -723,8 +723,11 @@ export function createAgentConnectAttemptStore(): AgentConnectAttemptStore {
       }
       if (isPostgresStorageBackend()) {
         return withPostgresTransaction(async (client) => {
+          // The row lock is the registration commit: whether the request still names nobody is decided here, on
+          // the row the approval would have to change, not on the read the route made earlier.
           const pending = await client.query(
-            `SELECT 1
+            `SELECT subject_id, params_json::text AS params_json, approval_review_json::text AS approval_review_json,
+                    approval_review_digest, approval_review_revision
                FROM pending_consents
               WHERE device_code = $1
                 AND status = 'pending'
@@ -732,7 +735,7 @@ export function createAgentConnectAttemptStore(): AgentConnectAttemptStore {
               FOR UPDATE`,
             [deviceCode, new Date(opts.now).toISOString()]
           );
-          if (pending.rowCount !== 1) {
+          if (pending.rowCount !== 1 || pendingRowNamesPerson(pending.rows[0])) {
             return;
           }
           await client.query(
@@ -753,6 +756,13 @@ export function createAgentConnectAttemptStore(): AgentConnectAttemptStore {
           );
           return attempt;
         });
+      }
+      // One synchronous step: nothing can approve the request between this read and the insert below.
+      const row = getOne<Parameters<typeof pendingRowNamesPerson>[0]>(referenceQueries.authPendingConsentsGetByDeviceCode, [
+        deviceCode,
+      ]);
+      if (!row || pendingRowNamesPerson(row)) {
+        return;
       }
       const result = exec(referenceQueries.authAgentConnectAttemptsInsertIfConsentPending, [
         opts.id,

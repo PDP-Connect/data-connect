@@ -140,7 +140,7 @@ import {
   adoptLegacyCimdDocuments,
   buildPendingConsentRequestUri,
   canReadPendingConsent,
-  pendingConsentNamesPerson,
+  readPendingConsentForRegistration,
   configureNativeManifest,
   consumeConsentExchangeCode,
   countGrantPackagesForOwner,
@@ -5023,16 +5023,6 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // `split-reference-server-by-route-family`. Call sites below pass the
   // required context arguments explicitly.
 
-  // biome-ignore lint/suspicious/noShadow: The local name follows the external payload vocabulary at this boundary.
-  async function getPendingGrantFromRequestUri(requestUri: string, opts: Record<string, unknown> = {}) {
-    const deviceCode = consentStore.parseRequestUri(requestUri);
-    if (!deviceCode) {
-      return { deviceCode: null, pending: null };
-    }
-    const pending = await consentStore.getPendingConsentByDeviceCode(deviceCode, opts);
-    return { deviceCode, pending };
-  }
-
   // agent-connect attempt state — shared between the two agent-connect HTTP
   // routes and the consent approve/deny handlers. Extracted to
   // `server/routes/as-agent-connect.ts` per OpenSpec change
@@ -5064,18 +5054,13 @@ export function buildAsApp(opts: ServerOpts = {}) {
     buildTokenUrl: (baseUrl, id) => `${baseUrl}/agent-connect/${encodeURIComponent(id)}/token`,
     generateAttemptId: () => `agc_${randomBytes(16).toString("hex")}`,
     generatePollingCode: () => `agc_poll_${randomBytes(32).toString("hex")}`,
-    async getPendingGrantFromRequestUri(requestUri, opts2 = {}) {
-      const { deviceCode, pending } = await getPendingGrantFromRequestUri(requestUri, opts2);
-      // Registration has no signed-in person: the request URI is the whole key. A request that
-      // already names a person is theirs alone, so it is answered as unknown, not handed to a holder.
-      if (!(pending && deviceCode) || (await pendingConsentNamesPerson(deviceCode))) {
-        return null;
-      }
-      const pendingRec = pending as Record<string, unknown>;
-      const pendingReq = (pendingRec.request || {}) as Record<string, unknown>;
-      const pendingClient = (pendingReq.client || {}) as Record<string, unknown>;
-      const pendingClientId = (pendingClient.client_id as string | null | undefined) || null;
-      return { pendingClientId };
+    async getPendingGrantFromRequestUri(requestUri) {
+      // Registration has no signed-in person: the request URI is the whole key. A request that already names a
+      // person is theirs alone, so it is answered as unknown, not handed to a holder. The row is read once, and the
+      // attempt store asks again under the row lock when it stores the registration.
+      const deviceCode = consentStore.parseRequestUri(requestUri);
+      const pending = deviceCode ? await readPendingConsentForRegistration(deviceCode) : null;
+      return pending ? { pendingClientId: pending.clientId } : null;
     },
     handleError: (res, err) => handleError(res as ResLike, err as ApiError),
     // biome-ignore lint/suspicious/useAwait: The async signature is part of this caller-facing contract.
