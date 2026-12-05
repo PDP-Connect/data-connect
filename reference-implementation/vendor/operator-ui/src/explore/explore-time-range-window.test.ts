@@ -12,7 +12,7 @@ import { test } from "node:test";
 import type { DashboardDataSource } from "../lib/data-source.ts";
 import type { RefConnectorIdentitySummary } from "../lib/ref-client.ts";
 import type { ConnectorManifest, RecordsPage } from "../lib/rs-client.ts";
-import { assembleExplorerData } from "./explore-data-assembler.ts";
+import { assembleExplorerData, TIME_RANGE_LIMITS } from "./explore-data-assembler.ts";
 
 const FIELD = "occurred_at";
 const WINDOW = { since: "2026-12-04T08:00:00.000Z", until: "2026-12-05T08:00:00.000Z" } as const;
@@ -41,11 +41,23 @@ interface QueryCall {
   range?: { field: string; gte?: string; lt?: string };
 }
 
+interface StreamSpec {
+  /** How the source misbehaves: ignores the range it was sent, repeats a cursor, says more with no cursor, or never answers. */
+  behavior?: "hang" | "ignore-range" | "no-cursor" | "repeat-cursor";
+  declareRange?: boolean;
+  name: string;
+  records: FakeRecord[];
+}
+
 function dataSource(opts: {
   calls: QueryCall[];
-  declareRange: boolean;
-  records: FakeRecord[];
+  declareRange?: boolean;
+  records?: FakeRecord[];
+  streams?: StreamSpec[];
 }): DashboardDataSource {
+  const specs: StreamSpec[] = opts.streams ?? [
+    { declareRange: opts.declareRange ?? true, name: "messages", records: opts.records ?? [] },
+  ];
   const summary: RefConnectorIdentitySummary = {
     connection_id: "cin_mail",
     connector_display_name: "Mail",
@@ -53,17 +65,15 @@ function dataSource(opts: {
     connector_instance_id: "cin_mail",
     display_name: "Mail",
     membership_state: "complete",
-    streams: ["messages"],
+    streams: specs.map((spec) => spec.name),
   };
   const manifest = {
     connector_id: "mail",
-    streams: [
-      {
-        consent_time_field: FIELD,
-        name: "messages",
-        ...(opts.declareRange ? { query: { range_filters: { [FIELD]: ["gte", "gt", "lte", "lt"] } } } : {}),
-      },
-    ],
+    streams: specs.map((spec) => ({
+      consent_time_field: FIELD,
+      name: spec.name,
+      ...(spec.declareRange === false ? {} : { query: { range_filters: { [FIELD]: ["gte", "gt", "lte", "lt"] } } }),
+    })),
   } as unknown as ConnectorManifest;
   return {
     aggregateRecordsByTime: notStubbed,
@@ -91,32 +101,43 @@ function dataSource(opts: {
     listRuns: notStubbed,
     listStreams: notStubbed,
     listTraces: notStubbed,
-    queryRecords: (_connectorId: string, _stream: string, queryOpts?: Record<string, unknown>) => {
+    queryRecords: (_connectorId: string, stream: string, queryOpts?: Record<string, unknown>) => {
+      const spec = specs.find((one) => one.name === stream) as StreamSpec;
       const call = {
         ...(typeof queryOpts?.cursor === "string" ? { cursor: queryOpts.cursor } : {}),
         ...(queryOpts?.range ? { range: queryOpts.range as QueryCall["range"] } : {}),
       };
       opts.calls.push(call);
-      // The source honours a range filter when it is sent; otherwise it hands back the newest records.
-      const range = call.range;
-      const matching = opts.records.filter((record) => {
+      if (spec.behavior === "hang") {
+        return new Promise<RecordsPage>(() => undefined);
+      }
+      // The source honours a range filter when it is sent (unless it is the kind that ignores it).
+      const range = spec.behavior === "ignore-range" ? undefined : call.range;
+      const matching = spec.records.filter((record) => {
         const ms = Date.parse(record.at);
         return !range || ((range.gte === undefined || ms >= Date.parse(range.gte)) && (range.lt === undefined || ms < Date.parse(range.lt)));
       });
       const limit = typeof queryOpts?.limit === "number" ? queryOpts.limit : 50;
-      const start = call.cursor ? Number(call.cursor) : 0;
+      const start = call.cursor === "same" ? limit : call.cursor ? Number(call.cursor) : 0;
       const slice = matching.slice(start, start + limit);
       const more = start + limit < matching.length;
+      let nextCursor = more ? String(start + limit) : undefined;
+      if (spec.behavior === "repeat-cursor" && more) {
+        nextCursor = "same";
+      }
+      if (spec.behavior === "no-cursor") {
+        nextCursor = undefined;
+      }
       return Promise.resolve({
         data: slice.map((record) => ({
           data: { [FIELD]: record.at },
           emitted_at: record.at,
           id: record.id,
           object: "record" as const,
-          stream: "messages",
+          stream,
         })),
         has_more: more,
-        ...(more ? { next_cursor: String(start + limit) } : {}),
+        ...(nextCursor ? { next_cursor: nextCursor } : {}),
         object: "list",
       } satisfies RecordsPage);
     },
@@ -209,4 +230,142 @@ test("a date that is not on the calendar is dropped from the window, never rolle
   assert.equal(result.until, "");
   assert.equal(result.lens, "recent");
   assert.equal(calls.length, 0, "no window was sent to any source");
+});
+
+const cutWarning = (result: Awaited<ReturnType<typeof assembleExplorerData>>) =>
+  result.warnings.find((warning) => warning.code === "time_range_cut");
+
+test("a source that says it filters by date but ignores the range is a cut window, never 'no records'", async () => {
+  const calls: QueryCall[] = [];
+  // It hands back only its newest records, none in the window, and says there is no more.
+  const result = await assembleExplorerData(
+    { ...WINDOW },
+    dataSource({
+      calls,
+      streams: [{ behavior: "ignore-range", name: "messages", records: recordsAround(30, 0) }],
+    }),
+    "https://rs.test"
+  );
+  assert.equal(result.feed.length, 0);
+  assert.ok(calls[0]?.range, "the range was sent");
+  assert.match(cutWarning(result)?.message ?? "", /Mail · messages/);
+});
+
+test("a source that returns records outside the range it was sent keeps only the in-window ones and says it was cut", async () => {
+  const calls: QueryCall[] = [];
+  const result = await assembleExplorerData(
+    { ...WINDOW },
+    dataSource({
+      calls,
+      streams: [{ behavior: "ignore-range", name: "messages", records: recordsAround(5, 2) }],
+    }),
+    "https://rs.test"
+  );
+  assert.deepEqual(result.feed.map((entry) => entry.recordId).sort(), ["inside-0", "inside-1"]);
+  assert.ok(cutWarning(result));
+});
+
+test("paging that comes back to a cursor already used stops, lists each record once, and says it was cut", async () => {
+  const calls: QueryCall[] = [];
+  const result = await assembleExplorerData(
+    { ...WINDOW },
+    dataSource({
+      calls,
+      streams: [{ behavior: "repeat-cursor", name: "messages", records: recordsAround(0, 400) }],
+    }),
+    "https://rs.test"
+  );
+  assert.ok(calls.length <= 3, `paging stopped (${calls.length} reads)`);
+  const ids = result.feed.map((entry) => entry.recordId);
+  assert.equal(new Set(ids).size, ids.length, "no record is listed twice");
+  assert.ok(cutWarning(result));
+});
+
+test("a page that says there is more but gives no cursor stops and says it was cut", async () => {
+  const calls: QueryCall[] = [];
+  const result = await assembleExplorerData(
+    { ...WINDOW },
+    dataSource({ calls, streams: [{ behavior: "no-cursor", name: "messages", records: recordsAround(0, 120) }] }),
+    "https://rs.test"
+  );
+  assert.equal(calls.length, 1);
+  assert.equal(result.feed.length, 50);
+  assert.ok(cutWarning(result));
+});
+
+test("the same record from a repeated page is listed once", async () => {
+  const calls: QueryCall[] = [];
+  const records = recordsAround(0, 3);
+  const result = await assembleExplorerData(
+    { ...WINDOW },
+    dataSource({ calls, streams: [{ name: "messages", records: [...records, ...records] }] }),
+    "https://rs.test"
+  );
+  assert.equal(result.feed.length, 3);
+});
+
+test("a request that runs past its deadline keeps the sources that finished and names the ones it cut", async () => {
+  const saved = { ...TIME_RANGE_LIMITS };
+  TIME_RANGE_LIMITS.concurrency = 1;
+  TIME_RANGE_LIMITS.deadlineMs = 80;
+  try {
+    const calls: QueryCall[] = [];
+    const result = await assembleExplorerData(
+      { ...WINDOW },
+      dataSource({
+        calls,
+        streams: [
+          { name: "fast_a", records: recordsAround(0, 2) },
+          { behavior: "hang", name: "stuck_b", records: [] },
+          { behavior: "hang", name: "not_started_c", records: [] },
+          { name: "never_started_d", records: recordsAround(0, 2) },
+        ],
+      }),
+      "https://rs.test"
+    );
+    // The finished source is kept; both that hung and the one never started are named as cut.
+    assert.deepEqual(
+      result.feed.filter((entry) => entry.stream === "fast_a").map((entry) => entry.recordId).sort(),
+      ["inside-0", "inside-1"]
+    );
+    const message = cutWarning(result)?.message ?? "";
+    assert.match(message, /stuck_b/);
+    assert.match(message, /not_started_c/);
+    assert.match(message, /never_started_d/);
+    assert.doesNotMatch(message, /fast_a/);
+  } finally {
+    Object.assign(TIME_RANGE_LIMITS, saved);
+  }
+});
+
+test("no more than the allowed number of sources are read at once", async () => {
+  const saved = { ...TIME_RANGE_LIMITS };
+  TIME_RANGE_LIMITS.concurrency = 2;
+  try {
+    let live = 0;
+    let peak = 0;
+    const calls: QueryCall[] = [];
+    const base = dataSource({
+      calls,
+      streams: ["a", "b", "c", "d", "e"].map((name) => ({ name, records: recordsAround(0, 1) })),
+    });
+    const counting: DashboardDataSource = {
+      ...base,
+      queryRecords: async (...args: Parameters<DashboardDataSource["queryRecords"]>) => {
+        live += 1;
+        peak = Math.max(peak, live);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        try {
+          return await base.queryRecords(...args);
+        } finally {
+          live -= 1;
+        }
+      },
+    };
+    const result = await assembleExplorerData({ ...WINDOW }, counting, "https://rs.test");
+    assert.equal(peak, 2);
+    assert.equal(new Set(result.feed.map((entry) => entry.stream)).size, 5);
+  } finally {
+    Object.assign(TIME_RANGE_LIMITS, saved);
+  }
 });

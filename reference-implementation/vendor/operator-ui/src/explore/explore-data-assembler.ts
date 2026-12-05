@@ -80,6 +80,12 @@ const TIME_RANGE_RECORDS_PER_STREAM = 50;
 const TIME_RANGE_TOTAL_CAP = 500;
 /** Pages of a date window read from one source before the page says the window was cut short. */
 const TIME_RANGE_MAX_PAGES_PER_STREAM = 10;
+/**
+ * What one date-window request may spend across all its sources: how many sources are read at once, and one deadline
+ * for the whole request. A source not finished by then is reported as cut; the sources that finished are kept.
+ * Exported so a test can shrink them.
+ */
+export const TIME_RANGE_LIMITS = { concurrency: 4, deadlineMs: 10_000 };
 const SEARCH_PAGE_LIMIT = 25;
 /** Shared empty set: the no-op default for the optional exclusion filter. */
 const EMPTY_SET: ReadonlySet<string> = new Set<string>();
@@ -1473,18 +1479,31 @@ function collectStreamFetchResults(results: StreamFetchResult[]): CollectedStrea
 
 /**
  * Read one source's records for the window. With a range the pages are the window's own and are followed until the
- * window ends or the per-source page cap is reached; without one it is a single page of the newest records.
- * `page` is the last page read: its `has_more` says whether the source holds more than was read.
+ * window ends; without one it is a single page of the newest records. `cut` says the window was not read to its end:
+ * the source holds more than was read, or paging stopped making progress (a cursor came back that was already used, or
+ * `has_more` came without one), or the page cap or the shared deadline was reached, or the source handed back a
+ * record outside the window and so did not apply the range it was sent.
  */
 async function readTimeRangePages(
   dataSource: DashboardDataSource,
   summary: RefConnectorIdentitySummary,
   streamName: string,
-  range: { field: string; gte?: string; lt?: string } | undefined
-): Promise<{ page: RecordsPage; pages: RecordsPage[] }> {
+  read: {
+    consentTimeField: string;
+    deadlineAt: number;
+    range: { field: string; gte?: string; lt?: string } | undefined;
+    sinceMs: number | null;
+    untilMs: number | null;
+  }
+): Promise<{ cut: boolean; pages: RecordsPage[] }> {
+  const { consentTimeField, deadlineAt, range, sinceMs, untilMs } = read;
   const pages: RecordsPage[] = [];
+  const usedCursors = new Set<string>();
   let cursor: string | undefined;
   for (let index = 0; index < (range ? TIME_RANGE_MAX_PAGES_PER_STREAM : 1); index += 1) {
+    if (index > 0 && Date.now() >= deadlineAt) {
+      return { cut: true, pages };
+    }
     // biome-ignore lint/performance/noAwaitInLoops: each page's cursor comes from the page before it.
     const page: RecordsPage = await dataSource.queryRecords(summary.connector_id, streamName, {
       connectorInstanceId: summary.connector_instance_id,
@@ -1495,13 +1514,31 @@ async function readTimeRangePages(
       window: index === 0 ? "exact" : "none",
     });
     pages.push(page);
-    if (!(page.has_more && page.next_cursor)) {
-      return { page, pages };
+    if (range && page.data.some((record) => timeIsOutsideWindow(record.data, consentTimeField, sinceMs, untilMs))) {
+      // A source that was sent a range and returned records outside it did not filter by date.
+      return { cut: true, pages };
     }
+    if (!page.has_more) {
+      return { cut: false, pages };
+    }
+    if (!page.next_cursor || usedCursors.has(page.next_cursor)) {
+      return { cut: true, pages };
+    }
+    usedCursors.add(page.next_cursor);
     cursor = page.next_cursor;
   }
-  const last = pages.at(-1) as RecordsPage;
-  return { page: last, pages };
+  return { cut: true, pages };
+}
+
+/** Whether a record's own time field holds a readable time that lies outside [since, until). */
+function timeIsOutsideWindow(
+  data: unknown,
+  consentTimeField: string,
+  sinceMs: number | null,
+  untilMs: number | null
+): boolean {
+  const ms = parseRecordTimestamp(recordData(data)[consentTimeField]);
+  return ms !== null && !isWithinWindow(ms, sinceMs, untilMs);
 }
 
 async function fetchOneTimeRangeStream(
@@ -1513,7 +1550,8 @@ async function fetchOneTimeRangeStream(
   untilMs: number | null,
   declaredFieldTypes: ReadonlyMap<string, DeclaredFieldTypes>,
   manifestFieldNames: ReadonlyMap<string, readonly string[]>,
-  dataSource: DashboardDataSource
+  dataSource: DashboardDataSource,
+  deadlineAt: number
 ): Promise<StreamFetchResult> {
   try {
     const metaKey = searchTimestampMetadataKey(summary.connector_id, streamName);
@@ -1528,7 +1566,7 @@ async function fetchOneTimeRangeStream(
             ...(untilMs === null ? {} : { lt: new Date(untilMs).toISOString() }),
           }
         : undefined;
-    const [{ metadata, warning }, { page, pages }] = await Promise.all([
+    const [{ metadata, warning }, { cut, pages }] = await Promise.all([
       loadStreamUiMetadata(
         dataSource,
         summary,
@@ -1536,7 +1574,7 @@ async function fetchOneTimeRangeStream(
         declaredFieldTypes.get(metaKey),
         manifestFieldNames.get(metaKey)
       ),
-      readTimeRangePages(dataSource, summary, streamName, range),
+      readTimeRangePages(dataSource, summary, streamName, { consentTimeField, deadlineAt, range, sinceMs, untilMs }),
     ]);
     return {
       connectionId: summary.connection_id,
@@ -1559,12 +1597,12 @@ async function fetchOneTimeRangeStream(
           })
         )
         .filter((entry): entry is ExplorerFeedEntry => entry !== null),
-      exactWindow: exactWindowFromPage(pages[0] ?? page),
-      hasMore: page.has_more,
+      exactWindow: pages[0] ? exactWindowFromPage(pages[0]) : null,
+      hasMore: cut,
       ok: true,
       stream: streamName,
       warning,
-      windowCut: page.has_more,
+      windowCut: cut,
     };
   } catch (err) {
     const { expected, reason } = classifyFanInFailure(err);
@@ -1578,6 +1616,49 @@ async function fetchOneTimeRangeStream(
       ok: false,
     };
   }
+}
+
+interface TimeRangeTask {
+  /** What the source reads as when it was not read to its end (not started, or still reading at the deadline). */
+  cut: () => StreamFetchResult;
+  run: (deadlineAt: number) => Promise<StreamFetchResult>;
+}
+
+/**
+ * Read the sources a few at a time, all within one deadline. A source that has not finished by the deadline, or was
+ * never started, comes back as cut; the ones that finished are kept as they are.
+ */
+async function runTimeRangeTasks(tasks: readonly TimeRangeTask[], deadlineAt: number): Promise<StreamFetchResult[]> {
+  const results: StreamFetchResult[] = [];
+  let expired = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<"expired">((resolve) => {
+    timer = setTimeout(() => {
+      expired = true;
+      resolve("expired");
+    }, Math.max(0, deadlineAt - Date.now()));
+  });
+  let next = 0;
+  const worker = async () => {
+    while (next < tasks.length) {
+      const index = next;
+      next += 1;
+      const task = tasks[index] as TimeRangeTask;
+      if (expired) {
+        results[index] = task.cut();
+        continue;
+      }
+      // biome-ignore lint/performance/noAwaitInLoops: a worker reads one source after another.
+      const outcome = await Promise.race([task.run(deadlineAt), deadline]);
+      results[index] = outcome === "expired" ? task.cut() : outcome;
+    }
+  };
+  try {
+    await Promise.all(Array.from({ length: Math.min(TIME_RANGE_LIMITS.concurrency, tasks.length) }, worker));
+  } finally {
+    clearTimeout(timer);
+  }
+  return results;
 }
 
 async function loadTimeRangeFeed(
@@ -1596,7 +1677,7 @@ async function loadTimeRangeFeed(
   // Time-anchored cross-stream feed. Connection-first so row attribution stays exact.
   const sinceMs = since ? Date.parse(since) : null;
   const untilMs = until ? Date.parse(until) : null;
-  const fetches: Promise<StreamFetchResult>[] = [];
+  const tasks: TimeRangeTask[] = [];
 
   for (const summary of filteredSummaries) {
     // EXCLUDE: skip an excluded connection entirely (by either identity).
@@ -1611,24 +1692,48 @@ async function loadTimeRangeFeed(
       if (exclude.streams.size > 0 && exclude.streams.has(streamName)) {
         continue;
       }
-      fetches.push(
-        fetchOneTimeRangeStream(
-          summary,
-          streamName,
-          consentTimeField,
-          rangeFilterable,
-          sinceMs,
-          untilMs,
-          declaredFieldTypes,
-          manifestFieldNames,
-          dataSource
-        )
-      );
+      tasks.push({
+        cut: () => ({
+          connectionId: summary.connection_id,
+          connectorId: summary.connector_id,
+          displayName: connectorSummaryDisplayName(summary),
+          entries: [],
+          exactWindow: null,
+          hasMore: true,
+          ok: true,
+          stream: streamName,
+          warning: null,
+          windowCut: true,
+        }),
+        run: (deadlineAt) =>
+          fetchOneTimeRangeStream(
+            summary,
+            streamName,
+            consentTimeField,
+            rangeFilterable,
+            sinceMs,
+            untilMs,
+            declaredFieldTypes,
+            manifestFieldNames,
+            dataSource,
+            deadlineAt
+          ),
+      });
     }
   }
 
-  const results = await Promise.all(fetches);
-  const { entries, exactWindows, failures, okCount, streamInfos, warnings } = collectStreamFetchResults(results);
+  const results = await runTimeRangeTasks(tasks, Date.now() + TIME_RANGE_LIMITS.deadlineMs);
+  const { entries: collected, exactWindows, failures, okCount, streamInfos, warnings } = collectStreamFetchResults(results);
+  // A source that repeats a record (a page that did not advance) lists it once.
+  const seenRecords = new Set<string>();
+  const entries = collected.filter((entry) => {
+    const identity = JSON.stringify([entry.connectionId, entry.stream, entry.recordId]);
+    if (seenRecords.has(identity)) {
+      return false;
+    }
+    seenRecords.add(identity);
+    return true;
+  });
   warnings.push(...summarizeFanInFailures(failures));
   entries.sort((a, b) => (Date.parse(b.displayAt) || 0) - (Date.parse(a.displayAt) || 0));
   const truncated = entries.length > TIME_RANGE_TOTAL_CAP;
