@@ -249,7 +249,7 @@ export function AppsPending({ appsHref }: { appsHref: string }) {
   );
 }
 
-export function StandingOverview({ data, notice, records = [], recordsSlot, appsSlot, summarySlot, recordsFailed = false, hiddenTodayKinds = [], todayChoicesUnavailable = false, kindSentences, now = data.now, sources = [], timezoneOffset = null }: { data: HomeData; notice?: string; records?: ExplorerFeedEntry[]; recordsSlot?: ReactNode; appsSlot?: ReactNode; summarySlot?: ReactNode; recordsFailed?: boolean; hiddenTodayKinds?: readonly { connectionId: string; stream: string }[]; todayChoicesUnavailable?: boolean; kindSentences?: ReadonlyMap<string, string>; now?: number; sources?: HistorySource[]; timezoneOffset?: number | null }) {
+export function StandingOverview({ data, notice, records = [], recordsSlot, appsSlot, summarySlot, recordsFailed = false, hiddenTodayKinds = [], todayChoicesUnavailable = false, now = data.now, sources = [], timezoneOffset = null }: { data: HomeData; notice?: string; records?: ExplorerFeedEntry[]; recordsSlot?: ReactNode; appsSlot?: ReactNode; summarySlot?: ReactNode; recordsFailed?: boolean; hiddenTodayKinds?: readonly { connectionId: string; stream: string }[]; todayChoicesUnavailable?: boolean; now?: number; sources?: HistorySource[]; timezoneOffset?: number | null }) {
   if (data.serverUnreachable) {
     return <ListPage title="Today">
       <ReadFailure href={data.reloadHref} message="Home couldn’t load because DataConnect couldn’t reach your server." />
@@ -275,7 +275,7 @@ export function StandingOverview({ data, notice, records = [], recordsSlot, apps
         <div className="min-w-0">
           <NeedsBlock data={data} />
           {todayChoicesUnavailable ? <RowGroup><p className="rr-g-group__note">Couldn't load your Today choices.</p></RowGroup> : null}
-          {todayChoicesUnavailable || addSourceFirst ? null : recordsSlot ?? <NewRecords entries={records} failed={recordsFailed} hiddenKinds={hiddenTodayKinds} kindSentences={kindSentences} now={now} sources={sources} timezoneOffset={timezoneOffset} />}
+          {todayChoicesUnavailable || addSourceFirst ? null : recordsSlot ?? <NewRecords entries={records} failed={recordsFailed} hiddenKinds={hiddenTodayKinds} now={now} sources={sources} timezoneOffset={timezoneOffset} />}
           {data.needsVisible ? <SourcesSummary data={data} /> : <DataSourcesBlock data={data} />}
         </div>
         <div className="min-w-0">

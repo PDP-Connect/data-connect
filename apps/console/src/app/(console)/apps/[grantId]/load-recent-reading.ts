@@ -13,7 +13,7 @@ export async function loadRecentReading(app: AppAccess, demo?: string, readingHi
   if (practiceEnabled(demo)) {
     const history = readingHistory ?? appPractice(demo === "app-never-read" || app.state !== "reading" ? "unread" : "app",offset,Date.now(),app.sourceAccess);
     const rows = history.mode === "days" ? history.data.filter(row=>readingHistory ? app.clientIds.includes(row.client_id) : true).map(row=>({...row,client_id: app.clientIds[0] ?? row.client_id})) : [];
-    return { rows: groupAppHistory(rows,[app]).slice(0,5), sources: historyPracticeSources(), offset, timeZone };
+    return { rows: groupAppHistory(rows,[app]).slice(0,5), sources: historyPracticeSources(), offset, timeZone, now: Date.now() };
   }
   const [history, sources, resolved] = await Promise.all([
     readingHistory ?? listAppHistory({ ...historyRange(offset), client_ids: app.clientIds }),

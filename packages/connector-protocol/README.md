@@ -57,11 +57,11 @@ the untyped wire boundary (immediately after `JSON.parse`) to enforce the
 bounds and the sum check — the type system alone cannot, since the value
 arrives as `unknown` JSON.
 
-| Connector | Runtime | Result |
-| --- | --- | --- |
-| old connector | new runtime | compatible; no new message is emitted |
-| new connector emitting `STREAM_EVIDENCE` | old fail-closed runtime | incompatible; pre-spawn gate rejects it |
-| new connector | new runtime advertising `STREAM_EVIDENCE` | compatible |
+| Connector                                | Runtime                                   | Result                                  |
+| ---------------------------------------- | ----------------------------------------- | --------------------------------------- |
+| old connector                            | new runtime                               | compatible; no new message is emitted   |
+| new connector emitting `STREAM_EVIDENCE` | old fail-closed runtime                   | incompatible; pre-spawn gate rejects it |
+| new connector                            | new runtime advertising `STREAM_EVIDENCE` | compatible                              |
 
 Connectors declare protocol capabilities with `protocol_capabilities`. The
 runtime advertises `protocolVersion` and `protocolCapabilities`, and rejects
