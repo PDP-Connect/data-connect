@@ -3,24 +3,20 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import test from "node:test";
-import { recordFilterParams } from "../../apps/console/src/app/(console)/lib/record-filter-params.ts";
-import { compileRequestFilters, passesRequestFilters } from "../server/record-filters.ts";
-import "../vendor/operator-ui/css-stub-register.ts";
-import type { DashboardDataSource } from "../vendor/operator-ui/src/lib/data-source.ts";
-import type { RecordsPage } from "../vendor/operator-ui/src/lib/rs-client.ts";
+import { recordFilterParams } from "../../../../../apps/console/src/app/(console)/lib/record-filter-params.ts";
+import { compileRequestFilters, passesRequestFilters } from "../../../../server/record-filters.ts";
+import type { DashboardDataSource } from "../lib/data-source.ts";
+import type { RecordsPage } from "../lib/rs-client.ts";
+import { assembleExplorerData } from "./explore-data-assembler.ts";
 
 // Risk: Explore sends its date window to the source in a shape the source would not accept (a field the stream
 // does not declare, a shape the filter parser rejects), and a fake that accepts anything lets that pass.
 // Oracle: the query the console really encodes, read by the resource server's own parser and filter, on a stream
 // with a second date that must not be the one searched.
 
-// The assembler pulls in component sources that import CSS: load it once the stub is registered.
-const { assembleExplorerData } = await import("../vendor/operator-ui/src/explore/explore-data-assembler.ts");
-
 const qs = createRequire(import.meta.url)("qs") as { parse: (raw: string) => Record<string, unknown> };
 
 const WINDOW = { since: "2026-12-04T08:00:00.000Z", until: "2026-12-05T08:00:00.000Z" } as const;
-const notStubbed = () => Promise.reject(new Error("not stubbed"));
 const DATE_TIME = { format: "date-time", type: "string" };
 
 interface Row {
@@ -67,7 +63,7 @@ function serverSource(stream: ReturnType<typeof manifestStream>, rows: Row[] = R
       sent.push(decodeURIComponent(query));
       // Throws what the server answers 400 for: an unknown field, an undeclared range or operator, a bad value.
       const filters = compileRequestFilters(qs.parse(query).filter, {} as never, stream as never);
-      const matching = rows.filter((row) => passesRequestFilters(row, filters));
+      const matching = rows.filter((row) => passesRequestFilters({ ...row }, filters));
       return Promise.resolve({
         data: matching.map((row) => ({ data: { ...row }, emitted_at: row.occurred_at, id: row.id, object: "record" as const, stream: "messages" })),
         has_more: false,
@@ -82,7 +78,7 @@ const ALL_OPERATORS = ["gte", "gt", "lte", "lt"];
 test("the window the console sends is accepted by the server's parser, and lists the records dated inside it on the time field", async () => {
   const sent: string[] = [];
   const result = await assembleExplorerData({ ...WINDOW }, serverSource(manifestStream({ occurred_at: ALL_OPERATORS }), ROWS, sent), "https://rs.test");
-  assert.deepEqual(result.feed.map((entry) => entry.recordId), ["inside"], "the record whose other date is inside the window is not listed");
+  assert.deepEqual(result.feed.map((entry: { recordId: string }) => entry.recordId), ["inside"], "the record whose other date is inside the window is not listed");
   assert.deepEqual(sent, [`filter[occurred_at][gte]=${WINDOW.since}&filter[occurred_at][lt]=${WINDOW.until}`]);
 });
 

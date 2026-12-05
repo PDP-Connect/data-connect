@@ -117,7 +117,7 @@ function dataSource(opts: {
       // The window arrives as `{ [field]: { gte, lt } }`. Like the server, the fake accepts one range, on the field the
       // stream declares, with operators it declares; anything else is a 400. (The reference server's own parser reads the
       // encoded query in the reference-implementation suite: explore-time-range-window-server-parser.test.ts.)
-      const rangeEntries = Object.entries((queryOpts?.range ?? {}) as Record<string, Record<string, string>>);
+      const rangeEntries = Object.entries((queryOpts?.range ?? {}) as Record<string, { gte?: string; lt?: string }>);
       if (rangeEntries.length > 1 || rangeEntries.some(([field]) => field !== FIELD)) {
         return Promise.reject(new Error(`Range filters are not declared for '${rangeEntries.map(([field]) => field).join(", ")}'`));
       }
