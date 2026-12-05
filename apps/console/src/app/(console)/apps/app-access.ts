@@ -29,7 +29,6 @@ export interface AppAccess {
   lastRead: string | null;
   name: string;
   neverRead?: boolean;
-  packageIds: string[];
   pendingId?: string;
   place: string;
   readsAllSources?: boolean;
@@ -232,7 +231,6 @@ export function groupGrantAccessByApp(
         place: verifiedHost ?? place,
         verified: verifiedHost !== null,
         verifiedHost,
-        packageIds: [],
         sources: [],
         sourceAccess: [],
         since: null,
@@ -268,6 +266,18 @@ export function groupGrantAccessByApp(
         previous.kinds = wasInForce && !inForce ? previous.kinds
           : !wasInForce && inForce ? [...row.kinds]
           : [...new Set([...previous.kinds, ...row.kinds])];
+        // The same rule decides the accounts: a record in force widens or narrows what the app can read now,
+        // a stopped one adds nothing to an active one, and two of the same kind combine.
+        if (!wasInForce && inForce) {
+          previous.all_accounts = row.all_accounts;
+          previous.connection_ids = row.connection_ids ? [...row.connection_ids] : undefined;
+        } else if (!(wasInForce && !inForce)) {
+          if (previous.all_accounts || row.all_accounts) previous.all_accounts = true;
+          else previous.all_accounts ??= row.all_accounts;
+          if (previous.connection_ids || row.connection_ids) {
+            previous.connection_ids = [...new Set([...(previous.connection_ids ?? []), ...(row.connection_ids ?? [])])];
+          }
+        }
         previous.grant_ids = [...new Set([...previous.grant_ids, ...row.grant_ids])];
         previous.active_grant_ids = [
           ...new Set([...previous.active_grant_ids, ...(inForce ? row.active_grant_ids : [])]),
@@ -386,7 +396,6 @@ export function groupGrantAccessByApp(
       place: (request.client ? request.client.return_host : known?.place) || "no address given",
       verified: request.client ? Boolean(request.client.verified_domain) : known?.verified || false,
       verifiedHost: (request.client ? request.client.verified_domain : known?.verifiedHost) || null,
-      packageIds: [],
       sources: request.grant_preview?.source ? [namePendingSource(request.grant_preview.source) || "your data"] : [],
       sourceAccess: [],
       since: request.created_at,
