@@ -105,7 +105,7 @@ export function mountRefAppAccess(app: App, ctx: AppAccessRouteContext): void {
       return res.json(
         await removeAppAccess(input, {
           list: async () => ctx.list(subjectId),
-          revokePackage: async (id) => {
+          authorizePackage: async (id) => {
             const pkg = await ctx.getPackage(id, personScope);
             const ownedGrants = new Set(
               (await ctx.list(subjectId)).flatMap((entry) =>
@@ -121,8 +121,8 @@ export function mountRefAppAccess(app: App, ctx: AppAccessRouteContext): void {
             ) {
               throw new AppAccessRemovalError("Package contains permissions outside this owner", 403);
             }
-            return ctx.revokePackage(id, context);
           },
+          revokePackage: (id) => ctx.revokePackage(id, context),
           revokeGrant: async (id) => {
             await ctx.revokeGrant(id, context);
             try {

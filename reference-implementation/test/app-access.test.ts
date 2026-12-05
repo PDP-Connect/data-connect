@@ -410,6 +410,7 @@ async function checkRemoval(
     );
   }
   const deps = {
+    authorizePackage: async () => undefined,
     list: async () => spine.listAppAccess("owner_apps", NOW),
     revokeGrant: (id: string) => revokeGrant(id, { request_id: "remove-request" }),
     revokePackage: (id: string) => revokeGrantPackage(id, { request_id: "remove-request" }),
@@ -573,6 +574,7 @@ test("a multi-connection permission attributes reads to the right connection and
       removeAppAccess(
         { client_ids: ["app"], source: mail.source },
         {
+          authorizePackage: async () => undefined,
           list: async () => apps,
           revokeGrant: async () => {
             writes += 1;
@@ -640,7 +642,7 @@ async function checkMergedSources(write: Write, list: () => Promise<AppAccess[]>
   assert.equal(all.all_accounts,true);
   assert.equal(all.connection_ids?.length,3);
   const revoked:string[]=[];
-  const deps={list:async()=>{const apps=await list(); for(const a of apps)for(const s of a.sources)s.active_grant_ids=s.active_grant_ids.filter(id=>!revoked.includes(id));return apps;},revokeGrant:async(id:string)=>{revoked.push(id);},revokePackage:async()=>assert.fail('scoped removal must not cascade')};
+  const deps={authorizePackage:async()=>undefined,list:async()=>{const apps=await list(); for(const a of apps)for(const s of a.sources)s.active_grant_ids=s.active_grant_ids.filter(id=>!revoked.includes(id));return apps;},revokeGrant:async(id:string)=>{revoked.push(id);},revokePackage:async()=>assert.fail('scoped removal must not cascade')};
   assert.equal((await removeAppAccess({client_ids:['merge_app'],source:solo.source},deps)).ended_count,2);
   assert.deepEqual(revoked.sort(),['solo_service','solo_specific']);
   revoked.length=0;
@@ -718,4 +720,36 @@ test("a source is marked only when all its active access is single use", () => {
   assert.equal(project([shortLived, ongoing])?.short_lived, undefined);
   assert.equal(project([ongoing, shortLived])?.short_lived, undefined);
   assert.equal(project([grant("old", "continuous", "revoked"), shortLived])?.short_lived, true);
+});
+
+test("app removal stops before any write when a package cannot be looked up or is not the owner's", async () => {
+  const app = {
+    client_id: "app",
+    sources: [{ active_grant_ids: ["g1"], package_ids: ["gpkg_1"], source: { connector_id: "mail" } }],
+  } as unknown as AppAccess;
+  for (const failure of [
+    new Error("package lookup failed"),
+    Object.assign(new Error("Package contains permissions outside this owner"), { status: 403 }),
+  ]) {
+    const writes: string[] = [];
+    await assert.rejects(
+      removeAppAccess(
+        { client_ids: ["app"] },
+        {
+          authorizePackage: async () => {
+            throw failure;
+          },
+          list: async () => [app],
+          revokeGrant: async (id) => {
+            writes.push(id);
+          },
+          revokePackage: async (id) => {
+            writes.push(id);
+          },
+        },
+      ),
+      failure,
+    );
+    assert.deepEqual(writes, [], "no grant or package was touched");
+  }
 });
