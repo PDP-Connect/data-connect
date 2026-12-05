@@ -5,10 +5,10 @@ import { before, mock, test } from "node:test";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-// Risk: the staged request's authorization address came back from the server and was validated, then rendered
-// as it was sent, so a second `request_uri`, an extra query field or a fragment on it reached the owner's click.
-// Oracle: the anchors in the rendered page. The link is built from the server's own origin and the staged
-// request, and the address that was sent is never shown.
+// Risk: the staged request's authorization address was rendered as a link whatever it was. A `javascript:` address
+// ran on click; a well-formed https address with a second `request_uri`, an extra query field, a fragment, sign-in
+// details or another host sent the owner somewhere else. Oracle: the anchors in the rendered page. Only this
+// server's own consent page for the staged request is a link; any other address is shown as text, never linked.
 
 Object.assign(globalThis, { React });
 mock.module("server-only", { namedExports: {} });
@@ -42,7 +42,8 @@ mock.module(new URL("./actions.ts", import.meta.url).href, {
 });
 
 const REQUEST = "urn:pdpp:pending-consent:abc";
-const CANONICAL = `https://as.example.test/consent?request_uri=${encodeURIComponent(REQUEST)}`;
+const consentUrl = (origin: string) => `${origin}/consent?request_uri=${encodeURIComponent(REQUEST)}`;
+const CANONICAL = consentUrl("https://as.example.test");
 let authorizationUrl: unknown = null;
 before(async () => {
   // Loaded before it is mocked, so the page gets the real default draft.
@@ -73,37 +74,53 @@ async function render(url: unknown, origin: string | null = "https://as.example.
 }
 
 const anchors = (html: string) => [...html.matchAll(/<a\b[^>]*>[\s\S]*?<\/a>/g)].map((match) => match[0]);
-const consentAnchors = (html: string) => anchors(html).filter((anchor) => anchor.includes("/consent"));
+const outsideAnchors = (html: string) => html.replace(/<a\b[^>]*>[\s\S]*?<\/a>/g, "");
 
-test("whatever address was offered, the page links only the one built from its own server and the staged request", async () => {
-  const offered = [
-    CANONICAL,
-    `${CANONICAL}&request_uri=urn%3Apdpp%3Apending-consent%3Aevil`,
-    `${CANONICAL}&next=https%3A%2F%2Fevil.example.test`,
-    `${CANONICAL}#fragment`,
-    `https://user:pw@as.example.test/consent?request_uri=${encodeURIComponent(REQUEST)}`,
-    `https://evil.example.test/consent?request_uri=${encodeURIComponent(REQUEST)}`,
-    "javascript:alert(1)",
-    "/relative/path",
+test("an authorization address that is not http or https is shown as text, never as a link", async () => {
+  const bad: [string, string][] = [
+    ["javascript:alert(1)", "alert(1)"],
+    ["JaVaScRiPt:alert(2)", "alert(2)"],
+    ["data:text/html,<b>x</b>", "data:text/html"],
+    ["/relative/path", "/relative/path"],
   ];
-  for (const url of offered) {
+  for (const [url, marker] of bad) {
     const html = await render(url);
-    const found = consentAnchors(html);
-    assert.equal(found.length, 1, `${url}: one consent link`);
-    assert.ok(found[0]?.includes(`href="${CANONICAL.replaceAll("&", "&amp;")}"`), `${url}: the link is the built one: ${found[0]}`);
-    // Nothing the server sent is shown, in a link or as text.
-    for (const marker of ["evil", "fragment", "user:pw", "alert(1)", "/relative/path", "next="]) {
-      assert.ok(!html.includes(marker), `${url}: "${marker}" appears on the page`);
-    }
+    // No anchor holds the value anywhere (its address or its text), whatever it was rewritten to.
+    assert.ok(anchors(html).every((anchor) => !anchor.includes(marker)), `${url} is in an anchor`);
+    // It is still shown to the owner, as plain text outside any anchor.
+    assert.ok(outsideAnchors(html).includes(marker.replace("<b>x</b>", "")), `${url} is not shown`);
   }
 });
 
-test("with no origin to build on, or no offered address, there is no link and nothing offered is shown", async () => {
-  const noOrigin = await render(CANONICAL, null);
-  assert.deepEqual(consentAnchors(noOrigin), []);
-  assert.ok(!noOrigin.includes("/consent?request_uri"));
-  const plainHttp = await render(CANONICAL, "http://as.example.test");
-  assert.deepEqual(consentAnchors(plainHttp), []);
+test("this server's own consent page for the staged request is a link, on https and on this computer's http", async () => {
+  assert.match(await render(CANONICAL), /<a [^>]*href="https:\/\/as\.example\.test\/consent\?request_uri=urn%3Apdpp%3Apending-consent%3Aabc"/);
+  const local = consentUrl("http://localhost:7662");
+  assert.match(await render(local, "http://localhost:7662"), /<a [^>]*href="http:\/\/localhost:7662\/consent\?request_uri=/);
+});
+
+test("an http or https address that is not exactly that consent page is shown as text, never as a link", async () => {
+  const offered: [string, string][] = [
+    [`${CANONICAL}&request_uri=urn%3Apdpp%3Apending-consent%3Aevil`, "pending-consent%3Aevil"],
+    [`${CANONICAL}&next=https%3A%2F%2Fevil.example.test`, "evil.example.test"],
+    [`${CANONICAL}#fragment`, "#fragment"],
+    [`https://user:pw@as.example.test/consent?request_uri=${encodeURIComponent(REQUEST)}`, "user:pw"],
+    [`https://evil.example.test/consent?request_uri=${encodeURIComponent(REQUEST)}`, "evil.example.test"],
+    [`https://as.example.test/authorize?request_uri=${encodeURIComponent(REQUEST)}`, "/authorize"],
+    ["https://as.example/authorize?x=1", "/authorize?x=1"],
+  ];
+  for (const [url, marker] of offered) {
+    const html = await render(url);
+    assert.ok(anchors(html).every((anchor) => !anchor.includes(marker) && !anchor.includes("/consent")), `${url} is linked`);
+    // The owner still sees what was offered, as text.
+    assert.ok(outsideAnchors(html).includes(marker), `${url} is not shown`);
+  }
+});
+
+test("with no usable origin to compare with, or no address offered, there is no link", async () => {
+  for (const origin of [null, "http://as.example.test", "not a url"]) {
+    const html = await render(CANONICAL, origin);
+    assert.deepEqual(anchors(html).filter((anchor) => anchor.includes("/consent")), [], `origin ${origin}`);
+  }
   const none = await render(null);
-  assert.deepEqual(consentAnchors(none), []);
+  assert.deepEqual(anchors(none).filter((anchor) => anchor.includes("/consent")), []);
 });

@@ -34,3 +34,36 @@ export function stagedConsentHref(authorizationServerOrigin: string | null, requ
   link.searchParams.set("request_uri", requestUri);
   return link.href;
 }
+
+/**
+ * True when the address the server offered is exactly the link `stagedConsentHref` builds: this server's `/consent`
+ * page with the staged request as its one `request_uri`, and no sign-in details, extra field or fragment. Any other
+ * address the server offered, even a well-formed https one, is not that link.
+ */
+export function isStagedConsentHref(
+  offered: string,
+  authorizationServerOrigin: string | null,
+  requestUri: string | null
+): boolean {
+  const built = stagedConsentHref(authorizationServerOrigin, requestUri);
+  if (!built) {
+    return false;
+  }
+  let offeredUrl: URL;
+  try {
+    offeredUrl = new URL(offered);
+  } catch {
+    return false;
+  }
+  const own = new URL(built);
+  return (
+    offeredUrl.origin === own.origin &&
+    offeredUrl.pathname === own.pathname &&
+    offeredUrl.username === "" &&
+    offeredUrl.password === "" &&
+    offeredUrl.hash === "" &&
+    [...offeredUrl.searchParams.entries()].length === 1 &&
+    offeredUrl.searchParams.getAll("request_uri").length === 1 &&
+    offeredUrl.searchParams.get("request_uri") === requestUri
+  );
+}

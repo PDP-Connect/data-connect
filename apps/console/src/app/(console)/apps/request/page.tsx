@@ -16,7 +16,7 @@ import {
   loadConnectionPinOptions,
 } from "../../lib/operator-grant-request.ts";
 import { getOwnerLoginPath, getReferencePublicOrigin } from "../../lib/owner-token.ts";
-import { stagedConsentHref } from "./authorization-link.ts";
+import { isStagedConsentHref } from "./authorization-link.ts";
 import {
   approveGrantRequestAction,
   denyGrantRequestAction,
@@ -25,6 +25,7 @@ import {
   stageGrantRequestAction,
 } from "./actions.ts";
 import { buttonClass } from "../../components/button.tsx";
+import { safeHref } from "../safe-href.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -251,40 +252,37 @@ function StagedRequestAuthorizationLink({
   requestUri: unknown;
   url: unknown;
 }) {
-  // The authorization server offers an address for the request an app made; that only tells us a link exists.
-  // The link shown is built here from the server's own origin and the staged request, never copied from it.
   if (typeof url !== "string") {
     return <>—</>;
   }
-  const href = stagedConsentHref(asOrigin, typeof requestUri === "string" ? requestUri : null);
-  if (!href) {
-    return <>not available</>;
+  // The address comes from the request. Only this server's own consent page for the staged request becomes a link;
+  // any other address, a non-http one or an http one to somewhere else, is shown as text.
+  const href = safeHref(url);
+  if (!(href && isStagedConsentHref(url, asOrigin, typeof requestUri === "string" ? requestUri : null))) {
+    return <span className="break-all">{url}</span>;
   }
   return (
     <a className="break-all underline-offset-2 hover:underline" href={href}>
-      {href}
+      {url}
     </a>
   );
 }
 
-function StagedRequestCard({
-  asOrigin,
-  staged,
-}: {
-  asOrigin: string | null;
-  staged: NonNullable<Workspace["stagedRequest"]>;
-}) {
+function StagedRequestCard({ asOrigin, staged }: { asOrigin: string | null; staged: NonNullable<Workspace["stagedRequest"]> }) {
   return (
     <DetailCard title="Staged request">
       <div className="space-y-1.5">
         <DetailRow label="request uri" value={<code className="break-all">{String(staged.request_uri ?? "—")}</code>} />
-        <DetailRow label="authorization" value={
+        <DetailRow
+          label="authorization"
+          value={
             <StagedRequestAuthorizationLink
               asOrigin={asOrigin}
               requestUri={staged.request_uri}
               url={staged.authorization_url}
             />
-          } />
+          }
+        />
         <DetailRow label="request id" value={String(staged.request_id ?? "—")} />
         <DetailRow label="trace" value={String(staged.reference_trace_id ?? "—")} />
       </div>
