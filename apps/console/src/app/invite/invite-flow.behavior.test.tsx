@@ -504,8 +504,8 @@ test("the unavailable page leads with who to ask", async () => {
 });
 
 /** A refresh: a new page load in the same tab, which has lost the address fragment but keeps the tab's storage. */
-async function refresh(dom: JSDOM, check: (container: HTMLElement) => Promise<void> | void) {
-  dom.window.history.replaceState(null, "", "/invite");
+async function refresh(dom: JSDOM, check: (container: HTMLElement) => Promise<void> | void, hash = "") {
+  dom.window.history.replaceState(null, "", `/invite${hash}`);
   const again = dom.window.document.createElement("div");
   dom.window.document.body.append(again);
   const second = createRoot(again);
@@ -533,6 +533,51 @@ test("a refresh before the password step succeeds shows the invite again", async
       });
       assert.deepEqual(previews, [{ token }, { token }]);
     }
+  );
+});
+
+/** The server knows one invite; any other token is unavailable. */
+function onlyValidTokenIsKnown(path: string, body: unknown) {
+  assert.equal(path, previewPath);
+  return (body as { token: string }).token === token
+    ? Response.json(preview)
+    : Response.json({ error: { code: "invite_unavailable", message: "This invite can't be used any more." } }, { status: 404 });
+}
+
+test("opening a made-up link does not replace the saved invite", async () => {
+  await withInvite(onlyValidTokenIsKnown, async (container, dom) => {
+    assert.match(container.textContent ?? "", expectedCopy1);
+    await refresh(dom, (again) => assert.match(again.textContent ?? "", expectedCopy4), "#token=made-up-token");
+    // The made-up link was refused; the saved invite is still the real one.
+    await refresh(dom, (again) => assert.match(again.textContent ?? "", expectedCopy1));
+  });
+});
+
+test("a link that names a token but has none ends the saved invite", async () => {
+  const asked: unknown[] = [];
+  await withInvite(
+    (path, body) => {
+      asked.push(body);
+      return onlyValidTokenIsKnown(path, body);
+    },
+    async (container, dom) => {
+      assert.match(container.textContent ?? "", expectedCopy1);
+      await refresh(dom, (again) => assert.match(again.textContent ?? "", expectedCopy4), "#token=");
+      const before = asked.length;
+      await refresh(dom, (again) => assert.match(again.textContent ?? "", expectedCopy4));
+      assert.equal(asked.length, before, "nothing is saved, so nothing is asked");
+    }
+  );
+});
+
+test("a token is saved only after the server has not called it unavailable", async () => {
+  await withInvite(
+    onlyValidTokenIsKnown,
+    async (container, dom) => {
+      assert.match(container.textContent ?? "", expectedCopy4);
+      assert.equal(dom.window.sessionStorage.getItem("dataconnect-invite-token"), null, "a made-up link is never saved");
+    },
+    "#token=made-up-token"
   );
 });
 
