@@ -1996,13 +1996,24 @@ test("a start whose answer comes back after its run lost the surface is a typed 
 	assert.equal(host.live.size, 0, "the stale start's browser is released");
 });
 
-function retryingAllocator(fetchImpl: typeof fetch) {
+/** Random 0.5 is no jitter, and a cap equal to the interval keeps the reconcile interval fixed. */
+function retryingAllocator(
+	fetchImpl: typeof fetch,
+	releaseRetry: NonNullable<Parameters<typeof createHostBrowserSurfaceAllocator>[0]["releaseRetry"]> = {},
+) {
 	return createHostBrowserSurfaceAllocator({
 		endpoint: "http://127.0.0.1:9916/agent",
 		fetchImpl,
 		headless: false,
 		now: () => new Date("2026-09-16T16:00:00.000Z"),
-		releaseRetry: { baseDelayMs: 100, maxAttempts: 3, reconcileIntervalMs: 1_000 },
+		releaseRetry: {
+			baseDelayMs: 100,
+			maxAttempts: 3,
+			random: () => 0.5,
+			reconcileIntervalMs: 1_000,
+			reconcileMaxIntervalMs: 1_000,
+			...releaseRetry,
+		},
 		token: "shared-secret",
 	});
 }
@@ -2192,4 +2203,101 @@ test("the lease manager's failed start carries the plain-words reason for a quar
 
 	assert.equal(ready.lease.status, "surface_failed");
 	assert.match(allocator.lastStartFailure("run-b")?.message ?? "", /sign-in browser is unavailable for now/);
+});
+
+const releasesOfRunA = (host: ReturnType<typeof createRunTrackingHost>) =>
+	host.calls.filter((call) => call === "DELETE run run-a").length;
+
+test("an explicit release or stop joins the reconcile attempt already in flight instead of sending a second release", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const host = createRunTrackingHost();
+	const allocator = await quarantinedAllocator(t, host);
+	assert.equal(releasesOfRunA(host), 3);
+	host.heldDeletes.add("run-a");
+
+	t.mock.timers.tick(1_000);
+	await settle();
+	assert.equal(releasesOfRunA(host), 4, "the timer's release is in flight");
+	const explicit = allocator.releaseRun("run-a");
+	const stopping = allocator.stopSurface({ reason: "surface_failed", runId: "run-a", surfaceId: "surface_1" });
+	await settle();
+	assert.equal(releasesOfRunA(host), 4, "the explicit release and the stop join it");
+
+	host.state.terminationFails = false;
+	host.finishDelete("run-a");
+	await explicit;
+	await stopping;
+
+	assert.equal(releasesOfRunA(host), 4, "one request answered every caller");
+	assert.deepEqual(allocator.unreconciledStarts(), []);
+	assert.equal(host.live.size, 0);
+});
+
+test("a reconcile attempt joins an explicit release already in flight, and its one failure counts once", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const host = createRunTrackingHost();
+	const allocator = await quarantinedAllocator(t, host);
+	assert.equal(allocator.unreconciledStarts()[0]?.failedReleases, 3);
+	host.heldDeletes.add("run-a");
+
+	const explicit = outcomeOf(allocator.releaseRun("run-a"));
+	await settle();
+	assert.equal(releasesOfRunA(host), 4);
+	t.mock.timers.tick(1_000);
+	await settle();
+	assert.equal(releasesOfRunA(host), 4, "the timer joined the explicit release");
+
+	// The host answers 409 to that one request.
+	host.finishDelete("run-a");
+	assert.ok((await explicit).error);
+	await settle();
+
+	assert.equal(allocator.unreconciledStarts()[0]?.failedReleases, 4, "one failed request, one failure");
+	assert.equal(allocator.unreconciledStarts()[0]?.quarantined, true);
+	// One timer is scheduled from that failure: a single attempt an interval later.
+	host.heldDeletes.clear();
+	t.mock.timers.tick(1_000);
+	await settle();
+	assert.equal(releasesOfRunA(host), 5);
+	host.state.terminationFails = false;
+	t.mock.timers.tick(1_000);
+	await settle();
+	assert.equal(releasesOfRunA(host), 6);
+	assert.deepEqual(allocator.unreconciledStarts(), []);
+});
+
+test("the reconcile interval backs off to a cap, with jitter so quarantined runs do not retry in lockstep", async (t) => {
+	for (const [random, factor] of [[0, 0.8], [1, 1.2]] as const) {
+		t.mock.timers.enable({ apis: ["setTimeout"] });
+		const host = createRunTrackingHost();
+		host.unknownRuns.add("run-a");
+		host.state.terminationFails = true;
+		const allocator = retryingAllocator(host.fetchImpl, {
+			maxAttempts: 1,
+			random: () => random,
+			reconcileIntervalMs: 1_000,
+			reconcileMaxIntervalMs: 4_000,
+		});
+		allocator.bindRunToSurface({ runId: "run-a", surfaceId: "surface_1" });
+		await allocator.ensureSurface(CHASE_SURFACE_REQUEST);
+		allocator.bindRunToSurface({ runId: "run-b", surfaceId: "surface_1" });
+		// biome-ignore lint/performance/noAwaitInLoops: each variant uses its own host, allocator and clock.
+		await outcomeOf(allocator.ensureSurface(CHASE_SURFACE_REQUEST));
+		assert.equal(allocator.unreconciledStarts()[0]?.quarantined, true, "one failed release is the limit here");
+
+		// Intervals of 1, 2, then 4 s (the cap), each scaled by the jitter factor.
+		let attempts = releasesOfRunA(host);
+		for (const interval of [1_000, 2_000, 4_000, 4_000]) {
+			const delay = Math.round(interval * factor);
+			t.mock.timers.tick(delay - 1);
+			// biome-ignore lint/performance/noAwaitInLoops: the attempts are sequential by construction.
+			await settle();
+			assert.equal(releasesOfRunA(host), attempts, `no attempt before ${delay} ms (random ${random})`);
+			t.mock.timers.tick(1);
+			await settle();
+			attempts += 1;
+			assert.equal(releasesOfRunA(host), attempts, `one attempt at ${delay} ms (random ${random})`);
+		}
+		t.mock.timers.reset();
+	}
 });

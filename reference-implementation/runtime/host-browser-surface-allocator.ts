@@ -13,8 +13,12 @@ const DEFAULT_HOST_REQUEST_TIMEOUT_MS = 5_000;
 const DEFAULT_RELEASE_RETRY_BASE_DELAY_MS = 1_000;
 // Delays of 1, 2, 4, 8 and 16 s, then quarantine: about half a minute of retries.
 const DEFAULT_RELEASE_RETRY_MAX_ATTEMPTS = 6;
-// After that, one attempt a minute for as long as the host has not acknowledged.
+// After that, one attempt a minute for as long as the host has not acknowledged,
+// doubling after each failed attempt up to ten minutes.
 const DEFAULT_RELEASE_RECONCILE_INTERVAL_MS = 60_000;
+const DEFAULT_RELEASE_RECONCILE_MAX_INTERVAL_MS = 600_000;
+// Each delay is scaled by 0.8 to 1.2, so runs quarantined together do not retry together.
+const RELEASE_RETRY_JITTER = 0.2;
 
 export interface HostBrowserSurfaceLeaseBinding {
 	/**
@@ -34,13 +38,17 @@ export interface HostBrowserSurfaceAllocatorOptions {
 	/**
 	 * How a release the host does not acknowledge is retried: delays double from
 	 * `baseDelayMs`, and after `maxAttempts` failed releases the run's surface
-	 * is quarantined. A quarantined run is then released once every
-	 * `reconcileIntervalMs` until the host acknowledges it.
+	 * is quarantined. A quarantined run is then released every
+	 * `reconcileIntervalMs`, doubling after each failure up to
+	 * `reconcileMaxIntervalMs`, until the host acknowledges it. Every delay is
+	 * jittered by `random` (0 to 1, 0.5 for none).
 	 */
 	readonly releaseRetry?: {
 		readonly baseDelayMs?: number;
 		readonly maxAttempts?: number;
+		readonly random?: () => number;
 		readonly reconcileIntervalMs?: number;
+		readonly reconcileMaxIntervalMs?: number;
 	};
 	readonly requestTimeoutMs?: number;
 	readonly token: string;
@@ -251,6 +259,10 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 	readonly #releaseRetryBaseDelayMs: number;
 	readonly #releaseRetryMaxAttempts: number;
 	readonly #releaseReconcileIntervalMs: number;
+	readonly #releaseReconcileMaxIntervalMs: number;
+	readonly #random: () => number;
+	/** The one release request in flight for each run: every caller joins it. */
+	readonly #releasesInFlightByRunId = new Map<string, Promise<void>>();
 	readonly #ensuresInFlightBySurfaceId = new Map<
 		string,
 		{ readonly ensure: Promise<BrowserSurface>; readonly runId: string | undefined }
@@ -274,6 +286,10 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 		this.#releaseReconcileIntervalMs =
 			options.releaseRetry?.reconcileIntervalMs ??
 			DEFAULT_RELEASE_RECONCILE_INTERVAL_MS;
+		this.#releaseReconcileMaxIntervalMs =
+			options.releaseRetry?.reconcileMaxIntervalMs ??
+			DEFAULT_RELEASE_RECONCILE_MAX_INTERVAL_MS;
+		this.#random = options.releaseRetry?.random ?? Math.random;
 		this.#token = options.token.trim();
 		if (!this.#token) {
 			throw new HostBrowserSurfaceAllocatorError(
@@ -503,9 +519,16 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 		if (outstanding.failedReleases >= this.#releaseRetryMaxAttempts) {
 			outstanding.quarantined = true;
 		}
-		const delayMs = outstanding.quarantined
-			? this.#releaseReconcileIntervalMs
+		const unjitteredMs = outstanding.quarantined
+			? Math.min(
+					this.#releaseReconcileIntervalMs *
+						2 ** (outstanding.failedReleases - this.#releaseRetryMaxAttempts),
+					this.#releaseReconcileMaxIntervalMs,
+				)
 			: this.#releaseRetryBaseDelayMs * 2 ** (outstanding.failedReleases - 1);
+		const delayMs = Math.round(
+			unjitteredMs * (1 + RELEASE_RETRY_JITTER * (2 * this.#random() - 1)),
+		);
 		const timer = setTimeout(() => {
 			outstanding.retry = undefined;
 			if (this.#outstandingStartsByRunId.get(runId) === outstanding) {
@@ -516,11 +539,39 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 		outstanding.retry = timer;
 	}
 
-	async #releaseRunOnHost(runId: string): Promise<void> {
+	/**
+	 * One release request per run at a time. The reconcile timer, `releaseRun`,
+	 * a stop and the start of the next run all join the request in flight, so
+	 * only its own answer changes state: two requests could answer in either
+	 * order, and a late failure must not reset the count or the timer that a
+	 * success has just cleared.
+	 */
+	#releaseRunOnHost(runId: string): Promise<void> {
+		const inFlight = this.#releasesInFlightByRunId.get(runId);
+		if (inFlight) {
+			return inFlight;
+		}
+		const outstanding = this.#outstandingStartsByRunId.get(runId);
+		const release: Promise<void> = this.#sendRunRelease(runId, outstanding).finally(() => {
+			if (this.#releasesInFlightByRunId.get(runId) === release) {
+				this.#releasesInFlightByRunId.delete(runId);
+			}
+		});
+		this.#releasesInFlightByRunId.set(runId, release);
+		return release;
+	}
+
+	async #sendRunRelease(
+		runId: string,
+		outstanding: OutstandingStart | undefined,
+	): Promise<void> {
 		try {
 			await this.#requestNoContent("DELETE", this.#runUrl(runId));
 		} catch (error) {
-			this.#noteFailedRelease(runId);
+			// A failure counts against the entry this request was sent for.
+			if (outstanding && this.#outstandingStartsByRunId.get(runId) === outstanding) {
+				this.#noteFailedRelease(runId);
+			}
 			throw error;
 		}
 		this.#forgetRun(runId);
