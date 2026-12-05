@@ -284,3 +284,64 @@ test("without a server-rendered scope, account data cannot unlock page content",
   assert.ok(host?.querySelector('[role="status"]'));
   assert.ok(host?.querySelector('button[type="button"]'));
 });
+
+for (const [label, preferencesScope] of [["missing", undefined], ["empty", ""], ["not a valid scope", "scope maya!"], ["null", null]] as const) {
+  test(`a signed account with a ${label} preference scope is unavailable, not a session change that reloads again`, async () => {
+    let sessionChanges = 0;
+    const account: Record<string, unknown> = { object: "owner_account", name: "Maya", csrfToken: "csrf-maya" };
+    if (preferencesScope !== undefined) account.preferencesScope = preferencesScope;
+    mount(async () => Response.json(account), () => { sessionChanges += 1; });
+    await flush();
+    assert.equal(sessionChanges, 0, "reloading would meet the same answer, so nothing reloads");
+    assert.doesNotMatch(host?.textContent ?? "", /Home content|Maya/);
+    assert.equal(host?.querySelector("form"), null);
+    assert.match(host?.textContent ?? "", /could not be verified/);
+  });
+}
+
+function mountSigningOut(afterLostAnswer: () => Promise<Response>) {
+  let nativeSubmissions = 0;
+  const sessionChecks: string[] = [];
+  const browser = mount(async (input) => {
+    const url = String(input);
+    if (url.endsWith("/owner/logout")) throw new TypeError("connection dropped");
+    if (sessionChecks.length === 0 && !url.includes("done")) {
+      sessionChecks.push("mount");
+      return Response.json({ object: "owner_account", name: "Maya", csrfToken: "csrf-maya", preferencesScope: "scope-maya" });
+    }
+    sessionChecks.push(url);
+    return afterLostAnswer();
+  });
+  return { browser, nativeSubmissions: () => nativeSubmissions, sessionChecks, submit: async () => {
+    await flush();
+    const form = host?.querySelector("form");
+    assert.ok(form);
+    Object.defineProperty(form, "submit", { value: () => { nativeSubmissions += 1; } });
+    act(() => form.dispatchEvent(new browser.Event("submit", { bubbles: true, cancelable: true })));
+    await flush();
+  } };
+}
+
+test("a sign-out whose answer was lost does not resubmit when the session has already ended", async () => {
+  const flow = mountSigningOut(async () => new Response(null, { status: 401 }));
+  await flow.submit();
+  assert.equal(flow.nativeSubmissions(), 0, "a second sign-out would carry a token for a session that is gone");
+  assert.ok(flow.sessionChecks.some((url) => url.includes("/owner/sessions")), "it looked at the session first");
+  assert.ok(flow.browser.localStorage.getItem("pdpp.owner.signOut"), "other tabs are told");
+});
+
+test("a sign-out whose answer was lost resubmits only when the same session is still there", async () => {
+  const flow = mountSigningOut(async () => Response.json({ object: "owner_account", name: "Maya", csrfToken: "csrf-maya", preferencesScope: "scope-maya" }));
+  await flow.submit();
+  assert.equal(flow.nativeSubmissions(), 1);
+  assert.equal(flow.browser.localStorage.getItem("pdpp.owner.signOut"), null);
+});
+
+test("a sign-out whose answer was lost and whose session cannot be checked says so and does not resubmit", async () => {
+  const flow = mountSigningOut(async () => { throw new TypeError("still offline"); });
+  await flow.submit();
+  assert.equal(flow.nativeSubmissions(), 0);
+  assert.equal(flow.browser.localStorage.getItem("pdpp.owner.signOut"), null);
+  assert.match(host?.textContent ?? "", /Couldn.t sign out/);
+  assert.equal(host?.querySelector<HTMLButtonElement>("button.signOut, form button[type=submit]")?.disabled, false, "the button can be pressed again");
+});

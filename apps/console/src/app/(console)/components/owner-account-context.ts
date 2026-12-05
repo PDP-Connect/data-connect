@@ -4,7 +4,7 @@
 import { createContext, useContext } from "react";
 import { savedViewPreferencesScope } from "../explore/explore-saved-views.ts";
 
-export type SignedInOwnerAccount = { name: string; csrfToken: string; preferencesScope: string | null };
+export type SignedInOwnerAccount = { name: string; csrfToken: string; preferencesScope: string };
 export type OwnerAccount = SignedInOwnerAccount | { name: null; csrfToken: null; preferencesScope: string };
 
 export const OwnerAccountContext = createContext<OwnerAccount | null>(null);

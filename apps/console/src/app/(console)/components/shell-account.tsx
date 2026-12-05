@@ -57,6 +57,9 @@ function parseOwnerAccount(value: unknown): OwnerAccount | null {
     typeof account.csrfToken !== "string" ||
     account.csrfToken.length === 0
   ) return null;
+  // A signed account without a valid scope cannot be matched to the page. Reloading would meet the same answer, so
+  // it is not a session change: the payload is not an account this page can use.
+  if (!preferencesScope) return null;
   return { name: account.name, csrfToken: account.csrfToken, preferencesScope };
 }
 
@@ -267,12 +270,39 @@ function AccountDetails({ account, header = false }: { account: SignedInOwnerAcc
   </details>;
 }
 
+/** What the session is after a sign-out whose answer never came back: gone, still the same one, or not known. */
+async function sessionAfterLostAnswer(account: SignedInOwnerAccount): Promise<"ended" | "same" | "unknown"> {
+  try {
+    const response = await fetch("/owner/sessions?view=account", {
+      cache: "no-store",
+      credentials: "same-origin",
+    });
+    if (response.status === 401 || response.status === 403) return "ended";
+    if (!response.ok) return "unknown";
+    const current = parseOwnerAccount(await response.json());
+    return current?.csrfToken === account.csrfToken ? "same" : "ended";
+  } catch {
+    return "unknown";
+  }
+}
+
+function finishSignOut() {
+  try {
+    window.localStorage.setItem(SIGN_OUT_SIGNAL, crypto.randomUUID());
+  } catch {
+    // Storage can be unavailable. Sign-out has already completed.
+  }
+  window.location.replace("/owner/login");
+}
+
 function LogoutForm({ account }: { account: SignedInOwnerAccount }) {
   const [submitting, setSubmitting] = useState(false);
+  const [failed, setFailed] = useState(false);
   async function signOut(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (submitting) return;
     setSubmitting(true);
+    setFailed(false);
     const form = event.currentTarget;
     let response: Response;
     try {
@@ -285,23 +315,29 @@ function LogoutForm({ account }: { account: SignedInOwnerAccount }) {
         redirect: "error",
       });
     } catch {
-      form.submit();
+      // The answer was lost, so the sign-out may have happened. A second post would then carry a token for a
+      // session that no longer exists: look before sending it again.
+      const session = await sessionAfterLostAnswer(account);
+      if (session === "ended") {
+        finishSignOut();
+      } else if (session === "same") {
+        form.submit();
+      } else {
+        setFailed(true);
+        setSubmitting(false);
+      }
       return;
     }
     if (response.status !== 204) {
       form.submit();
       return;
     }
-    try {
-      window.localStorage.setItem(SIGN_OUT_SIGNAL, crypto.randomUUID());
-    } catch {
-      // Storage can be unavailable. Sign-out has already completed.
-    }
-    window.location.replace("/owner/login");
+    finishSignOut();
   }
 
   return <form action="/owner/logout" method="post" onSubmit={signOut}>
     <input name="_csrf" type="hidden" value={account.csrfToken} />
     <button className={styles.signOut} disabled={submitting} type="submit">Sign out</button>
+    {failed ? <p role="alert">Couldn&apos;t sign out. Check your connection and try again.</p> : null}
   </form>;
 }
