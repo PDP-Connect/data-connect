@@ -119,6 +119,8 @@ jobs:
               public/desktop-ui-tokens.generated.css|\
               scripts/test-sandbox/*|\
               scripts/test-scratch/*|\
+              scripts/ci-test-resource-sampler.mjs|\
+              scripts/ci-test-resource-sampler.test.mjs|\
               reference-implementation/*|reference-implementation/**)
                 reference_impacting=true
                 break
@@ -302,6 +304,11 @@ jobs:
       - name: Verify complete file and skip coverage
         if: needs.test-reference-shard.result == 'success'
         run: node --experimental-strip-types reference-implementation/scripts/verify-test-shards.ts shard-receipts 5
+
+      # The shards run under this sampler, and the usage report reads its output.
+      - name: Test the CI resource sampler and usage report
+        if: needs.test-reference-shard.result == 'success'
+        run: timeout 120 node --test scripts/ci-test-resource-sampler.test.mjs scripts/ci-usage-report.test.mjs
 
       - name: Require every selected shard to pass
         env:
