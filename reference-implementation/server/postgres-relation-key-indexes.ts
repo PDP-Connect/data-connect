@@ -619,6 +619,8 @@ export interface RelationKeyIndexBuildOptions {
 	 */
 	dataDir?: string | null;
 	databaseUrl: string;
+	/** Test seam: how a backend is cancelled. Default: `cancelBackend`. */
+	cancel?: (databaseUrl: string, pid: number) => Promise<CancelOutcome | undefined>;
 	/** Limit the run to these foreign-key field names. */
 	fields?: readonly string[];
 	/** Free bytes on the volume of `dataDir`, or null when it cannot be measured. Default: `statfs`. */
@@ -665,15 +667,23 @@ export interface RelationKeyIndexBuildResult {
 }
 
 /**
+ * What became of a cancel request. `delivered`: the server answered it. `not_sent`: it never got as far as asking (the
+ * connection to the server failed first), so nothing can arrive later. `unknown`: the question was sent and no answer
+ * came back, so the server may have accepted it, and PostgreSQL cancels the backend, not a statement: it can still
+ * cancel whatever that backend runs next. Closing the sender does not take a request back.
+ */
+export type CancelOutcome = "delivered" | "not_sent" | "unknown";
+
+/**
  * Cancel the backend running the build, from a second short connection; the build's own connection stays usable. The
  * request is bounded: connecting, the query and the whole call each give up after `timeoutMs`, so a cancel that cannot
- * get through ends instead of hanging, and the caller can wait for it.
+ * get through ends instead of hanging, and the caller can wait for it and learn the outcome.
  */
 export async function cancelBackend(
 	databaseUrl: string,
 	pid: number,
 	timeoutMs = CANCEL_RPC_TIMEOUT_MS,
-): Promise<void> {
+): Promise<CancelOutcome> {
 	const canceller = new Client({
 		application_name: `${APPLICATION_NAME}_cancel`,
 		connectionString: databaseUrl,
@@ -683,10 +693,12 @@ export async function cancelBackend(
 	});
 	canceller.on("error", () => undefined);
 	let giveUp: NodeJS.Timeout | undefined;
+	let asked = false;
 	try {
 		await Promise.race([
 			(async () => {
 				await canceller.connect();
+				asked = true;
 				await canceller.query("SELECT pg_cancel_backend($1)", [pid]);
 			})(),
 			new Promise<never>((_, reject) => {
@@ -696,12 +708,10 @@ export async function cancelBackend(
 				);
 			}),
 		]);
+		return "delivered";
 	} catch {
-		// The next retry asks again. Closing the socket outright: a request that is still stuck must not reach the
-		// server later.
-		(
-			canceller as unknown as { connection?: { stream?: { destroy(): void } } }
-		).connection?.stream?.destroy();
+		// The next retry asks again.
+		return asked ? "unknown" : "not_sent";
 	} finally {
 		clearTimeout(giveUp);
 		await canceller.end().catch(() => undefined);
@@ -711,23 +721,26 @@ export async function cancelBackend(
 /** How long one cancel request may take (connect, and the query) before it gives up. */
 const CANCEL_RPC_TIMEOUT_MS = 5000;
 
-type BuildOutcome = "built" | "cancelled" | "deadline" | "lock_timeout";
+type BuildOutcome = "built" | "cancelled" | "deadline" | "lock_timeout" | "retired";
 
 /** How long past its lock timeout the cleanup drop may run before it is cancelled: the lock timeout normally ends it first. */
 const CLEANUP_GRACE_MS = 5000;
 
 /**
  * Run one statement that can wait on other sessions (`CREATE INDEX CONCURRENTLY`, `DROP INDEX CONCURRENTLY`), and end it
- * when the signal aborts or the deadline passes. Null when it succeeded; otherwise the error and whether the deadline is
- * what fired.
+ * when the signal aborts or the deadline passes.
  *
  * - The deadline is also set on the server as the statement's `statement_timeout` (the time left, reset afterwards), so
  *   the statement ends at its deadline even when no cancel request can get through. An abort relies on the cancel request.
+ *   A statement whose time is already used up is not submitted.
  * - A cancel request goes to the backend, not to a statement, so one that arrives after the statement ended would cancel
  *   whatever the connection runs next. So at most one request is in flight at a time, none is started once the statement
  *   has settled, and this function returns only after the one in flight has finished: the caller's next statement
  *   starts after it. A request to a statement that has not reached the server yet finds nothing to cancel; the timer asks
  *   again until the statement ends.
+ * - Any doubt retires the connection: when a request's outcome is `unknown` (it may have been accepted and still be on
+ *   its way), or the statement timeout cannot be reset, `retired` is true. The caller must run nothing more on the
+ *   connection and end its pass; the next pass starts on a new one.
  */
 export async function runBounded({
 	cancel = cancelBackend,
@@ -740,7 +753,7 @@ export async function runBounded({
 	sql,
 }: {
 	/** Test seam: how the backend is cancelled. */
-	cancel?: (databaseUrl: string, pid: number) => Promise<void>;
+	cancel?: RunBoundedCancel | undefined;
 	cancelRetryMs?: number;
 	client: pg.Client;
 	databaseUrl: string;
@@ -748,17 +761,39 @@ export async function runBounded({
 	pid: number;
 	signal: AbortSignal | undefined;
 	sql: string;
-}): Promise<{ deadlineHit: boolean; error: unknown } | null> {
+}): Promise<BoundedResult> {
 	const startedAt = performance.now();
+	if (deadlineMs !== null && Math.floor(deadlineMs) < 1) {
+		return {
+			deadlineHit: true,
+			error: Object.assign(new Error("the deadline had passed before the statement was submitted"), {
+				code: "57014",
+			}),
+			ok: false,
+			retired: false,
+		};
+	}
 	let deadlineHit = false;
 	let settled = false;
+	let cancelInDoubt = false;
 	let inFlight: Promise<void> | null = null;
 	const cancelNow = () => {
 		if (settled || inFlight) {
 			return;
 		}
-		const request: Promise<void> = cancel(databaseUrl, pid)
-			.catch(() => undefined)
+		const request: Promise<void> = Promise.resolve()
+			.then(() => cancel(databaseUrl, pid))
+			.then(
+				(outcome) => {
+					// Anything but a clear answer is doubt, including a seam that returns nothing.
+					if (outcome !== "delivered" && outcome !== "not_sent") {
+						cancelInDoubt = true;
+					}
+				},
+				() => {
+					cancelInDoubt = true;
+				},
+			)
 			.finally(() => {
 				if (inFlight === request) {
 					inFlight = null;
@@ -779,41 +814,61 @@ export async function runBounded({
 					cancelNow();
 				}, deadlineMs);
 	signal?.addEventListener("abort", cancelNow, { once: true });
+	let error: unknown = null;
+	let ok = false;
+	let timeoutSet = false;
 	try {
 		if (deadlineMs !== null) {
-			const left = Math.max(1, Math.ceil(deadlineMs - (performance.now() - startedAt)));
-			await client.query(`SET statement_timeout = ${left}`);
+			const left = Math.ceil(deadlineMs - (performance.now() - startedAt));
+			timeoutSet = true;
+			await client.query(`SET statement_timeout = ${Math.max(1, left)}`);
 		}
 		await client.query(sql);
-		return null;
-	} catch (error) {
-		// The server's own timeout can end the statement just ahead of the timer: still the deadline, not a cancel.
+		ok = true;
+	} catch (caught) {
+		error = caught;
+		// The server's own timeout can end the statement just ahead of the timer, so a 57014 within 5 ms of the deadline
+		// counts as the deadline. An outside cancel in those last milliseconds is counted the same: provenance is not tracked.
 		if (
 			!deadlineHit &&
 			deadlineMs !== null &&
-			(error as { code?: string }).code === "57014" &&
+			(caught as { code?: string }).code === "57014" &&
 			signal?.aborted !== true &&
 			performance.now() - startedAt >= deadlineMs - 5
 		) {
 			deadlineHit = true;
 		}
-		return { deadlineHit, error };
-	} finally {
-		settled = true;
-		clearInterval(retry);
-		if (deadlineTimer) {
-			clearTimeout(deadlineTimer);
-		}
-		signal?.removeEventListener("abort", cancelNow);
-		// Before the connection runs anything else, and before its timeout is reset: a request still on its way must land
-		// while the connection is idle.
-		if (inFlight) {
-			await inFlight;
-		}
-		if (deadlineMs !== null) {
-			await client.query("SET statement_timeout = 0").catch(() => undefined);
+	}
+	settled = true;
+	clearInterval(retry);
+	if (deadlineTimer) {
+		clearTimeout(deadlineTimer);
+	}
+	signal?.removeEventListener("abort", cancelNow);
+	// Before the connection runs anything else, and before its timeout is reset: a request still on its way must land
+	// while the connection is idle.
+	if (inFlight) {
+		await inFlight;
+	}
+	let retired = cancelInDoubt;
+	if (!retired && timeoutSet) {
+		try {
+			await client.query("SET statement_timeout = 0");
+		} catch {
+			retired = true;
 		}
 	}
+	return { deadlineHit, error, ok, retired };
+}
+
+type RunBoundedCancel = (databaseUrl: string, pid: number) => Promise<CancelOutcome | undefined>;
+
+interface BoundedResult {
+	deadlineHit: boolean;
+	error: unknown;
+	ok: boolean;
+	/** The connection must not be used again: end the pass. */
+	retired: boolean;
 }
 
 /**
@@ -823,6 +878,7 @@ export async function runBounded({
  * rebuilds it (`invalid` is a state of `readRelationKeyIndexStatuses`).
  */
 async function buildOne({
+	cancel,
 	cleanupLockTimeoutMs,
 	client,
 	databaseUrl,
@@ -833,6 +889,7 @@ async function buildOne({
 	pid,
 	signal,
 }: {
+	cancel: RunBoundedCancel | undefined;
 	cleanupLockTimeoutMs: number;
 	client: pg.Client;
 	databaseUrl: string;
@@ -844,6 +901,7 @@ async function buildOne({
 	signal: AbortSignal | undefined;
 }): Promise<BuildOutcome> {
 	const failed = await runBounded({
+		cancel,
 		client,
 		databaseUrl,
 		deadlineMs,
@@ -851,10 +909,15 @@ async function buildOne({
 		signal,
 		sql: createRelationKeyIndexSql(index, { concurrently: true }),
 	});
-	if (failed === null) {
+	if (failed.retired) {
+		// A cancel request may still be on its way: nothing more runs on this connection. A partial index is left for the
+		// next run, which drops and builds it again.
+		return "retired";
+	}
+	if (failed.ok) {
 		return "built";
 	}
-	// The build is over; a late cancel must not hit the cleanup that follows.
+	// The build is over, and any cancel request for it has finished; a late one cannot hit the cleanup that follows.
 	const { deadlineHit, error } = failed;
 	const code = (error as { code?: string }).code;
 	const aborted = signal?.aborted === true;
@@ -866,6 +929,7 @@ async function buildOne({
 		`SET lock_timeout = ${Math.max(1, Math.floor(cleanupLockTimeoutMs))}`,
 	);
 	const dropFailed = await runBounded({
+		cancel,
 		client,
 		databaseUrl,
 		deadlineMs: Math.max(1, Math.floor(cleanupLockTimeoutMs)) + CLEANUP_GRACE_MS,
@@ -873,14 +937,24 @@ async function buildOne({
 		signal: undefined,
 		sql: dropRelationKeyIndexSql(index, { concurrently: true }),
 	});
-	if (dropFailed !== null) {
+	if (!dropFailed.ok) {
 		log(
 			`could not drop the partial index ${index.name} in time; it stays invalid and the next run drops it and builds again.`,
 		);
 	}
-	await client
+	if (dropFailed.retired) {
+		return "retired";
+	}
+	// A session left with the short cleanup lock timeout is not used again.
+	const lockTimeoutReset = await client
 		.query(`SET lock_timeout = ${Math.max(0, Math.floor(lockTimeoutMs))}`)
-		.catch(() => undefined);
+		.then(
+			() => true,
+			() => false,
+		);
+	if (!lockTimeoutReset) {
+		return "retired";
+	}
 	if (cancelled) {
 		return "cancelled";
 	}
@@ -1061,6 +1135,21 @@ export async function buildPostgresRelationKeyIndexes(
 			(await client.query<{ pid: number }>("SELECT pg_backend_pid() AS pid"))
 				.rows[0]?.pid,
 		);
+		// A cancel request whose outcome is unknown may still reach this connection's backend, so the connection is
+		// ended (the `finally` below) and the pass stops here; the next pass starts on a new one. The partial index, if
+		// any, is repaired by that pass.
+		const retireConnection = (index: DeclaredRelationKeyIndex): RelationKeyIndexBuildResult => {
+			if (options.signal?.aborted) {
+				log(`cancelled: ${index.name} is repaired on the next run.`);
+				return { ...result, exitCode: 130 };
+			}
+			skip(
+				index.field,
+				`a cancel request sent for ${index.name} may have been accepted without an answer, so its connection was retired and the pass ended; the next pass starts on a new connection`,
+				true,
+			);
+			return { ...result, exitCode: 2 };
+		};
 		for (const status of todo) {
 			if (options.signal?.aborted) {
 				return { ...result, exitCode: 130 };
@@ -1110,6 +1199,7 @@ export async function buildPostgresRelationKeyIndexes(
 				// Under the same cancel and deadline as the build: an operator's Ctrl-C, a stop, or the deadline ends a drop
 				// that is waiting on an old transaction.
 				const dropFailed = await runBounded({
+					cancel: options.cancel,
 					client,
 					databaseUrl: options.databaseUrl,
 					deadlineMs,
@@ -1117,7 +1207,10 @@ export async function buildPostgresRelationKeyIndexes(
 					signal: options.signal,
 					sql: dropRelationKeyIndexSql(status.index, { concurrently: true }),
 				});
-				if (dropFailed !== null) {
+				if (dropFailed.retired) {
+					return retireConnection(status.index);
+				}
+				if (!dropFailed.ok) {
 					const error = dropFailed.error;
 					if (options.signal?.aborted) {
 						log(`cancelled: ${status.index.name} is dropped on the next run.`);
@@ -1158,6 +1251,7 @@ export async function buildPostgresRelationKeyIndexes(
 			let outcome: BuildOutcome;
 			try {
 				outcome = await buildOne({
+					cancel: options.cancel,
 					cleanupLockTimeoutMs:
 						options.cleanupLockTimeoutMs ?? CLEANUP_LOCK_TIMEOUT_MS,
 					client,
@@ -1176,6 +1270,9 @@ export async function buildPostgresRelationKeyIndexes(
 				log(`failed ${status.index.field}: ${message}`);
 				result.exitCode = 1;
 				continue;
+			}
+			if (outcome === "retired") {
+				return retireConnection(status.index);
 			}
 			if (outcome === "cancelled") {
 				log(
