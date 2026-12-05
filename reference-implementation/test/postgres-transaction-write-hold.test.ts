@@ -77,14 +77,43 @@ test("inside a write the transaction is bounded in Postgres by the hold limit", 
   ]);
 });
 
-test("a write cancelled for outliving its limit ends the connection and fails the transaction as stalled, without a COMMIT", async () => {
-  const outcome = await withConnectorInstanceWrite("cin_pg_cancelled", () =>
-    // The work is stuck on something that is not a query and never returns.
-    withPostgresTransaction(() => new Promise<never>(() => undefined))
-  ).then(
+/** The write's cancel signal, once it has fired and every listener on it has run. */
+async function cancelled(signal: AbortSignal | undefined): Promise<void> {
+  assert.ok(signal, "the write has a signal");
+  if (!signal.aborted) await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
+  await new Promise((resolve) => setImmediate(resolve)); // every promise reaction the cancel set off has run
+}
+
+test("a write cancelled for outliving its limit ends the connection at once and fails the transaction as stalled, without a COMMIT, once its work has stopped", async () => {
+  let finish = () => {};
+  const stuck = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  let signal: AbortSignal | undefined;
+  let settled = false;
+  let started = () => {};
+  const running = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  const write = withConnectorInstanceWrite("cin_pg_cancelled", () => {
+    signal = currentConnectorInstanceWriteSignal();
+    started();
+    // The work waits on something that is not a query.
+    return withPostgresTransaction(() => stuck);
+  }).then(
     () => null,
     (error: unknown) => error
   );
+  void write.then(() => {
+    settled = true;
+  });
+  await running;
+  await cancelled(signal);
+  assert.equal(client.released.length, 1, "the connection is given up exactly once, at the cancel");
+  assert.ok(client.released[0] instanceof Error, "it is destroyed, not returned to the pool for reuse");
+  assert.equal(settled, false, "the write has not ended while its work is still running");
+  finish();
+  const outcome = await write;
   assert.ok(outcome instanceof ConnectorInstanceStalledError);
   assert.equal(client.statements.includes("COMMIT"), false, "a cancelled transaction never commits");
   assert.equal(
@@ -92,10 +121,46 @@ test("a write cancelled for outliving its limit ends the connection and fails th
     false,
     "the ended connection rolls it back; no statement is sent on it"
   );
-  assert.equal(client.released.length, 1, "the connection is given up exactly once");
-  assert.ok(client.released[0] instanceof Error, "it is destroyed, not returned to the pool for reuse");
+  assert.equal(client.released.length, 1, "and not again when the work ends");
   // The gate is free again: the cancelled writer unwound.
   assert.equal(await withConnectorInstanceWrite("cin_pg_cancelled", async () => "free"), "free");
+});
+
+test("the next writer does not start before a cancelled writer's work, which was waiting on a timer, has settled", async () => {
+  const events: string[] = [];
+  let finish = () => {};
+  const timer = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  let signal: AbortSignal | undefined;
+  let started = () => {};
+  const running = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  const first = withConnectorInstanceWrite("cin_pg_order", () => {
+    signal = currentConnectorInstanceWriteSignal();
+    started();
+    return withPostgresTransaction(async () => {
+      await timer; // past the limit
+      events.push("first side effect");
+    });
+  }).then(
+    () => null,
+    (error: unknown) => error
+  );
+  await running;
+  await cancelled(signal);
+  // A writer that asks while the cancelled one is still running is refused, and runs nothing.
+  const second = await withConnectorInstanceWrite("cin_pg_order", async () => void events.push("second ran")).then(
+    () => null,
+    (error: unknown) => error
+  );
+  assert.ok(second instanceof ConnectorInstanceStalledError);
+  assert.equal(events.length, 0, "nothing ran while the cancelled writer's work was still going");
+  finish();
+  assert.ok((await first) instanceof ConnectorInstanceStalledError);
+  await withConnectorInstanceWrite("cin_pg_order", async () => void events.push("next writer"));
+  assert.deepEqual(events, ["first side effect", "next writer"]);
 });
 
 test("a transaction that starts in a write that is already cancelled never takes a connection's work", async () => {

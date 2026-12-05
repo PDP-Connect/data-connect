@@ -1610,18 +1610,12 @@ export async function withPostgresTransaction<T>(
       client.release(reason instanceof Error ? reason : new Error("connector-instance write aborted"));
     }
   };
-  let abortedPromise: Promise<never> | null = null;
   const onAbort = () => endConnection(writeSignal?.reason);
   if (writeSignal) {
     if (writeSignal.aborted) {
       endConnection(writeSignal.reason);
       throw writeSignal.reason;
     }
-    abortedPromise = new Promise<never>((_resolve, reject) => {
-      writeSignal.addEventListener("abort", () => reject(writeSignal.reason), { once: true });
-    });
-    // Never an unhandled rejection when the transaction ends first.
-    abortedPromise.catch(() => undefined);
     writeSignal.addEventListener("abort", onAbort, { once: true });
   }
   try {
@@ -1637,12 +1631,17 @@ export async function withPostgresTransaction<T>(
     if (options?.lockConnectorInstanceIds) {
       await acquireConnectorInstanceXactLocks(client, options.lockConnectorInstanceIds);
     }
-    const work = fn(client);
-    if (abortedPromise) {
-      // The work may be stuck on something that is not a query; the abort still ends this call.
-      work.catch(() => undefined);
+    // The work is always waited for, also after the write is cancelled: the cancel ends this connection at
+    // once, so a query the work is waiting on fails, but work that waits on something else (a timer, another
+    // handle) is still running, and this call must not return, and so let the writer's gate go to the next
+    // writer, until it has stopped.
+    const outcome: { ok: true; value: T } | { ok: false; error: unknown } = await fn(client).then(
+      (value) => ({ ok: true as const, value }),
+      (error: unknown) => ({ error, ok: false as const })
+    );
+    if (!outcome.ok && !writeSignal?.aborted) {
+      throw outcome.error;
     }
-    const value = await (abortedPromise ? Promise.race([work, abortedPromise]) : work);
     // A write cancelled while its work was finishing never sends COMMIT: its connection is being ended, so the
     // database rolls the transaction back, and the caller is told so (nothing was saved).
     if (writeSignal?.aborted) {
@@ -1650,7 +1649,7 @@ export async function withPostgresTransaction<T>(
     }
     commitSent = true;
     await client.query("COMMIT");
-    return value;
+    return (outcome as { ok: true; value: T }).value;
   } catch (err) {
     if (commitSent && endedByAbort) {
       // The cancel arrived with COMMIT already sent, and ending the connection cannot undo a commit the

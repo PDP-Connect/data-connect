@@ -19,6 +19,7 @@ import assert from "node:assert/strict";
 import test, { afterEach, beforeEach } from "node:test";
 
 import {
+  __lastSaveSourceCountForTest,
   ConnectorInstanceAdmissionError,
   withConnectorInstanceWrite,
 } from "../server/connector-instance-write-coordinator.ts";
@@ -144,4 +145,13 @@ test("a save that queues behind two upkeep steps is handed the gate before the s
   gate.release();
   await Promise.all([first, second, save]);
   assert.deepEqual(order, ["upkeep-1", "save", "upkeep-2"], "upkeep yields the gate to the waiting save");
+});
+
+test("the record of when each source last saved keeps only sources inside the quiet window", async () => {
+  process.env.PDPP_INGEST_BACKGROUND_QUIET_MS = "30";
+  await withConnectorInstanceWrite("cin_prune_a", async () => "a", undefined, { phase: "ingest-record" });
+  await withConnectorInstanceWrite("cin_prune_b", async () => "b", undefined, { phase: "ingest-record" });
+  await delay(45); // past the 30 ms quiet window
+  await withConnectorInstanceWrite("cin_prune_c", async () => "c", undefined, { phase: "ingest-record" });
+  assert.equal(__lastSaveSourceCountForTest(), 1, "the two sources that went quiet were forgotten; only the one that just saved is kept");
 });

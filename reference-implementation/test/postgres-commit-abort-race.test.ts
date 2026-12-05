@@ -138,14 +138,23 @@ test("cancel before the transaction starts: rolled back, nothing was sent", asyn
   await pool.end();
 });
 
-test("cancel while the work runs: rolled back, COMMIT never sent", async () => {
+test("cancel while the work runs: the call waits for the work to stop, then rolled back, COMMIT never sent", async () => {
   const pool = makePool();
   const controller = new AbortController();
-  const running = outcomeOf(
-    __runInWriteScopeForTest("cin", controller.signal, () => withPostgresTransaction(() => new Promise<never>(() => undefined)))
-  );
+  let stop = () => {};
+  const work = new Promise<void>((resolve) => {
+    stop = resolve;
+  });
+  let settled = false;
+  const running = outcomeOf(__runInWriteScopeForTest("cin", controller.signal, () => withPostgresTransaction(() => work)));
+  void running.then(() => {
+    settled = true;
+  });
   await tick();
   controller.abort(new ConnectorInstanceStalledError());
+  await tick();
+  assert.equal(settled, false, "the call does not return while its work is still running");
+  stop();
   const done = await running;
   assert.ok(done.error instanceof ConnectorInstanceStalledError);
   assert.equal(done.error.outcome, "rolled_back");

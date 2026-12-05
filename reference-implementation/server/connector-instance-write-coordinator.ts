@@ -148,7 +148,7 @@ let activeWriters = 0;
 let activeBackgroundWriters = 0;
 /** Admitted writers that have outlived the hold limit; when they are all of the active writers, waiting is not going to end. */
 let stalledAdmittedWriters = 0;
-/** When a record save on each source last held or released the gate. */
+/** When a record save on each source last held or released the gate. Only sources with a save inside the quiet window are kept. */
 const lastSaveAt = new Map<string, number>();
 const admissionWaiters: Waiter[] = [];
 const keyedGates = new Map<string, KeyedGate>();
@@ -539,6 +539,23 @@ function createOwnership(connectorInstanceId: string): ConnectorInstanceWriteOwn
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+/** Record that a save holds or has released the gate on this source, and forget sources whose last save is past the quiet window. */
+function noteSave(connectorInstanceId: string): void {
+  const now = monotonicMs();
+  const { quietMs } = gateTimings();
+  for (const [source, at] of lastSaveAt) {
+    if (now - at >= quietMs) {
+      lastSaveAt.delete(source);
+    }
+  }
+  lastSaveAt.set(connectorInstanceId, now);
+}
+
+/** Test-only: how many sources the quiet-window record keeps. */
+export function __lastSaveSourceCountForTest(): number {
+  return lastSaveAt.size;
+}
+
 /**
  * Index upkeep waits here before it asks for the gate: until no record save on this source has held it for
  * `PDPP_INGEST_BACKGROUND_QUIET_MS`, or `PDPP_INGEST_BACKGROUND_MAX_DEFER_MS` has passed since it asked, so
@@ -633,7 +650,7 @@ export async function withConnectorInstanceWrite<T>(
     heldSince = Date.now();
     hold = beginHold(connectorInstanceId, acquired.gate, background, options.phase ?? "unlabelled");
     if (!background) {
-      lastSaveAt.set(connectorInstanceId, monotonicMs());
+      noteSave(connectorInstanceId);
     }
     await acquireAdmission(background, requestedAt);
     admitted = true;
@@ -670,7 +687,7 @@ export async function withConnectorInstanceWrite<T>(
       if (background) {
         activeBackgroundWriters = Math.max(0, activeBackgroundWriters - 1);
       } else {
-        lastSaveAt.set(connectorInstanceId, monotonicMs());
+        noteSave(connectorInstanceId);
       }
       releaseAdmission();
     }
