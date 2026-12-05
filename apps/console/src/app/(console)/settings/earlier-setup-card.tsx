@@ -7,7 +7,7 @@ import {
   ReachabilityFailure,
   toDisplayError,
 } from "./diagnostics.tsx"
-import { plain } from "./plain-text.ts"
+import { serviceName } from "./way-text.ts"
 import type { requestReachability } from "./reachability-client.ts"
 import { Button } from "../components/button.tsx";
 
@@ -59,11 +59,11 @@ export function EarlierSetupCard({
   }
   return (
     <section
-      aria-label={`${plain(provider.label)}: Earlier setup needs attention`}
+      aria-label={`${serviceName(provider.providerId)}: Earlier setup needs attention`}
       className="grid gap-3 rounded-xl border p-4"
     >
       <h3 className="pdpp-label">Earlier setup needs attention</h3>
-      <p>{plain(provider.label)}</p>
+      <p>{serviceName(provider.providerId)}</p>
       {unavailable ? (
         <p role="status">
           Needs attention: no supported recovery action. Discarding a draft
@@ -108,7 +108,7 @@ export function EarlierSetupCard({
         >
           <p>
             Discard draft {selected.draftId} from {selected.fromRegistryId} for{" "}
-            {plain(provider.label)}? This removes the saved inputs for this
+            {serviceName(provider.providerId)}? This removes the saved inputs for this
             draft.
           </p>
           <div className="flex gap-3">

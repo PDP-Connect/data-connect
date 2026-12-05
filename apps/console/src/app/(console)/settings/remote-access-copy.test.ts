@@ -134,6 +134,8 @@ const allowedBannedLiterals = new Set<string>([
   "reachability-client.ts: /api/reachability",
   // The sign-in address the browser is sent to; never displayed.
   "reachability-client.ts: /owner/login?return_to=",
+  // The key of the host's report of its own operating system; never displayed.
+  "remote-access-setting.tsx: host.platform",
 ]);
 
 export function bannedLiteralsAnywhere(fileName: string, code: string): string[] {
@@ -509,11 +511,11 @@ test("the default way opens at Turn on, in plain words, with no old setup screen
     assertClean("ready to turn on", text);
     // RAISE rule 2: the first choice names the person's outcome instead of a setup step.
     assert.match(text, /Choose a way/);
-    assert.match(text, /Tunnel service/);
+    assert.match(text, /Temporary address/);
     // One line per kind under the caption naming the selected way.
     assert.match(text, /For Temporary address:/);
     assert.match(text, /People who open the address must sign in with your password\. Apps also need your permission\./);
-    assert.match(text, /Tunnel service can see what passes through\./);
+    assert.match(text, /The service that provides the temporary address can see what passes through\./);
     assert.match(text, /Free\. The address changes each time and turns off by itself\./);
     assert.doesNotMatch(text, /\b\d+\s*(seconds?|minutes?|hours?)\b|1 hour|15 minutes/);
     assert.match(text, /Turn on remote access/);
@@ -959,7 +961,7 @@ test("the Tailscale setup card names the family, not the way", () => {
     setup: { operationId: `op-${providerId}`, actionId: "tailscale-setup", expectedConfigurationRevision: "r" },
   });
   const cards = setupCards([entry("tailscale-funnel", "Tailscale Funnel"), entry("localhost-run", "localhost.run trial")]);
-  assert.deepEqual(cards.map((card) => card.providerLabel), ["Tailscale", "localhost.run trial"]);
+  assert.deepEqual(cards.map((card) => card.providerLabel), ["Tailscale", "Temporary address"]);
 });
 
 test("copied details show a local time, never an ISO time", () => {

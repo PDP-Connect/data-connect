@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { SetupReservation } from "./provider-setup.tsx"
+import { serviceName } from "./way-text.ts"
 
 // A service as the host reports it in /state: its draft and its setup.
 export type ServiceEntry = {
@@ -17,18 +18,6 @@ export type ServiceEntry = {
   // Setup operations the host still holds for this service that it does not
   // use. Each one is shown so it can be cancelled.
   cleanup?: string[]
-}
-
-// Card copy names a service by its family ("Sign in to Tailscale"), not by the way's own label
-// ("Tailscale Funnel"). Provider ids are the host's (gozar catalog: tailscale-funnel, tailscale-private,
-// ngrok-*, cloudflare-named). A provider with no known family keeps the label the host gave it.
-const families: [prefix: string, name: string][] = [
-  ["tailscale-", "Tailscale"],
-  ["ngrok-", "ngrok"],
-  ["cloudflare-", "Cloudflare"],
-]
-export function familyName(providerId: string, label: string): string {
-  return families.find(([prefix]) => providerId.startsWith(prefix))?.[1] ?? label
 }
 
 // The last non-empty entry for a provider wins.
@@ -51,7 +40,7 @@ export function setupCards(services: ServiceEntry[] | undefined): SetupReservati
         ...base,
         operationId: entry.setup.operationId,
         ...(entry.cleanup?.includes(entry.setup.operationId) ? { cleanup: true } : {}),
-        providerLabel: familyName(entry.providerId, entry.providerLabel),
+        providerLabel: serviceName(entry.providerId),
         actionId: entry.setup.actionId,
         expectedConfigurationRevision: entry.setup.expectedConfigurationRevision,
       })
@@ -62,7 +51,7 @@ export function setupCards(services: ServiceEntry[] | undefined): SetupReservati
       cards.push({
         ...base,
         operationId,
-        providerLabel: `${familyName(entry.providerId, entry.providerLabel)} (left over)`,
+        providerLabel: `${serviceName(entry.providerId)} (left over)`,
         cleanup: true,
         actionId: "",
         expectedConfigurationRevision: "",

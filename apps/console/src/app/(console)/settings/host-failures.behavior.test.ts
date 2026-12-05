@@ -523,7 +523,7 @@ test("earlier draft card requires confirmation for the exact draft and refreshes
     },
   }), async ({ mainText, calls, press }) => {
     assert.match(mainText(), /Earlier setup needs attention/);
-    assert.match(mainText(), /Tunnel service/);
+    assert.match(mainText(), /Temporary address/);
     assert.match(mainText(), /earlier-draft/);
     await press(/^Discard draft earlier-draft$/);
     assert.equal(calls.some(call => call.url.endsWith("/discard")), false);

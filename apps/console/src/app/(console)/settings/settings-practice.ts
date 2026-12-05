@@ -14,6 +14,7 @@ export const settingsPracticeNames = [
 	"choose",
 	"ways",
 	"failed-path",
+	"windows",
 	"turning-on",
 	"service-sign-in",
 	"typed-step",
@@ -236,7 +237,7 @@ export function buildSettingsPractice(
 				},
 			};
 		if (path === "/host-capabilities")
-			return { ok: true, data: { session: { known: true, value: true } } };
+			return { ok: true, data: { session: { known: true, value: true }, ...(name === "windows" ? { "host.platform": { known: true, value: "win32" } } : {}) } };
     if (name === "failed-path" && path === "/drafts") return { ok: false, ...publicError("host_path_too_long", "The server's own words") };
     if (name === "ways" && path === "/drafts" && (body as { providerId?: string } | undefined)?.providerId === "own-address") return { ok: true, data: ownAddressDraft };
     if (path === "/drafts" || path.startsWith("/drafts/practice-draft?")) return { ok: true, data: draft };
@@ -275,6 +276,8 @@ export function buildSettingsPractice(
 							? /Temporary address/
 							: name === "failed-path"
 								? /path is too long/
+								: name === "windows"
+									? /isn't available on Windows yet/
 						: name.startsWith("failed-")
 							? /did not turn on/
 							: name.startsWith("on-")

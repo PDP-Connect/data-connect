@@ -224,16 +224,35 @@ test("catalog polls do not switch the way being prepared", async (t) => {
   }, /Tailscale · public address/);
 });
 
-test("a pinned way that truly becomes unusable is replaced, and the owner is told why", async (t) => {
+test("a selected way that becomes unusable stays selected, blocked with its reason, and the page does not switch", async (t) => {
   t.mock.timers.enable({ apis: ["setInterval", "Date"] });
   let catalog: unknown = tailscaleReady;
-  await withScreen(host(() => catalog), async ({ calls, settle, text }) => {
+  await withScreen(host(() => catalog), async ({ calls, container, settle, text }) => {
     assert.deepEqual(draftsFor(calls), ["localhost-run", "tailscale-funnel"]);
     catalog = noTailscale;
     await act(async () => t.mock.timers.tick(3000));
     await settle();
-    assert.deepEqual(draftsFor(calls), ["localhost-run", "tailscale-funnel", "localhost-run"]);
-    assert.match(text(), /Tailscale · public address can't be used now: Needs the Tailscale app, signed in\. Using Temporary address instead\./);
+    assert.deepEqual(draftsFor(calls), ["localhost-run", "tailscale-funnel"], "no other way is prepared for the person");
+    const checked = container.querySelector("[aria-label='Choose a way'] input:checked");
+    assert.match(checked!.closest("label")!.textContent!, /Tailscale · public address/, "the selection is kept");
+    const alerts = [...container.querySelectorAll("[role=alert]")].map((node) => node.textContent ?? "");
+    assert.ok(alerts.some((alert) => /Tailscale · public address can't be used now\./.test(alert) && /Needs the Tailscale app, signed in\./.test(alert)), alerts.join(" | "));
+    assert.doesNotMatch(text(), /instead/);
+    assert.doesNotMatch(text(), /Turn on remote access/, "nothing can be turned on while the selected way is blocked");
+  }, /Tailscale · public address/);
+});
+
+test("a selected way whose provider has left the catalog stays selected and blocked", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "Date"] });
+  let catalog: unknown = tailscaleReady;
+  await withScreen(host(() => catalog), async ({ calls, container, settle }) => {
+    catalog = { ...noTailscale, providers: [way("localhost-run")] };
+    await act(async () => t.mock.timers.tick(3000));
+    await settle();
+    assert.deepEqual(draftsFor(calls), ["localhost-run", "tailscale-funnel"]);
+    const alerts = [...container.querySelectorAll("[role=alert]")].map((node) => node.textContent ?? "");
+    assert.ok(alerts.some((alert) => /Tailscale · public address can't be used now\.\s*This computer no longer offers it\./.test(alert)), alerts.join(" | "));
+    assert.equal(container.querySelectorAll("[aria-label='Choose a way'] input:checked").length, 0, "the row is gone, so nothing else is checked for the person");
   }, /Tailscale · public address/);
 });
 
@@ -402,26 +421,24 @@ test("typed disclosures hide only the exact localhost-run false condition", () =
   }
 });
 
-for (const alternative of [true, false]) {
-  test("denied temporary prerequisite moves the pin only to a usable alternative: " + alternative, async (t) => {
-    t.mock.timers.enable({ apis: ["setInterval", "Date"] });
-    let catalog = { ...noTailscale, providers: [way("localhost-run"), ...(alternative ? [way("cloudflare-named")] : [])] };
-    await withScreen(host(() => catalog), async ({ calls, settle, text }) => {
-      assert.deepEqual(draftsFor(calls), ["localhost-run"]);
-      catalog = { ...catalog, providers: catalog.providers.map((row) => row.providerId === "localhost-run"
-        ? way("localhost-run", { prerequisites: [prerequisite("SSH permission", "denied")] }) : row) };
-      for (let n = 0; n < 3; n++) {
-        await act(async () => t.mock.timers.tick(3000));
-        await settle();
-      }
-      assert.deepEqual(draftsFor(calls), alternative ? ["localhost-run", "cloudflare-named"] : ["localhost-run"]);
-      // RAISE rule 4: a machine-specific prerequisite is explained in plain words.
-      assert.match(text(), /This way needs another step before it can work/);
-      if (alternative) assert.match(text(), /Using Cloudflare instead/);
-      else assert.doesNotMatch(text(), /Turn on remote access/);
-    });
+test("a denied prerequisite on the selected way blocks it in place and never moves the person to another way", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "Date"] });
+  let catalog = { ...noTailscale, providers: [way("localhost-run"), way("cloudflare-named")] };
+  await withScreen(host(() => catalog), async ({ calls, container, settle, text }) => {
+    assert.deepEqual(draftsFor(calls), ["localhost-run"]);
+    catalog = { ...catalog, providers: catalog.providers.map((row) => row.providerId === "localhost-run"
+      ? way("localhost-run", { prerequisites: [prerequisite("SSH permission", "denied")] }) : row) };
+    for (let n = 0; n < 3; n++) {
+      await act(async () => t.mock.timers.tick(3000));
+      await settle();
+    }
+    assert.deepEqual(draftsFor(calls), ["localhost-run"], "Cloudflare is not prepared for the person");
+    assert.match(container.querySelector("[aria-label='Choose a way'] input:checked")!.closest("label")!.textContent!, /Temporary address/);
+    // RAISE rule 4: a machine-specific prerequisite is explained in plain words.
+    assert.match(text(), /This way needs another step before it can work/);
+    assert.doesNotMatch(text(), /Turn on remote access|instead/);
   });
-}
+});
 
 test("a final review arriving after Funnel policy demotion cannot start the old way", async () => {
   const lateReview = deferred<Result>();
@@ -443,11 +460,11 @@ test("a final review arriving after Funnel policy demotion cannot start the old 
     assert.equal(reviews, 2, "the final refresh is actually pending");
     await act(async () => policy.resolve(ok(blockedView("tailscale-funnel-policy"))));
     await settle();
-    assert.match(container.querySelector("[aria-label='Choose a way'] input:checked")!.closest("label")!.textContent!, /Temporary address/);
+    assert.match(container.querySelector("[aria-label='Choose a way'] input:checked")!.closest("label")!.textContent!, /Tailscale · public address/, "the selection is kept, blocked");
     await act(async () => lateReview.resolve(ok({ id: "late-review", kind: "route", candidate: candidate("tailscale-funnel") })));
     await settle();
     assert.equal(calls.filter((call) => call.url === "/operations").length, 0);
-    const other = container.querySelector<HTMLInputElement>("input[type=radio]:checked")!;
+    const other = [...container.querySelectorAll<HTMLInputElement>("[aria-label='Choose a way'] input[type=radio]")].find((node) => node.value === "localhost-run")!;
     assert.equal(other.disabled, false, "stale return clears busy");
   }, /Tailscale · public address/);
 });

@@ -198,3 +198,80 @@ test("a step's own words never name the dependency, whichever form shows them", 
     assert.doesNotMatch(text(), /gozar/i);
   });
 });
+
+test("a preparation that never settles ends in a block with Try again, and a late answer from it is ignored", async () => {
+  let release: (value: Result) => void = () => {};
+  let first = true;
+  const handler = host({
+    "/drafts": () => {
+      if (!first) return ok(draftWith([]));
+      first = false;
+      return new Promise<Result>((resolve) => { release = resolve; });
+    },
+  });
+  await withScreen(handler, async ({ container, calls, settle, text }) => {
+    assert.match(text(), /Checking this computer/);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 120)); });
+    const shown = underList(container);
+    assert.ok(!shown.checking, "the wait has ended");
+    assert.ok(shown.alerts.some((alert) => /This is taking longer than it should\./.test(alert)), shown.alerts.join(" | "));
+    assert.ok(shown.buttons.includes("Try again"), shown.buttons.join(" | "));
+    // The first request answers after the deadline: it changes nothing on the page.
+    await act(async () => release(ok(draftWith([effectful]))));
+    await settle();
+    assert.ok(!underList(container).buttons.includes("Allow"), "a late answer from a cancelled attempt is ignored");
+    const retry = [...container.querySelectorAll("button")].find((node) => node.textContent === "Try again")!;
+    await act(async () => retry.click());
+    await settle();
+    assert.equal(calls.filter((call) => call.url === "/drafts").length, 2, "Try again prepares again");
+    assert.match(text(), /Turn on remote access/);
+  }, { prepareDeadlineMs: 40 });
+});
+
+test("where remote access cannot run, the page says so in one sentence and lists no ways", async () => {
+  const handler = host({ "/host-capabilities": ok({ "host.platform": { known: true, value: "win32" } }) });
+  await withScreen(handler, async ({ container, calls, text }) => {
+    assert.equal(container.querySelector("[aria-label='Choose a way']"), null, "no list of ways, empty or not");
+    assert.equal(container.querySelectorAll("input[type=radio]").length, 0);
+    assert.match(text(), /Remote access isn't available on Windows yet\./);
+    assert.match(text(), /Assistants that run on this computer can still connect to DataConnect here\./);
+    assert.equal(container.querySelectorAll("button").length, 0, "no button that leads nowhere");
+    assert.equal(container.querySelectorAll("[role=alert]").length, 0, "this is a fact, not a failure");
+    assert.equal(calls.filter((call) => call.url === "/drafts").length, 0, "nothing is prepared");
+  });
+  for (const platform of ["linux", "darwin"]) {
+    await withScreen(host({ "/host-capabilities": ok({ "host.platform": { known: true, value: platform } }) }), async ({ container }) => {
+      assert.ok(container.querySelector("[aria-label='Choose a way']"), `${platform} lists its ways`);
+    });
+  }
+});
+
+test("the page names a way by our own words in sentences and errors, never by the dependency's label", async () => {
+  const labelled = { ...provider, label: "Vendor Label X" };
+  const withLabel = { ...candidate, display: { ...candidate.display, label: "Vendor Label X" } };
+  for (const handler of [
+    host({ "/catalog": ok({ ...catalog, providers: [labelled] }), "/drafts/d-1/review": ok({ ...review, candidate: withLabel }) }),
+    host({ "/catalog": ok({ ...catalog, providers: [labelled] }), "/drafts": fail("provider_unavailable") }),
+  ]) {
+    await withScreen(handler, async ({ text }) => {
+      assert.doesNotMatch(text(), /Vendor Label X/);
+    });
+  }
+});
+
+test("the lines that are true before any check sit under the address field, above its one button", async () => {
+  await withScreen(host({ "/drafts": ok(draftWith([effectful], [originInput])) }), async ({ container }) => {
+    const form = container.querySelector("[aria-label='Your own address']")!;
+    const lines = [...form.querySelectorAll("li")];
+    assert.deepEqual(lines.map((node) => node.textContent), [
+      "People who open the address must sign in with your password. Apps also need your permission.",
+      "DataConnect charges nothing for this. Your own domain and hosting cost whatever you pay for them.",
+    ]);
+    const field = form.querySelector("input")!;
+    const button = form.querySelector("button")!;
+    for (const line of lines) {
+      assert.ok(field.compareDocumentPosition(line) & 4, "after the field");
+      assert.ok(line.compareDocumentPosition(button) & 4, "before the button");
+    }
+  });
+});

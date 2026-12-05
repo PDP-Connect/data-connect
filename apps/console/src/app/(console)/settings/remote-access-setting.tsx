@@ -10,14 +10,15 @@ import type {
   projectRoute,
   projectRuntimeReview,
 } from "pdpp-reference-implementation/reachability-projection";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { Field } from "../components/field.tsx";
 import { migrateLegacySetupReservations } from "../../../lib/legacy-setup-reservations.ts";
 import { canOpenOwnerPasswordWindowAction, requestOwnerPasswordWindowAction } from "./owner-password-first-setup-actions.ts";
 import { EarlierSetupCard } from "./earlier-setup-card.tsx";
 import { CHOOSE_PASSWORD, PASSWORD_PROMPT } from "./password-prompt.ts";
 import { ProviderSetup } from "./provider-setup.tsx";
-import { familyName, type ServiceEntry, setupCards } from "./setup-services.ts";
+import { type ServiceEntry, setupCards } from "./setup-services.ts";
+import { serviceName, wayTitle as ourWayTitle } from "./way-text.ts";
 import { requestReachability } from "./reachability-client.ts";
 import { OnCard } from "./on-card.tsx";
 import { type CheckOutcome, createRecheckLoop } from "./recheck-loop.ts";
@@ -144,6 +145,58 @@ function OffStatusRow({ possiblyLive, framed = false, localOnly = true }: { poss
   );
 }
 
+/** The selected way, when this computer can no longer run it. The list above stays; choosing another way is the person's call. */
+function BlockedWay({ title, reason, link }: { title: string; reason?: string; link?: { label: string; href: string } }) {
+  return (
+    <div className="rr-g-stack" role="alert">
+      <p className="rr-g-verdict">{title} can't be used now.</p>
+      <p className="rr-g-second">
+        {reason ?? "This computer no longer offers it."}{" "}
+        {link ? (
+          <a className="underline underline-offset-4" href={link.href} rel="noreferrer" target="_blank">
+            {link.label} ↗
+          </a>
+        ) : null}
+      </p>
+    </div>
+  );
+}
+
+/** Getting a way ready touches the host and sometimes the service's own servers; past this the page stops waiting. */
+const PREPARE_DEADLINE_MS = 60_000;
+
+/** With a way on, the page opens on it. Another way is one fold away, and starts by turning this one off. */
+function DifferentWay({ busy, onTurnOff }: { busy: boolean; onTurnOff: () => void }) {
+  return (
+    <details>
+      <summary className="rr-g-text-body cursor-pointer text-muted-foreground">Use a different way</summary>
+      <div className="rr-g-stack">
+        <p className="rr-g-text-body">Turn this address off first, then choose another way.</p>
+        <div className="flex flex-wrap gap-3">
+          <Button tone="outlined" disabled={busy} onClick={onTurnOff} type="button">
+            Turn off and choose another way
+          </Button>
+        </div>
+      </div>
+    </details>
+  );
+}
+
+/** Operating systems the host can run remote access on. The server reports its own as `host.platform`. */
+const REMOTE_ACCESS_PLATFORMS: ReadonlySet<string> = new Set(["linux", "darwin"]);
+
+/** The page when remote access cannot run on this computer at all: one sentence, and what does work. */
+function PlatformNotice({ platform }: { platform: string }) {
+  return (
+    <div className="rr-g-stack" role="status">
+      <p className="rr-g-verdict">
+        Remote access isn't available on {platform === "win32" ? "Windows" : "this computer's system"} yet.
+      </p>
+      <p className="rr-g-second">Assistants that run on this computer can still connect to DataConnect here.</p>
+    </div>
+  );
+}
+
 /** Why remote access could not be checked, from the host's own reason. A reason this page has no words for is left out, not guessed. */
 function recoveryBlockedWords(reason: string | null): string {
   const why =
@@ -157,6 +210,7 @@ function recoveryBlockedWords(reason: string | null): string {
 
 export function RemoteAccessSetting({
   assistantName,
+  prepareDeadlineMs = PREPARE_DEADLINE_MS,
   assistantReach,
   home = "desktop",
   request = requestReachability,
@@ -169,6 +223,8 @@ export function RemoteAccessSetting({
   frame,
 }: {
   assistantName?: string;
+  /** How long getting the selected way ready may take before the page stops waiting and offers Try again. */
+  prepareDeadlineMs?: number;
   /** Set when the assistant being connected runs on the internet: only ways that give an internet address are offered. */
   assistantReach?: "internet";
   home?: DataHome;
@@ -195,6 +251,11 @@ export function RemoteAccessSetting({
   const [capabilities, setCapabilities] = useState<
     Record<string, { known: boolean; value?: boolean | string; reason?: string }>
   >({});
+  const reportedPlatform = capabilities["host.platform"];
+  const unsupportedPlatform =
+    reportedPlatform?.known && typeof reportedPlatform.value === "string" && !REMOTE_ACCESS_PLATFORMS.has(reportedPlatform.value)
+      ? reportedPlatform.value
+      : null;
   const [inventory, setInventory] = useState<Inventory | null>(null);
   const [state, setState] = useState<State>({ routes: [], reasons: {}, starting: false });
   const stateNow = useRef(state);
@@ -207,7 +268,6 @@ export function RemoteAccessSetting({
   // Ways whose own setup ended blocked on an administrator step.
   const [blocks, setBlocks] = useState<Blocks>({});
   // Why the console moved off a way the owner was on.
-  const [switchNote, setSwitchNote] = useState<string | null>(null);
   // Bumped whenever the way on screen changes. A preparation or click binds to
   // the value it started with and sends nothing positive once it has moved on.
   const selection = useRef(0);
@@ -504,12 +564,14 @@ export function RemoteAccessSetting({
   const scope = { assistantReach } as const;
   const recommended = inventory ? recommendedWay(inventory, capabilities, blocks, scope) : undefined;
   const pinnedWay = inventory && pinned ? inventory.providers.find((item) => item.providerId === pinned) : undefined;
-  // The pinned way stays until it truly cannot be used: a way whose prerequisite
-  // is only unreadable for a moment is not one.
-  const way = pinnedWay && !wayUnusable(pinnedWay, capabilities, blocks) ? pinnedWay : recommended;
-  const wayUsage = way ? pickUsage(way, capabilities) : null;
-  const wayId = way?.providerId ?? null;
-  const wayLabel = way ? plain(familyName(way.providerId, way.label)) : undefined;
+  // Once a way is selected it stays selected: if the computer can no longer run it, the page shows it blocked
+  // with the reason. Moving to another way is the person's choice, never the page's.
+  const way = pinnedWay ?? (pinned === null ? recommended : undefined);
+  const wayBlocked = pinned !== null && (!way || wayUnusable(way, capabilities, blocks));
+  const wayUsage = way && !wayBlocked ? pickUsage(way, capabilities) : null;
+  const wayId = way?.providerId ?? pinned;
+  const blockedRow = way && wayBlocked ? wayRow(way, capabilities, blocks, home, assistantName) : null;
+  const wayLabel = way ? serviceName(way.providerId) : undefined;
   // The selected way's card title, as the Turn on card's caption reads it.
   const wayTitle = way ? plain(wayRow(way, capabilities, blocks, home, assistantName).title) : null;
   // Read by a sign-in step already under way: it must not show or open for a way the owner has left.
@@ -519,7 +581,7 @@ export function RemoteAccessSetting({
   const mutationBlocked = busy || stale || state.starting;
   // The password is the only gate on an address reachable from the internet,
   // so nothing can be turned on until the owner has chosen one.
-  const passwordMissing = passwordStatus(state) === "missing";
+  const passwordMissing = unsupportedPlatform === null && passwordStatus(state) === "missing";
   const [canSetPasswordHere, setCanSetPasswordHere] = useState<boolean | null>(null);
   useEffect(() => {
     if (!passwordMissing) return;
@@ -635,29 +697,17 @@ export function RemoteAccessSetting({
       (outcome === "done" && state.routes.length > 0 && operation.kind !== "start"));
   const recoveryPending = state.recovery?.pending === true;
   const recoveryBlocked = Boolean(state.recovery?.blockedBy);
-  const readyToPrepare = idle && !recoveryPending && !recoveryBlocked && !passwordMissing && wayId !== null && wayUsage !== null;
+  const readyToPrepare = idle && unsupportedPlatform === null && !recoveryPending && !recoveryBlocked && !passwordMissing && wayId !== null && wayUsage !== null;
 
-  // Preparation for a way pins it. If that replaces a way the owner was on,
-  // the old way could no longer be used: say why.
+  // A way that can no longer run stops whatever was under way for it: a late answer must not start it.
+  useEffect(() => {
+    if (wayBlocked) selection.current += 1;
+  }, [wayBlocked]);
+
+  // The first preparation pins the way it prepares; a way the person picks is pinned by the pick.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the way on screen changes
   useEffect(() => {
-    if (!wayId && pinnedWay && wayUnusable(pinnedWay, capabilities, blocks)) {
-      selection.current += 1;
-      const from = wayRow(pinnedWay, capabilities, blocks, home);
-      setSwitchNote(`${from.title} can\'t be used now: ${from.missing?.text ?? "No usable way is available."}`);
-      return;
-    }
-    if (!readyToPrepare || !way || !wayId || pinned === wayId) return;
-    if (pinned !== null) {
-      selection.current += 1;
-      const from = pinnedWay ? wayRow(pinnedWay, capabilities, blocks, home) : null;
-      setSwitchNote(
-        from
-          ? `${from.title} can't be used now${from.missing ? `: ${from.missing.text}` : "."} Using ${plain(wayRow(way, capabilities, blocks, home).title)} instead.`
-          : null
-      );
-    }
-    setPinned(wayId);
+    if (readyToPrepare && wayId && pinned === null) setPinned(wayId);
   }, [readyToPrepare, wayId, pinned]);
 
   // `send` only wraps `request`; `prepRun` re-runs preparation when a review expires.
@@ -676,6 +726,16 @@ export function RemoteAccessSetting({
         ? current
         : { status: "preparing" }
     );
+    // A request that never settles must not leave the page on "Checking this computer…": at the deadline this
+    // attempt is cancelled, a late answer from it is ignored, and the person gets Try again.
+    const deadline = setTimeout(() => {
+      if (!active) return;
+      active = false;
+      selection.current += 1;
+      refreshing.current = null;
+      setPrep({ status: "idle" });
+      setPrepError(toDisplayError(new ReachabilityFailure(publicError("prepare_timed_out")), "action", wayLabel, "prepare"));
+    }, prepareDeadlineMs);
     void prepare(wayId, wayUsage, isCurrent)
       .then(async (result) => {
         if (result.kind === "sign-in") {
@@ -697,6 +757,7 @@ export function RemoteAccessSetting({
       })
       .then((result) => {
         if (!active) return;
+        clearTimeout(deadline);
         refreshing.current = null;
         if (result.kind === "ready") {
           const before = shownReview.current;
@@ -710,6 +771,7 @@ export function RemoteAccessSetting({
       })
       .catch((failure) => {
         if (!active) return;
+        clearTimeout(deadline);
         refreshing.current = null;
         setPrep({ status: "idle" });
         if (failure instanceof PreparationStopped) return;
@@ -717,6 +779,7 @@ export function RemoteAccessSetting({
       });
     return () => {
       active = false;
+      clearTimeout(deadline);
     };
   }, [readyToPrepare, wayId, wayUsage, prepRun, request]);
 
@@ -858,7 +921,6 @@ export function RemoteAccessSetting({
     selection.current += 1;
     setConfirmTurnOn(null);
     setPinned(providerId);
-    setSwitchNote(null);
     setChanged(null);
     shownReview.current = null;
     setPrepError(null);
@@ -1165,7 +1227,7 @@ export function RemoteAccessSetting({
   );
   const showOffStatus = !firstAddress && (possiblyLive || !addressWarning);
   const serviceLabel = wayLabel ?? "the service";
-  const done = prep.status === "done" && prep.providerId === wayId ? prep.result : null;
+  const done = prep.status === "done" && prep.providerId === wayId && wayUsage !== null ? prep.result : null;
   const content = (
     <DiagnosticsContext.Provider value={{ appVersion, technical }}>
     {/* The page's Section already names this card; no second heading here. */}
@@ -1286,9 +1348,9 @@ export function RemoteAccessSetting({
         <section aria-label="Turn on remote access" className="grid gap-4">
           {showOffStatus && visibleRoutes.length === 0 && !operation && reservations.length === 0 ? <OffStatusRow localOnly={localOnly} possiblyLive={possiblyLive} /> : null}
           <div className="grid gap-4">
+            {unsupportedPlatform !== null ? <PlatformNotice platform={unsupportedPlatform} /> : <>
             <p className="rr-g-text-body text-muted-foreground">Choose whether to use DataConnect from your phone or with {assistantName ?? "an app"}.</p>
             {inventory ? <WaysList assistant={assistantName} assistantReach={assistantReach} home={home} inventory={inventory} capabilities={capabilities} blocks={blocks} disabled={mutationBlocked || recoveryPending || recoveryBlocked} pickedId={wayId} onPick={pickWay} /> : null}
-            {switchNote ? <p className="rr-g-text-body text-muted-foreground" role="status">{switchNote}</p> : null}
             {/* The selected way's one action, or the reason it has none. Nothing else may sit here empty. */}
             <div className="grid gap-4" data-way-action="">
               {recoveryBlock ? recoveryNotice : null}
@@ -1334,10 +1396,9 @@ export function RemoteAccessSetting({
                   wayTitle={wayTitle}
                 />
               ) : null}
-              {wayId && wayUsage === null ? (
-                <p className="rr-g-text-body text-muted-foreground" role="status">Remote access can't start with this way on this computer.</p>
-              ) : null}
+              {wayId && wayUsage === null ? <BlockedWay link={blockedRow?.missing?.link} reason={blockedRow?.missing?.text} title={blockedRow?.title ?? ourWayTitle(wayId) ?? "The way you chose"} /> : null}
             </div>
+            </>}
           </div>
         </section>
       ) : null}
@@ -1498,15 +1559,15 @@ export function RemoteAccessSetting({
             const onWay = routeProvider
               ? {
                   title: plain(wayRow(routeProvider, capabilities, blocks).title),
-                  provider: plain(familyName(routeProvider.providerId, routeProvider.label)),
+                  provider: serviceName(routeProvider.providerId),
                   reach: routeProvider.reach,
                 }
               : null;
             return (
+              <Fragment key={route.handle.id}>
               <OnCard
                 addressChanged={addressChanged && route.origin === onOrigin}
                 busy={busy}
-                key={route.handle.id}
                 now={now}
                 onTurnOff={() => requestStop(route, false)}
                 route={route}
@@ -1514,10 +1575,12 @@ export function RemoteAccessSetting({
                 way={onWay}
               >
                 {extras}
-                <Diagnostics technicalOnly={!hostReasonShown} label="Connection diagnostics" note={`What we checked, and everything ${routeProvider ? plain(routeProvider.label) : serviceLabel} reports`}>
+                <Diagnostics technicalOnly={!hostReasonShown} label="Connection diagnostics" note={`What we checked, and everything ${routeProvider ? serviceName(routeProvider.providerId) : serviceLabel} reports`}>
                   {detailsBody}
                 </Diagnostics>
               </OnCard>
+              <DifferentWay busy={busy} onTurnOff={() => requestStop(route, false)} />
+              </Fragment>
             );
           }
           const cardProof = (attention === "cleanup-unconfirmed" || route.cleanup.state === "unconfirmed") ? null : routeCardProofLine(route, now, { synthetic: state.evidenceSource === "synthetic" });

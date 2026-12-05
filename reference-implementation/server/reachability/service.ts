@@ -297,15 +297,19 @@ export class ReachabilityService {
       "runtime.durable",
       ...Object.keys(this.host.hostCapabilities),
     ]);
-    return Object.fromEntries(
-      [...ids].map((id) => {
-        const observation = hostCapability(this.host.hostCapabilities, id);
-        return [
-          id,
-          observation.known ? { known: true, value: observation.value } : { known: false, reason: observation.reason },
-        ];
-      })
-    );
+    return {
+      ...Object.fromEntries(
+        [...ids].map((id) => {
+          const observation = hostCapability(this.host.hostCapabilities, id);
+          return [
+            id,
+            observation.known ? { known: true, value: observation.value } : { known: false, reason: observation.reason },
+          ];
+        })
+      ),
+      // The operating system this process runs on: the console says plainly when remote access cannot run there.
+      "host.platform": { known: true, value: process.platform },
+    };
   }
   async hostSettings() {
     return this.host.hostSettings
