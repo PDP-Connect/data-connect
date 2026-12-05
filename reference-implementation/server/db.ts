@@ -1198,6 +1198,15 @@ CREATE TABLE IF NOT EXISTS owner_password_verifier (
 CREATE INDEX IF NOT EXISTS idx_owner_device_auth_status_expires
   ON owner_device_auth(status, expires_at);
 
+-- One window per owner for device user codes typed with no approval_id (they name no request when wrong, so
+-- there is no request row to count them on). window_started_at is epoch seconds on the database's clock;
+-- reserved is the places taken in the window. See server/queries/auth/owner-device-code-guesses/.
+CREATE TABLE IF NOT EXISTS owner_device_code_guesses (
+  owner_subject_id  TEXT PRIMARY KEY,
+  window_started_at INTEGER NOT NULL,
+  reserved          INTEGER NOT NULL CHECK (reserved >= 0)
+);
+
 CREATE TABLE IF NOT EXISTS web_push_subscriptions (
   id                  TEXT PRIMARY KEY,
   owner_subject_id    TEXT NOT NULL,

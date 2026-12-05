@@ -39,9 +39,16 @@ export interface AsDeviceDecisionPendingRow {
   readonly [extra: string]: unknown;
 }
 
-/** Budget for code-only guesses: see server/device-code-guess-budget.ts for the policy and its numbers. */
+/**
+ * Budget for code-only guesses: one window per approving owner, kept in the database (see
+ * `reserveOwnerDeviceCodeGuess` in server/auth.ts for the policy and its numbers).
+ */
 export interface AsDeviceDecisionCodeGuessBudget {
-  reserve: (key: string) => { readonly admitted: boolean; readonly refund: () => void };
+  /**
+   * Take one place in the owner's window, atomically in the store. `refund` gives it back (once) when the
+   * code was right; a refused reservation has nothing to refund.
+   */
+  reserve: (ownerSubjectId: string) => Promise<{ readonly admitted: boolean; readonly refund: () => Promise<void> }>;
 }
 
 export interface AsDeviceDecisionDependencies {
@@ -56,7 +63,7 @@ export interface AsDeviceDecisionDependencies {
     authorizationFence?: AsDeviceDecisionInput["authorizationFence"],
     approvalId?: string
   ) => Promise<unknown> | unknown;
-  /** Reserved per approving owner, before any awaited work, for an approve that names no request. */
+  /** Reserved per approving owner, before the code is looked up, for an approve that names no request. */
   codeGuessBudget: AsDeviceDecisionCodeGuessBudget;
   deny: (userCode: string, subjectId: string) => Promise<unknown> | unknown;
   getByApprovalId: (
@@ -117,7 +124,7 @@ export async function executeAsDeviceDecision(
 ): Promise<AsDeviceDecisionOutcome> {
   let userCode = input.userCode || null;
   let approvalMatch: string | undefined;
-  let codeGuess: ReturnType<AsDeviceDecisionCodeGuessBudget["reserve"]> | undefined;
+  let codeGuess: Awaited<ReturnType<AsDeviceDecisionCodeGuessBudget["reserve"]>> | undefined;
   if (input.action === "approve" && input.approvalId) {
     // Approving by approval_id is the owner console's path, and the console never learns the user code: the
     // owner types the code their device shows. The approval is accepted only when it matches this exact
@@ -148,9 +155,10 @@ export async function executeAsDeviceDecision(
     approvalMatch = input.approvalId;
   } else if (input.action === "approve" && userCode) {
     // No approval_id: the code alone names the request, and a wrong one names none, so there is no row to
-    // count it on. Take a place in the approving owner's budget now, before any awaited work, so callers
-    // racing each other cannot spend more than the budget; a right code gives its place back below.
-    codeGuess = deps.codeGuessBudget.reserve(`owner:${input.subjectId}`);
+    // count it on. Take a place in the approving owner's budget now, before the code is looked up. The store
+    // takes it atomically (one conditional upsert), so callers racing each other, in this process or another,
+    // cannot spend more than the budget; a right code gives its place back below.
+    codeGuess = await deps.codeGuessBudget.reserve(input.subjectId);
     if (!codeGuess.admitted) {
       return failure(429, "too_many_attempts", TOO_MANY_ATTEMPTS);
     }
@@ -186,7 +194,9 @@ export async function executeAsDeviceDecision(
   try {
     if (input.action === "approve") {
       await deps.approve(userCode, input.subjectId, input.authorizationFence, approvalMatch);
-      codeGuess?.refund();
+      await codeGuess?.refund().catch(() => {
+        // The approval stands. A refund that fails leaves the place taken, which only errs toward refusing.
+      });
     } else {
       await deps.deny(userCode, input.subjectId);
     }

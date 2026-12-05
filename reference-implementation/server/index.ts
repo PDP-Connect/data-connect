@@ -1,6 +1,5 @@
 import { formatConnectionDisplayName } from "@pdpp/display";
 import { resolvePersistentWebPushConfig } from "./web-push-key-config.ts";
-import { createDeviceCodeGuessBudget } from "./device-code-guess-budget.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
@@ -1159,6 +1158,7 @@ interface OwnerDeviceAuthStore {
   deny: (userCode: string, subjectId?: string) => Promise<void>;
   exchangeDeviceCode: (input: { clientId: string; deviceCode: string }) => Promise<unknown>;
   recordWrongCode: (approvalId: string) => Promise<{ closed: boolean } | null>;
+  reserveCodeGuess: (ownerSubjectId: string) => Promise<{ admitted: boolean; refund: () => Promise<void> }>;
   getByApprovalId: (approvalId: string) => Promise<unknown>;
   getByUserCode: (userCode: string) => Promise<unknown>;
   initiate: (clientId: string, opts?: Record<string, unknown>) => Promise<unknown>;
@@ -5258,9 +5258,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // `split-reference-server-by-route-family` (§6). Behaviour-preserving:
   // same owner-session + CSRF enforcement, same subject-id resolution,
   // same hosted-UI HTML rendering, same error mapping.
-  // Code-only guesses are budgeted per owner for the life of this server (see server/device-code-guess-budget.ts);
-  // wrong codes for a known request are counted on that request's own row.
-  const deviceCodeGuessBudget = createDeviceCodeGuessBudget();
+  // Wrong codes for a known request are counted on that request's own row; code-only guesses are budgeted in a
+  // per-owner window row. Both live in the database, so the bound holds across restarts and server processes.
   mountAsDeviceUi(app, {
     deviceDecision: {
       approve: (
@@ -5270,7 +5269,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
         approvalId?: string
       ) =>
         ownerDeviceAuthStore.approve(userCode, subjectId, authorizationFence, approvalId),
-      codeGuessBudget: deviceCodeGuessBudget,
+      codeGuessBudget: { reserve: (ownerSubjectId: string) => ownerDeviceAuthStore.reserveCodeGuess(ownerSubjectId) },
       deny: (userCode: string, subjectId: string) => ownerDeviceAuthStore.deny(userCode, subjectId),
       getByApprovalId: (approvalId: string) => ownerDeviceAuthStore.getByApprovalId(approvalId),
       recordWrongCode: (approvalId: string) => ownerDeviceAuthStore.recordWrongCode(approvalId),

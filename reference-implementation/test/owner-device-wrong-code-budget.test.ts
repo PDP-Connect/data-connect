@@ -31,7 +31,12 @@ import {
   seedPreRegisteredClients,
 } from "../server/auth.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
-import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import {
+  closePostgresStorage,
+  initPostgresStorage,
+  postgresQuery,
+  withPostgresTransaction,
+} from "../server/postgres-storage.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
@@ -285,7 +290,7 @@ test("owner-device wrong-code budget on PostgreSQL", { skip: !TEST_POSTGRES_URL 
       await seedPreRegisteredClients([
         { client_id: CLIENT_ID, metadata: { client_name: "Wrong Code Client", token_endpoint_auth_method: "none" } },
       ]);
-      await runScenarios({
+      const pgBackend: Backend = {
         expireByClock: async (deviceCode) => {
           await postgresQuery("UPDATE owner_device_auth SET expires_at = $1 WHERE device_code = $2", [
             new Date(Date.now() - 1000).toISOString(),
@@ -335,7 +340,25 @@ test("owner-device wrong-code budget on PostgreSQL", { skip: !TEST_POSTGRES_URL 
           );
           return result.rows[0] as RowState;
         },
-      });
+      };
+      await runScenarios(pgBackend);
+      // Expiry is judged by the statement's own clock at write time, not by a time sampled before the statement
+      // waited for the row lock: a wrong code that waits behind a lock while the request expires counts nothing.
+      {
+        const r = await startRequest(pgBackend);
+        let counted: Promise<unknown> = Promise.resolve("never ran");
+        await withPostgresTransaction(async (client) => {
+          await client.query("SELECT 1 FROM owner_device_auth WHERE device_code = $1 FOR UPDATE", [r.deviceCode]);
+          await client.query("UPDATE owner_device_auth SET expires_at = $1 WHERE device_code = $2", [
+            new Date(Date.now() + 700).toISOString(),
+            r.deviceCode,
+          ]);
+          counted = recordOwnerDeviceWrongCode(r.approvalId);
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+        });
+        assert.equal(await counted, null, "the request expired while the wrong code waited, so it counted nothing");
+        assert.deepEqual(await pgBackend.row(r.deviceCode), { status: "pending", token_id: null, wrong_attempts: 0 });
+      }
       // A database from before the column existed gains it, with zero for the old rows.
       const started = await initiateOwnerDeviceAuthorization(CLIENT_ID, { expiresIn: 300, interval: 1 });
       await postgresQuery("ALTER TABLE owner_device_auth DROP COLUMN wrong_attempts");

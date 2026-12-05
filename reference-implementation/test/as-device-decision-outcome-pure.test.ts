@@ -19,7 +19,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { createDeviceCodeGuessBudget } from "../server/device-code-guess-budget.ts";
+import { createFakeCodeGuessBudget } from "./helpers/fake-code-guess-budget.ts";
 import {
   type AsDeviceDecisionDependencies,
   type AsDeviceDecisionInput,
@@ -49,7 +49,7 @@ function baseDeps(overrides: Partial<AsDeviceDecisionDependencies> = {}): AsDevi
     approve: async () => {},
     // biome-ignore lint/suspicious/noEmptyBlockStatements: intentional no-op test double represents an optional side effect.
     deny: async () => {},
-    codeGuessBudget: createDeviceCodeGuessBudget({ max: 5 }),
+    codeGuessBudget: createFakeCodeGuessBudget({ max: 5 }),
     recordWrongCode: async () => ({ closed: false }),
     getByApprovalId: async () => ({ status: "pending", user_code: "UC-FROM-ROW" }),
     ...overrides,
@@ -358,12 +358,14 @@ test("executeAsDeviceDecision: a code that is not a plausible code is refused wi
 });
 
 // The code-only path cannot name a request (a wrong code matches none), so its budget is per approving owner.
-// It is reserved before any awaited work and refunded on success, so callers racing each other cannot spend more.
+// It is reserved in one atomic store step before the code is looked up, and refunded on a right code, so
+// callers racing each other cannot spend more than the budget (the store's atomicity is proved on both
+// databases in owner-device-code-guess-budget.test.ts).
 
 test("executeAsDeviceDecision: concurrent code-only guesses cannot exceed the owner's budget", async () => {
   let approveCalls = 0;
   const deps = baseDeps({
-    codeGuessBudget: createDeviceCodeGuessBudget({ max: 3 }),
+    codeGuessBudget: createFakeCodeGuessBudget({ max: 3 }),
     approve: async () => {
       approveCalls += 1;
       await new Promise((resolve) => setTimeout(resolve, 5));
@@ -386,7 +388,7 @@ test("executeAsDeviceDecision: wrong code-only guesses block that owner until th
   let now = 0;
   const approved: string[] = [];
   const deps = baseDeps({
-    codeGuessBudget: createDeviceCodeGuessBudget({ max: 3, now: () => now, windowMs: 60_000 }),
+    codeGuessBudget: createFakeCodeGuessBudget({ max: 3, now: () => now, windowMs: 60_000 }),
     // biome-ignore lint/suspicious/useAwait: async test doubles retain the Promise-returning dependency contract and its microtask timing.
     approve: async (uc) => {
       if (uc !== "RIGHT1") {
@@ -415,7 +417,7 @@ test("executeAsDeviceDecision: wrong code-only guesses block that owner until th
 test("executeAsDeviceDecision: an implausible code-only guess is refused without a store call and keeps its reservation", async () => {
   let approveCalls = 0;
   const deps = baseDeps({
-    codeGuessBudget: createDeviceCodeGuessBudget({ max: 2 }),
+    codeGuessBudget: createFakeCodeGuessBudget({ max: 2 }),
     // biome-ignore lint/suspicious/useAwait: async test doubles retain the Promise-returning dependency contract and its microtask timing.
     approve: async () => {
       approveCalls += 1;
@@ -442,4 +444,58 @@ test("executeAsDeviceDecision: approve is asked for the matched request, not for
   );
   assert.ok(out.outcome === "success");
   assert.deepEqual(seen, [["WDJB-MJHT", "owner", undefined, "ap-9"]]);
+});
+
+test("executeAsDeviceDecision: the code-only budget is reserved for the approving owner, and a failed refund does not undo the approval", async () => {
+  const reserved: string[] = [];
+  let refundCalls = 0;
+  const approved: string[] = [];
+  const deps = baseDeps({
+    codeGuessBudget: {
+      // biome-ignore lint/suspicious/useAwait: async test doubles retain the Promise-returning dependency contract and its microtask timing.
+      reserve: async (ownerSubjectId: string) => {
+        reserved.push(ownerSubjectId);
+        return {
+          admitted: true,
+          // biome-ignore lint/suspicious/useAwait: async test doubles retain the Promise-returning dependency contract and its microtask timing.
+          refund: async () => {
+            refundCalls += 1;
+            throw new Error("database went away");
+          },
+        };
+      },
+    },
+    // biome-ignore lint/suspicious/useAwait: async test doubles retain the Promise-returning dependency contract and its microtask timing.
+    approve: async (uc) => {
+      approved.push(uc);
+    },
+  });
+  const out = await executeAsDeviceDecision(inputFor({ action: "approve", subjectId: "owner-7", userCode: "RIGHT1" }), deps);
+  assert.ok(out.outcome === "success", "the approval stands");
+  assert.deepEqual(reserved, ["owner-7"]);
+  assert.equal(refundCalls, 1);
+  assert.deepEqual(approved, ["RIGHT1"]);
+});
+
+test("executeAsDeviceDecision: a wrong code-only guess keeps its reservation (no refund)", async () => {
+  let refundCalls = 0;
+  const deps = baseDeps({
+    codeGuessBudget: {
+      // biome-ignore lint/suspicious/useAwait: async test doubles retain the Promise-returning dependency contract and its microtask timing.
+      reserve: async () => ({
+        admitted: true,
+        // biome-ignore lint/suspicious/useAwait: async test doubles retain the Promise-returning dependency contract and its microtask timing.
+        refund: async () => {
+          refundCalls += 1;
+        },
+      }),
+    },
+    // biome-ignore lint/suspicious/useAwait: async test doubles retain the Promise-returning dependency contract and its microtask timing.
+    approve: async () => {
+      throw Object.assign(new Error("Unknown user code"), { code: "not_found" });
+    },
+  });
+  const out = await executeAsDeviceDecision(inputFor({ action: "approve", userCode: "WRONG1" }), deps);
+  assert.deepEqual(outcomeOf(out), [400, "not_found"]);
+  assert.equal(refundCalls, 0);
 });

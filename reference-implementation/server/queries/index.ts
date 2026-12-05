@@ -219,6 +219,10 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly authOwnerDeviceAuthMarkExpired: MutationQuery;
   readonly authOwnerDeviceAuthRecordWrongCode: MutationQuery;
   readonly authOwnerDeviceAuthUpdateLastPolled: MutationQuery;
+  // Auth — owner_device_code_guesses (per-owner window for code-only device approvals)
+  readonly authOwnerDeviceCodeGuessesGetWindow: ReadOneQuery;
+  readonly authOwnerDeviceCodeGuessesRefund: MutationQuery;
+  readonly authOwnerDeviceCodeGuessesReserve: MutationQuery;
   readonly authPendingConsentsGetByApprovalId: ReadOneQuery;
   // Auth — pending_consents (device-flow staged consent records)
   readonly authPendingConsentsGetByDeviceCode: ReadOneQuery;
@@ -839,6 +843,10 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     "authOwnerDeviceAuthMarkDenied",
     "authOwnerDeviceAuthMarkExpired",
     "authOwnerDeviceAuthRecordWrongCode",
+    // Auth — owner_device_code_guesses
+    "authOwnerDeviceCodeGuessesGetWindow",
+    "authOwnerDeviceCodeGuessesRefund",
+    "authOwnerDeviceCodeGuessesReserve",
     "authOwnerDeviceAuthUpdateLastPolled",
     // Auth — oauth_clients
     "authOauthClientsUpsert",

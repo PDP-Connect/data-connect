@@ -27,6 +27,7 @@ import {
   initiateOwnerDeviceAuthorization,
   issueFirstPartyOwnerBearer,
   recordOwnerDeviceWrongCode,
+  reserveOwnerDeviceCodeGuess,
 } from "../auth.ts";
 
 /**
@@ -64,6 +65,14 @@ export function createOwnerDeviceAuthStore({
         ...(approvalId === undefined ? {} : { approvalId }),
         ...(authorizationFence === undefined ? {} : { authorizationFence }),
       });
+    },
+
+    /**
+     * Take one place in the owner's code-guess window (a user code typed with no approval_id), in the
+     * database, before the code is looked up. `refund` gives it back when the code was right.
+     */
+    reserveCodeGuess(ownerSubjectId: string): Promise<{ admitted: boolean; refund: () => Promise<void> }> {
+      return reserveOwnerDeviceCodeGuess(ownerSubjectId);
     },
 
     /**
