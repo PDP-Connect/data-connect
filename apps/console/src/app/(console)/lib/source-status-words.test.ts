@@ -1252,3 +1252,37 @@ test("a finished sync keeps the server's own owner step: the words say it synced
   assert.equal(answer.needsYou, true);
   assert.ok(answer.action, "the owner's step is still offered");
 });
+
+// A needs-owner resolver alone is not evidence of a step. A finished sync keeps an owner step only when the server's own
+// required action backs it. Invented ids.
+function finishedUnderNeedsOwner(requiredActions: ReturnType<typeof requiredAction>[], overrides: Partial<RefConnectorSummary> = {}): RefConnectorSummary {
+  return source({
+    connector_display_name: "Steam",
+    last_run: succeededRun(),
+    last_successful_run: succeededRun(),
+    owner_state: { ...healthyState, owner_of_state: "owner", resolver: "needs_owner" },
+    rendered_verdict: verdict("Can't collect", requiredActions),
+    ...overrides,
+  });
+}
+
+test("a finished sync under a needs_owner resolver with no required action is not under Needs you and offers no retry", () => {
+  const answer = sourceAnswer(finishedUnderNeedsOwner([]), { now: NOW });
+  assert.equal(answer.sentence.text, "Synced 2 hours ago.");
+  assert.equal(answer.needsYou, false);
+  assert.equal(answer.action, null);
+  assert.equal(answer.tone, "plain");
+});
+
+test("a finished sync keeps a real sign-in action and a local-device control", () => {
+  const signIn = sourceAnswer(finishedUnderNeedsOwner([requiredAction({ kind: "reauth", surface: { kind: "browser_session" } })]), { now: NOW });
+  assert.equal(signIn.needsYou, true);
+  assert.ok(signIn.action, "the sign-in step is still offered");
+  assert.doesNotMatch(signIn.sentence.text, STOP_WORDS);
+  const device = sourceAnswer(finishedUnderNeedsOwner([requiredAction({ surface: { kind: "local_device" } })], {
+    source_kind: "local_device",
+    local_device_progress: { device_name: "Den PC", records_pending: 7 } as RefConnectorSummary["local_device_progress"],
+  }), { now: NOW });
+  assert.equal(device.needsYou, true);
+  assert.doesNotMatch(device.sentence.text, STOP_WORDS);
+});
