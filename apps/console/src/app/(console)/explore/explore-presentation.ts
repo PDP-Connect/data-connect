@@ -77,7 +77,7 @@ function singularKind(label: string): string {
   return /[^s]s$/i.test(label) ? label.slice(0, -1) : label;
 }
 
-type TitleInput = Pick<ExplorerFeedEntry, "preview" | "stream" | "recordLabel"> & Partial<Pick<ExplorerFeedEntry, "displayAt" | "connectionDisplayName">> & { snippet?: string | undefined };
+type TitleInput = Pick<ExplorerFeedEntry, "preview" | "stream" | "recordLabel"> & Partial<Pick<ExplorerFeedEntry, "displayAt" | "connectionDisplayName" | "sourceName">> & { snippet?: string | undefined };
 
 /** The record's name, and whether it was built from the record's kind (the last resort). */
 function resolveRecordTitle({ preview, stream, recordLabel, displayAt, connectionDisplayName }: TitleInput): { fromKind: boolean; title: string } {
@@ -125,10 +125,10 @@ export function exploreDataSourceRows(
 }
 
 /** The one row's visible text, kept free of wire names and technical identifiers. */
-export function exploreRecordRow(entry: Pick<ExplorerFeedEntry, "connectionDisplayName" | "displayAt" | "preview" | "stream" | "recordLabel"> & { snippet?: string | undefined }, now = Date.now(), local = false) {
+export function exploreRecordRow(entry: Pick<ExplorerFeedEntry, "connectionDisplayName" | "displayAt" | "preview" | "stream" | "recordLabel"> & Partial<Pick<ExplorerFeedEntry, "sourceName">> & { snippet?: string | undefined }, now = Date.now(), local = false) {
   return {
     kind: exploreKindLabel(entry.stream),
-    source: entry.connectionDisplayName ?? "Data source",
+    source: entry.sourceName ?? entry.connectionDisplayName ?? "Data source",
     time: exploreRecordTime(entry.displayAt, now, local ? Intl.DateTimeFormat().resolvedOptions().timeZone : 0),
     title: exploreRecordTitle(entry),
   };
@@ -195,9 +195,69 @@ export function exploreResultsLine(descriptor: SetDescriptor, shown: number): st
   return descriptorHasMore(descriptor) ? `${shown.toLocaleString()} or more results` : noun(shown);
 }
 
-/** Choosing a kind always keeps it reachable; placement only narrows mixed feeds. */
-export function isMixedFeedRow(entry: {feedRole?: string | undefined}, selectedStreams: readonly string[] = []) {
-  return selectedStreams.length > 0 || !entry.feedRole || entry.feedRole === "row";
+/** A record with a name of its own, or a figure: what a person reads in a row besides who wrote it. */
+function hasOwnContent(entry: ExplorerFeedEntry): boolean {
+  // A search hit carries only the matched words; there is no body to judge it by.
+  return !entry.preview || Boolean(entry.preview.amount) || !resolveRecordTitle(entry).fromKind;
+}
+
+/**
+ * Whether a record leads a mixed list (Home, Explore, Newest records). Choosing a kind keeps every
+ * record of it reachable. Otherwise a declared part, facet or account stays out, and so does a
+ * record that belongs to a parent and has nothing of its own to read (an empty system message):
+ * it is shown inside its parent.
+ */
+export function isMixedFeedRow(entry: Partial<Pick<ExplorerFeedEntry, "belongsToParent" | "feedRole" | "preview" | "snippet" | "stream" | "recordLabel" | "displayAt" | "connectionDisplayName">>, selectedStreams: readonly string[] = []) {
+  if (selectedStreams.length > 0) {
+    return true;
+  }
+  if (entry.feedRole && entry.feedRole !== "row") {
+    return false;
+  }
+  return !entry.belongsToParent || hasOwnContent(entry as ExplorerFeedEntry);
+}
+
+type FallbackSource = Pick<ExplorerFeedEntry, "connectionId" | "connectorId" | "stream"> & TitleInput;
+export type FeedRowItem<T extends FallbackSource> = { entry: T } | { label: string; run: readonly T[] };
+
+/**
+ * The date fallback ("Message from Dec 5, 2026") is the last resort and must not repeat down a
+ * list. Consecutive records of one kind from one source that would all read that way become one
+ * item: "14 messages from Gmail". Every record stays reachable: the item opens to show them.
+ * A single one stays as it is, and so does every record that has a name.
+ */
+export function groupDateFallbackRuns<T extends FallbackSource>(entries: readonly T[]): FeedRowItem<T>[] {
+  const items: FeedRowItem<T>[] = [];
+  let open: T[] = [];
+  const flush = () => {
+    const first = open[0];
+    if (first && open.length > 1) {
+      const source = first.sourceName ?? first.connectionDisplayName ?? "this data source";
+      items.push({
+        label: `${open.length.toLocaleString()} ${exploreKindLabel(first.stream).toLowerCase()} from ${source}`,
+        run: open,
+      });
+    } else {
+      items.push(...open.map((entry) => ({ entry })));
+    }
+    open = [];
+  };
+  for (const entry of entries) {
+    const previous = open[0];
+    const fallback = resolveRecordTitle(entry).fromKind;
+    if (fallback && previous && previous.connectionId === entry.connectionId && previous.connectorId === entry.connectorId && previous.stream === entry.stream) {
+      open.push(entry);
+      continue;
+    }
+    flush();
+    if (fallback) {
+      open = [entry];
+    } else {
+      items.push({ entry });
+    }
+  }
+  flush();
+  return items;
 }
 /**
  * The shared source display name, omitted when it would repeat the connector name.

@@ -79,20 +79,20 @@ test("route-map binding keeps live sources and legacy sandbox records distinct",
 // message-order-2.md: phone and desktop use Today's RecordRow link.
 test("LIVE FeedRow: mobile tap routes to the full record detail (R4)", async () => {
   const src = await readFile(LIVE_CANVAS_FILE, "utf8");
-  assert.ok(src.includes("<RecordRow account={account} entry={entry} hideKind={kindChosen} now={useExploreNow()} />"));
+  assert.ok(src.includes("<RecordRow account={account} entry={entry} hideKind={kindChosen} hideMark={singleSource} now={useExploreNow()} />"));
 });
 
 // message-order-2.md: phone and desktop use Today's RecordRow link.
 test("LIVE FeedRow: desktop uses the same record link as the phone", async () => {
   const src = await readFile(LIVE_CANVAS_FILE, "utf8");
-  assert.ok(src.includes("<RecordRow account={account} entry={entry} hideKind={kindChosen} now={useExploreNow()} />"));
+  assert.ok(src.includes("<RecordRow account={account} entry={entry} hideKind={kindChosen} hideMark={singleSource} now={useExploreNow()} />"));
 });
 
 // Explore brief decision 5: each row has one title, one kind/source line, and one time.
 // message-order-2.md: phone and desktop use Today's RecordRow link.
 test("LIVE FeedRow: shows a single kind/source context line without a match excerpt", async () => {
   const src = await readFile(LIVE_CANVAS_FILE, "utf8");
-  assert.ok(src.includes("<RecordRow account={account} entry={entry} hideKind={kindChosen} now={useExploreNow()} />"));
+  assert.ok(src.includes("<RecordRow account={account} entry={entry} hideKind={kindChosen} hideMark={singleSource} now={useExploreNow()} />"));
 });
 
 test("Explore's shared record row routes each same-service account and does not guess a headline", async () => {

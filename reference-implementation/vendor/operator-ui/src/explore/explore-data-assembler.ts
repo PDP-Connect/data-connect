@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { streamFeedRole, type FeedRole } from "@pdpp/connector-protocol";
+import { type ChildTitleSource, streamBelongsTo, streamFeedRole, streamTitleFromChild, type FeedRole } from "@pdpp/connector-protocol";
 
 import {
   buildRecordPreview,
@@ -14,6 +14,7 @@ import {
   sourceConnectionDisplayName,
   formatConnectionDisplayName,
   humanizeFieldLabel,
+  humanRecordTitle,
   parseFieldRole,
 } from "@pdpp/display";
 import { validateListEnvelope } from "@pdpp/list-envelope";
@@ -204,6 +205,16 @@ function toConnectionFacet(summary: RefConnectorIdentitySummary): ExplorerConnec
 
 function connectorSummaryDisplayName(summary: TimelineSource): string {
   return sourceConnectionDisplayName(summary);
+}
+
+/** The account a connection is for, without the source's name in front: "me@example.com", not "ChatGPT - me@example.com". */
+function connectorAccountLabel(summary: TimelineSource, sourceName: string, connectionDisplayName: string): string | undefined {
+  const own = summary.connection_account_label?.trim();
+  if (own) {
+    return own;
+  }
+  const rest = connectionDisplayName.startsWith(`${sourceName} - `) ? connectionDisplayName.slice(sourceName.length + 3).trim() : connectionDisplayName === sourceName ? "" : connectionDisplayName;
+  return rest || undefined;
 }
 
 function summaryByConnectionId(
@@ -821,8 +832,11 @@ function timelineRecordToEntry(
   const connectionDisplayName = summary
     ? connectorSummaryDisplayName(summary)
     : formatConnectionDisplayName(null, null, rec.connector_id);
+  const sourceName = summary ? formatConnectionDisplayName(null, summary.connector_display_name, rec.connector_id) : undefined;
   return {
+    accountLabel: summary && sourceName ? connectorAccountLabel(summary, sourceName, connectionDisplayName) : undefined,
     blobAffordance: buildBlobAffordance(data, fieldCapabilities) ?? undefined,
+    sourceName,
     connectionDisplayName,
     connectionId,
     connectorId: rec.connector_id,
@@ -2319,6 +2333,10 @@ async function dispatchFeed(args: {
 }
 
 interface ManifestMetadata {
+  /** Streams that declare a parent stream they belong to (from relationships; see `streamBelongsTo`). */
+  belongsToParent: Map<string, boolean>;
+  /** Where a record of the stream with an empty title may borrow its name (see `streamTitleFromChild`). */
+  childTitles: Map<string, ChildTitleSource>;
   feedRoles: Map<string, FeedRole>;
   recordLabels: Map<string, string>;
   /**
@@ -2362,7 +2380,7 @@ interface ManifestStream {
   display?: { label?: string; feed_role?: FeedRole };
   parent_streams?: string[];
   query?: { expand?: Array<{ name: string }> };
-  relationships?: Array<{ name: string; stream?: string }>;
+  relationships?: Array<{ cardinality?: unknown; foreign_key?: unknown; name: string; stream?: string }>;
   fields?: unknown;
   name: string;
   schema?: { properties?: Record<string, unknown>; fields?: unknown };
@@ -2584,6 +2602,8 @@ export function manifestConnectorKey(manifest: { connector_id: string; connector
 
 async function buildManifestMetadata(dataSource: Pick<DashboardDataSource, "listConnectorManifests">): Promise<ManifestMetadata> {
   const maps = {
+    belongsToParent: new Map<string, boolean>(),
+    childTitles: new Map<string, ChildTitleSource>(),
     feedRoles: new Map<string, FeedRole>(),
     recordLabels: new Map<string, string>(),
     declaredFieldRoles: new Map<string, DeclaredFieldRoles>(),
@@ -2601,23 +2621,94 @@ async function buildManifestMetadata(dataSource: Pick<DashboardDataSource, "list
     }
     for (const stream of (manifest.streams ?? []) as ManifestStream[]) {
       indexManifestStream(connectorKey, stream, maps);
-      maps.feedRoles.set(searchTimestampMetadataKey(connectorKey, stream.name), streamFeedRole(stream, manifest.streams as ManifestStream[]));
+      const streams = manifest.streams as ManifestStream[];
+      const key = searchTimestampMetadataKey(connectorKey, stream.name);
+      maps.feedRoles.set(key, streamFeedRole(stream, streams));
+      maps.belongsToParent.set(key, streamBelongsTo(stream, streams).length > 0);
+      const childTitle = streamTitleFromChild(stream, streams);
+      if (childTitle) {
+        maps.childTitles.set(key, childTitle);
+      }
     }
   }
   return maps;
+}
+
+/** The manifest's facts about a stream, attached to each feed entry of that stream. */
+function withManifestFacts(entry: ExplorerFeedEntry, meta: ManifestMetadata): ExplorerFeedEntry {
+  const key = searchTimestampMetadataKey(entry.connectorId, entry.stream);
+  return {
+    ...entry,
+    belongsToParent: meta.belongsToParent.get(key) ?? false,
+    feedRole: meta.feedRoles.get(key),
+    recordLabel: meta.recordLabels.get(key),
+  };
+}
+
+/** Records of a page that may be named from a child at most this many at once; the rest keep the date. */
+const CHILD_NAME_LOOKUPS_PER_PAGE = 12;
+
+/** The text a person reads as a name: not blank, and not a placeholder such as "(no subject)". */
+function titleText(value: unknown): string | undefined {
+  return typeof value === "string" ? humanRecordTitle(value) : undefined;
+}
+
+/**
+ * Name an untitled record from the first record of the child stream its manifest declares
+ * (`streamTitleFromChild`). The lookup asks the source once per record, only for records whose
+ * own title is empty, and a failed or empty answer leaves the record as it was.
+ */
+async function nameEntriesFromFirstChild(
+  entries: ExplorerFeedEntry[],
+  meta: ManifestMetadata,
+  dataSource: Partial<Pick<DashboardDataSource, "queryRecords">>
+): Promise<ExplorerFeedEntry[]> {
+  const queryRecords = dataSource.queryRecords;
+  if (!queryRecords) {
+    return entries;
+  }
+  const wanted = entries
+    .map((entry, index) => ({ entry, index, source: meta.childTitles.get(searchTimestampMetadataKey(entry.connectorId, entry.stream)) }))
+    .filter((item): item is { entry: ExplorerFeedEntry; index: number; source: ChildTitleSource } =>
+      item.source !== undefined && !titleText(item.entry.preview?.title) && !item.entry.snippet)
+    .slice(0, CHILD_NAME_LOOKUPS_PER_PAGE);
+  if (wanted.length === 0) {
+    return entries;
+  }
+  const named = await Promise.all(wanted.map(async ({ entry, source }) => {
+    try {
+      const page = await queryRecords(entry.connectorId, source.stream, {
+        connectionId: entry.connectionId,
+        count: "none",
+        filter: { [source.foreignKey]: entry.recordId },
+        limit: 1,
+        order: "asc",
+      });
+      return titleText(page.data[0]?.data[source.titleField]);
+    } catch {
+      return undefined;
+    }
+  }));
+  const result = [...entries];
+  wanted.forEach(({ entry, index }, position) => {
+    const title = named[position];
+    if (title) {
+      result[index] = { ...entry, preview: { ...(entry.preview ?? { kind: "titled" }), title } as ExplorerFeedEntry["preview"] };
+    }
+  });
+  return result;
 }
 
 /** Present a bounded timeline on other owner surfaces with Explore's exact metadata and identity rules. */
 export async function presentTimelineRecords(
   records: ExploreTimelinePage["data"],
   sources: readonly TimelineSource[],
-  dataSource: Pick<DashboardDataSource, "listConnectorManifests">,
+  dataSource: Pick<DashboardDataSource, "listConnectorManifests"> & Partial<Pick<DashboardDataSource, "queryRecords">>,
 ): Promise<ExplorerFeedEntry[]> {
   const meta = await buildManifestMetadata(dataSource);
-  return records.map(record => timelineRecordToEntry(record, sources, meta.declaredFieldTypes,
-    meta.declaredFieldRoles, meta.manifestFieldNames, meta.timestampMetadata)).map(entry => ({...entry,
-      feedRole: meta.feedRoles.get(searchTimestampMetadataKey(entry.connectorId, entry.stream)),
-      recordLabel: meta.recordLabels.get(searchTimestampMetadataKey(entry.connectorId, entry.stream))}));
+  const entries = records.map(record => timelineRecordToEntry(record, sources, meta.declaredFieldTypes,
+    meta.declaredFieldRoles, meta.manifestFieldNames, meta.timestampMetadata)).map(entry => withManifestFacts(entry, meta));
+  return nameEntriesFromFirstChild(entries, meta, dataSource);
 }
 
 function resolvePeekConnection(
@@ -3278,9 +3369,7 @@ export async function assembleExplorerData(
     descriptor: feedResult.descriptor,
     excludeConnectionIds,
     excludeStreams,
-    feed: feedResult.entries.map(entry => ({...entry,
-      feedRole: manifestMetadata.feedRoles.get(searchTimestampMetadataKey(entry.connectorId, entry.stream)),
-      recordLabel: manifestMetadata.recordLabels.get(searchTimestampMetadataKey(entry.connectorId, entry.stream))})),
+    feed: await nameEntriesFromFirstChild(feedResult.entries.map(entry => withManifestFacts(entry, manifestMetadata)), manifestMetadata, dataSource),
     fromSearch: feedResult.fromSearch,
     hybridUsed: feedResult.hybridUsed,
     lens,

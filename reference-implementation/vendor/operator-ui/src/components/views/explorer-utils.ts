@@ -40,6 +40,12 @@ export interface ExplorerFeedEntry {
    * so "absent" and "present but undefined" are already the same "no blob".
    */
   blobAffordance?: ExplorerBlobAffordance | undefined;
+  /** The account this record's connection is for, without the source's name in front; absent when there is none to show. */
+  accountLabel?: string | undefined;
+  /** True when the record's stream declares a parent stream it belongs to (a message of a conversation). */
+  belongsToParent?: boolean | undefined;
+  /** The source's own name ("ChatGPT"), never joined to an account. */
+  sourceName?: string | undefined;
   connectionDisplayName: string | null;
   connectionId: string | null;
   connectorId: string;

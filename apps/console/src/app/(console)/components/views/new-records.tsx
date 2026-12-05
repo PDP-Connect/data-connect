@@ -3,11 +3,11 @@
 import { formatRelative } from "@pdpp/display";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { Fragment, type ReactNode } from "react";
-import { exploreRecordCalendarDate, isMixedFeedRow } from "../../explore/explore-presentation.ts";
+import { exploreRecordCalendarDate, groupDateFallbackRuns, isMixedFeedRow } from "../../explore/explore-presentation.ts";
 import { dayLabel, personDay } from "../../history/day-cut.ts";
 import { entryDay } from "../../explore/explore-feed-grouping.ts";
 import { recordClockLabel, recordTimeValue, writtenRecordDay } from "../../explore/record-calendar-day.ts";
-import { RecordRow } from "../record-row.tsx";
+import { RecordRow, RecordRunRow } from "../record-row.tsx";
 import { EmptyRows, RowGroup } from "../row.tsx";
 import { readSourceName, type HistorySource } from "../../history/source-names.ts";
 import { HOME_RECORD_ROW_LIMIT, homeMoreRecords } from "./home-copy.ts";
@@ -49,9 +49,11 @@ export function homeRecordRows(entries: ExplorerFeedEntry[], offset: number | nu
   const sample = eligible.slice(0, HOME_RECORD_SAMPLE)
     .sort((left, right) => Date.parse(recordTimeValue(right)) - Date.parse(recordTimeValue(left)));
   const groups = new Map<string, { total: number; shown: number; lastShown: ExplorerFeedEntry | null }>();
-  const visible: { day: string | null; entry: ExplorerFeedEntry; key: string }[] = [];
+  const visible: { day: string | null; entry: ExplorerFeedEntry; key: string; run?: { label: string; run: readonly ExplorerFeedEntry[] } }[] = [];
 
-  for (const entry of sample) {
+  // A stretch of records that would all read "<Kind> from <date>" is one row, so a list never repeats it.
+  for (const item of groupDateFallbackRuns(sample)) {
+    const entry = "run" in item ? item.run[0] as ExplorerFeedEntry : item.entry;
     const day = offset === null ? null : entryDay(entry, timeZone ?? offset);
     const key = sourceDayKey(entry, day);
     let group = groups.get(key);
@@ -63,7 +65,7 @@ export function homeRecordRows(entries: ExplorerFeedEntry[], offset: number | nu
     if (visible.length < HOME_RECORD_ROW_LIMIT && group.shown < SOURCE_DAY_ROW_LIMIT) {
       group.shown += 1;
       group.lastShown = entry;
-      visible.push({ day, entry, key });
+      visible.push({ day, entry, key, ...("run" in item ? { run: item } : {}) });
     }
   }
 
@@ -73,16 +75,18 @@ export function homeRecordRows(entries: ExplorerFeedEntry[], offset: number | nu
   const incompleteKey = next && isMixedFeedRow(next) && Number.isFinite(Date.parse(recordTimeValue(next)))
     ? sourceDayKey(next, offset === null ? null : entryDay(next, timeZone ?? offset)) : null;
 
-  return visible.map(({ day, entry, key }) => {
+  return visible.map(({ day, entry, key, run }) => {
     const group = groups.get(key);
     const lastForSourceDay = group?.lastShown === entry;
     const unshown = lastForSourceDay ? group.total - group.shown : 0;
     const knownExtra = lastForSourceDay && key === incompleteKey;
-    return { day, entry, more: unshown || Number(knownExtra), partial: unshown > 0 && knownExtra };
+    return { day, entry, more: unshown || Number(knownExtra), partial: unshown > 0 && knownExtra, ...(run ? { run } : {}) };
   });
 }
 
-function moreFromName(sources: HistorySource[], entry: ExplorerFeedEntry): string {
+/** Who "and N more from …" names: the source's plain name, with the account beside it only when the person has two of that source. */
+function moreFromName(sources: HistorySource[], entry: ExplorerFeedEntry, twice: boolean): string {
+  if (entry.sourceName) return twice ? [entry.sourceName, entry.accountLabel].filter(Boolean).join(" · ") : entry.sourceName;
   const known = entry.connectionId !== undefined && sources.some((source) => source.id === entry.connectionId);
   return known ? readSourceName(sources, entry.connectionId ?? null, entry.connectorId) : entry.connectionDisplayName ?? "this data source";
 }
@@ -105,6 +109,9 @@ export function NewRecords({ entries, failed, hiddenKinds = [], now, sources = [
 }) {
   const offset = timezoneOffset === null ? null : -timezoneOffset;
   const rows = homeRecordRows(entries, offset, hiddenKinds, timeZone);
+  // The account is named beside the source only for a source the person has twice.
+  const twice = new Set(sources.filter((source, index) => sources.findIndex(other => other.connector === source.connector) !== index).map(source => source.connector));
+  const accountFor = (entry: ExplorerFeedEntry) => twice.has(entry.connectorId) ? [entry.sourceName, entry.accountLabel].filter(Boolean).join(" · ") || undefined : undefined;
   let content: ReactNode;
   if (failed) {
     content = <EmptyRows note="Couldn’t load new records." add={{ label: "Try again", href: "/" }} />;
@@ -112,15 +119,21 @@ export function NewRecords({ entries, failed, hiddenKinds = [], now, sources = [
     // Records that exist but cannot lead Home are not "coming"; Explore still reaches them.
     content = <EmptyRows note={entries.length > 0 ? "Nothing new to show today." : "Your newest records will appear here."} />;
   } else {
-    content = rows.map(({ day, entry, more, partial }, index) => (
+    content = rows.map(({ day, entry, more, partial, run }, index) => (
       <Fragment key={JSON.stringify([entry.connectionId ?? entry.connectorId, entry.stream, entry.recordId])}>
         {offset === null || day === null || day === rows[index - 1]?.day ? null : (
           <p className="rr-g-record-day">{dayLabel(day, offset, now)}</p>
         )}
-        <RecordRow entry={entry} now={now} timeLabel={homeRecordTimeLabel(recordTimeValue(entry), offset, timeZone, now)} detail={entry.preview?.author} />
+        {run ? (
+          <RecordRunRow at={recordTimeValue(entry)} connectorId={entry.connectorId} label={run.label} now={now} source={entry.sourceName ?? entry.connectionDisplayName ?? "Data source"}>
+            {run.run.map(member => <RecordRow key={member.recordId} entry={member} now={now} timeLabel={homeRecordTimeLabel(recordTimeValue(member), offset, timeZone, now)} detail={member.preview?.author} account={accountFor(member)} />)}
+          </RecordRunRow>
+        ) : (
+          <RecordRow entry={entry} now={now} timeLabel={homeRecordTimeLabel(recordTimeValue(entry), offset, timeZone, now)} detail={entry.preview?.author} account={accountFor(entry)} />
+        )}
         {more ? (
           <a className="rr-g-row__more hover:underline" href={entry.connectionId ? `/explore?connection=${encodeURIComponent(entry.connectionId)}` : "/explore"}>
-            <span className="rr-g-second">{homeMoreRecords(more, moreFromName(sources, entry), partial)}</span>
+            <span className="rr-g-second">{homeMoreRecords(more, moreFromName(sources, entry, twice.has(entry.connectorId)), partial)}</span>
           </a>
         ) : null}
       </Fragment>
