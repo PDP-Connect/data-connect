@@ -105,6 +105,18 @@ function describeCloseFailure(error: unknown): string {
 }
 
 /**
+ * The phase a shutdown stopped the start at, or undefined when the rejection is not one of ours. Never throws: the
+ * rejection is whatever the start threw, and even asking its prototype (a Proxy) can throw.
+ */
+function cancelledPhase(error: unknown): string | undefined {
+  try {
+    return error instanceof StartCancelledError && typeof error.phase === "string" ? error.phase : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * One start-up owner. Every resource a start opens is registered with it as it opens, and one clean-up path closes
  * them all, whether the start was cancelled by shutdown, failed, or finished just as shutdown began. Each close is
  * isolated from the others, so one that throws, synchronously or not, skips neither the rest nor the receipt.
@@ -168,11 +180,11 @@ export function createStartOwner(deps: StartOwnerDeps): StartOwner {
         checkpoint("start complete");
         return result;
       } catch (error) {
-        const cancelled = error instanceof StartCancelledError || deps.signal.aborted;
+        const stoppedAt = cancelledPhase(error);
         try {
           await closeEverything(
-            error instanceof StartCancelledError ? error.phase : lastPhase,
-            cancelled ? PAIRWISE_START_CANCELLED_MESSAGE : PAIRWISE_START_FAILED_MESSAGE
+            stoppedAt ?? lastPhase,
+            stoppedAt !== undefined || deps.signal.aborted ? PAIRWISE_START_CANCELLED_MESSAGE : PAIRWISE_START_FAILED_MESSAGE
           );
         } catch {
           // Clean-up is best effort and reports itself; whatever it hit, the start rejects with its own error.

@@ -311,3 +311,34 @@ test("a close failure's code and class are written only when known", async () =>
   assert.deepEqual(byWhat, { a: "Error", b: "unknown", c: "RangeError" });
   assert.equal(JSON.stringify(receipts[0]?.record).includes("sk-live"), false);
 });
+
+// The start can reject with anything, including an object whose prototype lookup throws. Classifying it must not throw:
+// the listeners are still closed, a receipt is written and the very same value is rethrown.
+test("a start that rejects with a Proxy whose prototype lookup throws is still cleaned up and rethrows that value", async () => {
+  const { owner, receipts } = setup();
+  const hostile = new Proxy(
+    {},
+    {
+      getPrototypeOf() {
+        throw new Error("the prototype lookup blew up");
+      },
+    }
+  );
+  let as: Server | undefined;
+  let caught: unknown;
+  let threw = false;
+  try {
+    await owner.run(async () => {
+      as = await owner.openListener("as", bind);
+      throw hostile;
+    });
+  } catch (error) {
+    threw = true;
+    caught = error;
+  }
+  assert.equal(threw, true, "the start rejected");
+  assert.equal(caught, hostile, "the original value is rethrown, not an error from classifying it");
+  assert.equal(as?.listening, false, "the listener is closed");
+  assert.equal(receipts.length, 1, "one receipt is written");
+  assert.equal(receipts[0]?.message, PAIRWISE_START_FAILED_MESSAGE);
+});
