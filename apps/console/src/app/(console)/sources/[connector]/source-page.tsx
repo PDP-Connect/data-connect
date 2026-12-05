@@ -1167,7 +1167,7 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage 
                 <details className="mt-4 border-t border-border pt-3" data-testid="sync-details">
                   <summary className="cursor-pointer text-sm text-muted-foreground">Sync details</summary>
                   <ul className="mt-2 flex flex-col gap-2">
-                    {unrecognisedReason ? <li className="text-sm" data-testid="unrecognised-reason">Reason this data source gave: <code className="break-words font-mono text-xs">{unrecognisedReason}</code></li> : null}
+                    {unrecognisedReason ? <li className="rr-g-second" data-testid="unrecognised-reason">Reason this data source gave: <code className="break-words font-mono">{unrecognisedReason}</code></li> : null}
                     {recentRuns.filter((sync) => sync.failure_reason || typeof sync.event_count === "number").map((sync) => (
                       <li className="text-sm" key={sync.run_id}>
                         <span>{sourceTimeLabel(sync.first_at) ?? "Time unavailable"}: </span>
