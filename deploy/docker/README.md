@@ -198,8 +198,10 @@ old container. It holds the server's private key: keep it private. Removing a co
 anything it kept in its own writable layer, so check the database first.
 
 Run the steps in order in one `bash` session you can afford to lose (start it with `bash`), and stop
-at the first error. Nothing below deletes anything:
-the old container and the `backup` folder stay until you remove them yourself after step 3.
+at the first error. The steps assume nobody else changes these containers or volumes while you work:
+no other command, script or Compose project creating, removing or writing to the volume or the old
+container. The only thing they delete is a volume that step 2 itself created and then failed to fill.
+The old container and the `backup` folder stay until you remove them yourself, at the end of step 3.
 
 1. Find where the old container keeps its database, and whether that place is kept:
 
@@ -242,7 +244,12 @@ the old container and the `backup` folder stay until you remove them yourself af
      echo "The volume $VOLUME already exists, so nothing was written. Set VOLUME to another name here and use that name in step 3, or, if you know it holds nothing you need, remove it yourself and run this step again."
      exit 1
    fi
-   docker cp "$OLD:/app/data/instance-identity.json" ./instance-identity.json
+   # A private folder made for this run (mode 0700), so the identity file never lands in the folder you
+   # are in and nothing that is already there can be overwritten. Only this folder is shared with the copy.
+   STAGE="$(mktemp -d)"
+   drop_stage() { rm -f "$STAGE/instance-identity.json"; rmdir "$STAGE" 2>/dev/null || true; }
+   trap drop_stage EXIT
+   docker cp "$OLD:/app/data/instance-identity.json" "$STAGE/instance-identity.json"
    # Mark the volume with an id made here, so that what is removed on a failure is only this volume.
    MARK="pdpp-migration-$(date +%s)-$$-$RANDOM"
    docker volume create --label "pdpp-migration=$MARK" "$VOLUME"
@@ -256,13 +263,14 @@ the old container and the `backup` folder stay until you remove them yourself af
      fi
    }
    trap undo ERR
-   docker run --rm -e NAME -v "$VOLUME":/var/lib/pdpp -v "$PWD":/in:ro "$IMAGE" sh -c '
+   BACKUP_MOUNT=(); [ -d backup ] && BACKUP_MOUNT=(-v "$PWD/backup":/backup:ro)
+   docker run --rm -e NAME -v "$VOLUME":/var/lib/pdpp -v "$STAGE":/in:ro ${BACKUP_MOUNT[@]+"${BACKUP_MOUNT[@]}"} "$IMAGE" sh -c '
      set -e
      cp /in/instance-identity.json /var/lib/pdpp/
      chmod 600 /var/lib/pdpp/instance-identity.json
-     if [ -d /in/backup ]; then
+     if [ -d /backup ]; then
        [ ! -e "/var/lib/pdpp/$NAME" ] || { echo "/var/lib/pdpp/$NAME is already on the volume; not overwriting it"; exit 1; }
-       cp -p /in/backup/* /var/lib/pdpp/
+       cp -p /backup/* /var/lib/pdpp/
      fi'
    if [ -d backup ]; then
      docker run --rm -e NAME -v "$VOLUME":/var/lib/pdpp -v "$PWD/backup":/backup:ro "$IMAGE" node -e '
@@ -285,21 +293,58 @@ the old container and the `backup` folder stay until you remove them yourself af
        }
        console.log("The copy on the volume matches the backup.");'
    fi
-   trap - ERR
-   rm ./instance-identity.json
+   trap - ERR EXIT
+   drop_stage
    ```
 
-   If this stops with an error, the old container and `backup` are untouched. A step that fails after
+   If this stops with an error, the old container and `backup` are untouched, and the private folder
+   holding the identity copy is removed. A step that fails after
    it created the volume removes that volume itself, but only when the volume still carries the mark
    made in this run, so it never removes a volume it did not create. If the stop was "already exists",
    nothing was written and nothing was created. Run step 2 again after the cause is fixed.
 
-3. Only after step 2 printed "matches the backup" (or you had no SQLite file to move), remove the old
-   container, and start the new one with `-v pdpp-data:/var/lib/pdpp` (the name you used in step 2), or
-   `docker compose up`. When
-   you moved a SQLite file, also set `PDPP_DB_PATH=/var/lib/pdpp/<the same name>` on it, for example
-   `-e PDPP_DB_PATH=/var/lib/pdpp/pdpp.sqlite` when the name was `pdpp.sqlite`. Keep `backup` until
-   the new server has run correctly.
+3. Only after step 2 printed "matches the backup" (or you had no SQLite file to move), start the new
+   container on that volume next to the stopped old one, check it, and only then remove the old one.
+   Use the `VOLUME` you set in step 2, and name the mount exactly:
+
+   ```bash
+   NEW=pdpp-new
+   docker stop "$OLD" 2>/dev/null || true       # frees its port; it is stopped, not removed
+   docker run -d --name "$NEW" -v "$VOLUME":/var/lib/pdpp \
+     -e PDPP_DB_PATH=/var/lib/pdpp/"$NAME" \
+     <the old container's other settings: ports, environment, log options> \
+     ghcr.io/pdp-connect/data-connect/reference:main
+   ```
+
+   Leave out `-e PDPP_DB_PATH=...` when you had no SQLite file to move (`NAME` is then unset). With
+   Compose, add an override file that points the `pdpp-data` volume at the one you made, and start with
+   both files (`docker compose -f docker-compose.yml -f volume.override.yml up -d`):
+
+   ```yaml
+   volumes:
+     pdpp-data:
+       external: true
+       name: ${VOLUME}   # the name you used in step 2 (export VOLUME first)
+   ```
+
+   Then check the new container before anything is removed:
+
+   ```bash
+   docker inspect -f '{{range .Mounts}}{{.Name}} -> {{.Destination}}{{"\n"}}{{end}}' "$NEW"   # shows "$VOLUME -> /var/lib/pdpp"
+   docker ps --filter name="$NEW" --format '{{.Status}}'                                       # it is running, not restarting
+   [ "$(docker cp "$OLD:/app/data/instance-identity.json" - | tar -xO | sha256sum)" = \
+     "$(docker exec "$NEW" cat /var/lib/pdpp/instance-identity.json | sha256sum)" ] && echo "same identity"
+   ```
+
+   The server also refuses to start on a different identity, so a running container that prints
+   "same identity" is the one you meant. Open the app and check that your data, and an invitation link
+   you sent before, still work. Only then remove the stopped original and, if you like, take its name:
+
+   ```bash
+   docker rm "$OLD" && docker rename "$NEW" "$OLD"
+   ```
+
+   Keep `backup` until the new server has run correctly for as long as you need to be sure.
 
 The image installs Chromium into `/opt/patchright-browsers` and sets
 `PLAYWRIGHT_BROWSERS_PATH` to match; do not set that variable in the

@@ -125,7 +125,7 @@ test("the Docker upgrade checks where the SQLite database lives before the old c
   const docker = readFileSync(path.join(root, "deploy/docker/README.md"), "utf8");
   const check = docker.indexOf("printenv PDPP_DATABASE_URL PDPP_DB_PATH DB_PATH");
   const backup = docker.indexOf('docker cp "$OLD:$DB" "backup/$NAME"');
-  const restore = docker.indexOf("cp -p /in/backup/* /var/lib/pdpp/");
+  const restore = docker.indexOf("cp -p /backup/* /var/lib/pdpp/");
   const verify = docker.indexOf("The copy on the volume matches the backup.");
   const remove = docker.indexOf("Only after step 2 printed");
   assert.ok(check !== -1 && backup > check && restore > backup && verify > restore && remove > verify, "check, backup, restore, verify, then removal");
@@ -136,7 +136,7 @@ test("the Docker upgrade keeps the database's own name and tells the new contain
   // The file is copied out and onto the volume under one name, taken from the old PDPP_DB_PATH.
   assert.match(docker, /export NAME="\$\(basename "\$DB"\)"/u);
   assert.match(docker, /docker cp "\$OLD:\$DB\$ext" "backup\/\$NAME\$ext"/u);
-  assert.match(docker, /PDPP_DB_PATH=\/var\/lib\/pdpp\/<the same name>/u);
+  assert.match(docker, /-e PDPP_DB_PATH=\/var\/lib\/pdpp\/"\$NAME"/u);
   // No step tells the new server to look for a fixed name that the copy may not have.
   assert.doesNotMatch(docker, /needs `PDPP_DB_PATH=\/var\/lib\/pdpp\/pdpp\.sqlite`/u);
 });
@@ -148,8 +148,8 @@ test("the Docker upgrade opens the copy and stops, keeping the old container and
   assert.match(docker, /process\.exit\(1\)/u);
   assert.match(docker, /set -euo pipefail/u);
   assert.match(docker, /not overwriting it/u);
-  // No step in the upgrade removes the old container or the backup.
-  const upgrade = docker.slice(docker.indexOf("Run the steps in order"), docker.indexOf("The image installs Chromium"));
+  // Steps 1 and 2 remove neither the old container nor the backup; step 3 removes the old container once, after its checks.
+  const upgrade = docker.slice(docker.indexOf("Run the steps in order"), docker.indexOf("3. Only after step 2 printed"));
   assert.doesNotMatch(upgrade, /docker rm\b|rm -rf|docker container rm/u);
 });
 
@@ -193,4 +193,39 @@ test("the Docker upgrade removes only a volume it created: never a named one, an
   assert.ok(guarded !== -1 && guarded < (removals[0]?.index ?? 0), "the removal comes after the mark check");
   assert.ok(step.indexOf("trap undo ERR") > step.indexOf("label_of)\" = \"$MARK\" ] ||"), "the undo is armed only after the volume is confirmed to be this step's");
   assert.ok(step.indexOf("trap - ERR") > step.indexOf("trap undo ERR"), "and disarmed once the step has finished");
+});
+
+test("the Docker upgrade stages the private identity in a private temp folder of its own, and deletes only what it made", () => {
+	const docker = readFileSync(path.join(root, "deploy/docker/README.md"), "utf8");
+	const step = docker.slice(docker.indexOf("IMAGE=ghcr.io/pdp-connect/data-connect/reference:main"), docker.indexOf("3. Only after step 2 printed"));
+	assert.match(step, /STAGE="\$\(mktemp -d\)"/u, "a new private folder (mktemp -d is mode 0700)");
+	// No fixed path in the reader's folder, and no mount of the reader's whole folder.
+	assert.doesNotMatch(step, /\.\/instance-identity\.json/u);
+	assert.doesNotMatch(step, /-v "\$PWD":/u);
+	assert.match(step, /-v "\$STAGE":\/in:ro/u, "only the private folder is mounted");
+	// The only file deleted is the one this run staged, and the folder is removed with rmdir (never recursively).
+	const removals = [...step.matchAll(/(?<![\w-])(?<!volume )rm\b(?! \.\.\.)[^\n;}]*/gu)].map((match) => match[0].trim()).filter((line) => !line.startsWith("rmdir"));
+	assert.ok(removals.length > 0 && removals.every((line) => line === 'rm -f "$STAGE/instance-identity.json"'), `rm only names the staged file: ${removals.join(" | ")}`);
+	assert.doesNotMatch(step, /rm -r/u);
+	assert.match(step, /rmdir "\$STAGE"/u);
+	// It is cleaned up on a failure too, and again on success.
+	assert.match(step, /trap drop_stage EXIT/u);
+	assert.match(step, /trap - ERR EXIT\n\s+drop_stage/u);
+});
+
+test("the Docker upgrade starts the new container on the exact volume and checks it before the old one is removed", () => {
+	const docker = readFileSync(path.join(root, "deploy/docker/README.md"), "utf8");
+	const intro = docker.slice(docker.indexOf("Run the steps in order"), docker.indexOf("1. Find where the old container"));
+	assert.match(intro, /nobody else changes these containers or volumes/u, "states the exclusive-maintenance assumption");
+	const step = docker.slice(docker.indexOf("3. Only after step 2 printed"), docker.indexOf("The image installs Chromium"));
+	const start = step.indexOf('docker run -d --name "$NEW" -v "$VOLUME":/var/lib/pdpp');
+	const mounts = step.indexOf("docker inspect -f '{{range .Mounts}}");
+	const identity = step.indexOf("same identity");
+	const removeOld = step.indexOf('docker rm "$OLD"');
+	assert.ok(start !== -1 && mounts > start && identity > mounts && removeOld > identity, "start, then check the mount and identity, then remove the old container");
+	assert.equal([...step.matchAll(/docker rm\b/gu)].length, 1, "one removal, last");
+	// An alternate VOLUME is carried into Compose through an override, not a bare `docker compose up`.
+	assert.match(step, /name: \$\{VOLUME\}/u);
+	assert.match(step, /docker compose -f docker-compose\.yml -f volume\.override\.yml up -d/u);
+	assert.doesNotMatch(step, /`docker compose up`/u);
 });
