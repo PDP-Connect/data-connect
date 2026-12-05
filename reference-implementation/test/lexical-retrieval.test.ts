@@ -2093,6 +2093,7 @@ test("startup backfills existing polyfill connectors without re-registration", a
       preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
       quiet: true,
       rsPort: 0,
+      testEffects: { retrievalStartupBackfill: true },
     })) as StartedServer;
 
   let server = await bootServer();
