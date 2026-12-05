@@ -77,6 +77,8 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
     let lastAccount: OwnerAccount | null = null;
     let suspended = document.visibilityState === "hidden";
     let confirmedSignOut = false;
+    // A tab that was hidden (not unloaded or frozen) keeps its page. It is rechecked in the background on return.
+    let recheckOnReturn = false;
     let sessionChangeDetected = false;
 
     function handleSessionChange() {
@@ -111,14 +113,22 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
       });
     }
 
-    function refreshAccount() {
+    /**
+     * Ask the server who is signed in. A foreground check clears the account first, so the gate stands in for the page
+     * until the answer arrives. A background check leaves the page and everything typed on it alone: it replaces the
+     * page only when the answer is a different session or no answer at all.
+     */
+    function refreshAccount(background = false) {
       if (sessionChangeDetected) return;
-      clearAccount();
+      if (background && (checking || lastAccount === null)) return;
+      if (!background) clearAccount();
       const nextController = new AbortController();
       controller = nextController;
       checking = true;
-      setChecking(true);
-      setUnavailable(false);
+      if (!background) {
+        setChecking(true);
+        setUnavailable(false);
+      }
       void fetch("/owner/sessions?view=account", {
         cache: "no-store",
         credentials: "same-origin",
@@ -159,8 +169,9 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
             }
             setRememberedViewSuspended(false);
           }
+          const unchanged = background && value && lastAccount?.csrfToken === value.csrfToken && lastAccount.preferencesScope === value.preferencesScope;
           if (value) lastAccount = value;
-          setAccount(value);
+          if (!unchanged) setAccount(value);
           setUnavailable(!value);
         })
         .catch(() => {
@@ -178,14 +189,26 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
     }
 
     function resumeIfVisible() {
-      if (document.visibilityState === "hidden" || !suspended) return;
-      suspended = false;
-      refreshAccount();
+      if (document.visibilityState === "hidden") return;
+      if (suspended) {
+        suspended = false;
+        recheckOnReturn = false;
+        refreshAccount();
+      } else if (recheckOnReturn) {
+        recheckOnReturn = false;
+        refreshAccount(true);
+      }
     }
 
     function onVisibilityChange() {
-      if (document.visibilityState === "hidden") suspend();
-      else resumeIfVisible();
+      if (document.visibilityState !== "hidden") {
+        resumeIfVisible();
+      } else if (!suspended && lastAccount !== null && !checking) {
+        // The page is still alive and its account is confirmed: keep it, and recheck when the tab is shown again.
+        recheckOnReturn = true;
+      } else {
+        suspend();
+      }
     }
 
     function onPageShow(event: PageTransitionEvent) {
@@ -199,7 +222,10 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
     function onFocus() {
       if (document.visibilityState === "hidden" || checking) return;
       if (suspended) resumeIfVisible();
-      else refreshAccount();
+      else {
+        recheckOnReturn = false;
+        refreshAccount(true);
+      }
     }
 
     function onStorage(event: StorageEvent) {
@@ -221,6 +247,7 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
     document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("focus", onFocus);
     window.addEventListener("pagehide", onPageHide);
+    document.addEventListener("freeze", onPageHide);
     window.addEventListener("pageshow", onPageShow);
     window.addEventListener("storage", onStorage);
     return () => {
@@ -228,6 +255,7 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("focus", onFocus);
       window.removeEventListener("pagehide", onPageHide);
+      document.removeEventListener("freeze", onPageHide);
       window.removeEventListener("pageshow", onPageShow);
       window.removeEventListener("storage", onStorage);
     };

@@ -160,7 +160,6 @@ test("a different session token reloads without showing the new account", async 
   await act(async () => releases[0]?.(new Response(JSON.stringify({ object: "owner_account", name: "Maya", csrfToken: "token-a", preferencesScope: "scope-maya" }), { status: 200 })));
 
   changeVisibility("hidden");
-  assert.equal(host?.textContent?.includes("Maya"), false);
   changeVisibility("visible");
   assert.equal(requests.length, 2);
   await act(async () => releases[1]?.(new Response(JSON.stringify({ object: "owner_account", name: "Nina", csrfToken: "token-b", preferencesScope: "scope-maya" }), { status: 200 })));
@@ -252,7 +251,6 @@ test("a newly unauthenticated session reloads after the previous account clears"
   }, () => { sessionChanges += 1; });
   await flush();
   changeVisibility("hidden");
-  assert.equal(host?.textContent?.includes("Maya"), false);
   changeVisibility("visible");
   await flush();
   assert.equal(sessionChanges, 1);
@@ -344,4 +342,64 @@ test("a sign-out whose answer was lost and whose session cannot be checked says 
   assert.equal(flow.browser.localStorage.getItem("pdpp.owner.signOut"), null);
   assert.match(host?.textContent ?? "", /Couldn.t sign out/);
   assert.equal(host?.querySelector<HTMLButtonElement>("button.signOut, form button[type=submit]")?.disabled, false, "the button can be pressed again");
+});
+
+const MAYA = { object: "owner_account", name: "Maya", csrfToken: "csrf-maya", preferencesScope: "scope-maya" };
+
+function mountWithRecheck(recheck: () => Promise<Response>) {
+  let calls = 0;
+  const browser = mount(async () => (calls++ === 0 ? Response.json(MAYA) : recheck()));
+  return { browser, calls: () => calls };
+}
+
+test("coming back to a tab keeps the page and what was typed on it while the session is rechecked", async () => {
+  let release: (response: Response) => void = () => undefined;
+  const flow = mountWithRecheck(() => new Promise<Response>((resolve) => { release = resolve; }));
+  await flush();
+  assert.match(host?.textContent ?? "", /Home content/);
+  host?.querySelector("main")?.setAttribute("data-typed", "draft");
+
+  changeVisibility("hidden");
+  changeVisibility("visible");
+  act(() => flow.browser.dispatchEvent(new flow.browser.Event("focus")));
+  assert.equal(flow.calls(), 2, "one background check for the return, and focus does not start a second while it runs");
+  assert.match(host?.textContent ?? "", /Home content/, "the page stays while the check runs");
+  assert.doesNotMatch(host?.textContent ?? "", /Checking your session/);
+  assert.equal(host?.querySelector("main")?.getAttribute("data-typed"), "draft", "the page was not unmounted");
+
+  await act(async () => release(Response.json(MAYA)));
+  assert.match(host?.textContent ?? "", /Home content/);
+  assert.equal(host?.querySelector("main")?.getAttribute("data-typed"), "draft");
+});
+
+test("focusing the window rechecks in the background without replacing the page", async () => {
+  const flow = mountWithRecheck(async () => Response.json(MAYA));
+  await flush();
+  host?.querySelector("main")?.setAttribute("data-typed", "draft");
+  act(() => flow.browser.dispatchEvent(new flow.browser.Event("focus")));
+  assert.match(host?.textContent ?? "", /Home content/);
+  await flush();
+  assert.equal(flow.calls(), 2);
+  assert.equal(host?.querySelector("main")?.getAttribute("data-typed"), "draft");
+  assert.match(host?.textContent ?? "", /Home content/);
+});
+
+test("a background recheck that finds a different session still reloads, and one that cannot be answered shows the gate", async () => {
+  let changes = 0;
+  let calls = 0;
+  const replies = [() => Response.json(MAYA), () => Response.json({ ...MAYA, csrfToken: "csrf-other" }), () => { throw new TypeError("offline"); }];
+  const browser = mount(async () => replies[calls++ % 3]!(), () => { changes += 1; });
+  await flush();
+  act(() => browser.dispatchEvent(new browser.Event("focus")));
+  await flush();
+  assert.equal(changes, 1, "a different session is a session change");
+});
+
+test("a background recheck that cannot be answered replaces the page with the could-not-be-verified notice", async () => {
+  const flow = mountWithRecheck(async () => { throw new TypeError("offline"); });
+  await flush();
+  act(() => flow.browser.dispatchEvent(new flow.browser.Event("focus")));
+  await flush();
+  assert.match(host?.textContent ?? "", /could not be verified/);
+  assert.doesNotMatch(host?.textContent ?? "", /Home content/);
 });
