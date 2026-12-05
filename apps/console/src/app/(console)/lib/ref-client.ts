@@ -2868,6 +2868,8 @@ export interface ManualUploadSetup {
   large_file_fallback: string | null;
   max_file_bytes: number | null;
   object: "manual_upload_setup";
+  /** The service as the manifest names it, apart from the connector's label in `display_name`. Absent from older servers. */
+  service_name?: string | null;
   validation_expectations: string[];
 }
 
