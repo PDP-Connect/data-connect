@@ -10,6 +10,30 @@
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
+import {
+  createSourceFile,
+  isArrowFunction,
+  isCallExpression,
+  isConditionalExpression,
+  isFunctionDeclaration,
+  isFunctionExpression,
+  isIdentifier,
+  isIfStatement,
+  isJsxAttribute,
+  isJsxElement,
+  isJsxOpeningElement,
+  isJsxSelfClosingElement,
+  isObjectLiteralExpression,
+  isPropertyAssignment,
+  isSwitchStatement,
+  isVariableStatement,
+  type JsxAttribute,
+  type JsxOpeningLikeElement,
+  type Node,
+  ScriptKind,
+  ScriptTarget,
+  type SourceFile,
+} from "typescript";
 
 export const SRC = resolve(dirname(new URL(import.meta.url).pathname), "..", "..", "..");
 export const APP = join(SRC, "app");
@@ -70,11 +94,6 @@ export function isTechnicalFile(file: string): boolean {
 
 const count = (source: string, pattern: RegExp) => (source.match(pattern) ?? []).length;
 
-/** The opening tags of one JSX element name, whole (they may span lines). */
-function tags(source: string, name: string): string[] {
-  return source.match(new RegExp(`<${name}\\b[^>]*>`, "g")) ?? [];
-}
-
 export const PATTERNS = {
   /** A margin, padding, gap or space utility: the page spacing itself. */
   ownSpacing: /\b(?:-?m[trblxy]?|p[trblxy]?|gap(?:-[xy])?|space-[xy])-(?:\d|\[|px\b)/g,
@@ -89,15 +108,140 @@ export const PATTERNS = {
   emoji: /\p{Emoji_Presentation}|[\u{1F000}-\u{1FAFF}]|\u26A0/gu,
 } as const;
 
+/** Dialog popups: what they hold is a screen of its own, drawn over the page. */
+const OVERLAY_TAGS = new Set(["DialogPopup", "IcDialogPopup"]);
+
+type Screens = { base: number; overlays: number[] };
+
+function declaredFunctions(parsed: SourceFile): Map<string, Node> {
+  const functions = new Map<string, Node>();
+  parsed.forEachChild((node) => {
+    if (isFunctionDeclaration(node) && node.name) functions.set(node.name.text, node);
+    if (isVariableStatement(node)) {
+      for (const declaration of node.declarationList.declarations) {
+        const init = declaration.initializer;
+        if (isIdentifier(declaration.name) && init && (isArrowFunction(init) || isFunctionExpression(init))) {
+          functions.set(declaration.name.text, init);
+        }
+      }
+    }
+  });
+  return functions;
+}
+
+const tagName = (element: JsxOpeningLikeElement) => element.tagName.getText();
+
+function attribute(element: JsxOpeningLikeElement, name: string): JsxAttribute | undefined {
+  return element.attributes.properties.find((property): property is JsxAttribute => isJsxAttribute(property) && property.name.getText() === name);
+}
+
+/** A grammar `Button` with `tone="filled"` or no tone (the default is filled), or a brand `IcButton` with no variant. A tone chosen by an expression that can be "filled" counts as one. */
+function isFilledButtonElement(element: JsxOpeningLikeElement): boolean {
+  const name = tagName(element);
+  if (name === "IcButton") {
+    const variant = attribute(element, "variant");
+    return !variant || /"(?:default|human)"/.test(variant.getText());
+  }
+  if (name === "Button" || name === "PendingButton") {
+    const tone = attribute(element, "tone");
+    return !tone || /"filled"/.test(tone.getText());
+  }
+  return false;
+}
+
+/** `buttonClass({ ..., tone: "filled" })`: a link or native button drawn as a filled button. */
+function isFilledButtonClass(node: Node): boolean {
+  if (!isCallExpression(node) || node.expression.getText() !== "buttonClass") return false;
+  const [options] = node.arguments;
+  if (!options || !isObjectLiteralExpression(options)) return false;
+  return options.properties.some((property) => isPropertyAssignment(property) && property.name.getText() === "tone" && /"filled"/.test(property.initializer.getText()));
+}
+
 /**
- * Filled buttons: the grammar's `Button` with `tone="filled"` (or no tone: it defaults to filled), a
- * `buttonClass` with tone "filled", and a brand `IcButton` with no variant. A tone chosen by an
- * expression that can be "filled" counts as one.
+ * The filled buttons one file draws, as what a person sees at once. Alternatives are not added up:
+ * the branches of a ternary or an `if`, and the cases of a `switch` (one step each), count as the
+ * largest one. A dialog popup is its own screen, so it is counted apart from the page behind it
+ * (`overlays`). A component of this file that is drawn once, inside such alternatives or a dialog
+ * popup, counts where it is drawn, not again as a file root. Everything else adds up, as it always did.
  */
+export function filledButtonScreens(source: string): Screens {
+  const parsed = createSourceFile("screen.tsx", source, ScriptTarget.Latest, true, ScriptKind.TSX);
+  const functions = declaredFunctions(parsed);
+  const isComponent = (name: string) => functions.has(name) && /^[A-Z]/.test(name);
+
+  /** One pass over the file. A component in `inline` is counted where it is drawn; the others as file roots. */
+  function pass(inline: ReadonlySet<string>) {
+    const overlays: number[] = [];
+    const uses = new Map<string, { inPlace: number; elsewhere: number }>();
+    const drawing = new Set<string>();
+
+    function count(node: Node, inPlace: boolean): number {
+      if (isJsxElement(node) && OVERLAY_TAGS.has(tagName(node.openingElement))) {
+        overlays.push(node.children.reduce((sum, child) => sum + count(child, true), 0));
+        return 0;
+      }
+      if (isConditionalExpression(node)) {
+        return count(node.condition, inPlace) + Math.max(count(node.whenTrue, true), count(node.whenFalse, true));
+      }
+      if (isIfStatement(node)) {
+        return count(node.expression, inPlace) + Math.max(count(node.thenStatement, true), node.elseStatement ? count(node.elseStatement, true) : 0);
+      }
+      if (isSwitchStatement(node)) {
+        const cases = node.caseBlock.clauses.map((clause) => clause.statements.reduce((sum, statement) => sum + count(statement, true), 0));
+        return count(node.expression, inPlace) + Math.max(0, ...cases);
+      }
+      let own = isFilledButtonClass(node) ? 1 : 0;
+      if (isJsxSelfClosingElement(node) || isJsxOpeningElement(node)) {
+        if (isFilledButtonElement(node)) own += 1;
+        const name = tagName(node);
+        if (isComponent(name)) {
+          const seen = uses.get(name) ?? { elsewhere: 0, inPlace: 0 };
+          seen[inPlace ? "inPlace" : "elsewhere"] += 1;
+          uses.set(name, seen);
+          if (inline.has(name) && !drawing.has(name)) {
+            drawing.add(name);
+            own += count(functions.get(name) as Node, true);
+            drawing.delete(name);
+          }
+        }
+      }
+      let inner = 0;
+      node.forEachChild((child) => {
+        inner += count(child, inPlace);
+      });
+      return own + inner;
+    }
+
+    let base = 0;
+    parsed.forEachChild((node) => {
+      const name = isFunctionDeclaration(node)
+        ? node.name?.text
+        : isVariableStatement(node)
+          ? node.declarationList.declarations.map((declaration) => declaration.name.getText()).find((declared) => functions.has(declared))
+          : undefined;
+      if (name && inline.has(name)) return;
+      base += count(node, false);
+    });
+    return { base, overlays, uses };
+  }
+
+  // A component moves to where it is drawn when it is drawn once, inside an alternative, a dialog
+  // popup or another such component. Uses inside a moved component are in place too, so repeat.
+  let inline: ReadonlySet<string> = new Set();
+  for (let round = 0; round < functions.size + 1; round += 1) {
+    const { uses } = pass(inline);
+    const next = new Set([...uses].filter(([, seen]) => seen.elsewhere === 0 && seen.inPlace === 1).map(([name]) => name));
+    if (next.size === inline.size && [...next].every((name) => inline.has(name))) break;
+    inline = next;
+  }
+  const { base, overlays } = pass(inline);
+  return { base, overlays };
+}
+
+/** Filled buttons shown at once in one file (see `filledButtonScreens`). */
 export function filledButtons(source: string): number {
-  const brand = tags(source, "IcButton").filter((tag) => !/\bvariant=/.test(tag) || /variant="(?:default|human)"/.test(tag)).length;
-  const button = [...tags(source, "Button"), ...tags(source, "PendingButton")].filter((tag) => !/\btone=/.test(tag) || /\btone=(?:"filled"|\{[^}]*"filled")/.test(tag)).length;
-  return brand + button + count(source, /buttonClass\(\{[^)]*\btone: [^,}]*"filled"/g);
+  const { base, overlays } = filledButtonScreens(source);
+  return Math.max(base, ...overlays);
 }
 
 export type PageCounts = {
@@ -111,14 +255,19 @@ export type PageCounts = {
 /** What one page and the files it reaches do for themselves. Folds on technical files do not count. */
 export function pageCounts(page: string): PageCounts {
   const totals: PageCounts = { filledButtons: 0, fold: 0, listWithoutRow: 0, ownFontSize: 0, ownSpacing: 0 };
+  let pageFilled = 0;
+  const overlayFilled: number[] = [];
   for (const file of reach(page)) {
     const source = readFileSync(file, "utf8");
     totals.ownSpacing += count(source, PATTERNS.ownSpacing);
     totals.ownFontSize += count(source, PATTERNS.ownFontSize);
     totals.listWithoutRow += count(source, PATTERNS.listWithoutRow);
     if (!isTechnicalFile(file)) totals.fold += count(source, PATTERNS.fold);
-    totals.filledButtons += filledButtons(source);
+    const screens = filledButtonScreens(source);
+    pageFilled += screens.base;
+    overlayFilled.push(...screens.overlays);
   }
+  totals.filledButtons = Math.max(pageFilled, ...overlayFilled);
   return totals;
 }
 
