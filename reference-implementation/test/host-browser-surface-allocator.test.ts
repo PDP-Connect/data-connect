@@ -2002,7 +2002,7 @@ function retryingAllocator(fetchImpl: typeof fetch) {
 		fetchImpl,
 		headless: false,
 		now: () => new Date("2026-09-16T16:00:00.000Z"),
-		releaseRetry: { baseDelayMs: 100, maxAttempts: 3 },
+		releaseRetry: { baseDelayMs: 100, maxAttempts: 3, reconcileIntervalMs: 1_000 },
 		token: "shared-secret",
 	});
 }
@@ -2036,15 +2036,13 @@ test("a release the host never acknowledges is retried with backoff, then the su
 	assert.equal((await allocator.getSurfaceStatus("surface_1"))?.health, "unhealthy", "the lease manager retires a quarantined surface");
 	assert.equal((await allocator.listSurfaces())[0]?.health, "unhealthy");
 
-	// The limit stops the retries, and a start on the surface is refused without a request.
-	t.mock.timers.tick(60_000);
-	await settle();
-	assert.equal(releases(), 3, "no retry after the limit");
+	// A start on the quarantined surface is refused without any request to the host.
 	allocator.bindRunToSurface({ runId: "run-b", surfaceId: "surface_1" });
+	const callsBefore = host.calls.length;
 	const refused = await outcomeOf(allocator.ensureSurface(CHASE_SURFACE_REQUEST));
 	assert.ok(refused.error instanceof HostBrowserSurfaceAllocatorError);
 	assert.equal(refused.error.code, "host_browser_surface_quarantined");
-	assert.equal(releases(), 3);
+	assert.equal(host.calls.length, callsBefore);
 
 	// Ownership is never evicted blindly: only the host's acknowledgement reconciles it.
 	host.state.terminationFails = false;
@@ -2075,4 +2073,123 @@ test("a backoff retry that the host acknowledges reconciles the run before any l
 	assert.equal(host.live.size, 0, "the retry released run A's browser");
 	allocator.bindRunToSurface({ runId: "run-b", surfaceId: "surface_1" });
 	assert.equal((await allocator.ensureSurface(CHASE_SURFACE_REQUEST)).health, "ready");
+});
+
+/** Quarantine run A's surface: its release fails until `host.state.terminationFails` is cleared. */
+async function quarantinedAllocator(t: { mock: { timers: { tick: (ms: number) => void } } }, host: ReturnType<typeof createRunTrackingHost>) {
+	host.unknownRuns.add("run-a");
+	host.state.terminationFails = true;
+	const allocator = retryingAllocator(host.fetchImpl);
+	allocator.bindRunToSurface({ runId: "run-a", surfaceId: "surface_1" });
+	await allocator.ensureSurface(CHASE_SURFACE_REQUEST);
+	allocator.bindRunToSurface({ runId: "run-b", surfaceId: "surface_1" });
+	await outcomeOf(allocator.ensureSurface(CHASE_SURFACE_REQUEST));
+	t.mock.timers.tick(100);
+	await settle();
+	t.mock.timers.tick(200);
+	await settle();
+	assert.equal(allocator.unreconciledStarts()[0]?.quarantined, true);
+	return allocator;
+}
+
+test("a quarantined surface keeps being reconciled once an interval, and the host's acknowledgement lifts the quarantine", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const host = createRunTrackingHost();
+	const allocator = await quarantinedAllocator(t, host);
+	const releases = () => host.calls.filter((call) => call === "DELETE run run-a").length;
+	assert.equal(releases(), 3);
+
+	// The host is still down: one attempt per interval, never a blind eviction.
+	t.mock.timers.tick(1_000);
+	await settle();
+	assert.equal(releases(), 4);
+	t.mock.timers.tick(999);
+	await settle();
+	assert.equal(releases(), 4, "no attempt before the interval has passed");
+	t.mock.timers.tick(1);
+	await settle();
+	assert.equal(releases(), 5);
+	assert.equal(allocator.unreconciledStarts()[0]?.quarantined, true);
+	assert.equal((await allocator.getSurfaceStatus("surface_1"))?.health, "unhealthy");
+
+	// The host comes back. The next attempt is acknowledged, and a new start succeeds.
+	host.state.terminationFails = false;
+	t.mock.timers.tick(1_000);
+	await settle();
+	assert.deepEqual(allocator.unreconciledStarts(), []);
+	assert.equal(host.live.size, 0, "run A's browser was released by the reconciliation");
+	allocator.bindRunToSurface({ runId: "run-b", surfaceId: "surface_1" });
+	assert.equal((await allocator.ensureSurface(CHASE_SURFACE_REQUEST)).health, "ready");
+	assert.deepEqual([...host.live.keys()], ["run-b"]);
+	t.mock.timers.tick(10_000);
+	await settle();
+	assert.equal(releases(), 6, "no attempts once the host acknowledged");
+});
+
+test("the host's late acknowledgement reconciles a run whose surface the lease manager already retired", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const host = createRunTrackingHost();
+	const allocator = await quarantinedAllocator(t, host);
+
+	// The lease manager retires the unhealthy surface and asks the allocator to stop it; the host is still down.
+	await assert.rejects(allocator.stopSurface({ reason: "surface_failed", runId: "run-a", surfaceId: "surface_1" }));
+
+	// Nobody asks again. The host comes back and the reconciliation's next attempt is acknowledged.
+	host.state.terminationFails = false;
+	t.mock.timers.tick(1_000);
+	await settle();
+
+	assert.deepEqual(allocator.unreconciledStarts(), []);
+	assert.equal(host.live.size, 0);
+	assert.equal(await allocator.getSurfaceStatus("surface_1"), null, "nothing of the retired surface is left");
+	assert.deepEqual(await allocator.listSurfaces(), []);
+	allocator.bindRunToSurface({ runId: "run-c", surfaceId: "surface_1" });
+	assert.equal((await allocator.ensureSurface(CHASE_SURFACE_REQUEST)).health, "ready");
+});
+
+test("a sync that waits on an unclosed earlier browser is told in plain words, never a raw code", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const host = createRunTrackingHost();
+	host.unknownRuns.add("run-a");
+	host.state.terminationFails = true;
+	const allocator = retryingAllocator(host.fetchImpl);
+	allocator.bindRunToSurface({ runId: "run-a", surfaceId: "surface_1" });
+	await allocator.ensureSurface(CHASE_SURFACE_REQUEST);
+	allocator.bindRunToSurface({ runId: "run-b", surfaceId: "surface_1" });
+	await outcomeOf(allocator.ensureSurface(CHASE_SURFACE_REQUEST));
+	const whileRetrying = allocator.lastStartFailure("run-b");
+
+	t.mock.timers.tick(100);
+	await settle();
+	t.mock.timers.tick(200);
+	await settle();
+	allocator.bindRunToSurface({ runId: "run-b", surfaceId: "surface_1" });
+	await outcomeOf(allocator.ensureSurface(CHASE_SURFACE_REQUEST));
+	const whileQuarantined = allocator.lastStartFailure("run-b");
+
+	for (const failure of [whileRetrying, whileQuarantined]) {
+		assert.ok(failure, "the run has a reason to show");
+		assert.match(failure.message, /sign-in browser is unavailable for now/);
+		assert.match(failure.message, /try again/);
+		assert.doesNotMatch(`${failure.code} ${failure.message}`, /host_browser_surface|quarantin|unreconciled|run-/);
+	}
+});
+
+test("the lease manager's failed start carries the plain-words reason for a quarantined surface", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const host = createRunTrackingHost();
+	const allocator = await quarantinedAllocator(t, host);
+	const manager = dynamicManager();
+	const acquired = manager.acquire({
+		connectorId: "chase",
+		profileKey: "chase:cin_chase",
+		surfaceSubjectId: "cin_chase",
+		runId: "run-b",
+	});
+	allocator.bindRunToSurface({ runId: "run-b", surfaceId: "surface_1" });
+
+	const ready = await manager.ensureStartingSurfaceReady({ allocator, leaseId: acquired.lease.lease_id });
+
+	assert.equal(ready.lease.status, "surface_failed");
+	assert.match(allocator.lastStartFailure("run-b")?.message ?? "", /sign-in browser is unavailable for now/);
 });

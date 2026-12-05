@@ -13,6 +13,8 @@ const DEFAULT_HOST_REQUEST_TIMEOUT_MS = 5_000;
 const DEFAULT_RELEASE_RETRY_BASE_DELAY_MS = 1_000;
 // Delays of 1, 2, 4, 8 and 16 s, then quarantine: about half a minute of retries.
 const DEFAULT_RELEASE_RETRY_MAX_ATTEMPTS = 6;
+// After that, one attempt a minute for as long as the host has not acknowledged.
+const DEFAULT_RELEASE_RECONCILE_INTERVAL_MS = 60_000;
 
 export interface HostBrowserSurfaceLeaseBinding {
 	/**
@@ -32,11 +34,13 @@ export interface HostBrowserSurfaceAllocatorOptions {
 	/**
 	 * How a release the host does not acknowledge is retried: delays double from
 	 * `baseDelayMs`, and after `maxAttempts` failed releases the run's surface
-	 * is quarantined.
+	 * is quarantined. A quarantined run is then released once every
+	 * `reconcileIntervalMs` until the host acknowledges it.
 	 */
 	readonly releaseRetry?: {
 		readonly baseDelayMs?: number;
 		readonly maxAttempts?: number;
+		readonly reconcileIntervalMs?: number;
 	};
 	readonly requestTimeoutMs?: number;
 	readonly token: string;
@@ -100,6 +104,17 @@ const KNOWN_HOST_FAILURES: Readonly<Record<string, string>> = {
  * adopts its one start) or released by the same run id.
  */
 export type HostRequestEffect = "refused" | "unknown";
+
+/**
+ * What the person is told while a start waits on a browser the host has not
+ * confirmed closing. It reaches the sync's error and the browser-session launch
+ * message through `lastStartFailure`, so it is plain words with no internal code.
+ */
+const BROWSER_UNAVAILABLE_FOR_NOW: HostBrowserSurfaceStartFailure = {
+	code: "browser_surface_unavailable",
+	message:
+		"The sign-in browser is unavailable for now: an earlier browser window has not closed yet. DataConnect keeps trying to close it, and this sync will try again.",
+};
 
 export class HostBrowserSurfaceAllocatorError extends Error {
 	readonly code:
@@ -235,6 +250,7 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 	readonly #outstandingStartsByRunId = new Map<string, OutstandingStart>();
 	readonly #releaseRetryBaseDelayMs: number;
 	readonly #releaseRetryMaxAttempts: number;
+	readonly #releaseReconcileIntervalMs: number;
 	readonly #ensuresInFlightBySurfaceId = new Map<
 		string,
 		{ readonly ensure: Promise<BrowserSurface>; readonly runId: string | undefined }
@@ -255,6 +271,9 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 			options.releaseRetry?.baseDelayMs ?? DEFAULT_RELEASE_RETRY_BASE_DELAY_MS;
 		this.#releaseRetryMaxAttempts =
 			options.releaseRetry?.maxAttempts ?? DEFAULT_RELEASE_RETRY_MAX_ATTEMPTS;
+		this.#releaseReconcileIntervalMs =
+			options.releaseRetry?.reconcileIntervalMs ??
+			DEFAULT_RELEASE_RECONCILE_INTERVAL_MS;
 		this.#token = options.token.trim();
 		if (!this.#token) {
 			throw new HostBrowserSurfaceAllocatorError(
@@ -330,6 +349,7 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 			);
 		}
 		if (this.#isQuarantined(request.surfaceId)) {
+			this.#lastStartFailureByRunId.set(runId, BROWSER_UNAVAILABLE_FOR_NOW);
 			throw new HostBrowserSurfaceAllocatorError(
 				"host_browser_surface_quarantined",
 				"the browser host did not confirm closing an earlier browser on this surface, so the surface is out of use",
@@ -355,10 +375,7 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 					"the browser host did not confirm closing an earlier browser on this surface yet",
 					{ cause: error, effect: "refused" },
 				);
-				this.#lastStartFailureByRunId.set(runId, {
-					code: unreconciled.code,
-					message: unreconciled.message,
-				});
+				this.#lastStartFailureByRunId.set(runId, BROWSER_UNAVAILABLE_FOR_NOW);
 				throw unreconciled;
 			}
 			if (!this.#isBound(request.surfaceId, runId)) {
@@ -468,9 +485,10 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 
 	/**
 	 * The host did not acknowledge releasing `runId`. Retry with doubling
-	 * delays, and after the limit quarantine the run's surface. The retries
-	 * stop there; only the host's acknowledgement of a later release (a stop
-	 * naming the run, or `releaseRun`) reconciles the run.
+	 * delays, and after the limit quarantine the run's surface. A quarantined
+	 * run is still released once an interval, so a host that comes back
+	 * reconciles it with no caller left to ask. Only the host's acknowledgement
+	 * (this retry, a stop naming the run, or `releaseRun`) reconciles the run.
 	 */
 	#noteFailedRelease(runId: string): void {
 		const outstanding = this.#outstandingStartsByRunId.get(runId);
@@ -484,10 +502,10 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 		}
 		if (outstanding.failedReleases >= this.#releaseRetryMaxAttempts) {
 			outstanding.quarantined = true;
-			return;
 		}
-		const delayMs =
-			this.#releaseRetryBaseDelayMs * 2 ** (outstanding.failedReleases - 1);
+		const delayMs = outstanding.quarantined
+			? this.#releaseReconcileIntervalMs
+			: this.#releaseRetryBaseDelayMs * 2 ** (outstanding.failedReleases - 1);
 		const timer = setTimeout(() => {
 			outstanding.retry = undefined;
 			if (this.#outstandingStartsByRunId.get(runId) === outstanding) {
