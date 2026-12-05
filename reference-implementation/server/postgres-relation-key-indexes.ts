@@ -74,6 +74,8 @@ export const DEFAULT_RELATION_KEY_INDEX_RETRY_DELAYS_MS: readonly number[] = [
 	60_000, 120_000, 240_000, 480_000, 900_000, 1_800_000, 1_800_000, 1_800_000,
 ];
 const RESUME_AFTER_RETRIES_MS = 30 * 60_000;
+/** The attempt record of a pass that could not read the declared set before it ran. */
+const UNREAD_SIGNATURE = "\u0000unread";
 const APPLICATION_NAME = "pdpp_relation_key_index_build";
 const CANCEL_RETRY_MS = 1000;
 const STOP_DEADLINE_MS = 5000;
@@ -753,13 +755,17 @@ export function createPostgresRelationKeyIndexMaintainer({
 	/** Waits before each retry; the quick retries stop when this runs out. */
 	retryDelaysMs?: readonly number[];
 }): RelationKeyIndexMaintainer {
-	// Two different facts. What is declared: the set of indexes the installed manifests ask for, as last seen; a change
-	// starts a pass. What is built: the declared set a pass finished with nothing skipped or failed; a declared set
-	// that differs from it is still owed, whether or not the manifests have changed since.
-	let declaredSignature: string | null = null;
+	// Two different facts, kept apart. What is built: the declared set a pass finished with nothing skipped or failed.
+	// What was last attempted for the declared set now: when it may be tried again, or that it never will be until the
+	// declared set changes. A declared set that is not the built one is owed. A pass that throws before it returns its
+	// declaration still records an attempt, for the set read just before it ran.
 	let builtSignature: string | null = null;
-	let resumable = false;
-	let lastFinishedAtMs = 0;
+	let lastAttempt: {
+		retryable: boolean;
+		signature: string;
+		nextAtMs: number;
+	} | null = null;
+	let started = false;
 	let controller: AbortController | null = null;
 	let inFlight: Promise<void> | null = null;
 	let stopped = false;
@@ -786,10 +792,20 @@ export function createPostgresRelationKeyIndexMaintainer({
 		};
 	}
 
+	/** The declared set now, as a signature; null when it cannot be read. */
+	async function readSignature(): Promise<string | null> {
+		try {
+			return declaredRelationKeyIndexesSignature(await listDeclared());
+		} catch {
+			return null;
+		}
+	}
+
 	function pass(trigger: RelationKeyIndexMaintenanceReceipt["trigger"]): Promise<void> {
 		if (inFlight || stopped) {
 			return inFlight ?? Promise.resolve();
 		}
+		started = true;
 		clearRetry();
 		if (trigger !== "retry") {
 			retryAttempt = 0;
@@ -808,6 +824,8 @@ export function createPostgresRelationKeyIndexMaintainer({
 		const prefix = (line: string) =>
 			log(`[PDPP] relationship-key indexes: ${line}`);
 		const run = (async () => {
+			// The set this pass is for, read before it runs: a build that throws never returns its own.
+			const attemptedSignature = await readSignature();
 			try {
 				const result = await build({
 					apply: true,
@@ -817,15 +835,11 @@ export function createPostgresRelationKeyIndexMaintainer({
 					signal: own.signal,
 					...overrides,
 				});
-				declaredSignature = declaredRelationKeyIndexesSignature(result.declared);
-				if (
+				const signature = declaredRelationKeyIndexesSignature(result.declared);
+				const clean =
 					result.exitCode === 0 &&
 					result.failed.length === 0 &&
-					result.skipped.length === 0
-				) {
-					builtSignature = declaredSignature;
-				}
-				lastFinishedAtMs = Date.now();
+					result.skipped.length === 0;
 				const canRetry =
 					!stopped &&
 					result.failed.length === 0 &&
@@ -849,7 +863,21 @@ export function createPostgresRelationKeyIndexMaintainer({
 						`no more quick retries after ${retryDelaysMs.length}; it is checked again about every ${formatDuration(resumeAfterMs)} while the indexes are missing, or run the build command.`,
 					);
 				}
-				resumable = canRetry && delay === undefined;
+				if (clean) {
+					builtSignature = signature;
+					lastAttempt = null;
+				} else {
+					// Retryable: the next attempt is the timer's, or the periodic check's once the interval is up.
+					// Not retryable (free space not measurable, a deadline, a failure): only a new declared set tries again.
+					lastAttempt = {
+						nextAtMs:
+							delay !== undefined
+								? Date.now() + delay
+								: Date.now() + resumeAfterMs,
+						retryable: canRetry,
+						signature,
+					};
+				}
 				latestReceipt = {
 					built: result.built,
 					failed: result.failed,
@@ -861,17 +889,16 @@ export function createPostgresRelationKeyIndexMaintainer({
 				};
 			} catch (error) {
 				const message = error instanceof Error ? error.message : String(error);
-				// A pass that throws (the connection could not be made) ends like any other: the time of the attempt
-				// counts, so a resume that failed is paced like one that skipped, never retried on the next check. An
-				// owed build stays owed (`resumable` stays set) and the receipt says when it is looked at again.
-				lastFinishedAtMs = Date.now();
-				if (trigger === "retry") {
-					resumable = true;
-				}
-				const looksAgain = resumable && !stopped;
-				const nextAt = looksAgain
-					? new Date(Date.now() + resumeAfterMs).toISOString()
-					: null;
+				// A pass that throws (the connection could not be made, say) has attempted the set read before it ran,
+				// and that set is still owed: record the attempt and when to look again, so the periodic check does
+				// not take a changed set, or a first start-up that never returned one, as a reason to retry at once.
+				const looksAgain = !stopped;
+				const nextAtMs = Date.now() + resumeAfterMs;
+				lastAttempt = {
+					nextAtMs,
+					retryable: true,
+					signature: attemptedSignature ?? UNREAD_SIGNATURE,
+				};
 				prefix(
 					`pass failed: ${message}${looksAgain ? `; it is checked again in about ${formatDuration(resumeAfterMs)}` : ""}`,
 				);
@@ -879,7 +906,7 @@ export function createPostgresRelationKeyIndexMaintainer({
 					built: [],
 					failed: [{ error: message, field: "" }],
 					finished_at: new Date().toISOString(),
-					retry: retryState(false, looksAgain, nextAt),
+					retry: retryState(false, looksAgain, looksAgain ? new Date(nextAtMs).toISOString() : null),
 					skipped: [],
 					state: "settled",
 					trigger,
@@ -895,23 +922,29 @@ export function createPostgresRelationKeyIndexMaintainer({
 
 	return {
 		async checkManifests() {
-			if (stopped || inFlight) {
+			if (stopped || inFlight || !started) {
 				return;
 			}
 			const signature = declaredRelationKeyIndexesSignature(
 				await listDeclared(),
 			);
-			if (declaredSignature !== null && signature !== declaredSignature) {
+			if (signature === builtSignature) {
+				return;
+			}
+			// A declared set no pass has attempted is new: build it now. One that was attempted is tried again by this
+			// check only when the attempt can clear by itself, and no sooner than the time recorded for it.
+			if (
+				lastAttempt === null ||
+				(lastAttempt.signature !== signature &&
+					lastAttempt.signature !== UNREAD_SIGNATURE)
+			) {
 				await pass("manifests_changed");
 				return;
 			}
-			// The declared set is unchanged but not built, and the quick retries ran out on a skip that can clear on
-			// its own (low disk, a busy lock): capacity may have come back since, so look again from time to time.
 			if (
-				resumable &&
-				signature !== builtSignature &&
+				lastAttempt.retryable &&
 				retryTimer === null &&
-				Date.now() - lastFinishedAtMs >= resumeAfterMs
+				Date.now() >= lastAttempt.nextAtMs
 			) {
 				await pass("retry");
 			}

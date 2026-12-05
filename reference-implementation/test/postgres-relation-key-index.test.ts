@@ -240,6 +240,110 @@ test("a resume that throws after the retries ran out is paced like one that skip
 	}
 });
 
+/**
+ * A maintainer over a fake clock, a fake build and a declared set the test controls: no database, only the bookkeeping
+ * of what is built, what was attempted and when it may be tried again.
+ */
+function fakeClockMaintainer(t: { mock: { timers: { enable(options: { apis: ["Date"]; now: number }): void } } }) {
+	const start = Date.parse("2026-12-04T00:00:00Z");
+	t.mock.timers.enable({ apis: ["Date"], now: start });
+	const state = {
+		calls: 0,
+		declared: ["a"] as string[],
+		mode: "ok" as "ok" | "throw",
+	};
+	const indexes = (fields: string[]) =>
+		fields.map((field) => ({ field, name: field }));
+	const fakeBuild = async () => {
+		state.calls += 1;
+		if (state.mode === "throw") {
+			throw new Error("connect ECONNREFUSED");
+		}
+		return {
+			built: [...state.declared],
+			declared: indexes(state.declared),
+			exitCode: 0,
+			failed: [],
+			skipped: [],
+		};
+	};
+	resetRelationKeyIndexMaintenanceReceipt();
+	const maintainer = createPostgresRelationKeyIndexMaintainer({
+		build: fakeBuild as unknown as typeof buildPostgresRelationKeyIndexes,
+		databaseUrl: "postgres://unused",
+		listDeclared: async () => indexes(state.declared),
+		log: () => undefined,
+		resumeAfterMs: 30 * 60_000,
+		retryDelaysMs: [],
+	});
+	return { maintainer, start, state };
+}
+
+test("A built, then B is declared and its first build throws: later polls wait the interval instead of retrying at once", async (t) => {
+	const { maintainer, state } = fakeClockMaintainer(t);
+	const MINUTE = 60_000;
+	try {
+		await maintainer.runAfterStart();
+		assert.equal(state.calls, 1);
+		await maintainer.checkManifests();
+		assert.equal(state.calls, 1, "nothing is owed");
+
+		// The manifests change to B and the build throws before it returns anything.
+		state.declared = ["a", "b"];
+		state.mode = "throw";
+		await maintainer.checkManifests();
+		assert.equal(state.calls, 2, "a new declared set is tried at once");
+		const failed = readRelationKeyIndexMaintenanceReceipt();
+		assert.match(failed?.failed[0]?.error ?? "", /ECONNREFUSED/);
+		assert.equal(failed?.retry.state, "exhausted");
+
+		// The set did not change again, so the five-minute polls leave it alone until the interval is up.
+		for (let minutes = 5; minutes < 30; minutes += 5) {
+			t.mock.timers.tick(5 * MINUTE);
+			await maintainer.checkManifests();
+			assert.equal(state.calls, 2, `no retry at minute ${minutes}`);
+		}
+		t.mock.timers.tick(5 * MINUTE);
+		state.mode = "ok";
+		await maintainer.checkManifests();
+		assert.equal(state.calls, 3, "tried again once 30 minutes had passed");
+		await maintainer.checkManifests();
+		assert.equal(state.calls, 3, "built: nothing is owed");
+	} finally {
+		await maintainer.stop();
+		resetRelationKeyIndexMaintenanceReceipt();
+	}
+});
+
+test("the first build at start-up throws: it is retried after the interval, not never and not at once", async (t) => {
+	const { maintainer, state } = fakeClockMaintainer(t);
+	const MINUTE = 60_000;
+	try {
+		state.mode = "throw";
+		await maintainer.runAfterStart();
+		assert.equal(state.calls, 1);
+		assert.equal(readRelationKeyIndexMaintenanceReceipt()?.retry.state, "exhausted");
+		for (let minutes = 5; minutes < 30; minutes += 5) {
+			t.mock.timers.tick(5 * MINUTE);
+			await maintainer.checkManifests();
+			assert.equal(state.calls, 1, `no retry at minute ${minutes}`);
+		}
+		// Recovery: the database is back when the interval is up.
+		state.mode = "ok";
+		t.mock.timers.tick(5 * MINUTE);
+		await maintainer.checkManifests();
+		assert.equal(state.calls, 2, "retried after the interval");
+		const receipt = readRelationKeyIndexMaintenanceReceipt();
+		assert.deepEqual(receipt?.built, ["a"]);
+		assert.equal(receipt?.retry.state, "none");
+		await maintainer.checkManifests();
+		assert.equal(state.calls, 2, "built: nothing is owed");
+	} finally {
+		await maintainer.stop();
+		resetRelationKeyIndexMaintenanceReceipt();
+	}
+});
+
 test("the diagnostics warn about missing indexes once the background pass is over, and say why it stopped", () => {
 	const codes = (report: RelationKeyIndexReport | null) =>
 		diagnosticsWith(report).warnings.filter(
