@@ -97,8 +97,14 @@ export function enumReading(value: unknown): { code: string | null; text: string
   return code ? { code, text: "" } : { code: null, text: "Not recorded" };
 }
 
-/** The value as one plain string, for a badge or a tag: the label, or the code alone. */
-export function enumText(value: unknown): string {
-  const { code, text } = enumReading(value);
-  return code ?? text;
+/**
+ * The value's name as one plain string, for a badge or a tag: its label, "Not recorded" for no value, or null for a
+ * value with no label. It never returns the code, so a caller cannot show a raw value as if it were a name: it
+ * picks its own neutral words (`OTHER_STATUS`) and shows the code once beside them with `UnknownValueCode`.
+ */
+export function enumText(value: unknown): string | null {
+  return enumReading(value).text || null;
 }
+
+/** The neutral badge for a status that has no label yet. The code is shown beside it, once. */
+export const OTHER_STATUS = "Other status";

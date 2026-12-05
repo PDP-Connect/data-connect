@@ -41,7 +41,7 @@ import {
 import { traceEndorseStatus } from "./trace-endorse-status.ts";
 import { traceAppName, traceEntryReadFacts, traceEntryTitle } from "./trace-entry-title.ts";
 import { traceKindLabel } from "./trace-kind-label.ts";
-import { enumReading, enumText } from "../lib/enum-labels.ts";
+import { enumReading, enumText, OTHER_STATUS } from "../lib/enum-labels.ts";
 import { UnknownValueCode } from "./enum-value.tsx";
 import { buttonClass } from "../components/button.tsx";
 
@@ -334,7 +334,7 @@ function TraceMobileCard({
       </Link>
       <details className="pdpp-caption mt-1">
         <summary className="cursor-pointer">Technical event data</summary>
-        <code>{trace.trace_id}</code> · <Endorse label={enumText(trace.status)} status={traceEndorseStatus(trace.status)} /> · <Tag>{traceKindLabel(trace.kinds)}</Tag>
+        <code>{trace.trace_id}</code> · <Endorse label={enumText(trace.status) ?? OTHER_STATUS} status={traceEndorseStatus(trace.status)} /><UnknownValueCode value={trace.status} /> · <Tag>{traceKindLabel(trace.kinds)}</Tag>
         {kinds ? <TypedSm>Code: {kinds}</TypedSm> : null}<TypedSm>{trace.event_count} events</TypedSm>
       </details>
     </li>

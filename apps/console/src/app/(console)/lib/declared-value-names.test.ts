@@ -467,3 +467,39 @@ test("an excused read is excused only at its own path: the same file name elsewh
   assert.equal(rawPrints([{ path: join(root, "elsewhere", "page-kinds.tsx"), text: "export const A = (v: { state: string }) => <p>{v.state}</p>;" }]).printed.length, 1);
   assert.equal(rawPrints([{ path: join(root, "elsewhere", "record-inspector.tsx"), text }]).printed.length, 1);
 });
+
+/**
+ * Badges whose label comes from a value's name with nothing to say when it has none: `enumReading(x).text` is
+ * empty for an unnamed value, and a bare `enumText(x)` is null. A badge takes a neutral label of its own after `??`.
+ */
+function unlabelledBadges(files: { path: string; text: string }[]): string[] {
+  const found: string[] = [];
+  for (const file of files) {
+    const source = ts.createSourceFile(file.path, file.text, ts.ScriptTarget.Latest, true, file.path.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+    const visit = (node: ts.Node) => {
+      if ((ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) && node.tagName.getText() === "Endorse") {
+        for (const attribute of node.attributes.properties) {
+          if (!ts.isJsxAttribute(attribute) || attribute.name.getText() !== "label" || !attribute.initializer || !ts.isJsxExpression(attribute.initializer) || !attribute.initializer.expression) continue;
+          const label = attribute.initializer.expression;
+          const named = (call: ts.Node, name: string) => ts.isCallExpression(call) && ts.isIdentifier(call.expression) && call.expression.text === name;
+          const emptyReading = ts.isPropertyAccessExpression(label) && label.name.text === "text" && named(label.expression, "enumReading");
+          if (emptyReading || named(label, "enumText")) found.push(`${readPlace(file.path)}:${source.getLineAndCharacterOfPosition(label.getStart()).line + 1} ${label.getText()}`);
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+  }
+  return found;
+}
+
+test("no badge takes a value's name with no words of its own for a value that has none", () => {
+  assert.deepEqual(unlabelledBadges(readFiles(pageSources())), []);
+  const root = SCANNED_ROOTS[0]!;
+  const seeded = [
+    "export const A = (v: { status: string }) => <Endorse label={enumReading(v.status).text} status='unknown' />;",
+    "export const A = (v: { status: string }) => <Endorse label={enumText(v.status)} status='unknown' />;",
+  ];
+  for (const text of seeded) assert.equal(unlabelledBadges([{ path: join(root, "seeded-badge.tsx"), text }]).length, 1, text);
+  assert.deepEqual(unlabelledBadges([{ path: join(root, "quiet-badge.tsx"), text: "export const A = (v: { status: string }) => <Endorse label={enumText(v.status) ?? OTHER_STATUS} status='unknown' />;" }]), []);
+});
