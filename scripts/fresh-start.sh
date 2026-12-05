@@ -54,9 +54,11 @@ DIRS=(
 
 # Remote access keeps its files in a short folder of its own, outside the data folder
 # (reference-implementation/server/reachability/socket-home.ts): `remote-<first 8 hex of the
-# sha256 of this install's data folder>`. Remove exactly this install's folder and any
-# half-finished copy of it (`remote-<hex>.incoming-*`), never another install's, and only real
-# directories: `~/.dataconnect` can hold other things.
+# sha256 of the data folder's real path>` (`pwd -P`, the same canonical path the server hashes).
+# Remove exactly this install's folder, any half-finished copy of it (`remote-<hex>.incoming-*`)
+# and its lock file (`remote-<hex>.lock` and SQLite's `-journal` beside it), never another
+# install's: real directories for the folder and the copies, plain files for the lock, nothing
+# else, because `~/.dataconnect` can hold other things.
 sha8() {
   if command -v sha256sum > /dev/null 2>&1; then sha256sum; else shasum -a 256; fi | cut -c1-8
 }
@@ -68,6 +70,11 @@ REMOTE_NAME="remote-$(printf '%s' "$DATA_DIR" | sha8)"
 for parent in "$HOME/.dataconnect" "${XDG_STATE_HOME:-$HOME/.local/state}/dataconnect"; do
   for path in "$parent/$REMOTE_NAME" "$parent/$REMOTE_NAME".incoming-*; do
     if [ -d "$path" ] && [ ! -L "$path" ]; then
+      DIRS+=("$path")
+    fi
+  done
+  for path in "$parent/$REMOTE_NAME.lock" "$parent/$REMOTE_NAME.lock-journal"; do
+    if [ -f "$path" ] && [ ! -L "$path" ]; then
       DIRS+=("$path")
     fi
   done

@@ -14,8 +14,9 @@
 //
 // This file imports only Node built-ins, so a test can run it alone on any runner.
 import { createHash, randomBytes } from "node:crypto";
-import { cp, link, mkdir, open, readdir, readFile, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
+import { DatabaseSync } from "node:sqlite";
 import { basename, dirname, isAbsolute, join } from "node:path";
 
 /** `/attached/att_<16 hex>/control.sock`: the longest thing Gozar adds under its home. */
@@ -69,6 +70,14 @@ export type HomeWhere = {
 export type SettledHome = { home: string; conflict?: { kept: string; other: string } };
 
 const resolved = (path: string) => realpath(path).catch(() => path);
+/** A file, or a folder with something in it. An empty folder is free: publishing may take its place. */
+const occupied = (path: string) => stat(path).then(
+  async (info) => !info.isDirectory() || (await readdir(path)).length > 0,
+  (error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return false;
+    throw error;
+  },
+);
 const present = (path: string) => stat(path).then(() => true, (error: NodeJS.ErrnoException) => {
   if (error.code === "ENOENT") return false;
   throw error;
@@ -83,7 +92,9 @@ export async function remoteHome(dataDir: string, where: HomeWhere = {}): Promis
   const platform = where.platform ?? process.platform;
   const env = where.env ?? process.env;
   const account = await resolved(where.userHome ?? homedir());
-  const name = `remote-${createHash("sha256").update(dataDir).digest("hex").slice(0, 8)}`;
+  // The name is a hash of the data folder's real path, so a link to the folder and the folder itself
+  // name one home. `scripts/fresh-start.sh` computes it the same way (`pwd -P`).
+  const name = `remote-${createHash("sha256").update(await resolved(dataDir)).digest("hex").slice(0, 8)}`;
   if (platform === "linux") {
     const configured = env.XDG_STATE_HOME?.trim();
     const state = await resolved(configured && isAbsolute(configured) ? configured : join(account, ".local", "state"));
@@ -102,54 +113,39 @@ const MARKER = ".moved-from.json";
 // for the sockets, the files move to `remoteHome`. The identity inside must never be lost, duplicated
 // or silently replaced, even when two starts of the app race. The rules:
 //
-// 1. One mover at a time: an exclusive lock file (`open` with `wx`) beside the destination, held for
-//    the whole move. A dead holder (its pid no longer runs) is taken over; a live one is waited for.
-//    After waiting, the state is read again, so the loser of a race adopts the winner's result.
-// 2. Copy into a folder private to this process, never into a shared name.
-// 3. Check the copy against the original (a digest of every file), publish it by renaming it to the
-//    destination, which the lock has just shown to be free, check the published folder again, and
-//    only then remove the original. At every instant one complete copy exists.
-// 4. A folder already at the destination that this move did not publish (no marker naming the
-//    original) is another identity. Keep the original in use and report the conflict; never switch.
+// 1. One mover at a time: an exclusive SQLite transaction on a small lock database beside the
+//    destination, held for the whole move. SQLite takes the operating system's own file lock, which
+//    the system releases when the holder stops for any reason. So there is no stale-lock test and
+//    nobody ever deletes another mover's lock; a crashed holder simply stops holding it. A waiting
+//    start reads the state again once it holds the lock, and adopts the winner's result. The lock
+//    file stays in place afterwards (removing it would let two movers lock two different files).
+// 2. Copy into a folder private to this process, never into a shared name. Because the lock is
+//    exclusive, any `.incoming-*` folder found once it is held belongs to a mover that is gone.
+// 3. Check the copy against the original (a digest of every file), check once more under the lock
+//    that the destination is still free, publish by renaming the copy to it, check the published
+//    folder again, and only then remove the original. At every instant one complete copy exists.
+// 4. A folder at the destination that this move did not publish and that is not the same files as
+//    the original (no marker naming it, and a different digest) is another identity. Keep the
+//    original in use and report the conflict; never switch.
 
-const alive = (pid: number) => {
-  try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; }
+type Held = { release: () => void };
+
+const busy = (error: unknown) => {
+  const { errcode, message } = error as { errcode?: number; message?: string };
+  return errcode === 5 || errcode === 6 || /database (table )?is locked/i.test(message ?? "");
 };
 
-type Held = { release: () => Promise<void> };
-
 async function acquireLock(path: string, waitMs: number): Promise<Held> {
-  const nonce = randomBytes(8).toString("hex");
-  const mine = JSON.stringify({ pid: process.pid, nonce });
   const deadline = Date.now() + waitMs;
   for (;;) {
+    const db = new DatabaseSync(path);
     try {
-      const handle = await open(path, "wx", 0o600);
-      try { await handle.writeFile(mine); } finally { await handle.close(); }
-      return {
-        release: async () => {
-          // Remove the lock only if it is still ours.
-          if ((await readFile(path, "utf8").catch(() => null)) === mine) await rm(path, { force: true });
-        },
-      };
+      db.exec("PRAGMA busy_timeout = 0"); // wait here, with the event loop free, not inside SQLite
+      db.exec("BEGIN EXCLUSIVE");
+      return { release: () => { try { db.exec("ROLLBACK"); } finally { db.close(); } } };
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    }
-    const seen = await readFile(path, "utf8").catch(() => null);
-    if (seen === null) continue; // released between the open and the read
-    let holder: { pid?: unknown } | null = null;
-    try { holder = JSON.parse(seen) as { pid?: unknown }; } catch { /* a lock still being written */ }
-    const young = holder === null && Date.now() - (await stat(path).then((info) => info.mtimeMs, () => 0)) < 5000;
-    const dead = holder !== null && typeof holder.pid === "number" && !alive(holder.pid);
-    if (dead || (holder === null && !young)) {
-      // Take over a stale lock: move it aside (only one racer's rename succeeds), and put it back if
-      // it turns out to be a live lock a faster racer made after our read.
-      const aside = `${path}.stale-${nonce}`;
-      if (await rename(path, aside).then(() => true, () => false)) {
-        if ((await readFile(aside, "utf8").catch(() => null)) === seen) await rm(aside, { force: true });
-        else await link(aside, path).then(() => unlink(aside), () => rm(aside, { force: true }));
-      }
-      continue;
+      db.close();
+      if (!busy(error)) throw error;
     }
     if (Date.now() > deadline) throw new Error(`Another DataConnect process is moving ${basename(path)}`);
     await new Promise((resolve) => setTimeout(resolve, 25));
@@ -197,31 +193,43 @@ async function readMarker(target: string, files: MoveFiles): Promise<{ from?: un
   return files.readFile(join(target, MARKER), "utf8").then((text) => JSON.parse(text) as { from?: unknown }, () => null);
 }
 
+/**
+ * Both folders exist. The one at `target` is ours when a marker names `legacy` and it still holds
+ * everything `legacy` holds (a stop partway through removing the original leaves a part of it), or
+ * when it is the same files as `legacy` outright. Then finish the move. Anything else is another
+ * identity: keep `legacy`.
+ */
+async function reconcile(legacy: string, target: string, files: MoveFiles): Promise<SettledHome> {
+  const marker = await readMarker(target, files);
+  const ours = (marker?.from === legacy && (await coveredBy(legacy, target))) || (await treeDigest(target)) === (await treeDigest(legacy));
+  if (!ours) return { home: legacy, conflict: { kept: legacy, other: target } };
+  await files.rm(legacy, { recursive: true, force: true });
+  await files.rm(join(target, MARKER), { force: true });
+  return { home: target };
+}
+
 /** One step of the move, with the lock held and the state read fresh. */
 async function moveLocked(legacy: string, target: string, files: MoveFiles): Promise<SettledHome> {
   const parent = dirname(target);
-  // Whatever staging folders exist now belong to a mover that is gone: the lock is ours.
+  // The lock is exclusive and the system frees it when a mover stops, so any staging folder here
+  // belongs to a mover that is gone.
   for (const name of await readdir(parent).catch(() => [] as string[])) {
     if (name.startsWith(`${basename(target)}.incoming-`)) await files.rm(join(parent, name), { recursive: true, force: true });
   }
   const hasLegacy = await present(legacy);
-  const hasTarget = await present(target);
+  const hasTarget = await occupied(target);
   if (!hasLegacy) {
     if (hasTarget) await files.rm(join(target, MARKER), { force: true });
     return { home: target };
   }
-  if (hasTarget) {
-    const marker = await readMarker(target, files);
-    // The published folder must still hold everything the original holds (a stop partway through
-    // removing the original leaves a part of it).
-    if (marker?.from !== legacy || !(await coveredBy(legacy, target))) return { home: legacy, conflict: { kept: legacy, other: target } };
-    // A move that published and stopped before removing the original: finish it.
-    await files.rm(legacy, { recursive: true, force: true });
-    await files.rm(join(target, MARKER), { force: true });
-    return { home: target };
-  }
+  if (hasTarget) return reconcile(legacy, target, files);
   const original = await treeDigest(legacy);
+  // Look again just before publishing, still under the lock. Rename replaces an empty folder, which
+  // is fine, and refuses one with files in it, which is an error; this check turns the second case
+  // into the same kept-original conflict as a folder found at the start.
+  const stillFree = async () => !(await occupied(target));
   try {
+    if (!(await stillFree())) return reconcile(legacy, target, files);
     await files.rename(legacy, target);
     return { home: target };
   } catch (error) {
@@ -232,6 +240,10 @@ async function moveLocked(legacy: string, target: string, files: MoveFiles): Pro
     await files.cp(legacy, stage, { recursive: true, errorOnExist: true, force: false, verbatimSymlinks: true });
     if ((await treeDigest(stage)) !== original) throw new Error("The copy of the remote access files differs from the original");
     await files.writeFile(join(stage, MARKER), JSON.stringify({ from: legacy }), { mode: 0o600 });
+    if (!(await stillFree())) {
+      await rm(stage, { recursive: true, force: true });
+      return reconcile(legacy, target, files);
+    }
     await files.rename(stage, target);
   } catch (error) {
     await rm(stage, { recursive: true, force: true }).catch(() => undefined);
@@ -246,7 +258,7 @@ async function moveLocked(legacy: string, target: string, files: MoveFiles): Pro
 async function moveState(legacy: string, target: string, files: MoveFiles, waitMs: number): Promise<SettledHome> {
   await files.mkdir(dirname(target), { recursive: true, mode: 0o700 });
   const lock = await acquireLock(`${target}.lock`, waitMs);
-  try { return await moveLocked(legacy, target, files); } finally { await lock.release(); }
+  try { return await moveLocked(legacy, target, files); } finally { lock.release(); }
 }
 
 /**

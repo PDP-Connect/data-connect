@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // One app start, for `reachability-socket-home.test.ts`: settle the home for a scratch data folder
 // as if the old folder were on another disk, pause after the copy so two starts overlap, and print
-// where it ended up. Arguments: data folder, account folder.
+// where it ended up. Arguments: data folder, account folder. It writes `copying` to stderr once it
+// holds the lock and has copied, so a test can stop it at that moment.
 import { cp, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { settleDesktopGozarHome } from "../../server/reachability/socket-home.ts";
@@ -16,8 +17,9 @@ const files = {
   }) as typeof rename,
   cp: (async (from: string, to: string, options: never) => {
     await cp(from, to, options);
+    console.error("copying");
     await new Promise((resolve) => setTimeout(resolve, Number(process.env.COPY_PAUSE_MS ?? 0)));
   }) as typeof cp,
 };
-const settled = await settleDesktopGozarHome(dataDir, { env: {}, files, platform: "linux", userHome });
+const settled = await settleDesktopGozarHome(dataDir, { env: {}, files, platform: "linux", userHome, lockWaitMs: Number(process.env.LOCK_WAIT_MS ?? 30_000) });
 console.log(JSON.stringify(typeof settled === "string" ? { home: settled } : settled));
