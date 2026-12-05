@@ -1,6 +1,5 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { canonicalConnectorKey } from "pdpp-reference-implementation/connection-setup-plan";
 import { ListPage } from "../components/page-kinds.tsx";
 import { EmptyRows, type ListGroupData, type ListRowData, RowGroup, RowGroups } from "../components/row.tsx";
 import Link from "next/link";
@@ -12,7 +11,7 @@ import type { AppAccess } from "../apps/app-access.ts";
 import { appSourceName } from "../apps/app-access.ts";
 import { approvalAllowed, approvalRefused } from "@pdpp/display";
 import { dayLabel, historyHref, historyTime, visibleDays } from "../history/day-cut.ts";
-import { readSourceName, sourceName, type HistorySource } from "../history/source-names.ts";
+import { readSourceName, serviceKey, sourceName, type HistorySource } from "../history/source-names.ts";
 import type { NamedAppDay } from "../history/history-apps.ts";
 import { newestFirst } from "../lib/newest-read.ts";
 export function appDayHref(row: NamedAppDay, demo?: string, connection?: string): string {
@@ -49,11 +48,11 @@ function currentAccessNames(app:AppAccess,sources:HistorySource[]):string[] {
 const OWN_SYNC_CLIENT_IDS = new Set(["dataconnect-connector-runtime", "dataconnect-console"]);
 export function changeSentence(change: AccessChange, app: AppAccess, sources: HistorySource[]): string {
 
-  const sameService=(left:string,right:string)=>canonicalConnectorKey(left).replaceAll("_","-")===canonicalConnectorKey(right).replaceAll("_","-");
+  const sameService=(left:string,right:string)=>serviceKey(left)===serviceKey(right);
   const storedSources = change.sources ?? (change.source_id ? [{source_id:change.source_id,connection_id:change.connection_id,source_kind:change.source_kind}] : []);
   const rawSources = storedSources;
   const names = [...new Set(rawSources.map(raw => {
-    const matched = app.sourceAccess.find(source => sameService(source.source.connector_id ?? source.source.id,raw.source_id) || Boolean(raw.connection_id) && source.source.connection_id === raw.connection_id || source.source.connector_id === raw.source_id);
+    const matched = app.sourceAccess.find(source => sameService(source.source.connector_id ?? source.source.id,raw.source_id) || source.declaredSourceId === raw.source_id || Boolean(raw.connection_id) && source.source.connection_id === raw.connection_id || source.source.connector_id === raw.source_id);
     const name = sourceName(sources,raw.connection_id ?? raw.source_id,matched?.source.connector_id ?? raw.source_id);
     return name === "Data source" && matched ? matched.name || appSourceName(matched.source) || name : name;
   }).filter(name=>name !== "Data source"))];

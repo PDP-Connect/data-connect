@@ -10,7 +10,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { bannedCopyProblems, visibleText } from "../../../sources/add/banned-copy.ts";
 import type { ConnectionSetupStatus, SpineEvent } from "../../../lib/ref-client.ts";
-import { type FirstSyncFacts, awaitsBrowserLogin, firstSyncOutcome, getArrivedSoFar, getCopiedKinds, scheduleReadApplies, scheduleSentence } from "./first-sync-outcome.ts";
+import { type FirstSyncFacts, awaitsBrowserLogin, firstSyncOutcome, headingWords, getArrivedSoFar, getCopiedKinds, scheduleReadApplies, scheduleSentence } from "./first-sync-outcome.ts";
 
 Object.assign(globalThis, { React });
 mock.module("server-only", { namedExports: {} });
@@ -80,7 +80,7 @@ test("ready: labeled counts, scheduled cadence, and records for this connection"
   assert.deepEqual(outcome.primary, { href: "/explore?connection=conn_1", label: "Open records" });
   assert.equal(outcome.secondary?.label, "Add another data source");
   const html = await markup(outcome);
-  assert.match(html, /<h1[^>]*>Amazon records were copied.<\/h1>/);
+  assert.match(html, /<h1[^>]*>Amazon records were copied<\/h1>/);
   assert.match(html, /href="\/data-sources\/conn_1\/orders"/);
   assert.match(visibleText(html), /Purchases\s*1,204 records/);
   assert.match(visibleText(html), /DataConnect checks Amazon about every hour\./);
@@ -187,7 +187,7 @@ test("partial: copied and missing groups are visible and the same-account sign-i
   assert.equal(outcome.missing?.length, 1);
   const html = await markup(outcome);
   const text = visibleText(html).replace(/\s+/g, " ");
-  assert.match(text, /Some Amazon records were copied\. Copied Orders 1,204 records Still missing Returns Amazon asked for a new sign-in\./);
+  assert.match(text, /Some Amazon records were copied Copied Orders 1,204 records Still missing Returns Amazon asked for a new sign-in\./);
   assert.match(text, /Sign in again Open records Technical details/);
   assert.doesNotMatch(text, /internal_code|Staged stream|Not copied|What went wrong/);
   assert.match(html, /\/sync-history\/run_1\/technical/);
@@ -236,7 +236,7 @@ test("partial: a retry promise needs a runnable schedule, automatic recovery, an
 test("partial: a retryable gap with no owner action still opens records first", async () => {
   const outcome = firstSyncOutcome(status(), "Amazon", { ...withOrders, gaps: [retryable], schedule: null });
   const text = visibleText(await markup(outcome)).replace(/\s+/g, " ");
-  assert.match(text, /Some Amazon records were copied\. Copied Orders 1,204 records Still missing Returns/);
+  assert.match(text, /Some Amazon records were copied Copied Orders 1,204 records Still missing Returns/);
   assert.match(text, /Open records/);
   assert.doesNotMatch(text, /Try again|Not copied\./i);
 });
@@ -436,7 +436,8 @@ test("a browser sign-in only shows a step while the person must act", async () =
 
   const running = status({ running: true, setup_state: "first_sync_running" });
   const copying = firstSyncOutcome(running, "Amazon", { ...noCounts, signedIn: true });
-  assert.match(await markup(copying), /Syncing Amazon\./);
+  assert.match(await markup(copying), /Syncing Amazon</, "a heading carries no full stop");
+  assert.doesNotMatch(await markup(copying), /Syncing Amazon\./);
   assert.doesNotMatch(await markup(copying), /Step [12] of 2/);
 
   const copyingWithKey = firstSyncOutcome({ ...running, setup_kind: "static_secret" }, "Amazon", noCounts);
@@ -553,4 +554,21 @@ test("a first sync cut off by DataConnect closing says so, and names a step only
   // With no cause recorded the sentence stays.
   const unknown = firstSyncOutcome(failed, "Amazon", noCounts);
   if (unknown.kind === "failed") { assert.match(unknown.note ?? "", /doesn’t know why/); }
+});
+
+test("a file import says importing, not syncing, and its headings carry no full stop", async () => {
+  const live = status({ setup_kind: "manual_upload", setup_state: "first_sync_running", running: true });
+  const running = firstSyncOutcome(live, "WhatsApp (chat export)", { ...noCounts, pendingSignIn: null, signedIn: true });
+  assert.equal(running.title, "Importing WhatsApp (chat export).");
+  assert.equal(running.note, "You can leave this page. DataConnect will keep importing.");
+  assert.equal(running.progress?.label, "Importing");
+  const queued = firstSyncOutcome(status({ setup_kind: "manual_upload", setup_state: "first_sync_pending", run: null }), "WhatsApp (chat export)", noCounts);
+  assert.equal(queued.title, "Getting ready to import WhatsApp (chat export).");
+  const text = visibleText(await markup(running));
+  assert.match(text, /Importing WhatsApp \(chat export\)(?!\.)/);
+  assert.doesNotMatch(text, /Syncing/);
+  const done = firstSyncOutcome(status({ setup_kind: "manual_upload" }), "WhatsApp (chat export)", withOrders);
+  assert.equal(headingWords(done.title), "Import complete");
+  assert.doesNotMatch(visibleText(await markup(done)), /Import complete\./);
+  assert.equal(headingWords("Wait..."), "Wait...");
 });

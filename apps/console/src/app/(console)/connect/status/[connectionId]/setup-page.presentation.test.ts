@@ -16,7 +16,7 @@ test("setup status shows one headline with one logo and no Details fold (design 
   const page = await readFile(PAGE_FILE, "utf8");
   const body = await readFile(BODY_FILE, "utf8");
   assert.match(page, /<FirstSyncBody/);
-  assert.match(body, /title=\{outcome\.title\}/);
+  assert.match(body, /title=\{headingWords\(outcome\.title\)\}/);
   assert.equal((body.match(/<ConnectTask/g) ?? []).length, 1);
   assert.doesNotMatch(body, /<ConnectorMark/);
   assert.doesNotMatch(page + body, /<details/);
