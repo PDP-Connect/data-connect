@@ -19,6 +19,7 @@
 
 import { hasDomainControlEvidence } from "../lib/app-access.ts";
 import { CIMD_FETCH_TIMEOUT_MS, fetchCimdDocument, type FetchCimdOptions } from "./cimd.ts";
+import type { SystemScope } from "./person-scope.ts";
 
 export const CLIENT_DOMAIN_VERIFICATION_METHOD = "https_document_refetch";
 const MAX_REASON_LENGTH = 200;
@@ -32,8 +33,8 @@ export interface ClientDomainVerificationRow {
 }
 
 export interface ClientDomainVerificationStore {
-  /** Distinct https client IDs that have grants, and whatever positive evidence they already carry. */
-  readClients(): Promise<{
+  /** Distinct https client IDs that have grants, and whatever positive evidence they already carry. Install-wide: every person's grants. */
+  readClients(scope: SystemScope): Promise<{
     clientIds: string[];
     grantSignals: { client_id: string; trust_signal_json: unknown }[];
     recordedClientIds: string[];
@@ -42,12 +43,18 @@ export interface ClientDomainVerificationStore {
   record(row: ClientDomainVerificationRow): Promise<boolean>;
 }
 
+/** Refuses anything but an install-wide scope, so a person's scope cannot read every person's grants through this store. */
+function installWide(scope: SystemScope): void {
+  if (scope.kind !== "system") throw new TypeError("client domain verification reads every person's grants and needs an install-wide scope");
+}
+
 type Query = (sql: string, values: unknown[]) => Promise<{ rows: unknown[]; rowCount?: number | null }>;
 
 /** The store for Postgres (a `pg` pool or the server's `postgresQuery`). */
 export function postgresClientDomainVerificationStore(query: Query): ClientDomainVerificationStore {
   return {
-    async readClients() {
+    async readClients(scope: SystemScope) {
+      installWide(scope);
       const clients = (await query("SELECT DISTINCT client_id FROM grants WHERE client_id LIKE 'https://%' ORDER BY client_id", [])).rows as { client_id: string }[];
       const signals = (await query("SELECT client_id, trust_signal_json FROM grants WHERE client_id LIKE 'https://%' AND trust_signal_json IS NOT NULL", [])).rows as { client_id: string; trust_signal_json: unknown }[];
       const recorded = (await query("SELECT client_id FROM client_domain_verifications", [])).rows as { client_id: string }[];
@@ -70,7 +77,8 @@ interface SqliteHandle {
 /** The store for the SQLite profile. */
 export function sqliteClientDomainVerificationStore(db: SqliteHandle): ClientDomainVerificationStore {
   return {
-    readClients() {
+    readClients(scope: SystemScope) {
+      installWide(scope);
       const clients = db.prepare("SELECT DISTINCT client_id FROM grants WHERE client_id LIKE 'https://%' ORDER BY client_id").all() as { client_id: string }[];
       const signals = db.prepare("SELECT client_id, trust_signal_json FROM grants WHERE client_id LIKE 'https://%' AND trust_signal_json IS NOT NULL").all() as { client_id: string; trust_signal_json: unknown }[];
       const recorded = db.prepare("SELECT client_id FROM client_domain_verifications").all() as { client_id: string }[];
@@ -91,6 +99,8 @@ export type ClientVerificationEntry =
   | { client_id: string; outcome: "skipped"; reason: string; elapsed_ms: 0 };
 
 export interface VerifyClientDomainsOptions {
+  /** The check reads every person's grants: install-wide work. */
+  scope: SystemScope;
   /** Write rows. Without it the fetches still run (they are the evidence) and nothing is written. */
   apply: boolean;
   fetchDependencies?: Pick<FetchCimdOptions, "dnsLookupImpl" | "fetchImpl" | "isGlobalUnicastAddressImpl">;
@@ -130,7 +140,7 @@ export async function verifyClientDomains(options: VerifyClientDomainsOptions): 
   }
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const now = options.now ?? (() => new Date());
-  const { clientIds, grantSignals, recordedClientIds } = await options.store.readClients();
+  const { clientIds, grantSignals, recordedClientIds } = await options.store.readClients(options.scope);
   const recorded = new Set(recordedClientIds);
   const evidenced = (clientId: string) =>
     hasDomainControlEvidence(clientId, null, recorded) ||

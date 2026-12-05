@@ -37,6 +37,7 @@ import {
 } from "../../server/client-domain-verification.ts";
 import { closeDb, initDb } from "../../server/db.ts";
 import { getDb } from "../../server/db.ts";
+import { systemScope } from "../../server/person-scope.ts";
 
 const { Pool } = pg;
 
@@ -95,6 +96,7 @@ async function main(): Promise<void> {
   }
   try {
     const summary = await verifyClientDomains({
+      scope: systemScope("verify the web domains of registered apps"),
       apply: args.apply,
       issuer: args.issuer,
       limit: args.limit,

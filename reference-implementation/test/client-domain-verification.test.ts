@@ -12,6 +12,7 @@ import {
   verifyClientDomains,
 } from "../server/client-domain-verification.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { systemScope } from "../server/person-scope.ts";
 
 const OWNER = "verify_owner";
 const NOW = "2026-12-04T12:00:00.000Z";
@@ -95,6 +96,7 @@ function run(overrides: Partial<Parameters<typeof verifyClientDomains>[0]> = {})
   const fixture = fixtureFetch();
   const log: ClientVerificationEntry[] = [];
   const result = verifyClientDomains({
+    scope: systemScope("test"),
     apply: true,
     issuer: ISSUER,
     limit: 25,
