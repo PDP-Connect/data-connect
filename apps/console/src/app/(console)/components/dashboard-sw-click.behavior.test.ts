@@ -42,6 +42,7 @@ for (const [stored, opens] of [
   ["/grants?q=assistant", "/apps?q=assistant"],
   ["/grants/grant-1", "/apps/grant-1"],
   ["/grants/approvals/ap-1?from=email", "/apps/approvals/ap-1?from=email"],
+  ["/grants/a/b/revoke", "/apps/a/b/revoke"],
   ["/audit", "/activity"],
   ["/audit?client_id=app-1", "/activity?client_id=app-1"],
   ["/audit/trace-1#top", "/activity/trace-1#top"],

@@ -84,7 +84,7 @@ function resolveReferenceProxyTarget(pathname: string): string | null {
   // endpoint, not a console page, so it keeps its protocol address. The console
   // pages that used to share the `/grants` prefix now live under `/apps` and the
   // old page addresses are permanent redirects (next.config.mjs).
-  if (pathname.startsWith("/grants/") && pathname.endsWith("/revoke")) {
+  if (/^\/grants\/[^/]+\/revoke$/.test(pathname)) {
     return AS_PROXY_TARGET;
   }
   if (pathname.startsWith("/_ref/")) {
