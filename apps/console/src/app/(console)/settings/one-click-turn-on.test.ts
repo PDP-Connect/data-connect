@@ -456,7 +456,7 @@ function host(over: Record<string, Result | ((call: Call) => Result)> = {}): Han
     "/catalog": ok(catalog),
     "/state": ok(idleState),
     "/host-settings": ok({ known: false, reason: "unavailable" }),
-    "/host-capabilities": ok({}),
+    "/host-capabilities": ok({ "host.platform": { known: true, value: "linux" } }),
     "/drafts": ok(draftWith()),
     "/drafts/d-1/commit": ok(draftWith().configuration),
     "/drafts/d-1/review": ok(review("rev-1", "digest-1")),

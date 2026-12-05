@@ -95,6 +95,7 @@ import {
   parseFailureViolation,
   parseSource,
   walk,
+  walkWithAncestors,
 } from "./ri-zero-connector-knowledge-ast-shared.ts";
 
 export interface DataLoadViolation {
@@ -1812,7 +1813,7 @@ export function scanFileDataLoads(
     classifyResolved(resolved, node);
   }
 
-  walk(program, (node, parent, ancestors) => {
+  walkWithAncestors(program, (node, parent, ancestors) => {
     const enclosingFunctionName = enclosingFunctionNameOf(ancestors);
 
     if (node.type === "ImportExpression") {

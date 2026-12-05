@@ -49,6 +49,7 @@ async function mount(passwordSet: boolean | undefined, hash = "") {
       }
       : url === "/state" ? { routes: [], reasons: {}, starting: false, ...(passwordSet === undefined ? {} : { passwordSet }) }
       : url === "/host-settings" ? { known: false, reason: "unavailable" }
+      : url === "/host-capabilities" ? { "host.platform": { known: true, value: "linux" } }
       : {},
   })) as unknown as typeof requestReachability
   const root = createRoot(dom.window.document.querySelector("#root")!)

@@ -120,7 +120,7 @@ function host(table: Record<string, Entry> = {}): Handler {
     "/catalog": ok(catalog),
     "/state": offState,
     "/host-settings": ok({ known: false, reason: "unavailable" }),
-    "/host-capabilities": ok({}),
+    "/host-capabilities": ok({ "host.platform": { known: true, value: "linux" } }),
     "/drafts": ok(draft),
     "/drafts/d-1/commit": ok(draft.configuration),
     "/drafts/d-1/review": ok(review("rev-1")),

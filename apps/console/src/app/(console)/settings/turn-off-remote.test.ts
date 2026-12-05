@@ -100,7 +100,7 @@ async function withScreen<T>(
   const all: Record<string, Entry> = {
     "/catalog": ok(catalog),
     "/host-settings": ok({ known: false, reason: "unavailable" }),
-    "/host-capabilities": ok({}),
+    "/host-capabilities": ok({ "host.platform": { known: true, value: "linux" } }),
     ...table,
   };
   const request = (async (url: string, body?: Record<string, unknown>) => {
