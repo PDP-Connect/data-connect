@@ -46,7 +46,6 @@ import {
 	changePersonAccess,
 	createPeopleInvite,
 	INVITE_IDEMPOTENCY_KEY_PATTERN,
-	INVITE_LINK_KEY_LABEL,
 	listPeopleInvites,
 	PERSON_REMOVAL_RETENTION_SECONDS,
 	type PeopleStore,
@@ -95,8 +94,11 @@ export interface PeopleRouteDeps<R extends Req, S extends Res> {
 	) => Promise<PersonRecord | null>;
 	readonly finishSignIn: (req: R, res: S, person: PersonRecord) => Promise<boolean>;
 	readonly hasOutsideAddress: boolean;
-	/** Where the invitation-link key is derived from; the server passes it on every install. */
-	readonly instanceIdentity?: (() => InstanceIdentity) | undefined;
+	/**
+	 * Where the invitation-link key comes from. Required: a server that cannot give one does not boot
+	 * (see `startServer`), so no route has to answer "unavailable" to an admin.
+	 */
+	readonly instanceIdentity: () => InstanceIdentity;
 	readonly loginRateLimiter: OwnerLoginRateLimiter;
 	readonly passwordMatches: (
 		person: PersonRecord,
@@ -671,12 +673,8 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		}
 		// S5 reads the fragment on the invite page and submits it in the request body.
 		const link = new URL("/invite", resolvePublicOrigin(req));
-		if (idempotencyKey && !deps.instanceIdentity) {
-			error(res, 501, "idempotency_unavailable", "This server cannot repeat an invitation safely.");
-			return;
-		}
-		const attempt = idempotencyKey && deps.instanceIdentity
-			? { key: idempotencyKey, linkKey: deps.instanceIdentity().deriveKey(INVITE_LINK_KEY_LABEL) }
+		const attempt = idempotencyKey
+			? { key: idempotencyKey, linkKey: deps.instanceIdentity().peopleInviteKey() }
 			: undefined;
 		const invite = await createPeopleInvite(adminSubject(req), name, attempt);
 		if (invite && "reused" in invite) {

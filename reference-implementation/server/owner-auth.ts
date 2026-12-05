@@ -228,10 +228,12 @@ export interface OwnerAuthPlaceholderOptions {
   /** Whether an outside address was configured for invitation links. */
   hasOutsideAddress?: boolean;
   /**
-   * This server's Ed25519 identity, loaded lazily. Required (with
-   * `resolvePublicOrigin`) for the desktop-pairing routes to mount.
+   * This server's Ed25519 identity. Required: invitation links and (with
+   * `resolvePublicOrigin`) desktop pairing are made from it, so a server
+   * that cannot give one must not boot. `startServer` loads it before it
+   * builds this.
    */
-  instanceIdentity?: () => InstanceIdentity;
+  instanceIdentity: () => InstanceIdentity;
   sameSite?: OwnerSessionSameSite;
   sessionTtlSeconds?: number;
   subjectId?: string | null;
@@ -704,7 +706,7 @@ interface OwnerAuthRouteContext {
   readonly credentialSource: () => OwnerCredentialSource;
   readonly credentialSourceFor: (person: PersonRecord) => OwnerCredentialSource;
   readonly desktopPairings: DesktopPairingStore;
-  readonly instanceIdentity: (() => InstanceIdentity) | undefined;
+  readonly instanceIdentity: () => InstanceIdentity;
   readonly changeAppPassword: (
     password: string,
     subjectId: string,
@@ -1215,7 +1217,7 @@ async function handleDesktopPairingCreate(
   }
   const { code, expiresAtMs } = context.desktopPairings.create(issuer.idHash);
   const serverOrigin = new URL(resolvePublicOrigin(req)).origin;
-  const identity = requireInstanceIdentity(context);
+  const identity = context.instanceIdentity();
   res
     .status(201)
     .setHeader("Cache-Control", "no-store")
@@ -1231,11 +1233,6 @@ async function handleDesktopPairingCreate(
       // The fragment never reaches a server; /settings is the page that made the code.
       link: `${serverOrigin}/settings#code=${code}&key=${identity.publicKey}`,
     });
-}
-
-function requireInstanceIdentity(context: OwnerAuthRouteContext): InstanceIdentity {
-  if (!context.instanceIdentity) throw new Error("instance identity is not configured");
-  return context.instanceIdentity();
 }
 
 const IDENTITY_NONCE_RE = /^[A-Za-z0-9_-]+$/u;
@@ -1272,7 +1269,7 @@ function handleDesktopPairingIdentity(
     });
     return;
   }
-  const identity = requireInstanceIdentity(context);
+  const identity = context.instanceIdentity();
   const serverOrigin = new URL(resolvePublicOrigin(req)).origin;
   res
     .status(200)
@@ -1334,7 +1331,7 @@ async function handleDesktopPairingRedeem(
     return;
   }
   context.loginRateLimiter.recordSuccess(req);
-  const identity = requireInstanceIdentity(context);
+  const identity = context.instanceIdentity();
   const sessionLabel = sanitizeDesktopPairingLabel(label);
   const minted = await context.session.issueToken(req, sessionLabel, DESKTOP_PAIRING_SESSION_TTL_SECONDS, issuerSubject);
   if (!minted) {
@@ -1422,7 +1419,7 @@ export function createOwnerAuthPlaceholder({
   peopleStore,
   onPersonAccessChanged,
   onPersonAdminAccessLost,
-}: OwnerAuthPlaceholderOptions = {}): OwnerAuthPlaceholder {
+}: OwnerAuthPlaceholderOptions): OwnerAuthPlaceholder {
   // `exactOptionalPropertyTypes` won't accept `undefined` in these fields,
   // so we fall back to the declared `null` sentinel the controller already
   // understands as "not provided."
@@ -2063,7 +2060,7 @@ export function createOwnerAuthPlaceholder({
       });
     }
 
-    if (resolvePublicOrigin && instanceIdentity) {
+    if (resolvePublicOrigin) {
       app.post("/owner/desktop-pairings/identity", (req, res) => {
         handleDesktopPairingIdentity(req, res, context, resolvePublicOrigin);
       });

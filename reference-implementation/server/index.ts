@@ -4694,6 +4694,11 @@ export function buildAsApp(opts: ServerOpts = {}) {
     (outsideAddress.protocol === "https:" || outsideAddress.protocol === "http:") &&
     !isPrivateNetworkHost(outsideAddress.hostname);
   let localPlayground: ReturnType<typeof createPlayground> | undefined;
+  // Invitation links and desktop pairing are made from this identity (`<PDPP_DATA_DIR>/instance-identity.json`,
+  // outside the database). Load it now, so a data directory that cannot keep it, or a file that does not
+  // parse, stops the boot instead of failing the first admin who asks for a link. First boot creates it.
+  const instanceIdentity = createInstanceIdentityProvider(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data"));
+  instanceIdentity();
   const ownerAuth = createOwnerAuthPlaceholder({
     password: ownerAuthConfig.password,
     passwordManagedByDesktop: ownerAuthConfig.passwordManagedByDesktop,
@@ -4732,8 +4737,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
         } }
       : {}),
     hasOutsideAddress,
-    // Created on first use under PDPP_DATA_DIR, so a server that never pairs a desktop writes nothing.
-    instanceIdentity: createInstanceIdentityProvider(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data")),
+    instanceIdentity,
   });
   opts.onOwnerAuthReady?.(ownerAuth);
   const tokenIntrospectionOptions = { requireConsoleOwnerSessionBinding: ownerAuth.enabled };

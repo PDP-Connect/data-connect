@@ -519,8 +519,6 @@ function hashInviteToken(token: string): string {
 
 /** What an admin's client sends to make "try again" safe: a random key per attempt, kept by the client. */
 export const INVITE_IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9_-]{32,64}$/u;
-/** The label the server derives its invitation-link key under (HKDF context; see InstanceIdentity.deriveKey). */
-export const INVITE_LINK_KEY_LABEL = "pdpp/people-invite-link/v1";
 
 export interface CreatedInvite {
 	readonly id: string;
