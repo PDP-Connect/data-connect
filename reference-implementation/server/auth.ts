@@ -9133,14 +9133,23 @@ function prepareInitialOAuthRefreshTokenForPackage({
  * one of them takes its row locks in this order, and within one table in ascending id order, so two transactions
  * can never each hold a lock the other waits for:
  *
- *   1. oauth_refresh_tokens   by refresh_token_hash   (rotation takes the family advisory lock, then its row)
+ *   0. the refresh family advisory locks   by key   (rotation takes its family's lock first, then its row)
+ *   1. oauth_refresh_tokens   by refresh_token_hash
  *   2. tokens                 by token_id
  *   3. grant_package_members  by (package_id, grant_id)
  *   4. grant_packages         by package_id
  *   5. grants                 by grant_id
  *
- * Refresh rotation locks its refresh row, then the one grant or package it spends (steps 1 then 4 or 5), so it
- * never holds a later lock while it waits for an earlier one. The three cascades that end access (`revokeGrantStorage`,
+ * Refresh rotation takes its family lock, then its refresh row, then the one grant or package it spends (steps 0, 1,
+ * then 4 or 5), so it never holds a later lock while it waits for an earlier one.
+ *
+ * Step 0 is what makes step 1 complete. Under READ COMMITTED a statement that locks the active refresh rows sees
+ * the rows committed when it started. If it then waits for a rotation, the rotation's successor row (new, active)
+ * is not in its set, and a later rotation of that successor would hold the successor and wait for the grant the
+ * removal holds, while the removal's own UPDATE waits for the successor. Rotation holds its family lock until it
+ * commits, so a cascade that has the family lock reads a set no rotation of that family can change. The cascade
+ * locks every family bound to its grants and packages, in key order, before it reads any refresh row. A family
+ * that appears after that (a first refresh row for the grant) was not locked; the cascade then starts over. The three cascades that end access (`revokeGrantStorage`,
  * `markPackageRevokedCascade`, `endAppAccessPostgres`) take their locks through `lockAccessRows`, which walks the
  * list above and sorts each table's rows. A cascade cannot learn which grants a package holds before it locks the
  * package (step 4), so it reads the candidates first, locks steps 1 to 4, re-reads under the package lock and, if a
@@ -9156,6 +9165,21 @@ async function lockAccessRows(
   const grantIds = [...(rows.grantIds ?? [])].sort();
   const packageIds = [...(rows.packageIds ?? [])].sort();
   const subject = rows.subjectId ?? null;
+  const boundFamilyKeys = async (): Promise<string[]> =>
+    (
+      await client.query<{ key: string }>(
+        `SELECT DISTINCT hashtextextended(family_id, 0) AS key FROM oauth_refresh_tokens
+          WHERE status <> 'revoked' AND (grant_id = ANY($1::text[]) OR package_id = ANY($2::text[]))
+            AND ($3::text IS NULL OR subject_id = $3)
+          ORDER BY key`,
+        [grantIds, packageIds, subject]
+      )
+    ).rows.map((row) => row.key);
+  // One statement per lock, in key order: `SELECT pg_advisory_xact_lock(..) FROM ..` does not promise an order.
+  const lockedFamilyKeys = await boundFamilyKeys();
+  for (const key of lockedFamilyKeys) {
+    await client.query("SELECT pg_advisory_xact_lock($1::bigint)", [key]);
+  }
   await client.query(
     `SELECT refresh_token_hash FROM oauth_refresh_tokens
       WHERE status = 'active' AND (grant_id = ANY($1::text[]) OR package_id = ANY($2::text[]))
@@ -9163,6 +9187,9 @@ async function lockAccessRows(
       ORDER BY refresh_token_hash FOR UPDATE`,
     [grantIds, packageIds, subject]
   );
+  if ((await boundFamilyKeys()).some((key) => !lockedFamilyKeys.includes(key))) {
+    throw new AccessMembershipMoved();
+  }
   await client.query(
     `SELECT token_id FROM tokens
       WHERE (grant_id = ANY($1::text[]) OR package_id = ANY($2::text[]))
@@ -9188,6 +9215,29 @@ async function lockAccessRows(
     [packageIds, subject]
   );
   return packages.rows;
+}
+
+/** What a cascade read before it had its locks changed (a grant joined a package, a refresh family appeared); the whole pass starts again. */
+class AccessMembershipMoved extends Error {}
+
+/**
+ * One transaction that ends access, started again from an empty lock set when `lockAccessRows` (or the caller)
+ * finds that what it read before locking has changed. That is a re-read of changed state, not a retry after a
+ * deadlock. `pass` is 0 on the first run.
+ */
+async function withAccessLocks<T>(run: (client: PostgresTransactionClient, pass: number) => Promise<T>): Promise<T> {
+  for (let pass = 0; ; pass++) {
+    try {
+      return await withPostgresTransaction((client) => run(client, pass));
+    } catch (err) {
+      if (!(err instanceof AccessMembershipMoved)) {
+        throw err;
+      }
+      if (pass >= 4) {
+        throw bindingError("server_error", "The app's permissions kept changing while they were being removed; nothing was removed, try again");
+      }
+    }
+  }
 }
 
 const postgresGrantPackageStore: GrantPackageStore = {
@@ -9312,8 +9362,8 @@ const postgresGrantPackageStore: GrantPackageStore = {
       [revokedAt, packageId, grantId]
     ),
   markPackageRevokedCascade: ({ packageId, revokedAt }) =>
-    withPostgresTransaction(async (client) => {
-      // Locks in the order above (refresh rows, tokens, members, the package), each table by id.
+    withAccessLocks(async (client) => {
+      // Locks in the order above (family locks, refresh rows, tokens, members, the package), each table by id.
       await lockAccessRows(client, { packageIds: [packageId] });
       await client.query(
         "UPDATE oauth_refresh_tokens SET status = 'revoked', revoked_at = $1 WHERE package_id = $2 AND status = 'active'",
@@ -11941,6 +11991,13 @@ function issueSqliteOAuthRefreshAccessToken(row: RefreshTokenRow, accessTokenExp
   throw refreshGrantUnavailable("Refresh token has no authorization binding");
 }
 
+let afterRefreshSuccessorForTest: (() => Promise<void>) | null = null;
+
+/** Test only: runs inside the Postgres rotation transaction, after the successor row is inserted and before commit. */
+export function __setAfterRefreshSuccessorForTest(hook: (() => Promise<void>) | null): void {
+  afterRefreshSuccessorForTest = hook;
+}
+
 async function rotatePostgresOAuthRefreshToken({
   clientId,
   refreshTokenHash,
@@ -12051,6 +12108,7 @@ async function rotatePostgresOAuthRefreshToken({
         row.expires_at,
       ]
     );
+    await afterRefreshSuccessorForTest?.();
     return { accessToken, accessTokenExpiresAt, kind: "rotated", row };
   });
 }
@@ -13721,7 +13779,7 @@ async function revokeGrantStorage(grantId: string): Promise<void> {
   // One transaction: a kill between statements rolls back the whole cascade.
   // Locks in the order above (refresh rows, tokens, then the grant), each table by id.
   if (isPostgresStorageBackend()) {
-    await withPostgresTransaction(async (client) => {
+    await withAccessLocks(async (client) => {
       await lockAccessRows(client, { grantIds: [grantId] });
       await client.query(
         "UPDATE oauth_refresh_tokens SET status = 'revoked', revoked_at = $1 WHERE grant_id = $2 AND status = 'active'",
@@ -13816,8 +13874,6 @@ interface EndedAppAccess {
   endedPackageIds: string[];
 }
 
-/** A grant joined a package between the unlocked read and the package lock; the whole pass starts again. */
-class AccessMembershipMoved extends Error {}
 
 /**
  * Inside the transaction, in the lock order written above `lockAccessRows`: read the candidate members without
@@ -13835,93 +13891,83 @@ async function endAppAccessPostgres(
 ): Promise<EndedAppAccess> {
   const subjectId = requirePersonScope(scope).personId;
   let candidateGrantIds: string[] = [];
-  for (let pass = 0; ; pass++) {
-    try {
-      return await withPostgresTransaction(async (client) => {
-        if (packageIds.length && pass === 0) {
-          const owned = await client.query<{ grant_id: string }>(
-            `SELECT gm.grant_id FROM grant_package_members gm
-              WHERE gm.package_id = ANY($1::text[]) AND gm.status = 'active'
-                AND gm.package_id IN (SELECT package_id FROM grant_packages WHERE package_id = ANY($1::text[]) AND subject_id = $2)`,
-            [packageIds, subjectId]
-          );
-          candidateGrantIds = owned.rows.map((row) => row.grant_id);
-        }
-        const packages = await lockAccessRows(client, {
-          grantIds: [...new Set([...requestedGrantIds, ...candidateGrantIds])],
-          packageIds,
-          subjectId,
-        });
-        if (packages.length !== packageIds.length) {
-          throw appAccessNotYoursError("Package");
-        }
-        const members = await client.query<{ grant_id: string; package_id: string }>(
-          `SELECT package_id, grant_id FROM grant_package_members
-            WHERE package_id = ANY($1::text[]) AND status = 'active'`,
-          [packageIds]
-        );
-        const memberGrantIds = new Map<string, string[]>();
-        for (const row of members.rows) {
-          memberGrantIds.set(row.package_id, [...(memberGrantIds.get(row.package_id) ?? []), row.grant_id]);
-        }
-        const grantIds = [...new Set([...requestedGrantIds, ...members.rows.map((row) => row.grant_id)])];
-        if (members.rows.some((row) => !candidateGrantIds.includes(row.grant_id))) {
-          candidateGrantIds = [...new Set([...candidateGrantIds, ...members.rows.map((row) => row.grant_id)])];
-          throw new AccessMembershipMoved();
-        }
-        const granted = await client.query<GrantRevocationRow>(
-          `SELECT ${APP_ACCESS_GRANT_COLUMNS_PG} FROM grants
-            WHERE grant_id = ANY($1::text[]) AND subject_id = $2 ORDER BY grant_id FOR UPDATE`,
-          [grantIds, subjectId]
-        );
-        if (granted.rowCount !== grantIds.length) {
-          throw appAccessNotYoursError("Grant");
-        }
-        await client.query(
-          "UPDATE oauth_refresh_tokens SET status = 'revoked', revoked_at = $1 WHERE grant_id = ANY($2::text[]) AND subject_id = $3 AND status = 'active'",
-          [revokedAt, grantIds, subjectId]
-        );
-        crashPoint("grant-revoke:in-cascade");
-        await client.query("UPDATE tokens SET revoked = TRUE WHERE grant_id = ANY($1::text[]) AND subject_id = $2", [
-          grantIds,
-          subjectId,
-        ]);
-        await client.query("UPDATE grants SET status = 'revoked' WHERE grant_id = ANY($1::text[]) AND subject_id = $2", [
-          grantIds,
-          subjectId,
-        ]);
-        crashPoint("app-removal:after-grants-revoked");
-        await client.query(
-          "UPDATE oauth_refresh_tokens SET status = 'revoked', revoked_at = $1 WHERE package_id = ANY($2::text[]) AND subject_id = $3 AND status = 'active'",
-          [revokedAt, packageIds, subjectId]
-        );
-        await client.query(
-          "UPDATE tokens SET revoked = TRUE WHERE package_id = ANY($1::text[]) AND subject_id = $2",
-          [packageIds, subjectId]
-        );
-        await client.query(
-          `UPDATE grant_package_members SET status = 'revoked', revoked_at = $1
-            WHERE package_id = ANY($2::text[]) AND status = 'active'`,
-          [revokedAt, packageIds]
-        );
-        await client.query(
-          "UPDATE grant_packages SET status = 'revoked', revoked_at = $1 WHERE package_id = ANY($2::text[]) AND subject_id = $3 AND status = 'active'",
-          [revokedAt, packageIds, subjectId]
-        );
-        return {
-          endedPackageIds: packages.filter((row) => row.status === "active").map((row) => row.package_id),
-          memberGrantIds,
-          rows: granted.rows,
-        };
-      });
-    } catch (err) {
-      if (!(err instanceof AccessMembershipMoved) || pass >= 4) {
-        throw err instanceof AccessMembershipMoved
-          ? bindingError("server_error", "The app's permissions kept changing while they were being removed; nothing was removed, try again")
-          : err;
-      }
+  return await withAccessLocks(async (client, pass) => {
+    if (packageIds.length && pass === 0) {
+      const owned = await client.query<{ grant_id: string }>(
+        `SELECT gm.grant_id FROM grant_package_members gm
+          WHERE gm.package_id = ANY($1::text[]) AND gm.status = 'active'
+            AND gm.package_id IN (SELECT package_id FROM grant_packages WHERE package_id = ANY($1::text[]) AND subject_id = $2)`,
+        [packageIds, subjectId]
+      );
+      candidateGrantIds = owned.rows.map((row) => row.grant_id);
     }
-  }
+    const packages = await lockAccessRows(client, {
+      grantIds: [...new Set([...requestedGrantIds, ...candidateGrantIds])],
+      packageIds,
+      subjectId,
+    });
+    if (packages.length !== packageIds.length) {
+      throw appAccessNotYoursError("Package");
+    }
+    const members = await client.query<{ grant_id: string; package_id: string }>(
+      `SELECT package_id, grant_id FROM grant_package_members
+        WHERE package_id = ANY($1::text[]) AND status = 'active'`,
+      [packageIds]
+    );
+    const memberGrantIds = new Map<string, string[]>();
+    for (const row of members.rows) {
+      memberGrantIds.set(row.package_id, [...(memberGrantIds.get(row.package_id) ?? []), row.grant_id]);
+    }
+    const grantIds = [...new Set([...requestedGrantIds, ...members.rows.map((row) => row.grant_id)])];
+    if (members.rows.some((row) => !candidateGrantIds.includes(row.grant_id))) {
+      candidateGrantIds = [...new Set([...candidateGrantIds, ...members.rows.map((row) => row.grant_id)])];
+      throw new AccessMembershipMoved();
+    }
+    const granted = await client.query<GrantRevocationRow>(
+      `SELECT ${APP_ACCESS_GRANT_COLUMNS_PG} FROM grants
+        WHERE grant_id = ANY($1::text[]) AND subject_id = $2 ORDER BY grant_id FOR UPDATE`,
+      [grantIds, subjectId]
+    );
+    if (granted.rowCount !== grantIds.length) {
+      throw appAccessNotYoursError("Grant");
+    }
+    await client.query(
+      "UPDATE oauth_refresh_tokens SET status = 'revoked', revoked_at = $1 WHERE grant_id = ANY($2::text[]) AND subject_id = $3 AND status = 'active'",
+      [revokedAt, grantIds, subjectId]
+    );
+    crashPoint("grant-revoke:in-cascade");
+    await client.query("UPDATE tokens SET revoked = TRUE WHERE grant_id = ANY($1::text[]) AND subject_id = $2", [
+      grantIds,
+      subjectId,
+    ]);
+    await client.query("UPDATE grants SET status = 'revoked' WHERE grant_id = ANY($1::text[]) AND subject_id = $2", [
+      grantIds,
+      subjectId,
+    ]);
+    crashPoint("app-removal:after-grants-revoked");
+    await client.query(
+      "UPDATE oauth_refresh_tokens SET status = 'revoked', revoked_at = $1 WHERE package_id = ANY($2::text[]) AND subject_id = $3 AND status = 'active'",
+      [revokedAt, packageIds, subjectId]
+    );
+    await client.query(
+      "UPDATE tokens SET revoked = TRUE WHERE package_id = ANY($1::text[]) AND subject_id = $2",
+      [packageIds, subjectId]
+    );
+    await client.query(
+      `UPDATE grant_package_members SET status = 'revoked', revoked_at = $1
+        WHERE package_id = ANY($2::text[]) AND status = 'active'`,
+      [revokedAt, packageIds]
+    );
+    await client.query(
+      "UPDATE grant_packages SET status = 'revoked', revoked_at = $1 WHERE package_id = ANY($2::text[]) AND subject_id = $3 AND status = 'active'",
+      [revokedAt, packageIds, subjectId]
+    );
+    return {
+      endedPackageIds: packages.filter((row) => row.status === "active").map((row) => row.package_id),
+      memberGrantIds,
+      rows: granted.rows,
+    };
+  });
 }
 
 /** The same steps for SQLite: one synchronous write transaction, so nothing can join the package in between. */
