@@ -409,6 +409,7 @@ test("a count route is green only when an item added to A leaves B put and the a
 			observation({ bodyDiffers: true, counts: countsOf(over), ownSaw: [], ...rest });
 		const only = (counts: CountEvidence): Observation => observation({ bodyDiffers: true, counts, ownSaw: [] });
 		assert.equal(judge("person", key, seen()).kind, "green", `${key}: both probes behaved`);
+		assert.match((judge("person", key, seen()) as { detail: string }).detail, /count isolation, not membership/u, `${key}: green says what it proves`);
 		// The A-only pair is judged as soon as it exists, and nothing later takes it back.
 		assert.equal(judge("person", key, only(onlyAAdded({ bAfterAddA: 3 }))).kind, "leak", `${key}: B moved after A's add, B's own add never read`);
 		assert.equal(judge("person", key, only(onlyAAdded({ bAfterAddA: 3, storedB: undefined }))).kind, "leak", `${key}: the same, B's store count missing too`);
@@ -421,6 +422,12 @@ test("a count route is green only when an item added to A leaves B put and the a
 		assert.equal(judge("person", key, seen({ bAfterAddA: 3, bAfterAddB: 4 })).kind, "leak", `${key}: B counts A's item, the totals agree`);
 		// A swapped-in foreign item at the same total: B's answer after B's own add exceeds what the store holds for B.
 		assert.equal(judge("person", key, seen({ bAfterAddB: 4 })).kind, "leak", `${key}: B counts more than the store holds`);
+		// Any evidence that is sufficient for a leak is judged before any completeness rule: B above its own store is a
+		// leak with whatever else is missing.
+		assert.equal(judge("person", key, seen({ aAfterAddB: undefined, bAfterAddB: 4 })).kind, "leak", `${key}: B reads 4, the store holds 3, A's later read is missing`);
+		assert.equal(judge("person", key, seen({ aAfterAddB: undefined, storedAFinal: undefined, bAfterAddB: 4 })).kind, "leak", `${key}: the same, A's store count missing too`);
+		assert.equal(judge("person", key, seen({ A: undefined, aAfterAddA: undefined, aAfterAddB: undefined, bAfterAddB: 4 })).kind, "leak", `${key}: the same with none of A's reads`);
+		assert.equal(judge("person", key, seen({ aAfterAddB: undefined })).kind, "undriven", `${key}: A's later read missing is a gap, not a leak, when B is fine`);
 		// A marker of A in B's answer is a leak, whatever the counts.
 		assert.equal(judge("person", key, seen({ foreignInB: true })).kind, "leak", `${key}: A's marker in B's answer`);
 		assert.equal(judge("person", key, only({ foreignInB: true })).kind, "leak", `${key}: A's marker in B's answer, nothing else seen`);
@@ -442,7 +449,8 @@ test("a count route is green only when an item added to A leaves B put and the a
 		// The control must be what the store holds, and A's own add must show in A's answer.
 		assert.equal(judge("person", key, seen({ A: 2 })).kind, "undriven", `${key}: A's answer is not what the store holds for A`);
 		assert.equal(judge("person", key, seen({ aAfterAddA: 3 })).kind, "undriven", `${key}: A's added item was not counted`);
-		assert.equal(judge("person", key, seen({ storedB: 1 })).kind, "undriven", `${key}: B's total is not what the store holds for B`);
+		assert.equal(judge("person", key, seen({ storedB: 3 })).kind, "undriven", `${key}: B's total is below what the store holds for B`);
+		assert.equal(judge("person", key, seen({ storedB: 1 })).kind, "leak", `${key}: B's total is above what the store holds for B`);
 		// A's names in the control do not stand in for the probes.
 		assert.equal(judge("person", key, observation({ ownSaw: ["a"] })).kind, "undriven", `${key}: names are not counts`);
 		// A refusal needs A's own count to match the store.

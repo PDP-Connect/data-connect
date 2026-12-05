@@ -298,7 +298,7 @@
 			"class": "person",
 			"evidence": "isolation",
 			"result": "green_guard",
-			"reason": "Replayed: B answered 200 with none of A's things.",
+			"reason": "Replayed count isolation, not membership: an item added to A left B's count put, an item added to B raised it to what the store holds, and none of A's identifiers is in B's answers. It does not show which rows B's total is made of.",
 			"test": {
 				"file": "test/people-server-isolation.test.ts",
 				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
@@ -309,7 +309,7 @@
 			"class": "person",
 			"evidence": "isolation",
 			"result": "green_guard",
-			"reason": "Replayed: B's answer differs from A's answer to the same request.",
+			"reason": "Replayed count isolation, not membership: an item added to A left B's count put, an item added to B raised it to what the store holds, and none of A's identifiers is in B's answers. It does not show which rows B's total is made of.",
 			"test": {
 				"file": "test/people-server-isolation.test.ts",
 				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
@@ -320,14 +320,14 @@
 			"class": "person",
 			"evidence": "replayed",
 			"result": "green_guard",
-			"reason": "Replayed: B's answer differs from A's answer to the same request.",
+			"reason": "Replayed count isolation, not membership: an item added to A left B's count put, an item added to B raised it to what the store holds, and none of A's identifiers is in B's answers. It does not show which rows B's total is made of.",
 			"readAuthority": "function"
 		},
 		"AS GET /_ref/dataset/top": {
 			"class": "person",
 			"evidence": "replayed",
 			"result": "green_guard",
-			"reason": "Replayed: B answered 200 with none of A's things.",
+			"reason": "Replayed count isolation, not membership: an item added to A left B's count put, an item added to B raised it to what the store holds, and none of A's identifiers is in B's answers. It does not show which rows B's total is made of.",
 			"readAuthority": "function"
 		},
 		"AS GET /_ref/deployment": {
@@ -400,7 +400,7 @@
 			"class": "person",
 			"evidence": "isolation",
 			"result": "green_guard",
-			"reason": "Replayed: B's answer differs from A's answer to the same request.",
+			"reason": "Replayed count isolation, not membership: an item added to A left B's count put, an item added to B raised it to what the store holds, and none of A's identifiers is in B's answers. It does not show which rows B's total is made of.",
 			"test": {
 				"file": "test/people-server-isolation.test.ts",
 				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
@@ -443,7 +443,7 @@
 			"class": "person",
 			"evidence": "replayed",
 			"result": "green_guard",
-			"reason": "Replayed: B's answer differs from A's answer to the same request.",
+			"reason": "Replayed count isolation, not membership: an item added to A left B's count put, an item added to B raised it to what the store holds, and none of A's identifiers is in B's answers. It does not show which rows B's total is made of.",
 			"readAuthority": "function"
 		},
 		"AS GET /_ref/grants": {

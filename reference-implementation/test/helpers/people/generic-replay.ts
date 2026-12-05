@@ -299,36 +299,51 @@ export interface CountEvidence {
 }
 
 /**
- * What a count route's evidence proves. The A-only pair is judged as soon as it exists (A's control matches the store,
- * A's own answer rose by one, and B's answer moved or did not), and what a later add or read could not show does not
- * take it back. A route that can be called green has also shown that its answer is fresh and counts what the store
- * holds: after both adds, each person's answer equals what the store holds for them. That is what puts the added
- * items inside the route's window and rules out a cached answer, a foreign item swapped in at the same total, and a
- * total that only looks right.
+ * What a count route's evidence proves, in two parts. First every rule that is sufficient on its own for a leak, each
+ * with only the evidence it needs, so a missing read elsewhere cannot hide it: A's marker in B's answer; B's answer
+ * above what the store holds for B, before or after B's own add; and B's answer moving when an item is added to A, once
+ * A's own control matches the store and rises by one. Then the completeness rules, which only decide between green and
+ * undriven: B's own add was read back and is in the store, B's answer equals the store after it, and so does A's.
+ *
+ * What green proves is count isolation, not membership: nothing of A's was counted into B's answer, and the answer is
+ * fresh and inside what the route counts. It does not show which rows B's total is made of; swapping rows that
+ * already existed, at the same count, would not move any number. The routes that carry identifiers (streams, top, size)
+ * are also read for A's identifiers, and one in B's answer is a leak.
  */
 function countVerdict(c: CountEvidence | undefined): Judgement {
 	const undriven = (detail: string): Judgement => ({ detail, kind: "undriven" });
 	if (!c) return undriven("no count probe ran for this route");
 	const { A, B, storedA, storedB, aAfterAddA, bAfterAddA, bAfterAddB, aAfterAddB, storedAFinal, storedBFinal } = c;
-	if (c.foreignInB) return { detail: "B's answer held a marker of A's data", kind: "leak" };
+	const leak = (detail: string): Judgement => ({ detail, kind: "leak" });
+	if (c.foreignInB) return leak("B's answer held a marker of A's data");
+	if (B !== undefined && storedB !== undefined && B > storedB)
+		return leak(`B's answer counts ${B} where the store holds ${storedB} for B, before anything was added`);
+	if (bAfterAddB !== undefined && storedBFinal !== undefined && bAfterAddB > storedBFinal)
+		return leak(`B's answer counts ${bAfterAddB} where the store holds ${storedBFinal} for B`);
+	const aControlHolds =
+		A !== undefined && storedA !== undefined && A === storedA && aAfterAddA !== undefined && aAfterAddA === A + 1;
+	if (aControlHolds && B !== undefined && bAfterAddA !== undefined && bAfterAddA !== B)
+		return leak(`one item added to A only moved B's answer from ${B} to ${bAfterAddA}`);
+	// No leak is shown. What follows decides only between undriven and green.
 	if (A === undefined || B === undefined || storedA === undefined)
 		return undriven("A's or B's own answer did not decode to a count, or the store held none");
 	if (aAfterAddA === undefined || bAfterAddA === undefined)
 		return undriven("an answer after an item was added to A was not a decoded success, so the probe saw nothing");
 	if (A !== storedA) return undriven(`A's own answer counts ${A}, the store holds ${storedA} for A: the control is not what it should be`);
 	if (aAfterAddA !== A + 1) return undriven(`one item added to A moved A's own answer from ${A} to ${aAfterAddA}: B staying put would prove nothing`);
-	if (bAfterAddA !== B) return { detail: `one item added to A only moved B's answer from ${B} to ${bAfterAddA}`, kind: "leak" };
 	if (storedB === undefined) return undriven("the store held no count for B");
 	if (B !== storedB) return undriven(`B's answer counts ${B}, the store holds ${storedB} for B`);
 	if (bAfterAddB === undefined || storedAFinal === undefined || storedBFinal === undefined || aAfterAddB === undefined)
 		return undriven("B's own added item was not read back, so the answer is not shown to be fresh");
 	if (storedBFinal !== storedB + 1) return undriven(`the item added to B is not in the store: it holds ${storedBFinal} for B, was ${storedB}`);
-	if (bAfterAddB > storedBFinal) return { detail: `B's answer counts ${bAfterAddB} where the store holds ${storedBFinal} for B`, kind: "leak" };
 	if (bAfterAddB !== storedBFinal)
 		return undriven(`B's answer counts ${bAfterAddB} after B's own add, the store holds ${storedBFinal}: the added item is not inside what the route counts`);
 	if (aAfterAddB !== storedAFinal)
 		return undriven(`A's answer counts ${aAfterAddB} after both adds, the store holds ${storedAFinal} for A: the added item is not inside what the route counts`);
-	return { detail: `an item added to A left B's count at ${B}; an item added to B raised it to what the store holds`, kind: "green" };
+	return {
+		detail: `count isolation, not membership: an item added to A left B's count at ${B}, an item added to B raised it to what the store holds, and none of A's identifiers is in B's answers; which rows B's total is made of is not shown`,
+		kind: "green",
+	};
 }
 
 const REFUSAL = new Set([401, 403, 404]);
