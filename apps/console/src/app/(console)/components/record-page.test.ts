@@ -33,3 +33,16 @@ test("a record with no main text shows its fields in the open", () => {
   assert.ok(!html.includes("<details"));
   assert.ok(at(html, "Gmail · Dec 4, 2026") < at(html, "OTHER-FIELD"));
 });
+
+test("a record read as a conversation names its other fields Details, under a fold, after the text and the named fields", () => {
+  const html = renderToStaticMarkup(React.createElement(RecordPage, {
+    title: "Whey isolate deals", origin: "ChatGPT · Dec 4, 2026", trail: navTrail("/data-sources", { label: "Whey isolate deals" }), technical: "/t", foldFields: true, foldLabel: "Details",
+    text: React.createElement("p", null, "THE-CONVERSATION"),
+    named: React.createElement("p", null, "NAMED-FIELD"),
+    fields: React.createElement("p", null, "UNNAMED-FIELD"),
+  }));
+  const order = ["THE-CONVERSATION", "NAMED-FIELD", ">Details<", "UNNAMED-FIELD"].map(needle => at(html, needle));
+  assert.deepEqual(order, [...order].sort((a, b) => a - b));
+  assert.ok(!html.includes("Other details"));
+  assert.ok(at(html, "<details") < at(html, "UNNAMED-FIELD") && at(html, "NAMED-FIELD") < at(html, "<details"));
+});

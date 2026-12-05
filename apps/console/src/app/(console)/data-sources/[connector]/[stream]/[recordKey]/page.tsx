@@ -24,7 +24,7 @@ import { buildPeekFields } from "@pdpp/operator-ui/components/views/explorer-uti
 import { pickSearchDisplayTimestamp, recordEventTime } from "@pdpp/operator-ui/lib/search-record-timestamps";
 import { declaredRolesFromCapabilities } from "@pdpp/operator-ui/explore/explore-data-assembler";
 import { exploreRecordCalendarDate, exploreRecordSecond } from "../../../../explore/explore-presentation.ts";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { RecordInspector } from "@/app/(console)/components/record-inspector.tsx";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { ServerUnreachable } from "../../../../components/server-unreachable.tsx";
@@ -58,6 +58,9 @@ import { manifestFieldLabels } from "../../../../lib/record-field-words.ts";
 import { sourceRecordLabel } from "../../../../lib/source-record-label.ts";
 import { partLinksForRecord } from "../../../../explore/explore-peek-relationships.ts";
 import { RecordPage } from "../../../../components/record-page.tsx";
+import { ReadingView } from "../../../../components/reading-view.tsx";
+import { type ReadingStream, readingParentOf, readingViewEdge } from "../../../../sources/lib/reading-view.ts";
+import { readReadingPage } from "../../../../sources/lib/reading-view-read.ts";
 import { recordTitlePreview } from "../../../../sources/[connector]/[stream]/[recordKey]/record-title.ts";
 
 export const dynamic = "force-dynamic";
@@ -67,10 +70,11 @@ export default async function RecordDetailPage({
   searchParams,
 }: {
   params: Promise<{ connector: string; stream: string; recordKey: string }>;
-  searchParams?: Promise<{ technical?: string }>;
+  searchParams?: Promise<{ technical?: string; around?: string; cursor?: string }>;
 }) {
   const { connector, stream, recordKey } = await params;
-  const technical = (await searchParams)?.technical === "1";
+  const query = await searchParams;
+  const technical = query?.technical === "1";
   const routeId = decodeURIComponent(connector);
   const streamName = decodeURIComponent(stream);
   const recordId = decodeURIComponent(recordKey);
@@ -78,6 +82,7 @@ export default async function RecordDetailPage({
   let record: StreamRecord;
   let connectionId = routeId;
   let connectorId = routeId;
+  let readInstanceId = routeId;
   let sourceLabel = routeId;
   let recordMetadata: StreamMetadata | null = null;
   let recordLabel: string | undefined;
@@ -104,6 +109,7 @@ export default async function RecordDetailPage({
       connection.connector_id
     );
     const connectorInstanceId = connectorInstanceIdForConnection(connection);
+    readInstanceId = connectorInstanceId;
     // Fetch the record, this stream's metadata (for parent → child relations),
     // and the connector manifest together. The manifest is used only to prune
     // parent metadata reads; child → parent link semantics come from live
@@ -162,6 +168,20 @@ export default async function RecordDetailPage({
     notFoundIfRecordGone(err);
     throw err;
   }
+
+  // Where a manifest declares that this kind belongs to another that is read in order (a message in a
+  // conversation), the record is read inside its parent, scrolled to. Only when the parent can be read.
+  const readingStreams = connectorStreams as unknown as ReadingStream[];
+  if (!technical) {
+    const parent = readingParentOf(readingStreams, streamName, record.data);
+    if (parent && (await optionalServerData(getRecord(connectorId, parent.parentStream, parent.parentKey, { connectionId, connectorInstanceId: readInstanceId })))) {
+      redirect(`/data-sources/${encodeURIComponent(connectionId)}/${encodeURIComponent(parent.parentStream)}/${encodeURIComponent(parent.parentKey)}?around=${encodeURIComponent(record.id)}`);
+    }
+  }
+  const readingEdge = technical ? null : readingViewEdge(readingStreams, streamName);
+  const reading = readingEdge
+    ? await readReadingPage({ around: query?.around, connectionId, connectorId, connectorInstanceId: readInstanceId, cursor: query?.cursor, edge: readingEdge, parentKey: record.id })
+    : null;
 
   const connectorHref = `/data-sources/${encodeURIComponent(connectionId)}`;
   const streamHref = `${connectorHref}/${encodeURIComponent(streamName)}`;
@@ -267,18 +287,35 @@ export default async function RecordDetailPage({
 
   const partLinks = partLinksForRecord(connectorStreams as FeedStream[], {relatedLinks, reverseChildListLinks});
 
-  const parts = presentRecordParts(partLinks, expandCapabilities, record.expanded, partMetadata);
+  // The children read in order below are the page's content; they are not also a row of links.
+  const parts = presentRecordParts(partLinks, expandCapabilities, record.expanded, partMetadata).filter(part => !(reading && part.stream === readingEdge?.childStream));
   const textPartCount = parts.filter(part => part.texts.length).length;
 
   const fieldProperties = (childManifestStream as { schema?: { properties?: Record<string, unknown> } } | undefined)?.schema?.properties;
-  const fieldRows = recordFieldEntries(record.data, fieldCapabilities, fieldProperties, detailPreview.title, semanticTs?.field, streamName === "threads").map(([name, value]) => {
+  const fieldLabels = manifestFieldLabels(childManifestStream as Parameters<typeof manifestFieldLabels>[0]);
+  const renderField = ([name, value]: readonly [string, unknown]) => {
     const date = recordDateText(value, recordMetadata?.field_capabilities?.[name]?.schema ?? fieldProperties?.[name], fieldCapabilities.find(field => field.name === name)?.role, now, initialOffset);
     return (
-      <Field key={name} label={manifestFieldLabels(childManifestStream as Parameters<typeof manifestFieldLabels>[0])[name] ?? humanizeFieldLabel(name)}>
+      <Field key={name} label={fieldLabels[name] ?? humanizeFieldLabel(name)}>
         <p className="rr-g-record-text">{date && typeof value === "string" ? <RecordDate initialOffset={initialOffset} now={now} value={value} /> : formatRecordFieldValue(value, name, declaredTypes[name], deriveFieldSchemaTypes(recordMetadata)[name], record.data)?.text ?? (typeof value === "object" ? JSON.stringify(value, null, 2) : String(value))}</p>
       </Field>
     );
-  });
+  };
+  const fieldEntries = recordFieldEntries(record.data, fieldCapabilities, fieldProperties, detailPreview.title, semanticTs?.field, streamName === "threads");
+  // Read as a conversation, only fields the manifest names show in the open; the rest sit under one fold.
+  const namedRows = reading ? fieldEntries.filter(([name]) => fieldLabels[name]).map(renderField) : [];
+  const fieldRows = (reading ? fieldEntries.filter(([name]) => !fieldLabels[name]) : fieldEntries).map(renderField);
+  const recordPath = `${streamHref}/${encodeURIComponent(recordId)}`;
+  const readingKind = readingEdge ? sourceRecordLabel(readingEdge.childStream, connectorStreams as never).replace(/^your\s+/i, "") : "";
+  const readingNode = reading && readingEdge ? (
+    <ReadingView
+      entries={reading.entries}
+      earlierHref={reading.earlierId ? `${recordPath}?around=${encodeURIComponent(reading.earlierId)}` : undefined}
+      focusId={reading.focusId}
+      kind={readingKind.charAt(0).toLowerCase() + readingKind.slice(1)}
+      laterHref={reading.nextCursor ? `${recordPath}?${query?.around ? `around=${encodeURIComponent(query.around)}&` : ""}cursor=${encodeURIComponent(reading.nextCursor)}` : undefined}
+    />
+  ) : null;
 
   return (
     <RecordroomShellWithPalette>
@@ -302,8 +339,10 @@ export default async function RecordDetailPage({
         origin={<>{exploreRecordSecond({stream: streamName, preview: detailPreview, recordLabel: detailRecordLabel, connectionDisplayName: sourceLabel}, {account: sourceLabel})} · {updatedAt}</>}
         trail={navTrail("/data-sources", { href: connectorHref, label: sourceLabel }, { href: streamHref, label: sourceRecordLabel(streamName, connectorStreams as never) })}
         technical={`${streamHref}/${encodeURIComponent(recordId)}?technical=1`}
-        foldFields={textPartCount > 0}
-        text={parts.filter(part => part.texts.length).map(part => <RowGroup key={part.relation ?? part.stream} label={textPartCount > 1 ? humanizeFieldLabel(part.stream) : undefined}>{part.texts.map(text => <p key={text} className="rr-g-record-text">{text}</p>)}</RowGroup>)}
+        foldFields={textPartCount > 0 || Boolean(reading)}
+        foldLabel={reading ? "Details" : undefined}
+        named={namedRows.length ? namedRows : undefined}
+        text={<>{readingNode}{parts.filter(part => part.texts.length).map(part => <RowGroup key={part.relation ?? part.stream} label={textPartCount > 1 ? humanizeFieldLabel(part.stream) : undefined}>{part.texts.map(text => <p key={text} className="rr-g-record-text">{text}</p>)}</RowGroup>)}</>}
         fields={fieldRows.length ? fieldRows : null}
         related={<>
           {parts.filter(part => part.rows.length).map(part => <RowGroup key={part.relation ?? part.stream} label={humanizeFieldLabel(part.stream)}>

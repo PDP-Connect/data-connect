@@ -1,0 +1,218 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The reading view: a record whose children are text somebody wrote, read in order.
+ *
+ * Everything here comes from what a manifest declares, never from a connector's name:
+ *   - the relation: a child stream's `relationships[]` entry with `cardinality: has_one` to the parent;
+ *   - who wrote it: the child field declaring `x_pdpp_role: actor`;
+ *   - the text: the child field declaring `x_pdpp_role: primary-title`;
+ *   - the order: the child stream's `cursor_field`, the field the resource server sorts a list by;
+ *   - the path: a boolean child field declaring `x_pdpp_role: reading-path`. A child where it is false is
+ *     an alternative (a regenerated reply) and is left out. A source that emits alternatives and does not
+ *     declare the field would have them interleaved, so the manifest must declare it.
+ * A child stream that lacks an author, a body or an order is not read this way, so a ledger's
+ * transactions never turn their account into a conversation.
+ */
+
+export interface ReadingStream {
+  name: string;
+  cursor_field?: string;
+  query?: { range_filters?: Record<string, readonly string[] | undefined> };
+  relationships?: Array<{ name?: string; stream?: string; foreign_key?: string; cardinality?: string }>;
+  schema?: { properties?: Record<string, { x_pdpp_role?: unknown; x_pdpp_text_encoding?: unknown } | undefined> };
+}
+
+export interface ReadingEdge {
+  childStream: string;
+  foreignKey: string;
+  /** The child field the list is ordered by. */
+  orderField: string;
+  /** The child field declaring who wrote it. */
+  actorField: string;
+  /** The child field holding the text. */
+  bodyField: string;
+  /** The text encoding the manifest declares for the body, when it declares one. */
+  bodyEncoding?: string;
+  /** The boolean child field that is true on the path to read, when the manifest declares one. */
+  pathField?: string;
+}
+
+function fieldWithRole(stream: ReadingStream, role: string): string | undefined {
+  return Object.entries(stream.schema?.properties ?? {}).find(([, property]) => property?.x_pdpp_role === role)?.[0];
+}
+
+function edgeFor(child: ReadingStream, parentStream: string): ReadingEdge | null {
+  const relation = (child.relationships ?? []).find(
+    (item) => item.cardinality === "has_one" && item.stream === parentStream && item.foreign_key,
+  );
+  const actorField = fieldWithRole(child, "actor");
+  const bodyField = fieldWithRole(child, "primary-title");
+  // A window around one child needs to bound the order field, so the manifest must declare that it can be.
+  const bounds = child.cursor_field ? child.query?.range_filters?.[child.cursor_field] : undefined;
+  if (!(relation?.foreign_key && child.cursor_field && actorField && bodyField && bounds?.includes("gte") && bounds.includes("lt"))) {
+    return null;
+  }
+  const pathField = fieldWithRole(child, "reading-path");
+  const encoding = child.schema?.properties?.[bodyField]?.x_pdpp_text_encoding;
+  return {
+    actorField,
+    ...(typeof encoding === "string" ? { bodyEncoding: encoding } : {}),
+    bodyField,
+    childStream: child.name,
+    foreignKey: relation.foreign_key,
+    orderField: child.cursor_field,
+    ...(pathField ? { pathField } : {}),
+  };
+}
+
+/** The child stream read in order on a `parentStream` record's page, or null when there is none. */
+export function readingViewEdge(streams: readonly ReadingStream[], parentStream: string): ReadingEdge | null {
+  for (const child of streams) {
+    const edge = child.name === parentStream ? null : edgeFor(child, parentStream);
+    if (edge) {
+      return edge;
+    }
+  }
+  return null;
+}
+
+/** The parent a child record is read inside, from the declared foreign key. Null when it has none. */
+export function readingParentOf(
+  streams: readonly ReadingStream[],
+  childStream: string,
+  data: Record<string, unknown>,
+): { parentStream: string; parentKey: string } | null {
+  const child = streams.find((stream) => stream.name === childStream);
+  for (const relation of child?.relationships ?? []) {
+    if (relation.cardinality !== "has_one" || !relation.stream || !relation.foreign_key) {
+      continue;
+    }
+    const key = data[relation.foreign_key];
+    if (typeof key === "string" && key && edgeFor(child as ReadingStream, relation.stream)) {
+      return { parentKey: key, parentStream: relation.stream };
+    }
+  }
+  return null;
+}
+
+// Only these code units are ever written as \uXXXX escapes by the safe-escape encoding.
+const SAFE_ESCAPE = /\\u([0-9A-F]{4})/g;
+function isEscapedUnit(unit: number): boolean {
+  return (
+    unit === 0x5c ||
+    (unit <= 0x1f && unit !== 0x09 && unit !== 0x0a && unit !== 0x0d) ||
+    (unit >= 0x7f && unit <= 0x9f) ||
+    (unit >= 0xd800 && unit <= 0xdfff)
+  );
+}
+
+/** Undo the text encoding a manifest declares for a field. An encoding nobody declared is left as written. */
+export function decodeDeclaredText(text: string, encoding: string | undefined): string {
+  if (encoding !== "pdpp-safe-escape-v1") {
+    return text;
+  }
+  return text.replace(SAFE_ESCAPE, (whole, hex: string) => {
+    const unit = Number.parseInt(hex, 16);
+    return isEscapedUnit(unit) ? String.fromCharCode(unit) : whole;
+  });
+}
+
+export interface ReadingEntry {
+  id: string;
+  /** Who wrote it, in words, or null when the record names nobody. */
+  actor: string | null;
+  text: string;
+}
+
+function actorWords(value: unknown): string | null {
+  if (typeof value !== "string" || !value.trim()) {
+    return null;
+  }
+  const words = value.trim().replace(/[_-]+/g, " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** The records with something to read: a record with no text is not a row of its own. */
+export function readingEntries(
+  records: readonly { id: string; data: Record<string, unknown> }[],
+  edge: ReadingEdge,
+): ReadingEntry[] {
+  const entries: ReadingEntry[] = [];
+  for (const record of records) {
+    const raw = record.data[edge.bodyField];
+    const text = typeof raw === "string" ? decodeDeclaredText(raw, edge.bodyEncoding) : "";
+    if (!text.trim()) {
+      continue;
+    }
+    entries.push({ actor: actorWords(record.data[edge.actorField]), id: record.id, text });
+  }
+  return entries;
+}
+
+type RangeOps = { gt?: string; gte?: string; lt?: string; lte?: string };
+
+/** The one read the window needs: a filtered, ordered, bounded page of the child stream. */
+export type ReadingQuery = (options: {
+  filter: Record<string, string>;
+  range?: Record<string, RangeOps>;
+  order: "asc" | "desc";
+  limit: number;
+  cursor?: string;
+}) => Promise<{ data: { id: string; data: Record<string, unknown> }[]; has_more?: boolean; next_cursor?: string }>;
+
+export const READING_PAGE_SIZE = 40;
+// How many messages before the one a person opened are shown with it.
+const READING_LEAD = 12;
+
+export interface ReadingWindow<T> {
+  records: T[];
+  /** The server cursor for the next page, when there is one. */
+  nextCursor: string | null;
+  /** The record to read around to go further back, when there is anything earlier. */
+  earlierId: string | null;
+}
+
+/**
+ * One page of a parent's children, oldest first. Never the whole conversation: a page from the
+ * start, a page after a server cursor, or a page around one child (a few before it, the rest from
+ * it on). `size` caps every read.
+ */
+export async function loadReadingWindow<T extends { id: string; data: Record<string, unknown> }>(args: {
+  edge: ReadingEdge;
+  parentKey: string;
+  query: (options: Parameters<ReadingQuery>[0]) => Promise<{ data: T[]; has_more?: boolean; next_cursor?: string }>;
+  size?: number;
+  cursor?: string;
+  around?: { id: string; orderValue: string | null };
+}): Promise<ReadingWindow<T>> {
+  const { edge, parentKey, query } = args;
+  const size = args.size ?? READING_PAGE_SIZE;
+  const filter = { [edge.foreignKey]: parentKey, ...(edge.pathField ? { [edge.pathField]: "true" } : {}) };
+  const orderValue = args.around?.orderValue ?? null;
+
+  if (orderValue && !args.cursor) {
+    const lead = Math.min(READING_LEAD, size - 1);
+    const [before, from] = await Promise.all([
+      query({ filter, limit: lead, order: "desc", range: { [edge.orderField]: { lt: orderValue } } }),
+      query({ filter, limit: size - lead, order: "asc", range: { [edge.orderField]: { gte: orderValue } } }),
+    ]);
+    const earlier = [...before.data].reverse();
+    const records = [...earlier, ...from.data];
+    return {
+      earlierId: before.has_more === true || (before.has_more === undefined && earlier.length === lead) ? (records[0]?.id ?? null) : null,
+      nextCursor: from.has_more ? (from.next_cursor ?? null) : null,
+      records,
+    };
+  }
+
+  // A cursor belongs to the query that issued it: after a window around one child, the same bound applies.
+  const range = args.cursor && orderValue ? { [edge.orderField]: { gte: orderValue } } : undefined;
+  const page = await query({ cursor: args.cursor, filter, limit: size, order: "asc", ...(range ? { range } : {}) });
+  return {
+    earlierId: args.cursor ? (page.data[0]?.id ?? null) : null,
+    nextCursor: page.has_more ? (page.next_cursor ?? null) : null,
+    records: page.data,
+  };
+}

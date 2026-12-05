@@ -1,0 +1,154 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { mock, test } from "node:test";
+import * as React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+
+// Risks: a conversation's page shows raw fields and no conversation; a message's page shows raw
+// fields instead of the message in its conversation; a long conversation loads whole.
+// Oracle: the markup a person reads, and the reads the page makes.
+
+Object.assign(globalThis, { React });
+mock.module("server-only", { namedExports: {} });
+mock.module(new URL("../../../../components/recordroom-shell-with-palette.tsx", import.meta.url).href, {
+  namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) },
+});
+mock.module(new URL("../../../../history/server-day.ts", import.meta.url).href, { namedExports: { readPersonOffset: async () => 0 } });
+
+const manifest = JSON.parse(
+  readFileSync(path.resolve(process.cwd(), "../../reference-implementation/test/fixtures/shipped-manifests/connectors/chatgpt/manifest.json"), "utf8"),
+) as { streams: { name: string; schema?: { properties: Record<string, Record<string, unknown>> } }[] };
+// The one line the connector repo still has to declare (see the pull request): the path read.
+const messagesStream = manifest.streams.find((stream) => stream.name === "messages");
+assert.ok(messagesStream?.schema);
+messagesStream.schema.properties.on_current_branch = { ...messagesStream.schema.properties.on_current_branch, x_pdpp_role: "reading-path" };
+
+let manifestStreams = manifest.streams;
+const TOTAL = 5000;
+const at = (n: number) => new Date(Date.UTC(2026, 11, 4, 0, 0, n)).toISOString();
+const conversation = {
+  data: { create_time: at(0), current_node: "43ec1ea4-node", id: "conv-big", is_archived: false, model_counts: { "gpt-x": 2 }, title: "Whey isolate deals", update_time: at(TOTAL) },
+  emitted_at: at(TOTAL), id: "conv-big", object: "record", stream: "conversations", warnings: [],
+};
+const messages = [
+  { content: "", create_time: null, role: "system" },
+  ...Array.from({ length: TOTAL }, (_, n) => ({ content: `message-number-${n}`, create_time: at(n + 1), role: n % 2 ? "assistant" : "user" })),
+].map((data, n) => ({
+  data: { ...data, children_ids: ["x"], conversation_id: "conv-big", id: `conv-big:node-${n}`, node_id: `node-${n}`, on_current_branch: true },
+  emitted_at: at(TOTAL), id: `conv-big:node-${n}`, object: "record", stream: "messages", warnings: [],
+}));
+const queries: { filter?: Record<string, string>; limit?: number; range?: unknown }[] = [];
+
+mock.module(new URL("../../../../sources/connection-route.ts", import.meta.url).href, {
+  namedExports: {
+    connectorInstanceIdForConnection: () => "inst-1",
+    resolveConnectionForRecordsRoute: async () => ({ connection_id: "cin_1", connector_display_name: "ChatGPT", connector_id: "c", display_name: null }),
+  },
+});
+mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, {
+  namedExports: {
+    getRecord: async (_c: string, stream: string, id: string) => {
+      const found = (stream === "conversations" ? [conversation] : messages).find((record) => record.id === id);
+      if (!found) throw Object.assign(new Error("not found"), { name: "ResourceServerHttpError", status: 404 });
+      return found;
+    },
+    getStreamMetadata: async (_c: string, stream: string) => ({
+      expand_capabilities: [],
+      field_capabilities: stream === "conversations" ? { title: { role: "primary-title", type: "text" } } : {},
+    }),
+    listConnectorManifests: async () => [{ connector_id: "c", streams: manifestStreams }],
+    queryRecords: async (_c: string, _s: string, options: { cursor?: string; filter?: Record<string, string>; limit?: number; order?: "asc" | "desc"; range?: Record<string, { gte?: string; lt?: string }> }) => {
+      queries.push({ filter: options.filter, limit: options.limit, range: options.range });
+      let rows = messages.filter((m) => m.data.conversation_id === options.filter?.conversation_id && typeof m.data.create_time === "string");
+      const bounds = options.range?.create_time;
+      if (bounds) rows = rows.filter((m) => (bounds.gte === undefined || (m.data.create_time as string) >= bounds.gte) && (bounds.lt === undefined || (m.data.create_time as string) < bounds.lt));
+      if (options.order === "desc") rows = [...rows].reverse();
+      const start = options.cursor ? Number(options.cursor) : 0;
+      const more = start + (options.limit ?? 50) < rows.length;
+      return { data: rows.slice(start, start + (options.limit ?? 50)), has_more: more, next_cursor: more ? String(start + (options.limit ?? 50)) : undefined, object: "list", warnings: [] };
+    },
+  },
+});
+
+async function render(stream: string, recordKey: string, searchParams: Record<string, string> = {}) {
+  const { default: Page } = await import("./page.tsx");
+  const element = await Page({ params: Promise.resolve({ connector: "cin_1", recordKey, stream }), searchParams: Promise.resolve(searchParams) });
+  return renderToStaticMarkup(element as React.ReactElement);
+}
+
+test("a message opens inside its conversation, at that message", async () => {
+  queries.length = 0;
+  await assert.rejects(render("messages", "conv-big:node-4322"), (error: { digest?: string }) => {
+    assert.match(String(error.digest), /NEXT_REDIRECT/);
+    assert.ok(String(error.digest).includes("/data-sources/cin_1/conversations/conv-big?around=conv-big%3Anode-4322"));
+    return true;
+  });
+});
+
+test("a conversation page reads the conversation, with the fields nobody named folded under Details", async () => {
+  queries.length = 0;
+  const html = await render("conversations", "conv-big");
+  assert.ok(html.includes("Whey isolate deals"));
+  assert.ok(html.includes("message-number-0") && html.includes("message-number-39"));
+  assert.ok(!html.includes("message-number-40<"));
+  assert.ok(html.includes("User") && html.includes("Assistant"));
+  // The empty system message is not a row.
+  assert.ok(!html.includes("System"));
+  assert.ok(html.includes("Later messages") && !html.includes("Earlier messages"));
+  // Raw fields sit under one fold, after the conversation.
+  const fold = html.indexOf("<details");
+  assert.ok(fold > html.indexOf("message-number-39"));
+  assert.ok(html.indexOf(">Details<") > fold);
+  assert.ok(!html.includes("Other details"));
+  assert.ok(html.indexOf("Current node") > fold);
+});
+
+test("a message deep in a long conversation shows a page around it and never the whole conversation", async () => {
+  queries.length = 0;
+  const html = await render("conversations", "conv-big", { around: "conv-big:node-4322" });
+  assert.ok(html.includes("message-number-4321"));
+  assert.ok((html.match(/<li /g) ?? []).length <= 40);
+  assert.ok(html.includes("Earlier messages") && html.includes("Later messages"));
+  assert.equal((html.match(/data-focus/g) ?? []).length, 1);
+  assert.ok(queries.length <= 2 && queries.every((query) => (query.limit ?? 0) <= 40));
+});
+
+test("a manifest that declares no author on its children leaves both pages as they were", async () => {
+  const withoutAuthor = structuredClone(manifest.streams);
+  const childProperties = withoutAuthor.find((stream) => stream.name === "messages")?.schema?.properties;
+  assert.ok(childProperties);
+  delete childProperties.role?.x_pdpp_role;
+  manifestStreams = withoutAuthor;
+  try {
+    queries.length = 0;
+    const parent = await render("conversations", "conv-big");
+    assert.ok(!parent.includes("message-number-0"));
+    assert.ok(!parent.includes("<details") && !parent.includes("Later messages"));
+    assert.ok(parent.includes("Current node"));
+    // The message is not sent into a conversation either: its own page is drawn.
+    const child = await render("messages", "conv-big:node-4322");
+    assert.ok(child.includes("message-number-4321"));
+    assert.equal(queries.length, 0);
+  } finally {
+    manifestStreams = manifest.streams;
+  }
+});
+
+test("a manifest with no reading-path field still reads the conversation, without a path filter", async () => {
+  const undeclared = structuredClone(manifest.streams);
+  const props = undeclared.find((stream) => stream.name === "messages")?.schema?.properties;
+  assert.ok(props);
+  delete props.on_current_branch?.x_pdpp_role;
+  manifestStreams = undeclared;
+  try {
+    queries.length = 0;
+    const html = await render("conversations", "conv-big");
+    assert.ok(html.includes("message-number-0"));
+    assert.deepEqual(queries[0]?.filter, { conversation_id: "conv-big" });
+  } finally {
+    manifestStreams = manifest.streams;
+  }
+});
