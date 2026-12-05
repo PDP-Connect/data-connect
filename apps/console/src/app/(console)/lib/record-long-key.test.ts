@@ -49,8 +49,12 @@ test("opening that record asks for the exact key under the connection in the add
   const { getRecord } = await import("./rs-client.ts");
   const record = await getRecord("gmail", "threads", KEY, { connectionId: "cin_second_mail" });
   assert.equal(record.id, KEY);
-  const read = requests.find((url) => url.pathname === `/v1/streams/threads/records/${KEY}`);
-  assert.ok(read, "the record was read by its exact key");
-  assert.equal(read.searchParams.get("instance_id"), "handle_second");
-  assert.equal(read.searchParams.get("connector_id"), "gmail");
+  // Every read of the record is under the second connection, and there is exactly one: a fallback read under the
+  // other account would be a second read, and would be caught here rather than hidden behind the first.
+  const reads = requests.filter((url) => url.pathname === `/v1/streams/threads/records/${KEY}`);
+  assert.equal(reads.length, 1, "the record was read once, by its exact key");
+  for (const read of reads) {
+    assert.equal(read.searchParams.get("instance_id"), "handle_second");
+    assert.equal(read.searchParams.get("connector_id"), "gmail");
+  }
 });
