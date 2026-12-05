@@ -122,6 +122,7 @@ export const BY_OTHER_KEY: Readonly<Record<string, string>> = {
   lexical_search_snapshots:
     "query_digest digests the authority key (the actor and the connections searched) with the query; a snapshot loads only for the same key (search.ts loadSnapshot)",
   oauth_authorization_codes: "grant_id -> grants.subject_id",
+  people_oidc_identities: "person_id -> people.person_id; the provider identity linked to that person",
   presentation_screen_states: "lease_id -> browser_surface_leases.surface_subject_id",
   rs_opaque_cursors:
     "token_digest and scope_digest bind a cursor to the reader's token and query scope (rs-opaque-cursors.ts)",
@@ -155,6 +156,8 @@ export const INSTALL_WIDE: Readonly<Record<string, string>> = {
   owner_password_verifier: "the single owner's password; a multi-person install keeps one per person",
   people: "the install's list of who can sign in; read by the sign-in and People pages, admin-only to change",
   people_install_state: "whether the install has been claimed and by whom",
+  people_oidc_config:
+    "the install's one sign-in provider setting, draft and active; read by the sign-in page for its button label, admin-only to change",
   people_invites: "invitations an admin issued to join the install",
   pairwise_identity_deployment: "pairwise identifier keys",
   pairwise_identity_issuer_migrations: "pairwise identifier key migrations",

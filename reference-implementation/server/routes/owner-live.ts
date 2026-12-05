@@ -13,8 +13,8 @@
 // client that missed events while disconnected catches up by comparing
 // revisions. There is no replay log and no Last-Event-ID.
 //
-// Auth: both `/_ref` routes pass `requireOwnerSession`, the same gate as the
-// run-interaction stream mint. The console's mint Server Action runs its own
+// Auth: both `/_ref` routes pass `requireOwnerSession` and resolve the live
+// token's owner with read authority. The console's mint Server Action runs its own
 // `requireDashboardAccess` first and forwards the owner cookie, like
 // `mintRunInteractionStream`. `/v1/owner/live/revisions` takes the owner
 // bearer (`requireToken` + `requireOwner`), like every other `/v1/owner/*`
@@ -26,6 +26,7 @@
 
 import { randomBytes } from "node:crypto"
 import type { LiveRevisions } from "../live-revisions.ts"
+import { ownDataOwner, type ReadAuthority, type ReadAuthorityRequest } from "../read-authority.ts"
 import type { MiddlewareHandler, RouteArg } from "./_route-contract.ts"
 
 export const LIVE_PING_INTERVAL_MS = 25_000
@@ -39,8 +40,8 @@ interface RawResponse {
   write: (chunk: string) => boolean
 }
 
-interface RouteRequest {
-  headers: { cookie?: string }
+interface RouteRequest extends ReadAuthorityRequest {
+  readAuthority?: ReadAuthority
   params?: Record<string, string>
   raw?: { on: (event: "close", listener: () => void) => void }
 }
@@ -49,6 +50,7 @@ interface RouteResponse {
   hijack?: () => void
   json: (body: unknown) => unknown
   raw?: RawResponse
+  setHeader: (name: string, value: string) => void
   status: (code: number) => RouteResponse
 }
 
@@ -62,7 +64,7 @@ interface AppLike {
 type PdppError = (res: RouteResponse, status: number, code: string, message: string) => unknown
 
 export interface MountOwnerLiveAsContext {
-  isOwnerSessionActive: (req: RouteRequest) => Promise<boolean>
+  readCurrentSubject: (req: ReadAuthorityRequest) => Promise<string | null>
   live: LiveRevisions
   now?: () => number
   onSessionLogout: (req: RouteRequest, listener: () => void) => () => void
@@ -75,19 +77,17 @@ export interface MountOwnerLiveAsContext {
 export function mountOwnerLiveAs(app: AppLike, ctx: MountOwnerLiveAsContext): void {
   const now = ctx.now ?? Date.now
   const pingIntervalMs = ctx.pingIntervalMs ?? LIVE_PING_INTERVAL_MS
-  // token -> expiry. A token may attach more than once before it expires,
-  // so EventSource's own quick retry works; after expiry the console mints
-  // a new one.
-  const tokens = new Map<string, number>()
+  // A token may attach more than once before expiry for the same person.
+  const tokens = new Map<string, { expiresAt: number; ownerSubjectId: string }>()
 
-  app.post("/_ref/owner-live/sessions", ctx.requireOwnerSession, ctx.requireReadAuthority, (_req: RouteRequest, res: RouteResponse) => {
+  app.post("/_ref/owner-live/sessions", ctx.requireOwnerSession, ctx.requireReadAuthority, (req: RouteRequest, res: RouteResponse) => {
     const issuedAt = now()
-    for (const [token, expiresAt] of tokens) {
-      if (expiresAt <= issuedAt) tokens.delete(token)
+    for (const [token, liveToken] of tokens) {
+      if (liveToken.expiresAt <= issuedAt) tokens.delete(token)
     }
     const token = randomBytes(32).toString("base64url")
     const expiresAt = issuedAt + LIVE_TOKEN_TTL_MS
-    tokens.set(token, expiresAt)
+    tokens.set(token, { expiresAt, ownerSubjectId: ownDataOwner(req) })
     return res.status(201).json({
       events_path: `/_ref/owner-live/${token}/events`,
       expires_at: new Date(expiresAt).toISOString(),
@@ -98,12 +98,17 @@ export function mountOwnerLiveAs(app: AppLike, ctx: MountOwnerLiveAsContext): vo
   app.get(
     "/_ref/owner-live/:token/events",
     ctx.requireOwnerSession,
+    ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       const token = req.params?.token ?? ""
-      const expiresAt = tokens.get(token)
-      if (expiresAt === undefined || expiresAt <= now()) {
+      const liveToken = tokens.get(token)
+      if (liveToken === undefined || liveToken.expiresAt <= now()) {
         tokens.delete(token)
         ctx.pdppError(res, 401, "invalid_token", "Live channel token is unknown or expired")
+        return
+      }
+      if (liveToken.ownerSubjectId !== ownDataOwner(req)) {
+        ctx.pdppError(res, 401, "invalid_token", "Live channel token belongs to another person")
         return
       }
       if (!(res.hijack && res.raw && req.raw)) {
@@ -123,29 +128,29 @@ export function mountOwnerLiveAs(app: AppLike, ctx: MountOwnerLiveAsContext): vo
       let closed = false
       let pendingSend = Promise.resolve()
       const send = (name: string, data: unknown) => {
-        // Preserve event order while the shared session store is consulted.
-        // Local logout callbacks cannot observe revocation by another instance.
+        // Preserve event order while checking current read authority.
+        // A local logout callback cannot observe shared changes to People or sessions.
         pendingSend = pendingSend.then(async () => {
-        if (closed) return
-        try {
+          if (closed) return
+          try {
             const eventData = await data
             if (closed) return
-            if (!(await ctx.isOwnerSessionActive(req))) {
+            if (await ctx.readCurrentSubject(req) !== liveToken.ownerSubjectId) {
               close()
               return
             }
             if (!closed) raw.write(`event: ${name}\ndata: ${JSON.stringify(eventData)}\n\n`)
-        } catch {
-            // Store failures must not leave an authenticated stream running.
+          } catch {
+            // Close if current authority cannot be verified.
             close()
-        }
+          }
         })
         return pendingSend
       }
 
       // Subscribe before the snapshot so a change between the two is not lost.
-      const unsubscribe = ctx.live.subscribe((topic, revision) => send("invalidate", { revision, topic }))
-      const hello = send("hello", ctx.live.snapshot().then(revisions => ({ revisions })))
+      const unsubscribe = ctx.live.subscribe((topic, revision) => send("invalidate", { revision, topic }), liveToken.ownerSubjectId)
+      const hello = send("hello", ctx.live.snapshot(liveToken.ownerSubjectId).then(revisions => ({ revisions })))
       let pingPending = false
       const ping = setInterval(() => {
         if (closed || pingPending) return
@@ -175,6 +180,7 @@ export function mountOwnerLiveAs(app: AppLike, ctx: MountOwnerLiveAsContext): vo
 
 export interface MountOwnerLiveRsContext {
   live: LiveRevisions
+  ownerSubjectId: (req: RouteRequest) => string
   requireOwner: MiddlewareHandler
   requireToken: MiddlewareHandler
 }
@@ -184,7 +190,10 @@ export function mountOwnerLiveRs(app: AppLike, ctx: MountOwnerLiveRsContext): vo
     "/v1/owner/live/revisions",
     ctx.requireToken,
     ctx.requireOwner,
-    async (_req: RouteRequest, res: RouteResponse) =>
-      res.json({ data: { revisions: await ctx.live.snapshot() }, object: "owner_live_revisions" })
+    async (req: RouteRequest, res: RouteResponse) => {
+      res.setHeader("Cache-Control", "private, no-store")
+      const revisions = await ctx.live.snapshot(ctx.ownerSubjectId(req))
+      return res.json({ data: { revisions }, object: "owner_live_revisions" })
+    }
   )
 }

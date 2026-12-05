@@ -5,17 +5,16 @@ name: reference-implementation postgres
 # is the one CI lane that exercises the PostgreSQL storage paths, pgvector, and
 # the pg_dump/psql backup tests. It is a scheduled backstop rather than a
 # per-PR check because it takes far longer than the PR gate. It also runs on
-# every PR into `integration`, `feat/people` or a feat/people-* branch, or a
-# design/set1-on-integration-* branch (a
+# every PR into `integration`, `feat/people`, a feat/people-* branch or a
+# `people/*` stack branch, or a design/set1-on-integration-* branch (a
 # PostgreSQL-only break is caught on the PR), on every push to `integration`
 # (a merge that breaks it is seen on the merge commit), and on PRs that change
 # the lane itself. It is not a required check yet. A run fails if any test skipped because the PostgreSQL
 # address was missing or rejected (scripts/ci/postgres-skip-gate.sh).
 #
 # `npm run test:postgres` starts a disposable cluster through test-sandbox
-# (scripts/test-sandbox/README.md). The hosted runner has no bubblewrap
-# network namespace, so the cluster listens on the VM's own 127.0.0.1:55447;
-# the VM is disposable, which is what TEST_SANDBOX_PG_UNSAFE_HOST=1 accepts.
+# (scripts/test-sandbox/README.md). The cluster and tests share a private
+# Bubblewrap network namespace with a loopback interface.
 
 on:
   schedule:
@@ -39,7 +38,7 @@ permissions:
 
 jobs:
   # Schedule, manual and push runs always run the lane. A PR runs it when its base
-  # is `integration`, `feat/people`, a feat/people-* branch or a
+  # is `integration`, `feat/people`, a feat/people-* or people/* branch or a
   # design/set1-on-integration-* branch, or when it changes the lane's files.
   gate:
     name: decide whether the postgres lane runs
@@ -62,7 +61,7 @@ jobs:
         run: |
           set -euo pipefail
           run=false
-          if [[ "${EVENT}" != "pull_request" || "${BASE_REF}" == integration || "${BASE_REF}" == feat/people || "${BASE_REF}" == feat/people-* || "${BASE_REF}" == design/set1-on-integration-* ]]; then
+          if [[ "${EVENT}" != "pull_request" || "${BASE_REF}" == integration || "${BASE_REF}" == feat/people || "${BASE_REF}" == feat/people-* || "${BASE_REF}" == people/* || "${BASE_REF}" == design/set1-on-integration-* ]]; then
             run=true
           else
             changes="$(git diff --name-only HEAD^1 HEAD)"
@@ -143,10 +142,18 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+      - name: Verify the private test network
+        run: |
+          if ! command -v bwrap >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq --no-install-recommends bubblewrap
+          fi
+          bwrap --dev-bind / / --tmpfs /tmp --unshare-net -- node --input-type=module \
+            -e 'import { assertLoopbackOnly } from "./e2e/harness-safety.mjs"; assertLoopbackOnly();'
+
       - name: Test reference implementation (postgres)
         env:
           PDPP_OWNER_PASSWORD: reference-implementation-ci
-          TEST_SANDBOX_PG_UNSAFE_HOST: "1"
           # test/search-index-repair-correctness.postgres.test.ts has a 20k-record
           # repair case that prints nothing for about 100 s on a fast host; the
           # default 120 s idle watchdog killed it on the hosted runner.
@@ -164,7 +171,9 @@ jobs:
           TEST_SANDBOX_SLICE_MEM=$(awk '/^MemTotal:/ { print int($2 * 1024 * 0.9) }' /proc/meminfo)
           export TEST_SANDBOX_SLICE_CPU TEST_SANDBOX_SLICE_MEM
           rm -f "${RUNNER_TEMP}/postgres-lane.success"
-          npm --prefix reference-implementation run test:postgres 2>&1 | tee "${RUNNER_TEMP}/postgres-lane.log"
+          log="${RUNNER_TEMP}/postgres-lane.log"
+          npm --prefix reference-implementation run test:postgres 2>&1 | tee "$log"
+          grep '^[{]"tool":"test-sandbox"' "$log" | tail -n 1 | grep -Eq '"enforcement":"(cgroup\+)?netns"'
           printf '%s\n' success > "${RUNNER_TEMP}/postgres-lane.success"
 
       - name: Upload shard accounting receipt

@@ -333,11 +333,9 @@
 		"AS GET /_ref/deployment": {
 			"class": "admin",
 			"evidence": "replayed",
-			"result": "known_red",
-			"note": "Observed: member B not refused: 200.",
-			"slice": "S3",
-			"reads": "server diagnostics (redacted env, runtime capabilities)",
-			"readAuthority": "pending:S3"
+			"readAuthority": "function",
+			"result": "refused",
+			"status": 403
 		},
 		"AS GET /_ref/device-exporters": {
 			"class": "person",
@@ -493,16 +491,14 @@
 			"result": "cannot_drive",
 			"code": "capability_token",
 			"reason": "authority is a token only a live browser session or run mints; the world cannot start one",
-			"readAuthority": "pending:S2"
+			"readAuthority": "function"
 		},
 		"AS GET /_ref/provider-app-config": {
 			"class": "admin",
 			"evidence": "replayed",
-			"result": "known_red",
-			"note": "Observed: member B not refused: 200.",
-			"slice": "S3",
-			"reads": "provider app config (install-wide sign-in app settings)",
-			"readAuthority": "pending:S3"
+			"readAuthority": "function",
+			"result": "refused",
+			"status": 403
 		},
 		"AS GET /_ref/provider-auth/callback": {
 			"class": "person",
@@ -635,11 +631,9 @@
 		"AS GET /_ref/sync-history": {
 			"class": "person",
 			"evidence": "replayed",
-			"result": "known_red",
-			"note": "Observed: A's own answer holds B's cin_people_b.",
-			"slice": "S2",
-			"reads": "run history (spine run events)",
-			"readAuthority": "pending:S2"
+			"result": "green_guard",
+			"reason": "Replayed: B answered 200 with none of A's things.",
+			"readAuthority": "function"
 		},
 		"AS GET /_ref/traces": {
 			"class": "person",
@@ -731,11 +725,9 @@
 		"AS GET /oauth/authorize/consent-challenges/:challenge": {
 			"class": "person",
 			"evidence": "replayed",
-			"result": "known_red",
-			"note": "Observed: B's answer holds A's cin_1c57e929839ff66efedafe54,cin_people_a,challenge_people_A.",
-			"slice": "S2",
-			"reads": "consent_challenges (consent-challenge-store)",
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"result": "refused",
+			"status": 404
 		},
 		"AS GET /oauth/authorize/mcp-package": {
 			"class": "person",
@@ -1111,9 +1103,9 @@
 		"AS POST /_ref/dev/playground/session": {
 			"class": "person",
 			"evidence": "replayed",
-			"result": "green_guard",
-			"reason": "Replayed: B answered 200 with none of A's things.",
-			"readAuthority": "pending:S2"
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function"
 		},
 		"AS POST /_ref/device-exporters/:deviceId/heartbeat": {
 			"class": "person",
@@ -1241,8 +1233,8 @@
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 404,
-			"readAuthority": "pending:S3"
+			"status": 403,
+			"readAuthority": "function"
 		},
 		"AS POST /_ref/run-interaction-streams/:token/clipboard": {
 			"class": "person",
@@ -1420,20 +1412,16 @@
 		"AS POST /oauth/authorize/consent-challenges/:challenge/accept": {
 			"class": "person",
 			"evidence": "replayed",
-			"result": "known_red",
-			"note": "Observed: B's 400 for A's id differs from its answer for an id that names nothing.",
-			"slice": "S2",
-			"reads": "consent_challenges (consent-challenge-store)",
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"result": "refused",
+			"status": 404
 		},
 		"AS POST /oauth/authorize/consent-challenges/:challenge/reject": {
 			"class": "person",
 			"evidence": "replayed",
-			"result": "known_red",
-			"note": "Observed: B's 400 for A's id differs from its answer for an id that names nothing.",
-			"slice": "S2",
-			"reads": "consent_challenges (consent-challenge-store)",
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"result": "refused",
+			"status": 404
 		},
 		"AS POST /oauth/authorize/mcp-package": {
 			"class": "person",
@@ -1832,20 +1820,16 @@
 		"RS GET /v1/owner/app-config": {
 			"class": "admin",
 			"evidence": "replayed",
-			"result": "known_red",
-			"note": "Observed: member B not refused: 200.",
-			"slice": "S3",
-			"reads": "desktop host settings",
-			"readAuthority": "pending:S3"
+			"readAuthority": "function",
+			"result": "refused",
+			"status": 403
 		},
 		"RS GET /v1/owner/autostart": {
 			"class": "admin",
 			"evidence": "replayed",
-			"result": "known_red",
-			"note": "Observed: member B not refused: 500.",
-			"slice": "S3",
-			"reads": "desktop host settings",
-			"readAuthority": "pending:S3"
+			"readAuthority": "function",
+			"result": "refused",
+			"status": 403
 		},
 		"RS GET /v1/owner/connections": {
 			"class": "person",
@@ -1899,7 +1883,7 @@
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "pending:S3"
+			"readAuthority": "function"
 		},
 		"RS GET /v1/owner/connector-install/readiness": {
 			"class": "admin",
@@ -1945,7 +1929,7 @@
 			"result": "cannot_drive",
 			"code": "needs_csrf_form_token",
 			"reason": "a hosted form route that wants the CSRF token its own page renders; no session or token alone is accepted",
-			"readAuthority": "pending:S2"
+			"readAuthority": "function"
 		},
 		"RS GET /v1/owner/live/revisions": {
 			"class": "admin",
@@ -1959,110 +1943,86 @@
 		"RS GET /v1/owner/reachability/catalog": {
 			"class": "admin",
 			"evidence": "replayed",
-			"result": "known_red",
-			"note": "Observed: member B not refused: 409.",
-			"slice": "S3",
-			"reads": "host remote-access and reachability state",
-			"readAuthority": "pending:S3"
+			"readAuthority": "function",
+			"result": "refused",
+			"status": 403
 		},
 		"RS GET /v1/owner/reachability/drafts/:id": {
 			"class": "admin",
 			"evidence": "replayed",
-			"result": "known_red",
-			"note": "Observed: member B not refused: 409.",
-			"slice": "S3",
-			"reads": "host remote-access and reachability state",
-			"readAuthority": "pending:S3"
+			"readAuthority": "function",
+			"result": "refused",
+			"status": 403
 		},
 		"RS GET /v1/owner/reachability/events": {
 			"class": "admin",
 			"evidence": "replayed",
-			"result": "known_red",
-			"note": "Observed: member B not refused: 409.",
-			"slice": "S3",
-			"reads": "host remote-access and reachability state",
-			"readAuthority": "pending:S3"
+			"readAuthority": "function",
+			"result": "refused",
+			"status": 403
 		},
 		"RS GET /v1/owner/reachability/host-capabilities": {
 			"class": "admin",
 			"evidence": "replayed",
-			"result": "known_red",
-			"note": "Observed: member B not refused: 409.",
-			"slice": "S3",
-			"reads": "host remote-access and reachability state",
-			"readAuthority": "pending:S3"
+			"readAuthority": "function",
+			"result": "refused",
+			"status": 403
 		},
 		"RS GET /v1/owner/reachability/host-settings": {
 			"class": "admin",
 			"evidence": "replayed",
-			"result": "known_red",
-			"note": "Observed: member B not refused: 409.",
-			"slice": "S3",
-			"reads": "host remote-access and reachability state",
-			"readAuthority": "pending:S3"
+			"readAuthority": "function",
+			"result": "refused",
+			"status": 403
 		},
 		"RS GET /v1/owner/reachability/operations/:id": {
 			"class": "admin",
 			"evidence": "replayed",
-			"result": "known_red",
-			"note": "Observed: member B not refused: 409.",
-			"slice": "S3",
-			"reads": "host remote-access and reachability state",
-			"readAuthority": "pending:S3"
+			"readAuthority": "function",
+			"result": "refused",
+			"status": 403
 		},
 		"RS GET /v1/owner/reachability/setup-operations/:id": {
 			"class": "admin",
 			"evidence": "replayed",
-			"result": "known_red",
-			"note": "Observed: member B not refused: 409.",
-			"slice": "S3",
-			"reads": "host remote-access and reachability state",
-			"readAuthority": "pending:S3"
+			"readAuthority": "function",
+			"result": "refused",
+			"status": 403
 		},
 		"RS GET /v1/owner/reachability/state": {
 			"class": "admin",
 			"evidence": "replayed",
-			"result": "known_red",
-			"note": "Observed: member B not refused: 409.",
-			"slice": "S3",
-			"reads": "host remote-access and reachability state",
-			"readAuthority": "pending:S3"
+			"readAuthority": "function",
+			"result": "refused",
+			"status": 403
 		},
 		"RS GET /v1/owner/reachability/state-paths": {
 			"class": "admin",
 			"evidence": "replayed",
-			"result": "known_red",
-			"note": "Observed: member B not refused: 409.",
-			"slice": "S3",
-			"reads": "host remote-access and reachability state",
-			"readAuthority": "pending:S3"
+			"readAuthority": "function",
+			"result": "refused",
+			"status": 403
 		},
 		"RS GET /v1/owner/remote-access/config": {
 			"class": "admin",
 			"evidence": "replayed",
-			"result": "known_red",
-			"note": "Observed: member B not refused: 409.",
-			"slice": "S3",
-			"reads": "host remote-access and reachability state",
-			"readAuthority": "pending:S3"
+			"readAuthority": "function",
+			"result": "refused",
+			"status": 403
 		},
 		"RS GET /v1/owner/remote-access/inspect": {
 			"class": "admin",
 			"evidence": "replayed",
-			"result": "known_red",
-			"note": "Observed: member B not refused: 409.",
-			"slice": "S3",
-			"reads": "host remote-access and reachability state",
-			"readAuthority": "pending:S3"
+			"readAuthority": "function",
+			"result": "refused",
+			"status": 403
 		},
 		"RS GET /v1/owner/remote-access/inspect/:providerId": {
 			"class": "admin",
 			"evidence": "replayed",
-			"result": "known_red",
-			"note": "Observed: member B not refused: 409.",
-			"slice": "S3",
-			"reads": "host remote-access and reachability state",
-			"readAuthority": "pending:S3"
+			"readAuthority": "function",
+			"result": "refused",
+			"status": 403
 		},
 		"RS GET /v1/owner/show-on-today": {
 			"class": "person",
@@ -2213,14 +2173,14 @@
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "pending:S3"
+			"readAuthority": "function"
 		},
 		"RS POST /v1/owner/autostart": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "pending:S3"
+			"readAuthority": "function"
 		},
 		"RS POST /v1/owner/connections/:connectionId/config/revisions": {
 			"class": "person",
@@ -2322,7 +2282,7 @@
 			"result": "cannot_drive",
 			"code": "needs_install_service",
 			"reason": "installs from the signed catalog through the install service, which the shared world does not configure (people-connector-install-person.test.ts drives these with a recorder)",
-			"readAuthority": "pending:S3"
+			"readAuthority": "function"
 		},
 		"RS POST /v1/owner/connector-install/install-for-add": {
 			"class": "person",
@@ -2330,42 +2290,42 @@
 			"result": "cannot_drive",
 			"code": "needs_install_service",
 			"reason": "installs from the signed catalog through the install service, which the shared world does not configure (people-connector-install-person.test.ts drives these with a recorder)",
-			"readAuthority": "pending:S3"
+			"readAuthority": "function"
 		},
 		"RS POST /v1/owner/connector-install/local-sources/add": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "pending:S3"
+			"readAuthority": "function"
 		},
 		"RS POST /v1/owner/connector-install/local-sources/reload": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "pending:S3"
+			"readAuthority": "function"
 		},
 		"RS POST /v1/owner/connector-install/local-sources/remove": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "pending:S3"
+			"readAuthority": "function"
 		},
 		"RS POST /v1/owner/connector-install/local-sources/select": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "pending:S3"
+			"readAuthority": "function"
 		},
 		"RS POST /v1/owner/connector-install/uninstall": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "pending:S3"
+			"readAuthority": "function"
 		},
 		"RS POST /v1/owner/connector-install/update": {
 			"class": "person",
@@ -2373,7 +2333,7 @@
 			"result": "cannot_drive",
 			"code": "needs_install_service",
 			"reason": "installs from the signed catalog through the install service, which the shared world does not configure (people-connector-install-person.test.ts drives these with a recorder)",
-			"readAuthority": "pending:S3"
+			"readAuthority": "function"
 		},
 		"RS POST /v1/owner/connectors/:connectorId/pause": {
 			"class": "person",
@@ -2429,161 +2389,161 @@
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "pending:S3"
+			"readAuthority": "function"
 		},
 		"RS POST /v1/owner/reachability/drafts/:id/actions/:actionId": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "pending:S3"
+			"readAuthority": "function"
 		},
 		"RS POST /v1/owner/reachability/drafts/:id/clear/:actionId": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "pending:S3"
+			"readAuthority": "function"
 		},
 		"RS POST /v1/owner/reachability/drafts/:id/commit": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "pending:S3"
+			"readAuthority": "function"
 		},
 		"RS POST /v1/owner/reachability/drafts/:id/discard": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "pending:S3"
+			"readAuthority": "function"
 		},
 		"RS POST /v1/owner/reachability/drafts/:id/discard-if-stale": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "pending:S3"
+			"readAuthority": "function"
 		},
 		"RS POST /v1/owner/reachability/drafts/:id/review": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "pending:S3"
+			"readAuthority": "function"
 		},
 		"RS POST /v1/owner/reachability/host-settings": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "pending:S3"
+			"readAuthority": "function"
 		},
 		"RS POST /v1/owner/reachability/operations": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "pending:S3"
+			"readAuthority": "function"
 		},
 		"RS POST /v1/owner/reachability/operations/:id/reconcile": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "pending:S3"
+			"readAuthority": "function"
 		},
 		"RS POST /v1/owner/reachability/providers/:providerId/earlier-drafts/:draftId/discard": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "pending:S3"
+			"readAuthority": "function"
 		},
 		"RS POST /v1/owner/reachability/recovery/check": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "pending:S3"
+			"readAuthority": "function"
 		},
 		"RS POST /v1/owner/reachability/routes/:id/approve": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "pending:S3"
+			"readAuthority": "function"
 		},
 		"RS POST /v1/owner/reachability/routes/:id/check": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "pending:S3"
+			"readAuthority": "function"
 		},
 		"RS POST /v1/owner/reachability/routes/:id/review": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "pending:S3"
+			"readAuthority": "function"
 		},
 		"RS POST /v1/owner/reachability/routes/:id/stop": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "pending:S3"
+			"readAuthority": "function"
 		},
 		"RS POST /v1/owner/reachability/setup-operations/:id": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "pending:S3"
+			"readAuthority": "function"
 		},
 		"RS POST /v1/owner/reachability/setup-operations/:id/cancel": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "pending:S3"
+			"readAuthority": "function"
 		},
 		"RS POST /v1/owner/reachability/setup-operations/:id/handoff": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "pending:S3"
+			"readAuthority": "function"
 		},
 		"RS POST /v1/owner/reachability/setups": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "pending:S3"
+			"readAuthority": "function"
 		},
 		"RS POST /v1/owner/reachability/setups/adopt": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "pending:S3"
+			"readAuthority": "function"
 		},
 		"RS POST /v1/owner/reachability/setups/adopt-draft": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "pending:S3"
+			"readAuthority": "function"
 		},
 		"RS POST /v1/owner/reachability/state-paths/fix": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "pending:S3"
+			"readAuthority": "function"
 		},
 		"RS POST /v1/owner/recovery-key/export": {
 			"class": "admin",
@@ -2602,20 +2562,16 @@
 		"RS POST /v1/owner/remote-access/config": {
 			"class": "admin",
 			"evidence": "replayed",
-			"result": "known_red",
-			"note": "Observed: member B not refused: 409.",
-			"slice": "S3",
-			"reads": "host remote-access and reachability state",
-			"readAuthority": "pending:S3"
+			"readAuthority": "function",
+			"result": "refused",
+			"status": 403
 		},
 		"RS POST /v1/owner/remote-access/console-port": {
 			"class": "admin",
 			"evidence": "replayed",
-			"result": "known_red",
-			"note": "Observed: member B not refused: 409.",
-			"slice": "S3",
-			"reads": "host remote-access and reachability state",
-			"readAuthority": "pending:S3"
+			"readAuthority": "function",
+			"result": "refused",
+			"status": 403
 		},
 		"RS POST /v1/owner/show-on-today": {
 			"class": "person",
@@ -3532,10 +3488,11 @@
 			"reason": "Reaches getOwnerToken, which since the console stopped keeping a bearer between requests mints one per request from the caller's own session; observed at the seam, B is handed a bearer that reads B's records and not A's."
 		},
 		"console page /settings/for-developers": {
-			"class": "public",
+			"class": "person",
 			"evidence": "graph",
-			"result": "not_applicable",
-			"reason": "Its import graph names no call to a server listener (console-reach.ts): no person's data to reach."
+			"result": "cannot_drive",
+			"code": "console_session_forward",
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
 		},
 		"console page /settings/data-source-updates": {
 			"class": "person",
@@ -4190,6 +4147,113 @@
 			"result": "not_applicable",
 			"reason": "A timer in the approval page's own browser script, not a server job; it reads nothing.",
 			"kind": "install_maintenance"
+		},
+		"AS GET /owner/provider": {
+			"class": "public",
+			"evidence": "test",
+			"reason": "Shows only the enabled provider button label.",
+			"result": "not_applicable"
+		},
+		"AS GET /owner/provider/callback": {
+			"class": "public",
+			"evidence": "test",
+			"reason": "Requires the bound browser and verified provider identity. A setup callback also requires the initiating admin session.",
+			"result": "not_applicable"
+		},
+		"AS GET /owner/provider/config": {
+			"class": "admin",
+			"evidence": "test",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
+		},
+		"AS POST /owner/provider/config": {
+			"class": "admin",
+			"evidence": "test",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
+		},
+		"AS POST /owner/provider/confirm": {
+			"class": "public",
+			"evidence": "test",
+			"reason": "Admits only the identity and live invitation already bound to this browser.",
+			"result": "not_applicable"
+		},
+		"AS POST /owner/provider/enable": {
+			"class": "admin",
+			"evidence": "test",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
+		},
+		"AS POST /owner/provider/invite": {
+			"class": "public",
+			"evidence": "test",
+			"reason": "Starts a sign-in only for a live invitation in a signed-out browser.",
+			"result": "not_applicable"
+		},
+		"AS POST /owner/provider/login": {
+			"class": "public",
+			"evidence": "test",
+			"reason": "Starts sign-in; a valid token must match an existing linked identity to receive a session.",
+			"result": "not_applicable"
+		},
+		"AS POST /owner/provider/test": {
+			"class": "admin",
+			"evidence": "test",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
+		},
+		"console page /settings/people": {
+			"class": "admin",
+			"evidence": "graph",
+			"result": "cannot_drive",
+			"code": "console_session_forward",
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+		},
+		"console page /settings/how-people-sign-in": {
+			"class": "admin",
+			"evidence": "graph",
+			"result": "cannot_drive",
+			"code": "console_session_forward",
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+		},
+		"console page /invite": {
+			"class": "public",
+			"evidence": "graph",
+			"result": "cannot_drive",
+			"code": "console_session_forward",
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+		},
+		"console action (console)/settings/people/people-actions.ts#cancelInvite": {
+			"class": "admin",
+			"evidence": "graph",
+			"result": "cannot_drive",
+			"code": "console_session_forward",
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+		},
+		"console action (console)/settings/people/people-actions.ts#changePerson": {
+			"class": "admin",
+			"evidence": "graph",
+			"result": "cannot_drive",
+			"code": "console_session_forward",
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+		},
+		"console action (console)/settings/people/people-actions.ts#checkFirstInvite": {
+			"class": "admin",
+			"evidence": "graph",
+			"result": "cannot_drive",
+			"code": "console_session_forward",
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
+		},
+		"console action (console)/settings/people/people-actions.ts#createInvite": {
+			"class": "admin",
+			"evidence": "graph",
+			"result": "cannot_drive",
+			"code": "console_session_forward",
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime, and the import graph cannot name which routes it calls. The authorization-server routes themselves are replayed"
 		}
 	}
 }

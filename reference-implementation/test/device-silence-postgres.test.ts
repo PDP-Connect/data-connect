@@ -22,6 +22,7 @@ import test from "node:test";
 
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { getDefaultConnectorAttentionStore } from "../server/stores/connector-attention-store.ts";
+import { makeDefaultAccountConnectorInstanceId } from "../server/stores/connector-instance-store.ts";
 import { createPostgresDeviceExporterStore } from "../server/stores/device-exporter-store.ts";
 import {
   createDeviceSilenceStage,
@@ -68,6 +69,36 @@ async function seed(sourceInstanceIds: readonly string[]): Promise<void> {
   }
 }
 
+async function seedPeople(): Promise<void> {
+  const store = createPostgresDeviceExporterStore();
+  const createdAt = new Date(NOW_MS - DEVICE_SILENT_ESCALATION_MS * 3).toISOString();
+  for (const person of [
+    { ownerSubjectId: "owner_a", deviceId: "dev_pgsilence_a", sourceInstanceId: "dsi_pg_a" },
+    { ownerSubjectId: "owner_b", deviceId: "dev_pgsilence_b", sourceInstanceId: "dsi_pg_b" },
+  ]) {
+    await store.createDevice({
+      createdAt,
+      deviceId: person.deviceId,
+      displayName: person.deviceId,
+      ownerSubjectId: person.ownerSubjectId,
+      updatedAt: createdAt,
+    });
+    await store.upsertSourceInstance({
+      connectorId: "claude-code",
+      createdAt,
+      deviceId: person.deviceId,
+      localBindingId: person.sourceInstanceId,
+      sourceInstanceId: person.sourceInstanceId,
+      updatedAt: createdAt,
+    });
+    await store.markSourceInstanceHeartbeat(person.deviceId, person.sourceInstanceId, {
+      receivedAt: SILENT_AT,
+      recordsPending: 0,
+      status: "healthy",
+    });
+  }
+}
+
 function withPostgres(fn: () => Promise<void>) {
   return async () => {
     assert.ok(POSTGRES_URL, "Postgres URL is configured when this test runs");
@@ -102,6 +133,30 @@ test(
     await attentionStore.recordNotificationOutcomeById({ attentionId, outcome: "sent", reason: null });
     const second = await stage.run({ nowIso: new Date(NOW_MS + 60_000).toISOString() });
     assert.equal(second.detected, 0, "a delivered episode is excluded by the JSONB accessor");
+  })
+);
+
+test(
+  "Postgres: each legacy null instance resolves to its device owner's connection",
+  { skip: !POSTGRES_URL },
+  withPostgres(async () => {
+    await seedPeople();
+    const result = await createDeviceSilenceStage().run({ nowIso: NOW });
+    assert.deepEqual(
+      result.opened.map(({ ownerSubjectId, connectionId }) => [ownerSubjectId, connectionId]).sort(),
+      [
+        ["owner_a", makeDefaultAccountConnectorInstanceId("owner_a", "claude-code")],
+        ["owner_b", makeDefaultAccountConnectorInstanceId("owner_b", "claude-code")],
+      ].sort()
+    );
+    const attentionStore = getDefaultConnectorAttentionStore();
+    for (const { ownerSubjectId, sourceInstanceId } of [
+      { ownerSubjectId: "owner_a", sourceInstanceId: "dsi_pg_a" },
+      { ownerSubjectId: "owner_b", sourceInstanceId: "dsi_pg_b" },
+    ]) {
+      const record = await attentionStore.getAttentionById(deviceSilenceAttentionId(sourceInstanceId, SILENT_AT));
+      assert.equal(record?.connection_id, makeDefaultAccountConnectorInstanceId(ownerSubjectId, "claude-code"));
+    }
   })
 );
 

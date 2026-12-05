@@ -116,7 +116,6 @@ import { appConfigPath, createAppConfigStore } from "./app-config-store.ts";
 import { autostartStatePath, createAutostartStore } from "./autostart-store.ts";
 import {
   type BrowserProfilePurger,
-  countOtherConnectionsOfConnector as countOtherConnectorInstances,
   createBrowserProfilePurger,
 } from "./browser-profile-purge.ts";
 import { createLiveRevisions, type LiveRevisions, registerDefaultLiveTopics } from "./live-revisions.ts";
@@ -232,6 +231,7 @@ import {
   probeDiskHeadroom,
   runtimeBrowserCapabilityFromEnv,
 } from "./deployment-diagnostics.ts";
+import { writeDesktopStartupIdentity } from "./desktop-startup-identity.ts";
 import { composeFleetHealthVerdict } from "./fleet-health.ts";
 import {
   type PinnedLocalCollectorManifestResult,
@@ -288,6 +288,7 @@ import {
   isTrustedMetadataRequestOrigin,
   protectedResourceMetadataUrlForResource,
   resolvePublicUrl,
+  resolveRequestPublicUrl,
   resolveSiblingPublicUrl,
   shouldUseDirectRequestOrigin,
   stripTrailingSlash,
@@ -301,9 +302,10 @@ import {
   personScopeFromReadAuthority,
 } from "./person-scope.ts";
 import { personalDatasetReads } from "./personal-dataset.ts";
-import { type ReadAuthority, type ReadAuthorityDeps, type ReadAuthorityRequest, installAdminRefusalMessage, openInstanceSession, ownDataOwner, readAuthorityMiddleware } from "./read-authority.ts";
+import { READS_THROUGH_READ_AUTHORITY, type ReadAuthority, type ReadAuthorityDeps, type ReadAuthorityRequest, installAdminRefusalMessage, openInstanceSession, ownDataOwner, readAuthorityMiddleware, resolveReadAuthority } from "./read-authority.ts";
 import { purgeExpiredPeople } from "./people-purge.ts";
 import { createPeopleStore, isPersonDisabled } from "./stores/people-store.ts";
+import { readOidcConfig } from "./stores/people-oidc-store.ts";
 import { resolvePushRecipients } from "./push-recipients.ts";
 import { mountOwnerSetupRoutes } from "./owner-setup.ts";
 import { resolveOwnerExposurePosture } from "./owner-exposure-posture.ts";
@@ -738,7 +740,7 @@ import {
   createDefaultStreamingCompanionFactory,
   type StreamingCompanionFactory,
 } from "./streaming/companion-factory.ts";
-import { createPlayground } from "./streaming/playground.ts";
+import { createPlayground, isLocalPlaygroundRunId } from "./streaming/playground.ts";
 import { registerStreamingRoutes } from "./streaming/routes.ts";
 import { createRunTargetRegistry } from "./streaming/run-target-registry.ts";
 import { createStreamingSessionStore } from "./streaming/sessions.ts";
@@ -932,6 +934,7 @@ interface ServerOpts {
 
   cancelScheduledRun?: ((runId: string, ownerSubjectId: string) => unknown) | null;
   hasOtherPersonPassword?: boolean;
+  hasActiveHouseholdProvider?: boolean;
   onPersonAccessChanged?: import("./owner-auth.ts").OwnerAuthPlaceholderOptions["onPersonAccessChanged"];
 
   cimdEnabled?: boolean;
@@ -1074,6 +1077,8 @@ interface ServerOpts {
   staticSecretAutoResume?: boolean;
   staticSecretCredentialProber?: unknown;
   storageBackend?: "postgres" | "sqlite";
+  /** Inert launcher seam for reference-server playground checks. */
+  localPlaygroundBrowserHelpers?: import("./streaming/playground.ts").PlaygroundFactoryOptions["browserHelpers"];
   streamingClearTimeout?: ((handle: unknown) => void) | null;
   streamingCompanionFactory?: StreamingCompanionFactory | null;
   streamingLogger?: LoggerLike | null;
@@ -2559,40 +2564,15 @@ function getOwnerTokenSubjectId(req: ReqLike) {
   return subjectId;
 }
 
-// The desktop host may still hold an old per-connector profile; the purger
-// removes it only when the owner has no other connection of that connector.
 function createOwnerBrowserProfilePurger(opts: ServerOpts): BrowserProfilePurger {
   return (
     opts.purgeBrowserProfile ??
     createBrowserProfilePurger({
-      countOtherConnections: async ({ connectorKey, connectorInstanceId, ownerSubjectId }) => {
-        const instances = await createRequestConnectorInstanceStore().listByOwnerIncludingDrafts(ownerSubjectId);
-        return countOtherConnectorInstances(instances, { connectorInstanceId, connectorKey }, canonicalConnectorKey);
-      },
       isConnectionRunActive: async (connectorInstanceId) =>
         Boolean(await createRequestConnectorInstanceStore().getActiveRun(connectorInstanceId)),
       logger: opts.logger ?? null,
     })
   );
-}
-
-// The owner's connections (any status, drafts included) of the same connector
-// as `connectorInstanceId`, other than it. Browser profiles are per
-// connection; the old per-connector profile can be attributed to a connection
-// only when this count is zero.
-async function countOtherConnectionsOfConnector(connectorInstanceId: string): Promise<number | null> {
-  const store = createRequestConnectorInstanceStore();
-  const instance = await store.get(connectorInstanceId);
-  if (!instance) {
-    return null;
-  }
-  const connectorKey = canonicalConnectorKey(instance.connectorId) ?? instance.connectorId;
-  const instances = await store.listByOwnerIncludingDrafts(instance.ownerSubjectId);
-  return countOtherConnectorInstances(instances, { connectorInstanceId, connectorKey }, canonicalConnectorKey);
-}
-
-async function isOnlyConnectionOfItsConnector(connectorInstanceId: string): Promise<boolean> {
-  return (await countOtherConnectionsOfConnector(connectorInstanceId)) === 0;
 }
 
 function createRequestConnectorInstanceStore() {
@@ -4709,6 +4689,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
   const hasOutsideAddress = outsideAddress !== null &&
     (outsideAddress.protocol === "https:" || outsideAddress.protocol === "http:") &&
     !isPrivateNetworkHost(outsideAddress.hostname);
+  let localPlayground: ReturnType<typeof createPlayground> | undefined;
   const ownerAuth = createOwnerAuthPlaceholder({
     password: ownerAuthConfig.password,
     passwordManagedByDesktop: ownerAuthConfig.passwordManagedByDesktop,
@@ -4727,8 +4708,10 @@ export function buildAsApp(opts: ServerOpts = {}) {
         }),
     allowUnauthenticatedWhenDisabled: allowUnauthenticatedOwnerWhenDisabled,
     hasOtherPersonPassword: opts.hasOtherPersonPassword ?? false,
+    hasActiveHouseholdProvider: opts.hasActiveHouseholdProvider ?? false,
     loginRateLimit: ownerAuthConfig.loginRateLimit,
     ...(opts.onPersonAccessChanged ? { onPersonAccessChanged: opts.onPersonAccessChanged } : {}),
+    onPersonAdminAccessLost: async (subjectId) => { await localPlayground?.releaseLocalAdmin(subjectId); },
     providerName,
     // Same resolver as OAuth metadata: PDPP_REFERENCE_ORIGIN on a hosted server,
     // otherwise the configured public URL, then the request.
@@ -4737,6 +4720,13 @@ export function buildAsApp(opts: ServerOpts = {}) {
         req as unknown as Parameters<typeof resolvePublicUrl>[0],
         configuredAsUrl
       ),
+    ...(outsideAddress && (outsideAddress.protocol === "https:" ||
+      (outsideAddress.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(outsideAddress.hostname)))
+      ? { householdProviderOrigin: {
+          configured: outsideAddress.origin,
+          request: (req) => resolveRequestPublicUrl(req as unknown as Parameters<typeof resolveRequestPublicUrl>[0]),
+        } }
+      : {}),
     hasOutsideAddress,
     // Created on first use under PDPP_DATA_DIR, so a server that never pairs a desktop writes nothing.
     instanceIdentity: createInstanceIdentityProvider(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data")),
@@ -4834,7 +4824,17 @@ export function buildAsApp(opts: ServerOpts = {}) {
     },
   });
 
+  // Server-wide pages (deployment measurements, shared provider sign-in apps) belong to an admin's own session; any other
+  // signed-in person is refused, so no member reads measurements taken across everyone's data.
+  const requireServerAdmin = readAuthorityMiddleware<ReadAuthorityRequest & { readAuthority?: ReadAuthority }, ResLike>(readAuthorityDeps, {
+    purpose: "server_page",
+    refuse: (res, refusal) => {
+      pdppError(res, refusal.status, `read_authority.${refusal.code}`, refusal.message);
+    },
+  });
+
   async function canAccessRun(runId: string, subjectId: string): Promise<boolean> {
+    if (isLocalPlaygroundRunId(runId)) return await localPlayground?.canAccessLocalRun(runId, subjectId) ?? false;
     const activeOwner = controller?.getActiveRunOwnerSubjectId?.(runId);
     if (activeOwner) {
       const person = await readAuthorityPeople.findBySubject(subjectId);
@@ -5272,6 +5272,11 @@ export function buildAsApp(opts: ServerOpts = {}) {
     requireOwnerSession: ownerAuth.requireOwnerSession as unknown as Parameters<
       typeof mountAsAuthorize
     >[1]["requireOwnerSession"],
+    resolveOwnerSubjectId: async (req) => {
+      const person = await readAuthorityDeps.readSession(req as unknown as ReadAuthorityRequest);
+      if (!person) throw Object.assign(new Error("Sign in to continue."), { code: "authentication_error" });
+      return person.sub;
+    },
     ...(revokeGrantPackage
       ? {
           revokeGrantPackage: revokeGrantPackage as unknown as NonNullable<
@@ -5499,7 +5504,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
 
   mountRefAppHistory(app, { requireOwnerSession: ownerAuth.requireOwnerSession, ownerSubjectId: getOwnerSubjectId, pdppError, handleError } as unknown as Parameters<typeof mountRefAppHistory>[1]);
 
-  mountRefSyncHistory(app, { requireOwnerSession: ownerAuth.requireOwnerSession, pdppError, handleError } as unknown as Parameters<typeof mountRefSyncHistory>[1]);
+  mountRefSyncHistory(app, { requireOwnerSession: ownerAuth.requireOwnerSession, requireReadAuthority, pdppError, handleError } as unknown as Parameters<typeof mountRefSyncHistory>[1]);
 
   mountRefAppAccess(app, {
     requireOwnerSession: ownerAuth.requireOwnerSession,
@@ -5573,7 +5578,9 @@ export function buildAsApp(opts: ServerOpts = {}) {
   const refWebPushContext = {
     fanoutTestWebPush,
     getOwnerSubjectId,
+    getOwnerSessionIdHash: async (req: unknown) => ownerAuth.readOwnerSessionIdHash(req as Parameters<typeof ownerAuth.readOwnerSessionIdHash>[0]),
     handleError,
+    ownerAuthEnabled: ownerAuth.enabled,
     pdppError,
     requireOwnerSession: ownerAuth.requireOwnerSession,
     webPushConfig,
@@ -5718,6 +5725,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     },
     pdppError,
     requireReadAuthority,
+    requireServerAdmin,
     requireOwnerSession: ownerAuth.requireOwnerSession,
     resolveBaseUrl: (req: unknown) =>
       resolvePublicUrl(req as Parameters<typeof resolvePublicUrl>[0], explicitAsBaseUrl),
@@ -5853,6 +5861,12 @@ export function buildAsApp(opts: ServerOpts = {}) {
     browserSurfaceLeaseManager: opts.browserSurfaceLeaseManager,
     canAccessRun: (runId: string, req: ReadAuthorityRequest & { readAuthority?: ReadAuthority }) =>
       canAccessRun(runId, ownDataOwner(req)),
+    canAccessLocalPlaygroundRun: async (runId: string, req: Parameters<typeof ownerAuth.readOwnerSession>[0]) => {
+      const signedIn = await ownerAuth.readOwnerSession(req);
+      return signedIn ? await canAccessRun(runId, signedIn.sub) : false;
+    },
+    hasLocalPlaygroundInteraction: (runId: string, interactionId: string) =>
+      localPlayground?.hasLocalInteraction(runId, interactionId) ?? false,
     clearTimeoutImpl: opts.streamingClearTimeout,
     companionFactory: streamingCompanionFactory,
     controller,
@@ -6039,8 +6053,10 @@ export function buildAsApp(opts: ServerOpts = {}) {
   });
 
   mountOwnerLiveAs(app, {
-    isOwnerSessionActive: async (req: Parameters<typeof ownerAuth.readOwnerSession>[0]) =>
-      !ownerAuth.enabled || Boolean(await ownerAuth.readOwnerSession(req)),
+    readCurrentSubject: async (req: ReadAuthorityRequest) => {
+      const result = await resolveReadAuthority(readAuthorityDeps, { source: "request", purpose: "person_data", req });
+      return result.ok && result.authority.access === "own_data" ? result.authority.dataOwner : null;
+    },
     live: resolveOwnerLive(opts),
     onSessionLogout: ownerAuth.onSessionLogout,
     pdppError,
@@ -6060,20 +6076,22 @@ export function buildAsApp(opts: ServerOpts = {}) {
   //
   // Gated on NODE_ENV !== 'production' unless explicitly enabled. The Docker
   // n.eko SLVP overlay sets PDPP_ENABLE_STREAM_PLAYGROUND=1; hardened
-  // production deployments leave it disabled. Owner session is still required
-  // when owner-auth is enabled — the playground is for the deploying operator,
-  // not unauth'd visitors.
+  // production deployments leave it disabled. The same server-admin
+  // authority used for Deployment admits the deploying operator.
   //
   // Route extracted to `server/routes/run-interaction.ts` per OpenSpec change
-  // `split-reference-server-by-route-family` (§5.1). Behaviour-preserving:
-  // same gate condition, same owner-session posture, same response envelope,
-  // same error mapping.
+  // `split-reference-server-by-route-family` (§5.1).
   const streamPlaygroundEnabled =
     process.env.NODE_ENV !== "production" || process.env.PDPP_ENABLE_STREAM_PLAYGROUND === "1";
   if (streamPlaygroundEnabled && controller) {
-    const playground = (createPlayground as (...args: unknown[]) => ReturnType<typeof createPlayground>)({
+    const playground = localPlayground = (createPlayground as (...args: unknown[]) => ReturnType<typeof createPlayground>)({
       controller,
+      ...(opts.localPlaygroundBrowserHelpers ? { browserHelpers: opts.localPlaygroundBrowserHelpers } : {}),
       emitTimelineEvent: emitSpineEvent,
+      isLiveLocalAdmin: async (subjectId: string) => {
+        const person = await readAuthorityPeople.findBySubject(subjectId);
+        return Boolean(person?.isAdmin && person.removedAt === null && person.pausedAt === null);
+      },
       logger: opts.streamingLogger,
       onSessionTerminal: async ({
         interactionId,
@@ -6092,11 +6110,13 @@ export function buildAsApp(opts: ServerOpts = {}) {
       },
       runTargetRegistry,
     });
+    app.fastify.addHook("onClose", async () => { await playground.closeLocalSessions(); });
     mountRefDevPlaygroundSession(app, {
       ...(opts.streamingLogger === null ? {} : { logger: opts.streamingLogger }),
       pdppError,
       playground,
       requireOwnerSession: ownerAuth.requireOwnerSession,
+      requireServerAdmin,
     } as unknown as Parameters<typeof mountRefDevPlaygroundSession>[1]);
   }
 
@@ -6864,6 +6884,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     listProviderIdentityGroups,
     pdppError,
     requireOwnerSession: ownerAuth.requireOwnerSession,
+    requireServerAdmin,
     resolveProviderIdentityGroup,
   };
   mountRefProviderAppConfigGet(
@@ -6891,6 +6912,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
     deviceExporterStore,
     emitSpineEvent,
     enforceCollectorProtocolVersion,
+    readSignedInPerson: async (req: unknown) =>
+      ownerAuth.enabled ? ((await readAuthorityDeps.readSession(req as ReadAuthorityRequest))?.sub ?? null) : null,
     enqueueDeviceIndexMaintenance,
     ensureReferenceConnectorCatalogEntry,
     generateReferenceSecret,
@@ -7139,8 +7162,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     // catalog fallback refreshes the signed registry over the network, which can
     // hold a page for about a minute; an unnamed source shows its declared name.
     resolveSourceName: createConsentSourceNameLookup(
-      { ...consentPickerCaps, getConnectorManifest } as unknown as ConsentPickerCapabilities,
-      ownerAuth.subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID
+      { ...consentPickerCaps, getConnectorManifest } as unknown as ConsentPickerCapabilities
     ),
     setReferenceTraceId,
   } as unknown as Parameters<typeof mountAsConsent>[1]);
@@ -7327,31 +7349,30 @@ function createOwnerConnectorInstallService(
     removeActivation: removeConnectorActivation,
     assertUninstallAllowed: async (connectorId) => {
       const activeRun = isPostgresStorageBackend()
-        ? (await postgresQuery<{ run_id: string }>(
-            "SELECT run_id FROM controller_active_runs WHERE connector_id=$1 ORDER BY started_at LIMIT 1",
+        ? (await postgresQuery(
+            "SELECT 1 FROM controller_active_runs WHERE connector_id=$1 LIMIT 1",
             [connectorId]
           )).rows[0]
         : getDb()
-            .prepare("SELECT run_id FROM controller_active_runs WHERE connector_id=? ORDER BY started_at LIMIT 1")
-            .get<{ run_id: string }>(connectorId);
+            .prepare("SELECT 1 FROM controller_active_runs WHERE connector_id=? LIMIT 1")
+            .get(connectorId);
       if (activeRun) {
-        throw Object.assign(new Error(`Cannot uninstall ${connectorId} while run ${activeRun.run_id} is active.`), {
+        throw Object.assign(new Error("A sync is using this connector. Wait for the sync to finish before uninstalling."), {
           code: "connector_run_active",
         });
       }
-      const ids = isPostgresStorageBackend()
-        ? (await postgresQuery<{ connector_instance_id: string }>(
-            "SELECT connector_instance_id FROM connector_instances WHERE connector_id=$1 ORDER BY connector_instance_id",
+      const source = isPostgresStorageBackend()
+        ? (await postgresQuery(
+            "SELECT 1 FROM connector_instances WHERE connector_id=$1 LIMIT 1",
             [connectorId]
-          )).rows.map((row) => row.connector_instance_id)
-        : getDb().prepare(
-            "SELECT connector_instance_id FROM connector_instances WHERE connector_id=? ORDER BY connector_instance_id"
-          ).all<{ connector_instance_id: string }>(connectorId).map((row) => row.connector_instance_id);
-      if (ids.length) {
-        const error = new Error(`Cannot uninstall ${connectorId}: ${ids.length} source${ids.length === 1 ? "" : "s"} still use this connector.`) as Error & { code: string; connection_ids: string[] };
-        error.code = "connector_in_use";
-        error.connection_ids = ids;
-        throw error;
+          )).rows[0]
+        : getDb()
+            .prepare("SELECT 1 FROM connector_instances WHERE connector_id=? LIMIT 1")
+            .get(connectorId);
+      if (source) {
+        throw Object.assign(new Error("Some data sources still use this connector."), {
+          code: "connector_in_use",
+        });
       }
     },
   });
@@ -7401,7 +7422,6 @@ function buildRsApp(opts: ServerOpts = {}) {
     return trustedRsResource(trustedBase);
   };
   const rsOwnerAuthConfig = resolveOwnerAuthPlaceholderConfig(opts);
-  const rsOwnerSubjectId = rsOwnerAuthConfig.subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID;
   // Pure accessor for GET /v1/owner/credential/reveal (routes/owner-credential-reveal.ts):
   // the password this process was started with, or null when owner auth is
   // disabled. Never mints or mutates a credential.
@@ -7812,7 +7832,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     decorateRecordBlobRefs,
     emitQueryReceived,
     emitSpineEvent,
-    notifyAppRead: () => resolveOwnerLive(opts).bump("app-reads"),
+    notifyAppRead: (ownerSubjectId: string) => resolveOwnerLive(opts).bumpAppReads(ownerSubjectId),
     ensureRequestId,
     finalizeCanonicalEnvelope,
     getConnectorFreshnessEvidence,
@@ -8415,7 +8435,7 @@ function buildRsApp(opts: ServerOpts = {}) {
   // requests). `server_page` then also needs the person to be an admin;
   // `person_data` accepts any signed-in, active person.
   const requireSignedInSession = (purpose: "person_data" | "server_page") =>
-    (req: ReqLike, res: ResLike, next: () => void) => {
+    Object.assign((req: ReqLike, res: ResLike, next: () => void) => {
       const auth = opts.recoveryOwnerAuth;
       if (!auth) return pdppError(res, 401, "no_credential", installAdminRefusalMessage("no_credential", ""));
       const check = readAuthorityMiddleware<ReadAuthorityRequest & { readAuthority?: ReadAuthority }, ResLike>(
@@ -8447,8 +8467,15 @@ function buildRsApp(opts: ServerOpts = {}) {
         res as unknown as Parameters<typeof auth.requireCookieMutationCsrf>[1],
         () => { req.body = originalBody; void Promise.resolve(check(req as ReadAuthorityRequest, res, next)).catch((err) => handleError(res, err as ApiError)); },
       );
-    };
+    }, { [READS_THROUGH_READ_AUTHORITY]: true as const });
   const requireInstallAdmin = requireSignedInSession("server_page");
+  // The same admin check for the resource-server routes the console reads with the admin's owner bearer (no
+  // cookie is sent there). Runs after `requireToken` and `requireOwner`; a member's bearer gets 403 `not_admin`.
+  // A cookie is never consulted, so a request carrying both a session and a bearer is judged by the bearer alone.
+  const requireInstallAdminBearer = readAuthorityMiddleware<ReadAuthorityRequest & { readAuthority?: ReadAuthority }, ResLike>(
+    { people: createPeopleStore(), readSession: async () => null },
+    { purpose: "server_page_by_bearer", refuse: (res, refusal) => pdppError(res, refusal.status, refusal.code, refusal.message) },
+  );
   // Install and update take only verified catalog artifacts (server/connector-install/index.ts
   // install: digest must be in the verified catalog; update: the catalog's latest), so any
   // signed-in person may use them. Uninstall and local sources stay with requireInstallAdmin.
@@ -8495,11 +8522,11 @@ function buildRsApp(opts: ServerOpts = {}) {
     operations: opts.reachabilityOperations ?? new ReachabilityOperations(path.join(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data"), "reachability-operations"), !!opts.reachability?.service),
     setups: new ReachabilitySetups(path.join(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data"), "reachability-setups")),
     usage: opts.reachability?.usage ?? (() => { throw Object.assign(new Error("unsupported"), { code: "unsupported" }); }),
-    requireToken, requireOwner, requireAdmin: requireInstallAdmin,
+    requireToken, requireOwner, requireAdmin: requireInstallAdmin, requireAdminBearer: requireInstallAdminBearer,
   } as unknown as Parameters<typeof mountOwnerReachability>[1]);
   mountOwnerRemoteAccess(app, {
     service: opts.reachability?.service ?? null,
-    requireToken, requireOwner, requireCsrf: requireReachabilityMutationCsrf,
+    requireToken, requireOwner, requireAdminBearer: requireInstallAdminBearer, requireCsrf: requireReachabilityMutationCsrf,
   } as unknown as Parameters<typeof mountOwnerRemoteAccess>[1]);
 
   // Owner-authenticated HTTP routes for the generic desktop app-config blob
@@ -8510,6 +8537,7 @@ function buildRsApp(opts: ServerOpts = {}) {
   mountOwnerAppConfig(app, {
     handleError,
     requireAdmin: requireInstallAdmin,
+    requireAdminBearer: requireInstallAdminBearer,
     pdppError,
     requireOwner,
     requireToken,
@@ -8532,6 +8560,7 @@ function buildRsApp(opts: ServerOpts = {}) {
   mountOwnerAutostart(app, {
     handleError,
     requireAdmin: requireInstallAdmin,
+    requireAdminBearer: requireInstallAdminBearer,
     pdppError,
     requireOwner,
     requireToken,
@@ -8542,6 +8571,7 @@ function buildRsApp(opts: ServerOpts = {}) {
 
   mountOwnerLiveRs(app, {
     live: resolveOwnerLive(opts),
+    ownerSubjectId: getOwnerTokenSubjectId,
     requireOwner,
     requireToken,
   } as unknown as Parameters<typeof mountOwnerLiveRs>[1]);
@@ -8673,7 +8703,6 @@ function buildRsApp(opts: ServerOpts = {}) {
           record as Parameters<typeof ingestRecord>[1],
           options as Parameters<typeof ingestRecord>[2]
         ),
-      ownerSubjectId: rsOwnerSubjectId,
       parseSourceWebhookSecrets,
       pdppError,
       projectRunAutomationPolicy,
@@ -8859,6 +8888,8 @@ export async function startServer(
 
   const people = createPeopleStore();
   const originalOwner = await people.adoptInstallOwner(installOwnerSubjectId);
+  const desktopIdentityPath = process.env.PDPP_DESKTOP_STARTUP_IDENTITY_PATH;
+  if (desktopIdentityPath !== undefined) writeDesktopStartupIdentity(desktopIdentityPath, originalOwner);
   await adoptLegacyCimdDocuments(installOwnerSubjectId);
 
   const ownerPasswordStore = createOwnerPasswordVerifierStore(installOwnerSubjectId);
@@ -8888,6 +8919,7 @@ export async function startServer(
       person.removedAt === null && person.pausedAt === null && person.hasVerifier
   );
   const hasOwnerPassword = configuredOwnerPassword || ownerPasswordVerifier !== null || hasOtherPersonPassword;
+  const hasActiveHouseholdProvider = Boolean(await readOidcConfig("active"));
   const ownerExposurePosture = resolveOwnerExposurePosture({
     bindHost: reachabilityContract.bindHost,
     env: process.env,
@@ -8896,7 +8928,7 @@ export async function startServer(
   });
   const ownerAuthRequired = ownerExposurePosture.ownerAuthRequired ?? ownerExposurePosture.hosted === true;
   const ownerSetupToken =
-    ownerAuthRequired && !hasOwnerPassword
+    ownerAuthRequired && !hasOwnerPassword && !hasActiveHouseholdProvider
       ? (opts.ownerSetupToken ?? randomBytes(32).toString("base64url"))
       : null;
   if (ownerSetupToken) {
@@ -9332,12 +9364,11 @@ export async function startServer(
     onDeviceSilenceOpened: async (result) => {
       await notifyDeviceSilenceOpened(result, {
         config: webPushConfig,
-        connectorDisplayName: async (connectorId) => {
-          const summary = await getConnectorSummaryForRoute(connectorId, controller);
+        connectorDisplayName: async (connectorId, ownerSubjectId, connectionId) => {
+          const summary = await getConnectorSummaryForRoute(connectionId, controller, { ownerSubjectId });
           return formatConnectionDisplayName(summary?.display_name, summary?.connector_display_name, connectorId);
         },
         log: logger as never,
-        ownerSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,
         store: webPushStore,
       });
     },
@@ -9572,6 +9603,7 @@ export async function startServer(
     ownerPasswordManagedByDesktop: opts.ownerPasswordManagedByDesktop,
     ownerAuthPasswordVerifier: ownerPasswordVerifier,
     hasOtherPersonPassword,
+    hasActiveHouseholdProvider,
     ownerDeviceApprovalBeforeDecision: opts.ownerDeviceApprovalBeforeDecision,
     ownerSetupToken: ownerSetupToken ?? undefined,
     ownerPasswordVerifierStore: ownerPasswordStore,
@@ -10408,16 +10440,8 @@ export async function resolveNekoBrowserSurfaceControllerOptions({
     options.browserSurfaceAllocatorScopeId = runtimeConfig.host.endpoint;
     options.browserSurfaceReadinessTimeoutMs = DEFAULT_NEKO_READINESS_TIMEOUT_MS;
     options.browserSurfaceLeaseSweepIntervalMs = runtimeConfig.leaseSweepIntervalMs;
-    options.beforeBrowserSurfaceLeaseEnsure = async (args: {
-      readonly connectionId: string | null;
-      readonly runId: string;
-      readonly surfaceId: string;
-    }) => {
-      hostAllocator.bindRunToSurface({
-        migrateConnectorProfile: args.connectionId ? await isOnlyConnectionOfItsConnector(args.connectionId) : false,
-        runId: args.runId,
-        surfaceId: args.surfaceId,
-      });
+    options.beforeBrowserSurfaceLeaseEnsure = ({ runId, surfaceId }: { readonly runId: string; readonly surfaceId: string }) => {
+      hostAllocator.bindRunToSurface({ runId, surfaceId });
     };
     options.beforeBrowserSurfaceLeaseRelease = (args: { readonly runId: string }) => {
       return hostAllocator.releaseRun(args.runId);
@@ -11030,10 +11054,18 @@ export function createReferenceSchedulerManager({
       // so a push delivery failure never crashes the scheduler loop. The shared
       // consumer re-checks `shouldDeliver` after its verdict projection, so an
       // escalation from a stopped scheduler or a disabled schedule sends no push.
+      // Recipients are the people who hold the connection, not the install owner.
       onHumanRequiredStateEscalation: createEscalationDelivery({
         controller,
         logger,
         ownerSubjectId,
+        resolveRecipients: (connectorId, connectorInstanceId) =>
+          resolvePushRecipients({
+            connectorId,
+            instanceId: connectorInstanceId,
+            log: logger,
+            store: createRequestConnectorInstanceStore(),
+          }),
         webPushConfig,
         webPushSubscriptionStore,
       }),

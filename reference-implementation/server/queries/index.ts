@@ -474,6 +474,7 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly searchIndexDeleteByStream: MutationQuery;
   // Search — scope-keyed (connector_instance_id, stream) dirty flag for
   // deferred lexical+semantic index maintenance.
+  readonly searchBackfillActiveInstances: IterateQuery;
   readonly searchIndexDirtyBacklogByConnector: SmallEnumerationQuery;
   readonly searchIndexDirtyClear: MutationQuery;
   readonly searchIndexDirtyCountDirty: ReadOneQuery;
@@ -584,7 +585,10 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly spineSearchListRunSummariesByLike: ReadManyQuery;
   readonly spineSearchListTraceSummariesByLike: ReadManyQuery;
   readonly webPushDeleteAllForTests: MutationQuery;
+  readonly webPushCompleteDispatchFailure: MutationQuery;
+  readonly webPushCompleteDispatchSuccess: MutationQuery;
   readonly webPushGetByEndpoint: ReadOneQuery;
+  readonly webPushIsEligibleForDispatch: ReadOneQuery;
   readonly webPushListActiveSubscriptions: SmallEnumerationQuery;
   readonly webPushListSubscriptions: SmallEnumerationQuery;
   readonly webPushMarkFailure: MutationQuery;

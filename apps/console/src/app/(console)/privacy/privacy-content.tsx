@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import Link from "next/link";
+import { HouseholdPrivacy } from "../components/household-privacy.tsx";
 
 const overview = [
   "DataConnect keeps a copy of the records it syncs. Where that copy is stored depends on your setup.",
@@ -41,6 +42,12 @@ export function PrivacyContent({ builtInDesktopServer = false }: { builtInDeskto
           <p key={line}>{line}</p>
         ))}
       </div>
+      <HouseholdPrivacy />
+      <section className="rr-g-prose" id="shared-devices">
+        <h2>Shared devices</h2>
+        <p>On a shared phone or tablet, sign out when you’re done. Anyone using a device where you’re signed in can see your data.</p>
+        <p>Signing out ends your session in this browser. Close any personal pages when you finish.</p>
+      </section>
       <section className="rr-g-prose" id="where">
         <h2>Where your records are stored</h2>
         {builtInDesktopServer ? (

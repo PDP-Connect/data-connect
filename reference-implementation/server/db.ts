@@ -1210,6 +1210,27 @@ CREATE TABLE IF NOT EXISTS people_install_state (
   inviting_allowed_at INTEGER
 );
 
+CREATE TABLE IF NOT EXISTS people_oidc_config (
+  slot TEXT PRIMARY KEY CHECK (slot IN ('draft', 'active')),
+  revision TEXT NOT NULL,
+  issuer TEXT NOT NULL,
+  client_id TEXT NOT NULL,
+  sealed_client_secret TEXT,
+  label TEXT NOT NULL,
+  tested_person_id TEXT REFERENCES people(person_id) ON DELETE CASCADE,
+  tested_oidc_subject TEXT,
+  tested_session_id_hash TEXT,
+  tested_until BIGINT
+);
+
+CREATE TABLE IF NOT EXISTS people_oidc_identities (
+  issuer TEXT NOT NULL,
+  oidc_subject TEXT NOT NULL,
+  person_id TEXT NOT NULL REFERENCES people(person_id) ON DELETE CASCADE,
+  PRIMARY KEY (issuer, oidc_subject),
+  UNIQUE (issuer, person_id)
+);
+
 CREATE TABLE IF NOT EXISTS people_invites (
   invite_id  TEXT PRIMARY KEY,
   token_hash TEXT NOT NULL UNIQUE,
@@ -1236,7 +1257,9 @@ CREATE TABLE IF NOT EXISTS web_push_subscriptions (
   last_used_at        TEXT,
   user_agent          TEXT,
   platform            TEXT,
-  device_label        TEXT
+  device_label        TEXT,
+  owner_session_hash  TEXT,
+  registration_revision TEXT NOT NULL DEFAULT ''
 );
 
 CREATE INDEX IF NOT EXISTS idx_web_push_subscriptions_owner_active
@@ -6723,6 +6746,8 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
   // callbacks, commit) rolls the unit back and runs it again, so a callback can
   // run more than once for one successful bootstrap.
   raw.exec(SCHEMA);
+  addColumnIfMissing(raw, "web_push_subscriptions", "owner_session_hash", "TEXT");
+  addColumnIfMissing(raw, "web_push_subscriptions", "registration_revision", "TEXT NOT NULL DEFAULT ''");
   // Replace the old endpoint-only uniqueness without losing delivery history.
   // The enclosing immediate transaction makes the rebuild atomic on restart.
   const pushIndexes = raw.prepare("PRAGMA index_list(web_push_subscriptions)").all<{ name: string; unique: number }>();
@@ -6737,7 +6762,9 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
         id TEXT PRIMARY KEY, owner_subject_id TEXT NOT NULL, endpoint TEXT NOT NULL,
         p256dh TEXT NOT NULL, auth TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
         revoked_at TEXT, last_success_at TEXT, last_failure_at TEXT, last_failure_reason TEXT,
-        last_used_at TEXT, user_agent TEXT, platform TEXT, device_label TEXT
+        last_used_at TEXT, user_agent TEXT, platform TEXT, device_label TEXT,
+        owner_session_hash TEXT,
+        registration_revision TEXT NOT NULL DEFAULT ''
       );
       INSERT INTO web_push_subscriptions_new SELECT * FROM web_push_subscriptions;
       DROP TABLE web_push_subscriptions;
@@ -7141,6 +7168,8 @@ CREATE INDEX IF NOT EXISTS idx_blob_bindings_record ON blob_bindings(connector_i
   addColumnIfMissing(raw, "connector_instance_credentials", "state_change_json", "TEXT");
   migrateClientEventSubscriptionAuthority(raw);
   ensureClientEventSubscriptionAuthorityIndex(raw);
+  addColumnIfMissing(raw, "client_event_queue", "delivery_claim_id", "TEXT");
+  addColumnIfMissing(raw, "client_event_queue", "delivery_claim_until", "TEXT");
   // Additive and NULL-tolerant: rows written before this column existed read
   // as NULL, which the sweep treats as orphaned because no live process
   // claims them. See the column comment on manual_upload_artifacts.

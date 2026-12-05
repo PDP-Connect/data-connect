@@ -142,6 +142,7 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/local-device-coverage-state-commit-postgres.test.ts",
   "test/manual-upload-artifact-store-postgres.test.ts",
   "test/oauth-code-delivery-atomicity.test.ts",
+  "test/owner-auth.test.ts",
   "test/owner-connection-delete-orphans.test.ts",
   "test/owner-connection-revoke-credential-postgres.test.ts",
   "test/owner-device-approval-atomicity.test.ts",
@@ -174,6 +175,7 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/record-expand-instance-authorization.test.ts",
   // HTTP reads with owner auth off over seeded people; does not observe schema bootstrap.
   "test/people-read-open-mode.test.ts",
+  "test/people-provider-sign-in.test.ts",
   // Authorization and effects over seeded people; does not test schema bootstrap.
   "test/people-risks.test.ts",
   // Person isolation over fresh seeded worlds; does not observe schema bootstrap.
@@ -296,6 +298,8 @@ export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
   "test/manual-import-set-lifecycle.test.ts",
   // Runs source removal and receipt reuse through a complete server on a fresh database.
   "test/manual-upload-draft-connection-route.test.ts",
+  // Reopens a managed desktop's database after People enrollment; startup and restart are under test.
+  "test/desktop-startup-identity.test.ts",
   // Reopens old identity schemas and exercises migration rollback and recovery.
   "test/pairwise-grant-generation.test.ts",
   // Builds a prototype-shaped identity ledger before the real schema bootstrap.

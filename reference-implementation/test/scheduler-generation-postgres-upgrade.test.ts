@@ -479,7 +479,7 @@ test("Postgres: a run queued before the upgrade is refused and released at promo
   await waitFor("the refused run is recorded as not started", async () =>
     (await postgresQuery("SELECT 1 FROM run_history WHERE run_id = 'run_queued'")).rows.length > 0
   );
-  const history = await readSyncHistory({ connection_id: QUEUED_INSTANCE, first: "2026-01-01", last: "2099-12-31", offset: 0, run_id: "run_queued" });
+  const history = await readSyncHistory({ connection_id: QUEUED_INSTANCE, first: "2026-01-01", last: "2099-12-31", offset: 0, run_id: "run_queued", subject_id: "owner_local" });
   assert.equal(history.mode, "syncs");
   assert.deepEqual(
     history.data.map((entry) => ({ cause: "cause" in entry ? entry.cause : null, outcome: "outcome" in entry ? entry.outcome : null })),

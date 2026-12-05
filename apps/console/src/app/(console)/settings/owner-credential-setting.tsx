@@ -9,6 +9,9 @@ import { revealOwnerCredentialAction } from "./owner-credential-actions.ts"
 import { Button } from "../components/button.tsx";
 import { StateMark } from "../components/state-mark.tsx";
 
+/** Said wherever a password is shown or changed once two or more people share the install. */
+export const PER_PERSON_SIGN_IN = "Each person signs in with their own password."
+
 /**
  * Reveals the owner's own auto-generated login password
  * (src-tauri/src/owner_credential.rs) so it can be typed into a second
@@ -74,7 +77,7 @@ export function OwnerCredentialSetting({
   if (!revealPeopleAllowed) {
     return (
       <p className="rr-g-second">
-        Each person signs in with their own password. To change yours, choose Change password.
+        {PER_PERSON_SIGN_IN} To change yours, choose Change password.
       </p>
     )
   }

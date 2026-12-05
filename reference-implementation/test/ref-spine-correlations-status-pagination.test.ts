@@ -31,8 +31,8 @@ import { emitSpineEvent, listSpineCorrelations } from "../lib/spine.ts";
 import { executeRefSpineCorrelationsList } from "../operations/ref-spine-correlations-list/index.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
-import { createPeopleStore } from "../server/stores/people-store.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { createPeopleStore } from "../server/stores/people-store.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const POSTGRES_URL = configuredPostgresTestUrl;
@@ -69,7 +69,18 @@ const BACKENDS: readonly Backend[] = [
   {
     close: async () => closeDb(),
     lease: async (runId, instanceId) => {
-      await ownConnection(instanceId);
+      // A run is live for a person only while its lease's connection is theirs.
+      getDb()
+        .prepare("INSERT OR IGNORE INTO connectors(connector_id, manifest, created_at) VALUES (?, '{}', ?)")
+        .run(SOURCE, stamp(0));
+      getDb()
+        .prepare(
+          `INSERT OR IGNORE INTO connector_instances
+             (connector_instance_id, owner_subject_id, connector_id, display_name, status, source_kind, source_binding_key,
+              source_binding_json, created_at, updated_at)
+           VALUES (?, 'owner_local', ?, ?, 'active', 'account', ?, '{}', ?, ?)`
+        )
+        .run(instanceId, SOURCE, instanceId, instanceId, stamp(0), stamp(0));
       getDb()
         .prepare(
           `INSERT INTO controller_active_runs(connector_instance_id, connector_id, run_id, trace_id, scenario_id, started_at)
@@ -81,7 +92,6 @@ const BACKENDS: readonly Backend[] = [
     open: async () => {
       initDb();
       await createPeopleStore().adoptInstallOwner("owner_local");
-      getDb().prepare("INSERT OR IGNORE INTO connectors(connector_id, manifest) VALUES (?, '{}')").run(SOURCE);
     },
   },
   {
@@ -89,6 +99,7 @@ const BACKENDS: readonly Backend[] = [
       await postgresQuery("DELETE FROM controller_active_runs WHERE connector_id = $1", [SOURCE]).catch(
         () => undefined
       );
+      await postgresQuery("DELETE FROM connector_instances WHERE connector_id = $1", [SOURCE]).catch(() => undefined);
       await postgresQuery("DELETE FROM spine_events WHERE source_id = $1", [SOURCE]).catch(() => undefined);
       await postgresQuery("DELETE FROM connector_instances WHERE connector_id = $1", [SOURCE]).catch(() => undefined);
       await postgresQuery("DELETE FROM connectors WHERE connector_id = $1", [SOURCE]).catch(() => undefined);
@@ -96,6 +107,18 @@ const BACKENDS: readonly Backend[] = [
     },
     lease: async (runId, instanceId) => {
       await ownConnection(instanceId);
+      await postgresQuery(
+        `INSERT INTO connectors(connector_id, manifest, created_at) VALUES ($1, '{}'::jsonb, $2) ON CONFLICT DO NOTHING`,
+        [SOURCE, stamp(0)]
+      );
+      await postgresQuery(
+        `INSERT INTO connector_instances
+           (connector_instance_id, owner_subject_id, connector_id, display_name, status, source_kind, source_binding_key,
+            source_binding_json, created_at, updated_at)
+         VALUES ($1, 'owner_local', $2, $1, 'active', 'account', $1, '{}'::jsonb, $3, $3)
+         ON CONFLICT DO NOTHING`,
+        [instanceId, SOURCE, stamp(0)]
+      );
       await postgresQuery(
         `INSERT INTO controller_active_runs(connector_instance_id, connector_id, run_id, trace_id, scenario_id, started_at)
          VALUES ($1, $2, $3, $4, $5, $6)`,
@@ -108,6 +131,7 @@ const BACKENDS: readonly Backend[] = [
       await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
       await createPeopleStore().adoptInstallOwner("owner_local");
       await postgresQuery("DELETE FROM controller_active_runs WHERE connector_id = $1", [SOURCE]);
+      await postgresQuery("DELETE FROM connector_instances WHERE connector_id = $1", [SOURCE]);
       await postgresQuery("DELETE FROM spine_events WHERE source_id = $1", [SOURCE]);
       await postgresQuery("INSERT INTO connectors(connector_id, manifest) VALUES ($1, '{}') ON CONFLICT DO NOTHING", [SOURCE]);
     },
@@ -235,7 +259,7 @@ async function seedRuns(backend: Backend, shapes: readonly RunShape[]): Promise<
 function listRuns(filters: Record<string, unknown>) {
   return executeRefSpineCorrelationsList(
     { filters: { sourceId: SOURCE, sourceKind: "connector", ...filters }, kind: "run" },
-    { listSpineCorrelations: (kind, spineFilters) => listSpineCorrelations(kind, { subjectId: "owner_local", ...spineFilters }) }
+    { listSpineCorrelations: (kind, filters) => listSpineCorrelations(kind, { ...filters, subjectId: "owner_local" }) }
   );
 }
 
