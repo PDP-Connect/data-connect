@@ -269,6 +269,41 @@ test("SQLite: the declared index is built at start-up, used by the expansion, an
 		logged.length = 0;
 	});
 
+	await t.test("a running app counts rows only up to the inline line, not up to the start-up bound", () => {
+		const limits: unknown[] = [];
+		const watched = new Proxy(db, {
+			get(target, property, receiver) {
+				if (property !== "prepare") {
+					return Reflect.get(target, property, receiver);
+				}
+				return (sql: string) => {
+					const statement = target.prepare(sql);
+					if (!/FROM \(SELECT 1 FROM records LIMIT \?\)/.test(sql)) {
+						return statement;
+					}
+					return {
+						...statement,
+						get: (...args: unknown[]) => {
+							limits.push(args[0]);
+							return statement.get(...args);
+						},
+						run: statement.run.bind(statement),
+						all: statement.all.bind(statement),
+					};
+				};
+			},
+		});
+		settleSqliteRelationKeyIndexes(watched as typeof db, {
+			log,
+			maxInlineRows: 100,
+			maxStartRowIndexes: 100_000_000,
+			phase: "running",
+			scope,
+		});
+		assert.deepEqual(limits, [101], "bounded by the inline line plus one");
+		logged.length = 0;
+	});
+
 	await t.test("above the inline line, a running app leaves the build for the next start and says why; start-up builds it, with the Preparing note", () => {
 		const markerDir = mkdtempSync(join(tmpdir(), "pdpp-marker-"));
 		const markerPath = join(markerDir, "pdpp.sqlite.preparing-records");
@@ -299,7 +334,7 @@ test("SQLite: the declared index is built at start-up, used by the expansion, an
 		assert.deepEqual(deferred.deferred, ["message_id"]);
 		assert.equal(markerEvents.length, 0, "a deferral does not say Preparing");
 		assert.match(logged.join("\n"), /would block saves/);
-		assert.match(logged.join("\n"), /once at the next start/);
+		assert.match(logged.join("\n"), /reconsidered at the next start; a very large store may remain deferred/);
 		assert.equal(
 			db.prepare("SELECT 1 FROM sqlite_master WHERE name = ?").get(indexName),
 			undefined,

@@ -250,6 +250,7 @@ function fakeClockMaintainer(t: { mock: { timers: { enable(options: { apis: ["Da
 	const state = {
 		calls: 0,
 		declared: ["a"] as string[],
+		listFails: false,
 		mode: "ok" as "ok" | "throw" | "catalog" | "skip",
 	};
 	const indexes = (fields: string[]) =>
@@ -284,7 +285,12 @@ function fakeClockMaintainer(t: { mock: { timers: { enable(options: { apis: ["Da
 	const maintainer = createPostgresRelationKeyIndexMaintainer({
 		build: fakeBuild as unknown as typeof buildPostgresRelationKeyIndexes,
 		databaseUrl: "postgres://unused",
-		listDeclared: async () => indexes(state.declared),
+		listDeclared: async () => {
+			if (state.listFails) {
+				throw new Error("catalog read failed");
+			}
+			return indexes(state.declared);
+		},
 		log: () => undefined,
 		resumeAfterMs: 30 * 60_000,
 		retryDelaysMs: [],
@@ -347,6 +353,32 @@ test("a build whose catalog read fails still counts as an attempt of the declare
 		await maintainer.checkManifests();
 		assert.equal(state.calls, 3, "tried again once 30 minutes had passed");
 		assert.deepEqual(readRelationKeyIndexMaintenanceReceipt()?.built, ["a", "b"]);
+	} finally {
+		await maintainer.stop();
+		resetRelationKeyIndexMaintenanceReceipt();
+	}
+});
+
+test("both catalog reads fail at the first pass: the set is unread, so the next polls wait the interval instead of treating the recovered set as new", async (t) => {
+	const { maintainer, state } = fakeClockMaintainer(t);
+	const MINUTE = 60_000;
+	try {
+		state.listFails = true;
+		state.mode = "catalog";
+		await maintainer.runAfterStart();
+		assert.equal(state.calls, 1);
+		// The catalog recovers and shows the real set.
+		state.listFails = false;
+		for (let minutes = 5; minutes < 30; minutes += 5) {
+			t.mock.timers.tick(5 * MINUTE);
+			await maintainer.checkManifests();
+			assert.equal(state.calls, 1, `no retry at minute ${minutes}`);
+		}
+		state.mode = "ok";
+		t.mock.timers.tick(5 * MINUTE);
+		await maintainer.checkManifests();
+		assert.equal(state.calls, 2, "tried again once 30 minutes had passed");
+		assert.deepEqual(readRelationKeyIndexMaintenanceReceipt()?.built, ["a"]);
 	} finally {
 		await maintainer.stop();
 		resetRelationKeyIndexMaintenanceReceipt();
@@ -1304,10 +1336,16 @@ if (POSTGRES_URL) {
 			const unmeasurable = { passes: 0 };
 			const blind = retryingMaintainer(async () => null, [20, 20], unmeasurable);
 			try {
-				await stillLow.runAfterStart();
+				// The receipt is shared, so the maintainer with nothing to retry runs to its end first and cannot overwrite it.
 				await blind.runAfterStart();
-				await untilTrue("the bounded maintainer used its retries", async () => bounded.passes >= 3);
-				await new Promise((resolve) => setTimeout(resolve, 40));
+				await stillLow.runAfterStart();
+				// The receipt reads exhausted only once the last retry has ended, so it is polled, not the pass count.
+				await untilTrue("the bounded maintainer used its retries", async () => {
+					const seen = await withPoolSession((session) =>
+						readRelationKeyIndexReport(session),
+					);
+					return seen.maintenance?.retry?.state === "exhausted";
+				});
 				assert.equal(bounded.passes, 3, "the first pass and two retries, then it stops");
 				assert.equal(unmeasurable.passes, 1, "free space that cannot be measured is not retried");
 				const report = await withPoolSession((session) =>
@@ -1410,7 +1448,8 @@ if (POSTGRES_URL) {
 			assert.equal(await stateOf(), "invalid", "set invalid by the test");
 			const writer = await holdWriter();
 			const counter = { passes: 0 };
-			const maintainer = retryingMaintainer(BIG_DISK, [100, 100, 100, 100], counter);
+			// The first retry is far enough away that the receipt is read while it is still scheduled.
+			const maintainer = retryingMaintainer(BIG_DISK, [1500, 1500, 1500, 1500], counter);
 			try {
 				output.length = 0;
 				const blocked = await build({ lockTimeoutMs: 300 });

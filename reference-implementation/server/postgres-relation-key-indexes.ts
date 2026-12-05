@@ -848,11 +848,11 @@ export function createPostgresRelationKeyIndexMaintainer({
 						result.declared.length === 0 &&
 						result.skipped.length === 0 &&
 						result.failed.length === 0);
+				// A pass that failed without declaring anything never read its set: the set read before it ran, or the
+				// unread sentinel when that read failed too, never the signature of an empty declaration.
 				const signature =
-					passFailed &&
-					result.declared.length === 0 &&
-					attemptedSignature !== null
-						? attemptedSignature
+					passFailed && result.declared.length === 0
+						? (attemptedSignature ?? UNREAD_SIGNATURE)
 						: declaredRelationKeyIndexesSignature(result.declared);
 				const clean =
 					result.exitCode === 0 &&

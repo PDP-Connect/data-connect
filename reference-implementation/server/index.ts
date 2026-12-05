@@ -8643,8 +8643,9 @@ export async function startServer(
   const relationKeyIndexScope = systemScope("build the declared relationship-key indexes over every person's records");
   if (storageBackend.backend !== "postgres" && opts.relationKeyIndexMaintenance !== false) {
     // SQLite cannot build an index without holding its one write lock, so the indexes the installed connectors declare
-    // are built here, before anything listens or writes, at any size: this is the only moment a long build cannot block
-    // a write (sqlite-relation-key-indexes.ts). While the app runs, only a small store builds them.
+    // are built here, before anything listens or writes: this is the only moment a long build cannot block a write
+    // (sqlite-relation-key-indexes.ts). A store whose rows times indexes passes the start-up bound stays deferred.
+    // While the app runs, only a small store builds them.
     const preparingMarker = createPreparingRecordsMarker(
       preparingRecordsMarkerPath(process.env, sqliteInitPath)
     );

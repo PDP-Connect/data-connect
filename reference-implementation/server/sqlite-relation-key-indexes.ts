@@ -219,9 +219,12 @@ export function settleSqliteRelationKeyIndexes(
 	if (todo.length === 0) {
 		return outcome;
 	}
-	// Counted far enough to tell whether rows times indexes is inside the start-up bound, and no further.
+	// Counted no further than the decision needs. A running app only asks whether the store is small enough to build
+	// now, so it counts to the inline line; only start-up asks whether rows times indexes is inside its bound.
 	const countLimit =
-		Math.max(maxInlineRows, Math.floor(maxStartRowIndexes / todo.length)) + 1;
+		phase === "start"
+			? Math.max(maxInlineRows, Math.floor(maxStartRowIndexes / todo.length)) + 1
+			: maxInlineRows + 1;
 	const rows = recordsCountUpTo(db, countLimit, scope);
 	if (rows <= maxInlineRows) {
 		outcome.built = buildInline(db, todo, log, { largeTable: false });
@@ -251,7 +254,7 @@ export function settleSqliteRelationKeyIndexes(
 	}
 	outcome.deferred = todo.map(({ index }) => index.field);
 	log(
-		`[PDPP] relationship-key indexes: ${todo.length} missing; records has more than ${maxInlineRows} rows, and building them while DataConnect runs would block saves for seconds or more and could fail them. They are built once at the next start.`,
+		`[PDPP] relationship-key indexes: ${todo.length} missing; records has more than ${maxInlineRows} rows, and building them while DataConnect runs would block saves for seconds or more and could fail them. They are reconsidered at the next start; a very large store may remain deferred.`,
 	);
 	return outcome;
 }
