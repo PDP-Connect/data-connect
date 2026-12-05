@@ -322,7 +322,7 @@ async function waitForHeldHomeRows(page: Page, stage: string, summaryAnswered: b
 async function waitForHeldHomeSummary(page: Page, summaryStatus: number | null) {
   const visible = { state: "visible", timeout: 15_000 } as const
   try {
-    await page.getByText(/^Nothing needs you · \d+ data sources?$/).first().waitFor(visible)
+    await page.getByText(/^\d+ data sources?\b/).first().waitFor(visible)
   } catch (error) {
     const status = await heldHomeRowsStatus(page)
     const firstLine = String(error).split("\n", 1)[0].slice(0, 180)
