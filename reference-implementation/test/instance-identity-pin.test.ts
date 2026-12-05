@@ -1,0 +1,174 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The identity file and the database must agree. Risk: a redeploy that loses the data folder, or a second
+ * server process with a folder of its own, quietly gets a new identity, and every invitation link made
+ * under the old one stops working with no sign why. Oracle: the database remembers the public fingerprint
+ * of the identity it was first started with; a start with no file, or another file, is refused with a
+ * message that names PDPP_DATA_DIR; naming the old fingerprint deliberately accepts the new identity.
+ * Runs on SQLite, and on PostgreSQL when the runner names one.
+ */
+
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test, { mock } from "node:test";
+import { closeDb } from "../server/db.ts";
+import { startServer } from "../server/index.ts";
+import {
+	INSTANCE_IDENTITY_FILE,
+	loadOrCreateInstanceIdentity,
+} from "../server/instance-identity.ts";
+import { ACCEPT_NEW_IDENTITY_ENV } from "../server/instance-identity-pin.ts";
+import { closePostgresStorage, initPostgresStorage } from "../server/postgres-storage.ts";
+import { readInstanceIdentityPin, sqlAll } from "../server/stores/people-store.ts";
+import { closeTestServer, type TestServer } from "./helpers/close-test-server.ts";
+import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+
+const postgresUrl = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
+const backend = postgresUrl ? "PostgreSQL" : "SQLite";
+
+async function withScratch(fn: (scratch: string) => Promise<void>): Promise<void> {
+	const scratch = await mkdtemp(join(tmpdir(), "pdpp-identity-pin-"));
+	const before = { dir: process.env.PDPP_DATA_DIR, accept: process.env[ACCEPT_NEW_IDENTITY_ENV] };
+	delete process.env[ACCEPT_NEW_IDENTITY_ENV];
+	try {
+		// A new database for each scenario: a file for SQLite, the runner's database with its pin cleared for PostgreSQL.
+		if (postgresUrl) {
+			await initPostgresStorage({ backend: "postgres", databaseUrl: postgresUrl });
+			await sqlAll("INSERT INTO people_install_state(singleton) VALUES(1) ON CONFLICT(singleton) DO NOTHING RETURNING singleton");
+			await sqlAll("UPDATE people_install_state SET instance_identity_fingerprint = NULL WHERE singleton = 1 RETURNING singleton");
+			await closePostgresStorage();
+		}
+		await fn(scratch);
+	} finally {
+		for (const [name, value] of [["PDPP_DATA_DIR", before.dir], [ACCEPT_NEW_IDENTITY_ENV, before.accept]] as const) {
+			if (value === undefined) delete process.env[name];
+			else process.env[name] = value;
+		}
+		await rm(scratch, { force: true, recursive: true });
+	}
+}
+
+async function boot(scratch: string, dataDir: string): Promise<{ server: TestServer; close: () => Promise<void> }> {
+	process.env.PDPP_DATA_DIR = dataDir;
+	const server = await startServer({
+		asPort: 0,
+		autoEnrollEligibleSchedules: false,
+		...(postgresUrl ? { databaseUrl: postgresUrl } : {}),
+		dbPath: postgresUrl ? ":memory:" : join(scratch, "pin.sqlite"),
+		ownerAuthPassword: "owner password for the identity pin test",
+		quiet: true,
+		rsPort: 0,
+		startClientEventDeliveryWorker: false,
+		storageBackend: postgresUrl ? "postgres" : "sqlite",
+	});
+	return {
+		server,
+		close: async () => {
+			await closeTestServer(server);
+			if (postgresUrl) await closePostgresStorage();
+			else closeDb();
+		},
+	};
+}
+
+/** Boot expecting the start to be refused; leave nothing running either way. */
+async function bootRefused(scratch: string, dataDir: string): Promise<string> {
+	let started: Awaited<ReturnType<typeof boot>> | undefined;
+	try {
+		started = await boot(scratch, dataDir);
+	} catch (error) {
+		if (postgresUrl) await closePostgresStorage();
+		else closeDb();
+		return String((error as Error).message);
+	}
+	await started.close();
+	return "";
+}
+
+const fingerprintOf = (dataDir: string) => loadOrCreateInstanceIdentity(dataDir).fingerprint;
+
+test(`${backend}: the first start records the identity's fingerprint, and a restart under the same file starts`, async () => {
+	await withScratch(async (scratch) => {
+		const dataDir = join(scratch, "data");
+		const first = await boot(scratch, dataDir);
+		const fingerprint = fingerprintOf(dataDir);
+		assert.equal(await readInstanceIdentityPin(), fingerprint, "the database now names the identity");
+		const stored = JSON.stringify(await sqlAll("SELECT * FROM people_install_state"));
+		assert.ok(!stored.includes(JSON.parse(await readFile(join(dataDir, INSTANCE_IDENTITY_FILE), "utf8")).private_key), "never the key");
+		await first.close();
+		const again = await boot(scratch, dataDir);
+		assert.equal(await readInstanceIdentityPin(), fingerprint);
+		await again.close();
+	});
+});
+
+test(`${backend}: a start with the identity file gone is refused, names PDPP_DATA_DIR, and makes no new identity`, async () => {
+	await withScratch(async (scratch) => {
+		const dataDir = join(scratch, "data");
+		await (await boot(scratch, dataDir)).close();
+		const fingerprint = fingerprintOf(dataDir);
+		fs.rmSync(join(dataDir, INSTANCE_IDENTITY_FILE));
+		const message = await bootRefused(scratch, dataDir);
+		assert.match(message, /PDPP_DATA_DIR/u);
+		assert.match(message, /is missing/u);
+		assert.ok(message.includes(fingerprint), "it names the identity the database expects");
+		assert.equal(fs.existsSync(join(dataDir, INSTANCE_IDENTITY_FILE)), false, "a refused start leaves no new identity behind");
+	});
+});
+
+test(`${backend}: a second server with a different identity file is refused`, async () => {
+	await withScratch(async (scratch) => {
+		await (await boot(scratch, join(scratch, "first"))).close();
+		const second = join(scratch, "second");
+		loadOrCreateInstanceIdentity(second);
+		const message = await bootRefused(scratch, second);
+		assert.match(message, /PDPP_DATA_DIR/u);
+		assert.match(message, /holds/u);
+	});
+});
+
+test(`${backend}: naming the old fingerprint accepts the new identity; naming any other does not`, async () => {
+	await withScratch(async (scratch) => {
+		const first = join(scratch, "first");
+		const second = join(scratch, "second");
+		await (await boot(scratch, first)).close();
+		const old = fingerprintOf(first);
+
+		process.env[ACCEPT_NEW_IDENTITY_ENV] = "AAAA-AAAA-AAAA-AAAA";
+		assert.match(await bootRefused(scratch, second), /PDPP_DATA_DIR/u);
+
+		process.env[ACCEPT_NEW_IDENTITY_ENV] = old;
+		const accepted = await boot(scratch, second);
+		assert.equal(await readInstanceIdentityPin(), fingerprintOf(second), "the database now names the new identity");
+		await accepted.close();
+
+		// Left set, it changes nothing: the database no longer names the old identity.
+		assert.match(await bootRefused(scratch, first), /PDPP_DATA_DIR/u);
+	});
+});
+
+test("a new identity file is flushed to disk, then given its name, then its directory is flushed", () => {
+	const dir = fs.mkdtempSync(join(tmpdir(), "pdpp-identity-durable-"));
+	const events: string[] = [];
+	const fsync = mock.method(fs, "fsyncSync", (fd: number) => {
+		events.push(fs.fstatSync(fd).isDirectory() ? "fsync directory" : "fsync file");
+	});
+	const link = mock.method(fs, "linkSync", (existing: fs.PathLike, target: fs.PathLike) => {
+		events.push("name");
+		link.mock.restore();
+		fs.linkSync(existing, target);
+	});
+	try {
+		loadOrCreateInstanceIdentity(dir);
+		assert.deepEqual(events, ["fsync file", "name", "fsync directory"]);
+	} finally {
+		fsync.mock.restore();
+		fs.rmSync(dir, { force: true, recursive: true });
+	}
+});

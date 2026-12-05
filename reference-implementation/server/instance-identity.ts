@@ -122,6 +122,16 @@ function readExisting(file: string): crypto.KeyObject | null {
   return key;
 }
 
+/** Flush a directory's entries, so a name given to a file survives a power loss. */
+function syncDirectory(dir: string): void {
+  const handle = fs.openSync(dir, "r");
+  try {
+    fs.fsyncSync(handle);
+  } finally {
+    fs.closeSync(handle);
+  }
+}
+
 /**
  * Loads the identity from `<dataDir>/instance-identity.json`, creating it on
  * first use. A file that exists but does not parse is an error: replacing it
@@ -140,7 +150,16 @@ export function loadOrCreateInstanceIdentity(dataDir: string): InstanceIdentity 
     private_key: privateKey.export({ format: "der", type: "pkcs8" }).toString("base64url"),
   });
   const temp = `${file}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`;
-  fs.writeFileSync(temp, `${body}\n`, { mode: 0o600, flag: "wx" });
+  // The database records this identity's fingerprint right after, so the file must be on disk first:
+  // flush the staged file before it gets its name, and the directory after, or a power loss could leave
+  // an empty identity file next to a database that already names its fingerprint.
+  const staged = fs.openSync(temp, "wx", 0o600);
+  try {
+    fs.writeSync(staged, `${body}\n`);
+    fs.fsyncSync(staged);
+  } finally {
+    fs.closeSync(staged);
+  }
   try {
     // link() fails with EEXIST instead of replacing, so a concurrent first start cannot overwrite.
     fs.linkSync(temp, file);
@@ -152,6 +171,7 @@ export function loadOrCreateInstanceIdentity(dataDir: string): InstanceIdentity 
   } finally {
     fs.rmSync(temp, { force: true });
   }
+  syncDirectory(dataDir);
   return fromPrivateKey(privateKey);
 }
 

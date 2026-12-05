@@ -1207,7 +1207,9 @@ CREATE TABLE IF NOT EXISTS people (
 CREATE TABLE IF NOT EXISTS people_install_state (
   singleton           INTEGER PRIMARY KEY CHECK (singleton = 1),
   adopted_subject_id  TEXT,
-  inviting_allowed_at INTEGER
+  inviting_allowed_at INTEGER,
+  -- Public fingerprint of the server's identity file (instance-identity-pin.ts), written once.
+  instance_identity_fingerprint TEXT
 );
 
 CREATE TABLE IF NOT EXISTS people_oidc_config (
@@ -6983,6 +6985,7 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
   ensureRetainedSizeRejectionColumns(raw);
   addColumnIfMissing(raw, "people", "paused_at", "INTEGER");
   addColumnIfMissing(raw, "people", "purged_at", "INTEGER");
+  addColumnIfMissing(raw, "people_install_state", "instance_identity_fingerprint", "TEXT");
   addColumnIfMissing(raw, "people_invites", "idempotency_key_hash", "TEXT");
   raw.exec(
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_people_invites_idempotency_hash ON people_invites(inviter_id, idempotency_key_hash) WHERE idempotency_key_hash IS NOT NULL"

@@ -97,6 +97,32 @@ export async function sqlAll<T extends QueryResultRow>(
 		.all<T>(...params);
 }
 
+/** The fingerprint of the identity file this database was first started with, or null before the first start. */
+export async function readInstanceIdentityPin(): Promise<string | null> {
+	const row = (await sqlAll<{ fingerprint: string | null }>(
+		"SELECT instance_identity_fingerprint AS fingerprint FROM people_install_state WHERE singleton = 1",
+	))[0];
+	return row?.fingerprint ?? null;
+}
+
+/**
+ * Record `fingerprint`: where none is recorded yet, or where `replacing` is the one recorded. Returns
+ * whether this call wrote it, so two processes starting together on one database cannot both win.
+ */
+export async function writeInstanceIdentityPin(fingerprint: string, replacing: string | null): Promise<boolean> {
+	await sqlAll("INSERT INTO people_install_state(singleton) VALUES(1) ON CONFLICT(singleton) DO NOTHING RETURNING singleton");
+	const rows = replacing === null
+		? await sqlAll(
+			"UPDATE people_install_state SET instance_identity_fingerprint = ? WHERE singleton = 1 AND instance_identity_fingerprint IS NULL RETURNING singleton",
+			[fingerprint],
+		)
+		: await sqlAll(
+			"UPDATE people_install_state SET instance_identity_fingerprint = ? WHERE singleton = 1 AND instance_identity_fingerprint = ? RETURNING singleton",
+			[fingerprint, replacing],
+		);
+	return rows.length === 1;
+}
+
 /** Disabled subjects keep their data and identity, but cannot act on it. */
 export async function isPersonDisabled(subjectId: string): Promise<boolean> {
 	return Boolean(await first(

@@ -2970,8 +2970,10 @@ async function bootstrapPostgresSchemaOnce({
       CREATE TABLE IF NOT EXISTS people_install_state (
         singleton SMALLINT PRIMARY KEY CHECK (singleton = 1),
         adopted_subject_id TEXT,
-        inviting_allowed_at BIGINT
+        inviting_allowed_at BIGINT,
+        instance_identity_fingerprint TEXT
       );
+      ALTER TABLE people_install_state ADD COLUMN IF NOT EXISTS instance_identity_fingerprint TEXT;
 
       CREATE TABLE IF NOT EXISTS people_invites (
         invite_id  TEXT PRIMARY KEY,
