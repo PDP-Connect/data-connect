@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -194,11 +195,27 @@ test("case output rejects secret-bearing response envelopes", () => {
   }
 });
 
+const FILE_DEPENDENCY_PREFIX = /^file:\.\//u;
+
 test("the receipt names the reference contract archive that the package installs", async () => {
   const { default: referencePackage } = await import("../package.json", { with: { type: "json" } });
   assert.equal(
-    `reference-implementation/${referencePackage.dependencies["@pdpp/reference-contract"].replace(/^file:\.\//, "")}`,
+    `reference-implementation/${referencePackage.dependencies["@pdpp/reference-contract"].replace(FILE_DEPENDENCY_PREFIX, "")}`,
     REFERENCE_CONTRACT_ARCHIVE
   );
   assert.equal(receiptSchema.properties.command.const, RECEIPT_COMMAND);
+});
+
+test("a pull request that changes any receipt input runs the PostgreSQL lane", () => {
+  const paths = receiptInputPaths();
+  assert.ok(paths.length > 0);
+  const unselected = paths.filter(
+    (path) =>
+      execFileSync("bash", [join(REPOSITORY_ROOT, "scripts/ci/postgres-lane-gate.sh"), "pull_request", "main"], {
+        encoding: "utf8",
+        env: { ...process.env, POSTGRES_LANE_GATE_PATHS: "stdin" },
+        input: `${path}\n`,
+      }).trim() !== "run=true"
+  );
+  assert.deepEqual(unselected, []);
 });

@@ -41,16 +41,38 @@ done
 expect true pull_request main scripts/ci/postgres-skip-gate-test.sh
 expect false pull_request main packages/polyfill-connectors/package.json
 
-# Every checked-in input of the PR89 receipt selects the lane.
-contract="$root/reference-implementation/scripts/pr89-seam-evidence-contract.ts"
-mapfile -t receipt < <(grep -oE '"reference-implementation/[^"]+"' "$contract" | tr -d '"' | grep -v '/$' | sort -u)
-(( ${#receipt[@]} > 50 )) || fail "read only ${#receipt[@]} receipt inputs from $contract"
-tgz="$(grep -oE 'file:\./vendor/pdpp-reference-contract-[^"]+\.tgz' "$root/reference-implementation/package.json")"
-receipt+=("reference-implementation/${tgz#file:./}" package.json package-lock.json reference-implementation/package.json)
-for path in "${receipt[@]}"; do
-  [[ -e "$root/$path" ]] || fail "receipt input $path is not in the tree"
+# check-pr89-seam-receipt.test.ts checks every PR89 receipt input against this
+# gate, using the receipt's own input list.
+
+# Every file the PostgreSQL runner and database provisioner load, followed through
+# relative imports, selects the lane.
+closure() {
+  local -a todo=("$@")
+  local -A seen=()
+  local rel dir ref target
+  while ((${#todo[@]})); do
+    rel="${todo[-1]}"
+    unset 'todo[-1]'
+    [[ -z "${seen[$rel]:-}" && -f "$root/$rel" ]] || continue
+    seen[$rel]=1
+    printf '%s\n' "$rel"
+    dir="$(dirname "$rel")"
+    while read -r ref; do
+      target="$(realpath -m --relative-to="$root" "$root/$dir/$ref")"
+      case "$target" in ../* | *node_modules*) continue ;; esac
+      case "$target" in *.ts | *.mjs | *.js | *.cjs | *.sh | *.json) todo+=("$target") ;; esac
+    done < <(grep -oE "(from[[:space:]]+|import\\([[:space:]]*|new URL\\([[:space:]]*)[\"'][.]{1,2}/[^\"']+[\"']" "$root/$rel" |
+      grep -oE "[\"'][.]{1,2}/[^\"']+[\"']" | tr -d "\"'")
+  done
+}
+mapfile -t runner < <(closure reference-implementation/scripts/run-tests.ts \
+  reference-implementation/scripts/provision-test-database.ts)
+(( ${#runner[@]} > 30 )) || fail "followed only ${#runner[@]} runner files"
+for path in "${runner[@]}"; do
   expect true pull_request main "$path"
 done
+expect false pull_request main reference-implementation/scripts/shard-timings/memory-default.json
+expect false pull_request main reference-implementation/test/helpers/console-build.ts
 
 # The gate reads a pull request's real merge-commit diff: a rename lists the old
 # path too, so moving a lane input away still selects the lane.
