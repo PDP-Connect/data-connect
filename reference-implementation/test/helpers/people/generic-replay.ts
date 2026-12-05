@@ -580,6 +580,10 @@ function build(
 	let query = "";
 	if (/^\/v1\/(streams|blobs|ingest)/.test(template)) {
 		query = connection;
+		// Pairwise record detail (GET) names its source with `connection_id`;
+		// the list and delete routes keep `connector_instance_id`.
+		if (method === "GET" && /records\/:id/.test(template))
+			query = `connector_id=gmail&connection_id=${A.connectionId}`;
 		if (/records\/:id\/field-window/.test(template)) query += "&field=subject";
 		if (/\/aggregate$/.test(template)) query += "&metric=count";
 	}
