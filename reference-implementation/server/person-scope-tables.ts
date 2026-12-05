@@ -45,6 +45,7 @@ export const BY_OWNER_COLUMN: Readonly<Record<string, string>> = {
   manual_upload_artifacts: "owner_subject_id",
   oauth_refresh_tokens: "subject_id",
   owner_device_auth: "subject_id",
+  owner_device_code_guesses: "owner_subject_id",
   owner_sessions: "subject_id",
   owner_show_on_today_preferences: "owner_subject_id",
   pairwise_as_instance_authority: "subject_id",

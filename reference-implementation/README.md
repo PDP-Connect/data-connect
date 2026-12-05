@@ -348,7 +348,7 @@ Environment variables:
 Routes gated by the placeholder (when enabled):
 
 - `GET /consent`, `POST /consent/review`, `POST /consent/approve`, `POST /consent/deny`
-- `GET /device`, `POST /device/approve`, `POST /device/deny`
+- `GET /device` (shows the code-entry form; checks nothing), `POST /device/lookup` (checks a typed code against the per-owner budget), `POST /device/approve`, `POST /device/deny`
 - clean owner-console routes (via the composed console origin)
 - every reference-only `_ref` read (`GET /_ref/*`) and mutation (`POST/PUT /_ref/*`). When `PDPP_OWNER_PASSWORD` is unset, `_ref` routes preserve the open local-dev behavior. When set, callers must present an owner session - the dashboard already forwards the `pdpp_owner_session` cookie, and CLI callers can pass the same value via `PDPP_OWNER_SESSION_COOKIE`.
 

@@ -73,9 +73,11 @@ test("runtime checkpoint fixtures are template-eligible, not cold-required", () 
   }
 });
 
-test("all 54 cold-required entries remain cold, including desktop startup and durable startup retry", () => {
-  assert.equal(POSTGRES_TEMPLATE_COLD_REQUIRED_FILES.length, 54);
+test("all 55 cold-required entries remain cold, including desktop startup, durable startup retry and the wrong-code column upgrade", () => {
+  assert.equal(POSTGRES_TEMPLATE_COLD_REQUIRED_FILES.length, 55);
   assert.ok(POSTGRES_TEMPLATE_COLD_REQUIRED_FILES.includes("test/desktop-startup-identity.test.ts"));
+  // It drops the wrong_attempts column and re-bootstraps, which a template database cannot show.
+  assert.ok(POSTGRES_TEMPLATE_COLD_REQUIRED_FILES.includes("test/owner-device-wrong-code-budget.test.ts"));
   assert.ok(POSTGRES_TEMPLATE_COLD_REQUIRED_FILES.includes("test/startup-backfill-durable-retry.test.ts"));
   assert.ok(POSTGRES_TEMPLATE_COLD_REQUIRED_FILES.includes("test/manual-import-set-lifecycle.test.ts"));
   for (const file of POSTGRES_TEMPLATE_COLD_REQUIRED_FILES) {

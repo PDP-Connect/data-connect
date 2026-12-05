@@ -341,9 +341,8 @@ test("person session cannot reach protected resource server routes without their
         const [, method, template] = key.split(" ") as [string, string, string];
         // Authentication precedes input validation; placeholders select the route when no fixture exists.
         const path = template.replace(/:([A-Za-z_]+)/g, (_, name: string) => encodeURIComponent(ids[name] ?? "people-tripwire"));
-        // Record detail routes read the connection from its public selector, `connection_id`, and refuse
-        // any other spelling with a 400 before the credential check; the probe must reach that check.
-        const selector = template.includes("/records/:id") ? "connection_id" : "connector_instance_id";
+        // Single-record routes name the source with `instance_id`; they refuse `connector_instance_id` with a 400 before auth.
+        const selector = /\/records\/:id(\/field-window)?$/.test(template) ? "instance_id" : "connector_instance_id";
         const reply = await person.rs(`${path}?${selector}=${b.connectionId}`, { method });
         if (key === "RS POST /v1/owner/recovery-kit/export" || key === "RS POST /v1/owner/recovery-key/export") {
           assert.equal(reply.status, 403, "recovery export requires CSRF proof for a session");
@@ -362,7 +361,7 @@ test("every server manifest entry has a person-isolation outcome and red can onl
   assert.ok(Object.values(allowedUnproven).every((reason) => reason.trim()), "every unproven control needs a reason");
   const findings = [...expectedRows, ...expectedGreenRows];
   assert.ok(findings.every(({ evidence, kind }) => evidence.trim() && (kind === "content" || kind === "existence")));
-  assert.equal(findings.length, 80, "keep every reviewed finding for this backend");
+  assert.equal(findings.length, 81, "keep every reviewed finding for this backend");
   assert.equal(new Set(findings.map(({ key }) => key)).size, findings.length, "no duplicate findings");
   const rows: IsolationRow[] = [];
   for (const key of serverKeys) {

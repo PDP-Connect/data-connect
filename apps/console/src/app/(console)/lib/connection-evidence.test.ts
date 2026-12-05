@@ -1197,7 +1197,23 @@ test("formatCollectionRateReadout surfaces current rate, ceiling, and last back-
   assert.match(readout.currentLabel, /120\/min/);
   assert.match(readout.currentLabel, /500ms/);
   assert.match(readout.ceilingLabel, /240\/min/);
-  assert.equal(readout.backoffLabel, "DataConnect slowed down its requests to this source after it pushed back. Code: throttle. Interval at slowdown: 1,000ms.");
+  assert.equal(readout.backoffLabel, "DataConnect slowed down its requests to this source after it pushed back. Interval at slowdown: 1,000ms.");
+  assert.equal(readout.backoffCode, "throttle", "the source's reason is kept beside the sentence, never inside it");
+});
+
+test("formatCollectionRateReadout treats an empty or blank back-off reason as no code", () => {
+  for (const reason of ["", "   "]) {
+    const readout = formatCollectionRateReadout({
+      ceiling_interval_ms: 250,
+      ceiling_rate_per_min: 240,
+      current_interval_ms: 500,
+      effective_rate_per_min: 120,
+      last_backoff: { at: null, at_interval_ms: 1000, reason },
+    });
+    assert.ok(readout);
+    assert.ok(readout.backoffLabel, "the slowdown itself is still reported");
+    assert.equal(readout.backoffCode, null, `reason ${JSON.stringify(reason)} is absent, not a code`);
+  }
 });
 
 test("formatCollectionRateReadout omits the back-off line when none has fired", () => {
@@ -1334,16 +1350,24 @@ test("formatSourceHeartbeat passes a within-lease status through", () => {
   assert.equal(chip.label, "Check-in · Starting");
 });
 
-test("formatSourceHeartbeat labels a health value it cannot name as unknown and keeps the code", () => {
-  const chip = formatSourceHeartbeat({
-    heartbeat_health: "wedged" as never,
+test("formatSourceHeartbeat keeps a value it has no name for out of its sentences", () => {
+  const stale = formatSourceHeartbeat({
+    heartbeat_health: "stale",
     heartbeat_lease_ms: 30 * 60 * 1000,
-    last_heartbeat_status: "starting",
+    last_heartbeat_status: "warming_up_v9",
   });
-
-  assert.equal(chip.label, "Check-in · unknown");
-  assert.equal(chip.value, "wedged", "the raw code is kept for the technical details");
-  assert.doesNotMatch(chip.label, /wedged/);
+  assert.doesNotMatch(`${stale.label} ${stale.title}`, /warming_up_v9/);
+  assert.match(stale.title, /last said something, but that was more than 30 minutes ago/);
+  const fresh = formatSourceHeartbeat({
+    // A value a newer server sends that this console has no name for.
+    heartbeat_health: "novel_state" as never,
+    heartbeat_lease_ms: 30 * 60 * 1000,
+    last_heartbeat_status: "novel_state",
+  });
+  assert.doesNotMatch(`${fresh.label} ${fresh.title}`, /novel_state/);
+  assert.equal(fresh.label, "Check-in · Reported");
+  assert.equal(fresh.tone, "warning", "a health with no name could be a bad one: it must not read as calm");
+  assert.equal(fresh.value, "novel_state", "the code stays on the chip's value, where the page shows it as a labelled code");
 });
 
 test("formatSourceHeartbeat reports unknown when the server derived no health", () => {

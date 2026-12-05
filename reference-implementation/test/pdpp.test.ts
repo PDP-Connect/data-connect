@@ -3363,8 +3363,12 @@ test("PDPP reference implementation integration", async (t) => {
 
         await deleteRegisteredClient("cli_longview");
 
-        const devicePageResp = await fetch(`${asUrl}/device?user_code=${encodeURIComponent(device.user_code)}`);
-        assert.equal(devicePageResp.status, 200);
+        const devicePageResp = await fetch(`${asUrl}/device/lookup`, {
+          body: new URLSearchParams({ user_code: device.user_code }).toString(),
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          method: "POST",
+        });
+        assert.equal(devicePageResp.status, 404, "a request with no usable client is not found");
         const devicePageHtml = await devicePageResp.text();
         assert.doesNotMatch(devicePageHtml, REGEXP_49);
 
@@ -3408,8 +3412,12 @@ test("PDPP reference implementation integration", async (t) => {
           metadata_json: "{",
         });
 
-        const devicePageResp = await fetch(`${asUrl}/device?user_code=${encodeURIComponent(device.user_code)}`);
-        assert.equal(devicePageResp.status, 200);
+        const devicePageResp = await fetch(`${asUrl}/device/lookup`, {
+          body: new URLSearchParams({ user_code: device.user_code }).toString(),
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          method: "POST",
+        });
+        assert.equal(devicePageResp.status, 404, "a request with no usable client is not found");
         const devicePageHtml = await devicePageResp.text();
         assert.doesNotMatch(devicePageHtml, REGEXP_52);
 

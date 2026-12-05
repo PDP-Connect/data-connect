@@ -64,11 +64,11 @@ const SETTLED_BUDGET = {
 	cannot_drive: 146,
 	green_guard: 175,
 	not_applicable: 89,
-	refused: 180,
+	refused: 181,
 };
 
 /** How many entries each class holds. A route cannot change class without a reviewer changing this. */
-const CLASS_BUDGET = { admin: 83, person: 447, public: 69 };
+const CLASS_BUDGET = { admin: 83, person: 448, public: 69 };
 
 /**
  * Entries the generic replay could not send a request to, by reason code. The
@@ -99,7 +99,7 @@ const CANNOT_DRIVE_BUDGET: Record<string, number> = {
  * this number; a new route cannot start as pending without a reviewer raising it.
  */
 
-const READ_AUTHORITY_BUDGET = { function: 158, "pending:S2": 161, "pending:S3": 4 };
+const READ_AUTHORITY_BUDGET = { function: 159, "pending:S2": 161, "pending:S3": 4 };
 
 
 let world: PeopleWorld;
@@ -473,6 +473,7 @@ test("a server route that reads a person's data goes through the read authority 
 		"AS POST /consent/review",
 		"AS POST /device/approve",
 		"AS POST /device/deny",
+		"AS POST /device/lookup",
 		"AS POST /oauth/owner_bearer",
 		"AS POST /owner/people/:personId/access",
 		"AS POST /owner/people/:personId/role",

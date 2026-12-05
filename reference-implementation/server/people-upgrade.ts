@@ -116,6 +116,7 @@ export const IGNORED_SUBJECT_TABLES: Readonly<Record<string, string>> = {
 	connector_instance_tombstones: "history of deleted sources, grants nothing",
 	connector_lifecycle_locks: "owner_token is a lock holder, not a person",
 	manual_upload_artifacts: "scoped by connector_instance_id, which is a source (checked)",
+	owner_device_code_guesses: "a wrong-code counter for one person's device approvals; it holds no data the upgrade moves",
 	pairwise_as_instance_authority: "derived from grants (checked)",
 	pairwise_as_instance_authority_versions: "derived from grants (checked)",
 	pairwise_identity_deployment: "issuer is the server",

@@ -224,7 +224,6 @@ export async function driveConsoleSeam(
 	world: PeopleWorld,
 ): Promise<SeamObservation> {
 	const harness = await startConsoleHarness(world);
-	harness.ownerToken.clearOwnerToken();
 	const bearerA = await harness.asRequest("A", () =>
 		harness.ownerToken.getOwnerToken(),
 	);

@@ -168,6 +168,24 @@ test("approvePendingApproval posts only the reviewed revision and request URI", 
   });
 });
 
+test("an owner-device approval posts the code the owner typed, and sends nothing without one", async (t) => {
+  const approvals = await loadOperatorApprovals();
+  const fetchMock = t.mock.method(globalThis, "fetch", async () => Response.json({ ok: true }));
+
+  for (const userCode of [undefined, null, "", "   "]) {
+    await assert.rejects(approvals.approvePendingApproval({ approvalId: "approval-dev", kind: "owner_device", userCode }), /code/i);
+  }
+  assert.equal(fetchMock.mock.callCount(), 0, "no request is made without a code");
+
+  await approvals.approvePendingApproval({ approvalId: "approval-dev", kind: "owner_device", userCode: " WDJB-MJHT " });
+  assert.equal(fetchMock.mock.callCount(), 1);
+  const [input, init] = fetchMock.mock.calls[0]?.arguments ?? [];
+  assert.equal(new URL(input instanceof Request ? input.url : String(input)).pathname, "/device/approve");
+  const sent = new URLSearchParams(String(init?.body));
+  assert.equal(sent.get("approval_id"), "approval-dev");
+  assert.equal(sent.get("user_code"), "WDJB-MJHT");
+});
+
 test("approveConsentRequest uses the signed-in owner for staged consent review", async (t) => {
   const approvals = await loadOperatorApprovals();
   const review = {

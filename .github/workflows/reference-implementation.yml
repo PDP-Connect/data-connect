@@ -300,6 +300,29 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+      # These fixtures require Node flags that the ordinary shard runs omit.
+      # Run once beside the shards. The 1.9 GiB upload exceeds their idle limit.
+      - name: Test staged uploads and run recovery
+        if: matrix.shard == 0
+        working-directory: reference-implementation
+        timeout-minutes: 10
+        env:
+          PDPP_TEST_PROFILE: memory-default
+          PDPP_SKIP_AUTO_SCHEDULE_ENROLLMENT: "1"
+        run: |
+          npm run test:run-generation-fencing-terminal-write-failure
+          npm run test:manual-upload-no-whole-file-read
+
+      - name: Check the existing MCP client contract
+        if: matrix.shard == 0
+        working-directory: reference-implementation
+        env:
+          PDPP_TEST_PROFILE: memory-default
+          PDPP_SKIP_AUTO_SCHEDULE_ENROLLMENT: "1"
+          AS_PORT: "0"
+          RS_PORT: "0"
+        run: node --import tsx ../scripts/test-scratch/run-command.ts -- npm run test:mcp-existing-client-gate
+
   test-reference-implementation:
     name: test reference implementation
     needs: [classify, test-reference-shard]

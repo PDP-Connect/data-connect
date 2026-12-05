@@ -322,6 +322,11 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
     classification: "backup_required",
     reason: "Owner-device authorization state must survive restore.",
   },
+  owner_device_code_guesses: {
+    classification: "backup_required",
+    reason:
+      "The per-owner window limiting device-code guesses must not reset on restore; a stale window only makes an owner wait out at most one window.",
+  },
   owner_password_verifier: {
     classification: "backup_required",
     reason: "Owner password verifier state is the durable local owner credential authority.",

@@ -580,10 +580,10 @@ function build(
 	let query = "";
 	if (/^\/v1\/(streams|blobs|ingest)/.test(template)) {
 		query = connection;
-		// Pairwise record detail (GET) names its source with `connection_id`;
-		// the list and delete routes keep `connector_instance_id`.
+		// Pairwise record detail (GET) names its source with `instance_id` and refuses
+		// `connector_instance_id`; the list and delete routes keep `connector_instance_id`.
 		if (method === "GET" && /records\/:id/.test(template))
-			query = `connector_id=gmail&connection_id=${A.connectionId}`;
+			query = `connector_id=gmail&instance_id=${A.connectionId}`;
 		if (/records\/:id\/field-window/.test(template)) query += "&field=subject";
 		if (/\/aggregate$/.test(template)) query += "&metric=count";
 	}
@@ -671,7 +671,7 @@ function build(
 		body = { state: { cursor: "b" } };
 	if (template === "/consent/review" || template === "/consent/approve" || template === "/consent/deny")
 		body = { request_uri: A.pendingConsent.requestUri };
-	if (template === "/device/approve" || template === "/device/deny")
+	if (template === "/device/approve" || template === "/device/deny" || template === "/device/lookup")
 		body = { user_code: t.ids.userCode };
 	if (template === "/_ref/dev/playground/session") body = { backend: "neko" };
 	if (template === "/oauth/owner_bearer") body = { client_id: "dataconnect-console" };
@@ -962,7 +962,10 @@ export async function driveRoutes(
 						answerText(response).includes(needle) &&
 						// A needle B itself put in the request and the server echoed back is not A's answer:
 						// in the answer to a change, or in an error naming the id B asked for.
-						((!mutating && ok(response.status)) ||
+						((!mutating &&
+							ok(response.status) &&
+							// The hosted device page repeats the code typed into it: B's own input, not A's answer.
+							!(key === "AS GET /device" && request.path.includes(needle))) ||
 							!(request.path + JSON.stringify(request.body ?? "")).includes(needle)),
 				),
 				...(ownStatus === undefined ? {} : { ownStatus }),

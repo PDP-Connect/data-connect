@@ -495,10 +495,15 @@ test("PostgreSQL lane runs on isolated custom Console proof inputs for a main-bo
   const workflow = await readFile(POSTGRES_WORKFLOW_PATH, "utf8");
   const gate = workflowJob(workflow, "gate");
   const decide = workflowStep(gate, "Decide");
-  const changeFilter = decide.match(/grep -qE '([^']+)'/)?.[1];
-  assert.ok(changeFilter, "the lane decision must keep its changed-file filter in the Decide step");
+  assert.match(decide, /bash scripts\/ci\/postgres-lane-gate-test\.sh/, "the gate job tests the decision first");
+  assert.match(decide, /bash scripts\/ci\/postgres-lane-gate\.sh "\$\{EVENT\}" "\$\{BASE_REF\}"/);
+  const mainBoundPullRequestRunsLane = (changedPath: string) =>
+    execFileSync("bash", [join(REPO_ROOT, "scripts/ci/postgres-lane-gate.sh"), "pull_request", "main"], {
+      encoding: "utf8",
+      env: { ...process.env, POSTGRES_LANE_GATE_PATHS: "stdin" },
+      input: `${changedPath}\n`,
+    }).trim() === "run=true";
 
-  const mainBoundPullRequestRunsLane = new RegExp(changeFilter);
   const isolatedChanges = [
     "scripts/console-custom-distdir-proof.mjs",
     "scripts/test-scratch/console-build-output.mjs",
@@ -511,11 +516,12 @@ test("PostgreSQL lane runs on isolated custom Console proof inputs for a main-bo
   ];
   for (const changedPath of isolatedChanges) {
     assert.equal(
-      mainBoundPullRequestRunsLane.test(changedPath),
+      mainBoundPullRequestRunsLane(changedPath),
       true,
       `a main-bound PR changing only ${changedPath} must run the PostgreSQL proof lane`
     );
   }
+  assert.equal(mainBoundPullRequestRunsLane("docs/unrelated.md"), false, "a docs-only main-bound PR skips the lane");
 
   const shard = workflowJob(workflow, "test-postgres-shard");
   assert.match(workflowStep(shard, "Upload shard accounting receipt"), /overwrite: true/);
