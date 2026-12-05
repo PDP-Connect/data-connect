@@ -198,7 +198,7 @@ test("a move stopped while copying leaves the earlier folder whole, and the next
   assert.equal(await exists(where.legacy), false);
 });
 
-test("a move stopped after the new folder was in place removes the old folder on the next start", async (t) => {
+test("a removal that stopped after the new folder was in place is reported, and the next start removes the old folder", async (t) => {
   const { dataDir, ...where } = await scratch(t);
   const target = await remoteHome(dataDir, where);
   let stopOnce = true;
@@ -210,10 +210,13 @@ test("a move stopped after the new folder was in place removes the old folder on
     rm,
   });
   // Stop at the first removal of the old folder, which follows the rename into place.
-  await assert.rejects(settleDesktopGozarHome(dataDir, { ...where, files: crossDisk((async (path: string, options?: unknown) => {
+  // The new folder is in use at once; the failed removal is reported, not thrown.
+  const stopped = await settleWithConflict(dataDir, { ...where, files: crossDisk((async (path: string, options?: unknown) => {
     if (path === where.legacy && stopOnce) { stopOnce = false; throw new Error("stopped"); }
     return rm(path, options as never);
-  }) as MoveFiles["rm"]) }), /stopped/);
+  }) as MoveFiles["rm"]) });
+  assert.equal(stopped.home, target);
+  assert.equal(stopped.leftover?.path, where.legacy);
   assert.deepEqual(await tree(target), identity, "the new folder is whole");
   assert.deepEqual(await tree(where.legacy), identity, "the old folder is still there");
   const home = await settleDesktopGozarHome(dataDir, { ...where, files: crossDisk(rm) });
@@ -223,20 +226,22 @@ test("a move stopped after the new folder was in place removes the old folder on
   assert.equal(await exists(join(home, ".moved-from.json")), false);
 });
 
-test("a move stopped halfway through removing the old folder finishes on the next start", async (t) => {
+test("a removal that stopped halfway through the old folder is reported, and the next start finishes it", async (t) => {
   const { dataDir, ...where } = await scratch(t);
   const target = await remoteHome(dataDir, where);
   const rename2 = (async (from: string, to: string) => {
     if (from === where.legacy) throw exdev;
     return rename(from, to);
   }) as MoveFiles["rename"];
-  await assert.rejects(settleDesktopGozarHome(dataDir, { ...where, files: { rename: rename2, rm: (async (path: string, options?: unknown) => {
+  const stopped = await settleWithConflict(dataDir, { ...where, files: { rename: rename2, rm: (async (path: string, options?: unknown) => {
     if (path === where.legacy) {
       await rm(join(path, "custody"), { recursive: true, force: true });
       throw new Error("stopped");
     }
     return rm(path, options as never);
-  }) as MoveFiles["rm"] } }), /stopped/);
+  }) as MoveFiles["rm"] } });
+  assert.equal(stopped.home, target, "the new folder is in use at once");
+  assert.equal(stopped.leftover?.path, where.legacy);
   assert.equal(await exists(join(where.legacy, "custody")), false, "the old folder is partly gone");
   const home = await settleDesktopGozarHome(dataDir, { ...where, files: { rename: rename2 } });
   assert.equal(home, target);
@@ -1151,6 +1156,79 @@ test("a copy whose write makes no progress fails instead of leaving a shorter fi
   const source = join(dataDir, "source.bin");
   await writeFile(source, "some bytes");
   await assert.rejects(copyTreeSynced(source, join(dataDir, "copy.bin"), { filter: async () => true, open: shortWrites(0) }), /no progress/);
+});
+
+// --- Removing the earlier folder is cleanup, never a condition of using the new home ---------------------
+//
+// Once the copy is published and checked, the new home is the one in use. Removing the earlier folder
+// afterwards is best-effort: if it fails, the start still returns the new home, says which folder is left
+// over and why, and the next start tries again without waiting for it.
+
+test("a read-only folder inside the earlier folder does not stop the move: the new home is returned and used at once, and the leftover is reported", { skip: asRoot || process.platform === "win32" }, async (t) => {
+  const { dataDir, ...where } = await scratch(t);
+  const target = await remoteHome(dataDir, where);
+  const nested = join(where.legacy, "custody");
+  const files = crossDiskFiles(where);
+  await chmod(nested, 0o500); // its files cannot be removed
+  const rootMode = (await stat(where.legacy)).mode & 0o777;
+  try {
+    const first = await settleWithConflict(dataDir, { ...where, files });
+    assert.equal(first.home, target, "the new home is the one in use");
+    assert.equal(first.conflict, undefined);
+    assert.equal(first.leftover?.path, where.legacy);
+    assert.match(first.leftover?.why ?? "", /EACCES[\s\S]*custody/, "what blocked it, and where");
+    assert.deepEqual(await tree(target), identity, "the new home holds everything");
+    assert.equal(JSON.parse(await readFile(join(dataDir, RECORD), "utf8")).home, target, "the record points at the new home");
+    assert.equal((await stat(where.legacy)).mode & 0o777, rootMode, "the earlier folder's mode was not changed: its root was writable");
+    assert.equal(await exists(join(target, ".moved-from.json")), true, "the marker stays while the earlier folder does, so a restart knows which is which");
+    // A restart uses the new home at once, and says the same about the leftover.
+    const again = await settleWithConflict(dataDir, { ...where, files });
+    assert.equal(again.home, target);
+    assert.equal(again.leftover?.path, where.legacy);
+    assert.deepEqual(await tree(target), identity);
+  } finally { await chmod(nested, 0o700); await chmod(join(target, "custody"), 0o700); }
+  // Once it can be removed, the next start removes it and the marker, and reports nothing.
+  assert.deepEqual(await settleWithConflict(dataDir, { ...where, files }), { home: target });
+  assert.equal(await exists(where.legacy), false);
+  assert.equal(await exists(join(target, ".moved-from.json")), false);
+});
+
+test("an earlier folder that cannot be written to is made writable only for the removal, and put back when the removal still fails", { skip: asRoot || process.platform === "win32" }, async (t) => {
+  const { dataDir, ...where } = await scratch(t);
+  const nested = join(where.legacy, "custody");
+  await chmod(nested, 0o500);
+  await chmod(where.legacy, 0o500);
+  try {
+    const settled = await settleWithConflict(dataDir, { ...where, files: crossDiskFiles(where) });
+    assert.equal(settled.home, await remoteHome(dataDir, where));
+    assert.equal(settled.leftover?.path, where.legacy);
+    assert.equal((await stat(where.legacy)).mode & 0o777, 0o500, "put back as it was");
+  } finally {
+    await chmod(where.legacy, 0o700); await chmod(nested, 0o700);
+    await chmod(join(await remoteHome(dataDir, where), "custody"), 0o700); // the copy has the same mode
+  }
+});
+
+test("a removal that fails is reported with its path and cause on every platform, and a start never throws for it (injected)", async (t) => {
+  const { dataDir, ...where } = await scratch(t);
+  const target = await remoteHome(dataDir, where);
+  let failing = true;
+  const files = crossDiskFiles(where, {
+    rm: (async (path: string, options: never) => {
+      if (failing && path === where.legacy) throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES", path: join(path, "custody", "sealed") });
+      return rm(path, options);
+    }) as MoveFiles["rm"],
+  });
+  const first = await settleWithConflict(dataDir, { ...where, files });
+  assert.equal(first.home, target);
+  assert.equal(first.leftover?.path, where.legacy);
+  assert.match(first.leftover?.why ?? "", /EACCES[\s\S]*sealed/);
+  assert.deepEqual(await tree(where.legacy), identity, "the earlier folder is untouched by the failed removal");
+  assert.equal((await settleWithConflict(dataDir, { ...where, files })).home, target, "a restart uses the new home at once");
+  failing = false;
+  assert.deepEqual(await settleWithConflict(dataDir, { ...where, files }), { home: target });
+  assert.equal(await exists(where.legacy), false);
+  assert.equal(await exists(join(target, ".moved-from.json")), false);
 });
 
 // --- Making the home: only what this start made is its to take back ---------------------------------------

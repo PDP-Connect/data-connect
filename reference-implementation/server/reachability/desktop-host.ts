@@ -117,6 +117,8 @@ export async function startDesktopReachability(input: {
     };
   }
   const { home, conflict } = settled;
+  // An earlier folder that a move could not remove is not in use: say so once per start, with what blocked it.
+  if (settled.leftover) console.error(`[reachability] the earlier remote access folder ${settled.leftover.path} could not be removed (${settled.leftover.why})`);
   const observe = () => observedConsole(dataDir, proofKey).catch(() => null);
   const config = createRemoteAccessConfigStore(dataDir);
   const read: HostSettingsBridge["read"] = async () => {

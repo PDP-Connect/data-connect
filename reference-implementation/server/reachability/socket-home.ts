@@ -98,7 +98,13 @@ const fileIdentity: Identify = async (path) => {
 };
 
 /** The home to start with. `conflict` is set when two sets of files exist and the earlier one was kept. */
-export type SettledHome = { home: string; conflict?: { kept: string; other: string } };
+export type SettledHome = {
+  /** The home in use: the one the result names is always the authoritative copy. */
+  home: string;
+  conflict?: { kept: string; other: string };
+  /** After a move: the earlier folder, no longer used, that could not be removed, and why. It is tried again at the next start. */
+  leftover?: { path: string; why: string };
+};
 
 /**
  * The real path of `path`, even when it or some folders in it are gone: the nearest folder that exists is
@@ -420,7 +426,8 @@ async function reconcile(legacy: string, target: string, files: MoveFiles): Prom
   if (!ours) return conflict;
   // The reads above took time: if the destination changed meanwhile, it is not the copy that was verified.
   if (!(await stillSealed(target, { id, from: marker?.from }, files))) return conflict;
-  await removeEarlier(legacy, files);
+  const leftover = await removeEarlier(legacy, target, files);
+  if (leftover !== null) return { home: target, leftover }; // the marker stays: it is how the next start knows which folder is which
   await files.rm(join(target, MARKER), { force: true });
   return { home: target };
 }
@@ -490,7 +497,10 @@ async function moveLocked(legacy: string, target: string, files: MoveFiles): Pro
   if ((await treeDigest(target)) !== original) throw new Error("The published remote access files differ from the original");
   // Replaced since the rename: not the copy that was checked, so the earlier folder stays.
   if (published === undefined || !(await stillSealed(target, published, files))) return { home: legacy, conflict: { kept: legacy, other: target } };
-  await removeEarlier(legacy, files);
+  // From here the new home is the one in use. Removing the earlier folder is cleanup: when it fails, the new home is
+  // still returned, with what was left over, and the marker stays so the next start tries again.
+  const leftover = await removeEarlier(legacy, target, files);
+  if (leftover !== null) return { home: target, leftover };
   await files.rm(join(target, MARKER), { force: true });
   // The earlier folder's own mode goes last: the marker above needed a folder that could be written to. The
   // app keeps writing in its home (the owner mark, the record), so its owner always keeps full access.
@@ -498,10 +508,32 @@ async function moveLocked(legacy: string, target: string, files: MoveFiles): Pro
   return { home: target };
 }
 
-/** Remove the earlier folder, whose copy is published and checked. A folder that cannot be written to cannot have its entries removed, so it is made writable first. */
-async function removeEarlier(legacy: string, files: MoveFiles): Promise<void> {
-  await chmod(legacy, 0o700).catch(() => undefined);
-  await files.rm(legacy, { recursive: true, force: true });
+/**
+ * Remove the earlier folder, whose copy is published and checked. Best-effort: a failure is returned, never thrown,
+ * with the path that blocked it. A folder that cannot be written to cannot have its entries removed, so the root is
+ * made writable only when the first removal has failed on it, for the one retry, and put back if that fails too.
+ */
+async function removeEarlier(legacy: string, target: string, files: MoveFiles): Promise<{ path: string; why: string } | null> {
+  const attempt = () => files.rm(legacy, { recursive: true, force: true });
+  const leftover = (error: unknown) => {
+    const { code, path } = error as { code?: string; path?: string };
+    const where = path === undefined || path === legacy ? "" : ` at ${path}`;
+    return {
+      path: legacy,
+      why: `${code ?? (error as Error).message}${where}. DataConnect uses ${target}; this earlier folder is not used. Delete it when you can: removal is tried again at every start`,
+    };
+  };
+  try { await attempt(); return null; } catch (first) {
+    const code = (first as NodeJS.ErrnoException).code;
+    const info = code === "EACCES" || code === "EPERM" ? await lstat(legacy).catch(() => null) : null;
+    if (info === null || (info.mode & 0o200) !== 0) return leftover(first);
+    const mode = info.mode & 0o7777;
+    await chmod(legacy, mode | 0o700).catch(() => undefined);
+    try { await attempt(); return null; } catch (second) {
+      await chmod(legacy, mode).catch(() => undefined);
+      return leftover(second);
+    }
+  }
 }
 
 /**
