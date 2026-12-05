@@ -384,10 +384,11 @@ export function homeAppGroups(reads: HomeAppsReads, now: number): ProjectedApp[]
 
 /**
  * The apps the subtitle may name. The newest read is only known when every grant and trace was read: with a
- * failed read or more grants than the page holds, a newer read could be missing, so Home says nothing about apps.
+ * failed read, or more grants or traces than the page holds, a newer read could be missing, so Home says nothing
+ * about apps.
  */
 export function homeActivityApps(reads: HomeAppsReads, now: number): ProjectedApp[] | null {
-  return reads.grantsFailed || reads.grantsHaveMore || reads.tracesFailed ? null : homeAppGroups(reads, now);
+  return reads.grantsFailed || reads.grantsHaveMore || reads.tracesFailed || reads.tracesHaveMore ? null : homeAppGroups(reads, now);
 }
 
 export function buildHomeViewModel(input: HomeInputs): HomeData {
