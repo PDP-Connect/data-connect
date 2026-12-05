@@ -39,6 +39,7 @@ interface Backend {
 }
 
 const admitted = (reservations: { admitted: boolean }[]) => reservations.filter((r) => r.admitted).length;
+type Reservation = Awaited<ReturnType<typeof reserveOwnerDeviceCodeGuess>>;
 
 async function runScenarios(backend: Backend) {
   assert.equal(OWNER_DEVICE_CODE_GUESS_MAX, 5);
@@ -55,6 +56,22 @@ async function runScenarios(backend: Backend) {
     assert.deepEqual(await backend.window("owner-a"), { reserved: 5 }, "a refused reservation takes nothing");
     assert.equal((await reserveOwnerDeviceCodeGuess("owner-b")).admitted, true);
     assert.equal((await reserveOwnerDeviceCodeGuess("owner-a")).admitted, false);
+  }
+
+  // 1b. A refused reservation says how long until the window ends, on the database's clock, so a page can tell
+  // the owner when to try again.
+  {
+    for (let i = 0; i < 5; i += 1) await reserveOwnerDeviceCodeGuess("owner-t");
+    await backend.ageWindow("owner-t", 100);
+    const refused = (await reserveOwnerDeviceCodeGuess("owner-t")) as Reservation & { retryAfterSeconds?: number };
+    assert.equal(refused.admitted, false);
+    const left = OWNER_DEVICE_CODE_GUESS_WINDOW_SECONDS - 100;
+    assert.ok(
+      typeof refused.retryAfterSeconds === "number" && refused.retryAfterSeconds <= left && refused.retryAfterSeconds >= left - 3,
+      `retryAfterSeconds ${refused.retryAfterSeconds} should be about ${left}`
+    );
+    const granted = (await reserveOwnerDeviceCodeGuess("owner-never")) as Reservation & { retryAfterSeconds?: number };
+    assert.equal(granted.retryAfterSeconds, undefined, "an admitted reservation has no wait");
   }
 
   // 2. A refund gives a place back; a second refund of the same reservation gives nothing more.

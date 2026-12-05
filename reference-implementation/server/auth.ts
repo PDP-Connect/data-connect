@@ -746,12 +746,13 @@ interface OwnerDeviceCodeGuessStore {
   refund: (input: { ownerSubjectId: string; windowStartedAt: number }) => MaybePromise<void>;
   /**
    * Take one place with a single conditional upsert whose WHERE clause is the limit: the row changes only when
-   * the window has ended (a new window starts at one place) or fewer than `limit` places are taken. Null when
-   * refused; otherwise the start of the window the place was taken in. Time is the statement's own clock.
+   * the window has ended (a new window starts at one place) or fewer than `limit` places are taken. When
+   * refused, how many seconds remain in the window; otherwise the start of the window the place was taken in.
+   * Time is the database's own clock.
    */
-  reserve: (input: { limit: number; ownerSubjectId: string; windowSeconds: number }) => MaybePromise<{
-    windowStartedAt: number;
-  } | null>;
+  reserve: (input: { limit: number; ownerSubjectId: string; windowSeconds: number }) => MaybePromise<
+    { windowStartedAt: number } | { retryAfterSeconds: number }
+  >;
 }
 
 interface RegisteredClientStore {
@@ -3265,9 +3266,26 @@ const postgresOwnerDeviceCodeGuessStore: OwnerDeviceCodeGuessStore = {
        RETURNING window_started_at`,
       [ownerSubjectId, windowSeconds, limit]
     );
-    return row ? { windowStartedAt: Number(row.window_started_at) } : null;
+    if (row) {
+      return { windowStartedAt: Number(row.window_started_at) };
+    }
+    const window = await pgOne<{ now: number | string; window_started_at: number | string }>(
+      `SELECT window_started_at, floor(extract(epoch FROM clock_timestamp()))::bigint AS now
+       FROM owner_device_code_guesses WHERE owner_subject_id = $1`,
+      [ownerSubjectId]
+    );
+    return { retryAfterSeconds: retryAfterSeconds(window, windowSeconds) };
   },
 };
+
+/** Seconds left in a window, from its start and the database's clock; at least one, since it was just full. */
+function retryAfterSeconds(
+  window: { now: number | string; window_started_at: number | string } | null | undefined,
+  windowSeconds: number
+): number {
+  if (!window) return 1;
+  return Math.max(1, Number(window.window_started_at) + windowSeconds - Number(window.now));
+}
 
 const sqliteOwnerDeviceCodeGuessStore: OwnerDeviceCodeGuessStore = {
   refund: ({ ownerSubjectId, windowStartedAt }) => {
@@ -3282,13 +3300,14 @@ const sqliteOwnerDeviceCodeGuessStore: OwnerDeviceCodeGuessStore = {
         windowSeconds,
         limit,
       ]);
-      if (taken.changes !== 1) {
-        return null;
+      const window = getOne<{ now: number; window_started_at: number }>(
+        referenceQueries.authOwnerDeviceCodeGuessesGetWindow,
+        [ownerSubjectId]
+      );
+      if (taken.changes !== 1 || !window) {
+        return { retryAfterSeconds: retryAfterSeconds(window, windowSeconds) };
       }
-      const window = getOne<{ window_started_at: number }>(referenceQueries.authOwnerDeviceCodeGuessesGetWindow, [
-        ownerSubjectId,
-      ]);
-      return window ? { windowStartedAt: window.window_started_at } : null;
+      return { windowStartedAt: window.window_started_at };
     }),
 };
 
@@ -5161,15 +5180,15 @@ export const OWNER_DEVICE_CODE_GUESS_WINDOW_SECONDS = 10 * 60;
  */
 export async function reserveOwnerDeviceCodeGuess(
   ownerSubjectId: string
-): Promise<{ admitted: boolean; refund: () => Promise<void> }> {
+): Promise<{ admitted: boolean; refund: () => Promise<void>; retryAfterSeconds?: number }> {
   const store = getOwnerDeviceCodeGuessStore();
   const taken = await store.reserve({
     limit: OWNER_DEVICE_CODE_GUESS_MAX,
     ownerSubjectId,
     windowSeconds: OWNER_DEVICE_CODE_GUESS_WINDOW_SECONDS,
   });
-  if (!taken) {
-    return { admitted: false, refund: async () => undefined };
+  if ("retryAfterSeconds" in taken) {
+    return { admitted: false, refund: async () => undefined, retryAfterSeconds: taken.retryAfterSeconds };
   }
   let refunded = false;
   return {

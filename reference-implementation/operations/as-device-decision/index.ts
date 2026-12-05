@@ -48,7 +48,12 @@ export interface AsDeviceDecisionCodeGuessBudget {
    * Take one place in the owner's window, atomically in the store. `refund` gives it back (once) when the
    * code was right; a refused reservation has nothing to refund.
    */
-  reserve: (ownerSubjectId: string) => Promise<{ readonly admitted: boolean; readonly refund: () => Promise<void> }>;
+  reserve: (ownerSubjectId: string) => Promise<{
+    readonly admitted: boolean;
+    readonly refund: () => Promise<void>;
+    /** When refused: seconds until the window ends, so a page can say when to try again. */
+    readonly retryAfterSeconds?: number;
+  }>;
 }
 
 export interface AsDeviceDecisionDependencies {
@@ -86,6 +91,8 @@ export interface AsDeviceDecisionFailureOutcome {
   readonly errorCode: string;
   readonly errorMessage: string;
   readonly outcome: "failure";
+  /** Set on a 429: seconds until the owner's code-guess window ends. */
+  readonly retryAfterSeconds?: number;
   readonly requestId: string | null;
   readonly status: number;
   readonly traceId: string | null;
@@ -114,8 +121,21 @@ function sameUserCode(typed: string, expected: string): boolean {
 
 const TOO_MANY_ATTEMPTS = "Too many wrong codes. Start again on the device.";
 
-function failure(status: number, errorCode: string, errorMessage: string): AsDeviceDecisionFailureOutcome {
-  return { errorCode, errorMessage, outcome: "failure", requestId: null, status, traceId: null };
+function failure(
+  status: number,
+  errorCode: string,
+  errorMessage: string,
+  retryAfterSeconds?: number
+): AsDeviceDecisionFailureOutcome {
+  return {
+    errorCode,
+    errorMessage,
+    outcome: "failure",
+    ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }),
+    requestId: null,
+    status,
+    traceId: null,
+  };
 }
 
 export async function executeAsDeviceDecision(
@@ -161,7 +181,7 @@ export async function executeAsDeviceDecision(
     // another, cannot spend more than the budget; a right code gives its place back below.
     codeGuess = await deps.codeGuessBudget.reserve(input.subjectId);
     if (!codeGuess.admitted) {
-      return failure(429, "too_many_attempts", TOO_MANY_ATTEMPTS);
+      return failure(429, "too_many_attempts", TOO_MANY_ATTEMPTS, codeGuess.retryAfterSeconds);
     }
     if (!plausibleUserCode(userCode)) {
       return failure(400, "invalid_user_code", "That is not a device code");
@@ -228,7 +248,7 @@ export interface AsDeviceCodeLookupDependencies<Row> {
 export type AsDeviceCodeLookupOutcome<Row> =
   | { readonly outcome: "found"; readonly row: Row }
   | { readonly outcome: "not_found" }
-  | { readonly outcome: "too_many_attempts" };
+  | { readonly outcome: "too_many_attempts"; readonly retryAfterSeconds?: number };
 
 /**
  * Look up the pending request a typed user code names (the hosted `/device` page's first step). Checking a code
@@ -246,7 +266,10 @@ export async function executeAsDeviceCodeLookup<Row>(
   }
   const reservation = await deps.codeGuessBudget.reserve(input.subjectId);
   if (!reservation.admitted) {
-    return { outcome: "too_many_attempts" };
+    return {
+      outcome: "too_many_attempts",
+      ...(reservation.retryAfterSeconds === undefined ? {} : { retryAfterSeconds: reservation.retryAfterSeconds }),
+    };
   }
   if (!plausibleUserCode(userCode)) {
     return { outcome: "not_found" };

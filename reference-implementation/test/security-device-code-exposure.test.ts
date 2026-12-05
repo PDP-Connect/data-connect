@@ -616,14 +616,21 @@ test("device approval limits wrong codes and keeps expiry and owner scope at the
           headers: { "Content-Type": "application/x-www-form-urlencoded" },
           method: "POST",
         });
-      const lookup = async (userCode: string) => (await fetch(`${asUrl}/device?user_code=${userCode}`)).status;
+      const lookup = async (userCode: string) =>
+        (
+          await fetch(`${asUrl}/device/lookup`, {
+            body: new URLSearchParams({ user_code: userCode }).toString(),
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+            method: "POST",
+          })
+        ).status;
       const device = await startOwnerDeviceFlow(asUrl);
       // A right code is refunded at every entry, so looking up and denying-by-wrong-id any number of times is fine.
       for (let i = 0; i < 7; i += 1) assert.equal(await lookup(device.user_code), 200);
       // Wrong codes at three different entries spend one budget of five.
       assert.equal((await denyVia({ user_code: "DDDDD1" })).status, 400);
       assert.equal((await denyVia({ user_code: "DDDDD2" })).status, 400);
-      assert.equal(await lookup("DDDDD3"), 200, "a page for an unknown code is the plain enter-a-code page");
+      assert.equal(await lookup("DDDDD3"), 404, "an unknown code gets the enter-a-code page again");
       assert.equal((await approveVia(asUrl, { user_code: "DDDDD4" })).status, 400);
       assert.equal((await denyVia({ user_code: "DDDDD5" })).status, 400);
       // Spent: the right code is now refused by every entry, and the request is untouched.
@@ -635,6 +642,50 @@ test("device approval limits wrong codes and keeps expiry and owner scope at the
       assert.notEqual((await pollToken(asUrl, device)).status, 200);
       // A deny by approval_id names its request and needs no code, so it still works.
       assert.equal((await denyVia({ approval_id: entry.approval_id })).status, 200);
+    });
+  });
+
+  await t.test("opening the device page changes nothing: no code is looked up and no place in the budget is taken", async () => {
+    await withHarness(async ({ asUrl }) => {
+      const device = await startOwnerDeviceFlow(asUrl);
+      const places = () =>
+        (getDb().prepare("SELECT COALESCE(SUM(reserved), 0) AS reserved FROM owner_device_code_guesses").get() as { reserved: number })
+          .reserved;
+      const before = places();
+      const pages = new Set<string>();
+      // A prefetch, a link preview or a crafted link: many opens, with right, wrong and no codes.
+      for (const code of [device.user_code, "EEEEE1", "EEEEE2", "EEEEE3", "EEEEE4", "EEEEE5", "EEEEE6", "EEEEE7", ""]) {
+        const resp = await fetch(`${asUrl}/device${code ? `?user_code=${code}` : ""}`);
+        assert.equal(resp.status, 200, `a page for ${code || "no code"}`);
+        const html = await resp.text();
+        assert.doesNotMatch(html, /action="\/device\/approve"/);
+        // The page does not depend on whether the code is right, so it cannot be used to test codes.
+        if (code) pages.add(html.replace(/value="[^"]*"/g, "").replace(/\s+/g, " "));
+      }
+      assert.equal(pages.size, 1, "the page is the same for a right code and a wrong one");
+      assert.equal(places(), before, "no open took a place in the budget");
+      // The owner's real code-only approval still works afterwards, and the request is still pending.
+      assert.equal((await approveVia(asUrl, { user_code: device.user_code })).status, 200);
+    });
+  });
+
+  await t.test("a refusal says when the owner may try again, and where else to decide the request", async () => {
+    await withHarness(async ({ asUrl }) => {
+      const device = await startOwnerDeviceFlow(asUrl);
+      for (const wrong of ["FFFFF1", "FFFFF2", "FFFFF3", "FFFFF4", "FFFFF5"]) {
+        assert.equal((await approveVia(asUrl, { user_code: wrong })).status, 400);
+      }
+      const refused = await fetch(`${asUrl}/device/lookup`, {
+        body: new URLSearchParams({ user_code: device.user_code }).toString(),
+        headers: { Accept: "text/html", "Content-Type": "application/x-www-form-urlencoded" },
+        method: "POST",
+      });
+      assert.equal(refused.status, 429);
+      const wait = Number(refused.headers.get("retry-after"));
+      assert.ok(wait > 0 && wait <= 600, `Retry-After ${wait} is the rest of the ten-minute window`);
+      const html = await refused.text();
+      assert.match(html, /try again in about \d+ minutes?/i, "says when to try again");
+      assert.match(html, /list of waiting requests/, "says where else the request can be decided");
     });
   });
 

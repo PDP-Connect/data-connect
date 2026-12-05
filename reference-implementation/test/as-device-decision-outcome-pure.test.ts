@@ -617,3 +617,24 @@ test("executeAsDeviceCodeLookup: looking a code up (the hosted page's first step
   const approve = await executeAsDeviceDecision(inputFor({ action: "approve", userCode: "RIGHT1" }), baseDeps({ codeGuessBudget: budget }));
   assert.deepEqual(outcomeOf(approve), [429, "too_many_attempts"]);
 });
+
+test("a refusal carries how long until the owner may try again, from the budget", async () => {
+  const deps = baseDeps({
+    codeGuessBudget: {
+      // biome-ignore lint/suspicious/useAwait: async test doubles retain the Promise-returning dependency contract and its microtask timing.
+      reserve: async () => ({ admitted: false, refund: async () => undefined, retryAfterSeconds: 425 }),
+    },
+  });
+  const approve = await executeAsDeviceDecision(inputFor({ action: "approve", userCode: "RIGHT1" }), deps);
+  const deny = await executeAsDeviceDecision(inputFor({ action: "deny", userCode: "RIGHT1" }), deps);
+  for (const out of [approve, deny]) {
+    assert.ok(out.outcome === "failure");
+    assert.equal(out.status, 429);
+    assert.equal((out as { retryAfterSeconds?: number }).retryAfterSeconds, 425);
+  }
+  const look = await executeAsDeviceCodeLookup(
+    { subjectId: "owner", userCode: "RIGHT1" },
+    { codeGuessBudget: deps.codeGuessBudget, getByUserCode: async () => ({ user_code: "RIGHT1" }) }
+  );
+  assert.deepEqual(look, { outcome: "too_many_attempts", retryAfterSeconds: 425 });
+});
