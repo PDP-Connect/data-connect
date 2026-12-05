@@ -13,8 +13,11 @@ import { dirname, join, relative, resolve } from "node:path";
 import {
   createSourceFile,
   isArrowFunction,
+  isBlock,
+  isBreakStatement,
   isCallExpression,
   isConditionalExpression,
+  isContinueStatement,
   isFunctionDeclaration,
   isFunctionExpression,
   isIdentifier,
@@ -25,7 +28,9 @@ import {
   isJsxSelfClosingElement,
   isObjectLiteralExpression,
   isPropertyAssignment,
+  isReturnStatement,
   isSwitchStatement,
+  isThrowStatement,
   isVariableStatement,
   type JsxAttribute,
   type JsxOpeningLikeElement,
@@ -33,6 +38,7 @@ import {
   ScriptKind,
   ScriptTarget,
   type SourceFile,
+  type Statement,
 } from "typescript";
 
 export const SRC = resolve(dirname(new URL(import.meta.url).pathname), "..", "..", "..");
@@ -157,6 +163,16 @@ function isFilledButtonClass(node: Node): boolean {
   return options.properties.some((property) => isPropertyAssignment(property) && property.name.getText() === "tone" && /"filled"/.test(property.initializer.getText()));
 }
 
+/** Whether a `switch` clause's statements always leave the switch or the function (return, break, throw, continue). */
+function endsStep(statements: readonly Statement[]): boolean {
+  const last = statements.at(-1);
+  if (!last) return false;
+  if (isReturnStatement(last) || isBreakStatement(last) || isThrowStatement(last) || isContinueStatement(last)) return true;
+  if (isBlock(last)) return endsStep(last.statements);
+  if (isIfStatement(last)) return last.elseStatement !== undefined && endsStep([last.thenStatement]) && endsStep([last.elseStatement]);
+  return false;
+}
+
 /**
  * The filled buttons one file draws, as what a person sees at once. Alternatives are not added up:
  * the branches of a ternary or an `if`, and the cases of a `switch` (one step each), count as the
@@ -187,8 +203,19 @@ export function filledButtonScreens(source: string): Screens {
         return count(node.expression, inPlace) + Math.max(count(node.thenStatement, true), node.elseStatement ? count(node.elseStatement, true) : 0);
       }
       if (isSwitchStatement(node)) {
-        const cases = node.caseBlock.clauses.map((clause) => clause.statements.reduce((sum, statement) => sum + count(statement, true), 0));
-        return count(node.expression, inPlace) + Math.max(0, ...cases);
+        // A clause that does not end in return, break, throw or continue runs on into the next one, so the
+        // two show together: a run of clauses is one step, and its buttons add up.
+        const steps: number[] = [];
+        let run = 0;
+        for (const clause of node.caseBlock.clauses) {
+          run += clause.statements.reduce((sum, statement) => sum + count(statement, true), 0);
+          if (endsStep(clause.statements)) {
+            steps.push(run);
+            run = 0;
+          }
+        }
+        steps.push(run);
+        return count(node.expression, inPlace) + Math.max(0, ...steps);
       }
       let own = isFilledButtonClass(node) ? 1 : 0;
       if (isJsxSelfClosingElement(node) || isJsxOpeningElement(node)) {

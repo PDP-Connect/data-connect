@@ -599,6 +599,15 @@ test("filled buttons are counted as a person sees them at once", () => {
     filledButtons(`function A() { switch (step) { case "a": return <Button>One</Button>; case "b": return <><Button>Two</Button></>; default: return null; } }`),
     1
   );
+  // A case that does not end in return, break, throw or continue runs on into the next: both show.
+  assert.equal(
+    filledButtons(`function A() { switch (step) { case "a": out = <Button>One</Button>; case "b": out = <Button>Two</Button>; break; default: return null; } }`),
+    2
+  );
+  // An empty case is a label for the next one, and a case that ends in break stays apart from the next.
+  assert.equal(filledButtons(`function A() { switch (step) { case "a": case "b": return <Button>One</Button>; default: return <Button>Two</Button>; } }`), 1);
+  assert.equal(filledButtons(`function A() { switch (step) { case "a": out = <Button>One</Button>; break; case "b": out = <Button>Two</Button>; break; } }`), 1);
+  assert.equal(filledButtons(`function A() { switch (step) { case "a": { if (x) { return <Button>One</Button>; } else { throw new Error(); } } case "b": return <Button>Two</Button>; } }`), 1);
   // A step with two filled buttons shows two, whichever step it is.
   assert.equal(
     filledButtons(`function A() { switch (step) { case "a": return <Button>One</Button>; default: return <><Button>Two</Button><Button>Three</Button></>; } }`),
