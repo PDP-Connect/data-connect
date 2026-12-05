@@ -82,7 +82,7 @@ export default async function RecordDetailPage({
   let record: StreamRecord;
   let connectionId = routeId;
   let connectorId = routeId;
-  let readInstanceId = routeId;
+  let readInstanceId: string;
   let sourceLabel = routeId;
   let recordMetadata: StreamMetadata | null = null;
   let recordLabel: string | undefined;
