@@ -1024,6 +1024,13 @@ test("single app links, token links, and empty-state conditions are exact", () =
   const grantsIncomplete = buildHomeViewModel(base({ grantsHaveMore: true }));
   // DIRECTION.md, Home § Apps that can read your data: incomplete permission data cannot claim no app has access.
   assert.equal((grantsIncomplete.appsState === "empty"), false);
+  // An incomplete read that listed no app is neither "some apps" nor "none": it has its own state.
+  assert.equal(grantsIncomplete.appsState, "incomplete");
+  assert.equal(grantsIncomplete.apps.length, 0);
+  const clientsIncomplete = buildHomeViewModel(base({ ownerClientsHaveMore: true }));
+  assert.equal(clientsIncomplete.appsState, "incomplete");
+  const incompleteWithApp = buildHomeViewModel(base({ grants: [grant("g1", "Atlas")], grantsHaveMore: true }));
+  assert.equal(incompleteWithApp.appsState, "some", "an app was listed, so it is some");
   const ownerClientsFailed = buildHomeViewModel(base({ ownerClientsFailed: true }));
   // DIRECTION.md, Home § Apps that can read your data: a failed token read cannot claim no app has access.
   assert.equal((ownerClientsFailed.appsState === "empty"), false);
@@ -1090,7 +1097,7 @@ test("a read with more than it returned is not a failure: show what was read and
   assert.equal((moreClients.appsState === "failed"), false);
   assert.equal(moreClients.warning, false);
   // DIRECTION.md, Home: "No count is ever made by subtraction"; a short page gives a link, not a count.
-  assert.equal(moreClients.activeTokenCount, 0);
+  assert.equal(moreClients.activeTokenCount, null, "a short page of clients is not a count of tokens");
   assert.equal(moreClients.allTokensLink, true);
   assert.equal((moreClients.appsState === "empty"), false);
   assert.equal(moreClients.apps.length, 1);
@@ -1543,7 +1550,9 @@ test("unread apps are not read-and-empty: three distinct states, and unread apps
   const failed = buildHomeViewModel(base({ sourcePage, grantsFailed: true }));
   assert.deepEqual([unread.appsState, empty.appsState, failed.appsState], ["not-read", "empty", "failed"]);
   assert.deepEqual(unread.apps, []);
-  assert.equal(unread.activeTokenCount, 0);
+  // Unread is not zero: a count Home has not read must not look like "no tokens".
+  assert.equal(unread.activeTokenCount, null);
+  assert.equal(empty.activeTokenCount, 0, "a read that found none is zero");
   assert.equal(unread.allAppsLink, null);
   assert.equal(unread.allTokensLink, false);
   // With no source and the apps unread, Home cannot call this a first run: first run says no app has ever read.
