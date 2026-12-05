@@ -267,23 +267,46 @@ export function buildLogger({
   return logger;
 }
 
+/** How long closing an app waits for its log thread to finish before the thread is stopped. */
+const TRANSPORT_END_TIMEOUT_MS = 5000;
+
+type TransportStream = NodeJS.WritableStream & {
+  closed?: boolean;
+  worker?: { terminate(): unknown };
+};
+
 /**
  * End the worker thread behind a logger built by `buildLogger`, and wait until
  * it is gone. A logger without a worker thread (quiet, production, or one the
  * caller supplied) is left alone, as is a logger that was already ended.
+ *
+ * The wait is bounded: a thread that has not finished by `timeoutMs` is
+ * stopped, so a stuck thread cannot hold up closing the app. A line logged
+ * after this point is refused by the ended stream with an `error` event, which
+ * would be an uncaught exception without a listener; a late log line is not
+ * worth crashing for, so the listener drops it.
  */
-export async function endLoggerTransport(logger: FastifyBaseLogger): Promise<void> {
+export async function endLoggerTransport(
+  logger: FastifyBaseLogger,
+  { timeoutMs = TRANSPORT_END_TIMEOUT_MS }: { timeoutMs?: number } = {}
+): Promise<void> {
   if (!LOGGERS_WITH_TRANSPORT_THREAD.delete(logger)) {
     return;
   }
-  const stream = (logger as unknown as Record<symbol, unknown>)[pino.symbols.streamSym] as
-    | (NodeJS.WritableStream & { closed?: boolean })
-    | undefined;
+  const stream = (logger as unknown as Record<symbol, unknown>)[pino.symbols.streamSym] as TransportStream | undefined;
   if (stream === undefined || stream.closed === true) {
     return;
   }
+  stream.on("error", () => {});
   await new Promise<void>((resolve) => {
-    stream.once("close", () => resolve());
+    const timer = setTimeout(() => {
+      void stream.worker?.terminate();
+      resolve();
+    }, timeoutMs);
+    stream.once("close", () => {
+      clearTimeout(timer);
+      resolve();
+    });
     stream.end();
   });
 }

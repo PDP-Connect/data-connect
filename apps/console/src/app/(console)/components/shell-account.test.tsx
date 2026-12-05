@@ -114,6 +114,28 @@ test("a page the server drew from its own read of the session stays drawn while 
   assert.equal(changed, 0);
 });
 
+test("a signed-in browser with no CSRF cookie starts from no answer and reaches its account without reloading", async () => {
+  // The server drew no starting account (the browser sent no CSRF cookie), so the first check is a
+  // foreground one. Its answer sets the cookie; the next check sees the same token and must not reload.
+  let changed = 0;
+  let requests = 0;
+  const fetcher = async () => {
+    requests += 1;
+    return Response.json(mayaAnswer);
+  };
+  mount(fetcher as typeof fetch, () => { changed += 1; }, { kind: "signed", preferencesScope: "scope-maya" }, null);
+  await flush();
+  assert.equal(requests, 1);
+  assert.match(host?.textContent ?? "", /Home content/);
+  assert.equal(host?.querySelector<HTMLInputElement>('input[name="_csrf"]')?.value, "token-1");
+  changeVisibility("hidden");
+  changeVisibility("visible");
+  await flush();
+  assert.equal(requests, 2, "the account is checked again when the page returns");
+  assert.match(host?.textContent ?? "", /Home content/);
+  assert.equal(changed, 0, "no reload: both answers carry the token the browser now holds");
+});
+
 test("a confirming check that finds a different session replaces the page the server drew", async () => {
   let changed = 0;
   mount(async () => Response.json({ ...mayaAnswer, csrfToken: "token-2" }), () => { changed += 1; }, { kind: "signed", preferencesScope: "scope-maya" }, mayaAnswer);

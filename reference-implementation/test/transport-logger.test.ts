@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import test from "node:test";
+import type { Worker } from "node:worker_threads";
 import pino from "pino";
 
-import { __test, buildLogger, createApp } from "../server/transport.ts";
+import { __test, buildLogger, createApp, endLoggerTransport } from "../server/transport.ts";
 
 test("production logging does not resolve the optional pretty transport", () => {
   let resolutionAttempts = 0;
@@ -64,6 +66,54 @@ test("closing an app that built its own logger ends the logger's worker thread",
       streams.map((stream) => stream?.closed),
       [true, true, true, true]
     );
+  } finally {
+    if (previousNodeEnv === undefined) {
+      delete process.env.NODE_ENV;
+    } else {
+      process.env.NODE_ENV = previousNodeEnv;
+    }
+  }
+});
+
+test("a log line written after the app closed is dropped without an uncaught error", async () => {
+  const previousNodeEnv = process.env.NODE_ENV;
+  process.env.NODE_ENV = "development";
+  const uncaught: unknown[] = [];
+  const onUncaught = (error: unknown) => uncaught.push(error);
+  process.on("uncaughtException", onUncaught);
+  try {
+    const { fastify } = createApp();
+    await fastify.ready();
+    await fastify.close();
+    fastify.log.info("written after close");
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(uncaught, []);
+  } finally {
+    process.off("uncaughtException", onUncaught);
+    if (previousNodeEnv === undefined) {
+      delete process.env.NODE_ENV;
+    } else {
+      process.env.NODE_ENV = previousNodeEnv;
+    }
+  }
+});
+
+test("a log thread that never finishes is stopped after the wait instead of holding up the close", async () => {
+  const previousNodeEnv = process.env.NODE_ENV;
+  process.env.NODE_ENV = "development";
+  try {
+    const logger = buildLogger();
+    const stream = (logger as unknown as Record<symbol, { worker: Worker; end: () => void; closed: boolean }>)[
+      pino.symbols.streamSym
+    ];
+    assert.ok(stream?.worker, "the default development logger should print through a worker thread");
+    const exited = once(stream.worker, "exit");
+    stream.end = () => {}; // a thread that never gets the order to finish
+    const startedAt = Date.now();
+    await endLoggerTransport(logger, { timeoutMs: 50 });
+    assert.ok(Date.now() - startedAt < 2000, "the wait is bounded by the timeout");
+    await exited; // and the thread was stopped, not left running
   } finally {
     if (previousNodeEnv === undefined) {
       delete process.env.NODE_ENV;

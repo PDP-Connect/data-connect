@@ -42,7 +42,9 @@ test.before(async () => {
   const loginPage = await fetch(`${reference.asUrl}/owner/login`, { headers: { Accept: "text/html" }, redirect: "manual" });
   const pair = loginPage.headers.getSetCookie().find((value) => value.startsWith("pdpp_owner_csrf="));
   assert.ok(pair, "the login page sets the CSRF cookie");
-  browserCsrf = pair.split(";", 1)[0].slice("pdpp_owner_csrf=".length);
+  const token = pair.slice("pdpp_owner_csrf=".length).split(";", 1)[0];
+  assert.ok(token, "the CSRF cookie carries a token");
+  browserCsrf = token;
 });
 
 test.after(async () => {
