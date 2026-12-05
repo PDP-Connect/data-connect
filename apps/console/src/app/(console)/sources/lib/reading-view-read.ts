@@ -3,10 +3,10 @@
 import { unstable_rethrow } from "next/navigation";
 import { getRecord, queryRecords, type StreamRecord } from "../../lib/rs-client.ts";
 import { optionalServerData } from "../../lib/server-read.ts";
-import { loadReadingWindow, type ReadingEdge, type ReadingEntry, readingEntries } from "./reading-view.ts";
+import { loadReadingWindow, type ReadingEdge, type ReadingItem, readingEntries } from "./reading-view.ts";
 
 export interface ReadingPage {
-  entries: ReadingEntry[];
+  items: ReadingItem[];
   /** The message the person opened, when it belongs to this record. */
   focusId?: string;
   earlierId: string | null;
@@ -44,7 +44,7 @@ export async function readReadingPage(args: {
     });
     return {
       earlierId: window.earlierId,
-      entries: readingEntries(window.records, edge),
+      items: readingEntries(window.records, edge),
       ...(focus ? { focusId: focus.id } : {}),
       nextCursor: window.nextCursor,
     };

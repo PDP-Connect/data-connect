@@ -9,6 +9,9 @@
  *   - who wrote it: the child field declaring `x_pdpp_role: actor`;
  *   - the text: the child field declaring `x_pdpp_role: primary-title`;
  *   - the order: the child stream's `cursor_field`, the field the resource server sorts a list by;
+ *   - who the actor values are: the actor field's `x_pdpp_actor_values`, lists of actor values by class:
+ *     `self` (the owner: "You"), `service` (the data source: its own name), `other` (shown as written)
+ *     and `step` (system or tool rows, not shown by themselves). Without it no author is named;
  *   - the path: a boolean child field declaring `x_pdpp_role: reading-path`. A child where it is false is
  *     an alternative (a regenerated reply) and is left out. A source that emits alternatives and does not
  *     declare the field would have them interleaved, so the manifest must declare it.
@@ -21,7 +24,35 @@ export interface ReadingStream {
   cursor_field?: string;
   query?: { range_filters?: Record<string, readonly string[] | undefined> };
   relationships?: Array<{ name?: string; stream?: string; foreign_key?: string; cardinality?: string }>;
-  schema?: { properties?: Record<string, { x_pdpp_role?: unknown; x_pdpp_text_encoding?: unknown } | undefined> };
+  schema?: {
+    properties?: Record<string, { x_pdpp_role?: unknown; x_pdpp_text_encoding?: unknown; x_pdpp_actor_values?: unknown } | undefined>;
+  };
+}
+
+export type ActorClass = "self" | "service" | "other" | "step";
+const ACTOR_CLASSES: readonly ActorClass[] = ["self", "service", "other", "step"];
+
+/**
+ * The declared lists turned into a value-to-class map. A list that is not an array is ignored, as is a
+ * value that is not a non-empty string, and a value listed under two classes, so a malformed
+ * declaration names nobody rather than the wrong person.
+ */
+function declaredActorValues(declared: unknown): Record<string, ActorClass> | undefined {
+  if (!declared || typeof declared !== "object" || Array.isArray(declared)) {
+    return undefined;
+  }
+  const classes = new Map<string, ActorClass | null>();
+  for (const actorClass of ACTOR_CLASSES) {
+    const list = (declared as Record<string, unknown>)[actorClass];
+    for (const value of Array.isArray(list) ? list : []) {
+      if (typeof value === "string" && value) {
+        const existing = classes.get(value);
+        classes.set(value, existing === undefined || existing === actorClass ? actorClass : null);
+      }
+    }
+  }
+  const known = [...classes].filter((entry): entry is [string, ActorClass] => entry[1] !== null);
+  return known.length ? Object.fromEntries(known) : undefined;
 }
 
 export interface ReadingEdge {
@@ -35,6 +66,8 @@ export interface ReadingEdge {
   bodyField: string;
   /** The text encoding the manifest declares for the body, when it declares one. */
   bodyEncoding?: string;
+  /** Which class each actor value is (the owner, the service, other, a step), when the manifest declares it. */
+  actorValues?: Record<string, ActorClass>;
   /** The boolean child field that is true on the path to read, when the manifest declares one. */
   pathField?: string;
 }
@@ -55,9 +88,11 @@ function edgeFor(child: ReadingStream, parentStream: string): ReadingEdge | null
     return null;
   }
   const pathField = fieldWithRole(child, "reading-path");
+  const actorValues = declaredActorValues(child.schema?.properties?.[actorField]?.x_pdpp_actor_values);
   const encoding = child.schema?.properties?.[bodyField]?.x_pdpp_text_encoding;
   return {
     actorField,
+    ...(actorValues ? { actorValues } : {}),
     ...(typeof encoding === "string" ? { bodyEncoding: encoding } : {}),
     bodyField,
     childStream: child.name,
@@ -119,36 +154,46 @@ export function decodeDeclaredText(text: string, encoding: string | undefined): 
   });
 }
 
-export interface ReadingEntry {
-  id: string;
-  /** Who wrote it, in words, or null when the record names nobody. */
-  actor: string | null;
-  text: string;
-}
+/** The owner, the data source, or another actor whose declared value is shown as written. */
+export type ReadingAuthor = { who: "self" } | { who: "service" } | { who: "other"; name: string };
 
-function actorWords(value: unknown): string | null {
-  if (typeof value !== "string" || !value.trim()) {
-    return null;
-  }
-  const words = value.trim().replace(/[_-]+/g, " ");
-  return words.charAt(0).toUpperCase() + words.slice(1);
-}
+/** A message to read, or a run of steps between messages that is not read unless opened. */
+export type ReadingItem =
+  | { kind: "message"; id: string; /** Who wrote it, when the manifest says which actor values are whom. */ by: ReadingAuthor | null; text: string }
+  | { kind: "steps"; id: string; steps: { id: string; text: string }[] };
 
-/** The records with something to read: a record with no text is not a row of its own. */
+/**
+ * The records with something to read. A record with no text is not a row. A record whose actor the
+ * manifest declares a `step` joins the run of steps around it; messages name their author only when
+ * the manifest declares what the actor value is.
+ */
 export function readingEntries(
   records: readonly { id: string; data: Record<string, unknown> }[],
   edge: ReadingEdge,
-): ReadingEntry[] {
-  const entries: ReadingEntry[] = [];
+): ReadingItem[] {
+  const items: ReadingItem[] = [];
   for (const record of records) {
     const raw = record.data[edge.bodyField];
     const text = typeof raw === "string" ? decodeDeclaredText(raw, edge.bodyEncoding) : "";
     if (!text.trim()) {
       continue;
     }
-    entries.push({ actor: actorWords(record.data[edge.actorField]), id: record.id, text });
+    const actor = record.data[edge.actorField];
+    const actorClass = typeof actor === "string" ? edge.actorValues?.[actor] : undefined;
+    const last = items.at(-1);
+    if (actorClass === "step") {
+      if (last?.kind === "steps") {
+        last.steps.push({ id: record.id, text });
+      } else {
+        items.push({ id: record.id, kind: "steps", steps: [{ id: record.id, text }] });
+      }
+    } else {
+      const by: ReadingAuthor | null =
+        actorClass === "other" && typeof actor === "string" ? { name: actor, who: "other" } : actorClass === "self" || actorClass === "service" ? { who: actorClass } : null;
+      items.push({ by, id: record.id, kind: "message", text });
+    }
   }
-  return entries;
+  return items;
 }
 
 type RangeOps = { gt?: string; gte?: string; lt?: string; lte?: string };

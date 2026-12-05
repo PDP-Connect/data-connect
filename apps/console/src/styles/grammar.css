@@ -990,6 +990,9 @@ button.rr-g-chip:focus-visible {
 .rr-g-reading__item:last-child { border-bottom: 0; }
 .rr-g-reading__item[data-focus] { padding-inline: var(--gap-stack); margin-inline: calc(var(--gap-stack) * -1); background: var(--accent); border-radius: var(--gap-inline); }
 .rr-g-reading__who { margin: 0 0 var(--gap-tight); font-size: var(--text-second); font-weight: var(--weight-label); line-height: var(--leading-second); color: var(--muted-foreground); }
+.rr-g-reading__steps { padding-block: var(--gap-tight); }
+.rr-g-reading__step { margin-block: var(--gap-tight); padding-inline-start: var(--gap-stack); border-inline-start: var(--hairline) solid var(--border); color: var(--muted-foreground); }
+.rr-g-reading__step[data-focus] { background: var(--accent); }
 
 /* Read-only record fields keep the same vertical rhythm as ordinary rows. */
 .rr-g-group__body > .rr-g-field { padding-block: var(--pad-block); }

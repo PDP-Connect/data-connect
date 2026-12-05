@@ -83,6 +83,7 @@ export default async function RecordDetailPage({
   let connectionId = routeId;
   let connectorId = routeId;
   let readInstanceId: string;
+  let serviceName: string;
   let sourceLabel = routeId;
   let recordMetadata: StreamMetadata | null = null;
   let recordLabel: string | undefined;
@@ -121,6 +122,7 @@ export default async function RecordDetailPage({
     recordMetadata = metadataResult;
     expandCapabilities = Array.isArray(metadataResult?.expand_capabilities) ? metadataResult.expand_capabilities : [];
     const connectorManifest = findManifestForConnectorId(manifests, connection.connector_id);
+    serviceName = connectorManifest?.display_name ?? connection.connector_display_name ?? sourceLabel;
     const summary = (connectorManifest as {mobile?: {pageshim?: {summary?: {stream?: string; singular?: string}}}} | undefined)?.mobile?.pageshim?.summary;
     if (summary?.stream === streamName && summary.singular?.trim()) recordLabel = humanizeFieldLabel(summary.singular);
     connectorStreams = (connectorManifest?.streams ?? []) as ManifestStream[];
@@ -309,7 +311,8 @@ export default async function RecordDetailPage({
   const readingKind = readingEdge ? sourceRecordLabel(readingEdge.childStream, connectorStreams as never).replace(/^your\s+/i, "") : "";
   const readingNode = reading && readingEdge ? (
     <ReadingView
-      entries={reading.entries}
+      items={reading.items}
+      sourceName={serviceName}
       earlierHref={reading.earlierId ? `${recordPath}?around=${encodeURIComponent(reading.earlierId)}` : undefined}
       focusId={reading.focusId}
       kind={readingKind.charAt(0).toLowerCase() + readingKind.slice(1)}

@@ -1,10 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import test from "node:test";
 import { parseFieldRole } from "@pdpp/display";
+import { chatgptStreams } from "./reading-view-fixture.ts";
 import {
   type ReadingQuery,
   decodeDeclaredText,
@@ -14,32 +13,43 @@ import {
   readingViewEdge,
 } from "./reading-view.ts";
 
-// The shipped ChatGPT manifest, pinned by the reference tests. Nothing below names ChatGPT in the
-// code under test; the manifest is only the real-shaped input.
-const manifest = JSON.parse(
-  readFileSync(path.resolve(process.cwd(), "../../reference-implementation/test/fixtures/shipped-manifests/connectors/chatgpt/manifest.json"), "utf8"),
-) as { streams: { name: string; schema?: { properties: Record<string, Record<string, unknown>> } }[] };
-// The same manifest with the one declaration the connector repo still has to add: the boolean that is
-// true on the path a person reads. The shipped manifest does not declare it yet.
-const declared = structuredClone(manifest);
-const declaredMessages = declared.streams.find((stream) => stream.name === "messages");
-assert.ok(declaredMessages?.schema);
-declaredMessages.schema.properties.on_current_branch = { ...declaredMessages.schema.properties.on_current_branch, x_pdpp_role: "reading-path" };
+// The pinned ChatGPT manifest with the declarations the connector repo still has to add (see
+// reading-view-fixture.ts). Nothing under test names ChatGPT; the manifest is only the real-shaped input.
+const manifest = { streams: chatgptStreams() };
+const today = { streams: chatgptStreams({ actorValues: false, readingPath: false }) };
+const noPath = { streams: chatgptStreams({ readingPath: false }) };
+const noKinds = { streams: chatgptStreams({ actorValues: false }) };
 
 test("a stream whose children declare an author and a body is read as a conversation", () => {
   assert.deepEqual(readingViewEdge(manifest.streams as never, "conversations"), {
     actorField: "role",
+    actorValues: { assistant: "service", system: "step", tool: "step", user: "self" },
     bodyEncoding: "pdpp-safe-escape-v1",
     bodyField: "content",
     childStream: "messages",
     foreignKey: "conversation_id",
     orderField: "create_time",
+    pathField: "on_current_branch",
   });
 });
 
-test("the shipped manifest does not yet say which messages are on the path read, and the view says so by having no path field", () => {
-  assert.equal(readingViewEdge(manifest.streams as never, "conversations")?.pathField, undefined);
-  assert.equal(readingViewEdge(declared.streams as never, "conversations")?.pathField, "on_current_branch");
+test("a manifest that declares no reading-path or actor kinds still reads, with neither", () => {
+  const edgeToday = readingViewEdge(today.streams as never, "conversations");
+  assert.ok(edgeToday);
+  assert.equal(edgeToday.pathField, undefined);
+  assert.equal(edgeToday.actorValues, undefined);
+});
+
+test("only well formed actor value lists are read; a value in two classes names nobody", () => {
+  const streams = chatgptStreams();
+  const role = streams.find((stream) => stream.name === "messages")?.schema?.properties.role;
+  assert.ok(role);
+  role.x_pdpp_actor_values = { bot: ["x"], critic: ["critic", ""], self: ["user", 7], service: "assistant", step: ["tool"] };
+  assert.deepEqual(readingViewEdge(streams as never, "conversations")?.actorValues, { tool: "step", user: "self" });
+  role.x_pdpp_actor_values = { other: ["critic", "user"], self: ["user"], service: ["assistant"] };
+  assert.deepEqual(readingViewEdge(streams as never, "conversations")?.actorValues, { assistant: "service", critic: "other" });
+  role.x_pdpp_actor_values = "self";
+  assert.equal(readingViewEdge(streams as never, "conversations")?.actorValues, undefined);
 });
 
 test("a child whose order field the manifest does not declare as boundable is not read in order", () => {
@@ -88,32 +98,53 @@ test("a message finds the conversation it belongs to from the declared foreign k
   assert.equal(readingParentOf(manifest.streams as never, "memories", { conversation_id: "c-1" }), null);
 });
 
-const edge = readingViewEdge(manifest.streams as never, "conversations");
-const pathEdge = readingViewEdge(declared.streams as never, "conversations");
-assert.ok(edge && pathEdge);
+const edge = readingViewEdge(noPath.streams as never, "conversations");
+const pathEdge = readingViewEdge(manifest.streams as never, "conversations");
+const noKindsEdge = readingViewEdge(noKinds.streams as never, "conversations");
+assert.ok(edge && pathEdge && noKindsEdge);
 
 const record = (id: string, data: Record<string, unknown>) => ({ data, id });
 
-test("empty and unauthored-empty messages are not shown; the rest keep who wrote them and their text", () => {
-  const entries = readingEntries(
+const mixed = [
+  record("c:1", { content: "", create_time: null, role: "system" }),
+  record("c:2", { content: "Which whey isolate is cheapest per gram?", create_time: "2026-12-04T10:00:00Z", role: "user" }),
+  record("c:3", { content: null, create_time: "2026-12-04T10:00:01Z", role: "system" }),
+  record("c:4", { content: "search(whey isolate)", create_time: "2026-12-04T10:00:02Z", role: "tool" }),
+  record("c:5", { content: "results: 14 pages", create_time: "2026-12-04T10:00:03Z", role: "tool" }),
+  record("c:6", { content: "Bulk powders are usually cheapest.", create_time: "2026-12-04T10:00:04Z", role: "assistant" }),
+  record("c:7", { content: "  \n ", create_time: "2026-12-04T10:00:05Z", role: "tool" }),
+  record("c:8", { content: "No author named on this one", create_time: "2026-12-04T10:00:06Z", role: null }),
+  record("c:9", { content: "An author declared other is shown as written", create_time: "2026-12-04T10:00:07Z", role: "critic" }),
+];
+
+test("a declared owner and service are named by class; steps between messages are one group; empty rows are gone", () => {
+  const withOther = { ...pathEdge, actorValues: { ...pathEdge.actorValues, critic: "other" as const } };
+  assert.deepEqual(readingEntries(mixed, withOther), [
+    { by: { who: "self" }, id: "c:2", kind: "message", text: "Which whey isolate is cheapest per gram?" },
+    { id: "c:4", kind: "steps", steps: [{ id: "c:4", text: "search(whey isolate)" }, { id: "c:5", text: "results: 14 pages" }] },
+    { by: { who: "service" }, id: "c:6", kind: "message", text: "Bulk powders are usually cheapest." },
+    { by: null, id: "c:8", kind: "message", text: "No author named on this one" },
+    { by: { name: "critic", who: "other" }, id: "c:9", kind: "message", text: "An author declared other is shown as written" },
+  ]);
+});
+
+test("steps separated by a message are separate groups, and an empty step is not counted", () => {
+  const groups = readingEntries(
     [
-      record("c:1", { content: "", create_time: null, role: "system" }),
-      record("c:2", { content: "Which whey isolate is cheapest per gram?", create_time: "2026-12-04T10:00:00Z", role: "user" }),
-      record("c:3", { content: null, create_time: "2026-12-04T10:00:01Z", role: "system" }),
-      record("c:4", { content: "  \n ", create_time: "2026-12-04T10:00:02Z", role: "tool" }),
-      record("c:5", { content: "Bulk powders are usually cheapest.", create_time: "2026-12-04T10:00:03Z", role: "assistant" }),
-      record("c:6", { content: "No author declared on this one", create_time: "2026-12-04T10:00:04Z", role: null }),
+      record("c:1", { content: "step one", role: "tool" }),
+      record("c:2", { content: "", role: "tool" }),
+      record("c:3", { content: "hello", role: "user" }),
+      record("c:4", { content: "step two", role: "system" }),
     ],
-    edge,
-  );
-  assert.deepEqual(
-    entries.map(({ actor, id, text }) => ({ actor, id, text })),
-    [
-      { actor: "User", id: "c:2", text: "Which whey isolate is cheapest per gram?" },
-      { actor: "Assistant", id: "c:5", text: "Bulk powders are usually cheapest." },
-      { actor: null, id: "c:6", text: "No author declared on this one" },
-    ],
-  );
+    pathEdge,
+  ).filter((item) => item.kind === "steps");
+  assert.deepEqual(groups.map((group) => group.kind === "steps" && group.steps.map((step) => step.id)), [["c:1"], ["c:4"]]);
+});
+
+test("with no declared kinds no author is named and nothing is a step", () => {
+  const items = readingEntries(mixed, noKindsEdge);
+  assert.ok(items.every((item) => item.kind === "message" && item.by === null));
+  assert.deepEqual(items.map((item) => item.id), ["c:2", "c:4", "c:5", "c:6", "c:8", "c:9"]);
 });
 
 test("text in the declared safe-escape encoding is decoded; other text is left alone", () => {

@@ -1,11 +1,10 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import { mock, test } from "node:test";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { chatgptStreams } from "../../../../sources/lib/reading-view-fixture.ts";
 
 // Risks: a conversation's page shows raw fields and no conversation; a message's page shows raw
 // fields instead of the message in its conversation; a long conversation loads whole.
@@ -18,14 +17,8 @@ mock.module(new URL("../../../../components/recordroom-shell-with-palette.tsx", 
 });
 mock.module(new URL("../../../../history/server-day.ts", import.meta.url).href, { namedExports: { readPersonOffset: async () => 0 } });
 
-const manifest = JSON.parse(
-  readFileSync(path.resolve(process.cwd(), "../../reference-implementation/test/fixtures/shipped-manifests/connectors/chatgpt/manifest.json"), "utf8"),
-) as { streams: { name: string; schema?: { properties: Record<string, Record<string, unknown>> } }[] };
-// The one line the connector repo still has to declare (see the pull request): the path read.
-const messagesStream = manifest.streams.find((stream) => stream.name === "messages");
-assert.ok(messagesStream?.schema);
-messagesStream.schema.properties.on_current_branch = { ...messagesStream.schema.properties.on_current_branch, x_pdpp_role: "reading-path" };
-
+// The pinned ChatGPT manifest with the declarations the connector repo still has to add.
+const manifest = { streams: chatgptStreams() };
 let manifestStreams = manifest.streams;
 const TOTAL = 5000;
 const at = (n: number) => new Date(Date.UTC(2026, 11, 4, 0, 0, n)).toISOString();
@@ -35,7 +28,8 @@ const conversation = {
 };
 const messages = [
   { content: "", create_time: null, role: "system" },
-  ...Array.from({ length: TOTAL }, (_, n) => ({ content: `message-number-${n}`, create_time: at(n + 1), role: n % 2 ? "assistant" : "user" })),
+  // user, assistant, then two tool steps, repeating; every tenth row is an empty tool row.
+  ...Array.from({ length: TOTAL }, (_, n) => ({ content: n % 10 === 9 ? "" : `message-number-${n}`, create_time: at(n + 1), role: ["user", "assistant", "tool", "tool"][n % 4] })),
 ].map((data, n) => ({
   data: { ...data, children_ids: ["x"], conversation_id: "conv-big", id: `conv-big:node-${n}`, node_id: `node-${n}`, on_current_branch: true },
   emitted_at: at(TOTAL), id: `conv-big:node-${n}`, object: "record", stream: "messages", warnings: [],
@@ -92,18 +86,33 @@ test("a conversation page reads the conversation, with the fields nobody named f
   queries.length = 0;
   const html = await render("conversations", "conv-big");
   assert.ok(html.includes("Whey isolate deals"));
-  assert.ok(html.includes("message-number-0") && html.includes("message-number-39"));
-  assert.ok(!html.includes("message-number-40<"));
-  assert.ok(html.includes("User") && html.includes("Assistant"));
-  // The empty system message is not a row.
-  assert.ok(!html.includes("System"));
-  assert.ok(html.includes("Later messages") && !html.includes("Earlier messages"));
+  assert.ok(html.includes("message-number-0<") && html.includes("message-number-37<"));
+  assert.ok(!html.includes("message-number-60<"));
+  // The person is You and the service is the source's name; the words User and Assistant are never printed.
+  assert.ok(html.includes(">You<") && html.includes(">ChatGPT<"));
+  assert.ok(!html.includes("User") && !html.includes("Assistant") && !html.includes("System"));
+  // Two tool rows between messages are one quiet line that holds them; a run with one empty row is "1 step".
+  assert.ok(html.includes("2 steps not shown") && html.includes("1 step not shown"));
+  assert.ok(html.indexOf("2 steps not shown") < html.indexOf("message-number-2<") && html.indexOf("message-number-2<") < html.indexOf("</details>"));
+  assert.ok(!html.includes("message-number-9<"));
   // Raw fields sit under one fold, after the conversation.
-  const fold = html.indexOf("<details");
-  assert.ok(fold > html.indexOf("message-number-39"));
+  const fold = html.lastIndexOf("<details");
+  assert.ok(fold > html.indexOf("message-number-37<"));
   assert.ok(html.indexOf(">Details<") > fold);
   assert.ok(!html.includes("Other details"));
   assert.ok(html.indexOf("Current node") > fold);
+});
+
+test("a manifest that declares no actor values names no author and hides no step", async () => {
+  manifestStreams = chatgptStreams({ actorValues: false });
+  try {
+    const html = await render("conversations", "conv-big");
+    assert.ok(html.includes("message-number-0") && html.includes("message-number-2"));
+    assert.ok(!html.includes(">You<") && !html.includes("rr-g-reading__who") && !html.includes("steps not shown"));
+    assert.ok(!html.includes("User") && !html.includes("Assistant"));
+  } finally {
+    manifestStreams = manifest.streams;
+  }
 });
 
 test("a message deep in a long conversation shows a page around it and never the whole conversation", async () => {
@@ -117,7 +126,7 @@ test("a message deep in a long conversation shows a page around it and never the
 });
 
 test("a manifest that declares no author on its children leaves both pages as they were", async () => {
-  const withoutAuthor = structuredClone(manifest.streams);
+  const withoutAuthor = chatgptStreams();
   const childProperties = withoutAuthor.find((stream) => stream.name === "messages")?.schema?.properties;
   assert.ok(childProperties);
   delete childProperties.role?.x_pdpp_role;
@@ -138,11 +147,7 @@ test("a manifest that declares no author on its children leaves both pages as th
 });
 
 test("a manifest with no reading-path field still reads the conversation, without a path filter", async () => {
-  const undeclared = structuredClone(manifest.streams);
-  const props = undeclared.find((stream) => stream.name === "messages")?.schema?.properties;
-  assert.ok(props);
-  delete props.on_current_branch?.x_pdpp_role;
-  manifestStreams = undeclared;
+  manifestStreams = chatgptStreams({ readingPath: false });
   try {
     queries.length = 0;
     const html = await render("conversations", "conv-big");
