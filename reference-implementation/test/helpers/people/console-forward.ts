@@ -21,6 +21,11 @@
  * entry makes no other network call. An entry with no listed route (the six owner-password and desktop-restart
  * actions) is a reviewed classification of what the source shows. The access manifest's own per-route entries are
  * what settle each listed route.
+ *
+ * Two limits to keep in mind. The map matches paths by reachability, not by value flow: a path counts when a function
+ * the entry reaches holds it as text, whether or not the value is the one sent. And a path the walk finds that
+ * nothing serves is waived by a `reviewed` entry in the map; the check on that waiver is only that its reason is
+ * non-blank text, so a reviewer, not the test, decides whether the reason is true.
  */
 
 import { existsSync, readFileSync, statSync } from "node:fs";

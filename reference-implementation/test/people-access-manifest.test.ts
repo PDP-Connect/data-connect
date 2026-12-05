@@ -10,8 +10,9 @@
  * too. Entries marked `evidence: "replayed"` are also replayed against the
  * running two-person world, so a `known_red` route that stops leaking, or a
  * `refused` route that stops refusing, fails until its entry is updated.
- * The `protocol_credential` check is an evidence-citation ratchet (see the comment where it runs): it holds the
- * citations in place; the cited two-person tests are the proof.
+ * The `protocol_credential` check is a request-citation ratchet (see the comment where it runs): it keeps each
+ * route's citation of a test that sends the request in place. The proof of whose data came back is the cited
+ * two-person test, executed.
  * Evidence binder limits: it trusts an identifier anywhere in an assertion,
  * does not prove the assertion checks the response, misses runtime template
  * interpolation, does not treat string concatenation as one route, and DOES
@@ -203,12 +204,15 @@ test("every entry has a class, and states its result with the field that result 
 					`${key}: the reason must start with the text of code ${code}`,
 				);
 				if (code === "protocol_credential") {
-					// An evidence-citation ratchet, not a proof. A `protocol_credential` entry must say which key carries
-					// the person and cite a test. This check shows only that the cited test exists, sends a request to
-					// this route and asserts something about the answer, and that each named `asserts` snippet sits inside
-					// an assert in that test. It cannot show that the assertion is about whose data came back.
-					// The proof is the cited two-person test itself, which must run, with the identity assertion tied
-					// to that request's response.
+					// A request-citation ratchet, not a proof. A `protocol_credential` entry must say which key carries
+					// the person and cite a test. This check shows only that each route cites a test that exists, sends a
+					// request with this method and path and uses the answer in an assertion, and that each named `asserts`
+					// snippet sits inside an assert in that test. It cannot show whose data came back: a status check
+					// passes the first gate and an unrelated identity assertion passes the second.
+					// The proof of whose data came back is the cited two-person test, executed (for the sign-in-by-code
+					// routes: people-protocol-credentials.test.ts for the token, introspection and consent routes,
+					// people-name-rule.test.ts for the pairing code, people-risks.test.ts for the enrollment code,
+					// people-provider-auth-callback.test.ts for the provider callback).
 					// Rule: every protocol_credential proof file must contain a test that acts as person B against
 					// person A's resource, and that test must fail when the binding is broken. If a cited proof lacks
 					// that, fix the proof, not this check.
