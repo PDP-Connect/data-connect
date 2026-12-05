@@ -26,6 +26,7 @@ import type {
   ReviewedStreamArtifact,
   SingleConsentApprovalArtifact,
 } from "../../../lib/ref-client.ts";
+import { safeHref } from "../../safe-href.ts";
 
 export type ConnectorIconMap = Readonly<Record<string, ConnectorIconLike | null | undefined>>;
 
@@ -49,18 +50,6 @@ export const BATCH_ARTIFACT_VERSION = "reference.batch-approval-review.v1";
 
 export function singleArtifact(detail: ConsentApprovalReview): SingleConsentApprovalArtifact | null {
   return detail.approval_review.version === SINGLE_ARTIFACT_VERSION ? detail.approval_review : null;
-}
-
-function safeHref(value: string | null | undefined): string | null {
-  if (!value) {
-    return null;
-  }
-  try {
-    const url = new URL(value);
-    return url.protocol === "http:" || url.protocol === "https:" ? url.href : null;
-  } catch {
-    return null;
-  }
 }
 
 /** Who a request that gave no name comes from, after the parts the screen already says elsewhere. */
