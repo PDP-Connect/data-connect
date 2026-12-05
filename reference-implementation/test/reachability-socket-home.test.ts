@@ -40,6 +40,9 @@ const accounts = [
   { platform: "win32", home: "C:\\Users\\Jane Doe" },
 ] as const;
 
+// Paths in these tests are written with `/`; on Windows `join` makes `\\`.
+const posix = (path: string) => path.replaceAll("\\", "/");
+
 // For made-up accounts: no file operation may run, so nothing real can be touched.
 const noRemoval: Partial<MoveFiles> = { rm: async () => undefined };
 
@@ -71,16 +74,16 @@ test("the home fits on every default install and does not depend on the data fol
 test("Linux uses the account's state folder when it leaves room to spare, else the home folder", async () => {
   const dataDir = defaultDataDir.linux("/home/tnunamak");
   const where = { env: {}, platform: "linux", userHome: "/home/tnunamak" } as const;
-  assert.match(await remoteHome(dataDir, where), /^\/home\/tnunamak\/\.local\/state\/dataconnect\/remote-[0-9a-f]{8}$/);
-  const named = await remoteHome(dataDir, { ...where, env: { XDG_STATE_HOME: "/run/xdg/state" } });
+  assert.match(posix(await remoteHome(dataDir, where)), /^\/home\/tnunamak\/\.local\/state\/dataconnect\/remote-[0-9a-f]{8}$/);
+  const named = posix(await remoteHome(dataDir, { ...where, env: { XDG_STATE_HOME: "/run/xdg/state" } }));
   assert.match(named, /^\/run\/xdg\/state\/dataconnect\/remote-[0-9a-f]{8}$/);
   // A relative XDG_STATE_HOME is not a valid one; the default applies.
-  assert.match(await remoteHome(dataDir, { ...where, env: { XDG_STATE_HOME: "state" } }), /^\/home\/tnunamak\/\.local\/state\//);
+  assert.match(posix(await remoteHome(dataDir, { ...where, env: { XDG_STATE_HOME: "state" } })), /^\/home\/tnunamak\/\.local\/state\//);
   // No room to spare: the same account folder, under `.dataconnect`.
-  const long = await remoteHome(dataDir, { ...where, userHome: "/home/jane.doe-contractor" });
+  const long = posix(await remoteHome(dataDir, { ...where, userHome: "/home/jane.doe-contractor" }));
   assert.match(long, /^\/home\/jane\.doe-contractor\/\.dataconnect\/remote-[0-9a-f]{8}$/);
   // macOS and Windows have no state folder to use.
-  assert.match(await remoteHome(dataDir, { ...where, platform: "darwin", userHome: "/Users/tnunamak" }), /^\/Users\/tnunamak\/\.dataconnect\/remote-/);
+  assert.match(posix(await remoteHome(dataDir, { ...where, platform: "darwin", userHome: "/Users/tnunamak" })), /^\/Users\/tnunamak\/\.dataconnect\/remote-/);
 });
 
 test("an owner-chosen home wins, and a home that is still too long is reported by its length", async () => {
