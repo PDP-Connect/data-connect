@@ -15,8 +15,8 @@ import {
   getGrantRequestWorkspace,
   loadConnectionPinOptions,
 } from "../../lib/operator-grant-request.ts";
-import { getOwnerLoginPath, getReferencePublicOrigin } from "../../lib/owner-token.ts";
-import { isStagedConsentHref } from "./authorization-link.ts";
+import { getOwnerLoginPath } from "../../lib/owner-token.ts";
+import { stagedConsentHref } from "./authorization-link.ts";
 import {
   approveGrantRequestAction,
   denyGrantRequestAction,
@@ -25,7 +25,6 @@ import {
   stageGrantRequestAction,
 } from "./actions.ts";
 import { buttonClass } from "../../components/button.tsx";
-import { safeHref } from "../safe-href.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -243,45 +242,32 @@ function DraftSection({
   );
 }
 
-function StagedRequestAuthorizationLink({
-  asOrigin,
-  requestUri,
-  url,
-}: {
-  asOrigin: string | null;
-  requestUri: unknown;
-  url: unknown;
-}) {
+function StagedRequestAuthorizationLink({ requestUri, url }: { requestUri: unknown; url: unknown }) {
   if (typeof url !== "string") {
     return <>—</>;
   }
-  // The address comes from the request. Only this server's own consent page for the staged request becomes a link;
-  // any other address, a non-http one or an http one to somewhere else, is shown as text.
-  const href = safeHref(url);
-  if (!(href && isStagedConsentHref(url, asOrigin, typeof requestUri === "string" ? requestUri : null))) {
+  // The address comes from the request. Only this server's consent page for the staged request becomes a link, and
+  // the link written is the console's own path to it, never the address that was sent. Any other address, a non-http
+  // one or an http one for something else, is shown as text.
+  const href = stagedConsentHref(url, typeof requestUri === "string" ? requestUri : null);
+  if (!href) {
     return <span className="break-all">{url}</span>;
   }
   return (
     <a className="break-all underline-offset-2 hover:underline" href={href}>
-      {url}
+      {href}
     </a>
   );
 }
 
-function StagedRequestCard({ asOrigin, staged }: { asOrigin: string | null; staged: NonNullable<Workspace["stagedRequest"]> }) {
+function StagedRequestCard({ staged }: { staged: NonNullable<Workspace["stagedRequest"]> }) {
   return (
     <DetailCard title="Staged request">
       <div className="space-y-1.5">
         <DetailRow label="request uri" value={<code className="break-all">{String(staged.request_uri ?? "—")}</code>} />
         <DetailRow
           label="authorization"
-          value={
-            <StagedRequestAuthorizationLink
-              asOrigin={asOrigin}
-              requestUri={staged.request_uri}
-              url={staged.authorization_url}
-            />
-          }
+          value={<StagedRequestAuthorizationLink requestUri={staged.request_uri} url={staged.authorization_url} />}
         />
         <DetailRow label="request id" value={String(staged.request_id ?? "—")} />
         <DetailRow label="trace" value={String(staged.reference_trace_id ?? "—")} />
@@ -290,7 +276,7 @@ function StagedRequestCard({ asOrigin, staged }: { asOrigin: string | null; stag
   );
 }
 
-function WorkspaceStateSection({ asOrigin, workspace }: { asOrigin: string | null; workspace: Workspace | null }) {
+function WorkspaceStateSection({ workspace }: { workspace: Workspace | null }) {
   return (
     <Section title="2. Workspace state">
       {workspace ? (
@@ -308,7 +294,7 @@ function WorkspaceStateSection({ asOrigin, workspace }: { asOrigin: string | nul
             )}
           </DetailCard>
           {workspace.stagedRequest ? (
-            <StagedRequestCard asOrigin={asOrigin} staged={workspace.stagedRequest} />
+            <StagedRequestCard staged={workspace.stagedRequest} />
           ) : (
             <DetailCard title="Staged request">
               <p className="pdpp-caption text-muted-foreground italic">No PAR request staged yet.</p>
@@ -395,8 +381,6 @@ export default async function GrantRequestPage({ searchParams }: { searchParams:
   const connectionPinOptions = await loadConnectionPinOptions(draft);
   const error = params.error ?? workspace?.lastError ?? null;
   const ownerLoginUrl = getOwnerLoginPath();
-  // Where this server's authorization pages live, to tell its own link from any other. Unknown: no link, only text.
-  const asOrigin = workspace?.stagedRequest ? await getReferencePublicOrigin().catch(() => null) : null;
 
   return (
     <RecordroomShellWithPalette>
@@ -412,7 +396,7 @@ export default async function GrantRequestPage({ searchParams }: { searchParams:
         {error ? <WorkspaceError message={error} /> : null}
 
         <DraftSection connectionOptions={connectionPinOptions.options} draft={draft} workspace={workspace} />
-        <WorkspaceStateSection asOrigin={asOrigin} workspace={workspace} />
+        <WorkspaceStateSection workspace={workspace} />
         {workspace?.stagedRequest ? <DriveConsentSection ownerLoginUrl={ownerLoginUrl} workspace={workspace} /> : null}
         {examples ? <EquivalentsSection examples={examples} /> : null}
       </DeveloperModeGate>
