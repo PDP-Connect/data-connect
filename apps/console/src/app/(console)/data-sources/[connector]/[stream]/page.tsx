@@ -32,6 +32,7 @@ import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroo
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
 import { ServerUnreachable } from "../../../components/server-unreachable.tsx";
 import { WarningsBanner } from "../../../components/warnings-banner.tsx";
+import { readPersonZone } from "../../../history/server-day.ts";
 import { exploreRecordRow, exploreRecordSecond } from "../../../explore/explore-presentation.ts";
 import { formatStreamCollectionFacts, type StreamCollectionFacts } from "../../../lib/collection-report.ts";
 import { connectorRunSummaryId } from "../../../lib/connector-run-summary-status.ts";
@@ -140,6 +141,7 @@ export default async function StreamPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { connector, stream } = await params;
+  const zone = await readPersonZone();
   const resolvedSearchParams = await searchParams;
   const columnsParam = firstRecordPageParam(resolvedSearchParams.columns);
   const cursorsParam = firstRecordPageParam(resolvedSearchParams.cursors);
@@ -402,7 +404,7 @@ export default async function StreamPage({
               displayAt: timestamp.value,
               preview: preview ?? undefined,
               stream: streamName,
-            });
+            }, Date.now(), zone);
             return (
               <li className="py-2" key={r.id}>
                 <Link

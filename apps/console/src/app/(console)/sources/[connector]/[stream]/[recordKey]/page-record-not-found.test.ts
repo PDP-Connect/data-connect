@@ -57,7 +57,7 @@ const KIND_TITLE_FALLBACK_RE = /const detailPreview = recordTitlePreview\(/;
 const OMITS_REDUNDANT_KIND_CRUMB_RE = /\.\.\.\(recordCrumb \? \[\{ label: recordCrumb \}\] : \[\]\)/;
 const SHARED_CONNECTION_NAME_RE = /connectionDisplayName\(\s*connection\.display_name,\s*connection\.connector_display_name,\s*connection\.connector_id\s*\)/;
 const UPDATED_TIME_RE = /Updated \{updatedAt\}/;
-const SOURCE_TIME_FALLBACK_RE = /const displayAt = exploreRecordCalendarDate\(display\.value\) \? display\.value : record\.emitted_at;\s*const sourceUpdatedAt = recordEventTime\(displayAt, record\.data, declaredRoles\);\s*const updatedAt = <RecordDate initialOffset=\{initialOffset\} value=\{sourceUpdatedAt\} \/>;/;
+const SOURCE_TIME_FALLBACK_RE = /const displayAt = exploreRecordCalendarDate\(display\.value, zone\) \? display\.value : record\.emitted_at;\s*const sourceUpdatedAt = recordEventTime\(displayAt, record\.data, declaredRoles\);\s*const updatedAt = <RecordDate initialOffset=\{initialOffset\} value=\{sourceUpdatedAt\} \/>;/;
 const HIDDEN_KIND_GLYPH_RE = /<RecordIdentity[^>]*showGlyph=\{false\}/;
 const SCHEMA_TYPES_TO_INSPECTOR_RE = /<RecordInspector[\s\S]*?fieldSchemaTypes=\{deriveFieldSchemaTypes\(recordMetadata\)\}/;
 const HIDDEN_SOURCE_TIME_FIELD_RE = /<RecordInspector[\s\S]*?hiddenBodyFields=\{semanticTs \? \[semanticTs\.field\] : undefined\}/;

@@ -38,10 +38,37 @@ export function reportedPersonClock(offsetValue?: string, zoneValue?: string): P
 export function personOffset(value: string | undefined, serverOffset = -new Date().getTimezoneOffset()): number {
   return reportedPersonOffset(value) ?? serverOffset;
 }
-export function personDay(at: string | number, offset: number): string {
-  return new Date((typeof at === "number" ? at : Date.parse(at)) + offset * 60_000).toISOString().slice(0,10);
+/** A person's zone: a named zone (follows seasonal changes) or a fixed offset in minutes east of UTC. */
+export type PersonZone = number | string;
+
+const CALENDAR_DAY = /^\d{4}-\d{2}-\d{2}$/;
+const zoneDayFormatters = new Map<string, Intl.DateTimeFormat>();
+
+/**
+ * THE day function: the calendar day (YYYY-MM-DD) that contains an instant, in the person's own zone.
+ * Every day group, "Today" cut and written date goes through here, so none can read a different day.
+ */
+export function personDay(at: string | number, zone: PersonZone): string {
+  // A date written without a time is a calendar day already; it has no instant to move between zones.
+  if (typeof at === "string" && CALENDAR_DAY.test(at)) return at;
+  const ms = typeof at === "number" ? at : Date.parse(at);
+  if (typeof zone === "number") {
+    return new Date(ms + zone * 60_000).toISOString().slice(0, 10);
+  }
+  let formatter = zoneDayFormatters.get(zone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-CA", { day: "2-digit", month: "2-digit", timeZone: zone, year: "numeric" });
+    zoneDayFormatters.set(zone, formatter);
+  }
+  const parts = formatter.formatToParts(ms);
+  const value = (type: Intl.DateTimeFormatPartTypes) => parts.find(part => part.type === type)?.value;
+  return `${value("year")}-${value("month")}-${value("day")}`;
 }
-export function dayLabel(day: string, offset: number, now = Date.now()): string {
+/** The zone to hand to `personDay`: the named zone when the browser reported one, else its offset. */
+export function zoneOfClock(clock: PersonClock): PersonZone {
+  return clock.timeZone ?? clock.offset;
+}
+export function dayLabel(day: string, offset: PersonZone, now = Date.now()): string {
   if (day === personDay(now, offset)) { return "Today"; }
   if (day === personDay(now - 86_400_000, offset)) { return "Yesterday"; }
   return new Date(`${day}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
@@ -87,6 +114,6 @@ export function startedAgo(at: string, now = Date.now()): string {
 }
 
 /** Absolute dates first use the same day cut as the reader's history. */
-export function personDate(at: string | number, offset: number, includeYear = true): string {
+export function personDate(at: string | number, offset: PersonZone, includeYear = true): string {
   return new Date(`${personDay(at,offset)}T12:00:00Z`).toLocaleDateString("en-GB", {day:"numeric",month:"short",year:includeYear ? "numeric" : undefined,timeZone:"UTC"});
 }

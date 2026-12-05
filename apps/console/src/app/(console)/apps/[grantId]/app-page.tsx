@@ -35,7 +35,8 @@ export function AppPage({
   const [approvalsOpen, setApprovalsOpen] = useState(false);
   const hasRecentReading = Boolean(recent?.rows.length || recent?.records?.length || recent?.recordsFailed);
   const offset = recent?.offset ?? app.offset ?? -new Date().getTimezoneOffset();
-  const date = (value: string) => personDate(value, offset);
+  const zone = recent?.timeZone ?? offset;
+  const date = (value: string) => personDate(value, zone);
   const removal = useAppRemoval(
     app.clientIds,
     Boolean(demo),
@@ -125,9 +126,9 @@ export function AppPage({
   const origin = reading && app.verified ? appOriginLine(app) : "";
   const approvals = appApprovals(app, offset);
   // The loader's clock, not the render's: with no clock every approval shows its year.
-  const thisYear = recent?.now === undefined ? "" : personDay(recent.now, offset).slice(0, 4);
+  const thisYear = recent?.now === undefined ? "" : personDay(recent.now, zone).slice(0, 4);
   const approvalLabel = (day: string, count: number) =>
-    `Allowed ${personDate(day, offset, day.slice(0, 4) !== thisYear)}, ${count.toLocaleString("en-US")} data source${count === 1 ? "" : "s"}`;
+    `Allowed ${personDate(day, zone, day.slice(0, 4) !== thisYear)}, ${count.toLocaleString("en-US")} data source${count === 1 ? "" : "s"}`;
   return (
     <ThingPage
       state={<>{state}{origin ? <span className="rr-g-second">{origin}.</span> : null}{unrecognized ? (

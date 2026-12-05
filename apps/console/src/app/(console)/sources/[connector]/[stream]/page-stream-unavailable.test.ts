@@ -163,7 +163,8 @@ test("a kind row is titled by Explore's rule, so a record without a declared tit
       preview: buildRecordPreview(kind, data, {}, {}) ?? undefined,
       stream: "top_artists",
     },
-    Date.UTC(2026, 10, 25, 19)
+    Date.UTC(2026, 10, 25, 19),
+    0
   );
 
   // Data-repair brief, P1: the same calm row Explore shows (Explore titles this record "Taylor Swift").
@@ -176,7 +177,7 @@ test("a kind row is titled by Explore's rule, so a record without a declared tit
 
 test("round-6: an empty title part uses the record's own text, with no stray bullet", () => {
   const preview: RecordPreview = { body: "Taylor Swift", kind: "generic", title: " " };
-  const row = exploreRecordRow({ connectionDisplayName: "Spotify", displayAt: "", preview, stream: "top_artists" });
+  const row = exploreRecordRow({ connectionDisplayName: "Spotify", displayAt: "", preview, stream: "top_artists" }, Date.now(), 0);
 
   // Data-repair brief, P2: an empty title part must not leave a stray bullet or hide the text.
   assert.equal(row.title, "Taylor Swift");

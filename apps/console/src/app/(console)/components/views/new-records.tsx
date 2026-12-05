@@ -89,7 +89,7 @@ function moreFromName(sources: HistorySource[], entry: ExplorerFeedEntry): strin
 
 function homeRecordTimeLabel(value: string, offset: number | null, timeZone: string | undefined, now: number): string | null {
   if (offset !== null) return recordClockLabel(value, { offset, timeZone });
-  if (writtenRecordDay(value)) return exploreRecordCalendarDate(value);
+  if (writtenRecordDay(value)) return exploreRecordCalendarDate(value, 0); // a written day has no instant to move
   return Number.isFinite(Date.parse(value)) ? formatRelative(new Date(value), now) : null;
 }
 
@@ -117,7 +117,7 @@ export function NewRecords({ entries, failed, hiddenKinds = [], now, sources = [
         {offset === null || day === null || day === rows[index - 1]?.day ? null : (
           <p className="rr-g-record-day">{dayLabel(day, offset, now)}</p>
         )}
-        <RecordRow entry={entry} now={now} timeLabel={homeRecordTimeLabel(recordTimeValue(entry), offset, timeZone, now)} detail={entry.preview?.author} />
+        <RecordRow entry={entry} now={now} zone={timeZone ?? offset ?? 0} timeLabel={homeRecordTimeLabel(recordTimeValue(entry), offset, timeZone, now)} detail={entry.preview?.author} />
         {more ? (
           <a className="rr-g-row__more hover:underline" href={entry.connectionId ? `/explore?connection=${encodeURIComponent(entry.connectionId)}` : "/explore"}>
             <span className="rr-g-second">{homeMoreRecords(more, moreFromName(sources, entry), partial)}</span>

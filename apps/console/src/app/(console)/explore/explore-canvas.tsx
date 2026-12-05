@@ -40,6 +40,7 @@
 "use client";
 
 import { useViewerTimeZone } from "./use-viewer-time-zone.ts";
+import type { ViewerTimeZone } from "./record-calendar-day.ts";
 import { Button } from "../components/button.tsx";
 import { ChosenFilter } from "../components/chosen-filter.tsx";
 import { FilterPill } from "../components/filter-pill.tsx";
@@ -1764,9 +1765,10 @@ function ConnectionFacets({
 // ─── Feed row ─────────────────────────────────────────────────────
 
 /** What every row's second line needs to know about the page: a kind is chosen; which sources have several accounts. */
-const ExploreRowContext = createContext<{ kindChosen: boolean; multiAccountConnectors: ReadonlySet<string> }>({
+const ExploreRowContext = createContext<{ kindChosen: boolean; multiAccountConnectors: ReadonlySet<string>; zone: ViewerTimeZone }>({
   kindChosen: false,
   multiAccountConnectors: new Set(),
+  zone: 0,
 });
 
 function FeedRow({
@@ -1788,11 +1790,11 @@ function FeedRow({
   onClearSelection: () => void;
   onArrow: (direction: -1 | 1) => void;
 }) {
-  const { kindChosen, multiAccountConnectors } = useContext(ExploreRowContext);
+  const { kindChosen, multiAccountConnectors, zone } = useContext(ExploreRowContext);
   const account = multiAccountConnectors.has(entry.connectorId)
     ? (exploreAccountLabel(entry.connectionDisplayName, entry.connectorId) ?? null)
     : null;
-  return <RecordRow account={account} entry={entry} hideKind={kindChosen} now={useExploreNow()} />;
+  return <RecordRow account={account} entry={entry} hideKind={kindChosen} now={useExploreNow()} zone={zone} />;
 }
 
 // ─── Day feed with burst collapse ─────────────────────────────────
@@ -2387,8 +2389,9 @@ function FeedBody({
     return {
       kindChosen,
       multiAccountConnectors: new Set([...perConnector].filter(([, count]) => count > 1).map(([connectorId]) => connectorId)),
+      zone,
     };
-  }, [data.connections, kindChosen]);
+  }, [data.connections, kindChosen, zone]);
   // Upcoming is ALREADY a collapsed disclosure — render its loaded records as a flat
   // day-bucketed list, NOT a second burst-collapse layer (the double-"expand" clunk).
   const upcoming = useMemo(() => groupFeedDaysNoBursts([...data.upcoming], now, zone), [data.upcoming, now, zone]);

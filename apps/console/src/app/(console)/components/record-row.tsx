@@ -3,14 +3,17 @@
 import { formatRelative } from "@pdpp/display";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
+import type { PersonZone } from "../history/day-cut.ts";
 import { recordTimeValue, writtenRecordDay } from "../explore/record-calendar-day.ts";
 import { exploreRecordRow, exploreRecordSecond } from "../explore/explore-presentation.ts";
 import { Row } from "./row.tsx";
 import { ConnectorMark } from "./connector-mark.tsx";
 /** Same namer as Explore; undeclared generic fields never become a raw-data headline. */
-export function RecordRow({ entry, now, underDayHeading = false, timeLabel, detail, account, hideKind }: {
+export function RecordRow({ entry, now, zone, underDayHeading = false, timeLabel, detail, account, hideKind }: {
   entry: ExplorerFeedEntry;
   now: number;
+  /** The person's own zone, so a record's date is the day it was on for them. */
+  zone: PersonZone;
   underDayHeading?: boolean;
   timeLabel?: string | null;
   detail?: string | undefined;
@@ -20,7 +23,7 @@ export function RecordRow({ entry, now, underDayHeading = false, timeLabel, deta
   hideKind?: boolean;
 }) {
   const displayAt = recordTimeValue(entry);
-  const row = exploreRecordRow({ ...entry, displayAt }, now);
+  const row = exploreRecordRow({ ...entry, displayAt }, now, zone);
   const relativeTime = Number.isFinite(Date.parse(displayAt))
     ? formatRelative(new Date(displayAt), now)
     : "Unknown time";
