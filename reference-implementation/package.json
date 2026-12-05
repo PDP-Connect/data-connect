@@ -73,7 +73,7 @@
     "test:sqlite-encryption-matrix": "node --test test/sqlite-encryption-vector-matrix.test.mjs",
     "test:live-cdp": "PDPP_TEST_LIVE_CDP=1 node --import tsx ../scripts/test-scratch/run-command.ts -- node --test test/run-interaction-stream-cdp-live.test.ts",
     "test:live-neko": "PDPP_TEST_LIVE_NEKO=1 node --import tsx ../scripts/test-scratch/run-command.ts -- node --test --import tsx test/run-interaction-stream-neko-live.test.ts",
-    "test:manual-upload-no-whole-file-read": "node --import tsx ../scripts/test-scratch/run-command.ts -- node --experimental-test-module-mocks --expose-gc --test --import tsx test/manual-upload-whatsapp-no-whole-file-read.test.ts",
+    "test:manual-upload-no-whole-file-read": "PDPP_TEST_REQUIRE_GC=1 node --import tsx ../scripts/test-scratch/run-command.ts -- node --experimental-test-module-mocks --expose-gc --test --import tsx test/manual-upload-whatsapp-no-whole-file-read.test.ts",
     "test:run-generation-fencing-terminal-write-failure": "node --import tsx ../scripts/test-scratch/run-command.ts -- node --experimental-test-module-mocks --test --import tsx test/run-generation-fencing-terminal-write-failure.test.ts",
     "test:seam:pr89": "TEST_SANDBOX_PG=${TEST_SANDBOX_PG:-18} node --import tsx ../scripts/test-scratch/run-command.ts -- scripts/test-sandboxed.sh --pg-env PDPP_TEST_SANDBOX_PG_URL --cpu 200 --mem 4G -- scripts/test-postgres-private.sh node --import tsx scripts/run-pr89-seam.ts",
     "test:seam:pr89:receipt": "node --import tsx ../scripts/test-scratch/run-command.ts -- node --test --import tsx scripts/check-pr89-seam-receipt.test.ts",
