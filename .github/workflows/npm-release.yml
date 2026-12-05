@@ -356,6 +356,15 @@ jobs:
       - name: Install release tooling
         run: npm ci --prefix release-tooling
 
+      # Each package's `prepack` runs `pnpm run build` while npm publishes, on the
+      # Node 26 just selected. pnpm comes from the Corepack shim that `Setup pnpm`
+      # put beside the Node 24 install, which stays on PATH. semantic-release pushes
+      # the git tag before it publishes anything, so a missing pnpm found only at the
+      # first `prepack` would leave a tagged release with nothing published and no
+      # way to resume. Fail here instead, before semantic-release starts.
+      - name: Check pnpm still runs after the Node switch
+        run: pnpm --version
+
       # Publishes through the same plugin chain either way. The forced path
       # must re-apply the forced rules here: this job runs a fresh
       # semantic-release, so running the gated config would re-analyze the
