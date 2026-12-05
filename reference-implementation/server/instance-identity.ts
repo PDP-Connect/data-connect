@@ -179,7 +179,8 @@ function writableByThisUser(dir: string): boolean {
  * this server's own), must flush, or the start fails and names the folder: carrying on would let the
  * database record an identity whose folder a power loss can lose. A folder above those that this user cannot
  * write to (the system's own, or a read-only mount) can hold no entry this user made; one that cannot be
- * opened is left. The test is the right to make an entry, not ownership.
+ * opened is left. The test is the right to make an entry, not ownership. It reads this process's current
+ * credentials, so it assumes the same user and permissions between a failed start and its retry.
  */
 function syncAncestors(dataDir: string, platform: NodeJS.Platform): void {
   if (!hasDirectoryFsync(platform)) return;
