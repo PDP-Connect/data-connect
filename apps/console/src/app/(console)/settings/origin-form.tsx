@@ -14,12 +14,14 @@ export function isOriginInput(done: Extract<Prepared, { kind: "allow" }>): boole
   return done.draft.configuration.inputRequirements.some((item) => item.actionId === done.action.id && item.kind === "https-origin" && !item.secret);
 }
 
-export function OriginForm({ action, draft, busy, onAllow }: {
+export function OriginForm({ action, draft, busy, onAllow, onRetry }: {
   action: Action;
   draft: Draft;
   busy: boolean;
   /** May return a promise; the form ignores a second click until it settles. */
   onAllow: (action: Action, input: { value?: string }) => void;
+  /** Reads the step's details again. Shown only when they did not load. */
+  onRetry: () => void;
 }) {
   const [value, setValue] = useState("");
   // A second click can arrive before `busy` renders; the ref closes that gap.
@@ -64,6 +66,11 @@ export function OriginForm({ action, draft, busy, onAllow }: {
         <Button tone="filled" disabled={busy || !complete || value.trim() === ""} onClick={() => void submit()} type="button">
           Check and turn on
         </Button>
+        {complete ? null : (
+          <Button tone="outlined" disabled={busy} onClick={onRetry} type="button">
+            Try again
+          </Button>
+        )}
       </div>
     </section>
   );

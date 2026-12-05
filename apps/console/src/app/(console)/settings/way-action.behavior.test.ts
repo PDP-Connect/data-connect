@@ -191,6 +191,30 @@ test("the address form has one field, one sentence and one button, and prints no
   });
 });
 
+for (const [name, inputs] of [["the address form", [originInput]], ["the Allow card", []]] as const) {
+  test(`${name} offers a Try again that reads the step again when its details did not load`, async () => {
+    const bare = action({ consent: undefined, effects: { writes: [], networkOrigins: ["https://x.invalid"], requiresPrivilege: false, restartRequired: false } });
+    let reads = 0;
+    const handler = host({
+      "/drafts": () => {
+        reads += 1;
+        return ok(draftWith([reads === 1 ? bare : effectful], [...inputs]));
+      },
+    });
+    await withScreen(handler, async ({ container, settle, text }) => {
+      assert.match(text(), /We couldn't load this (step's|service's) details\. Try again\./);
+      const retry = [...container.querySelectorAll("button")].find((node) => node.textContent === "Try again");
+      assert.ok(retry, "the notice has a Try again control");
+      assert.equal(retry.disabled, false);
+      const before = reads;
+      await act(async () => retry.click());
+      await settle();
+      assert.ok(reads > before, "Try again reads the step again");
+      assert.doesNotMatch(text(), /We couldn't load this/);
+    });
+  });
+}
+
 test("a step's own words never name the dependency, whichever form shows them", async () => {
   const install = action({
     effects: { writes: [], networkOrigins: ["https://x.invalid"], requiresPrivilege: false, restartRequired: false },
