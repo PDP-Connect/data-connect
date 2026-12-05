@@ -105,6 +105,16 @@ describe("personal-server production dependency listing", () => {
       assert.throws(() => listProductionDependencyPaths({ root }), /hono/)
     })
 
+    it("fails when a dependency is also declared as an optional peer and is not installed", () => {
+      const root = newRoot()
+      install(root, {
+        dependencies: { hono: "1" },
+        peerDependencies: { hono: "1" },
+        peerDependenciesMeta: { hono: { optional: true } },
+      })
+      assert.throws(() => listProductionDependencyPaths({ root }), /hono/)
+    })
+
     it("still skips an optional dependency, and an optional peer, that is not installed", () => {
       const root = newRoot()
       install(root, { dependencies: { server: "1" }, optionalDependencies: { "native-for-another-platform": "1" } })

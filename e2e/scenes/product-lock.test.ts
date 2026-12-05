@@ -301,9 +301,12 @@ snapshots:
 `
 
 /** An install that matches `SOURCES_LOCK`, with the given versions and link shape for the three source packages. */
-function sourcesFixture({ tarball = "1.0.0", git = "2.0.0", link = "symlink" }: { tarball?: string; git?: string; link?: "symlink" | "copy" | "elsewhere" } = {}) {
+function sourcesFixture({ tarball = "1.0.0", git = "2.0.0", link = "symlink", installedLock = SOURCES_LOCK }: { tarball?: string; git?: string; link?: "symlink" | "copy" | "elsewhere"; installedLock?: string | null } = {}) {
   const root = mkdtempSync(join(tmpdir(), "product-lock-sources-"))
   writeFileSync(join(root, "pnpm-lock.yaml"), SOURCES_LOCK)
+  // pnpm leaves a copy of the lock it installed from beside the store; it is what says where each source package came from.
+  mkdirSync(join(root, "node_modules/.pnpm"), { recursive: true })
+  if (installedLock !== null) writeFileSync(join(root, "node_modules/.pnpm/lock.yaml"), installedLock)
   writePackage(join(root, "packages/linked"), "0.0.0")
   writePackage(join(root, "packages/other"), "0.0.0")
   writePackage(join(root, "node_modules/tarball-dep"), tarball)
@@ -357,5 +360,32 @@ test("a source dependency whose lock entry has no version to compare fails close
   const lock = SOURCES_LOCK.replace("    version: 1.0.0\n", "")
   withSources({}, root => {
     assert.ok(installProblems(root, lock, HOST).some(problem => /tarball-dep.*cannot be checked/.test(problem)))
+  })
+})
+
+test("a git dependency moved to another commit at the same version fails", () => {
+  const moved = SOURCES_LOCK.replaceAll("abc123", "def456")
+  withSources({ installedLock: moved }, root => {
+    assert.ok(installProblems(root, SOURCES_LOCK, HOST).some(problem => /git-dep@https:\/\/codeload\.github\.com\/o\/git-dep\/tar\.gz\/abc123 .*installed from a different source/.test(problem)))
+  })
+})
+
+test("a tarball dependency moved to another file at the same version fails", () => {
+  const moved = SOURCES_LOCK.replaceAll("tarball-dep-1.0.0.tgz", "tarball-dep-elsewhere.tgz")
+  withSources({ installedLock: moved }, root => {
+    assert.ok(installProblems(root, SOURCES_LOCK, HOST).some(problem => /tarball-dep@file:vendor\/tarball-dep-1\.0\.0\.tgz/.test(problem)))
+  })
+})
+
+test("a source dependency with no record of what was installed fails closed", () => {
+  withSources({ installedLock: null }, root => {
+    const problems = installProblems(root, SOURCES_LOCK, HOST)
+    assert.ok(problems.some(problem => /git-dep@https:.*cannot be verified.*node_modules\/\.pnpm\/lock\.yaml/.test(problem)))
+  })
+})
+
+test("a source dependency the installed lock does not list fails closed", () => {
+  withSources({ installedLock: "lockfileVersion: '9.0'\n\npackages:\n\nsnapshots:\n" }, root => {
+    assert.ok(installProblems(root, SOURCES_LOCK, HOST).some(problem => /tarball-dep@file:.*not in the installed lock/.test(problem)))
   })
 })

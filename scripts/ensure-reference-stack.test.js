@@ -1004,72 +1004,119 @@ fs.writeFileSync(${JSON.stringify(invocationsPath)}, JSON.stringify(invocations)
     ])
   })
 
-  it("refuses a staged install that resolved a package the workspace lock does not pin", () => {
-    const project = mkdtempSync(join(tmpdir(), "reference-stack-project-"))
-    temporaryRoots.push(project)
-    const stage = mkdtempSync(join(tmpdir(), "reference-stack-stage-"))
-    temporaryRoots.push(stage)
-    const lock = packages =>
-      `---\nlockfileVersion: '9.0'\n---\nlockfileVersion: '9.0'\npackages:\n${packages
-        .map(key => `  '${key}':\n    resolution: {integrity: sha512-fixture}\n`)
+  // A pnpm lock as the project writes it, after pnpm's own first document.
+  // `packages` is every locked [key, integrity]. The reference implementation
+  // importer lists `direct`, and `edges` (key -> keys) gives what each package
+  // needs; `tsx` belongs to the root importer. `others` are other importers'
+  // direct dependencies, which the stage must not draw on.
+  const versionOf = key => key.slice(key.lastIndexOf("@") + 1)
+  const nameOf = key => key.slice(0, key.lastIndexOf("@"))
+  const lockText = ({
+    pnpmOwn = [],
+    packages,
+    direct = packages.map(([key]) => key).filter(key => nameOf(key) !== "tsx"),
+    edges = {},
+    others = {},
+    referenceImporter = true,
+  }) => {
+    const importer = (path, keys) =>
+      `  ${path}:\n    dependencies:\n${keys
+        .map(key => `      '${nameOf(key)}':\n        specifier: x\n        version: ${versionOf(key)}\n`)
         .join("")}`
-    writeFileSync(join(project, "pnpm-lock.yaml"), lock(["tsx@4.23.13", "zod@4.6.7"]))
-
-    writeFileSync(
-      join(stage, "pnpm-lock.yaml"),
-      lock(["tsx@4.23.13", "@pdpp/cli@file:vendor-packages/cli"])
-    )
-    expect(() => assertStageUsesWorkspaceLock(project, stage)).not.toThrow()
-
-    writeFileSync(
-      join(stage, "pnpm-lock.yaml"),
-      lock(["tsx@4.23.13", "zod@4.6.8", "@pdpp/cli@file:vendor-packages/cli"])
-    )
-    expect(() => assertStageUsesWorkspaceLock(project, stage)).toThrow(
-      /does not pin: zod@4\.6\.8/
-    )
-  })
-
-  describe("the staged install is compared with the project's lock document, key and integrity", () => {
-    const lockFile = ({ pnpmOwn = [], project }) =>
+    return (
       `---\nlockfileVersion: '9.0'\npackages:\n${pnpmOwn
         .map(key => `  '${key}':\n    resolution: {integrity: sha512-pnpm}\n`)
-        .join("")}---\nlockfileVersion: '9.0'\npackages:\n${project
+        .join("")}---\nlockfileVersion: '9.0'\n\nimporters:\n\n` +
+      `  .:\n    devDependencies:\n      tsx:\n        specifier: x\n        version: 4.23.13\n` +
+      (referenceImporter ? importer("reference-implementation", direct) : "") +
+      Object.entries(others)
+        .map(([path, keys]) => importer(path, keys))
+        .join("") +
+      `\npackages:\n${packages
         .map(([key, integrity]) => `  '${key}':\n    resolution: {integrity: ${integrity}}\n`)
+        .join("")}\nsnapshots:\n${packages
+        .map(([key]) => {
+          const needs = edges[key] ?? []
+          return needs.length === 0
+            ? `  '${key}': {}\n`
+            : `  '${key}':\n    dependencies:\n${needs.map(need => `      '${nameOf(need)}': ${versionOf(need)}\n`).join("")}`
+        })
         .join("")}`
+    )
+  }
 
+  describe("the staged install is compared with what the reference implementation pins", () => {
     function check(workspace, stage) {
       const project = mkdtempSync(join(tmpdir(), "reference-stack-project-"))
       temporaryRoots.push(project)
       const stageRoot = mkdtempSync(join(tmpdir(), "reference-stack-stage-"))
       temporaryRoots.push(stageRoot)
-      writeFileSync(join(project, "pnpm-lock.yaml"), lockFile(workspace))
-      writeFileSync(join(stageRoot, "pnpm-lock.yaml"), lockFile(stage))
+      writeFileSync(join(project, "pnpm-lock.yaml"), lockText(workspace))
+      writeFileSync(join(stageRoot, "pnpm-lock.yaml"), lockText(stage))
       return () => assertStageUsesWorkspaceLock(project, stageRoot)
     }
+    const TSX = ["tsx@4.23.13", "sha512-a"]
+    const LOCAL = ["@pdpp/cli@file:vendor-packages/cli", "sha512-local"]
+
+    it("accepts the packages the workspace pins and the local packages, and refuses one it does not pin", () => {
+      const workspace = { packages: [TSX, ["zod@4.6.7", "sha512-z"]] }
+      expect(check(workspace, { packages: [TSX, LOCAL] })).not.toThrow()
+      expect(
+        check(workspace, { packages: [TSX, ["zod@4.6.8", "sha512-z8"], LOCAL] })
+      ).toThrow(/does not pin: zod@4\.6\.8/)
+    })
 
     it("does not count a package in pnpm's own first document as one the workspace pins", () => {
       const run = check(
-        { pnpmOwn: ["zod@4.6.8"], project: [["tsx@4.23.13", "sha512-a"]] },
-        { project: [["tsx@4.23.13", "sha512-a"], ["zod@4.6.8", "sha512-z"]] }
+        { pnpmOwn: ["zod@4.6.8"], packages: [TSX] },
+        { packages: [TSX, ["zod@4.6.8", "sha512-z"]] }
       )
       expect(run).toThrow(/does not pin: zod@4\.6\.8/)
     })
 
     it("refuses a package the workspace pins at another integrity", () => {
       const run = check(
-        { project: [["tsx@4.23.13", "sha512-a"]] },
-        { project: [["tsx@4.23.13", "sha512-different"]] }
+        { packages: [TSX] },
+        { packages: [["tsx@4.23.13", "sha512-different"]] }
       )
       expect(run).toThrow(/tsx@4\.23\.13/)
     })
 
     it("ignores the pinned pnpm's own packages in the stage's first document", () => {
-      const run = check(
-        { project: [["tsx@4.23.13", "sha512-a"]] },
-        { pnpmOwn: ["pnpm@12.26.0"], project: [["tsx@4.23.13", "sha512-a"]] }
-      )
+      const run = check({ packages: [TSX] }, { pnpmOwn: ["pnpm@12.26.0"], packages: [TSX] })
       expect(run).not.toThrow()
+    })
+
+    it("refuses a version another importer pins when the reference implementation pins a different one", () => {
+      const workspace = {
+        packages: [TSX, ["foo@1.0.0", "sha512-1"], ["foo@2.0.0", "sha512-2"]],
+        direct: ["foo@1.0.0"],
+        others: { "apps/console": ["foo@2.0.0"] },
+      }
+      expect(check(workspace, { packages: [TSX, ["foo@1.0.0", "sha512-1"]] })).not.toThrow()
+      expect(check(workspace, { packages: [TSX, ["foo@2.0.0", "sha512-2"]] })).toThrow(
+        /does not pin: foo@2\.0\.0/
+      )
+    })
+
+    it("accepts a package the reference implementation reaches only through another package", () => {
+      const workspace = {
+        packages: [TSX, ["a@1.0.0", "sha512-a1"], ["b@1.0.0", "sha512-b1"], ["b@2.0.0", "sha512-b2"]],
+        direct: ["a@1.0.0"],
+        edges: { "a@1.0.0": ["b@1.0.0"] },
+        others: { "apps/console": ["b@2.0.0"] },
+      }
+      expect(
+        check(workspace, { packages: [TSX, ["a@1.0.0", "sha512-a1"], ["b@1.0.0", "sha512-b1"]] })
+      ).not.toThrow()
+      expect(
+        check(workspace, { packages: [TSX, ["a@1.0.0", "sha512-a1"], ["b@2.0.0", "sha512-b2"]] })
+      ).toThrow(/does not pin: b@2\.0\.0/)
+    })
+
+    it("fails closed when the workspace lock has no reference implementation importer", () => {
+      const run = check({ packages: [TSX], referenceImporter: false }, { packages: [TSX] })
+      expect(run).toThrow(/reference-implementation/)
     })
   })
 

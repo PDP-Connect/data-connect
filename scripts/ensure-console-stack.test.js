@@ -783,11 +783,42 @@ describe("ensure console stack", () => {
       try {
         const store = join(root, "node_modules", ".pnpm")
         mkdirSync(join(store, "@scope+gone@1.0.0", "node_modules", "@scope"), { recursive: true })
+        mkdirSync(join(root, "apps", "console", "node_modules", "@scope"), { recursive: true })
         symlinkSync(
-          join("..", "..", "..", "node_modules", ".pnpm", "@scope+gone@1.0.0", "node_modules", "@scope", "gone"),
-          join(root, "apps", "console", "node_modules", "gone")
+          join("..", "..", "..", "..", "node_modules", ".pnpm", "@scope+gone@1.0.0", "node_modules", "@scope", "gone"),
+          join(root, "apps", "console", "node_modules", "@scope", "gone")
         )
         expect(() => flattenPnpmStore(root)).toThrow(/@scope\/gone/)
+      } finally {
+        rmSync(root, { force: true, recursive: true })
+      }
+    })
+
+    it("fails when a link into the store is an alias, whose own name would stop resolving", () => {
+      const root = createStandalone()
+      try {
+        const store = join(root, "node_modules", ".pnpm")
+        writePackage(join(store, "real@1.0.0", "node_modules", "real"))
+        symlinkSync(
+          join("..", "..", "..", "node_modules", ".pnpm", "real@1.0.0", "node_modules", "real"),
+          join(root, "apps", "console", "node_modules", "alias")
+        )
+        expect(() => flattenPnpmStore(root)).toThrow(/alias[\s\S]*real|real[\s\S]*alias/)
+      } finally {
+        rmSync(root, { force: true, recursive: true })
+      }
+    })
+
+    it("fails when a link between store entries is an alias", () => {
+      const root = createStandalone()
+      try {
+        const store = join(root, "node_modules", ".pnpm")
+        writePackage(join(store, "real@1.0.0", "node_modules", "real"))
+        symlinkSync(
+          join("..", "..", "real@1.0.0", "node_modules", "real"),
+          join(store, "next@1.0.0", "node_modules", "alias")
+        )
+        expect(() => flattenPnpmStore(root)).toThrow(/alias/)
       } finally {
         rmSync(root, { force: true, recursive: true })
       }
