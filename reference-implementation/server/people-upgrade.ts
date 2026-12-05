@@ -32,7 +32,7 @@ import type {
  * subject column must be listed here or named in IGNORED_SUBJECT_TABLES;
  * test/people-first-invite-roots.test.ts compares this list with both schemas.
  */
-interface Root {
+export interface Root {
 	/** What the admin reads in the summary. */
 	readonly noun: string;
 	readonly table: string;
@@ -206,7 +206,7 @@ function claimableShape(root: Root): string {
 }
 
 /** `owned`: the admin's. `unowned`: no owner, or someone else. `unassigned`: no owner at all, and a claim can set one. */
-function rootCount(root: Root, mode: "owned" | "unowned" | "unassigned"): string {
+export function rootCount(root: Root, mode: "owned" | "unowned" | "unassigned"): string {
 	const subject = subjectExpression(root);
 	const ownerless = `${subject} IS NULL AND NOT (${ownerlessAllowed(root) ?? "1 = 0"})`;
 	const who =
@@ -215,7 +215,8 @@ function rootCount(root: Root, mode: "owned" | "unowned" | "unassigned"): string
 			: mode === "unassigned"
 				? `${ownerless}${claimableShape(root)}`
 				: `((${ownerless}) OR ${subject} <> ?)`;
-	const what = root.distinct ? `COUNT(DISTINCT ${root.distinct})` : "COUNT(*)";
+	// The apps summary counts an app once however many grants it has; what a claim can take is the rows it updates.
+	const what = root.distinct && mode !== "unassigned" ? `COUNT(DISTINCT ${root.distinct})` : "COUNT(*)";
 	return `SELECT ${what} AS n FROM ${root.table} WHERE ${who}${root.live ? ` AND ${root.live}` : ""}`;
 }
 

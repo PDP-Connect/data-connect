@@ -11,7 +11,9 @@
 import assert from "node:assert/strict";
 import { createHash, createHmac } from "node:crypto";
 import { after, before, test } from "node:test";
-import { sqlAll } from "../server/stores/people-store.ts";
+import { getDb } from "../server/db.ts";
+import { isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
+import { createPeopleInvite, sqlAll } from "../server/stores/people-store.ts";
 import { type SoloOwnerWorld, signInAs, startPeopleWorld } from "./helpers/people/world.ts";
 
 let world: SoloOwnerWorld;
@@ -40,6 +42,11 @@ async function list() {
 		headers: { Accept: "application/json", Cookie: admin },
 	});
 	return (await response.json() as { invites: { id: string; name: string }[] }).invites;
+}
+
+async function change(sql: string): Promise<void> {
+	if (isPostgresStorageBackend()) await postgresQuery(sql);
+	else getDb().exec(sql);
 }
 
 const tokenOf = (link: string) => new URLSearchParams(new URL(link).hash.slice(1)).get("token") ?? "";
@@ -159,4 +166,26 @@ test("two admins using one key never touch each other's invitations, including a
 	assert.equal(again.status, 201);
 	assert.equal((await sqlAll("SELECT invite_id FROM people_invites WHERE invite_id = ?", [mine.id])).length, 0);
 	assert.equal((await sqlAll("SELECT invite_id FROM people_invites WHERE name = ?", ["Cy"])).length, 2);
+});
+
+test("a replay never answers with a link that is not the invitation's: another link key makes a new invitation, a changed stored hash is refused", async () => {
+	const subject = world.people.A.subject;
+	const idem = "linkkey-0123456789abcdef0123456789abcdef";
+	const oldKey = Buffer.alloc(32, 1);
+	const newKey = Buffer.alloc(32, 2);
+	const first = await createPeopleInvite(subject, "Linus", { key: idem, linkKey: oldKey });
+	assert.ok(first && "token" in first, "made under the first link key");
+	// The key hash is keyed by the link key too, so a server whose link key changed does not match the old row at all.
+	const second = await createPeopleInvite(subject, "Linus", { key: idem, linkKey: newKey });
+	assert.ok(second && "token" in second, "under another link key it is a new invitation, with a link that works");
+	assert.notEqual(second.id, first.id);
+	assert.equal(await preview(second.token), 200);
+	// A row that matches by key and name but holds the hash of another token: the recomputed link would not work.
+	const stored = "stored-0123456789abcdef0123456789abcdef";
+	const made = await (await post("/owner/people/invites", { idempotencyKey: stored, name: "Mona" })).json() as { id: string; link: string };
+	assert.equal(await preview(tokenOf(made.link)), 200);
+	await change(`UPDATE people_invites SET token_hash = '${"0".repeat(64)}' WHERE invite_id = '${made.id}'`);
+	const replay = await post("/owner/people/invites", { idempotencyKey: stored, name: "Mona" });
+	assert.equal(replay.status, 409, "refused, not answered with a recomputed link that fails");
+	assert.equal((await replay.json() as { error: { code: string } }).error.code, "idempotency_key_reused");
 });

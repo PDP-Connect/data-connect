@@ -16,6 +16,7 @@ import { getDb } from "../server/db.ts";
 import {
 	IGNORED_SUBJECT_TABLES,
 	ROOTS,
+	rootCount,
 	runFirstInviteCheck,
 } from "../server/people-upgrade.ts";
 import {
@@ -359,5 +360,18 @@ eachBackend(
 			await people.readInvitingAllowedAt(),
 			"what was checked is what was committed",
 		);
+	},
+);
+
+eachBackend(
+	"what a claim can take counts rows, while the apps summary counts an app once however many grants it has",
+	async () => {
+		const grants = ROOTS.find((root) => root.table === "grants");
+		assert.ok(grants?.distinct, "set-up: grants are summarised by app");
+		// Two ownerless grant rows for one app are two rows the claim updates, so two claimable.
+		assert.match(rootCount(grants, "unassigned"), /COUNT\(\*\)/u);
+		assert.doesNotMatch(rootCount(grants, "unassigned"), /DISTINCT/u);
+		assert.match(rootCount(grants, "owned"), /COUNT\(DISTINCT client_id\)/u);
+		assert.match(rootCount(grants, "unowned"), /COUNT\(DISTINCT client_id\)/u);
 	},
 );

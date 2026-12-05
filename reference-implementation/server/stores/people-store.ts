@@ -616,20 +616,20 @@ export async function createPeopleInvite(
 	);
 	if (changed === 1) return { id: inviteId, name, expiresAt, token };
 	if (!(attempt && keyHash)) return null;
-	const existing = await first<{ invite_id: string; name: string; expires_at: number | string }>(
-		`SELECT invite_id, name, expires_at FROM people_invites
+	const existing = await first<{ invite_id: string; name: string; expires_at: number | string; token_hash: string }>(
+		`SELECT invite_id, name, expires_at, token_hash FROM people_invites
 		 WHERE idempotency_key_hash = ? AND expires_at > ?
 		 AND inviter_id = (SELECT person_id FROM people WHERE subject_id = ? AND ${ACTIVE_ADMIN})`,
 		[keyHash, nowSeconds(), adminSubject],
 	);
 	if (!existing) return null;
 	if (existing.name !== name) return { reused: true };
-	return {
-		id: existing.invite_id,
-		name,
-		expiresAt: Number(existing.expires_at),
-		token: attemptToken(attempt, existing.invite_id),
-	};
+	// The replay recomputes the link rather than reading it, so it must be the link this invitation was made
+	// with. If the stored hash is for another token (made under another key, or changed), answering with the
+	// recomputed link would hand out a link that does not work and call it the original: refuse instead.
+	const replayToken = attemptToken(attempt, existing.invite_id);
+	if (hashInviteToken(replayToken) !== existing.token_hash) return { reused: true };
+	return { id: existing.invite_id, name, expiresAt: Number(existing.expires_at), token: replayToken };
 }
 
 export async function listPeopleInvites() {
