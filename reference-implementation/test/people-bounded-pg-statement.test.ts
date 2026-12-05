@@ -351,6 +351,78 @@ test("no cancel is asked for after one cancel bound past the deadline, retries i
   assert.equal(endedByDeadline(await outcome), false, "the statement's own limit ending it is a failure");
 });
 
+test("a cancel is not sent once the cutoff has passed", async () => {
+  // Connect resolves after the cutoff: the query is not sent.
+  const { client, events } = fakeCancelClient({});
+  let cutoffPassed = false;
+  const connecting: CancelClient = {
+    ...client,
+    connect: async () => {
+      await client.connect();
+      cutoffPassed = true; // the cutoff passed while the connection was being made
+    },
+  };
+  const cancel = cancelOnNewConnection({ options: {} }, { boundMs: 200, newClient: () => connecting });
+  assert.equal(await cancel(1, "deadline-c", () => !cutoffPassed), false);
+  assert.ok(!events.includes("query"), "no pg_cancel_backend was sent after the cutoff");
+  assert.equal(cancelsOpen(), 0);
+});
+
+test("a true that arrives after the cutoff is not ours, and its 57014 is a failure", async () => {
+  // The clock moves inside the fake query: the answer is received after the cutoff.
+  const afterMs = 20;
+  let skewMs = 0;
+  const fake = fakePool({ statementRunsMs: 5000 });
+  const outcome = boundedPostgresStatement(fake.pool, "SELECT 1", [], {
+    deadline: {
+      afterMs,
+      cancel: async () => {
+        skewMs += afterMs + CANCEL_BOUND_MS; // the query took until past the cutoff
+        return true;
+      },
+    },
+    now: () => performance.now() + skewMs,
+    phaseTimeoutMs: 2000,
+    statementTimeoutMs: deadlineBackstopMinMs(afterMs),
+  }).then(
+    () => undefined,
+    (error: unknown) => error
+  );
+  const settleMs = 100;
+  await new Promise((resolve) => setTimeout(resolve, settleMs));
+  fake.abort("canceling statement due to user request"); // the statement ends with a 57014 all the same
+  assert.equal(endedByDeadline(await outcome), false, "a true received after the cutoff is not ours");
+});
+
+test("the deadline is armed at afterMs on whatever the clock's offset is", async () => {
+  const afterMs = 40;
+  const offsetMs = 1_000_000;
+  const askedAt: number[] = [];
+  const fake = fakePool({ statementRunsMs: 5000 });
+  const started = performance.now();
+  const outcome = boundedPostgresStatement(fake.pool, "SELECT 1", [], {
+    deadline: {
+      afterMs,
+      cancel: async () => {
+        askedAt.push(performance.now() - started);
+        fake.abort("canceling statement due to user request");
+        return true;
+      },
+    },
+    now: () => performance.now() + offsetMs,
+    phaseTimeoutMs: 2000,
+    statementTimeoutMs: deadlineBackstopMinMs(afterMs),
+  }).then(
+    () => undefined,
+    (error: unknown) => error
+  );
+  const waitMs = 400;
+  await new Promise((resolve) => setTimeout(resolve, waitMs));
+  assert.equal(askedAt.length, 1, "the timer fired once, at about afterMs, not at once and not an offset late");
+  assert.ok((askedAt[0] ?? 0) >= afterMs - 10 && (askedAt[0] ?? 0) < afterMs + 150, `asked at ${askedAt[0]} ms`);
+  assert.equal(endedByDeadline(await outcome), true);
+});
+
 test("a statement that finishes first is never cancelled, and a cancel in flight is waited for before anything else is sent", async () => {
   const quick = await withDeadline({ afterMs: 150, cancel: async () => true, runsMs: 10 });
   assert.equal(quick.error, undefined);
@@ -470,7 +542,7 @@ test("a cancel connection is bounded in every step, destroyed when it is past it
     const { client, events } = fakeCancelClient(options);
     const cancel = cancelOnNewConnection({ options: {} }, { boundMs, newClient: () => client });
     const started = performance.now();
-    const sent = await cancel(4242, "deadline-x");
+    const sent = await cancel(4242, "deadline-x", () => true);
     return { elapsed: performance.now() - started, events, open: cancelsOpen(), sent };
   };
   const fine = await run({});
@@ -507,7 +579,7 @@ test("no more cancel connections are open than the process cap, and a refused ca
       },
     }
   );
-  const calls = Array.from({ length: MAX_CANCELS_IN_FLIGHT + 3 }, () => cancel(1, "deadline-y"));
+  const calls = Array.from({ length: MAX_CANCELS_IN_FLIGHT + 3 }, () => cancel(1, "deadline-y", () => true));
   assert.equal(cancelsOpen(), MAX_CANCELS_IN_FLIGHT, "the cap is reached and held");
   assert.equal(created.length, MAX_CANCELS_IN_FLIGHT, "the calls over the cap opened no connection");
   assert.deepEqual(await Promise.all(calls), calls.map(() => false));
@@ -526,23 +598,23 @@ test("the count of open cancel connections goes down exactly once on every path,
     }
   );
   for (let attempt = 0; attempt < MAX_CANCELS_IN_FLIGHT * 3; attempt += 1) {
-    assert.equal(await throwingFactory(1, "deadline-z"), false);
+    assert.equal(await throwingFactory(1, "deadline-z", () => true), false);
     assert.equal(cancelsOpen(), 0, "a factory that throws leaves nothing counted, however often it fails");
   }
   // A destroy that throws: the connection is treated as closed and the count still goes down once.
   const { client, events } = fakeCancelClient({ connect: "hang", destroy: "throws" });
   const cancel = cancelOnNewConnection({ options: {} }, { boundMs, newClient: () => client });
-  assert.equal(await cancel(1, "deadline-z"), false);
+  assert.equal(await cancel(1, "deadline-z", () => true), false);
   assert.equal(cancelsOpen(), 0);
   assert.equal(events.filter((event) => event === "destroy").length, 1, "destroy is called once, whatever it does");
   // Many failures in a row never use up the cap.
   for (let attempt = 0; attempt < MAX_CANCELS_IN_FLIGHT * 3; attempt += 1) {
     const failing = fakeCancelClient({ destroy: "throws", query: "fail" });
-    assert.equal(await cancelOnNewConnection({ options: {} }, { boundMs, newClient: () => failing.client })(1, "deadline-z"), false);
+    assert.equal(await cancelOnNewConnection({ options: {} }, { boundMs, newClient: () => failing.client })(1, "deadline-z", () => true), false);
   }
   assert.equal(cancelsOpen(), 0);
   const { client: fine } = fakeCancelClient({});
-  assert.equal(await cancelOnNewConnection({ options: {} }, { boundMs, newClient: () => fine })(1, "deadline-z"), true, "the cap is still free");
+  assert.equal(await cancelOnNewConnection({ options: {} }, { boundMs, newClient: () => fine })(1, "deadline-z", () => true), true, "the cap is still free");
 });
 
 test("one deadline covers the whole cancel: what connect and query use is taken from the close", async () => {
@@ -551,7 +623,7 @@ test("one deadline covers the whole cancel: what connect and query use is taken 
   const { client, events } = fakeCancelClient({ connectMs, end: "hang" });
   const cancel = cancelOnNewConnection({ options: {} }, { boundMs, newClient: () => client });
   const started = performance.now();
-  const sent = await cancel(1, "deadline-w");
+  const sent = await cancel(1, "deadline-w", () => true);
   const took = performance.now() - started;
   assert.equal(sent, true, "the cancel was sent before the close hung");
   assert.ok(took < boundMs + 60, `the whole cancel took ${Math.round(took)} ms against a bound of ${boundMs}, not connect plus a fresh bound`);

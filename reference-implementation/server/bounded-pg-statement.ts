@@ -24,8 +24,11 @@
  * gives no causal signal short of the message text. So the overlap is made impossible by timing: the configured
  * backstop must be at least `deadlineBackstopMinMs` (the deadline, two cancel bounds and a margin), the helper throws at
  * the call if it is not, and it stops asking for a cancel one cancel bound after the deadline, so no cancel of ours can
- * come back true after the backstop could have fired. The one case that stays: an administrator's cancel landing in the
- * same instant as our accepted cancel counts as ours, which is the same result because the run had reached its deadline.
+ * come back true after the backstop could have fired. The cutoff (one cancel bound after the deadline, from the call's
+ * start, on one clock) is checked at each point that matters: immediately before the `pg_cancel_backend` query is sent
+ * (it is not sent after the cutoff) and again when its true is received (a true received after the cutoff is not ours).
+ * The one case that stays: an administrator's cancel landing in the same instant as our accepted cancel counts as ours,
+ * which is the same result because the run had reached its deadline; it can count as ours only inside that window.
  */
 
 import { randomUUID } from "node:crypto";
@@ -48,9 +51,10 @@ export interface BoundedPool {
 /**
  * Cancels the statement tagged `tag` on the backend `pid`, if it is the one running now. True when the cancel was
  * sent. The tag makes it safe against a statement that has just finished: a different statement on the same
- * backend does not carry it, so it is not cancelled.
+ * backend does not carry it, so it is not cancelled. `mayStillSend` is the caller's cutoff: it is asked immediately
+ * before the cancel query is sent, and when it says no the query is not sent and the answer is false.
  */
-export type CancelStatement = (pid: number, tag: string) => Promise<boolean>;
+export type CancelStatement = (pid: number, tag: string, mayStillSend: () => boolean) => Promise<boolean>;
 
 export interface StatementBounds {
   /** How long one phase (acquire, BEGIN, set, statement, COMMIT) may take before it is given up on. */
@@ -130,15 +134,16 @@ function newPgCancelClient(config: ClientConfig): CancelClient {
  */
 export function cancelOnNewConnection(
   pool: { options: ClientConfig },
-  options: { boundMs?: number; newClient?: () => CancelClient } = {}
+  options: { boundMs?: number; newClient?: () => CancelClient; now?: () => number } = {}
 ): CancelStatement {
   const boundMs = options.boundMs ?? CANCEL_BOUND_MS;
-  return async (pid, tag) => {
+  const now = options.now ?? (() => performance.now());
+  return async (pid, tag, mayStillSend) => {
     if (cancelsInFlight >= MAX_CANCELS_IN_FLIGHT) {
       return false;
     }
-    const endsAt = performance.now() + boundMs;
-    const remaining = () => Math.max(0, endsAt - performance.now());
+    const endsAt = now() + boundMs;
+    const remaining = () => Math.max(0, endsAt - now());
     let raised = false;
     let client: CancelClient | undefined;
     let destroyed = false;
@@ -160,6 +165,9 @@ export function cancelOnNewConnection(
       const open = client;
       const attempt = async (): Promise<boolean> => {
         await open.connect();
+        if (!mayStillSend()) {
+          return false; // the cutoff passed while connecting: nothing is sent
+        }
         const sent = await open.query(
           "SELECT pg_cancel_backend(pid) AS sent FROM pg_stat_activity WHERE pid = $1 AND state = 'active' AND query LIKE $2",
           [pid, `/* ${tag} */%`]
@@ -223,14 +231,21 @@ export function timeoutOriginOf(error: unknown): TimeoutOrigin | undefined {
   return typeof error === "object" && error !== null ? timeoutOrigins.get(error) : undefined;
 }
 
-/** `startedAt` is a `performance.now()` reading: a monotonic clock, so a step of the wall clock cannot change what a statement is said to have run. */
-function noteOrigin(error: unknown, phase: string, startedAt: number, bounds: StatementBounds, deadlineCancel: boolean): void {
+/** `startedAt` and `now` are readings of the call's one monotonic clock, so a step of the wall clock cannot change what a statement is said to have run. */
+function noteOrigin(
+  error: unknown,
+  phase: string,
+  startedAt: number,
+  bounds: StatementBounds,
+  deadlineCancel: boolean,
+  now: () => number
+): void {
   if (typeof error === "object" && error !== null && isBoundTimeout(error)) {
     timeoutOrigins.set(error, {
       boundMs: bounds.deadline?.afterMs ?? bounds.statementTimeoutMs,
       deadlineCancel,
       phase,
-      ranMs: performance.now() - startedAt,
+      ranMs: now() - startedAt,
     });
   }
 }
@@ -283,11 +298,11 @@ export async function boundedPostgresStatement(
   const callStartedAt = now();
   const connecting = pool.connect();
   let client: BoundedClient;
-  const acquiring = performance.now();
+  const acquiring = now();
   try {
     client = await within(connecting, "acquire", phaseTimeoutMs);
   } catch (error) {
-    noteOrigin(error, "acquire", acquiring, bounds, false);
+    noteOrigin(error, "acquire", acquiring, bounds, false, now);
     // A connection that arrives after the bound is given straight back; it is not used.
     connecting.then(
       (late) => late.release(),
@@ -302,11 +317,11 @@ export async function boundedPostgresStatement(
     work: Promise<T>,
     cancelledForDeadline: (error: unknown) => Promise<boolean> | boolean = () => false
   ): Promise<T> => {
-    const startedAt = performance.now();
+    const startedAt = now();
     try {
       return await within(work, phase, phaseTimeoutMs);
     } catch (error) {
-      noteOrigin(error, phase, startedAt, bounds, await cancelledForDeadline(error));
+      noteOrigin(error, phase, startedAt, bounds, await cancelledForDeadline(error), now);
       destroy ||= error instanceof PhaseTimeoutError;
       throw error;
     }
@@ -332,13 +347,19 @@ export async function boundedPostgresStatement(
     // No cancel is asked for after one cancel bound past the deadline (retries included, and those after a refusal at the
     // cap): after that the statement's own limits end it, and that ending is a failure.
     const askingEndsAt = deadline.afterMs + CANCEL_BOUND_MS;
-    const mayAsk = () => !(state.finished || state.errored) && now() - callStartedAt < askingEndsAt;
+    const beforeCutoff = () => now() - callStartedAt < askingEndsAt;
+    const mayAsk = () => !(state.finished || state.errored) && beforeCutoff();
     const cancelForDeadline = async (): Promise<void> => {
       while (mayAsk()) {
         state.requested = true;
-        const sent = await deadline.cancel(pid, tag).catch(() => false);
-        if (sent) {
+        const sent = await deadline.cancel(pid, tag, beforeCutoff).catch(() => false);
+        // A true received after the cutoff is not ours: by then the backstop may be about to fire, and a late answer
+        // cannot be told from one that raced it. (A timer is not a hard limit; the reading of the clock is.)
+        if (sent && beforeCutoff()) {
           state.issued = true;
+          return;
+        }
+        if (sent) {
           return;
         }
         if (!mayAsk()) {
@@ -375,7 +396,7 @@ export async function boundedPostgresStatement(
     };
     const timer = setTimeout(() => {
       cancelInFlight = cancelForDeadline();
-    }, Math.max(0, deadline.afterMs - (performance.now() - callStartedAt)));
+    }, Math.max(0, deadline.afterMs - (now() - callStartedAt)));
     try {
       return await step("statement", client.query({ text: `/* ${tag} */ ${sql}`, values: params }), isOurs);
     } finally {
