@@ -17,3 +17,8 @@ export type LiveTopic = (typeof LIVE_TOPICS)[number]
  * tell a member when another person is active. `app-reads` is each person's own and goes to them alone.
  */
 export const ADMIN_LIVE_TOPICS: readonly LiveTopic[] = ["desktop.autostart", "desktop.app-config", "remote-access"]
+
+/** `revisions` without the install-wide admin topics, for a reader who is not an admin. */
+export function withoutAdminTopics(revisions: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.entries(revisions).filter(([topic]) => !ADMIN_LIVE_TOPICS.includes(topic as LiveTopic)))
+}

@@ -16,10 +16,10 @@ import test from "node:test"
 
 import { startServer } from "../server/index.ts"
 import { createLiveRevisions, fileRevision, registerDefaultLiveTopics } from "../server/live-revisions.ts"
-import { LIVE_TOPICS } from "../server/live-topics.ts"
+import { LIVE_TOPICS, withoutAdminTopics } from "../server/live-topics.ts"
 import { createOwnerSessionController } from "../server/owner-session.ts"
 import { resolveReadAuthority } from "../server/read-authority.ts"
-import { mountOwnerLiveAs } from "../server/routes/owner-live.ts"
+import { mountOwnerLiveAs, mountOwnerLiveRs } from "../server/routes/owner-live.ts"
 import { getOwnerSessionStore } from "../server/stores/owner-session-store.ts"
 
 const OWNER_PASSWORD = "live-channel-test-password"
@@ -138,8 +138,7 @@ test("pings are real events on the configured interval", async () => {
     post: (path: string, ...args: unknown[]) => routes.set(`POST ${path}`, args.at(-1) as Handler),
   }
   mountOwnerLiveAs(app, {
-    callerSeesAdminTopics: async () => true,
-    readCurrentSubject: async () => LIVE_SUBJECT,
+    readCurrentAuthority: async () => ({ admin: true, subject: LIVE_SUBJECT }),
     live: createLiveRevisions(),
     onSessionLogout: () => () => undefined,
     pdppError: () => undefined,
@@ -178,7 +177,7 @@ test("a snapshot for a person who is not an admin leaves out the install-wide to
   live.bumpAppReads(LIVE_SUBJECT)
   const admin = await live.snapshot(LIVE_SUBJECT)
   assert.deepEqual(Object.keys(admin).sort(), ["app-reads", "desktop.autostart", "remote-access"])
-  const member = await live.snapshot(LIVE_SUBJECT, { adminTopics: false })
+  const member = withoutAdminTopics(admin)
   assert.deepEqual(Object.keys(member), ["app-reads"], "a member sees only the revision of their own app reads")
 })
 
@@ -193,8 +192,7 @@ for (const admin of [true, false]) {
     const live = createLiveRevisions({ tickMs: 60_000 })
     live.register("desktop.autostart", async () => "autostart-rev")
     mountOwnerLiveAs(app, {
-      callerSeesAdminTopics: async () => admin,
-      readCurrentSubject: async () => LIVE_SUBJECT,
+      readCurrentAuthority: async () => ({ admin, subject: LIVE_SUBJECT }),
       live,
       onSessionLogout: () => () => undefined,
       pdppError: () => undefined,
@@ -230,6 +228,96 @@ for (const admin of [true, false]) {
   })
 }
 
+test("a person demoted while earlier output is still pending gets no install-wide topic they were authorized for", async () => {
+  type Handler = (req: unknown, res: unknown) => unknown
+  const routes = new Map<string, Handler>()
+  const app = {
+    get: (path: string, ...args: unknown[]) => routes.set(`GET ${path}`, args.at(-1) as Handler),
+    post: (path: string, ...args: unknown[]) => routes.set(`POST ${path}`, args.at(-1) as Handler),
+  }
+  let admin = true
+  let releaseSnapshot: (revisions: Record<string, string>) => void = () => undefined
+  let invalidate: (topic: "desktop.autostart" | "app-reads", revision: string) => void = () => undefined
+  const chunks: string[] = []
+  mountOwnerLiveAs(app, {
+    readCurrentAuthority: async () => ({ admin, subject: LIVE_SUBJECT }),
+    live: {
+      bump: () => undefined,
+      bumpAppReads: () => undefined,
+      register: () => undefined,
+      // The first output (the hello) is held here, so everything after it waits in the queue.
+      snapshot: () => new Promise<Record<string, string>>(resolve => { releaseSnapshot = resolve }),
+      subscribe: listener => {
+        invalidate = listener
+        return () => undefined
+      },
+    },
+    onSessionLogout: () => () => undefined,
+    pdppError: () => undefined,
+    pingIntervalMs: 60_000,
+    requireOwnerSession: () => undefined,
+    requireReadAuthority: () => undefined,
+  })
+  let minted = { events_path: "" }
+  const jsonRes = { json: (body: { events_path: string }) => (minted = body), status: () => jsonRes }
+  const request = await liveRouteRequest()
+  await routes.get("POST /_ref/owner-live/sessions")?.(request, jsonRes)
+  let onClose = () => undefined as void
+  void routes.get("GET /_ref/owner-live/:token/events")?.(
+    { ...request, params: { token: minted.events_path.split("/")[3] ?? "" }, raw: { on: (_event: string, listener: () => void) => (onClose = listener) } },
+    {
+      hijack: () => undefined,
+      json: () => undefined,
+      raw: { end: () => undefined, setHeader: () => undefined, statusCode: 0, write: (chunk: string) => chunks.push(chunk) },
+      status: () => undefined,
+    }
+  )
+  await sleep(10)
+  // The person is an admin when these are queued behind the held hello. Then they are demoted.
+  invalidate("desktop.autostart", "rev-2")
+  invalidate("app-reads", "rev-3")
+  admin = false
+  releaseSnapshot({ "app-reads": "rev-1", "desktop.autostart": "rev-1" })
+  await sleep(30)
+  onClose()
+  const written = chunks.join("")
+  assert.ok(written.includes("event: hello"), "control: the stream still writes to the person")
+  assert.ok(written.includes('"topic":"app-reads"'), "control: their own topic still arrives")
+  assert.ok(!written.includes("desktop.autostart"), "nothing install-wide went out after the demotion, in the hello or after it")
+})
+
+test("the revisions read judges the role after its snapshot, so a demotion during the read drops the install-wide topics", async () => {
+  type Handler = (req: unknown, res: unknown) => unknown
+  const routes = new Map<string, Handler>()
+  const app = {
+    get: (path: string, ...args: unknown[]) => routes.set(`GET ${path}`, args.at(-1) as Handler),
+    post: (path: string, ...args: unknown[]) => routes.set(`POST ${path}`, args.at(-1) as Handler),
+  }
+  let admin = true
+  let releaseSnapshot: (revisions: Record<string, string>) => void = () => undefined
+  mountOwnerLiveRs(app, {
+    callerSeesAdminTopics: async () => admin,
+    live: {
+      bump: () => undefined,
+      bumpAppReads: () => undefined,
+      register: () => undefined,
+      snapshot: () => new Promise<Record<string, string>>(resolve => { releaseSnapshot = resolve }),
+      subscribe: () => () => undefined,
+    },
+    ownerSubjectId: () => LIVE_SUBJECT,
+    requireOwner: () => undefined,
+    requireToken: () => undefined,
+  })
+  let answer: unknown = null
+  const res = { json: (body: unknown) => (answer = body), setHeader: () => undefined }
+  const reading = routes.get("GET /v1/owner/live/revisions")?.({}, res)
+  await sleep(10)
+  admin = false
+  releaseSnapshot({ "app-reads": "rev-1", "desktop.autostart": "rev-1", "remote-access": "rev-1" })
+  await reading
+  assert.deepEqual(answer, { data: { revisions: { "app-reads": "rev-1" } }, object: "owner_live_revisions" })
+})
+
 interface StartedServer {
   asPort: number
   asServer: { close: (cb: () => void) => void; closeAllConnections: () => void }
@@ -256,14 +344,13 @@ for (const outcome of ["revoked", "subject-changed", "store-error", "logout-duri
     let ended = 0
     const chunks: string[] = []
     mountOwnerLiveAs(app, {
-      callerSeesAdminTopics: async () => true,
-      readCurrentSubject: async () => {
+      readCurrentAuthority: async () => ({ admin: true, subject: await (async (): Promise<string | null> => {
         readCount += 1
         if (!expired) return LIVE_SUBJECT
         if (outcome === "store-error") throw new Error("session store unavailable")
         if (outcome === "logout-during-read") return await new Promise<string>(resolve => { resolveRead = resolve })
         return outcome === "subject-changed" ? "other-live-person" : null
-      },
+      })() }),
       live: {
         bump: () => undefined,
         bumpAppReads: () => undefined,

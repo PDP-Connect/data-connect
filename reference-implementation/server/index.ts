@@ -299,6 +299,7 @@ import {
   type PersonScope,
   personScopeFromBearer,
   personScopeFromCheckedSubject,
+  personScopeFromOwnerToken,
   personScopeFromReadAuthority,
 } from "./person-scope.ts";
 import { personalDatasetReads } from "./personal-dataset.ts";
@@ -2568,14 +2569,9 @@ function getOwnerTokenSubjectId(req: ReqLike) {
  * Whether this person may receive the install-wide live topics (desktop settings, remote access). An
  * admin may; a member may not; an install with no People rows yet has only its one owner.
  */
-async function personSeesInstallTopics(
-  req: ReadAuthorityRequest & { readAuthority?: ReadAuthority; tokenInfo?: { subject_id?: string | null } | null }
-): Promise<boolean> {
-  // The cookie routes carry a read authority; the bearer route carries the person's own owner token.
-  const subjectId = req.readAuthority ? ownDataOwner(req) : req.tokenInfo?.subject_id;
-  if (!subjectId) return false;
+async function personSeesInstallTopics(scope: PersonScope): Promise<boolean> {
   const people = createPeopleStore();
-  const person = await people.findBySubject(subjectId);
+  const person = await people.findBySubject(scope.personId);
   if (person) return person.isAdmin === true && person.removedAt === null;
   return (await people.count()) === 0;
 }
@@ -6069,10 +6065,10 @@ export function buildAsApp(opts: ServerOpts = {}) {
   });
 
   mountOwnerLiveAs(app, {
-    callerSeesAdminTopics: (req: ReadAuthorityRequest & { readAuthority?: ReadAuthority }) => personSeesInstallTopics(req),
-    readCurrentSubject: async (req: ReadAuthorityRequest) => {
+    readCurrentAuthority: async (req: ReadAuthorityRequest) => {
       const result = await resolveReadAuthority(readAuthorityDeps, { source: "request", purpose: "person_data", req });
-      return result.ok && result.authority.access === "own_data" ? result.authority.dataOwner : null;
+      const scope = result.ok && result.authority.access === "own_data" ? personScopeFromReadAuthority(result.authority) : null;
+      return { admin: scope ? await personSeesInstallTopics(scope) : false, subject: scope?.personId ?? null };
     },
     live: resolveOwnerLive(opts),
     onSessionLogout: ownerAuth.onSessionLogout,
@@ -8606,7 +8602,10 @@ function buildRsApp(opts: ServerOpts = {}) {
   } as unknown as Parameters<typeof mountOwnerAutostart>[1]);
 
   mountOwnerLiveRs(app, {
-    callerSeesAdminTopics: (req: ReqLike) => personSeesInstallTopics(req as ReadAuthorityRequest & { tokenInfo?: { subject_id?: string | null } | null }),
+    callerSeesAdminTopics: async (req: ReqLike) => {
+      const scope = personScopeFromOwnerToken(req);
+      return scope ? personSeesInstallTopics(scope) : false;
+    },
     live: resolveOwnerLive(opts),
     ownerSubjectId: getOwnerTokenSubjectId,
     requireOwner,

@@ -18,7 +18,7 @@
 
 import { createHash, randomUUID } from "node:crypto"
 import { readFile } from "node:fs/promises"
-import { ADMIN_LIVE_TOPICS, type LiveTopic } from "./live-topics.ts"
+import type { LiveTopic } from "./live-topics.ts"
 
 export type LiveListener = (topic: LiveTopic, revision: string) => void
 type SharedLiveTopic = Exclude<LiveTopic, "app-reads">
@@ -28,11 +28,8 @@ export interface LiveRevisions {
   register: (topic: SharedLiveTopic, revision?: () => Promise<string>) => void
   bump: (topic: SharedLiveTopic) => void
   bumpAppReads: (ownerSubjectId: string) => void
-  /**
-   * A subject adds that person's app-read revision to the shared topics. `adminTopics: false` leaves out
-   * the install-wide admin topics (`ADMIN_LIVE_TOPICS`), for a reader who is not an admin.
-   */
-  snapshot: (ownerSubjectId?: string, options?: { adminTopics?: boolean }) => Promise<Record<string, string>>
+  /** A subject adds that person's app-read revision to the shared topics. */
+  snapshot: (ownerSubjectId?: string) => Promise<Record<string, string>>
   subscribe: (listener: LiveListener, ownerSubjectId?: string) => () => void
 }
 
@@ -129,11 +126,10 @@ export function createLiveRevisions({ tickMs = 1000 }: LiveRevisionsOptions = {}
   // Seeds the tick's baseline only where it has none. Overwriting it would
   // hide a pending change from subscribers already attached: they would miss
   // a write that happened just before a new tab connected.
-  async function snapshot(ownerSubjectId?: string, { adminTopics = true }: { adminTopics?: boolean } = {}): Promise<Record<string, string>> {
+  async function snapshot(ownerSubjectId?: string): Promise<Record<string, string>> {
     const revisions: Record<string, string> = {}
     const epoch = subscriberEpoch
     for (const topic of sources.keys()) {
-      if (!adminTopics && ADMIN_LIVE_TOPICS.includes(topic)) continue
       // A snapshot is observational: it must never supersede a pending bump.
       const ticket = latestRead.get(topic)
       const revision = await read(topic)

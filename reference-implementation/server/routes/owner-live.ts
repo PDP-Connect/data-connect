@@ -25,7 +25,7 @@
 // and cannot prove the channel is alive.
 
 import { randomBytes } from "node:crypto"
-import { ADMIN_LIVE_TOPICS, type LiveTopic } from "../live-topics.ts"
+import { ADMIN_LIVE_TOPICS, type LiveTopic, withoutAdminTopics } from "../live-topics.ts"
 import type { LiveRevisions } from "../live-revisions.ts"
 import { ownDataOwner, type ReadAuthority, type ReadAuthorityRequest } from "../read-authority.ts"
 import type { MiddlewareHandler, RouteArg } from "./_route-contract.ts"
@@ -65,9 +65,12 @@ interface AppLike {
 type PdppError = (res: RouteResponse, status: number, code: string, message: string) => unknown
 
 export interface MountOwnerLiveAsContext {
-  /** Whether the person on this request may receive the install-wide admin topics (`ADMIN_LIVE_TOPICS`). */
-  callerSeesAdminTopics: (req: RouteRequest) => Promise<boolean>
-  readCurrentSubject: (req: ReadAuthorityRequest) => Promise<string | null>
+  /**
+   * Who this request's session is now, and whether that person may receive the install-wide admin topics
+   * (`ADMIN_LIVE_TOPICS`). One read, made at the moment an event is written: the session, the person and
+   * the role are judged together, so a role that changed after the event was built is not trusted.
+   */
+  readCurrentAuthority: (req: ReadAuthorityRequest) => Promise<{ admin: boolean; subject: string | null }>
   live: LiveRevisions
   now?: () => number
   onSessionLogout: (req: RouteRequest, listener: () => void) => () => void
@@ -130,19 +133,25 @@ export function mountOwnerLiveAs(app: AppLike, ctx: MountOwnerLiveAsContext): vo
 
       let closed = false
       let pendingSend = Promise.resolve()
-      const send = (name: string, data: unknown) => {
-        // Preserve event order while checking current read authority.
-        // A local logout callback cannot observe shared changes to People or sessions.
+      // `produce` builds the event and `shape` trims it for the reader's role. Both run inside the ordered queue,
+      // and the authority is read after `produce` finishes, so no await sits between the role judged and the write.
+      const send = <T>(
+        name: string,
+        produce: () => Promise<T> | T,
+        shape: (data: T, admin: boolean) => unknown = data => data
+      ) => {
         pendingSend = pendingSend.then(async () => {
           if (closed) return
           try {
-            const eventData = await data
-            if (closed || eventData === null) return
-            if (await ctx.readCurrentSubject(req) !== liveToken.ownerSubjectId) {
+            const data = await produce()
+            const current = await ctx.readCurrentAuthority(req)
+            if (closed) return
+            if (current.subject !== liveToken.ownerSubjectId) {
               close()
               return
             }
-            if (!closed) raw.write(`event: ${name}\ndata: ${JSON.stringify(eventData)}\n\n`)
+            const eventData = shape(data, current.admin)
+            if (eventData !== null) raw.write(`event: ${name}\ndata: ${JSON.stringify(eventData)}\n\n`)
           } catch {
             // Close if current authority cannot be verified.
             close()
@@ -152,21 +161,22 @@ export function mountOwnerLiveAs(app: AppLike, ctx: MountOwnerLiveAsContext): vo
       }
 
       // Subscribe before the snapshot so a change between the two is not lost.
-      // A person who is not an admin gets only their own topic; the install-wide topics are checked at each send,
-      // so a person demoted while attached stops receiving them.
+      // A person who is not an admin gets only their own topic: the install-wide topics are dropped at the write,
+      // against the role read there, so a person demoted while attached stops receiving them.
       const unsubscribe = ctx.live.subscribe((topic, revision) => {
-        const event = { revision, topic }
-        void send("invalidate", ADMIN_LIVE_TOPICS.includes(topic as LiveTopic)
-          ? ctx.callerSeesAdminTopics(req).then(allowed => (allowed ? event : null))
-          : event)
+        void send("invalidate", () => ({ revision, topic }), (event, admin) =>
+          !ADMIN_LIVE_TOPICS.includes(topic as LiveTopic) || admin ? event : null)
       }, liveToken.ownerSubjectId)
-      const hello = send("hello", ctx.callerSeesAdminTopics(req).then(adminTopics =>
-        ctx.live.snapshot(liveToken.ownerSubjectId, { adminTopics }).then(revisions => ({ revisions }))))
+      const hello = send(
+        "hello",
+        async () => ({ revisions: await ctx.live.snapshot(liveToken.ownerSubjectId) }),
+        (event, admin) => (admin ? event : { revisions: withoutAdminTopics(event.revisions) })
+      )
       let pingPending = false
       const ping = setInterval(() => {
         if (closed || pingPending) return
         pingPending = true
-        void send("ping", {}).finally(() => { pingPending = false })
+        void send("ping", () => ({})).finally(() => { pingPending = false })
       }, pingIntervalMs)
       let stopWatchingLogout: () => void = () => undefined
       const close = () => {
@@ -205,7 +215,9 @@ export function mountOwnerLiveRs(app: AppLike, ctx: MountOwnerLiveRsContext): vo
     ctx.requireOwner,
     async (req: RouteRequest, res: RouteResponse) => {
       res.setHeader("Cache-Control", "private, no-store")
-      const revisions = await ctx.live.snapshot(ctx.ownerSubjectId(req), { adminTopics: await ctx.callerSeesAdminTopics(req) })
+      // The role is read after the snapshot, the last await before the answer, and trims what the reader may not see.
+      const all = await ctx.live.snapshot(ctx.ownerSubjectId(req))
+      const revisions = (await ctx.callerSeesAdminTopics(req)) ? all : withoutAdminTopics(all)
       return res.json({ data: { revisions }, object: "owner_live_revisions" })
     }
   )
