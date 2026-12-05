@@ -634,7 +634,6 @@ export async function searchRecordsLexical(
     res = await fetch(url.toString(), {
       cache: "no-store",
       headers: { Authorization: `Bearer ${token}` },
-      ...(options.redirect ? { redirect: options.redirect } : {}),
     });
   } catch (err) {
     // ReferenceServerUnreachableError already threads `err` through to
@@ -698,7 +697,6 @@ export async function searchRecordsSemantic(
     res = await fetch(url.toString(), {
       cache: "no-store",
       headers: { Authorization: `Bearer ${token}` },
-      ...(options.redirect ? { redirect: options.redirect } : {}),
     });
   } catch (err) {
     // ReferenceServerUnreachableError already threads `err` through to
@@ -789,7 +787,6 @@ export async function searchRecordsHybrid(
     res = await fetch(url.toString(), {
       cache: "no-store",
       headers: { Authorization: `Bearer ${token}` },
-      ...(options.redirect ? { redirect: options.redirect } : {}),
     });
   } catch (err) {
     // ReferenceServerUnreachableError already threads `err` through to

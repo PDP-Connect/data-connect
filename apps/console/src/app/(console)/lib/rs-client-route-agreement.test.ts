@@ -82,7 +82,7 @@ test("getRecord sends the stored id as connection_id when the owner listing has 
   assert.equal(recordUrls[0]?.searchParams.has("instance_id"), false);
 });
 
-let listingInit: RequestInit | undefined;
+const listingInit: { current?: RequestInit } = {};
 
 /** A fetch stub: the owner listing answers with `listing`, every other path is recorded and answers a record. */
 function stubFetch(
@@ -93,7 +93,7 @@ function stubFetch(
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
     if (url.pathname === "/v1/owner/connections") {
-      listingInit = init;
+      listingInit.current = init;
       return await listing();
     }
     recordUrls.push(url);
@@ -195,10 +195,11 @@ test("getRecord skips a malformed row and still uses a valid matching row", asyn
 
 test("the owner listing is fetched without following redirects", async (t) => {
   const { getRecord } = await client;
-  listingInit = undefined;
+  listingInit.current = undefined;
   stubFetch(t, () => Response.json({ data: [] }));
   await getRecord("gmail", "messages", "rec_1", { connectorInstanceId: "cin_stored" });
-  assert.equal(listingInit?.redirect, "manual");
+  const seen: RequestInit | undefined = (listingInit as { current?: RequestInit }).current;
+  assert.equal(seen?.redirect, "manual");
 });
 
 for (const status of [301, 302, 303, 307, 308]) {
@@ -232,5 +233,21 @@ for (const status of [400, 409, 429]) {
       (error: unknown) => error instanceof ResourceServerHttpError && error.status === status
     );
     assert.equal(recordUrls.length, 0);
+  });
+}
+
+// The redirect option belongs to the owner listing alone: the other fetchers in this module read their own options
+// and must keep working and keep following the server's own redirects.
+for (const call of ["searchRecordsLexical", "searchRecordsSemantic", "searchRecordsHybrid"] as const) {
+  test(`${call} still works and sets no redirect option`, async (t) => {
+    const mod = await client;
+    let init: RequestInit | undefined;
+    t.mock.method(globalThis, "fetch", async (_input: RequestInfo | URL, requestInit?: RequestInit) => {
+      init = requestInit;
+      return Response.json({ data: [], has_more: false, object: "list" });
+    });
+    await mod[call]("hello");
+    assert.ok(init, "the request was made");
+    assert.equal("redirect" in (init ?? {}), false);
   });
 }
