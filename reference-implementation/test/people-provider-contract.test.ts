@@ -22,6 +22,7 @@ import { getCACertificates, setDefaultCACertificates } from "node:tls";
 import { startHouseholdProviderFixture } from "../../e2e/household-provider-fixture.mjs";
 import { closeDb, initDb } from "../server/db.ts";
 import { buildAsApp } from "../server/index.ts";
+import { OWNER_CSRF_COOKIE_NAME } from "../server/owner-csrf.ts";
 import { createOwnerPasswordVerifier } from "../server/owner-password-verifier.ts";
 import { closePostgresStorage, initPostgresStorage } from "../server/postgres-storage.ts";
 import { createOwnerPasswordVerifierStore } from "../server/stores/owner-password-verifier-store.ts";
@@ -402,6 +403,38 @@ peopleTest("one-invite-redeemed-twice-at-once-has-one-winner", () => onConfigure
 		isOidcIdentityLinked({ issuer: fixture.issuer, subject, email: null })));
 	assert.ok(linked.filter(Boolean).length <= 1, "at most the winner's provider account is linked");
 	assert.equal((await world.post("/owner/invite/preview", { token })).status, 404, "the invite is spent");
+})));
+
+peopleTest("sign-in-page-leads-with-the-provider-and-keeps-the-password-one-step-away", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+	const page = async (path: string, cookies = "") => (await world.get(path, cookies)).text();
+	const returnTo = "/settings/sign-in";
+	const first = await page(`/owner/login?return_to=${encodeURIComponent(returnTo)}`);
+	assert.match(first, /Continue with Household/u);
+	assert.match(first, />Not you\?<\/button>/u);
+	assert.doesNotMatch(first, /name="password"/u, "the password form waits until it is asked for");
+	const link = /<a href="([^"]+)">Use a password instead<\/a>/u.exec(first)?.[1]?.replaceAll("&amp;", "&");
+	assert.ok(link, "a plain link opens the password form");
+	assert.equal(new URL(link, world.origin).searchParams.get("return_to"), returnTo, "the link keeps where the person was going");
+	assert.match(first, /Help signing in/u);
+
+	const withPassword = await page(link);
+	assert.match(withPassword, /Continue with Household/u, "the provider stays one press away");
+	assert.match(withPassword, /name="password"/u);
+	assert.doesNotMatch(withPassword, /Use a password instead/u);
+
+	// A password that fails shows the form again beside the provider, so no failure leaves a person stuck.
+	const csrfPage = await world.get("/owner/login");
+	const csrf = /name="_csrf" value="([^"]+)"/u.exec(await csrfPage.text())?.[1];
+	assert.ok(csrf);
+	const failed = await fetch(new URL("/owner/login", world.origin), {
+		method: "POST", redirect: "manual",
+		headers: { Accept: "text/html", Cookie: cookieOf(csrfPage, OWNER_CSRF_COOKIE_NAME) ?? "" },
+		body: new URLSearchParams({ _csrf: csrf, signInName: "sam", password: "not the password" }),
+	});
+	assert.equal(failed.status, 401);
+	const failedHtml = await failed.text();
+	assert.match(failedHtml, /name="password"/u);
+	assert.match(failedHtml, /Continue with Household/u);
 })));
 
 registerCompletenessCheck("people-provider-contract.test.ts");

@@ -248,6 +248,12 @@
 			"reason": "Two redemptions of one invite at the same moment make one person.",
 			"slice": "S5",
 			"status": "green_guard"
+		},
+		"sign-in-page-leads-with-the-provider-and-keeps-the-password-one-step-away": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "With a sign-in service on, the sign-in page leads with it, and the password form is one link away and shown after any failure.",
+			"slice": "S5",
+			"status": "green_guard"
 		}
 	}
 }

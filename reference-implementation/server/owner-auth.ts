@@ -144,6 +144,8 @@ interface LoginPageOptions {
   /** True once several people share the install: the page then asks for a sign-in name too. */
   askSignInName?: boolean;
   providerSignInLabel?: string;
+  /** The person chose "Use a password instead", so the password form shows beside the provider button. */
+  passwordRequested?: boolean;
   credentialSource: OwnerCredentialSource;
   csrfToken: string;
   error: string | null;
@@ -315,6 +317,7 @@ function renderLoginPage({
   themeChoice,
   credentialSource,
   providerSignInLabel,
+  passwordRequested = false,
 }: LoginPageOptions): string {
   const safeReturnTo = typeof returnTo === "string" ? returnTo : "";
   const errorBlock = error
@@ -347,6 +350,10 @@ function renderLoginPage({
   ${askSignInName ? `<p class="pdpp-body">Forgot password? <a href="/owner/recover">Use your recovery code</a> to choose a new password. If you turned on help from the person who manages this DataConnect, ask them. Need an invite? Ask them too.</p>` : ""}
 </form>`;
 
+  // With a sign-in service on, the page leads with it. The password form shows
+  // when the person asks for it and after any failure, so a password always works.
+  const showPassword = !providerSignInLabel || passwordRequested || error !== null;
+  const passwordHref = `/owner/login?method=password${safeReturnTo ? `&return_to=${encodeURIComponent(safeReturnTo)}` : ""}`;
   const body = [
     renderPageIntro({
       lede: providerSignInLabel ? "" : "Use your password to continue.",
@@ -357,9 +364,9 @@ function renderLoginPage({
       ${renderCsrfHiddenField(csrfToken)}
       <input type="hidden" name="return_to" value="${hostedEscape(safeReturnTo)}" />
       <button type="submit" class="hosted-ui-button" data-variant="primary">Continue with ${hostedEscape(providerSignInLabel)}</button>
-      <button type="submit" class="hosted-ui-button" data-variant="secondary" name="choose_account" value="1">Not you?</button>
+      <p class="pdpp-body"><button type="submit" class="hosted-ui-button" data-variant="ghost" name="choose_account" value="1">Not you?</button>${showPassword ? "" : ` <a href="${hostedEscape(passwordHref)}">Use a password instead</a>`}</p>
     </form>` : "",
-    form,
+    showPassword ? form : `<details class="hosted-ui-details"><summary>Help signing in</summary><p class="pdpp-body">Use your recovery code to choose a new password. If you turned on help from the person who manages this DataConnect, ask them. Need an invite? Ask them too.</p></details>`,
   ].join("\n");
 
   return renderHostedDocument({
@@ -976,6 +983,7 @@ async function handleOwnerLoginGet(req: AuthRequest, res: AuthResponse, context:
         csrfToken,
         error: null,
         providerName: context.providerName,
+        passwordRequested: req.query?.method === "password",
         returnTo,
         themeChoice: readHostedThemeChoiceFromCookieHeader(req.headers.cookie),
       })

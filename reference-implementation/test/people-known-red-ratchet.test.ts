@@ -142,6 +142,7 @@ const GREEN_GUARD_BASELINE = [
 	"provider-sign-in-matches-issuer-and-subject-never-email",
 	"provider-link-needs-a-recent-password",
 	"one-invite-redeemed-twice-at-once-has-one-winner",
+	"sign-in-page-leads-with-the-provider-and-keeps-the-password-one-step-away",
 	"P12-resource-server-webhooks-belong-to-the-person-who-made-them",
 	"review-10-live-token-belongs-to-its-active-maker",
 	"P2-consent-approval-is-by-the-person-signed-in",
