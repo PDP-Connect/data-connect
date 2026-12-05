@@ -289,6 +289,15 @@ async function ingest(
 	);
 }
 
+/**
+ * What each person's seeded rows look like, so the replay can tell their answers apart: the time of their records
+ * and the size of their blob differ, so an answer that carries a time or a byte count names whose data it describes.
+ */
+export const SEED_SHAPE: Readonly<Record<PersonId, { readonly at: string; readonly blobPad: number }>> = {
+	A: { at: "2026-04-01T00:00:00Z", blobPad: 0 },
+	B: { at: "2026-05-02T03:00:00Z", blobPad: 5 },
+};
+
 async function seedPerson(
 	world: { asUrl: string; rsUrl: string },
 	id: PersonId,
@@ -297,6 +306,7 @@ async function seedPerson(
 ): Promise<Person> {
 	const label = id.toLowerCase();
 	const subject = SUBJECTS[id];
+	const seed = SEED_SHAPE[id];
 	const connectorId =
 		canonicalConnectorKey(manifest.connector_id) ?? manifest.connector_id;
 	const ownerToken = await issueOwnerToken(subject, { clientId: "pdpp_cli" });
@@ -319,11 +329,11 @@ async function seedPerson(
 		{
 			data: {
 				id: recordKey,
-				received_at: "2026-04-01T00:00:00Z",
+				received_at: seed.at,
 				subject: `private to ${label}`,
 				thread_id: `t_${label}`,
 			},
-			emitted_at: "2026-04-01T00:00:00Z",
+			emitted_at: seed.at,
 			key: recordKey,
 		},
 	]);
@@ -335,7 +345,7 @@ async function seedPerson(
 			stream: "attachments",
 		})}`,
 		{
-			body: Buffer.from(`secret bytes of ${label}`),
+			body: Buffer.from(`secret bytes of ${label}${".".repeat(seed.blobPad)}`),
 			headers: {
 				Authorization: `Bearer ${ownerToken}`,
 				"Content-Type": "text/plain",
@@ -364,7 +374,7 @@ async function seedPerson(
 					mime_type: "text/plain",
 					size_bytes: 20,
 				},
-				emitted_at: "2026-04-01T00:00:00Z",
+				emitted_at: seed.at,
 				key: `attach_${label}_1`,
 			},
 		],

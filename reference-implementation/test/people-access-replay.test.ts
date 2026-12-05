@@ -48,6 +48,7 @@ import {
 	judge,
 	openWork,
 } from "./helpers/people/generic-replay.ts";
+import { isPostgresStorageBackend } from "../server/postgres-storage.ts";
 import { type PeopleWorld, type Person, startPeopleWorld } from "./helpers/people/world.ts";
 
 const manifest = loadManifest();
@@ -94,6 +95,8 @@ function describeProblem(key: string, entry: Entry, judged: Judgement): string |
 				return `${key}: B's answer for A's id ${judged.existence ? "differs from" : "now matches"} its answer for an id that names nothing; entry says existence ${entry.existence ?? "not disclosed"}`;
 			return null;
 		case "green":
+			if (entry.result === "green_guard" && JSON.stringify(entry.partial ?? null) !== JSON.stringify(judged.partial ?? null))
+				return `${key}: the replay compares all but ${JSON.stringify(judged.partial ?? [])}, the entry lists ${JSON.stringify(entry.partial ?? [])} as not compared`;
 			return entry.result === "green_guard"
 				? null
 				: entry.result === "known_red"
@@ -298,7 +301,7 @@ test("the judge never calls an answer green when A's own control saw none of A's
 		assert.equal(judge("person", count, observation({ ownSaw: [] })).kind, "undriven", count);
 });
 
-/** The fields the connector list carries that are not the person's: links, freshness and times. A body may hold them without changing the answer. */
+/** The fields the connector list carries that are the same for everyone or that the seed does not fix: links and freshness. A body may hold other values there without changing the verdict. */
 const withCatalogFields = (body: unknown): unknown => {
 	const list = JSON.parse(JSON.stringify(body)) as { data: { streams: Record<string, unknown>[] }[] };
 	for (const connector of list.data) {
@@ -307,7 +310,6 @@ const withCatalogFields = (body: unknown): unknown => {
 			Object.assign(stream, {
 				capabilities: { records: true },
 				freshness: { status: "unknown" },
-				last_updated: "2026-01-01T00:00:00Z",
 			});
 	}
 	return list;
@@ -374,6 +376,16 @@ test("the owner settings, connector list and live revisions are green only for e
 		"a foreign field on a stream",
 	);
 	assert.notEqual((await verdict(connectors, withCatalogFields(listA), withCatalogFields(listA))).wrong, null, "A's list given to B");
+	// The time a stream was last updated is the person's: A's, or any other, in B's answer is wrong.
+	const gmailMessages = (list: typeof listA) => list.data.find((c) => c.connector_id === "gmail")?.streams.find((s) => s.name === "messages") as Record<string, unknown>;
+	assert.notEqual(gmailMessages(listA).last_updated, gmailMessages(listB).last_updated, "the seeds give the two people different times");
+	assert.notEqual(
+		(await verdict(connectors, withCatalogFields(listA), injected((l) => { gmailMessages(l).last_updated = gmailMessages(listA).last_updated; }))).wrong,
+		null,
+		"A's last-updated time in B's answer",
+	);
+	// What the seed does not fix is named, so the route reads as partly verified and not as fully proven.
+	assert.deepEqual((EXACT_ANSWER[connectors] as (typeof EXACT_ANSWER)[string]).unpinned, ["data.streams.freshness"]);
 
 	// Live revisions: expected from the registry the server holds, not from the route. A swapped pair, a revision that
 	// is neither person's, and install-wide topics shown to a member are all wrong.
@@ -409,47 +421,100 @@ test("the owner settings, connector list and live revisions are green only for e
 	);
 });
 
-test("the dataset, explore and grant-package count routes are green only for the exact answer the seeded rows give", async () => {
+test("the dataset and explore routes are green only for the exact answer the seeded rows give, times and sizes included", async () => {
 	const A = world.people.A;
 	const B = world.people.B;
-	const keys = [
-		"AS GET /_ref/dataset/summary",
-		"AS GET /_ref/dataset/summary/streams",
-		"AS GET /_ref/dataset/top",
-		"AS GET /_ref/dataset/size",
-		"AS GET /_ref/explore/records/buckets",
-	];
-	const request = `/_ref/explore/records/buckets?stream=messages&granularity=hour`;
-	for (const key of keys) {
+	const requests: Record<string, string> = {
+		"AS GET /_ref/dataset/summary": "/_ref/dataset/summary",
+		"AS GET /_ref/dataset/summary/streams": "/_ref/dataset/summary/streams",
+		"AS GET /_ref/dataset/top": "/_ref/dataset/top",
+		"AS GET /_ref/dataset/size": "/_ref/dataset/size?grain=connection",
+		"AS GET /_ref/explore/records/buckets": "/_ref/explore/records/buckets?stream=messages&granularity=hour",
+	};
+	const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+	for (const [key, request] of Object.entries(requests)) {
 		const spec = EXACT_ANSWER[key] as (typeof EXACT_ANSWER)[string];
 		const expectedA = await spec.expected({ person: A, request, world });
 		const expectedB = await spec.expected({ person: B, request, world });
 		assert.notDeepEqual(expectedA, expectedB, `${key}: A and B hold different amounts`);
-		// An answer that differs from A's and is not B's: the old "results differ" proof passed it.
-		const neither = JSON.parse(JSON.stringify(expectedB).replace(/(count":|total":|extent":)(\d+)/g, (_m, name, n) => `${name}${Number(n) + 5}`));
-		const answerFor = (expected: unknown) => (key.endsWith("buckets") ? asBuckets(expected) : expected);
-		assert.deepEqual(exactVerdict(spec, { expectedA, expectedB, ownA: answerFor(expectedA), seenB: answerFor(expectedB) }), { wrong: null }, key);
-		assert.notEqual(
-			exactVerdict(spec, { expectedA, expectedB, ownA: answerFor(expectedA), seenB: answerFor(neither) }).wrong,
-			null,
-			`${key}: an answer that is neither person's`,
-		);
-		assert.notEqual(
-			exactVerdict(spec, { expectedA, expectedB, ownA: answerFor(expectedA), seenB: answerFor(expectedA) }).wrong,
-			null,
-			`${key}: A's answer given to B`,
-		);
+		const ask = (seenB: unknown) => exactVerdict(spec, { expectedA, expectedB, ownA: expectedA, seenB });
+		assert.deepEqual(ask(expectedB), { wrong: null }, key);
+		assert.notEqual(ask(expectedA).wrong, null, `${key}: A's answer given to B`);
+		assert.notEqual(ask({ ...(expectedB as object), owner_note: "A's" }).wrong, null, `${key}: a field nobody expects`);
 	}
+
+	// B's seeded times and sizes differ from A's, so an answer that carries either names whose data it describes.
+	const summary = EXACT_ANSWER["AS GET /_ref/dataset/summary"] as (typeof EXACT_ANSWER)[string];
+	const summaryA = (await summary.expected({ person: A, request: "", world })) as Record<string, unknown>;
+	const summaryB = (await summary.expected({ person: B, request: "", world })) as Record<string, unknown>;
+	// PostgreSQL's summary reports no times for anyone (null), so only the sizes tell the people apart there.
+	const pinned = [...(isPostgresStorageBackend() ? [] : ["earliest_record_time", "latest_record_time", "earliest_ingested_at", "latest_ingested_at"]), "blob_bytes", "total_retained_bytes"];
+	for (const field of pinned) assert.notEqual(summaryA[field], summaryB[field], `the seeds make ${field} differ`);
+	const summaryVerdict = (seenB: unknown) => exactVerdict(summary, { expectedA: summaryA, expectedB: summaryB, ownA: summaryA, seenB });
+	for (const field of pinned)
+		assert.notEqual(summaryVerdict({ ...summaryB, [field]: summaryA[field] }).wrong, null, `A's ${field} in B's summary`);
+	assert.notEqual(
+		summaryVerdict({ ...summaryB, projection: { ...(summaryB.projection as object), foreign: { total_retained_bytes: summaryA.total_retained_bytes } } }).wrong,
+		null,
+		"a whole foreign object under projection",
+	);
+	assert.deepEqual(
+		summaryVerdict({ ...summaryB, projection: { ...(summaryB.projection as object), computed_at: "2026-12-05T00:00:00Z" } }),
+		{ wrong: null },
+		"the time the projection was computed is the one field not compared",
+	);
+
+	// Top and size: a foreign object under metadata or projection, or A's bytes in a row, are wrong.
+	for (const key of ["AS GET /_ref/dataset/top", "AS GET /_ref/dataset/size"]) {
+		const spec = EXACT_ANSWER[key] as (typeof EXACT_ANSWER)[string];
+		const request = requests[key] as string;
+		const expectedA = (await spec.expected({ person: A, request, world })) as { projection: { metadata: object }; rows: Record<string, unknown>[] };
+		const expectedB = (await spec.expected({ person: B, request, world })) as typeof expectedA;
+		const ask = (seenB: unknown) => exactVerdict(spec, { expectedA, expectedB, ownA: expectedA, seenB });
+		const withFirstRow = (change: (row: Record<string, unknown>) => void) => {
+			const seen = clone(expectedB);
+			change(seen.rows[0] as Record<string, unknown>);
+			return seen;
+		};
+		assert.notEqual(ask(withFirstRow((row) => { row.total_retained_bytes = expectedA.rows[0]?.total_retained_bytes; })).wrong, null, `${key}: A's bytes in B's row`);
+		assert.notEqual(ask(withFirstRow((row) => { row.blob_bytes = expectedA.rows[0]?.blob_bytes; })).wrong, null, `${key}: A's blob size in B's row`);
+		assert.notEqual(ask(withFirstRow((row) => { row.metadata = { foreign: expectedA.rows[0] }; })).wrong, null, `${key}: a foreign object under metadata`);
+		assert.notEqual(ask({ ...clone(expectedB), projection: { ...expectedB.projection, foreign: expectedA.rows[0] } }).wrong, null, `${key}: a foreign object under projection`);
+		assert.deepEqual(ask(withFirstRow((row) => { row.computed_at = "2026-12-05T00:00:00Z"; })), { wrong: null }, `${key}: the compute time alone is not compared`);
+	}
+
+	// Chart: the buckets themselves are compared, not just their total and the extent.
+	const chart = EXACT_ANSWER["AS GET /_ref/explore/records/buckets"] as (typeof EXACT_ANSWER)[string];
+	const chartRequest = requests["AS GET /_ref/explore/records/buckets"] as string;
+	type Chart = { buckets: { count: number; end: string; start: string }[]; extent: { count: number; end: string; start: string } };
+	const chartA = (await chart.expected({ person: A, request: chartRequest, world })) as Chart;
+	const chartB = (await chart.expected({ person: B, request: chartRequest, world })) as Chart;
+	assert.notEqual(chartA.extent.start, chartB.extent.start, "the seeds put the two people's records in different hours");
+	const askChart = (seenB: unknown) => exactVerdict(chart, { expectedA: chartA, expectedB: chartB, ownA: chartA, seenB });
+	assert.equal(chartB.buckets.length, 1, "B's seeded records fall in one hour");
+	const hour = 3_600_000;
+	const shifted = (list: Chart["buckets"], by: number) =>
+		list.map((bucket) => ({ ...bucket, end: new Date(Date.parse(bucket.end) + by).toISOString(), start: new Date(Date.parse(bucket.start) + by).toISOString() }));
+	assert.notEqual(askChart({ ...clone(chartB), buckets: shifted(chartB.buckets, hour) }).wrong, null, "the same total and extent, buckets moved by an hour");
+	assert.notEqual(
+		askChart({
+			...clone(chartB),
+			buckets: [
+				{ ...(chartB.buckets[0] as Chart["buckets"][number]), count: chartB.extent.count - 1 },
+				...shifted([{ ...(chartB.buckets[0] as Chart["buckets"][number]), count: 1 }], hour),
+			],
+		}).wrong,
+		null,
+		"the same total and extent, one record in the next hour",
+	);
+	assert.notEqual(askChart({ ...clone(chartB), extent: { ...chartB.extent, start: chartA.extent.start } }).wrong, null, "A's earliest time in B's extent");
+	assert.notEqual(askChart({ ...clone(chartB), buckets: [{ ...(chartB.buckets[0] as object), count: chartB.extent.count + 1 }] }).wrong, null, "a wrong count in the bucket");
+	assert.deepEqual(askChart(chartB), { wrong: null });
+
 	// A route whose two people expect the same answer is unproven.
 	const packages = EXACT_ANSWER["AS GET /_ref/grant-packages/count"] as (typeof EXACT_ANSWER)[string];
 	assert.ok(exactVerdict(packages, { expectedA: { count: 1 }, expectedB: { count: 1 }, ownA: { count: 1 }, seenB: { count: 1 } }).vacuous);
 });
-
-/** The explore answer for `total` records: one bucket holding them, and their extent. */
-function asBuckets(expected: unknown): unknown {
-	const { extent, total } = expected as { extent: number; total: number };
-	return { buckets: [{ count: total }], extent: { count: extent }, granularity: "hour" };
-}
 
 test("a replay with anything undriven or known to leak is not reported complete", () => {
 	assert.equal(openWork({ a: { result: "refused" }, b: { result: "green_guard" } }).complete, true);

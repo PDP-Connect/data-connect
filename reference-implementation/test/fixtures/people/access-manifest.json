@@ -293,7 +293,7 @@
 			"class": "person",
 			"evidence": "isolation",
 			"result": "green_guard",
-			"reason": "Replayed: B's answer is exactly the counts and ids B's own seeded rows give (sizes in bytes, times and projection state are not compared) and none of A's.",
+			"reason": "Replayed: B's answer is exactly what B's own seeded rows give: every count, size in bytes, time and the projection's state. Only the time the projection was computed is not compared; a foreign row, count, time, size, object or field is wrong.",
 			"test": {
 				"file": "test/people-server-isolation.test.ts",
 				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
@@ -304,7 +304,7 @@
 			"class": "person",
 			"evidence": "isolation",
 			"result": "green_guard",
-			"reason": "Replayed: B's answer is exactly the counts and ids B's own seeded rows give (sizes in bytes, times and projection state are not compared) and none of A's.",
+			"reason": "Replayed: B's answer is exactly what B's own seeded rows give: every count, size in bytes, time and the projection's state. Only the time the projection was computed is not compared; a foreign row, count, time, size, object or field is wrong.",
 			"test": {
 				"file": "test/people-server-isolation.test.ts",
 				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
@@ -315,14 +315,14 @@
 			"class": "person",
 			"evidence": "replayed",
 			"result": "green_guard",
-			"reason": "Replayed: B's answer is exactly the counts and ids B's own seeded rows give (sizes in bytes, times and projection state are not compared) and none of A's.",
+			"reason": "Replayed: B's answer is exactly what B's own seeded rows give: every count, size in bytes, time and the projection's state. Only the time the projection was computed is not compared; a foreign row, count, time, size, object or field is wrong.",
 			"readAuthority": "function"
 		},
 		"AS GET /_ref/dataset/top": {
 			"class": "person",
 			"evidence": "replayed",
 			"result": "green_guard",
-			"reason": "Replayed: B's answer is exactly the counts and ids B's own seeded rows give (sizes in bytes, times and projection state are not compared) and none of A's.",
+			"reason": "Replayed: B's answer is exactly what B's own seeded rows give: every count, size in bytes, time and the projection's state. Only the time the projection was computed is not compared; a foreign row, count, time, size, object or field is wrong.",
 			"readAuthority": "function"
 		},
 		"AS GET /_ref/deployment": {
@@ -393,7 +393,7 @@
 			"class": "person",
 			"evidence": "isolation",
 			"result": "green_guard",
-			"reason": "Replayed: B's answer is exactly the counts and ids B's own seeded rows give (sizes in bytes, times and projection state are not compared) and none of A's.",
+			"reason": "Replayed: B's answer is exactly the chart B's own seeded rows give: every hourly bucket with its count, and the extent. A foreign bucket, count, time or field is wrong.",
 			"test": {
 				"file": "test/people-server-isolation.test.ts",
 				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
@@ -1901,7 +1901,8 @@
 			"class": "person",
 			"evidence": "replayed",
 			"result": "green_guard",
-			"reason": "Replayed: the whole list is exactly what the store gives each person: every registered connector with its manifest streams and each person's own record counts from their rows (A's two messages and B's one; an install-wide sum is three). Only transport links, freshness and times are not compared; a foreign row, count or field is wrong.",
+			"reason": "Replayed: the whole list is exactly what the store gives each person: every registered connector with its manifest streams and each person's own record counts from their rows (A's two messages and B's one; an install-wide sum is three). Each stream's last-updated time is B's own too. Not compared: the transport links and manifest capabilities (the same for everyone) and each stream's freshness, which depends on run history the seed does not fix; the route is partly verified, and a foreign freshness would pass. A foreign row, count, time or field is wrong.",
+			"partial": ["data.streams.freshness"],
 			"readAuthority": "pending:S2"
 		},
 		"RS GET /v1/event-subscriptions": {
