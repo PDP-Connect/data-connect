@@ -23,12 +23,12 @@ export const redesignScenes = [
   }),
   defineScene({
     id: "assistant-address-unchecked",
-    title: "Connect ChatGPT: the server address diagnostics could not be read",
+    title: "Connect ChatGPT: the server address, and whether you run the server, could not be read",
     steps: [],
     pages: [{
       path: assistantPath,
-      expect: "Connect ChatGPT",
-      failRead: "^/_ref/deployment$",
+      expect: "could not check how this server is reached",
+      failRead: "^/_ref/server-address$",
       expectedConsole: [{ match: "status of 409.*\\[/api/reachability/", requireText: "background service isn't running", why: "The desktop practice host has no background service." }],
     }],
   }),
