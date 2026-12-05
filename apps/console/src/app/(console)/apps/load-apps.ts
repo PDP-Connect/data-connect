@@ -40,7 +40,9 @@ export async function loadApps(demo?: string, reads: LoadAppsReads = {}) {
     return { ...buildAppPractice(demo), clock: null, connectorDetailsUnavailable: false };
   }
   const clock = await readReportedPersonClock();
-  const offset = clock ? personOffsetAt(Date.now(), clock) : personOffset(undefined);
+  // One instant for the whole projection: which reads happened, the person's day, and the reading overlay.
+  const now = Date.now();
+  const offset = clock ? personOffsetAt(now, clock) : personOffset(undefined);
   const [list, approvals, sourceNames, manifestRead, lastReads] = await Promise.all([
     reads.appAccess ?? listAppAccess(),
     reads.approvals ?? listPendingApprovals(),
@@ -49,7 +51,7 @@ export async function loadApps(demo?: string, reads: LoadAppsReads = {}) {
     listAppLastReads(historyRange(offset)),
   ]);
   const { manifests, unavailable: connectorDetailsUnavailable } = manifestRead;
-  const apps = groupGrantAccessByApp(list.data, Date.now(), approvals.data, sourceNames, {
+  const apps = groupGrantAccessByApp(list.data, now, approvals.data, sourceNames, {
     namePendingSource: appSourceNamer(manifests),
   });
   for (const app of apps) {
@@ -65,5 +67,5 @@ export async function loadApps(demo?: string, reads: LoadAppsReads = {}) {
   for (const app of apps) {
     app.sources = appSourceNames(app);
   }
-  return { apps: apps.map(app => applyAppReading({...app, offset}, lastReads)), approvals: approvals.data, clock, connectorDetailsUnavailable };
+  return { apps: apps.map(app => applyAppReading({...app, offset}, lastReads, now)), approvals: approvals.data, clock, connectorDetailsUnavailable };
 }
