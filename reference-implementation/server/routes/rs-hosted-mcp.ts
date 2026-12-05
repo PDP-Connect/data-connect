@@ -21,6 +21,7 @@
 // strict-mode `.ts` file.
 
 import {
+  bearerChallengeHeader,
   isTrustedMetadataRequestOrigin,
   protectedResourceMetadataUrlForResource,
   type ResolvePublicUrlRequest,
@@ -312,12 +313,10 @@ export function mountRsHostedMcp(app: AppLike, ctx: MountRsHostedMcpContext): vo
     const access = await ctx.getGrantPackageAccess(req.tokenInfo?.grant_package_id as string);
     if (!access || access.members.length === 0) {
       const metadataUrl = res.locals[PROTECTED_RESOURCE_METADATA_URL_LOCAL];
-      if (typeof metadataUrl === "string" && metadataUrl) {
-        res.setHeader(
-          "WWW-Authenticate",
-          `Bearer resource_metadata="${metadataUrl.replace(/["\\]/g, "\\$&")}", error="invalid_token"`
-        );
-      }
+      res.setHeader(
+        "WWW-Authenticate",
+        bearerChallengeHeader(typeof metadataUrl === "string" ? metadataUrl : null, { tokenRejected: true })
+      );
       ctx.pdppError(res, 401, "authentication_error", "Grant package is revoked or has no active members");
       return null;
     }

@@ -64,8 +64,7 @@ export default async function GrantPackageDetailPage({
   params: Promise<{ packageId: string }>;
   searchParams: Promise<DetailParams>;
 }) {
-  const { packageId: raw } = await params;
-  const packageId = decodeURIComponent(raw);
+  const { packageId } = await params;
   const sp = await searchParams;
 
   let pkg: Awaited<ReturnType<typeof getGrantPackage>>;
