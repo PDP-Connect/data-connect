@@ -235,9 +235,16 @@ the old container and the `backup` folder stay until you remove them yourself af
    ```bash
    set -euo pipefail
    IMAGE=ghcr.io/pdp-connect/data-connect/reference:main
+   VOLUME=pdpp-data
+   # Write only to a volume this step creates: a volume of that name that already exists may hold another
+   # server's identity or database, and putting a copy beside it would pair the wrong files.
+   if docker volume inspect "$VOLUME" >/dev/null 2>&1; then
+     echo "The volume $VOLUME already exists, so nothing was written. If it holds nothing you need, remove it yourself and run this step again; otherwise set VOLUME to another name here, and use that name in step 3."
+     exit 1
+   fi
    docker cp "$OLD:/app/data/instance-identity.json" ./instance-identity.json
-   docker volume create pdpp-data
-   docker run --rm -e NAME -v pdpp-data:/var/lib/pdpp -v "$PWD":/in:ro "$IMAGE" sh -c '
+   docker volume create "$VOLUME"
+   docker run --rm -e NAME -v "$VOLUME":/var/lib/pdpp -v "$PWD":/in:ro "$IMAGE" sh -c '
      set -e
      cp /in/instance-identity.json /var/lib/pdpp/
      chmod 600 /var/lib/pdpp/instance-identity.json
@@ -246,7 +253,7 @@ the old container and the `backup` folder stay until you remove them yourself af
        cp -p /in/backup/* /var/lib/pdpp/
      fi'
    if [ -d backup ]; then
-     docker run --rm -e NAME -v pdpp-data:/var/lib/pdpp -v "$PWD/backup":/backup:ro "$IMAGE" node -e '
+     docker run --rm -e NAME -v "$VOLUME":/var/lib/pdpp -v "$PWD/backup":/backup:ro "$IMAGE" node -e '
        const Database = require("better-sqlite3"), fs = require("fs");
        fs.mkdirSync("/tmp/check");
        for (const f of fs.readdirSync("/backup")) fs.copyFileSync("/backup/" + f, "/tmp/check/" + f);
@@ -269,11 +276,15 @@ the old container and the `backup` folder stay until you remove them yourself af
    rm ./instance-identity.json
    ```
 
-   If this stops with an error, the old container and `backup` are untouched. The volume holds only
-   copies, so `docker volume rm pdpp-data` clears it for another try.
+   If this stops with an error, the old container and `backup` are untouched. If the error came after
+   the volume was created, the volume did not exist before this step, so it holds only the copies this
+   step made, and `docker volume rm pdpp-data` clears it for another try. If the error was "already
+   exists", nothing was written and nothing was created: do not remove that volume unless you know what
+   it holds.
 
 3. Only after step 2 printed "matches the backup" (or you had no SQLite file to move), remove the old
-   container, and start the new one with `-v pdpp-data:/var/lib/pdpp`, or `docker compose up`. When
+   container, and start the new one with `-v pdpp-data:/var/lib/pdpp` (the name you used in step 2), or
+   `docker compose up`. When
    you moved a SQLite file, also set `PDPP_DB_PATH=/var/lib/pdpp/<the same name>` on it, for example
    `-e PDPP_DB_PATH=/var/lib/pdpp/pdpp.sqlite` when the name was `pdpp.sqlite`. Keep `backup` until
    the new server has run correctly.

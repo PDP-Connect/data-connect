@@ -165,3 +165,19 @@ test("the Railway restore is one command that checks the mount, and runs before 
   assert.ok(holdStart !== -1 && holdStart < railway.indexOf(restore), "the start command is held before the restore");
   assert.ok(railway.indexOf("Remove the start command and redeploy") > railway.indexOf(restore), "and released after it");
 });
+
+test("the Docker upgrade checks that the volume does not exist before it writes anything, and never says to remove a volume it did not create", () => {
+  const docker = readFileSync(path.join(root, "deploy/docker/README.md"), "utf8");
+  const step = docker.slice(docker.indexOf("IMAGE=ghcr.io/pdp-connect/data-connect/reference:main"), docker.indexOf("3. Only after step 2 printed"));
+  const check = step.indexOf('docker volume inspect "$VOLUME"');
+  assert.ok(check !== -1, "step 2 checks whether the volume exists");
+  // Nothing that writes (a copy, the volume's creation, any container that mounts it) comes before the check.
+  const writes = [...step.matchAll(/docker (cp|volume create|run)\b/gu)].map((match) => match.index ?? 0);
+  assert.ok(writes.length >= 3, "step 2 has its writes");
+  assert.ok(writes.every((index) => index > check), "every write comes after the existence check");
+  assert.match(step, /\bexit 1\b/u, "an existing volume stops the step");
+  // The only advice to remove the volume is conditioned on this step having created it.
+  const removals = [...step.matchAll(/docker volume rm/gu)];
+  assert.equal(removals.length, 1);
+  assert.match(step, /did not exist before this step/u);
+});
