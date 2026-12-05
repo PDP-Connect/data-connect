@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { mkdir, realpath, rm, rmdir } from "node:fs/promises";
 import net from "node:net";
 import { homedir } from "node:os";
-import { join, win32 } from "node:path";
+import { join, sep, win32 } from "node:path";
 import test from "node:test";
 import { desktopGozarHome, REACHABILITY_HOME_ENV, socketHomeFit, socketHomeLimit } from "../server/reachability/socket-home.ts";
 
@@ -63,20 +63,20 @@ test("an owner-chosen home wins, and a home that is still too long is reported b
 });
 
 test("state saved under the data folder by an earlier version stays where it is when it fits", async () => {
-  const dataDir = "/home/jo/.local/share/dev.dataconnect/unified";
-  const legacy = `${dataDir}/reachability`;
-  const present = (path: string) => path === legacy;
-  assert.equal(await desktopGozarHome(dataDir, { userHome: "/home/jo", exists: present }), legacy);
+  const dataDir = join("/home/jo", ".local", "share", "dev.dataconnect", "unified");
+  const legacy = join(dataDir, "reachability");
+  assert.equal(await desktopGozarHome(dataDir, { userHome: "/home/jo", exists: path => path === legacy }), legacy);
   // The same folder on macOS is far past the limit on any system, so it is not kept.
-  const mac = "/Users/tnunamak/Library/Application Support/dev.dataconnect/unified";
-  const kept = await desktopGozarHome(mac, { userHome: "/Users/tnunamak", exists: () => true });
-  assert.equal(kept.startsWith("/Users/tnunamak/.dc-remote/"), true);
+  const mac = join("/Users/tnunamak", "Library", "Application Support", "dev.dataconnect", "unified");
+  const moved = await desktopGozarHome(mac, { userHome: "/Users/tnunamak", exists: () => true });
+  assert.equal(moved.startsWith(join("/Users/tnunamak", ".dc-remote") + sep), true);
 });
 
 // The kernel decides: on the runner's real account, bind both sockets Gozar makes. The runner's
 // default data folder is where an installed app would keep its data. Only CI runs this, because it
-// creates folders under the real home.
-test("both Gozar sockets bind under the desktop's home on this machine's default install", { skip: !process.env.CI }, async (t) => {
+// creates folders under the real home. Not on Windows: Node treats a path given to `listen` there
+// as a named-pipe name, so no folder path binds at all.
+test("both Gozar sockets bind under the desktop's home on this machine's default install", { skip: !process.env.CI || process.platform === "win32" }, async (t) => {
   const platform = process.platform as keyof typeof defaultDataDir;
   const account = await realpath(homedir());
   const dataDir = defaultDataDir[platform](account);
