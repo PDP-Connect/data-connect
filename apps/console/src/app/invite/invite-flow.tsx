@@ -24,6 +24,10 @@ interface Invite {
  * The link's token comes in the address fragment, which never reaches a server. The page keeps it for
  * this tab only, so a refresh finds the same invite: only a joined person, or a link the server calls
  * unavailable, ends it. It is never kept beyond the tab, and never the recovery code.
+ *
+ * A link's token is kept only once the server has answered for it with anything but "unavailable", so
+ * opening a made-up link never replaces the saved invite; a link whose address has the token part but
+ * no token clears it.
  */
 const TOKEN_KEY = "dataconnect-invite-token";
 function rememberToken(token: string) {
@@ -40,8 +44,10 @@ function rememberedToken(): string {
     return "";
   }
 }
-function forgetToken() {
+/** Forget the saved invite; with `only`, just when the saved one is that token. */
+function forgetToken(only?: string) {
   try {
+    if (only !== undefined && window.sessionStorage.getItem(TOKEN_KEY) !== only) return;
     window.sessionStorage.removeItem(TOKEN_KEY);
   } catch {
     // Nothing was kept.
@@ -157,7 +163,6 @@ async function previewInvite(token: string, signal?: AbortSignal): Promise<Previ
       return { kind: "signed-in", name: await signedInName(signal) };
     }
     if (error?.code === "invite_unavailable" || error?.code === "owner_auth_disabled") {
-      forgetToken();
       return { kind: "unavailable" };
     }
     return { kind: "preview-failed" };
@@ -167,6 +172,16 @@ async function previewInvite(token: string, signal?: AbortSignal): Promise<Previ
     return { kind: "preview-failed" };
   }
   return { kind: "intro", invite: { name, invitedBy, expiresAt, kitOpensStoredData: recoveryKitOpensStoredData === true } };
+}
+
+/** Ask the server about a token, then keep it for a refresh unless the server says it is unavailable. */
+async function previewAndRemember(token: string, signal?: AbortSignal): Promise<PreviewScreen> {
+  const result = await previewInvite(token, signal);
+  if (token && !signal?.aborted) {
+    if (result.kind === "unavailable") forgetToken(token);
+    else rememberToken(token);
+  }
+  return result;
 }
 
 export function InviteFlow() {
@@ -182,12 +197,13 @@ export function InviteFlow() {
     if (hash) {
       token.current = new URLSearchParams(hash.slice(1)).get("token") ?? "";
       window.history.replaceState(window.history.state, "", pathname + search);
-      if (token.current) rememberToken(token.current);
+      // An address that names a token but has none ends the saved invite.
+      if (!token.current) forgetToken();
     } else {
       token.current = rememberedToken();
     }
     const request = new AbortController();
-    previewInvite(token.current, request.signal).then(
+    previewAndRemember(token.current, request.signal).then(
       (next) => {
         if (!request.signal.aborted) {
           setScreen(next);
@@ -249,7 +265,7 @@ export function InviteFlow() {
   async function retryPreview() {
     setScreen({ kind: "loading" });
     try {
-      setScreen(await previewInvite(token.current));
+      setScreen(await previewAndRemember(token.current));
     } catch {
       setScreen({ kind: "preview-failed" });
     }
@@ -297,8 +313,8 @@ export function InviteFlow() {
             return;
           case "invite_unavailable":
           case "owner_auth_disabled":
+            forgetToken(token.current);
             token.current = "";
-            forgetToken();
             setScreen({ kind: "unavailable" });
             return;
           case "sign_in_name_taken":
@@ -319,8 +335,8 @@ export function InviteFlow() {
       if (typeof recoveryCode !== "string" || typeof signedIn !== "boolean") {
         throw new Error("Invalid invite acceptance");
       }
+      forgetToken(token.current);
       token.current = "";
-      forgetToken();
       setScreen({ kind: "recovery", code: recoveryCode, signedIn });
     } catch {
       setProblem("Couldn’t confirm that you joined. Try again, or sign in if you already joined.");
