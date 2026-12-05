@@ -61,14 +61,14 @@ const RED_BUDGET = { conflict: 0, known_red: 0, needs_decision: 0 };
  * with a reviewer's change to both numbers.
  */
 const SETTLED_BUDGET = {
-	cannot_drive: 146,
+	cannot_drive: 145,
 	green_guard: 174,
-	not_applicable: 98,
+	not_applicable: 99,
 	refused: 181,
 };
 
 /** How many entries each class holds. A route cannot change class without a reviewer changing this. */
-const CLASS_BUDGET = { admin: 83, person: 446, public: 70 };
+const CLASS_BUDGET = { admin: 83, person: 445, public: 71 };
 
 /**
  * Entries the generic replay could not send a request to, by reason code. The
@@ -89,7 +89,7 @@ const CANNOT_DRIVE_BUDGET: Record<string, number> = {
  "needs_other_connector_kind": 7,
  "needs_read_audit_events": 2,
  "needs_unclaimed_install": 2,
- "protocol_credential": 11,
+ "protocol_credential": 10,
  "webhook_signature": 1
 };
 
@@ -99,7 +99,7 @@ const CANNOT_DRIVE_BUDGET: Record<string, number> = {
  * this number; a new route cannot start as pending without a reviewer raising it.
  */
 
-const READ_AUTHORITY_BUDGET = { function: 158, "pending:S2": 160, "pending:S3": 4 };
+const READ_AUTHORITY_BUDGET = { function: 158, "pending:S2": 159, "pending:S3": 4 };
 
 
 let world: PeopleWorld;
@@ -199,6 +199,25 @@ test("every entry has a class, and states its result with the field that result 
 					entry.reason.startsWith(CANNOT_DRIVE_CODES[code]),
 					`${key}: the reason must start with the text of code ${code}`,
 				);
+				if (code === "protocol_credential") {
+					// An artifact route is not exempt from the rule: it must say which key carries the person and
+					// point at a test in which a second person's artifact cannot reach the first person's rows.
+					assert.ok(entry.keyedBy && entry.keyedBy.length > 30, `${key}: name the key that carries the person`);
+					assert.ok(entry.reason.includes(entry.keyedBy), `${key}: the reason must state the key`);
+					assert.ok(entry.proof?.length, `${key}: name the test that proves it`);
+					const routePath = key.split(" ")[2] as string;
+					for (const proof of entry.proof ?? []) {
+						let text: string;
+						try {
+							text = readFileSync(new URL(`../${proof.file}`, import.meta.url), "utf8");
+						} catch {
+							assert.fail(`${key}: proof file ${proof.file} does not exist`);
+						}
+						assert.ok(text.includes(`"${proof.name}"`), `${key}: ${proof.file} has no test titled "${proof.name}"`);
+						assert.ok(text.includes(routePath), `${key}: ${proof.file} never sends a request to ${routePath}`);
+						assert.ok(entry.reason.includes(proof.name), `${key}: the reason must name the proof "${proof.name}"`);
+					}
+				}
 				break;
 			}
 			case "needs_decision":

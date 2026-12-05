@@ -52,7 +52,7 @@ export const CANNOT_DRIVE_CODES = {
 	capability_token:
 		"authority is a token only a live browser session or run mints; the world cannot start one",
 	protocol_credential:
-		"the caller proves itself with a protocol code (authorization code, PAR, pairing code, token); no person's session or token is involved",
+		"the route is entered with a protocol artifact (authorization or device code, token, consent challenge, provider state, pairing or enrollment code); the artifact's own stored record names the person it belongs to, and the replay cannot mint one",
 	needs_other_connector_kind:
 		"the world's one connector offers none of manual upload, browser enrollment or provider sign-in, so the route answers 409 before it reads anything",
 	needs_unclaimed_install:

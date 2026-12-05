@@ -54,6 +54,13 @@ export type Entry = {
 			code: CannotDriveCode;
 			reason: string;
 			result: "cannot_drive";
+			/**
+			 * A `protocol_credential` entry names the key that carries the person (for example the code's hash,
+			 * with the person bound at consent) and the test or tests that show a second person's artifact
+			 * cannot reach the first person's rows.
+			 */
+			keyedBy?: string;
+			proof?: { file: string; name: string }[];
 	  }
 	| { question: string; result: "needs_decision" }
 	| { exposes: string; result: "conflict" }

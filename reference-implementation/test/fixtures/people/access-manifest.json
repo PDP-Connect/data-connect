@@ -505,8 +505,15 @@
 			"evidence": "read",
 			"result": "cannot_drive",
 			"code": "protocol_credential",
-			"reason": "the caller proves itself with a protocol code (authorization code, PAR, pairing code, token); no person's session or token is involved",
-			"readAuthority": "pending:S2"
+			"reason": "the route is entered with a protocol artifact (authorization or device code, token, consent challenge, provider state, pairing or enrollment code); the artifact's own stored record names the person it belongs to, and the replay cannot mint one. Keyed by the provider state token (pas_…), stored with the signed-in person's subject when authorization was initiated; the redirect carries no session. Proof: test/people-provider-auth-callback.test.ts \"a provider callback attaches the connection to the person its state token was issued to, whoever is signed in\".",
+			"readAuthority": "pending:S2",
+			"keyedBy": "the provider state token (pas_…), stored with the signed-in person's subject when authorization was initiated; the redirect carries no session",
+			"proof": [
+				{
+					"file": "test/people-provider-auth-callback.test.ts",
+					"name": "a provider callback attaches the connection to the person its state token was issued to, whoever is signed in"
+				}
+			]
 		},
 		"AS GET /_ref/records/timeline": {
 			"class": "person",
@@ -719,8 +726,15 @@
 			"evidence": "read",
 			"result": "cannot_drive",
 			"code": "protocol_credential",
-			"reason": "the caller proves itself with a protocol code (authorization code, PAR, pairing code, token); no person's session or token is involved Code reading before this change said it leaks (Authorize adapter falls back to the default owner (P3 test)); not observed.",
-			"readAuthority": "pending:S2"
+			"reason": "the route is entered with a protocol artifact (authorization or device code, token, consent challenge, provider state, pairing or enrollment code); the artifact's own stored record names the person it belongs to, and the replay cannot mint one. Keyed by the signed-in person's session, which names who the request is parked for; a parked request_uri is a bearer link that the first person to review it claims, and anyone else gets the answer for a request that does not exist. Proof: test/people-protocol-credentials.test.ts \"a consent challenge or authorization request made for one person cannot be read or decided by the other\".",
+			"readAuthority": "pending:S2",
+			"keyedBy": "the signed-in person's session, which names who the request is parked for; a parked request_uri is a bearer link that the first person to review it claims, and anyone else gets the answer for a request that does not exist",
+			"proof": [
+				{
+					"file": "test/people-protocol-credentials.test.ts",
+					"name": "a consent challenge or authorization request made for one person cannot be read or decided by the other"
+				}
+			]
 		},
 		"AS GET /oauth/authorize/consent-challenges/:challenge": {
 			"class": "person",
@@ -734,8 +748,15 @@
 			"evidence": "read",
 			"result": "cannot_drive",
 			"code": "protocol_credential",
-			"reason": "the caller proves itself with a protocol code (authorization code, PAR, pairing code, token); no person's session or token is involved Code reading before this change said it leaks (Reads req.ownerAuth with a default-owner fallback (as-authorize.ts). Read, not probed); not observed.",
-			"readAuthority": "pending:S2"
+			"reason": "the route is entered with a protocol artifact (authorization or device code, token, consent challenge, provider state, pairing or enrollment code); the artifact's own stored record names the person it belongs to, and the replay cannot mint one. Keyed by the consent challenge id (cc_…), which the store reads only for the signed-in person it was parked for; any other person gets the answer for an id that names nothing. Proof: test/people-protocol-credentials.test.ts \"a consent challenge or authorization request made for one person cannot be read or decided by the other\".",
+			"readAuthority": "pending:S2",
+			"keyedBy": "the consent challenge id (cc_…), which the store reads only for the signed-in person it was parked for; any other person gets the answer for an id that names nothing",
+			"proof": [
+				{
+					"file": "test/people-protocol-credentials.test.ts",
+					"name": "a consent challenge or authorization request made for one person cannot be read or decided by the other"
+				}
+			]
 		},
 		"AS GET /oauth/client-metadata/:id": {
 			"class": "person",
@@ -1182,8 +1203,15 @@
 			"evidence": "read",
 			"result": "cannot_drive",
 			"code": "protocol_credential",
-			"reason": "the caller proves itself with a protocol code (authorization code, PAR, pairing code, token); no person's session or token is involved",
-			"readAuthority": "pending:S2"
+			"reason": "the route is entered with a protocol artifact (authorization or device code, token, consent challenge, provider state, pairing or enrollment code); the artifact's own stored record names the person it belongs to, and the replay cannot mint one. Keyed by the enrollment code, stored with the person who made it; a bare exchange attaches the computer to that person and a different signed-in person is refused. Proof: test/people-risks.test.ts \"an enrollment code made by one member cannot be redeemed under another member's sign-in\".",
+			"readAuthority": "pending:S2",
+			"keyedBy": "the enrollment code, stored with the person who made it; a bare exchange attaches the computer to that person and a different signed-in person is refused",
+			"proof": [
+				{
+					"file": "test/people-risks.test.ts",
+					"name": "an enrollment code made by one member cannot be redeemed under another member's sign-in"
+				}
+			]
 		},
 		"AS POST /_ref/device-exporters/enrollment-codes": {
 			"class": "person",
@@ -1389,8 +1417,15 @@
 			"evidence": "read",
 			"result": "cannot_drive",
 			"code": "protocol_credential",
-			"reason": "the caller proves itself with a protocol code (authorization code, PAR, pairing code, token); no person's session or token is involved",
-			"readAuthority": "pending:S2"
+			"reason": "the route is entered with a protocol artifact (authorization or device code, token, consent challenge, provider state, pairing or enrollment code); the artifact's own stored record names the person it belongs to, and the replay cannot mint one. Keyed by the token presented, looked up by hash; the answer describes that token's own grant and names no other (the route needs resource-server credentials, not a person's). Proof: test/people-protocol-credentials.test.ts \"introspection answers about the token it is given and names no other person's grant\".",
+			"readAuthority": "pending:S2",
+			"keyedBy": "the token presented, looked up by hash; the answer describes that token's own grant and names no other (the route needs resource-server credentials, not a person's)",
+			"proof": [
+				{
+					"file": "test/people-protocol-credentials.test.ts",
+					"name": "introspection answers about the token it is given and names no other person's grant"
+				}
+			]
 		},
 		"AS POST /neko": {
 			"class": "person",
@@ -1427,24 +1462,45 @@
 			"evidence": "read",
 			"result": "cannot_drive",
 			"code": "protocol_credential",
-			"reason": "the caller proves itself with a protocol code (authorization code, PAR, pairing code, token); no person's session or token is involved Code reading before this change said it leaks (Reads req.ownerAuth with a default-owner fallback (as-authorize.ts). Read, not probed); not observed.",
-			"readAuthority": "pending:S2"
+			"reason": "the route is entered with a protocol artifact (authorization or device code, token, consent challenge, provider state, pairing or enrollment code); the artifact's own stored record names the person it belongs to, and the replay cannot mint one. Keyed by the consent challenge id (cc_…), which the store reads only for the signed-in person it was parked for; any other person gets the answer for an id that names nothing. Proof: test/people-protocol-credentials.test.ts \"a consent challenge or authorization request made for one person cannot be read or decided by the other\".",
+			"readAuthority": "pending:S2",
+			"keyedBy": "the consent challenge id (cc_…), which the store reads only for the signed-in person it was parked for; any other person gets the answer for an id that names nothing",
+			"proof": [
+				{
+					"file": "test/people-protocol-credentials.test.ts",
+					"name": "a consent challenge or authorization request made for one person cannot be read or decided by the other"
+				}
+			]
 		},
 		"AS POST /oauth/authorize/mcp-package/cancel": {
 			"class": "person",
 			"evidence": "read",
 			"result": "cannot_drive",
 			"code": "protocol_credential",
-			"reason": "the caller proves itself with a protocol code (authorization code, PAR, pairing code, token); no person's session or token is involved Code reading before this change said it leaks (Reads req.ownerAuth with a default-owner fallback (as-authorize.ts). Read, not probed); not observed.",
-			"readAuthority": "pending:S2"
+			"reason": "the route is entered with a protocol artifact (authorization or device code, token, consent challenge, provider state, pairing or enrollment code); the artifact's own stored record names the person it belongs to, and the replay cannot mint one. Keyed by the consent challenge id (cc_…), which the store reads only for the signed-in person it was parked for; any other person gets the answer for an id that names nothing. Proof: test/people-protocol-credentials.test.ts \"a consent challenge or authorization request made for one person cannot be read or decided by the other\".",
+			"readAuthority": "pending:S2",
+			"keyedBy": "the consent challenge id (cc_…), which the store reads only for the signed-in person it was parked for; any other person gets the answer for an id that names nothing",
+			"proof": [
+				{
+					"file": "test/people-protocol-credentials.test.ts",
+					"name": "a consent challenge or authorization request made for one person cannot be read or decided by the other"
+				}
+			]
 		},
 		"AS POST /oauth/authorize/mcp-package/confirm": {
 			"class": "person",
 			"evidence": "read",
 			"result": "cannot_drive",
 			"code": "protocol_credential",
-			"reason": "the caller proves itself with a protocol code (authorization code, PAR, pairing code, token); no person's session or token is involved Code reading before this change said it leaks (Reads req.ownerAuth with a default-owner fallback (as-authorize.ts). Read, not probed); not observed.",
-			"readAuthority": "pending:S2"
+			"reason": "the route is entered with a protocol artifact (authorization or device code, token, consent challenge, provider state, pairing or enrollment code); the artifact's own stored record names the person it belongs to, and the replay cannot mint one. Keyed by the consent challenge id (cc_…), which the store reads only for the signed-in person it was parked for; any other person gets the answer for an id that names nothing. Proof: test/people-protocol-credentials.test.ts \"a consent challenge or authorization request made for one person cannot be read or decided by the other\".",
+			"readAuthority": "pending:S2",
+			"keyedBy": "the consent challenge id (cc_…), which the store reads only for the signed-in person it was parked for; any other person gets the answer for an id that names nothing",
+			"proof": [
+				{
+					"file": "test/people-protocol-credentials.test.ts",
+					"name": "a consent challenge or authorization request made for one person cannot be read or decided by the other"
+				}
+			]
 		},
 		"AS POST /oauth/device_authorization": {
 			"class": "person",
@@ -1477,8 +1533,19 @@
 			"evidence": "read",
 			"result": "cannot_drive",
 			"code": "protocol_credential",
-			"reason": "the caller proves itself with a protocol code (authorization code, PAR, pairing code, token); no person's session or token is involved",
-			"readAuthority": "pending:S2"
+			"reason": "the route is entered with a protocol artifact (authorization or device code, token, consent challenge, provider state, pairing or enrollment code); the artifact's own stored record names the person it belongs to, and the replay cannot mint one. Keyed by the authorization code, device code or refresh token presented, looked up by hash; the person was bound to it at consent or device approval. Proof: test/people-protocol-credentials.test.ts \"an authorization code, its access token and its refresh token reach only the person who approved it\" and test/people-protocol-credentials.test.ts \"a device code polled for one person is answered with that person's token and no other's\".",
+			"readAuthority": "pending:S2",
+			"keyedBy": "the authorization code, device code or refresh token presented, looked up by hash; the person was bound to it at consent or device approval",
+			"proof": [
+				{
+					"file": "test/people-protocol-credentials.test.ts",
+					"name": "an authorization code, its access token and its refresh token reach only the person who approved it"
+				},
+				{
+					"file": "test/people-protocol-credentials.test.ts",
+					"name": "a device code polled for one person is answered with that person's token and no other's"
+				}
+			]
 		},
 		"AS POST /owner/bearers/:publicId/revoke": {
 			"class": "person",
@@ -1495,20 +1562,25 @@
 			"readAuthority": "pending:S2"
 		},
 		"AS POST /owner/desktop-pairings/identity": {
-			"class": "person",
+			"class": "public",
 			"evidence": "read",
-			"result": "cannot_drive",
-			"code": "protocol_credential",
-			"reason": "the caller proves itself with a protocol code (authorization code, PAR, pairing code, token); no person's session or token is involved",
-			"readAuthority": "pending:S2"
+			"result": "not_applicable",
+			"reason": "Signs the caller's own nonce with the install's key and returns the public key; it reads no person's row (server/owner-auth.ts handleDesktopPairingIdentity)."
 		},
 		"AS POST /owner/desktop-pairings/redeem": {
 			"class": "person",
 			"evidence": "read",
 			"result": "cannot_drive",
 			"code": "protocol_credential",
-			"reason": "the caller proves itself with a protocol code (authorization code, PAR, pairing code, token); no person's session or token is involved",
-			"readAuthority": "pending:S2"
+			"reason": "the route is entered with a protocol artifact (authorization or device code, token, consent challenge, provider state, pairing or enrollment code); the artifact's own stored record names the person it belongs to, and the replay cannot mint one. Keyed by the pairing code, stored with the person who made it; redeeming it opens a session for that person only. Proof: test/people-name-rule.test.ts \"a pairing code belongs to the person who made it\".",
+			"readAuthority": "pending:S2",
+			"keyedBy": "the pairing code, stored with the person who made it; redeeming it opens a session for that person only",
+			"proof": [
+				{
+					"file": "test/people-name-rule.test.ts",
+					"name": "a pairing code belongs to the person who made it"
+				}
+			]
 		},
 		"AS POST /owner/invite/accept": {
 			"class": "public",

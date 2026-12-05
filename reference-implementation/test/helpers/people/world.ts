@@ -38,6 +38,7 @@ import { COLLECTOR_PROTOCOL_VERSION } from "../../../server/collector-protocol.t
 import { canonicalConnectorKey } from "../../../server/connector-key.ts";
 import { closeDb, initDb } from "../../../server/db.ts";
 import { startServer } from "../../../server/index.ts";
+import { TEST_INTROSPECTION_SERVER_OPTS } from "../introspection-test-credentials.ts";
 import { createOwnerPasswordVerifier } from "../../../server/owner-password-verifier.ts";
 import { OWNER_SESSION_COOKIE_NAME } from "../../../server/owner-session.ts";
 import {
@@ -568,6 +569,11 @@ export interface PeopleWorldOptions {
 	readonly soloOwner?: boolean;
 	/** The push store the server uses, so a test can see whose subscriptions it reads. */
 	readonly webPushSubscriptionStore?: WebPushSubscriptionStore;
+	/** A provider-authorization double and the connector keys it serves, for the callback route. */
+	readonly providerAuth?: {
+		readonly configuredConnectorKeys: readonly string[];
+		readonly exchanger: NonNullable<Parameters<typeof startServer>[0]>["providerAuthExchanger"];
+	};
 }
 
 export interface SoloOwnerWorld extends Omit<PeopleWorld, "people"> {
@@ -676,6 +682,13 @@ export async function startPeopleWorld(
 		preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
 		quiet: true,
 		rsPort: 0,
+		...TEST_INTROSPECTION_SERVER_OPTS,
+		...(options.providerAuth
+			? {
+					configuredProviderAuthConnectorKeys: [...options.providerAuth.configuredConnectorKeys],
+					...(options.providerAuth.exchanger ? { providerAuthExchanger: options.providerAuth.exchanger } : {}),
+				}
+			: {}),
 		...(options.reachability ? { reachability: options.reachability } : {}),
 		...(options.connectorInstallService ? { connectorInstallService: options.connectorInstallService } : {}),
 		...(options.appConfigStore ? { appConfigStore: options.appConfigStore } : {}),
