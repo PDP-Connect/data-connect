@@ -18,6 +18,7 @@ import type { ExploreRecordBucketGranularity } from "./index.ts";
 export {
   bucketStartMsInZone,
   hourBucketEndMsInZone,
+  hourBucketRunStartMsInZone,
   isValidTimeZone,
   nextBucketStartMsInZone,
   startOfZoneDayMs as dayStartMsInZone,

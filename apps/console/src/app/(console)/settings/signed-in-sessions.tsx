@@ -14,6 +14,7 @@ import { Button } from "../components/button.tsx";
 export function SignedInSessions({ sessions, practice = false }: { sessions: OwnerSessionView[]; practice?: boolean }) {
   const router = useRouter();
   const zone = useViewerTimeZone(0);
+  const [now] = useState(() => Date.now());
   const [showAll, setShowAll] = useState(false);
   const [confirm, setConfirm] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -42,7 +43,7 @@ export function SignedInSessions({ sessions, practice = false }: { sessions: Own
     {error ? <div role="alert"><Text as="p">Could not sign out. Try again.</Text><Button tone="outlined" onClick={() => void navigator.clipboard?.writeText(error)} type="button">Copy details for support</Button></div> : null}
     {model.rows.map(row => <div className="flex items-start justify-between gap-3 border-b border-border/70 py-3" key={row.id}>
       <div className="grid gap-1"><Text as="p">{row.label}{row.current ? <span className="ml-2 text-sm text-muted-foreground">This browser</span> : null}</Text>
-      <Text as="p" color="muted" size="small">Last seen {formatRelative(new Date(row.lastSeenAt * 1000), Date.now())} · signed in {personDate(row.createdAt * 1000, zone, false)}{row.ipAddress ? ` · ${row.ipAddress}` : ""}</Text></div>
+      <Text as="p" color="muted" size="small">Last seen {formatRelative(new Date(row.lastSeenAt * 1000), now)} · signed in {personDate(row.createdAt * 1000, zone, false)}{row.ipAddress ? ` · ${row.ipAddress}` : ""}</Text></div>
       {!row.current ? <Button tone="outlined" disabled={busy} onClick={() => setConfirm(row.id)} type="button">Sign out</Button> : null}
     </div>)}
     {!showAll && model.total > 5 ? <Button tone="quiet" className="justify-self-start" onClick={() => setShowAll(true)} type="button">Show all {model.total}</Button> : null}

@@ -112,7 +112,7 @@ test("across Lord Howe's 30-minute fall-back no record is dropped from the hour 
     result.buckets.map((bucket) => [bucket.start, bucket.count]),
     [
       ["2026-04-04T14:00:00.000Z", 1],
-      ["2026-04-04T14:30:00.000Z", 1],
+      ["2026-04-04T15:00:00.000Z", 1],
       ["2026-04-04T15:30:00.000Z", 1],
     ]
   );
@@ -120,7 +120,7 @@ test("across Lord Howe's 30-minute fall-back no record is dropped from the hour 
     result.buckets.reduce((sum, bucket) => sum + bucket.count, 0),
     instants.length
   );
-  // Each bucket ends where its hour ends, and the walk never goes backwards.
+  // The bounds are the true ones: the local hour is cut where the clocks change, so the buckets never overlap.
   assert.deepEqual(
     result.buckets.map((bucket) => bucket.end),
     ["2026-04-04T15:00:00.000Z", "2026-04-04T15:30:00.000Z", "2026-04-04T16:30:00.000Z"]
@@ -149,14 +149,19 @@ test("the hour fill keeps every record through a clock change, and in zones off 
       instants.length,
       `${timeZone} ${from}`
     );
-    const expectedKeys = [
-      ...new Set(instants.map((instant) => iso(bucketStartMsInZone(Date.parse(instant), "hour", timeZone)))),
-    ];
-    for (const key of expectedKeys) {
-      assert.ok(
-        result.buckets.some((bucket) => bucket.start === key),
-        `${timeZone} ${from} has ${key}`
+    // A bucket's own bounds select exactly its count, and no two buckets overlap: a selection made from the bounds
+    // (a brushed bar, a date window) reproduces the number on the bar.
+    for (const bucket of result.buckets) {
+      const selected = instants.filter(
+        (instant) => Date.parse(instant) >= Date.parse(bucket.start) && Date.parse(instant) < Date.parse(bucket.end)
       );
+      assert.equal(selected.length, bucket.count, `${timeZone} ${from} [${bucket.start}, ${bucket.end})`);
+    }
+    for (const [index, bucket] of result.buckets.entries()) {
+      const following = result.buckets[index + 1];
+      if (following) {
+        assert.ok(Date.parse(bucket.end) <= Date.parse(following.start), `${timeZone} ${from} overlap at ${bucket.end}`);
+      }
     }
     // Buckets are in order and each ends after it starts.
     for (const [index, bucket] of result.buckets.entries()) {
@@ -352,7 +357,7 @@ test("SQLite buckets match the zone's calendar for day, week, month and a half-h
     const lordHowe = (results[6] as unknown[][]).filter((row) => Number(row[2]) > 0).map((row) => [row[0], row[2]]);
     assert.deepEqual(lordHowe, [
       ["2026-04-04T14:00:00.000Z", 1],
-      ["2026-04-04T14:30:00.000Z", 1],
+      ["2026-04-04T15:00:00.000Z", 1],
       ["2026-04-04T15:30:00.000Z", 1],
     ]);
   } finally {

@@ -13,6 +13,7 @@ import {
   bucketStartMsInZone,
   dayStartMsInZone,
   hourBucketEndMsInZone,
+  hourBucketRunStartMsInZone,
   isValidTimeZone,
   nextBucketStartMsInZone,
   parseStoredInstantMs,
@@ -171,21 +172,28 @@ function denseBuckets(
   const extentStartMs = parseStoredInstantMs(first.extentStart);
   const extentEndMs = parseStoredInstantMs(first.extentEnd);
   const buckets: ExploreRecordBucket[] = [];
-  const push = (startMsOfBucket: number, endMsOfBucket: number) => {
+  // `key` is how the database grouped the records (an instant, internal); `startMs`/`endMs` are the bucket's true
+  // bounds, which is what the response returns. They differ only across a clock change shorter than an hour.
+  let lastKey: number | null = null;
+  const push = (key: number, startMs: number, endMs: number) => {
+    const previous = buckets.at(-1);
+    if (previous && lastKey === key) {
+      // Two runs of local hours the grouping cuts to one key (a 45-minute zone across its clock change): one bucket.
+      buckets[buckets.length - 1] = { ...previous, end: new Date(endMs).toISOString() };
+      return;
+    }
     if (buckets.length >= MAX_DENSE_BUCKETS) {
       throw new InvalidExploreRecordBucketsRequestError(`bucket response would exceed ${MAX_DENSE_BUCKETS} buckets`);
     }
-    const key = new Date(startMsOfBucket).toISOString();
-    const previous = buckets.at(-1);
-    if (previous && Date.parse(key) === Date.parse(previous.start)) {
-      // Two local hours the grouping cuts to one key (a 45-minute zone across its clock change): one bucket.
-      buckets[buckets.length - 1] = { ...previous, end: new Date(endMsOfBucket).toISOString() };
-      return;
+    if (previous && !(startMs >= Date.parse(previous.end) && (lastKey === null || key > lastKey))) {
+      throw new Error(`bucket bounds overlap or go backwards in ${timeZone} at ${new Date(startMs).toISOString()} (${granularity})`);
     }
-    if (previous && !(Date.parse(key) > Date.parse(previous.start))) {
-      throw new Error(`bucket boundary did not advance in ${timeZone} at ${key} (${granularity})`);
-    }
-    buckets.push({ count: counts.get(key) ?? 0, end: new Date(endMsOfBucket).toISOString(), start: key });
+    lastKey = key;
+    buckets.push({
+      count: counts.get(new Date(key).toISOString()) ?? 0,
+      end: new Date(endMs).toISOString(),
+      start: new Date(startMs).toISOString(),
+    });
   };
 
   if (granularity === "hour") {
@@ -197,7 +205,7 @@ function denseBuckets(
       if (!(end > cursor)) {
         throw new Error(`bucket boundary did not advance in ${timeZone} at ${new Date(cursor).toISOString()} (hour)`);
       }
-      push(bucketStartMsInZone(cursor, "hour", timeZone), end);
+      push(bucketStartMsInZone(cursor, "hour", timeZone), hourBucketRunStartMsInZone(cursor, timeZone), end);
       cursor = end;
     }
   } else {
@@ -209,7 +217,7 @@ function denseBuckets(
         // A step that does not move forward would never end: that is a bug in the boundary math, not a request.
         throw new Error(`bucket boundary did not advance in ${timeZone} at ${new Date(cursor).toISOString()} (${granularity})`);
       }
-      push(cursor, next);
+      push(cursor, cursor, next);
       cursor = next;
     }
   }

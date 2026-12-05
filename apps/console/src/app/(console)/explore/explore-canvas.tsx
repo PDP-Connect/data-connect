@@ -2706,6 +2706,7 @@ export function ExploreCanvas({
   // The bars are counted in the viewer's zone, so the zone is part of the request and of its key:
   // a changed zone loads a new series instead of showing one cut on another calendar.
   const zone = useViewerTimeZone(dayZone);
+  const exploreNow = useExploreNow();
   const timeZone = zoneName(zone);
   const bucketRequest = useMemo(
     () => (data.bucketRequest ? { ...data.bucketRequest, timeZone } : null),
@@ -3178,8 +3179,8 @@ export function ExploreCanvas({
 
   // The ONE honest Date-chip phrase, derived purely from the canonical (since, until).
   const dateLabel = useMemo(
-    () => dateChipLabel(data.since, data.until, Date.now(), timeZone),
-    [data.since, data.until, timeZone]
+    () => dateChipLabel(data.since, data.until, exploreNow, timeZone),
+    [data.since, data.until, exploreNow, timeZone]
   );
   // Reflect the canonical window back into the Custom From/To inputs (resolved range
   // always visible; survives reload) — Primer's "never hide the resolved range" lesson.
@@ -3219,7 +3220,7 @@ export function ExploreCanvas({
 
   // Active facet-filter count powers the collapsed mobile "Filters (N)" label.
   // Includes BOTH include and exclude selections (both are active scope).
-  const activeRange = activeRangeKey({ since: data.since, until: data.until }, Date.now(), timeZone);
+  const activeRange = activeRangeKey({ since: data.since, until: data.until }, exploreNow, timeZone);
   const currentViewHref = useMemo(
     () =>
       buildCurrentViewHref(explorePath, order, {

@@ -36,6 +36,7 @@
  * second surface ever needs them.
  */
 
+import type { ComponentProps, ReactElement } from "react";
 import { readKindTotal } from "./explore-kind-total.ts";
 import { connectorInstanceIdForConnection, resolveConnectionForRecordsRoute } from "../sources/connection-route.ts";
 import { DayCut } from "../history/day-cut-client.tsx";
@@ -69,6 +70,32 @@ function parsePeekData(bodyJson: string | null): Record<string, unknown> {
 }
 
 export const dynamic = "force-dynamic";
+
+type ExploreCanvasProps = ComponentProps<typeof ExploreCanvas>;
+
+/** The live page's markup. It is built here, outside the outage handling, so a render error is not caught as one. */
+function renderExplore({
+  now,
+  ...canvas
+}: Pick<
+  ExploreCanvasProps,
+  "connectorIcons" | "data" | "dayOffset" | "dayZone" | "kindTotal" | "order" | "peekRelationships"
+> & { now: number }): ReactElement {
+  return (
+    <RecordroomShellWithPalette host="this server">
+      <ListPage title="Explore" wide>
+        <DayCut />
+        <ExploreClock now={now}>
+          <ExploreCanvas
+            {...canvas}
+            explorePath={dashboardRoutes.section.explore}
+            recordsBasePath={dashboardRoutes.section.records}
+          />
+        </ExploreClock>
+      </ListPage>
+    </RecordroomShellWithPalette>
+  );
+}
 
 export default async function RecordsExplorerPage({
   searchParams,
@@ -189,26 +216,16 @@ export default async function RecordsExplorerPage({
         liveDashboardDataSource
       );
     }
-    return (
-      <RecordroomShellWithPalette host="this server">
-        <ListPage title="Explore" wide>
-          <DayCut />
-          <ExploreClock now={Date.now()}>
-            <ExploreCanvas
-              connectorIcons={connectorIcons}
-              data={data}
-              dayOffset={dayOffset}
-              dayZone={dayZone}
-              explorePath={dashboardRoutes.section.explore}
-              kindTotal={kindTotal}
-              order={order}
-              peekRelationships={peekRelationships}
-              recordsBasePath={dashboardRoutes.section.records}
-            />
-          </ExploreClock>
-        </ListPage>
-      </RecordroomShellWithPalette>
-    );
+    return renderExplore({
+      connectorIcons,
+      data,
+      dayOffset,
+      dayZone,
+      kindTotal,
+      now: Date.now(),
+      order,
+      peekRelationships,
+    });
   } catch (err) {
     if (err instanceof ReferenceServerUnreachableError) {
       return (

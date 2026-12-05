@@ -169,6 +169,31 @@ export function hourBucketEndMsInZone(ms: number, timeZone: string): number {
 }
 
 /**
+ * The first instant of the hour bucket's run that contains `ms`: the hour's start, or the clock change inside
+ * that hour if there is one. Together with `hourBucketEndMsInZone` these are the true bounds of the run, which
+ * never overlap the neighbouring runs; the group key (`bucketStartMsInZone`) is not a bound across a change.
+ */
+export function hourBucketRunStartMsInZone(ms: number, timeZone: string): number {
+  const key = bucketStartMsInZone(ms, "hour", timeZone);
+  const offset = offsetMsAt(ms, timeZone);
+  if (offsetMsAt(key, timeZone) === offset) {
+    return key;
+  }
+  // The offset changed between the key and `ms`: find the first millisecond at this offset.
+  let low = key;
+  let high = ms;
+  while (high - low > 1) {
+    const middle = low + Math.floor((high - low) / 2);
+    if (offsetMsAt(middle, timeZone) === offset) {
+      high = middle;
+    } else {
+      low = middle;
+    }
+  }
+  return high;
+}
+
+/**
  * The start of the day, week, month, quarter or year after the one that begins at `startMs`. Hours are not
  * stepped from a start: use `hourBucketEndMsInZone` from an instant inside the bucket.
  */

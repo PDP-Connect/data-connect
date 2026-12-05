@@ -13,5 +13,6 @@ test("every Explore row words its time from the one clock the page sends down", 
   assert.doesNotMatch(canvas, /exploreRecordRow\(entry\)/);
   assert.match(canvas, /RecordRow account=\{account\} entry=\{entry\} hideKind=\{kindChosen\} now=\{useExploreNow\(\)\}/);
   const page = read("./page.tsx");
-  assert.match(page, /<ExploreClock now=\{Date\.now\(\)\}>/);
+  assert.match(page, /<ExploreClock now=\{now\}>/);
+  assert.match(page, /now: Date\.now\(\)/);
 });
