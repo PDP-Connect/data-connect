@@ -1536,7 +1536,17 @@ async function readTimeRangePages(
       ...(cursor ? { cursor } : {}),
       limit: TIME_RANGE_RECORDS_PER_STREAM,
       order: "desc",
-      ...(range ? { range } : {}),
+      // `[field]: { gte, lt }`: the records whose time field is in [since, until).
+      ...(range
+        ? {
+            range: {
+              [range.field]: {
+                ...(range.gte === undefined ? {} : { gte: range.gte }),
+                ...(range.lt === undefined ? {} : { lt: range.lt }),
+              },
+            },
+          }
+        : {}),
       signal,
       window: index === 0 ? "exact" : "none",
     });

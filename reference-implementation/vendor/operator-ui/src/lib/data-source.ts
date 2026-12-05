@@ -195,8 +195,8 @@ export interface DashboardDataSource {
       filter?: Record<string, string>;
       limit?: number;
       order?: "asc" | "desc";
-      /** A range on one field, sent as `filter[field][gte]` / `filter[field][lt]`: the records in [gte, lt). */
-      range?: { field: string; gte?: string; lt?: string };
+      /** Range filters on declared range fields, sent as `filter[field][op]=value`: a date window is `{ [field]: { gte, lt } }`. */
+      range?: Record<string, { gt?: string; gte?: string; lt?: string; lte?: string }>;
       /** Ends the request when aborted, so a read nobody is waiting for any more stops using the source. */
       signal?: AbortSignal;
       /** Sort by this field (the stream's declared cursor field), ascending. */

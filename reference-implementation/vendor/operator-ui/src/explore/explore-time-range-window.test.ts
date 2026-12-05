@@ -111,7 +111,16 @@ function dataSource(opts: {
       const spec = specs.find((one) => one.name === stream) as StreamSpec;
       const call = {
         ...(typeof queryOpts?.cursor === "string" ? { cursor: queryOpts.cursor } : {}),
-        ...(queryOpts?.range ? { range: queryOpts.range as NonNullable<QueryCall["range"]> } : {}),
+        // The window arrives as `{ [field]: { gte, lt } }`; the fake keeps it as one field and its bounds.
+        ...(queryOpts?.range
+          ? (() => {
+              const [field, bounds] = Object.entries(queryOpts.range as Record<string, { gte?: string; lt?: string }>)[0] as [
+                string,
+                { gte?: string; lt?: string },
+              ];
+              return { range: { field, ...bounds } };
+            })()
+          : {}),
       };
       opts.calls.push(call);
       const signal = queryOpts?.signal as AbortSignal | undefined;
