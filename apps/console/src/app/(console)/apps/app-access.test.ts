@@ -5,7 +5,7 @@ import test from "node:test";
 import { groupAppHistory } from "../history/history-apps.ts";
 import { appSourceCount } from "./unused-apps.ts";
 import type { AppAccess as Registration } from "../lib/ref-client.ts";
-import { type AppAccess, appSourceNamer, deriveAppReadingView, groupGrantAccessByApp, UNKNOWN_APP_NAME } from "./app-access.ts";
+import { type AppAccess, appApprovals, appSourceNamer, deriveAppReadingView, groupGrantAccessByApp, UNKNOWN_APP_NAME, verifiedAppOrigin } from "./app-access.ts";
 
 function registration(id = "one", patch: Partial<Registration> = {}): Registration {
   return {
@@ -33,6 +33,10 @@ function registration(id = "one", patch: Partial<Registration> = {}): Registrati
     ...patch,
   };
 }
+/** A registration whose client id is an https address, so registrations of one host are one verified app. */
+function onVerifiedHost(id: string, patch: Partial<Registration> = {}): Registration {
+  return registration(id, { client_id: `https://chatgpt.com/${id}/client.json`, ...patch });
+}
 test("inventory-aware app count excludes retired connections and includes service permissions", () => {
   const inventory = new Map(Array.from({ length: 34 }, (_, index) => [`source-${index}`, `Source ${index}`]));
   const [source] = registration().sources;
@@ -40,8 +44,8 @@ test("inventory-aware app count excludes retired connections and includes servic
   const sources: Registration["sources"] = [...inventory.keys(), "retired"].map(id => ({ ...source, source: { ...source.source, connection_id: id } }));
   for (let i = 0; i < 5; i++) sources.push({ ...source, source: { ...source.source, id: `missing-${i}`, connector_id: `missing-${i}`, connection_id: null } });
   const [app] = groupGrantAccessByApp([
-    registration("one", { sources: sources.slice(0, 20) }),
-    registration("two", { sources: sources.slice(20) }),
+    onVerifiedHost("one", { sources: sources.slice(0, 20) }),
+    onVerifiedHost("two", { sources: sources.slice(20) }),
   ], Date.now(), [], inventory);
   assert.ok(app);
   assert.equal(appSourceCount(app), 39);
@@ -82,7 +86,7 @@ test("removing one of two active sources leaves only the other readable", () => 
   assert.deepEqual(current.currentRows.map(row => row.source.connection_id), ["photos-first"]);
 });
 
-test("address-derived names keep different products on one host separate", () => {
+test("every https client address on one verified origin is one app, whatever name each gave", () => {
   const apps = groupGrantAccessByApp([
     registration("https://tools.example/one", { client_name: "tools.example", client_name_source: "client_id" }),
     registration("https://tools.example/two", { client_name: "tools.example", client_name_source: "client_id" }),
@@ -90,23 +94,126 @@ test("address-derived names keep different products on one host separate", () =>
     registration("https://chatgpt.com/other", { client_name: "ChatGPT" }),
     registration("https://chatgpt.com/codex", { client_name: "Codex" }),
   ]);
-  assert.equal(apps.length, 4);
-  assert.equal(apps.find((a) => a.name === "ChatGPT")?.clientIds.length, 2);
-  assert.equal(apps.filter((a) => a.name === "tools.example").length, 2);
+  assert.equal(apps.length, 2);
+  const chatgpt = apps.find((a) => a.verifiedHost === "chatgpt.com");
+  assert.equal(chatgpt?.name, "ChatGPT");
+  assert.equal(chatgpt?.clientIds.length, 3);
+  assert.equal(apps.find((a) => a.verifiedHost === "tools.example")?.name, "tools.example");
 });
 
-test("same name AND return host merge, preserving every old permission address", () => {
+test("three https client ids on one host collapse to one app that keeps every client id and grant", () => {
+  const ids = ["https://chatgpt.com/metadata/a", "https://chatgpt.com/metadata/b", "https://chatgpt.com/metadata/c"];
+  const [app, ...rest] = groupGrantAccessByApp(ids.map((id) => registration(id)));
+  assert.equal(rest.length, 0);
+  assert.equal(app?.verified, true);
+  assert.equal(app?.verifiedHost, "chatgpt.com");
+  assert.equal(app?.place, "chatgpt.com");
+  assert.deepEqual(app?.clientIds, ids);
+  assert.deepEqual(app?.grantIds, ids);
+  assert.equal(app?.state, "reading");
+  assert.equal(app?.hrefId, ids[0]);
+});
+
+test("a dynamic registration named ChatGPT never joins the verified chatgpt.com app and keeps the warning state", () => {
+  const verified = registration("https://chatgpt.com/metadata/a");
+  const imposter = registration("cli_impostor", { domain_control_verified: false });
+  const claimsVerified = registration("cli_claims", { domain_control_verified: true });
+  for (const order of [[verified, imposter, claimsVerified], [imposter, claimsVerified, verified]]) {
+    const apps = groupGrantAccessByApp(order);
+    const real = apps.filter((app) => app.verified);
+    assert.equal(real.length, 1);
+    assert.deepEqual(real[0]?.clientIds, ["https://chatgpt.com/metadata/a"]);
+    const others = apps.filter((app) => !app.verified);
+    assert.deepEqual(others.flatMap((app) => app.clientIds).sort(), ["cli_claims", "cli_impostor"]);
+    assert.ok(others.every((app) => app.verifiedHost === null && app.state === "reading"));
+  }
+});
+
+test("a verified address is its own host: a return host that names another site never borrows its group", () => {
+  const apps = groupGrantAccessByApp([
+    registration("https://chatgpt.com/metadata/a"),
+    registration("https://lookalike.example/metadata/a", { return_host: "chatgpt.com" }),
+  ]);
+  assert.deepEqual(apps.map((app) => app.verifiedHost).sort(), ["chatgpt.com", "lookalike.example"]);
+  assert.equal(apps.find((app) => app.verifiedHost === "lookalike.example")?.place, "lookalike.example");
+});
+
+test("the verified origin is scheme, host and port of the https client id, and only when the server verified it", () => {
+  const verify = (client_id: string, domain_control_verified = true) => verifiedAppOrigin({ client_id, domain_control_verified });
+  assert.equal(verify("https://ChatGPT.com/metadata/a"), "https://chatgpt.com");
+  assert.equal(verify("https://chatgpt.com:443/metadata/a"), "https://chatgpt.com");
+  assert.equal(verify("https://chatgpt.com:8443/metadata/a"), "https://chatgpt.com:8443");
+  assert.equal(verify("http://chatgpt.com/metadata/a"), null);
+  assert.equal(verify("https://chatgpt.com/metadata/a", false), null);
+  assert.equal(verify("https://user:pass@chatgpt.com/metadata/a"), null);
+  assert.equal(verify("cli_dynamic"), null);
+  const apps = groupGrantAccessByApp([registration("https://chatgpt.com/a"), registration("https://chatgpt.com:8443/b")]);
+  assert.deepEqual(apps.map((app) => app.verifiedHost).sort(), ["chatgpt.com", "chatgpt.com:8443"]);
+});
+
+test("a mixed set never loses the verified state, and an unverified member never lowers it", () => {
+  const regs = [
+    registration("https://claude.ai/metadata/a", { client_name: "Claude", return_host: "claude.ai" }),
+    registration("cli_one", { client_name: "Claude", return_host: "claude.ai", domain_control_verified: false }),
+    registration("https://claude.ai/metadata/b", { client_name: "Claude", return_host: "claude.ai", domain_control_verified: false }),
+    registration("https://claude.ai/metadata/c", { client_name: "Claude", return_host: "claude.ai" }),
+  ];
+  const apps = groupGrantAccessByApp(regs);
+  const verified = apps.filter((app) => app.verified);
+  assert.equal(verified.length, 1);
+  assert.deepEqual(verified[0]?.clientIds, ["https://claude.ai/metadata/a", "https://claude.ai/metadata/c"]);
+  assert.equal(verified[0]?.verifiedHost, "claude.ai");
+  // The registrations the server did not verify stay together as one unverified app, apart from the verified one.
+  assert.deepEqual(apps.filter((app) => !app.verified).flatMap((app) => app.clientIds).sort(), ["cli_one", "https://claude.ai/metadata/b"]);
+});
+
+test("Home and Apps count apps, not approvals: the same grouping yields the same count", () => {
+  const regs = [
+    ...["a", "b", "c"].map((id) => registration(`https://chatgpt.com/metadata/${id}`)),
+    ...["x", "y"].map((id) => registration(`https://claude.ai/metadata/${id}`, { client_name: "Claude" })),
+    ...Array.from({ length: 4 }, (_, index) => registration(`cli_${index}`, { client_name: `Notes ${index}`, return_host: null, domain_control_verified: false })),
+  ];
+  const reading = groupGrantAccessByApp(regs).filter((app) => app.state === "reading");
+  assert.equal(reading.length, 6);
+  assert.equal(reading.filter((app) => app.verified).length, 2);
+  assert.equal(reading.flatMap((app) => app.clientIds).length, regs.length);
+});
+
+test("an app lists its approvals by the day each data source was first allowed, newest first", () => {
+  const base = registration("https://chatgpt.com/metadata/a").sources[0]!;
+  const row = (connection: string, issued: string) => ({ ...base, source: { ...base.source, connection_id: connection }, first_issued_at: issued });
+  const [app] = groupGrantAccessByApp([
+    registration("https://chatgpt.com/metadata/a", { sources: [row("a", "2026-12-04T10:00:00Z"), row("b", "2026-12-04T10:05:00Z"), row("c", "2026-11-20T09:00:00Z")] }),
+  ]);
+  assert.deepEqual(appApprovals(app!, 0), [{ day: "2026-12-04", sourceCount: 2 }, { day: "2026-11-20", sourceCount: 1 }]);
+  assert.deepEqual(appApprovals({ ...app!, state: "stopped" }, 0), []);
+});
+
+test("two unverified registrations with the same name and return place stay two apps, each with its own grants", () => {
   const rows = groupGrantAccessByApp([
     registration(),
     registration("two"),
     registration("three", { return_host: "lookalike.example" }),
   ]);
-  assert.equal(rows.length, 2);
-  assert.deepEqual(rows[0]?.grantIds, ["one", "two"]);
-  assert.equal(rows[0]?.sourceAccess.length, 1);
-  assert.ok(rows.find((app) => app.grantIds.includes("two"))?.clientIds.includes("two"));
+  assert.equal(rows.length, 3);
+  assert.deepEqual(rows.map((row) => row.grantIds), [["one"], ["two"], ["three"]]);
+  assert.deepEqual(rows.map((row) => row.clientIds), [["one"], ["two"], ["three"]]);
+  assert.ok(rows.every((row) => !row.verified && row.sourceAccess.length === 1));
+  // Their access is not combined: removing one app's grants names only that app's grants.
+  assert.deepEqual(rows[0]?.sourceAccess[0]?.active_grant_ids, ["one"]);
 });
-test("loopback shares this computer; missing address groups by name; fully unnamed stands alone", () => {
+test("a registration seen twice under one client id is still one unverified app, and only verified origins group different clients", () => {
+  const rows = groupGrantAccessByApp([
+    registration("one"),
+    registration("one", { domain_control_verified: false }),
+    registration("https://chatgpt.com/a/client.json"),
+    registration("https://chatgpt.com/b/client.json"),
+  ]);
+  assert.equal(rows.length, 2);
+  assert.equal(rows.find((row) => row.verified)?.clientIds.length, 2);
+  assert.deepEqual(rows.find((row) => !row.verified)?.clientIds, ["one", "one"]);
+});
+test("loopback, a missing address and a missing name never merge different client ids", () => {
   const rows = groupGrantAccessByApp([
     registration("a", { returns_to_this_computer: true, return_host: "localhost" }),
     registration("b", { returns_to_this_computer: true, return_host: "127.0.0.1" }),
@@ -116,7 +223,7 @@ test("loopback shares this computer; missing address groups by name; fully unnam
     registration("f", { client_name: "", return_host: null }),
     registration("g", { client_name: "" }),
   ]);
-  assert.equal(rows.length, 5);
+  assert.equal(rows.length, 7);
   assert.equal(rows.filter((row) => row.name === UNKNOWN_APP_NAME).length, 2);
   assert.ok(rows.some((row) => row.name === "chatgpt.com"));
 });
@@ -129,13 +236,14 @@ test("expiry overrides in force; an event outcome is never an input", () => {
   item.sources[0]!.in_force = false;
   assert.equal(groupGrantAccessByApp([item])[0]?.state, "stopped");
 });
-test("every merged registration must be verified; kinds union without mutating input", () => {
+test("kinds union across merged registrations without mutating input; a registration with no verified address stays unverified", () => {
   const a = registration();
-  const b = registration("two", { domain_control_verified: false });
+  const b = registration("one", { domain_control_verified: false });
   b.sources[0]!.kinds = ["threads"];
   const before = structuredClone([a, b]);
   const app = groupGrantAccessByApp([a, b])[0]!;
   assert.equal(app.verified, false);
+  assert.equal(app.verifiedHost, null);
   assert.deepEqual(app.sourceAccess[0]?.kinds, ["messages", "threads"]);
   assert.deepEqual([a, b], before);
 });
@@ -210,22 +318,22 @@ test("stopped service-wide access never widens an active single-account permissi
 
 // Round 8 B1: "can read" lists only what an active grant allows; a stopped or expired sibling adds nothing.
 test("kinds from an expired grant never join the kinds an active grant can read", () => {
-  const active = registration("active");
+  const active = onVerifiedHost("active");
   active.sources[0]!.kinds = ["owned_games"];
-  const expired = registration("old");
+  const expired = onVerifiedHost("old");
   expired.sources[0]!.kinds = ["steam_profile"];
   expired.sources[0]!.expires_at = "2026-01-02T00:00:00Z";
   const now = Date.parse("2026-02-01");
   assert.deepEqual(groupGrantAccessByApp([active, expired], now)[0]?.sourceAccess[0]?.kinds, ["owned_games"]);
   assert.deepEqual(groupGrantAccessByApp([expired, active], now)[0]?.sourceAccess[0]?.kinds, ["owned_games"]);
-  const second = registration("second");
+  const second = onVerifiedHost("second");
   second.sources[0]!.kinds = ["steam_profile"];
   assert.deepEqual(groupGrantAccessByApp([active, second], now)[0]?.sourceAccess[0]?.kinds, ["owned_games", "steam_profile"]);
 });
 
 test("an app lists equivalent grant sources once across registrations", () => {
-  const bare = registration("bare");
-  const registry = registration("registry");
+  const bare = onVerifiedHost("bare");
+  const registry = onVerifiedHost("registry");
   const [row] = registry.sources;
   assert.ok(row);
   row.source.id = "https://registry.pdpp.dev/connectors/gmail";

@@ -38,6 +38,7 @@ import {
 } from "../../../lib/ref-client.ts";
 import { loadGrantConnectorManifests } from "../../load-grant-connector-manifests.ts";
 import { ConnectorDetailsNotice } from "../../connector-details-notice.tsx";
+import { lastReadSnapshot } from "../last-read.ts";
 import { technicalClientCaption } from "../../client-caption.ts";
 import { activePackageAccesses, appSourceNamer, UNKNOWN_APP_NAME } from "../../app-access.ts";
 import { loadSourceNames } from "../../load-source-names.ts";
@@ -63,8 +64,7 @@ export default async function GrantPackageDetailPage({
   params: Promise<{ packageId: string }>;
   searchParams: Promise<DetailParams>;
 }) {
-  const { packageId: raw } = await params;
-  const packageId = decodeURIComponent(raw);
+  const { packageId } = await params;
   const sp = await searchParams;
 
   let pkg: Awaited<ReturnType<typeof getGrantPackage>>;
@@ -107,7 +107,7 @@ export default async function GrantPackageDetailPage({
   const activeChildren = activePackageAccesses(pkg.children);
   const sources = [...new Set(activeChildren.flatMap((child) => appSourceName(child.source, sourceNames) ?? []))];
   const childIds = new Set(pkg.children.map((child) => child.grant_id));
-  const lastRead = summaries?.data.filter((grant) => childIds.has(grant.grant_id)).map((grant) => grant.last_at).sort().at(-1) ?? null;
+  const { lastRead, now } = lastReadSnapshot(summaries?.data ?? [], childIds);
 
   // Reference-experimental cumulative per-client view across the lineage this
   // package belongs to (linked by parent_package_id). Best-effort: a failure
@@ -133,7 +133,7 @@ export default async function GrantPackageDetailPage({
   const relative = (value: string | null) => {
     if (!value) return "Not available";
     const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? "Not available" : formatRelative(date, Date.now());
+    return Number.isNaN(date.getTime()) ? "Not available" : formatRelative(date, now);
   };
 
   return (

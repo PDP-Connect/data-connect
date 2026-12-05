@@ -158,3 +158,34 @@ test("one filter box sits above Full access and searches it as well as the apps"
   fireEvent.change(box, { target: { value: "backup" } });
   assert.ok(view.getByText("Backup script"));
 });
+
+test("the list never carries one warning over every app: only rows with nothing verifiable say it", () => {
+  const { apps } = buildAppPractice("forty-eight");
+  const mixed = apps.slice(0, 8).map((app, index) => index < 6
+    ? { ...app, verified: false, verifiedHost: null }
+    : { ...app, verified: true, verifiedHost: "chatgpt.com" });
+  const view = render(React.createElement(AppsGroups, { now: Date.now(), apps: mixed }));
+  const text = view.container.textContent ?? "";
+  assert.equal(text.match(/couldn.t confirm who runs this app/g)?.length, 6);
+  assert.doesNotMatch(text, /couldn.t confirm who runs these apps/);
+  assert.equal(text.match(/Connected through chatgpt\.com/g)?.length, 2);
+  assert.doesNotMatch(text, /not verified/i);
+});
+
+test("the Apps count is the number of apps, not their approvals", () => {
+  const { apps } = buildAppPractice("one");
+  const six = Array.from({ length: 6 }, (_, index) => ({ ...apps[0]!, hrefId: `app-${index}`, name: `App ${index}`, clientIds: [`a${index}`, `b${index}`, `c${index}`] }));
+  const view = render(React.createElement(AppsGroups, { now: Date.now(), apps: six }));
+  assert.ok(view.getByText("Can read your data · 6"));
+});
+
+test("No longer have access is folded by default and shows at most three when opened", () => {
+  const { apps } = buildAppPractice("one");
+  const gone = Array.from({ length: 5 }, (_, index) => ({ ...apps[0]!, hrefId: `gone-${index}`, name: `Gone ${index}`, state: "stopped" as const, stoppedReason: "removed" as const, stoppedAt: `2026-12-0${index + 1}T00:00:00Z` }));
+  const view = render(React.createElement(AppsGroups, { now: Date.now(), apps: [...apps, ...gone] }));
+  assert.equal(view.queryByText("Gone 4"), null);
+  fireEvent.click(view.getByRole("button", { name: /5 apps no longer have access/ }));
+  assert.equal(view.container.querySelectorAll('a[href^="/apps/gone-"]').length, 3);
+  assert.ok(view.getByText("Gone 4"));
+  assert.equal(view.queryByText("Gone 0"), null);
+});

@@ -44,13 +44,16 @@ import {
   createTraceContext,
   emitSpineEvent,
   generateSpineId,
+  getLatestRunEvent,
   getRunRecordOutcomes,
   getRunStartedEvent,
   getRunTerminalEvent,
   getRunTerminalStatus,
   listSpineCorrelations,
   listAppAccess,
+  listRunLifecycleConnectionIds,
   listSpineEventsPage,
+  type RunKey,
   searchSpine,
 } from "../lib/spine.ts";
 import { buildEventPayload } from "../operations/as-client-event-subscriptions/index.ts";
@@ -133,6 +136,7 @@ import { isClosedPipeWriteError } from "../runtime/pipe-errors.ts";
 import { hasForwardEvidenceDebt } from "../runtime/recovery-decision.ts";
 import { projectRunAutomationPolicy } from "../runtime/run-automation-policy.ts";
 import { createProductionScheduler } from "../runtime/scheduler.ts";
+import type { SchedulerOptions } from "../runtime/scheduler-domain-types.ts";
 import { isVendoredUndiciParserAssertion } from "../runtime/undici-parser-errors.ts";
 import {
   getPersonalPendingConsent,
@@ -274,6 +278,7 @@ import {
   type IntrospectionCallerCredentials,
 } from "./introspection-http.ts";
 import {
+  bearerChallengeHeader,
   buildAuthorizationServerMetadata,
   buildClientEventSubscriptionsCapability,
   buildHybridRetrievalCapability,
@@ -302,7 +307,8 @@ import {
   personScopeFromReadAuthority,
 } from "./person-scope.ts";
 import { personalDatasetReads } from "./personal-dataset.ts";
-import { READS_THROUGH_READ_AUTHORITY, type ReadAuthority, type ReadAuthorityDeps, type ReadAuthorityRequest, installAdminRefusalMessage, openInstanceSession, ownDataOwner, readAuthorityMiddleware, resolveReadAuthority } from "./read-authority.ts";
+import { type ReadAuthority, type ReadAuthorityDeps, type ReadAuthorityRequest, openInstanceSession, ownDataOwner, readAuthorityMiddleware, resolveReadAuthority } from "./read-authority.ts";
+import { createInstallAdminGuard } from "./install-admin-guard.ts";
 import { purgeExpiredPeople } from "./people-purge.ts";
 import { createPeopleStore, isPersonDisabled } from "./stores/people-store.ts";
 import { readOidcConfig } from "./stores/people-oidc-store.ts";
@@ -605,6 +611,7 @@ import {
   mountRsRoot,
 } from "./routes/root-and-discovery.ts";
 import { mountRsHostedMcp } from "./routes/rs-hosted-mcp.ts";
+import { createHostedRecordFetch } from "./hosted-record-fetch.ts";
 import { introspectOncePerScope } from "./request-introspection-scope.ts";
 import { createRunBlobUploadCredentialRegistry } from "./run-blob-upload-credentials.ts";
 import { mountRsBlobsUpload, mountRsEventSubscriptions, mountRsMutation } from "./routes/rs-mutation.ts";
@@ -640,6 +647,9 @@ import {
   semanticIndexBackfillForManifest,
   supportsDeviceSemanticAttemptDeadline,
 } from "./search-semantic.ts";
+import { createPairwiseBindingProducer, type PairwiseBindingProducer } from "./pairwise-as-bindings.ts";
+import { PairwiseAsIdentityContextSlot, startPairwiseAfterListen } from "./pairwise-as-context.ts";
+import { readPairwiseDeploymentIssuer } from "./pairwise-identity.ts";
 import { requireSourceDeclaration } from "./source-declaration.ts";
 import type { AcceptedSourceDeclarationRevisionStore } from "./source-declaration-trust/revision-store.ts";
 import {
@@ -901,10 +911,23 @@ interface MutationContext {
 }
 
 interface ServerOpts {
+  /** Timer seam for runtime interaction deadlines; production uses global timers. */
+  interactionTimeoutTimers?: import("../runtime/controller.ts").ControllerOptions["interactionTimeoutTimers"];
+  /** Test-only hooks for advancing periodic scheduler dispatch without wall-clock waits. */
+  schedulerSetInterval?: SchedulerOptions["setInterval"];
+  schedulerClearInterval?: SchedulerOptions["clearInterval"];
+  /** Test-visible completion signal for a controller interaction that is now pending. */
+  onInteractionPending?: import("../runtime/controller.ts").ControllerOptions["onInteractionPending"];
+  /** Test-visible signal after a run.assistance_requested event is recorded. */
+  onAssistanceRequestRecordedForTest?: import("../runtime/controller.ts").ControllerOptions["onAssistanceRequestRecordedForTest"];
+  /** Test-visible signal for a viewport request entering the session's serialized dispatch queue. */
+  onStreamingViewportQueued?: (input: { interactionId: string; runId: string }) => void;
   /** Trusted host injects one long-lived reachability service and its usage policy. */
   reachability?: StartedReachability;
   /** Which host row to start when no desktop supervisor is present. The CLI asks for "server". */
   reachabilityProfile?: "server";
+  /** Test seam for detached startup recovery; production uses the retry policy defaults. */
+  reachabilityRecoveryRetry?: Partial<import("./reachability/service.ts").RecoveryRetry>;
   /** The operation journal shared by the owner routes and the shutdown path. */
   reachabilityOperations?: ReachabilityOperations;
   acceptedCollectorProtocolVersions?: readonly string[];
@@ -982,7 +1005,7 @@ interface ServerOpts {
   nekoProxyAutoLogin?: boolean;
   nekoWindowSettleProbe?: ((url: string) => Promise<unknown>) | null;
   /** Receives each scheduled validation promise before it starts. */
-  onManualUploadValidationTask?: (task: Promise<void>) => void;
+  onManualUploadValidationTask?: (task: Promise<void>, artifactId: string) => void;
   onScheduleMutation?: (() => void) | null;
   ownerAuthForceSecureCookies?: boolean;
   /** Login-attempt throttling for `POST /owner/login`. `false` disables it (tests only). */
@@ -1042,6 +1065,7 @@ interface ServerOpts {
   polyfillManifestsDir?: string;
   reconcilePolyfillManifests?: boolean;
   reconcilePolyfillManifestsImpl?: typeof reconcilePolyfillManifests;
+  pairwiseBindingProducer?: PairwiseBindingProducer | null;
   recoveryOnly?: boolean;
   referenceBaseUrl?: string | null;
   referenceMode?: string | null;
@@ -1709,10 +1733,6 @@ function rejectUntrustedMetadataHost(
   return true;
 }
 
-function httpQuotedString(value: unknown) {
-  return String(value).replace(/["\\]/g, "\\$&");
-}
-
 function resourceUnconfiguredError(): ApiError {
   return Object.assign(new Error(RESOURCE_UNCONFIGURED_MESSAGE), { code: RESOURCE_UNCONFIGURED_CODE }) as ApiError;
 }
@@ -1750,18 +1770,11 @@ function getProtectedResourceMetadataUrl(res: ResLike) {
 
 /**
  * spec-core §8 "Protected resource metadata": every RS 401 carries a
- * `WWW-Authenticate: Bearer` challenge (RFC 6750 §3). It names the metadata
- * document in `resource_metadata` (RFC 9728 §5.1) when the RS has a trusted
- * URL for it, and it adds `error="invalid_token"` when a token was presented
- * and rejected. An untrusted, host-derived URL is never echoed.
+ * `WWW-Authenticate: Bearer` challenge, built by `bearerChallengeHeader`. An
+ * untrusted, host-derived URL is never echoed.
  */
 function setProtectedResourceMetadataChallenge(res: ResLike, { tokenRejected }: { tokenRejected: boolean }) {
-  const metadataUrl = getProtectedResourceMetadataUrl(res);
-  const params = [
-    ...(metadataUrl ? [`resource_metadata="${httpQuotedString(metadataUrl)}"`] : []),
-    ...(tokenRejected ? ['error="invalid_token"'] : []),
-  ];
-  res.setHeader("WWW-Authenticate", params.length ? `Bearer ${params.join(", ")}` : "Bearer");
+  res.setHeader("WWW-Authenticate", bearerChallengeHeader(getProtectedResourceMetadataUrl(res), { tokenRejected }));
 }
 
 function sha256Hex(value: string) {
@@ -3813,6 +3826,29 @@ async function resolveRegisteredConnectorManifest(connectorId: string) {
   return manifest;
 }
 
+/**
+ * The source an instance's connector declares, the one fact both the AS (binding producer, instance authority)
+ * and the RS (binding ownership check) use. A configured native source declares for its own storage connector;
+ * every other connector declares through its registered manifest.
+ */
+async function declaredSourceForConnector(
+  connectorId: string,
+  nativeManifest: Record<string, unknown> | null | undefined
+): Promise<{ declarationVersion: string; sourceId: string } | null> {
+  const native = nativeManifest as { storage_binding?: { connector_id?: unknown } } | null | undefined;
+  const manifest =
+    native?.storage_binding?.connector_id === connectorId
+      ? nativeManifest
+      : await resolveRegisteredConnectorManifest(connectorId).catch(() => null);
+  const declaration = (manifest?.source_declaration ?? null) as {
+    declaration_version?: unknown;
+    source?: { id?: unknown };
+  } | null;
+  return typeof declaration?.source?.id === "string" && typeof declaration.declaration_version === "string"
+    ? { declarationVersion: declaration.declaration_version, sourceId: declaration.source.id }
+    : null;
+}
+
 // Keyed by the current setup binding kind; each builder returns the durable
 // replacement binding. A new setup-binding kind only needs an entry here.
 const SETUP_BINDING_PROMOTIONS: Record<
@@ -5473,8 +5509,13 @@ export function buildAsApp(opts: ServerOpts = {}) {
   mountAsIntrospect(app, {
     authenticateCaller: (authorization) =>
       authenticateIntrospectionCaller(authorization, introspectionCallerCredentials),
-    introspect: async (token) =>
-      projectSourceIntrospectionWireContext(await introspect(token, tokenIntrospectionOptions)),
+    // The spec's carrier for per-app instance handles is this response: the RS enforces only from it.
+    introspect: async (token) => {
+      const info = await introspect(token, tokenIntrospectionOptions);
+      return projectSourceIntrospectionWireContext(
+        opts.pairwiseBindingProducer ? await opts.pairwiseBindingProducer.attach(info) : info
+      );
+    },
     pdppError,
     resolveAudience: () => {
       const trustedBase = trustedResourceBase();
@@ -5776,18 +5817,16 @@ export function buildAsApp(opts: ServerOpts = {}) {
     canAccessRun,
     controller,
     getActiveRunOwner: (runId: string) => controller?.getActiveRunOwnerSubjectId?.(runId),
-    getLatestRunEvent: async (runId: string, subjectId: string) => {
-      const page = await listSpineEventsPage("run", runId, { limit: 20, subjectId });
-      return (page.events.at(-1) ?? null) as unknown as Parameters<
-        typeof mountRefRunStatus
-      >[1]["getLatestRunEvent"] extends (id: string) => Promise<infer R>
-        ? R
-        : never;
-    },
-    getRunRecordOutcomes,
-    getRunStartedEvent,
-    getRunTerminalEvent,
+    getLatestRunEvent: (runId: string, connectionId: string | null, scope: PersonScope) =>
+      getLatestRunEvent(runId, connectionId, scope),
+    getRunRecordOutcomes: (key: RunKey, scope: PersonScope) => getRunRecordOutcomes(key, scope.personId),
+    getRunStartedEvent: (runId: string, scope: PersonScope, connectionId: string | null) =>
+      getRunStartedEvent(runId, scope.personId, connectionId),
+    getRunTerminalEvent: (runId: string, scope: PersonScope, connectionId: string | null) =>
+      getRunTerminalEvent(runId, scope.personId, connectionId),
     handleError,
+    listRunConnectionIds: (runId: string, scope: PersonScope) => listRunLifecycleConnectionIds(runId, scope),
+    ownerPersonScope,
     pdppError,
     requireOwnerSession: ownerAuth.requireOwnerSession,
     requireReadAuthority,
@@ -5952,6 +5991,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
         await originalCancelRun?.(run_id, restoreFailureOwnerSubjectId);
       }
     },
+    onViewportDispatchQueued: opts.onStreamingViewportQueued,
     ownerAuth,
     requireReadAuthority,
     setTimeoutImpl: opts.streamingSetTimeout,
@@ -7545,6 +7585,8 @@ function buildRsApp(opts: ServerOpts = {}) {
   mountRsHostedMcp(app, {
     createPackageRsClient,
     createRsClient,
+    fetchHostedRecords: (resource: string, fetchImpl: typeof globalThis.fetch) =>
+      createHostedRecordFetch(resource, introspectToken, fetchImpl),
     getGrantPackageAccess,
     handleStreamableHttpRequest,
     inject: app.inject,
@@ -7888,6 +7930,38 @@ function buildRsApp(opts: ServerOpts = {}) {
     resolveOwnerReadScope,
     resolveReadRequestBindings,
     resolveRegisteredConnectorManifest,
+    validatePairwiseReadBindingOwnership: async ({
+      person,
+      bindings,
+    }: {
+      person: PersonScope;
+      bindings: readonly { readonly source_id: string; readonly rs_instance: string }[];
+    }) => {
+      const store = createRequestConnectorInstanceStore();
+      const checked = new Set<string>();
+      for (const binding of bindings) {
+        const key = JSON.stringify([binding.source_id, binding.rs_instance]);
+        if (checked.has(key)) continue;
+        checked.add(key);
+        const instance = await store.get(binding.rs_instance);
+        if (
+          !instance ||
+          instance.status !== "active" ||
+          instance.revokedAt !== null ||
+          instance.ownerSubjectId !== person.personId
+        ) {
+          throw Object.assign(new Error("Authenticated instance binding is outside the active owner scope"), {
+            code: "grant_invalid",
+          });
+        }
+        const declared = await declaredSourceForConnector(instance.connectorId, opts.nativeManifest);
+        if (declared?.sourceId !== binding.source_id) {
+          throw Object.assign(new Error("Authenticated instance binding source does not match its declared source"), {
+            code: "grant_invalid",
+          });
+        }
+      }
+    },
     runHybridSearch,
     runLexicalSearch,
     runSemanticSearch,
@@ -8450,40 +8524,12 @@ function buildRsApp(opts: ServerOpts = {}) {
   // CSRF pair (the console forwards the token in a header for these internal
   // requests). `server_page` then also needs the person to be an admin;
   // `person_data` accepts any signed-in, active person.
-  const requireSignedInSession = (purpose: "person_data" | "server_page") =>
-    Object.assign((req: ReqLike, res: ResLike, next: () => void) => {
-      const auth = opts.recoveryOwnerAuth;
-      if (!auth) return pdppError(res, 401, "no_credential", installAdminRefusalMessage("no_credential", ""));
-      const check = readAuthorityMiddleware<ReadAuthorityRequest & { readAuthority?: ReadAuthority }, ResLike>(
-        {
-          people: createPeopleStore(),
-          // With owner sign-in off nobody has a session; the install's only active person is the
-          // caller, exactly as for reads (`openInstanceSession`). Two or more people refuse.
-          readSession: (request) =>
-            auth.enabled
-              ? auth.readOwnerSession(request as unknown as Parameters<typeof auth.readOwnerSession>[0])
-              : openInstanceSession(createPeopleStore(), () => undefined),
-        },
-        {
-          purpose,
-          refuse: (response, refusal) => pdppError(
-            response,
-            refusal.status,
-            refusal.code,
-            installAdminRefusalMessage(refusal.code, refusal.message),
-          ),
-        },
-      );
-      const originalBody = req.body;
-      if (req.headers?.["x-pdpp-csrf"]) {
-        req.body = { ...(req.body && typeof req.body === "object" ? req.body : {}), _csrf: req.headers["x-pdpp-csrf"] };
-      }
-      auth.requireCookieMutationCsrf(
-        req as unknown as Parameters<typeof auth.requireCookieMutationCsrf>[0],
-        res as unknown as Parameters<typeof auth.requireCookieMutationCsrf>[1],
-        () => { req.body = originalBody; void Promise.resolve(check(req as ReadAuthorityRequest, res, next)).catch((err) => handleError(res, err as ApiError)); },
-      );
-    }, { [READS_THROUGH_READ_AUTHORITY]: true as const });
+  // The guard itself lives in install-admin-guard.ts, which the remote-access test fixtures also build.
+  const requireSignedInSession = createInstallAdminGuard<ResLike>({
+    ownerAuth: () => opts.recoveryOwnerAuth,
+    refuse: (res, status, code, message) => pdppError(res, status, code, message),
+    fail: (res, error) => handleError(res, error),
+  });
   const requireInstallAdmin = requireSignedInSession("server_page");
   // The same admin check for the resource-server routes the console reads with the admin's owner bearer (no
   // cookie is sent there). Runs after `requireToken` and `requireOwner`; a member's bearer gets 403 `not_admin`.
@@ -9265,6 +9311,11 @@ export async function startServer(
   const connectionScopedRunEnvResolver =
     opts.connectionScopedRunEnvResolver ?? buildConnectionScopedRunEnvResolver(opts.dbPath || DB_PATH);
   const controller = createController({
+    ...(opts.onInteractionPending ? { onInteractionPending: opts.onInteractionPending } : {}),
+    ...(opts.onAssistanceRequestRecordedForTest
+      ? { onAssistanceRequestRecordedForTest: opts.onAssistanceRequestRecordedForTest }
+      : {}),
+    ...(opts.interactionTimeoutTimers ? { interactionTimeoutTimers: opts.interactionTimeoutTimers } : {}),
     ...(configuredAsPublicUrl === null ? {} : { asPublicUrl: configuredAsPublicUrl }),
     ...(connectorEnvironmentPolicy.approvedBindings.length > 0
       ? {
@@ -9587,10 +9638,40 @@ export async function startServer(
   const providerAuthExchanger =
     opts.providerAuthExchanger ?? buildGenericProviderAuthExchanger(createRequestConnectorInstanceCredentialStore);
 
+  const pairwiseIdentity = new PairwiseAsIdentityContextSlot();
+  const pairwiseBindingProducer = createPairwiseBindingProducer({
+    context: pairwiseIdentity,
+    declaredSource: (connectorId) => declaredSourceForConnector(connectorId, nativeConfig?.nativeManifest),
+    getInstance: async (connectorInstanceId) => (await createRequestConnectorInstanceStore().get(connectorInstanceId)) ?? null,
+    listAllInstances: async () => {
+      const sql = "SELECT DISTINCT owner_subject_id FROM connector_instances";
+      const rows = isPostgresStorageBackend()
+        ? (await postgresQuery<{ owner_subject_id: string }>(sql)).rows
+        : getDb().prepare(sql).all<{ owner_subject_id: string }>();
+      const store = createRequestConnectorInstanceStore();
+      return (await Promise.all(rows.map((row) => store.listByOwner(row.owner_subject_id)))).flat();
+    },
+    listOwnerInstances: async (token) =>
+      await createRequestConnectorInstanceStore().listByOwner(token.subject_id as string),
+  }, {
+    onAttachError: (info, err) => {
+      logger.error?.(
+        { err, grantId: info.grant_id },
+        "pairwise bindings: could not build them for a token check; it was answered without them"
+      );
+    },
+    onBackfillError: ({ connectorId, connectorInstanceId }, err) => {
+      logger.error?.(
+        { connectorId, connectorInstanceId, err },
+        "pairwise bindings: could not record one instance's authority at boot; the others went on"
+      );
+    },
+  });
   const recoveryAuthBridge: { current: ReturnType<typeof createOwnerAuthPlaceholder> | null } = { current: null };
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.serviceAndRegistrySetup);
   const asApp = buildAsApp({
     onOwnerAuthReady: (auth: ReturnType<typeof createOwnerAuthPlaceholder>) => { recoveryAuthBridge.current = auth; },
+    pairwiseBindingProducer,
     acceptedCollectorProtocolVersions: opts.acceptedCollectorProtocolVersions,
     acceptedProviderNativeRevision: opts.acceptedProviderNativeRevision,
     agentConnectTtlMs: opts.agentConnectTtlMs,
@@ -9610,6 +9691,9 @@ export async function startServer(
     isNekoProxyTargetApproved: opts.isNekoProxyTargetApproved,
     makePresentationAttachmentId: opts.makePresentationAttachmentId,
     makeStreamingBrowserSessionId: opts.makeStreamingBrowserSessionId,
+    ...(opts.onStreamingViewportQueued
+      ? { onStreamingViewportQueued: opts.onStreamingViewportQueued }
+      : {}),
     maxRecordRejectionPageSize: opts.maxRecordRejectionPageSize,
     nativeManifest: nativeConfig?.nativeManifest || null,
     nekoProxyAllowedHosts: opts.nekoProxyAllowedHosts,
@@ -9691,6 +9775,18 @@ export async function startServer(
     });
   }
   const asPort = (asServer.address() as import("net").AddressInfo).port;
+  // The pairwise issuer namespaces every per-app handle, so it must not drift between boots. An explicitly
+  // configured issuer wins; an unconfigured deployment (an ephemeral localhost port) keeps the one it first recorded.
+  await startPairwiseAfterListen({
+    backfill: () => pairwiseBindingProducer.backfill(),
+    closeListener: () => new Promise<void>((resolve) => asServer.close(() => resolve())),
+    context: pairwiseIdentity,
+    resolveIssuer: async () =>
+      configuredAsIssuer ||
+      (await readPairwiseDeploymentIssuer()) ||
+      configuredAsPublicUrl ||
+      `http://localhost:${asPort}`,
+  });
   const bindUrlHost = bindHost.includes(":") && !bindHost.startsWith("[") ? `[${bindHost}]` : bindHost;
   const selfCallUrlHost = selfCallUrlHostForBindHost(bindHost);
   asPublicUrl ||= defaultAsPublicUrl(bindHost, asPort);
@@ -9718,7 +9814,9 @@ export async function startServer(
   const reachability = opts.reachability ?? await startHostReachability({
     dataDir: runtimeDataDir, bindHost, env: process.env, owner: ownerAuthSubjectId,
     passwordConfigured: Boolean(earlyOwnerAuthConfig.password),
-    profile: opts.reachabilityProfile, rsPort: requestedRsPort,
+    profile: opts.reachabilityProfile,
+    ...(opts.reachabilityRecoveryRetry !== undefined ? { recoveryRetry: opts.reachabilityRecoveryRetry } : {}),
+    rsPort: requestedRsPort,
   }).catch((err) => {
     logger.warn({ code: (err as { code?: string }).code }, "Remote access host is unavailable");
     return undefined;
@@ -9941,6 +10039,8 @@ export async function startServer(
     logger,
     ownerSubjectId: ownerAuthSubjectId,
     runtimeContext,
+    schedulerClearInterval: opts.schedulerClearInterval,
+    schedulerSetInterval: opts.schedulerSetInterval,
     webPushConfig,
     webPushSubscriptionStore: webPushStore,
   });
@@ -10597,6 +10697,8 @@ export function createReferenceSchedulerManager({
   schedulerStore = getDefaultSchedulerStore(),
   connectorPathResolver = resolveActiveInstallFirstConnectorPath,
   ownerSubjectId = OWNER_AUTH_DEFAULT_SUBJECT_ID,
+  schedulerClearInterval,
+  schedulerSetInterval,
   webPushConfig = resolveWebPushConfig(),
   webPushSubscriptionStore = createWebPushSubscriptionStore(),
 }: {
@@ -10617,6 +10719,8 @@ export function createReferenceSchedulerManager({
     opts?: Record<string, unknown>
   ) => string | null | Promise<string | null>;
   ownerSubjectId?: string;
+  schedulerClearInterval?: ServerOpts["schedulerClearInterval"];
+  schedulerSetInterval?: ServerOpts["schedulerSetInterval"];
   webPushConfig?: WebPushConfig;
   webPushSubscriptionStore?: WebPushSubscriptionStore;
 }) {
@@ -10849,6 +10953,8 @@ export function createReferenceSchedulerManager({
         }) as RunManagedFn)
       : null;
     scheduler = createProductionScheduler({
+      ...(schedulerClearInterval ? { clearInterval: schedulerClearInterval } : {}),
+      ...(schedulerSetInterval ? { setInterval: schedulerSetInterval } : {}),
       ...(controller?.blobUploadCredentialHooks ? { blobUploadCredentialHooks: controller.blobUploadCredentialHooks } : {}),
       // Every direct (non-managed) scheduled launch starts the implementation
       // installed at that moment, under the connector lifecycle lock.

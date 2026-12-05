@@ -954,14 +954,20 @@ test("the console hands B's request B's own bearer when B arrives while A's bear
 	const aMintHeld = new Promise<void>((resolve) => { releaseA = resolve; });
 	let aMintReached!: () => void;
 	const aMintStarted = new Promise<void>((resolve) => { aMintReached = resolve; });
+	let bMintReached!: () => void;
+	const bMintStarted = new Promise<void>((resolve) => { bMintReached = resolve; });
 	let heldOne = false;
 	globalThis.fetch = async (input, init) => {
 		const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
 		// Hold only the first bearer issue (A's); B's own issue, if it makes one, goes straight through.
-		if (!heldOne && url.pathname === "/oauth/owner_bearer") {
-			heldOne = true;
-			aMintReached();
-			await aMintHeld;
+		if (url.pathname === "/oauth/owner_bearer") {
+			if (heldOne) {
+				bMintReached();
+			} else {
+				heldOne = true;
+				aMintReached();
+				await aMintHeld;
+			}
 		}
 		return originalFetch(input, init);
 	};
@@ -969,8 +975,14 @@ test("the console hands B's request B's own bearer when B arrives while A's bear
 		const aRead = consoleReadsConnections("A");
 		await aMintStarted;
 		const bRead = consoleReadsConnections("B");
-		// B's bearer must not wait for A's: if B waits it has joined A's issue. Release A only once B has had its chance.
-		const bFirst = await Promise.race([bRead, new Promise<"waiting">((resolve) => setTimeout(() => resolve("waiting"), 500))]);
+		// B's bearer must not wait for A's: if B waits it has joined A's issue and never issues its own. Release A once
+		// B has started its own issue (the event), or the deadline passes without one.
+		let giveUp: ReturnType<typeof setTimeout>;
+		const bFirst = await Promise.race([
+			bMintStarted.then(() => "issued" as const),
+			new Promise<"waiting">((resolve) => { giveUp = setTimeout(() => resolve("waiting"), EVENT_DEADLINE_MS); }),
+		]);
+		clearTimeout(giveUp!);
 		releaseA();
 		const [a, b] = await Promise.all([aRead, bRead]);
 		assertReadsOwnConnectionOnly(a, "while A's bearer was being issued");
@@ -1795,7 +1807,7 @@ peopleTest(
 		);
 		const ownReads = [
 			`/v1/streams/messages/records?connector_id=gmail&connector_instance_id=${a.connectionId}`,
-			`/v1/streams/messages/records/${a.recordKey}?connector_id=gmail&connector_instance_id=${a.connectionId}`,
+			`/v1/streams/messages/records/${a.recordKey}?connector_id=gmail&connection_id=${a.connectionId}`,
 			`/v1/blobs/${a.blobId}?connector_id=gmail&connector_instance_id=${a.connectionId}`,
 		];
 		for (const path of ownReads) {
@@ -1808,7 +1820,7 @@ peopleTest(
 		assert.equal(bOwn.status, 200, `control: B's own read gave ${bOwn.status}`);
 		const reads = [
 			`/v1/streams/messages/records?connector_id=gmail&connector_instance_id=${a.connectionId}`,
-			`/v1/streams/messages/records/${a.recordKey}?connector_id=gmail&connector_instance_id=${a.connectionId}`,
+			`/v1/streams/messages/records/${a.recordKey}?connector_id=gmail&connection_id=${a.connectionId}`,
 			`/v1/blobs/${a.blobId}?connector_id=gmail&connector_instance_id=${a.connectionId}`,
 		];
 		for (const path of reads) {

@@ -35,7 +35,6 @@ on:
       - public/**
       - tsconfig*.json
       - vite.config.ts
-      - vite.mutation-scripts.config.ts
       - src/**
       - src-tauri/**
       - playwright-runner/**
@@ -87,7 +86,6 @@ on:
       - public/**
       - tsconfig*.json
       - vite.config.ts
-      - vite.mutation-scripts.config.ts
       - src/**
       - src-tauri/**
       - playwright-runner/**

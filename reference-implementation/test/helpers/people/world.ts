@@ -36,7 +36,7 @@ import {
 } from "../../../server/auth.ts";
 import { COLLECTOR_PROTOCOL_VERSION } from "../../../server/collector-protocol.ts";
 import { canonicalConnectorKey } from "../../../server/connector-key.ts";
-import { closeDb, initDb } from "../../../server/db.ts";
+import { closeDb, getDb, initDb } from "../../../server/db.ts";
 import { startServer } from "../../../server/index.ts";
 import { createOwnerPasswordVerifier } from "../../../server/owner-password-verifier.ts";
 import { OWNER_SESSION_COOKIE_NAME } from "../../../server/owner-session.ts";
@@ -44,6 +44,7 @@ import {
 	closePostgresStorage,
 	initPostgresStorage,
 	isPostgresStorageBackend,
+	postgresQuery,
 } from "../../../server/postgres-storage.ts";
 import { createRequestConnectorInstanceStore } from "../../../server/request-store-factories.ts";
 import { getDefaultClientEventSubscriptionStore } from "../../../server/stores/client-event-subscription-store.ts";
@@ -195,6 +196,28 @@ async function seedSignInNames(): Promise<void> {
 		subjectId: SUBJECTS.B,
 		verifier: await createOwnerPasswordVerifier(B_PASSWORD),
 	});
+}
+
+/**
+ * A server that already has two people is past its first invite: the ownership
+ * check exists only to let a solo install start inviting. The world seeds the
+ * second person directly, so it records the same mark the check would have.
+ */
+async function markInvitingAllowed(): Promise<void> {
+	const now = Math.floor(Date.now() / 1000);
+	if (isPostgresStorageBackend()) {
+		await postgresQuery(
+			`INSERT INTO people_install_state(singleton, inviting_allowed_at) VALUES(1, ${now})
+			 ON CONFLICT(singleton) DO UPDATE SET inviting_allowed_at = COALESCE(people_install_state.inviting_allowed_at, ${now})`,
+		);
+		return;
+	}
+	getDb()
+		.prepare(
+			`INSERT INTO people_install_state(singleton, inviting_allowed_at) VALUES(1, ?)
+			 ON CONFLICT(singleton) DO UPDATE SET inviting_allowed_at = COALESCE(people_install_state.inviting_allowed_at, ?)`,
+		)
+		.run(now, now);
 }
 
 async function connectionFor(
@@ -743,6 +766,7 @@ export async function startPeopleWorld(
 			};
 		}
 		await seedSignInNames();
+		await markInvitingAllowed();
 		const sessionA = await signInAs(asUrl, SIGN_IN_NAMES.A, OWNER_PASSWORD);
 		const sessionB = await signInAs(asUrl, SIGN_IN_NAMES.B, B_PASSWORD);
 		const A = await seedPerson(urls, "A", sessionA, manifest);

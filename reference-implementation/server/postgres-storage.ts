@@ -2118,6 +2118,16 @@ async function bootstrapPostgresSchemaOnce({
       CREATE INDEX IF NOT EXISTS idx_pg_connector_instance_groups_canonical
         ON connector_instance_groups(canonical_connector_instance_id);
 
+      -- Postgres mirror of the SQLite client_domain_verifications table (see
+      -- server/db.ts): a recorded re-validation of an https client's metadata.
+      CREATE TABLE IF NOT EXISTS client_domain_verifications (
+        client_id TEXT PRIMARY KEY,
+        status TEXT NOT NULL CHECK (status = 'domain_control_verified'),
+        method TEXT NOT NULL,
+        issuer TEXT NOT NULL,
+        verified_at TEXT NOT NULL
+      );
+
       -- Reset-safe record-source checkpoint: incremented by a supported
       -- stream/connector-wide reset over the distinct stream namespaces it
       -- touched, in the same transaction as the deletes. Combined with the

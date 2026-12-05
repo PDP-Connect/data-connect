@@ -63,10 +63,11 @@ test("one data-source list keeps account toggles above their own kind toggles", 
   );
 });
 
-test("Explore titles use a declared title or the kind (round-6)", () => {
+test("Explore titles use a declared title, else a record's own text, never the kind (round-6)", () => {
   assert.equal(exploreRecordTitle(entry({ kind: "generic", title: "My title" })), "My title");
-  assert.equal(exploreRecordTitle(entry({ kind: "generic", fields: [{ label: "Message", name: "body", value: "A readable sentence" }] })), "Top artists");
-  assert.equal(exploreRecordTitle(entry({ kind: "generic", fields: [{ label: "Is self", name: "is_self", value: "true" }, { label: "Count", name: "count", value: "145" }] })), "Top artists");
+  // A field that is not a title, subject, name or description is not promoted to a name.
+  assert.equal(exploreRecordTitle(entry({ kind: "generic", fields: [{ label: "Message", name: "body", value: "A readable sentence" }] })), "Untitled record");
+  assert.equal(exploreRecordTitle(entry({ kind: "generic", fields: [{ label: "Is self", name: "is_self", value: "true" }, { label: "Count", name: "count", value: "145" }] })), "Untitled record");
 });
 
 test("Explore titles skip raw lists and objects, whatever the field order", () => {
@@ -76,8 +77,8 @@ test("Explore titles skip raw lists and objects, whatever the field order", () =
     { label: "Images", name: "images", value: '{"url":"https://example.test/a.jpg"}' },
     { label: "Name", name: "name", value: "Taylor Swift" },
   ];
-  assert.equal(exploreRecordTitle(entry({ kind: "generic", fields })), "Top artists");
-  assert.equal(exploreRecordTitle(entry({ kind: "generic", fields: fields.slice(0, 3) })), "Top artists");
+  assert.equal(exploreRecordTitle(entry({ kind: "generic", fields })), "Taylor Swift");
+  assert.equal(exploreRecordTitle(entry({ kind: "generic", fields: fields.slice(0, 3) })), "Untitled record");
 });
 
 test("Explore rows show one title, a human kind and data-source name, and a relative time", () => {
@@ -147,9 +148,9 @@ test("empty and failed Explore demos contain no record decorations", () => {
 // round-4.md: raw identifiers and empty-name placeholders must fall back to the kind.
 test("record names reject placeholders, identifiers and field-name values", () => {
   for (const title of ["(no name)", "g-user_id", "550e8400-e29b-41d4-a716-446655440000"]) {
-    assert.equal(exploreRecordTitle({ stream: "user_stats", preview: {kind: "generic", title} }), "User stats");
+    assert.equal(exploreRecordTitle({ stream: "user_stats", displayAt: "2026-11-30T12:00:00Z", preview: {kind: "generic", title} }), "User stat from Nov 30, 2026");
   }
-  assert.equal(exploreRecordTitle({stream: "user", preview: {kind: "generic", fields: [{name: "login", label: "Login", value: "login"}]}}), "User");
+  assert.equal(exploreRecordTitle({stream: "user", displayAt: "2026-11-30T12:00:00Z", preview: {kind: "generic", fields: [{name: "login", label: "Login", value: "login"}]}}), "User from Nov 30, 2026");
 });
 
 test("exploreScopeWords names the chosen kind and source in words", () => {

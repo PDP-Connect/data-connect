@@ -8,7 +8,9 @@ import {
   humanizeFieldLabel,
   type SourceDisplayInput,
 } from "@pdpp/display";
+import { personDay } from "../history/day-cut.ts";
 import { connectionDisplayName } from "../lib/connection-display-name.ts";
+import { newestFirst, newestRead } from "../lib/newest-read.ts";
 import {
   appAccessConnectorKey,
   canonicalAppAccessSource,
@@ -46,7 +48,40 @@ export interface AppAccess {
   status: string | null;
   stoppedAt: string | null;
   stoppedReason: "removed" | "expired" | null;
+  /** The host of the https identity DataConnect fetched and checked for this app, or null when nothing was verified. */
+  verifiedHost: string | null;
   verified: boolean;
+}
+
+/**
+ * The origin (scheme, host and port) of the https client ID address the server verified, or null.
+ * Only the client ID can prove it: a name or return host the app gave about itself never does, and a
+ * generated registration id (cli_…) is not an address, so it never has an origin.
+ */
+export function verifiedAppOrigin(
+  registration: Pick<import("../lib/ref-client.ts").AppAccess, "client_id" | "domain_control_verified">
+): string | null {
+  if (!registration.domain_control_verified) return null;
+  const url = URL.parse(registration.client_id);
+  return url && url.protocol === "https:" && !url.username && !url.password ? url.origin : null;
+}
+
+/** One approval inside an app: the data sources the person first allowed on one day. */
+export interface AppApproval {
+  day: string;
+  sourceCount: number;
+}
+
+/** The approvals behind a reading app, newest first. Stopped apps have none in force. */
+export function appApprovals(app: Pick<AppAccess, "sourceAccess" | "state">, offset: number): AppApproval[] {
+  if (app.state !== "reading") return [];
+  const byDay = new Map<string, number>();
+  for (const row of app.sourceAccess) {
+    if (!row.in_force) continue;
+    const day = personDay(row.first_issued_at, offset);
+    byDay.set(day, (byDay.get(day) ?? 0) + (row.all_accounts ? Math.max(row.connection_ids?.length ?? 0, 1) : 1));
+  }
+  return [...byDay].map(([day, sourceCount]) => ({ day, sourceCount })).sort((a, b) => b.day.localeCompare(a.day));
 }
 
 /** Active permissions can be pinned to one connection or cover several accounts of a service. */
@@ -160,6 +195,7 @@ export function groupGrantAccessByApp(
 ): AppAccess[] {
   const sourceNames = inventory ?? new Map<string, string>();
   const groups = new Map<string, AppAccess>();
+  const givenNames = new Map<string, Map<string, number>>();
   const sourceLabel = (row: AppAccess["sourceAccess"][number]): string => {
     const service = appSourceName(row.source, row.connector_display_name) ?? "Data source";
     return row.all_accounts
@@ -176,11 +212,15 @@ export function groupGrantAccessByApp(
     const place = registration.returns_to_this_computer
       ? "this computer"
       : registration.return_host || "no address given";
-    const key =
-      !ownerKey && registration.client_name_source !== "client_id" &&
-      (name || registration.return_host || registration.returns_to_this_computer)
-        ? JSON.stringify([name, place])
-        : registration.client_id;
+    // One row per verified origin. A registration with no verified origin never joins one, whatever name it gives
+    // itself: its key lives in a different space, so trust is a property of how the group is built.
+    const origin = ownerKey ? null : verifiedAppOrigin(registration);
+    const verifiedHost = origin ? new URL(origin).host : null;
+    // Unverified registrations are keyed by their own client id: a name and a return place are only what the
+    // registration says about itself, so two unrelated registrations that give the same ones stay two apps.
+    const key = origin
+      ? JSON.stringify(["origin", origin])
+      : JSON.stringify(["registration", registration.client_id]);
     let app = groups.get(key);
     if (!app) {
       app = {
@@ -188,9 +228,10 @@ export function groupGrantAccessByApp(
         grantIds: [],
         hrefId: "",
         lastRead: null,
-        name: pendingApprovalAppName(name, place === "no address given" ? UNKNOWN_APP_NAME : place),
-        place,
-        verified: true,
+        name: pendingApprovalAppName(name, verifiedHost ?? (place === "no address given" ? UNKNOWN_APP_NAME : place)),
+        place: verifiedHost ?? place,
+        verified: verifiedHost !== null,
+        verifiedHost,
         packageIds: [],
         sources: [],
         sourceAccess: [],
@@ -204,7 +245,16 @@ export function groupGrantAccessByApp(
       groups.set(key, app);
     }
     app.clientIds.push(registration.client_id);
-    app.verified &&= registration.domain_control_verified;
+    if (origin) {
+      // The registrations of one verified address may name the app differently: the name most of them gave stands for all.
+      const given = registration.client_name_source === "client_id" ? "" : pendingApprovalAppName(name, "");
+      if (given) {
+        const counts = givenNames.get(key) ?? new Map<string, number>();
+        counts.set(given, (counts.get(given) ?? 0) + 1);
+        givenNames.set(key, counts);
+        app.name = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([each]) => each)[0] ?? app.name;
+      }
+    }
     for (const row of registration.sources) {
       const inForce = row.in_force && (!row.expires_at || Date.parse(row.expires_at) > now);
       const source = canonicalAppAccessSource(row.source);
@@ -226,9 +276,7 @@ export function groupGrantAccessByApp(
         if (row.first_issued_at < previous.first_issued_at) {
           previous.first_issued_at = row.first_issued_at;
         }
-        if (row.last_read_at && (!previous.last_read_at || row.last_read_at > previous.last_read_at)) {
-          previous.last_read_at = row.last_read_at;
-        }
+        previous.last_read_at = newestRead([previous.last_read_at, row.last_read_at], (value) => value, now)?.at ?? null;
         if (row.stopped_at && (!previous.stopped_at || row.stopped_at > previous.stopped_at)) {
           previous.stopped_at = row.stopped_at;
           previous.stopped_reason = row.stopped_reason;
@@ -253,6 +301,8 @@ export function groupGrantAccessByApp(
           grant_ids: [...row.grant_ids],
           active_grant_ids: inForce ? [...row.active_grant_ids] : [],
           package_ids: [...row.package_ids],
+          // A read after now is not a read, whether this row stands alone or is merged into by a later one.
+          last_read_at: newestRead([row.last_read_at], (value) => value, now)?.at ?? null,
         });
       }
       app.grantIds = [...new Set([...app.grantIds, ...row.grant_ids])];
@@ -307,11 +357,7 @@ export function groupGrantAccessByApp(
     const visible = surviving.length ? surviving : app.sourceAccess;
     app.sources = appSourceNames(app);
     app.since = visible.map((row) => row.first_issued_at).sort()[0] || null;
-    app.lastRead =
-      visible
-        .flatMap((row) => (row.last_read_at ? [row.last_read_at] : []))
-        .sort()
-        .at(-1) || null;
+    app.lastRead = newestRead(visible, (row) => row.last_read_at, now)?.at ?? null;
     app.expiresAt =
       app.state === "reading" && surviving.every((row) => row.expires_at)
         ? surviving
@@ -339,6 +385,7 @@ export function groupGrantAccessByApp(
       name: pendingApprovalAppName(request.client ? request.client.display_name : known?.name),
       place: (request.client ? request.client.return_host : known?.place) || "no address given",
       verified: request.client ? Boolean(request.client.verified_domain) : known?.verified || false,
+      verifiedHost: (request.client ? request.client.verified_domain : known?.verifiedHost) || null,
       packageIds: [],
       sources: request.grant_preview?.source ? [namePendingSource(request.grant_preview.source) || "your data"] : [],
       sourceAccess: [],
@@ -355,7 +402,7 @@ export function groupGrantAccessByApp(
   return [
     ...waiting,
     ...[...groups.values()].sort(
-      (a, b) => (b.lastRead || "").localeCompare(a.lastRead || "") || a.name.localeCompare(b.name)
+      (a, b) => newestFirst(a.lastRead, b.lastRead) || a.name.localeCompare(b.name)
     ),
   ];
 }

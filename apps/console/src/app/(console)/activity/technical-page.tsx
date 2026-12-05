@@ -27,6 +27,7 @@ import { TechnicalPage } from "../components/page-kinds.tsx";
 import { Body, Caption, Endorse, Sheet, SheetBody, SheetHead, SheetTitle, Table, TableCell, TableHeader, TableHeaderRow, TableRow, Tag, TypedSm } from "@pdpp/brand-react";
 import { formatRelative } from "@pdpp/display";
 import Link from "next/link";
+import { unstable_rethrow } from "next/navigation";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { ServerUnreachable } from "../components/server-unreachable.tsx";
 import { ReferenceServerUnreachableError } from "../lib/owner-token.ts";
@@ -107,11 +108,9 @@ export default async function TracesPage({ searchParams }: { searchParams: Promi
 
   let result: ListResponse<TraceSummary>;
   let peekEnvelope: TimelineEnvelope | null = null;
+  let peekFailed = false;
   try {
     result = await listTraces(filters);
-    if (params.peek) {
-      peekEnvelope = await getTraceTimeline(params.peek);
-    }
   } catch (err) {
     if (err instanceof ReferenceServerUnreachableError) {
       return (
@@ -125,6 +124,19 @@ export default async function TracesPage({ searchParams }: { searchParams: Promi
     throw err;
   }
 
+  // The peek is optional: if only it fails, the list that loaded stays and the
+  // page says so above the list. Redirect and notFound still escape
+  // through unstable_rethrow.
+  if (params.peek) {
+    try {
+      peekEnvelope = await getTraceTimeline(params.peek);
+      peekFailed = peekEnvelope === null;
+    } catch (err) {
+      unstable_rethrow(err);
+      peekFailed = true;
+    }
+  }
+
   const hasFilters = hasActiveFilters(params);
   const peekTraceId = params.peek && peekEnvelope ? params.peek : null;
   const isPeeking = Boolean(peekTraceId);
@@ -135,6 +147,11 @@ export default async function TracesPage({ searchParams }: { searchParams: Promi
 
       <TraceFilterBand params={params} />
       {hasFilters ? <ActiveFilterChips params={params} /> : null}
+      {peekFailed ? (
+        <p className="rr-g-text-small text-destructive" role="alert">
+          That activity couldn’t be read. <a href={listHref(params)}>Try again</a> or <a href={listHref(params, { peek: undefined })}>close it</a>.
+        </p>
+      ) : null}
 
       <div
         className="rr-traces-split xl:grid xl:items-start xl:gap-6"
@@ -432,7 +449,7 @@ function TracesPeekPanel({ traceId, envelope, listParams }: PeekPanelProps) {
           <div className="min-w-0">
             <SheetTitle as="h2">Activity</SheetTitle>
           </div>
-          <Link className={buttonClass({ tone: "outlined" })} href={closeHref} scroll={false}>
+          <Link aria-label="Close" className={buttonClass({ tone: "outlined" })} href={closeHref} scroll={false}>
             ✕
           </Link>
         </div>
@@ -443,6 +460,11 @@ function TracesPeekPanel({ traceId, envelope, listParams }: PeekPanelProps) {
           <FactRow label="What" value={what} />
           <FactRow label="When" value={firstEvent ? relativeTime(firstEvent.occurred_at) : "Time not available"} />
         </dl>
+        {envelope.truncated ? (
+          <Caption className="text-muted-foreground">
+            These facts come from the first page of a longer activity ({envelope.events.length} of {envelope.event_count} events).
+          </Caption>
+        ) : null}
         <div className="mt-4">
           <Link className={buttonClass({ tone: "filled" })} href={detailHref}>
             Full entry →
