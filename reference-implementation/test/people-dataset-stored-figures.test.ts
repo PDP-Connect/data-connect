@@ -17,6 +17,8 @@ import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from
 import { ingestRecord } from "../server/records.ts";
 import {
   applyRetainedSizeBlobDelta,
+  applyRetainedSizeDeltaWithin,
+  CONNECTION_STREAMS,
   listPersonalRetainedSizeStreams,
   reconcilePersonalRetainedSize,
   workBudget,
@@ -447,6 +449,208 @@ eachBackend("a save whose dirty mark cannot be written does not commit", async (
   await assert.rejects(save("m1", "messages", "one", "2026-01-01T00:00:00.000Z", "cin_refused"));
   const records = await rows("SELECT 1 AS n FROM records WHERE connector_instance_id = 'cin_refused'");
   assert.equal(records.length, 0, "no record is saved without its size or a mark that says it is missing");
+});
+
+eachBackend("seeding finds every stream a connection holds anything in, from records, history and files", async () => {
+  await seedRecords();
+  // `contacts` keeps only its history, `attachments` only a file binding, `notes` only a record.
+  await save("c9", "contacts", "kept in history only", "2026-01-06T00:00:00.000Z");
+  await exec("DELETE FROM records WHERE stream = 'contacts'");
+  await exec(
+    `INSERT INTO blobs(blob_id, connector_id, connector_instance_id, stream, record_key, mime_type, size_bytes, sha256)
+     VALUES('blob_a', ?, ?, 'attachments', 'a1', 'text/plain', 10, 'abc')`,
+    [CONNECTOR, CONNECTION]
+  );
+  await exec(
+    `INSERT INTO blob_bindings(blob_id, connector_id, connector_instance_id, stream, record_key)
+     VALUES('blob_a', ?, ?, 'attachments', 'a1')`,
+    [CONNECTOR, CONNECTION]
+  );
+  await save("n1", "notes", "a note", "2026-01-07T00:00:00.000Z");
+  await addConnection("cin_other", "someone_else");
+  await save("o1", "their_stream", "not this person's", "2026-01-08T00:00:00.000Z", "cin_other");
+  await forget();
+
+  await reads().refreshStoredFigures();
+  const seeded = await rows<{ connector_instance_id: string; stream: string }>(
+    "SELECT connector_instance_id, stream FROM retained_size_stream WHERE connector_instance_id = 'cin_stored_figures' ORDER BY stream"
+  );
+  assert.deepEqual(
+    seeded.map((row) => row.stream),
+    ["attachments", "contacts", "files", "messages", "notes"],
+    "every stream this person's connection holds anything in"
+  );
+  const others = await rows("SELECT 1 AS n FROM retained_size_stream WHERE connector_instance_id = 'cin_other'");
+  assert.equal(others.length, 0, "another person's connection is not seeded by this person's refresh");
+});
+
+eachBackend("the stream list of a large connection comes from the indexes, never from a scan of its records", async () => {
+  await addConnection("cin_big");
+  const rowsPerTable = 30_000;
+  if (isPostgresStorageBackend()) {
+    await exec(
+      `INSERT INTO records(connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, primary_key_text)
+       SELECT ?, 'cin_big', 's' || (g % 3), 'k' || g, '{}'::jsonb, '2026-01-01', 'k' || g FROM generate_series(1, ${rowsPerTable}) g`,
+      [CONNECTOR]
+    );
+    await exec(
+      `INSERT INTO record_changes(connector_id, connector_instance_id, stream, record_key, version, emitted_at)
+       SELECT ?, 'cin_big', 's' || (g % 3), 'k' || g, g, '2026-01-01' FROM generate_series(1, ${rowsPerTable}) g`,
+      [CONNECTOR]
+    );
+    await exec(
+      `INSERT INTO blobs(blob_id, connector_id, connector_instance_id, stream, record_key, mime_type, size_bytes, sha256)
+       VALUES('blob_big', ?, 'cin_big', 's0', 'k1', 'text/plain', 1, 'abc')`,
+      [CONNECTOR]
+    );
+    await exec(
+      `INSERT INTO blob_bindings(blob_id, connector_id, connector_instance_id, stream, record_key)
+       SELECT 'blob_big', ?, 'cin_big', 's' || (g % 3), 'k' || g FROM generate_series(1, ${rowsPerTable}) g`,
+      [CONNECTOR]
+    );
+    await exec("ANALYZE records");
+    await exec("ANALYZE record_changes");
+    await exec("ANALYZE blob_bindings");
+  } else {
+    await exec(
+      `WITH RECURSIVE g(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM g WHERE n < ${rowsPerTable})
+       INSERT INTO records(connector_id, connector_instance_id, stream, record_key, record_json, emitted_at)
+       SELECT ?, 'cin_big', 's' || (n % 3), 'k' || n, '{}', '2026-01-01' FROM g`,
+      [CONNECTOR]
+    );
+    await exec(
+      `WITH RECURSIVE g(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM g WHERE n < ${rowsPerTable})
+       INSERT INTO record_changes(connector_id, connector_instance_id, stream, record_key, version, emitted_at)
+       SELECT ?, 'cin_big', 's' || (n % 3), 'k' || n, n, '2026-01-01' FROM g`,
+      [CONNECTOR]
+    );
+    await exec(
+      `INSERT INTO blobs(blob_id, connector_id, connector_instance_id, stream, record_key, mime_type, size_bytes, sha256)
+       VALUES('blob_big', ?, 'cin_big', 's0', 'k1', 'text/plain', 1, 'abc')`,
+      [CONNECTOR]
+    );
+    await exec(
+      `WITH RECURSIVE g(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM g WHERE n < ${rowsPerTable})
+       INSERT INTO blob_bindings(blob_id, connector_id, connector_instance_id, stream, record_key)
+       SELECT 'blob_big', ?, 'cin_big', 's' || (n % 3), 'k' || n FROM g`,
+      [CONNECTOR]
+    );
+    await exec("ANALYZE");
+  }
+
+  const params = CONNECTION_STREAMS.params("cin_big", ownerScope(OWNER));
+  let plan: string[];
+  if (isPostgresStorageBackend()) {
+    let index = 0;
+    const explained = await postgresQuery<{ "QUERY PLAN": string }>(
+      `EXPLAIN ${CONNECTION_STREAMS.sql.replace(/\?/gu, () => `$${++index}`)}`,
+      params
+    );
+    plan = explained.rows.map((row) => row["QUERY PLAN"]);
+  } else {
+    plan = (getDb().prepare(`EXPLAIN QUERY PLAN ${CONNECTION_STREAMS.sql}`).all(...params) as { detail: string }[]).map(
+      (row) => row.detail
+    );
+  }
+  const scansBigTable = plan.filter((line) => /\b(Seq Scan|SCAN)\b.*\b(records|record_changes|blob_bindings)\b/u.test(line));
+  assert.deepEqual(scansBigTable, [], `the plan scans a big table:\n${plan.join("\n")}`);
+  // Reading the connection's index entries one by one would still cost a pass over every record. The walk must
+  // instead jump from one stream to the next: an index seek on `stream > <the last stream found>`, per table.
+  if (isPostgresStorageBackend()) {
+    // PostgreSQL's EXPLAIN leaves out the subplan of a recursive term, so the two halves of the walk are checked
+    // apart: the first step takes one entry from an index (a Limit over an index scan), and the step the
+    // recursive term repeats is an index seek past the last stream.
+    const firstSteps = plan.filter((line) => /\bLimit\b/u.test(line)).length;
+    assert.ok(firstSteps >= 3, `each walk starts with one index entry:\n${plan.join("\n")}`);
+    for (const table of ["records", "record_changes", "blob_bindings"]) {
+      // biome-ignore lint/performance/noAwaitInLoops: Three short EXPLAINs.
+      const step = await postgresQuery<{ "QUERY PLAN": string }>(
+        `EXPLAIN SELECT MIN(stream) FROM ${table} WHERE connector_instance_id = $1 AND stream > $2`,
+        ["cin_big", "s0"]
+      );
+      const text = step.rows.map((row) => row["QUERY PLAN"]).join("\n");
+      assert.ok(
+        /Index (Only )?Scan/u.test(text) && /stream\s*>/u.test(text) && !/Seq Scan/u.test(text),
+        `a step in ${table} seeks:\n${text}`
+      );
+    }
+  } else {
+    const seeks = plan.filter((line) => /stream\s*>/u.test(line));
+    assert.ok(seeks.length >= 3, `the walk seeks past the last stream in each of three tables:\n${plan.join("\n")}`);
+  }
+
+  await reads().refreshStoredFigures({ budget: workBudget({ milliseconds: 60_000, units: 1 }) });
+  const seeded = await rows<{ stream: string }>(
+    "SELECT stream FROM retained_size_stream WHERE connector_instance_id = 'cin_big' ORDER BY stream"
+  );
+  assert.deepEqual(
+    seeded.map((row) => row.stream),
+    ["s0", "s1", "s2"]
+  );
+});
+
+eachBackend("seeding cannot starve measuring: a run that seeds also measures a dirty stream", async () => {
+  // Two cold connections, and a third that the stored figures already know, with a dirty stream.
+  await addConnection("cin_cold_a");
+  await addConnection("cin_cold_b");
+  await addConnection("cin_known");
+  await save("a1", "messages", "one", "2026-01-01T00:00:00.000Z", "cin_cold_a");
+  await save("b1", "messages", "two", "2026-01-02T00:00:00.000Z", "cin_cold_b");
+  await save("k1", "messages", "three", "2026-01-03T00:00:00.000Z", "cin_known");
+  await forget();
+  await exec(
+    "INSERT INTO retained_size_connection(connector_instance_id, connector_id, dirty, initialised) VALUES('cin_known', ?, 1, 1)",
+    [CONNECTOR]
+  );
+  await exec("INSERT INTO retained_size_stream(connector_instance_id, connector_id, stream, dirty) VALUES('cin_known', ?, 'messages', 1)", [
+    CONNECTOR,
+  ]);
+
+  const run = await reads().refreshStoredFigures({ budget: workBudget({ milliseconds: 60_000, units: 2 }) });
+  assert.ok(run.streams >= 1, "the run measured a stream although seeding wanted every unit");
+  assert.ok(run.residual, "work is left: a connection is still cold");
+
+  // The runs after it finish everything: measuring does not starve seeding either.
+  for (let i = 0; i < 6; i += 1) {
+    // biome-ignore lint/performance/noAwaitInLoops: Runs are sequential.
+    const next = await reads().refreshStoredFigures({ budget: workBudget({ milliseconds: 60_000, units: 2 }) });
+    if (!next.residual) {
+      break;
+    }
+  }
+  assert.equal((await reads().getDatasetSummaryProjection()).metadata.state, "fresh");
+});
+
+eachBackend("repeated delta failures in one transaction do not stack savepoints", async () => {
+  if (!isPostgresStorageBackend()) {
+    return;
+  }
+  await addConnection("cin_refused");
+  await refuseFigureWrites("deltas");
+  const left = await withPostgresTransaction(async (client) => {
+    for (let i = 0; i < 3; i += 1) {
+      // biome-ignore lint/performance/noAwaitInLoops: Each failure happens in the same transaction, in order.
+      await applyRetainedSizeDeltaWithin(client, {
+        connectorId: CONNECTOR,
+        connectorInstanceId: "cin_refused",
+        recordCountDelta: 1,
+        stream: "messages",
+      });
+    }
+    // Count the savepoints of that name still open: release them until none is left.
+    let open = 0;
+    for (;;) {
+      try {
+        // biome-ignore lint/performance/noAwaitInLoops: Releases are sequential by nature.
+        await client.query("RELEASE SAVEPOINT retained_size_delta");
+        open += 1;
+      } catch {
+        await client.query("ROLLBACK");
+        return open;
+      }
+    }
+  });
+  assert.equal(left, 0, "no savepoint named for the delta is left open after its failures");
 });
 
 eachBackend("a read that hangs ends the run, clears the running job, and the next run starts clean", async () => {

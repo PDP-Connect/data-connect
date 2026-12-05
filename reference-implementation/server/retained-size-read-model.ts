@@ -13,8 +13,9 @@
  */
 
 import type { PoolClient, QueryResultRow } from "pg";
+import { boundedPostgresStatement } from "./bounded-pg-statement.ts";
 import { getDb } from "./db.ts";
-import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "./postgres-storage.ts";
+import { getPostgresPool, isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "./postgres-storage.ts";
 import {
   type PersonScope,
   requirePersonScope,
@@ -945,7 +946,9 @@ export async function applyRetainedSizeDeltaWithin(client: PoolClient, delta: Re
     return;
   } catch {
     // A failed rollback leaves the transaction aborted, so the next statement throws and the write fails too.
+    // ROLLBACK TO keeps the savepoint; releasing it stops repeated failures in one transaction from stacking.
     await client.query("ROLLBACK TO SAVEPOINT retained_size_delta");
+    await client.query("RELEASE SAVEPOINT retained_size_delta");
   }
   await markDeltaRowsDirtyWithin(client, delta);
 }
@@ -2144,8 +2147,11 @@ export interface ReconcileOptions {
  */
 export interface WorkBudget {
   exhausted(): boolean;
-  /** Spend one unit. False, with nothing spent, when the budget has run out. */
-  take(): boolean;
+  /**
+   * Spend one unit. False, with nothing spent, when the budget has run out, or when spending it would leave fewer
+   * than `keep` units for work that must still run.
+   */
+  take(keep?: number): boolean;
 }
 
 export function workBudget({ milliseconds, units }: { milliseconds: number; units: number }): WorkBudget {
@@ -2154,8 +2160,8 @@ export function workBudget({ milliseconds, units }: { milliseconds: number; unit
   const exhausted = () => left <= 0 || Date.now() >= deadline;
   return {
     exhausted,
-    take() {
-      if (exhausted()) {
+    take(keep = 0) {
+      if (exhausted() || left <= keep) {
         return false;
       }
       left -= 1;
@@ -2166,6 +2172,9 @@ export function workBudget({ milliseconds, units }: { milliseconds: number; unit
 
 /** One PostgreSQL statement of a refresh may not run longer than this; a hung one ends the run instead of holding it. */
 export const REFRESH_STATEMENT_TIMEOUT_MS = 30_000;
+
+/** How long past the statement's own limit a phase may take: time for the server to cancel and answer. */
+const REFRESH_PHASE_GRACE_MS = 5000;
 
 /**
  * The statements of one refresh run. On PostgreSQL each runs in its own transaction with a statement timeout, so a
@@ -2182,13 +2191,14 @@ function refreshSql(options: ReconcileOptions): RefreshSql {
     return { all: (sql, params = []) => sqlAll(sql, [...params]), run: sqlRun };
   }
   const timeoutMs = Math.max(1, Math.trunc(options.readTimeoutMs ?? REFRESH_STATEMENT_TIMEOUT_MS));
+  // The server cancels a slow statement at `timeoutMs`; every other phase (getting a connection, BEGIN, COMMIT)
+  // has its own client-side bound a little above it, so no phase can leave the run, and the person's job, hanging.
+  const bounds = { phaseTimeoutMs: timeoutMs + REFRESH_PHASE_GRACE_MS, statementTimeoutMs: timeoutMs };
   const timed = (sql: string, params: readonly unknown[]) =>
-    withPostgresTransaction(async (client: PoolClient) => {
-      await client.query(`SET LOCAL statement_timeout = ${timeoutMs}`);
-      return await client.query(forPostgres(sql), [...params]);
-    });
+    boundedPostgresStatement(getPostgresPool(), forPostgres(sql), params, bounds);
   return {
-    all: async (sql, params = []) => (await timed(sql, params)).rows,
+    all: async <T extends QueryResultRow>(sql: string, params: readonly unknown[] = []) =>
+      (await timed(sql, params)).rows as T[],
     run: async (sql, params = []) => (await timed(sql, params)).rowCount ?? 0,
   };
 }
@@ -2219,9 +2229,24 @@ export async function reconcilePersonalRetainedSize(
   options: ReconcileOptions = {}
 ): Promise<ReconcileResult> {
   const db = refreshSql(options);
-  const seeded = await seedColdConnections(scope, options, db);
+  // Seeding must not use the last unit while a stream waits to be measured: a person with many cold connections
+  // would otherwise spend every run seeding and never publish a figure. One unit is kept for measuring.
+  const measuringWaits = options.budget ? await hasDirtyStream(scope, db) : false;
+  const seeded = await seedColdConnections(scope, options, db, measuringWaits ? 1 : 0);
   const result = await reconcileStored(scope, options, db);
   return seeded ? result : { ...result, residual: 1 };
+}
+
+async function hasDirtyStream(scope: PersonScope, db: RefreshSql): Promise<boolean> {
+  const { personId } = requirePersonScope(scope);
+  const found = await db.all(
+    `SELECT 1 AS found FROM retained_size_stream
+      WHERE (dirty <> 0 OR bounds_dirty <> 0)
+        AND connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?)
+      LIMIT 1`,
+    [personId]
+  );
+  return found.length > 0;
 }
 
 async function reconcileStored(scope: StorageScope, options: ReconcileOptions, db: RefreshSql): Promise<ReconcileResult> {
@@ -2503,29 +2528,68 @@ async function coldConnections(
 }
 
 /**
+ * The streams one connection holds anything in, found without reading its records. Each of records, record_changes
+ * and blob_bindings is walked by a loose index scan: the smallest stream, then the smallest one above it, and so on.
+ * Every step is one index seek, so the cost is the number of streams, not the number of rows; a connection with
+ * millions of records costs the same as one with a hundred. Each walk starts with the owner check, so the walk of a
+ * connection that is not the person's ends at once. The check sits outside the MIN query on purpose: joined to it,
+ * PostgreSQL stops answering MIN from the index. Rejections have no stream index, but a connection holds at most a
+ * small, fixed number of them (the rejection quota), so reading them all is bounded.
+ */
+export const CONNECTION_STREAMS = {
+  params: (id: string, scope: PersonScope): string[] => {
+    const { personId } = requirePersonScope(scope);
+    return [...[id, personId, id, id], ...[id, personId, id, id], ...[id, personId, id, id], personId, id];
+  },
+  sql: `WITH RECURSIVE
+        records_streams(stream) AS (
+          SELECT CASE WHEN EXISTS (SELECT 1 FROM connector_instances WHERE connector_instance_id = ? AND owner_subject_id = ?)
+                      THEN (SELECT MIN(stream) FROM records WHERE connector_instance_id = ?) END
+          UNION ALL
+          SELECT (SELECT MIN(stream) FROM records WHERE connector_instance_id = ? AND stream > records_streams.stream)
+            FROM records_streams WHERE records_streams.stream IS NOT NULL
+        ),
+        record_changes_streams(stream) AS (
+          SELECT CASE WHEN EXISTS (SELECT 1 FROM connector_instances WHERE connector_instance_id = ? AND owner_subject_id = ?)
+                      THEN (SELECT MIN(stream) FROM record_changes WHERE connector_instance_id = ?) END
+          UNION ALL
+          SELECT (SELECT MIN(stream) FROM record_changes WHERE connector_instance_id = ? AND stream > record_changes_streams.stream)
+            FROM record_changes_streams WHERE record_changes_streams.stream IS NOT NULL
+        ),
+        blob_bindings_streams(stream) AS (
+          SELECT CASE WHEN EXISTS (SELECT 1 FROM connector_instances WHERE connector_instance_id = ? AND owner_subject_id = ?)
+                      THEN (SELECT MIN(stream) FROM blob_bindings WHERE connector_instance_id = ?) END
+          UNION ALL
+          SELECT (SELECT MIN(stream) FROM blob_bindings WHERE connector_instance_id = ? AND stream > blob_bindings_streams.stream)
+            FROM blob_bindings_streams WHERE blob_bindings_streams.stream IS NOT NULL
+        )
+       SELECT stream FROM records_streams WHERE stream IS NOT NULL
+       UNION SELECT stream FROM record_changes_streams WHERE stream IS NOT NULL
+       UNION SELECT stream FROM blob_bindings_streams WHERE stream IS NOT NULL
+       UNION SELECT DISTINCT stream FROM record_rejections WHERE owner_subject_id = ? AND connector_instance_id = ?`,
+} as const;
+
+/**
  * Initialise a cold connection's stored figures: a dirty row for every stream it holds anything in that has none
  * (a stream a write already created keeps its row), then the connection row, marked initialised and dirty. The
  * connection row goes last, so a stop part way leaves the connection cold and the next call finishes. Each
  * connection costs one unit of the run's budget; false means the budget ran out with connections still cold.
  * Nothing but the stored rows is lost if the run stops or the process restarts: the cold and dirty state is durable.
  */
-async function seedColdConnections(scope: PersonScope, options: ReconcileOptions, db: RefreshSql): Promise<boolean> {
+async function seedColdConnections(
+  scope: PersonScope,
+  options: ReconcileOptions,
+  db: RefreshSql,
+  keepUnits: number
+): Promise<boolean> {
   const { personId } = requirePersonScope(scope);
   for (const { connector_id: connectorId, connector_instance_id: id } of await coldConnections(scope, db)) {
-    if (options.budget && !options.budget.take()) {
+    if (options.budget && !options.budget.take(keepUnits)) {
       return false;
     }
     // biome-ignore lint/performance/noAwaitInLoops: One connection is seeded completely before the next.
-    const streams = await db.all<{ connector_id: string; stream: string }>(
-      `SELECT DISTINCT connector_id, stream FROM records
-        WHERE connector_instance_id = ? AND connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?)
-       UNION SELECT DISTINCT connector_id, stream FROM record_changes
-        WHERE connector_instance_id = ? AND connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?)
-       UNION SELECT DISTINCT connector_id, stream FROM blob_bindings
-        WHERE connector_instance_id = ? AND connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?)
-       UNION SELECT DISTINCT connector_id, stream FROM record_rejections
-        WHERE connector_instance_id = ? AND connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?)`,
-      [id, personId, id, personId, id, personId, id, personId]
+    const streams = (await db.all<{ stream: string }>(CONNECTION_STREAMS.sql, CONNECTION_STREAMS.params(id, scope))).map(
+      (row) => ({ connector_id: connectorId, stream: row.stream })
     );
     for (const { connector_id, stream } of streams) {
       // biome-ignore lint/performance/noAwaitInLoops: Rows of one connection are written in order.

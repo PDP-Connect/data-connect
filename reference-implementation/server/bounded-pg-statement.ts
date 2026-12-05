@@ -1,0 +1,106 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * One PostgreSQL statement with a bound on every phase of getting it done.
+ *
+ * `SET LOCAL statement_timeout` only counts once the pool has handed over a connection and BEGIN has run. A pool
+ * that cannot give a connection, or a BEGIN or COMMIT that never answers, would leave the caller waiting for ever.
+ * Here the acquire, BEGIN, the timeout setting, the statement and COMMIT each have a client-side limit. A
+ * connection whose call timed out is in an unknown state, so it is destroyed rather than returned to the pool.
+ *
+ * The statement's own limit is the server's `statement_timeout`; the phase limit is larger, so the server cancels a
+ * slow statement first and the connection stays usable.
+ */
+
+import type { QueryResultRow } from "pg";
+
+export interface StatementResult {
+  rowCount: number | null;
+  rows: QueryResultRow[];
+}
+
+export interface BoundedClient {
+  query(config: string | { text: string; values?: readonly unknown[] }): Promise<StatementResult>;
+  release(destroy?: boolean | Error): void;
+}
+
+export interface BoundedPool {
+  connect(): Promise<BoundedClient>;
+}
+
+export interface StatementBounds {
+  /** How long one phase (acquire, BEGIN, set, statement, COMMIT) may take before it is given up on. */
+  phaseTimeoutMs: number;
+  /** The server-side limit for the statement itself. */
+  statementTimeoutMs: number;
+}
+
+class PhaseTimeoutError extends Error {
+  constructor(phase: string, ms: number) {
+    super(`postgres ${phase} did not finish within ${ms} ms`);
+    this.name = "PhaseTimeoutError";
+  }
+}
+
+async function within<T>(work: Promise<T>, phase: string, ms: number): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new PhaseTimeoutError(phase, ms)), ms);
+  });
+  try {
+    return await Promise.race([work, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function boundedPostgresStatement(
+  pool: BoundedPool,
+  sql: string,
+  params: readonly unknown[],
+  bounds: StatementBounds
+): Promise<StatementResult> {
+  const { phaseTimeoutMs, statementTimeoutMs } = bounds;
+  const connecting = pool.connect();
+  let client: BoundedClient;
+  try {
+    client = await within(connecting, "acquire", phaseTimeoutMs);
+  } catch (error) {
+    // A connection that arrives after the bound is given straight back; it is not used.
+    connecting.then(
+      (late) => late.release(),
+      () => undefined
+    );
+    throw error;
+  }
+
+  let destroy = false;
+  const step = async <T>(phase: string, work: Promise<T>): Promise<T> => {
+    try {
+      return await within(work, phase, phaseTimeoutMs);
+    } catch (error) {
+      destroy ||= error instanceof PhaseTimeoutError;
+      throw error;
+    }
+  };
+  try {
+    await step("begin", client.query("BEGIN"));
+    await step("set", client.query(`SET LOCAL statement_timeout = ${Math.max(1, Math.trunc(statementTimeoutMs))}`));
+    const result = await step("statement", client.query({ text: sql, values: params }));
+    await step("commit", client.query("COMMIT"));
+    return result;
+  } catch (error) {
+    if (!destroy) {
+      try {
+        await step("rollback", client.query("ROLLBACK"));
+      } catch {
+        // The original error is the one worth reporting; a connection that cannot roll back is destroyed.
+        destroy = true;
+      }
+    }
+    throw error;
+  } finally {
+    client.release(destroy);
+  }
+}
