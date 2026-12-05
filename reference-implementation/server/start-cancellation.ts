@@ -32,8 +32,8 @@ export interface StartOwner {
    * exists is always owned. A bind that rejects owns nothing and is cleaned up like any other failure.
    */
   openListener: (name: ListenerName, listen: () => Promise<Server>) => Promise<Server>;
-  /** Records something else the start has opened (the scheduler, an owned service) and how to close it. */
-  own: (release: () => void | Promise<void>) => void;
+  /** Records something else the start has opened (the scheduler, an owned service), by name, and how to close it. */
+  own: (name: string, release: () => void | Promise<void>) => void;
   /**
    * Runs the whole start. Whatever happens in it, a rejection (including a shutdown noticed by `checkpoint` or by the
    * final check right before the result is returned) closes everything owned, in isolation, writes one receipt and
@@ -43,11 +43,32 @@ export interface StartOwner {
   run: <T>(start: () => Promise<T>) => Promise<T>;
 }
 
+/** Rejects with the close error; a listener that was already closed counts as closed. */
 function closeStartedListener(server: Server): Promise<void> {
-  return new Promise<void>((resolve) => {
-    server.close(() => resolve());
+  return new Promise<void>((resolve, reject) => {
+    server.close((error?: Error) => {
+      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      if (error && code !== "ERR_SERVER_NOT_RUNNING") {
+        reject(error);
+        return;
+      }
+      resolve();
+    });
     server.closeAllConnections?.();
   });
+}
+
+/**
+ * What the receipt may say about a failed close: a short code or the error's class, never its message, which could
+ * carry anything the failing component was working on.
+ */
+function describeCloseFailure(error: unknown): string {
+  const code = (error as { code?: unknown } | null)?.code;
+  if (typeof code === "string" && /^[A-Za-z0-9_]{1,64}$/u.test(code)) {
+    return code;
+  }
+  const name = (error as { name?: unknown } | null)?.name;
+  return typeof name === "string" && /^[A-Za-z0-9_]{1,64}$/u.test(name) ? name : "unknown";
 }
 
 /**
@@ -57,20 +78,35 @@ function closeStartedListener(server: Server): Promise<void> {
  */
 export function createStartOwner(deps: StartOwnerDeps): StartOwner {
   const listeners: Array<{ name: ListenerName; port: number; server: Server }> = [];
-  const releases: Array<() => void | Promise<void>> = [];
+  const releases: Array<{ name: string; release: () => void | Promise<void> }> = [];
   let lastPhase = "start";
 
   async function closeEverything(phase: string, message: string): Promise<void> {
     const isolated = (cleanup: () => void | Promise<void>) => Promise.resolve().then(cleanup);
-    await Promise.allSettled([
-      ...releases.map((release) => isolated(release)),
-      ...listeners.map(({ server }) => isolated(() => closeStartedListener(server))),
-    ]);
+    const targets = [
+      ...releases.map(({ name, release }) => ({ name, outcome: isolated(release), port: undefined as number | undefined })),
+      ...listeners.map(({ name, port, server }) => ({ name, outcome: isolated(() => closeStartedListener(server)), port })),
+    ];
+    const outcomes = await Promise.allSettled(targets.map((target) => target.outcome));
     const closed: Partial<Record<ListenerName, number>> = {};
-    for (const { name, port } of listeners) {
-      closed[name] = port;
+    const released: string[] = [];
+    const failed: Array<{ code: string; what: string }> = [];
+    targets.forEach((target, index) => {
+      const outcome = outcomes[index];
+      if (outcome?.status === "rejected") {
+        failed.push({ code: describeCloseFailure(outcome.reason), what: target.name });
+      } else if (target.port === undefined) {
+        released.push(target.name);
+      } else {
+        closed[target.name as ListenerName] = target.port;
+      }
+    });
+    // The receipt is a diagnostic. A logger that throws must never replace the failure the start is rejecting with.
+    try {
+      deps.logger.warn?.({ closed, failed, phase, released }, message);
+    } catch {
+      // see above
     }
-    deps.logger.warn?.({ closed, phase }, message);
   }
 
   function checkpoint(phase: string): void {
@@ -87,8 +123,8 @@ export function createStartOwner(deps: StartOwnerDeps): StartOwner {
       listeners.push({ name, port: (server.address() as AddressInfo).port, server });
       return server;
     },
-    own: (release) => {
-      releases.push(release);
+    own: (name, release) => {
+      releases.push({ name, release });
     },
     run: async (start) => {
       try {

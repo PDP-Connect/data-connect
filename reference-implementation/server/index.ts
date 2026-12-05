@@ -9581,7 +9581,7 @@ async function startServerOwned(
     !!reachability?.service
   );
   // The routes this host opened itself; a reachability service the caller passed in is the caller's to close.
-  owner.own(async () => {
+  owner.own("reachability", async () => {
     if (!opts.reachability && reachability?.service) {
       await reachability.service.shutdown(REACHABILITY_SHUTDOWN_DEADLINE_MS, reachabilityOperations);
     }
@@ -9807,7 +9807,7 @@ async function startServerOwned(
     webPushSubscriptionStore: webPushStore,
   });
   const startingScheduler = schedulerManager;
-  owner.own(() => startingScheduler.stop());
+  owner.own("scheduler", () => startingScheduler.stop());
   await startingScheduler.start();
   owner.checkpoint("scheduler start");
   const startupBackfillAbortController = new AbortController();
