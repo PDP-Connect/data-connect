@@ -674,7 +674,7 @@ export interface RuntimeRunConnectorOptions {
   recoveryOnly?: boolean;
   /**
    * Set only on a run the scheduler started by itself to resume a sync that stopped because DataConnect could not
-   * save: which automatic try this run is (1, 2, 3...). It is written on the run's final event, and is how a later
+   * save: which automatic try this run is (1, 2, 3...). It is written on the run's first event, and is how a later
    * run of the same source knows how many tries a chain has used. A run a person or the schedule started has none.
    */
   savingResumeTry?: number;
@@ -3768,6 +3768,9 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       state_commit_intent: persistState ? "commit_on_success" : "do_not_persist",
       ...(triggerKind ? { trigger_kind: triggerKind } : {}),
       ...(automationMode ? { automation_mode: automationMode } : {}),
+      // The scheduler's own resume of a saving stop says which try it is, from the run's first record on, so a run
+      // cut short before it ends still counts as that try.
+      ...(typeof savingResumeTry === "number" && savingResumeTry > 0 ? { saving_resume_try: savingResumeTry } : {}),
       bindings: availableBindings,
       boot_epoch: _bootEpoch.boot_epoch,
       controller_id: _bootEpoch.controller_id,
@@ -3974,9 +3977,6 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     }
     if (startRecoveryOnly) {
       data.recovery_only = true;
-    }
-    if (typeof savingResumeTry === "number" && savingResumeTry > 0) {
-      data.saving_resume_try = savingResumeTry;
     }
     if (reason) {
       data.reason = reason;
@@ -4726,7 +4726,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         return response;
       }
       lastRetryableBody = await response.text().catch(() => "");
-      let busySaving = isBusySavingAnswer(response.status, lastRetryableBody);
+      const busySaving = isBusySavingAnswer(response.status, lastRetryableBody);
       if (busySaving) {
         busyAnswers += 1;
       } else {
@@ -4748,7 +4748,6 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       // server's own stall answer did not reach us; stop rather than wait for ever.
       if (busySaving && firstBusyAt !== null && ingestRetryNow() - firstBusyAt >= maxBusyWaitMs) {
         stalled = true;
-        busySaving = false;
         break;
       }
       if (isStorageStalledAnswer(response.status, lastRetryableBody)) {

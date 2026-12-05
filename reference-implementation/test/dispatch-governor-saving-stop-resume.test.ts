@@ -1,3 +1,6 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
 // A sync that stopped because DataConnect could not save is resumed by the scheduler, without the person, including
 // a sync the person started, a bounded number of times with growing pauses.
 //

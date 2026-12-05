@@ -182,14 +182,13 @@ test("run evidence covers only the connections it is given, never a sibling's ne
 
 async function emitRun(runId: string, instanceId: string, at: string, terminal: { event_type: string; status: string; reason?: string; resumeTry?: number } | null) {
   const base = { object_id: runId, object_type: "run", run_id: runId, source_id: "chatgpt", source_kind: "connector" };
-  await emitSpineEvent({ ...base, data: { boot_epoch: "11111111-1111-4111-8111-111111111111", connector_instance_id: instanceId, seq: 1 }, event_type: "run.started", occurred_at: at, status: "started" });
+  await emitSpineEvent({ ...base, data: { boot_epoch: "11111111-1111-4111-8111-111111111111", connector_instance_id: instanceId, seq: 1, ...(terminal?.resumeTry ? { saving_resume_try: terminal.resumeTry } : {}) }, event_type: "run.started", occurred_at: at, status: "started" });
   if (terminal) {
     await emitSpineEvent({
       ...base,
       data: {
         connector_instance_id: instanceId,
         ...(terminal.reason ? { reason: terminal.reason } : {}),
-        ...(terminal.resumeTry ? { saving_resume_try: terminal.resumeTry } : {}),
       },
       event_type: terminal.event_type,
       occurred_at: new Date(Date.parse(at) + 60_000).toISOString(),
@@ -247,7 +246,7 @@ test("getSavingStop is null while a run is going and once a later run succeeded,
     await emitRun("run_s2", "cin_busy_c", "2026-08-01T00:10:00.000Z", null);
     assert.equal(await getSavingStop("chatgpt", "cin_busy_c"), null, "a run still going");
     await emitRun("run_s3", "cin_busy_d", "2026-08-01T00:00:00.000Z", STALLED);
-    await emitRun("run_s4", "cin_busy_d", "2026-08-01T00:10:00.000Z", { event_type: "run.succeeded", status: "succeeded" });
+    await emitRun("run_s4", "cin_busy_d", "2026-08-01T00:10:00.000Z", { event_type: "run.completed", status: "succeeded" });
     assert.equal(await getSavingStop("chatgpt", "cin_busy_d"), null, "a later success");
   });
 });

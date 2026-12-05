@@ -20,6 +20,7 @@ import type { Pool, PoolClient } from "pg";
 
 import {
   ConnectorInstanceStalledError,
+  currentConnectorInstanceWriteSignal,
   withConnectorInstanceWrite,
 } from "../server/connector-instance-write-coordinator.ts";
 import { __setPostgresPoolForTest, withPostgresTransaction } from "../server/postgres-storage.ts";
@@ -99,7 +100,8 @@ test("a write cancelled for outliving its limit ends the connection and fails th
 
 test("a transaction that starts in a write that is already cancelled never takes a connection's work", async () => {
   await withConnectorInstanceWrite("cin_pg_late", async () => {
-    await new Promise((resolve) => setTimeout(resolve, 200)); // past the 120 ms limit
+    const signal = currentConnectorInstanceWriteSignal();
+    if (!signal?.aborted) await new Promise((resolve) => signal?.addEventListener("abort", resolve, { once: true })); // past the 120 ms limit
     await assert.rejects(() => withPostgresTransaction(async () => "never"), ConnectorInstanceStalledError);
     assert.equal(client.statements.includes("BEGIN"), false);
   }).catch((error: unknown) => {

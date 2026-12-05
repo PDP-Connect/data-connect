@@ -46,6 +46,7 @@ import {
   postgresSearchSpine,
   type RunRecordOutcomesRow,
 } from "./postgres-spine.ts";
+import { findSavingResumeTry } from "./saving-resume-try.ts";
 
 /**
  * Narrow shape of the `better-sqlite3` database the spine module actually
@@ -269,8 +270,6 @@ export interface SpineCorrelationFilters {
 export interface SpineFailureSummary {
   readonly event_type: string;
   readonly reason: string | null;
-  /** Set when the scheduler started this run to resume a sync DataConnect could not save: which automatic try it was. */
-  readonly saving_resume_try?: number;
 }
 
 export interface SpineClientMetadata {
@@ -294,6 +293,8 @@ export interface SpineSummary {
   event_count: number;
   failure: SpineFailureSummary | null;
   first_at: string;
+  /** Which automatic try this run was, when the scheduler started it to resume a saving stop (`findSavingResumeTry`). */
+  saving_resume_try?: number;
   grant_id: string | null;
   /**
    * Parent grant-package id when the grant's binding token carries
@@ -1474,6 +1475,7 @@ export function summarizeEvents(events: readonly SpineEventRecord[]): SpineSumma
   const source = findFirstSource(events);
   const browserSurface = findLatestBrowserSurfaceProjection(events);
   const connectionId = findFirstConnectionId(events) ?? connectionIdFromBrowserSurfaceProfileKey(browserSurface);
+  const savingResumeTry = findSavingResumeTry(events);
 
   return {
     client_id: pickFirstNonNull(events, "client_id") as string | null,
@@ -1497,11 +1499,11 @@ export function summarizeEvents(events: readonly SpineEventRecord[]): SpineSumma
     actor_id: first.actor_id,
     actor_type: first.actor_type,
     ...pickBrowserSurfaceFields(browserSurface),
+    ...(savingResumeTry === undefined ? {} : { saving_resume_try: savingResumeTry }),
     failure: terminalFailure
       ? {
           event_type: terminalFailure.event_type,
           reason: readFailureReason(terminalFailure.data),
-          ...readSavingResumeTry(terminalFailure.data),
         }
       : inferredOrphanFailure,
   };
@@ -1531,12 +1533,6 @@ function hasPendingRunInteraction(events: readonly SpineEventRecord[], status: s
   }
 
   return false;
-}
-
-/** The ordinal of an automatic saving resume, when the run's final event carries a valid one. */
-function readSavingResumeTry(data: unknown): { saving_resume_try: number } | Record<string, never> {
-  const value = data && typeof data === "object" ? (data as Record<string, unknown>).saving_resume_try : undefined;
-  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? { saving_resume_try: value } : {};
 }
 
 function readFailureReason(data: unknown): string | null {

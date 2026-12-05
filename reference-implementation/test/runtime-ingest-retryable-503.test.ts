@@ -451,19 +451,20 @@ test("the server's stalled answer keeps the attempt bound and stops the sync as 
   assert.match(String(failure.message ?? ""), /connector_instance_storage_stalled/, "the server's own code survives");
 });
 
-test("a run the scheduler started to resume a saving stop records which try it was on its final event", async () => {
+test("a run the scheduler started to resume a saving stop records which try it was from its first record", async () => {
   const stalled = Array.from({ length: 20 }, () => ({ code: "connector_instance_storage_stalled", status: 503 }));
-  const newestFailure = async () => {
+  const newestRun = async () => {
     const { summaries } = await listSpineCorrelations("run", { limit: 1, sourceId: CONNECTOR_ID, sourceKind: "connector" });
-    return summaries[0]?.failure;
+    return summaries[0];
   };
+  const newestFailure = async () => (await newestRun())?.failure;
   await runAgainstScript(stalled, { maxAttempts: 2, savingResumeTry: 2 });
   assert.equal((await newestFailure())?.reason, "ingest_storage_stalled");
-  assert.equal((await newestFailure())?.saving_resume_try, 2, "the ordinal the scheduler passed is on the run it stopped");
+  assert.equal((await newestRun())?.saving_resume_try, 2, "the ordinal the scheduler passed is on the run it stopped");
   // A run nobody resumed carries no ordinal, so it begins a new chain.
   await runAgainstScript(stalled, { maxAttempts: 2 });
   assert.equal((await newestFailure())?.reason, "ingest_storage_stalled");
-  assert.equal((await newestFailure())?.saving_resume_try, undefined);
+  assert.equal((await newestRun())?.saving_resume_try, undefined);
 });
 
 test("busy answers that last past the runtime's own ceiling stop the sync as storage stalled", async () => {

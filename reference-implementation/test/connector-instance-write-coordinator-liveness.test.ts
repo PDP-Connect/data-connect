@@ -53,6 +53,14 @@ afterEach(() => {
 });
 
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+/** A holder that keeps the gate until the test lets it go: no real wait stands in for "a long write". */
+function hold() {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { held, release };
+}
 const upkeep = { background: true, phase: "semantic-backfill" } as const;
 const save = { phase: "ingest-record" } as const;
 
@@ -119,11 +127,14 @@ test("upkeep that asked first is promoted before a save that asked later", async
   process.env.PDPP_INGEST_LOCK_WAIT_MS = "5000";
   const instance = "cin_live_aged";
   const order: string[] = [];
-  const holder = withConnectorInstanceWrite(instance, () => delay(600), undefined, save);
+  process.env.PDPP_INGEST_BACKGROUND_MAX_DEFER_MS = "30";
+  const gate = hold();
+  const holder = withConnectorInstanceWrite(instance, () => gate.held, undefined, save);
   await delay(10);
   const step = withConnectorInstanceWrite(instance, async () => void order.push("upkeep"), undefined, upkeep);
-  await delay(450); // the upkeep step has now waited past the 400 ms deferral cap
+  await delay(45); // the upkeep step has now waited past the 30 ms deferral cap
   const later = withConnectorInstanceWrite(instance, async () => void order.push("save"), undefined, save);
+  gate.release();
   await Promise.all([holder, step, later]);
   assert.deepEqual(order, ["upkeep", "save"]);
 });
@@ -203,14 +214,14 @@ test("a cancelled writer that throws is reported as stalled, so its caller does 
 });
 
 test("a control-plane write has the same hold limit", async () => {
-  process.env.PDPP_INGEST_WRITE_HOLD_LIMIT_MS = "100";
+  process.env.PDPP_INGEST_WRITE_HOLD_LIMIT_MS = "30";
   const instance = "cin_live_control_plane";
   let settle: (() => void) | undefined;
   const stuck = withConnectorInstanceControlPlaneWrite(
     instance,
     () => new Promise<void>((resolve) => void (settle = resolve))
   );
-  await delay(150); // past the 100 ms limit
+  await delay(45); // past the 30 ms limit
   const refusal = await withConnectorInstanceControlPlaneWrite(instance, async () => undefined).then(
     () => null,
     (error: unknown) => error
@@ -222,7 +233,8 @@ test("a control-plane write has the same hold limit", async () => {
 
 test("a gate held by a writer within its limit answers busy, with the reason", async () => {
   const instance = "cin_live_busy";
-  const holder = withConnectorInstanceWrite(instance, () => delay(300), undefined, save);
+  const gate = hold();
+  const holder = withConnectorInstanceWrite(instance, () => gate.held, undefined, save);
   await delay(10);
   const refusal = await withConnectorInstanceWrite(instance, async () => undefined, undefined, save).then(
     () => null,
@@ -231,6 +243,7 @@ test("a gate held by a writer within its limit answers busy, with the reason", a
   assert.ok(refusal instanceof ConnectorInstanceAdmissionError);
   assert.equal((refusal as ConnectorInstanceAdmissionError).code, "connector_instance_busy");
   assert.equal((refusal as ConnectorInstanceAdmissionError).reason, "gate_held");
+  gate.release();
   await holder;
 });
 
@@ -238,7 +251,8 @@ test("a full queue behind a live writer is busy with its own reason", async () =
   process.env.PDPP_INGEST_ADMISSION_QUEUE_LIMIT = "1";
   process.env.PDPP_INGEST_LOCK_WAIT_MS = "2000";
   const instance = "cin_live_queue_full";
-  const holder = withConnectorInstanceWrite(instance, () => delay(200), undefined, save);
+  const gate = hold();
+  const holder = withConnectorInstanceWrite(instance, () => gate.held, undefined, save);
   await delay(10);
   const queued = withConnectorInstanceWrite(instance, async () => "queued", undefined, save);
   await delay(10);
@@ -248,6 +262,7 @@ test("a full queue behind a live writer is busy with its own reason", async () =
   );
   assert.ok(refusal instanceof ConnectorInstanceAdmissionError);
   assert.equal((refusal as ConnectorInstanceAdmissionError).reason, "queue_full");
+  gate.release();
   assert.equal(await queued, "queued");
   await holder;
 });

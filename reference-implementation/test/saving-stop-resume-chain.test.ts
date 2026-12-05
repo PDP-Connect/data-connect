@@ -54,7 +54,28 @@ const schedule = {
   ownerToken: "owner-token",
 };
 
-/** One stored run. `resumeTry` is what the scheduler stamps on a run it starts to resume a saving stop. */
+/** The first record of a run. `resumeTry` is what the scheduler stamps on a run it starts to resume a saving stop. */
+async function start(runId: string, startedMs: number, trigger: "manual" | "scheduled", resumeTry?: number) {
+  await emitSpineEvent({
+    data: {
+      boot_epoch: "11111111-1111-4111-8111-111111111111",
+      connector_instance_id: INSTANCE,
+      seq: 1,
+      trigger_kind: trigger,
+      ...(resumeTry ? { saving_resume_try: resumeTry } : {}),
+    },
+    event_type: "run.started",
+    object_id: runId,
+    object_type: "run",
+    occurred_at: new Date(startedMs).toISOString(),
+    run_id: runId,
+    source_id: CONNECTOR,
+    source_kind: "connector",
+    status: "started",
+  });
+}
+
+/** One stored run, from its first record to its last. */
 async function run(
   runId: string,
   startedMs: number,
@@ -63,27 +84,15 @@ async function run(
   resumeTry?: number
 ) {
   const base = { object_id: runId, object_type: "run", run_id: runId, source_id: CONNECTOR, source_kind: "connector" };
-  await emitSpineEvent({
-    ...base,
-    data: {
-      boot_epoch: "11111111-1111-4111-8111-111111111111",
-      connector_instance_id: INSTANCE,
-      seq: 1,
-      trigger_kind: trigger,
-    },
-    event_type: "run.started",
-    occurred_at: new Date(startedMs).toISOString(),
-    status: "started",
-  });
+  await start(runId, startedMs, trigger, resumeTry);
   await emitSpineEvent({
     ...base,
     data: {
       connector_instance_id: INSTANCE,
       trigger_kind: trigger,
       ...(reason ? { reason } : {}),
-      ...(resumeTry ? { saving_resume_try: resumeTry } : {}),
     },
-    event_type: reason ? "run.failed" : "run.succeeded",
+    event_type: reason ? "run.failed" : "run.completed",
     occurred_at: new Date(startedMs + MIN).toISOString(),
     status: reason ? "failed" : "succeeded",
   });
@@ -232,6 +241,59 @@ test("a long history does not change the answer: more than 40 stored runs still 
     }
     assert.equal((await getSavingStop(CONNECTOR, INSTANCE))?.tries, 3);
     assert.equal(await eligibleAt(newGovernor(endedAt), endedAt + 6 * 60 * MIN), false, "the spent chain ends, whatever sits below it");
+  } finally {
+    closeDb();
+  }
+});
+
+test("a resume cut short by a crash or a restart used up its try: the chain goes on from it and ends after the third", async () => {
+  initDb();
+  try {
+    // The stop, then the first resume is admitted and writes its first record; DataConnect dies before it ends.
+    let endedAt = await run("run_1", START, "ingest_storage_stalled", "manual");
+    await start("run_2", endedAt + 30_000, "scheduled", 1);
+    // After the restart nothing holds that run: it is an orphan, with the try it was.
+    let stop = await getSavingStop(CONNECTOR, INSTANCE);
+    assert.equal(stop?.tries, 1, "the cut-short resume counts as the first try");
+    endedAt = stop?.endedAt ?? 0;
+    let dispatch = await dispatchAt(newGovernor(endedAt), endedAt + 2 * MIN);
+    assert.equal(dispatch.savingResumeTry, 2, "the chain goes on from it: the next try is the second, not the first again");
+    assert.equal(await eligibleAt(newGovernor(endedAt), endedAt + 2 * MIN - 1000), false, "after the second pause");
+
+    // The second resume is closed at boot (the run was abandoned): the same.
+    const base = { object_id: "run_3", object_type: "run", run_id: "run_3", source_id: CONNECTOR, source_kind: "connector" };
+    await start("run_3", endedAt + 2 * MIN, "scheduled", 2);
+    await emitSpineEvent({
+      ...base,
+      data: { connector_instance_id: INSTANCE, reason: "controller_terminated_before_run_finished" },
+      event_type: "run.abandoned",
+      occurred_at: new Date(endedAt + 3 * MIN).toISOString(),
+      status: "abandoned",
+    });
+    stop = await getSavingStop(CONNECTOR, INSTANCE);
+    assert.equal(stop?.tries, 2);
+    endedAt = stop?.endedAt ?? 0;
+    dispatch = await dispatchAt(newGovernor(endedAt), endedAt + 10 * MIN);
+    assert.equal(dispatch.savingResumeTry, 3);
+
+    // The third is cut short too: the chain is spent and nothing resumes it.
+    await start("run_4", endedAt + 10 * MIN, "scheduled", 3);
+    stop = await getSavingStop(CONNECTOR, INSTANCE);
+    assert.equal(stop?.tries, 3);
+    assert.deepEqual(savingStopStep(stop?.tries ?? 0)?.final, true);
+    assert.equal(await eligibleAt(newGovernor(stop?.endedAt ?? 0), (stop?.endedAt ?? 0) + 6 * 60 * MIN), false);
+  } finally {
+    closeDb();
+  }
+});
+
+test("a run cut short that was not an automatic resume, or a resume that ended for another reason, is no saving stop", async () => {
+  initDb();
+  try {
+    await start("run_1", START, "manual");
+    assert.equal(await getSavingStop(CONNECTOR, INSTANCE), null, "a person's sync cut short is not resumed");
+    await run("run_2", START + 5 * MIN, "session_expired", "scheduled", 1);
+    assert.equal(await getSavingStop(CONNECTOR, INSTANCE), null, "a resume that ended for another reason ends the chain");
   } finally {
     closeDb();
   }

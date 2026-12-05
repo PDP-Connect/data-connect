@@ -47,12 +47,22 @@ afterEach(() => {
 });
 
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+/** A holder that keeps the gate until the test lets it go: no real wait stands in for "a long write". */
+function hold() {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { held, release };
+}
 const upkeep = { background: true } as const;
 
 test("a record being saved waits out an upkeep step on the same source instead of failing busy", async () => {
   const instance = "cin_yield_hold";
-  const upkeepStep = withConnectorInstanceWrite(instance, () => delay(400), undefined, { ...upkeep, phase: "semantic-backfill" });
-  await delay(30); // the upkeep step holds the gate; the lock wait is 50 ms, the step takes 400 ms
+  const gate = hold();
+  const upkeepStep = withConnectorInstanceWrite(instance, () => gate.held, undefined, { ...upkeep, phase: "semantic-backfill" });
+  await delay(30); // the upkeep step holds the gate; the lock wait is 50 ms
+  setTimeout(gate.release, 45); // the step ends after the save has waited past the lock wait
   const save = await withConnectorInstanceWrite(instance, async () => "saved", undefined, { phase: "ingest-record" }).then(
     (value) => value,
     (error: unknown) => error
@@ -67,12 +77,14 @@ test("a record being saved waits out an upkeep step on the same source instead o
 
 test("another writer that is not upkeep still fails busy after the normal wait", async () => {
   const instance = "cin_yield_control";
-  const holder = withConnectorInstanceWrite(instance, () => delay(300), undefined, { phase: "ingest-record" });
+  const gate = hold();
+  const holder = withConnectorInstanceWrite(instance, () => gate.held, undefined, { phase: "ingest-record" });
   await delay(30);
   const second = await withConnectorInstanceWrite(instance, async () => "x", undefined, { phase: "ingest-record" }).then(
     () => null,
     (error: unknown) => error
   );
+  gate.release();
   await holder;
   assert.ok(second instanceof ConnectorInstanceAdmissionError, "foreground waits keep the short bound");
 });
@@ -85,12 +97,11 @@ test("upkeep waits for a quiet moment: a save that arrives first goes first", as
     instance,
     async () => {
       order.push("upkeep");
-      await delay(200);
     },
     undefined,
     { ...upkeep, phase: "lexical-backfill" }
   );
-  await delay(60); // inside the quiet window, upkeep has not started
+  // the save arrives inside the quiet window: upkeep has not started
   const save2 = withConnectorInstanceWrite(instance, async () => order.push("save-2"), undefined, { phase: "ingest-record" });
   await save2;
   await step;
@@ -124,11 +135,13 @@ test("upkeep is never starved: after the bounded delay it takes the gate even un
 test("a save that queues behind two upkeep steps is handed the gate before the second one", async () => {
   const instance = "cin_yield_handover";
   const order: string[] = [];
-  const first = withConnectorInstanceWrite(instance, async () => { order.push("upkeep-1"); await delay(300); }, undefined, { ...upkeep, phase: "lexical-backfill" });
+  const gate = hold();
+  const first = withConnectorInstanceWrite(instance, async () => { order.push("upkeep-1"); await gate.held; }, undefined, { ...upkeep, phase: "lexical-backfill" });
   await delay(30);
   const second = withConnectorInstanceWrite(instance, async () => { order.push("upkeep-2"); await delay(50); }, undefined, { ...upkeep, phase: "semantic-backfill" });
   await delay(30); // upkeep-2 is queued behind upkeep-1
   const save = withConnectorInstanceWrite(instance, async () => order.push("save"), undefined, { phase: "ingest-record" });
+  gate.release();
   await Promise.all([first, second, save]);
   assert.deepEqual(order, ["upkeep-1", "save", "upkeep-2"], "upkeep yields the gate to the waiting save");
 });
