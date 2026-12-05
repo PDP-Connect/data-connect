@@ -125,6 +125,8 @@ export interface Observation {
 	/** A's own names in A's own answer to the same GET. Empty: the control is vacuous. */
 	readonly ownSaw: readonly string[];
 	readonly ownStatus?: number;
+	/** The request carries parameters or a body but none of A's ids, so no unknown-id twin was made: its own outcome, never a silent pass. */
+	readonly controlMissing?: true;
 	/** Legs (A's own control, the anonymous control, the unknown-id twin, A's rows and pages) that threw; the others' evidence stands. */
 	readonly unobservedLegs?: readonly UnobservedLeg[];
 	/** False when the request failed in transport (a timeout, a reset): B's answer, and A's rows after it, were not observed. */
@@ -912,11 +914,16 @@ export async function driveRoutes(
 		if (response && /\/owner\/password\/change/.test(key) && ok(response.status))
 			callerB.password = NEW_B_PASSWORD;
 		// The same request with every id of A's replaced by one that names nothing.
+		const carried = request.path + JSON.stringify(request.body ?? "");
 		const named = Object.entries(targets.ids)
 			.filter(([name]) => A_SPECIFIC.has(name))
 			.map(([, value]) => value)
 			.concat(targets.rsSubscriptionId, targets.sessionId, targets.bearerId)
-			.filter((id) => id.length > 5 && request.path.includes(id));
+			// Ids can travel in the path, the query (part of the path here) or the body.
+			.filter((id) => id.length > 5 && carried.includes(id));
+		// A request that carries parameters or a body but none of A's ids has no unknown-id twin:
+		// say so, as its own outcome, instead of passing without one.
+		const controlMissing = response !== undefined && named.length === 0 && (key.includes(":") || request.body !== undefined);
 		let differsFromUnknown: boolean | undefined;
 		let unknownStatus: number | undefined;
 		if (response && named.length > 0) {
@@ -993,6 +1000,16 @@ export async function driveRoutes(
 		let anonStatus: number | undefined;
 		let anonLeaked: string[] = [];
 		if (options.public.has(key)) {
+			// The anonymous principal gets its own before and after: a change it makes
+			// happens after B's window closed and is measured on its own.
+			let anonBefore: { pages: string; rows: Awaited<ReturnType<typeof hashRows>> } | undefined;
+			if (mutating) {
+				try {
+					anonBefore = { pages: await snapshotA(), rows: await hashRows() };
+				} catch {
+					unobserved.push("rows");
+				}
+			}
 			try {
 				const anon = await sendActorRequest(
 					request.listener === "RS" ? world.rsUrl : world.asUrl,
@@ -1012,6 +1029,19 @@ export async function driveRoutes(
 			} catch {
 				unobserved.push("anon");
 			}
+			if (anonBefore) {
+				try {
+					const moved = changedTables(anonBefore.rows, await hashRows());
+					if (moved.length > 0) changedRows = [...(changedRows ?? []), ...moved.map((entry) => `${entry} [anonymous]`)];
+				} catch {
+					unobserved.push("rows");
+				}
+				try {
+					if ((await snapshotA()) !== anonBefore.pages) changedA = true;
+				} catch {
+					unobserved.push("pages");
+				}
+			}
 		}
 		out.set(key, {
 			ownSawB,
@@ -1021,6 +1051,7 @@ export async function driveRoutes(
 			changedA,
 			...(changedRows === undefined ? {} : { changedRows }),
 			...(bodyDiffers === undefined ? {} : { bodyDiffers }),
+			...(controlMissing ? { controlMissing: true as const } : {}),
 			...(response === undefined ? { observed: false as const } : {}),
 			...(response?.text === "" ? { bodyEmpty: true } : {}),
 			...(differsFromUnknown === undefined ? {} : { differsFromUnknown }),
@@ -1084,6 +1115,12 @@ export function judge(cls: RouteClass, key: string, seen: Observation): Judgemen
 	if (seen.status === "error" || seen.observed === false)
 		return {
 			detail: "not observed: the request failed in transport, so B's answer is unknown",
+			kind: "undriven",
+		};
+	// A request that can change data needs a before and after comparison of A's rows.
+	if (method !== "GET" && seen.changedRows === undefined)
+		return {
+			detail: "not observed: no before and after comparison of A's rows, so a write cannot be ruled out",
 			kind: "undriven",
 		};
 	if (seen.unobservedLegs && seen.unobservedLegs.length > 0)
