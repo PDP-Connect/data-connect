@@ -91,13 +91,23 @@ ENV NODE_ENV=production \
     PDPP_EMBEDDING_DOWNLOAD_ALLOWED=0 \
     PDPP_REFERENCE_OPERATIONAL_DEFAULTS=1 \
     PDPP_LOCAL_TRANSFORMER_SUPERVISOR_RESTART_CONTRACT=1 \
+    PDPP_DATA_DIR=/var/lib/pdpp \
     PDPP_REFERENCE_REVISION=${PDPP_REFERENCE_REVISION}
+
+# The server's identity file (invitation links, the key a paired desktop trusts)
+# lives in PDPP_DATA_DIR. Without a volume here it sits in the container's own
+# layer and is new after every redeploy, and every invitation link made before it stops
+# working. Keep the folder on a volume.
+RUN mkdir -p /var/lib/pdpp
 
 # The source stage's node_modules already resolves collector-runtime and
 # connector-protocol to real, built dist/ output (via workspace symlinks) —
 # retain that full tree rather than a manifest-only overlay (mirrors
 # deploy/docker/Dockerfile's `reference` stage).
 COPY --from=source /app /app
+
+# No VOLUME line: Railway attaches a volume in the service settings, not in the Dockerfile.
+# Attach one at /var/lib/pdpp (deploy/railway/README.md).
 
 EXPOSE 7662 7663
 

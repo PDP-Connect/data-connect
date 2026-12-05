@@ -130,3 +130,29 @@ test("a request the owner's ended session refuses sends the browser to sign in, 
     Reflect.deleteProperty(globalThis, "window");
   }
 });
+
+test("a caller's signal ends the wait for a request, and one already aborted sends nothing it waits on", async () => {
+  const seen: AbortSignal[] = [];
+  const fetchMock = mock.method(globalThis, "fetch", (_input: RequestInfo | URL, init?: RequestInit) => {
+    seen.push(init!.signal!);
+    return new Promise<Response>((_resolve, reject) => {
+      const stop = () => reject(new DOMException("aborted", "AbortError"));
+      if (init!.signal!.aborted) stop();
+      else init!.signal!.addEventListener("abort", stop);
+    });
+  });
+  try {
+    const stop = new AbortController();
+    const waiting = requestReachability("/setups", { providerId: "p" }, { signal: stop.signal });
+    await turn();
+    assert.equal(seen[0]!.aborted, false, "the request is still waiting");
+    stop.abort();
+    const ended = await waiting;
+    assert.equal(!ended.ok && ended.code, "reachability_unavailable", "a stopped wait is slow, not proof the service is down");
+    const late = await requestReachability("/state", undefined, { signal: AbortSignal.abort() });
+    assert.equal(!late.ok && late.code, "reachability_unavailable");
+    assert.equal(seen[1]!.aborted, true);
+  } finally {
+    fetchMock.mock.restore();
+  }
+});
