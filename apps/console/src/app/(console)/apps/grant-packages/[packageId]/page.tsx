@@ -38,7 +38,7 @@ import {
 } from "../../../lib/ref-client.ts";
 import { loadGrantConnectorManifests } from "../../load-grant-connector-manifests.ts";
 import { ConnectorDetailsNotice } from "../../connector-details-notice.tsx";
-import { lastReadSnapshot } from "../last-read.ts";
+import { lastReadSnapshot, readChildGrants } from "../last-read.ts";
 import { technicalClientCaption } from "../../client-caption.ts";
 import { activePackageAccesses, appSourceNamer, UNKNOWN_APP_NAME } from "../../app-access.ts";
 import { loadSourceNames } from "../../load-source-names.ts";
@@ -95,20 +95,27 @@ export default async function GrantPackageDetailPage({
     notFound();
   }
 
-  const [summaries, namesRead] = await Promise.all([
-    listGrants({ client_id: pkg.client_id, limit: 50 }),
+  // Read this package's own grants by id. A client's grant list is paged, so
+  // looking for them in its first page misses them once the client holds many.
+  const childIds = new Set(pkg.children.map((child) => child.grant_id));
+  // The reads are capped, and one that fails leaves the page standing: only the name and Last read depend on them.
+  const [childGrantRead, namesRead] = await Promise.all([
+    readChildGrants([...childIds], (grantId) => listGrants({ grant_id: grantId, limit: 1 })),
     readServerData(optionalServerData(loadSourceNames())),
   ]);
+  const childGrants = childGrantRead.grants;
   const sourceNames = namesRead.available ? namesRead.data ?? undefined : undefined;
   const appName = approvalAppName(
-    summaries?.data.find((grant) => grant.client?.client_name?.trim())?.client?.client_name,
+    childGrants.find((grant) => grant.client?.client_name?.trim())?.client?.client_name,
     UNKNOWN_APP_NAME
   );
   const appSourceName = appSourceNamer(connectorManifests);
   const activeChildren = activePackageAccesses(pkg.children);
   const sources = [...new Set(activeChildren.flatMap((child) => appSourceName(child.source, sourceNames) ?? []))];
-  const childIds = new Set(pkg.children.map((child) => child.grant_id));
-  const { lastRead, now } = lastReadSnapshot(summaries?.data ?? [], childIds);
+  // A newest time found among only some of the grants is not the newest read, so it is not shown.
+  const snapshot = lastReadSnapshot(childGrants, childIds);
+  const now = snapshot.now;
+  const lastRead = childGrantRead.complete ? snapshot.lastRead : null;
 
   // Reference-experimental cumulative per-client view across the lineage this
   // package belongs to (linked by parent_package_id). Best-effort: a failure
@@ -155,7 +162,7 @@ export default async function GrantPackageDetailPage({
         <dl className="rr-g-text-body grid grid-cols-[8rem_minmax(0,1fr)] gap-x-4 gap-y-2">
           <dt className="text-muted-foreground">Data</dt><dd>{sources.length ? sources.join(", ") : "Not available"}</dd>
           <dt className="text-muted-foreground">Since</dt><dd>{relative(pkg.approved_at ?? pkg.created_at)}</dd>
-          <dt className="text-muted-foreground">Last read</dt><dd>{relative(lastRead)}</dd>
+          <dt className="text-muted-foreground">Last read</dt><dd>{childGrantRead.complete ? relative(lastRead) : "Couldn't be read right now"}</dd>
           <dt className="text-muted-foreground">How often</dt><dd>Not shown</dd>
         </dl>
       </Section>

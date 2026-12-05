@@ -922,6 +922,32 @@ async function migratePostgresConnectorSummaryEvidenceRepairChunkPageSize(client
   `);
 }
 
+// Wrong user codes typed against an owner-device request; existing rows start at zero.
+// A NOT NULL column with a constant default is catalog-only (no table rewrite), but the ALTER still needs a
+// momentary ACCESS EXCLUSIVE lock, which queues behind any open transaction on the table and blocks everything
+// behind it. So it runs only when the column is missing (a booted database never takes the lock again), and
+// with a bounded lock wait, like the run_history ALTER at boot: a contended table fails boot with a lock
+// timeout instead of stalling live traffic.
+async function migratePostgresOwnerDeviceAuthWrongAttempts(client: PoolClient): Promise<void> {
+  const present = await client.query(
+    `SELECT 1 FROM information_schema.columns
+     WHERE table_schema = current_schema() AND table_name = 'owner_device_auth' AND column_name = 'wrong_attempts'`
+  );
+  if (present.rowCount) {
+    return;
+  }
+  await client.query("BEGIN");
+  try {
+    await client.query("SET LOCAL lock_timeout = '5s'");
+    await client.query("SET LOCAL statement_timeout = '30s'");
+    await client.query("ALTER TABLE owner_device_auth ADD COLUMN IF NOT EXISTS wrong_attempts INTEGER NOT NULL DEFAULT 0");
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  }
+}
+
 async function migratePostgresStreamEvidenceRunRegistry(client: PoolClient): Promise<void> {
   // Legacy claims remain spent. Nullable columns are deliberate: an old row
   // cannot be safely upgraded into terminal evidence, so the store rejects it
@@ -2992,10 +3018,17 @@ async function bootstrapPostgresSchemaOnce({
         request_id TEXT,
         trace_id TEXT,
         scenario_id TEXT,
-        approval_id TEXT UNIQUE
+        approval_id TEXT UNIQUE,
+        wrong_attempts INTEGER NOT NULL DEFAULT 0
       );
       CREATE INDEX IF NOT EXISTS idx_pg_owner_device_auth_status_expires
         ON owner_device_auth(status, expires_at);
+
+      CREATE TABLE IF NOT EXISTS owner_device_code_guesses (
+        owner_subject_id TEXT PRIMARY KEY,
+        window_started_at BIGINT NOT NULL,
+        reserved INTEGER NOT NULL CHECK (reserved >= 0)
+      );
 
       CREATE TABLE IF NOT EXISTS owner_sessions (
         id_hash TEXT PRIMARY KEY,
@@ -4514,6 +4547,7 @@ async function bootstrapPostgresSchemaOnce({
     await migratePostgresConnectorInstancesSourceKindBrowserCollector(client);
     await migratePostgresConnectorSummaryEvidenceRepairChunkPageSize(client);
     await migratePostgresStreamEvidenceRunRegistry(client);
+    await migratePostgresOwnerDeviceAuthWrongAttempts(client);
     await migratePostgresSemanticEmbeddingToVector(client, log);
     await ensurePostgresLexicalScopedGinIndex(client, log);
     await ensurePostgresAppHistoryTimeIndex(client, log);
