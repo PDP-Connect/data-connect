@@ -28,6 +28,7 @@ export default defineConfig({
       "scripts/check-railway-deploy-env.test.ts",
       "scripts/check-railway-ghcr-public.test.ts",
       "scripts/check-railway-template-artifacts.test.ts",
+      "scripts/reference-image-data-volume.test.ts",
       "scripts/npm-release-signer-workflow.test.ts",
       "scripts/core-headed-patchright-runtime-oracle.test.ts",
       "scripts/docker-core-first-boot.test.ts",

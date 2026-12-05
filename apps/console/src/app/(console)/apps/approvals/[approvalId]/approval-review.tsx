@@ -5,7 +5,7 @@ import { PendingButton } from "../../../components/pending-button.tsx";
 import { IcTimestamp } from "@pdpp/brand-react";
 import { approvalHeadline, approvalLabels, humanizeFieldLabel } from "@pdpp/display";
 import Link from "next/link";
-import { appSourceName, pendingApprovalAppName, type AppSourceNamer } from "../../app-access.ts";
+import { appSourceName, pendingApprovalAppName, UNKNOWN_APP_NAME, type AppSourceNamer } from "../../app-access.ts";
 import { ConnectorDetailsNotice } from "../../connector-details-notice.tsx";
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
 import { buttonClass } from "../../../components/button.tsx";
@@ -25,6 +25,7 @@ import type {
   SingleConsentApprovalArtifact,
   SourceDeclarationArtifact,
 } from "../../../lib/ref-client.ts";
+import { safeHref } from "../../safe-href.ts";
 
 
 function jsonLabel(value: ApprovalReviewJson | null | undefined): string {
@@ -44,18 +45,6 @@ function claimsLabel(claims: { commitments: string[] } | null): string {
 
 export function hostedApprovalHref(approvalId: string): string {
   return `/consent?approval_id=${encodeURIComponent(approvalId)}`;
-}
-
-function safeHref(value: string | null | undefined): string | null {
-  if (!value) {
-    return null;
-  }
-  try {
-    const url = new URL(value);
-    return url.protocol === "http:" || url.protocol === "https:" ? url.href : null;
-  } catch {
-    return null;
-  }
 }
 
 function sourceDeclarationEvidenceLabel(sourceDeclaration: SourceDeclarationArtifact): string {
@@ -278,6 +267,7 @@ export function ApprovalReview({
   connectorDetailsUnavailable = false,
   connectorIcons = {},
   nameSource = appSourceName,
+  canAllow = true,
 }: {
   approveAction: (formData: FormData) => void | Promise<void>;
   /** Owner-device requests only: whether the owner has already pressed Allow once. */
@@ -293,6 +283,11 @@ export function ApprovalReview({
   connectorDetailsUnavailable?: boolean;
   connectorIcons?: ConnectorIconMap;
   nameSource?: AppSourceNamer;
+  /**
+   * Owner-device requests only: false when the request the page was asked for and the one it found do not
+   * agree (a different id or kind). The owner can then only say no.
+   */
+  canAllow?: boolean;
 }) {
   const reviewHref = `/apps/approvals/${encodeURIComponent(detail.approval_id)}`;
   const technicalHref = `${reviewHref}?technical=1`;
@@ -326,14 +321,15 @@ export function ApprovalReview({
       );
     }
   }
-  const appName = pendingApprovalAppName(
-    detail.kind === "consent" ? client?.display_name ?? detail.approval_review.client.client_display?.name : null,
-    "This app"
-  );
+  const givenName = detail.kind === "consent" ? client?.display_name ?? detail.approval_review.client.client_display?.name : client?.display_name;
+  const appName = pendingApprovalAppName(givenName, "This app");
   const artifact = detail.kind === "consent" ? detail.approval_review : undefined;
   const sources = artifact?.version === BATCH_ARTIFACT_VERSION ? artifact.sources.map(({ source }) => source) : [];
   const sourceNames = sources.map((source) => nameSource(source) || "this data source");
   // A batch request keeps its hand-off to the hosted page, where each source is chosen.
+  // An owner-device request is allowed by typing the code the device shows; the server accepts the approval only
+  // when that code is the one of this exact request. When the page cannot tie what it shows to this request, the
+  // owner can still say no.
   const decisionControl = detail.kind === "consent" ? (
     <>
       <p>Open this request in the hosted approval page to choose which data sources to share.</p>
@@ -343,13 +339,24 @@ export function ApprovalReview({
     </>
   ) : (
     <div className="rr-g-stack">
-      {confirm ? <p>{appName} will be able to control this device.</p> : null}
+      {detail.kind === "owner_device" && !canAllow ? (
+        <p role="alert">
+          <StateMark tone="attention">We can't confirm which request this is, so it can't be allowed here. You can say no, or reload this page to try again.</StateMark>
+        </p>
+      ) : null}
+      {confirm && canAllow ? <p>{appName} will be able to control this device.</p> : null}
       <div className="rr-g-buttons">
-        {confirm ? (
+        {!canAllow ? null : confirm ? (
           <form action={approveAction}>
             <input name="approval_confirmation" type="hidden" value="approve" />
             <input name="approval_id" type="hidden" value={detail.approval_id} />
             <input name="kind" type="hidden" value={detail.kind} />
+            {detail.kind === "owner_device" ? (
+              <label>
+                Code shown on your device
+                <input autoComplete="off" name="typed_code" required type="text" />
+              </label>
+            ) : null}
             <PendingButton tone="filled" size="large" aria-label={`Allow ${appName}`} type="submit" pendingLabel="Working…">
               {approvalLabels.allow}
             </PendingButton>
@@ -357,7 +364,7 @@ export function ApprovalReview({
         ) : (
           <Link className={buttonClass({ size: "large", tone: "filled" })} href={`${reviewHref}?confirm=1`}>{approvalLabels.allow}</Link>
         )}
-        {confirm ? (
+        {confirm && canAllow ? (
           <a className={buttonClass({ size: "large" })} href={reviewHref}>Back</a>
         ) : (
           <form action={denyAction}>
@@ -378,13 +385,30 @@ export function ApprovalReview({
     >
       {error ? (
         <p role="alert">
-          <StateMark tone="attention">This request could not be updated. Review it again before trying.</StateMark>
+          <StateMark tone="attention">
+            {detail.kind === "owner_device"
+              ? "This request could not be allowed. Check that the code is the one your device shows."
+              : "This request could not be updated. Review it again before trying."}
+          </StateMark>
         </p>
       ) : null}
       {connectorDetailsUnavailable ? <ConnectorDetailsNotice /> : null}
       {detail.kind === "owner_device" ? (
         <RowGroup label="Owner device control">
           <p>This request authorizes control of the owner's device. There is no data access to review.</p>
+          {pendingApprovalAppName(givenName, "") ? (
+            <p>
+              App: {appName}{" "}
+              {client?.verified_domain ? `(verified domain: ${client.verified_domain})` : "(the app's own name, not checked)"}
+            </p>
+          ) : client ? (
+            <p>App: {UNKNOWN_APP_NAME}</p>
+          ) : (
+            <p>App: its name couldn't be read</p>
+          )}
+          <p>App id: {detail.client_id}</p>
+          <p>To allow it, you will type the code your device shows.</p>
+          <p>Asked <IcTimestamp value={detail.created_at} />.</p>
           <p>Request expires at <IcTimestamp value={detail.expires_at} />.</p>
         </RowGroup>
       ) : null}

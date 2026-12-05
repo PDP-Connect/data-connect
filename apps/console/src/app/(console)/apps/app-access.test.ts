@@ -466,3 +466,42 @@ test("active service access survives inventory and stays removable", () => {
   assert.deepEqual(stopped.sourceAccess, []);
   assert.equal(deriveAppReadingView(stopped, []).showRemoveAll, false);
 });
+
+// Risk: merging two records of one app kept only the first record's connection ids and all-accounts flag, so
+// the app showed access to fewer accounts than it holds. Oracle: the merged source row, in either order.
+test("merging two records of one app keeps the union of their connection ids and all-accounts if either was", () => {
+  const wide = (id: string, ids: string[], all = true) => {
+    const reg = onVerifiedHost(id);
+    const [row] = reg.sources;
+    assert.ok(row);
+    reg.sources = [{ ...row, source: { ...row.source, connection_id: null }, all_accounts: all, connection_ids: ids }];
+    return reg;
+  };
+  for (const order of [[wide("a", ["x", "y"]), wide("b", ["y", "z"])], [wide("b", ["y", "z"]), wide("a", ["x", "y"])]]) {
+    const [app] = groupGrantAccessByApp(order);
+    assert.equal(app?.sourceAccess.length, 1);
+    assert.deepEqual([...(app?.sourceAccess[0]?.connection_ids ?? [])].sort(), ["x", "y", "z"]);
+    assert.equal(app?.sourceAccess[0]?.all_accounts, true);
+  }
+  for (const order of [[wide("a", [], false), wide("b", ["z"])], [wide("b", ["z"]), wide("a", [], false)]]) {
+    const [app] = groupGrantAccessByApp(order);
+    assert.equal(app?.sourceAccess.length, 1);
+    assert.equal(app?.sourceAccess[0]?.all_accounts, true);
+    assert.deepEqual(app?.sourceAccess[0]?.connection_ids, ["z"]);
+  }
+});
+
+test("a stopped record's accounts never widen what an active record of the same app can read", () => {
+  const active = onVerifiedHost("active");
+  const stopped = onVerifiedHost("old");
+  const [row] = active.sources;
+  assert.ok(row);
+  const service = { ...row, source: { ...row.source, connection_id: null } };
+  active.sources = [{ ...service, all_accounts: false }];
+  stopped.sources = [{ ...service, in_force: false, active_grant_ids: [], all_accounts: true, connection_ids: ["x", "y"] }];
+  for (const order of [[active, stopped], [stopped, active]]) {
+    const [app] = groupGrantAccessByApp(order);
+    assert.equal(app?.sourceAccess[0]?.all_accounts, false);
+    assert.deepEqual(app?.sourceAccess[0]?.connection_ids ?? [], []);
+  }
+});
