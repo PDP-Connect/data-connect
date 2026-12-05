@@ -1077,6 +1077,11 @@ interface ServerOpts {
   postgresRunHistoryIndexMaintenanceImpl?: typeof schedulePostgresRunHistoryIndexMaintenance;
   /** `false` skips the relationship-key index builders (tests that need a quiet database). */
   relationKeyIndexMaintenance?: boolean;
+  /** Test seam: replaces the relationship-key index maintainer of a backend (a fake that holds a resource). */
+  relationKeyIndexMaintainers?: {
+    postgres?: typeof createPostgresRelationKeyIndexMaintainer;
+    sqlite?: typeof createSqliteRelationKeyIndexMaintainer;
+  };
   preRegisteredPublicClients?: unknown;
   presentationScreenStateStore?: PresentationScreenStateStore | null;
   presentationTerminalBarrier?: {
@@ -9363,7 +9368,7 @@ async function startServerOwned(
   const relationKeyIndexLog = (message: string) => logger.info(message);
   const postgresRelationKeyIndexMaintainer =
     isPostgresStorageBackend() && storageBackend.databaseUrl && opts.relationKeyIndexMaintenance !== false
-      ? createPostgresRelationKeyIndexMaintainer({
+      ? (opts.relationKeyIndexMaintainers?.postgres ?? createPostgresRelationKeyIndexMaintainer)({
           databaseUrl: storageBackend.databaseUrl,
           listDeclared: () => withPostgresRelationKeyIndexSession((session) => readDeclaredRelationKeyIndexes(session)),
           log: relationKeyIndexLog,
@@ -9374,7 +9379,7 @@ async function startServerOwned(
       : null;
   const sqliteRelationKeyIndexMaintainer =
     !isPostgresStorageBackend() && opts.relationKeyIndexMaintenance !== false
-      ? createSqliteRelationKeyIndexMaintainer({
+      ? (opts.relationKeyIndexMaintainers?.sqlite ?? createSqliteRelationKeyIndexMaintainer)({
           getDb: () => getDb() as unknown as SqliteIndexDatabase,
           log: relationKeyIndexLog,
           scope: relationKeyIndexScope,
@@ -9402,6 +9407,14 @@ async function startServerOwned(
     await postgresRelationKeyIndexMaintainer?.stop();
     await sqliteRelationKeyIndexMaintainer?.stop();
   }
+  // The first relationship-key index pass is scheduled before the scheduler starts, so a start that fails or is
+  // cancelled after that point can have a pass in flight (holding a pooled connection). The start owner stops the
+  // maintainers and waits for that pass, and a pass still waiting for reconciliation never begins.
+  let relationKeyIndexMaintenanceStopped = false;
+  owner.own("relationship-key index maintenance", async () => {
+    relationKeyIndexMaintenanceStopped = true;
+    await stopPostgresDerivedIndexMaintenance();
+  });
   let schedulerManager: {
     cancelRun: (runId: string) => { status: string; run_id: string };
     refresh: () => Promise<void>;
@@ -9843,7 +9856,11 @@ async function startServerOwned(
   // The first relationship-key index pass waits for manifest reconciliation, so the declared set is the installed one.
   const postgresRelationKeyIndexMaintenanceDone = manifestReconciliationDone
     .catch(() => undefined)
-    .then(() => Promise.all([postgresRelationKeyIndexMaintainer?.runAfterStart(), sqliteRelationKeyIndexMaintainer?.runAfterStart()]))
+    .then(() =>
+      relationKeyIndexMaintenanceStopped || pairwiseShutdown.signal.aborted
+        ? undefined
+        : Promise.all([postgresRelationKeyIndexMaintainer?.runAfterStart(), sqliteRelationKeyIndexMaintainer?.runAfterStart()])
+    )
     .then(
       () => undefined,
       (err: unknown) => {
