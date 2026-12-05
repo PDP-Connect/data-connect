@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
 // GitHub Actions runner rates (accessed 2026-12-04):
 // https://docs.github.com/en/billing/reference/actions-runner-pricing
 // GitHub publishes per-runner per-minute rates, not one OS-wide multiplier.

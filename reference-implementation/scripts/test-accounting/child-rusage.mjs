@@ -1,3 +1,6 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
 import { writeSync } from "node:fs";
 
 // Best-effort per-test-file CPU and peak RSS receipt for CI resource reports.

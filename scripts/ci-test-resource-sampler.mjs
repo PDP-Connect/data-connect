@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
 // Best-effort Linux sampler for one CI test step. Samples every three seconds;
 // its helper process is the test wrapper itself and adds no child per sample.
 
