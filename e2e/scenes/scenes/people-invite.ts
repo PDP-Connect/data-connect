@@ -37,7 +37,9 @@ export const peopleInviteScenes = [
         signedOut: true,
       },
       {
-        expect: "On encrypted SQLite, the recovery kit can also include the database key.",
+        // This world's recovery kit cannot open the stored data, so the page says nothing more about it.
+        absent: ["SQLite", "database key", "open a copy"],
+        expect: "It can unlock the saved sign-ins for everyone’s sources here.",
         expectedConsole: refusedOnPurpose,
         name: "accept-intro-open",
         open: "What that means",
@@ -45,12 +47,9 @@ export const peopleInviteScenes = [
         signedOut: true,
       },
       {
-        actions: [
-          { name: "Continue", role: "button" },
-          { name: "Set a password", role: "button" },
-        ],
+        actions: [{ name: "Continue", role: "button" }],
         also: ["Name", "Sign-in name", "You’ll type this to sign in.", "Use at least 15 characters. Common passwords are not allowed.", "Show password"],
-        expect: "Choose how you’ll sign in",
+        expect: "Your name and password",
         expectedConsole: refusedOnPurpose,
         name: "accept-password",
         path: link,
@@ -97,9 +96,26 @@ export const peopleInviteScenes = [
     pages: [
       {
         acceptInvite: { ...maya, landOnHome: true },
+        also: ["DataConnect keeps a copy of your own data on Sam’s server."],
+        absent: ["on a computer you choose"],
         expect: "Set up DataConnect",
         expectedConsole: refusedOnPurpose,
         name: "accept-home",
+        path: link,
+        signedOut: true,
+      },
+    ],
+  }),
+  defineScene({
+    id: "invite-home-long-name",
+    title: "A person with a long name lands on Home: the name in the top bar stays clear of the menu button (photograph at 360 px)",
+    steps: [ownerIsSam, { invite: { as: "maya", name: "Maximiliano Alejandro Fernández-Villalobos" } }],
+    pages: [
+      {
+        acceptInvite: { ...maya, landOnHome: true },
+        expect: "Set up DataConnect",
+        expectedConsole: refusedOnPurpose,
+        name: "accept-home-long-name",
         path: link,
         signedOut: true,
       },
