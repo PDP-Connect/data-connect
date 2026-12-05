@@ -646,7 +646,7 @@ import {
   semanticIndexBackfillForManifest,
   supportsDeviceSemanticAttemptDeadline,
 } from "./search-semantic.ts";
-import { createPairwiseBindingProducer, retryPairwiseBackfill } from "./pairwise-as-bindings.ts";
+import { createPairwiseBindingProducer, PairwiseWorkTracker, retryPairwiseBackfill } from "./pairwise-as-bindings.ts";
 import {
   describePairwiseIssuerMismatch,
   PairwiseAsIdentityContextSlot,
@@ -9409,9 +9409,9 @@ export async function startServer(
   }
   const asPort = (asServer.address() as import("net").AddressInfo).port;
   // One abort for the pairwise backfill and its retry worker, and the one worker's promise, so shutdown can stop
-  // the backfill and wait for it before storage closes (see `awaitPairwiseBackfill`).
+  // the backfill and wait for it before storage closes (see `drainPairwiseBackfill`).
   const pairwiseBackfillRetry = new AbortController();
-  let pairwiseBackfillWork: Promise<unknown> = Promise.resolve();
+  const pairwiseWork = new PairwiseWorkTracker();
   asServer.once("close", () => pairwiseBackfillRetry.abort());
   // The pairwise issuer namespaces every per-app handle, so it must not drift between boots. The issuer first
   // recorded wins over a configured one until an explicit migration moves it (see resolvePairwiseDeploymentIssuer).
@@ -9420,7 +9420,7 @@ export async function startServer(
   try {
     await startPairwiseAfterListen({
       backfill: async () => {
-        const outcome = await pairwiseBindingProducer.backfill(pairwiseBackfillRetry.signal);
+        const outcome = await pairwiseWork.track(pairwiseBindingProducer.backfill(pairwiseBackfillRetry.signal));
         if (outcome.undeclared.length > 0) {
           logger.info?.(
             { instances: outcome.undeclared.map((instance) => instance.connectorInstanceId) },
@@ -9429,8 +9429,8 @@ export async function startServer(
         }
         if (outcome.failures > 0 && !pairwiseBackfillRetry.signal.aborted) {
           // Not awaited here, so it cannot hold the AS back; it is the one retry worker, tracked in
-          // pairwiseBackfillWork so shutdown can wait for it.
-          pairwiseBackfillWork = retryPairwiseBackfill({
+          // pairwiseWork so shutdown can wait for it.
+          pairwiseWork.track(retryPairwiseBackfill({
             backfill: (signal) => pairwiseBindingProducer.backfill(signal),
             delaysMs: PAIRWISE_BACKFILL_RETRY_DELAYS_MS,
             signal: pairwiseBackfillRetry.signal,
@@ -9440,7 +9440,7 @@ export async function startServer(
                 logger.error?.({ failures: last.failures }, "pairwise bindings: the backfill still has failures after every retry");
               }
             })
-            .catch((err) => logger.error?.({ err }, "pairwise bindings: the backfill retry failed"));
+            .catch((err) => logger.error?.({ err }, "pairwise bindings: the backfill retry failed")));
         }
       },
       context: pairwiseIdentity,
@@ -10014,8 +10014,12 @@ export async function startServer(
       pairwiseBackfillRetry.abort(reason);
     },
     asPort,
-    // Settles once the pairwise backfill retry worker, if one started, has returned; called after the abort.
-    awaitPairwiseBackfill: () => pairwiseBackfillWork,
+    // Stops the pairwise backfill and waits for the pass in progress and the retry worker to return. Rejects when a
+    // write outlasts `timeoutMs`; storage must not be closed under it. See `closeStartedServerStorage`.
+    drainPairwiseBackfill: (timeoutMs: number) => {
+      pairwiseBackfillRetry.abort("shutdown");
+      return pairwiseWork.drain(timeoutMs);
+    },
     asServer,
     // Exposed for the CLI entrypoint and for callers that need to await
     // in-flight `runConnector` promises (`drainActiveRuns`, the watchdog,
@@ -10971,6 +10975,8 @@ export interface ShutdownStorageCloseDependencies {
   readonly closeDb: () => void;
   readonly closePostgresStorage: () => Promise<void>;
   readonly drainConnectorInstanceIndexWork: (timeoutMs?: number) => Promise<void>;
+  /** Waits for the pairwise identity backfill to stop; rejects when a write outlasts the deadline. */
+  readonly drainPairwiseBackfill?: (timeoutMs: number) => Promise<void>;
   readonly onDrainTimeout?: (err: unknown) => void;
 }
 
@@ -11006,6 +11012,7 @@ export async function shutdownStorageClose(
   deps: ShutdownStorageCloseDependencies
 ): Promise<ShutdownStorageCloseOutcome> {
   try {
+    await deps.drainPairwiseBackfill?.(2000);
     await deps.drainConnectorInstanceIndexWork(2000);
   } catch (err) {
     deps.onDrainTimeout?.(err);
@@ -11015,6 +11022,33 @@ export async function shutdownStorageClose(
   deps.closeDb();
   return { closed: true };
 }
+
+/**
+ * The guarded storage close for a host that embeds `startServer` and closes its own servers: it stops the pairwise
+ * identity backfill, waits for it, drains the deferred index work, and closes storage only if both finished. A host
+ * that called `closeDb()` straight after closing the servers could close it under a running identity write. On
+ * timeout nothing is closed, the reason is logged through `onDrainTimeout`, and the outcome says so.
+ */
+export async function closeStartedServerStorage(
+  started: Pick<Awaited<ReturnType<typeof startServer>>, "abortStartupBackfill" | "drainPairwiseBackfill">,
+  deps: Partial<ShutdownStorageCloseDependencies> = {}
+): Promise<ShutdownStorageCloseOutcome> {
+  started.abortStartupBackfill("shutdown");
+  return await shutdownStorageClose({
+    closeDb: deps.closeDb ?? closeDb,
+    closePostgresStorage: deps.closePostgresStorage ?? closePostgresStorage,
+    drainConnectorInstanceIndexWork: deps.drainConnectorInstanceIndexWork ?? drainConnectorInstanceIndexWork,
+    drainPairwiseBackfill: started.drainPairwiseBackfill,
+    onDrainTimeout:
+      deps.onDrainTimeout ??
+      ((err) => {
+        buildLogger().warn?.({ err }, SHUTDOWN_DRAIN_TIMEOUT_MESSAGE);
+      }),
+  });
+}
+
+const SHUTDOWN_DRAIN_TIMEOUT_MESSAGE =
+  "work still running did not stop before shutdown; skipping storage close to avoid closing a handle under an active write";
 
 // ─── CLI entrypoint ──────────────────────────────────────────────────────────
 //
@@ -11093,7 +11127,7 @@ if (isMainModule(import.meta.url, process.argv[1])) {
     asServer: StartServerResult["asServer"] | null;
     rsServer: StartServerResult["rsServer"] | null;
     abortStartupBackfill: StartServerResult["abortStartupBackfill"] | null;
-    awaitPairwiseBackfill: StartServerResult["awaitPairwiseBackfill"] | null;
+    drainPairwiseBackfill: StartServerResult["drainPairwiseBackfill"] | null;
     startupBackfillDone: StartServerResult["startupBackfillDone"] | null;
     startupRunHistoryBackfillDone: StartServerResult["startupRunHistoryBackfillDone"] | null;
     startupSummaryEvidenceSweepDone: StartServerResult["startupSummaryEvidenceSweepDone"] | null;
@@ -11107,7 +11141,7 @@ if (isMainModule(import.meta.url, process.argv[1])) {
   } = {
     abortStartupBackfill: null,
     asServer: null,
-    awaitPairwiseBackfill: null,
+    drainPairwiseBackfill: null,
     controller: null,
     rsServer: null,
     schedulerManager: null,
@@ -11198,7 +11232,6 @@ if (isMainModule(import.meta.url, process.argv[1])) {
     } catch {}
     const backfillDeadline = new Promise((resolve) => setTimeout(resolve, 2000));
     const awaitStartupTasks = Promise.allSettled([
-      server.awaitPairwiseBackfill?.(),
       server.startupBackfillDone,
       server.startupRunHistoryBackfillDone,
       server.startupSummaryEvidenceSweepDone,
@@ -11248,11 +11281,9 @@ if (isMainModule(import.meta.url, process.argv[1])) {
       closeDb,
       closePostgresStorage,
       drainConnectorInstanceIndexWork,
+      ...(server.drainPairwiseBackfill ? { drainPairwiseBackfill: server.drainPairwiseBackfill } : {}),
       onDrainTimeout: (err) => {
-        cliLogger.warn(
-          { err },
-          "deferred index work did not drain before shutdown; skipping storage close to avoid closing a handle under an active job"
-        );
+        cliLogger.warn({ err }, SHUTDOWN_DRAIN_TIMEOUT_MESSAGE);
       },
     });
     process.exit(closeOutcome.closed ? 0 : 1);
@@ -11271,7 +11302,7 @@ if (isMainModule(import.meta.url, process.argv[1])) {
       server.asServer = result.asServer;
       server.rsServer = result.rsServer;
       server.abortStartupBackfill = result.abortStartupBackfill;
-      server.awaitPairwiseBackfill = result.awaitPairwiseBackfill;
+      server.drainPairwiseBackfill = result.drainPairwiseBackfill;
       server.startupBackfillDone = result.startupBackfillDone;
       server.startupRunHistoryBackfillDone = result.startupRunHistoryBackfillDone;
       server.startupSummaryEvidenceSweepDone = result.startupSummaryEvidenceSweepDone;

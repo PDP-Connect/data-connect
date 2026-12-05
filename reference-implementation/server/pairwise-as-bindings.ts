@@ -393,3 +393,42 @@ function waitUnrefed(ms: number, signal?: AbortSignal): Promise<void> {
     }
   });
 }
+
+/**
+ * The pairwise identity work still running (the boot backfill pass, the retry worker), so shutdown can wait for it
+ * before storage closes. `drain` rejects when work outlasts the deadline; a caller then skips the controlled close
+ * rather than close storage under a running write.
+ */
+export class PairwiseWorkTracker {
+  private readonly active = new Set<Promise<unknown>>();
+
+  /** Track `work` until it settles; the promise returned is `work`'s own outcome. */
+  track<T>(work: Promise<T>): Promise<T> {
+    const settled = work.then(
+      () => undefined,
+      () => undefined
+    );
+    this.active.add(settled);
+    // biome-ignore lint/complexity/noVoid: removal is bookkeeping and cannot fail.
+    void settled.then(() => this.active.delete(settled));
+    return work;
+  }
+
+  async drain(timeoutMs: number): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(
+        () => reject(new Error(`pairwise identity backfill did not stop within ${timeoutMs}ms`)),
+        timeoutMs
+      );
+      timer.unref();
+    });
+    try {
+      while (this.active.size > 0) {
+        await Promise.race([Promise.all([...this.active]), deadline]);
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
