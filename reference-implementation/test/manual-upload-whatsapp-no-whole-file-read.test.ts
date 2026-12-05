@@ -371,6 +371,20 @@ type MemoryGrowthMiB = Record<keyof typeof MEMORY_LIMITS_MIB, number>;
 // lost the flag fails instead of skipping or measuring without collection.
 const MEMORY_PROOF_REQUIRED = process.env.PDPP_TEST_REQUIRE_GC === "1" || FULL_SCALE_UPLOAD;
 
+// Peak RSS is a process high-water mark: an earlier allocation, freed since, leaves
+// it raised and can hide a whole-file read beneath it. Writing 5 to
+// /proc/self/clear_refs resets it to the current RSS (Linux, proc(5)); the
+// baseline check then fails loudly wherever the reset did not happen.
+const PEAK_RSS_BASELINE_SLACK_MIB = 8;
+
+function resetPeakRss(): void {
+  try {
+    writeFileSync("/proc/self/clear_refs", "5");
+  } catch {
+    // No procfs (not Linux). measureMemoryGrowth's baseline check decides.
+  }
+}
+
 function requireGc(): () => void {
   const { gc } = global;
   assert.equal(typeof gc, "function", "run with --expose-gc (npm run test:manual-upload-no-whole-file-read)");
@@ -384,14 +398,20 @@ function requireGc(): () => void {
  * Buffer counts even after the code drops it, until it is collected), then forces
  * a GC and reads `heapUsed` (so garbage does not count as live heap). An interval
  * cannot fire inside synchronous work, so one more raw sample follows `work`, and
- * the kernel's peak RSS (`maxRSS`) covers a Buffer allocated, filled and freed
- * entirely between two samples.
+ * the kernel's peak RSS (`maxRSS`), reset to the current RSS first, covers a
+ * Buffer allocated, filled and freed entirely between two samples.
  */
 async function measureMemoryGrowth(work: () => Promise<void> | void): Promise<MemoryGrowthMiB> {
   const gc = requireGc();
   gc();
+  resetPeakRss();
   const before = process.memoryUsage();
   const maxRssBeforeKiB = process.resourceUsage().maxRSS;
+  const peakRssGapMiB = Math.round((maxRssBeforeKiB * 1024 - before.rss) / MIB);
+  assert.ok(
+    peakRssGapMiB < PEAK_RSS_BASELINE_SLACK_MIB,
+    `peak RSS starts ${peakRssGapMiB} MiB above current RSS, so it could hide a whole-file read; the peak-RSS bound needs Linux's /proc/self/clear_refs reset`
+  );
   let peakExternal = before.external;
   let peakArrayBuffers = before.arrayBuffers;
   let peakLiveHeap = before.heapUsed;
@@ -497,7 +517,7 @@ test("outcome proof (H3): a large staged WhatsApp .txt upload with realistic mes
   }
 });
 
-test("memory proof control: a whole-file read that is released before the next sample exceeds the limits (runs after H3, whose peak-RSS baseline it would raise)", {
+test("memory proof control: a whole-file read that is released before the next sample exceeds the limits", {
   skip: MEMORY_PROOF_SKIP,
 }, async (t) => {
   const dir = mkdtempSync(join(largeFixtureBaseDir(), "pdpp-memory-proof-control-"));
