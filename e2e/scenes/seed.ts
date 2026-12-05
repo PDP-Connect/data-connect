@@ -16,6 +16,7 @@ import { DatabaseSync } from "node:sqlite"
 import { setTimeout as delay } from "node:timers/promises"
 import type { APIRequestContext, BrowserContext } from "playwright"
 import type { Scene, SceneStep, Script } from "./scene-types.ts"
+import { type ClientRegistry, registeredClient, rememberClient } from "./client-registry.ts"
 import { SceneError, type Stack } from "./stack.ts"
 import { DIAL_APPLIES, parseDial, readDials, withDials, writeDials } from "./world/dials.ts"
 import { mintOwnerToken, type OwnerApi, ownerApi } from "./world/owner-api.ts"
@@ -402,19 +403,25 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
 
   const grants: Record<string, string> = {}
   const clients: Record<string, string> = {}
-  const registeredByName = new Map<string, { client_id?: unknown }>()
+  const registeredByName: ClientRegistry<{ client_id?: unknown }> = new Map()
   async function grant(step: Extract<SceneStep, { grant: unknown }>["grant"]) {
     await register(step.source)
     const sourceId = manifestFor(stack, step.source).source?.id
     if (!sourceId) throw new SceneError("scene", `The manifest for ${step.source} has no source id`, "Use a shipped manifest with a `source`")
     const origin = stack.baseUrl
-    // A real app that asks again keeps its client registration; `sameClient` reuses the one this scene already made for the name.
-    const client = (step.sameClient ? registeredByName.get(step.client) : undefined) ?? must(
-      await call(request, "POST", `${origin}/oauth/register`, { client_name: step.client, grant_types: ["authorization_code"], redirect_uris: ["http://127.0.0.1:9/callback"], token_endpoint_auth_method: "none" }),
-      `Registering the app ${step.client}`,
-      "The scripted client uses dynamic registration"
-    )
-    registeredByName.set(step.client, client)
+    // A real app that asks again keeps its client registration; `sameClient` reuses the one this scene made for the name
+    // and fails when there is not exactly one (client-registry.ts).
+    let client: { client_id?: unknown }
+    if (step.sameClient) {
+      client = registeredClient(registeredByName, step.client)
+    } else {
+      client = must(
+        await call(request, "POST", `${origin}/oauth/register`, { client_name: step.client, grant_types: ["authorization_code"], redirect_uris: ["http://127.0.0.1:9/callback"], token_endpoint_auth_method: "none" }),
+        `Registering the app ${step.client}`,
+        "The scripted client uses dynamic registration"
+      )
+      rememberClient(registeredByName, step.client, client)
+    }
     const instanceIds = step.allConnections
       ? Object.entries(connections).filter(([name]) => keys[name] === step.source).map(([, id]) => id)
       : undefined
