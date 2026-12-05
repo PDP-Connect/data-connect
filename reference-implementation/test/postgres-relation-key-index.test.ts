@@ -471,7 +471,7 @@ function fakeClockMaintainer(t: { mock: { timers: { enable(options: { apis: ["Da
 		calls: 0,
 		declared: ["a"] as string[],
 		listFails: false,
-		mode: "ok" as "ok" | "throw" | "catalog" | "skip" | "unproven",
+		mode: "ok" as "ok" | "throw" | "catalog" | "skip" | "unproven" | "failAndSkip" | "failOnly",
 		rows: 1_000_000,
 		unprovenSeen: [] as (ReadonlyMap<string, number> | undefined)[],
 	};
@@ -491,6 +491,25 @@ function fakeClockMaintainer(t: { mock: { timers: { enable(options: { apis: ["Da
 				exitCode: 2,
 				failed: [],
 				skipped: [{ field: "a", reason: "a check could not settle it", retryable: false, rowsEstimate: state.rows }],
+			};
+		}
+		if (state.mode === "failAndSkip") {
+			// Index a fails to build; index b is skipped for low disk, which clears by itself.
+			return {
+				built: [],
+				declared: indexes(state.declared),
+				exitCode: 2,
+				failed: [{ error: "index a could not be built", field: "a" }],
+				skipped: [{ field: "b", reason: "not enough free space", retryable: true }],
+			};
+		}
+		if (state.mode === "failOnly") {
+			return {
+				built: [],
+				declared: indexes(state.declared),
+				exitCode: 1,
+				failed: [{ error: "index a could not be built", field: "a" }],
+				skipped: [],
 			};
 		}
 		if (state.mode === "skip") {
@@ -614,6 +633,53 @@ test("both catalog reads fail at the first pass: the set is unread, so the next 
 		await maintainer.checkManifests();
 		assert.equal(state.calls, 2, "tried again once 30 minutes had passed");
 		assert.deepEqual(readRelationKeyIndexMaintenanceReceipt()?.built, ["a"]);
+	} finally {
+		await maintainer.stop();
+		resetRelationKeyIndexMaintenanceReceipt();
+	}
+});
+
+test("an index skipped for low disk is retried although another index failed in the same pass", async (t) => {
+	const { maintainer, state } = fakeClockMaintainer(t);
+	const MINUTE = 60_000;
+	try {
+		state.declared = ["a", "b"];
+		state.mode = "failAndSkip";
+		await maintainer.runAfterStart();
+		assert.equal(state.calls, 1);
+		assert.equal(
+			readRelationKeyIndexMaintenanceReceipt()?.retry.state,
+			"exhausted",
+			"the periodic check will look again: the skip can clear once disk is freed",
+		);
+		for (let minutes = 5; minutes < 30; minutes += 5) {
+			t.mock.timers.tick(5 * MINUTE);
+			await maintainer.checkManifests();
+			assert.equal(state.calls, 1, `not before the interval, at minute ${minutes}`);
+		}
+		t.mock.timers.tick(5 * MINUTE);
+		await maintainer.checkManifests();
+		assert.equal(state.calls, 2, "retried after the interval, with no manifest change");
+	} finally {
+		await maintainer.stop();
+		resetRelationKeyIndexMaintenanceReceipt();
+	}
+});
+
+test("a failure of one index with nothing else owed is not retried until the declared set changes", async (t) => {
+	const { maintainer, state } = fakeClockMaintainer(t);
+	const MINUTE = 60_000;
+	try {
+		state.mode = "failOnly";
+		await maintainer.runAfterStart();
+		for (let minutes = 5; minutes <= 90; minutes += 5) {
+			t.mock.timers.tick(5 * MINUTE);
+			await maintainer.checkManifests();
+		}
+		assert.equal(state.calls, 1, "a failure alone does not clear by waiting");
+		state.declared = ["a", "b"];
+		await maintainer.checkManifests();
+		assert.equal(state.calls, 2);
 	} finally {
 		await maintainer.stop();
 		resetRelationKeyIndexMaintenanceReceipt();
@@ -1200,6 +1266,94 @@ if (POSTGRES_URL) {
 			assert.equal(built.exitCode, 0, output.join("\n"));
 			assert.deepEqual(built.built, ["message_id"]);
 			await postgresQuery(`DROP INDEX ${indexName}`);
+		});
+
+		const flagInvalid = async () => {
+			assert.equal((await build()).exitCode, 0, output.join("\n"));
+			const flagged = await postgresQuery(
+				"UPDATE pg_index SET indisvalid = false WHERE indexrelid = to_regclass($1)",
+				[indexName],
+			);
+			assert.equal(flagged.rowCount, 1);
+		};
+		const within = async <T,>(label: string, work: Promise<T>, ms = 10_000): Promise<T> => {
+			let timer: NodeJS.Timeout | undefined;
+			try {
+				return await Promise.race([
+					work,
+					new Promise<never>((_, reject) => {
+						timer = setTimeout(() => reject(new Error(`${label}: still waiting after ${ms} ms`)), ms);
+					}),
+				]);
+			} finally {
+				clearTimeout(timer);
+			}
+		};
+
+		await t.test("the disk check credits the invalid index that is dropped before its replacement is built", { timeout: 60_000 }, async () => {
+			await postgresQuery(`DROP INDEX IF EXISTS ${indexName}`);
+			await flagInvalid();
+			const bytes = Number(
+				(await postgresQuery("SELECT pg_relation_size(to_regclass($1))::text AS n", [indexName])).rows[0]?.n,
+			);
+			assert.ok(bytes > 100_000, `the old index is not tiny: ${bytes}`);
+			// One byte short of the floor on its own; the old index's bytes more than cover it.
+			output.length = 0;
+			const result = await build({ freeBytes: async () => GIB - Math.floor(bytes / 2) });
+			assert.equal(result.exitCode, 0, output.join("\n"));
+			assert.deepEqual(result.built, ["message_id"]);
+			// Credit is only what the drop gives back: a volume short by more than that is still skipped.
+			await flagInvalid();
+			output.length = 0;
+			const short = await build({ freeBytes: async () => GIB - bytes * 3 });
+			assert.equal(short.exitCode, 2, output.join("\n"));
+			assert.match(short.skipped[0]?.reason ?? "", /more once .* is dropped, below the 1\.0 GiB/);
+			await postgresQuery(`DROP INDEX IF EXISTS ${indexName}`);
+		});
+
+		await t.test("a repair drop waiting on an old transaction is cancelled by an abort and by the deadline", { timeout: 60_000 }, async () => {
+			await postgresQuery(`DROP INDEX IF EXISTS ${indexName}`);
+			await flagInvalid();
+			const writer = await holdWriter();
+			try {
+				// No lock timeout, as the operator command has none: only the abort or the deadline can end the wait.
+				const own = new AbortController();
+				output.length = 0;
+				const aborting = build({ lockTimeoutMs: 0, signal: own.signal });
+				// Abort once the drop is really waiting on the old transaction, not after a guessed delay.
+				const pollUntil = Date.now() + 15_000;
+				for (;;) {
+					const dropping = await postgresQuery(
+						`SELECT 1 FROM pg_stat_activity
+              WHERE application_name = 'pdpp_relation_key_index_build' AND query LIKE 'DROP INDEX CONCURRENTLY%'`,
+					);
+					if (dropping.rows.length > 0) {
+						break;
+					}
+					assert.ok(Date.now() < pollUntil, "the drop started");
+					await new Promise((resolve) => setTimeout(resolve, 50));
+				}
+				own.abort();
+				const aborted = await within("a drop that is aborted", aborting);
+				assert.equal(aborted.exitCode, 130, output.join("\n"));
+				assert.equal(aborted.failed.length, 0);
+
+				output.length = 0;
+				const timed = await within(
+					"a drop past its deadline",
+					build({ deadlineMs: 600, lockTimeoutMs: 0 }),
+				);
+				assert.equal(timed.exitCode, 2, output.join("\n"));
+				assert.equal(timed.skipped[0]?.retryable, true, "an old transaction ends, so a later pass may drop it");
+				assert.match(timed.skipped[0]?.reason ?? "", /dropping .* ran past the deadline/);
+				assert.equal(timed.failed.length, 0);
+			} finally {
+				await writer.release();
+			}
+			// Nothing was left holding the locks: the next run drops the invalid index and builds.
+			const repaired = await build();
+			assert.equal(repaired.exitCode, 0, output.join("\n"));
+			await postgresQuery(`DROP INDEX IF EXISTS ${indexName}`);
 		});
 
 		await t.test("a TOAST-heavy store with a small heap and wide keys is deferred by the estimate, though twice its heap is free", async () => {

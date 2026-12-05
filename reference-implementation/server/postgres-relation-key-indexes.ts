@@ -683,6 +683,59 @@ async function cancelBackend(databaseUrl: string, pid: number): Promise<void> {
 
 type BuildOutcome = "built" | "cancelled" | "deadline" | "lock_timeout";
 
+/** How long past its lock timeout the cleanup drop may run before it is cancelled: the lock timeout normally ends it first. */
+const CLEANUP_GRACE_MS = 5000;
+
+/**
+ * Run one statement that can wait on other sessions (`CREATE INDEX CONCURRENTLY`, `DROP INDEX CONCURRENTLY`), and cancel
+ * its backend, from a second short connection, when the signal aborts or the deadline passes. Null when it succeeded;
+ * otherwise the error and whether the deadline is what fired. An abort or a deadline that lands before the statement
+ * reaches the server has nothing to cancel, so it asks again until the statement ends.
+ */
+async function runBounded({
+	client,
+	databaseUrl,
+	deadlineMs,
+	pid,
+	signal,
+	sql,
+}: {
+	client: pg.Client;
+	databaseUrl: string;
+	deadlineMs: number | null;
+	pid: number;
+	signal: AbortSignal | undefined;
+	sql: string;
+}): Promise<{ deadlineHit: boolean; error: unknown } | null> {
+	let deadlineHit = false;
+	const cancelNow = () => void cancelBackend(databaseUrl, pid);
+	const retry = setInterval(() => {
+		if (signal?.aborted || deadlineHit) {
+			cancelNow();
+		}
+	}, CANCEL_RETRY_MS);
+	const deadlineTimer =
+		deadlineMs === null
+			? null
+			: setTimeout(() => {
+					deadlineHit = true;
+					cancelNow();
+				}, deadlineMs);
+	signal?.addEventListener("abort", cancelNow, { once: true });
+	try {
+		await client.query(sql);
+		return null;
+	} catch (error) {
+		return { deadlineHit, error };
+	} finally {
+		clearInterval(retry);
+		if (deadlineTimer) {
+			clearTimeout(deadlineTimer);
+		}
+		signal?.removeEventListener("abort", cancelNow);
+	}
+}
+
 /**
  * One `CREATE INDEX CONCURRENTLY`. On cancel or failure it leaves a partial (invalid) index, which this tries to drop. The
  * drop waits for the same open transactions the build waited for, so it gets its own short bound: if it cannot drop
@@ -710,68 +763,70 @@ async function buildOne({
 	pid: number;
 	signal: AbortSignal | undefined;
 }): Promise<BuildOutcome> {
-	// An abort or a deadline that lands before the statement reaches the server has nothing to cancel, so ask again
-	// until it ends.
-	let deadlineHit = false;
-	const cancelNow = () => void cancelBackend(databaseUrl, pid);
-	const retry = setInterval(() => {
-		if (signal?.aborted || deadlineHit) {
-			cancelNow();
-		}
-	}, CANCEL_RETRY_MS);
-	const deadlineTimer =
-		deadlineMs === null
-			? null
-			: setTimeout(() => {
-					deadlineHit = true;
-					cancelNow();
-				}, deadlineMs);
-	signal?.addEventListener("abort", cancelNow, { once: true });
-	const stopAsking = () => {
-		clearInterval(retry);
-		if (deadlineTimer) {
-			clearTimeout(deadlineTimer);
-		}
-		signal?.removeEventListener("abort", cancelNow);
-	};
-	try {
-		await client.query(
-			createRelationKeyIndexSql(index, { concurrently: true }),
-		);
+	const failed = await runBounded({
+		client,
+		databaseUrl,
+		deadlineMs,
+		pid,
+		signal,
+		sql: createRelationKeyIndexSql(index, { concurrently: true }),
+	});
+	if (failed === null) {
 		return "built";
-	} catch (error) {
-		// The build is over; a late cancel must not hit the cleanup that follows.
-		stopAsking();
-		const code = (error as { code?: string }).code;
-		const aborted = signal?.aborted === true;
-		const cancelled = aborted || (code === "57014" && !deadlineHit);
-		// Whatever stopped the build may have left an invalid index of this name; leave nothing behind if it can be done.
-		await client.query(
-			`SET lock_timeout = ${Math.max(1, Math.floor(cleanupLockTimeoutMs))}`,
+	}
+	// The build is over; a late cancel must not hit the cleanup that follows.
+	const { deadlineHit, error } = failed;
+	const code = (error as { code?: string }).code;
+	const aborted = signal?.aborted === true;
+	const cancelled = aborted || (code === "57014" && !deadlineHit);
+	// Whatever stopped the build may have left an invalid index of this name; leave nothing behind if it can be done.
+	// The drop is bounded by its lock timeout, and by a cancel timer behind that, so a wait the lock timeout does not
+	// cover cannot hold the pass, its advisory locks and its connection.
+	await client.query(
+		`SET lock_timeout = ${Math.max(1, Math.floor(cleanupLockTimeoutMs))}`,
+	);
+	const dropFailed = await runBounded({
+		client,
+		databaseUrl,
+		deadlineMs: Math.max(1, Math.floor(cleanupLockTimeoutMs)) + CLEANUP_GRACE_MS,
+		pid,
+		signal: undefined,
+		sql: dropRelationKeyIndexSql(index, { concurrently: true }),
+	});
+	if (dropFailed !== null) {
+		log(
+			`could not drop the partial index ${index.name} in time; it stays invalid and the next run drops it and builds again.`,
 		);
-		try {
-			await client.query(dropRelationKeyIndexSql(index, { concurrently: true }));
-		} catch {
-			log(
-				`could not drop the partial index ${index.name} in time; it stays invalid and the next run drops it and builds again.`,
-			);
-		} finally {
-			await client
-				.query(`SET lock_timeout = ${Math.max(0, Math.floor(lockTimeoutMs))}`)
-				.catch(() => undefined);
-		}
-		if (cancelled) {
-			return "cancelled";
-		}
-		if (deadlineHit) {
-			return "deadline";
-		}
-		if (code === "55P03") {
-			return "lock_timeout";
-		}
-		throw error;
-	} finally {
-		stopAsking();
+	}
+	await client
+		.query(`SET lock_timeout = ${Math.max(0, Math.floor(lockTimeoutMs))}`)
+		.catch(() => undefined);
+	if (cancelled) {
+		return "cancelled";
+	}
+	if (deadlineHit) {
+		return "deadline";
+	}
+	if (code === "55P03") {
+		return "lock_timeout";
+	}
+	throw error;
+}
+
+/** Bytes an existing index takes, 0 when there is none: what dropping it gives back. */
+async function readIndexBytes(
+	session: RelationKeyIndexSession,
+	name: string,
+): Promise<number> {
+	try {
+		const read = await session.query<{ bytes: string | null }>(
+			"SELECT COALESCE(pg_relation_size(to_regclass($1)), 0)::text AS bytes",
+			[name],
+		);
+		const bytes = Number(read.rows[0]?.bytes ?? 0);
+		return Number.isFinite(bytes) && bytes > 0 ? bytes : 0;
+	} catch {
+		return 0;
 	}
 }
 
@@ -951,23 +1006,51 @@ export async function buildPostgresRelationKeyIndexes(
 				);
 				continue;
 			}
-			if (estimate && free < estimate.requiredFreeBytes) {
+			const replacing = status.state === "invalid" || status.state === "different";
+			// The index this one replaces is dropped first, so what it takes is free by the time the build needs it.
+			const replacedBytes = replacing
+				? await readIndexBytes(session, status.index.name)
+				: 0;
+			if (estimate && free + replacedBytes < estimate.requiredFreeBytes) {
 				skip(
 					status.index.field,
-					`${formatBytes(free)} free on ${dataDir}, below the ${formatBytes(estimate.requiredFreeBytes)} this build is estimated to need (${describeEstimate(estimate)}); nothing more was started`,
+					`${formatBytes(free)} free on ${dataDir}${replacedBytes > 0 ? `, and ${formatBytes(replacedBytes)} more once ${status.index.name} is dropped` : ""}, below the ${formatBytes(estimate.requiredFreeBytes)} this build is estimated to need (${describeEstimate(estimate)}); nothing more was started`,
 					true,
 				);
 				return { ...result, exitCode: 2 };
 			}
-			if (status.state === "invalid" || status.state === "different") {
+			const deadlineMs =
+				options.deadlineMs === undefined
+					? defaultRelationKeyIndexDeadlineMs(sizes.heapBytes)
+					: options.deadlineMs;
+			if (replacing) {
 				log(
 					`dropping ${status.index.name}: ${status.state === "invalid" ? "an earlier build was interrupted and left it invalid" : "it is defined differently from the declaration"}.`,
 				);
-				try {
-					await client.query(
-						dropRelationKeyIndexSql(status.index, { concurrently: true }),
-					);
-				} catch (error) {
+				// Under the same cancel and deadline as the build: an operator's Ctrl-C, a stop, or the deadline ends a drop
+				// that is waiting on an old transaction.
+				const dropFailed = await runBounded({
+					client,
+					databaseUrl: options.databaseUrl,
+					deadlineMs,
+					pid,
+					signal: options.signal,
+					sql: dropRelationKeyIndexSql(status.index, { concurrently: true }),
+				});
+				if (dropFailed !== null) {
+					const error = dropFailed.error;
+					if (options.signal?.aborted) {
+						log(`cancelled: ${status.index.name} is dropped on the next run.`);
+						return { ...result, exitCode: 130 };
+					}
+					if (dropFailed.deadlineHit) {
+						skip(
+							status.index.field,
+							`dropping ${status.index.name} ran past the deadline of ${formatDuration(deadlineMs ?? 0)} and was cancelled; nothing more was started`,
+							true,
+						);
+						return { ...result, exitCode: 2 };
+					}
 					// `DROP INDEX CONCURRENTLY` waits for the same open transactions a build does, so a transient
 					// one can block it. That is a skip that clears by itself, like the build's own lock wait; any
 					// other error is a failure of this index.
@@ -999,10 +1082,7 @@ export async function buildPostgresRelationKeyIndexes(
 						options.cleanupLockTimeoutMs ?? CLEANUP_LOCK_TIMEOUT_MS,
 					client,
 					databaseUrl: options.databaseUrl,
-					deadlineMs:
-						options.deadlineMs === undefined
-							? defaultRelationKeyIndexDeadlineMs(sizes.heapBytes)
-							: options.deadlineMs,
+					deadlineMs,
 					index: status.index,
 					lockTimeoutMs: options.lockTimeoutMs,
 					log,
@@ -1034,7 +1114,7 @@ export async function buildPostgresRelationKeyIndexes(
 			if (outcome === "deadline") {
 				skip(
 					status.index.field,
-					`the build ran past its deadline of ${formatDuration(options.deadlineMs ?? defaultRelationKeyIndexDeadlineMs(sizes.heapBytes))} and was cancelled (the volume is too slow or too busy for it); it is not retried until the declared set changes or the server restarts; nothing more was started`,
+					`the build ran past its deadline of ${formatDuration(deadlineMs ?? 0)} and was cancelled (the volume is too slow or too busy for it); it is not retried until the declared set changes or the server restarts; nothing more was started`,
 					false,
 				);
 				return { ...result, exitCode: 2 };
@@ -1117,7 +1197,7 @@ export interface RelationKeyIndexMaintainer {
  * installed, updated or removed), and again, with bounded backoff, after a skip that can clear on its own (low disk,
  * open transactions, another builder, a schema bootstrap). Each attempt goes through the build core, so it takes the
  * same advisory lock and checks the disk again. A skip that cannot clear by itself (free space not measurable, a
- * deadline exceeded) and a failure are not retried; all of them are logged and shown in the deployment diagnostics.
+ * deadline exceeded) and a failure of one index are not retried by themselves (a retryable skip in the same pass still is); all of them are logged and shown in the deployment diagnostics.
  */
 export function createPostgresRelationKeyIndexMaintainer({
 	databaseUrl,
@@ -1268,10 +1348,10 @@ export function createPostgresRelationKeyIndexMaintainer({
 					result.exitCode === 0 &&
 					result.failed.length === 0 &&
 					result.skipped.length === 0;
+				// Any skip that can clear on its own is retried, whatever else failed: one index that fails must not leave
+				// another, skipped for low disk, waiting for a new declared set.
 				const canRetry =
-					!stopped &&
-					result.failed.length === 0 &&
-					result.skipped.some((skip) => skip.retryable);
+					!stopped && result.skipped.some((skip) => skip.retryable);
 				// Quick retries are for skips that clear on their own; a failed pass is looked at again by the periodic check only.
 				const periodic = !stopped && (canRetry || passFailed);
 				const delay = canRetry ? retryDelaysMs[retryAttempt] : undefined;

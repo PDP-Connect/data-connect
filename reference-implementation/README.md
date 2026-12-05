@@ -264,7 +264,7 @@ The builder (`server/postgres-relation-key-indexes.ts`):
 - cancels a build that runs past its deadline, `heap size / 25 MB/s` with a floor of 10 minutes (about 70 minutes for a
   100 GB table), because a volume that slow is too busy for it; the command has no deadline unless `--deadline-minutes` is given;
 - drops an index left invalid by an interrupted build, or defined differently from the declaration (judged by
-  `pg_get_indexdef`, not by name; a unique index of the same name and columns counts as different), and builds it again; a cancelled build drops its partial index;
+  `pg_get_indexdef`, not by name; a unique index of the same name and columns counts as different), and builds it again; the disk check credits the bytes of the index it is about to drop, since they are free by the time the build needs them; both that drop and the build are cancelled by Ctrl-C, a stop or the deadline, so a drop waiting on an old transaction cannot hold the pass; a cancelled build drops its partial index;
 - yields to a booting process's schema bootstrap, which cancels a build in progress.
 
 The server measures free space at `PDPP_PG_DISK_PATH`, else at the server's `data_directory` setting; the
@@ -281,7 +281,8 @@ restart or a manifest change. A blocked repair drop (`DROP INDEX CONCURRENTLY` o
 index) is a skip of this kind; any other drop error is a failure of that index. A pass that fails as a whole (it cannot connect, or its catalog read fails) counts as an attempt of the
 declared set it was started for, and is tried again by that check no sooner than 30 minutes later, not at once. A skip
 that cannot clear by itself (free space not measurable, a deadline passed) and a failure of one index are not retried
-until the declared set changes or the server restarts. The retry pacing is kept in memory, so a restart tries again at
+until the declared set changes or the server restarts; a retryable skip in the same pass (index B skipped for low disk after
+index A failed) is still retried, and retries A with it. The retry pacing is kept in memory, so a restart tries again at
 once. The deployment diagnostics say when the next attempt is.
 
 **Build now.** From the repository root, with `PDPP_DATABASE_URL` set:
