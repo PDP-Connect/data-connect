@@ -59,11 +59,7 @@ jobs:
         run: |
           set -euo pipefail
           bash scripts/ci/postgres-lane-gate-test.sh
-          changes=""
-          if [[ "${EVENT}" == pull_request ]]; then
-            changes="$(git diff --name-only HEAD^1 HEAD)"
-          fi
-          bash scripts/ci/postgres-lane-gate.sh "${EVENT}" "${BASE_REF}" <<<"$changes" >> "$GITHUB_OUTPUT"
+          bash scripts/ci/postgres-lane-gate.sh "${EVENT}" "${BASE_REF}" >> "$GITHUB_OUTPUT"
 
   # The suite is split into PDPP_TEST_SHARD_COUNT slices of the runner's file
   # list (scripts/run-tests-shard.ts), each on its own runner with its own

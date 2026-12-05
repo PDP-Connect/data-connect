@@ -12,7 +12,7 @@ expect() { # expect WANT EVENT BASE PATH...
   local want="$1" event="$2" base="$3"
   shift 3
   local got
-  got="$(printf '%s\n' "$@" | bash "$gate" "$event" "$base")"
+  got="$(printf '%s\n' "$@" | POSTGRES_LANE_GATE_PATHS=stdin bash "$gate" "$event" "$base")"
   [[ "$got" == "run=$want" ]] || fail "$event into $base with [$*]: got $got, want run=$want"
   cases=$((cases + 1))
 }
@@ -34,7 +34,8 @@ done
 # The lane's own inputs select it on any base.
 for path in .github/workflows/reference-implementation-postgres.yml scripts/reachability/disk-floor.mjs \
   e2e/harness.mjs e2e/harness-safety.mjs apps/console/package.json scripts/test-sandbox/README.md \
-  reference-implementation/scripts/run-tests-shard.ts scripts/ci/postgres-lane-gate.sh; do
+  reference-implementation/scripts/run-tests-shard.ts scripts/ci/postgres-lane-gate.sh \
+  scripts/test-scratch/run-command.ts reference-implementation/scripts/provision-test-database.ts; do
   expect true pull_request main "$path"
 done
 expect true pull_request main scripts/ci/postgres-skip-gate-test.sh
@@ -50,5 +51,31 @@ for path in "${receipt[@]}"; do
   [[ -e "$root/$path" ]] || fail "receipt input $path is not in the tree"
   expect true pull_request main "$path"
 done
+
+# The gate reads a pull request's real merge-commit diff: a rename lists the old
+# path too, so moving a lane input away still selects the lane.
+repo="$(mktemp -d)"
+trap 'rm -rf "$repo"' EXIT
+git_in() { git -C "$repo" -c user.name=gate -c user.email=gate@example.invalid "$@" >/dev/null; }
+merge_commit() { # merge_commit WANT: commit the working tree and check the gate on it
+  git_in add -A
+  git_in commit -q -m change
+  local got
+  got="$(cd "$repo" && bash "$gate" pull_request main)"
+  [[ "$got" == "run=$1" ]] || fail "merge-commit diff [$(git -C "$repo" diff --no-renames --name-only HEAD^1 HEAD | tr '\n' ' ')]: got $got, want run=$1"
+  cases=$((cases + 1))
+}
+git_in init -q
+mkdir -p "$repo/apps/console" "$repo/docs"
+printf 'export default {}\n' >"$repo/apps/console/next.config.mjs"
+printf 'notes\n' >"$repo/docs/unrelated.md"
+git_in add -A
+git_in commit -q -m base
+printf 'more notes\n' >>"$repo/docs/unrelated.md"
+merge_commit false
+git_in mv apps/console/next.config.mjs docs/next.config.mjs
+merge_commit true
+printf 'export default {}\n' >"$repo/apps/console/next.config.mjs"
+merge_commit true
 
 echo "postgres-lane-gate-test: $cases cases passed"

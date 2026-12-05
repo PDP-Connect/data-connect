@@ -479,6 +479,7 @@ test("PostgreSQL lane runs on isolated custom Console proof inputs for a main-bo
   const mainBoundPullRequestRunsLane = (changedPath: string) =>
     execFileSync("bash", [join(REPO_ROOT, "scripts/ci/postgres-lane-gate.sh"), "pull_request", "main"], {
       encoding: "utf8",
+      env: { ...process.env, POSTGRES_LANE_GATE_PATHS: "stdin" },
       input: `${changedPath}\n`,
     }).trim() === "run=true";
 

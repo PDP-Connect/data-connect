@@ -29,6 +29,13 @@ test("a message after DONE is refused", () => {
 test("a DONE without a whole records_emitted count, or a failed DONE without an error, is refused", () => {
 	assert.throws(() => parseTerminatedRun(lines({ ...done, records_emitted: "1" }), 0), /records_emitted/);
 	assert.throws(() => parseTerminatedRun(lines({ ...done, status: "failed" }), 1), /no error message/);
+	const failed = { ...done, status: "failed", error: { message: "blocked" } };
+	assert.throws(() => parseTerminatedRun(lines(failed), 1), /boolean retryable/);
+	assert.throws(
+		() => parseTerminatedRun(lines({ ...failed, error: { message: "blocked", retryable: "no" } }), 1),
+		/boolean retryable/,
+	);
+	assert.equal(parseTerminatedRun(lines({ ...failed, error: { message: "blocked", retryable: false } }), 1).length, 1);
 });
 
 test("a run without DONE, or with a non-message line, is refused", () => {

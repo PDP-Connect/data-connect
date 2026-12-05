@@ -65,7 +65,8 @@ const DONE_STATUSES = new Set(["succeeded", "failed"]);
 /**
  * Parses connector stdout and requires exactly one legal DONE, as the last message.
  * A DONE without a known status or a whole records_emitted count, a failed DONE
- * without an error message, or any message after DONE is refused.
+ * without an error message, an error without a boolean retryable, or any message
+ * after DONE is refused.
  */
 export function parseTerminatedRun(stdout: string, code: number, stderr = ""): EmittedMessage[] {
 	const messages = stdout
@@ -94,6 +95,12 @@ export function parseTerminatedRun(stdout: string, code: number, stderr = ""): E
 	}
 	if (done.status === "failed" && typeof (done.error as { message?: unknown } | undefined)?.message !== "string") {
 		throw new Error("Connector failed DONE has no error message");
+	}
+	if (done.error !== undefined) {
+		const error = done.error as { message?: unknown; retryable?: unknown } | null;
+		if (typeof error?.message !== "string" || typeof error.retryable !== "boolean") {
+			throw new Error("Connector DONE error needs a message and a boolean retryable");
+		}
 	}
 	return messages;
 }
