@@ -4,7 +4,7 @@
 //! How long to wait for the reference server to start, given the size of its database.
 //!
 //! On start-up the server may build the lookups that make opening one record fast. A small store takes a second or two.
-//! A store of more than two million records builds them once, before the server listens, because that is the one
+//! A store of more than one million records builds them once, before the server listens, because that is the one
 //! moment a long build cannot block a save. Measured: 8 million records took about 45 seconds for one index, in a
 //! database file of about 2.6 GiB; 3 million took about 20 seconds in about 2.1 GiB. This module lengthens a start-up
 //! wait in proportion to the database file so the app keeps showing "Starting" instead of giving up, killing the

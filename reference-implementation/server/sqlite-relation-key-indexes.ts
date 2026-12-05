@@ -17,11 +17,13 @@ import {
  * SQLite has no concurrent index build. `CREATE INDEX` holds the database's one write lock for as long as it runs, and
  * the driver is synchronous, so whoever shares the connection also loses the event loop. A second connection (a worker
  * thread) keeps reads and the event loop free but not writes: a write on the server's connection waits on the lock,
- * and waits with the event loop blocked, until the build ends or the busy timeout (30 s) fails the write. So the size
- * of the table decides how a build can be done safely:
+ * and waits with the event loop blocked (nothing else answers, health checks included), until the build ends or the
+ * busy timeout (30 s) fails the write. There is no central place to hold the app's writes back without blocking, so
+ * the honest bound is the build time itself, and the size of the table decides how a build can be done safely:
  *   - up to `SQLITE_INLINE_BUILD_MAX_ROWS`: on the server's connection, at start-up or later (about one to two seconds);
  *   - up to `SQLITE_WORKER_BUILD_MAX_ROWS`: by a worker thread after start-up. Pages (reads) answer all the while; a
- *     write that lands in the window waits for the rest of it, a few seconds at most;
+ *     write that lands in the window waits for the rest of it, and the app answers nothing else meanwhile, under two
+ *     seconds at most (measured below), against probes that give up after tens of seconds or more;
  *   - above that: once, at start-up, before the server listens, when nothing writes. While the app runs it is not
  *     built, because a write that lands in a window of tens of seconds blocks the whole server and can fail.
  *
@@ -42,8 +44,11 @@ import {
 /** Up to this many rows a build runs on the server's own connection: about a second or two. */
 export const SQLITE_INLINE_BUILD_MAX_ROWS = 200_000;
 
-/** Up to this many rows a worker thread builds while the app runs: about five seconds, measured above. */
-export const SQLITE_WORKER_BUILD_MAX_ROWS = 2_000_000;
+/**
+ * Up to this many rows a worker thread builds while the app runs: the size whose measured build, and so the longest a
+ * save that lands in it can wait, is under two seconds (1.7 s above). The 30 s busy timeout is not near.
+ */
+export const SQLITE_WORKER_BUILD_MAX_ROWS = 1_000_000;
 
 /** Conservative seconds per row for one index, for the estimate the start-up log gives (measured: 1.7 to 5.6 microseconds). */
 const ESTIMATED_SECONDS_PER_ROW = 8e-6;
@@ -232,7 +237,7 @@ export function settleSqliteRelationKeyIndexes(
 	}
 	outcome.deferred = todo.map(({ index }) => index.field);
 	log(
-		`[PDPP] relationship-key indexes: ${todo.length} missing; records has more than ${maxWorkerRows} rows, and building them while DataConnect runs would block saves for tens of seconds and could fail them. They are built once at the next start.`,
+		`[PDPP] relationship-key indexes: ${todo.length} missing; records has more than ${maxWorkerRows} rows, and building them while DataConnect runs would block saves for seconds (tens of seconds on the largest stores) and could fail them. They are built once at the next start.`,
 	);
 	return outcome;
 }

@@ -566,9 +566,32 @@ export async function buildPostgresRelationKeyIndexes(
 				log(
 					`dropping ${status.index.name}: ${status.state === "invalid" ? "an earlier build was interrupted and left it invalid" : "it is defined differently from the declaration"}.`,
 				);
-				await client.query(
-					dropRelationKeyIndexSql(status.index, { concurrently: true }),
-				);
+				try {
+					await client.query(
+						dropRelationKeyIndexSql(status.index, { concurrently: true }),
+					);
+				} catch (error) {
+					// `DROP INDEX CONCURRENTLY` waits for the same open transactions a build does, so a transient
+					// one can block it. That is a skip that clears by itself, like the build's own lock wait; any
+					// other error is a failure of this index.
+					if ((error as { code?: string } | null)?.code === "55P03") {
+						skip(
+							status.index.field,
+							`waited ${Math.round(options.lockTimeoutMs / 1000)} s for open transactions to end before dropping ${status.index.name} and gave up; nothing more was started`,
+							true,
+						);
+						return { ...result, exitCode: 2 };
+					}
+					const message =
+						error instanceof Error ? error.message : String(error);
+					result.failed.push({
+						error: `dropping ${status.index.name}: ${message}`,
+						field: status.index.field,
+					});
+					log(`failed ${status.index.field}: dropping ${status.index.name}: ${message}`);
+					result.exitCode = 1;
+					continue;
+				}
 			}
 			log(`building ${status.index.field} (${status.index.name}).`);
 			const startedAt = Date.now();

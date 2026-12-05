@@ -1077,6 +1077,72 @@ if (POSTGRES_URL) {
 			await build();
 		});
 
+		await t.test("a drop that open transactions block is a retryable skip, retried until it works; any other drop error is a failure", async () => {
+			await postgresQuery(`DROP INDEX IF EXISTS ${indexName}`);
+			assert.equal((await build()).exitCode, 0, output.join("\n"));
+			const stateOf = async () => {
+				const all = await withPoolSession((session) =>
+					readDeclaredRelationKeyIndexes(session).then((declared) =>
+						readRelationKeyIndexStatuses(session, declared),
+					),
+				);
+				return all.find((status) => status.index.field === "message_id")?.state;
+			};
+			// An interrupted build left it invalid, and an open write transaction blocks the drop that repairs it.
+			const flagged = await postgresQuery(
+				"UPDATE pg_index SET indisvalid = false WHERE indexrelid = to_regclass($1)",
+				[indexName],
+			);
+			assert.equal(flagged.rowCount, 1);
+			assert.equal(await stateOf(), "invalid", "set invalid by the test");
+			const writer = await holdWriter();
+			const counter = { passes: 0 };
+			const maintainer = retryingMaintainer(BIG_DISK, [100, 100, 100, 100], counter);
+			try {
+				output.length = 0;
+				const blocked = await build({ lockTimeoutMs: 300 });
+				assert.equal(blocked.exitCode, 2, output.join("\n"));
+				assert.equal(blocked.failed.length, 0, "a blocked drop is a skip, not a failure");
+				assert.equal(blocked.skipped[0]?.retryable, true);
+				assert.match(blocked.skipped[0]?.reason ?? "", /before dropping/);
+				assert.equal(await stateOf(), "invalid", "nothing was changed");
+
+				// The server's own pass schedules the retry; the receipt does not read as settled.
+				await maintainer.runAfterStart();
+				assert.equal(counter.passes, 1);
+				const report = await withPoolSession((session) =>
+					readRelationKeyIndexReport(session),
+				);
+				assert.equal(report.maintenance?.retry?.state, "scheduled");
+				await writer.release();
+				await untilTrue("the retry dropped the invalid index and rebuilt it", async () => (await stateOf()) === "ok");
+				assert.ok(counter.passes >= 2);
+			} finally {
+				await writer.release();
+				await maintainer.stop();
+			}
+
+			// A drop that fails for another reason is a failure of that index, with the reason.
+			await postgresQuery(`DROP INDEX IF EXISTS ${indexName}`);
+			await postgresQuery(
+				`ALTER TABLE records ADD CONSTRAINT ${indexName} UNIQUE (connector_instance_id, stream, record_key)`,
+			);
+			try {
+				assert.equal(await stateOf(), "different", "constraint index");
+				output.length = 0;
+				const refused = await build();
+				assert.equal(refused.exitCode, 1, output.join("\n"));
+				assert.equal(refused.failed[0]?.field, "message_id");
+				assert.match(refused.failed[0]?.error ?? "", /dropping .*constraint/i);
+				assert.equal(refused.skipped.length, 0, "not a skip, so nothing retries it");
+			} finally {
+				await postgresQuery(
+					`ALTER TABLE records DROP CONSTRAINT ${indexName}`,
+				);
+			}
+			await build();
+		});
+
 		await t.test("the record read returns the same child as before the index existed", async () => {
 			const record = (await _getRecord(
 				connectorId,

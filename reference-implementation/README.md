@@ -275,8 +275,8 @@ of `records` decides (`server/sqlite-relation-key-indexes.ts`):
 | Records | What happens |
 |---|---|
 | up to 200,000 | built on the spot, at start-up or later; about one to two seconds |
-| 200,000 to 2,000,000 | built after start-up by a worker thread; pages keep answering, a save that lands meanwhile waits up to about five seconds |
-| more than 2,000,000 | built once at start-up, before the server listens, when nothing saves; the log gives an estimate and the desktop app and hosted console keep showing "Starting". While the app runs it is not built |
+| 200,000 to 1,000,000 | built after start-up by a worker thread; pages keep answering. A save that lands meanwhile waits for the build, under two seconds, and the app answers nothing else (health checks included) while it waits |
+| more than 1,000,000 | built once at start-up, before the server listens, when nothing saves; the log gives an estimate and the desktop app and hosted console keep showing "Starting". While the app runs it is not built |
 
 Measured with the worker on a file database (an indexed read every 5 ms and a save every 100 ms on the server's
 connection meanwhile):
@@ -289,7 +289,7 @@ connection meanwhile):
 | 8,000,000 | 44.5 s | fine (worst 345 ms) | failed ("database is locked") after the 30 s timeout; server frozen 32 s |
 
 On SQLite, `filter[<foreign key>]=` is evaluated in JavaScript over the stream's rows, so these indexes serve the
-expansion only. A start-up build above 2,000,000 records can take tens of seconds, so every wait for the server to be
+expansion only. A start-up build above 1,000,000 records can take tens of seconds, so every wait for the server to be
 ready is scaled to the size of the database file (`src-tauri/src/startup_wait.rs`, `deploy/railway/core-supervisor.ts`).
 While that build runs the server leaves a one-line note, "Preparing your records. This happens once and can take a
 minute.", in `<database>.preparing-records` (or `PDPP_REFERENCE_PREPARING_FILE`), and removes it when the build ends
