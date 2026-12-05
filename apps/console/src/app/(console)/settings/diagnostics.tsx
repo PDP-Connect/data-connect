@@ -27,7 +27,8 @@ export const DiagnosticsContext = createContext<{ appVersion?: string; technical
 export type Recover = {
   request: typeof requestReachability;
   onTryAgain: () => void;
-  onTryAnotherWay: () => void;
+  // Absent when no other way can be chosen: the button is then not shown.
+  onTryAnotherWay?: () => void;
   // Reads the host again and prepares again, with no page reload.
   onRefresh: () => void;
   // Set only where the desktop host can restart itself.
@@ -129,8 +130,13 @@ function StatePathsFix({ recover }: { recover: Recover }) {
       return;
     }
     const after = result.data as PathReport;
-    if (after.paths.length === 0) latest.current.onRefresh();
-    else setReport(after);
+    if (after.paths.length === 0) {
+      latest.current.onRefresh();
+      return;
+    }
+    setReport(after);
+    // The fix answered, yet a folder is still fixable: it did not work, and the person may try again.
+    if (after.paths.some((item) => item.fixable)) setFailed(true);
   }, [request]);
   useEffect(() => {
     live.current = true;
@@ -182,7 +188,7 @@ function StatePathsFix({ recover }: { recover: Recover }) {
 }
 
 const handlerFor = (kind: ButtonKind, recover: Recover): (() => void) | null =>
-  kind === "try-again" ? recover.onTryAgain : kind === "try-another-way" ? recover.onTryAnotherWay : kind === "review" ? recover.onRefresh : kind === "restart" ? recover.onRestart ?? null : null;
+  kind === "try-again" ? recover.onTryAgain : kind === "try-another-way" ? recover.onTryAnotherWay ?? null : kind === "review" ? recover.onRefresh : kind === "restart" ? recover.onRestart ?? null : null;
 
 export function ErrorNotice({ error, action = "turn-on" }: { error: DisplayError; action?: ActionKind }) {
   const { appVersion, technical } = useContext(DiagnosticsContext);

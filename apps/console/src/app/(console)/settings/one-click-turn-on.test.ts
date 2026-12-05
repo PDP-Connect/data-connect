@@ -605,7 +605,8 @@ test("an effectful setup action waits for Allow, and Allow runs it with its own 
     assert.match(text(), /Check the SSH client/);
     assert.match(text(), /Changes \/opt\/x\./);
     assert.ok(!calls.some((call) => call.url.includes("/actions/")), "nothing ran before Allow");
-    assert.match(text(), /Choose another way/);
+    // This catalog has one way, so there is no other to choose and the button is not shown.
+    assert.doesNotMatch(text(), /Choose another way/);
     await press(/^Allow$/);
     assert.ok(calls.some((call) => call.url === "/drafts/d-1/actions/act-1"));
     assert.match(text(), /Turn on remote access/);
