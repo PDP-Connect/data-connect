@@ -13,6 +13,7 @@ import { startServer } from "../server/index.ts";
 import { resolvePublicUrl, resolveSiblingPublicUrl } from "../server/metadata.ts";
 import { PDPP_REFERENCE_REVISION_HEADER, resolveReferenceRevision } from "../server/reference-revision.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
+import { scopeFor } from "./helpers/scope-for.ts";
 
 const TEST_DCR_INITIAL_ACCESS_TOKEN = "pdpp-reference-test-initial-access-token";
 const NORTHSTAR_PROVIDER_ID = "https://northstar.example/pdpp";
@@ -821,7 +822,7 @@ test("person-owned CIMD documents are served as stable client metadata documents
       clientName: "Claude Code",
       logoUri: null,
       redirectUris: ["http://localhost:1455/callback"],
-      subjectId: "owner_local",
+      scope: scopeFor("owner_local"),
     });
 
     const resp = await fetch(`${asUrl}/oauth/client-metadata/${encodeURIComponent(documentId)}`);

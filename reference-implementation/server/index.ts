@@ -5703,9 +5703,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
       );
     },
     collectRecordsTimelineEntries,
-    createCimdDocument: (input: unknown) => (createCimdDocument as (i: unknown) => unknown)(input),
-    deleteCimdDocument: (documentId: string, options: unknown) =>
-      (deleteCimdDocument as (d: string, o: unknown) => unknown)(documentId, options),
+    createCimdDocument,
+    deleteCimdDocument,
     getCimdDocument,
     getOwnerSubjectId,
     ownerPersonScope,
@@ -8927,7 +8926,7 @@ export async function startServer(
   const originalOwner = await people.adoptInstallOwner(installOwnerSubjectId);
   const desktopIdentityPath = process.env.PDPP_DESKTOP_STARTUP_IDENTITY_PATH;
   if (desktopIdentityPath !== undefined) writeDesktopStartupIdentity(desktopIdentityPath, originalOwner);
-  await adoptLegacyCimdDocuments(installOwnerSubjectId);
+  await adoptLegacyCimdDocuments(personScopeFromCheckedSubject(installOwnerSubjectId, "owner_session"));
 
   const ownerPasswordStore = createOwnerPasswordVerifierStore(installOwnerSubjectId);
   let ownerPasswordVerifier: OwnerPasswordVerifier | null = null;

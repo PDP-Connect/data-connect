@@ -757,16 +757,17 @@ interface CimdRow extends DbRow {
 }
 
 interface CimdStore {
-  getById: (documentId: string, subjectId: string | null) => MaybePromise<CimdRow | null | undefined>;
+  getById: (documentId: string, subjectId: string) => MaybePromise<CimdRow | null | undefined>;
+  getByIdInstanceWide: (documentId: string) => MaybePromise<CimdRow | null | undefined>;
   insert: (input: {
     documentId: string;
     clientName: string | null;
     redirectUrisJson: string;
     logoUri: string | null;
     now: string;
-    subjectId: string | null;
+    subjectId: string;
   }) => MaybePromise<StoreWriteResult | { changes: number | bigint }>;
-  listAll: (subjectId: string | null) => MaybePromise<readonly CimdRow[]>;
+  listAll: (subjectId: string) => MaybePromise<readonly CimdRow[]>;
 }
 
 interface ConnectorCatalogStore {
@@ -3509,8 +3510,14 @@ const postgresCimdStore: CimdStore = {
   getById: (documentId, subjectId) =>
     pgOne<CimdRow>(
       `SELECT document_id, client_name, redirect_uris::text AS redirect_uris, logo_uri, created_at, updated_at
-       FROM cimd_client_documents WHERE document_id = $1 AND ($2::text IS NULL OR owner_subject_id = $2)`,
+       FROM cimd_client_documents WHERE document_id = $1 AND owner_subject_id = $2`,
       [documentId, subjectId]
+    ),
+  getByIdInstanceWide: (documentId) =>
+    pgOne<CimdRow>(
+      `SELECT document_id, client_name, redirect_uris::text AS redirect_uris, logo_uri, created_at, updated_at
+       FROM cimd_client_documents WHERE document_id = $1`,
+      [documentId]
     ),
   insert: ({ documentId, clientName, redirectUrisJson, logoUri, now, subjectId }) =>
     pgExec(
@@ -3521,7 +3528,7 @@ const postgresCimdStore: CimdStore = {
   listAll: async (subjectId) =>
     (
       await postgresQuery<CimdRow>(
-        "SELECT document_id, client_name, redirect_uris::text AS redirect_uris, logo_uri, created_at, updated_at FROM cimd_client_documents WHERE ($1::text IS NULL OR owner_subject_id = $1) ORDER BY created_at DESC",
+        "SELECT document_id, client_name, redirect_uris::text AS redirect_uris, logo_uri, created_at, updated_at FROM cimd_client_documents WHERE owner_subject_id = $1 ORDER BY created_at DESC",
         [subjectId]
       )
     ).rows,
@@ -3531,9 +3538,15 @@ const sqliteCimdStore: CimdStore = {
   getById: (documentId, subjectId) =>
     getDb()
       .prepare(
-        "SELECT document_id, client_name, redirect_uris, logo_uri, created_at, updated_at FROM cimd_client_documents WHERE document_id = ? AND (? IS NULL OR owner_subject_id = ?)"
+        "SELECT document_id, client_name, redirect_uris, logo_uri, created_at, updated_at FROM cimd_client_documents WHERE document_id = ? AND owner_subject_id = ?"
       )
-      .get<CimdRow>(documentId, subjectId, subjectId),
+      .get<CimdRow>(documentId, subjectId),
+  getByIdInstanceWide: (documentId) =>
+    getDb()
+      .prepare(
+        "SELECT document_id, client_name, redirect_uris, logo_uri, created_at, updated_at FROM cimd_client_documents WHERE document_id = ?"
+      )
+      .get<CimdRow>(documentId),
   insert: ({ documentId, clientName, redirectUrisJson, logoUri, now, subjectId }) =>
     getDb()
       .prepare(
@@ -3543,9 +3556,9 @@ const sqliteCimdStore: CimdStore = {
   listAll: (subjectId) =>
     getDb()
       .prepare(
-        "SELECT document_id, client_name, redirect_uris, logo_uri, created_at, updated_at FROM cimd_client_documents WHERE (? IS NULL OR owner_subject_id = ?) ORDER BY created_at DESC"
+        "SELECT document_id, client_name, redirect_uris, logo_uri, created_at, updated_at FROM cimd_client_documents WHERE owner_subject_id = ? ORDER BY created_at DESC"
       )
-      .all<CimdRow>(subjectId, subjectId),
+      .all<CimdRow>(subjectId),
 };
 
 function getCimdStore() {
@@ -5322,7 +5335,8 @@ export async function getRegisteredClient(clientId: unknown): Promise<Registered
 
 // ─── CIMD document store ─────────────────────────────────────────────────────
 
-export async function adoptLegacyCimdDocuments(subjectId: string): Promise<void> {
+export async function adoptLegacyCimdDocuments(scope: PersonScope): Promise<void> {
+  const subjectId = requirePersonScope(scope).personId;
   if (isPostgresStorageBackend()) {
     await pgExec("UPDATE cimd_client_documents SET owner_subject_id = $1 WHERE owner_subject_id IS NULL", [subjectId]);
   } else {
@@ -5334,13 +5348,14 @@ export async function createCimdDocument({
   clientName,
   redirectUris,
   logoUri,
-  subjectId = null,
+  scope,
 }: {
   clientName?: string | null;
   redirectUris?: string[];
   logoUri?: string | null;
-  subjectId?: string | null;
-} = {}): Promise<string> {
+  scope: PersonScope;
+}): Promise<string> {
+  const subjectId = requirePersonScope(scope).personId;
   const { randomBytes: rb } = await import("node:crypto");
   const documentId = `cimd_${rb(12).toString("hex")}`;
   const now = nowIso();
@@ -5356,11 +5371,26 @@ export async function createCimdDocument({
   return documentId;
 }
 
-export async function getCimdDocument(documentId: unknown, subjectId: string | null = null): Promise<Record<string, unknown> | null> {
+export async function getCimdDocument(documentId: unknown, scope: PersonScope): Promise<Record<string, unknown> | null> {
   if (!isNonEmptyString(documentId)) {
     return null;
   }
-  const row = await getCimdStore().getById(documentId, subjectId);
+  return projectCimdRow(await getCimdStore().getById(documentId, requirePersonScope(scope).personId));
+}
+
+/**
+ * The same document without a person. Client resolution uses it: a client id this server issued
+ * names its document, and whoever presents the id is not a signed-in person.
+ */
+export async function getCimdDocumentInstanceWide(documentId: unknown, scope: SystemScope): Promise<Record<string, unknown> | null> {
+  if (!isNonEmptyString(documentId)) {
+    return null;
+  }
+  requireStorageScope(scope);
+  return projectCimdRow(await getCimdStore().getByIdInstanceWide(documentId));
+}
+
+function projectCimdRow(row: CimdRow | null | undefined): Record<string, unknown> | null {
   if (!row) {
     return null;
   }
@@ -5380,8 +5410,8 @@ export async function getCimdDocument(documentId: unknown, subjectId: string | n
   };
 }
 
-export async function listCimdDocuments(subjectId: string | null = null): Promise<Record<string, unknown>[]> {
-  const rows = await getCimdStore().listAll(subjectId);
+export async function listCimdDocuments(scope: PersonScope): Promise<Record<string, unknown>[]> {
+  const rows = await getCimdStore().listAll(requirePersonScope(scope).personId);
   return rows.map((row) => ({
     client_name: row.client_name || null,
     created_at: row.created_at,
@@ -5403,12 +5433,12 @@ export async function deleteCimdDocument(
   {
     clientId = null,
     requestId = null,
-    subjectId = null,
+    scope,
     traceId = null,
-  }: { clientId?: string | null; requestId?: string | null; subjectId?: string | null; traceId?: string | null } = {}
+  }: { clientId?: string | null; requestId?: string | null; scope: PersonScope; traceId?: string | null }
 ): Promise<void> {
   const { invalidateCimdCache } = await import("./cimd.ts");
-  const existingDocument = await getCimdDocument(documentId, subjectId);
+  const existingDocument = await getCimdDocument(documentId, scope);
   if (!existingDocument) {
     const err: AuthError = new Error(`CIMD document not found: ${documentId}`);
     err.code = "not_found";
@@ -6850,7 +6880,7 @@ async function resolveCimdClientForGrant(
       const clientUrl = new URL(clientId);
       if (clientUrl.origin === issuerUrl.origin && clientUrl.pathname.startsWith("/oauth/client-metadata/")) {
         const docId = clientUrl.pathname.replace("/oauth/client-metadata/", "").replace(LEADING_SLASH_RE, "");
-        const localDoc = await getCimdDocument(docId);
+        const localDoc = await getCimdDocumentInstanceWide(docId, systemScope("resolve a client id this server issued"));
         if (!localDoc) {
           const err: AuthError = new Error(`CIMD local document not found for ${clientId}`);
           err.code = "invalid_client";

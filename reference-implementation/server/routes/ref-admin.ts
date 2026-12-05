@@ -97,12 +97,12 @@ export interface MountRefAdminContext {
     input: RefRecordsTimelineCollectInput,
     subjectId: string
   ) => Promise<readonly RefRecordsTimelineEntry[]> | readonly RefRecordsTimelineEntry[];
-  readonly createCimdDocument: (input: CreateRefCimdDocumentInput & { subjectId: string }) => Promise<string>;
+  readonly createCimdDocument: (input: CreateRefCimdDocumentInput & { scope: PersonScope }) => Promise<string>;
   readonly deleteCimdDocument: (
     documentId: string,
-    opts: { clientId: string; requestId?: string | null; subjectId: string; traceId?: string | null }
+    opts: { clientId: string; requestId?: string | null; scope: PersonScope; traceId?: string | null }
   ) => Promise<void>;
-  readonly getCimdDocument: (documentId: string, subjectId: string) => Promise<RefCimdDocument | null>;
+  readonly getCimdDocument: (documentId: string, scope: PersonScope) => Promise<RefCimdDocument | null>;
   // Subject resolution — mirrors `getOwnerSubjectId` closure in index.js.
   readonly getOwnerSubjectId: (req: RouteRequest) => string;
   /** The signed-in owner as a storage scope (server/person-scope.ts). */
@@ -114,7 +114,7 @@ export interface MountRefAdminContext {
     clientId: string,
     subjectId: string
   ) => Promise<readonly RefClientToken[]> | readonly RefClientToken[];
-  readonly listCimdDocuments: (subjectId: string) => Promise<readonly RefCimdDocument[]>;
+  readonly listCimdDocuments: (scope: PersonScope) => Promise<readonly RefCimdDocument[]>;
   readonly listOwnerIssuedClients: (subjectId: string) => Promise<readonly RefClientsListClient[]>;
   // Substrate capabilities — injected by host so the adapter never touches
   // the store handles or process.env directly.
@@ -564,7 +564,7 @@ export function mountRefCimdClientDocuments(app: AppLike, ctx: MountRefAdminCont
   app.get("/_ref/cimd-client-documents", ctx.requireOwnerSession, ctx.requireReadAuthority, async (req: RouteRequest, res: RouteResponse) => {
     try {
       const baseUrl = ctx.resolveBaseUrl(req);
-      const docs = await ctx.listCimdDocuments(ownDataOwner(req));
+      const docs = await ctx.listCimdDocuments(ctx.ownerPersonScope(req));
       res.json({
         data: docs.map((doc) => projectCimdDocument(doc, baseUrl)),
         has_more: false,
@@ -578,8 +578,8 @@ export function mountRefCimdClientDocuments(app: AppLike, ctx: MountRefAdminCont
   app.post("/_ref/cimd-client-documents", ctx.requireOwnerSession, ctx.requireReadAuthority, async (req: RouteRequest, res: RouteResponse) => {
     try {
       const input = parseCreateCimdDocumentInput(req.body);
-      const documentId = await ctx.createCimdDocument({ ...input, subjectId: ownDataOwner(req) });
-      const doc = await ctx.getCimdDocument(documentId, ownDataOwner(req));
+      const documentId = await ctx.createCimdDocument({ ...input, scope: ctx.ownerPersonScope(req) });
+      const doc = await ctx.getCimdDocument(documentId, ctx.ownerPersonScope(req));
       if (!doc) {
         throw new Error(`CIMD document was not readable after creation: ${documentId}`);
       }
@@ -608,7 +608,7 @@ export function mountRefCimdClientDocuments(app: AppLike, ctx: MountRefAdminCont
       const documentId = decodeURIComponent(req.params.documentId as string);
       const clientId = buildClientMetadataUrl(ctx.resolveBaseUrl(req), documentId);
       try {
-        await ctx.deleteCimdDocument(documentId, { clientId, subjectId: ownDataOwner(req) });
+        await ctx.deleteCimdDocument(documentId, { clientId, scope: ctx.ownerPersonScope(req) });
         res.json({
           client_id: clientId,
           deleted: true,

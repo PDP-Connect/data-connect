@@ -17,6 +17,7 @@ import { createCimdDocument, createHostedMcpGrantPackage } from "../server/auth.
 import { createSqliteConsentDeviceAuthDriver } from "./helpers/sqlite-consent-device-auth-driver.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { scopeFor } from "./helpers/scope-for.ts";
 
 const NOW = "2026-11-25T00:00:00.000Z";
 const ISSUED = "2025-01-01T00:00:00.000Z";
@@ -44,6 +45,7 @@ test("hosted CIMD package children persist the resolved display without changing
     });
     const issuerBase = "https://issuer.example";
     const document = await createCimdDocument({
+      scope: scopeFor("owner_local"),
       clientName: "ChatGPT",
       redirectUris: ["https://issuer.example/callback"],
     });
