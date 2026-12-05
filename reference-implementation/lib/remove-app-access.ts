@@ -25,6 +25,8 @@ export class AppAccessRemovalError extends Error {
 }
 
 interface RemovalDependencies {
+  /** Looks the package up and checks it belongs to this owner and these apps; throws when it does not or cannot be read. */
+  authorizePackage: (id: string) => Promise<void>;
   list: () => Promise<AppAccess[]>;
   revokeGrant: (id: string) => Promise<unknown>;
   revokePackage: (id: string) => Promise<unknown>;
@@ -71,6 +73,11 @@ export async function removeAppAccess(
         "A permission covers other connections; remove the app's complete access instead",
       );
     }
+  }
+  // A package that cannot be looked up or is not this owner's stops the removal before the first write:
+  // a failed lookup is an error, never a silent partial removal.
+  for (const id of packageIds) {
+    await deps.authorizePackage(id);
   }
   // The package cascade owns its tokens and member rows. Scoped removal must never call it.
   for (const id of packageIds) {

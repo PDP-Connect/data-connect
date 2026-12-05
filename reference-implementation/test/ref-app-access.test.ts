@@ -202,3 +202,32 @@ test("removing an app that holds a package looks the package up as the signed-in
   assert.deepEqual(lookedUpAs, ["owner"]);
   assert.deepEqual(revoked, ["gpkg_1"]);
 });
+
+test("a package that cannot be looked up stops app removal before any write", async () => {
+  const [app] = projectAppAccess([{
+    grant_id: "g",
+    client_id: "app",
+    status: "active",
+    issued_at: "2026-01-01T00:00:00Z",
+    expires_at: null,
+    grant_json: { source: { kind: "connector", id: "heb" } },
+    storage_binding_json: null,
+    trust_signal_json: null,
+    metadata_json: null,
+  }], [], [{ grant_id: "g", package_id: "gpkg_1" }] as never, [], "2026-01-02T00:00:00Z");
+  assert.ok(app);
+  const { routes, ctx } = mount([app]);
+  let writes = 0;
+  ctx.getPackage = async () => {
+    throw new Error("package lookup failed");
+  };
+  ctx.revokePackage = async () => {
+    writes += 1;
+  };
+  ctx.revokeGrant = async () => {
+    writes += 1;
+  };
+  const handler = routes.get("POST /_ref/app-access/remove")?.[1] as Handler;
+  await assert.rejects(handler({ body: { client_ids: ["app"] }, headers: {} }, { json: () => undefined }), /package lookup failed/);
+  assert.equal(writes, 0);
+});

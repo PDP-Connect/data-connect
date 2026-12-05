@@ -39,9 +39,7 @@ import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { scopeFor } from "./helpers/scope-for.ts";
 
 const REGEXP_1 = /access_token|refresh_token|"token"|token_hash/;
-const REGEXP_2 = /does not exist/;
-const REGEXP_3 = /different client/;
-const REGEXP_4 = /revoked|inactive/;
+const NOT_A_PARENT = /not an active package of this client and owner/;
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REFERENCE_IMPL_DIR = join(__dirname, "..");
@@ -470,7 +468,7 @@ test("parent linkage: a non-existent parent fails closed before issuing", async 
     );
     assert.equal(resp.status, 400);
     assert.equal(unwrapBody(resp).error?.code, "invalid_request");
-    assert.match(unwrapBody(resp).error?.message ?? "", REGEXP_2);
+    assert.match(unwrapBody(resp).error?.message ?? "", NOT_A_PARENT);
 
     const db = getDb();
     assert.equal((db.prepare("SELECT COUNT(*) AS n FROM grant_packages").get() as { n: number }).n, 0);
@@ -496,7 +494,7 @@ test("parent linkage: a cross-client parent fails closed", async () => {
       "concert_recommendation_app"
     );
     assert.equal(cross.status, 400);
-    assert.match(unwrapBody(cross).error?.message ?? "", REGEXP_3);
+    assert.match(unwrapBody(cross).error?.message ?? "", NOT_A_PARENT);
   });
 });
 
@@ -523,7 +521,7 @@ test("parent linkage: an inactive (revoked) parent fails closed", async () => {
       { parent_package_id: rootPackageId }
     );
     assert.equal(linked.status, 400);
-    assert.match(unwrapBody(linked).error?.message ?? "", REGEXP_4);
+    assert.match(unwrapBody(linked).error?.message ?? "", NOT_A_PARENT);
   });
 });
 
@@ -554,5 +552,41 @@ test("parent linkage: a single-entry request without parent_package_id stays on 
     const db = getDb();
     assert.equal((db.prepare("SELECT COUNT(*) AS n FROM grants").get() as { n: number }).n, 1);
     assert.equal((db.prepare("SELECT COUNT(*) AS n FROM grant_packages").get() as { n: number }).n, 0);
+  });
+});
+
+test("parent linkage: another person's package answers exactly as an id that names nothing", async () => {
+  await withHarness(async ({ asUrl, spotify, reddit, github }) => {
+    const first = await par(asUrl, [
+      detail({ id: spotify.connector_id, kind: "connector" }, [{ name: "top_artists" }]),
+      detail({ id: reddit.connector_id, kind: "connector" }, [{ name: "posts" }]),
+    ]);
+    const root = await approveBatch(asUrl, unwrapBody(first).request_uri, [0, 1]);
+    const rootPackageId = unwrapBody(root).package_id;
+    assert.ok(rootPackageId);
+
+    // The request names a real, active package of the same client; the person who approves is not its owner.
+    const second = await par(
+      asUrl,
+      [detail({ id: github.connector_id, kind: "connector" }, [{ name: "repositories" }])],
+      { parent_package_id: rootPackageId }
+    );
+    assert.equal(second.status, 201, "same client, active package: the request is accepted before anyone approves");
+    getDb().prepare("UPDATE grant_packages SET subject_id = 'another_person' WHERE package_id = ?").run(rootPackageId);
+    const foreign = await approveBatch(asUrl, unwrapBody(second).request_uri, [0]);
+
+    const unknown = await par(
+      asUrl,
+      [detail({ id: github.connector_id, kind: "connector" }, [{ name: "repositories" }])],
+      { parent_package_id: "gpkg_names_nothing" }
+    );
+    assert.equal(foreign.status, 400);
+    assert.equal(unknown.status, 400);
+    assert.deepEqual(
+      { code: unwrapBody(foreign).error?.code, message: unwrapBody(foreign).error?.message },
+      { code: unwrapBody(unknown).error?.code, message: unwrapBody(unknown).error?.message },
+      "a foreign package is not told apart from a missing one"
+    );
+    assert.match(unwrapBody(foreign).error?.message ?? "", NOT_A_PARENT);
   });
 });

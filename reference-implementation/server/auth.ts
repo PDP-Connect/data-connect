@@ -9170,7 +9170,7 @@ const postgresGrantPackageStore: GrantPackageStore = {
       `SELECT package_id, subject_id, client_id, status, package_json::text AS package_json,
               parent_package_id, trace_id, scenario_id, created_at, approved_at, revoked_at
          FROM grant_packages
-         WHERE package_id = $1 AND ($2::text IS NULL OR subject_id = $2)`,
+         WHERE package_id = $1 AND subject_id = $2`,
       [packageId, subjectId]
     ),
   getPackageByIdInstanceWide: (packageId) =>
@@ -9822,8 +9822,9 @@ async function getGrantPackageRow(packageId: unknown, scope: PersonScope): Promi
 }
 
 /**
- * The same row without a person: the caller is checking a parent package it was handed an id for,
- * and compares the row's owner itself (see `requireValidParentPackageLinkage`).
+ * The same row without a person, for the one caller that has none: a client's pushed request names a
+ * parent package before any person has approved it. The row is never returned to the caller;
+ * `requireValidParentPackageLinkage` turns every failure into one answer.
  */
 async function getGrantPackageRowInstanceWide(packageId: unknown, scope: SystemScope): Promise<GrantPackageNormalized | null> {
   if (!isNonEmptyString(packageId)) {
@@ -9835,9 +9836,12 @@ async function getGrantPackageRowInstanceWide(packageId: unknown, scope: SystemS
 
 /**
  * Validate an incremental add-source `parent_package_id` against the staged
- * batch's client and owner. Fails closed (typed `invalid_request`) when the
- * parent is missing, belongs to a different client, belongs to a different
- * owner, or is not active. Returns the normalized parent package row when
+ * batch's client and, once a person approves, that person. Fails closed (typed
+ * `invalid_request`) when the parent is missing, belongs to a different client,
+ * belongs to a different person, or is not active, and gives ONE answer for all
+ * of them: a caller cannot learn that another client's or person's package exists.
+ * With a `subjectId` the row is read through that person's own packages, so a
+ * foreign package is never loaded. Returns the normalized parent package row when
  * valid. `parent_package_id` is lineage/cumulative-view metadata only; this
  * check governs whether a *new* package may record the link, never whether
  * the prior package's grants change (they never do).
@@ -9858,18 +9862,19 @@ async function requireValidParentPackageLinkage(
   if (!isNonEmptyString(parentPackageId)) {
     throw linkageError("parent_package_id must be a non-empty string");
   }
-  const parent = await getGrantPackageRowInstanceWide(parentPackageId, systemScope("parent package linkage check: compares the owner itself"));
-  if (!parent) {
-    throw linkageError(`parent_package_id ${parentPackageId} does not exist`);
-  }
-  if (isNonEmptyString(clientId) && parent.client_id !== clientId) {
-    throw linkageError("parent_package_id belongs to a different client; cross-client lineage is not allowed");
-  }
-  if (isNonEmptyString(subjectId) && parent.subject_id !== subjectId) {
-    throw linkageError("parent_package_id belongs to a different owner; cross-owner lineage is not allowed");
-  }
-  if (parent.status !== "active") {
-    throw linkageError(`parent_package_id ${parentPackageId} is ${parent.status}; cannot link to an inactive package`);
+  const parent = isNonEmptyString(subjectId)
+    ? normalizePackageRow(await getGrantPackageStore().getPackageById(parentPackageId, subjectId))
+    : await getGrantPackageRowInstanceWide(
+        parentPackageId,
+        systemScope("parent package check before a person approves: the answer never says why it failed")
+      );
+  if (
+    !parent ||
+    (isNonEmptyString(clientId) && parent.client_id !== clientId) ||
+    (isNonEmptyString(subjectId) && parent.subject_id !== subjectId) ||
+    parent.status !== "active"
+  ) {
+    throw linkageError("parent_package_id is not an active package of this client and owner");
   }
   return parent;
 }
