@@ -433,6 +433,34 @@ const INTERNAL_SELECTOR_KEYS = [
 	"connector_instance_id",
 ] as const;
 
+/** The top-level members of a record the protocol defines and that carry no identity; they pass as they are. */
+const PROTOCOL_ENVELOPE_FIELDS: ReadonlySet<string> = new Set([
+	"data",
+	"deleted",
+	"deleted_at",
+	"display_name",
+	"emitted_at",
+	"id",
+	"object",
+	"record_json_bytes",
+	"removal",
+	"stream",
+]);
+
+/** Whether a name, or anything inside the value, holds the stored id (in any decoded form) or is a stored selector key. */
+function holdsStoredIdOrSelector(name: string, value: unknown, internalId: string): boolean {
+	if (holdsStoredId(name, internalId)) return true;
+	if (typeof value === "string") return holdsStoredId(value, internalId);
+	if (Array.isArray(value)) return value.some((item) => holdsStoredIdOrSelector("", item, internalId));
+	if (value && typeof value === "object") {
+		return Object.entries(value as Record<string, unknown>).some(
+			([key, item]) =>
+				(INTERNAL_SELECTOR_KEYS as readonly string[]).includes(key) || holdsStoredIdOrSelector(key, item, internalId),
+		);
+	}
+	return false;
+}
+
 /** Project record envelopes and expanded children without changing application data. */
 export function projectPairwiseDetailRecord(
 	value: unknown,
@@ -482,21 +510,29 @@ export function projectPairwiseDetailRecord(
 			"Stored record envelope names a different instance",
 		);
 	}
-	// `expanded` is rebuilt below from validated relations only, so it is left out of this copy: a value of any other
-	// shape must not pass through with the selector fields it carries.
-	const { expanded, ...rest } = record;
-	const projected: Record<string, unknown> = { ...rest, instance_id: handle };
-	for (const key of INTERNAL_SELECTOR_KEYS) delete projected[key];
-	// The record's own protocol-owned parts are rebuilt from the public handle; `data` and every other field the
-	// application owns pass through as they are.
-	if (record.links !== undefined) projected.links = publicProtocolLinks(record.links, handle, internalId);
-	if (record.meta !== undefined) {
-		const meta = publicProtocolMeta(record.meta, internalId);
-		if (meta !== undefined) projected.meta = meta;
+	// The envelope is rebuilt field by field, never spread whole. A field the protocol defines passes as it is (`data`
+	// is the application's own and is never inspected); links, meta and expanded are rebuilt from validated parts; the
+	// selector fields are dropped; and a field this code does not know, such as one a producer adds later, is kept only
+	// if neither its name nor anything inside it holds the stored id or a selector key.
+	const entries: Array<[string, unknown]> = [];
+	for (const [key, item] of Object.entries(record)) {
+		// An absent value (an own key holding undefined) is not serialized, so there is nothing to project.
+		if (item === undefined || (INTERNAL_SELECTOR_KEYS as readonly string[]).includes(key) || key === "instance_id") continue;
+		if (key === "links") {
+			entries.push([key, publicProtocolLinks(item, handle, internalId)]);
+		} else if (key === "meta") {
+			const meta = publicProtocolMeta(item, internalId);
+			if (meta !== undefined) entries.push([key, meta]);
+		} else if (key === "expanded") {
+			entries.push([key, projectExpandedRelations(item, readMap, internalId)]);
+		} else if (PROTOCOL_ENVELOPE_FIELDS.has(key)) {
+			entries.push([key, item]);
+		} else if (!holdsStoredIdOrSelector(key, item, internalId)) {
+			entries.push([key, item]);
+		}
 	}
-	if (expanded !== undefined) {
-		projected.expanded = projectExpandedRelations(expanded, readMap, internalId);
-	}
+	const projected: Record<string, unknown> = Object.fromEntries(entries);
+	projected.instance_id = handle;
 	return projected;
 }
 

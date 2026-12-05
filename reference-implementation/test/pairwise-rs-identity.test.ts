@@ -460,3 +460,35 @@ test("an encoded stored id in a protocol-owned meta value or link name is droppe
 	assert.deepEqual(Object.keys(projected.links as object), ["kept"]);
 	assert.equal((projected.data as Record<string, unknown>).text, "cin%5Fa in application data stays", "application data is untouched");
 });
+
+test("a top-level field the protocol does not define is screened for the stored id, raw or encoded, and kept only when clean", () => {
+	const readMap = pairwiseOwnerReadMap({ pdpp_instance_bindings: ownerBindings });
+	const record = {
+		connection_id: "cin_a",
+		data: { text: "cin_a in application data stays", nested: { connection_id: "cin_a" } },
+		emitted_at: "2026-01-01T00:00:00Z",
+		id: "p-1",
+		next_cursor: "page:cin_a:2",
+		next_cursor_encoded: "page:cin%5Fa:2",
+		next_page: { href: "/v1/instances/cin%255fa/records" },
+		note: "a later protocol field with nothing identifying",
+		object: "record",
+		"cin_a-keyed": "x",
+		stream: "p",
+	};
+	const projected = projectPairwiseDetailRecord(record, readMap) as Record<string, unknown>;
+	for (const dropped of ["next_cursor", "next_cursor_encoded", "next_page", "cin_a-keyed", "connection_id"]) {
+		assert.equal(dropped in projected, false, `${dropped} does not reach the answer`);
+	}
+	assert.equal(projected.note, "a later protocol field with nothing identifying", "a clean unknown field is kept");
+	assert.deepEqual(projected.data, record.data, "the application's data object is unchanged");
+	assert.equal(projected.id, "p-1");
+	assert.equal(projected.stream, "p");
+	assert.equal(projected.emitted_at, "2026-01-01T00:00:00Z");
+	assert.equal(projected.object, "record");
+	const withAbsent = projectPairwiseDetailRecord(
+		{ connection_id: "cin_a", expanded: undefined, id: "p-2", links: undefined, meta: undefined, object: "record" },
+		readMap,
+	) as Record<string, unknown>;
+	assert.deepEqual(Object.keys(withAbsent).sort(), ["id", "instance_id", "object"], "absent members stay absent");
+});
