@@ -39,17 +39,16 @@ test("the newest read is the latest instant, whatever the precision or offset", 
   assert.equal(newestKnownRead([{ grant_id: "a", last_at: "not a date" }], children, NOW), null);
 });
 
-test("a read dated in the future never outranks a real one, beyond a small clock-skew allowance", () => {
+test("a real earlier read beats a read dated after now, by however little; a read at now counts", () => {
   const real = "2026-12-05T11:00:00Z";
   const grants = (futureAt: string) => [{ grant_id: "a", last_at: real }, { grant_id: "b", last_at: futureAt }];
-  // 25 hours ahead is not a read that happened: the real one stands, in either order.
-  assert.equal(newestKnownRead(grants("2026-12-06T13:00:00Z"), children, NOW), real);
-  assert.equal(newestKnownRead([...grants("2026-12-06T13:00:00Z")].reverse(), children, NOW), real);
+  for (const future of ["2026-12-06T13:00:00Z", "2026-12-05T12:06:00Z", "2026-12-05T12:01:00Z", "2026-12-05T12:00:00.001Z"]) {
+    assert.equal(newestKnownRead(grants(future), children, NOW), real, future);
+    assert.equal(newestKnownRead([...grants(future)].reverse(), children, NOW), real, future);
+  }
   // Alone, it is no read at all.
   assert.equal(newestKnownRead([{ grant_id: "b", last_at: "2026-12-06T13:00:00Z" }], children, NOW), null);
-  // Within the allowance (a clock a minute ahead) it still counts; just past it, it does not.
-  assert.equal(newestKnownRead(grants("2026-12-05T12:01:00Z"), children, NOW), "2026-12-05T12:01:00Z");
-  assert.equal(newestKnownRead(grants("2026-12-05T12:06:00Z"), children, NOW), real);
-  // A control: a normal read from the same day is the newest.
+  // Exactly now still happened; a same-day read is the newest.
+  assert.equal(newestKnownRead(grants("2026-12-05T12:00:00Z"), children, NOW), "2026-12-05T12:00:00Z");
   assert.equal(newestKnownRead(grants("2026-12-05T11:30:00Z"), children, NOW), "2026-12-05T11:30:00Z");
 });
