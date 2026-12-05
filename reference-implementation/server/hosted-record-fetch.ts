@@ -1,8 +1,15 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { pairwiseClientReadMap, type PairwiseReadToken } from "./pairwise-rs-identity.ts";
+import { localReference, pairwiseClientReadMap, type PairwiseReadToken } from "./pairwise-rs-identity.ts";
+import { readQueryKeyVocabulary } from "./read-query-params.ts";
 
+const SELECTOR_QUERY_KEYS = new Set(["connection_id", "connector_instance_id", "instance_id", "subject_id"]);
+const BRACKET_SUFFIX = /\[.*$/u;
+// The query a record read defines, less the selectors: what the legacy self link may echo.
+const ECHOED_RECORD_QUERY_KEYS: ReadonlySet<string> = new Set(
+  [...readQueryKeyVocabulary("record")].filter((key) => !SELECTOR_QUERY_KEYS.has(key))
+);
 const BEARER = /^bearer +(\S.*)$/i;
 const RECORD_DETAIL = /^\/v1\/streams\/([^/]+)\/records\/[^/]+$/;
 
@@ -73,10 +80,14 @@ async function projectHostedRecord(response: Response, url: URL, handle: string,
   // These legacy MCP clients match saved results using the same identity
   // they originally received from hosted search. The RS response remains
   // in its public shape when read directly.
-  // The self link replays the call: it keeps the query the caller sent and swaps only the selector back.
-  const self = new URL(url);
-  self.searchParams.delete("instance_id");
+  // The self link replays the call. Of the request's query it keeps only the keys the record contract defines
+  // (never a caller's own keys, and not the selectors, which are set below); the selector goes back to the stored id.
+  const self = new URL(url.pathname, url.origin);
+  for (const [key, value] of url.searchParams) {
+    if (ECHOED_RECORD_QUERY_KEYS.has(key.replace(BRACKET_SUFFIX, ""))) self.searchParams.append(key, value);
+  }
   self.searchParams.set("connection_id", storedId);
+  const selfReference = localReference(self, url.origin);
   const { connector_key, ...fields } = record;
   const legacy: Record<string, unknown> = { connector_key, connection_id: storedId };
   for (const [key, value] of Object.entries(fields)) {
@@ -84,7 +95,8 @@ async function projectHostedRecord(response: Response, url: URL, handle: string,
       legacy.connector_instance_id = storedId;
       legacy.instance_id = storedId;
     } else if (key === "links") {
-      legacy.links = { ...record.links as object, self: `${self.pathname}${self.search}` };
+      const { self: _theirs, ...otherLinks } = record.links as Record<string, unknown>;
+      legacy.links = selfReference ? { ...otherLinks, self: selfReference } : otherLinks;
     } else {
       legacy[key] = value;
     }

@@ -55,6 +55,22 @@ test("the legacy self link keeps the request's other query and swaps only the se
   assert.equal(self.searchParams.has("instance_id"), false);
 });
 
+// Only the query the record contract defines is echoed on the self link; anything else a caller put on the request
+// (tracking keys, another subject's id) is not reflected into the answer.
+test("the legacy self link echoes only the contract's query keys", async () => {
+  const { fetch: hosted } = hostedFetch(() =>
+    Response.json({ connector_key: "source-a", id: "rec-1", instance_id: "public-a", links: { self: "x" }, object: "record" })
+  );
+  const response = await hosted(
+    "http://rs.test/v1/streams/items/records/rec-1?connector_id=source-a&fields%5B%5D=title&expand%5B%5D=comments&expand_limit=3&utm_source=ad&subject_id=owner-b&connection_id=cin_a",
+    INIT
+  );
+  const body = (await response.json()) as { links: { self: string } };
+  const self = new URL(body.links.self, "http://rs.test");
+  assert.deepEqual([...new Set(self.searchParams.keys())].sort(), ["connection_id", "connector_id", "expand[]", "expand_limit", "fields[]"]);
+  assert.deepEqual(self.searchParams.getAll("connection_id"), ["cin_a"]);
+});
+
 // The legacy shape is returned only to a caller that presented the stored id; every other request is answered
 // pairwise, with no stored id anywhere in the response.
 test("a request that carries the app's handle is answered pairwise, with no stored id", async () => {

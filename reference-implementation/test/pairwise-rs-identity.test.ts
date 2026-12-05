@@ -7,6 +7,7 @@ import {
 	pairwiseClientReadMap,
 	pairwiseOwnerReadMap,
 	parsePairwiseReadSelector,
+	localReference,
 	projectPairwiseDetailRecord,
 	safePairwiseDetailError,
 } from "../server/pairwise-rs-identity.ts";
@@ -258,6 +259,39 @@ test("a protocol link that is not a plain path on this server is dropped, so the
 	assert.deepEqual(Object.keys(links), ["kept"]);
 	assert.match(links.kept ?? "", /^\/v1\/streams\/p\/records\/p-1\?k=1&instance_id=public-a$/);
 	assert.doesNotMatch(JSON.stringify(links), /evil|secret|rs\.example|ftp/u);
+});
+
+// A path that URL normalization turns into one starting with "//" would read as authority-relative once emitted
+// bare, so it must come out with exactly one leading "/" or not at all, and always resolve to this server.
+test("a protocol link never comes out authority-relative after normalization", () => {
+	const readMap = pairwiseOwnerReadMap({ pdpp_instance_bindings: ownerBindings });
+	const record = {
+		connection_id: "cin_a",
+		data: {},
+		id: "p-1",
+		links: {
+			dot_then_double_slash: "/.//evil/x",
+			dotdot_then_double_slash: "/..//evil/x",
+			encoded_slash: "/%2F/evil",
+			inner_dotdot: "/a/..//evil/x",
+			kept: "/v1/streams/p/records/p-1?k=1",
+			protocol_relative: "//evil/x",
+		},
+		object: "record",
+	};
+	const links = (projectPairwiseDetailRecord(record, readMap) as Record<string, Record<string, string>>).links ?? {};
+	assert.ok(links.kept, "an ordinary link is kept");
+	for (const [name, link] of Object.entries(links)) {
+		assert.match(link, /^\/(?![/\\])/u, `${name} starts with exactly one slash`);
+		assert.equal(new URL(link, "http://rs.example").origin, "http://rs.example", `${name} resolves to this server`);
+	}
+});
+
+test("localReference refuses a path that is authority-relative and keeps one that stays on the origin", () => {
+	const origin = "http://rs.example";
+	assert.equal(localReference(new URL("http://rs.example//evil/x?a=1"), origin), null);
+	assert.equal(localReference(new URL("http://rs.example/v1/x?a=1"), origin), "/v1/x?a=1");
+	assert.equal(localReference(new URL("http://rs.example/%2F/evil"), origin), "/%2F/evil");
 });
 
 // A stored id can sit where no selector key names it: in a link's path or another query value, or in a metadata

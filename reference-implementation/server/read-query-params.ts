@@ -70,6 +70,11 @@ const READ_QUERY_KEYS = {
   streams: new Set(SOURCE_QUERY_KEYS),
 };
 
+/** The query keys the read contract defines for one endpoint. */
+export function readQueryKeyVocabulary(endpoint: keyof typeof READ_QUERY_KEYS): ReadonlySet<string> {
+  return READ_QUERY_KEYS[endpoint];
+}
+
 export function validateReadQueryKeys(
   endpoint: keyof typeof READ_QUERY_KEYS,
   query: Readonly<Record<string, unknown>>

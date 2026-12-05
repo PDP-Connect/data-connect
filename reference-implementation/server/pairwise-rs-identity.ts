@@ -507,6 +507,21 @@ export function projectPairwiseDetailRecord(
 const LINK_PLACEHOLDER_ORIGIN = "http://link.invalid";
 
 /**
+ * `url`'s path and query as a reference that stays on `origin`, or null. The reference must start with exactly one
+ * "/" (a path that normalization turned into "//host/..." or "/\\host" would read as authority-relative once it is
+ * emitted bare) and must resolve to `origin` when read against it.
+ */
+export function localReference(url: URL, origin: string): string | null {
+	const reference = `${url.pathname}${url.search}`;
+	if (!/^\/(?![/\\])/u.test(reference)) return null;
+	try {
+		return new URL(reference, origin).origin === origin ? reference : null;
+	} catch {
+		return null;
+	}
+}
+
+/**
  * A protocol link set rebuilt from the public handle. A link is kept only if it parses, and it is rebuilt from its
  * path and query (its fragment is dropped): the stored selectors are replaced by the handle, and the link is dropped if the stored id still
  * appears anywhere else in it (a path segment, another query key or value).
@@ -532,7 +547,8 @@ function publicProtocolLinks(links: unknown, handle: string, internalId: string)
 				&& [...url.searchParams].every(([key, value]) => !holdsStoredId(key, internalId) && !holdsStoredId(value, internalId));
 			if (!safe) continue;
 			url.searchParams.set("instance_id", handle);
-			rebuilt[name] = `${url.pathname}${url.search}`;
+			const reference = localReference(url, LINK_PLACEHOLDER_ORIGIN);
+			if (reference) rebuilt[name] = reference;
 		} catch {
 			// a link that cannot be parsed cannot be proved free of a stored id: it is dropped
 		}
