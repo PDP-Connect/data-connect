@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { createDefaultStreamingCompanionFactory as createStreamingBackendCompanionFactory } from "../server/streaming/companion-factory.ts";
@@ -1238,69 +1238,169 @@ test("n.eko image offers every screen it defines: each Modeline is named in the 
   assert.equal(driverOfferedScreens(xorg).length, defined.length);
 });
 
-test("n.eko image gives every portrait phone stage a screen near the browser window minimum, not a high-density one", async () => {
+const PHONE_PICKS_FIXTURE = new URL("./fixtures/neko-phone-screen-picks.json", import.meta.url);
+const PHONE_GRID = { heights: { from: 600, step: 25, to: 1300 }, widths: { from: 360, step: 4, to: 460 } };
+
+/** Run-length form of the picks over the grid: per width, `[fromHeight, "WxH"]` wherever the pick changes. */
+async function phoneGridPicks(
+  screens: Array<{ height: number; rate: number; width: number }>
+): Promise<Record<string, Array<[number, string]>>> {
+  const picks: Record<string, Array<[number, string]>> = {};
+  for (let width = PHONE_GRID.widths.from; width <= PHONE_GRID.widths.to; width += PHONE_GRID.widths.step) {
+    const runs: Array<[number, string]> = [];
+    for (let height = PHONE_GRID.heights.from; height <= PHONE_GRID.heights.to; height += PHONE_GRID.heights.step) {
+      const applied = await postedScreenFor(stageViewport(width, height), screens);
+      const mode = `${applied.width}x${applied.height}`;
+      if (runs.at(-1)?.[1] !== mode) {
+        runs.push([height, mode]);
+      }
+    }
+    picks[String(width)] = runs;
+  }
+  return picks;
+}
+
+test("n.eko image: the exact screen the picker takes for every phone stage 360-460 wide, 600-1300 tall", async () => {
   const shippedScreens = driverOfferedScreens(await readFile(XORG_CONF, "utf8"));
-  // Phones 360 to 460 px wide, stages 600 to 1300 px tall (address bar shown or hidden, app header above), including
-  // the stages named in review: 412x600, 412x1100, 412x1300, 390x1030, 448x1300.
+  const actual = await phoneGridPicks(shippedScreens);
+  if (process.env.UPDATE_NEKO_PHONE_PICKS === "1") {
+    const lines = Object.entries(actual).map(([width, runs]) => ` ${JSON.stringify(width)}: ${JSON.stringify(runs)}`);
+    await writeFile(PHONE_PICKS_FIXTURE, `{\n${lines.join(",\n")}\n}\n`);
+  }
+  // The floor for a phone is 500 to 504 px wide: Chromium will not make a window narrower than 500, and the series is
+  // 504 wide. Every pick must be in that band and within the 2% crop limit; the fixture pins the exact mode.
   const stages: Array<[number, number]> = [
     [412, 600],
     [412, 1100],
     [412, 1300],
     [390, 1030],
     [448, 1300],
+    [412, 775],
   ];
-  for (let width = 360; width <= 460; width += 4) {
-    for (let height = 600; height <= 1300; height += 25) {
-      stages.push([width, height]);
-    }
-  }
-  const bad: string[] = [];
   for (const [width, height] of stages) {
     const applied = await postedScreenFor(stageViewport(width, height), shippedScreens);
-    if (applied.width > 520 || coverCrop(applied, { height, width }) > 0.02) {
-      bad.push(`${width}x${height} -> ${applied.width}x${applied.height}`);
+    assert.ok(applied.width >= 500 && applied.width <= 504, `${width}x${height} -> ${applied.width}x${applied.height}`);
+    assert.ok(coverCrop(applied, { height, width }) <= 0.02, `${width}x${height} -> ${applied.width}x${applied.height}`);
+  }
+  for (const [widthKey, runs] of Object.entries(actual)) {
+    for (const [height, mode] of runs) {
+      const [pickWidth, pickHeight] = mode.split("x").map(Number) as [number, number];
+      assert.ok(pickWidth >= 500 && pickWidth <= 504, `${widthKey}x${height} -> ${mode}`);
+      assert.ok(coverCrop({ height: pickHeight, width: pickWidth }, { height, width: Number(widthKey) }) <= 0.02, `${widthKey}x${height} -> ${mode}`);
     }
   }
-  assert.deepEqual(bad, [], "phone stages must get a screen at most 520 wide within the 2% crop limit");
+  const expected = JSON.parse(await readFile(PHONE_PICKS_FIXTURE, "utf8"));
+  assert.deepEqual(actual, expected, "picks changed: review them, then UPDATE_NEKO_PHONE_PICKS=1 to rewrite the fixture");
 });
 
-test("n.eko image: adding the 504 px phone screens leaves tablets and desktops on the screen they had", async () => {
+// The ranking as it was before the phone series, kept here as the reference the new picker is compared with.
+function referencePick(
+  configs: Array<{ height: number; rate: number; width: number }>,
+  targetWidth: number,
+  targetHeight: number
+): { height: number; rate: number; width: number } {
+  const score = (config: { height: number; width: number }) => {
+    const width = config.width - (config.width % 8);
+    const scale = Math.max(targetWidth / width, targetHeight / config.height);
+    const horizontal = Math.max(0, width * scale - targetWidth) * targetHeight;
+    const vertical = Math.max(0, config.height * scale - targetHeight) * targetWidth;
+    return {
+      areaDelta: Math.abs(width * config.height - targetWidth * targetHeight),
+      crop: (horizontal + 2 * vertical) / (targetWidth * targetHeight),
+      scaleDelta: Math.abs(Math.log(scale)),
+    };
+  };
+  const usable = configs.filter((config) => config.width >= 500);
+  const ranked = [...(usable.length ? usable : configs)].sort((a, b) => {
+    const aScore = score(a);
+    const bScore = score(b);
+    const aFits = aScore.crop <= 0.02;
+    const bFits = bScore.crop <= 0.02;
+    if (aFits !== bFits) {
+      return aFits ? -1 : 1;
+    }
+    const parts = (x: ReturnType<typeof score>) =>
+      aFits ? [x.scaleDelta, x.crop, x.areaDelta] : [x.crop, x.scaleDelta, x.areaDelta];
+    const aParts = parts(aScore);
+    const bParts = parts(bScore);
+    return aParts.map((part, index) => part - (bParts[index] ?? 0)).find(Boolean) || 0;
+  });
+  return ranked[0] as { height: number; rate: number; width: number };
+}
+
+test("n.eko image: tablets and desktops take the screen they took before the phone series", async () => {
   const shippedScreens = driverOfferedScreens(await readFile(XORG_CONF, "utf8"));
-  // The screens the image had before the 504 px phone series (those are the only 504 px wide screens taller than 1104).
-  const phoneSeries = (screen: { height: number; width: number }) =>
-    screen.width === 504 && (screen.height < 1008 || screen.height > 1104);
-  const before = shippedScreens.filter((screen) => !phoneSeries(screen));
+  // The screens the image had before the 504 px phone series (those are the only 504 px wide screens taller than 1104
+  // or shorter than 1008).
+  const before = shippedScreens.filter(
+    (screen) => !(screen.width === 504 && (screen.height < 1008 || screen.height > 1104))
+  );
   assert.ok(before.length < shippedScreens.length);
-  const sizes: Array<[number, number]> = [
-    [1280, 720],
-    [1440, 900],
-    [768, 1024],
-    [600, 960],
-    [800, 1280],
+  const named: Array<[number, number, string]> = [
+    [1280, 720, "1280x720"],
+    [1440, 900, "1920x1080"],
+    [768, 1024, "768x1024"],
+    // The 800x1280 screen is an exact fit; 504x794 and 504x814 also fit within 2% but would enlarge a 600 px client.
+    [600, 960, "800x1280"],
+    [800, 1280, "800x1280"],
   ];
-  const picks: string[] = [];
-  for (const [width, height] of sizes) {
-    const a = await postedScreenFor(stageViewport(width, height), before);
-    const b = await postedScreenFor(stageViewport(width, height), shippedScreens);
-    assert.deepEqual(b, a, `${width}x${height} was ${a.width}x${a.height}, now ${b.width}x${b.height}`);
-    picks.push(`${width}x${height} -> ${b.width}x${b.height}`);
+  for (const [width, height, expected] of named) {
+    const applied = await postedScreenFor(stageViewport(width, height), shippedScreens);
+    const reference = referencePick(before, width, height);
+    assert.equal(`${applied.width}x${applied.height}`, expected, `${width}x${height}`);
+    assert.equal(`${reference.width}x${reference.height}`, expected, `${width}x${height} before the series`);
   }
-  // 600x960: the 800x1280 screen is an exact fit; 504 px wide screens also fit but would enlarge a 600 px client 19%.
-  assert.ok(picks.includes("600x960 -> 800x1280"), picks.join(", "));
-  // Wider grid: every client wider than a phone gets the same screen as before; clients just over 504 px (which may
-  // be enlarged up to 10%) may move to a 504 px screen, never to a wider one.
+  // Dense grid, old ranking on the old screens against the new picker on the shipped screens, every client 500 to
+  // 620 px wide and a wider sweep. A client up to 554 px wide (504 x 1.1) may move to a floor screen (500 to 504 wide);
+  // a wider client moves only if it used to be given a floor screen, which it would have enlarged more than 10%.
   const moved: string[] = [];
-  for (let width = 521; width <= 2600; width += 37) {
-    for (let height = 400; height <= 1700; height += 61) {
-      const a = await postedScreenFor(stageViewport(width, height), before);
-      const b = await postedScreenFor(stageViewport(width, height), shippedScreens);
-      if (a.width !== b.width || a.height !== b.height) {
-        assert.ok(width <= 554 && b.width === 504, `${width}x${height} moved ${a.width}x${a.height} -> ${b.width}x${b.height}`);
+  const widths: number[] = [];
+  for (let width = 500; width <= 620; width += 1) {
+    widths.push(width);
+  }
+  for (let width = 640; width <= 2600; width += 41) {
+    widths.push(width);
+  }
+  for (const width of widths) {
+    for (let height = 400; height <= 1700; height += 53) {
+      const applied = await postedScreenFor(stageViewport(width, height), shippedScreens);
+      const reference = referencePick(before, width, height);
+      if (applied.width !== reference.width || applied.height !== reference.height) {
+        assert.ok(
+          width <= 554 || reference.width <= 504,
+          `${width}x${height}: ${reference.width}x${reference.height} -> ${applied.width}x${applied.height}`
+        );
         moved.push(`${width}x${height}`);
       }
     }
   }
   assert.ok(moved.length > 0);
+});
+
+test("n.eko picker: a client wider than 554 px is not given a floor screen while a wider one exists, and is when none does", async () => {
+  const floorOnly = [
+    { height: 799, rate: 30, width: 504 },
+    { height: 844, rate: 30, width: 500 },
+  ];
+  const withTablet = [...floorOnly, { height: 1280, rate: 30, width: 800 }];
+  // At the boundary: 554 px is within 10% of 504, 555 is not.
+  const at554 = await postedScreenFor(stageViewport(554, 880), withTablet);
+  assert.deepEqual([at554.width, at554.height], [504, 799]);
+  const at555 = await postedScreenFor(stageViewport(555, 880), withTablet);
+  assert.deepEqual([at555.width, at555.height], [800, 1280]);
+  // The only close fit is a floor screen, a wider screen exists but fits worse: the wider one is taken (an enlarged
+  // page is blurred, which is worse than a crop).
+  const wider = await postedScreenFor(stageViewport(600, 960), [
+    { height: 799, rate: 30, width: 504 },
+    { height: 1000, rate: 30, width: 800 },
+  ]);
+  assert.deepEqual([wider.width, wider.height], [800, 1000]);
+  // Nothing wider exists: the floor screen is still taken, never an empty choice.
+  const only = await postedScreenFor(stageViewport(600, 960), floorOnly);
+  assert.equal(only.width <= 504, true);
+  // A phone is not affected.
+  const phone = await postedScreenFor(stageViewport(412, 775), withTablet);
+  assert.equal(phone.width <= 504, true);
 });
 
 test("n.eko adapter emits explicit screen-configuration telemetry for mobile viewport updates", async () => {
