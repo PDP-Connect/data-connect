@@ -13,6 +13,7 @@ import { findManifestForConnectorId } from "../sources/lib/relationships.ts";
 import type { OwnerConnectorTemplateLike } from "./connection-catalog.ts";
 import { resolvePackagedConnectorAssetDir } from "./connector-manifests-dir.ts";
 import { isActiveConnectorRunSummaryStatus } from "./connector-run-summary-status.ts";
+import { type RecordRangeFilter, recordFilterParams } from "./record-filter-params.ts";
 import {
   getOwnerToken,
   getRsInternalUrl,
@@ -303,7 +304,7 @@ export async function queryRecords(
      */
     filter?: Record<string, string>;
     /** Range filters on declared range fields, encoded as `filter[field][op]=value`. */
-    range?: Record<string, { gt?: string; gte?: string; lt?: string; lte?: string }>;
+    range?: RecordRangeFilter;
     limit?: number;
     order?: "asc" | "desc";
     /** Ends the request when aborted. */
@@ -313,19 +314,7 @@ export async function queryRecords(
     window?: "exact" | "none";
   } = {}
 ): Promise<RecordsPage> {
-  const filterParams: Record<string, string> = {};
-  for (const [field, ops] of Object.entries(opts.range ?? {})) {
-    for (const [op, value] of Object.entries(ops)) {
-      if (value !== undefined) {
-        filterParams[`filter[${field}][${op}]`] = value;
-      }
-    }
-  }
-  if (opts.filter) {
-    for (const [field, value] of Object.entries(opts.filter)) {
-      filterParams[`filter[${field}]`] = value;
-    }
-  }
+  const filterParams = recordFilterParams(opts);
   const body = (await authedFetch(`/v1/streams/${encodeURIComponent(stream)}/records`, {
     connection_id: opts.connectionId,
     connector_id: connectorId,

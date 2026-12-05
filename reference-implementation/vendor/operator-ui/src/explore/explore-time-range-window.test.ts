@@ -53,6 +53,11 @@ interface StreamSpec {
   records: FakeRecord[];
 }
 
+/** A record's fields: the time field, and a second date far from every window that no window should be read on. */
+function recordData(record: FakeRecord): Record<string, string> {
+  return { [FIELD]: record.at, other_at: "2020-01-01T00:00:00.000Z" };
+}
+
 function dataSource(opts: {
   /** Receives the name of each stream whose read was told to stop. */
   aborted?: string[];
@@ -109,18 +114,20 @@ function dataSource(opts: {
     listTraces: notStubbed,
     queryRecords: (_connectorId: string, stream: string, queryOpts?: Record<string, unknown>) => {
       const spec = specs.find((one) => one.name === stream) as StreamSpec;
+      // The window arrives as `{ [field]: { gte, lt } }`. Like the server, the fake accepts one range, on the field the
+      // stream declares, with operators it declares; anything else is a 400. (The reference server's own parser reads the
+      // encoded query in the reference-implementation suite: explore-time-range-window-server-parser.test.ts.)
+      const rangeEntries = Object.entries((queryOpts?.range ?? {}) as Record<string, Record<string, string>>);
+      if (rangeEntries.length > 1 || rangeEntries.some(([field]) => field !== FIELD)) {
+        return Promise.reject(new Error(`Range filters are not declared for '${rangeEntries.map(([field]) => field).join(", ")}'`));
+      }
+      const [rangeField, rangeBounds] = rangeEntries[0] ?? [];
+      if (rangeBounds && Object.keys(rangeBounds).some((operator) => !["gt", "gte", "lt", "lte"].includes(operator))) {
+        return Promise.reject(new Error("Unsupported range operator"));
+      }
       const call = {
         ...(typeof queryOpts?.cursor === "string" ? { cursor: queryOpts.cursor } : {}),
-        // The window arrives as `{ [field]: { gte, lt } }`; the fake keeps it as one field and its bounds.
-        ...(queryOpts?.range
-          ? (() => {
-              const [field, bounds] = Object.entries(queryOpts.range as Record<string, { gte?: string; lt?: string }>)[0] as [
-                string,
-                { gte?: string; lt?: string },
-              ];
-              return { range: { field, ...bounds } };
-            })()
-          : {}),
+        ...(rangeField && rangeBounds ? { range: { field: rangeField, ...rangeBounds } } : {}),
       };
       opts.calls.push(call);
       const signal = queryOpts?.signal as AbortSignal | undefined;
@@ -146,8 +153,9 @@ function dataSource(opts: {
       // The source honours a range filter when it is sent (unless it is the kind that ignores it).
       const range = spec.behavior === "ignore-range" ? undefined : call.range;
       const matching = spec.records.filter((record) => {
-        const ms = Date.parse(record.at);
-        return !range || ((range.gte === undefined || ms >= Date.parse(range.gte)) && (range.lt === undefined || ms < Date.parse(range.lt)));
+        // Filtered on the field the range names, as the server does; a record with no value there never matches.
+        const ms = Date.parse(range ? (recordData(record)[range.field] ?? "") : record.at);
+        return !range || (Number.isFinite(ms) && ((range.gte === undefined || ms >= Date.parse(range.gte)) && (range.lt === undefined || ms < Date.parse(range.lt))));
       });
       const limit = typeof queryOpts?.limit === "number" ? queryOpts.limit : 50;
       const start = call.cursor === "same" ? limit : call.cursor ? Number(call.cursor) : 0;
@@ -162,7 +170,7 @@ function dataSource(opts: {
       }
       return Promise.resolve({
         data: slice.map((record) => ({
-          data: { [FIELD]: record.at },
+          data: recordData(record),
           emitted_at: record.at,
           id: record.id,
           object: "record" as const,
@@ -455,4 +463,15 @@ test("no more than the allowed number of sources are read at once", async () => 
   } finally {
     Object.assign(TIME_RANGE_LIMITS, saved);
   }
+});
+
+test("a window sent as a range on another field, or with an operator the source does not take, is rejected rather than read as 'no records'", async () => {
+  const source = dataSource({ calls: [], records: recordsAround(0, 3) });
+  const read = (range: unknown) => source.queryRecords("mail", "messages", { range } as never);
+  await assert.rejects(read({ other_at: { gte: WINDOW.since } }), /not declared for 'other_at'/);
+  await assert.rejects(read({ [FIELD]: { gte: WINDOW.since }, other_at: { gte: WINDOW.since } }), /not declared/);
+  await assert.rejects(read({ [FIELD]: { between: WINDOW.since } }), /Unsupported range operator/);
+  assert.equal((await read({ [FIELD]: { gte: WINDOW.since, lt: WINDOW.until } })).data.length, 3);
+  // A window on the other date would list nothing here: the fixture's other date is outside every window.
+  assert.equal((await read({ [FIELD]: { gte: "2019-01-01T00:00:00.000Z", lt: "2021-01-01T00:00:00.000Z" } })).data.length, 0);
 });
