@@ -327,7 +327,11 @@ async function withServerLane(
 
 let databaseCounter = 0;
 
-async function withLane(backend: Backend, run: (lane: Lane) => Promise<void>): Promise<void> {
+async function withLane(
+  backend: Backend,
+  run: (lane: Lane) => Promise<void>,
+  templateName: string | null = process.env.PDPP_TEST_POSTGRES_TEMPLATE ?? null
+): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), "pdpp-revision-atomicity-"));
   try {
     if (backend === "sqlite") {
@@ -341,6 +345,7 @@ async function withLane(backend: Backend, run: (lane: Lane) => Promise<void>): P
         closeConnections: closePostgresStorage,
         connectionString: POSTGRES_URL,
         databaseName: `pdpp_revision_atomicity_${process.pid}_${databaseCounter}`,
+        templateName,
       },
       (url) => withServerLane(backend, { dbPath: ":memory:", postgresUrl: url }, run)
     );
@@ -732,10 +737,14 @@ function gate(): { readonly open: () => void; readonly wait: Promise<void> } {
 }
 
 /** Register one test per backend. The Postgres one skips without a dedicated test database. */
-function laneTest(name: string, body: (lane: Lane, context: TestContext) => Promise<void>): void {
+function laneTest(
+  name: string,
+  body: (lane: Lane, context: TestContext) => Promise<void>,
+  { coldPostgres = false }: { coldPostgres?: boolean } = {}
+): void {
   for (const backend of BACKENDS) {
     test(testName(backend, name), { skip: backend === "postgres" ? POSTGRES_SKIP : false }, (context) =>
-      withLane(backend, (lane) => body(lane, context))
+      withLane(backend, (lane) => body(lane, context), backend === "postgres" && coldPostgres ? null : undefined)
     );
   }
 }
@@ -2716,7 +2725,7 @@ laneTest("legacy column default: a device proof stays covered when the flag defa
     "the run-history writer records a device run as not scheduler-managed whatever the column default"
   );
   await assertCovered(lane, "run-legacy-default", "the device proof is eligible on a legacy-default table");
-});
+}, { coldPostgres: true });
 
 laneTest("legacy column default: a device run stamped scheduler-managed is not scheduler history", async (lane) => {
   await commitProof(lane, "run-stamped");
@@ -2822,5 +2831,5 @@ test("upgrade [real PostgreSQL]: rows from before the collection revision fail c
     await assertRetired(lane, "a proof without a revision is unknown after the upgrade");
     await commitProof(lane, "run-after-upgrade");
     await assertCovered(lane, "run-after-upgrade", "the first proof after the upgrade is current");
-  });
+  }, null);
 });

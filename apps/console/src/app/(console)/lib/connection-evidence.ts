@@ -776,7 +776,7 @@ export function resolveRecordCountDisplay(overview: ConnectorOverview): RecordCo
     return {
       label: formatTotalRecordsLabel(overview.totalRecords, overview.totalRecordsState, "records"),
       reliable: false,
-      title: `Records count unverified: the latest snapshot is ${overview.totalRecordsState}`,
+      title: `Records are being recounted, so this figure may be behind (the latest snapshot is ${overview.totalRecordsState})`,
     };
   }
   return {
