@@ -487,7 +487,7 @@ const LISTING_FALLBACK_STATUSES: ReadonlySet<number> = new Set([404, 500, 502, 5
 /**
  * The per-app instance handle the owner listing gives a stored connection id, or undefined when it has none or the
  * listing is down: a 404, 500, 502 or 503, or an unreachable server, or a body that is JSON but not a list of rows
- * with a usable handle. The caller then sends the stored id as `connection_id`, as it did before handles. Every
+ * with a usable handle (a non-blank string; a row with a blank one is skipped and the scan goes on). The caller then sends the stored id as `connection_id`, as it did before handles. Every
  * other outcome is thrown, so opening a record never falls back on behalf of a caller the server refused: a 401 or
  * 403, any other status (400, 409, 429), a failed session check, a redirect (the listing is fetched without
  * following them, so a login redirect arrives as a 3xx and is not read as a page), and a body that is not JSON.
@@ -512,7 +512,9 @@ async function lookupOwnerInstanceHandle(connectorId: string, connectionId: stri
   for (const row of rows) {
     if (row && typeof row === "object" && (row as { connection_id?: unknown }).connection_id === connectionId) {
       const handle = (row as { instance_id?: unknown }).instance_id;
-      return typeof handle === "string" && handle !== "" ? handle : undefined;
+      if (typeof handle === "string" && handle.trim() !== "") {
+        return handle;
+      }
     }
   }
   return undefined;
