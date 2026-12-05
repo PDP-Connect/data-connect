@@ -56,6 +56,7 @@ Usage:
   pdpp grant timeline <grant-id> [--as-url <url> | --rs-url <url>] [--format json|table]
   pdpp trace show <trace-id> [--as-url <url> | --rs-url <url>] [--format json|table]
   pdpp inspect <grant|request|manifest> <path-or-> [--format json|table]
+  pdpp reset-owner-password [<sign-in-name>]  (reference-only; run on the server's own host, in a terminal; no network)
   pdpp seed [--connector <name[,name...]>] [--as-url <url>] [--rs-url <url>] [--subject <id>]
     Seeds the running reference server with deterministic fixture data for local
     development. Defaults to spotify, github, reddit. Requires open local-dev owner
@@ -73,6 +74,8 @@ const COMMANDS = {
   owner: runOwner,
   provider: runProvider,
   query: runQuery,
+  "reset-owner-password": async (args: string[]) =>
+    (await import("./commands/reset-owner-password.ts")).resetOwnerPassword(args[0]),
   run: runRun,
   seed: async (args: string[]) => (await import("./commands/seed.ts")).runSeed(args),
   trace: runTrace,

@@ -9,7 +9,7 @@ import { createRoot } from "react-dom/client"
 import { ProviderLinkSetting } from "./provider-link-setting.tsx"
 
 async function withSetting(
-  answer: unknown,
+  answer: unknown | (() => Response | Promise<Response>),
   outcome: string | undefined,
   check: (root: HTMLElement, dom: JSDOM) => void | Promise<void>,
 ) {
@@ -23,7 +23,7 @@ async function withSetting(
     fetch: (path: string, init: RequestInit) => {
       assert.equal(path, "/owner/provider")
       assert.equal(init.credentials, "same-origin")
-      return Promise.resolve(Response.json(answer))
+      return Promise.resolve(typeof answer === "function" ? (answer as () => Response | Promise<Response>)() : Response.json(answer))
     },
   }
   const previous = Object.getOwnPropertyDescriptors(globalThis)
@@ -53,10 +53,11 @@ test("draws nothing when the household has no sign-in service", async () => {
 test("a person without the service asks for their password before adding it", async () => {
   await withSetting({ ...available, linked: false }, undefined, async (root, dom) => {
     assert.match(root.textContent ?? "", /Pocket ID[\s\S]*Not linked/u)
-    assert.equal(root.querySelector("form"), null, "nothing asks for a password until Add is pressed")
-    const row = root.querySelector<HTMLButtonElement>('[data-row="provider"]')
-    assert.ok(row)
-    await act(async () => row.click())
+    assert.equal(root.querySelector("form"), null, "nothing asks for a password until the button is pressed")
+    const link = [...root.querySelectorAll("button")].find((button) => button.textContent === "Link Pocket ID")
+    assert.ok(link, "the button names the service")
+    assert.equal([...root.querySelectorAll("button")].some((button) => button.textContent === "Add"), false)
+    await act(async () => link.click())
     const form = root.querySelector("form")
     assert.ok(form)
     assert.equal(form.getAttribute("action"), "/owner/provider/link")
@@ -65,18 +66,52 @@ test("a person without the service asks for their password before adding it", as
   })
 })
 
-test("a person who already linked the service is not asked again", async () => {
-  await withSetting({ ...available, linked: true }, undefined, (root) => {
+test("a person who already linked the service is not asked again, and cannot unlink their only way in", async () => {
+  await withSetting({ ...available, linked: true, hasPassword: false }, undefined, (root) => {
     assert.match(root.textContent ?? "", /Pocket ID[\s\S]*Linked/u)
-    assert.equal(root.querySelector("button"), null)
+    assert.equal(root.querySelector("button"), null, "no Unlink without a password to fall back on")
   })
+})
+
+test("a person who also has a password can unlink the service", async () => {
+  await withSetting({ ...available, linked: true, hasPassword: true }, undefined, async (root, dom) => {
+    const unlink = [...root.querySelectorAll("button")].find((button) => button.textContent === "Unlink")
+    assert.ok(unlink)
+    assert.equal(root.querySelector("form"), null, "one press does not unlink")
+    await act(async () => unlink.click())
+    const form = root.querySelector("form")
+    assert.ok(form)
+    assert.equal(form.getAttribute("action"), "/owner/provider/unlink")
+    assert.equal(form.method, "post")
+    assert.deepEqual(Object.fromEntries(new dom.window.FormData(form)), { _csrf: "csrf-1" })
+  })
+})
+
+test("a failed read is not the same as no sign-in service, and can be tried again", async () => {
+  let calls = 0
+  await withSetting(
+    () => {
+      calls += 1
+      return calls === 1 ? new Response("down", { status: 503 }) : Response.json({ ...available, linked: false })
+    },
+    undefined,
+    async (root) => {
+      assert.match(root.querySelector('[role="alert"]')?.textContent ?? "", /Couldn’t check the sign-in service/u)
+      const retry = [...root.querySelectorAll("button")].find((button) => button.textContent === "Try again")
+      assert.ok(retry, "a retry stays available")
+      await act(async () => retry.click())
+      assert.match(root.textContent ?? "", /Pocket ID[\s\S]*Not linked/u)
+      assert.equal(calls, 2)
+    },
+  )
+  await withSetting({ provider: null }, undefined, (root) => assert.equal(root.textContent, ""), )
 })
 
 test("says why a link did not finish in plain words", async () => {
   await withSetting({ ...available, linked: false }, "provider_identity_already_linked", (root) => {
     assert.match(root.querySelector('[role="alert"]')?.textContent ?? "", /already belongs to someone here/u)
   })
-  await withSetting({ ...available, linked: true }, "success", (root) => {
+  await withSetting({ ...available, linked: true, hasPassword: true }, "success", (root) => {
     assert.match(root.querySelector('[role="status"]')?.textContent ?? "", /one of the ways you sign in/u)
   })
 })

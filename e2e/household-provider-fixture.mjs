@@ -162,6 +162,7 @@ function fixtureHandler(callbackUrl, attempts, codes, state) {
         })
       case "GET /jwks":
         state.jwksRequests += 1
+        await state.keyHold
         return json(res, 200, { keys: state.jwks })
       case "GET /authorize": {
         const request = authorizationRequest(url.searchParams, callbackUrl)
@@ -320,6 +321,7 @@ export async function startHouseholdProviderFixture({ callbackUrl }) {
       jwks: [first.jwk],
       jwksRequests: 0,
       tokenHold: undefined,
+      keyHold: undefined,
       // Signs under the published key id, so only the signature is wrong.
       otherKey: generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey,
     }
@@ -368,8 +370,15 @@ export async function startHouseholdProviderFixture({ callbackUrl }) {
       return () => { state.tokenHold = undefined; release() }
     }
 
+    /** Holds every key-set response until the returned function is called. */
+    function holdKeys() {
+      let release
+      state.keyHold = new Promise(resolve => { release = resolve })
+      return () => { state.keyHold = undefined; release() }
+    }
+
     return {
-      issuer, clientId, certificatePath, close, setFault, rotateKey, holdTokens,
+      issuer, clientId, certificatePath, close, setFault, rotateKey, holdTokens, holdKeys,
       jwksRequests: () => state.jwksRequests,
     }
   } catch (error) {

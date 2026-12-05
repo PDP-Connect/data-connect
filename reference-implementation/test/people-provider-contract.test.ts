@@ -23,9 +23,12 @@ import { startHouseholdProviderFixture } from "../../e2e/household-provider-fixt
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { buildAsApp } from "../server/index.ts";
 import { OWNER_CSRF_COOKIE_NAME } from "../server/owner-csrf.ts";
-import { startOidc } from "../server/people-oidc.ts";
+import { forgetProviderKeys, startOidc } from "../server/people-oidc.ts";
+import { main as pdppCli } from "../cli/main.ts";
 import { createOwnerPasswordVerifier } from "../server/owner-password-verifier.ts";
+import { AdminResetRefusedError, resetAdminPassword } from "../server/people-admin-reset.ts";
 import { closePostgresStorage, initPostgresStorage, isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
+import { createConsentChallengeStore } from "../server/stores/consent-challenge-store.ts";
 import { createOwnerPasswordVerifierStore } from "../server/stores/owner-password-verifier-store.ts";
 import { getOwnerSessionStore } from "../server/stores/owner-session-store.ts";
 import { isOidcIdentityLinked, linkOidcIdentity, readOidcConfig } from "../server/stores/people-oidc-store.ts";
@@ -84,7 +87,10 @@ interface World {
 	providerSignIn(person: Person): Promise<Response>;
 }
 
-async function withProviderWorld(run: (world: World) => Promise<void>): Promise<void> {
+async function withProviderWorld(
+	run: (world: World) => Promise<void>,
+	options: { readProviderLabel?: () => Promise<string | undefined> } = {},
+): Promise<void> {
 	const people = createPeopleStore();
 	await people.adoptInstallOwner(ownerSubject);
 	const port = await loopbackPort();
@@ -92,6 +98,7 @@ async function withProviderWorld(run: (world: World) => Promise<void>): Promise<
 	const app = buildAsApp({
 		asPublicUrl: origin, ownerAuthPassword: OWNER_PASSWORD, ownerAuthSubjectId: ownerSubject,
 		ownerPasswordVerifierStore: createOwnerPasswordVerifierStore(),
+		...(options.readProviderLabel ? { readProviderLabel: options.readProviderLabel } : {}),
 		...TEST_INTROSPECTION_SERVER_OPTS,
 	});
 	const ca = getCACertificates("default");
@@ -412,7 +419,7 @@ peopleTest("sign-in-page-leads-with-the-provider-and-keeps-the-password-one-step
 	const returnTo = "/settings/sign-in";
 	const first = await page(`/owner/login?return_to=${encodeURIComponent(returnTo)}`);
 	assert.match(first, /Continue with Household/u);
-	assert.match(first, />Not you\?<\/button>/u);
+	assert.doesNotMatch(first, /Not you\?/u, "nobody is named on this page, so there is no one to say it is not");
 	assert.doesNotMatch(first, /name="password"/u, "the password form waits until it is asked for");
 	const link = /<a href="([^"]+)">Use a password instead<\/a>/u.exec(first)?.[1]?.replaceAll("&amp;", "&");
 	assert.ok(link, "a plain link opens the password form");
@@ -420,7 +427,11 @@ peopleTest("sign-in-page-leads-with-the-provider-and-keeps-the-password-one-step
 	assert.match(first, /Help signing in/u);
 
 	const withPassword = await page(link);
-	assert.match(withPassword, /Continue with Household/u, "the provider stays one press away");
+	// The explicit password page reads nothing about the provider, so it cannot name it; the way back is one link.
+	assert.doesNotMatch(withPassword, /Continue with/u);
+	const back = /<a href="([^"]+)">Use your sign-in service instead<\/a>/u.exec(withPassword)?.[1]?.replaceAll("&amp;", "&");
+	assert.ok(back, "the provider stays one link away");
+	assert.equal(new URL(back, world.origin).searchParams.get("return_to"), returnTo);
 	assert.match(withPassword, /name="password"/u);
 	assert.doesNotMatch(withPassword, /Use a password instead/u);
 
@@ -439,44 +450,187 @@ peopleTest("sign-in-page-leads-with-the-provider-and-keeps-the-password-one-step
 	assert.match(failedHtml, /Continue with Household/u);
 })));
 
-peopleTest("provider-attempt-ends-at-its-deadline", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+peopleTest("someone-the-provider-knows-but-nobody-invited-is-told-so-plainly", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+	const attempt = await world.authorize(await world.post("/owner/provider/login", {}), "maya");
+	const refused = await fetch(attempt.callback, { headers: { Accept: "text/html", Cookie: attempt.browser }, redirect: "manual" });
+	assert.equal(refused.status, 403);
+	assert.ok(!refused.headers.getSetCookie().some((cookie) => cookie.startsWith(`${SESSION_COOKIE}=`)), "no one is signed in");
+	const html = await refused.text();
+	// The words are the page's heading, in the page's own colour, with the one thing that can help.
+	assert.match(html, /<h1[^>]*>\s*You don’t have a DataConnect here yet\.\s*<\/h1>/u);
+	assert.match(html, /Ask whoever manages this server for an invite\./u);
+	assert.doesNotMatch(html, /hosted-ui-error|role="alert"/u, "not an error message over a form");
+	assert.doesNotMatch(html, /name="password"|name="signInName"/u, "no sign-in form under it");
+	assert.doesNotMatch(html, /Not you\?/u);
+	const actions = [...html.matchAll(/<button\b[^>]*>([^<]*)<\/button>/gu)].map((match) => match[1]);
+	assert.deepEqual(actions, ["Use a different account"], "one action");
+	const form = /<form[^>]*action="([^"]+)"/u.exec(html)?.[1];
+	assert.equal(form, "/owner/provider/login");
+	assert.match(html, /name="choose_account" value="1"/u, "it asks the provider to show its own account choice");
+})));
+
+peopleTest("turning-the-provider-off-names-anyone-left-with-no-way-in-and-refuses-until-resolved", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+	const { fixture, people, admin } = world;
+	const sql = async (text: string, params: unknown[]) => {
+		let n = 0;
+		if (isPostgresStorageBackend()) await postgresQuery(text.replace(/\?/gu, () => `$${++n}`), params);
+		else getDb().prepare(text).run(...params);
+	};
+	// Maya joined through the provider and has no password; nobody else depends on it.
+	const maya = await people.createPerson({ isAdmin: false, name: "Maya", signInName: "maya", subjectId: "person_maya_off", verifier: null });
+	await sql("INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id) VALUES (?, ?, ?)", [fixture.issuer, "household-maya", maya.personId]);
+	const config = async () => (await (await world.get("/owner/provider/config", admin)).json()) as {
+		active: { revision: string } | null; providerOnlyPeople: string[];
+	};
+	const before = await config();
+	assert.ok(before.active);
+	assert.deepEqual(before.providerOnlyPeople, ["Maya"], "the page can name who would be left out");
+
+	// Refused while anyone would be left with no way in; the provider keeps working.
+	const refused = await world.post("/owner/provider/disable", { revision: before.active.revision }, admin);
+	assert.equal(refused.status, 409);
+	assert.deepEqual(await refused.json(), { error: { code: "provider_only_people" } });
+	assert.match(await (await world.get("/owner/login")).text(), /Continue with Household/u);
+
+	// A stale page cannot turn it off either.
+	const stale = await world.post("/owner/provider/disable", { revision: "a-revision-nobody-has" }, admin);
+	assert.equal(stale.status, 409);
+	assert.deepEqual(await stale.json(), { error: { code: "stale" } });
+
+	// Maya gets a password: nobody is left out any more, and now it turns off.
+	await sql("UPDATE people SET verifier_json = ? WHERE person_id = ?", [JSON.stringify(await createOwnerPasswordVerifier("maya has a password now")), maya.personId]);
+	assert.deepEqual((await config()).providerOnlyPeople, []);
+	const off = await world.post("/owner/provider/disable", { revision: before.active.revision }, admin);
+	assert.equal(off.status, 204);
+	assert.equal((await config()).active, null);
+	assert.equal(((await (await world.get("/owner/provider")).json()) as { provider: unknown }).provider, null);
+	assert.doesNotMatch(await (await world.get("/owner/login")).text(), /Continue with/u);
+	assert.ok(await signInAs(world.origin, "maya", "maya has a password now"), "Maya signs in with her password");
+	assert.ok(await signInAs(world.origin, "sam", OWNER_PASSWORD), "so does the admin");
+	// Turning it off twice is a stale request, not a crash.
+	assert.equal((await world.post("/owner/provider/disable", { revision: before.active.revision }, admin)).status, 409);
+})));
+
+peopleTest("a-person-can-unlink-the-provider-only-while-they-keep-a-password", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
 	const { fixture, people } = world;
-	const password = "a password for the deadline test";
-	await people.createPerson({
-		isAdmin: false, name: "Maya", signInName: "maya", subjectId: "person_maya_deadline",
+	const sql = async (text: string, params: unknown[]) => {
+		let n = 0;
+		if (isPostgresStorageBackend()) await postgresQuery(text.replace(/\?/gu, () => `$${++n}`), params);
+		else getDb().prepare(text).run(...params);
+	};
+	const password = "a password for kit";
+	const kit = await people.createPerson({
+		isAdmin: false, name: "Kit", signInName: "kit", subjectId: "person_kit_unlink", verifier: await createOwnerPasswordVerifier(password),
+	});
+	const maya = await people.createPerson({ isAdmin: false, name: "Maya", signInName: "maya", subjectId: "person_maya_unlink", verifier: null });
+	await sql("INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id) VALUES (?, ?, ?)", [fixture.issuer, "household-maya", maya.personId]);
+	await sql("INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id) VALUES (?, ?, ?)", [fixture.issuer, "household-maya-other", kit.personId]);
+	const state = async (cookie: string) => (await (await world.get("/owner/provider", cookie)).json()) as { linked?: boolean; hasPassword?: boolean };
+
+	// Maya has only the provider: it tells the page so, and the server refuses to take it away.
+	const mayaSession = cookieOf(await world.providerSignIn("maya"), SESSION_COOKIE);
+	assert.ok(mayaSession);
+	assert.deepEqual({ linked: (await state(mayaSession)).linked, hasPassword: (await state(mayaSession)).hasPassword }, { linked: true, hasPassword: false });
+	const refused = await world.post("/owner/provider/unlink", {}, mayaSession);
+	assert.equal(refused.status, 409);
+	assert.deepEqual(await refused.json(), { error: { code: "provider_no_other_way_in" } });
+	assert.equal((await state(mayaSession)).linked, true, "nothing was removed");
+
+	// Kit has a password too: unlinking works, leaves the password, and is Kit's alone.
+	const kitSession = await signInAs(world.origin, "kit", password);
+	assert.deepEqual({ linked: (await state(kitSession)).linked, hasPassword: (await state(kitSession)).hasPassword }, { linked: true, hasPassword: true });
+	assert.equal((await world.post("/owner/provider/unlink", {}, kitSession)).status, 204);
+	assert.equal((await state(kitSession)).linked, false);
+	assert.equal((await state(mayaSession)).linked, true, "Maya's link was not touched");
+	assert.ok(await signInAs(world.origin, "kit", password), "Kit still signs in with the password");
+	assert.equal((await world.post("/owner/provider/unlink", {}, kitSession)).status, 409, "a second unlink is a stale request");
+	assert.equal((await world.post("/owner/provider/unlink", {})).status, 401, "nobody signed in unlinks nothing");
+})));
+
+peopleTest("not-you-on-an-approval-signs-out-and-returns-to-the-same-request-as-someone-else", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+	const { fixture, people, admin } = world;
+	const sql = async (text: string, params: unknown[]) => {
+		let n = 0;
+		if (isPostgresStorageBackend()) await postgresQuery(text.replace(/\?/gu, () => `$${++n}`), params);
+		else getDb().prepare(text).run(...params);
+	};
+	const maya = await people.createPerson({ isAdmin: false, name: "Maya", signInName: "maya", subjectId: "person_maya_switch", verifier: null });
+	await sql("INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id) VALUES (?, ?, ?)", [fixture.issuer, "household-maya", maya.personId]);
+
+	// Sam has an approval waiting: an app asked to read his data.
+	const challenges = createConsentChallengeStore();
+	const authorizeParams = {
+		client_id: "https://app.example.test/client.json", code_challenge: "abc", code_challenge_method: "S256",
+		redirect_uri: "https://app.example.test/callback", resource: null, response_type: "code", scope: null, state: "xyz",
+	};
+	const now = Date.now();
+	await challenges.create({
+		authorizeParams, client: { client_id: authorizeParams.client_id }, createdAt: now, expiresAt: now + 600_000,
+		id: "cc_switch_test", ownerSubjectId: ownerSubject, renderModelInputs: {},
+	});
+
+	// The approval says whose it is, because several people share this install.
+	const model = await fetch(new URL("/oauth/authorize/consent-challenges/cc_switch_test", world.origin), { headers: { Cookie: admin } });
+	assert.equal(model.status, 200);
+	const samName = (await people.findBySubject(ownerSubject))?.name;
+	assert.ok(samName);
+	assert.deepEqual(((await model.json()) as { approver?: unknown }).approver, { name: samName });
+
+	// Only the person whose approval it is can use it to switch, and only with a real request behind it.
+	assert.equal((await world.post("/owner/provider/switch", { challenge: "cc_switch_test" })).status, 401);
+	assert.equal((await world.post("/owner/provider/switch", { challenge: "cc_nobody_has" }, admin)).status, 404);
+
+	// "Not you?": this browser is signed out, and the provider is asked to show its own account choice.
+	const started = await world.post("/owner/provider/switch", { challenge: "cc_switch_test" }, admin);
+	assert.equal(started.status, 303);
+	assert.equal(new URL(locationOf(started)).searchParams.get("prompt"), "select_account");
+	assert.match(started.headers.getSetCookie().find((cookie) => cookie.startsWith(`${SESSION_COOKIE}=`)) ?? "", /Max-Age=0|Expires=Thu, 01 Jan 1970/u, "the first person's session is cleared");
+	assert.equal(((await (await world.get("/owner/provider", admin)).json()) as { linked?: boolean }).linked, undefined, "the old session no longer signs anyone in");
+
+	// Maya picks her own account and lands back at the app's request, as herself, with nothing of Sam's.
+	const attempt = await world.authorize(started, "maya");
+	const finished = await world.get(attempt.callback, attempt.browser);
+	assert.equal(finished.status, 303);
+	const back = new URL(locationOf(finished), world.origin);
+	assert.equal(back.pathname, "/oauth/authorize");
+	assert.equal(back.searchParams.get("client_id"), authorizeParams.client_id);
+	assert.equal(back.searchParams.get("state"), "xyz");
+	const mayaSession = cookieOf(finished, SESSION_COOKIE);
+	assert.ok(mayaSession);
+	assert.equal(await challenges.readPending("cc_switch_test", maya.subjectId), null, "Sam's pending approval is not Maya's");
+})));
+
+/** A signed-in person with a password, and a link attempt that is 599 s old: one second from its end. */
+async function nearlyExpiredLink(world: World, name: string) {
+	const password = `a password for ${name}`;
+	await world.people.createPerson({
+		isAdmin: false, name, signInName: name.toLowerCase(), subjectId: `person_${name.toLowerCase()}_deadline`,
 		verifier: await createOwnerPasswordVerifier(password),
 	});
-	const maya = await signInAs(world.origin, "maya", password);
-	const linkedMaya = () => isOidcIdentityLinked({ issuer: fixture.issuer, subject: "household-maya", email: null });
-
-	// A callback admitted just before the cutoff, whose exchange finishes after it, links nothing.
-	const start = await world.post("/owner/provider/link", { currentPassword: password }, maya);
+	const session = await signInAs(world.origin, name.toLowerCase(), password);
+	const start = await world.post("/owner/provider/link", { currentPassword: password }, session);
 	mock.timers.enable({ apis: ["Date"], now: Date.now() });
 	mock.timers.tick(599 * 1000);
 	const attempt = await world.authorize(start, "maya");
+	return { session, attempt, subjectId: `person_${name.toLowerCase()}_deadline` };
+}
+
+peopleTest("provider-link-exchange-is-cancelled-at-the-attempts-end", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+	const { fixture } = world;
+	const { session, attempt } = await nearlyExpiredLink(world, "Maya");
+	// The provider holds its token answer past the attempt's end: the exchange is cancelled, nothing is linked.
 	const release = fixture.holdTokens();
-	const slow = world.get(attempt.callback, `${maya}; ${attempt.browser}`);
-	await new Promise((resolve) => setTimeout(resolve, 300));
-	mock.timers.tick(5 * 1000);
-	release();
-	const late = await slow;
-	assert.equal(late.status, 400, "a link whose exchange ran past the attempt's end is refused");
-	// The exchange is cut off at the deadline (verification fails) or its result is dropped (attempt over).
-	const lateCode = ((await late.json()) as { error: { code: string } }).error.code;
-	assert.ok(["provider_verification_failed", "invalid_provider_attempt"].includes(lateCode), lateCode);
-	assert.equal(await linkedMaya(), false);
-	mock.timers.reset();
+	try {
+		const late = await world.get(attempt.callback, `${session}; ${attempt.browser}`);
+		assert.equal(late.status, 400);
+		assert.deepEqual(await late.json(), { error: { code: "provider_verification_failed" } });
+	} finally {
+		release();
+		mock.timers.reset();
+	}
+	assert.equal(await isOidcIdentityLinked({ issuer: fixture.issuer, subject: "household-maya", email: null }), false);
 
-	// The write itself refuses past the deadline, even if every earlier check passed.
-	const active = await readOidcConfig("active");
-	assert.ok(active);
-	const identity = { issuer: fixture.issuer, subject: "household-maya", email: null };
-	const input = { revision: active.revision, identity, subjectId: "person_maya_deadline", sessionHash: sessionHash(maya) };
-	assert.equal(await linkOidcIdentity(people, { ...input, deadline: Date.now() - 1 }), "expired");
-	assert.equal(await linkedMaya(), false);
-	assert.equal(await linkOidcIdentity(people, { ...input, deadline: Date.now() + 60_000 }), "linked", "the same write passes inside the deadline");
-
-	// A provider that never answers cannot hold the exchange past the deadline.
+	// The same holds for a provider that never answers at all.
 	const stuck = fixture.holdTokens();
 	try {
 		const oidc = await startOidc({ issuer: fixture.issuer, client_id: fixture.clientId, sealed_client_secret: null },
@@ -487,6 +641,61 @@ peopleTest("provider-attempt-ends-at-its-deadline", () => onConfiguredStorage(()
 	} finally {
 		stuck();
 	}
+})));
+
+peopleTest("provider-link-whose-exchange-ends-after-the-cutoff-links-nothing", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+	const { fixture } = world;
+	const { session, attempt } = await nearlyExpiredLink(world, "Maya");
+	// The exchange itself finishes in time; the attempt's end passes while the provider's keys are still on the way.
+	forgetProviderKeys();
+	const release = fixture.holdKeys();
+	const slow = world.get(attempt.callback, `${session}; ${attempt.browser}`);
+	await new Promise((resolve) => setTimeout(resolve, 300));
+	mock.timers.tick(5 * 1000);
+	release();
+	const late = await slow;
+	mock.timers.reset();
+	assert.equal(late.status, 400);
+	assert.deepEqual(await late.json(), { error: { code: "invalid_provider_attempt" } });
+	assert.equal(await isOidcIdentityLinked({ issuer: fixture.issuer, subject: "household-maya", email: null }), false);
+})));
+
+peopleTest("provider-link-write-refuses-past-the-cutoff-even-after-a-wait-inside-the-fence", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+	const { fixture, people } = world;
+	const password = "a password for the slow write";
+	await people.createPerson({
+		isAdmin: false, name: "Maya", signInName: "maya", subjectId: "person_maya_deadline",
+		verifier: await createOwnerPasswordVerifier(password),
+	});
+	const maya = await signInAs(world.origin, "maya", password);
+	const linkedMaya = () => isOidcIdentityLinked({ issuer: fixture.issuer, subject: "household-maya", email: null });
+	const active = await readOidcConfig("active");
+	assert.ok(active);
+	const input = {
+		revision: active.revision, identity: { issuer: fixture.issuer, subject: "household-maya", email: null },
+		subjectId: "person_maya_deadline", sessionHash: sessionHash(maya),
+	};
+
+	// A statement inside the fence is slow, after the checks on the way in have passed: the insert still refuses.
+	const slowPeople = {
+		...people,
+		withPeopleWriteFence: (tables: Parameters<typeof people.withPeopleWriteFence>[0], body: Parameters<typeof people.withPeopleWriteFence>[1]) =>
+			people.withPeopleWriteFence(tables, (tx) => body({
+				...tx,
+				query: async (sql: string, params?: readonly unknown[]) => {
+					const rows = await tx.query(sql, params);
+					if (/FROM people_oidc_identities WHERE issuer = \? AND person_id/u.test(sql)) await new Promise((resolve) => setTimeout(resolve, 600));
+					return rows;
+				},
+			} as typeof tx)),
+	} as typeof people;
+	assert.equal(await linkOidcIdentity(slowPeople, { ...input, deadline: Date.now() + 300 }), "expired");
+	assert.equal(await linkedMaya(), false, "a write that ran past the cutoff left nothing behind");
+
+	// Past the cutoff on the way in is refused too; inside it, the same write goes through, slow or not.
+	assert.equal(await linkOidcIdentity(people, { ...input, deadline: Date.now() - 1 }), "expired");
+	assert.equal(await linkOidcIdentity(slowPeople, { ...input, deadline: Date.now() + 5_000 }), "linked");
+	assert.equal(await linkedMaya(), true);
 })));
 
 peopleTest("password-sign-in-works-while-the-provider-lookup-fails", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
@@ -512,28 +721,156 @@ peopleTest("password-sign-in-works-while-the-provider-lookup-fails", () => onCon
 
 peopleTest("provider-key-rotation-costs-one-key-fetch-and-an-unknown-key-is-refused", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
 	const { fixture } = world;
+	forgetProviderKeys();
 	const fetchedBy = async (signIn: () => Promise<Response>) => {
 		const before = fixture.jwksRequests();
 		const response = await signIn();
 		return { response, fetched: fixture.jwksRequests() - before };
 	};
+	// One clock for the server and the provider, so the key-refresh window can be crossed without waiting.
+	mock.timers.enable({ apis: ["Date"], now: Date.now() });
+	const afterRefreshWindow = () => mock.timers.tick(6 * 1000);
+
 	const ordinary = await fetchedBy(() => world.providerSignIn("sam"));
 	assert.equal(ordinary.response.status, 303);
-	assert.equal(ordinary.fetched, 1, "a sign-in reads the provider's keys once");
+	assert.equal(ordinary.fetched, 1, "a first sign-in reads the provider's keys once");
+	const again = await fetchedBy(() => world.providerSignIn("sam"));
+	assert.equal(again.response.status, 303);
+	assert.equal(again.fetched, 0, "the next sign-in reuses them");
 
-	// The provider rotates to a new key id; the next sign-in picks it up, still with one fetch.
+	// The provider rotates to a new key id. A sign-in after the refresh window picks it up, with one fetch.
 	fixture.rotateKey();
+	afterRefreshWindow();
 	const rotated = await fetchedBy(() => world.providerSignIn("sam"));
 	assert.equal(rotated.response.status, 303, "a new key id signs people in without a restart");
 	assert.equal(rotated.fetched, 1);
 
-	// A key id the provider never published is refused, and does not make the server fetch keys in a loop.
+	// A key id the provider never published is refused, and the server does not fetch keys in a loop for it.
+	afterRefreshWindow();
 	fixture.setFault("unknown-kid");
 	const unknown = await fetchedBy(() => world.providerSignIn("sam"));
 	assert.equal(unknown.response.status, 400);
 	assert.deepEqual(await unknown.response.json(), { error: { code: "provider_verification_failed" } });
-	assert.ok(unknown.fetched <= 1, `an unknown key id costs at most one key fetch (${unknown.fetched})`);
+	assert.equal(unknown.fetched, 1, "an unknown key id costs one key fetch");
+	let spent = 0;
+	for (let i = 0; i < 4; i++) {
+		const more = await fetchedBy(() => world.providerSignIn("sam"));
+		assert.equal(more.response.status, 400);
+		spent += more.fetched;
+	}
+	assert.equal(spent, 0, "more attempts with it inside the refresh window cost no further fetch");
 	fixture.setFault("none");
+	mock.timers.reset();
 })));
+
+peopleTest("people-signing-in-together-share-one-fetch-of-the-providers-keys", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+	const { fixture } = world;
+	forgetProviderKeys();
+	const attempts = await Promise.all(
+		Array.from({ length: 5 }, async () => await world.authorize(await world.post("/owner/provider/login", {}), "sam")),
+	);
+	const before = fixture.jwksRequests();
+	const release = fixture.holdKeys();
+	const pending = attempts.map((attempt) => world.get(attempt.callback, attempt.browser));
+	await new Promise((resolve) => setTimeout(resolve, 400));
+	assert.equal(fixture.jwksRequests() - before, 1, "five sign-ins waiting on the keys made one request");
+	release();
+	for (const response of await Promise.all(pending)) assert.equal(response.status, 303);
+	assert.equal(fixture.jwksRequests() - before, 1);
+})));
+
+peopleTest("the-password-page-never-waits-on-the-providers-settings", () => {
+	let reads = 0;
+	return onConfiguredStorage(() => withProviderWorld(async (world) => {
+		reads = 0;
+		const started = Date.now();
+		const explicit = await world.get("/owner/login?method=password");
+		assert.equal(explicit.status, 200);
+		assert.match(await explicit.text(), /name="password"/u);
+		assert.ok(Date.now() - started < 1_000, `an explicit password request answered at once (${Date.now() - started} ms)`);
+		assert.equal(reads, 0, "an explicit password request did not read the provider's settings");
+
+		// Everywhere else the read is bounded: a read that never settles is given up on.
+		const plain = Date.now();
+		const page = await world.get("/owner/login");
+		assert.equal(page.status, 200);
+		const html = await page.text();
+		assert.match(html, /name="password"/u);
+		assert.doesNotMatch(html, /Continue with/u);
+		assert.ok(reads >= 1, "the plain page tried the read");
+		assert.ok(Date.now() - plain < 4_000, `the plain page gave up on the read (${Date.now() - plain} ms)`);
+
+		// A wrong password puts the form back, also without waiting on the read for ever.
+		const wrong = Date.now();
+		const refused = await fetch(new URL("/owner/login", world.origin), {
+			method: "POST", body: JSON.stringify({ password: "not the password" }),
+			headers: { Accept: "text/html", "Content-Type": "application/json" }, redirect: "manual",
+		});
+		assert.equal(refused.status, 401);
+		assert.match(await refused.text(), /name="password"/u);
+		assert.ok(Date.now() - wrong < 4_000, `the refusal page gave up on the read (${Date.now() - wrong} ms)`);
+	}, { readProviderLabel: () => { reads += 1; return new Promise(() => undefined); } }));
+});
+
+peopleTest("an-admin-who-only-signs-in-with-the-provider-gets-back-in-from-the-server-while-it-is-down", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+	const { people } = world;
+	// The admin joined through the provider and never set a password.
+	const jo = await people.createPerson({ isAdmin: true, name: "Jo", signInName: "jo", subjectId: "person_jo_provider_only", verifier: null });
+	assert.equal(jo.hasVerifier, false);
+	const passwordStore = createOwnerPasswordVerifierStore();
+	const signIn = (password: string) => fetch(new URL("/owner/login", world.origin), {
+		method: "POST", body: JSON.stringify({ signInName: "jo", password }),
+		headers: { Accept: "application/json", "Content-Type": "application/json" }, redirect: "manual",
+	});
+	assert.equal((await signIn("jo has no password yet")).status, 401);
+
+	// The provider is down: its settings cannot even be read. The reset touches neither the provider nor the network.
+	const rename = async (from: string, to: string) => {
+		const sql = `ALTER TABLE ${from} RENAME TO ${to}`;
+		if (isPostgresStorageBackend()) await postgresQuery(sql, []);
+		else getDb().prepare(sql).run();
+	};
+	await world.fixture.close();
+	await rename("people_oidc_config", "people_oidc_config_away");
+	try {
+		// A person who is not an admin is still refused, and so is a name nobody has.
+		await people.createPerson({ isAdmin: false, name: "Kit", signInName: "kit", subjectId: "person_kit_provider_only", verifier: null });
+		await assert.rejects(
+			resetAdminPassword({ installOwnerSubjectId: ownerSubject, newPassword: "a password for kit, refused", passwordStore, people, signInName: "kit" }),
+			(error: unknown) => error instanceof AdminResetRefusedError && error.reason === "not_admin",
+		);
+		await resetAdminPassword({
+			installOwnerSubjectId: ownerSubject, newPassword: "jo's first password, set on the server", passwordStore, people, signInName: "jo",
+		});
+		assert.equal((await signIn("jo's first password, set on the server")).status, 302, "the admin signs in with the new password");
+		assert.equal((await signIn("jo has no password yet")).status, 401);
+		assert.equal((await people.findBySignInName("kit"))?.hasVerifier, false, "nobody else was given a password");
+	} finally {
+		await rename("people_oidc_config_away", "people_oidc_config");
+	}
+})));
+
+peopleTest("the-server-reset-command-can-be-run-from-the-pdpp-command-line", async () => {
+	const written: string[] = [];
+	const sink = (chunk: unknown) => { written.push(String(chunk)); return true; };
+	const stderr = { write: sink } as unknown as NodeJS.WriteStream;
+	const stdout = { write: sink } as unknown as NodeJS.WriteStream;
+	const tty = process.stdin.isTTY;
+	// Here there is no terminal and no durable database named, so the command refuses to go on;
+	// the point is that the command exists and is the one that answers.
+	const code = await pdppCli(["reset-owner-password", "sam"], { stderr, stdout });
+	assert.equal(code, 1);
+	assert.match(written.join(""), /PDPP_DB_PATH|interactive terminal|PDPP_OWNER_PASSWORD/u);
+	assert.doesNotMatch(written.join(""), /Unknown command group/u);
+	assert.equal(process.stdin.isTTY, tty);
+	assert.match(await helpText(), /reset-owner-password/u);
+});
+
+async function helpText(): Promise<string> {
+	const written: string[] = [];
+	const stdout = { write: (chunk: unknown) => { written.push(String(chunk)); return true; } } as unknown as NodeJS.WriteStream;
+	await pdppCli(["--help"], { stderr: stdout, stdout });
+	return written.join("");
+}
 
 registerCompletenessCheck("people-provider-contract.test.ts");

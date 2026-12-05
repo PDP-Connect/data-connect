@@ -255,9 +255,21 @@
 			"slice": "S5",
 			"status": "green_guard"
 		},
-		"provider-attempt-ends-at-its-deadline": {
+		"provider-link-exchange-is-cancelled-at-the-attempts-end": {
 			"file": "people-provider-contract.test.ts",
-			"reason": "A provider callback admitted before an attempt ends cannot finish or write after it, and a provider that never answers cannot hold the exchange past it.",
+			"reason": "A link whose exchange is still waiting on the provider when the attempt ends is cancelled and links nothing, and a provider that never answers cannot hold the exchange past it.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
+		"provider-link-whose-exchange-ends-after-the-cutoff-links-nothing": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "A link whose exchange finishes inside the attempt but whose result arrives after its end links nothing.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
+		"provider-link-write-refuses-past-the-cutoff-even-after-a-wait-inside-the-fence": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "The identity insert itself refuses once the attempt has ended by the database clock, even when a statement inside the fence was slow after the earlier checks passed.",
 			"slice": "S5",
 			"status": "green_guard"
 		},
@@ -270,6 +282,54 @@
 		"provider-key-rotation-costs-one-key-fetch-and-an-unknown-key-is-refused": {
 			"file": "people-provider-contract.test.ts",
 			"reason": "A rotated provider key signs people in with one key fetch, and an unpublished key id is refused.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
+		"people-signing-in-together-share-one-fetch-of-the-providers-keys": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "Five sign-ins waiting on the provider's keys at once make one key request.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
+		"the-password-page-never-waits-on-the-providers-settings": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "An explicit password request skips the provider settings read, and every other sign-in page gives up on a read that never settles.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
+		"an-admin-who-only-signs-in-with-the-provider-gets-back-in-from-the-server-while-it-is-down": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "The server's reset command gives an admin who has no password their first one, refuses a person who is not an admin, and needs neither the provider nor the network.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
+		"the-server-reset-command-can-be-run-from-the-pdpp-command-line": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "pdpp reset-owner-password is a command the command line knows, the one the sign-in help and the README name.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
+		"someone-the-provider-knows-but-nobody-invited-is-told-so-plainly": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "A provider account nobody invited gets a page whose heading says so, in normal colour, with one action to choose a different account, and no sign-in form.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
+		"turning-the-provider-off-names-anyone-left-with-no-way-in-and-refuses-until-resolved": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "The provider cannot be turned off while anyone has only the provider to sign in with; the page can name them, and once nobody is left out it turns off and passwords still work.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
+		"a-person-can-unlink-the-provider-only-while-they-keep-a-password": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "A person unlinks the provider from their own sign-in only while they keep a password; someone with only the provider is refused and keeps it, and nobody else's link is touched.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
+		"not-you-on-an-approval-signs-out-and-returns-to-the-same-request-as-someone-else": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "Not you? on an approval signs this browser out, asks the provider for its own account choice, and returns to the app's own request as the person who picks; only the approving person can use it, and only for a real pending request.",
 			"slice": "S5",
 			"status": "green_guard"
 		}

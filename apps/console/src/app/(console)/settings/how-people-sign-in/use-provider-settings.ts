@@ -47,10 +47,10 @@ const testProblems: ReadonlyMap<string, string> = new Map([
   ["provider_test_conflict", "This test sign-in couldn’t be saved. Start a new test."],
 ]);
 const saveProblems: ReadonlyMap<string, string> = new Map([
-  ["invalid_provider_config", "Check the provider address, App ID and name on the button."],
+  ["invalid_provider_config", "Check the provider address, Client ID and name on the button."],
   [
     "provider_only_people",
-    "Some people sign in only through the current service. Before you change the provider address or App ID, each of them needs to add a password or be removed.",
+    "Some people sign in only through the current service. Before you change the provider address or Client ID, each of them needs to add a password or be removed.",
   ],
   ["identity_taken", "This sign-in already belongs to someone else here. Test again with your own sign-in."],
   ["stale", "Test sign-in has expired or the settings changed. Test again before saving."],
@@ -61,12 +61,20 @@ const saveProblems: ReadonlyMap<string, string> = new Map([
   ["provider_origin_mismatch", "Open DataConnect at the server’s configured address to manage the sign-in service."],
 ]);
 
+const turnOffProblems: ReadonlyMap<string, string> = new Map([
+  [
+    "provider_only_people",
+    "Some people sign in only through this service. Each of them needs to add a password or be removed first.",
+  ],
+  ["stale", "The sign-in settings changed. Reload the page and try again."],
+]);
+
 function savedFields(config: Config): Fields {
   const candidate = config.draft ?? config.active;
   return {
     issuer: candidate?.issuer ?? "",
     clientId: candidate?.clientId ?? "",
-    label: candidate?.label ?? "Pocket ID",
+    label: candidate?.label ?? "",
   };
 }
 
@@ -143,7 +151,7 @@ function clearResultFromAddress() {
 
 export function useProviderSettings(testResult?: string) {
   const [load, setLoad] = useState<Load>(null);
-  const [fields, setFields] = useState<Fields>(() => ({ issuer: "", clientId: "", label: "Pocket ID" }));
+  const [fields, setFields] = useState<Fields>(() => ({ issuer: "", clientId: "", label: "" }));
   const [secretPresent, setSecretPresent] = useState(false);
   const [clearSecret, setClearSecret] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(() => initialFeedback(testResult));
@@ -214,7 +222,7 @@ export function useProviderSettings(testResult?: string) {
     clearFeedback();
     const mustSave = !config.draft || changed;
     if (mustSave && existingSecret && !clientSecret && !clearSecret) {
-      setFeedback("Enter the app secret again, or choose to use an app without a secret.");
+      setFeedback("Enter the client secret again, or choose to use a client without a secret.");
       return;
     }
     setBusy(true);
@@ -260,7 +268,34 @@ export function useProviderSettings(testResult?: string) {
     }
   }
 
+  async function turnOff() {
+    if (!config?.active || busy) {
+      return;
+    }
+    clearFeedback();
+    setBusy(true);
+    try {
+      const saved = await request("/disable", { revision: config.active.revision });
+      if (!saved.ok) {
+        const parsed = errorSchema.safeParse(await saved.json().catch(() => null));
+        const { code = "" } = parsed.success ? parsed.data.error : {};
+        setFeedback(turnOffProblems.get(code) ?? "Couldn’t turn off the sign-in service. Try again.");
+        // The list of people may have changed under the page: show the current one.
+        if (code === "provider_only_people" || code === "stale") {
+          setLoaded(await readConfig());
+        }
+        return;
+      }
+      await retry();
+    } catch {
+      setFeedback("Couldn’t confirm the change. Reload the page before trying again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return {
+    turnOff,
     busy,
     changeField,
     changingRegistration,

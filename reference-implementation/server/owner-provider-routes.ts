@@ -11,6 +11,7 @@ import { type ReadAuthority, readAuthorityMiddleware } from "./read-authority.ts
 import { CredentialEncryptionError } from "./stores/credential-encryption.ts";
 import {
 	beginOidcTest,
+	disableOidc,
 	enableOidc,
 	findOidcPersonSubject,
 	hasActiveOidcLink,
@@ -21,6 +22,7 @@ import {
 	readOidcConfig,
 	recordOidcTest,
 	saveOidcDraft,
+	unlinkOidcIdentity,
 } from "./stores/people-oidc-store.ts";
 import { type PeopleStore, type PersonRecord, previewPeopleInvite, redeemPeopleInvite } from "./stores/people-store.ts";
 
@@ -62,6 +64,7 @@ type TestFailure =
 /** What a signed-in person is told when adding the provider to their own sign-in fails. */
 type LinkFailure =
 	| "provider_session_required"
+	| "provider_no_other_way_in"
 	| "provider_link_password_required"
 	| "provider_password_rate_limited"
 	| "provider_disabled"
@@ -126,7 +129,7 @@ function returnToSettings(res: Response, outcome: "success" | TestFailure): void
 	res.status(303).setHeader("Location", `${SETTINGS}?test=${outcome}`).end();
 }
 
-function returnToMySignIn(res: Response, outcome: "success" | LinkFailure): void {
+function returnToMySignIn(res: Response, outcome: "success" | "unlinked" | LinkFailure): void {
 	res.status(303).setHeader("Location", `${MY_SIGN_IN}?link=${outcome}`).end();
 }
 
@@ -207,6 +210,8 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 	renderLoginFailure(req: R, res: S, failure: { error: LoginFailure; returnTo: string; status: number }): Promise<void>;
 	passwordBackedInstallOwner(): string | null;
 	verifyCurrentPassword(req: R, person: PersonRecord, password: string): Promise<OwnerPasswordCheckResult>;
+	resumeApproval(challengeId: string, subjectId: string): Promise<string | null>;
+	endSession(req: R, res: S): Promise<void>;
 }): void {
 	const callback = `${deps.origin}${BASE}/callback`;
 	const secure = deps.origin?.startsWith("https:") === true;
@@ -313,7 +318,7 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 		if (!onOrigin(req, res)) return;
 		const active = await readOidcConfig("active");
 		if (!active) {
-			res.json({ provider: null });
+			res.json({ provider: null, csrfToken: deps.ensureCsrfToken(req, res) });
 			return;
 		}
 		// A signed-in person also learns whether the provider is already part of their sign-in.
@@ -321,7 +326,10 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 		res.json({
 			provider: { label: active.label },
 			csrfToken: deps.ensureCsrfToken(req, res),
-			...(session ? { linked: await isPersonLinkedToActiveOidc(active.revision, session.sub) } : {}),
+			...(session ? {
+				linked: await isPersonLinkedToActiveOidc(active.revision, session.sub),
+				hasPassword: session.sub === deps.passwordBackedInstallOwner() || (await deps.people.findBySubject(session.sub))?.hasVerifier === true,
+			} : {}),
 		});
 	});
 
@@ -400,6 +408,54 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 		});
 		if (result !== "enabled") return error(res, 409, result);
 		res.status(204).end();
+	});
+
+	// Turn the provider off. Passwords stay the way in; the store refuses while anyone has only the provider.
+	app.post(`${BASE}/disable`, requireAdmin, async (req, res) => {
+		if (!onOrigin(req, res) || !deps.csrfAuthorized(req, res)) return;
+		if (req.readAuthority?.access !== "server_pages_only") return;
+		const result = await disableOidc(deps.people, {
+			revision: field(req.body, "revision"), passwordBackedInstallOwner: deps.passwordBackedInstallOwner(),
+		});
+		if (result !== "disabled") return error(res, 409, result);
+		res.status(204).end();
+	});
+
+	// "Not you?" on an approval: end this browser's sign-in here, then start again as someone else, back at
+	// the same request. Nothing the first person chose carries over, because the new person's approval of
+	// the request begins from the app's own request, not from the first person's pending one.
+	app.post(`${BASE}/switch`, async (req, res) => {
+		privateResponse(res);
+		if (!deps.csrfAuthorized(req, res)) return;
+		const session = await deps.readSession(req);
+		if (!session) return error(res, 401, "provider_session_required");
+		const resume = await deps.resumeApproval(field(req.body, "challenge"), session.sub);
+		if (!resume) return error(res, 404, "approval_unavailable");
+		const returnTo = deps.returnTo(resume);
+		const active = await readOidcConfig("active");
+		if (active && !onOrigin(req, res)) return;
+		await deps.endSession(req, res);
+		if (!active) {
+			res.status(303).setHeader("Location", `/owner/login?return_to=${encodeURIComponent(returnTo)}`).end();
+			return;
+		}
+		await begin(req, res, { kind: "login", returnTo }, active, true);
+	});
+
+	// Take the provider out of the signed-in person's own sign-in. The store refuses when it is their only way in.
+	app.post(`${BASE}/unlink`, async (req, res) => {
+		if (!onOrigin(req, res) || !deps.csrfAuthorized(req, res)) return;
+		const session = await deps.readSession(req);
+		if (!session) return replyLinkFailure(req, res, 401, "provider_session_required");
+		const active = await readOidcConfig("active");
+		if (!active) return replyLinkFailure(req, res, 404, "provider_disabled");
+		const result = await unlinkOidcIdentity(deps.people, {
+			revision: active.revision, subjectId: session.sub, passwordBackedInstallOwner: deps.passwordBackedInstallOwner(),
+		});
+		if (result === "no_other_way_in") return replyLinkFailure(req, res, 409, "provider_no_other_way_in");
+		if (result !== "unlinked") return replyLinkFailure(req, res, 409, "stale_provider_config");
+		if (returnsHtml(req)) res.status(303).setHeader("Location", `${MY_SIGN_IN}?link=unlinked`).end();
+		else res.status(204).end();
 	});
 
 	// Add the provider to the signed-in person's own sign-in. A password typed

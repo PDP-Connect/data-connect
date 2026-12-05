@@ -37,7 +37,9 @@ export interface OwnerPasswordVerifierStore {
     verifier: OwnerPasswordVerifier,
     subjectId: string,
     keepSessionIdHash?: string | null,
-    expectedRevision?: string
+    expectedRevision?: string,
+    /** The person has no password yet (they only ever signed in with a provider): give them their first one. */
+    firstPassword?: boolean
   ) => Promise<boolean>;
 }
 
@@ -191,7 +193,8 @@ export function createOwnerPasswordVerifierStore(
             .run(newPersonId(), ownerSubjectId, serialized, now).changes === 1
       );
     },
-    async writeAndRevokeAccess(verifier, subjectId, keepSessionIdHash = null, expectedRevision): Promise<boolean> {
+    async writeAndRevokeAccess(verifier, subjectId, keepSessionIdHash = null, expectedRevision, firstPassword = false): Promise<boolean> {
+      const verifierState = firstPassword ? "IS NULL" : "IS NOT NULL";
       const serialized = JSON.stringify(parseOwnerPasswordVerifier(verifier));
       const now = Math.floor(Date.now() / 1000);
       if (isPostgresStorageBackend()) {
@@ -208,10 +211,10 @@ export function createOwnerPasswordVerifierStore(
             if (!current || ownerPasswordVerifierRevision(current.verifier_json) !== expectedRevision) return false;
           }
           const update = await client.query(
-            "UPDATE people SET verifier_json = $1 WHERE subject_id = $2 AND verifier_json IS NOT NULL RETURNING person_id",
+            `UPDATE people SET verifier_json = $1 WHERE subject_id = $2 AND verifier_json ${verifierState} RETURNING person_id`,
             [serialized, subjectId]
           );
-          if (update.rows.length !== 1) throw new Error("App-managed owner password verifier is missing.");
+          if (update.rows.length !== 1) throw new Error(firstPassword ? "That person already has a password." : "App-managed owner password verifier is missing.");
           await client.query(
             `UPDATE owner_sessions
                 SET revoked_at = $1
@@ -236,9 +239,9 @@ export function createOwnerPasswordVerifierStore(
               if (!current || ownerPasswordVerifierRevision(current.verifier_json) !== expectedRevision) return false;
             }
             const update = database
-              .prepare("UPDATE people SET verifier_json = ? WHERE subject_id = ? AND verifier_json IS NOT NULL")
+              .prepare(`UPDATE people SET verifier_json = ? WHERE subject_id = ? AND verifier_json ${verifierState}`)
               .run(serialized, subjectId);
-            if (update.changes !== 1) throw new Error("App-managed owner password verifier is missing.");
+            if (update.changes !== 1) throw new Error(firstPassword ? "That person already has a password." : "App-managed owner password verifier is missing.");
             database
               .prepare(
                 `UPDATE owner_sessions SET revoked_at = ?

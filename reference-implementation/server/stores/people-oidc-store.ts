@@ -200,6 +200,61 @@ export async function enableOidc(people: PeopleStore, input: {
 }
 
 /**
+ * Turn the provider off. The check that nobody is left with no way in is made
+ * inside the fence, so a person who joins through the provider while the admin
+ * is deciding is counted. People already linked keep their link: turning the
+ * same provider on again gives them back their sign-in without asking twice.
+ */
+export async function disableOidc(people: PeopleStore, input: {
+	revision: string;
+	passwordBackedInstallOwner: string | null;
+}): Promise<"disabled" | "stale" | "provider_only_people"> {
+	return people.withPeopleWriteFence(["people_oidc_config", "people", "people_oidc_identities"], async (tx) => {
+		const [active] = await tx.query<{ issuer: string }>(
+			"SELECT issuer FROM people_oidc_config WHERE slot = 'active' AND revision = ?", [input.revision],
+		);
+		if (!active) return "stale";
+		const [dependent] = await tx.query(
+			`SELECT 1 ${peopleDependingOnProvider} LIMIT 1`, [active.issuer, input.passwordBackedInstallOwner ?? ""],
+		);
+		if (dependent) return "provider_only_people";
+		await tx.exec("DELETE FROM people_oidc_config WHERE slot = 'active' AND revision = ?", [input.revision]);
+		return "disabled";
+	});
+}
+
+/**
+ * Take the active provider out of a person's own sign-in. Only someone who
+ * also has a password can: anyone else would be left with no way in. The check
+ * is made inside the fence with the removal.
+ */
+export async function unlinkOidcIdentity(people: PeopleStore, input: {
+	revision: string;
+	subjectId: string;
+	/** The install owner's password lives outside the people table; their subject counts as having one. */
+	passwordBackedInstallOwner: string | null;
+}): Promise<"unlinked" | "stale" | "not_linked" | "no_other_way_in"> {
+	return people.withPeopleWriteFence(["people_oidc_config", "people", "people_oidc_identities"], async (tx) => {
+		const [active] = await tx.query<{ issuer: string }>(
+			"SELECT issuer FROM people_oidc_config WHERE slot = 'active' AND revision = ?", [input.revision],
+		);
+		if (!active) return "stale";
+		const [person] = await tx.query<{ person_id: string; has_password: number | boolean }>(
+			`SELECT person_id, (verifier_json IS NOT NULL) AS has_password FROM people
+			 WHERE subject_id = ? AND removed_at IS NULL AND paused_at IS NULL`, [input.subjectId],
+		);
+		if (!person) return "stale";
+		const [linked] = await tx.query(
+			"SELECT 1 FROM people_oidc_identities WHERE issuer = ? AND person_id = ?", [active.issuer, person.person_id],
+		);
+		if (!linked) return "not_linked";
+		if (!(person.has_password || input.subjectId === input.passwordBackedInstallOwner)) return "no_other_way_in";
+		await tx.exec("DELETE FROM people_oidc_identities WHERE issuer = ? AND person_id = ?", [active.issuer, person.person_id]);
+		return "unlinked";
+	});
+}
+
+/**
  * Add the active provider to a signed-in person's own sign-in. The provider
  * account is matched by issuer and subject only. An account that already
  * belongs to someone else is refused, and a person keeps one account per
@@ -211,7 +266,7 @@ export async function linkOidcIdentity(people: PeopleStore, input: {
 	identity: OidcIdentity;
 	subjectId: string;
 	sessionHash: string;
-	/** Epoch ms when the attempt's password proof runs out. The write refuses past it. */
+	/** Epoch ms when the attempt's password proof runs out. The insert refuses past it, by the database's clock. */
 	deadline: number;
 }): Promise<"linked" | "stale" | "expired" | "person_unavailable" | "identity_taken" | "already_linked"> {
 	return people.withPeopleWriteFence(["people_oidc_config", "people", "people_oidc_identities"], async (tx) => {
@@ -245,10 +300,21 @@ export async function linkOidcIdentity(people: PeopleStore, input: {
 			[input.identity.issuer, person.person_id],
 		);
 		if (own) return "already_linked";
-		await tx.exec(
-			"INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id) VALUES (?, ?, ?)",
-			[input.identity.issuer, input.identity.subject, person.person_id],
+		// The cutoff is the insert itself: the database's own clock, read by the
+		// statement that writes the row. Every query above may have been slow, so
+		// a check made on the way in cannot stand for the moment of the write.
+		const written = await tx.exec(
+			`INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id)
+			 SELECT ?, ?, ? WHERE ${databaseNowMs()} < ?`,
+			[input.identity.issuer, input.identity.subject, person.person_id, input.deadline],
 		);
-		return "linked";
+		return written === 1 ? "linked" : "expired";
 	});
+}
+
+/** The database's current time in epoch milliseconds, read when the statement runs. */
+function databaseNowMs(): string {
+	return isPostgresStorageBackend()
+		? "(extract(epoch FROM clock_timestamp()) * 1000)"
+		: "((julianday('now') - 2440587.5) * 86400000.0)";
 }

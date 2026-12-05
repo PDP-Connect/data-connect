@@ -280,3 +280,99 @@ test("turns on a verified draft and reloads the invite-only status", async () =>
     }
   );
 });
+
+test("uses the provider's own words for its fields, and names the provider only once it has a name", async () => {
+  await withSettings(
+    () => Response.json({ active: null, callback, csrfToken: "csrf", draft: null }),
+    async (container) => {
+      const text = container.textContent ?? "";
+      assert.match(text, /Client ID/);
+      assert.match(text, /Client secret/);
+      assert.doesNotMatch(text, /App ID|App secret|app secret/);
+      assert.match(text, /Return address · copy this into your provider/);
+      const name = container.querySelector<HTMLInputElement>("#provider-label");
+      assert.ok(name);
+      assert.equal(name.value, "", "the name is typed, not pre-filled");
+    }
+  );
+  // Once the provider has a name, the instruction uses it.
+  await withSettings(
+    () => Response.json({ active: null, callback, csrfToken: "csrf", draft: { ...active, label: "Keycloak" } }),
+    (container) => {
+      assert.match(container.textContent ?? "", /Return address · copy this into Keycloak/);
+    }
+  );
+});
+
+test("never shows a loopback address as the return address", async () => {
+  await withSettings(
+    () =>
+      Response.json({ active: null, callback: "http://127.0.0.1:4000/owner/provider/callback", csrfToken: "csrf", draft: null }),
+    (container) => {
+      const text = container.textContent ?? "";
+      assert.doesNotMatch(text, /127\.0\.0\.1/);
+      assert.match(text, /no address people can reach it at/);
+      assert.equal(container.querySelector('[aria-label="Return address"], input[readonly]'), null);
+    }
+  );
+});
+
+test("turning the provider off names anyone left with no way in and keeps the button off", async () => {
+  let posted = false;
+  await withSettings(
+    (path) => {
+      if (path === configPath) return Response.json({ active, callback, csrfToken: "csrf", draft: null, providerOnlyPeople: ["Jo Rivera"] });
+      posted = true;
+      return new Response(null, { status: 204 });
+    },
+    async (container) => {
+      await act(async () => button(container, "Turn off Pocket ID").click());
+      assert.match(container.textContent ?? "", dependentPerson);
+      assert.match(container.textContent ?? "", /each of these people needs to add a password or be removed/);
+      assert.equal(button(container, "Turn off Pocket ID").disabled, true);
+      await act(async () => button(container, "Turn off Pocket ID").click());
+      assert.equal(posted, false);
+    }
+  );
+});
+
+test("turns the provider off once nobody is left with no way in", async () => {
+  let off = false;
+  await withSettings(
+    (path, init) => {
+      if (path === configPath) return Response.json({ active: off ? null : active, callback, csrfToken: "csrf", draft: null, providerOnlyPeople: [] });
+      assert.equal(path, "/owner/provider/disable");
+      assert.equal(init.method, "POST");
+      assert.deepEqual(JSON.parse(String(init.body)), { revision: active.revision });
+      off = true;
+      return new Response(null, { status: 204 });
+    },
+    async (container) => {
+      await act(async () => button(container, "Turn off Pocket ID").click());
+      assert.match(container.textContent ?? "", /People who use it will sign in with their passwords/);
+      await act(async () => button(container, "Turn off Pocket ID").click());
+      assert.equal(off, true);
+      assert.equal(container.querySelector('[aria-label="Who gets in"]'), null, "the page shows it as off");
+    }
+  );
+});
+
+test("a person who joined while the page was open still blocks turning it off", async () => {
+  let loads = 0;
+  await withSettings(
+    (path) => {
+      if (path === configPath) {
+        loads += 1;
+        return Response.json({ active, callback, csrfToken: "csrf", draft: null, providerOnlyPeople: loads === 1 ? [] : ["Jo Rivera"] });
+      }
+      return Response.json({ error: { code: "provider_only_people" } }, { status: 409 });
+    },
+    async (container) => {
+      await act(async () => button(container, "Turn off Pocket ID").click());
+      await act(async () => button(container, "Turn off Pocket ID").click());
+      assert.match(container.textContent ?? "", dependentPerson);
+      assert.match(container.textContent ?? "", /Each of them needs to add a password or be removed first/);
+      assert.equal(button(container, "Turn off Pocket ID").disabled, true);
+    }
+  );
+});

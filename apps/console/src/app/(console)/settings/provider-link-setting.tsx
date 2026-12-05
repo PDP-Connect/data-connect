@@ -15,10 +15,15 @@ const answer = z.union([
     provider: z.object({ label: z.string().min(1) }),
     csrfToken: z.string().min(1),
     linked: z.boolean().optional(),
+    hasPassword: z.boolean().optional(),
   }),
 ])
 
-type Load = { label: string; csrfToken: string; linked: boolean } | "none" | null
+type Load =
+  | { label: string; csrfToken: string; linked: boolean; hasPassword: boolean }
+  | "none"
+  | "unreadable"
+  | null
 
 function outcomeText(outcome: string | undefined, label: string): string | null {
   switch (outcome) {
@@ -26,6 +31,10 @@ function outcomeText(outcome: string | undefined, label: string): string | null 
       return null
     case "success":
       return `${label} is now one of the ways you sign in.`
+    case "unlinked":
+      return `${label} is no longer one of the ways you sign in.`
+    case "provider_no_other_way_in":
+      return `${label} is the only way you sign in. Set a password first, then unlink it.`
     case "provider_link_password_required":
       return "That password didn’t match. Try again."
     case "provider_password_rate_limited":
@@ -50,54 +59,92 @@ function outcomeText(outcome: string | undefined, label: string): string | null 
 export function ProviderLinkSetting({ outcome }: { outcome?: string | undefined }) {
   const [load, setLoad] = useState<Load>(null)
   const [open, setOpen] = useState(false)
+  const [unlinking, setUnlinking] = useState(false)
+  const [attempt, setAttempt] = useState(0)
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` is the retry trigger.
   useEffect(() => {
     const request = new AbortController()
     fetch("/owner/provider", { cache: "no-store", credentials: "same-origin", signal: request.signal })
       .then(async (response) => {
-        const body = response.ok ? answer.safeParse(await response.json()) : null
-        if (!body?.success) return setLoad("none")
+        const body = response.ok ? answer.safeParse(await response.json().catch(() => null)) : null
+        // A failed read is not "no sign-in service": the person may have one they cannot see right now.
+        if (!body?.success) return setLoad("unreadable")
         setLoad(
           body.data.provider === null
             ? "none"
-            : { label: body.data.provider.label, csrfToken: body.data.csrfToken, linked: body.data.linked === true },
+            : {
+                label: body.data.provider.label,
+                csrfToken: body.data.csrfToken,
+                linked: body.data.linked === true,
+                hasPassword: body.data.hasPassword === true,
+              },
         )
       })
       .catch((cause: unknown) => {
-        if (!(cause instanceof DOMException && cause.name === "AbortError")) setLoad("none")
+        if (!(cause instanceof DOMException && cause.name === "AbortError")) setLoad("unreadable")
       })
     return () => request.abort()
-  }, [])
+  }, [attempt])
 
   if (load === null || load === "none") return null
+  if (load === "unreadable") {
+    return (
+      <RowGroup id="provider-link" label="Ways to sign in">
+        <p role="alert">Couldn’t check the sign-in service right now.</p>
+        <Button
+          onClick={() => {
+            setLoad(null)
+            setAttempt((current) => current + 1)
+          }}
+          tone="outlined"
+        >
+          Try again
+        </Button>
+      </RowGroup>
+    )
+  }
   const message = outcomeText(outcome, load.label)
   return (
     <RowGroup id="provider-link" label="Ways to sign in">
-      <Row
-        expanded={load.linked ? undefined : open}
-        label="provider"
-        name={load.label}
-        onClick={load.linked ? undefined : () => setOpen((current) => !current)}
-        second={load.linked ? "Linked" : "Not linked"}
-        time={load.linked ? undefined : "Add"}
-      >
-        {open && !load.linked ? (
-          <form action="/owner/provider/link" aria-label={`Add ${load.label}`} className="rr-g-form" method="post">
-            <input name="_csrf" type="hidden" value={load.csrfToken} />
-            <p>Type your password to add {load.label}.</p>
-            <Field id="provider-link-password" label="Your password">
-              <input autoComplete="current-password" id="provider-link-password" name="currentPassword" required type="password" />
-            </Field>
-            <div className="rr-g-form__submit">
-              <Button type="submit">Continue with {load.label}</Button>
-              <Button onClick={() => setOpen(false)} tone="outlined">
-                Cancel
-              </Button>
-            </div>
-          </form>
-        ) : null}
-      </Row>
-      {message ? <p role={outcome === "success" ? "status" : "alert"}>{message}</p> : null}
+      <Row label="provider" name={load.label} second={load.linked ? "Linked" : "Not linked"} />
+      {load.linked ? (
+        load.hasPassword ? (
+          unlinking ? (
+            <form action="/owner/provider/unlink" aria-label={`Unlink ${load.label}`} className="rr-g-form" method="post">
+              <input name="_csrf" type="hidden" value={load.csrfToken} />
+              <p>You will sign in with your password instead of {load.label}.</p>
+              <div className="rr-g-form__submit">
+                <Button type="submit">Unlink {load.label}</Button>
+                <Button onClick={() => setUnlinking(false)} tone="outlined">
+                  Cancel
+                </Button>
+              </div>
+            </form>
+          ) : (
+            <Button onClick={() => setUnlinking(true)} tone="outlined">
+              Unlink
+            </Button>
+          )
+        ) : null
+      ) : open ? (
+        <form action="/owner/provider/link" aria-label={`Link ${load.label}`} className="rr-g-form" method="post">
+          <input name="_csrf" type="hidden" value={load.csrfToken} />
+          <p>Type your password to link {load.label}.</p>
+          <Field id="provider-link-password" label="Your password">
+            <input autoComplete="current-password" id="provider-link-password" name="currentPassword" required type="password" />
+          </Field>
+          <div className="rr-g-form__submit">
+            <Button type="submit">Continue with {load.label}</Button>
+            <Button onClick={() => setOpen(false)} tone="outlined">
+              Cancel
+            </Button>
+          </div>
+        </form>
+      ) : (
+        <Button onClick={() => setOpen(true)}>Link {load.label}</Button>
+      )}
+      {message ? <p role={outcome === "success" || outcome === "unlinked" ? "status" : "alert"}>{message}</p> : null}
     </RowGroup>
   )
 }

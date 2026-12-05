@@ -50,19 +50,32 @@ export function ProviderSettings({ hasPassword, testResult }: { hasPassword: boo
     settings.prepareTest(String(form.get("clientSecret") ?? ""));
   }
 
-  const providerLabel = fields.label.trim() || "your sign-in service";
+  const providerLabel = fields.label.trim() || "your provider";
+  const returnAddress = loopback(callback) ? null : callback;
   return (
     <div className="rr-g-stack">
       {active ? (
         <section aria-label="Who gets in" className="rr-g-prose">
           <p>{active.label} is on.</p>
           <p>Only people you invite can join. Passwords remain available.</p>
+          <TurnOff
+            busy={settings.busy}
+            label={active.label}
+            people={providerOnlyPeople}
+            turnOff={settings.turnOff}
+          />
         </section>
       ) : null}
 
-      <Field label={`Return address · copy this into ${providerLabel}`}>
-        <CopyField label="Return address" value={callback} />
-      </Field>
+      {returnAddress ? (
+        <Field label={`Return address · copy this into ${providerLabel}`}>
+          <CopyField label="Return address" value={returnAddress} />
+        </Field>
+      ) : (
+        <p role="status">
+          This server has no address people can reach it at yet, so there is no return address to copy. Set one first.
+        </p>
+      )}
 
       <form className="rr-g-form" method="post" onSubmit={onTest}>
         {active ? <h2>Change the provider address</h2> : null}
@@ -83,7 +96,7 @@ export function ProviderSettings({ hasPassword, testResult }: { hasPassword: boo
             <p>Pocket ID: use its server address. Keycloak: use the address for your realm.</p>
           </details>
         </Field>
-        <Field id="provider-client-id" label="App ID">
+        <Field id="provider-client-id" label="Client ID">
           <input
             autoCapitalize="none"
             disabled={settings.busy}
@@ -98,11 +111,11 @@ export function ProviderSettings({ hasPassword, testResult }: { hasPassword: boo
         <Field
           help={
             settings.existingSecret
-              ? "An app secret is saved. Re-enter it when changing the settings."
-              : "No app secret? Leave this empty."
+              ? "A client secret is saved. Re-enter it when changing the settings."
+              : "No client secret? Leave this empty."
           }
           id="provider-client-secret"
-          label="App secret"
+          label="Client secret"
         >
           <input
             autoComplete="new-password"
@@ -123,7 +136,7 @@ export function ProviderSettings({ hasPassword, testResult }: { hasPassword: boo
               onChange={(event) => settings.changeClearSecret(event.currentTarget.checked)}
               type="checkbox"
             />
-            Use an app without a secret
+            Use a client without a secret
           </label>
         ) : null}
         <Field id="provider-label" label="Name on the button">
@@ -131,6 +144,7 @@ export function ProviderSettings({ hasPassword, testResult }: { hasPassword: boo
             disabled={settings.busy}
             id="provider-label"
             maxLength={100}
+            placeholder="Pocket ID"
             onChange={(event) => settings.changeField("label", event.currentTarget.value)}
             required
             value={fields.label}
@@ -154,6 +168,64 @@ export function ProviderSettings({ hasPassword, testResult }: { hasPassword: boo
 }
 
 const noConfirmation = "Set a password before testing these sign-in settings.";
+
+/** The address people reach the server at is never loopback: a provider elsewhere cannot send anyone back to it. */
+function loopback(address: string): boolean {
+  try {
+    const { hostname } = new URL(address);
+    return hostname === "localhost" || hostname === "[::1]" || /^127\./u.test(hostname);
+  } catch {
+    return false;
+  }
+}
+
+function TurnOff({
+  busy,
+  label,
+  people,
+  turnOff,
+}: {
+  busy: boolean;
+  label: string;
+  people?: string[];
+  turnOff: () => Promise<void>;
+}) {
+  const [asking, setAsking] = useState(false);
+  const left = [...new Set(people)];
+  if (!asking) {
+    return (
+      <Button onClick={() => setAsking(true)} tone="outlined">
+        Turn off {label}
+      </Button>
+    );
+  }
+  return (
+    <div className="rr-g-stack">
+      {left.length ? (
+        <>
+          <ul>
+            {left.map((name) => (
+              <li key={name}>
+                {name} signs in only with {label}.
+              </li>
+            ))}
+          </ul>
+          <p>Before you turn it off, each of these people needs to add a password or be removed.</p>
+        </>
+      ) : (
+        <p>Turn off {label}? People who use it will sign in with their passwords.</p>
+      )}
+      <div className="rr-g-form__submit">
+        <Button disabled={busy || left.length > 0} onClick={turnOff}>
+          Turn off {label}
+        </Button>
+        <Button onClick={() => setAsking(false)} tone="outlined">
+          Cancel
+        </Button>
+      </div>
+    </div>
+  );
+}
 
 function ProviderFormActions({
   busy,
@@ -199,7 +271,7 @@ function RegistrationWarning({ activeLabel, people }: { activeLabel: string; peo
           <p>Before you change these settings, each of these people needs to add a password or be removed.</p>
         </>
       ) : (
-        <p>Changing the provider address or App ID can affect how people sign in.</p>
+        <p>Changing the provider address or Client ID can affect how people sign in.</p>
       )}
       <p>Test sign-in with the new settings before saving.</p>
     </div>
