@@ -17,6 +17,7 @@ const CONFIGURED = "https://as.example";
 
 async function boot(sources: {
 	configuredIssuer?: string;
+	configuredPublicUrl?: string;
 	ephemeralIssuer: string;
 	onIssuerMismatch?: (mismatch: { configured: string; recorded: string }) => void;
 }) {
@@ -60,6 +61,34 @@ test("a first boot with a configured issuer records and uses it", async () => {
 		const second = await boot({ ephemeralIssuer: "http://localhost:50999" });
 		assert.equal(second.issuer, CONFIGURED);
 		assert.equal(second.appId, first.appId);
+	} finally {
+		closeDb();
+	}
+});
+
+test("a first boot that was named by the configured public URL reports a different public URL on a later boot", async () => {
+	initDb(":memory:");
+	try {
+		await boot({ configuredPublicUrl: CONFIGURED, ephemeralIssuer: EPHEMERAL });
+		const { onIssuerMismatch, seen } = mismatches();
+		const second = await boot({
+			configuredPublicUrl: "https://moved.example",
+			ephemeralIssuer: "http://localhost:50999",
+			onIssuerMismatch,
+		});
+		assert.equal(second.issuer, CONFIGURED, "the recorded issuer wins");
+		assert.deepEqual(seen, [{ configured: "https://moved.example", recorded: CONFIGURED }]);
+		const same = mismatches();
+		await boot({ configuredPublicUrl: CONFIGURED, ephemeralIssuer: EPHEMERAL, onIssuerMismatch: same.onIssuerMismatch });
+		assert.deepEqual(same.seen, [], "the same public URL is not drift");
+		const issuerWins = mismatches();
+		await boot({
+			configuredIssuer: CONFIGURED,
+			configuredPublicUrl: "https://moved.example",
+			ephemeralIssuer: EPHEMERAL,
+			onIssuerMismatch: issuerWins.onIssuerMismatch,
+		});
+		assert.deepEqual(issuerWins.seen, [], "a configured issuer is the candidate when both are set, so the public URL is not compared");
 	} finally {
 		closeDb();
 	}

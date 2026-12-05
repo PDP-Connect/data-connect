@@ -56,17 +56,19 @@ export async function resolvePairwiseDeploymentIssuer(sources: {
 	configuredIssuer?: string | null;
 	configuredPublicUrl?: string | null;
 	ephemeralIssuer: string;
-	/** Told when a configured issuer differs from the recorded one, which then wins. */
+	/** Told when the configured issuer (or, with none, the configured public URL) differs from the recorded one, which then wins. */
 	onIssuerMismatch?: (mismatch: { configured: string; recorded: string }) => void;
 }): Promise<string> {
 	const recorded = await readPairwiseDeploymentIssuer();
+	// What a first boot would record, so drift is judged against the same candidate.
+	const configured = sources.configuredIssuer || sources.configuredPublicUrl;
 	if (recorded) {
-		if (sources.configuredIssuer && sources.configuredIssuer !== recorded) {
-			sources.onIssuerMismatch?.({ configured: sources.configuredIssuer, recorded });
+		if (configured && configured !== recorded) {
+			sources.onIssuerMismatch?.({ configured, recorded });
 		}
 		return recorded;
 	}
-	return sources.configuredIssuer || sources.configuredPublicUrl || sources.ephemeralIssuer;
+	return configured || sources.ephemeralIssuer;
 }
 
 /**
