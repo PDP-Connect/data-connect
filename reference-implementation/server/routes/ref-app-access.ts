@@ -134,8 +134,13 @@ export function mountRefAppAccess(app: App, ctx: AppAccessRouteContext): void {
             for (const id of ended.ended_grant_ids) {
               try {
                 await ctx.applyRevokeSideEffects(id);
-              } catch {
-                /* matches the single-grant route's best-effort hook */
+              } catch (error) {
+                // Best-effort, as in the single-grant route. Log which grant and what kind of failure, never the
+                // error's message or body, which can carry token or provider detail.
+                ctx.warn(
+                  { error_class: error instanceof Error ? error.name : typeof error, grant_id: id },
+                  "app removal ended a grant but its revoke hook failed",
+                );
               }
             }
             return ended;

@@ -290,3 +290,33 @@ test("the removal receipt lists what the store ended, including a grant that joi
   assert.equal((answer as { ended_count: number }).ended_count, 2);
   assert.deepEqual(hooked, ["early", "late"], "the revoke hook runs for the late grant too");
 });
+
+test("a failing revoke hook is logged by grant id and error class and does not change the receipt", async () => {
+  const [app] = projectAppAccess([{
+    grant_id: "g",
+    client_id: "app",
+    status: "active",
+    issued_at: "2026-01-01T00:00:00Z",
+    expires_at: null,
+    grant_json: { source: { kind: "connector", id: "heb" } },
+    storage_binding_json: null,
+    trust_signal_json: null,
+    metadata_json: null,
+  }], [], [], [], "2026-01-02T00:00:00Z");
+  assert.ok(app);
+  const { routes, ctx } = mount([app]);
+  const warned: { error: unknown; message: string }[] = [];
+  ctx.warn = (error, message) => warned.push({ error, message });
+  ctx.endAccess = async () => ({ ended_grant_ids: ["g"] });
+  ctx.applyRevokeSideEffects = async () => {
+    throw new TypeError("secret-token-abc leaked in a message");
+  };
+  const handler = routes.get("POST /_ref/app-access/remove")?.[1] as Handler;
+  let answer: unknown;
+  await handler({ body: { client_ids: ["app"] }, headers: {} }, { json: (body) => (answer = body) });
+  assert.equal((answer as { ended_count: number }).ended_count, 1);
+  assert.deepEqual((answer as { ended_grant_ids: string[] }).ended_grant_ids, ["g"]);
+  assert.equal(warned.length, 1);
+  assert.deepEqual(warned[0]?.error, { error_class: "TypeError", grant_id: "g" });
+  assert.ok(!JSON.stringify(warned).includes("secret-token-abc"), "the error's message is not logged");
+});
