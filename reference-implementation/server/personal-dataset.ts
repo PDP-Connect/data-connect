@@ -2,88 +2,181 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { RefDatasetSummaryProjection } from "../operations/ref-dataset-summary/index.ts";
+import type { RefDatasetSummaryStreamRow } from "../operations/ref-dataset-summary-streams/index.ts";
 import {
   buildRecordVersionStatsEnvelope,
   listRecordVersionGroundTruthStreams,
 } from "./record-version-stats.ts";
 import { isPostgresStorageBackend } from "./postgres-storage.ts";
-import { getDatasetBlobBytes, listDatasetSummaryStreamProjectionSeeds } from "./records.ts";
 import {
   getPersonalRetainedSize,
   listPersonalRetainedSizeConnections,
   listPersonalRetainedSizeStreams,
   listPersonalRetainedSizeTop,
+  listPersonalStoredFigures,
   rebuildPersonalRetainedSize,
   reconcilePersonalRetainedSize,
-  reconcilePersonalRetainedSizeBatch,
+  type ReconcileOptions,
+  type ReconcileResult,
 } from "./retained-size-read-model.ts";
+import { type PersonScope, requirePersonScope } from "./person-scope.ts";
 import { createRequestConnectorInstanceStore } from "./request-store-factories.ts";
 import type { RefDatasetReads } from "./routes/ref-dataset.ts";
 
-type Seeds = Awaited<ReturnType<typeof listDatasetSummaryStreamProjectionSeeds>>;
+/** Streams one refresh step recomputes before it hands control back: a request never waits on a whole account. */
+const REFRESH_STEP_STREAMS = 16;
 
-function bounds(
-  rows: Seeds,
-  field: "ingested_at" | "record_time"
-): { earliest: string | null; latest: string | null } {
-  let earliest: string | null = null;
-  let latest: string | null = null;
-  for (const row of rows) {
-    const from = row[`earliest_${field}`];
-    const to = row[`latest_${field}`];
-    if (from && (!earliest || from < earliest)) {
-      earliest = from;
-    }
-    if (to && (!latest || to > latest)) {
-      latest = to;
-    }
-  }
-  return { earliest, latest };
+/** One refresh job per person at a time, however many pages ask for it. */
+const refreshing = new Map<string, Promise<ReconcileResult>>();
+const lastFailure = new Map<string, string>();
+
+function yieldToEventLoop(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve));
 }
 
+async function runRefresh(scope: PersonScope, options: ReconcileOptions): Promise<ReconcileResult> {
+  const total: ReconcileResult = { connections: 0, streams: 0 };
+  await yieldToEventLoop();
+  for (;;) {
+    // biome-ignore lint/performance/noAwaitInLoops: Each step finishes before the next, so the job stays bounded.
+    const step = await reconcilePersonalRetainedSize(scope, { ...options, limit: REFRESH_STEP_STREAMS });
+    total.streams += step.streams;
+    total.connections += step.connections;
+    // No step published anything: a write keeps getting there first. The next request starts the job again.
+    if (!step.residual || step.streams === 0) {
+      return total;
+    }
+    // biome-ignore lint/performance/noAwaitInLoops: The pause is between steps.
+    await yieldToEventLoop();
+  }
+}
+
+type StoredRow = Record<string, unknown>;
+
+function earliest(values: readonly (string | null)[]): string | null {
+  return values.reduce<string | null>((best, value) => (value && (!best || value < best) ? value : best), null);
+}
+
+function latest(values: readonly (string | null)[]): string | null {
+  return values.reduce<string | null>((best, value) => (value && (!best || value > best) ? value : best), null);
+}
+
+const text = (value: unknown): string | null => (typeof value === "string" && value ? value : null);
+const num = (value: unknown): number => Number(value ?? 0);
+const flagged = (value: unknown): boolean => Number(value ?? 0) !== 0;
+const sum = (rows: readonly StoredRow[], field: string): number => rows.reduce((total, row) => total + num(row[field]), 0);
+
+/** The person's stream figures, one row per connector and stream, merged over the person's connections. */
+function mergeStreams(rows: readonly StoredRow[], computedAt: string | null): RefDatasetSummaryStreamRow[] {
+  const groups = new Map<string, StoredRow[]>();
+  for (const row of rows) {
+    if (num(row.record_count) <= 0) {
+      continue;
+    }
+    const key = `${String(row.connector_id)}\u0000${String(row.stream)}`;
+    groups.set(key, [...(groups.get(key) ?? []), row]);
+  }
+  return [...groups.values()]
+    .map((group) => ({
+      computed_at: computedAt,
+      connector_id: String(group[0]?.connector_id),
+      consent_time_field: text(group.find((row) => text(row.consent_time_field))?.consent_time_field),
+      dirty_record_time_bounds: group.some((row) => flagged(row.bounds_dirty)),
+      earliest_ingested_at: earliest(group.map((row) => text(row.earliest_ingested_at))),
+      earliest_record_time: earliest(group.map((row) => text(row.earliest_record_time))),
+      latest_ingested_at: latest(group.map((row) => text(row.latest_ingested_at))),
+      latest_record_time: latest(group.map((row) => text(row.latest_record_time))),
+      record_count: sum(group, "record_count"),
+      record_json_bytes: sum(group, "current_record_json_bytes"),
+      stream: String(group[0]?.stream),
+    }))
+    .sort((a, b) => a.connector_id.localeCompare(b.connector_id) || a.stream.localeCompare(b.stream));
+}
+
+export type PersonalDatasetReads = RefDatasetReads & {
+  /** Bring the person's stored figures up to date. Concurrent callers join the one running job. */
+  refreshStoredFigures: (options?: ReconcileOptions) => Promise<ReconcileResult>;
+};
+
 export function personalDatasetReads(
-  subjectId: string,
+  scope: PersonScope,
   deps: Pick<RefDatasetReads, "createRequestAbortSignal" | "createRequestConnectorInstanceStore">
-): RefDatasetReads {
-  const seeds = () => listDatasetSummaryStreamProjectionSeeds(subjectId);
+): PersonalDatasetReads {
+  const { personId: subjectId } = requirePersonScope(scope);
   const retained = () => getPersonalRetainedSize(subjectId);
-  const rebuild = () => rebuildPersonalRetainedSize(subjectId);
-  const reconcile = () => reconcilePersonalRetainedSize(subjectId);
   const listConnections = (filters: Parameters<typeof listPersonalRetainedSizeConnections>[1]) =>
     listPersonalRetainedSizeConnections(subjectId, filters);
   const listStreams = (filters: Parameters<typeof listPersonalRetainedSizeStreams>[1]) =>
     listPersonalRetainedSizeStreams(subjectId, filters);
 
+  function refreshStoredFigures(options: ReconcileOptions = {}): Promise<ReconcileResult> {
+    const running = refreshing.get(subjectId);
+    if (running) {
+      return running;
+    }
+    const job = runRefresh(scope, options)
+      .then((result) => {
+        lastFailure.delete(subjectId);
+        return result;
+      })
+      .catch((err: unknown) => {
+        lastFailure.set(subjectId, err instanceof Error ? err.message.slice(0, 240) : "refresh failed");
+        throw err;
+      })
+      .finally(() => refreshing.delete(subjectId));
+    refreshing.set(subjectId, job);
+    return job;
+  }
+
+  /** The person's figures as they are stored; no record is read. */
+  async function stored() {
+    const figures = await listPersonalStoredFigures(scope);
+    const computedAt = latest(figures.connections.map((row) => text(row.computed_at)));
+    const streams = mergeStreams(figures.streams, computedAt);
+    const behind =
+      figures.cold ||
+      figures.connections.some((row) => flagged(row.dirty)) ||
+      figures.streams.some((row) => flagged(row.dirty) || flagged(row.bounds_dirty));
+    return { behind, computedAt, connections: figures.connections, streams };
+  }
+
   async function projection(): Promise<RefDatasetSummaryProjection> {
-    const rows = await seeds();
-    const size = await retained();
-    const ingested = bounds(rows, "ingested_at");
+    const { behind, computedAt, connections, streams } = await stored();
     const totals = new Map<string, number>();
-    for (const row of rows) {
+    for (const row of streams) {
       totals.set(row.connector_id, (totals.get(row.connector_id) ?? 0) + row.record_count);
     }
+    const running = refreshing.has(subjectId);
     return {
       counts: {
         connector_count: totals.size,
-        record_count: rows.reduce((sum, row) => sum + row.record_count, 0),
-        stream_count: rows.length,
+        record_count: streams.reduce((total, row) => total + row.record_count, 0),
+        stream_count: streams.length,
       },
-      ingested_time_bounds: ingested,
+      ingested_time_bounds: {
+        earliest: earliest(streams.map((row) => row.earliest_ingested_at)),
+        latest: latest(streams.map((row) => row.latest_ingested_at)),
+      },
       metadata: {
-        computed_at: size.computed_at,
-        last_error: null,
-        rebuild_status: "idle",
+        computed_at: computedAt,
+        last_error: lastFailure.get(subjectId) ?? null,
+        rebuild_status: running ? "running" : "idle",
         source_high_watermark: null,
         stale_since: null,
-        // Counts that were never computed are not fresh, even when no row is marked dirty.
-        state: size.dirty || (size.computed_at === null && rows.length > 0) ? "stale" : "fresh",
+        // Figures still being brought up to date, or never computed, are not fresh.
+        state: behind || running ? "stale" : "fresh",
       },
-      record_time_bounds: bounds(rows, "record_time"),
+      record_time_bounds: {
+        earliest: earliest(streams.map((row) => row.earliest_record_time)),
+        latest: latest(streams.map((row) => row.latest_record_time)),
+      },
       retained_bytes: {
-        blob_bytes: await getDatasetBlobBytes(subjectId),
-        record_changes_json_bytes: size.record_history_json_bytes,
-        record_json_bytes: rows.reduce((sum, row) => sum + row.record_json_bytes, 0),
-        record_rejection_payload_bytes: size.record_rejection_payload_bytes,
+        // Storage used is what the disk holds: each blob the person stored, once. The per-stream and
+        // per-connection figures count a blob once for each record that binds it, so they may add up to more.
+        blob_bytes: sum(connections, "blob_owned_bytes"),
+        record_changes_json_bytes: sum(connections, "record_history_json_bytes"),
+        record_json_bytes: sum(connections, "current_record_json_bytes"),
+        record_rejection_payload_bytes: sum(connections, "record_rejection_payload_bytes"),
       },
       top_connector_candidates: [...totals].map(([connector_id, record_count]) => ({ connector_id, record_count })),
     };
@@ -104,16 +197,20 @@ export function personalDatasetReads(
     listRetainedSizeConnections: listConnections,
     listRetainedSizeStreams: listStreams,
     listRetainedSizeTop: (filters) => listPersonalRetainedSizeTop(subjectId, filters),
-    listStreamProjections: async ({ connectorId }) => {
-      const size = await retained();
-      return (await seeds()).filter((row) => !connectorId || row.connector_id === connectorId).map((row) => ({
-        ...row,
-        computed_at: size.computed_at,
-        dirty_record_time_bounds: false,
-      }));
+    listStreamProjections: async ({ connectorId }) =>
+      (await stored()).streams.filter((row) => !connectorId || row.connector_id === connectorId),
+    rebuildRetainedSize: async () => {
+      const total = await rebuildPersonalRetainedSize(subjectId);
+      // The rebuild recounts; the time bounds are then brought up to date by the same job as any other refresh.
+      await refreshStoredFigures();
+      return total;
     },
-    rebuildRetainedSize: rebuild,
-    reconcileDirtyDatasetSummaryRecordTimeBounds: () => Promise.resolve(reconcilePersonalRetainedSizeBatch(subjectId, 256)),
-    reconcileDirtyRetainedSize: reconcile,
+    reconcileDirtyDatasetSummaryRecordTimeBounds: async () => {
+      // One bounded step: the caller sees how much work is left and asks again.
+      const result = await reconcilePersonalRetainedSize(scope, { limit: 256 });
+      return { deferred: 0, reconciled: result.streams, residual: result.residual ?? 0 };
+    },
+    reconcileDirtyRetainedSize: async () => ({ ...(await refreshStoredFigures()) }),
+    refreshStoredFigures,
   };
 }

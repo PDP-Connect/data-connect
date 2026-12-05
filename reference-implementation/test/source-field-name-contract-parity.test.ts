@@ -17,7 +17,8 @@ import test from "node:test";
 
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { computeIngestSemanticTime, getManifestConsentTimeField } from "../server/record-ingest-semantic-time.ts";
-import { listDatasetSummaryStreamProjectionSeeds } from "../server/records.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
+import { personalDatasetReads } from "../server/personal-dataset.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { collectRecordsTimelineEntries } from "../server/ref-control.ts";
 
@@ -128,7 +129,9 @@ test("dataset summary reads arbitrary literal consent_time_field names through b
       );
     }
 
-    const seeds = await listDatasetSummaryStreamProjectionSeeds("owner_a");
+    const person = personalDatasetReads(personScopeFromCheckedSubject("owner_a", "owner_session"), {} as never);
+    await person.refreshStoredFigures();
+    const seeds = await person.listStreamProjections({});
     for (const [index, field] of FIELD_NAMES.entries()) {
       const seed = seeds.find((row) => row.stream === `events-${index}`);
       assert.equal(seed?.consent_time_field, field, field);

@@ -32,6 +32,8 @@ import {
 import { ownerCredentialRevealPeopleAllowed } from "../../../server/routes/owner-credential-reveal.ts";
 import { OWNER_PASSWORD_MIN_LENGTH } from "../../../server/owner-password-verifier.ts";
 import { isPostgresStorageBackend } from "../../../server/postgres-storage.ts";
+import { personScopeFromCheckedSubject } from "../../../server/person-scope.ts";
+import { reconcilePersonalRetainedSize } from "../../../server/retained-size-read-model.ts";
 import { buildStreamDiscoveryCapabilities } from "../../../server/schema-capabilities.ts";
 import { createPeopleStore, sqlAll } from "../../../server/stores/people-store.ts";
 import { readShippedManifests } from "../shipped-manifests.ts";
@@ -869,6 +871,8 @@ async function seedPerson(
 			},
 		);
 	}
+	// A write leaves the person's stored time bounds to the next refresh; the replay asks its pages once they are settled.
+	await reconcilePersonalRetainedSize(personScopeFromCheckedSubject(P.subject, "owner_session"));
 	const adminPerson = await createPeopleStore().findBySubject(P.subject);
 	const ids: Record<string, string> = {
 		blob_id: P.blobId,

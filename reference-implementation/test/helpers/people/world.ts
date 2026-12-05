@@ -48,6 +48,8 @@ import {
 	initPostgresStorage,
 	isPostgresStorageBackend,
 } from "../../../server/postgres-storage.ts";
+import { personScopeFromCheckedSubject } from "../../../server/person-scope.ts";
+import { reconcilePersonalRetainedSize } from "../../../server/retained-size-read-model.ts";
 import { createRequestConnectorInstanceStore } from "../../../server/request-store-factories.ts";
 import { getDefaultClientEventSubscriptionStore } from "../../../server/stores/client-event-subscription-store.ts";
 import {
@@ -379,6 +381,9 @@ async function seedPerson(
 			},
 		],
 	);
+
+	// The writes above leave the person's stored figures to be brought up to date; the replay expects them settled.
+	await reconcilePersonalRetainedSize(personScopeFromCheckedSubject(subject, "owner_session"));
 
 	// Each person's app has its own client id, so the app lists name which person's app a read belongs to.
 	await seedPreRegisteredClients([

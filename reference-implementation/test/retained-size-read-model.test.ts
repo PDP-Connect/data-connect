@@ -21,6 +21,7 @@ import {
   rebuildRetainedSize,
   reconcileDirtyRetainedSize,
 } from "../server/retained-size-read-model.ts";
+import { systemScope } from "../server/person-scope.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 import { retainedTotals } from "./helpers/retained-size-totals.ts";
 
@@ -124,7 +125,7 @@ test("SQLite retained-size top rows preserve rejection byte and count measures a
       )
       .run("cin_rejection_top", "test.connector", "items", payloadBytes, 1);
 
-    await reconcileDirtyRetainedSize();
+    await reconcileDirtyRetainedSize(systemScope("test: refresh every row"));
 
     const [topConnection] = await listRetainedSizeTop({
       limit: 1,
@@ -183,7 +184,7 @@ test("retained-size record deltas update exact rows and mark top-N rows stale", 
     assert.equal(staleConnection.dirty, true);
     assert.equal(mustExist(staleConnection.metadata, "stale top row must carry metadata").state, "stale");
 
-    await reconcileDirtyRetainedSize();
+    await reconcileDirtyRetainedSize(systemScope("test: refresh every row"));
     const freshTop = await listRetainedSizeTop({
       limit: 1,
       measure: "total_retained_bytes",
@@ -206,11 +207,11 @@ test("retained-size reconcile repairs a connection marked dirty and leaves clean
     await markRetainedSizeConnectionDirty({ connectorInstanceId: storage.connector_instance_id });
     assert.equal((await retainedTotals()).dirty, true);
 
-    const result = await reconcileDirtyRetainedSize();
+    const result = await reconcileDirtyRetainedSize(systemScope("test: refresh every row"));
     assert.deepEqual(result, { connections: 1, streams: 1 });
     assert.equal((await retainedTotals()).dirty, false);
 
-    assert.deepEqual(await reconcileDirtyRetainedSize(), { connections: 0, streams: 0 });
+    assert.deepEqual(await reconcileDirtyRetainedSize(systemScope("test: refresh every row")), { connections: 0, streams: 0 });
   }));
 
 test("retained-size rebuild attributes blob bytes through blob bindings", () =>
@@ -968,7 +969,7 @@ test("Postgres retained-size top rows preserve rejection byte and count measures
       [instanceId, connectorId, "items", payloadBytes, 2]
     );
 
-    await reconcileDirtyRetainedSize();
+    await reconcileDirtyRetainedSize(systemScope("test: refresh every row"));
 
     const [topConnection] = await listRetainedSizeTop({
       limit: 1,

@@ -272,8 +272,10 @@ function retainedSizeRouteContext(overrides: Partial<RefDatasetReads> = {}): {
         throw new Error("read path must not rebuild retained-size projection");
       },
       reconcileDirtyDatasetSummaryRecordTimeBounds: async () => ({ deferred: 0, reconciled: 0, residual: 0 }),
+      reconcileDirtyRetainedSize: () => Promise.resolve({ connections: 0, streams: 0 }),
+      // The route starts this without waiting for it; the mock finishes at once.
       // biome-ignore lint/suspicious/useAwait: mock preserves the production Promise contract and rejection timing
-      reconcileDirtyRetainedSize: async () => {
+      refreshStoredFigures: async () => {
         state.reconcileCalls += 1;
         state.totals = freshTotals;
         return { connections: 0, streams: 0 };
@@ -327,7 +329,7 @@ test("GET /_ref/dataset/summary auto-reconciles stale retained-size projection m
 test("GET /_ref/dataset/summary leaves retained-size projection stale when auto-reconcile fails", async () => {
   const { ctx, dataset, state } = retainedSizeRouteContext();
   // biome-ignore lint/suspicious/useAwait: mock preserves the production Promise contract and rejection timing
-  dataset.reconcileDirtyRetainedSize = async () => {
+  dataset.refreshStoredFigures = async () => {
     state.reconcileCalls += 1;
     throw new Error("simulated reconcile failure");
   };
@@ -355,13 +357,13 @@ test("GET /_ref/dataset/summary reconciles each person's projection after anothe
   const failing = retainedSizeRouteContext();
   const succeeding = retainedSizeRouteContext();
   // biome-ignore lint/suspicious/useAwait: mock preserves the production Promise contract and rejection timing
-  failing.dataset.reconcileDirtyRetainedSize = async () => {
+  failing.dataset.refreshStoredFigures = async () => {
     failing.state.reconcileCalls += 1;
     throw new Error("simulated reconcile failure");
   };
   const handler = captureDatasetSummaryHandler({
     ...failing.ctx,
-    forPerson: (subjectId) => subjectId === "person_a" ? failing.dataset : succeeding.dataset,
+    forPerson: (scope) => scope.personId === "person_a" ? failing.dataset : succeeding.dataset,
   });
   const summaries: DatasetSummaryEnvelope[] = [];
   const response = { json(value: unknown) { summaries.push(value as DatasetSummaryEnvelope); } };
@@ -377,7 +379,7 @@ test("GET /_ref/dataset/summary throttles repeated retained-size auto-reconcile 
   __setRetainedSizeAutoReconcileNowForTest(() => 1000);
   const { ctx, dataset, state } = retainedSizeRouteContext();
   // biome-ignore lint/suspicious/useAwait: mock preserves the production Promise contract and rejection timing
-  dataset.reconcileDirtyRetainedSize = async () => {
+  dataset.refreshStoredFigures = async () => {
     state.reconcileCalls += 1;
     throw new Error("simulated reconcile failure");
   };

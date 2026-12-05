@@ -26,7 +26,8 @@ import {
   type RefDatasetSummaryStreamRow,
   type RefDatasetSummaryStreamsDependencies,
 } from "../../operations/ref-dataset-summary-streams/index.ts";
-import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
+import { ownPersonScope, type PersonScope } from "../person-scope.ts";
+import type { ReadAuthority } from "../read-authority.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
 // Express-shaped surface, structurally typed to avoid pulling in the
@@ -115,10 +116,12 @@ export interface RefDatasetReads {
     options: { signal: AbortSignal }
   ) => Promise<{ reconciled: number; deferred: number; residual: number }>;
   reconcileDirtyRetainedSize: () => Promise<{ streams?: number } & Record<string, unknown>>;
+  // Brings the person's stored figures up to date, a bounded step at a time. Callers share the one running job.
+  refreshStoredFigures: () => Promise<unknown>;
 }
 
 export interface MountRefDatasetContext {
-  readonly forPerson: (subjectId: string) => RefDatasetReads;
+  readonly forPerson: (scope: PersonScope) => RefDatasetReads;
   readonly handleError: (res: unknown, err: unknown) => void;
   readonly pdppError: PdppErrorFn;
   readonly requireOwnerSession: MiddlewareHandler;
@@ -147,8 +150,9 @@ function projectionNeedsReconcile(projection: RefDatasetSummaryProjection): bool
   return state === "stale" || state === "failed";
 }
 
-// A stale projection is reconciled before it is served, at most once per
-// cooldown after a failure, per person.
+// A stale projection is served as it is stored, and its refresh is started in the background: one job per
+// person, so concurrent opens share it, and the page says while it runs. A failed refresh is not started again
+// until the cooldown has passed.
 async function buildAutoReconciledRetainedSizeProjection(
   ctx: RefDatasetReads,
   subjectId: string
@@ -161,17 +165,15 @@ async function buildAutoReconciledRetainedSizeProjection(
     return before;
   }
 
-  try {
-    await ctx.reconcileDirtyRetainedSize();
-    retainedSizeAutoReconcileRetryAfterMs.delete(subjectId);
-    return await ctx.getDatasetSummaryProjection();
-  } catch {
-    retainedSizeAutoReconcileRetryAfterMs.set(
-      subjectId,
-      retainedSizeAutoReconcileNow() + RETAINED_SIZE_AUTO_RECONCILE_FAILURE_COOLDOWN_MS
-    );
-    return before;
-  }
+  ctx.refreshStoredFigures().then(
+    () => retainedSizeAutoReconcileRetryAfterMs.delete(subjectId),
+    () =>
+      retainedSizeAutoReconcileRetryAfterMs.set(
+        subjectId,
+        retainedSizeAutoReconcileNow() + RETAINED_SIZE_AUTO_RECONCILE_FAILURE_COOLDOWN_MS
+      )
+  );
+  return await ctx.getDatasetSummaryProjection();
 }
 
 // Adapts the person's projection to the summary-streams operation contract.
@@ -190,9 +192,9 @@ export function mountRefDatasetSummary(app: AppLike, ctx: MountRefDatasetContext
     ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
-        const subjectId = ownDataOwner(req);
-        const dataset = ctx.forPerson(subjectId);
-        res.json(await summaryFromProjection(() => buildAutoReconciledRetainedSizeProjection(dataset, subjectId)));
+        const scope = ownPersonScope(req);
+        const dataset = ctx.forPerson(scope);
+        res.json(await summaryFromProjection(() => buildAutoReconciledRetainedSizeProjection(dataset, scope.personId)));
       } catch (err) {
         ctx.handleError(res, err);
       }
@@ -208,7 +210,7 @@ export function mountRefDatasetSummaryStreams(app: AppLike, ctx: MountRefDataset
     ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
-        const dataset = ctx.forPerson(ownDataOwner(req));
+        const dataset = ctx.forPerson(ownPersonScope(req));
         const connectorIdFilter =
           // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
           typeof req.query?.connector_id === "string" && req.query.connector_id.trim()
@@ -234,7 +236,7 @@ export function mountRefDatasetSummaryRebuild(app: AppLike, ctx: MountRefDataset
     ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
-        const dataset = ctx.forPerson(ownDataOwner(req));
+        const dataset = ctx.forPerson(ownPersonScope(req));
         await dataset.rebuildRetainedSize();
         res.json(await summaryFromProjection(() => dataset.getDatasetSummaryProjection()));
       } catch (err) {
@@ -251,7 +253,7 @@ export function mountRefDatasetSummaryReconcile(app: AppLike, ctx: MountRefDatas
     ctx.requireOwnerSession,
     ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
-      const dataset = ctx.forPerson(ownDataOwner(req));
+      const dataset = ctx.forPerson(ownPersonScope(req));
       const requestAbort = dataset.createRequestAbortSignal(req, "dataset summary reconcile request closed");
       try {
         let result: { reconciled: number; deferred: number; residual: number };
@@ -285,7 +287,7 @@ export function mountRefDatasetSize(app: AppLike, ctx: MountRefDatasetContext): 
     ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
-        const dataset = ctx.forPerson(ownDataOwner(req));
+        const dataset = ctx.forPerson(ownPersonScope(req));
         const grain = typeof req.query.grain === "string" && req.query.grain ? req.query.grain : "global";
         if (!["global", "connection", "stream"].includes(grain)) {
           throw Object.assign(new Error(`unsupported retained-size grain '${grain}'`), {
@@ -335,7 +337,7 @@ export function mountRefDatasetTop(app: AppLike, ctx: MountRefDatasetContext): v
     ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
-        const dataset = ctx.forPerson(ownDataOwner(req));
+        const dataset = ctx.forPerson(ownPersonScope(req));
         const scope = typeof req.query.scope === "string" && req.query.scope ? req.query.scope : "connection";
         const measure =
           typeof req.query.measure === "string" && req.query.measure ? req.query.measure : "total_retained_bytes";
@@ -371,7 +373,7 @@ export function mountRefRecordsVersionStats(app: AppLike, ctx: MountRefDatasetCo
     ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
-        const dataset = ctx.forPerson(ownDataOwner(req));
+        const dataset = ctx.forPerson(ownPersonScope(req));
         const connectorInstanceId =
           typeof req.query.connector_instance_id === "string" && req.query.connector_instance_id.trim()
             ? req.query.connector_instance_id.trim()
@@ -402,7 +404,7 @@ export function mountRefDatasetSizeRebuild(app: AppLike, ctx: MountRefDatasetCon
     ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
-        const dataset = ctx.forPerson(ownDataOwner(req));
+        const dataset = ctx.forPerson(ownPersonScope(req));
         const projection = await dataset.rebuildRetainedSize();
         res.json({ object: "ref_dataset_size_rebuild", projection });
       } catch (err) {
@@ -420,7 +422,7 @@ export function mountRefDatasetSizeReconcile(app: AppLike, ctx: MountRefDatasetC
     ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
-        const dataset = ctx.forPerson(ownDataOwner(req));
+        const dataset = ctx.forPerson(ownPersonScope(req));
         const result = await dataset.reconcileDirtyRetainedSize();
         const projection = await dataset.getRetainedSize();
         res.json({
