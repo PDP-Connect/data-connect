@@ -56,28 +56,33 @@ const CLEANUP_LOCK_TIMEOUT_MS = 5000;
  */
 const DEADLINE_ASSUMED_BYTES_PER_SECOND = 25 * 1024 ** 2;
 const DEADLINE_FLOOR_MS = 10 * 60_000;
-/** A retry after a deadline skip doubles the deadline, up to this; at the cap it is still retried, with the same deadline. */
-const DEADLINE_RETRY_CAP_MS = 24 * 60 * 60_000;
+/**
+ * The largest deadline a background build ever has: one day, whatever the table's size or how many times a retry has
+ * doubled it. A relation of about 2 TB or more is held to this at the assumed 25 MB/s; the operator command has no
+ * deadline.
+ */
+const DEADLINE_MAX_MS = 24 * 60 * 60_000;
 
-/** The background build's deadline for a table of these sizes: see `DEADLINE_ASSUMED_BYTES_PER_SECOND`. */
+/** The background build's deadline for a table of these sizes: see `DEADLINE_ASSUMED_BYTES_PER_SECOND`; one day at most. */
 export function defaultRelationKeyIndexDeadlineMs(sizes: {
 	heapBytes: number;
 	totalBytes: number;
 }): number {
-	return Math.max(
-		DEADLINE_FLOOR_MS,
-		Math.ceil(
-			Math.max(sizes.heapBytes, sizes.totalBytes) /
-				DEADLINE_ASSUMED_BYTES_PER_SECOND,
-		) * 1000,
+	return Math.min(
+		DEADLINE_MAX_MS,
+		Math.max(
+			DEADLINE_FLOOR_MS,
+			Math.ceil(
+				Math.max(sizes.heapBytes, sizes.totalBytes) /
+					DEADLINE_ASSUMED_BYTES_PER_SECOND,
+			) * 1000,
+		),
 	);
 }
 
-/** The deadline for the retry after a build ran past `hitMs`: twice as long, up to a day (a deadline already past a day stays). */
+/** The deadline for the retry after a build ran past `hitMs`: twice as long, one day at most (at the cap it stays the same). */
 function longerDeadlineMs(hitMs: number): number {
-	return hitMs >= DEADLINE_RETRY_CAP_MS
-		? hitMs
-		: Math.min(DEADLINE_RETRY_CAP_MS, hitMs * 2);
+	return Math.min(DEADLINE_MAX_MS, hitMs * 2);
 }
 
 /**
@@ -122,6 +127,12 @@ const INDEX_FILL_FACTOR = 0.9;
 /** The sample that measures key widths: about this many pages of `records`, at most this many rows, for at most this long. */
 const SAMPLE_PAGES = 512;
 const SAMPLE_MAX_ROWS = 30_000;
+/**
+ * Fewer sampled rows than this, from a table that was not read whole, is too little to judge by. The sample is whole pages
+ * (`TABLESAMPLE SYSTEM`), so rows that share a page share their source and import, and a few pages can differ from the rest
+ * of the table; `ORDER BY random()` below does not change that, it only stops the row limit from favouring the first pages.
+ */
+const SAMPLE_MIN_ROWS = 500;
 /** The fewest pages the default sample reads, whatever the row estimate says. */
 const SAMPLE_MIN_PAGES = 32;
 const SAMPLE_TIMEOUT = "30s";
@@ -459,6 +470,12 @@ export async function readRelationKeyIndexSpaceEstimates(
 				"a sample of records returned no rows, so the size of the indexes cannot be estimated; it is tried again later",
 		});
 	}
+	if (sampled < SAMPLE_MIN_ROWS && percent < 100) {
+		return all({
+			kind: "unknown",
+			reason: `a sample of ${sampled.toLocaleString("en-US")} rows from a table of about ${Math.round(tuples).toLocaleString("en-US")} is too few to size the index by (a few whole pages can differ from the rest); it is tried again later`,
+		});
+	}
 	const byName = new Map<string, RelationKeyIndexSpace>();
 	// Fields with no match in the sample are unknown, not empty. One whole-pass scan settles them together, except those
 	// an earlier pass could not settle on a table that has not changed materially since.
@@ -694,6 +711,11 @@ export interface RelationKeyIndexBuildOptions {
 	 * `null`: no deadline (the operator's command, which can be stopped with Ctrl-C).
 	 */
 	deadlineMs?: number | null;
+	/**
+	 * Deadlines learned for single indexes (by index name), used when `deadlineMs` is not given: a build that ran past
+	 * its deadline is tried again with a longer one, and only that index gets it.
+	 */
+	deadlinesMs?: ReadonlyMap<string, number>;
 	/** 0 waits as long as open transactions last (the operator's run); a number gives an attempt up after that long. */
 	lockTimeoutMs: number;
 	log: (line: string) => void;
@@ -1261,7 +1283,8 @@ export async function buildPostgresRelationKeyIndexes(
 			}
 			const deadlineMs =
 				options.deadlineMs === undefined
-					? defaultRelationKeyIndexDeadlineMs(sizes)
+					? (options.deadlinesMs?.get(status.index.name) ??
+						defaultRelationKeyIndexDeadlineMs(sizes))
 					: options.deadlineMs;
 			if (replacing) {
 				log(
@@ -1480,6 +1503,7 @@ export function createPostgresRelationKeyIndexMaintainer({
 			| "cleanupLockTimeoutMs"
 			| "dataDir"
 			| "deadlineMs"
+			| "deadlinesMs"
 			| "freeBytes"
 		>
 	>;
@@ -1504,8 +1528,10 @@ export function createPostgresRelationKeyIndexMaintainer({
 	// Fields whose proof of absence could not be settled, with the table's row estimate at the attempt. They are passed
 	// to every later pass so it does not scan for them again, and they are retried when that estimate moves.
 	let unproven = new Map<string, number>();
-	// The deadline for the next pass after a build ran past one: twice as long, up to a day. Null: the scaled default.
-	let longerDeadline: number | null = null;
+	// The deadline learned for an index (by name, so by definition) after a build of it ran past one: twice as long each
+	// time, one day at most. It is cleared only when that index is built or is no longer declared, never by a skip for
+	// another reason. It is kept in memory: a restart goes back to the scaled deadline.
+	const learnedDeadlines = new Map<string, number>();
 	let started = false;
 	let controller: AbortController | null = null;
 	let inFlight: Promise<void> | null = null;
@@ -1576,14 +1602,29 @@ export function createPostgresRelationKeyIndexMaintainer({
 					scope,
 					signal: own.signal,
 					unproven: new Map(unproven),
-					...(longerDeadline === null ? {} : { deadlineMs: longerDeadline }),
+					deadlinesMs: new Map(learnedDeadlines),
 					...overrides,
 				});
-				const hitDeadline = result.skipped.find(
-					(entry) => entry.deadlineMs !== undefined,
-				)?.deadlineMs;
-				longerDeadline =
-					hitDeadline === undefined ? null : longerDeadlineMs(hitDeadline);
+				for (const entry of result.skipped) {
+					const target = result.declared.find((index) => index.field === entry.field);
+					if (target && entry.deadlineMs !== undefined) {
+						learnedDeadlines.set(target.name, longerDeadlineMs(entry.deadlineMs));
+					}
+				}
+				for (const field of result.built) {
+					const built = result.declared.find((index) => index.field === field);
+					if (built) {
+						learnedDeadlines.delete(built.name);
+					}
+				}
+				if (result.declared.length > 0) {
+					const declaredNames = new Set(result.declared.map((index) => index.name));
+					for (const name of [...learnedDeadlines.keys()]) {
+						if (!declaredNames.has(name)) {
+							learnedDeadlines.delete(name);
+						}
+					}
+				}
 				unproven = new Map(
 					result.skipped.flatMap((entry) =>
 						entry.field !== null && entry.rowsEstimate !== undefined

@@ -476,18 +476,23 @@ function fakeClockMaintainer(t: { mock: { timers: { enable(options: { apis: ["Da
 		calls: 0,
 		declared: ["a"] as string[],
 		listFails: false,
-		mode: "ok" as "ok" | "throw" | "catalog" | "skip" | "unproven" | "failAndSkip" | "failOnly" | "deadline",
+		mode: "ok" as "ok" | "throw" | "catalog" | "skip" | "unproven" | "failAndSkip" | "failOnly" | "deadline" | "lock",
 		rows: 1_000_000,
 		unprovenSeen: [] as (ReadonlyMap<string, number> | undefined)[],
 		deadlineFirstMs: 600_000,
 		deadlinesSeen: [] as (number | undefined)[],
+		/** The deadlines the last pass was given, by index name. */
+		lastDeadlines: undefined as ReadonlyMap<string, number> | undefined,
+		/** Appended to every index name: a changed suffix is a changed definition (a new intent). */
+		suffix: "",
 	};
 	const indexes = (fields: string[]) =>
-		fields.map((field) => ({ field, name: field }));
-	const fakeBuild = async (options?: { deadlineMs?: number | null; unproven?: ReadonlyMap<string, number> }) => {
+		fields.map((field) => ({ field, name: `${field}${state.suffix}` }));
+	const fakeBuild = async (options?: { deadlinesMs?: ReadonlyMap<string, number>; unproven?: ReadonlyMap<string, number> }) => {
 		state.calls += 1;
 		state.unprovenSeen.push(options?.unproven);
-		state.deadlinesSeen.push(options?.deadlineMs ?? undefined);
+		state.lastDeadlines = options?.deadlinesMs;
+		state.deadlinesSeen.push(options?.deadlinesMs?.get(`a${state.suffix}`));
 		if (state.mode === "deadline") {
 			// The build ran past the deadline it was given (its own default on the first pass).
 			return {
@@ -497,12 +502,22 @@ function fakeClockMaintainer(t: { mock: { timers: { enable(options: { apis: ["Da
 				failed: [],
 				skipped: [
 					{
-						deadlineMs: options?.deadlineMs ?? state.deadlineFirstMs,
+						deadlineMs: options?.deadlinesMs?.get(`a${state.suffix}`) ?? state.deadlineFirstMs,
 						field: "a",
 						reason: "the build ran past its deadline",
 						retryable: true,
 					},
 				],
+			};
+		}
+		if (state.mode === "lock") {
+			// Open transactions would not let the build start: nothing was learned about how long the build takes.
+			return {
+				built: [],
+				declared: indexes(state.declared),
+				exitCode: 2,
+				failed: [],
+				skipped: [{ field: "a", reason: "waited for open transactions", retryable: true }],
 			};
 		}
 		if (state.mode === "throw") {
@@ -719,6 +734,56 @@ test("the background deadline is scaled to the whole relation, so a table of TOA
 	const toasted = defaultRelationKeyIndexDeadlineMs({ heapBytes: GIB_, totalBytes: 200 * GIB_ });
 	assert.equal(toasted, Math.ceil((200 * GIB_) / (25 * 1024 ** 2)) * 1000);
 	assert.ok(toasted > 2 * 60 * 60_000, "far past the floor");
+	// The largest a background deadline can be is one day, whatever the table's size: the same cap as for a retry.
+	const TIB = 1024 ** 4;
+	assert.equal(
+		defaultRelationKeyIndexDeadlineMs({ heapBytes: 4 * TIB, totalBytes: 10 * TIB }),
+		24 * 60 * 60_000,
+	);
+});
+
+test("a skip for a lock keeps the deadline learned for an index; a build, or a changed definition, clears it; another index is not affected", async (t) => {
+	const { maintainer, state } = fakeClockMaintainer(t);
+	const MINUTE = 60_000;
+	const next = async () => {
+		t.mock.timers.tick(30 * MINUTE);
+		await maintainer.checkManifests();
+	};
+	try {
+		state.declared = ["a", "b"];
+		state.mode = "deadline";
+		await maintainer.runAfterStart();
+		assert.equal(state.deadlinesSeen[0], undefined);
+		// The build ran past 10 minutes: the next try gives index a twice that.
+		state.mode = "lock";
+		await next();
+		assert.equal(state.deadlinesSeen[1], 1_200_000);
+		state.mode = "deadline";
+		await next();
+		assert.equal(state.deadlinesSeen[2], 1_200_000, "a skip for a lock between two deadline skips did not clear it");
+		assert.equal(state.lastDeadlines?.get("b"), undefined, "another index keeps its own scaled deadline");
+		await next();
+		assert.equal(state.deadlinesSeen[3], 2_400_000, "and the doubling goes on from it");
+		// A changed definition is another index: it starts from the scaled deadline.
+		state.suffix = "-v2";
+		await maintainer.checkManifests();
+		assert.equal(state.deadlinesSeen.at(-1), undefined);
+		// A build that completes clears the learned deadline.
+		state.suffix = "";
+		state.mode = "deadline";
+		await maintainer.checkManifests();
+		await next();
+		assert.equal(state.deadlinesSeen.at(-1), 1_200_000);
+		state.mode = "ok";
+		await next();
+		state.mode = "deadline";
+		state.declared = ["a", "b", "c"];
+		await maintainer.checkManifests();
+		assert.equal(state.deadlinesSeen.at(-1), undefined, "a built index starts from the scaled deadline if it is ever built again");
+	} finally {
+		await maintainer.stop();
+		resetRelationKeyIndexMaintenanceReceipt();
+	}
 });
 
 test("a deadline skip is retried with a longer deadline each time, never recorded as permanent", async (t) => {
@@ -1341,13 +1406,13 @@ if (POSTGRES_URL) {
 			assert.equal(await indexExists(indexName), false, "nothing was built");
 		});
 
-		const estimateOf = async () =>
+		const estimateOf = async (sample?: { pages?: number }) =>
 			withPoolSession(async (session) => {
 				const declared = (await readDeclaredRelationKeyIndexes(session)).filter(
 					(index) => index.field === "message_id",
 				);
 				const sizes = await readRecordsSizes(session);
-				return readRelationKeyIndexSpaceEstimates(session, declared, sizes.heapBytes, scope);
+				return readRelationKeyIndexSpaceEstimates(session, declared, sizes.heapBytes, scope, sample);
 			});
 
 		await t.test("a narrow-key store builds with only the 1 GiB floor free", async () => {
@@ -1512,7 +1577,9 @@ if (POSTGRES_URL) {
 					(await postgresQuery("SELECT pg_relation_size('records')::text AS n")).rows[0]?.n,
 				);
 				assert.ok(heap < 200 * 1024 ** 2, "the heap is small");
-				const needed = (await estimateOf()).get(indexName);
+				// The fixture's row estimate is fake (50 million over 3,000 rows), so its heap is read whole.
+				const wholeTable = { pages: 1_000_000 };
+				const needed = (await estimateOf(wholeTable)).get(indexName);
 				assert.equal(needed?.kind, "estimated");
 				assert.ok(
 					(needed?.kind === "estimated" ? needed.requiredFreeBytes : 0) > 20 * GIB,
@@ -1521,7 +1588,7 @@ if (POSTGRES_URL) {
 				// Twice the heap, and more than the 1 GiB floor, is free: the old rule built here.
 				const free = Math.max(2 * heap, 10 * GIB);
 				output.length = 0;
-				const deferred = await build({ freeBytes: async () => free });
+				const deferred = await build({ freeBytes: async () => free, sample: wholeTable });
 				assert.equal(deferred.exitCode, 2, output.join("\n"));
 				assert.equal(deferred.skipped[0]?.retryable, true);
 				assert.match(deferred.skipped[0]?.reason ?? "", /below the .* GiB this build is estimated to need/);
@@ -1661,6 +1728,48 @@ if (POSTGRES_URL) {
 				const keyBytes = space?.kind === "estimated" ? space.keyBytes : 0;
 				// The fixed part of the key (instance and stream) is about 50 bytes; the first 300 rows alone would give about 56.
 				assert.ok(keyBytes > 120, `the sample saw only the first rows: ${keyBytes} bytes of key`);
+			} finally {
+				await clusterClient.end();
+				await postgresQuery("DROP SCHEMA IF EXISTS pdpp_cluster CASCADE");
+			}
+		});
+
+		await t.test("a sample of too few rows from a much larger table is unknown, not an estimate", async () => {
+			await postgresQuery("DROP SCHEMA IF EXISTS pdpp_cluster CASCADE");
+			await postgresQuery("CREATE SCHEMA pdpp_cluster");
+			const clusterClient = new pg.Client({
+				connectionString: `${POSTGRES_URL}${POSTGRES_URL.includes("?") ? "&" : "?"}options=-c%20search_path%3Dpdpp_cluster%2Cpublic`,
+			});
+			await clusterClient.connect();
+			try {
+				await postgresQuery("CREATE TABLE pdpp_cluster.records (LIKE public.records INCLUDING DEFAULTS)");
+				// 600 rows of about 1 KB: some 75 pages. The row estimate says millions, so the sample is the 32-page floor: a few
+				// hundred rows, drawn from a handful of whole pages, which says little about the rest of a table that size.
+				await postgresQuery(
+					`INSERT INTO pdpp_cluster.records (connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, primary_key_text)
+           SELECT $1, $2, $3, 'w_' || n, jsonb_build_object('id', 'w_' || n, 'message_id', repeat(md5(n::text), 8), 'body_text', repeat('x', 700)), '2026-01-01T00:00:00Z', 'w_' || n
+             FROM generate_series(1, 600) AS n`,
+					[connectorId, connectorInstanceId, childStream],
+				);
+				await postgresQuery("ANALYZE pdpp_cluster.records");
+				await postgresQuery("UPDATE pg_class SET reltuples = 5000000 WHERE oid = to_regclass('pdpp_cluster.records')");
+				const heap = Number(
+					(await postgresQuery("SELECT pg_relation_size('pdpp_cluster.records')::text AS n")).rows[0]?.n,
+				);
+				assert.ok(heap > 40 * 8192, "more than the 32-page floor, so the sample is not the whole table");
+				const declared = (await withPoolSession((session) => readDeclaredRelationKeyIndexes(session))).filter(
+					(index) => index.field === "message_id",
+				);
+				const space = (
+					await readRelationKeyIndexSpaceEstimates(clusterClient as never, declared, heap, scope)
+				).get(indexName);
+				assert.equal(space?.kind, "unknown", "a few pages of a large table are not enough to size an index");
+				assert.match(space?.kind === "unknown" ? space.reason : "", /too few/);
+				assert.equal(
+					space?.kind === "unknown" ? space.rowsEstimate : "none",
+					undefined,
+					"a later sample may be larger: it is retried, not recorded as settled",
+				);
 			} finally {
 				await clusterClient.end();
 				await postgresQuery("DROP SCHEMA IF EXISTS pdpp_cluster CASCADE");
