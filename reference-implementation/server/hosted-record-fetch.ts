@@ -73,7 +73,9 @@ async function projectHostedRecord(response: Response, url: URL, handle: string,
   // These legacy MCP clients match saved results using the same identity
   // they originally received from hosted search. The RS response remains
   // in its public shape when read directly.
-  const self = new URL(url.pathname, url.origin);
+  // The self link replays the call: it keeps the query the caller sent and swaps only the selector back.
+  const self = new URL(url);
+  self.searchParams.delete("instance_id");
   self.searchParams.set("connection_id", storedId);
   const { connector_key, ...fields } = record;
   const legacy: Record<string, unknown> = { connector_key, connection_id: storedId };

@@ -504,6 +504,8 @@ export function projectPairwiseDetailRecord(
 	return projected;
 }
 
+const LINK_PLACEHOLDER_ORIGIN = "http://link.invalid";
+
 /**
  * A protocol link set rebuilt from the public handle. A link is kept only if it parses, and it is rebuilt from its
  * path and query (its fragment is dropped): the stored selectors are replaced by the handle, and the link is dropped if the stored id still
@@ -515,7 +517,12 @@ function publicProtocolLinks(links: unknown, handle: string, internalId: string)
 	for (const [name, link] of Object.entries(links as Record<string, unknown>)) {
 		if (typeof link !== "string") continue;
 		try {
-			const url = new URL(link, "http://link.invalid");
+			// The resource server writes protocol links as a path and query. Anything else (another scheme or host,
+			// credentials, `//host`, or `/\host`, which a URL parser reads as a host) would send the app's handle
+			// to another place, so it is dropped. The parse below confirms the link stayed on the placeholder origin.
+			if (!link.startsWith("/")) continue;
+			const url = new URL(link, LINK_PLACEHOLDER_ORIGIN);
+			if (url.origin !== LINK_PLACEHOLDER_ORIGIN || url.username || url.password) continue;
 			for (const key of INTERNAL_SELECTOR_KEYS) url.searchParams.delete(key);
 			url.searchParams.delete("instance_id");
 			// A fragment is never sent to a server and means nothing in a protocol link, so it is dropped: it cannot
@@ -525,7 +532,7 @@ function publicProtocolLinks(links: unknown, handle: string, internalId: string)
 				&& [...url.searchParams].every(([key, value]) => !holdsStoredId(key, internalId) && !holdsStoredId(value, internalId));
 			if (!safe) continue;
 			url.searchParams.set("instance_id", handle);
-			rebuilt[name] = link.startsWith("/") ? `${url.pathname}${url.search}` : url.toString();
+			rebuilt[name] = `${url.pathname}${url.search}`;
 		} catch {
 			// a link that cannot be parsed cannot be proved free of a stored id: it is dropped
 		}

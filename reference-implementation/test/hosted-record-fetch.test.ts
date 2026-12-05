@@ -36,6 +36,25 @@ test("a stored selector is translated to the app's handle and the answer keeps i
   assert.equal(body.connection_id, "cin_a");
 });
 
+// The self link of the legacy answer names the same record the caller asked for, so the query the caller sent
+// (the connector and the expansions) stays on it; only the selector goes back to the stored id.
+test("the legacy self link keeps the request's other query and swaps only the selector", async () => {
+  const { fetch: hosted } = hostedFetch(() =>
+    Response.json({ connector_key: "source-a", id: "rec-1", instance_id: "public-a", links: { self: "x" }, object: "record" })
+  );
+  const response = await hosted(
+    "http://rs.test/v1/streams/items/records/rec-1?connector_id=source-a&expand%5B%5D=comments&expand%5B%5D=author&connection_id=cin_a",
+    INIT
+  );
+  const body = (await response.json()) as { links: { self: string } };
+  const self = new URL(body.links.self, "http://rs.test");
+  assert.equal(self.pathname, "/v1/streams/items/records/rec-1");
+  assert.deepEqual(self.searchParams.getAll("connector_id"), ["source-a"]);
+  assert.deepEqual(self.searchParams.getAll("expand[]"), ["comments", "author"]);
+  assert.deepEqual(self.searchParams.getAll("connection_id"), ["cin_a"]);
+  assert.equal(self.searchParams.has("instance_id"), false);
+});
+
 // The legacy shape is returned only to a caller that presented the stored id; every other request is answered
 // pairwise, with no stored id anywhere in the response.
 test("a request that carries the app's handle is answered pairwise, with no stored id", async () => {

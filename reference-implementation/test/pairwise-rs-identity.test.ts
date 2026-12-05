@@ -219,17 +219,45 @@ test("a stored id in a link fragment, raw or percent-encoded, does not reach the
 		data: {},
 		id: "p-1",
 		links: {
-			absolute_encoded: "https://rs.example/v1/streams/p/records/p-1#cin%5Fa",
-			absolute_plain: "https://rs.example/v1/streams/p/records/p-1#section",
 			relative_encoded: "/v1/streams/p/records/p-1?k=1#cin%5Fa",
+			relative_plain: "/v1/streams/p/records/p-1#section",
 			relative_raw: "/v1/streams/p/records/p-1?k=1#cin_a",
 		},
 		object: "record",
 	};
 	const links = (projectPairwiseDetailRecord(record, readMap) as Record<string, Record<string, string>>).links ?? {};
 	assert.doesNotMatch(JSON.stringify(links), /cin_a|cin%5Fa|#/);
-	assert.match(links.absolute_encoded ?? "", /^https:\/\/rs\.example\/v1\/streams\/p\/records\/p-1\?instance_id=public-a$/);
+	assert.match(links.relative_encoded ?? "", /^\/v1\/streams\/p\/records\/p-1\?k=1&instance_id=public-a$/);
 	assert.match(links.relative_raw ?? "", /k=1&instance_id=public-a$/);
+	assert.match(links.relative_plain ?? "", /^\/v1\/streams\/p\/records\/p-1\?instance_id=public-a$/);
+});
+
+// The resource server writes its protocol links as a path and query. A link that names another place, by scheme,
+// host, credentials or a slash spelling that a URL parser reads as a host, would send the app's handle there, so
+// it is dropped.
+test("a protocol link that is not a plain path on this server is dropped, so the handle never goes elsewhere", () => {
+	const readMap = pairwiseOwnerReadMap({ pdpp_instance_bindings: ownerBindings });
+	const record = {
+		connection_id: "cin_a",
+		data: {},
+		id: "p-1",
+		links: {
+			absolute_same_shape: "https://rs.example/v1/streams/p/records/p-1",
+			backslash_host: "/\\evil.example/v1/x",
+			kept: "/v1/streams/p/records/p-1?k=1",
+			other_host: "https://evil.example/v1/streams/p/records/p-1",
+			other_scheme: "ftp://rs.example/v1/x",
+			protocol_relative: "//evil.example/v1/x",
+			userinfo: "https://user:secret@rs.example/v1/x",
+			userinfo_relative_looking: "http://rs.example@evil.example/v1/x",
+			no_leading_slash: "v1/streams/p/records/p-1",
+		},
+		object: "record",
+	};
+	const links = (projectPairwiseDetailRecord(record, readMap) as Record<string, Record<string, string>>).links ?? {};
+	assert.deepEqual(Object.keys(links), ["kept"]);
+	assert.match(links.kept ?? "", /^\/v1\/streams\/p\/records\/p-1\?k=1&instance_id=public-a$/);
+	assert.doesNotMatch(JSON.stringify(links), /evil|secret|rs\.example|ftp/u);
 });
 
 // A stored id can sit where no selector key names it: in a link's path or another query value, or in a metadata
