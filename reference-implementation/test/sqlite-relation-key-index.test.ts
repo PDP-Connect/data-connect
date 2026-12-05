@@ -12,8 +12,15 @@
  */
 
 import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { registerConnector } from "../server/auth.ts";
+import {
+	createPreparingRecordsMarker,
+	PREPARING_RECORDS_MESSAGE,
+} from "../server/preparing-records-marker.ts";
 import {
 	__setSqlitePrepareObserverForTest,
 	closeDb,
@@ -188,17 +195,15 @@ test("SQLite: the declared index is built at start-up, used by the expansion, an
 		await getRecord(connectorId, parentStream, "m_target", grant, manifest, {
 			expand: "message_bodies",
 		});
-		const page = (await queryRecords(
+		const record = await getRecord(
 			connectorId,
-			childStream,
+			parentStream,
+			"m_target",
 			grant,
-			{ filter: { message_id: "m_target" }, limit: 10 },
 			manifest,
-		)) as { data: { id: string }[] };
-		assert.deepEqual(
-			page.data.map((row) => row.id),
-			["b_target"],
+			{},
 		);
+		assert.match(JSON.stringify(record), /m_target/);
 		const reading = [...seen].filter(
 			(text) => text.includes("FROM records") && text.includes(`$."message_id"`),
 		);
@@ -231,27 +236,81 @@ test("SQLite: the declared index is built at start-up, used by the expansion, an
 		);
 	});
 
-	await t.test("above the line while running, the build is deferred and says so; at start-up it is built", () => {
-		const deferred = settleSqliteRelationKeyIndexes(db, {
-			allowLarge: false,
-			log,
-			maxInlineRows: 100,
-		});
-		assert.deepEqual(deferred.built, []);
-		assert.deepEqual(deferred.deferred, ["message_id"]);
-		assert.match(logged.join("\n"), /built at the next start/);
+	await t.test("between the two lines, both phases hand the build to a worker instead of building on the spot", () => {
+		for (const phase of ["start", "running"] as const) {
+			const outcome = settleSqliteRelationKeyIndexes(db, {
+				log,
+				maxInlineRows: 100,
+				maxWorkerRows: 100_000,
+				phase,
+			});
+			assert.deepEqual(outcome.built, []);
+			assert.deepEqual(outcome.deferred, []);
+			assert.deepEqual(
+				outcome.forWorker.map((step) => step.index.field),
+				["message_id"],
+			);
+		}
 		assert.equal(
 			db.prepare("SELECT 1 FROM sqlite_master WHERE name = ?").get(indexName),
 			undefined,
 		);
-		const built = settleSqliteRelationKeyIndexes(db, {
-			allowLarge: true,
+	});
+
+	await t.test("above the worker line, a running app leaves the build for the next start and says why; start-up builds it", () => {
+		const markerDir = mkdtempSync(join(tmpdir(), "pdpp-marker-"));
+		const markerPath = join(markerDir, "pdpp.sqlite.preparing-records");
+		const real = createPreparingRecordsMarker(markerPath);
+		const markerEvents: string[] = [];
+		const preparing = {
+			start() {
+				real.start();
+				markerEvents.push(
+					existsSync(markerPath)
+						? `start:${readFileSync(markerPath, "utf8").trim()}`
+						: "start:missing",
+				);
+			},
+			stop() {
+				real.stop();
+				markerEvents.push(existsSync(markerPath) ? "stop:left" : "stop:gone");
+			},
+		};
+		const deferred = settleSqliteRelationKeyIndexes(db, {
 			log,
 			maxInlineRows: 100,
+			maxWorkerRows: 1000,
+			phase: "running",
+			preparing,
+		});
+		assert.deepEqual(deferred.built, []);
+		assert.deepEqual(deferred.deferred, ["message_id"]);
+		assert.equal(markerEvents.length, 0, "a deferral does not say Preparing");
+		assert.match(logged.join("\n"), /would block saves/);
+		assert.match(logged.join("\n"), /once at the next start/);
+		assert.equal(
+			db.prepare("SELECT 1 FROM sqlite_master WHERE name = ?").get(indexName),
+			undefined,
+		);
+		logged.length = 0;
+		const built = settleSqliteRelationKeyIndexes(db, {
+			log,
+			maxInlineRows: 100,
+			maxWorkerRows: 1000,
+			phase: "start",
+			preparing,
 		});
 		assert.deepEqual(built.built, ["message_id"]);
 		assert.deepEqual(
-			settleSqliteRelationKeyIndexes(db, { allowLarge: true, log }).built,
+			markerEvents,
+			[`start:${PREPARING_RECORDS_MESSAGE}`, "stop:gone"],
+			"the owner is told why Starting is long while the build runs, and the note is gone after",
+		);
+		rmSync(markerDir, { recursive: true });
+		assert.match(logged.join("\n"), /before DataConnect starts, once/);
+		assert.match(logged.join("\n"), /shows Starting/);
+		assert.deepEqual(
+			settleSqliteRelationKeyIndexes(db, { log, phase: "start" }).built,
 			[],
 			"a second pass has nothing to do",
 		);
@@ -275,8 +334,8 @@ test("SQLite: the declared index is built at start-up, used by the expansion, an
 			["different"],
 		);
 		const result = settleSqliteRelationKeyIndexes(db, {
-			allowLarge: true,
 			log,
+			phase: "start",
 		});
 		assert.deepEqual(result.built, ["message_id"]);
 		assert.deepEqual(
@@ -299,12 +358,12 @@ test("SQLite: the declared index is built at start-up, used by the expansion, an
 				}
 			},
 		});
-		maintainer.checkManifests();
+		await maintainer.checkManifests();
 		assert.equal(builds.length, 0, "nothing runs before the first pass");
-		maintainer.runAfterStart();
+		await maintainer.runAfterStart();
 		assert.equal(builds.length, 1);
-		maintainer.checkManifests();
-		maintainer.checkManifests();
+		await maintainer.checkManifests();
+		await maintainer.checkManifests();
 		assert.equal(builds.length, 1, "an unchanged declared set runs nothing");
 		await registerConnector(
 			relationshipManifest(
@@ -314,10 +373,106 @@ test("SQLite: the declared index is built at start-up, used by the expansion, an
 				"account_rows",
 			),
 		);
-		maintainer.checkManifests();
+		await maintainer.checkManifests();
 		assert.equal(builds.length, 2, "a changed declared set builds the new index");
 		assert.match(builds[1] ?? "", new RegExp(relationKeyIndexName("account_id")));
-		maintainer.checkManifests();
+		await maintainer.checkManifests();
 		assert.equal(builds.length, 2);
 	});
+});
+
+test("SQLite: a store above the inline line is indexed by a background worker while pages keep answering", async (t) => {
+	const dataDir = mkdtempSync(join(tmpdir(), "pdpp-relkey-sqlite-"));
+	const connectorId = `sqlite_relkey_big_${Date.now()}`;
+	const parentStream = "messages";
+	const childStream = "message_bodies";
+	const manifest = relationshipManifest(connectorId, "message_id");
+	const grant = {
+		streams: [
+			{ fields: ["id", "received_at"], name: parentStream },
+			{
+				fields: ["id", "message_id", "body_text", "received_at"],
+				name: childStream,
+			},
+		],
+	};
+	initDb(join(dataDir, "pdpp.sqlite"));
+	let maintainer: ReturnType<typeof createSqliteRelationKeyIndexMaintainer> | null =
+		null;
+	t.after(async () => {
+		await maintainer?.stop?.();
+		closeDb();
+		rmSync(dataDir, { force: true, recursive: true });
+	});
+	await registerConnector(manifest);
+	await ingestRecord(connectorId, {
+		data: { id: "m_target", received_at: "2026-02-01T00:00:00Z" },
+		key: "m_target",
+		stream: parentStream,
+	});
+	await ingestRecord(connectorId, {
+		data: {
+			body_text: "the body",
+			id: "b_target",
+			message_id: "m_target",
+			received_at: "2026-02-01T00:00:00Z",
+		},
+		key: "b_target",
+		stream: childStream,
+	});
+	const db = getDb();
+	const instance = db
+		.prepare(
+			"SELECT DISTINCT connector_instance_id AS id FROM records WHERE connector_id = ?",
+		)
+		.get(connectorId) as { id: string };
+	// Above SQLITE_INLINE_BUILD_MAX_ROWS, so building it on the server's connection would hold the loop and the write lock.
+	const fillerRows = SQLITE_INLINE_BUILD_MAX_ROWS + 50_000;
+	db.exec(
+		`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${fillerRows})
+     INSERT INTO records (connector_id, connector_instance_id, stream, record_key, record_json, emitted_at)
+     SELECT '${connectorId}', '${instance.id}', '${childStream}', 'b_' || i,
+            json_object('id', 'b_' || i, 'message_id', 'm_' || i, 'body_text', 'x'), '2026-01-01T00:00:00Z'
+       FROM n`,
+	);
+	const indexName = relationKeyIndexName("message_id");
+	const present = () =>
+		db.prepare("SELECT 1 FROM sqlite_master WHERE name = ?").get(indexName) !==
+		undefined;
+	assert.equal(present(), false);
+
+	const logged: string[] = [];
+	maintainer = createSqliteRelationKeyIndexMaintainer({
+		getDb: () => db,
+		log: (line) => logged.push(line),
+	});
+	const building = maintainer.runAfterStart();
+	let settled = false;
+	void building.then(() => {
+		settled = true;
+	});
+	assert.equal(present(), false, "the start of the pass returns before the index exists");
+	// Pages are reads; they answer on the server's own connection while the worker holds the write lock.
+	let answeredWhileBuilding = 0;
+	while (!settled) {
+		const page = (await queryRecords(
+			connectorId,
+			childStream,
+			grant,
+			{ filter: { message_id: "m_target" }, limit: 10 },
+			manifest,
+		)) as { data: { id: string }[] };
+		assert.deepEqual(
+			page.data.map((row) => row.id),
+			["b_target"],
+		);
+		if (!settled) {
+			answeredWhileBuilding += 1;
+		}
+		await new Promise((resolve) => setTimeout(resolve, 1));
+	}
+	await building;
+	assert.ok(answeredWhileBuilding > 0, "a page answered while the index was building");
+	assert.equal(present(), true, `built: ${logged.join(" | ")}`);
+	assert.match(logged.join("\n"), /background/);
 });

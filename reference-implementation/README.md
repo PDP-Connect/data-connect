@@ -239,6 +239,8 @@ The builder (`server/postgres-relation-key-indexes.ts`):
 - before each build checks that free space on the data volume is at least the larger of 1 GiB and the heap size of
   `records` (`--headroom-percent`, default 100), and skips with a logged reason if it is not, or cannot be measured;
 - waits at most 30 s for open transactions to end, then gives that attempt up (the operator command waits without limit);
+- cancels a build that runs past its deadline, `heap size / 25 MB/s` with a floor of 10 minutes (about 70 minutes for a
+  100 GB table), because a volume that slow is too busy for it; the command has no deadline unless `--deadline-minutes` is given;
 - drops an index left invalid by an interrupted build, or defined differently from the declaration (judged by
   `pg_get_indexdef`, not by name), and builds it again; a cancelled build drops its partial index;
 - yields to a booting process's schema bootstrap, which cancels a build in progress.
@@ -248,6 +250,11 @@ compose files mount the database volume read-only at `/var/lib/pdpp-postgres-vol
 cannot be read from the server, builds skip and say so; run the command below on the database host. When indexes
 are still missing after the background pass, `GET /_ref/deployment` shows them in `postgres_relation_key_indexes` and
 raises the `relation_key_indexes_missing` warning, with the reason the pass stopped.
+
+A skip that can clear on its own (low disk, open transactions, another builder, a schema bootstrap) is retried with
+backoff, each retry going through the same lock and disk check: after 1, 2, 4, 8 and 15 minutes, then three times after
+30 minutes, then it stops until the declared set changes or the server restarts. A skip that cannot clear by itself
+(free space not measurable, a deadline passed) is not retried. The deployment diagnostics say when the next attempt is.
 
 **Build now.** From the repository root, with `PDPP_DATABASE_URL` set:
 
@@ -260,11 +267,34 @@ It is the same builder, so it has the same guarantees; the default run changes n
 disk headroom needed and measured, and how to build. Exit code 0: built (or a report); 1: a build failed; 2: skipped
 or refused; 130: cancelled (Ctrl-C drops the partial index).
 
-**SQLite.** `CREATE INDEX` holds the database's one write lock, so the build is a choice of moment
-(`server/sqlite-relation-key-indexes.ts`): at start-up, before the server listens, at any size; while the app runs
-(a connector installed or updated), only when `records` has at most 200,000 rows, about one to two seconds; a
-larger table waits for the next start and the log says so. On SQLite, `filter[<foreign key>]=` is evaluated in
-JavaScript over the stream's rows, so these indexes serve the expansion only.
+**SQLite.** `CREATE INDEX` holds the database's one write lock for the whole build, and the driver is synchronous. A
+worker thread on its own connection keeps pages (reads) answering, but a save on the server's connection that lands in
+the window waits for the rest of it, with the whole server blocked, and fails after the 30 s busy timeout. So the size
+of `records` decides (`server/sqlite-relation-key-indexes.ts`):
+
+| Records | What happens |
+|---|---|
+| up to 200,000 | built on the spot, at start-up or later; about one to two seconds |
+| 200,000 to 2,000,000 | built after start-up by a worker thread; pages keep answering, a save that lands meanwhile waits up to about five seconds |
+| more than 2,000,000 | built once at start-up, before the server listens, when nothing saves; the log gives an estimate and the desktop app and hosted console keep showing "Starting". While the app runs it is not built |
+
+Measured with the worker on a file database (an indexed read every 5 ms and a save every 100 ms on the server's
+connection meanwhile):
+
+| Records | Build | Reads meanwhile | A save in the window |
+|---|---|---|---|
+| 1,000,000 | 1.7 s | unaffected (worst 2.5 ms) | waited up to 1.5 s |
+| 2,000,000 | 4.6 s | unaffected (worst 1.8 ms) | waited 4.4 s |
+| 3,000,000 | 19.5 s | fine (worst 56 ms) | waited 18.3 s, server frozen |
+| 8,000,000 | 44.5 s | fine (worst 345 ms) | failed ("database is locked") after the 30 s timeout; server frozen 32 s |
+
+On SQLite, `filter[<foreign key>]=` is evaluated in JavaScript over the stream's rows, so these indexes serve the
+expansion only. A start-up build above 2,000,000 records can take tens of seconds, so every wait for the server to be
+ready is scaled to the size of the database file (`src-tauri/src/startup_wait.rs`, `deploy/railway/core-supervisor.ts`).
+While that build runs the server leaves a one-line note, "Preparing your records. This happens once and can take a
+minute.", in `<database>.preparing-records` (or `PDPP_REFERENCE_PREPARING_FILE`), and removes it when the build ends
+(`server/preparing-records-marker.ts` owns the words). The desktop start-up window and the hosted console's starting
+page show that line under "Starting", so a long start says why.
 
 ### Filtered retrieval
 

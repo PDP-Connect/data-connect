@@ -162,6 +162,7 @@ function maintenance(
 		built: [],
 		failed: [],
 		finished_at: "2026-12-04T00:00:00Z",
+		retry: { attempt: 0, max_attempts: 8, next_attempt_at: null, state: "none" },
 		skipped: [],
 		state: "settled",
 		trigger: "start",
@@ -188,7 +189,11 @@ test("the diagnostics warn about missing indexes once the background pass is ove
 		...base,
 		maintenance: maintenance({
 			skipped: [
-				{ field: "message_id", reason: "1.0 GiB free, below the headroom" },
+				{
+					field: "message_id",
+					reason: "1.0 GiB free, below the headroom",
+					retryable: true,
+				},
 			],
 		}),
 	});
@@ -196,6 +201,36 @@ test("the diagnostics warn about missing indexes once the background pass is ove
 	assert.match(skipped.message, /message_id/);
 	assert.match(skipped.message, /below the headroom/);
 	assert.match(skipped.message, /npm run build:relation-key-indexes/);
+	const [retrying] = codes({
+		...base,
+		maintenance: maintenance({
+			retry: {
+				attempt: 1,
+				max_attempts: 8,
+				next_attempt_at: "2026-12-04T00:05:00Z",
+				state: "scheduled",
+			},
+			skipped: [
+				{ field: "message_id", reason: "low disk", retryable: true },
+			],
+		}),
+	});
+	assert.match(retrying?.message ?? "", /tries again by itself/);
+	const [gaveUp] = codes({
+		...base,
+		maintenance: maintenance({
+			retry: {
+				attempt: 8,
+				max_attempts: 8,
+				next_attempt_at: null,
+				state: "exhausted",
+			},
+			skipped: [
+				{ field: "message_id", reason: "low disk", retryable: true },
+			],
+		}),
+	});
+	assert.match(gaveUp?.message ?? "", /stopped retrying/);
 	assert.equal(codes({ ...base, maintenance: null }).length, 1);
 	assert.equal(
 		codes({ ...base, maintenance: maintenance({}), missing: [] }).length,
@@ -915,6 +950,130 @@ if (POSTGRES_URL) {
 			} finally {
 				await writer.release();
 			}
+			await build();
+		});
+
+		const untilTrue = async (what: string, check: () => Promise<boolean>) => {
+			const deadline = Date.now() + 10_000;
+			while (!(await check())) {
+				assert.ok(Date.now() < deadline, what);
+				await new Promise((resolve) => setTimeout(resolve, 50));
+			}
+		};
+		const retryingMaintainer = (
+			freeBytes: () => Promise<number | null>,
+			retryDelaysMs: number[],
+			counter: { passes: number },
+		) =>
+			createPostgresRelationKeyIndexMaintainer({
+				build: (options) => {
+					counter.passes += 1;
+					return buildPostgresRelationKeyIndexes(options);
+				},
+				databaseUrl: POSTGRES_URL,
+				listDeclared: () =>
+					withPoolSession((session) => readDeclaredRelationKeyIndexes(session)),
+				lockTimeoutMs: 2000,
+				log: () => undefined,
+				overrides: {
+					cleanupLockTimeoutMs: 300,
+					dataDir: "/the/database/volume",
+					freeBytes,
+				},
+				retryDelaysMs,
+			});
+
+		await t.test("a skip for low disk space is retried, and the index is built once space is free", async () => {
+			await postgresQuery(`DROP INDEX IF EXISTS ${indexName}`);
+			let free = 1024;
+			const counter = { passes: 0 };
+			const maintainer = retryingMaintainer(
+				async () => free,
+				[100, 100, 100],
+				counter,
+			);
+			try {
+				await maintainer.runAfterStart();
+				assert.equal(await indexExists(indexName), false, "skipped for space");
+				assert.equal(counter.passes, 1);
+				free = 100 * GIB;
+				await untilTrue("the retry built the index", () =>
+					indexExists(indexName),
+				);
+				assert.ok(counter.passes >= 2);
+			} finally {
+				await maintainer.stop();
+			}
+		});
+
+		await t.test("a skip because another process holds the builder lock is retried after it lets go", async () => {
+			await postgresQuery(`DROP INDEX IF EXISTS ${indexName}`);
+			const other = new pg.Client({ connectionString: POSTGRES_URL });
+			await other.connect();
+			await other.query("SELECT pg_advisory_lock(482571, 155)");
+			const counter = { passes: 0 };
+			const maintainer = retryingMaintainer(BIG_DISK, [100, 100, 100, 100], counter);
+			try {
+				await maintainer.runAfterStart();
+				assert.equal(await indexExists(indexName), false, "another builder holds the lock");
+				await other.query("SELECT pg_advisory_unlock(482571, 155)");
+				await untilTrue("the retry built the index", () =>
+					indexExists(indexName),
+				);
+			} finally {
+				await other.end();
+				await maintainer.stop();
+			}
+		});
+
+		await t.test("retries are bounded, and a skip that cannot clear on its own is not retried", async () => {
+			await postgresQuery(`DROP INDEX IF EXISTS ${indexName}`);
+			const bounded = { passes: 0 };
+			const stillLow = retryingMaintainer(async () => 1024, [20, 20], bounded);
+			const unmeasurable = { passes: 0 };
+			const blind = retryingMaintainer(async () => null, [20, 20], unmeasurable);
+			try {
+				await stillLow.runAfterStart();
+				await blind.runAfterStart();
+				await new Promise((resolve) => setTimeout(resolve, 1000));
+				assert.equal(bounded.passes, 3, "the first pass and two retries, then it stops");
+				assert.equal(unmeasurable.passes, 1, "free space that cannot be measured is not retried");
+				const report = await withPoolSession((session) =>
+					readRelationKeyIndexReport(session),
+				);
+				assert.equal(report.maintenance?.retry?.state, "exhausted");
+			} finally {
+				await stillLow.stop();
+				await blind.stop();
+			}
+		});
+
+		await t.test("a build that runs past its deadline is cancelled and says so", async () => {
+			await postgresQuery(`DROP INDEX IF EXISTS ${indexName}`);
+			const writer = await holdWriter();
+			let running: ReturnType<typeof build> | undefined;
+			try {
+				output.length = 0;
+				running = build({
+					cleanupLockTimeoutMs: 300,
+					deadlineMs: 600,
+					lockTimeoutMs: 0,
+				} as Partial<RelationKeyIndexBuildOptions>);
+				const settled = await Promise.race([
+					running,
+					new Promise<null>((resolve) => setTimeout(() => resolve(null), 8000)),
+				]);
+				assert.ok(settled, "the build ended at its deadline");
+				assert.equal(settled.exitCode, 2);
+				assert.match(settled.skipped[0]?.reason ?? "", /deadline/);
+				assert.equal(await buildsRunning(), 0);
+			} finally {
+				await writer.release();
+				await running?.catch(() => undefined);
+			}
+			const repaired = await build();
+			assert.equal(repaired.exitCode, 0, output.join("\n"));
+			await postgresQuery(`DROP INDEX IF EXISTS ${indexName}`);
 			await build();
 		});
 

@@ -47,6 +47,31 @@ export const BACKGROUND_LOCK_TIMEOUT_MS = 30_000;
 
 /** How long a cancelled or timed-out build waits to drop its partial index before leaving it for the next run. */
 const CLEANUP_LOCK_TIMEOUT_MS = 5000;
+
+/**
+ * The slowest read rate a healthy build is assumed to sustain. A `CREATE INDEX CONCURRENTLY` reads the table twice, so a
+ * build that has run longer than `heap / 25 MB/s` (floor 10 minutes) is on a volume too slow or too busy to finish in
+ * reasonable time, and is cancelled instead of competing for I/O indefinitely.
+ */
+const DEADLINE_ASSUMED_BYTES_PER_SECOND = 25 * 1024 ** 2;
+const DEADLINE_FLOOR_MS = 10 * 60_000;
+
+/** The background build's deadline for a table of this heap size: see `DEADLINE_ASSUMED_BYTES_PER_SECOND`. */
+export function defaultRelationKeyIndexDeadlineMs(heapBytes: number): number {
+	return Math.max(
+		DEADLINE_FLOOR_MS,
+		Math.ceil(heapBytes / DEADLINE_ASSUMED_BYTES_PER_SECOND) * 1000,
+	);
+}
+
+/**
+ * Waits between retries of a pass that skipped for a reason that can clear on its own (low disk, open transactions,
+ * another builder, a schema bootstrap): 1, 2, 4, 8, 15, then three times 30 minutes, then it stops until the declared
+ * set changes or the server restarts.
+ */
+export const DEFAULT_RELATION_KEY_INDEX_RETRY_DELAYS_MS: readonly number[] = [
+	60_000, 120_000, 240_000, 480_000, 900_000, 1_800_000, 1_800_000, 1_800_000,
+];
 const APPLICATION_NAME = "pdpp_relation_key_index_build";
 const CANCEL_RETRY_MS = 1000;
 const STOP_DEADLINE_MS = 5000;
@@ -245,6 +270,11 @@ export interface RelationKeyIndexBuildOptions {
 	freeBytes?: (dataDir: string) => Promise<number | null>;
 	/** How long to wait to drop the partial index of a build that was cancelled or gave up. Default 5 s. */
 	cleanupLockTimeoutMs?: number;
+	/**
+	 * Cancel an index build that runs longer than this. `undefined`: scaled to the table (`defaultRelationKeyIndexDeadlineMs`).
+	 * `null`: no deadline (the operator's command, which can be stopped with Ctrl-C).
+	 */
+	deadlineMs?: number | null;
 	headroomPercent?: number;
 	/** 0 waits as long as open transactions last (the operator's run); a number gives an attempt up after that long. */
 	lockTimeoutMs: number;
@@ -256,6 +286,8 @@ export interface RelationKeyIndexBuildOptions {
 export interface RelationKeyIndexSkip {
 	field: string | null;
 	reason: string;
+	/** True when the cause can clear on its own (space freed, a lock released), so a later pass may succeed. */
+	retryable: boolean;
 }
 
 export interface RelationKeyIndexBuildResult {
@@ -284,7 +316,7 @@ async function cancelBackend(databaseUrl: string, pid: number): Promise<void> {
 	}
 }
 
-type BuildOutcome = "built" | "cancelled" | "lock_timeout";
+type BuildOutcome = "built" | "cancelled" | "deadline" | "lock_timeout";
 
 /**
  * One `CREATE INDEX CONCURRENTLY`. On cancel or failure it leaves a partial (invalid) index, which this tries to drop. The
@@ -296,6 +328,7 @@ async function buildOne({
 	cleanupLockTimeoutMs,
 	client,
 	databaseUrl,
+	deadlineMs,
 	index,
 	lockTimeoutMs,
 	log,
@@ -305,28 +338,48 @@ async function buildOne({
 	cleanupLockTimeoutMs: number;
 	client: pg.Client;
 	databaseUrl: string;
+	deadlineMs: number | null;
 	index: DeclaredRelationKeyIndex;
 	lockTimeoutMs: number;
 	log: (line: string) => void;
 	pid: number;
 	signal: AbortSignal | undefined;
 }): Promise<BuildOutcome> {
-	// An abort that lands before the statement reaches the server has nothing to cancel, so ask again until it ends.
+	// An abort or a deadline that lands before the statement reaches the server has nothing to cancel, so ask again
+	// until it ends.
+	let deadlineHit = false;
 	const cancelNow = () => void cancelBackend(databaseUrl, pid);
 	const retry = setInterval(() => {
-		if (signal?.aborted) {
+		if (signal?.aborted || deadlineHit) {
 			cancelNow();
 		}
 	}, CANCEL_RETRY_MS);
+	const deadlineTimer =
+		deadlineMs === null
+			? null
+			: setTimeout(() => {
+					deadlineHit = true;
+					cancelNow();
+				}, deadlineMs);
 	signal?.addEventListener("abort", cancelNow, { once: true });
+	const stopAsking = () => {
+		clearInterval(retry);
+		if (deadlineTimer) {
+			clearTimeout(deadlineTimer);
+		}
+		signal?.removeEventListener("abort", cancelNow);
+	};
 	try {
 		await client.query(
 			createRelationKeyIndexSql(index, { concurrently: true }),
 		);
 		return "built";
 	} catch (error) {
+		// The build is over; a late cancel must not hit the cleanup that follows.
+		stopAsking();
 		const code = (error as { code?: string }).code;
-		const cancelled = code === "57014" || signal?.aborted === true;
+		const aborted = signal?.aborted === true;
+		const cancelled = aborted || (code === "57014" && !deadlineHit);
 		// Whatever stopped the build may have left an invalid index of this name; leave nothing behind if it can be done.
 		await client.query(
 			`SET lock_timeout = ${Math.max(1, Math.floor(cleanupLockTimeoutMs))}`,
@@ -345,18 +398,26 @@ async function buildOne({
 		if (cancelled) {
 			return "cancelled";
 		}
+		if (deadlineHit) {
+			return "deadline";
+		}
 		if (code === "55P03") {
 			return "lock_timeout";
 		}
 		throw error;
 	} finally {
-		clearInterval(retry);
-		signal?.removeEventListener("abort", cancelNow);
+		stopAsking();
 	}
 }
 
 function formatBytes(bytes: number): string {
 	return `${(bytes / GIB).toFixed(1)} GiB`;
+}
+
+function formatDuration(ms: number): string {
+	return ms < 120_000
+		? `${Math.max(1, Math.round(ms / 1000))} s`
+		: `${Math.round(ms / 60_000)} min`;
 }
 
 function describe(status: RelationKeyIndexStatus): string {
@@ -376,8 +437,8 @@ export async function buildPostgresRelationKeyIndexes(
 		failed: [],
 		skipped: [],
 	};
-	const skip = (field: string | null, reason: string) => {
-		result.skipped.push({ field, reason });
+	const skip = (field: string | null, reason: string, retryable: boolean) => {
+		result.skipped.push({ field, reason, retryable });
 		log(`skipped${field ? ` ${field}` : ""}: ${reason}`);
 	};
 	const client = new Client({
@@ -406,6 +467,7 @@ export async function buildPostgresRelationKeyIndexes(
 			skip(
 				null,
 				"another process is building relationship-key indexes on this database",
+				true,
 			);
 			return { ...result, exitCode: 2 };
 		}
@@ -414,7 +476,7 @@ export async function buildPostgresRelationKeyIndexes(
 			[...POSTGRES_BOOTSTRAP_SERIALIZATION_LOCK],
 		);
 		if (bootstrap.rows[0]?.locked !== true) {
-			skip(null, "a schema bootstrap is in progress");
+			skip(null, "a schema bootstrap is in progress", true);
 			return { ...result, exitCode: 2 };
 		}
 
@@ -488,6 +550,7 @@ export async function buildPostgresRelationKeyIndexes(
 				skip(
 					status.index.field,
 					"free space on the data volume cannot be measured from here (set PDPP_PG_DISK_PATH to a path on that volume, or run the command with --data-dir); nothing more was started",
+					false,
 				);
 				return { ...result, exitCode: 2 };
 			}
@@ -495,6 +558,7 @@ export async function buildPostgresRelationKeyIndexes(
 				skip(
 					status.index.field,
 					`${formatBytes(free)} free on ${dataDir}, below the headroom of ${formatBytes(budget)}; nothing more was started`,
+					true,
 				);
 				return { ...result, exitCode: 2 };
 			}
@@ -515,6 +579,10 @@ export async function buildPostgresRelationKeyIndexes(
 						options.cleanupLockTimeoutMs ?? CLEANUP_LOCK_TIMEOUT_MS,
 					client,
 					databaseUrl: options.databaseUrl,
+					deadlineMs:
+						options.deadlineMs === undefined
+							? defaultRelationKeyIndexDeadlineMs(sizes.heapBytes)
+							: options.deadlineMs,
 					index: status.index,
 					lockTimeoutMs: options.lockTimeoutMs,
 					log,
@@ -539,6 +607,15 @@ export async function buildPostgresRelationKeyIndexes(
 				skip(
 					status.index.field,
 					`waited ${Math.round(options.lockTimeoutMs / 1000)} s for open transactions to end and gave up; nothing more was started`,
+					true,
+				);
+				return { ...result, exitCode: 2 };
+			}
+			if (outcome === "deadline") {
+				skip(
+					status.index.field,
+					`the build ran past its deadline of ${formatDuration(options.deadlineMs ?? defaultRelationKeyIndexDeadlineMs(sizes.heapBytes))} and was cancelled (the volume is too slow or too busy for it); it is not retried until the declared set changes or the server restarts; nothing more was started`,
+					false,
 				);
 				return { ...result, exitCode: 2 };
 			}
@@ -576,9 +653,16 @@ export interface RelationKeyIndexMaintenanceReceipt {
 	readonly built: readonly string[];
 	readonly failed: readonly { error: string; field: string }[];
 	readonly finished_at: string | null;
+	/** Whether the server will try again by itself after a skip that can clear on its own. */
+	readonly retry: {
+		readonly attempt: number;
+		readonly max_attempts: number;
+		readonly next_attempt_at: string | null;
+		readonly state: "none" | "scheduled" | "exhausted";
+	};
 	readonly skipped: readonly RelationKeyIndexSkip[];
 	readonly state: "building" | "settled";
-	readonly trigger: "start" | "manifests_changed";
+	readonly trigger: "start" | "manifests_changed" | "retry";
 }
 
 let latestReceipt: RelationKeyIndexMaintenanceReceipt | null = null;
@@ -593,15 +677,16 @@ export interface RelationKeyIndexMaintainer {
 	checkManifests(): Promise<void>;
 	/** The first pass, after start-up. */
 	runAfterStart(): Promise<void>;
-	/** Cancel a build in progress (its partial index is dropped) and wait briefly for it to end. */
+	/** Cancel a build in progress (its partial index is dropped if it can be) and wait briefly for it to end. */
 	stop(): Promise<void>;
 }
 
 /**
- * The background builder. It runs once after start-up and again only when the set of declared indexes changes (a
- * connector installed, updated or removed); never on a timer of its own. A pass that skips (disk short, long
- * transactions, another process building) is not retried until the declared set changes or the server restarts, and
- * says why in the log and in the deployment diagnostics.
+ * The background builder. It runs once after start-up, again when the set of declared indexes changes (a connector
+ * installed, updated or removed), and again, with bounded backoff, after a skip that can clear on its own (low disk,
+ * open transactions, another builder, a schema bootstrap). Each attempt goes through the build core, so it takes the
+ * same advisory lock and checks the disk again. A skip that cannot clear by itself (free space not measurable, a
+ * deadline exceeded) and a failure are not retried; all of them are logged and shown in the deployment diagnostics.
  */
 export function createPostgresRelationKeyIndexMaintainer({
 	databaseUrl,
@@ -610,6 +695,7 @@ export function createPostgresRelationKeyIndexMaintainer({
 	lockTimeoutMs = BACKGROUND_LOCK_TIMEOUT_MS,
 	build = buildPostgresRelationKeyIndexes,
 	overrides = {},
+	retryDelaysMs = DEFAULT_RELATION_KEY_INDEX_RETRY_DELAYS_MS,
 }: {
 	build?: typeof buildPostgresRelationKeyIndexes;
 	databaseUrl: string;
@@ -621,18 +707,50 @@ export function createPostgresRelationKeyIndexMaintainer({
 	overrides?: Partial<
 		Pick<
 			RelationKeyIndexBuildOptions,
-			"cleanupLockTimeoutMs" | "dataDir" | "freeBytes" | "headroomPercent"
+			| "cleanupLockTimeoutMs"
+			| "dataDir"
+			| "deadlineMs"
+			| "freeBytes"
+			| "headroomPercent"
 		>
 	>;
+	/** Waits before each retry; the retries stop when this runs out. */
+	retryDelaysMs?: readonly number[];
 }): RelationKeyIndexMaintainer {
 	let lastSignature: string | null = null;
 	let controller: AbortController | null = null;
 	let inFlight: Promise<void> | null = null;
 	let stopped = false;
+	let retryTimer: NodeJS.Timeout | null = null;
+	let retryAttempt = 0;
 
-	function pass(trigger: "start" | "manifests_changed"): Promise<void> {
+	function clearRetry() {
+		if (retryTimer) {
+			clearTimeout(retryTimer);
+			retryTimer = null;
+		}
+	}
+
+	function retryState(
+		scheduled: boolean,
+		exhausted: boolean,
+		nextAt: string | null,
+	): RelationKeyIndexMaintenanceReceipt["retry"] {
+		return {
+			attempt: retryAttempt,
+			max_attempts: retryDelaysMs.length,
+			next_attempt_at: nextAt,
+			state: scheduled ? "scheduled" : exhausted ? "exhausted" : "none",
+		};
+	}
+
+	function pass(trigger: RelationKeyIndexMaintenanceReceipt["trigger"]): Promise<void> {
 		if (inFlight || stopped) {
 			return inFlight ?? Promise.resolve();
+		}
+		clearRetry();
+		if (trigger !== "retry") {
+			retryAttempt = 0;
 		}
 		const own = new AbortController();
 		controller = own;
@@ -640,6 +758,7 @@ export function createPostgresRelationKeyIndexMaintainer({
 			built: [],
 			failed: [],
 			finished_at: null,
+			retry: retryState(false, false, null),
 			skipped: [],
 			state: "building",
 			trigger,
@@ -657,10 +776,33 @@ export function createPostgresRelationKeyIndexMaintainer({
 					...overrides,
 				});
 				lastSignature = declaredRelationKeyIndexesSignature(result.declared);
+				const canRetry =
+					!stopped &&
+					result.failed.length === 0 &&
+					result.skipped.some((skip) => skip.retryable);
+				const delay = canRetry ? retryDelaysMs[retryAttempt] : undefined;
+				let nextAt: string | null = null;
+				if (delay !== undefined) {
+					nextAt = new Date(Date.now() + delay).toISOString();
+					retryTimer = setTimeout(() => {
+						retryTimer = null;
+						retryAttempt += 1;
+						void pass("retry");
+					}, delay);
+					retryTimer.unref();
+					prefix(
+						`will try again in ${formatDuration(delay)} (retry ${retryAttempt + 1} of ${retryDelaysMs.length}).`,
+					);
+				} else if (canRetry) {
+					prefix(
+						`gave up retrying after ${retryDelaysMs.length} retries; run the build command, or it is tried again when the declared set changes or the server restarts.`,
+					);
+				}
 				latestReceipt = {
 					built: result.built,
 					failed: result.failed,
 					finished_at: new Date().toISOString(),
+					retry: retryState(delay !== undefined, canRetry && delay === undefined, nextAt),
 					skipped: result.skipped,
 					state: "settled",
 					trigger,
@@ -672,6 +814,7 @@ export function createPostgresRelationKeyIndexMaintainer({
 					built: [],
 					failed: [{ error: message, field: "" }],
 					finished_at: new Date().toISOString(),
+					retry: retryState(false, false, null),
 					skipped: [],
 					state: "settled",
 					trigger,
@@ -702,6 +845,7 @@ export function createPostgresRelationKeyIndexMaintainer({
 		},
 		async stop() {
 			stopped = true;
+			clearRetry();
 			controller?.abort();
 			const running = inFlight;
 			if (running) {

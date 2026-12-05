@@ -22,9 +22,10 @@
  * Usage (from the repository root):
  *   PDPP_DATABASE_URL=postgres://... npm run build:relation-key-indexes --workspace=reference-implementation
  *   PDPP_DATABASE_URL=postgres://... npm run build:relation-key-indexes --workspace=reference-implementation -- \
- *     --apply [--field=message_id] [--data-dir=/path/on/the/database/volume] [--headroom-percent=100]
+ *     --apply [--field=message_id] [--data-dir=/path/on/the/database/volume] [--headroom-percent=100] \
+ *     [--deadline-minutes=N]
  *
- * `--field` (repeatable) limits the run to the named foreign keys. `--data-dir` is where free space is measured: any
+ * `--deadline-minutes` cancels an index build that runs longer than that (default: none). `--field` (repeatable) limits the run to the named foreign keys. `--data-dir` is where free space is measured: any
  * path on the database's data volume (default `PDPP_PG_DISK_PATH`, else the server's `data_directory` setting, which
  * this command can read only on the database host or with that volume mounted at the same path).
  *
@@ -42,6 +43,7 @@ async function main(): Promise<void> {
 		options: {
 			apply: { default: false, type: "boolean" },
 			"data-dir": { type: "string" },
+			"deadline-minutes": { type: "string" },
 			field: { multiple: true, type: "string" },
 			"headroom-percent": { type: "string" },
 		},
@@ -65,6 +67,17 @@ async function main(): Promise<void> {
 		console.error("--headroom-percent must be a number of at least 0.");
 		process.exit(2);
 	}
+	const deadlineMinutes =
+		values["deadline-minutes"] === undefined
+			? null
+			: Number(values["deadline-minutes"]);
+	if (
+		deadlineMinutes !== null &&
+		!(Number.isFinite(deadlineMinutes) && deadlineMinutes > 0)
+	) {
+		console.error("--deadline-minutes must be a number above 0.");
+		process.exit(2);
+	}
 	const controller = new AbortController();
 	for (const signal of ["SIGINT", "SIGTERM"] as const) {
 		process.once(signal, () => controller.abort());
@@ -74,6 +87,8 @@ async function main(): Promise<void> {
 		dataDir: values["data-dir"] ?? null,
 		databaseUrl,
 		fields: values.field?.flatMap((field) => field.split(",")) ?? [],
+		// The command has no deadline unless asked: Ctrl-C stops it. The server's background build has one.
+		deadlineMs: deadlineMinutes === null ? null : deadlineMinutes * 60_000,
 		...(headroomPercent === undefined ? {} : { headroomPercent }),
 		lockTimeoutMs: 0,
 		log: (line) => console.log(line),

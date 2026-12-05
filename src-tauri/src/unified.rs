@@ -24,7 +24,7 @@ use crate::remote_access::{
     CredentialReference, RemoteAccessConfig,
 };
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
@@ -126,11 +126,34 @@ enum StartupFailureKind {
     Recovery(RecoveryPage),
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct StartupWindowCopy {
     pub(crate) message: &'static str,
     pub(crate) failed: bool,
+    /// Why this start takes longer than usual, shown under the message while the server prepares a large store.
+    pub(crate) detail: Option<String>,
+}
+
+/// `copy` with the server's "preparing your records" note, only while the app is starting or restarting.
+fn with_preparing_note(
+    mut copy: StartupWindowCopy,
+    status: UnifiedStatus,
+    database_path: Option<&Path>,
+) -> StartupWindowCopy {
+    if matches!(status, UnifiedStatus::Starting | UnifiedStatus::Restarting) {
+        copy.detail = database_path.and_then(crate::startup_wait::preparing_records_note);
+    }
+    copy
+}
+
+fn startup_window_copy_with_note(app: &AppHandle, status: UnifiedStatus) -> StartupWindowCopy {
+    let database_path = unified_database_path(app).ok();
+    with_preparing_note(
+        startup_window_copy(status, startup_failure(app)),
+        status,
+        database_path.as_deref(),
+    )
 }
 
 fn startup_window_copy(
@@ -166,7 +189,11 @@ fn startup_window_copy(
         UnifiedStatus::Quitting => ("Closing DataConnect", false),
         UnifiedStatus::Stopped => ("DataConnect has stopped", false),
     };
-    StartupWindowCopy { message, failed }
+    StartupWindowCopy {
+        message,
+        failed,
+        detail: None,
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -867,7 +894,7 @@ fn open_startup_window(app: &AppHandle) -> tauri::Result<()> {
 
 #[tauri::command]
 pub(crate) fn startup_window_status(app: AppHandle) -> StartupWindowCopy {
-    startup_window_copy(unified_status(&app), startup_failure(&app))
+    startup_window_copy_with_note(&app, unified_status(&app))
 }
 
 #[tauri::command]
@@ -1111,6 +1138,12 @@ fn ri_process_spec(
 ) -> ProcessSpec {
     env.extend(remote_access.fields.environment());
     add_browser_host_environment(app, &mut env);
+    // The server may build its record lookups once before it listens (see startup_wait.rs). The wait grows with the
+    // database file, so a large store keeps showing "Starting" instead of being killed mid-build and started again.
+    let ri_readiness_deadline = crate::startup_wait::startup_wait_for_database(
+        CONSOLE_WAIT_TIMEOUT,
+        env.get(OsStr::new("PDPP_DB_PATH")).map(Path::new),
+    );
     ProcessSpec {
         label: RI_LABEL.to_string(),
         program: node_binary.to_path_buf(),
@@ -1119,7 +1152,7 @@ fn ri_process_spec(
         env: EnvironmentSpec::cleared(env),
         readiness: Readiness::HttpGet {
             url_from_port: format!("http://127.0.0.1:{{port+1}}{RI_HEALTH_PATH}"),
-            deadline: CONSOLE_WAIT_TIMEOUT,
+            deadline: ri_readiness_deadline,
             host_header: ri_readiness_host_header(&remote_access.fields.trusted_hosts),
         },
         restart: RestartPolicy::Bounded {
@@ -5548,7 +5581,7 @@ fn set_status(app: &AppHandle, status: UnifiedStatus) {
         *state = status;
     }
     if let Some(window) = app.get_webview_window(STARTUP_WINDOW_LABEL) {
-        let _ = window.emit("startup-status", startup_window_copy(status, startup_failure(app)));
+        let _ = window.emit("startup-status", startup_window_copy_with_note(app, status));
     }
     let Some(tray) = app.tray_by_id(&tray_icon_id()) else {
         return;
@@ -5859,6 +5892,28 @@ mod tests {
             startup_window_copy(UnifiedStatus::Starting, None).message,
             "Starting DataConnect on this computer"
         );
+    }
+
+    #[test]
+    fn starting_says_why_it_is_long_only_while_the_server_prepares_records() {
+        let dir = std::env::temp_dir().join(format!("pdpp-startup-note-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let database = dir.join("pdpp.sqlite");
+        let sentence = "Preparing your records. This happens once and can take a minute.";
+        let note = dir.join("pdpp.sqlite.preparing-records");
+        let starting = || startup_window_copy(UnifiedStatus::Starting, None);
+        assert_eq!(with_preparing_note(starting(), UnifiedStatus::Starting, Some(&database)).detail, None);
+        fs::write(&note, format!("{sentence}\n")).unwrap();
+        let copy = with_preparing_note(starting(), UnifiedStatus::Starting, Some(&database));
+        assert_eq!(copy.message, "Starting DataConnect on this computer");
+        assert_eq!(copy.detail.as_deref(), Some(sentence));
+        assert!(!copy.failed, "a long start is shown as starting, never as a failure");
+        // Not shown in any other state, and never without a database path.
+        let ready = startup_window_copy(UnifiedStatus::Ready, None);
+        assert_eq!(with_preparing_note(ready, UnifiedStatus::Ready, Some(&database)).detail, None);
+        assert_eq!(with_preparing_note(starting(), UnifiedStatus::Starting, None).detail, None);
+        fs::remove_file(&note).unwrap();
+        fs::remove_dir(&dir).unwrap();
     }
 
     #[test]

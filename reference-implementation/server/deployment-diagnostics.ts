@@ -745,10 +745,17 @@ function buildRelationKeyIndexWarnings(report: RelationKeyIndexReport | null): r
   const shown = report.missing.slice(0, 5).map((entry) => entry.field);
   const more = report.missing.length > shown.length ? ` and ${report.missing.length - shown.length} more` : "";
   const reason = report.maintenance?.skipped[0]?.reason ?? report.maintenance?.failed[0]?.error ?? null;
+  const retry = report.maintenance?.retry;
+  const retryNote =
+    retry?.state === "scheduled"
+      ? ` DataConnect tries again by itself${retry.next_attempt_at ? ` (next attempt ${retry.next_attempt_at})` : ""}.`
+      : retry?.state === "exhausted"
+        ? " DataConnect stopped retrying."
+        : "";
   return [
     {
       code: "relation_key_indexes_missing",
-      message: `Opening a record that expands related records can be slow: ${report.missing.length} relationship-key indexes are missing (${shown.join(", ")}${more}).${reason ? ` The background build did not finish them: ${reason}.` : ""} Run \`${RELATION_KEY_INDEX_COMMAND}\` to see them, and add \`-- --apply\` to build them now.`,
+      message: `Opening a record that expands related records can be slow: ${report.missing.length} relationship-key indexes are missing (${shown.join(", ")}${more}).${reason ? ` The background build did not finish them: ${reason}.` : ""}${retryNote} Run \`${RELATION_KEY_INDEX_COMMAND}\` to see them, and add \`-- --apply\` to build them now.`,
     },
   ];
 }

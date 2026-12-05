@@ -349,6 +349,7 @@ import {
   readDeclaredRelationKeyIndexes,
   readRelationKeyIndexReport,
 } from "./postgres-relation-key-indexes.ts";
+import { createPreparingRecordsMarker, preparingRecordsMarkerPath } from "./preparing-records-marker.ts";
 import {
   createSqliteRelationKeyIndexMaintainer,
   type SqliteIndexDatabase,
@@ -8623,12 +8624,19 @@ export async function startServer(
   });
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.storageOpenAndBootstrap);
   if (storageBackend.backend !== "postgres" && opts.relationKeyIndexMaintenance !== false) {
-    // SQLite cannot build an index without holding its one write lock, so the indexes the installed connectors declare
-    // are built here, before anything listens or writes, at any table size (sqlite-relation-key-indexes.ts).
+    // SQLite cannot build an index without holding its one write lock, so a small store builds the indexes the
+    // installed connectors declare here, before anything listens or writes; a store above the worker line builds them
+    // once here too, because this is the only moment a long build cannot block a write (sqlite-relation-key-indexes.ts).
+    // The middle range is built by a worker thread after start-up.
+    const preparingMarker = createPreparingRecordsMarker(
+      preparingRecordsMarkerPath(process.env, sqliteInitPath)
+    );
+    preparingMarker.clear();
     try {
       settleSqliteRelationKeyIndexes(getDb() as unknown as SqliteIndexDatabase, {
-        allowLarge: true,
         log: (message) => logger.info(message),
+        phase: "start",
+        preparing: preparingMarker,
       });
     } catch (err) {
       logger.warn?.(
@@ -9208,7 +9216,11 @@ export async function startServer(
       : null;
   const sqliteRelationKeyIndexMaintainer =
     !isPostgresStorageBackend() && opts.relationKeyIndexMaintenance !== false
-      ? createSqliteRelationKeyIndexMaintainer({ getDb: () => getDb() as unknown as SqliteIndexDatabase, log: relationKeyIndexLog })
+      ? createSqliteRelationKeyIndexMaintainer({
+          getDb: () => getDb() as unknown as SqliteIndexDatabase,
+          log: relationKeyIndexLog,
+          ...(typeof opts.sqliteBusyTimeoutMs === "number" ? { busyTimeoutMs: opts.sqliteBusyTimeoutMs } : {}),
+        })
       : null;
   const relationKeyIndexManifestTimer =
     postgresRelationKeyIndexMaintainer || sqliteRelationKeyIndexMaintainer
@@ -9222,7 +9234,7 @@ export async function startServer(
           },
           sweep: async () => {
             await postgresRelationKeyIndexMaintainer?.checkManifests();
-            sqliteRelationKeyIndexMaintainer?.checkManifests();
+            await sqliteRelationKeyIndexMaintainer?.checkManifests();
           },
         })
       : null;
@@ -9230,6 +9242,7 @@ export async function startServer(
     postgresDerivedIndexMaintenanceTimer?.stop();
     relationKeyIndexManifestTimer?.stop();
     await postgresRelationKeyIndexMaintainer?.stop();
+    await sqliteRelationKeyIndexMaintainer?.stop();
   }
   let schedulerManager: {
     cancelRun: (runId: string) => { status: string; run_id: string };
