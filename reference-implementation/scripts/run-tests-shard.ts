@@ -21,13 +21,16 @@ export interface ShardSetup {
 }
 
 const SHARD_PLANNING_WORKERS = 4;
-// Mean of two PR #1121 observations; PostgreSQL shard 0 includes its 19s artifact upload.
+// Console setup: mean of two PR #1121 observations; PostgreSQL shard 0 includes its 19s artifact upload.
+// Shard 0 also runs steps outside the runner: memory-default 57s of staged-upload and
+// run-recovery tests plus 9s of MCP client contract (measured on PR #1187); postgres 79s of
+// PR89 receipt verification plus 1s of upload (measured on PR #1180).
 const PROFILE_SHARD_SETUP: Readonly<
   Record<string, { count: number; secondsByShard: readonly number[]; requiredShardByFile: Record<string, number> }>
 > = {
   "memory-default": {
     count: 5,
-    secondsByShard: [72, 0, 0, 67, 0],
+    secondsByShard: [72 + 66, 0, 0, 67, 0],
     requiredShardByFile: {
       "test/dashboard-proxy-redirect.test.ts": 0,
       "test/composed-origin.test.ts": 3,
@@ -35,7 +38,7 @@ const PROFILE_SHARD_SETUP: Readonly<
   },
   postgres: {
     count: 6,
-    secondsByShard: [102, 0, 0, 0, 74, 0],
+    secondsByShard: [102 + 80, 0, 0, 0, 74, 0],
     requiredShardByFile: {
       "test/composed-origin.test.ts": 0,
       "test/dashboard-proxy-redirect.test.ts": 4,
