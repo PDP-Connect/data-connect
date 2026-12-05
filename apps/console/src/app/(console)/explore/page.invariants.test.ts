@@ -362,7 +362,7 @@ test("Slice 4: the assembler reads declared ROLES from field_capabilities[].role
 test("Explore row titles use the human title rule and keep one context line", async () => {
   const src = await readFile(EXPLORE_CANVAS_FILE, "utf8");
   const row = await readFile(`${HERE}../components/record-row.tsx`, "utf8");
-  assert.ok(src.includes("return <RecordRow account={account} entry={entry} hideKind={kindChosen} now={useExploreNow()} zone={zone} />"));
+  assert.ok(src.includes("return <RecordRow account={account} entry={entry} hideKind={kindChosen} hideMark={singleSource} now={useExploreNow()} zone={zone} />"));
   assert.ok(row.includes("href={dashboardRoutes.record(entry.connectionId ?? entry.connectorId, entry.stream, entry.recordId)}"));
   assert.ok(row.includes("const second = detail ?? exploreRecordSecond(entry, {"));
   assert.ok(row.includes('<span className="rr-g-record-second" title={second}>{second}</span>'));
@@ -490,7 +490,7 @@ test("Explore rows use Today's relative time and amount presentation", async () 
 test("Explore desktop row opens the record and the full record link is at the top of the inspector", async () => {
   const src = await readFile(EXPLORE_CANVAS_FILE, "utf8");
   const row = await readFile(`${HERE}../components/record-row.tsx`, "utf8");
-  assert.ok(src.includes("return <RecordRow account={account} entry={entry} hideKind={kindChosen} now={useExploreNow()} zone={zone} />"));
+  assert.ok(src.includes("return <RecordRow account={account} entry={entry} hideKind={kindChosen} hideMark={singleSource} now={useExploreNow()} zone={zone} />"));
   assert.ok(row.includes("href={dashboardRoutes.record(entry.connectionId ?? entry.connectorId, entry.stream, entry.recordId)}"));
   assert.ok(row.includes("const second = detail ?? exploreRecordSecond(entry, {"));
   assert.ok(row.includes('<span className="rr-g-record-second" title={second}>{second}</span>'));

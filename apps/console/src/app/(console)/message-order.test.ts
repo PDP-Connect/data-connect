@@ -12,7 +12,7 @@ Object.assign(globalThis, { React });
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 test("Explore opens ordinary record rows without a Details fold or boxed chevron", () => {
   const source = read("./explore/explore-canvas.tsx");
-  assert.ok(source.includes("return <RecordRow account={account} entry={entry} hideKind={kindChosen} now={useExploreNow()} zone={zone} />"));
+  assert.ok(source.includes("return <RecordRow account={account} entry={entry} hideKind={kindChosen} hideMark={singleSource} now={useExploreNow()} zone={zone} />"));
   assert.ok(!source.includes("<summary>Details</summary>"));
   assert.ok(!source.includes('aria-label="Show filter chips"'));
 });

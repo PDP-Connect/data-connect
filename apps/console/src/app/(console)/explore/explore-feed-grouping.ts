@@ -12,6 +12,7 @@
  */
 
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
+import { groupDateFallbackRuns, type FeedRowItem } from "./explore-presentation.ts";
 import { calendarDayAt, recordCalendarDay, recordTimeValue, type ViewerTimeZone } from "./record-calendar-day.ts";
 
 // ─── Day label ───────────────────────────────────────────────────────────────
@@ -390,4 +391,29 @@ export function partitionFeedByTime(feed: readonly ExplorerFeedEntry[], nowMs: n
   const upcoming = groupDays(upcomingSorted, nowMs, offset);
   const past = groupDays(pastEntries, nowMs, offset);
   return { past, upcoming, upcomingCount: futureEntries.length };
+}
+
+/** What a day draws, in order: a burst, or a row (a record, or a run of records that would all read the same date fallback). */
+export type DayItem =
+  | { burst: BurstGroup; kind: "burst" }
+  | { item: FeedRowItem<ExplorerFeedEntry>; kind: "row" };
+
+/** The day's units with every stretch of consecutive single records grouped by `groupDateFallbackRuns`. */
+export function dayItems(units: readonly DayRenderUnit[]): DayItem[] {
+  const items: DayItem[] = [];
+  let singles: ExplorerFeedEntry[] = [];
+  const flush = () => {
+    items.push(...groupDateFallbackRuns(singles).map((item): DayItem => ({ item, kind: "row" })));
+    singles = [];
+  };
+  for (const unit of units) {
+    if (unit.kind === "single") {
+      singles.push(unit.entry);
+    } else {
+      flush();
+      items.push({ burst: unit.burst, kind: "burst" });
+    }
+  }
+  flush();
+  return items;
 }

@@ -308,6 +308,8 @@ export async function queryRecords(
     range?: { field: string; gte?: string; lt?: string };
     /** Ends the request when aborted. */
     signal?: AbortSignal;
+    /** Sort by this field (the stream's declared cursor field), ascending; sent as `sort=<field>`. */
+    sort?: string;
     window?: "exact" | "none";
   } = {}
 ): Promise<RecordsPage> {
@@ -333,6 +335,7 @@ export async function queryRecords(
     cursor: opts.cursor,
     limit: opts.limit ?? 50,
     order: opts.order,
+    sort: opts.sort,
     window: opts.window,
     ...filterParams,
   }, opts.signal ? { signal: opts.signal } : {})) as RecordsPage;

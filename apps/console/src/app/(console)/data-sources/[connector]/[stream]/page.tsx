@@ -33,7 +33,8 @@ import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
 import { ServerUnreachable } from "../../../components/server-unreachable.tsx";
 import { WarningsBanner } from "../../../components/warnings-banner.tsx";
 import { readPersonZone } from "../../../history/server-day.ts";
-import { exploreRecordRow, exploreRecordSecond } from "../../../explore/explore-presentation.ts";
+import { exploreRecordRow, exploreRecordSecond, groupDateFallbackRuns } from "../../../explore/explore-presentation.ts";
+import { RecordRunRow } from "../../../components/record-row.tsx";
 import { formatStreamCollectionFacts, type StreamCollectionFacts } from "../../../lib/collection-report.ts";
 import { connectorRunSummaryId } from "../../../lib/connector-run-summary-status.ts";
 import { ReferenceServerUnreachableError, ResourceServerHttpError } from "../../../lib/owner-token.ts";
@@ -395,10 +396,16 @@ export default async function StreamPage({
       {page.data.length === 0 ? (
         <EmptyRows note={emptyListNote(page.warnings)} />
       ) : (
-        <ul className="divide-y divide-border/70 border-border/70 border-y">
-          {page.data.map((r) => {
-            const preview = recordPreviewFor(r);
-            const timestamp = primaryTimestamp(pickSemanticTimestamp(listStreamMetadata, r.data), r.emitted_at);
+        (() => {
+          const listed = page.data.map((record) => {
+            const preview = recordPreviewFor(record);
+            const timestamp = primaryTimestamp(pickSemanticTimestamp(listStreamMetadata, record.data), record.emitted_at);
+            return { connectionDisplayName: sourceLabel, connectionId, connectorId, displayAt: timestamp.value, preview: preview ?? undefined, record, recordId: record.id, stream: streamName, timestamp };
+          });
+          // The whole list is one source: no icon on its rows. A run of records that would all read the
+          // same date fallback is one row that opens to them (the table view lists every record as is).
+          const items = tableView ? listed.map((entry) => ({ entry })) : groupDateFallbackRuns(listed);
+          const renderRecord = ({ record: r, preview, timestamp }: (typeof listed)[number], Item: "div" | "li" = "li") => {
             const row = exploreRecordRow({
               connectionDisplayName: sourceLabel,
               displayAt: timestamp.value,
@@ -406,15 +413,12 @@ export default async function StreamPage({
               stream: streamName,
             }, Date.now(), zone);
             return (
-              <li className="py-2" key={r.id}>
+              <Item className="py-2" key={r.id}>
                 <Link
                   aria-label={`Open ${row.title} · ${row.kind} · ${row.source}`}
                   className="rr-x-row"
                   href={recordHref(r.id)}
                 >
-                  <span aria-hidden="true" className="rr-x-record-logo">
-                    <ConnectorMark connectorId={connectorId} icon={connectorIcon} name={sourceLabel} />
-                  </span>
                   <span className="rr-x-row__body">
                     <span className="rr-x-row__title rr-g-text-body">{row.title}</span>
                     <span className="rr-x-row__meta rr-g-text-small truncate text-muted-foreground">
@@ -477,10 +481,25 @@ export default async function StreamPage({
                     </div>
                   </div>
                 ) : null}
-              </li>
+              </Item>
             );
-          })}
-        </ul>
+          };
+          return (
+            <ul className="divide-y divide-border/70 border-border/70 border-y">
+              {items.map((item) =>
+                "run" in item ? (
+                  <li key={item.run[0]?.record.id}>
+                    <RecordRunRow at={item.run[0]?.displayAt ?? ""} connectorId={connectorId} hideMark label={item.label} now={Date.now()} source={sourceLabel} zone={zone}>
+                      {item.run.map((member) => renderRecord(member, "div"))}
+                    </RecordRunRow>
+                  </li>
+                ) : (
+                  renderRecord(item.entry)
+                )
+              )}
+            </ul>
+          );
+        })()
       )}
 
       <Pager next={nextHref} prev={prevHref} />

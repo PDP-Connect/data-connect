@@ -77,7 +77,7 @@ function singularKind(label: string): string {
   return /[^s]s$/i.test(label) ? label.slice(0, -1) : label;
 }
 
-type TitleInput = Pick<ExplorerFeedEntry, "preview" | "stream" | "recordLabel"> & Partial<Pick<ExplorerFeedEntry, "displayAt" | "connectionDisplayName">> & {
+type TitleInput = Pick<ExplorerFeedEntry, "preview" | "stream" | "recordLabel"> & Partial<Pick<ExplorerFeedEntry, "displayAt" | "connectionDisplayName" | "sourceName">> & {
   snippet?: string | undefined;
   /** The person's own zone: the date a nameless record is "from" is that day, never the server's. Production callers always pass it; left out, the day is the UTC day. */
   zone?: ViewerTimeZone;
@@ -133,10 +133,10 @@ export function exploreDataSourceRows(
 }
 
 /** The one row's visible text, kept free of wire names and technical identifiers. */
-export function exploreRecordRow(entry: Pick<ExplorerFeedEntry, "connectionDisplayName" | "displayAt" | "preview" | "stream" | "recordLabel"> & { snippet?: string | undefined }, now: number, zone: ViewerTimeZone) {
+export function exploreRecordRow(entry: Pick<ExplorerFeedEntry, "connectionDisplayName" | "displayAt" | "preview" | "stream" | "recordLabel"> & Partial<Pick<ExplorerFeedEntry, "sourceName">> & { snippet?: string | undefined }, now: number, zone: ViewerTimeZone) {
   return {
     kind: exploreKindLabel(entry.stream),
-    source: entry.connectionDisplayName ?? "Data source",
+    source: entry.sourceName ?? entry.connectionDisplayName ?? "Data source",
     time: exploreRecordTime(entry.displayAt, now, zone),
     title: exploreRecordTitle({ ...entry, zone }),
   };
@@ -203,9 +203,65 @@ export function exploreResultsLine(descriptor: SetDescriptor, shown: number): st
   return descriptorHasMore(descriptor) ? `${shown.toLocaleString()} or more results` : noun(shown);
 }
 
-/** Choosing a kind always keeps it reachable; placement only narrows mixed feeds. */
-export function isMixedFeedRow(entry: {feedRole?: string | undefined}, selectedStreams: readonly string[] = []) {
-  return selectedStreams.length > 0 || !entry.feedRole || entry.feedRole === "row";
+/**
+ * Whether a record leads a mixed list (Home, Explore, Newest records). Choosing a kind keeps every
+ * record of it reachable. Otherwise a declared part, facet or account stays out, and so does a
+ * record that its own parent key places inside a parent and that says nothing itself (an empty
+ * system message): it is shown inside its parent. `hasOwnContent` is judged from the record's
+ * declared fields, not from how its title would be worded; when it is unknown the record stays.
+ */
+export function isMixedFeedRow(entry: Partial<Pick<ExplorerFeedEntry, "belongsToParent" | "feedRole" | "hasOwnContent">>, selectedStreams: readonly string[] = []) {
+  if (selectedStreams.length > 0) {
+    return true;
+  }
+  if (entry.feedRole && entry.feedRole !== "row") {
+    return false;
+  }
+  return !(entry.belongsToParent && entry.hasOwnContent === false);
+}
+
+type FallbackSource = Pick<ExplorerFeedEntry, "connectionId" | "connectorId" | "stream"> & TitleInput;
+export type FeedRowItem<T extends FallbackSource> = { entry: T } | { label: string; run: readonly T[] };
+
+/**
+ * The date fallback ("Message from Dec 5, 2026") is the last resort and must not repeat down a
+ * list. Consecutive records of one kind from one source that would all read that way become one
+ * item: "14 messages from Gmail". Every record stays reachable: the item opens to show them.
+ * A single one stays as it is, and so does every record that has a name. A run never crosses
+ * `bucket` (the local day, for a list that sorts by day), so each day keeps its own.
+ */
+export function groupDateFallbackRuns<T extends FallbackSource>(entries: readonly T[], bucket: (entry: T) => string = () => ""): FeedRowItem<T>[] {
+  const items: FeedRowItem<T>[] = [];
+  let open: T[] = [];
+  const flush = () => {
+    const first = open[0];
+    if (first && open.length > 1) {
+      const source = first.sourceName ?? first.connectionDisplayName ?? "this data source";
+      items.push({
+        label: `${open.length.toLocaleString()} ${exploreKindLabel(first.stream).toLowerCase()} from ${source}`,
+        run: open,
+      });
+    } else {
+      items.push(...open.map((entry) => ({ entry })));
+    }
+    open = [];
+  };
+  for (const entry of entries) {
+    const previous = open[0];
+    const fallback = resolveRecordTitle(entry).fromKind;
+    if (fallback && previous && previous.connectionId === entry.connectionId && previous.connectorId === entry.connectorId && previous.stream === entry.stream && bucket(previous) === bucket(entry)) {
+      open.push(entry);
+      continue;
+    }
+    flush();
+    if (fallback) {
+      open = [entry];
+    } else {
+      items.push({ entry });
+    }
+  }
+  flush();
+  return items;
 }
 /**
  * The shared source display name, omitted when it would repeat the connector name.
