@@ -2499,6 +2499,9 @@ CREATE TABLE IF NOT EXISTS retained_size_connection (
   blob_owned_bytes              INTEGER NOT NULL DEFAULT 0,
   -- Bumped by every write to the row; a refresh publishes only if it is unchanged since the refresh read it.
   generation                    INTEGER NOT NULL DEFAULT 0,
+  -- 1 once every stream the connection holds anything in has a stream row. A row a write creates starts at 0:
+  -- it knows only the stream that write touched, so the connection is not fresh until a refresh has seeded the rest.
+  initialised                   INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY(connector_instance_id)
 );
 CREATE INDEX IF NOT EXISTS idx_retained_size_connection_connector
@@ -3382,6 +3385,7 @@ function ensureConnectorSummaryEvidenceColumns(raw: SqliteDatabase): void {
 function ensureRetainedSizeStoredFigureColumns(raw: SqliteDatabase): void {
   addColumnIfMissing(raw, "retained_size_connection", "blob_owned_bytes", "INTEGER NOT NULL DEFAULT 0");
   addColumnIfMissing(raw, "retained_size_connection", "generation", "INTEGER NOT NULL DEFAULT 0");
+  addColumnIfMissing(raw, "retained_size_connection", "initialised", "INTEGER NOT NULL DEFAULT 0");
   for (const column of ["earliest_ingested_at", "latest_ingested_at", "earliest_record_time", "latest_record_time", "consent_time_field"]) {
     addColumnIfMissing(raw, "retained_size_stream", column, "TEXT");
   }

@@ -13,12 +13,13 @@ import assert from "node:assert/strict";
 import { getDb } from "../server/db.ts";
 import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { personalDatasetReads } from "../server/personal-dataset.ts";
-import { isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
+import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "../server/postgres-storage.ts";
 import { ingestRecord } from "../server/records.ts";
 import {
   applyRetainedSizeBlobDelta,
   listPersonalRetainedSizeStreams,
   reconcilePersonalRetainedSize,
+  workBudget,
 } from "../server/retained-size-read-model.ts";
 import { eachBackend } from "./helpers/people/both-backends.ts";
 
@@ -303,4 +304,177 @@ eachBackend("a save moves the stored figures in its own write, so a refresh neve
   const [settled] = await listPersonalRetainedSizeStreams(OWNER, { stream: "messages" });
   assert.equal(settled?.record_count, 2);
   assert.equal(settled?.current_record_json_bytes, afterSave?.current_record_json_bytes);
+});
+
+eachBackend("the first write to a connection that holds other streams does not hide them", async () => {
+  await seedRecords();
+  await forget();
+  // The write creates the figures of the stream it touched. The other two streams still have none.
+  await save("m3", "messages", "written after the figures were lost", "2026-01-06T00:00:00.000Z");
+  const person = reads();
+  assert.equal((await person.getDatasetSummaryProjection()).metadata.state, "stale", "files and contacts are unmeasured");
+
+  await person.refreshStoredFigures();
+  const summary = await person.getDatasetSummaryProjection();
+  assert.equal(summary.metadata.state, "fresh");
+  assert.equal(summary.counts.record_count, 5, "all three streams are counted, not only the one that was written");
+  assert.equal(summary.counts.stream_count, 3);
+  const [connection] = await rows<{ initialised: number | string }>("SELECT initialised FROM retained_size_connection");
+  assert.equal(Number(connection?.initialised), 1);
+});
+
+eachBackend("a connection whose figures a write started is not fresh until every stream has been measured", async () => {
+  await seedRecords();
+  await forget();
+  await save("m3", "messages", "one", "2026-01-06T00:00:00.000Z");
+  // Settle the touched stream and the connection the way a system pass would, without the person's seeding.
+  await exec("UPDATE retained_size_stream SET dirty = 0, bounds_dirty = 0");
+  await exec("UPDATE retained_size_connection SET dirty = 0");
+  assert.equal(
+    (await reads().getDatasetSummaryProjection()).metadata.state,
+    "stale",
+    "clean rows do not make an uninitialised connection fresh"
+  );
+});
+
+eachBackend("a refresh stops when its budget is spent, leaves the rest for the next run, and the page says stale", async () => {
+  await seedRecords();
+  await forget();
+  const person = reads();
+
+  const first = await person.refreshStoredFigures({ budget: workBudget({ milliseconds: 60_000, units: 2 }) });
+  assert.ok(first.residual, "the run reports that work is left");
+  assert.ok(first.streams < 3, "it did not measure every stream");
+  const mid = await person.getDatasetSummaryProjection();
+  assert.equal(mid.metadata.state, "stale");
+  assert.equal(mid.metadata.rebuild_status, "idle", "the job ended; nothing is running");
+
+  const finished = await person.refreshStoredFigures();
+  assert.equal(finished.residual, undefined, "the second run reports nothing left");
+  const done = await person.getDatasetSummaryProjection();
+  assert.equal(done.metadata.state, "fresh");
+  assert.equal(done.counts.record_count, 4);
+  assert.equal(done.counts.stream_count, 3);
+});
+
+eachBackend("a refresh seeds only as many connections as its budget allows", async () => {
+  await addConnection();
+  await addConnection("cin_second");
+  await save("m1", "messages", "one", "2026-01-01T00:00:00.000Z");
+  await save("m2", "messages", "two", "2026-01-02T00:00:00.000Z", "cin_second");
+  await forget();
+  const person = reads();
+
+  await person.refreshStoredFigures({ budget: workBudget({ milliseconds: 60_000, units: 1 }) });
+  const seeded = await rows("SELECT connector_instance_id FROM retained_size_connection");
+  assert.equal(seeded.length, 1, "one connection was seeded, the other is still cold");
+  assert.equal((await person.getDatasetSummaryProjection()).metadata.state, "stale");
+
+  await person.refreshStoredFigures();
+  const done = await person.getDatasetSummaryProjection();
+  assert.equal(done.metadata.state, "fresh");
+  assert.equal(done.counts.record_count, 2);
+});
+
+eachBackend("a refresh whose time is spent does no work and leaves everything for the next run", async () => {
+  await seedRecords();
+  await forget();
+  const person = reads();
+  const none = await person.refreshStoredFigures({ budget: workBudget({ milliseconds: 0, units: 1000 }) });
+  assert.equal(none.streams, 0);
+  assert.equal((await person.getDatasetSummaryProjection()).metadata.state, "stale");
+  await person.refreshStoredFigures();
+  assert.equal((await person.getDatasetSummaryProjection()).metadata.state, "fresh");
+});
+
+const REFUSE_FIGURE_WRITES = `
+  CREATE FUNCTION refuse_figure_writes() RETURNS trigger LANGUAGE plpgsql AS $$
+  BEGIN
+    IF NEW.connector_instance_id = 'cin_refused' THEN
+      IF TG_ARGV[0] = 'everything' THEN
+        RAISE EXCEPTION 'refused: every write to these rows';
+      ELSIF TG_OP = 'INSERT' AND NEW.record_count <> 0 THEN
+        RAISE EXCEPTION 'refused: a size delta';
+      ELSIF TG_OP = 'UPDATE' AND NEW.record_count <> OLD.record_count THEN
+        RAISE EXCEPTION 'refused: a size delta';
+      END IF;
+    END IF;
+    RETURN NEW;
+  END $$`;
+
+async function refuseFigureWrites(kind: "deltas" | "everything"): Promise<void> {
+  await exec(REFUSE_FIGURE_WRITES);
+  await exec(
+    `CREATE TRIGGER refuse_stream_figures BEFORE INSERT OR UPDATE ON retained_size_stream
+     FOR EACH ROW EXECUTE FUNCTION refuse_figure_writes('${kind}')`
+  );
+}
+
+eachBackend("a save whose size delta fails still commits, with the dirty mark in the same transaction", async () => {
+  if (!isPostgresStorageBackend()) {
+    return; // SQLite applies the delta in the write's own synchronous transaction.
+  }
+  await addConnection("cin_refused");
+  await refuseFigureWrites("deltas");
+  await save("m1", "messages", "one", "2026-01-01T00:00:00.000Z", "cin_refused");
+
+  const records = await rows("SELECT 1 AS n FROM records WHERE connector_instance_id = 'cin_refused'");
+  assert.equal(records.length, 1, "the record committed");
+  const [stream] = await rows<{ dirty: number | string; record_count: number | string }>(
+    "SELECT dirty, record_count FROM retained_size_stream WHERE connector_instance_id = 'cin_refused'"
+  );
+  assert.equal(Number(stream?.dirty), 1, "the stream is marked for a refresh");
+  assert.equal(Number(stream?.record_count), 0, "the failed delta left no half-applied count");
+  const [connection] = await rows<{ dirty: number | string }>(
+    "SELECT dirty FROM retained_size_connection WHERE connector_instance_id = 'cin_refused'"
+  );
+  assert.equal(Number(connection?.dirty), 1);
+
+  await exec("DROP TRIGGER refuse_stream_figures ON retained_size_stream");
+  const person = personalDatasetReads(ownerScope(OWNER), {} as never);
+  await person.refreshStoredFigures();
+  const summary = await person.getDatasetSummaryProjection();
+  assert.equal(summary.metadata.state, "fresh");
+  assert.equal(summary.counts.record_count, 1);
+});
+
+eachBackend("a save whose dirty mark cannot be written does not commit", async () => {
+  if (!isPostgresStorageBackend()) {
+    return;
+  }
+  await addConnection("cin_refused");
+  await refuseFigureWrites("everything");
+  await assert.rejects(save("m1", "messages", "one", "2026-01-01T00:00:00.000Z", "cin_refused"));
+  const records = await rows("SELECT 1 AS n FROM records WHERE connector_instance_id = 'cin_refused'");
+  assert.equal(records.length, 0, "no record is saved without its size or a mark that says it is missing");
+});
+
+eachBackend("a read that hangs ends the run, clears the running job, and the next run starts clean", async () => {
+  if (!isPostgresStorageBackend()) {
+    return; // SQLite reads run in the caller's own thread; there is no statement to cancel.
+  }
+  await seedRecords();
+  await forget();
+  const person = reads();
+  let failure: unknown;
+  const started = Date.now();
+  await withPostgresTransaction(async (client) => {
+    // Another session holds the table: every read of it waits, as a hung read would.
+    await client.query("LOCK TABLE retained_size_connection IN ACCESS EXCLUSIVE MODE");
+    try {
+      await person.refreshStoredFigures({ readTimeoutMs: 300 });
+    } catch (error) {
+      failure = error;
+    }
+  });
+  assert.ok(failure, "the refresh ended with an error instead of waiting for the lock");
+  assert.ok(Date.now() - started < 10_000);
+
+  const failed = await person.getDatasetSummaryProjection();
+  assert.equal(failed.metadata.rebuild_status, "idle", "the single-flight job was cleared");
+  assert.ok(failed.metadata.last_error, "the page shows why the last run ended");
+  await person.refreshStoredFigures();
+  const done = await person.getDatasetSummaryProjection();
+  assert.equal(done.metadata.state, "fresh");
+  assert.equal(done.metadata.last_error, null);
 });

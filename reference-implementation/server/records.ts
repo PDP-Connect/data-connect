@@ -2153,13 +2153,8 @@ async function ingestPostgresRecord(
   );
   if (isChangedRecordIngestOutcome(outcome)) {
     const { stream } = record;
-    if (outcome.retainedSizeDeltaApplied) {
-      await markRetainedSizeTopRowsStale("record delta changed retained-size ordering");
-    } else if (outcome.retainedSizeDelta) {
-      await applyRetainedSizeRecordDelta(outcome.retainedSizeDelta);
-    } else {
-      await markRetainedSizeStreamDirty({ connectorInstanceId, stream });
-    }
+    // The write's size delta, or the mark that says it is missing, committed with the record.
+    await markRetainedSizeTopRowsStale("record delta changed retained-size ordering");
     // Colocated with the retained-size delta: a changed record write moved
     // this connection's count/stream evidence, so the maintained
     // connector-summary read model for this exact connection is now stale.

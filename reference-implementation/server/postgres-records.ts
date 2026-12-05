@@ -2198,15 +2198,15 @@ export async function postgresIngestRecord(
         recordHistoryJsonBytesDelta: insertedChangeJsonBytes - prunedBytesForDelta,
         stream,
       };
-      // The size delta commits with the record it describes. If it cannot be applied here, the caller adds it
-      // (or marks the rows dirty) after the commit.
-      const retainedSizeDeltaApplied = await applyRetainedSizeDeltaWithin(client, retainedSizeDelta);
+      // The size delta commits with the record it describes. If it cannot be applied, the rows are marked for a
+      // refresh in this same transaction; if even that fails, the write fails. Nothing is left for after the commit.
+      await applyRetainedSizeDeltaWithin(client, retainedSizeDelta);
 
       crashPoint("ingest:before-commit");
       return finishDurableOutcome({
         kind: "changed",
         op,
-        ...(retainedSizeDeltaApplied ? { retainedSizeDeltaApplied } : { retainedSizeDelta }),
+        retainedSizeDeltaApplied: true,
         selfHeal,
         version: nextVersion,
       });
@@ -3915,17 +3915,17 @@ async function postgresPersistContentAddressedBlobWithinFence({
       );
       const bindingInserted = (binding.rowCount ?? 0) > 0;
       const blobInserted = (blobInsert.rowCount ?? 0) > 0;
-      const retainedSizeApplied =
-        Boolean(applyRetainedSize) &&
-        bindingInserted &&
-        (await applyRetainedSizeDeltaWithin(client, {
+      const retainedSizeApplied = Boolean(applyRetainedSize) && bindingInserted;
+      if (retainedSizeApplied) {
+        await applyRetainedSizeDeltaWithin(client, {
           blobBytesDelta: sizeBytes,
           blobCountDelta: 1,
           blobOwnedBytesDelta: blobInserted ? sizeBytes : 0,
           connectorId,
           connectorInstanceId: effectiveConnectorInstanceId,
           stream,
-        }));
+        });
+      }
       return {
         ...storedRow,
         binding_inserted: bindingInserted,

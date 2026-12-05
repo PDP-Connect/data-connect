@@ -12,7 +12,7 @@
  * Spec: openspec/changes/add-retained-size-read-model/
  */
 
-import type { PoolClient } from "pg";
+import type { PoolClient, QueryResultRow } from "pg";
 import { getDb } from "./db.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "./postgres-storage.ts";
 import {
@@ -929,22 +929,48 @@ export async function applyRetainedSizeRecordDelta(delta: RetainedSizeDelta): Pr
  */
 /**
  * Add a size delta inside the transaction that makes the write it describes, so the two commit or roll back
- * together and no size is counted twice or lost between them. The delta runs under a savepoint: if it fails, only
- * it is undone and `false` comes back, so the write still commits and the caller marks the rows dirty afterwards.
+ * together and no size is counted twice or lost between them. Only the delta runs under a savepoint. If it fails,
+ * it alone is undone and the stream and connection are marked for a refresh in this same transaction, outside the
+ * savepoint, so the mark commits with the write. If the mark cannot be written either, this throws and the write
+ * fails: a write is never committed without its size or a mark that says the size is missing.
  * PostgreSQL only; SQLite deltas already run inside the write's own synchronous transaction.
  */
-export async function applyRetainedSizeDeltaWithin(client: PoolClient, delta: RetainedSizeDelta): Promise<boolean> {
+export async function applyRetainedSizeDeltaWithin(client: PoolClient, delta: RetainedSizeDelta): Promise<void> {
   try {
     await client.query("SAVEPOINT retained_size_delta");
     const computedAt = nowIso();
     await upsertStreamRowPostgres(client, delta, computedAt);
     await upsertConnectionRowPostgres(client, delta, computedAt);
     await client.query("RELEASE SAVEPOINT retained_size_delta");
-    return true;
+    return;
   } catch {
-    await client.query("ROLLBACK TO SAVEPOINT retained_size_delta").catch(() => undefined);
-    return false;
+    // A failed rollback leaves the transaction aborted, so the next statement throws and the write fails too.
+    await client.query("ROLLBACK TO SAVEPOINT retained_size_delta");
   }
+  await markDeltaRowsDirtyWithin(client, delta);
+}
+
+/** Mark the rows a failed delta would have changed, creating them if they are missing. Runs in the caller's transaction. */
+async function markDeltaRowsDirtyWithin(client: PoolClient, delta: RetainedSizeDelta): Promise<void> {
+  const { connector_id: connectorId, connector_instance_id: id, stream } = normalizedDelta(delta);
+  if (!(id && connectorId && stream)) {
+    return;
+  }
+  const computedAt = nowIso();
+  await client.query(
+    `INSERT INTO retained_size_stream(connector_instance_id, connector_id, stream, dirty, bounds_dirty, computed_at)
+     VALUES($1, $2, $3, 1, 1, $4)
+     ON CONFLICT (connector_instance_id, stream) DO UPDATE SET
+       dirty = 1, bounds_dirty = 1, generation = retained_size_stream.generation + 1`,
+    [id, connectorId, stream, computedAt]
+  );
+  await client.query(
+    `INSERT INTO retained_size_connection(connector_instance_id, connector_id, dirty, computed_at)
+     VALUES($1, $2, 1, $3)
+     ON CONFLICT (connector_instance_id) DO UPDATE SET
+       dirty = 1, generation = retained_size_connection.generation + 1`,
+    [id, connectorId, computedAt]
+  );
 }
 
 /** Top rows are ordered across every connection, so a write anywhere makes them stale. Best effort. */
@@ -1354,7 +1380,8 @@ function rebuildSqlite(subjectId?: string): void {
           SET blob_owned_bytes = (
             SELECT COALESCE(SUM(size_bytes), 0) FROM blobs
              WHERE blobs.connector_instance_id = retained_size_connection.connector_instance_id
-          )
+          ),
+              initialised = 1
         WHERE (? IS NULL OR connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?))`
     ).run(subjectId ?? null, subjectId ?? null);
 
@@ -1472,7 +1499,8 @@ async function rebuildPostgres(subjectId?: string): Promise<void> {
           SET blob_owned_bytes = (
             SELECT COALESCE(SUM(size_bytes), 0) FROM blobs
              WHERE blobs.connector_instance_id = retained_size_connection.connector_instance_id
-          )
+          ),
+              initialised = 1
         WHERE (CAST($1 AS TEXT) IS NULL OR connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = $1))`,
       [subjectId ?? null]
     );
@@ -2103,7 +2131,66 @@ async function refreshRetainedSizeTopRowsPostgres(client: PoolClient, computedAt
 export interface ReconcileOptions {
   /** Runs after a row is recomputed and before it is published: the point a concurrent write could land. */
   beforePublish?: () => void | Promise<void>;
+  /** The work this run may do before it stops and leaves the rest for the next run. Without one, a run is unbounded. */
+  budget?: WorkBudget;
   limit?: number;
+  /** How long one PostgreSQL statement of the run may take before it is cancelled. */
+  readTimeoutMs?: number;
+}
+
+/**
+ * What one refresh run may spend: a count of work units (a stream measured, a connection seeded) and a span of
+ * time. A run that has spent it stops, and what it did not reach stays dirty or cold for the next run.
+ */
+export interface WorkBudget {
+  exhausted(): boolean;
+  /** Spend one unit. False, with nothing spent, when the budget has run out. */
+  take(): boolean;
+}
+
+export function workBudget({ milliseconds, units }: { milliseconds: number; units: number }): WorkBudget {
+  const deadline = Date.now() + milliseconds;
+  let left = units;
+  const exhausted = () => left <= 0 || Date.now() >= deadline;
+  return {
+    exhausted,
+    take() {
+      if (exhausted()) {
+        return false;
+      }
+      left -= 1;
+      return true;
+    },
+  };
+}
+
+/** One PostgreSQL statement of a refresh may not run longer than this; a hung one ends the run instead of holding it. */
+export const REFRESH_STATEMENT_TIMEOUT_MS = 30_000;
+
+/**
+ * The statements of one refresh run. On PostgreSQL each runs in its own transaction with a statement timeout, so a
+ * read that hangs is cancelled, the run ends with an error, and the caller's single-flight job is cleared. SQLite
+ * statements are synchronous and cannot be cancelled; the run's budget bounds them instead.
+ */
+interface RefreshSql {
+  all<T extends QueryResultRow = RetainedSizeRow>(sql: string, params?: readonly unknown[]): Promise<T[]>;
+  run(sql: string, params?: readonly unknown[]): Promise<number>;
+}
+
+function refreshSql(options: ReconcileOptions): RefreshSql {
+  if (!isPostgresStorageBackend()) {
+    return { all: (sql, params = []) => sqlAll(sql, [...params]), run: sqlRun };
+  }
+  const timeoutMs = Math.max(1, Math.trunc(options.readTimeoutMs ?? REFRESH_STATEMENT_TIMEOUT_MS));
+  const timed = (sql: string, params: readonly unknown[]) =>
+    withPostgresTransaction(async (client: PoolClient) => {
+      await client.query(`SET LOCAL statement_timeout = ${timeoutMs}`);
+      return await client.query(forPostgres(sql), [...params]);
+    });
+  return {
+    all: async (sql, params = []) => (await timed(sql, params)).rows,
+    run: async (sql, params = []) => (await timed(sql, params)).rowCount ?? 0,
+  };
 }
 
 export interface ReconcileResult {
@@ -2120,22 +2207,27 @@ function ownerOf(scope: StorageScope): string | null {
 
 /** The install-wide pass (tests and maintenance): refreshes every dirty row and the top rows. */
 export async function reconcileDirtyRetainedSize(scope: SystemScope): Promise<ReconcileResult> {
-  return await reconcileStored(scope, {});
+  return await reconcileStored(scope, {}, refreshSql({}));
 }
 
-/** One person's pass: their cold connections are seeded first, then their dirty rows are refreshed. */
+/**
+ * One person's pass: their cold connections are seeded first, then their dirty rows are refreshed. If the budget
+ * ran out before every cold connection was seeded, the result says work is left.
+ */
 export async function reconcilePersonalRetainedSize(
   scope: PersonScope,
   options: ReconcileOptions = {}
 ): Promise<ReconcileResult> {
-  await seedColdConnections(scope);
-  return await reconcileStored(scope, options);
+  const db = refreshSql(options);
+  const seeded = await seedColdConnections(scope, options, db);
+  const result = await reconcileStored(scope, options, db);
+  return seeded ? result : { ...result, residual: 1 };
 }
 
-async function reconcileStored(scope: StorageScope, options: ReconcileOptions): Promise<ReconcileResult> {
-  const { limit } = options;
+async function reconcileStored(scope: StorageScope, options: ReconcileOptions, db: RefreshSql): Promise<ReconcileResult> {
+  const { budget, limit } = options;
   const owner = ownerOf(scope);
-  const streams = await sqlAll<RetainedSizeRow>(
+  const streams = await db.all<RetainedSizeRow>(
     `SELECT connector_instance_id, connector_id, stream
        FROM retained_size_stream
       WHERE (dirty <> 0 OR (CAST(? AS TEXT) IS NOT NULL AND bounds_dirty <> 0))
@@ -2145,8 +2237,11 @@ async function reconcileStored(scope: StorageScope, options: ReconcileOptions): 
   );
   const result: ReconcileResult = { connections: 0, streams: 0 };
   for (const row of streams.slice(0, limit)) {
+    if (budget && !budget.take()) {
+      return { ...result, residual: 1 };
+    }
     // biome-ignore lint/performance/noAwaitInLoops: Each row is read, recomputed and published as one step.
-    if (await refreshStoredStream(scope, row, options)) {
+    if (await refreshStoredStream(scope, row, options, db)) {
       result.streams += 1;
     }
   }
@@ -2154,15 +2249,19 @@ async function reconcileStored(scope: StorageScope, options: ReconcileOptions): 
     return { ...result, residual: 1 };
   }
 
-  const connections = await sqlAll<RetainedSizeRow>(
+  const connections = await db.all<RetainedSizeRow>(
     `SELECT connector_instance_id FROM retained_size_connection
       WHERE dirty <> 0
         AND (CAST(? AS TEXT) IS NULL OR connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?))`,
     [owner, owner]
   );
   for (const row of connections) {
+    // A connection is a sum of its streams: cheap, so it costs no unit, but a spent clock ends the run.
+    if (budget?.exhausted()) {
+      return { ...result, residual: 1 };
+    }
     // biome-ignore lint/performance/noAwaitInLoops: Each row is read, recomputed and published as one step.
-    if (await refreshStoredConnection(scope, row)) {
+    if (await refreshStoredConnection(scope, row, db)) {
       result.connections += 1;
     }
   }
@@ -2224,10 +2323,16 @@ function consentTimeFieldOf(manifest: unknown, stream: string): string | null {
 }
 
 /** When a stream's records were taken in, and the range of its manifest consent_time_field. */
-async function readStreamBounds(scope: StorageScope, connectorInstanceId: string, connectorId: string, stream: string) {
+async function readStreamBounds(
+  scope: StorageScope,
+  db: RefreshSql,
+  connectorInstanceId: string,
+  connectorId: string,
+  stream: string
+) {
   const owner = ownerOf(scope);
   const postgres = isPostgresStorageBackend();
-  const [manifest] = await sqlAll<{ manifest: unknown }>("SELECT manifest FROM connectors WHERE connector_id = ?", [
+  const [manifest] = await db.all<{ manifest: unknown }>("SELECT manifest FROM connectors WHERE connector_id = ?", [
     connectorId,
   ]);
   const field = consentTimeFieldOf(manifest?.manifest, stream);
@@ -2238,7 +2343,7 @@ async function readStreamBounds(scope: StorageScope, connectorInstanceId: string
       : "MIN(json_extract(record_json, ?)) AS earliest_record_time, MAX(json_extract(record_json, ?)) AS latest_record_time"
     : "NULL AS earliest_record_time, NULL AS latest_record_time";
   const path = field ? (postgres ? field : jsonPathForTopLevelField(field)) : null;
-  const [row] = await sqlAll<RetainedSizeRow>(
+  const [row] = await db.all<RetainedSizeRow>(
     `SELECT MIN(emitted_at) AS earliest_ingested_at, MAX(emitted_at) AS latest_ingested_at, ${recordTime}
        FROM records
       WHERE connector_instance_id = ? AND stream = ? AND ${live}
@@ -2256,10 +2361,10 @@ async function readStreamBounds(scope: StorageScope, connectorInstanceId: string
 }
 
 /** True when the new figures were published; false when a write got there first and the row stays dirty. */
-async function refreshStoredStream(scope: StorageScope, row: RetainedSizeRow, options: ReconcileOptions) {
+async function refreshStoredStream(scope: StorageScope, row: RetainedSizeRow, options: ReconcileOptions, db: RefreshSql) {
   const owner = ownerOf(scope);
   const key = [row.connector_instance_id, row.stream];
-  const [current] = await sqlAll<RetainedSizeRow>(
+  const [current] = await db.all<RetainedSizeRow>(
     `SELECT dirty, bounds_dirty, generation FROM retained_size_stream
       WHERE connector_instance_id = ? AND stream = ?
         AND (CAST(? AS TEXT) IS NULL OR connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?))`,
@@ -2272,7 +2377,7 @@ async function refreshStoredStream(scope: StorageScope, row: RetainedSizeRow, op
   const sets: string[] = [];
   const values: SqlValue[] = [];
   if (Number(current.dirty) !== 0) {
-    const [measures] = await sqlAll<RetainedSizeRow>(streamMeasuresStatement(), [
+    const [measures] = await db.all<RetainedSizeRow>(streamMeasuresStatement(), [
       ...key,
       ...key,
       ...key,
@@ -2296,7 +2401,7 @@ async function refreshStoredStream(scope: StorageScope, row: RetainedSizeRow, op
     sets.push("dirty = 0");
   }
   if (owner !== null && Number(current.bounds_dirty) !== 0) {
-    const bounds = await readStreamBounds(scope, String(row.connector_instance_id), String(row.connector_id), String(row.stream));
+    const bounds = await readStreamBounds(scope, db, String(row.connector_instance_id), String(row.connector_id), String(row.stream));
     for (const [column, value] of Object.entries(bounds)) {
       sets.push(`${column} = ?`);
       values.push(value);
@@ -2307,7 +2412,7 @@ async function refreshStoredStream(scope: StorageScope, row: RetainedSizeRow, op
     return false;
   }
   await options.beforePublish?.();
-  const published = await sqlRun(
+  const published = await db.run(
     `UPDATE retained_size_stream
         SET ${sets.join(", ")}, computed_at = ?, generation = generation + 1
       WHERE connector_instance_id = ? AND stream = ? AND generation = ?
@@ -2318,10 +2423,10 @@ async function refreshStoredStream(scope: StorageScope, row: RetainedSizeRow, op
 }
 
 /** A connection's figures are the sum of its streams, plus the blobs it stored itself. */
-async function refreshStoredConnection(scope: StorageScope, row: RetainedSizeRow): Promise<boolean> {
+async function refreshStoredConnection(scope: StorageScope, row: RetainedSizeRow, db: RefreshSql): Promise<boolean> {
   const owner = ownerOf(scope);
   const id = row.connector_instance_id;
-  const [current] = await sqlAll<RetainedSizeRow>(
+  const [current] = await db.all<RetainedSizeRow>(
     `SELECT generation FROM retained_size_connection
       WHERE connector_instance_id = ?
         AND (CAST(? AS TEXT) IS NULL OR connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?))`,
@@ -2330,21 +2435,21 @@ async function refreshStoredConnection(scope: StorageScope, row: RetainedSizeRow
   if (!current) {
     return false;
   }
-  const [sums] = await sqlAll<RetainedSizeRow>(
+  const [sums] = await db.all<RetainedSizeRow>(
     `SELECT ${RETAINED_SIZE_MEASURE_FIELDS.map((field) => `COALESCE(SUM(${field}), 0) AS ${field}`).join(", ")}
        FROM retained_size_stream
       WHERE connector_instance_id = ?
         AND (CAST(? AS TEXT) IS NULL OR connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?))`,
     [id, owner, owner]
   );
-  const [owned] = await sqlAll<RetainedSizeRow>(
+  const [owned] = await db.all<RetainedSizeRow>(
     `SELECT COALESCE(SUM(size_bytes), 0) AS bytes FROM blobs
       WHERE connector_instance_id = ?
         AND (CAST(? AS TEXT) IS NULL OR connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?))`,
     [id, owner, owner]
   );
   const numbers = numericMeasures(sums ?? {});
-  const published = await sqlRun(
+  const published = await db.run(
     `UPDATE retained_size_connection
         SET ${RETAINED_SIZE_MEASURE_FIELDS.map((field) => `${field} = ?`).join(", ")},
             blob_owned_bytes = ?,
@@ -2370,19 +2475,25 @@ async function refreshStoredConnection(scope: StorageScope, row: RetainedSizeRow
 }
 
 /**
- * Connections that hold records, history, blobs or rejections but have no stored figures yet (they predate the
- * stored figures, or were never refreshed). Cheap: a missing row and four existence probes, only for those.
+ * Connections that hold records, history, blobs or rejections but whose stored figures are not initialised: they
+ * have no connection row yet (they predate the stored figures), or only a row a write created, which knows the
+ * streams that write touched and no others. Cheap: one flag and four existence probes, only for those.
  */
 export async function listColdConnectionIds(scope: PersonScope): Promise<string[]> {
-  return (await coldConnections(scope)).map((row) => row.connector_instance_id);
+  return (await coldConnections(scope, refreshSql({}))).map((row) => row.connector_instance_id);
 }
 
-async function coldConnections(scope: PersonScope): Promise<{ connector_id: string; connector_instance_id: string }[]> {
-  return await sqlAll<{ connector_id: string; connector_instance_id: string }>(
+async function coldConnections(
+  scope: PersonScope,
+  db: RefreshSql
+): Promise<{ connector_id: string; connector_instance_id: string }[]> {
+  return await db.all<{ connector_id: string; connector_instance_id: string }>(
     `SELECT ci.connector_instance_id AS connector_instance_id, ci.connector_id AS connector_id
        FROM connector_instances ci
       WHERE ci.owner_subject_id = ?
-        AND NOT EXISTS (SELECT 1 FROM retained_size_connection r WHERE r.connector_instance_id = ci.connector_instance_id)
+        AND NOT EXISTS (
+          SELECT 1 FROM retained_size_connection r
+           WHERE r.connector_instance_id = ci.connector_instance_id AND r.initialised <> 0)
         AND (EXISTS (SELECT 1 FROM records WHERE connector_instance_id = ci.connector_instance_id)
           OR EXISTS (SELECT 1 FROM record_changes WHERE connector_instance_id = ci.connector_instance_id)
           OR EXISTS (SELECT 1 FROM blob_bindings WHERE connector_instance_id = ci.connector_instance_id)
@@ -2392,14 +2503,20 @@ async function coldConnections(scope: PersonScope): Promise<{ connector_id: stri
 }
 
 /**
- * Start a cold connection's stored figures: one dirty row per stream it holds anything in, then its connection
- * row. The connection row goes last, so a stop part way leaves the connection cold and the next call finishes.
+ * Initialise a cold connection's stored figures: a dirty row for every stream it holds anything in that has none
+ * (a stream a write already created keeps its row), then the connection row, marked initialised and dirty. The
+ * connection row goes last, so a stop part way leaves the connection cold and the next call finishes. Each
+ * connection costs one unit of the run's budget; false means the budget ran out with connections still cold.
+ * Nothing but the stored rows is lost if the run stops or the process restarts: the cold and dirty state is durable.
  */
-async function seedColdConnections(scope: PersonScope): Promise<void> {
+async function seedColdConnections(scope: PersonScope, options: ReconcileOptions, db: RefreshSql): Promise<boolean> {
   const { personId } = requirePersonScope(scope);
-  for (const { connector_id: connectorId, connector_instance_id: id } of await coldConnections(scope)) {
+  for (const { connector_id: connectorId, connector_instance_id: id } of await coldConnections(scope, db)) {
+    if (options.budget && !options.budget.take()) {
+      return false;
+    }
     // biome-ignore lint/performance/noAwaitInLoops: One connection is seeded completely before the next.
-    const streams = await sqlAll<{ connector_id: string; stream: string }>(
+    const streams = await db.all<{ connector_id: string; stream: string }>(
       `SELECT DISTINCT connector_id, stream FROM records
         WHERE connector_instance_id = ? AND connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?)
        UNION SELECT DISTINCT connector_id, stream FROM record_changes
@@ -2412,7 +2529,7 @@ async function seedColdConnections(scope: PersonScope): Promise<void> {
     );
     for (const { connector_id, stream } of streams) {
       // biome-ignore lint/performance/noAwaitInLoops: Rows of one connection are written in order.
-      await sqlRun(
+      await db.run(
         `INSERT INTO retained_size_stream(connector_instance_id, connector_id, stream, dirty)
          SELECT CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS TEXT), 1
           WHERE CAST(? AS TEXT) IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?)
@@ -2420,14 +2537,16 @@ async function seedColdConnections(scope: PersonScope): Promise<void> {
         [id, connector_id, stream, id, personId]
       );
     }
-    await sqlRun(
-      `INSERT INTO retained_size_connection(connector_instance_id, connector_id, dirty)
-       SELECT CAST(? AS TEXT), CAST(? AS TEXT), 1
+    await db.run(
+      `INSERT INTO retained_size_connection(connector_instance_id, connector_id, dirty, initialised)
+       SELECT CAST(? AS TEXT), CAST(? AS TEXT), 1, 1
         WHERE CAST(? AS TEXT) IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?)
-       ON CONFLICT (connector_instance_id) DO NOTHING`,
+       ON CONFLICT (connector_instance_id) DO UPDATE SET
+         dirty = 1, initialised = 1, generation = retained_size_connection.generation + 1`,
       [id, connectorId, id, personId]
     );
   }
+  return true;
 }
 
 /** One person's stored figures, as the dataset summary reads them: no record is read. */

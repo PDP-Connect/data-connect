@@ -1059,6 +1059,7 @@ async function migratePostgresRetainedSizeStoredFigureColumns(client: PoolClient
   await client.query(`
     ALTER TABLE retained_size_connection ADD COLUMN IF NOT EXISTS blob_owned_bytes BIGINT NOT NULL DEFAULT 0;
     ALTER TABLE retained_size_connection ADD COLUMN IF NOT EXISTS generation BIGINT NOT NULL DEFAULT 0;
+    ALTER TABLE retained_size_connection ADD COLUMN IF NOT EXISTS initialised INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE retained_size_stream ADD COLUMN IF NOT EXISTS earliest_ingested_at TEXT;
     ALTER TABLE retained_size_stream ADD COLUMN IF NOT EXISTS latest_ingested_at TEXT;
     ALTER TABLE retained_size_stream ADD COLUMN IF NOT EXISTS earliest_record_time TEXT;
@@ -3922,7 +3923,8 @@ async function bootstrapPostgresSchemaOnce({
         dirty                     INTEGER NOT NULL DEFAULT 1,
         computed_at               TEXT,
         blob_owned_bytes          BIGINT NOT NULL DEFAULT 0,
-        generation                BIGINT NOT NULL DEFAULT 0
+        generation                BIGINT NOT NULL DEFAULT 0,
+        initialised               INTEGER NOT NULL DEFAULT 0
       );
       CREATE INDEX IF NOT EXISTS idx_pg_retained_size_connection_connector
         ON retained_size_connection(connector_id);

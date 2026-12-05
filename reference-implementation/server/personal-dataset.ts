@@ -18,6 +18,7 @@ import {
   reconcilePersonalRetainedSize,
   type ReconcileOptions,
   type ReconcileResult,
+  workBudget,
 } from "./retained-size-read-model.ts";
 import { type PersonScope, requirePersonScope } from "./person-scope.ts";
 import { createRequestConnectorInstanceStore } from "./request-store-factories.ts";
@@ -26,7 +27,17 @@ import type { RefDatasetReads } from "./routes/ref-dataset.ts";
 /** Streams one refresh step recomputes before it hands control back: a request never waits on a whole account. */
 const REFRESH_STEP_STREAMS = 16;
 
-/** One refresh job per person at a time, however many pages ask for it. */
+/**
+ * What one run of the job may do before it stops: streams measured plus connections seeded, and time. A run that
+ * has spent it leaves the rest dirty or cold and ends; the next request starts the job again and carries on.
+ */
+const REFRESH_RUN_UNITS = 512;
+const REFRESH_RUN_MILLISECONDS = 20_000;
+
+/**
+ * One refresh job per person at a time, however many pages ask for it. This map lives in memory and is lost when
+ * the process restarts; that is safe, because what is left to do is stored: dirty rows and cold connections.
+ */
 const refreshing = new Map<string, Promise<ReconcileResult>>();
 const lastFailure = new Map<string, string>();
 
@@ -36,15 +47,20 @@ function yieldToEventLoop(): Promise<void> {
 
 async function runRefresh(scope: PersonScope, options: ReconcileOptions): Promise<ReconcileResult> {
   const total: ReconcileResult = { connections: 0, streams: 0 };
+  const budget = options.budget ?? workBudget({ milliseconds: REFRESH_RUN_MILLISECONDS, units: REFRESH_RUN_UNITS });
   await yieldToEventLoop();
   for (;;) {
     // biome-ignore lint/performance/noAwaitInLoops: Each step finishes before the next, so the job stays bounded.
-    const step = await reconcilePersonalRetainedSize(scope, { ...options, limit: REFRESH_STEP_STREAMS });
+    const step = await reconcilePersonalRetainedSize(scope, { ...options, budget, limit: REFRESH_STEP_STREAMS });
     total.streams += step.streams;
     total.connections += step.connections;
-    // No step published anything: a write keeps getting there first. The next request starts the job again.
-    if (!step.residual || step.streams === 0) {
+    if (!step.residual) {
       return total;
+    }
+    // Work is left, but this run is over: its budget is spent, or no step published anything because a write
+    // keeps getting there first. The page stays stale and the next request starts the job again.
+    if (budget.exhausted() || step.streams === 0) {
+      return { ...total, residual: 1 };
     }
     // biome-ignore lint/performance/noAwaitInLoops: The pause is between steps.
     await yieldToEventLoop();
@@ -93,7 +109,7 @@ function mergeStreams(rows: readonly StoredRow[], computedAt: string | null): Re
     .sort((a, b) => a.connector_id.localeCompare(b.connector_id) || a.stream.localeCompare(b.stream));
 }
 
-export type PersonalDatasetReads = RefDatasetReads & {
+export type PersonalDatasetReads = Omit<RefDatasetReads, "refreshStoredFigures"> & {
   /** Bring the person's stored figures up to date. Concurrent callers join the one running job. */
   refreshStoredFigures: (options?: ReconcileOptions) => Promise<ReconcileResult>;
 };

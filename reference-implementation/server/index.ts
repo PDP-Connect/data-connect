@@ -4341,17 +4341,9 @@ async function persistContentAddressedBlobWithinFence({
       applyRetainedSize: true,
       stream,
     });
+    // The blob's size, or the mark that says it is missing, committed with the blob.
     if (stored.retained_size_applied) {
       await markRetainedSizeTopRowsStale("blob delta changed retained-size ordering");
-    } else if (stored.binding_inserted) {
-      await applyRetainedSizeBlobDelta({
-        blobBytesDelta: Number(stored.size_bytes || 0),
-        blobCountDelta: 1,
-        blobOwnedBytesDelta: stored.blob_inserted ? Number(stored.size_bytes || 0) : 0,
-        connectorId,
-        connectorInstanceId,
-        stream,
-      });
     }
     return stored;
   }
