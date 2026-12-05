@@ -10,7 +10,7 @@ import type {
   projectRoute,
   projectRuntimeReview,
 } from "pdpp-reference-implementation/reachability-projection";
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { Field } from "../components/field.tsx";
 import { migrateLegacySetupReservations } from "../../../lib/legacy-setup-reservations.ts";
 import { canOpenOwnerPasswordWindowAction, requestOwnerPasswordWindowAction } from "./owner-password-first-setup-actions.ts";
@@ -704,10 +704,8 @@ export function RemoteAccessSetting({
   }, [wayBlocked]);
 
   // The first preparation pins the way it prepares; a way the person picks is pinned by the pick.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the way on screen changes
-  useEffect(() => {
-    if (readyToPrepare && wayId && pinned === null) setPinned(wayId);
-  }, [readyToPrepare, wayId, pinned]);
+  // Set while rendering (React re-renders at once), so no render shows the way before it is pinned.
+  if (readyToPrepare && wayId && pinned === null) setPinned(wayId);
 
   // `send` only wraps `request`; `prepRun` re-runs preparation when a review expires.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the way, its use or the review changes

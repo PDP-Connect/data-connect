@@ -115,7 +115,9 @@ function StatePathsFix({ recover }: { recover: Recover }) {
   const { request } = recover;
   // The card builds `recover` afresh on every render; only the request decides when to look again.
   const latest = useRef(recover);
-  latest.current = recover;
+  useEffect(() => {
+    latest.current = recover;
+  });
   const onRefresh = () => latest.current.onRefresh();
   const live = useRef(true);
   const repair = useCallback(async () => {

@@ -288,7 +288,7 @@ export class ReachabilityService {
       starting: this.starting,
     };
   }
-  capabilities() {
+  capabilities(): Record<string, { known: true; value: unknown } | { known: false; reason: string }> {
     const ids = new Set([
       "installer.execute",
       "privilege.elevate",
