@@ -43,13 +43,19 @@ export interface PairwiseDeclaredSource {
 
 export interface PairwiseBindingSources {
   context: PairwiseAsIdentityContextSlot;
-  /** The registered manifest's declared source, or null when the connector is not registered. */
+  /**
+   * The source the connector declares, or null when it declares none (not registered, or no declaration). Failing to
+   * find out, such as an unreadable manifest or a storage error, must throw: null means "undeclared", and the backfill
+   * and `attach` treat the two differently.
+   */
   declaredSource(connectorId: string): Promise<PairwiseDeclaredSource | null>;
   getInstance(connectorInstanceId: string): Promise<PairwiseBindingInstance | null>;
   /** Every instance of the person the checked token belongs to. */
   listOwnerInstances(token: IntrospectionInfo): Promise<readonly PairwiseBindingInstance[]>;
-  /** Every instance on the install, for the start-up backfill, which is install-wide on purpose. */
-  listAllInstances(): Promise<readonly PairwiseBindingInstance[]>;
+  /** Every owner on the install, for the start-up backfill, which is install-wide on purpose. */
+  listInstanceOwners(): Promise<readonly string[]>;
+  /** Every instance of one owner, for the start-up backfill. */
+  listInstancesOfOwner(ownerSubjectId: string): Promise<readonly PairwiseBindingInstance[]>;
 }
 
 type IntrospectionInfo = Record<string, unknown> & { active?: boolean };
@@ -66,18 +72,35 @@ export interface PairwiseBindingProducer {
    * `onAttachError` is told. The resource side reads absent bindings as `grant_invalid`.
    */
   attach(info: IntrospectionInfo): Promise<IntrospectionInfo>;
-  /** Record the instance authority every existing instance needs, once per boot. */
-  backfill(): Promise<void>;
+  /**
+   * Record the instance authority every existing instance needs. Each owner and each instance is tried on its own, so
+   * one that fails does not stop the rest. Recording is idempotent, so a caller may run it again to retry.
+   */
+  backfill(): Promise<PairwiseBackfillOutcome>;
+}
+
+export interface PairwiseBackfillOutcome {
+  /** How many owners or instances could not be listed or recorded this pass. */
+  failures: number;
+  /** Instances whose connector declares no source. That is not a failure: there is nothing to record for them. */
+  undeclared: readonly PairwiseBindingInstance[];
+}
+
+/** What a failed backfill step was working on: an owner whose instances could not be listed, or one instance. */
+export interface PairwiseBackfillScope {
+  instance?: PairwiseBindingInstance;
+  ownerSubjectId?: string;
 }
 
 export interface PairwiseBindingProducerOptions {
   /**
-   * Told when the boot backfill cannot record one instance's authority; the backfill goes on with the rest. The
-   * instance is not lost: once `attach` is wired into token checks, a client check records its authority again when
-   * a grant names it, and until then the missing mapping is a missing binding (the RS answers 403 grant_invalid).
+   * Told when the backfill cannot list one owner's instances, or cannot record one instance's authority; the
+   * backfill goes on with the rest and counts the failure so the caller can retry. The instance is not lost: once
+   * `attach` is wired into token checks, a client check records its authority again when a grant names it, and until
+   * then the missing mapping is a missing binding (the RS answers 403 grant_invalid).
    */
-  onBackfillError?: (instance: PairwiseBindingInstance, error: unknown) => void;
-  /** Told when `attach` could not build the bindings and returned the answer unchanged. */
+  onBackfillError?: (scope: PairwiseBackfillScope, error: unknown) => void;
+  /** Told when `attach` could not build the bindings, or one owner instance's binding, and went on without it. */
   onAttachError?: (info: IntrospectionInfo, error: unknown) => void;
 }
 
@@ -86,6 +109,21 @@ export function createPairwiseBindingProducer(
   options: PairwiseBindingProducerOptions = {}
 ): PairwiseBindingProducer {
   const { context } = sources;
+
+  /** The source a connector declares, or null when it declares none; a declaration with an empty id or version is refused. */
+  async function declaredFor(connectorId: string): Promise<PairwiseDeclaredSource | null> {
+    const declared = await sources.declaredSource(connectorId);
+    if (!declared) {
+      return null;
+    }
+    if (!declared.sourceId) {
+      throw new PairwiseIdentityContextError(`Connector ${connectorId} declares an empty source id`);
+    }
+    if (!declared.declarationVersion) {
+      throw new PairwiseIdentityContextError(`Connector ${connectorId} declares an empty source declaration version`);
+    }
+    return declared;
+  }
 
   /**
    * Authority is derived from the instance store and the registered manifest, never from a grant. A grant only
@@ -100,10 +138,13 @@ export function createPairwiseBindingProducer(
   async function recordAuthority(
     instance: PairwiseBindingInstance,
     grant?: { sourceId: string; version: string }
-  ): Promise<void> {
-    const declared = await sources.declaredSource(instance.connectorId);
+  ): Promise<"recorded" | "undeclared"> {
+    const declared = await declaredFor(instance.connectorId);
     if (!declared) {
-      return;
+      return "undeclared";
+    }
+    if (grant && grant.sourceId === declared.sourceId && !grant.version) {
+      throw new PairwiseIdentityContextError(`The grant for source ${grant.sourceId} names an empty declaration version`);
     }
     const declarationVersion = grant?.sourceId === declared.sourceId ? grant.version : declared.declarationVersion;
     const retained = await readPairwiseAsInstanceAuthority(
@@ -115,7 +156,7 @@ export function createPairwiseBindingProducer(
       if (retained.canonicalSourceId !== declared.sourceId) {
         throw new PairwiseIdentityContextError("Retained instance source authority conflicts with accepted declaration");
       }
-      return;
+      return "recorded";
     }
     try {
       await recordPairwiseAsInstanceAuthority({
@@ -137,6 +178,7 @@ export function createPairwiseBindingProducer(
         throw error;
       }
     }
+    return "recorded";
   }
 
   /**
@@ -196,23 +238,29 @@ export function createPairwiseBindingProducer(
       if (instance.status !== "active" || instance.revokedAt !== null) {
         continue;
       }
-      const declared = await sources.declaredSource(instance.connectorId);
-      if (!declared) {
-        continue;
+      try {
+        const declared = await declaredFor(instance.connectorId);
+        if (!declared) {
+          continue;
+        }
+        bindings.push({
+          instance_id: await getPairwiseV1Handle({
+            clientId: OWNER_CLIENT_ID,
+            clientSector,
+            internalId: instance.connectorInstanceId,
+            issuer: context.issuer,
+            kind: "instance",
+            sourceId: declared.sourceId,
+            subjectId,
+          }),
+          rs_instance: instance.connectorInstanceId,
+          source_id: declared.sourceId,
+        });
+      } catch (error) {
+        // One instance whose source cannot be resolved is a missing binding for that instance alone, and it is
+        // reported: it is not the same as an instance whose connector declares no source.
+        options.onAttachError?.(info, error);
       }
-      bindings.push({
-        instance_id: await getPairwiseV1Handle({
-          clientId: OWNER_CLIENT_ID,
-          clientSector,
-          internalId: instance.connectorInstanceId,
-          issuer: context.issuer,
-          kind: "instance",
-          sourceId: declared.sourceId,
-          subjectId,
-        }),
-        rs_instance: instance.connectorInstanceId,
-        source_id: declared.sourceId,
-      });
     }
     return bindings;
   }
@@ -237,13 +285,78 @@ export function createPairwiseBindingProducer(
       return info;
     },
     async backfill() {
-      for (const instance of await sources.listAllInstances()) {
+      let failures = 0;
+      const undeclared: PairwiseBindingInstance[] = [];
+      let owners: readonly string[];
+      try {
+        owners = await sources.listInstanceOwners();
+      } catch (error) {
+        options.onBackfillError?.({}, error);
+        return { failures: 1, undeclared };
+      }
+      for (const ownerSubjectId of owners) {
+        let instances: readonly PairwiseBindingInstance[];
         try {
-          await recordAuthority(instance);
+          instances = await sources.listInstancesOfOwner(ownerSubjectId);
         } catch (error) {
-          options.onBackfillError?.(instance, error);
+          failures += 1;
+          options.onBackfillError?.({ ownerSubjectId }, error);
+          continue;
+        }
+        for (const instance of instances) {
+          try {
+            if ((await recordAuthority(instance)) === "undeclared") {
+              undeclared.push(instance);
+            }
+          } catch (error) {
+            failures += 1;
+            options.onBackfillError?.({ instance, ownerSubjectId }, error);
+          }
         }
       }
+      return { failures, undeclared };
     },
   };
+}
+
+/**
+ * Run `backfill` again after each delay until a pass has no failures, the delays run out, or `signal` aborts.
+ * Returns the last outcome, or null when it was aborted before any retry ran.
+ */
+export async function retryPairwiseBackfill(options: {
+  backfill: () => Promise<PairwiseBackfillOutcome>;
+  delaysMs: readonly number[];
+  signal?: AbortSignal;
+  wait?: (ms: number, signal?: AbortSignal) => Promise<void>;
+}): Promise<PairwiseBackfillOutcome | null> {
+  const wait = options.wait ?? waitUnrefed;
+  let last: PairwiseBackfillOutcome | null = null;
+  for (const delayMs of options.delaysMs) {
+    await wait(delayMs, options.signal);
+    if (options.signal?.aborted) {
+      return last;
+    }
+    last = await options.backfill();
+    if (last.failures === 0) {
+      return last;
+    }
+  }
+  return last;
+}
+
+function waitUnrefed(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve();
+      return;
+    }
+    const timer = setTimeout(done, ms);
+    timer.unref();
+    signal?.addEventListener("abort", done, { once: true });
+    function done() {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", done);
+      resolve();
+    }
+  });
 }

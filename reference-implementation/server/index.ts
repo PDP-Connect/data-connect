@@ -646,7 +646,7 @@ import {
   semanticIndexBackfillForManifest,
   supportsDeviceSemanticAttemptDeadline,
 } from "./search-semantic.ts";
-import { createPairwiseBindingProducer } from "./pairwise-as-bindings.ts";
+import { createPairwiseBindingProducer, retryPairwiseBackfill } from "./pairwise-as-bindings.ts";
 import {
   PairwiseAsIdentityContextSlot,
   resolvePairwiseDeploymentIssuer,
@@ -1263,6 +1263,9 @@ const CONNECTOR_MAINTENANCE_EVIDENCE_SWEEP_PAGE_SIZE = 25;
 const STARTUP_RUN_HISTORY_BACKFILL_MAX_DURATION_MS = 2000;
 const STARTUP_RUN_HISTORY_BACKFILL_BATCH_SIZE = 25;
 const STARTUP_RUN_HISTORY_BACKFILL_MAX_ROUNDS = 20;
+// A boot backfill that could not record everything tries again after each delay, then leaves the rest to the
+// introspection-time repair and the next boot.
+const PAIRWISE_BACKFILL_RETRY_DELAYS_MS = [5_000, 30_000, 120_000, 600_000] as const;
 // Run provenance (run_history.actor_type) for rows that predate the column.
 // Rounds are short single statements over this many rows; see
 // server/stores/run-history-actor-backfill.ts.
@@ -3774,17 +3777,25 @@ async function resolveRegisteredConnectorManifest(connectorId: string) {
 /**
  * The source an instance's connector declares, the fact the binding producer and the instance authority record
  * read. A configured native source declares for its own storage connector; every other connector declares through
- * its registered manifest.
+ * its registered manifest. A connector that is not registered, or whose manifest has no declaration, declares
+ * nothing (null). A failure to read the manifest is not "declares nothing": it throws, so the caller can tell the two
+ * apart.
  */
-async function declaredSourceForConnector(
+export async function declaredSourceForConnector(
   connectorId: string,
-  nativeManifest: Record<string, unknown> | null | undefined
+  nativeManifest: Record<string, unknown> | null | undefined,
+  resolveManifest: (connectorId: string) => Promise<Record<string, unknown> | null | undefined> = resolveRegisteredConnectorManifest
 ): Promise<{ declarationVersion: string; sourceId: string } | null> {
   const native = nativeManifest as { storage_binding?: { connector_id?: unknown } } | null | undefined;
   const manifest =
     native?.storage_binding?.connector_id === connectorId
       ? nativeManifest
-      : await resolveRegisteredConnectorManifest(connectorId).catch(() => null);
+      : await resolveManifest(connectorId).catch((err: unknown) => {
+          if ((err as { code?: unknown } | null)?.code === "not_found") {
+            return null;
+          }
+          throw err;
+        });
   const declaration = (manifest?.source_declaration ?? null) as {
     declaration_version?: unknown;
     source?: { id?: unknown };
@@ -9285,21 +9296,24 @@ export async function startServer(
     context: pairwiseIdentity,
     declaredSource: (connectorId) => declaredSourceForConnector(connectorId, nativeConfig?.nativeManifest),
     getInstance: async (connectorInstanceId) => (await createRequestConnectorInstanceStore().get(connectorInstanceId)) ?? null,
-    listAllInstances: async () => {
+    listInstanceOwners: async () => {
       const sql = "SELECT DISTINCT owner_subject_id FROM connector_instances";
       const rows = isPostgresStorageBackend()
         ? (await postgresQuery<{ owner_subject_id: string }>(sql)).rows
         : getDb().prepare(sql).all<{ owner_subject_id: string }>();
-      const store = createRequestConnectorInstanceStore();
-      return (await Promise.all(rows.map((row) => store.listByOwner(row.owner_subject_id)))).flat();
+      return rows.map((row) => row.owner_subject_id);
     },
+    listInstancesOfOwner: async (ownerSubjectId) => await createRequestConnectorInstanceStore().listByOwner(ownerSubjectId),
     listOwnerInstances: async (token) =>
       await createRequestConnectorInstanceStore().listByOwner(token.subject_id as string),
   }, {
-    onBackfillError: ({ connectorId, connectorInstanceId }, err) => {
+    onAttachError: (_info, err) => {
+      logger.error?.({ err }, "pairwise bindings: could not build one binding; the answer went on without it");
+    },
+    onBackfillError: ({ instance, ownerSubjectId }, err) => {
       logger.error?.(
-        { connectorId, connectorInstanceId, err },
-        "pairwise bindings: could not record one instance's authority at boot; the others went on"
+        { connectorId: instance?.connectorId, connectorInstanceId: instance?.connectorInstanceId, ownerSubjectId, err },
+        "pairwise bindings: could not record one owner's or instance's authority; the others went on"
       );
     },
   });
@@ -9393,13 +9407,37 @@ export async function startServer(
     });
   }
   const asPort = (asServer.address() as import("net").AddressInfo).port;
+  const pairwiseBackfillRetry = new AbortController();
+  asServer.once("close", () => pairwiseBackfillRetry.abort());
   // The pairwise issuer namespaces every per-app handle, so it must not drift between boots. The issuer first
   // recorded wins over a configured one until an explicit migration moves it (see resolvePairwiseDeploymentIssuer).
   // This only prepares identity state: no token check or read uses it yet, so a failure here is logged and the AS
   // keeps serving exactly as before.
   try {
     await startPairwiseAfterListen({
-      backfill: () => pairwiseBindingProducer.backfill(),
+      backfill: async () => {
+        const outcome = await pairwiseBindingProducer.backfill();
+        if (outcome.undeclared.length > 0) {
+          logger.info?.(
+            { instances: outcome.undeclared.map((instance) => instance.connectorInstanceId) },
+            "pairwise bindings: these instances' connectors declare no source, so nothing was recorded for them"
+          );
+        }
+        if (outcome.failures > 0) {
+          // biome-ignore lint/complexity/noVoid: The retry is intentionally fire-and-forget; it must not hold the AS back.
+          void retryPairwiseBackfill({
+            backfill: () => pairwiseBindingProducer.backfill(),
+            delaysMs: PAIRWISE_BACKFILL_RETRY_DELAYS_MS,
+            signal: pairwiseBackfillRetry.signal,
+          })
+            .then((last) => {
+              if (last && last.failures > 0) {
+                logger.error?.({ failures: last.failures }, "pairwise bindings: the backfill still has failures after every retry");
+              }
+            })
+            .catch((err) => logger.error?.({ err }, "pairwise bindings: the backfill retry failed"));
+        }
+      },
       context: pairwiseIdentity,
       resolveIssuer: () =>
         resolvePairwiseDeploymentIssuer({

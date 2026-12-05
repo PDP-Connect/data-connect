@@ -7,8 +7,10 @@ import { closeDb, initDb } from "../server/db.ts";
 import { readPairwiseAsInstanceAuthority, recordPairwiseAsInstanceAuthority } from "../server/pairwise-as-context.ts";
 import {
   createPairwiseBindingProducer,
+  type PairwiseBackfillOutcome,
   type PairwiseBindingInstance,
   type PairwiseBindingSources,
+  retryPairwiseBackfill,
 } from "../server/pairwise-as-bindings.ts";
 
 const instance = (id: string): PairwiseBindingInstance => ({
@@ -36,7 +38,8 @@ function sources(overrides: Partial<PairwiseBindingSources> & { failFor?: string
         return null;
       },
       getInstance: async () => null,
-      listAllInstances: async () => [instance("a"), instance("b"), instance("c")],
+      listInstanceOwners: async () => ["owner-a"],
+      listInstancesOfOwner: async () => [instance("a"), instance("b"), instance("c")],
       listOwnerInstances: async () => [instance("a"), instance("b"), instance("c")],
       ...overrides,
     },
@@ -47,7 +50,7 @@ test("one instance whose authority cannot be recorded does not stop the backfill
   const { seen, sources: s } = sources({ failFor: "b" });
   const failures: string[] = [];
   const producer = createPairwiseBindingProducer(s, {
-    onBackfillError: (failed, error) => void failures.push(`${failed.connectorInstanceId}: ${(error as Error).message}`),
+    onBackfillError: (failed, error) => void failures.push(`${failed.instance?.connectorInstanceId}: ${(error as Error).message}`),
   });
   await producer.backfill();
   assert.deepEqual(seen, ["connector-a", "connector-b", "connector-c"], "every instance is tried, the one after the failure too");
@@ -115,7 +118,7 @@ test("a retained authority that names the declared source is kept whatever alias
     const failures: string[] = [];
     const { sources: s } = sources({
       declaredSource: async () => ({ declarationVersion: "v1", sourceId: "source-a" }),
-      listAllInstances: async () => [instance("a")],
+      listInstancesOfOwner: async () => [instance("a")],
     });
     await createPairwiseBindingProducer(s, { onBackfillError: (_i, e) => void failures.push((e as Error).message) }).backfill();
     assert.deepEqual(failures, []);
@@ -134,8 +137,158 @@ test("a retained authority that names a different source is a conflict", () =>
     const failures: string[] = [];
     const { sources: s } = sources({
       declaredSource: async () => ({ declarationVersion: "v1", sourceId: "source-a" }),
-      listAllInstances: async () => [instance("a")],
+      listInstancesOfOwner: async () => [instance("a")],
     });
     await createPairwiseBindingProducer(s, { onBackfillError: (_i, e) => void failures.push((e as Error).message) }).backfill();
     assert.equal(failures.length, 1);
   }));
+
+const outcome = (failures: number): PairwiseBackfillOutcome => ({ failures, undeclared: [] });
+
+const ownedBy = (id: string, owner: string): PairwiseBindingInstance => ({ ...instance(id), ownerSubjectId: owner });
+
+test("one owner whose instances cannot be listed does not stop the other owners, and is handed on by owner", async () => {
+  const { seen, sources: s } = sources({});
+  const failures: Array<string | undefined> = [];
+  const producer = createPairwiseBindingProducer(
+    {
+      ...s,
+      declaredSource: async (connectorId) => {
+        seen.push(connectorId);
+        return null;
+      },
+      listInstanceOwners: async () => ["owner-1", "owner-2", "owner-3"],
+      listInstancesOfOwner: async (owner) => {
+        if (owner === "owner-2") {
+          throw new Error("this owner's rows could not be read");
+        }
+        return [ownedBy(owner.slice(-1), owner)];
+      },
+    },
+    { onBackfillError: (scope) => void failures.push(scope.ownerSubjectId) }
+  );
+  const result = await producer.backfill();
+  assert.deepEqual(seen, ["connector-1", "connector-3"], "the owners after the failure are still backfilled");
+  assert.deepEqual(failures, ["owner-2"]);
+  assert.equal(result.failures, 1);
+});
+
+test("a backfill that cannot list the owners reports one failure and does not throw", async () => {
+  const { sources: s } = sources({});
+  const failures: unknown[] = [];
+  const producer = createPairwiseBindingProducer(
+    {
+      ...s,
+      listInstanceOwners: async () => {
+        throw new Error("the instance store is down");
+      },
+    },
+    { onBackfillError: (_scope, error) => void failures.push(error) }
+  );
+  assert.equal((await producer.backfill()).failures, 1);
+  assert.equal(failures.length, 1);
+});
+
+test("an instance whose connector declares no source is reported apart from one whose source could not be resolved", async () => {
+  const errors: string[] = [];
+  const { sources: s } = sources({
+    declaredSource: async (connectorId) => {
+      if (connectorId === "connector-a") {
+        return null;
+      }
+      throw new Error("manifest unreadable");
+    },
+    listInstancesOfOwner: async () => [instance("a"), instance("b")],
+  });
+  const result = await createPairwiseBindingProducer(s, {
+    onBackfillError: (scope) => void errors.push(scope.instance?.connectorInstanceId ?? "?"),
+  }).backfill();
+  assert.deepEqual(
+    result.undeclared.map((undeclared) => undeclared.connectorInstanceId),
+    ["cin_a"]
+  );
+  assert.equal(result.failures, 1);
+  assert.deepEqual(errors, ["cin_b"], "only the failed resolution is an error; undeclared is not");
+});
+
+for (const [label, declared, message] of [
+  ["source id", { declarationVersion: "v1", sourceId: "" }, /declares an empty source id/],
+  ["declaration version", { declarationVersion: "", sourceId: "source-a" }, /declares an empty source declaration version/],
+] as const) {
+  test(`a connector that declares an empty ${label} is refused with a clear error`, async () => {
+    const errors: string[] = [];
+    const { sources: s } = sources({ declaredSource: async () => declared, listInstancesOfOwner: async () => [instance("a")] });
+    const result = await createPairwiseBindingProducer(s, {
+      onBackfillError: (_scope, error) => void errors.push((error as Error).message),
+    }).backfill();
+    assert.equal(result.failures, 1);
+    assert.equal(errors.length, 1);
+    assert.match(errors.join(), message);
+    assert.match(errors.join(), /connector-a/, "the error names the connector");
+  });
+}
+
+test("one owner instance whose source cannot be resolved is left out and reported; the others keep their bindings", async () => {
+  const { PairwiseAsIdentityContextSlot } = await import("../server/pairwise-as-context.ts");
+  initDb(":memory:");
+  try {
+    const context = new PairwiseAsIdentityContextSlot();
+    await context.initializeFromStorage("https://as.example");
+    const errors: string[] = [];
+    const { sources: s } = sources({
+      context,
+      declaredSource: async (connectorId) => {
+        if (connectorId === "connector-b") {
+          throw new Error("manifest unreadable");
+        }
+        return { declarationVersion: "v1", sourceId: `source-${connectorId.slice(-1)}` };
+      },
+    });
+    const attached = await createPairwiseBindingProducer(s, {
+      onAttachError: (_info, error) => void errors.push((error as Error).message),
+    }).attach({ active: true, pdpp_token_kind: "owner", subject_id: "owner-a" });
+    const bindings = attached.pdpp_instance_bindings as Array<{ rs_instance: string }>;
+    assert.deepEqual(bindings.map((binding) => binding.rs_instance), ["cin_a", "cin_c"]);
+    assert.deepEqual(errors, ["manifest unreadable"]);
+  } finally {
+    closeDb();
+  }
+});
+
+test("the backfill is retried after each delay until a pass has no failures", async () => {
+  const waited: number[] = [];
+  const passes = [outcome(2), outcome(1), outcome(0)];
+  let ran = 0;
+  const last = await retryPairwiseBackfill({
+    backfill: async () => passes[ran++] ?? outcome(0),
+    delaysMs: [10, 20, 30, 40],
+    wait: async (ms) => void waited.push(ms),
+  });
+  assert.equal(ran, 3, "it stops at the first clean pass");
+  assert.deepEqual(waited, [10, 20, 30]);
+  assert.equal(last?.failures, 0);
+});
+
+test("the backfill retry gives up after its last delay and returns the last outcome", async () => {
+  let ran = 0;
+  const last = await retryPairwiseBackfill({
+    backfill: async () => outcome(++ran),
+    delaysMs: [1, 2],
+    wait: async () => undefined,
+  });
+  assert.equal(ran, 2);
+  assert.equal(last?.failures, 2);
+});
+
+test("the backfill retry stops without running when it is aborted during a wait", async () => {
+  const controller = new AbortController();
+  let ran = 0;
+  const last = await retryPairwiseBackfill({
+    backfill: async () => outcome(++ran),
+    delaysMs: [1, 2],
+    signal: controller.signal,
+    wait: async () => controller.abort(),
+  });
+  assert.equal(ran, 0);
+  assert.equal(last, null);
+});
