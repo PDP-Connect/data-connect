@@ -17,6 +17,11 @@ export type Entry = {
 	 * `pending:S2` or `pending:S3`: it does not yet; the named slice converts it.
 	 */
 	readAuthority?: "function" | "pending:S2" | "pending:S3";
+	/**
+	 * An admin route whose refusal people-admin-gate.test.ts replays with a member's credential:
+	 * `bearer` for a route the console reads with its owner bearer, `session` for one it changes with the cookie session.
+	 */
+	adminGate?: "bearer" | "session";
 	/** A wildcard proxy's upstream: listener and path prefix whose routes have their own entries. */
 	upstream?: string;
 	kind?: string;
@@ -44,6 +49,11 @@ export type Entry = {
 			status?: number;
 			/** A two-person test that also proves it: a file under test/ and a test name in that file. */
 			test?: { file: string; name: string };
+			/**
+			 * The replay request names no id of A's, so there is no unknown-id twin. Says why a 2xx with no
+			 * change to A's rows still shows isolation: what the route acts on, and why nothing of A's can be named.
+			 */
+			noTwin?: string;
 	  }
 	| {
 			code: CannotDriveCode;

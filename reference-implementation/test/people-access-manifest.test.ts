@@ -54,21 +54,21 @@ const CONSOLE_SESSION_ISOLATION_TESTS = [
 ];
 const PEOPLE_TEST_START = ["people", "Test"].join("");
 
-const RED_BUDGET = { conflict: 0, known_red: 14, needs_decision: 0 };
+const RED_BUDGET = { conflict: 0, known_red: 9, needs_decision: 0 };
 
 /**
  * Entries that hold today. A route moves between these and the red budget only
  * with a reviewer's change to both numbers.
  */
 const SETTLED_BUDGET = {
-	cannot_drive: 142,
+	cannot_drive: 146,
 	green_guard: 175,
 	not_applicable: 89,
-	refused: 179,
+	refused: 180,
 };
 
 /** How many entries each class holds. A route cannot change class without a reviewer changing this. */
-const CLASS_BUDGET = { admin: 87, person: 443, public: 69 };
+const CLASS_BUDGET = { admin: 83, person: 447, public: 69 };
 
 /**
  * Entries the generic replay could not send a request to, by reason code. The
@@ -78,11 +78,11 @@ const CLASS_BUDGET = { admin: 87, person: 443, public: 69 };
 const CANNOT_DRIVE_BUDGET: Record<string, number> = {
  "capability_token": 24,
  "console_session_forward": 71,
- "control_sees_no_seed": 4,
+ "control_sees_no_seed": 7,
  "needs_app_managed_password": 2,
  "needs_credential_key": 1,
  "needs_csrf_form_token": 1,
- "needs_install_service": 3,
+ "needs_install_service": 4,
  "needs_installed_connector": 1,
  "needs_live_interaction": 10,
  "needs_mcp_session": 2,
@@ -99,7 +99,7 @@ const CANNOT_DRIVE_BUDGET: Record<string, number> = {
  * this number; a new route cannot start as pending without a reviewer raising it.
  */
 
-const READ_AUTHORITY_BUDGET = { function: 158, "pending:S2": 157, "pending:S3": 8 };
+const READ_AUTHORITY_BUDGET = { function: 158, "pending:S2": 161, "pending:S3": 4 };
 
 
 let world: PeopleWorld;

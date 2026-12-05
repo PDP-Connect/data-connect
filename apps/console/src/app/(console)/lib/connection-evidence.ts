@@ -583,6 +583,8 @@ export function summarizeOutboxStallRemediation(
   };
 }
 
+const KNOWN_HEARTBEAT_HEALTH: ReadonlySet<string> = new Set(["blocked", "healthy", "retrying", "starting", "stopped"]);
+
 /**
  * Heartbeat chip for one source instance.
  *
@@ -616,6 +618,16 @@ export function formatSourceHeartbeat(
       title: "No usable check-in has been recorded for this source.",
       tone: "neutral",
       value: "unknown",
+    };
+  }
+  if (!KNOWN_HEARTBEAT_HEALTH.has(health)) {
+    // A value this version cannot name is never shown as the label; the raw code stays in `value`.
+    return {
+      dimension: "Check-in",
+      label: "Check-in · unknown",
+      title: UNKNOWN_VALUE_SENTENCE,
+      tone: "neutral",
+      value: health,
     };
   }
   return {

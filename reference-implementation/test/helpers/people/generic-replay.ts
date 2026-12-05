@@ -92,8 +92,35 @@ export const CANNOT_DRIVE_CODES = {
 } as const;
 export type CannotDriveCode = keyof typeof CANNOT_DRIVE_CODES;
 
-/** A part of one replayed request whose evidence can be missing without erasing the others'. */
-export type UnobservedLeg = "anon" | "own" | "pages" | "rows" | "unknown";
+/**
+ * `timeout`: a request did not finish in time, so what it would change is not
+ * known and the replay stops. `stopped`: the route was not sent because an
+ * earlier request timed out.
+ */
+export type UnobservedLeg = "anon" | "own" | "pages" | "rows" | "stopped" | "timeout" | "unknown";
+
+/**
+ * The response headers whose value is part of a route's contract and can carry a person's
+ * identifiers: where a redirect goes, what a download is named, which links follow, what a
+ * challenge names. A fixed list, never cookies or credentials, so a secret the server sets
+ * for the caller is not read as a leak and no credential lands in a report.
+ */
+export const CONTRACT_HEADERS = [
+	"content-disposition",
+	"content-location",
+	"link",
+	"location",
+	"www-authenticate",
+] as const;
+
+/** What an answer says: its body, then the allowlisted contract headers as `name: value` lines. */
+export function answerText(answer: { readonly headers: Headers; readonly text: string }): string {
+	const lines = CONTRACT_HEADERS.flatMap((name) => {
+		const value = answer.headers.get(name);
+		return value === null ? [] : [`${name}: ${value}`];
+	});
+	return lines.length === 0 ? answer.text : `${answer.text}\n${lines.join("\n")}`;
+}
 
 export interface Observation {
 	/** A's own answer to the same GET holds one of B's things. */
@@ -142,12 +169,67 @@ export type Judgement =
 			status: number;
 	  }
 	| { kind: "leak"; detail: string }
-	| { kind: "green"; detail: string }
+	| {
+			kind: "green";
+			detail: string;
+			/**
+			 * A change or an action that carries no id of A's, answered 2xx with no change to A's rows:
+			 * what a route that ignores ids also gives, so the manifest entry must say why there is nothing to swap in.
+			 */
+			noTwin?: true;
+	  }
 	| { kind: "public_clean" }
 	| { kind: "undriven"; detail: string };
 
-/** Only a guard so a hung request fails the replay instead of hanging it. */
+/** A request that takes longer than this is aborted, and the replay stops. */
 const REQUEST_GUARD_MS = 8000;
+/** After an abort, how long to wait for the request to settle before giving up on it. */
+const SETTLE_MS = 5000;
+
+export type Guarded<T> =
+	| { readonly kind: "done"; readonly value: T }
+	| { readonly kind: "failed" }
+	/** `settled`: the request ended after the abort. `false`: it ignored the abort and may still be running. */
+	| { readonly kind: "timeout"; readonly settled: boolean };
+
+/**
+ * Runs one request with a time limit, and never leaves it running unseen. At
+ * the limit the request is aborted and this waits for it to settle (up to
+ * `settleMs`) before returning, so nothing that the caller reads next is read
+ * while the request is still in flight. A timeout says nothing of what the
+ * server did with the request: a write may already have been taken, and may
+ * land after the abort. The caller must treat the state it reads next as dirty.
+ */
+export async function guarded<T>(
+	run: (signal: AbortSignal) => Promise<T>,
+	guardMs: number,
+	settleMs: number = SETTLE_MS,
+): Promise<Guarded<T>> {
+	const controller = new AbortController();
+	const work = run(controller.signal).then(
+		(value): Guarded<T> => ({ kind: "done", value }),
+		(): Guarded<T> => ({ kind: "failed" }),
+	);
+	let limit: ReturnType<typeof setTimeout> | undefined;
+	const timeout = new Promise<"timeout">((resolve) => {
+		limit = setTimeout(() => {
+			controller.abort();
+			resolve("timeout");
+		}, guardMs);
+	});
+	const first = await Promise.race([work, timeout]);
+	clearTimeout(limit);
+	if (first !== "timeout") return first;
+	let giveUp: ReturnType<typeof setTimeout> | undefined;
+	const settled = await Promise.race([
+		work.then(() => true),
+		new Promise<false>((resolve) => {
+			giveUp = setTimeout(() => resolve(false), settleMs);
+		}),
+	]);
+	clearTimeout(giveUp);
+	return { kind: "timeout", settled };
+}
 
 /** Session-ending routes run last so they do not log B out of the rest. */
 /** What B's password becomes when B changes it, near the end of the run. */
@@ -230,7 +312,7 @@ class Caller {
 	async send(
 		listener: "AS" | "RS",
 		path: string,
-		init: { body?: unknown; headers?: Record<string, string>; method: string },
+		init: { body?: unknown; headers?: Record<string, string>; method: string; signal?: AbortSignal },
 		credential: "session" | "collector" | "app" = "session",
 	): Promise<ActorResponse> {
 		const p = this.world.people[this.name];
@@ -257,12 +339,15 @@ class Caller {
 						: { body: init.body as Record<string, unknown> | string }),
 					headers: init.headers ?? {},
 					method: init.method,
+					...(init.signal ? { signal: init.signal } : {}),
 				},
 			);
 		};
 		let first = await once();
 		if (first.status === 401 && credential === "session") {
+			init.signal?.throwIfAborted();
 			await this.refresh();
+			init.signal?.throwIfAborted();
 			first = await once();
 		}
 		// A route behind the form-token check: send the session cookie with its CSRF pair.
@@ -271,8 +356,10 @@ class Caller {
 			credential === "session" &&
 			(first.body as { error?: { code?: string } } | null)?.error?.code ===
 				"csrf_token_invalid"
-		)
+		) {
+			init.signal?.throwIfAborted();
 			return once(true);
+		}
 		return first;
 	}
 }
@@ -826,6 +913,10 @@ export interface DriveOptions {
 	readonly admin: ReadonlySet<string>;
 	/** Keys whose class is `public`: a caller with no credential is sent too. */
 	readonly public: ReadonlySet<string>;
+	/** How long one request may take before it is aborted and the replay stops (default 8 s). */
+	readonly requestGuardMs?: number;
+	/** What an earlier run on this world seeded and marked, so a second drive does not seed again. */
+	readonly targets?: Targets;
 	/** Called once the world is seeded and marked, with what was watched for and what could not be. */
 	readonly onSeeded?: (targets: Targets) => void;
 }
@@ -855,7 +946,7 @@ export async function driveRoutes(
 	options: DriveOptions,
 ): Promise<Map<string, Observation>> {
 	const { callerA, callerB } = callersOf(world);
-	const targets = await seedTargets(world, callerA, callerB);
+	const targets = options.targets ?? (await seedTargets(world, callerA, callerB));
 	options.onSeeded?.(targets);
 
 	async function snapshotA(): Promise<string> {
@@ -887,7 +978,26 @@ export async function driveRoutes(
 		] ?? 2);
 	const ordered = [...keys].sort((x, y) => rank(x) - rank(y));
 	const out = new Map<string, Observation>();
+	const guardMs = options.requestGuardMs ?? REQUEST_GUARD_MS;
+	// Set when a request timed out. What that request did to the server is not known (a write
+	// may land after the abort), so A's state can no longer be compared against a clean
+	// baseline: this route and every later one is reported as not judged, and none is sent.
+	let halted: string | undefined;
+	const notJudged = (leg: UnobservedLeg): Observation => ({
+		anonLeaked: [],
+		changedA: false,
+		leaked: [],
+		observed: false,
+		ownSaw: [],
+		ownSawB: [],
+		status: "error",
+		unobservedLegs: [leg],
+	});
 	for (const key of ordered) {
+		if (halted !== undefined) {
+			out.set(key, notJudged("stopped"));
+			continue;
+		}
 		const request = build(key, world, targets);
 		const mutating = request.method !== "GET";
 		const before = mutating ? await snapshotA() : "";
@@ -895,27 +1005,33 @@ export async function driveRoutes(
 		// Each leg saves what it saw before the next one starts. A leg that fails
 		// makes only its own claim unobserved; it never erases what an earlier leg found.
 		const unobserved: UnobservedLeg[] = [];
-		let guard: ReturnType<typeof setTimeout> | undefined;
-		let response: Awaited<ReturnType<Caller["send"]>> | undefined;
-		try {
-			const init = {
-				...(request.body === undefined ? {} : { body: request.body }),
-				headers: request.headers,
-				method: request.method,
-			};
-			response = await Promise.race([
-				callerB.send(request.listener, request.path, init, request.credential),
-				new Promise<never>((_, reject) => {
-					guard = setTimeout(
-						() => reject(new Error("timeout")),
-						REQUEST_GUARD_MS,
-					);
-				}),
-			]);
-		} catch {
-			// B's request may still have landed: A's state is read below either way.
-		} finally {
-			clearTimeout(guard);
+		/** One request under the time limit. A timeout makes the rest of this route, and the replay, not judged. */
+		const leg = async <T,>(name: UnobservedLeg | undefined, run: (signal: AbortSignal) => Promise<T>): Promise<T | undefined> => {
+			if (halted !== undefined) return undefined;
+			const result = await guarded(run, guardMs);
+			if (result.kind === "done") return result.value;
+			if (result.kind === "timeout") {
+				halted = key;
+				unobserved.push("timeout");
+			} else if (name !== undefined) unobserved.push(name);
+			return undefined;
+		};
+		const response = await leg(undefined, (signal) =>
+			callerB.send(
+				request.listener,
+				request.path,
+				{
+					...(request.body === undefined ? {} : { body: request.body }),
+					headers: request.headers,
+					method: request.method,
+					signal,
+				},
+				request.credential,
+			),
+		);
+		if (halted !== undefined) {
+			out.set(key, notJudged("timeout"));
+			continue;
 		}
 		if (response && /\/owner\/password\/change/.test(key) && ok(response.status))
 			callerB.password = NEW_B_PASSWORD;
@@ -933,10 +1049,10 @@ export async function driveRoutes(
 		let differsFromUnknown: boolean | undefined;
 		let unknownStatus: number | undefined;
 		if (response && named.length > 0) {
-			try {
-				const swap = (text: string) =>
-					named.reduce((acc, id) => acc.replaceAll(id, unknownTarget(id)), text);
-				const unknownResponse = await callerB.send(
+			const swap = (text: string) =>
+				named.reduce((acc, id) => acc.replaceAll(id, unknownTarget(id)), text);
+			const unknownResponse = await leg("unknown", (signal) =>
+				callerB.send(
 					request.listener,
 					swap(request.path),
 					{
@@ -945,9 +1061,12 @@ export async function driveRoutes(
 							: { body: JSON.parse(swap(JSON.stringify(request.body))) }),
 						headers: request.headers,
 						method: request.method,
+						signal,
 					},
 					request.credential,
-				);
+				),
+			);
+			if (unknownResponse) {
 				unknownStatus = unknownResponse.status;
 				differsFromUnknown =
 					response.status !== unknownResponse.status ||
@@ -958,9 +1077,11 @@ export async function driveRoutes(
 							named,
 							named.map(unknownTarget),
 						));
-			} catch {
-				unobserved.push("unknown");
 			}
+		}
+		if (halted !== undefined) {
+			out.set(key, notJudged("timeout"));
+			continue;
 		}
 		// A's rows and pages, read right after B's requests and before A reads anything.
 		let changedRows: readonly string[] | undefined;
@@ -983,24 +1104,24 @@ export async function driveRoutes(
 		let ownSawB: string[] = [];
 		let adminStatus: number | undefined;
 		if (response && request.method === "GET") {
-			try {
-				const own = await callerA.send(
+			const own = await leg("own", (signal) =>
+				callerA.send(
 					request.listener,
 					request.path,
-					{ headers: request.headers, method: "GET" },
+					{ headers: request.headers, method: "GET", signal },
 					request.credential,
-				);
+				),
+			);
+			if (own) {
 				ownStatus = own.status;
 				const stable = (text: string) =>
 					text.replace(/"(request_id|[a-z_]*(_at|expires|now|seen)[a-z_]*)":"[^"]*"/gi, "");
 				bodyDiffers = stable(own.text) !== stable(response.text);
-				ownSaw = targets.needlesA.filter((needle) => holds(own.text, needle));
+				ownSaw = targets.needlesA.filter((needle) => holds(answerText(own), needle));
 				adminStatus = own.status;
 				ownSawB = targets.needlesB.filter((needle) =>
-					holds(own.text, needle),
+					holds(answerText(own), needle),
 				);
-			} catch {
-				unobserved.push("own");
 			}
 		}
 		let anonStatus: number | undefined;
@@ -1016,8 +1137,8 @@ export async function driveRoutes(
 					unobserved.push("rows");
 				}
 			}
-			try {
-				const anon = await sendActorRequest(
+			const anon = await leg("anon", (signal) =>
+				sendActorRequest(
 					request.listener === "RS" ? world.rsUrl : world.asUrl,
 					request.path,
 					request.headers,
@@ -1026,14 +1147,15 @@ export async function driveRoutes(
 							? {}
 							: { body: request.body as Record<string, unknown> | string }),
 						method: request.method,
+						signal,
 					},
-				);
+				),
+			);
+			if (anon) {
 				anonStatus = anon.status;
 				anonLeaked = [...targets.needlesA, ...targets.needlesB].filter(
-					(needle) => holds(anon.text, needle),
+					(needle) => holds(answerText(anon), needle),
 				);
-			} catch {
-				unobserved.push("anon");
 			}
 			if (anonBefore) {
 				try {
@@ -1068,7 +1190,7 @@ export async function driveRoutes(
 			leaked: response
 				? targets.needlesA.filter(
 						(needle) =>
-							holds(response.text, needle) &&
+							holds(answerText(response), needle) &&
 							// A needle B itself put in the request and the server echoed back is not A's answer:
 							// in the answer to a change, or in an error naming the id B asked for.
 							((!mutating && ok(response.status)) ||
@@ -1118,6 +1240,16 @@ export function judge(cls: RouteClass, key: string, seen: Observation): Judgemen
 			kind: "leak",
 		};
 	// Nothing found. A leg that did not run proves nothing about its own claim.
+	if (seen.unobservedLegs?.includes("stopped"))
+		return {
+			detail: "not judged: an earlier request timed out, so the replay stopped and this route was never sent",
+			kind: "undriven",
+		};
+	if (seen.unobservedLegs?.includes("timeout"))
+		return {
+			detail: "not judged: the request timed out and was aborted; what it did to the server is unknown, and the replay stopped",
+			kind: "undriven",
+		};
 	if (seen.status === "error" || seen.observed === false)
 		return {
 			detail: "not observed: the request failed in transport, so B's answer is unknown",
@@ -1196,7 +1328,13 @@ export function judge(cls: RouteClass, key: string, seen: Observation): Judgemen
 				kind: "undriven",
 			};
 		}
-		return { detail: `B answered ${seen.status} with none of A's things`, kind: "green" };
+		return {
+			detail: `B answered ${seen.status} with none of A's things`,
+			kind: "green",
+			// A change with no id of A's in it: A's rows hashing the same shows B's call did not touch them,
+			// but not that the route would have refused an id of A's. A read is backed by A's own control.
+			...(seen.controlMissing && method !== "GET" ? { noTwin: true as const } : {}),
+		};
 	}
 	return { detail: `B answered ${seen.status}, which is not an authorization answer`, kind: "undriven" };
 }
