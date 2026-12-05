@@ -536,7 +536,9 @@ test("choosing managed Cloudflare reserves its sign-in step and shows an empty t
       await settle();
       const setups = calls.filter((call) => call.url === "/setups");
       assert.equal(setups.length, 1, "one setup reserved");
-      assert.deepEqual(setups[0]!.body, {
+      const { attemptId, ...asked } = setups[0]!.body as Record<string, unknown>;
+      assert.match(String(attemptId), /^[A-Za-z0-9_-]{1,64}$/, "the request carries the attempt's own id");
+      assert.deepEqual(asked, {
         providerId: "cloudflare-named",
         draftId: "d-cloudflare-named",
         actionId: "managed-api-token",

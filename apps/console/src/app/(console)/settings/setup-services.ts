@@ -14,6 +14,8 @@ export type ServiceEntry = {
     operationId: string
     actionId: string
     expectedConfigurationRevision: string
+    // The id of the console request that started this setup, when one did.
+    attemptId?: string
   } | null
   // Setup operations the host still holds for this service that it does not
   // use. Each one is shown so it can be cancelled.

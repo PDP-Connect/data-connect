@@ -11,6 +11,9 @@ export type ServiceSetup = {
   operationId: string;
   actionId: string;
   expectedConfigurationRevision: string;
+  // The id the console chose when it asked for this setup. It lets a console tell a setup it started
+  // from one that another tab or window started, whatever the order their answers come back in.
+  attemptId?: string;
 };
 export type ServiceEntry = {
   providerId: string;
@@ -50,6 +53,7 @@ function parseEntry(value: unknown): ServiceEntry | null {
       operationId: item.operationId,
       actionId: item.actionId,
       expectedConfigurationRevision: item.expectedConfigurationRevision,
+      ...(isText(item.attemptId) ? { attemptId: item.attemptId } : {}),
     };
   }
   if (raw.draftId !== null && raw.draftId !== undefined && !isText(raw.draftId)) return null;
@@ -178,6 +182,7 @@ export class ReachabilitySetups {
     usage: string | null;
     actionId: string;
     expectedConfigurationRevision: string;
+    attemptId?: string | null;
   }) {
     return this.mutate((entries) => {
       const prior = entries.find((entry) => entry.providerId === input.providerId);
@@ -193,6 +198,7 @@ export class ReachabilitySetups {
           operationId: randomUUID(),
           actionId: input.actionId,
           expectedConfigurationRevision: input.expectedConfigurationRevision,
+          ...(input.attemptId ? { attemptId: input.attemptId } : {}),
         },
       };
       return { entries: [...entries.filter((entry) => entry !== prior), next], result: { entry: next, created: true } };

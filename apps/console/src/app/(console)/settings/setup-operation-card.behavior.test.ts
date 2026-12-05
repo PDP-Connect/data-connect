@@ -260,7 +260,7 @@ test("the allow card and the turn-on card show every disclosure string and still
           draft: { configuration: { inputRequirements: [] } } as never,
           busy: false,
           onAllow: (given: unknown) => allowed.push(given),
-          onOther: () => {},
+          onOther: () => {}, onRetry: () => {},
         })
       )
     )
@@ -549,7 +549,7 @@ test("the allow card gates Allow on required inputs only, and sends nothing for 
   for (const required of [false, true]) {
     const given: unknown[] = []
     const card = await renderCard(({ createElement }) =>
-      createElement(AllowCard, { action: step as never, draft: { configuration: { inputRequirements: [field(required)] } } as never, busy: false, onAllow: (_a: unknown, input: unknown) => given.push(input), onOther: () => {} })
+      createElement(AllowCard, { action: step as never, draft: { configuration: { inputRequirements: [field(required)] } } as never, busy: false, onAllow: (_a: unknown, input: unknown) => given.push(input), onOther: () => {}, onRetry: () => {} })
     )
     try {
       assert.equal(press(card.container, "Allow").disabled, required, `required=${required}`)
@@ -571,7 +571,7 @@ test("two fast clicks on Allow or Turn on remote access call the handler once", 
   let release!: () => void
   const slow = () => new Promise<void>(resolve => { release = resolve })
   const allow = await renderCard(({ createElement }) =>
-    createElement(AllowCard, { action: step as never, draft: { configuration: { inputRequirements: [] } } as never, busy: false, onAllow: () => { allows += 1; return slow() }, onOther: () => {} })
+    createElement(AllowCard, { action: step as never, draft: { configuration: { inputRequirements: [] } } as never, busy: false, onAllow: () => { allows += 1; return slow() }, onOther: () => {}, onRetry: () => {} })
   )
   try {
     const button = press(allow.container, "Allow")
