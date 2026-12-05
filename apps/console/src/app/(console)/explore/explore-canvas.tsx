@@ -43,7 +43,7 @@ import { useViewerTimeZone } from "./use-viewer-time-zone.ts";
 import { Button } from "../components/button.tsx";
 import { ChosenFilter } from "../components/chosen-filter.tsx";
 import { FilterPill } from "../components/filter-pill.tsx";
-import { RecordRow } from "../components/record-row.tsx";
+import { RecordRow, RecordRunRow } from "../components/record-row.tsx";
 import { StateMark } from "../components/state-mark.tsx";
 import { Search } from "lucide-react";
 import {
@@ -113,7 +113,7 @@ import {
 import {
   type BurstGroup,
   type DayGroupWithBursts,
-  type DayRenderUnit,
+  dayItems,
   groupFeedDaysNoBursts,
   groupFeedWithBursts,
 } from "./explore-feed-grouping.ts";
@@ -171,9 +171,11 @@ import {
   exploreRecordRow,
   exploreResultsLine,
   exploreScopeWords,
+  groupDateFallbackRuns,
   isMixedFeedRow,
 } from "./explore-presentation.ts";
 import { useExploreNow } from "./explore-clock.tsx";
+import { recordTimeValue } from "./record-calendar-day.ts";
 import "./explore-page.css";
 
 const PHONE_FILTERS_QUERY = "(max-width: 860px)";
@@ -1764,8 +1766,9 @@ function ConnectionFacets({
 // ─── Feed row ─────────────────────────────────────────────────────
 
 /** What every row's second line needs to know about the page: a kind is chosen; which sources have several accounts. */
-const ExploreRowContext = createContext<{ kindChosen: boolean; multiAccountConnectors: ReadonlySet<string> }>({
+const ExploreRowContext = createContext<{ kindChosen: boolean; multiAccountConnectors: ReadonlySet<string>; singleSource: boolean }>({
   kindChosen: false,
+  singleSource: false,
   multiAccountConnectors: new Set(),
 });
 
@@ -1788,11 +1791,24 @@ function FeedRow({
   onClearSelection: () => void;
   onArrow: (direction: -1 | 1) => void;
 }) {
-  const { kindChosen, multiAccountConnectors } = useContext(ExploreRowContext);
+  const { kindChosen, multiAccountConnectors, singleSource } = useContext(ExploreRowContext);
   const account = multiAccountConnectors.has(entry.connectorId)
-    ? (exploreAccountLabel(entry.connectionDisplayName, entry.connectorId) ?? null)
+    ? ([entry.sourceName, entry.accountLabel ?? exploreAccountLabel(entry.connectionDisplayName, entry.connectorId)].filter(Boolean).join(" · ") || null)
     : null;
-  return <RecordRow account={account} entry={entry} hideKind={kindChosen} now={useExploreNow()} />;
+  return <RecordRow account={account} entry={entry} hideKind={kindChosen} hideMark={singleSource} now={useExploreNow()} />;
+}
+
+/** A run of records that would all read the same date fallback, drawn as one row. */
+function FeedRunRow({ run, label, selectedPeekParam, children }: { run: readonly ExplorerFeedEntry[]; label: string; selectedPeekParam: string | null; children: ReactNode }) {
+  const { singleSource } = useContext(ExploreRowContext);
+  const now = useExploreNow();
+  const [first] = run;
+  if (!first) return null;
+  return (
+    <RecordRunRow at={recordTimeValue(first)} connectorId={first.connectorId} hideMark={singleSource} label={label} now={now} open={selectedPeekParam !== null && run.some((member) => explorerPeekParam(member) === selectedPeekParam) ? true : undefined} source={first.sourceName ?? first.connectionDisplayName ?? "Data source"}>
+      {children}
+    </RecordRunRow>
+  );
 }
 
 // ─── Day feed with burst collapse ─────────────────────────────────
@@ -1830,6 +1846,22 @@ function BurstRow({
   const visibleEntries = expanded ? burst.entries : burst.preview;
   const hiddenCount = entryCount - burst.preview.length;
   const hasMore = hiddenCount > 0;
+  const renderEntry = (entry: ExplorerFeedEntry) => {
+    const param = explorerPeekParam(entry);
+    return (
+      <FeedRow
+        connectorIcons={connectorIcons}
+        entry={entry}
+        key={param}
+        onArrow={(direction) => onMoveSelection(param, direction)}
+        onClearSelection={onClearSelection}
+        onOpenFull={() => onOpenRecord(entry)}
+        onSelect={() => onSelectRecord(entry)}
+        recordsBasePath={recordsBasePath}
+        selected={param === selectedPeekParam}
+      />
+    );
+  };
   return (
     <div className="rr-x-burst">
       <div className="rr-x-burst__head">{kindLabel} · {sourceName}</div>
@@ -1837,21 +1869,15 @@ function BurstRow({
           The single reveal container (rr-x-burst__rows) plays the design-system
           reveal motion once on expand; preview rows render statically. */}
       <div className="rr-x-burst__rows">
-        {visibleEntries.map((entry) => {
-          const param = explorerPeekParam(entry);
-          return (
-            <FeedRow
-              connectorIcons={connectorIcons}
-              entry={entry}
-              key={param}
-              onArrow={(direction) => onMoveSelection(param, direction)}
-              onClearSelection={onClearSelection}
-              onOpenFull={() => onOpenRecord(entry)}
-              onSelect={() => onSelectRecord(entry)}
-              recordsBasePath={recordsBasePath}
-              selected={param === selectedPeekParam}
-            />
-          );
+        {groupDateFallbackRuns(visibleEntries).map((item) => {
+          if ("run" in item) {
+            return (
+              <FeedRunRow key={`run:${item.run.map(explorerPeekParam).join("|")}`} label={item.label} run={item.run} selectedPeekParam={selectedPeekParam}>
+                {item.run.map(renderEntry)}
+              </FeedRunRow>
+            );
+          }
+          return renderEntry(item.entry);
         })}
       </div>
       {hasMore ? (
@@ -2120,6 +2146,22 @@ function FeedDays({
       </div>
     );
   }
+  const renderEntry = (entry: ExplorerFeedEntry) => {
+    const param = explorerPeekParam(entry);
+    return (
+      <FeedRow
+        connectorIcons={connectorIcons}
+        entry={entry}
+        key={param}
+        onArrow={(direction) => onMoveSelection(param, direction)}
+        onClearSelection={onClearSelection}
+        onOpenFull={() => onOpenRecord(entry)}
+        onSelect={() => onSelectRecord(entry)}
+        recordsBasePath={recordsBasePath}
+        selected={param === selectedPeekParam}
+      />
+    );
+  };
   return (
     <>
       {dayGroups.map((g) => {
@@ -2133,9 +2175,9 @@ function FeedDays({
                 grouping layer; rendering separate bursts-then-singles arrays here is
                 what produced the live across-burst misorder (23m→19m→31m), so the
                 JSX never re-derives the order — it switches on the unit kind. */}
-            {g.units.map((unit: DayRenderUnit) => {
-              if (unit.kind === "burst") {
-                const { burst } = unit;
+            {dayItems(g.units).map((dayItem) => {
+              if (dayItem.kind === "burst") {
+                const { burst } = dayItem;
                 return (
                   <BurstRow
                     connectorIcons={connectorIcons}
@@ -2152,21 +2194,15 @@ function FeedDays({
                   />
                 );
               }
-              const { entry } = unit;
-              const param = explorerPeekParam(entry);
-              return (
-                <FeedRow
-                  connectorIcons={connectorIcons}
-                  entry={entry}
-                  key={param}
-                  onArrow={(direction) => onMoveSelection(param, direction)}
-                  onClearSelection={onClearSelection}
-                  onOpenFull={() => onOpenRecord(entry)}
-                  onSelect={() => onSelectRecord(entry)}
-                  recordsBasePath={recordsBasePath}
-                  selected={param === selectedPeekParam}
-                />
-              );
+              if ("run" in dayItem.item) {
+                const { label, run } = dayItem.item;
+                return (
+                  <FeedRunRow key={`run:${run.map(explorerPeekParam).join("|")}`} label={label} run={run} selectedPeekParam={selectedPeekParam}>
+                    {run.map(renderEntry)}
+                  </FeedRunRow>
+                );
+              }
+              return renderEntry(dayItem.item.entry);
             })}
           </div>
         );
@@ -2387,8 +2423,9 @@ function FeedBody({
     return {
       kindChosen,
       multiAccountConnectors: new Set([...perConnector].filter(([, count]) => count > 1).map(([connectorId]) => connectorId)),
+      singleSource: data.selectedConnectionIds.length === 1,
     };
-  }, [data.connections, kindChosen]);
+  }, [data.connections, data.selectedConnectionIds, kindChosen]);
   // Upcoming is ALREADY a collapsed disclosure — render its loaded records as a flat
   // day-bucketed list, NOT a second burst-collapse layer (the double-"expand" clunk).
   const upcoming = useMemo(() => groupFeedDaysNoBursts([...data.upcoming], now, zone), [data.upcoming, now, zone]);
