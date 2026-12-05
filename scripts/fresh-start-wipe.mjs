@@ -32,6 +32,7 @@ if (mode === "list") {
   const plan = await remoteAccessPlan(dataDir)
   for (const path of plan.remove) console.log(`remove\t${path}`)
   for (const note of plan.notes) console.log(`note\t${note}`)
+  if (plan.blocked) process.exit(4)
 } else {
   try {
     const waitMs = Number(process.env.FRESH_START_LOCK_WAIT_MS ?? 30_000)

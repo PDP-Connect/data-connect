@@ -66,6 +66,8 @@ export type HomeWhere = {
   lockWaitMs?: number;
   /** A reset's folder identity: two spellings of one folder give one answer. Default: device and inode. A test seam. */
   identify?: Identify;
+  /** Whether a path, links followed, is a folder. Default: stat. A test seam. */
+  isFolder?: (path: string) => Promise<boolean>;
   /** A reset adds here each folder it left in place because it could not be checked against the hand-set home. */
   skipped?: string[];
 };
@@ -397,6 +399,9 @@ async function keepOf(where: HomeWhere): Promise<HomeKeep | null> {
     const code = (error as NodeJS.ErrnoException).code;
     throw blocked(code === "ENOENT" || code === "ENOTDIR" ? "is not an existing folder" : "could not be checked");
   }
+  // A file, or a link to one, is no folder: startup would use it verbatim and fail, so the reset cannot know what to spare.
+  const isFolder = where.isFolder ?? (async (path: string) => (await stat(path)).isDirectory());
+  if (!(await isFolder(chosen).catch(() => { throw blocked("could not be checked"); }))) throw blocked("is not a folder");
   const linkId = await linkIdentity(chosen);
   const real = await realpath(chosen).catch(() => null);
   const above = await aboveIds(chosen, identify);
@@ -458,7 +463,8 @@ async function homeFolders(home: string): Promise<string[]> {
   return found;
 }
 
-export type ResetPlan = { remove: string[]; notes: string[] };
+/** `blocked`: the folder set by hand cannot be used, so a reset must stop before it does anything. */
+export type ResetPlan = { remove: string[]; notes: string[]; blocked?: true };
 
 /**
  * What a reset would remove of remote access files, for its preview, and what it leaves and why. Reads
@@ -471,7 +477,7 @@ export async function remoteAccessPlan(dataDir: string, where: HomeWhere = {}): 
   let keep: HomeKeep | null;
   try { keep = await keepOf(where); } catch (error) {
     if (!(error instanceof Unchecked)) throw error;
-    return { remove: [], notes: [error.message] };
+    return { remove: [], notes: [error.message], blocked: true };
   }
   const remove: string[] = [];
   for (const path of (await Promise.all(homes.map(homeFolders))).flat()) {

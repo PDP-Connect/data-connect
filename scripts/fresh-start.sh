@@ -31,13 +31,6 @@ else
 fi
 echo ""
 
-# Kill running app (FRESH_START_NO_KILL=1 skips this; the test of this script sets it)
-if [ -z "${FRESH_START_NO_KILL:-}" ] && pgrep -x "DataConnect" > /dev/null 2>&1; then
-  echo -e "  ${YELLOW}Stopping DataConnect...${NC}"
-  killall "DataConnect" 2>/dev/null || true
-  sleep 1
-fi
-
 # Data paths to clear
 DIRS=(
   # Personal server (DB, keys, config, data, tunnel, frpc binary)
@@ -64,13 +57,33 @@ WIPE="$SCRIPT_DIR/fresh-start-wipe.mjs"
 DATA_DIR="$HOME/Library/Application Support/dev.dataconnect/unified"
 REMOTE_DIRS=()
 REMOTE_NOTES=()
-if command -v node > /dev/null 2>&1; then
-  while IFS=$'\t' read -r kind value; do
-    case "$kind" in
-      remove) REMOTE_DIRS+=("$value") ;;
-      note) REMOTE_NOTES+=("$value") ;;
-    esac
-  done < <(node "$WIPE" list "$DATA_DIR")
+if ! command -v node > /dev/null 2>&1; then
+  echo -e "  ${RED}node is needed to reset safely; nothing was stopped or removed.${NC}"
+  exit 1
+fi
+# The check comes first: if it is blocked (the folder set with PDPP_REACHABILITY_HOME cannot be used), the
+# script stops here, before it stops the app or lists any deletion.
+check_status=0
+plan_output="$(node "$WIPE" list "$DATA_DIR")" || check_status=$?
+while IFS=$'\t' read -r kind value; do
+  case "$kind" in
+    remove) REMOTE_DIRS+=("$value") ;;
+    note) REMOTE_NOTES+=("$value") ;;
+  esac
+done <<< "$plan_output"
+if [ "$check_status" -ne 0 ]; then
+  for note in ${REMOTE_NOTES[@]+"${REMOTE_NOTES[@]}"}; do
+    echo -e "  ${RED}$note${NC}"
+  done
+  echo -e "  ${RED}Nothing was stopped or removed.${NC}"
+  exit 1
+fi
+
+# Kill running app (FRESH_START_NO_KILL=1 skips this; the test of this script sets it)
+if [ -z "${FRESH_START_NO_KILL:-}" ] && pgrep -x "DataConnect" > /dev/null 2>&1; then
+  echo -e "  ${YELLOW}Stopping DataConnect...${NC}"
+  killall "DataConnect" 2>/dev/null || true
+  sleep 1
 fi
 
 # App paths (only for --uninstall)
@@ -123,10 +136,6 @@ echo ""
 
 # One wipe under the move locks, taken first. If another DataConnect process holds one, nothing is
 # removed.
-if ! command -v node > /dev/null 2>&1; then
-  echo -e "  ${RED}node is needed to reset safely; nothing was removed.${NC}"
-  exit 1
-fi
 WIPE_PATHS=("${DIRS[@]}")
 if $UNINSTALL; then
   WIPE_PATHS+=("${APP_PATHS[@]}")

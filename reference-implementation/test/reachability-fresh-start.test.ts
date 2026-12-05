@@ -253,6 +253,7 @@ test("a remove that fails part-way reports that it may have removed part of the 
 // volume `Data` and `data` are one folder. These tests do not depend on the volume: `identify` is the one
 // seam, and here it says two spellings are one folder, the way such a volume does.
 const caseBlind = async (path: string) => path.toLowerCase();
+const yes = async () => true;
 
 async function scratch(t: test.TestContext) {
   const base = await mkdtemp(join(await realpath(tmpdir()), "id-"));
@@ -273,11 +274,11 @@ test("a hand-set home is found by identity, so a different spelling of its folde
   await writeFile(join(base, "data", "other.txt"), "x");
   const spelled = join(base, "Data", "Reachability");
   const skipped: string[] = [];
-  await wipeUnderMoveLocks(join(base, "data", "unified"), [join(base, "data")], where(spelled, { identify: caseBlind, skipped }));
+  await wipeUnderMoveLocks(join(base, "data", "unified"), [join(base, "data")], where(spelled, { identify: caseBlind, isFolder: yes, skipped }));
   assert.equal(await exists(join(real, "identities", "key.json")), true, "the home survives");
   assert.equal(await exists(join(base, "data", "other.txt")), false, "the rest of the root is removed");
   assert.deepEqual(skipped, []);
-  const plan = await remoteAccessPlan(join(base, "data", "unified"), where(spelled, { identify: caseBlind }));
+  const plan = await remoteAccessPlan(join(base, "data", "unified"), where(spelled, { identify: caseBlind, isFolder: yes }));
   assert.equal(plan.notes.some((note) => note.includes("left alone")), true);
 });
 
@@ -351,9 +352,16 @@ test("on a case-insensitive volume, a different-case spelling of the hand-set ho
 
 // Startup uses the override verbatim. A reset that sees the override set but cannot turn it into an
 // existing absolute folder cannot know what it must spare, so it removes nothing and names the setting.
-for (const [name, value] of [["relative", "relative/home"], ["absolute but not there", "/does/not/exist/home"]] as const) {
-  test(`a hand-set home that is ${name} blocks the whole reset: nothing is removed and the setting is named`, async (t) => {
+const unusable: Array<[string, (base: string) => Promise<string>, boolean?]> = [
+  ["relative", async () => "relative/home"],
+  ["absolute but not there", async (base) => join(base, "missing", "home")],
+  ["a regular file", async (base) => { const file = join(base, "a-file"); await writeFile(file, "x"); return file; }],
+  ["a link to a regular file", async (base) => { const file = join(base, "a-file"); await writeFile(file, "x"); const link = join(base, "a-link"); await symlink(file, link); return link; }, true],
+];
+for (const [name, make, needsLinks] of unusable) {
+  test(`a hand-set home that is ${name} blocks the whole reset: nothing is removed and the setting is named`, { skip: needsLinks && process.platform === "win32" }, async (t) => {
     const { base, where } = await scratch(t);
+    const value = await make(base);
     await mkdir(join(base, "data"), { recursive: true });
     await writeFile(join(base, "data", "a.txt"), "x");
     const skipped: string[] = [];
@@ -365,8 +373,36 @@ for (const [name, value] of [["relative", "relative/home"], ["absolute but not t
     const plan = await remoteAccessPlan(join(base, "data", "unified"), where(value));
     assert.deepEqual(plan.remove, []);
     assert.match(plan.notes.join("\n"), /PDPP_REACHABILITY_HOME/);
+    // The command line says the same, with exit code 4 and nothing removed.
+    const wipe = fileURLToPath(new URL("../../scripts/fresh-start-wipe.mjs", import.meta.url));
+    await assert.rejects(run(process.execPath, [wipe, "wipe", join(base, "data", "unified"), join(base, "data")], { env: { ...process.env, ...where(value).env, HOME: join(base, "u") } }), (error: { code?: number; stdout?: string }) => {
+      assert.equal(error.code, 4);
+      assert.match(error.stdout ?? "", /PDPP_REACHABILITY_HOME/);
+      return true;
+    });
+    assert.equal(await exists(join(base, "data", "a.txt")), true);
   });
 }
+
+// A blocked check stops the script before it stops the app or lists anything to delete.
+test("fresh-start with an unusable hand-set home stops before it stops the app or lists any deletion", { skip: process.platform === "win32" }, async (t) => {
+  const r = await resetScratch(t);
+  const bin = join(r.home, "bin");
+  await mkdir(bin);
+  const stopped = join(r.home, "app-stopped");
+  await writeFile(join(bin, "pgrep"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  await writeFile(join(bin, "killall"), `#!/bin/sh\ntouch '${stopped}'\n`, { mode: 0o755 });
+  const env: NodeJS.ProcessEnv = { ...r.env({ PDPP_REACHABILITY_HOME: "relative/home" }), PATH: `${bin}:${process.env.PATH}` };
+  delete env.FRESH_START_NO_KILL;
+  await assert.rejects(run("bash", [script, "--yes"], { env }), (error: { stdout?: string; stderr?: string }) => {
+    const out = `${error.stdout}${error.stderr}`;
+    assert.match(out, /PDPP_REACHABILITY_HOME/);
+    assert.doesNotMatch(out, /will be removed|Stopping DataConnect/);
+    return true;
+  });
+  assert.equal(await exists(stopped), false, "the app was not stopped");
+  assert.equal(await exists(join(r.dataDir, "pdpp.sqlite")), true);
+});
 
 test("fresh-start with an unusable hand-set home removes nothing and says which setting blocked it", { skip: process.platform === "win32" }, async (t) => {
   const r = await resetScratch(t);
