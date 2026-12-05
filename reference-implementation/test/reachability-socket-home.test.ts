@@ -308,10 +308,10 @@ test("a lock held by a running process is waited for, then the state is read aga
   setTimeout(async () => {
     await rename(where.legacy, target);
     await rm(`${target}.lock`);
-  }, 150);
+  }, 40);
   const started = Date.now();
   assert.equal(await settleDesktopGozarHome(dataDir, where), target);
-  assert.equal(Date.now() - started >= 100, true, "it waited");
+  assert.equal(Date.now() - started >= 30, true, "it waited");
   assert.deepEqual(await tree(target), identity);
   // A holder that never lets go ends the wait with an error, never with a second move.
   await writeFile(`${target}.lock`, JSON.stringify({ pid: process.pid, nonce: "stuck" }));
