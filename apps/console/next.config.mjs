@@ -112,7 +112,7 @@ const nextConfig = {
       // bookmarks keep working: the redirect is permanent and keeps sub-paths and
       // the query string. `POST /grants/:grantId/revoke` is the authorization
       // server's protocol endpoint (proxy.ts rewrites it to the AS), not a page,
-      // so it is excluded here: a redirect would send that POST to a console page
+      // so only that one-segment address is excluded here: a redirect would send that POST to a console page
       // that does not serve it. Config redirects run before the proxy.
       {
         destination: "/apps",
@@ -121,7 +121,7 @@ const nextConfig = {
       },
       { source: "/grants/packages", destination: "/apps/grant-packages", permanent: true },
       {
-        source: "/grants/packages/:rest((?!(?:.*/)?revoke$).+)",
+        source: "/grants/packages/:rest((?!revoke$).+)",
         destination: "/apps/grant-packages/:rest",
         permanent: true,
       },
@@ -133,7 +133,7 @@ const nextConfig = {
       {
         destination: "/apps/:rest",
         permanent: true,
-        source: "/grants/:rest((?!.*/revoke$).+)",
+        source: "/grants/:rest((?![^/]+/revoke$).+)",
       },
       {
         destination: "/activity",
