@@ -81,6 +81,29 @@ export const CANNOT_DRIVE_CODES = {
 } as const;
 export type CannotDriveCode = keyof typeof CANNOT_DRIVE_CODES;
 
+/**
+ * The response headers whose value is part of a route's contract and can carry a person's
+ * identifiers: where a redirect goes, what a download is named, which links follow, what a
+ * challenge names. A fixed list, never cookies or credentials, so a secret the server sets
+ * for the caller is not read as a leak and no credential lands in a report.
+ */
+export const CONTRACT_HEADERS = [
+	"content-disposition",
+	"content-location",
+	"link",
+	"location",
+	"www-authenticate",
+] as const;
+
+/** What an answer says: its body, then the allowlisted contract headers as `name: value` lines. */
+export function answerText(answer: { readonly headers: Headers; readonly text: string }): string {
+	const lines = CONTRACT_HEADERS.flatMap((name) => {
+		const value = answer.headers.get(name);
+		return value === null ? [] : [`${name}: ${value}`];
+	});
+	return lines.length === 0 ? answer.text : `${answer.text}\n${lines.join("\n")}`;
+}
+
 export interface Observation {
 	/** A's own answer to the same GET holds one of B's things. */
 	readonly ownSawB: readonly string[];
@@ -892,10 +915,10 @@ export async function driveRoutes(
 				const stable = (text: string) =>
 					text.replace(/"(request_id|[a-z_]*(_at|expires|now|seen)[a-z_]*)":"[^"]*"/gi, "");
 				bodyDiffers = stable(own.text) !== stable(response.text);
-				ownSaw = targets.needlesA.filter((needle) => own.text.includes(needle));
+				ownSaw = targets.needlesA.filter((needle) => answerText(own).includes(needle));
 				adminStatus = own.status;
 				ownSawB = targets.needlesB.filter((needle) =>
-					own.text.includes(needle),
+					answerText(own).includes(needle),
 				);
 			}
 			let anonStatus: number | undefined;
@@ -914,7 +937,7 @@ export async function driveRoutes(
 				);
 				anonStatus = anon.status;
 				anonLeaked = [...targets.needlesA, ...targets.needlesB].filter(
-					(needle) => anon.text.includes(needle),
+					(needle) => answerText(anon).includes(needle),
 				);
 			}
 			out.set(key, {
@@ -932,7 +955,7 @@ export async function driveRoutes(
 					: { errorCode: errorCodeOf(response.body) as string }),
 				leaked: targets.needlesA.filter(
 					(needle) =>
-						response.text.includes(needle) &&
+						answerText(response).includes(needle) &&
 						// A needle B itself put in the request and the server echoed back is not A's answer:
 						// in the answer to a change, or in an error naming the id B asked for.
 						((!mutating && ok(response.status)) ||
