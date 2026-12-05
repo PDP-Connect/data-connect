@@ -159,10 +159,10 @@ test("resolveLoginCredentials: the reason names the credential and never blames 
 
   assert.equal(resolved.kind, "absent");
   const reason = resolved.kind === "absent" ? resolved.reason : "";
-  assert.match(reason, /no stored credential for this venmo connection \(missing: VENMO_USERNAME, VENMO_PASSWORD\)/);
+  assert.match(reason, /no stored credential for this venmo connection \(missing: VENMO_USERNAME, VENMO_PASSWORD\)/u);
   assert.doesNotMatch(
     reason,
-    /sign-in form did not render|unexpected UI|page did not render/i,
+    /sign-in form did not render|unexpected UI|page did not render/iu,
     "blaming the page is the misdiagnosis: the owner debugs the provider instead of saving a credential"
   );
 });
@@ -196,11 +196,11 @@ test("resolveLoginCredentials: no reason ever contains a credential value", () =
   );
 
   const reason = resolved.kind === "absent" ? resolved.reason : "";
-  assert.doesNotMatch(reason, /owner@example\.test/, "a reason is owner-visible copy and must carry field names only");
+  assert.doesNotMatch(reason, /owner@example\.test/u, "a reason is owner-visible copy and must carry field names only");
 });
 
 test("noStoredCredentialReason: falls back to naming both fields when nothing was recorded", () => {
-  assert.match(noStoredCredentialReason("venmo", []), /missing: username, password/);
+  assert.match(noStoredCredentialReason("venmo", []), /missing: username, password/u);
 });
 
 test("authOptional: a fully PRESENT credential is used normally and never prompts", async () => {
@@ -238,7 +238,7 @@ test("REGRESSION GUARD: without authOptional a missing credential still prompts 
         { kind: "env", required: ["NOTION_API_TOKEN"] },
         { connectorName: "notion", sendInteraction: spy.sendInteraction }
       ),
-    /notion_credentials_missing/,
+    /notion_credentials_missing/u,
     "a required credential must remain terminal when the prompt goes unanswered"
   );
 
@@ -264,8 +264,8 @@ test("the credentials prompt makes no false persistence promise", async () => {
   );
 
   const message = spy.calls[0]?.message ?? "";
-  assert.doesNotMatch(message, /\.env\.local/, "the prompt must not tell the owner to edit .env.local");
-  assert.doesNotMatch(message, /persistence/i, "the prompt must not promise persistence it does not provide");
-  assert.match(message, /credentials for this run/, "the prompt must say what the interaction supplies");
-  assert.doesNotMatch(message, /NOTION_API_TOKEN/, "the owner-facing message must not show a raw env name");
+  assert.doesNotMatch(message, /\.env\.local/u, "the prompt must not tell the owner to edit .env.local");
+  assert.doesNotMatch(message, /persistence/iu, "the prompt must not promise persistence it does not provide");
+  assert.match(message, /credentials for this run/u, "the prompt must say what the interaction supplies");
+  assert.doesNotMatch(message, /NOTION_API_TOKEN/u, "the owner-facing message must not show a raw env name");
 });
