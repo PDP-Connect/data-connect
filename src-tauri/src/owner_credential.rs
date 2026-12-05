@@ -1476,12 +1476,12 @@ fn open_owner_password_window(app: &AppHandle, origin: Option<&str>) {
     .build();
     match result {
         Ok(window) => {
-            let app = app.clone();
+            let closing_app = app.clone();
             window.on_window_event(move |event| {
                 if !matches!(event, WindowEvent::Destroyed) {
                     return;
                 }
-                if let Some(console) = app.get_webview_window(crate::unified::CONSOLE_WINDOW_LABEL) {
+                if let Some(console) = closing_app.get_webview_window(crate::unified::CONSOLE_WINDOW_LABEL) {
                     let _ = console.eval(
                         "window.dispatchEvent(new Event('dataconnect:password-window-closed'))",
                     );
