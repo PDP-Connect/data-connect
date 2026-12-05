@@ -46,6 +46,11 @@ export type Entry = {
 			/** What B gets: only B's own answer. */
 			reason: string;
 			result: "green_guard";
+			/**
+			 * Paths of the answer the replay could not pin to the seed and so does not compare. A route that lists any is
+			 * partly verified: green for the rest of the answer, and for these paths only unproven.
+			 */
+			partial?: string[];
 			status?: number;
 			/** A two-person test that also proves it: a file under test/ and a test name in that file. */
 			test?: { file: string; name: string };

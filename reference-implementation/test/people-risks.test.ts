@@ -141,7 +141,14 @@ test("live revisions give a member only their own counter, and an admin also the
 	assert.ok(Object.keys(admin).some((topic) => topic !== "app-reads"), "control: the admin gets the install-wide topics");
 	const member = await revisionsOf("B");
 	assert.deepEqual(Object.keys(member), ["app-reads"], "B gets only the counter of B's own app reads");
-	assert.equal(member["app-reads"], "absent", "B's counter has not moved: A's activity cannot move it");
+	assert.ok(member["app-reads"], "control: B's app has read once, so B's counter has a value");
+	const aRead = await fetch(
+		`${world.rsUrl}/v1/streams/messages/records?connection_id=${encodeURIComponent(world.people.A.connectionId)}&limit=1`,
+		{ headers: { Authorization: `Bearer ${world.people.A.app.accessToken}` } },
+	);
+	assert.equal(aRead.status, 200, "control: A's app reads A's own data");
+	assert.notEqual((await revisionsOf("A"))["app-reads"], admin["app-reads"], "control: A's read moves A's counter");
+	assert.equal((await revisionsOf("B"))["app-reads"], member["app-reads"], "B's counter has not moved: A's activity cannot move it");
 });
 
 peopleTest("sign-out-removes-this-browsers-push-registration", async () => {

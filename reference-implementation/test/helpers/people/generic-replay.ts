@@ -29,7 +29,12 @@ import {
 	createRequestManualUploadArtifactStore,
 	createRequestRecordRejectionStore,
 } from "../../../server/request-store-factories.ts";
-import { createPeopleStore } from "../../../server/stores/people-store.ts";
+import { ownerCredentialRevealPeopleAllowed } from "../../../server/routes/owner-credential-reveal.ts";
+import { OWNER_PASSWORD_MIN_LENGTH } from "../../../server/owner-password-verifier.ts";
+import { isPostgresStorageBackend } from "../../../server/postgres-storage.ts";
+import { buildStreamDiscoveryCapabilities } from "../../../server/schema-capabilities.ts";
+import { createPeopleStore, sqlAll } from "../../../server/stores/people-store.ts";
+import { readShippedManifests } from "../shipped-manifests.ts";
 import { getDefaultConnectorObservationStore } from "../../../server/stores/connector-observation-store.ts";
 import { createConsentChallengeStore } from "../../../server/stores/consent-challenge-store.ts";
 import { type ActorResponse, sendActorRequest } from "./actors.ts";
@@ -128,8 +133,12 @@ export interface Observation {
 	readonly errorCode?: string;
 	/** A's things that appear in B's answer (any status). */
 	readonly leaked: readonly string[];
-	/** B's and A's answers to the same GET, without fields that move, are not equal. */
-	readonly bodyDiffers?: boolean;
+	/** For a route in `EXACT_ANSWER`: what is wrong with the two answers, or null when each person sees exactly their own. */
+	readonly exactWrong?: string | null;
+	/** For a route in `EXACT_ANSWER` whose two expected answers are equal: why the route cannot tell the people apart. */
+	readonly exactVacuous?: string;
+	/** For a route in `EXACT_ANSWER` with unpinned paths: the paths its comparison leaves out. */
+	readonly exactUnpinned?: readonly string[];
 	/** B's answer has no body at all. */
 	readonly bodyEmpty?: boolean;
 	/** A's own names in A's own answer to the same GET. Empty: the control is vacuous. */
@@ -147,6 +156,8 @@ export type Judgement =
 	  }
 	| { kind: "leak"; detail: string }
 	| { kind: "green"; detail: string }
+	/** Clean in everything the replay compares; the listed paths are not compared, so the route is not fully proven. */
+	| { kind: "partial"; detail: string; unpinned: readonly string[] }
 	| { kind: "public_clean" }
 	| { kind: "undriven"; detail: string };
 
@@ -163,15 +174,512 @@ const SESSION_ENDING =
 const COLLECTOR_CREDENTIAL_ROUTE =
 	/^\/_ref\/device-exporters\/:deviceId\/(heartbeat|ingest-batches|self-revoke|source-instances\/)/;
 
-/** Routes that answer with counts. A and B hold different amounts, so equal answers mean one scope. */
-export const COUNT_ORACLE = new Set([
-	"AS GET /_ref/dataset/summary",
-	"AS GET /_ref/dataset/summary/streams",
-	"AS GET /_ref/dataset/top",
-	"AS GET /_ref/dataset/size",
-	"AS GET /_ref/grant-packages/count",
-	"AS GET /_ref/explore/records/buckets",
-]);
+/**
+ * Routes whose answer holds the caller's own settings, inventory, revision or counts. Two different bodies prove
+ * little: an install-wide count or revision attributed to the wrong person differs from A's answer too, and an
+ * answer read back from the route under test only restates what the route says. Each entry therefore names
+ *
+ *   - `expected`: what this person must be answered, derived from the seeded rows, the fixture or the server's own
+ *     registry (never from the route under test);
+ *   - `seen`: the answer with only the listed exact paths cut (`withoutPaths`): the time a projection was computed, and
+ *     links the install fixes. Everything else is compared, so a foreign row, object, time, size or extra field fails.
+ *     The seed gives the two people different times and sizes so those fields can be compared; a field the seed cannot
+ *     fix is named in `unpinned`, and the route is then partly verified (the manifest entry carries `partial`).
+ *
+ * The replay is green only when B's answer is exactly B's expected answer. When the two people's expected answers
+ * are equal the route cannot tell them apart, and the entry stays unproven.
+ */
+export interface ExactContext {
+	/** The person the answer is for. */
+	readonly person: Person;
+	/** The request as sent (path and query): a route that filters by the query is judged against that filter. */
+	readonly request: string;
+	readonly world: PeopleWorld;
+}
+
+export interface ExactSpec {
+	readonly expected: (context: ExactContext) => Promise<unknown>;
+	readonly seen: (body: unknown) => unknown;
+	/**
+	 * Paths of the answer that describe the person but that the seed does not fix, so they are not compared. A route
+	 * with any is partly verified: it is green for everything else, and the manifest entry says what is left out.
+	 */
+	readonly unpinned?: readonly string[];
+}
+
+/** A body with its object keys sorted and its lists in a fixed order: every list in these answers is a set of rows. */
+const sorted = (value: unknown): unknown =>
+	Array.isArray(value)
+		? value.map(sorted).sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right)))
+		: typeof value === "object" && value !== null
+			? Object.fromEntries(
+					Object.entries(value)
+						.sort(([left], [right]) => left.localeCompare(right))
+						.map(([name, inner]) => [name, sorted(inner)]),
+				)
+			: value;
+
+export const same = (left: unknown, right: unknown) => JSON.stringify(sorted(left)) === JSON.stringify(sorted(right));
+
+/**
+ * The body without the values at the named paths. A path is object keys joined by dots, from the root; a list is
+ * transparent (`rows.computed_at` is `computed_at` in every row). Only the listed paths go: everything else,
+ * including a field nobody expects, stays in the comparison.
+ */
+export function withoutPaths(value: unknown, paths: readonly string[]): unknown {
+	const strip = (node: unknown, rest: readonly (readonly string[])[]): unknown => {
+		if (Array.isArray(node)) return node.map((entry) => strip(entry, rest));
+		if (typeof node !== "object" || node === null) return node;
+		return Object.fromEntries(
+			Object.entries(node).flatMap(([name, inner]) => {
+				const here = rest.filter((path) => path[0] === name);
+				if (here.some((path) => path.length === 1)) return [];
+				return [[name, strip(inner, here.map((path) => path.slice(1)))]];
+			}),
+		);
+	};
+	return strip(
+		value,
+		paths.map((path) => path.split(".")),
+	);
+}
+
+const ownConnections = "SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?";
+const jsonBytes = (column: string, orEmpty = false) =>
+	isPostgresStorageBackend()
+		? `octet_length(${orEmpty ? `COALESCE(${column}::text, '')` : `${column}::text`})`
+		: `LENGTH(CAST(${orEmpty ? `COALESCE(${column}, '')` : column} AS BLOB))`;
+const notDeleted = () => (isPostgresStorageBackend() ? "deleted = FALSE" : "deleted = 0");
+
+/** What one person's connection holds in one stream, read from the stored rows and the seed, never from a route. */
+export interface StreamHold {
+	blobBytes: number;
+	blobCount: number;
+	connectionId: string;
+	connectorId: string;
+	firstIngested: string | null;
+	firstRecordTime: string | null;
+	historyBytes: number;
+	historyCount: number;
+	lastEmitted: string | null;
+	lastIngested: string | null;
+	lastRecordTime: string | null;
+	recordBytes: number;
+	recordCount: number;
+	rejectionBytes: number;
+	rejectionCount: number;
+	stream: string;
+}
+
+const emptyHold = (connectorId: string, connectionId: string, stream: string): StreamHold => ({
+	blobBytes: 0,
+	blobCount: 0,
+	connectionId,
+	connectorId,
+	firstIngested: null,
+	firstRecordTime: null,
+	historyBytes: 0,
+	historyCount: 0,
+	lastEmitted: null,
+	lastIngested: null,
+	lastRecordTime: null,
+	recordBytes: 0,
+	recordCount: 0,
+	rejectionBytes: 0,
+	rejectionCount: 0,
+	stream,
+});
+
+/** The stream's record-time field, from the shipped manifest (install-level: the same for everyone). */
+function consentTimeField(connectorId: string, stream: string): string | null {
+	const entry = readShippedManifests().find((candidate) => candidate.file === `${connectorId}.json`);
+	const streams = (entry?.manifest as { streams?: { consent_time_field?: string | null; name: string }[] } | undefined)?.streams;
+	return streams?.find((candidate) => candidate.name === stream)?.consent_time_field ?? null;
+}
+
+const earlier = (left: string | null, right: string | null) => (left === null || (right !== null && right < left) ? right : left);
+const later = (left: string | null, right: string | null) => (left === null || (right !== null && right > left) ? right : left);
+
+type CountRow = {
+	b: number | string;
+	connector_id: string;
+	connector_instance_id: string;
+	n: number | string;
+	stream: string;
+};
+
+/** Every stream a person holds anything in: records, history, blobs or rejected rows, with sizes, counts and times. */
+export async function ownHolds(subject: string): Promise<StreamHold[]> {
+	const holds = new Map<string, StreamHold>();
+	const hold = (connectorId: string, connectionId: string, stream: string) => {
+		const key = `${connectionId}\n${stream}`;
+		const found = holds.get(key) ?? emptyHold(connectorId, connectionId, stream);
+		holds.set(key, found);
+		return found;
+	};
+	const grouped = (sql: string) => sqlAll<CountRow>(sql, [subject]);
+	const group = "GROUP BY connector_instance_id, connector_id, stream";
+	for (const row of await grouped(
+		`SELECT connector_instance_id, connector_id, stream, COUNT(*) AS n, COALESCE(SUM(${jsonBytes("record_json")}), 0) AS b FROM records WHERE ${notDeleted()} AND connector_instance_id IN (${ownConnections}) ${group}`,
+	)) {
+		const found = hold(row.connector_id, row.connector_instance_id, row.stream);
+		found.recordCount = Number(row.n);
+		found.recordBytes = Number(row.b);
+	}
+	for (const row of await grouped(
+		`SELECT connector_instance_id, connector_id, stream, COUNT(*) AS n, COALESCE(SUM(${jsonBytes("record_json", true)}), 0) AS b FROM record_changes WHERE connector_instance_id IN (${ownConnections}) ${group}`,
+	)) {
+		const found = hold(row.connector_id, row.connector_instance_id, row.stream);
+		found.historyCount = Number(row.n);
+		found.historyBytes = Number(row.b);
+	}
+	for (const row of await grouped(
+		`SELECT bb.connector_instance_id AS connector_instance_id, bb.connector_id AS connector_id, bb.stream AS stream, COUNT(*) AS n, COALESCE(SUM(blobs.size_bytes), 0) AS b FROM blob_bindings bb JOIN blobs ON blobs.blob_id = bb.blob_id WHERE bb.connector_instance_id IN (${ownConnections}) GROUP BY bb.connector_instance_id, bb.connector_id, bb.stream`,
+	)) {
+		const found = hold(row.connector_id, row.connector_instance_id, row.stream);
+		found.blobCount = Number(row.n);
+		found.blobBytes = Number(row.b);
+	}
+	for (const row of await grouped(
+		`SELECT connector_instance_id, connector_id, stream, COUNT(*) AS n, COALESCE(SUM(payload_bytes), 0) AS b FROM record_rejections WHERE connector_instance_id IN (${ownConnections}) ${group}`,
+	)) {
+		const found = hold(row.connector_id, row.connector_instance_id, row.stream);
+		found.rejectionCount = Number(row.n);
+		found.rejectionBytes = Number(row.b);
+	}
+	// Times: when each row was taken in, and the time its stream's manifest field names inside the record.
+	for (const row of await sqlAll<{
+		connector_id: string;
+		connector_instance_id: string;
+		emitted_at: string;
+		record_json: unknown;
+		stream: string;
+	}>(
+		`SELECT connector_instance_id, connector_id, stream, emitted_at, record_json FROM records WHERE ${notDeleted()} AND connector_instance_id IN (${ownConnections})`,
+		[subject],
+	)) {
+		const found = hold(row.connector_id, row.connector_instance_id, row.stream);
+		found.firstIngested = earlier(found.firstIngested, row.emitted_at);
+		found.lastIngested = later(found.lastIngested, row.emitted_at);
+		found.lastEmitted = later(found.lastEmitted, row.emitted_at);
+		const field = consentTimeField(row.connector_id, row.stream);
+		const data = typeof row.record_json === "string" ? JSON.parse(row.record_json) : row.record_json;
+		const time = field === null ? undefined : (data as Record<string, unknown> | null)?.[field];
+		if (typeof time === "string" && time !== "") {
+			found.firstRecordTime = earlier(found.firstRecordTime, time);
+			found.lastRecordTime = later(found.lastRecordTime, time);
+		}
+	}
+	return [...holds.values()].sort((left, right) =>
+		`${left.connectionId}\n${left.stream}`.localeCompare(`${right.connectionId}\n${right.stream}`),
+	);
+}
+
+const sum = (holds: readonly StreamHold[], pick: (hold: StreamHold) => number) =>
+	holds.reduce((total, one) => total + pick(one), 0);
+const totalBytes = (one: Pick<StreamHold, "blobBytes" | "historyBytes" | "recordBytes" | "rejectionBytes">) =>
+	one.recordBytes + one.historyBytes + one.blobBytes + one.rejectionBytes;
+const earliestOf = (holds: readonly StreamHold[], pick: (hold: StreamHold) => string | null) =>
+	holds.reduce<string | null>((found, one) => earlier(found, pick(one)), null);
+const latestOf = (holds: readonly StreamHold[], pick: (hold: StreamHold) => string | null) =>
+	holds.reduce<string | null>((found, one) => later(found, pick(one)), null);
+
+/**
+ * On PostgreSQL the summary routes report no time bounds and no record-time field for anyone: the answer has `null`
+ * where SQLite's has the seeded times. That is a gap in the route, not an isolation question; null is pinned, so a
+ * time in B's answer, whoever's, is still wrong.
+ */
+const summaryTimes = <T>(times: T): T | null => (isPostgresStorageBackend() ? null : times);
+
+/** What a person's dataset projection says about itself when it is up to date: the same for everyone, so pinned too. */
+const PROJECTION_STATE = { last_error: null, rebuild_status: "idle", source_high_watermark: null, stale_since: null, state: "fresh" } as const;
+const METADATA_STATE = { last_error: null, rebuild_status: "idle", stale_since: null, state: "fresh" } as const;
+
+/** The size measures every dataset row carries, in the names the size and top routes use. */
+const measuresOf = (holds: readonly StreamHold[]) => ({
+	blob_bytes: sum(holds, (one) => one.blobBytes),
+	blob_count: sum(holds, (one) => one.blobCount),
+	current_record_json_bytes: sum(holds, (one) => one.recordBytes),
+	record_count: sum(holds, (one) => one.recordCount),
+	record_history_count: sum(holds, (one) => one.historyCount),
+	record_history_json_bytes: sum(holds, (one) => one.historyBytes),
+	record_rejection_count: sum(holds, (one) => one.rejectionCount),
+	record_rejection_payload_bytes: sum(holds, (one) => one.rejectionBytes),
+	total_retained_bytes: sum(holds, totalBytes),
+});
+
+/** A person's holds per connection, largest first and then by id: the order the top route ranks them in. */
+function perConnection(holds: readonly StreamHold[]) {
+	const byConnection = new Map<string, StreamHold[]>();
+	for (const one of holds) byConnection.set(one.connectionId, [...(byConnection.get(one.connectionId) ?? []), one]);
+	return [...byConnection]
+		.map(([connectionId, list]) => ({
+			connectionId,
+			connectorId: (list[0] as StreamHold).connectorId,
+			measures: measuresOf(list),
+		}))
+		.sort((left, right) => right.measures.total_retained_bytes - left.measures.total_retained_bytes || left.connectionId.localeCompare(right.connectionId));
+}
+
+const queryOf = (request: string) => new URL(request, "http://x.invalid").searchParams;
+
+/** The explore chart's hour boundary of an ISO time. */
+const floorHour = (time: string) => {
+	const date = new Date(time);
+	date.setUTCMinutes(0, 0, 0);
+	return date;
+};
+
+/**
+ * The dense hourly chart a person's own records give: one bucket per hour from the first record's hour to the last,
+ * zero where nothing happened, and the extent of the records themselves. Other granularities are not derived here.
+ */
+async function hourlyBuckets(subject: string, request: string) {
+	const query = queryOf(request);
+	const granularity = query.get("granularity");
+	if (granularity !== "hour") throw new Error(`the chart replay derives hourly buckets only; the request asked for ${granularity}`);
+	const split = (...names: string[]) => new Set(names.flatMap((name) => query.getAll(name)).flatMap((value) => value.split(",")).filter(Boolean));
+	const streams = split("stream", "streams");
+	const connections = split("connection", "connection_id", "connections");
+	const times = (
+		await sqlAll<{ connector_id: string; connector_instance_id: string; emitted_at: string; record_json: unknown; stream: string }>(
+			`SELECT connector_instance_id, connector_id, stream, emitted_at, record_json FROM records WHERE ${notDeleted()} AND connector_instance_id IN (${ownConnections})`,
+			[subject],
+		)
+	)
+		.filter((row) => streams.size === 0 || streams.has(row.stream))
+		.filter((row) => connections.size === 0 || connections.has(row.connector_instance_id))
+		.map((row) => {
+			// A record's chart time is the time its manifest names, and the time it was taken in when it has none.
+			const field = consentTimeField(row.connector_id, row.stream);
+			const data = (typeof row.record_json === "string" ? JSON.parse(row.record_json) : row.record_json) as Record<string, unknown> | null;
+			const named = field === null ? undefined : data?.[field];
+			return typeof named === "string" && named !== "" ? named : row.emitted_at;
+		})
+		.sort();
+	if (times.length === 0) return { buckets: [], extent: { count: 0, end: null, start: null }, granularity, object: "explore_record_buckets", time_zone: "UTC" };
+	const counts = new Map<number, number>();
+	for (const time of times) counts.set(floorHour(time).getTime(), (counts.get(floorHour(time).getTime()) ?? 0) + 1);
+	const buckets: { count: number; end: string; start: string }[] = [];
+	for (let at = floorHour(times[0] as string).getTime(); at <= floorHour(times.at(-1) as string).getTime(); at += 3_600_000)
+		buckets.push({ count: counts.get(at) ?? 0, end: new Date(at + 3_600_000).toISOString(), start: new Date(at).toISOString() });
+	return {
+		buckets,
+		extent: { count: times.length, end: times.at(-1), start: times[0] },
+		granularity,
+		object: "explore_record_buckets",
+		time_zone: "UTC",
+	};
+}
+
+type ManifestStreamForCapabilities = Parameters<typeof buildStreamDiscoveryCapabilities>[0]["stream"];
+
+/** The connector list's one field the seed cannot fix: freshness depends on run history and the staleness policy. */
+const CONNECTOR_NOT_COMPARED = ["data.streams.freshness"];
+
+export const EXACT_ANSWER: Record<string, ExactSpec> = {
+	"AS GET /owner/password": {
+		expected: async ({ person, world }) => ({
+			credential_reveal_people_allowed: ownerCredentialRevealPeopleAllowed(await createPeopleStore().count()),
+			is_admin: person.admin,
+			minimumLength: OWNER_PASSWORD_MIN_LENGTH,
+			object: "owner_password",
+			source: world.credentialSource[person.id],
+		}),
+		seen: (body) => body,
+	},
+	"RS GET /v1/connectors": {
+		expected: async ({ person }) => {
+			const own = (await ownHolds(person.subject)).filter((one) => one.recordCount > 0);
+			const registered = await sqlAll<{ connector_id: string }>("SELECT connector_id FROM connectors");
+			const manifests = new Map(
+				readShippedManifests().map((entry) => {
+					const manifest = entry.manifest as { streams?: ManifestStreamForCapabilities[] };
+					return [entry.file.replace(/\.json$/, ""), manifest.streams ?? []] as const;
+				}),
+			);
+			return {
+				data: registered.map((row) => {
+					const streams = manifests.get(row.connector_id) ?? [];
+					return {
+						connector_id: row.connector_id,
+						connector_key: row.connector_id,
+						object: "connector",
+						source: { id: row.connector_id, kind: "connector" },
+						stream_count: streams.length,
+						streams: streams.map((stream) => {
+							const name = stream.name;
+							const held = own.filter((one) => one.connectorId === row.connector_id && one.stream === name);
+							return {
+								// A function of the shipped stream and the connector id alone: it takes no person.
+								capabilities: buildStreamDiscoveryCapabilities({ connectorId: row.connector_id, stream }),
+								last_updated: latestOf(held, (one) => one.lastEmitted),
+								name,
+								object: "stream",
+								record_count: sum(held, (one) => one.recordCount),
+							};
+						}),
+					};
+				}),
+				object: "list",
+			};
+		},
+		seen: (body) => withoutPaths(body, CONNECTOR_NOT_COMPARED),
+		/**
+		 * Freshness depends on the person's run history and the staleness policy, which the seed does not fix, so it is
+		 * not compared: a foreign `freshness` would pass. The route is verified for everything else.
+		 */
+		unpinned: ["data.streams.freshness"],
+	},
+	"RS GET /v1/owner/live/revisions": {
+		expected: async ({ person, world }) => {
+			const all = await world.ownerLive.snapshot(person.subject);
+			return {
+				data: { revisions: person.admin ? all : { "app-reads": all["app-reads"] } },
+				object: "owner_live_revisions",
+			};
+		},
+		seen: (body) => body,
+	},
+	"AS GET /_ref/dataset/summary": {
+		expected: async ({ person }) => {
+			const holds = await ownHolds(person.subject);
+			const records = holds.filter((one) => one.recordCount > 0);
+			const perConnector = new Map<string, number>();
+			for (const one of records) perConnector.set(one.connectorId, (perConnector.get(one.connectorId) ?? 0) + one.recordCount);
+			return {
+				blob_bytes: sum(holds, (one) => one.blobBytes),
+				connector_count: perConnector.size,
+				earliest_ingested_at: summaryTimes(earliestOf(records, (one) => one.firstIngested)),
+				earliest_record_time: summaryTimes(earliestOf(records, (one) => one.firstRecordTime)),
+				latest_ingested_at: summaryTimes(latestOf(records, (one) => one.lastIngested)),
+				latest_record_time: summaryTimes(latestOf(records, (one) => one.lastRecordTime)),
+				object: "dataset_summary",
+				projection: PROJECTION_STATE,
+				record_changes_json_bytes: sum(holds, (one) => one.historyBytes),
+				record_count: sum(records, (one) => one.recordCount),
+				record_json_bytes: sum(records, (one) => one.recordBytes),
+				stream_count: new Set(records.map((one) => `${one.connectorId}/${one.stream}`)).size,
+				top_connectors: [...perConnector].map(([connector_id, record_count]) => ({
+					connector_id,
+					object: "dataset_connector_summary",
+					record_count,
+				})),
+				// The summary's total leaves out the payloads of rejected rows, which the size and top routes count.
+				total_retained_bytes: sum(holds, (one) => one.recordBytes + one.historyBytes + one.blobBytes),
+			};
+		},
+		seen: (body) => withoutPaths(body, ["projection.computed_at"]),
+	},
+	"AS GET /_ref/dataset/summary/streams": {
+		expected: async ({ person }) => {
+			const perStream = new Map<string, StreamHold[]>();
+			for (const one of (await ownHolds(person.subject)).filter((held) => held.recordCount > 0))
+				perStream.set(`${one.connectorId}\n${one.stream}`, [...(perStream.get(`${one.connectorId}\n${one.stream}`) ?? []), one]);
+			return {
+				filters: { connector_id: null },
+				object: "dataset_summary_streams",
+				projection: PROJECTION_STATE,
+				streams: [...perStream.values()].map((list) => {
+					const first = list[0] as StreamHold;
+					return {
+						connector_id: first.connectorId,
+						consent_time_field: summaryTimes(consentTimeField(first.connectorId, first.stream)),
+						dirty_record_time_bounds: false,
+						earliest_ingested_at: summaryTimes(earliestOf(list, (one) => one.firstIngested)),
+						earliest_record_time: summaryTimes(earliestOf(list, (one) => one.firstRecordTime)),
+						latest_ingested_at: summaryTimes(latestOf(list, (one) => one.lastIngested)),
+						latest_record_time: summaryTimes(latestOf(list, (one) => one.lastRecordTime)),
+						record_count: sum(list, (one) => one.recordCount),
+						record_json_bytes: sum(list, (one) => one.recordBytes),
+						stream: first.stream,
+					};
+				}),
+			};
+		},
+		seen: (body) => withoutPaths(body, ["projection.computed_at", "streams.computed_at"]),
+	},
+	"AS GET /_ref/dataset/top": {
+		expected: async ({ person }) => ({
+			measure: "total_retained_bytes",
+			object: "ref_dataset_top",
+			projection: { dirty: false, metadata: METADATA_STATE },
+			rows: perConnection(await ownHolds(person.subject)).map((held, index) => ({
+				blob_id: null,
+				...held.measures,
+				connector_id: held.connectorId,
+				connector_instance_id: held.connectionId,
+				dirty: false,
+				grain: "connection",
+				grain_key: held.connectionId,
+				measure: "total_retained_bytes",
+				metadata: null,
+				rank: index + 1,
+				record_key: null,
+				scope: "connection",
+				stream: null,
+			})),
+			scope: "connection",
+		}),
+		seen: (body) => withoutPaths(body, ["projection.computed_at", "projection.metadata.computed_at", "rows.computed_at"]),
+	},
+	"AS GET /_ref/dataset/size": {
+		expected: async ({ person }) => ({
+			grain: "connection",
+			object: "ref_dataset_size",
+			projection: { dirty: false, metadata: METADATA_STATE },
+			rows: perConnection(await ownHolds(person.subject)).map((held) => ({
+				...held.measures,
+				connector_id: held.connectorId,
+				connector_instance_id: held.connectionId,
+				dirty: false,
+				grain: "connection",
+			})),
+		}),
+		seen: (body) =>
+			withoutPaths(body, ["projection.computed_at", "projection.metadata.computed_at", "rows.computed_at"]),
+	},
+	"AS GET /_ref/grant-packages/count": {
+		expected: async ({ person }) => {
+			const [row] = await sqlAll<{ n: number | string }>(
+				"SELECT COUNT(*) AS n FROM grant_packages WHERE subject_id = ?",
+				[person.subject],
+			);
+			return { count: Number(row?.n), object: "grant_package_count" };
+		},
+		seen: (body) => body,
+	},
+	"AS GET /_ref/explore/records/buckets": {
+		expected: ({ person, request }) => hourlyBuckets(person.subject, request),
+		seen: (body) => body,
+	},
+};
+
+/** What is wrong with the answers to an `EXACT_ANSWER` route, or null when each person was answered exactly their own. */
+export interface ExactVerdict {
+	readonly vacuous?: string;
+	readonly wrong: string | null;
+}
+
+export function exactVerdict(
+	spec: ExactSpec,
+	answers: { expectedA: unknown; expectedB: unknown; ownA: unknown; seenB: unknown },
+): ExactVerdict {
+	if (same(answers.expectedA, answers.expectedB))
+		return {
+			vacuous: `the two people's expected answers are equal (${JSON.stringify(sorted(answers.expectedA))}), so this route cannot tell them apart`,
+			wrong: null,
+		};
+	if (!same(spec.seen(answers.ownA), answers.expectedA))
+		return {
+			wrong: `A's own answer is ${JSON.stringify(sorted(spec.seen(answers.ownA)))}, not A's ${JSON.stringify(sorted(answers.expectedA))}`,
+		};
+	return same(spec.seen(answers.seenB), answers.expectedB)
+		? { wrong: null }
+		: {
+				wrong: `B's answer is ${JSON.stringify(sorted(spec.seen(answers.seenB)))}; B's own is ${JSON.stringify(sorted(answers.expectedB))}`,
+			};
+}
 
 const REFUSAL = new Set([401, 403, 404]);
 const ok = (status: number | "error") =>
@@ -181,8 +689,13 @@ function personNeedles(p: Person, extra: readonly string[] = []): string[] {
 	const label = p.id.toLowerCase();
 	return [
 		p.app.grantId,
+		p.app.clientId,
+		...p.appAudit.eventIds,
+		...p.appAudit.traceIds,
+		...p.appAudit.readAts,
 		p.blobId,
 		p.collector.connectorInstanceId,
+		p.upload.connectionId,
 		p.collector.deviceId,
 		p.collector.sourceInstanceId,
 		p.connectionId,
@@ -457,10 +970,11 @@ async function seedPerson(
 	const packageResult = (await makePackage(`package of ${Label}`)) as { package_id?: string };
 	ids.packageId = packageResult.package_id ?? "no-package";
 	ids.artifactId = `mua_people_${Label}`;
+	ids.uploadConnectionId = P.upload.connectionId;
 	await createRequestManualUploadArtifactStore().insert({
 		artifactId: ids.artifactId,
-		connectorId: P.connectorId,
-		connectorInstanceId: P.connectionId,
+		connectorId: P.upload.connectorId,
+		connectorInstanceId: P.upload.connectionId,
 		fileName: `private file of ${Label}`,
 		ownerSubjectId: P.subject,
 		stagingPath: `/nonexistent/people-${Label}`,
@@ -543,7 +1057,11 @@ async function seedTargets(
 ): Promise<Targets> {
 	const forA = await seedPerson(world, a, world.people.A);
 	const forB = await seedPerson(world, b, world.people.B);
-	return { ...forA, needlesA: forA.needles, needlesB: forB.needles };
+	return {
+		...forA,
+		needlesA: forA.needles,
+		needlesB: forB.needles,
+	};
 }
 
 interface BuiltRequest {
@@ -567,6 +1085,8 @@ function build(
 		string,
 	];
 	const path = template.replace(/:([A-Za-z_]+)/g, (_, name: string) => {
+		if (name === "connectorId" && /\/manual-upload-/.test(template))
+			return encodeURIComponent(A.upload.connectorId);
 		if (name === "publicId")
 			return template.includes("/bearers/") ? t.bearerId : t.sessionId;
 		if (name === "subscription_id" && listener === "RS")
@@ -618,6 +1138,11 @@ function build(
 		/device-exporters\/(:deviceId|enroll)/.test(template)
 			? { "X-PDPP-Collector-Protocol": A.collector.protocolVersion }
 			: {};
+	const uploadRoute = /^\/_ref\/connectors\/:connectorId\/manual-upload-(draft-connection|staged-artifact|validation-preview)$/;
+	if (uploadRoute.test(template)) {
+		headers["Content-Type"] = "application/vnd.pdpp.manual-upload";
+		query = `file_name=chat.txt&connection_id=${A.upload.connectionId}`;
+	}
 	const bodiless = method === "GET" || method === "DELETE" || method === "OPTIONS";
 	let body: Record<string, unknown> | string | undefined = bodiless ? undefined : {};
 	if (method === "PATCH" && template === "/v1/event-subscriptions/:subscription_id")
@@ -668,6 +1193,10 @@ function build(
 		body = { basis: "provider_confirmed", reason: "provider_retention_policy" };
 	if (/\/state$/.test(template) && method === "PUT")
 		body = { state: { cursor: "b" } };
+	if (uploadRoute.test(template))
+		body = "12/31/23, 10:00 PM - Ada: hello\n12/31/23, 10:01 PM - Bea: hi there\n";
+	if (template === "/_ref/connectors/:connectorId/manual-upload-set")
+		body = { artifact_ids: [t.ids.artifactId as string] };
 	if (template === "/consent/review" || template === "/consent/approve" || template === "/consent/deny")
 		body = { request_uri: A.pendingConsent.requestUri };
 	if (template === "/device/approve" || template === "/device/deny")
@@ -762,6 +1291,7 @@ const A_SPECIFIC = new Set([
 	"tokenIdPublic",
 	"traceId",
 	"registeredClientId",
+	"uploadConnectionId",
 ]);
 
 const VOLATILE = /(_at$|last|seen|expires|now|updated|elapsed|age_|next_|duration)/i;
@@ -868,14 +1398,15 @@ export async function driveRoutes(
 			clearTimeout(guard);
 			if (/\/owner\/password\/change/.test(key) && ok(response.status))
 				callerB.password = NEW_B_PASSWORD;
-			// The same request with every id of A's replaced by one that names nothing.
+			const bodyText = request.body === undefined ? "" : JSON.stringify(request.body);
+			// The same request with every id of A's replaced by one that names nothing. An id counts whether the
+			// path, the query or the body carries it.
 			const named = Object.entries(targets.ids)
 				.filter(([name]) => A_SPECIFIC.has(name))
 				.map(([, value]) => value)
 				.concat(targets.rsSubscriptionId, targets.sessionId, targets.bearerId)
-				.filter((id) => id.length > 5 && request.path.includes(id));
+				.filter((id) => id.length > 5 && (request.path.includes(id) || bodyText.includes(id)));
 			// A route keyed by a URI in its body (the agent-connect registration) names A's request there.
-			const bodyText = request.body === undefined ? "" : JSON.stringify(request.body);
 			const bodyKeyed = bodyText.includes(world.people.A.pendingConsent.requestUri);
 			if (bodyKeyed) named.push(world.people.A.pendingConsent.requestUri);
 			let differsFromUnknown: boolean | undefined;
@@ -908,7 +1439,9 @@ export async function driveRoutes(
 			}
 			let ownSaw: string[] = [];
 			let ownStatus: number | undefined;
-			let bodyDiffers: boolean | undefined;
+			let exactWrong: string | null | undefined;
+			let exactVacuous: string | undefined;
+			let exactUnpinned: readonly string[] | undefined;
 			let ownSawB: string[] = [];
 			let adminStatus: number | undefined;
 			if (request.method === "GET") {
@@ -919,9 +1452,19 @@ export async function driveRoutes(
 					request.credential,
 				);
 				ownStatus = own.status;
-				const stable = (text: string) =>
-					text.replace(/"(request_id|[a-z_]*(_at|expires|now|seen)[a-z_]*)":"[^"]*"/gi, "");
-				bodyDiffers = stable(own.text) !== stable(response.text);
+				const spec = EXACT_ANSWER[key];
+				if (spec !== undefined) {
+					const [A, B] = [world.people.A, world.people.B];
+					const verdict = exactVerdict(spec, {
+						expectedA: await spec.expected({ person: A, request: request.path, world }),
+						expectedB: await spec.expected({ person: B, request: request.path, world }),
+						ownA: own.body,
+						seenB: response.body,
+					});
+					exactWrong = verdict.wrong;
+					exactVacuous = verdict.vacuous;
+					exactUnpinned = spec.unpinned;
+				}
 				ownSaw = targets.needlesA.filter((needle) => answerText(own).includes(needle));
 				adminStatus = own.status;
 				ownSawB = targets.needlesB.filter((needle) =>
@@ -953,7 +1496,9 @@ export async function driveRoutes(
 				anonLeaked,
 				...(anonStatus === undefined ? {} : { anonStatus }),
 				changedA: mutating ? (await snapshotA()) !== before : false,
-				...(bodyDiffers === undefined ? {} : { bodyDiffers }),
+				...(exactWrong === undefined ? {} : { exactWrong }),
+				...(exactVacuous === undefined ? {} : { exactVacuous }),
+				...(exactUnpinned === undefined ? {} : { exactUnpinned }),
 				...(response.text === "" ? { bodyEmpty: true } : {}),
 				...(differsFromUnknown === undefined ? {} : { differsFromUnknown }),
 				...(unknownStatus === undefined ? {} : { unknownStatus }),
@@ -1074,11 +1619,19 @@ export function judge(cls: RouteClass, key: string, seen: Observation): Judgemen
 		// an empty or different answer is what a request that reads nothing gives too.
 		// Only the count routes, where the two people hold different amounts, prove it
 		// from the answers alone.
+		if (method === "GET" && seen.exactVacuous !== undefined)
+			return { detail: seen.exactVacuous, kind: "undriven" };
+		if (method === "GET" && seen.exactWrong !== undefined)
+			return seen.exactWrong === null
+				? seen.exactUnpinned === undefined
+					? { detail: "B's answer is exactly B's own and holds none of A's", kind: "green" }
+					: {
+							detail: `B's answer is exactly B's own and holds none of A's, except ${seen.exactUnpinned.join(", ")}, which the seed does not fix and which are not compared`,
+							kind: "partial",
+							unpinned: seen.exactUnpinned,
+						}
+				: { detail: seen.exactWrong, kind: "leak" };
 		if (method === "GET" && seen.ownSaw.length === 0) {
-			if (COUNT_ORACLE.has(key))
-				return seen.bodyDiffers === true
-					? { detail: "B's answer differs from A's although the two hold different amounts", kind: "green" }
-					: { detail: "B's answer equals A's although the two hold different amounts", kind: "leak" };
 			return {
 				detail: "A's own answer holds none of A's names, so B's holding none proves nothing",
 				kind: "undriven",
@@ -1094,23 +1647,26 @@ export function judge(cls: RouteClass, key: string, seen: Observation): Judgemen
  * leak is still not a pass while a route was undriven (`cannot_drive`) or is
  * known to leak (`known_red`): both are open work, and `complete` says so.
  */
-export function openWork(entries: Record<string, { result: string }>): {
+export function openWork(entries: Record<string, { partial?: readonly string[]; result: string }>): {
 	readonly cannotDrive: number;
 	readonly complete: boolean;
 	readonly knownRed: number;
+	readonly partial: number;
 	readonly summary: string;
 } {
 	const count = (result: string) =>
 		Object.values(entries).filter((entry) => entry.result === result).length;
 	const cannotDrive = count("cannot_drive");
 	const knownRed = count("known_red");
-	const complete = cannotDrive === 0 && knownRed === 0;
+	const partial = Object.values(entries).filter((entry) => (entry.partial?.length ?? 0) > 0).length;
+	const complete = cannotDrive === 0 && knownRed === 0 && partial === 0;
 	return {
 		cannotDrive,
 		complete,
 		knownRed,
+		partial,
 		summary: complete
-			? "every route driven and none leaks"
-			: `NOT COMPLETE: ${knownRed} known_red (leak today), ${cannotDrive} cannot_drive (never driven, so open, not passed)`,
+			? "every route driven, fully compared, and none leaks"
+			: `NOT COMPLETE: ${knownRed} known_red (leak today), ${cannotDrive} cannot_drive (never driven, so open, not passed), ${partial} partial (clean, but part of the answer is not compared)`,
 	};
 }

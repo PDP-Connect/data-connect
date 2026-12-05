@@ -123,25 +123,22 @@
 		"AS GET /_ref/app-history": {
 			"class": "person",
 			"evidence": "replayed",
-			"result": "cannot_drive",
-			"code": "control_sees_no_seed",
-			"reason": "A's own answer to this read holds none of A's seeded names, so B's empty or different answer does not show B was kept from A's data.",
+			"result": "green_guard",
+			"reason": "Replayed: B answered 200 with none of A's things.",
 			"readAuthority": "pending:S2"
 		},
 		"AS GET /_ref/app-history/last-read": {
 			"class": "person",
-			"evidence": "read",
-			"result": "cannot_drive",
-			"code": "needs_read_audit_events",
-			"reason": "the answer is built from the read audit trail, which the world's seed reads do not write before the replay",
+			"evidence": "replayed",
+			"result": "green_guard",
+			"reason": "Replayed: B answered 200 with none of A's things.",
 			"readAuthority": "pending:S2"
 		},
 		"AS GET /_ref/app-history/records": {
 			"class": "person",
-			"evidence": "read",
-			"result": "cannot_drive",
-			"code": "needs_read_audit_events",
-			"reason": "the answer is built from the read audit trail, which the world's seed reads do not write before the replay",
+			"evidence": "replayed",
+			"result": "green_guard",
+			"reason": "Replayed: B answered 200 with none of A's things.",
 			"readAuthority": "pending:S2"
 		},
 		"AS GET /_ref/approvals": {
@@ -274,12 +271,10 @@
 			"readAuthority": "function"
 		},
 		"AS GET /_ref/connectors/:connectorId/manual-upload-setup": {
-			"class": "person",
-			"evidence": "read",
-			"result": "cannot_drive",
-			"code": "needs_other_connector_kind",
-			"reason": "the world's one connector offers none of manual upload, browser enrollment or provider sign-in, so the route answers 409 before it reads anything",
-			"readAuthority": "pending:S2"
+			"class": "public",
+			"evidence": "replayed",
+			"result": "not_applicable",
+			"reason": "Returns the connector's manual-upload setup (the file kinds it accepts and how to export them), no stored record and no person's data (probed: the answer for A and B is the same)."
 		},
 		"AS GET /_ref/connectors/:connectorId/schedule": {
 			"class": "person",
@@ -298,7 +293,7 @@
 			"class": "person",
 			"evidence": "isolation",
 			"result": "green_guard",
-			"reason": "Replayed: B answered 200 with none of A's things.",
+			"reason": "Replayed: B's answer is exactly what B's own seeded rows give: every count, size in bytes, time and the projection's state. Only the time the projection was computed is not compared; a foreign row, count, time, size, object or field is wrong.",
 			"test": {
 				"file": "test/people-server-isolation.test.ts",
 				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
@@ -309,7 +304,7 @@
 			"class": "person",
 			"evidence": "isolation",
 			"result": "green_guard",
-			"reason": "Replayed: B's answer differs from A's answer to the same request.",
+			"reason": "Replayed: B's answer is exactly what B's own seeded rows give: every count, size in bytes, time and the projection's state. Only the time the projection was computed is not compared; a foreign row, count, time, size, object or field is wrong.",
 			"test": {
 				"file": "test/people-server-isolation.test.ts",
 				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
@@ -320,14 +315,14 @@
 			"class": "person",
 			"evidence": "replayed",
 			"result": "green_guard",
-			"reason": "Replayed: B's answer differs from A's answer to the same request.",
+			"reason": "Replayed: B's answer is exactly what B's own seeded rows give: every count, size in bytes, time and the projection's state. Only the time the projection was computed is not compared; a foreign row, count, time, size, object or field is wrong.",
 			"readAuthority": "function"
 		},
 		"AS GET /_ref/dataset/top": {
 			"class": "person",
 			"evidence": "replayed",
 			"result": "green_guard",
-			"reason": "Replayed: B answered 200 with none of A's things.",
+			"reason": "Replayed: B's answer is exactly what B's own seeded rows give: every count, size in bytes, time and the projection's state. Only the time the projection was computed is not compared; a foreign row, count, time, size, object or field is wrong.",
 			"readAuthority": "function"
 		},
 		"AS GET /_ref/deployment": {
@@ -398,7 +393,7 @@
 			"class": "person",
 			"evidence": "isolation",
 			"result": "green_guard",
-			"reason": "Replayed: B's answer differs from A's answer to the same request.",
+			"reason": "Replayed: B's answer is exactly the chart B's own seeded rows give: every hourly bucket with its count, and the extent. A foreign bucket, count, time or field is wrong.",
 			"test": {
 				"file": "test/people-server-isolation.test.ts",
 				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
@@ -441,7 +436,7 @@
 			"class": "person",
 			"evidence": "replayed",
 			"result": "green_guard",
-			"reason": "Replayed: B's answer differs from A's answer to the same request.",
+			"reason": "Replayed: B's answer is exactly the count of B's own packages in the store, and A's differs.",
 			"readAuthority": "function"
 		},
 		"AS GET /_ref/grants": {
@@ -792,9 +787,8 @@
 		"AS GET /owner/password": {
 			"class": "person",
 			"evidence": "replayed",
-			"result": "cannot_drive",
-			"code": "control_sees_no_seed",
-			"reason": "A's own answer to this read holds none of A's seeded names, so B's empty or different answer does not show B was kept from A's data.",
+			"result": "green_guard",
+			"reason": "Replayed: the whole body is exactly what the fixture gives each person (the environment password of an admin for A; B's own app password of a member for B; the minimum length and the people-count flag from the server's own constants), with no other field.",
 			"readAuthority": "pending:S2"
 		},
 		"AS GET /owner/people": {
@@ -825,12 +819,10 @@
 			"reason": "Public form: the recovery page holds nothing of anyone's."
 		},
 		"AS GET /owner/session": {
-			"class": "person",
+			"class": "public",
 			"evidence": "replayed",
-			"result": "cannot_drive",
-			"code": "control_sees_no_seed",
-			"reason": "A's own answer to this read holds none of A's seeded names, so B's empty or different answer does not show B was kept from A's data.",
-			"readAuthority": "pending:S2"
+			"result": "not_applicable",
+			"reason": "Answers 204 with no body to any signed-in person: it only says whether the caller's own session is live (probed: A and B get the same empty answer)."
 		},
 		"AS GET /owner/sessions": {
 			"class": "person",
@@ -1029,35 +1021,31 @@
 		},
 		"AS POST /_ref/connectors/:connectorId/manual-upload-draft-connection": {
 			"class": "person",
-			"evidence": "read",
-			"result": "cannot_drive",
-			"code": "needs_other_connector_kind",
-			"reason": "the world's one connector offers none of manual upload, browser enrollment or provider sign-in, so the route answers 409 before it reads anything",
-			"readAuthority": "pending:S2"
+			"evidence": "replayed",
+			"result": "refused",
+			"readAuthority": "pending:S2",
+			"status": 404
 		},
 		"AS POST /_ref/connectors/:connectorId/manual-upload-set": {
 			"class": "person",
-			"evidence": "read",
-			"result": "cannot_drive",
-			"code": "needs_other_connector_kind",
-			"reason": "the world's one connector offers none of manual upload, browser enrollment or provider sign-in, so the route answers 409 before it reads anything",
-			"readAuthority": "pending:S2"
+			"evidence": "replayed",
+			"result": "refused",
+			"readAuthority": "pending:S2",
+			"status": 404
 		},
 		"AS POST /_ref/connectors/:connectorId/manual-upload-staged-artifact": {
 			"class": "person",
-			"evidence": "read",
-			"result": "cannot_drive",
-			"code": "needs_other_connector_kind",
-			"reason": "the world's one connector offers none of manual upload, browser enrollment or provider sign-in, so the route answers 409 before it reads anything",
-			"readAuthority": "pending:S2"
+			"evidence": "replayed",
+			"result": "refused",
+			"readAuthority": "pending:S2",
+			"status": 404
 		},
 		"AS POST /_ref/connectors/:connectorId/manual-upload-validation-preview": {
 			"class": "person",
-			"evidence": "read",
-			"result": "cannot_drive",
-			"code": "needs_other_connector_kind",
-			"reason": "the world's one connector offers none of manual upload, browser enrollment or provider sign-in, so the route answers 409 before it reads anything",
-			"readAuthority": "pending:S2"
+			"evidence": "replayed",
+			"result": "refused",
+			"readAuthority": "pending:S2",
+			"status": 404
 		},
 		"AS POST /_ref/connectors/:connectorId/provider-auth-initiate": {
 			"class": "person",
@@ -1912,9 +1900,9 @@
 		"RS GET /v1/connectors": {
 			"class": "person",
 			"evidence": "replayed",
-			"result": "cannot_drive",
-			"code": "control_sees_no_seed",
-			"reason": "A's own answer to this read holds none of A's seeded names, so B's empty or different answer does not show B was kept from A's data.",
+			"result": "green_guard",
+			"reason": "Replayed: the whole list is exactly what the store gives each person: every registered connector with its manifest streams and each person's own record counts from their rows (A's two messages and B's one; an install-wide sum is three). Each stream's last-updated time is B's own too. The connector key and each stream's capabilities are compared with the shipped manifest and the connector id, so a foreign value or an extra field inside capabilities is wrong. Not compared: each stream's freshness, which depends on run history the seed does not fix; the route is partly verified, and a foreign freshness would pass. A foreign row, count, time or field is wrong.",
+			"partial": ["data.streams.freshness"],
 			"readAuthority": "pending:S2"
 		},
 		"RS GET /v1/event-subscriptions": {
@@ -2002,20 +1990,16 @@
 			"adminGate": "session"
 		},
 		"RS GET /v1/owner/connector-install/readiness": {
-			"class": "person",
+			"class": "public",
 			"evidence": "replayed",
-			"result": "cannot_drive",
-			"code": "control_sees_no_seed",
-			"reason": "A's own answer to this read holds none of A's seeded names, so B's empty or different answer does not show B was kept from A's data. Install-wide: Install-wide verdicts on whether a connector can be set up on this host. The diagnostic detail, which can name host paths, is shown only to an admin (owner-connector-install.ts readiness).",
-			"readAuthority": "pending:S2"
+			"result": "not_applicable",
+			"reason": "Install-wide: Install-wide verdicts on whether a connector can be set up on this host. The diagnostic detail, which can name host paths, is shown only to an admin (owner-connector-install.ts readiness)."
 		},
 		"RS GET /v1/owner/connector-install/status": {
-			"class": "person",
+			"class": "public",
 			"evidence": "replayed",
-			"result": "cannot_drive",
-			"code": "control_sees_no_seed",
-			"reason": "A's own answer to this read holds none of A's seeded names, so B's empty or different answer does not show B was kept from A's data. Install-wide: Install-wide: which connector packages are installed and what is selected. It shows nothing tied to a person.",
-			"readAuthority": "pending:S2"
+			"result": "not_applicable",
+			"reason": "Install-wide: Install-wide: which connector packages are installed and what is selected. It shows nothing tied to a person."
 		},
 		"RS GET /v1/owner/connector-templates": {
 			"class": "person",
@@ -2048,9 +2032,8 @@
 		"RS GET /v1/owner/live/revisions": {
 			"class": "person",
 			"evidence": "replayed",
-			"result": "cannot_drive",
-			"code": "control_sees_no_seed",
-			"reason": "A's own answer to this read holds none of A's seeded names, so B's empty or different answer does not show B was kept from A's data. Each person gets only the counter of their own app reads; the install-wide topics (desktop settings, remote access) go to an admin alone (people-risks.test.ts, live revisions give a member only their own counter).",
+			"result": "green_guard",
+			"reason": "Replayed: the whole body is exactly what the server's own revision registry holds for each person: A (admin) its app-reads revision and the install-wide topics, B only B's own app-reads revision; a swapped pair is wrong.",
 			"readAuthority": "pending:S2"
 		},
 		"RS GET /v1/owner/reachability/catalog": {
