@@ -275,14 +275,18 @@ class Caller {
 	}
 }
 
-interface PersonTargets {
+export interface PersonTargets {
 	ids: Record<string, string>;
+	/** The bearer of the person's hosted-MCP grant package (one grant per connection, read through `/mcp`). */
+	packageToken: string;
 	rsSubscriptionId: string;
 	sessionId: string;
 	bearerId: string;
 }
 
 export interface Targets extends PersonTargets {
+	/** B's own ids and credentials, for the calls B makes as itself. */
+	readonly ofB: PersonTargets;
 	/** What marks an answer as holding A's things: A's ids that B has no equal of, and the text A's rows carry. */
 	needlesA: string[];
 	/** The same for B. */
@@ -456,8 +460,9 @@ async function seedPerson(
 	});
 	// A holds two packages and B one, for the count routes.
 	if (P.id === "A") await makePackage("second package of A");
-	const packageResult = (await makePackage(`package of ${Label}`)) as { package_id?: string };
+	const packageResult = (await makePackage(`package of ${Label}`)) as { package_id?: string; token?: string };
 	ids.packageId = packageResult.package_id ?? "no-package";
+	const packageToken = packageResult.token ?? "no-package-token";
 	ids.artifactId = `mua_people_${Label}`;
 	await createRequestManualUploadArtifactStore().insert({
 		artifactId: ids.artifactId,
@@ -513,7 +518,7 @@ async function seedPerson(
 	ids.userCode =
 		(device.body as { user_code?: string } | null)?.user_code ?? "no-code";
 
-	return { bearerId, ids, rsSubscriptionId, sessionId };
+	return { bearerId, ids, packageToken, rsSubscriptionId, sessionId };
 }
 
 async function seedTargets(
@@ -522,7 +527,7 @@ async function seedTargets(
 	b: Caller,
 ): Promise<Targets> {
 	const forA = await seedPerson(world, a, world.people.A);
-	await seedPerson(world, b, world.people.B);
+	const forB = await seedPerson(world, b, world.people.B);
 	const db = openPersonalDb(world.backend);
 	const schema = await readSchema(db);
 	const roles = await findColumnRoles(db, schema);
@@ -537,6 +542,7 @@ async function seedTargets(
 	return {
 		...forA,
 		knownIds,
+		ofB: forB,
 		markA: markedA,
 		markB: markedB,
 		roles,

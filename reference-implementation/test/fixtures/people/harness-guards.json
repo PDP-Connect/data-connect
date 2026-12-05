@@ -84,6 +84,18 @@
 				"no file outside read-authority.ts casts a value to a read authority"
 			],
 			"why": "New code must not use the resolvers that fall back to the install's owner, and an authority cannot be made by a cast. Added with the read authority function (S2a). The bare-timer inventory that an earlier commit added here is lane 4's and is not in this PR."
+		},
+		{
+			"file": "test/people-mcp-isolation.test.ts",
+			"mustContain": [
+				"a tool or resource template with no case in mcp-calls.ts",
+				"needlesHeldBeyondRequest(answer, mcpCase, needlesOf(victim))",
+				"changed: changedTables(before, after)",
+				"for (const attacker of [\"B\", \"A\"] as const)",
+				"the check fires: A's own credential presented as the caller is a leak on every data tool",
+				"no call showed the person's own data, so the leak check is blind there"
+			],
+			"why": "Every tool and resource of the hosted MCP surface needs cases; each call is scanned for the other person's markers and ids and followed by a hash of that person's rows; both people act as the attacker, so a fault that serves whoever called first shows whichever of them calls first; the owner's own calls must show their own data, or an empty answer would pass as clean."
 		}
 	],
 	"manifestNeverWeaker": {
