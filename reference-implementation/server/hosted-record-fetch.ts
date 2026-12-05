@@ -95,7 +95,9 @@ async function projectHostedRecord(response: Response, url: URL, handle: string,
       legacy.connector_instance_id = storedId;
       legacy.instance_id = storedId;
     } else if (key === "links") {
-      const { self: _theirs, ...otherLinks } = record.links as Record<string, unknown>;
+      // The upstream `links` may be missing, null or not an object: only a plain object's other links carry over.
+      const upstream = value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+      const otherLinks = Object.fromEntries(Object.entries(upstream).filter(([name]) => name !== "self"));
       legacy.links = selfReference ? { ...otherLinks, self: selfReference } : otherLinks;
     } else {
       legacy[key] = value;

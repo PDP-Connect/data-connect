@@ -71,6 +71,26 @@ test("the legacy self link echoes only the contract's query keys", async () => {
   assert.deepEqual(self.searchParams.getAll("connection_id"), ["cin_a"]);
 });
 
+// A record-shaped answer need not carry a usable `links` object. The answer still gets its legacy shape, with the
+// self link the caller can replay, and nothing throws.
+for (const [label, links] of [
+  ["null", null],
+  ["a string", "x"],
+  ["an array", ["x"]],
+  ["a number", 7],
+] as const) {
+  test(`a record whose links are ${label} still gets its legacy shape and a self link`, async () => {
+    const { fetch: hosted } = hostedFetch(() =>
+      Response.json({ connector_key: "source-a", id: "rec-1", instance_id: "public-a", links, object: "record" })
+    );
+    const response = await hosted(REQUEST, INIT);
+    const body = (await response.json()) as { connection_id: string; links: Record<string, string> };
+    assert.equal(body.connection_id, "cin_a");
+    assert.deepEqual(Object.keys(body.links), ["self"]);
+    assert.match(body.links.self ?? "", /connection_id=cin_a/u);
+  });
+}
+
 // The legacy shape is returned only to a caller that presented the stored id; every other request is answered
 // pairwise, with no stored id anywhere in the response.
 test("a request that carries the app's handle is answered pairwise, with no stored id", async () => {
