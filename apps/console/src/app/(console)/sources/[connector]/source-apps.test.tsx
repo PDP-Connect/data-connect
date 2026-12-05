@@ -108,3 +108,13 @@ test("the data source page and the Apps page list the same rows from the same in
   const names = (rowLinks: (string | null)[]) => rowLinks.map((text) => ["Claude Code", "Claude"].find((name) => text?.startsWith(name) && !(name === "Claude" && text.startsWith("Claude Code")))).sort();
   assert.deepEqual(names(read(source)), names(read(list)));
 });
+
+test("an inventory that does not hold this data source cannot say who reads it: could not check, never no access", async () => {
+  const { appsReadingSource } = await import("./source-apps.tsx");
+  const reading = [claude("claude-code-client-metadata", "Claude Code")];
+  // Complete inventory: the app that reads "mail" is listed.
+  assert.equal(appsReadingSource(reading, new Map([["mail", "Gmail"]]), "mail")?.length, 1);
+  // Partial inventory that misses this data source (the source list is still loading or came back short).
+  assert.equal(appsReadingSource(reading, new Map([["other", "Other"]]), "mail"), null);
+  assert.equal(appsReadingSource(reading, new Map(), "mail"), null);
+});

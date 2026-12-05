@@ -590,3 +590,48 @@ test("the name warning reads a return host the same way as the verified address"
   assert.equal(find(groupGrantAccessByApp([verified, longer]), "cli_longer")?.sharesName, true);
   assert.equal(find(groupGrantAccessByApp([verified, port]), "cli_port")?.sharesName, true);
 });
+
+const stoppedSource = (id: string): Registration["sources"] => [
+  {
+    source: { kind: "connector", id: "gmail", connector_id: "gmail", connection_id: "mail" },
+    kinds: ["messages"],
+    in_force: false,
+    first_issued_at: "2026-01-01T00:00:00Z",
+    expires_at: null,
+    stopped_at: "2026-11-01T00:00:00Z",
+    stopped_reason: "removed",
+    last_read_at: null,
+    grant_ids: [id],
+    active_grant_ids: [],
+    package_ids: [],
+  },
+];
+
+test("only a verified app that is reading now vouches for an address; a stopped one does not", () => {
+  const stoppedVerified = claudeDocument("mcp-oauth-client-metadata", "Claude", { sources: stoppedSource("verified-grant") });
+  const returning = ofOneApp("cli_returning", { client_name: "Claude", return_host: "claude.ai" });
+  const find = (apps: AppAccess[], id: string) => apps.find((app) => app.clientIds.includes(id));
+  // The verified app was removed: an unverified one returning to its old address gets the unconfirmed prompt.
+  assert.equal(find(groupGrantAccessByApp([stoppedVerified, returning]), "cli_returning")?.returnsToVerifiedOrigin, false);
+  // While the verified app is reading, the same registration returning to its address is not doubted.
+  const reading = claudeDocument("mcp-oauth-client-metadata", "Claude");
+  assert.equal(find(groupGrantAccessByApp([reading, returning]), "cli_returning")?.returnsToVerifiedOrigin, true);
+});
+
+test("a name is the same name whatever its case, spacing or invisible characters", () => {
+  const verified = claudeDocument("mcp-oauth-client-metadata", "Claude");
+  const find = (apps: AppAccess[], id: string) => apps.find((app) => app.clientIds.includes(id));
+  for (const given of ["claude", "CLAUDE", "Cla\u200Bude", "  Claude  ", "\u00A0Claude\u00A0", "Claude\u2060"]) {
+    const lookalike = ofOneApp("cli_lookalike", { client_name: given, return_host: "claude.example.net" });
+    const apps = groupGrantAccessByApp([verified, lookalike]);
+    assert.equal(find(apps, "cli_lookalike")?.sharesName, true, JSON.stringify(given));
+    // The name it gave is the name shown.
+    assert.equal(find(apps, "cli_lookalike")?.name, given.trim() || given);
+  }
+  // Two rows with the same name, spelled differently, say where each returns.
+  const first = ofOneApp("cli_a", { client_name: "Notes", return_host: "a.example" });
+  const second = ofOneApp("cli_b", { client_name: "notes ", return_host: "b.example" });
+  const apps = groupGrantAccessByApp([first, second]);
+  assert.equal(find(apps, "cli_a")?.showPlace, true);
+  assert.equal(find(apps, "cli_b")?.showPlace, true);
+});

@@ -235,6 +235,16 @@ function appRowKey(
   return JSON.stringify(["registration", registration.client_id]);
 }
 
+/** The key two names are compared by: case-folded, spaces collapsed, zero-width and format characters removed. */
+function nameKey(name: string): string {
+  return name
+    .normalize("NFKC")
+    .replace(/[\p{Cf}]/gu, "")
+    .replace(/\s+/gu, " ")
+    .trim()
+    .toLowerCase();
+}
+
 /** Complete registrations only: access comes from permissions, never event outcomes. */
 export function groupGrantAccessByApp(
   registrations: readonly import("../lib/ref-client.ts").AppAccess[],
@@ -438,13 +448,20 @@ export function groupGrantAccessByApp(
       (app.sourceAccess.some((row) => row.expires_at && Date.parse(row.expires_at) <= now) ? "expired" : "removed");
   }
   const verifiedApps = [...groups.values()].filter((other) => other.verified);
+  // Only a verified app that is reading now vouches for its address: one that was removed no longer does.
+  const verifiedReading = verifiedApps.filter((other) => other.state === "reading");
   for (const [key, app] of groups) {
-    app.showPlace = [...groups.values()].some((other) => other !== app && other.name === app.name);
+    const appName = nameKey(app.name);
+    app.showPlace = [...groups.values()].some((other) => other !== app && nameKey(other.name) === appName);
     // Only an app nobody confirmed can pass for a verified one by the name it gave. It does when it returns somewhere
     // other than the verified app's address; returning to that address is not a reason to doubt it.
-    const sameName = verifiedApps.filter((other) => other.name === app.name);
-    app.returnsToVerifiedOrigin = !app.verified && verifiedApps.some((other) => other.verifiedHost === app.place);
-    app.sharesName = !app.verified && named.has(key) && sameName.length > 0 && !sameName.some((other) => other.verifiedHost === app.place);
+    const sameName = verifiedApps.filter((other) => nameKey(other.name) === appName);
+    app.returnsToVerifiedOrigin = !app.verified && verifiedReading.some((other) => other.verifiedHost === app.place);
+    app.sharesName =
+      !app.verified &&
+      named.has(key) &&
+      sameName.length > 0 &&
+      !sameName.some((other) => other.state === "reading" && other.verifiedHost === app.place);
   }
   const waiting = pending.map((request): AppAccess => {
     const known = [...groups.values()].find((app) => app.clientIds.includes(request.client_id || ""));
