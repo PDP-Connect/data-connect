@@ -1268,9 +1268,15 @@ pub(crate) fn spawn_owner_password_stack_restart_watcher(app: AppHandle) {
                 bootstrap_in_flight,
                 now_unix_ms,
                 |owner_session_reset| {
+                    let notice = if owner_session_reset.is_some() {
+                        crate::unified::RestartNotice::SignInChanged
+                    } else {
+                        crate::unified::RestartNotice::SignInOn
+                    };
                     crate::unified::restart_after_remote_access_config(
                         restart_app,
                         owner_session_reset,
+                        notice,
                     )
                 },
             )
@@ -1447,6 +1453,7 @@ fn open_owner_password_window(app: &AppHandle, origin: Option<&str>) {
         let _ = window.eval(event);
         let _ = window.show();
         let _ = window.set_focus();
+        dim_console_behind_password_window(app);
         return;
     }
     let result = WebviewWindowBuilder::new(
@@ -1482,8 +1489,18 @@ fn open_owner_password_window(app: &AppHandle, origin: Option<&str>) {
             });
             let _ = window.show();
             let _ = window.set_focus();
+            dim_console_behind_password_window(app);
         }
         Err(error) => log::error!("Failed to open the DataConnect owner-password window: {error}"),
+    }
+}
+
+/// The password window is a separate window, so the console cannot draw a
+/// dialog over itself. Tell the console page to dim; the `Destroyed` handler
+/// in `open_owner_password_window` tells it to stop.
+fn dim_console_behind_password_window(app: &AppHandle) {
+    if let Some(console) = app.get_webview_window(crate::unified::CONSOLE_WINDOW_LABEL) {
+        let _ = console.eval("window.dispatchEvent(new Event('dataconnect:password-window-opened'))");
     }
 }
 
