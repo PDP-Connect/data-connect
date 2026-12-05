@@ -3,7 +3,9 @@ name: large-upload-proof
 # Pull requests run the staged-upload memory proof at about 200 MiB (shard 0 of
 # reference-implementation.yml). This workflow runs it at the full 1.9 GiB, the
 # size an independent review once saw crash the server, on integration pushes
-# that touch the server or its packages and every night.
+# that touch the server or its packages and every night. GitHub fires scheduled
+# runs only from the default branch, so the nightly run starts once this file
+# reaches main; it then checks out and tests integration.
 on:
   push:
     branches: [integration]
@@ -20,7 +22,7 @@ on:
 
 concurrency:
   # A newer push replaces a waiting run but never cancels one in progress.
-  group: large-upload-proof-${{ github.ref }}
+  group: large-upload-proof-${{ github.event_name == 'schedule' && 'refs/heads/integration' || github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -35,6 +37,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # Scheduled runs start on main; test integration, where changes land first.
+          ref: ${{ github.event_name == 'schedule' && 'integration' || '' }}
           persist-credentials: false
 
       - name: Setup Node.js

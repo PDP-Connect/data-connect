@@ -78,7 +78,7 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import * as realFsPromises from "node:fs/promises";
 import http from "node:http";
 import { tmpdir } from "node:os";
@@ -355,9 +355,10 @@ const FULL_SCALE_UPLOAD = process.env.PDPP_TEST_FULL_SCALE_UPLOAD === "1";
 const H3_UPLOAD_BYTES = FULL_SCALE_UPLOAD ? Math.floor(1.9 * 1024 * 1024 * 1024) : 200 * 1024 * 1024;
 const MIB = 1024 * 1024;
 // A whole-file read holds the whole upload at once, so the Buffer and RSS peaks
-// are bounded at a fraction of the upload; correct code stays near 50-100 MiB at
-// any size (V8 frees Buffer memory lazily, so garbage shows here between GCs).
-const WHOLE_FILE_LIMIT_MIB = Math.round((H3_UPLOAD_BYTES / MIB) * 0.65);
+// are bounded at a fraction of the upload. At 200 MiB, correct code measured
+// Buffer peaks of 33-43 MiB and peak RSS of 64-113 MiB (the higher figures on a
+// single core, where full GCs are rarer); a whole-file read measured 198-234 MiB.
+const WHOLE_FILE_LIMIT_MIB = Math.round((H3_UPLOAD_BYTES / MIB) * 0.75);
 const MEMORY_LIMITS_MIB = {
   externalAfterGc: 32,
   heapAfterGc: 32,
@@ -367,68 +368,93 @@ const MEMORY_LIMITS_MIB = {
   peakRss: WHOLE_FILE_LIMIT_MIB,
 } as const;
 type MemoryGrowthMiB = Record<keyof typeof MEMORY_LIMITS_MIB, number>;
+type MemoryMeasurement = MemoryGrowthMiB & { majorGcs: number; meanMajorGcMs: number };
+// A full GC takes 50-110 ms on a slow or single-core runner; forcing one every
+// 50 ms starved the upload (H3 took 412 s on one core). The sampler therefore
+// runs a cheap minor GC every tick, which frees the upload's short-lived chunk
+// Buffers, and a full GC only after nine times the last one's duration has
+// passed, so full GCs take about a tenth of the time.
+const SAMPLE_WAIT_PER_MAJOR_GC_MS = 9;
 // The dedicated npm script passes --expose-gc and sets this, so a run that
 // lost the flag fails instead of skipping or measuring without collection.
 const MEMORY_PROOF_REQUIRED = process.env.PDPP_TEST_REQUIRE_GC === "1" || FULL_SCALE_UPLOAD;
 
-// Peak RSS is a process high-water mark: an earlier allocation, freed since, leaves
-// it raised and can hide a whole-file read beneath it. Writing 5 to
-// /proc/self/clear_refs resets it to the current RSS (Linux, proc(5)); the
-// baseline check then fails loudly wherever the reset did not happen.
+// Peak RSS is a process high-water mark: memory used and freed earlier leaves it
+// raised, and a whole-file read can hide beneath it. Writing 5 to
+// /proc/self/clear_refs resets the high-water mark (VmHWM) to the current RSS
+// (Linux, proc(5)). Both are read from /proc/self/status, not getrusage, whose
+// maxrss can also keep a peak saved from before exec.
+const CLEAR_REFS = "/proc/self/clear_refs";
+const PROC_STATUS = "/proc/self/status";
+const HAS_PEAK_RSS_RESET = existsSync(CLEAR_REFS) && existsSync(PROC_STATUS);
 const PEAK_RSS_BASELINE_SLACK_MIB = 8;
+const VM_HWM_KIB = /^VmHWM:\s+(?<kib>\d+) kB$/mu;
+const VM_RSS_KIB = /^VmRSS:\s+(?<kib>\d+) kB$/mu;
 
-function resetPeakRss(): void {
-  try {
-    writeFileSync("/proc/self/clear_refs", "5");
-  } catch {
-    // No procfs (not Linux). measureMemoryGrowth's baseline check decides.
-  }
+function procStatusKiB(field: RegExp): number {
+  const kib = field.exec(readFileSync(PROC_STATUS, "utf8"))?.groups?.kib;
+  assert.ok(kib, `${PROC_STATUS} has no field matching ${field}`);
+  return Number(kib);
 }
 
-function requireGc(): () => void {
+function requireGc(): NodeJS.GCFunction {
   const { gc } = global;
-  assert.equal(typeof gc, "function", "run with --expose-gc (npm run test:manual-upload-no-whole-file-read)");
-  return gc as () => void;
+  assert.ok(gc, "run with --expose-gc (npm run test:manual-upload-no-whole-file-read)");
+  return gc;
 }
 
 /**
  * Memory growth of this process while `work` runs, in MiB.
  *
  * Every 50 ms a sampler reads raw `external` and `arrayBuffers` (so a whole-file
- * Buffer counts even after the code drops it, until it is collected), then forces
- * a GC and reads `heapUsed` (so garbage does not count as live heap). An interval
- * cannot fire inside synchronous work, so one more raw sample follows `work`, and
- * the kernel's peak RSS (`maxRSS`), reset to the current RSS first, covers a
+ * Buffer counts even after the code drops it, until it is collected), then runs
+ * a minor GC, or a full GC followed by a `heapUsed` read (so garbage does not
+ * count as live heap) when the full-GC budget allows. A timer cannot fire inside
+ * synchronous work, so one more raw sample follows `work`, and
+ * the kernel's peak RSS (VmHWM), reset to the current RSS first, covers a
  * Buffer allocated, filled and freed entirely between two samples.
  */
-async function measureMemoryGrowth(work: () => Promise<void> | void): Promise<MemoryGrowthMiB> {
+async function measureMemoryGrowth(work: () => Promise<void> | void): Promise<MemoryMeasurement> {
   const gc = requireGc();
+  assert.ok(HAS_PEAK_RSS_RESET, `the peak-RSS bound needs Linux procfs (${CLEAR_REFS}, ${PROC_STATUS})`);
   gc();
-  resetPeakRss();
-  const before = process.memoryUsage();
-  const maxRssBeforeKiB = process.resourceUsage().maxRSS;
-  const peakRssGapMiB = Math.round((maxRssBeforeKiB * 1024 - before.rss) / MIB);
+  writeFileSync(CLEAR_REFS, "5");
+  const rssBeforeKiB = procStatusKiB(VM_RSS_KIB);
+  const peakRssGapMiB = Math.round((procStatusKiB(VM_HWM_KIB) - rssBeforeKiB) / 1024);
   assert.ok(
     peakRssGapMiB < PEAK_RSS_BASELINE_SLACK_MIB,
-    `peak RSS starts ${peakRssGapMiB} MiB above current RSS, so it could hide a whole-file read; the peak-RSS bound needs Linux's /proc/self/clear_refs reset`
+    `peak RSS starts ${peakRssGapMiB} MiB above current RSS after the reset, so it could hide a whole-file read`
   );
+  const before = process.memoryUsage();
   let peakExternal = before.external;
   let peakArrayBuffers = before.arrayBuffers;
   let peakLiveHeap = before.heapUsed;
-  const sample = () => {
+  let majorGcs = 0;
+  let majorGcMsTotal = 0;
+  let nextMajorGcAt = 0;
+  const sample = (forceMajor: boolean) => {
     const raw = process.memoryUsage();
     peakExternal = Math.max(peakExternal, raw.external);
     peakArrayBuffers = Math.max(peakArrayBuffers, raw.arrayBuffers);
+    const start = performance.now();
+    if (!forceMajor && start < nextMajorGcAt) {
+      gc({ type: "minor" });
+      return;
+    }
     gc();
+    const end = performance.now();
+    majorGcs += 1;
+    majorGcMsTotal += end - start;
+    nextMajorGcAt = end + (end - start) * SAMPLE_WAIT_PER_MAJOR_GC_MS;
     peakLiveHeap = Math.max(peakLiveHeap, process.memoryUsage().heapUsed);
   };
-  const sampler = setInterval(sample, 50);
+  const sampler = setInterval(() => sample(false), 50);
   try {
     await work();
   } finally {
     clearInterval(sampler);
   }
-  sample();
+  sample(true);
   const after = process.memoryUsage();
   const mib = (bytes: number) => Math.round(bytes / MIB);
   return {
@@ -437,7 +463,9 @@ async function measureMemoryGrowth(work: () => Promise<void> | void): Promise<Me
     peakArrayBuffers: mib(peakArrayBuffers - before.arrayBuffers),
     peakExternal: mib(peakExternal - before.external),
     peakLiveHeap: mib(peakLiveHeap - before.heapUsed),
-    peakRss: mib((process.resourceUsage().maxRSS - maxRssBeforeKiB) * 1024),
+    peakRss: mib((procStatusKiB(VM_HWM_KIB) - rssBeforeKiB) * 1024),
+    majorGcs,
+    meanMajorGcMs: Math.round(majorGcMsTotal / majorGcs),
   };
 }
 
@@ -447,10 +475,18 @@ function exceededMemoryLimits(growth: MemoryGrowthMiB): string[] {
   );
 }
 
-const MEMORY_PROOF_SKIP =
-  typeof global.gc === "function" || MEMORY_PROOF_REQUIRED
-    ? false
-    : "requires --expose-gc (npm run test:manual-upload-no-whole-file-read)";
+// A required run (the npm script, full size) never skips: measureMemoryGrowth
+// fails instead when --expose-gc or the peak-RSS reset is missing.
+function memoryProofSkip(): string | false {
+  if (MEMORY_PROOF_REQUIRED) {
+    return false;
+  }
+  if (typeof global.gc !== "function") {
+    return "requires --expose-gc (npm run test:manual-upload-no-whole-file-read)";
+  }
+  return HAS_PEAK_RSS_RESET ? false : `requires Linux procfs (${CLEAR_REFS}) to reset peak RSS`;
+}
+const MEMORY_PROOF_SKIP = memoryProofSkip();
 
 test("outcome proof (H3): a large staged WhatsApp .txt upload with realistic message density does not grow server memory with the file or its message count", {
   skip: MEMORY_PROOF_SKIP,
@@ -493,7 +529,7 @@ test("outcome proof (H3): a large staged WhatsApp .txt upload with realistic mes
       });
       assert.equal(done?.status, "staged", JSON.stringify(done));
       assert.equal(done?.validation?.status, "valid");
-      t.diagnostic(`memory growth MiB: ${JSON.stringify(growth)}`);
+      t.diagnostic(`memory growth MiB (and full GCs): ${JSON.stringify(growth)}`);
 
       // `external` (V8's own accounting of ArrayBuffer/Buffer-backed
       // allocations) and peak RSS catch a whole-file Buffer: it allocates
@@ -517,28 +553,52 @@ test("outcome proof (H3): a large staged WhatsApp .txt upload with realistic mes
   }
 });
 
-test("memory proof control: a whole-file read that is released before the next sample exceeds the limits", {
-  skip: MEMORY_PROOF_SKIP,
-}, async (t) => {
+/**
+ * Memory growth of a synchronous whole-file read of an upload-sized file, freed
+ * before any sampler tick. With `raisePeakFirst`, a larger allocation is made and
+ * freed before the measurement starts, so only a working peak-RSS reset sees it.
+ */
+async function wholeFileReadGrowth(raisePeakFirst: boolean): Promise<MemoryMeasurement> {
   const dir = mkdtempSync(join(largeFixtureBaseDir(), "pdpp-memory-proof-control-"));
   try {
     const path = join(dir, "artifact.txt");
     writeFileSync(path, "");
     truncateSync(path, H3_UPLOAD_BYTES);
-    const growth = await measureMemoryGrowth(() => {
+    if (raisePeakFirst) {
+      Buffer.alloc(H3_UPLOAD_BYTES + 64 * MIB, 1);
+      requireGc()();
+    }
+    return await measureMemoryGrowth(() => {
       // Synchronous on purpose: no sampler tick can run while the file is held.
       const whole = readFileSync(path);
       assert.equal(whole.byteLength, H3_UPLOAD_BYTES);
     });
-    t.diagnostic(`memory growth MiB: ${JSON.stringify(growth)}`);
-    // Peak RSS is the bound that covers synchronous work no sampler tick can see.
-    assert.ok(
-      exceededMemoryLimits(growth).includes("peakRss"),
-      `a transient whole-file read went unnoticed: ${JSON.stringify(growth)}`
-    );
   } finally {
     rmSync(dir, { force: true, recursive: true });
   }
+}
+
+test("memory proof control: a whole-file read that is released before the next sample exceeds the limits", {
+  skip: MEMORY_PROOF_SKIP,
+}, async (t) => {
+  const growth = await wholeFileReadGrowth(false);
+  t.diagnostic(`memory growth MiB (and full GCs): ${JSON.stringify(growth)}`);
+  // Peak RSS is the bound that covers synchronous work no sampler tick can see.
+  assert.ok(
+    exceededMemoryLimits(growth).includes("peakRss"),
+    `a transient whole-file read went unnoticed: ${JSON.stringify(growth)}`
+  );
+});
+
+test("memory proof control: memory used and freed before the measurement does not hide a whole-file read", {
+  skip: MEMORY_PROOF_SKIP,
+}, async (t) => {
+  const growth = await wholeFileReadGrowth(true);
+  t.diagnostic(`memory growth MiB (and full GCs): ${JSON.stringify(growth)}`);
+  assert.ok(
+    exceededMemoryLimits(growth).includes("peakRss"),
+    `an earlier, larger peak hid a whole-file read: ${JSON.stringify(growth)}`
+  );
 });
 
 function largeWhatsAppBodyStream(targetBytes: number): Readable {
