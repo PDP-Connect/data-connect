@@ -562,27 +562,46 @@ export function createStagedWorkspaceYaml(projectRoot) {
 }
 
 // pnpm writes the pinned pnpm's own packages as a first YAML document, ahead
-// of the project's, so read every document.
-function lockedPackageKeys(lockPath) {
-  return new Set(
-    loadAll(readFileSync(lockPath, "utf8")).flatMap(document =>
-      Object.keys(document?.packages ?? {})
-    )
+// of the project's. Only the project's document describes what the install
+// resolved, so read the last one: a package in the pinned pnpm's document is
+// not one the project locks.
+function resolutionId(resolution) {
+  return (
+    resolution?.integrity ??
+    resolution?.tarball ??
+    JSON.stringify(resolution ?? null)
+  )
+}
+
+function lockedPackages(lockPath) {
+  const documents = loadAll(readFileSync(lockPath, "utf8"))
+  const project = documents.at(-1)
+  return new Map(
+    Object.entries(project?.packages ?? {}).map(([key, entry]) => [
+      key,
+      resolutionId(entry?.resolution),
+    ])
   )
 }
 
 // The stage resolves with pnpm, seeded by the workspace lockfile, so it keeps
 // the workspace's versions only as long as pnpm finds each one in that seed.
 // Check, rather than trust, that nothing came from a new resolution: every
-// registry package the stage locked must be one the workspace lock pins too.
+// registry package the stage locked must be one the workspace lock pins too,
+// at the same integrity.
 export function assertStageUsesWorkspaceLock(projectRoot, stageRoot) {
-  const workspaceKeys = lockedPackageKeys(join(projectRoot, "pnpm-lock.yaml"))
+  const workspace = lockedPackages(join(projectRoot, "pnpm-lock.yaml"))
   const localKeys = LOCAL_PACKAGES.map(([packageName]) =>
     localPackageSpecifier(packageName)
   )
-  const unpinned = [...lockedPackageKeys(join(stageRoot, "pnpm-lock.yaml"))]
-    .filter(key => !workspaceKeys.has(key))
-    .filter(key => !localKeys.some(local => key.endsWith(`@${local}`)))
+  const unpinned = [...lockedPackages(join(stageRoot, "pnpm-lock.yaml"))]
+    .filter(([key]) => !localKeys.some(local => key.endsWith(`@${local}`)))
+    .flatMap(([key, resolution]) => {
+      if (!workspace.has(key)) return [key]
+      return workspace.get(key) === resolution
+        ? []
+        : [`${key} (resolved to ${resolution}; the workspace lock pins ${workspace.get(key)})`]
+    })
   if (unpinned.length > 0) {
     fail(
       `the staged install resolved packages the workspace pnpm-lock.yaml does not pin: ${unpinned.join(", ")}`

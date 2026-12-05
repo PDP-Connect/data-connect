@@ -520,6 +520,7 @@ export function assertImportsStayInsideDist(jsFiles, distRoot = DIST) {
 // production ones, which would ship the whole build toolchain in the app.
 export function listProductionDependencyPaths({ root = ROOT } = {}) {
   const found = new Set();
+  const missing = [];
 
   const resolveFrom = (packageDir, name) => {
     for (let dir = packageDir; ; dir = dirname(dir)) {
@@ -531,23 +532,48 @@ export function listProductionDependencyPaths({ root = ROOT } = {}) {
 
   const visit = packageDir => {
     const manifest = JSON.parse(readFileSync(join(packageDir, 'package.json'), 'utf8'));
-    const names = Object.keys({
-      ...manifest.dependencies,
-      ...manifest.optionalDependencies,
-      ...manifest.peerDependencies,
-    });
+    const optional = new Set(Object.keys(manifest.optionalDependencies ?? {}));
+    const optionalPeers = Object.entries(manifest.peerDependenciesMeta ?? {})
+      .filter(([, meta]) => meta?.optional)
+      .map(([name]) => name);
+    const required = new Set(
+      [...Object.keys(manifest.dependencies ?? {}), ...Object.keys(manifest.peerDependencies ?? {})].filter(
+        name => !optional.has(name) && !optionalPeers.includes(name)
+      )
+    );
+    const names = new Set([
+      ...required,
+      ...optional,
+      ...Object.keys(manifest.peerDependencies ?? {}),
+    ]);
     for (const name of names) {
       const dependencyDir = resolveFrom(packageDir, name);
-      // An optional dependency for another platform, or an optional peer, is
-      // legitimately not installed. A missing required one is the install's
-      // problem to report, and `pnpm install` already did.
-      if (!dependencyDir || found.has(dependencyDir)) continue;
+      if (!dependencyDir) {
+        // An optional dependency for another platform, or an optional peer, is
+        // legitimately not installed. A required one that cannot be found
+        // inside the package root means the install is incomplete, and the app
+        // built from it would be too.
+        if (required.has(name)) {
+          missing.push(`${name} (needed by ${relative(root, packageDir) || manifest.name || '.'})`);
+        }
+        continue;
+      }
+      if (found.has(dependencyDir)) continue;
       found.add(dependencyDir);
       visit(dependencyDir);
     }
   };
 
   visit(root);
+  if (missing.length > 0) {
+    throw new Error(
+      [
+        `${missing.length} required dependenc${missing.length === 1 ? 'y is' : 'ies are'} not installed under ${root}/node_modules.`,
+        'The install is incomplete; run `pnpm install --frozen-lockfile` in this package.',
+        ...missing.map(entry => `  ${entry}`),
+      ].join('\n')
+    );
+  }
   return [...found];
 }
 

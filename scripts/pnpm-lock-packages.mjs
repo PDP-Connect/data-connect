@@ -23,7 +23,8 @@ function unquote(key) {
  *   resolution, in file order
  */
 export function lockPackages(text) {
-  const project = text.split(/^---\s*$/m).at(-1)
+  // A lock checked out with CRLF line endings must read the same as one with LF.
+  const project = text.replace(/\r\n?/g, "\n").split(/^---\s*$/m).at(-1)
   const lines = project.split("\n")
   const packages = new Map()
   const start = lines.indexOf("packages:")

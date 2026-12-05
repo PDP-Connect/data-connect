@@ -20,7 +20,7 @@ import {
   writeFileSync,
 } from "node:fs"
 import { spawnSync } from "node:child_process"
-import { dirname, join, resolve, sep } from "node:path"
+import { dirname, join, relative, resolve, sep } from "node:path"
 import { fileURLToPath } from "node:url"
 import { assertStagedConsoleConnectors } from "./check-staged-console-connectors.mjs"
 import { isMainModule } from "./is-main-module.js"
@@ -286,7 +286,8 @@ function findServer(standaloneDirectory) {
 export function flattenPnpmStore(stageRoot) {
   const storeRoot = join(stageRoot, "node_modules", ".pnpm")
   if (!existsSync(storeRoot)) return
-  removeStoreSymlinks(stageRoot, storeRoot)
+  const removedLinks = []
+  removeStoreSymlinks(stageRoot, storeRoot, removedLinks)
   const found = new Map()
   for (const idEntry of readdirSync(storeRoot, { withFileTypes: true })) {
     if (!idEntry.isDirectory()) continue
@@ -311,6 +312,16 @@ export function flattenPnpmStore(stageRoot) {
       }
     }
   }
+  // Every link into the store was removed above, so each package it named must
+  // now exist as a flattened real copy. One that was not found would otherwise
+  // leave the app with a require that resolves to nothing.
+  for (const { linkPath, name } of removedLinks) {
+    if (!found.has(name)) {
+      fail(
+        `${linkPath} linked to ${name} in the pnpm store, but the store holds no real copy of it to flatten`
+      )
+    }
+  }
   const flatRoot = join(stageRoot, "node_modules")
   for (const [name, packagePath] of found) {
     const destination = join(flatRoot, name)
@@ -333,17 +344,25 @@ function isPackageEntry(entry) {
   return entry.isDirectory() && !entry.name.startsWith(".")
 }
 
-/** Remove the symlinks that point into the pnpm store. Any other link stays for the stage's own check to reject. */
-function removeStoreSymlinks(directory, storeRoot) {
+/**
+ * Remove the symlinks that point into the pnpm store, recording each with the
+ * package it named. Any other link stays for the stage's own check to reject.
+ */
+function removeStoreSymlinks(directory, storeRoot, removed) {
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     const entryPath = join(directory, entry.name)
     if (entry.isSymbolicLink()) {
       const target = resolve(dirname(entryPath), readlinkSync(entryPath))
       if (target === storeRoot || target.startsWith(storeRoot + sep)) {
+        // <store>/<id>/node_modules/<name...>: the package is what follows node_modules.
+        const parts = relative(storeRoot, target).split(sep)
+        const modulesAt = parts.indexOf("node_modules")
+        const name = modulesAt === -1 ? "" : parts.slice(modulesAt + 1).join("/")
+        if (name) removed.push({ linkPath: entryPath, name })
         rmSync(entryPath, { force: true })
       }
     } else if (entry.isDirectory()) {
-      removeStoreSymlinks(entryPath, storeRoot)
+      removeStoreSymlinks(entryPath, storeRoot, removed)
     }
   }
 }

@@ -13,7 +13,7 @@
  */
 
 import { execFileSync, spawnSync } from "node:child_process"
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, join, resolve } from "node:path"
 
@@ -46,6 +46,8 @@ function linkModules(from: string, to: string) {
 }
 
 interface PlatformLimits {
+  /** The version the lock records for a source package (a tarball or git dependency); registry packages carry none. */
+  readonly version?: string
   readonly os: readonly string[]
   readonly cpu: readonly string[]
   readonly libc: readonly string[]
@@ -85,10 +87,11 @@ export function lockExpectations(lockText: string): LockExpectations {
   const snapshots = new Map<string, LockedEdge[]>()
   let table: string | null = null
   let edges: LockedEdge[] | null = null
-  let limits: { os: string[]; cpu: string[]; libc: string[] } | null = null
+  let limits: { version?: string; os: string[]; cpu: string[]; libc: string[] } | null = null
   let optionalSection = false
   let dependency: string | null = null
-  for (const line of lockText.split(/^---\s*$/m).at(-1)!.split("\n")) {
+  // CRLF line endings must read the same as LF, or no importer or package would match.
+  for (const line of lockText.replace(/\r\n?/g, "\n").split(/^---\s*$/m).at(-1)!.split("\n")) {
     if (/^\S/.test(line)) {
       table = line.slice(0, -1)
       edges = null
@@ -134,6 +137,8 @@ export function lockExpectations(lockText: string): LockExpectations {
       }
       const field = /^ {4}(os|cpu|libc): (.+)$/.exec(line)
       if (field && limits) limits[field[1] as "os" | "cpu" | "libc"] = lockList(field[2]!)
+      const version = /^ {4}version: (?:'((?:[^']|'')+)'|"([^"]+)"|(.+))$/.exec(line)
+      if (version && limits) limits.version = unquoted(version)
     }
   }
   return { importers, packages, snapshots }
@@ -213,8 +218,22 @@ export function installProblems(source: string, lockText: string, host: HostPlat
         problems.push(`${label}${edge.name} is not installed`)
         continue
       }
-      const version = /^\d[^()]*|(?<=@)\d[^()]*$/.exec(edge.version.replace(/\(.*$/, ""))?.[0]
-      if (version && installedVersion(installed) !== version) problems.push(`${label}${edge.name} is ${installedVersion(installed) ?? "unreadable"} but the lockfile wants ${version}`)
+      const linkTarget = /^link:(.+)$/.exec(edge.version)?.[1]
+      if (linkTarget !== undefined) {
+        // A workspace link must still be a link to that folder, not a copy left from an earlier install.
+        let linked = false
+        try {
+          linked = lstatSync(installed).isSymbolicLink() && realpathSync(installed) === realpathSync(resolve(importerRoot, linkTarget))
+        } catch {
+          linked = false
+        }
+        if (!linked) problems.push(`${label}${edge.name} is not a link to ${linkTarget}`)
+        continue
+      }
+      // A registry version is in the lock's value; a tarball or git source records its version in the package table.
+      const version = /^\d[^()]*|(?<=@)\d[^()]*$/.exec(edge.version.replace(/\(.*$/, ""))?.[0] ?? packages.get(packageId(edge))?.version
+      if (version === undefined) problems.push(`${label}${edge.name} is locked from ${edge.version}, whose installed copy cannot be checked: the lockfile records no version for it`)
+      else if (installedVersion(installed) !== version) problems.push(`${label}${edge.name} is ${installedVersion(installed) ?? "unreadable"} but the lockfile wants ${version}`)
     }
   }
   for (let key = queue.pop(); key !== undefined; key = queue.pop()) for (const edge of snapshots.get(key) ?? []) reach(edge)
@@ -226,10 +245,22 @@ export function installProblems(source: string, lockText: string, host: HostPlat
     const at = id.indexOf("@", 1)
     const name = id.slice(0, at)
     const version = id.slice(at + 1)
-    if (!/^\d/.test(version) || seen.has(id)) continue
+    if (seen.has(id)) continue
     seen.add(id)
-    const prefix = `${name.replace("/", "+")}@${version}`
-    const located = stored.filter(entry => entry === prefix || entry.startsWith(`${prefix}_`)).some(entry => installedVersion(join(store, entry, "node_modules", name)) === version)
+    if (/^\d/.test(version)) {
+      const prefix = `${name.replace("/", "+")}@${version}`
+      const located = stored.filter(entry => entry === prefix || entry.startsWith(`${prefix}_`)).some(entry => installedVersion(join(store, entry, "node_modules", name)) === version)
+      if (!located) problems.push(`${id} is in the lockfile but not in the install`)
+      continue
+    }
+    // A tarball or git source: the store folder name is pnpm's escape of its address, so find it by
+    // package name and compare the installed version with the one the lock records for that source.
+    const lockedVersion = packages.get(id)?.version
+    if (lockedVersion === undefined) {
+      problems.push(`${id} is locked from a source whose installed copy cannot be checked: the lockfile records no version for it`)
+      continue
+    }
+    const located = stored.filter(entry => entry.startsWith(`${name.replace("/", "+")}@`)).some(entry => installedVersion(join(store, entry, "node_modules", name)) === lockedVersion)
     if (!located) problems.push(`${id} is in the lockfile but not in the install`)
   }
   return problems
