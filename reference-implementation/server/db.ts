@@ -706,6 +706,22 @@ CREATE INDEX IF NOT EXISTS idx_connector_instance_groups_owner
 CREATE INDEX IF NOT EXISTS idx_connector_instance_groups_canonical
   ON connector_instance_groups(canonical_connector_instance_id);
 
+-- A point-in-time fact about one client: the server re-ran the client-metadata
+-- validation (server/cimd.ts) for an https client ID and it passed. It exists
+-- for clients whose grants predate grants.trust_signal_json, which a grant
+-- cannot honestly carry: a grant's signal is what the server relied on when it
+-- issued that grant, and is shown to relying parties by token introspection.
+-- Rows are written only by scripts/repair/verify-client-domains.ts (no runtime
+-- path writes them, and none infers a row from the shape of a client ID).
+-- Deleting a row is the complete rollback.
+CREATE TABLE IF NOT EXISTS client_domain_verifications (
+  client_id   TEXT PRIMARY KEY,
+  status      TEXT NOT NULL CHECK (status = 'domain_control_verified'),
+  method      TEXT NOT NULL,
+  issuer      TEXT NOT NULL,
+  verified_at TEXT NOT NULL
+);
+
 -- Per-connection encrypted static-secret credential store. A peer of the
 -- instance-scoped storage / schedule state: a single connector-declared static
 -- provider secret sealed at rest under the owner/operator key and keyed to
