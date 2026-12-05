@@ -10,7 +10,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { DashboardDataSource } from "../lib/data-source.ts";
-import type { ListResponse, RefConnectorIdentitySummary } from "../lib/ref-client.ts";
+import type { RefConnectorIdentitySummary } from "../lib/ref-client.ts";
 import type { ConnectorManifest, RecordsPage } from "../lib/rs-client.ts";
 import { assembleExplorerData } from "./explore-data-assembler.ts";
 
