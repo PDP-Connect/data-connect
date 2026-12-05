@@ -914,6 +914,11 @@ async function migratePostgresConnectorSummaryEvidenceRepairChunkPageSize(client
   `);
 }
 
+// Wrong user codes typed against an owner-device request; existing rows start at zero.
+async function migratePostgresOwnerDeviceAuthWrongAttempts(client: PoolClient): Promise<void> {
+  await client.query("ALTER TABLE owner_device_auth ADD COLUMN IF NOT EXISTS wrong_attempts INTEGER NOT NULL DEFAULT 0");
+}
+
 async function migratePostgresStreamEvidenceRunRegistry(client: PoolClient): Promise<void> {
   // Legacy claims remain spent. Nullable columns are deliberate: an old row
   // cannot be safely upgraded into terminal evidence, so the store rejects it
@@ -2920,7 +2925,8 @@ async function bootstrapPostgresSchemaOnce({
         request_id TEXT,
         trace_id TEXT,
         scenario_id TEXT,
-        approval_id TEXT UNIQUE
+        approval_id TEXT UNIQUE,
+        wrong_attempts INTEGER NOT NULL DEFAULT 0
       );
       CREATE INDEX IF NOT EXISTS idx_pg_owner_device_auth_status_expires
         ON owner_device_auth(status, expires_at);
@@ -4442,6 +4448,7 @@ async function bootstrapPostgresSchemaOnce({
     await migratePostgresConnectorInstancesSourceKindBrowserCollector(client);
     await migratePostgresConnectorSummaryEvidenceRepairChunkPageSize(client);
     await migratePostgresStreamEvidenceRunRegistry(client);
+    await migratePostgresOwnerDeviceAuthWrongAttempts(client);
     await migratePostgresSemanticEmbeddingToVector(client, log);
     await ensurePostgresLexicalScopedGinIndex(client, log);
     await ensurePostgresAppHistoryTimeIndex(client, log);

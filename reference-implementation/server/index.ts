@@ -1,6 +1,6 @@
 import { formatConnectionDisplayName } from "@pdpp/display";
 import { resolvePersistentWebPushConfig } from "./web-push-key-config.ts";
-import { createDeviceApprovalAttempts } from "./device-approval-attempts.ts";
+import { createDeviceCodeGuessBudget } from "./device-code-guess-budget.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
@@ -1158,7 +1158,7 @@ interface OwnerDeviceAuthStore {
   ) => Promise<unknown>;
   deny: (userCode: string, subjectId?: string) => Promise<void>;
   exchangeDeviceCode: (input: { clientId: string; deviceCode: string }) => Promise<unknown>;
-  expireByApprovalId: (approvalId: string) => Promise<void>;
+  recordWrongCode: (approvalId: string) => Promise<{ closed: boolean } | null>;
   getByApprovalId: (approvalId: string) => Promise<unknown>;
   getByUserCode: (userCode: string) => Promise<unknown>;
   initiate: (clientId: string, opts?: Record<string, unknown>) => Promise<unknown>;
@@ -5258,8 +5258,9 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // `split-reference-server-by-route-family` (§6). Behaviour-preserving:
   // same owner-session + CSRF enforcement, same subject-id resolution,
   // same hosted-UI HTML rendering, same error mapping.
-  // Wrong device codes are counted for the life of this server (see server/device-approval-attempts.ts).
-  const deviceApprovalAttempts = createDeviceApprovalAttempts();
+  // Code-only guesses are budgeted per owner for the life of this server (see server/device-code-guess-budget.ts);
+  // wrong codes for a known request are counted on that request's own row.
+  const deviceCodeGuessBudget = createDeviceCodeGuessBudget();
   mountAsDeviceUi(app, {
     deviceDecision: {
       approve: (
@@ -5269,10 +5270,10 @@ export function buildAsApp(opts: ServerOpts = {}) {
         approvalId?: string
       ) =>
         ownerDeviceAuthStore.approve(userCode, subjectId, authorizationFence, approvalId),
-      attempts: deviceApprovalAttempts,
-      expire: (approvalId: string) => ownerDeviceAuthStore.expireByApprovalId(approvalId),
+      codeGuessBudget: deviceCodeGuessBudget,
       deny: (userCode: string, subjectId: string) => ownerDeviceAuthStore.deny(userCode, subjectId),
       getByApprovalId: (approvalId: string) => ownerDeviceAuthStore.getByApprovalId(approvalId),
+      recordWrongCode: (approvalId: string) => ownerDeviceAuthStore.recordWrongCode(approvalId),
     },
     ensureCsrfToken: ownerAuth.ensureCsrfToken,
     getByUserCode: (userCode: string) => ownerDeviceAuthStore.getByUserCode(userCode),

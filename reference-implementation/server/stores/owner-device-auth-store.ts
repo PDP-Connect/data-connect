@@ -20,13 +20,13 @@
 
 import {
   approveOwnerDeviceAuthorization,
-  expireOwnerDeviceAuthorizationByApprovalId,
   denyOwnerDeviceAuthorization,
   exchangeOwnerDeviceCode,
   getOwnerDeviceAuthorizationByUserCode,
   getOwnerDeviceAuthRowByApprovalId,
   initiateOwnerDeviceAuthorization,
   issueFirstPartyOwnerBearer,
+  recordOwnerDeviceWrongCode,
 } from "../auth.ts";
 
 /**
@@ -66,10 +66,13 @@ export function createOwnerDeviceAuthStore({
       });
     },
 
-    /** Close a still-pending request by its approval id, so no code can approve it any more. */
+    /**
+     * Count one wrong user code against a request, closing it on the fifth. Null when the request is no
+     * longer open to codes; otherwise whether this code closed it.
+     */
     // biome-ignore lint/suspicious/useAwait: The async signature is part of this caller-facing contract.
-    async expireByApprovalId(approvalId: string): Promise<void> {
-      return expireOwnerDeviceAuthorizationByApprovalId(approvalId);
+    async recordWrongCode(approvalId: string): Promise<{ closed: boolean } | null> {
+      return recordOwnerDeviceWrongCode(approvalId);
     },
 
     /**

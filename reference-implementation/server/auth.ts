@@ -501,6 +501,8 @@ interface OwnerDeviceAuthRow extends DbRow {
   token_id: string | null;
   trace_id: string | null;
   user_code: string;
+  /** Wrong user codes typed against this request; the limit-th closes it. */
+  wrong_attempts?: number;
 }
 
 export type OwnerDeviceApprovalFaultHook = (stage: "before_token_insert" | "after_token_insert") => void | Promise<void>;
@@ -724,6 +726,13 @@ interface OwnerDeviceAuthStore {
     faultHook?: AuthorizationDecisionFaultHook;
   }) => MaybePromise<StoreWriteResult>;
   markExpired: (input: { deviceCode: string }) => MaybePromise<StoreWriteResult>;
+  /**
+   * Count one wrong user code against a request, in one conditional update: it changes the row only while
+   * the row is pending, unexpired and under `limit`, and the `limit`-th wrong code moves it to expired in
+   * the same statement. Returns null when the row did not change (unknown, no longer pending, expired, or
+   * already out of attempts); otherwise whether this code closed the request.
+   */
+  recordWrongCode: (input: { approvalId: string; limit: number; now: string }) => MaybePromise<{ closed: boolean } | null>;
   updateLastPolled: (input: { deviceCode: string; polledAt: string }) => MaybePromise<StoreWriteResult>;
 }
 
@@ -3101,11 +3110,16 @@ const postgresOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
              approved_at = $4
          WHERE device_code = $1
            AND status = 'pending'
+           AND expires_at > $5
         RETURNING *`,
-        [input.deviceCode, input.subjectId, tokenId, nowIso()]
+        [input.deviceCode, input.subjectId, tokenId, nowIso(), nowIso()]
       );
       const [approvedRow] = approved.rows;
-      return approvedRow as OwnerDeviceAuthRow;
+      if (!approvedRow) {
+        // The row was locked and pending above, so only its own expiry can have passed since.
+        throw buildOwnerDeviceExpiredError(row);
+      }
+      return approvedRow;
     }),
   getByApprovalId: (approvalId) =>
     pgOne<OwnerDeviceAuthRow>(
@@ -3191,6 +3205,20 @@ const postgresOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
     pgExec("UPDATE owner_device_auth SET status = 'expired' WHERE device_code = $1 AND status = 'pending'", [
       deviceCode,
     ]),
+  recordWrongCode: async ({ approvalId, limit, now }) => {
+    const row = await pgOne<{ status: string }>(
+      `UPDATE owner_device_auth
+       SET wrong_attempts = wrong_attempts + 1,
+           status = CASE WHEN wrong_attempts + 1 >= $2 THEN 'expired' ELSE status END
+       WHERE approval_id = $1
+         AND status = 'pending'
+         AND wrong_attempts < $2
+         AND expires_at > $3
+       RETURNING status`,
+      [approvalId, limit, now]
+    );
+    return row ? { closed: row.status !== "pending" } : null;
+  },
   updateLastPolled: ({ deviceCode, polledAt }) =>
     pgExec("UPDATE owner_device_auth SET last_polled_at = $1 WHERE device_code = $2", [polledAt, deviceCode]),
 };
@@ -3318,7 +3346,17 @@ const sqliteOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
       if (!reusedTokenId) {
         emitRawSpineEvent(input.tokenIssuedEvent as SpineEventInput, getDb());
       }
-      exec(referenceQueries.authOwnerDeviceAuthMarkApproved, [input.subjectId, tokenId, nowIso(), input.deviceCode]);
+      const approvedNow = exec(referenceQueries.authOwnerDeviceAuthApproveIfPending, [
+        input.subjectId,
+        tokenId,
+        nowIso(),
+        input.deviceCode,
+        nowIso(),
+      ]);
+      if (approvedNow.changes !== 1) {
+        // The row was pending above, inside this same write transaction, so only its own expiry can have passed.
+        throw buildOwnerDeviceExpiredError(row);
+      }
       return {
         ...row,
         status: "approved",
@@ -3372,6 +3410,15 @@ const sqliteOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
       return result;
     }),
   markExpired: ({ deviceCode }) => exec(referenceQueries.authOwnerDeviceAuthMarkExpired, [deviceCode]),
+  recordWrongCode: ({ approvalId, limit, now }) =>
+    writeTransaction(() => {
+      const counted = exec(referenceQueries.authOwnerDeviceAuthRecordWrongCode, [limit, approvalId, limit, now]);
+      if (counted.changes !== 1) {
+        return null;
+      }
+      const row = getOne<OwnerDeviceAuthRow>(referenceQueries.authOwnerDeviceAuthGetByApprovalId, [approvalId]);
+      return { closed: row?.status !== "pending" };
+    }),
   updateLastPolled: ({ deviceCode, polledAt }) =>
     exec(referenceQueries.authOwnerDeviceAuthUpdateLastPolled, [polledAt, deviceCode]),
 };
@@ -5020,12 +5067,19 @@ async function markOwnerDeviceAuthExpired(deviceCode: string): Promise<void> {
   await getOwnerDeviceAuthStore().markExpired({ deviceCode });
 }
 
-/** Close a pending owner-device request by its approval id (only a still-pending row changes). */
-export async function expireOwnerDeviceAuthorizationByApprovalId(approvalId: string): Promise<void> {
-  const row = await getOwnerDeviceAuthRowByApprovalId(approvalId);
-  if (row?.status === "pending") {
-    await markOwnerDeviceAuthExpired(row.device_code);
-  }
+/** Wrong user codes one owner-device request tolerates; the fifth closes it (RFC 8628 section 5.1). */
+export const OWNER_DEVICE_MAX_WRONG_CODES = 5;
+
+/**
+ * Count one wrong user code against the request with this approval id, in a single conditional update
+ * (see `OwnerDeviceAuthStore.recordWrongCode`). Null: the request is no longer open to codes.
+ */
+export async function recordOwnerDeviceWrongCode(approvalId: string): Promise<{ closed: boolean } | null> {
+  return await getOwnerDeviceAuthStore().recordWrongCode({
+    approvalId,
+    limit: OWNER_DEVICE_MAX_WRONG_CODES,
+    now: nowIso(),
+  });
 }
 
 async function updateOwnerDeviceAuthLastPolled(deviceCode: string): Promise<void> {

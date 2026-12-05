@@ -26,7 +26,7 @@ import { executeAsDcrDelete } from "../operations/as-dcr-delete/index.ts";
 import { executeAsDcrRegister, summarizeDcrRegisterRequest } from "../operations/as-dcr-register/index.ts";
 import { executeAsDeviceAuthInit } from "../operations/as-device-authorization-init/index.ts";
 import { executeAsDeviceDecision } from "../operations/as-device-decision/index.ts";
-import { createDeviceApprovalAttempts } from "../server/device-approval-attempts.ts";
+import { createDeviceCodeGuessBudget } from "../server/device-code-guess-budget.ts";
 import { executeAsDeviceTokenExchange } from "../operations/as-device-token-exchange/index.ts";
 import { executeAsDiscoveryIndex } from "../operations/as-discovery-index/index.ts";
 import { executeAsGrantRevoke } from "../operations/as-grant-revoke/index.ts";
@@ -474,10 +474,8 @@ test("as.device.token.exchange strips trace_context from public envelope", async
 
 function deviceDecisionLimits() {
   return {
-    attempts: createDeviceApprovalAttempts(),
-    expire: () => {
-      // no-op
-    },
+    codeGuessBudget: createDeviceCodeGuessBudget(),
+    recordWrongCode: () => ({ closed: false }),
   };
 }
 

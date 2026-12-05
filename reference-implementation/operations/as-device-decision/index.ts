@@ -39,17 +39,16 @@ export interface AsDeviceDecisionPendingRow {
   readonly [extra: string]: unknown;
 }
 
-/** Wrong-code counting; see server/device-approval-attempts.ts for the policy and its numbers. */
-export interface AsDeviceDecisionAttempts {
-  clear: (key: string) => void;
-  fail: (key: string) => { exhausted: boolean };
-  isBlocked: (key: string) => boolean;
+/** Budget for code-only guesses: see server/device-code-guess-budget.ts for the policy and its numbers. */
+export interface AsDeviceDecisionCodeGuessBudget {
+  reserve: (key: string) => { readonly admitted: boolean; readonly refund: () => void };
 }
 
 export interface AsDeviceDecisionDependencies {
   /**
    * `approvalId` is set when the approval was matched to one pending request: the store must approve that
-   * exact row, not whichever row holds the code.
+   * exact row, not whichever row holds the code. The store approves with a conditional update on the row
+   * still being pending, so a request closed in the meantime is not approved.
    */
   approve: (
     userCode: string,
@@ -57,13 +56,18 @@ export interface AsDeviceDecisionDependencies {
     authorizationFence?: AsDeviceDecisionInput["authorizationFence"],
     approvalId?: string
   ) => Promise<unknown> | unknown;
-  attempts: AsDeviceDecisionAttempts;
-  /** Close a pending request so it can no longer be approved; the device sees it as expired. */
-  expire: (approvalId: string) => Promise<unknown> | unknown;
+  /** Reserved per approving owner, before any awaited work, for an approve that names no request. */
+  codeGuessBudget: AsDeviceDecisionCodeGuessBudget;
   deny: (userCode: string, subjectId: string) => Promise<unknown> | unknown;
   getByApprovalId: (
     approvalId: string
   ) => Promise<AsDeviceDecisionPendingRow | null> | AsDeviceDecisionPendingRow | null;
+  /**
+   * Count one wrong code against the request, on its own row, in one conditional update that closes the
+   * request on the last allowed wrong code. Null: the request is no longer open to codes (it closed
+   * since it was read). Otherwise `closed` says whether this code closed it.
+   */
+  recordWrongCode: (approvalId: string) => Promise<{ closed: boolean } | null> | { closed: boolean } | null;
 }
 
 export interface AsDeviceDecisionSuccessOutcome {
@@ -113,12 +117,13 @@ export async function executeAsDeviceDecision(
 ): Promise<AsDeviceDecisionOutcome> {
   let userCode = input.userCode || null;
   let approvalMatch: string | undefined;
-  const ownerKey = `owner:${input.subjectId}`;
+  let codeGuess: ReturnType<AsDeviceDecisionCodeGuessBudget["reserve"]> | undefined;
   if (input.action === "approve" && input.approvalId) {
     // Approving by approval_id is the owner console's path, and the console never learns the user code: the
     // owner types the code their device shows. The approval is accepted only when it matches this exact
     // pending request, so a stale page or a hand-made POST cannot allow a request the owner did not match.
-    // Wrong codes are counted per request; the request is closed after the limit, so a code cannot be walked.
+    // A request that is not pending (closed by wrong codes, expired, decided) is refused before any code is
+    // compared. Wrong codes are counted on the request's own row, which closes it on the last allowed one.
     const row = await deps.getByApprovalId(input.approvalId);
     if (row?.status !== "pending") {
       return failure(404, "not_found", "No pending device authorization for approval_id");
@@ -126,29 +131,30 @@ export async function executeAsDeviceDecision(
     if (!userCode) {
       return failure(400, "user_code_required", "Enter the code your device shows to approve this request");
     }
-    const key = `approval:${input.approvalId}`;
-    if (!(plausibleUserCode(userCode) && sameUserCode(userCode, row.user_code))) {
-      if (deps.attempts.fail(key).exhausted) {
-        await deps.expire(input.approvalId);
+    const plausible = plausibleUserCode(userCode);
+    if (!(plausible && sameUserCode(userCode, row.user_code))) {
+      const counted = await deps.recordWrongCode(input.approvalId);
+      if (counted === null) {
+        return failure(404, "not_found", "No pending device authorization for approval_id");
+      }
+      if (counted.closed) {
         return failure(429, "too_many_attempts", TOO_MANY_ATTEMPTS);
       }
-      return plausibleUserCode(userCode)
+      return plausible
         ? failure(400, "user_code_mismatch", "That code does not match this request")
         : failure(400, "invalid_user_code", "That is not a device code");
     }
-    deps.attempts.clear(key);
     userCode = row.user_code;
     approvalMatch = input.approvalId;
   } else if (input.action === "approve" && userCode) {
-    // No approval_id: the code alone names the request, and a wrong one names none, so guesses are counted
-    // against the approving owner and blocked for a while.
-    if (deps.attempts.isBlocked(ownerKey)) {
+    // No approval_id: the code alone names the request, and a wrong one names none, so there is no row to
+    // count it on. Take a place in the approving owner's budget now, before any awaited work, so callers
+    // racing each other cannot spend more than the budget; a right code gives its place back below.
+    codeGuess = deps.codeGuessBudget.reserve(`owner:${input.subjectId}`);
+    if (!codeGuess.admitted) {
       return failure(429, "too_many_attempts", TOO_MANY_ATTEMPTS);
     }
     if (!plausibleUserCode(userCode)) {
-      if (deps.attempts.fail(ownerKey).exhausted) {
-        return failure(429, "too_many_attempts", TOO_MANY_ATTEMPTS);
-      }
       return failure(400, "invalid_user_code", "That is not a device code");
     }
   }
@@ -180,9 +186,7 @@ export async function executeAsDeviceDecision(
   try {
     if (input.action === "approve") {
       await deps.approve(userCode, input.subjectId, input.authorizationFence, approvalMatch);
-      if (!approvalMatch) {
-        deps.attempts.clear(ownerKey);
-      }
+      codeGuess?.refund();
     } else {
       await deps.deny(userCode, input.subjectId);
     }
@@ -192,10 +196,6 @@ export async function executeAsDeviceDecision(
     const errCode = (err as { code?: string })?.code || "invalid_request";
     // biome-ignore lint/suspicious/noUnnecessaryConditions: Preserves established ordered async behavior, boundary contract, or dynamic test-harness type where a mechanical rewrite would change semantics.
     const errMessage = (err as { message?: string })?.message || "Device decision rejected";
-    // A code that names no request is a wrong guess; count it against the approving owner.
-    if (input.action === "approve" && !approvalMatch && errCode === "not_found" && deps.attempts.fail(ownerKey).exhausted) {
-      return failure(429, "too_many_attempts", TOO_MANY_ATTEMPTS);
-    }
     return {
       errorCode: errCode,
       errorMessage: errMessage,

@@ -1146,6 +1146,9 @@ CREATE TABLE IF NOT EXISTS owner_device_auth (
   request_id         TEXT,
   trace_id           TEXT,
   scenario_id        TEXT,
+  -- Wrong user codes typed against this request. The limit-th one moves the row
+  -- to 'expired' in the same statement (see record-wrong-code.sql).
+  wrong_attempts     INTEGER NOT NULL DEFAULT 0,
   -- approval_id mirrors the column on pending_consents — see comment there.
   -- The owner-device flow's device_code is the literal bearer for
   -- POST /oauth/token; projecting it to operator surfaces is a
@@ -6765,6 +6768,7 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
   addColumnIfMissing(raw, "pending_consents", "interval_seconds", "INTEGER NOT NULL DEFAULT 2");
   addColumnIfMissing(raw, "pending_consents", "last_polled_at", "TEXT");
   addColumnIfMissing(raw, "owner_device_auth", "approval_id", "TEXT");
+  addColumnIfMissing(raw, "owner_device_auth", "wrong_attempts", "INTEGER NOT NULL DEFAULT 0");
   addColumnIfMissing(raw, "consent_exchange_codes", "proof_hash", "TEXT");
   // Add the v0.1 refresh-family columns without reconstructing legacy token
   // state. The fail-closed migration below revokes families and bound bearers

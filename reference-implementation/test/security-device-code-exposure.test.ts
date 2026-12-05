@@ -586,16 +586,25 @@ test("device approval limits wrong codes and keeps expiry and owner scope at the
     });
   });
 
-  await t.test("wrong codes without an approval_id are limited per owner, then the owner is refused for a while", async () => {
+  await t.test("wrong codes without an approval_id are budgeted per owner, then the owner is refused for a while", async () => {
     await withHarness(async ({ asUrl }) => {
       const device = await startOwnerDeviceFlow(asUrl);
       const statuses: number[] = [];
       for (const wrong of ["BBBBB1", "BBBBB2", "BBBBB3", "BBBBB4", "BBBBB5"]) {
         statuses.push((await approveVia(asUrl, { user_code: wrong })).status);
       }
-      assert.deepEqual(statuses, [400, 400, 400, 400, 429]);
-      assert.equal((await approveVia(asUrl, { user_code: device.user_code })).status, 429, "blocked even with the right code");
+      assert.deepEqual(statuses, [400, 400, 400, 400, 400], "the budget is five guesses");
+      assert.equal((await approveVia(asUrl, { user_code: device.user_code })).status, 429, "then refused even with the right code");
       assert.notEqual((await pollToken(asUrl, device)).status, 200);
+    });
+  });
+
+  await t.test("a right code with no approval_id gives its place in the budget back", async () => {
+    await withHarness(async ({ asUrl }) => {
+      for (let i = 0; i < 7; i += 1) {
+        const device = await startOwnerDeviceFlow(asUrl);
+        assert.equal((await approveVia(asUrl, { user_code: device.user_code })).status, 200, `approval ${i}`);
+      }
     });
   });
 
