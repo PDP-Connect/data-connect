@@ -1,6 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import {CONSOLE_OWNER_CLIENT_ID} from "pdpp-reference-implementation/reference-local-defaults";
+import {isInternalOwnerClient} from "pdpp-reference-implementation/reference-local-defaults";
 import type { AppReadDay } from "../lib/ref-client.ts";
 import { groupGrantAccessByApp, type AppAccess } from "../apps/app-access.ts";
 import { newestFirst } from "../lib/newest-read.ts";
@@ -38,7 +38,7 @@ export function groupAppHistory(rows: AppReadDay[], apps: AppAccess[]): NamedApp
 export function practiceAppHistory(state: string, offset: number) {
   const history = appPractice(state,offset);
   const apps = practiceHistoryApps(state);
-  if(history.mode==="days"){history.data=history.data.filter(row=>row.client_id!==CONSOLE_OWNER_CLIENT_ID);history.changes=history.changes.filter(row=>row.client_id!==CONSOLE_OWNER_CLIENT_ID);}
+  if(history.mode==="days"){history.data=history.data.filter(row=>!isInternalOwnerClient(row.client_id));history.changes=history.changes.filter(row=>!isInternalOwnerClient(row.client_id));}
   if (history.mode === "days" && state === "thirty") history.changes = [];
   return { history, apps };
 }
