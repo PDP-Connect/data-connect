@@ -321,6 +321,8 @@ export interface RunNowOptions {
   recoveryContinuationDepth?: number;
   recoveryOnly?: boolean;
   resources?: Readonly<Record<string, readonly string[]>>;
+  /** Which automatic try at resuming a sync that DataConnect could not save this run is (see `runConnector`). */
+  savingResumeTry?: number;
   rsUrl?: string;
   /**
    * Narrow owner-session admission for setup lifecycle runs. `setup` admits an
@@ -4864,6 +4866,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
             : {}),
           onProgress: handleAssistanceProgress,
           recoveryOnly: effectiveRecoveryOnly,
+          ...(options.savingResumeTry ? { savingResumeTry: options.savingResumeTry } : {}),
           referenceBaseUrl: currentReferenceBaseUrl(),
           rsUrl: currentRsUrl(options.rsUrl),
           runId,

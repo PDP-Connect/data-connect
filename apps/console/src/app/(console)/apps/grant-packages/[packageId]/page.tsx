@@ -44,6 +44,7 @@ import { activePackageAccesses, appSourceNamer, UNKNOWN_APP_NAME } from "../../a
 import { loadSourceNames } from "../../load-source-names.ts";
 import { RemovePackageAccess, TechnicalRemovePackage } from "../../remove-access-confirmation.tsx";
 import { revokePackageAction } from "../../packages/[packageId]/revoke-action.ts";
+import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 
 
 export const dynamic = "force-dynamic";
@@ -246,7 +247,7 @@ export default async function GrantPackageDetailPage({
         )}
       </Section>
 
-      {!lineageRead.available ? <p role="alert">Could not load linked package access. Reload this page to try again.</p> : null}
+      {!lineageRead.available ? <p role="alert">Could not load linked package access. <TryAgain /></p> : null}
       {hasLineage && cumulative ? (
         <Section
           description={`Reference-experimental. This client holds ${cumulative.active_child_count} active child grant(s) across ${cumulative.package_count} linked package(s). Each child grant remains independently revocable; the link carries no source authority.`}

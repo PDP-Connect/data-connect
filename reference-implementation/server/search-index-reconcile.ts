@@ -25,7 +25,7 @@
  */
 
 import { getOne, transaction } from "../lib/db.ts";
-import { ConnectorInstanceAdmissionError } from "./connector-instance-write-coordinator.ts";
+import { ConnectorInstanceAdmissionError, ConnectorInstanceStalledError } from "./connector-instance-write-coordinator.ts";
 import {
   assertConnectorManifestStreamAbsentSync,
   assertConnectorManifestStreamAbsentWithClient,
@@ -375,6 +375,7 @@ export async function reconcileConnectorSearchIndexScopes(
 function neverRanThisScopesWork(err: unknown): boolean {
   return (
     err instanceof ConnectorInstanceAdmissionError ||
+    err instanceof ConnectorInstanceStalledError ||
     // Refused before any embedding started: the shared embedding slot was full.
     err instanceof SemanticWorkAdmissionError ||
     (err instanceof LocalTransformerExecutorError &&

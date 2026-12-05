@@ -10,6 +10,7 @@ import { LivePoller } from "../components/live-poller.tsx";
 import { DailySyncsView } from "../syncs/daily-syncs-view.tsx";
 import { loadEarlierSyncDays } from "../syncs/load-earlier-sync-days.tsx";
 import { loadSyncHistory } from "../syncs/load-sync-history.ts";
+import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 export const dynamic = "force-dynamic";
 export default async function RunsPage({ searchParams }: { searchParams: Promise<Record<string,string | undefined>> }) {
   const params = { ...await searchParams };
@@ -18,6 +19,6 @@ export default async function RunsPage({ searchParams }: { searchParams: Promise
   if (params.peek) redirect(`/sync-history/${encodeURIComponent(params.peek)}`);
   let model: Awaited<ReturnType<typeof loadSyncHistory>>;
   try { model = await loadSyncHistory(params); }
-  catch (error) { unstable_rethrow(error); return <RecordroomShellWithPalette><ListPage title="Sync history"><p>Couldn’t load sync history. <Link href={historyHref("/sync-history", params, {})}>Reload</Link></p></ListPage></RecordroomShellWithPalette>; }
+  catch (error) { unstable_rethrow(error); return <RecordroomShellWithPalette><ListPage title="Sync history"><p>Couldn’t load sync history. <TryAgain /></p></ListPage></RecordroomShellWithPalette>; }
   return <RecordroomShellWithPalette><DayCut /><LivePoller enabled={model.now.length > 0} /><DailySyncsView runs={model.runs} moreRuns={model.moreRuns} rows={model.history.mode === "days" ? model.history.data : []} sources={model.sources} current={model.now} nowUnread={model.nowUnread} offset={model.offset} days={historyDayCount(params.days)} firstDay={model.history.first_day} beforeDay={model.history.before_day} loadMore={loadEarlierSyncDays.bind(null,params)} params={params} demo={params.demo} /></RecordroomShellWithPalette>;
 }

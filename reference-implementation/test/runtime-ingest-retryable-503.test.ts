@@ -29,7 +29,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, before } from "node:test";
 import { runConnector } from "./helpers/run-bundled-connector.ts";
-import { closeDb, initDb } from "../server/db.ts";
+import { listSpineCorrelations } from "../lib/spine.ts";
+import { closeDb, getDb, initDb } from "../server/db.ts";
 
 // `runConnector` writes run/detail-gap rows through the process-global DB
 // handle. The stub RS below replaces only the HTTP surface, so an in-memory DB
@@ -101,6 +102,8 @@ rl.on('line', (line) => {
 }
 
 interface ScriptedIngestResponse {
+  /** The server's error code in the body; defaults to the storage-error code for a 5xx. */
+  code?: string;
   /** Value for the `Retry-After` response header; omitted when absent. */
   retryAfter?: string;
   status: number;
@@ -161,7 +164,10 @@ async function startStubRs(script: ScriptedIngestResponse[]): Promise<StubRs> {
         res.writeHead(status, { "content-type": "application/json" });
         res.end(
           JSON.stringify({
-            error: { code: status >= 500 ? "ingest_batch_storage_error" : "invalid_record", message: "scripted" },
+            error: {
+              code: scripted?.code ?? (status >= 500 ? "ingest_batch_storage_error" : "invalid_record"),
+              message: "scripted",
+            },
           })
         );
         return;
@@ -210,7 +216,14 @@ interface RunOutcome {
  */
 async function runAgainstScript(
   script: ScriptedIngestResponse[],
-  overrides: { maxAttempts?: number } = {}
+  overrides: {
+    cancelSignal?: AbortSignal;
+    maxAttempts?: number;
+    maxBusyWaitMs?: number;
+    now?: () => number;
+    onSleep?: (ms: number, count: number) => void;
+    savingResumeTry?: number;
+  } = {}
 ): Promise<RunOutcome> {
   const rs = await startStubRs(script);
   const { cleanup, connectorPath } = createTestConnector();
@@ -232,12 +245,16 @@ async function runAgainstScript(
         maxAttempts: overrides.maxAttempts ?? 4,
         maxDelayMs: 8000,
         maxRetryAfterMs: 15_000,
+        ...(overrides.maxBusyWaitMs === undefined ? {} : { maxBusyWaitMs: overrides.maxBusyWaitMs }),
       },
+      ...(overrides.now ? { ingestRetryNow: overrides.now } : {}),
+      ...(overrides.cancelSignal ? { cancelSignal: overrides.cancelSignal } : {}),
       ingestRetryRandom: () => 0.5,
       // Records the delay the runtime WOULD have waited, then resolves
       // immediately — the whole point of the seam.
       ingestRetrySleep: (ms: number) => {
         sleeps.push(ms);
+        overrides.onSleep?.(ms, sleeps.length);
         return Promise.resolve();
       },
       manifest: manifest(),
@@ -245,6 +262,7 @@ async function runAgainstScript(
       ownerToken: OWNER_TOKEN,
       persistState: false,
       rsUrl: rs.url,
+      ...(overrides.savingResumeTry === undefined ? {} : { savingResumeTry: overrides.savingResumeTry }),
       scope: { streams: [{ name: "items" }] },
       state: null,
     });
@@ -295,7 +313,7 @@ test("a 503 with no Retry-After falls back to jittered exponential backoff, then
 
 // ─── (c) persistent 503 → bounded, honest saturation error, no hang ─────────
 
-test("a persistently saturated ingest endpoint fails with a bounded, honest saturation error", async () => {
+test("a retryable answer that is not 'busy saving' (a storage failure) still fails with a bounded, honest saturation error", async () => {
   const persistent503 = Array.from({ length: 20 }, () => ({ status: 503 }));
   const outcome = await runAgainstScript(persistent503, { maxAttempts: 3 });
 
@@ -305,8 +323,8 @@ test("a persistently saturated ingest endpoint fails with a bounded, honest satu
   const failure = failureOf(outcome);
   assert.equal(
     failure.failure_reason,
-    "ingest_endpoint_saturated",
-    "exhaustion must name the saturation, distinct from a genuine terminal ingest rejection"
+    "ingest_retries_exhausted",
+    "exhaustion must name the exhausted retries, distinct from a genuine terminal ingest rejection"
   );
   assert.match(
     String(failure.message ?? ""),
@@ -326,6 +344,21 @@ test("a persistently saturated ingest endpoint fails with a bounded, honest satu
   );
 });
 
+test("a server that stays busy saving is waited out: the run never ends because of it", async () => {
+  // Far more answers than the attempt bound; each wait stays at the capped delay.
+  const busy = Array.from({ length: 40 }, () => ({ code: "connector_instance_busy", status: 503 }));
+  const outcome = await runAgainstScript(busy, { maxAttempts: 3 });
+
+  assert.equal(outcome.thrown, null);
+  assert.equal(outcome.result?.status, "succeeded", "busy saving must not end the run");
+  assert.equal(outcome.ingestAttempts, 41, "40 busy answers then the accepted attempt");
+  assert.equal(outcome.sleeps.length, 40);
+  assert.ok(
+    outcome.sleeps.every((ms) => ms <= 8000),
+    "every wait is capped"
+  );
+});
+
 // ─── (d) 4xx stays fatal, with NO retry ─────────────────────────────────────
 
 test("a 4xx content rejection stays fatal on the first response and is never retried", async () => {
@@ -337,8 +370,8 @@ test("a 4xx content rejection stays fatal on the first response and is never ret
   const failure = failureOf(outcome);
   assert.notEqual(
     failure.failure_reason,
-    "ingest_endpoint_saturated",
-    "a content rejection must not be reported as endpoint saturation"
+    "ingest_retries_exhausted",
+    "a content rejection must not be reported as exhausted retries"
   );
   assert.notEqual(outcome.result?.status, "succeeded", "a 4xx must remain a terminal failure");
 });
@@ -403,4 +436,132 @@ test("a retried batch is byte-identical to the attempt it replaces", async () =>
     cleanup();
     await rs.close();
   }
+});
+
+// ─── (d) a stalled write, or busy that never clears, stops the sync with its own reason ───
+
+test("the server's stalled answer keeps the attempt bound and stops the sync as storage stalled, not busy", async () => {
+  const stalled = Array.from({ length: 20 }, () => ({ code: "connector_instance_storage_stalled", status: 503 }));
+  const outcome = await runAgainstScript(stalled, { maxAttempts: 3 });
+
+  assert.equal(outcome.ingestAttempts, 3, "waiting for a stalled writer does not end, so the attempts stay bounded");
+  const failure = failureOf(outcome);
+  assert.equal(failure.failure_reason, "ingest_storage_stalled");
+  assert.match(String(failure.message ?? ""), /storage did not finish a write/);
+  assert.match(String(failure.message ?? ""), /connector_instance_storage_stalled/, "the server's own code survives");
+});
+
+test("a run the scheduler started to resume a saving stop records which try it was from its first record", async () => {
+  const stalled = Array.from({ length: 20 }, () => ({ code: "connector_instance_storage_stalled", status: 503 }));
+  const newestRun = async () => {
+    const { summaries } = await listSpineCorrelations("run", { limit: 1, sourceId: CONNECTOR_ID, sourceKind: "connector" });
+    return summaries[0];
+  };
+  const newestFailure = async () => (await newestRun())?.failure;
+  await runAgainstScript(stalled, { maxAttempts: 2, savingResumeTry: 2 });
+  assert.equal((await newestFailure())?.reason, "ingest_storage_stalled");
+  assert.equal((await newestRun())?.saving_resume_try, 2, "the ordinal the scheduler passed is on the run it stopped");
+  // A run nobody resumed carries no ordinal, so it begins a new chain.
+  await runAgainstScript(stalled, { maxAttempts: 2 });
+  assert.equal((await newestFailure())?.reason, "ingest_storage_stalled");
+  assert.equal((await newestRun())?.saving_resume_try, undefined);
+});
+
+test("busy answers that last past the runtime's own ceiling stop the sync as storage stalled", async () => {
+  const busy = Array.from({ length: 50 }, () => ({ code: "connector_instance_busy", status: 503 }));
+  let clock = 0;
+  const outcome = await runAgainstScript(busy, {
+    maxBusyWaitMs: 30 * 60_000,
+    // each reading of the clock is five minutes later than the last
+    now: () => {
+      clock += 5 * 60_000;
+      return clock;
+    },
+  });
+
+  assert.ok(outcome.ingestAttempts < 50, `the ceiling ends the wait (attempts: ${outcome.ingestAttempts})`);
+  assert.ok(outcome.ingestAttempts > 4, "busy still waits past the ordinary attempt bound until the ceiling");
+  assert.equal(failureOf(outcome).failure_reason, "ingest_storage_stalled");
+});
+
+test("Stop sync ends a busy wait: a cancelled run stops asking instead of waiting for ever", async () => {
+  const busy = Array.from({ length: 200 }, () => ({ code: "connector_instance_busy", status: 503 }));
+  const controller = new AbortController();
+  const outcome = await runAgainstScript(busy, {
+    cancelSignal: controller.signal,
+    onSleep: (_ms, count) => {
+      if (count === 3) controller.abort();
+    },
+  });
+
+  assert.ok(outcome.ingestAttempts <= 6, `a cancelled run stops soon after the cancel (attempts: ${outcome.ingestAttempts})`);
+  assert.notEqual(outcome.result?.status, "succeeded");
+});
+
+// ─── busy and other failures keep separate counts, and the wait fact follows the busy state ───
+
+/** What the newest run's stored facts say about waiting for saving, read at the moment of a backoff sleep. */
+function storedWaitNow(): boolean {
+  const row = getDb().prepare("SELECT facts_json FROM run_history ORDER BY rowid DESC LIMIT 1").get() as { facts_json: string | null } | undefined;
+  const wait = JSON.parse(row?.facts_json ?? "{}").ingest_wait;
+  return wait !== undefined && wait !== null;
+}
+
+test("busy answers never spend the attempt budget: four busy answers, one storage failure, then success", async () => {
+  const script = [
+    ...Array.from({ length: 4 }, () => ({ code: "connector_instance_busy", status: 503 })),
+    { status: 503 },
+  ];
+  const outcome = await runAgainstScript(script, { maxAttempts: 4 });
+
+  assert.equal(outcome.thrown, null);
+  assert.equal(outcome.result?.status, "succeeded", "one storage failure is one of four attempts, not the fourth");
+  assert.equal(outcome.ingestAttempts, 6);
+});
+
+test("the attempt budget counts only the non-busy answers, and its message says the truth", async () => {
+  const script = [
+    ...Array.from({ length: 4 }, () => ({ code: "connector_instance_busy", status: 503 })),
+    ...Array.from({ length: 10 }, () => ({ status: 503 })),
+  ];
+  const outcome = await runAgainstScript(script, { maxAttempts: 3 });
+
+  assert.equal(outcome.ingestAttempts, 7, "four busy waits, then exactly three attempts of the other kind");
+  assert.match(String(failureOf(outcome).message ?? ""), /exhausted 3 attempts/);
+  assert.equal(failureOf(outcome).failure_reason, "ingest_retries_exhausted");
+});
+
+test("a storage failure's backoff starts from its own count, not from the busy waits before it", async () => {
+  const script = [
+    ...Array.from({ length: 5 }, () => ({ code: "connector_instance_busy", status: 503 })),
+    { status: 503 },
+    { status: 503 },
+  ];
+  const outcome = await runAgainstScript(script, { maxAttempts: 4 });
+
+  assert.equal(outcome.result?.status, "succeeded");
+  assert.deepEqual(
+    outcome.sleeps.slice(5),
+    [100, 200],
+    "other failures back off 100 then 200, as if no busy answer came before"
+  );
+});
+
+test("the wait fact is set while busy and cleared the moment another answer arrives, before that answer's backoff", async () => {
+  const script = [
+    { code: "connector_instance_busy", status: 503 },
+    { code: "connector_instance_busy", status: 503 },
+    { status: 503 },
+    { code: "connector_instance_busy", status: 503 },
+  ];
+  const seen: boolean[] = [];
+  const outcome = await runAgainstScript(script, { maxAttempts: 4, onSleep: () => seen.push(storedWaitNow()) });
+
+  assert.equal(outcome.result?.status, "succeeded");
+  assert.deepEqual(
+    seen,
+    [true, true, false, true],
+    "waiting while busy, not waiting during the storage failure's backoff, waiting again when busy returns"
+  );
+  assert.equal(storedWaitNow(), false, "and not waiting once the sync went on");
 });

@@ -135,7 +135,7 @@ async function holdInstance(connectorInstanceId: string) {
   const held = withConnectorInstanceWrite(connectorInstanceId, async () => {
     entered.resolve();
     await release.promise;
-  });
+  }, undefined, { purpose: "other" });
   await entered.promise;
   return { held, release };
 }

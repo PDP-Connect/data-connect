@@ -2533,6 +2533,7 @@ export function mountRefDeviceExporterIngestBatches(app: AppLike, ctx: MountRefD
         const code = (err as { code?: unknown } | null)?.code;
         if (
           code === "connector_instance_busy" ||
+          code === "connector_instance_storage_stalled" ||
           code === "device_ingest_retryable" ||
           code === "record_index_busy" ||
           code === "semantic_work_busy" ||

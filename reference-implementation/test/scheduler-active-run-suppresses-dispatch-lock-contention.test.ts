@@ -252,7 +252,7 @@ rl.on('line', (line) => {
           // stay empty regardless of whether the guard held — the oracle
           // would go vacuous in exactly the way it must not.
           try {
-            await withConnectorInstanceWrite(connectorInstanceId, async () => undefined);
+            await withConnectorInstanceWrite(connectorInstanceId, async () => undefined, undefined, { purpose: "other" });
           } catch (err) {
             admissionErrors.push(err);
           }
@@ -286,7 +286,7 @@ rl.on('line', (line) => {
         // writes would first take this same per-instance lock): holds the
         // write-coordinator lock for the remainder of the run's in-flight
         // window.
-        const runWriteHold = withConnectorInstanceWrite(connectorInstanceId, () => runLockHeld);
+        const runWriteHold = withConnectorInstanceWrite(connectorInstanceId, () => runLockHeld, undefined, { purpose: "other" });
 
         // Give the scheduler several ticks' worth of wall time while the run
         // (and its write-coordinator lock) is still held.
@@ -342,12 +342,12 @@ test("regression control: an UNGUARDED reconcile probe against a real held run l
     const held = new Promise<void>((resolve) => {
       releaseHold = resolve;
     });
-    const holder = withConnectorInstanceWrite(connectorInstanceId, () => held);
+    const holder = withConnectorInstanceWrite(connectorInstanceId, () => held, undefined, { purpose: "other" });
     // Let the holder actually acquire the lock before the competing call.
     await new Promise((resolve) => setTimeout(resolve, 5));
 
     await assert.rejects(
-      () => withConnectorInstanceWrite(connectorInstanceId, async () => undefined),
+      () => withConnectorInstanceWrite(connectorInstanceId, async () => undefined, undefined, { purpose: "other" }),
       (err: unknown) => err instanceof ConnectorInstanceAdmissionError && err.code === "connector_instance_busy"
     );
 

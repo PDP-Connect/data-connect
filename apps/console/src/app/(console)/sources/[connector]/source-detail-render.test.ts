@@ -574,9 +574,22 @@ test("empty kinds collapse and missing measurement never claims permanent loss",
   assert.match(visibleOutsideDetails(await renderDemo("partly-some-lost")), /Some are not copied/);
 });
 
+test("the title is the source's name; the account is named under it only when two connections of the source exist", async () => {
+  const one = (await renderDemo("long-account-name")).window.document;
+  assert.equal(one.querySelector("h1")?.textContent, "Northwind", "the title is the source's own name, not the connection's label");
+  assert.equal(one.querySelector(".rr-g-page__intro"), null, "one connection: nothing under the title");
+  assert.doesNotMatch(one.querySelector("header")?.textContent ?? "", /deliberately long account/);
+  const two = (await renderDemo("two-accounts")).window.document;
+  assert.equal(two.querySelector("h1")?.textContent, "Northwind");
+  assert.equal(two.querySelector(".rr-g-page__intro")?.textContent, "Work", "two connections: the account is the line under the title");
+  const count = two.querySelector(".rr-g-page__count");
+  assert.ok(count, "the count has a line of its own");
+  assert.equal(two.querySelector("h1")?.contains(count), false, "the count is not squeezed beside the title");
+  assert.match(count?.textContent ?? "", /records?$/);
+});
+
 test("short service names stay in sentences and other accounts exclude this source", async () => {
   const document = (await renderDemo("long-account-name")).window.document;
-  assert.match(document.querySelector("h1")?.textContent ?? "", /deliberately long account/);
   const schedule = [...document.querySelectorAll("section")].find((node) => node.querySelector("h2")?.textContent === "Schedule");
   assert.doesNotMatch(schedule?.textContent ?? "", /deliberately/);
   const others = (await renderDemo("own-account")).window.document;
@@ -911,7 +924,7 @@ test("newest records distinguish an unavailable feed from a confirmed empty feed
     const doc = new JSDOM(renderToStaticMarkup(createElement(ConnectorPageView, { model, now: NOW.toISOString(), updateDemo: null }))).window.document;
     assert.match(doc.body.textContent ?? "", /Newest records/);
     if (failed) {
-      assert.match(doc.querySelector('[role="alert"]')?.textContent ?? "", /newest records[\s\S]*Reload/);
+      assert.match(doc.querySelector('[role="alert"]')?.textContent ?? "", /newest records[\s\S]*Try again/);
     } else {
       assert.match(doc.body.textContent ?? "", /No records yet/);
       assert.doesNotMatch(doc.body.textContent ?? "", /Could not load the newest records/);

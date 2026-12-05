@@ -13,6 +13,7 @@ import {
 } from "../../lib/ref-client.ts"
 import { appNamesByClientId } from "../../apps/app-access.ts"
 import { WebhookDetail } from "../../event-subscriptions/webhook-view.tsx"
+import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 export const dynamic = "force-dynamic"
 export default async function WebhookPage({
   params,
@@ -40,7 +41,7 @@ export default async function WebhookPage({
         title="Webhook"
         trail={developersTrail({ href: "/webhooks", label: "Webhooks" }, { label: "Webhook" })}
       >
-        {grants === null || clients === null ? <p role="alert"><StateMark tone="attention">App names could not be loaded. Reload this page to try again.</StateMark></p> : null}
+        {grants === null || clients === null ? <p role="alert"><StateMark tone="attention">App names could not be loaded.</StateMark> <TryAgain /></p> : null}
         <WebhookDetail
           row={subscription}
           name={name}

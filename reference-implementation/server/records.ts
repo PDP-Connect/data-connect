@@ -72,7 +72,7 @@ import {
   resolveRequestBindings,
 } from "./connection-identity.ts";
 import {
-  ConnectorInstanceAdmissionError,
+  StorageLockTimeoutError,
   connectorInstanceLockWaitMs,
   type ConnectorInstanceWriteOwnership,
   withConnectorInstanceWrite,
@@ -1749,7 +1749,7 @@ export async function ingestRecord(
       return ingestRecordWithinCoordinator(storageTarget, record, { ...options, coordinatorOwnership });
     },
     options.coordinatorOwnership,
-    { phase: "ingest-record" }
+    { phase: "ingest-record", purpose: "record_save" }
   );
 }
 
@@ -2686,7 +2686,8 @@ export async function prepareDeviceFinalRecords(
   return await withConnectorInstanceWrite(
     connectorInstanceId,
     () => prepareDeviceFinalRecordsWithinCoordinator(storageTarget, plan, attemptContext, durablePrefixCount),
-    coordinatorOwnership
+    coordinatorOwnership,
+    { phase: "device-final-records", purpose: "record_save" }
   );
 }
 
@@ -4813,7 +4814,7 @@ export async function recordCurrentGenerationUndeclaredWrite(
         .run(connectorInstanceId, stream, generation, provenance, observedAt);
     });
     return Promise.resolve();
-  });
+  }, undefined, { purpose: "other" });
 }
 
 /** Decimal text so values beyond 2^53-1 survive; a missing connection reads as "0". */
@@ -6184,7 +6185,7 @@ export function deleteRecord(
   return withConnectorInstanceWrite(
     coordinationInstanceId,
     () => deleteRecordWithinCoordinator(storageTarget, stream, recordId),
-    coordinatorOwnership
+    coordinatorOwnership, { purpose: "other" }
   );
 }
 
@@ -6356,7 +6357,7 @@ export function deleteAllRecords(
   return withConnectorInstanceWrite(
     coordinationInstanceId,
     () => deleteAllRecordsWithinCoordinator(storageTarget, stream),
-    coordinatorOwnership
+    coordinatorOwnership, { purpose: "other" }
   );
 }
 
@@ -6541,7 +6542,7 @@ export async function deleteAllRecordsForConnector(connectorId: string, instance
         await semanticIndexDeleteByConnectorStream({ connectorId: storageConnectorId, connectorInstanceId, stream });
         crashPoint("connector-teardown:after-semantic-delete");
       });
-    })
+    }, undefined, { purpose: "other" })
   );
   crashPoint("connector-teardown:after-instances");
   if (deletedCount > 0) {
@@ -6682,7 +6683,7 @@ async function postgresDeleteAllRecordsForConnector(connectorId: string, instanc
         await semanticIndexDeleteByConnectorStream({ connectorId, connectorInstanceId, stream });
         crashPoint("connector-teardown:after-semantic-delete");
       });
-    })
+    }, undefined, { purpose: "other" })
   );
   crashPoint("connector-teardown:after-instances");
 
@@ -6936,8 +6937,8 @@ async function deleteUnreferencedBlobsPostgres(client: PostgresClient, unboundBl
     }
   } catch (err) {
     if ((err as { code?: string } | null)?.code === "55P03") {
-      // biome-ignore lint/style/useErrorCause: preserve the coordinator's no-argument admission error contract.
-      throw new ConnectorInstanceAdmissionError();
+      // A row lock on a shared blob, not the writer gate: it is not known to end, so it is never `connector_instance_busy`.
+      throw new StorageLockTimeoutError({ cause: err });
     }
     throw err;
   }
@@ -9506,7 +9507,7 @@ export async function backfillSqliteRecordSemanticTimesForManifest(
           }
         });
       }
-    });
+    }, undefined, { purpose: "other" });
   });
   return { streams: streamOutcomes, updated };
 }

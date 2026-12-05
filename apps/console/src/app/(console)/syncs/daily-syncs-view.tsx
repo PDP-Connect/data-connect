@@ -19,11 +19,12 @@ import { runCountPhrase } from "./[runId]/one-sync-model.ts";
 import { ConnectorMark } from "../components/connector-mark.tsx";
 import { dayLabel, startedAgo, historyHref, historyTime, visibleDays } from "../history/day-cut.ts";
 import { historyKindName, sourceName, type HistorySource } from "../history/source-names.ts";
+import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 export function syncCause(cause: string | null, name: string): string | null {
   const result = resolveSyncCause({reason:cause},name);
   return result.known ? result.sentence : null;
 }
-export function syncDaySentence(row: CurrentSyncDay, name: string, missingNames: string[] = [], retryPending = false, viewerIsRunOwner = false): string {
+export function syncDaySentence(row: CurrentSyncDay, name: string, missingNames: string[] = [], retryPending = false, viewerIsRunOwner = false, savingLimitMs: number | null = null): string {
   const currentPart = row.currentState ? ` · ${row.currentState}` : "";
   const knownMissing=[...new Set(missingNames.filter(candidate=>candidate!=="records"))];
   const missing = row.missing?.length ? ` · ${knownMissing.length ? knownMissing.join(", ") : "Some records"} didn't come` : "";
@@ -31,7 +32,7 @@ export function syncDaySentence(row: CurrentSyncDay, name: string, missingNames:
   const resolved = row.last_outcome === "failed" || row.last_outcome === "stopped" || row.last_outcome === "interrupted" ? resolveSyncCause(row.evidence ?? {error:row.cause},name,{viewerIsRunOwner}) : null;
   if (resolved?.stop) {
     // The current line would repeat the stop's own words, so only another kind of current state is added.
-    const repeatsStop = row.currentState !== undefined && [true, false].some(byItself => row.currentState!.replace(/^Now: /,"").startsWith(resolved.stop!.head(name, byItself)));
+    const repeatsStop = row.currentState !== undefined && [true, false].some(byItself => row.currentState!.replace(/^Now: /,"").startsWith(resolved.stop!.head(name, byItself, savingLimitMs)));
     const otherCurrent = row.currentState && !repeatsStop ? currentPart : "";
     return `${resolved.stop.list(retryPending)}${row.could_not_start ? ` · ${row.could_not_start.toLocaleString("en-US")} could not start` : ""}${missing}${otherCurrent}`;
   }
@@ -81,7 +82,7 @@ export function SyncHistoryDays({rows,sources,offset,demo,onlyProblems=false,exp
       {collapsed ? <p className="rr-g-second">{fine.length.toLocaleString("en-US")} data source{fine.length===1?"":"s"} checked, no problems</p> : null}
       {shown.map(row=>{
         const source=sources.find(candidate=>candidate.id===row.connection_id);
-        const sentence=syncDaySentence(row,source?.serviceName ?? name(row),row.missing?.map(item=>historyKindName(sources,row.connection_id,item.stream)),retryPendingForRun(source,row.last_run_id,row.last_trigger),source?.viewerIsRunOwner ?? false);
+        const sentence=syncDaySentence(row,source?.serviceName ?? name(row),row.missing?.map(item=>historyKindName(sources,row.connection_id,item.stream)),retryPendingForRun(source,row.last_run_id,row.last_trigger,row.last_outcome==="failed" ? resolveSyncCause(row.evidence ?? {error:row.cause},source?.serviceName ?? name(row),{viewerIsRunOwner:source?.viewerIsRunOwner ?? false}).stop : undefined),source?.viewerIsRunOwner ?? false,source?.savingLimitMs ?? null);
         const action=currentActionShown(row) && source?.currentAnswer?.action ? <Link className={buttonClass({ tone: "outlined" })} href={`/data-sources/${encodeURIComponent(row.connection_id)}`}>{historyActionLabel(source?.currentAnswer?.action?.label ?? "")}</Link> : null;
         return <Row
           href={historyHref("/sync-history/day",{}, {connection_id:row.connection_id,day,...(demo?{demo:"history-day",fixture:demo}:{})})}
@@ -113,7 +114,7 @@ export function DailySyncsView({ runs = [], moreRuns = [], rows, sources, curren
       <RecentSyncsFilterPopover path="/sync-history" currentValue={params.connection_id ?? ""} label="Data source" name="connection_id" options={[{value:"",label:"All data sources"},...sources.map(source=>({value:source.id,label:source.name}))]} params={params} />
       <label className="rr-g-filter"><input defaultChecked={params.only_problems === "true"} name="only_problems" type="checkbox" value="true" />Only problems</label><HistoryDateFilter date={params.date} />
     </HistoryFilters> : null}
-    {current.length ? <RowGroup label="Now">{current.map(row => <Row action={row.needs ? <Link className={buttonClass({ tone: "outlined" })} href={`/sync-history/${encodeURIComponent(row.id)}/stream`}>Continue</Link> : undefined} href={row.needs ? undefined : `/sync-history/${encodeURIComponent(row.id)}${demo ? "?demo=syncing" : ""}`} key={row.id} label="now" name={row.needs ? <Link href={`/sync-history/${encodeURIComponent(row.id)}${demo ? "?demo=needs-you" : ""}`}>{row.name}</Link> : row.name} second={row.needs ? <StateMark tone="attention">Needs you to finish signing in</StateMark> : <StateMark tone="accent">{`Syncing now · started ${startedAgo(row.at)}`}</StateMark>} />)}</RowGroup> : nowUnread ? <RowGroup label="Now"><p className="rr-g-empty">Couldn’t check for running syncs. <Link href={historyHref("/sync-history", params, {})}>Reload</Link></p></RowGroup> : null}
+    {current.length ? <RowGroup label="Now">{current.map(row => <Row action={row.needs ? <Link className={buttonClass({ tone: "outlined" })} href={`/sync-history/${encodeURIComponent(row.id)}/stream`}>Continue</Link> : undefined} href={row.needs ? undefined : `/sync-history/${encodeURIComponent(row.id)}${demo ? "?demo=syncing" : ""}`} key={row.id} label="now" name={row.needs ? <Link href={`/sync-history/${encodeURIComponent(row.id)}${demo ? "?demo=needs-you" : ""}`}>{row.name}</Link> : row.name} second={row.needs ? <StateMark tone="attention">Needs you to finish signing in</StateMark> : <StateMark tone="accent">{`Syncing now · started ${startedAgo(row.at)}`}</StateMark>} />)}</RowGroup> : nowUnread ? <RowGroup label="Now"><p className="rr-g-empty">Couldn’t check for running syncs. <TryAgain /></p></RowGroup> : null}
     <AppendHistory key={JSON.stringify(params)} initial={{content:<HistoryRuns rows={runs} more={moreRuns} sources={sources} offset={offset} demo={demo} />,next:beforeDay ?? null,firstDay:shown.length ? firstDay : null}} load={loadMore} label="Earlier" />
     {(shown.length || current.length || nowUnread) ? null : params.connection_id || params.only_problems || demo === "no-match" ? <RowGroup><EmptyRows add={{ href: "/sync-history", label: "Show everything" }} note="Nothing matches." /></RowGroup> : <RowGroup><EmptyRows add={{ href: "/data-sources/add", label: "Add a data source" }} note="Nothing has synced yet. When you add a data source, each sync shows here." /></RowGroup>}
   </ListPage>;

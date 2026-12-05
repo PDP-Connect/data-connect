@@ -155,7 +155,7 @@ test("batch releases the instance fence while its derived index lane is saturate
     batch = ingestRecords(target, records("messages", "liveness"));
     await waitFor(() => recordIndexWorkStatsForTests().queued === 1);
 
-    blobWriter = withConnectorInstanceWrite(connectorInstanceId, async () => "blob-writer");
+    blobWriter = withConnectorInstanceWrite(connectorInstanceId, async () => "blob-writer", undefined, { purpose: "other" });
     const admission = await Promise.race([
       blobWriter.then(() => "completed" as const),
       new Promise<"timed_out">((resolve) => setTimeout(() => resolve("timed_out"), 250)),

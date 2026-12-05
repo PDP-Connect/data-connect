@@ -34,7 +34,7 @@ export function OneSyncView({ model, offset, practice = false }: { model: OneSyn
     : m.outcome === "syncing" ? `Syncing now.${m.started ? ` Started ${startedAgo(m.started)}.` : ""}`
     : m.outcome === "needs_you" ? (waiting ?? "Needs you to finish signing in.")
     : m.outcome === "could_not_start" ? "DataConnect could not start this sync."
-    : m.outcome === "stopped" ? (cause.stop?.head(m.name, false) ?? STOPPED_SYNC)
+    : m.outcome === "stopped" ? (cause.stop?.head(m.name, false, m.currentSource?.savingLimitMs) ?? STOPPED_SYNC)
     : m.outcome === "interrupted" ? CUT_OFF_BY_CLOSE
     : m.total && m.total > 0 ? `Copied ${m.total.toLocaleString("en-US")} record${m.total === 1 ? "" : "s"} before the sync failed.`
     : `Failed${took ? ` after ${took}` : ""}.`;

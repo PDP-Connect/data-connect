@@ -25,6 +25,7 @@
  * (scheduler/pre-run-gate.ts), timer ownership (startScheduledLoops in shell).
  */
 
+import { savingStopStep } from "../../lib/sync-cause.ts";
 import { QUEUED_BEFORE_UPGRADE_REASON } from "../../server/schedule-generation.ts";
 import { filterFreshPressureRows, resolveRecoveryFirstMode } from "../recovery-decision.ts";
 import {
@@ -38,6 +39,7 @@ import type {
   DispatchEscalationHandler,
   GetForwardEvidenceDebtHandler,
   GetLastSuccessfulRunAtHandler,
+  GetSavingStopHandler,
   GetNonPressureRecoverableCountHandler,
   GetSourcePressureGapsHandler,
   HasLegacySchedulerEventMarkerHandler,
@@ -71,6 +73,13 @@ export interface DispatchGovernorRuntimeState {
 export interface DispatchGovernorDeps {
   /** Delivery state of the escalations raised here; defaults to a private ledger. */
   escalationLedger?: EscalationLedger;
+  /**
+   * The saving stop that ends this source's history (its newest run, on any trigger, with nothing run since), with
+   * the automatic-try ordinal that run carries; `null` otherwise. Lets the scheduler resume a stopped sync, including
+   * one the person started, which its own history never holds, and keep the count across a restart because the
+   * ordinal is stored on the run. Absent means nothing is resumed.
+   */
+  getSavingStop?: GetSavingStopHandler;
   getForwardEvidenceDebt: GetForwardEvidenceDebtHandler;
   getLastSuccessfulRunAt: GetLastSuccessfulRunAtHandler;
   getNonPressureRecoverableCount: GetNonPressureRecoverableCountHandler;
@@ -525,6 +534,11 @@ export interface EvaluateBackoffDispatchResult {
   eventsToEmit: RunRecord[];
   /** True when the run may only drain non-source-pressure recovery gaps (SLVP-ideal §4.3). */
   recoveryOnly: boolean;
+  /**
+   * Set when the dispatch resumes a sync that stopped because DataConnect could not save, and nothing else made it
+   * due: which automatic try it is (1, 2, 3). The run records it, and that record is how the chain is counted.
+   */
+  savingResumeTry?: number;
   /** Preview: see `eventsToEmit`. */
   skipToEmit: RunRecord | null;
 }
@@ -595,6 +609,7 @@ interface TickPlan {
 export function createDispatchGovernor(deps: DispatchGovernorDeps): DispatchGovernor {
   const {
     escalationLedger: ledger = createEscalationLedger(),
+    getSavingStop,
     getForwardEvidenceDebt,
     getLastSuccessfulRunAt,
     hasLegacySchedulerEventMarker = async () => false,
@@ -611,6 +626,16 @@ export function createDispatchGovernor(deps: DispatchGovernorDeps): DispatchGove
   // `null` (no evidence) — this probe may only ever SURFACE a real success to
   // break a wedge, never fabricate one (which would suppress a legitimate
   // back-off).
+  // A look-up that fails resumes nothing: the next tick asks again.
+  async function probeSavingStop(connectorId: string, connectorInstanceId: string) {
+    try {
+      const stop = await getSavingStop?.(connectorId, connectorInstanceId);
+      return stop && Number.isFinite(stop.endedAt) ? stop : null;
+    } catch {
+      return null;
+    }
+  }
+
   async function probeLastSuccessfulRunAt(connectorId: string, connectorInstanceId: string): Promise<number | null> {
     try {
       const observed = await getLastSuccessfulRunAt(connectorId, connectorInstanceId);
@@ -1060,6 +1085,22 @@ export function createDispatchGovernor(deps: DispatchGovernorDeps): DispatchGove
       }
     }
 
+    // A sync that stopped because DataConnect could not save is DataConnect's fault, not the source's and not the
+    // person's to repeat: resume it after a pause, whatever started it and whenever the schedule's next check is. The
+    // pauses grow and run out (`SAVING_RESUME_DELAYS_MS`); once the last try has failed nothing resumes it, and the
+    // page says so. The ordinal is read from the stopped run's stored record, so a restart in the middle keeps it.
+    // The run this starts is stamped with the next ordinal, so the chain is provenance carried by the runs the
+    // scheduler itself resumed: a run a person or the ordinary schedule starts carries none and begins a new chain.
+    let savingResumeTry = 0;
+    if (!eligible && !cooldownDefers) {
+      const savingStop = await probeSavingStop(connectorId, key);
+      const step = savingStop ? savingStopStep(savingStop.tries) : null;
+      if (savingStop && step?.nextDelayMs != null && now - savingStop.endedAt >= step.nextDelayMs) {
+        eligible = true;
+        savingResumeTry = savingStop.tries + 1;
+      }
+    }
+
     const markerEvidence = await resolveSchedulerMarkers(
       hasLegacySchedulerEventMarker,
       connectorId,
@@ -1087,6 +1128,7 @@ export function createDispatchGovernor(deps: DispatchGovernorDeps): DispatchGove
       eligible: preview.eligible,
       eventsToEmit: preview.eventsToEmit,
       recoveryOnly: preview.recoveryOnly,
+      ...(preview.eligible && savingResumeTry > 0 ? { savingResumeTry } : {}),
       skipToEmit: preview.skipToEmit,
     };
   }

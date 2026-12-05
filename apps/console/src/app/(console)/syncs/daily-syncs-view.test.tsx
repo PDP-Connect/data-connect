@@ -77,7 +77,8 @@ test("history still shows when running syncs could not be read, with one line sa
   const {base, model}=fixture();
   const html=renderToStaticMarkup(createElement(DailySyncsView,{rows:[base],sources:model.sources,offset:0,nowUnread:true}));
   assert.match(html,/Couldn’t check for running syncs\./);
-  assert.match(html,/href="\/sync-history"[^>]*>Reload</);
+  assert.match(html,/<button[^>]*>Try again</);
+  assert.doesNotMatch(html,/Reload|Refresh/);
   assert.doesNotMatch(html,/Couldn’t load sync history/);
   const empty=renderToStaticMarkup(createElement(DailySyncsView,{rows:[],sources:[],offset:0,nowUnread:true}));
   assert.doesNotMatch(empty,/Nothing has synced yet/,"an unread running list cannot claim nothing has synced");

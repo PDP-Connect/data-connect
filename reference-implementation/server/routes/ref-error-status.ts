@@ -125,6 +125,10 @@ export const codeToStatus: Readonly<Record<string, number>> = {
   connector_run_active: 409,
   connection_tombstoned: 409,
   connector_instance_busy: 503,
+  // A write held the gate past its hold limit and has not finished; waiting does not end on its own.
+  connector_instance_storage_stalled: 503,
+  // A storage lock that is not the writer gate stayed taken past its wait.
+  storage_lock_timeout: 503,
   // A revision exists but is not in a state the requested transition allows
   // (e.g. confirming an already-active or superseded revision).
   connector_instance_config_not_proposed: 409,

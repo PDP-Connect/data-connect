@@ -23,7 +23,7 @@ export async function installConnectorForSourceAction(
   await requireDashboardAccess(`/data-sources/${encodeURIComponent(routeId)}`);
   const key = connectorKey.trim();
   if (!key) {
-    return { message: "The connector to install is missing. Reload the page and try again.", ok: false };
+    return { message: "The connector to install is missing. Try again.", ok: false };
   }
   try {
     await updateConnector(key);

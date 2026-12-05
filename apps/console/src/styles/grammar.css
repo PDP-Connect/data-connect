@@ -154,7 +154,7 @@
   color: var(--foreground);
 }
 .rr-g-page__count {
-  margin-left: var(--gap-inline);
+  margin: 0;
   font-size: var(--text-second);
   font-weight: var(--weight-plain);
   letter-spacing: 0;

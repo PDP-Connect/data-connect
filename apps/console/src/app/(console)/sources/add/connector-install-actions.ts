@@ -37,7 +37,7 @@ export async function installConnectorAction(
   const normalizedDigest = digest.trim();
   if (!(normalizedConnectorId && normalizedDigest)) {
     return {
-      message: "The connector package target is incomplete. Reload the catalog and try again.",
+      message: "The connector package target is incomplete. Try again.",
       ok: false,
     };
   }
@@ -67,7 +67,7 @@ export async function updateConnectorAction(connectorId: string): Promise<Connec
   const normalizedConnectorId = connectorId.trim();
   if (!normalizedConnectorId) {
     return {
-      message: "The connector package target is incomplete. Reload the catalog and try again.",
+      message: "The connector package target is incomplete. Try again.",
       ok: false,
       reason: "no_target",
     };

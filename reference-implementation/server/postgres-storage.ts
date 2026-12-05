@@ -32,6 +32,9 @@ import {
   ConnectorInstanceAdmissionError,
   connectorInstanceAdvisoryLockKey,
   connectorInstanceLockWaitMs,
+  connectorInstanceWriteHoldLimitMs,
+  ConnectorInstanceStalledError,
+  currentConnectorInstanceWriteSignal,
 } from "./connector-instance-write-coordinator.ts";
 import { canonicalConnectorKey } from "./connector-key.ts";
 import {
@@ -695,6 +698,11 @@ export function getStorageBackendKind() {
 
 export function isPostgresStorageBackend() {
   return activeBackend === "postgres";
+}
+
+/** Test seam: a fake pool lets a test drive `withPostgresTransaction` without a database. Pass null to undo. */
+export function __setPostgresPoolForTest(fake: PgPool | null): void {
+  pool = fake;
 }
 
 export function getPostgresPool(): PgPool {
@@ -1535,8 +1543,10 @@ async function acquireConnectorInstanceXactLock(client: PoolClient, connectorIns
       // connector-instance-write-coordinator.ts), so the original
       // lock_timeout error is not chained via `cause` — it carries no
       // information beyond the SQLSTATE already checked above.
+      // The advisory lock is the cross-process form of the writer gate: a live transaction holds it, and every
+      // transaction inside a write is bounded by the hold limit (see `withPostgresTransaction`), so this is busy.
       // biome-ignore lint/style/useErrorCause: matches ConnectorInstanceAdmissionError's existing no-arg constructor contract.
-      throw new ConnectorInstanceAdmissionError();
+      throw new ConnectorInstanceAdmissionError("gate_held");
     }
     throw err;
   }
@@ -1595,8 +1605,26 @@ export async function withPostgresTransaction<T>(
     bounds?: PostgresTransactionBounds | undefined;
   }
 ): Promise<T> {
+  // Inside a connector-instance write the transaction shares that write's liveness bound (see
+  // `runPostgresTransaction`). Outside a write nothing changes.
+  const writeSignal = currentConnectorInstanceWriteSignal();
   return await runPostgresTransaction(getPostgresPool(), fn, {
     bounds: options?.bounds,
+    liveness: writeSignal
+      ? {
+          boundMs: connectorInstanceWriteHoldLimitMs(),
+          commitInDoubt: (cause) => {
+            // What happened is not known, so this is never reported as "not saved": the caller replays the same
+            // write, and a replay of work already committed changes nothing (every durable write here is keyed by
+            // its record identity and compared with what is stored).
+            console.error(
+              `[postgres-transaction] commit outcome unknown after the write was cancelled ${JSON.stringify({ connector_instance_id: options?.lockConnectorInstanceId ?? null })}`
+            );
+            return new ConnectorInstanceStalledError({ cause, outcome: "unknown" });
+          },
+          signal: writeSignal,
+        }
+      : undefined,
     prepare: async (client) => {
       if (options?.lockConnectorInstanceId) {
         await acquireConnectorInstanceXactLock(client, options.lockConnectorInstanceId);

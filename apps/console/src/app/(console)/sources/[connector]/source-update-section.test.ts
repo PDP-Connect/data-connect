@@ -119,7 +119,7 @@ test("Update is outlined and the shared-source copy names both other sources", a
   assert.match(html, /<button[^>]*aria-label="Update Claude Code workstation"[^>]*class="[^"]*pdpp-btn--ghost[^"]*"[^>]*>Update<\/button>/);
 });
 
-test("a failed update read shows an unavailable alert", async () => {
+test("a failed update read shows nothing on the source page: it is never a reason to reload", async () => {
   const SourceUpdateSlot = await sourceUpdateSection;
   const model = await buildSourceUpdateModel("claude-code", "Current", async () => { throw Object.assign(new Error("offline"), { name: "ReferenceServerUnreachableError" }); });
   const html = renderToStaticMarkup(createElement(SourceUpdateSlot, {
@@ -128,7 +128,8 @@ test("a failed update read shows an unavailable alert", async () => {
     version: "1.4.0",
   }));
   // DIRECTION.md, one data source Version: the version line must not claim newness without proof.
-  assert.match(html, /Could not check for data source updates/);
+  assert.equal(html, "");
+  assert.doesNotMatch(html, /reload|refresh|Could not check/i);
   assert.doesNotMatch(html, /newest/);
   assert.doesNotMatch(html, /Version 1\.5\.0 is ready/);
 });

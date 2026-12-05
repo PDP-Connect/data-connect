@@ -299,7 +299,7 @@ export function ConnectView({
       <form action="/connect-an-app" method="get">
         <input name="app" type="hidden" value={assistant.id} />
         <p><StateMark tone="attention">Couldn’t load app requests.</StateMark></p>
-        <Button tone="outlined" type="submit">Reload</Button>
+        <Button tone="outlined" type="submit">Try again</Button>
       </form>
     );
   } else if (!pending.length) {

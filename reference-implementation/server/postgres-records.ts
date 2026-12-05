@@ -971,7 +971,7 @@ export async function postgresBackfillRecordSortPositionsForManifest(
         async (streamPrevious, facts) => (await streamPrevious) + (await backfillStream(connectorInstanceId, facts)),
         Promise.resolve(0)
       );
-    });
+    }, undefined, { purpose: "other" });
     return total + instanceUpdated;
   }, Promise.resolve(0));
   invalidatePostgresRecordManifestCache(connectorId);
@@ -3857,7 +3857,8 @@ export function postgresPersistContentAddressedBlob({
         ...(jsonPath ? { jsonPath } : {}),
         ...(requireConnectionAdmission ? { requireConnectionAdmission } : {}),
       }),
-    coordinatorOwnership ?? undefined
+    coordinatorOwnership ?? undefined,
+    { phase: "ingest-blob", purpose: "record_save" }
   );
 }
 

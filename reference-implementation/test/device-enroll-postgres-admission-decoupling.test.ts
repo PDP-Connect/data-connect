@@ -311,7 +311,7 @@ test("D1 (Postgres): enroll completes while the writer-admission gate is saturat
           const held = withConnectorInstanceWrite("cin_unrelated_bulk_ingest", async () => {
             entered.resolve();
             await release.promise;
-          });
+          }, undefined, { purpose: "other" });
           await entered.promise;
 
           // Mint + exchange an enrollment code WHILE the gate is saturated.
@@ -432,7 +432,7 @@ test("D4 (Postgres): a SECOND enroll for an already-ingesting connector type com
           const held = withConnectorInstanceWrite(String(firstDevice.connector_instance_id), async () => {
             entered.resolve();
             await release.promise;
-          });
+          }, undefined, { purpose: "other" });
           await entered.promise;
 
           // Mint + exchange a SECOND, independent codex enrollment code WHILE

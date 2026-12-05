@@ -85,6 +85,7 @@ interface Controller {
       ownerToken: string;
       priorityClass: "background";
       recoveryOnly?: boolean;
+      savingResumeTry?: number;
       triggerKind: "scheduled";
       rsUrl?: string;
       referenceBaseUrl?: string | null;
@@ -551,6 +552,7 @@ export function createRunManagedConnectorViaController(
       ownerToken: opts.ownerToken,
       priorityClass: opts.priorityClass,
       recoveryOnly: opts.recoveryOnly === true,
+      ...(opts.savingResumeTry ? { savingResumeTry: opts.savingResumeTry } : {}),
       triggerKind: opts.triggerKind,
       ...(opts.rsUrl === undefined ? {} : { rsUrl: opts.rsUrl }),
       ...(opts.referenceBaseUrl === undefined ? {} : { referenceBaseUrl: opts.referenceBaseUrl }),

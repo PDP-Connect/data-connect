@@ -30,7 +30,8 @@ export function SourceUpdateSlot({
   updates?: Promise<SourceUpdateModel | null | "unavailable">;
   version: string | null;
 }) {
-  if (demoModel === "unavailable") return <p role="alert">Could not check for data source updates. Reload this page to try again.</p>;
+  // A failed update check says nothing here: the check runs again with the page, and its failure is shown in Settings > Data source updates.
+  if (demoModel === "unavailable") return null;
   if (demoModel) {
     return <SourceUpdateSection displayName={displayName} mayFix={mayFix} model={demoModel} />;
   }
@@ -62,7 +63,7 @@ function SourceUpdateSlotResolved({
   model: SourceUpdateModel | null | "unavailable";
   version: string | null;
 }) {
-  if (model === "unavailable") return <p role="alert">Could not check for data source updates. Reload this page to try again.</p>;
+  if (model === "unavailable") return null;
   return model ? <SourceUpdateSection displayName={displayName} mayFix={mayFix} model={model} /> : null;
 }
 

@@ -44,30 +44,37 @@ function busySource(trigger: string | undefined, accepted: number | undefined, a
 }
 const words = (source: RefConnectorSummary) => sourceStatusWords(source, { now: new Date("2026-06-13T00:00:00Z") });
 
-test("a scheduled sync that stopped because DataConnect was busy says it paused and will try again", () => {
-  const some = words(busySource("scheduled", 1200));
-  assert.equal(some.words, `${PAUSED} Copied at least 1,200 records. ${ON_ITS_OWN}`);
-  assert.equal(some.action, null);
-  assert.equal(words(busySource("scheduled", 0)).words, `${PAUSED} ${ON_ITS_OWN}`);
+test("a sync that stopped because DataConnect was busy says it paused and will try again, with no count and no button", () => {
+  for (const accepted of [1200, 1, 0, undefined]) {
+    const answer = words(busySource("scheduled", accepted));
+    assert.equal(answer.words, `${PAUSED} ${ON_ITS_OWN}`, String(accepted));
+    assert.equal(answer.action, null, String(accepted));
+  }
   assert.equal(words(busySource("retry", undefined)).words, `${PAUSED} ${ON_ITS_OWN}`);
-  assert.match(words(busySource("scheduled", 1)).words, /Copied at least 1 record\. /);
 });
 
-test("a sync the person started says it stopped and offers to sync again", () => {
-  const some = words(busySource("manual", 1200));
-  assert.equal(some.words, `${STOPPED} Copied at least 1,200 records.`);
-  assert.equal(some.action?.label, "Sync again to copy the rest.");
-  assert.equal(some.action?.kind, "sync_now");
-  const none = words(busySource("manual", 0));
-  assert.equal(none.words, STOPPED);
-  assert.equal(none.action?.label, "Sync again");
-  assert.equal(words(busySource("manual", undefined)).words, STOPPED);
+test("a sync the person started is resumed by the schedule too: no button, the same promise", () => {
+  for (const accepted of [1200, 0, undefined]) {
+    const answer = words(busySource("manual", accepted));
+    assert.equal(answer.words, `${PAUSED} ${ON_ITS_OWN}`, String(accepted));
+    assert.equal(answer.action, null, String(accepted));
+  }
+  assert.equal(words(busySource(undefined, undefined)).action, null, "a run with no recorded trigger is resumed as well");
 });
 
-test("a scheduled sync with no armed schedule stops and offers to sync again, as a person-started one does", () => {
-  const stopped = words(busySource("scheduled", 40, false));
-  assert.equal(stopped.words, `${STOPPED} Copied at least 40 records.`);
-  assert.equal(stopped.action?.label, "Sync again to copy the rest.");
+test("with no armed schedule nothing resumes the sync, so it says stopped and offers Sync again", () => {
+  for (const trigger of ["scheduled", "manual"]) {
+    const stopped = words(busySource(trigger, 40, false));
+    assert.equal(stopped.words, STOPPED);
+    assert.equal(stopped.action?.label, "Sync again");
+    assert.equal(stopped.action?.kind, "sync_now");
+  }
+});
+
+test("a count of what the sync saved is never printed beside the page's own list total", () => {
+  for (const source of [busySource("scheduled", 6535), busySource("manual", 6535), busySource("manual", 6535, false)]) {
+    assert.doesNotMatch(words(source).words, /\d|at least/i);
+  }
 });
 
 test("a schedule with no next run ahead of it promises no retry and keeps the button", () => {
@@ -79,9 +86,24 @@ test("a schedule with no next run ahead of it promises no retry and keeps the bu
   assert.match(words(withNext("2026-06-14T08:00:00Z")).words, new RegExp(ON_ITS_OWN));
   for (const next of [undefined, null, "2026-06-12T08:00:00Z", "not a time"]) {
     const answer = words(withNext(next));
-    assert.equal(answer.words, `${STOPPED} Copied at least 40 records.`, String(next));
-    assert.equal(answer.action?.label, "Sync again to copy the rest.", String(next));
+    assert.equal(answer.words, STOPPED, String(next));
+    assert.equal(answer.action?.label, "Sync again", String(next));
   }
+});
+
+test("a sync that is waiting for DataConnect to finish saving says it carries on by itself and shows no button", () => {
+  const base = busySource("manual", undefined);
+  const waiting: RefConnectorSummary = {
+    ...base,
+    last_run: { ...base.last_run!, failure_reason: null, status: "in_progress", waiting_for_save: { since: "2026-06-12T23:50:00Z" } },
+  };
+  const answer = words(waiting);
+  assert.equal(answer.words, "Waiting for DataConnect to finish saving. This sync carries on by itself.");
+  assert.equal(answer.action, null);
+  assert.doesNotMatch(answer.words, /Sync again|stopped|busy/);
+  // A running sync that is not waiting keeps its own words.
+  const running = words({ ...waiting, last_run: { ...waiting.last_run!, waiting_for_save: undefined } });
+  assert.match(running.words, /^Syncing now/);
 });
 
 test("a scheduled sync that has backed off after three failures still reads as paused while a check is armed", () => {
@@ -140,14 +162,14 @@ test("the recent-syncs list says Paused for a retry that is armed and Stopped ot
     renderToStaticMarkup(createElement(HistoryRuns, { offset: 0, rows, sources }));
   const scheduled = html([entry("scheduled", "run_a")], [armed]);
   assert.match(scheduled, /Paused: DataConnect was busy\./);
+  // A busy stop is resumed by the scheduler whoever started it, so a sync the person started reads the same.
   const byPerson = html([entry("manual", "run_a")], [armed]);
-  assert.match(byPerson, /Stopped: DataConnect was busy\./);
+  assert.match(byPerson, /Paused: DataConnect was busy\./);
   assert.match(
     html([entry("scheduled", "run_a")], [{ ...armed, retryArmed: false }]),
     /Stopped: DataConnect was busy\./
   );
-  // A run with no recorded trigger promises nothing, even on an armed source.
-  assert.match(html([entry(null, "run_a")], [armed]), /Stopped: DataConnect was busy\./);
+  assert.match(html([entry(null, "run_a")], [armed]), /Paused: DataConnect was busy\./);
   // An older run never promises a retry because a schedule is armed today: only the source's newest run can.
   assert.match(html([entry("scheduled", "run_old")], [armed]), /Stopped: DataConnect was busy\./);
   for (const markup of [scheduled, byPerson])
@@ -185,6 +207,31 @@ test("an old failed row stays Stopped when a newer sync succeeded and a schedule
   assert.doesNotMatch(day, /try again on its own|paused/i);
 });
 
+test("a day row that stopped because DataConnect could not save names the limit in effect, and its spent tries", () => {
+  const stalled = "ingest_storage_stalled";
+  const rows: SyncEntry[] = [{
+    at: "2026-06-12T08:00:00Z",
+    started_at: "2026-06-12T08:00:00Z",
+    completed_at: "2026-06-12T08:01:00Z",
+    connection_id: "cin_busy",
+    connector_id: "gmail",
+    cause: stalled,
+    evidence: { connector_error: null, error: null, reason: stalled },
+    history_id: "run_new",
+    id: "run_new",
+    outcome: "failed",
+    records: 0,
+    trigger: "manual",
+  }];
+  const sourceWith = (extra: Partial<HistorySource>): HistorySource => ({ connector: "gmail", id: "cin_busy", lastRunId: "run_new", name: "Northwind", retryArmed: true, ...extra });
+  const day = (source: HistorySource) => renderToStaticMarkup(createElement(SyncDayRows, { day: "2026-06-12", name: "Northwind", offset: 0, rows, sources: [source] }));
+  assert.match(day(sourceWith({ savingLimitMs: 600_000, savingResumeTries: 0 })), /could not save for 10 minutes\./);
+  assert.match(day(sourceWith({ savingResumeTries: 0 })), /could not save for 20 minutes\./, "no limit sent: the default");
+  assert.doesNotMatch(day(sourceWith({ savingResumeTries: 3 })), /try again on its own/);
+  assert.match(day(sourceWith({ savingResumeTries: 3 })), /tried again 3 times/);
+  assert.match(day(sourceWith({ savingResumeTries: 1 })), /try again on its own/);
+});
+
 test("a day row says Paused or Stopped from the newest sync's trigger", () => {
   const day = (trigger: string): SyncDay => ({
     cause: BUSY,
@@ -207,6 +254,7 @@ test("a day row says Paused or Stopped from the newest sync's trigger", () => {
   // The caller says whether this day's newest run has a retry pending (`retryPendingForRun`).
   assert.equal(syncDaySentence(day("scheduled"), "Northwind", [], true), "Paused: DataConnect was busy.");
   assert.equal(syncDaySentence(day("scheduled"), "Northwind", [], false), "Stopped: DataConnect was busy.");
+  assert.equal(syncDaySentence(day("manual"), "Northwind", [], true), "Paused: DataConnect was busy.");
 });
 
 test("a row promises a retry only when it is the source's newest run, the schedule started it, and the schedule is armed", () => {
@@ -222,6 +270,13 @@ test("a row promises a retry only when it is the source's newest run, the schedu
   assert.equal(retryPendingForRun({ ...source, retryArmed: false }, "run_new", "scheduled"), false);
   assert.equal(retryPendingForRun({ retryArmed: true }, "run_new", "scheduled"), false);
   assert.equal(retryPendingForRun(undefined, "run_new", "scheduled"), false);
+  // A busy stop is the one cause the scheduler resumes whoever started it; it still needs the newest run and an armed schedule.
+  const busy = resolveSyncCause({ reason: BUSY }, "Northwind").stop!;
+  const other = resolveSyncCause({ reason: "controller_terminated_before_run_finished" }, "Northwind").stop!;
+  for (const trigger of ["manual", "webhook", null, undefined]) assert.equal(retryPendingForRun(source, "run_new", trigger, busy), true, String(trigger));
+  assert.equal(retryPendingForRun(source, "run_new", "manual", other), false);
+  assert.equal(retryPendingForRun(source, "run_old", "manual", busy), false);
+  assert.equal(retryPendingForRun({ ...source, retryArmed: false }, "run_new", "manual", busy), false);
 });
 
 test("a stored record count is a non-negative safe integer or nothing", () => {
@@ -271,7 +326,8 @@ function writtenFailureCodes(): Set<string> {
 
 test("every failure code the runtime writes has words in the sync-cause table, or waits on a named row", () => {
   const codes = writtenFailureCodes();
-  assert.ok(codes.has(BUSY), "the scan finds the busy code, so it is reading the right files");
+  // The runtime no longer records the busy code (it never ends a sync now); old history rows still carry it, and the table keeps its words.
+  assert.ok(codes.has("ingest_retries_exhausted") && codes.has("ingest_storage_stalled"), "the scan finds the saving codes, so it is reading the right files");
   assert.ok(codes.size > 10);
   const wordless = (code: string) => !resolveSyncCause({ reason: code }, "Northwind").known;
   const unworded = [...codes].filter(

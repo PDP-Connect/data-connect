@@ -1327,7 +1327,11 @@ export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext):
         ) {
           const mappedMessage =
             opErr instanceof RecordsIngestSystemicFailureError
-              ? "Ingest failed due to a transient storage error; retry later."
+              ? opErr.code === "connector_instance_busy"
+                ? "DataConnect is busy saving other data; retry later."
+                : opErr.code === "connector_instance_storage_stalled"
+                  ? "DataConnect's storage has not finished a write for too long; the write was cancelled."
+                  : "Ingest failed due to a transient storage error; retry later."
               : (opErr as Error).message;
           const mapped = new Error(mappedMessage) as Error & {
             code?: string;
