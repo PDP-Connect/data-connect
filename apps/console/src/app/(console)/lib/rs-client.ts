@@ -445,12 +445,9 @@ export interface ExploreRecordBucket {
 export interface ExploreRecordBucketsResponse {
   buckets: ExploreRecordBucket[];
   extent: {
-    /** Every record counted, including the ones in `unplaced_count`. */
     count: number;
     end: string | null;
     start: string | null;
-    /** How many of those records have a time that cannot be read, so they are in no bucket. Absent when none. */
-    unplaced_count?: number;
   };
   granularity: TimeBucketGranularity;
   object: "explore_record_buckets";

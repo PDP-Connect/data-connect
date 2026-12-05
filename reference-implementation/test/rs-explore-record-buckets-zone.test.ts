@@ -14,7 +14,9 @@ import {
   memoisedBucketStartIsoInZone,
   nextBucketStartMsInZone,
 } from "../operations/rs-explore-record-buckets/zone.ts";
+import { mapBucketsResponseToSeries } from "../vendor/operator-ui/src/explore/over-time-chart-bucket-mapping.ts";
 import { startOfNextZoneDayMs, startOfZoneDayMs } from "../vendor/operator-ui/src/explore/zone-day.ts";
+import type { ExploreRecordBucketsResponse } from "../vendor/operator-ui/src/lib/rs-client.ts";
 import { closeDb, initDb } from "../server/db.ts";
 import {
   buildPostgresExploreRecordBucketsDeps,
@@ -98,11 +100,11 @@ test("records whose time cannot be read are counted as a gap, and the rest of th
     sparse("2026-12-05T01:00:00.000Z", 1, 4),
   ]);
   assert.deepEqual(gap.buckets.map((bucket) => bucket.count), [1, 1]);
+  // The response keeps its published shape: the count includes the undated records, the buckets hold the placed ones.
   assert.equal(gap.extent.count, 4);
-  assert.equal(gap.extent.unplaced_count, 2);
-  // Nothing unplaced: the response has no such field.
+  assert.deepEqual(Object.keys(gap.extent).sort(), ["count", "end", "start"]);
   const clean = await run([sparse("2026-12-05T00:00:00.000Z", 1, 2), sparse("2026-12-05T01:00:00.000Z", 1, 2)]);
-  assert.equal("unplaced_count" in clean.extent, false);
+  assert.deepEqual(Object.keys(clean.extent).sort(), ["count", "end", "start"]);
   // The earliest and latest stored text can be the unreadable values themselves: the walk then runs between the
   // buckets that do exist.
   const unreadableEnds = await run([
@@ -115,12 +117,13 @@ test("records whose time cannot be read are counted as a gap, and the rest of th
     ["2026-12-05T01:00:00.000Z", 0],
     ["2026-12-05T02:00:00.000Z", 1],
   ]);
-  assert.equal(unreadableEnds.extent.unplaced_count, 1);
+  assert.equal(unreadableEnds.extent.count, 3);
+  assert.deepEqual(Object.keys(unreadableEnds.extent).sort(), ["count", "end", "start"]);
   // Every record unplaced: no buckets, all of them counted as the gap.
   const none = await run([{ ...sparse(null, 3, 3), extentEnd: "x", extentStart: "y" }]);
   assert.deepEqual(none.buckets, []);
   assert.equal(none.extent.count, 3);
-  assert.equal(none.extent.unplaced_count, 3);
+  assert.deepEqual(Object.keys(none.extent).sort(), ["count", "end", "start"]);
 });
 
 test("the zone arithmetic runs once per minute and zone, not once per row, and returns what the plain function returns", () => {
@@ -440,12 +443,17 @@ test("SQLite: a record with an unreadable time is counted as a gap, and the othe
       { granularity: "day", now: "2026-12-06T00:00:00.000Z" },
       buildSqliteExploreRecordBucketsDeps(personScopeFromOwnerToken({}))
     );
+    // The response is the one it always was: count 3 includes the garbled record, the buckets hold the other 2.
     assert.equal(result.extent.count, 3);
-    assert.equal(result.extent.unplaced_count, 1);
+    assert.deepEqual(Object.keys(result.extent).sort(), ["count", "end", "start"]);
     assert.equal(
       result.buckets.reduce((sum, bucket) => sum + bucket.count, 0),
       2
     );
+    // And the chart's own mapping of that response says one record has no usable date.
+    const series = mapBucketsResponseToSeries(result as unknown as ExploreRecordBucketsResponse, false);
+    assert.equal(series.unplaced, 1);
+    assert.equal(series.total, 3);
   } finally {
     closeDb();
   }

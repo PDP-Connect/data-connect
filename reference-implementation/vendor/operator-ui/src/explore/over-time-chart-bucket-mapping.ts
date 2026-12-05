@@ -78,6 +78,14 @@ export function mapBucketsResponseToSeries(response: ExploreRecordBucketsRespons
     };
   });
 
+  // The extent counts every record, including old ones whose time is not a date; the buckets hold the others. The
+  // difference is the gap the chart states. Bars holding more than the extent counted is a fault in the answer.
+  const placed = buckets.reduce((sum, bucket) => sum + bucket.count, 0);
+  const unplaced = response.extent.count - placed;
+  if (unplaced < 0) {
+    throw new Error(`The buckets hold more records than the extent counted (${placed} of ${response.extent.count})`);
+  }
+
   return {
     buckets,
     granularity: toBucketGranularity(response.granularity),
@@ -85,6 +93,6 @@ export function mapBucketsResponseToSeries(response: ExploreRecordBucketsRespons
     // fabricated/summed-bar total.
     partial,
     total: response.extent.count,
-    ...(response.extent.unplaced_count ? { unplaced: response.extent.unplaced_count } : {}),
+    ...(unplaced > 0 ? { unplaced } : {}),
   };
 }

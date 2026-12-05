@@ -80,7 +80,7 @@ export interface BucketSeries {
   partial: boolean;
   /** Every record in scope, including the ones in `unplaced`. */
   total: number;
-  /** How many records have a time that cannot be read, so they are in no bar. Absent when none. */
+  /** How many records have a time that cannot be read, so they are in no bar (the total minus the bars). Absent when none. */
   unplaced?: number;
 }
 

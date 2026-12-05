@@ -74,13 +74,11 @@ export interface ExploreRecordBucketsOutput {
   readonly extent: {
     readonly start: string | null;
     readonly end: string | null;
-    /** Every record counted, including the ones in `unplaced_count`. */
-    readonly count: number;
     /**
-     * How many of those records have a time that cannot be read (old data stored as text that is not a date), so they
-     * are in no bucket. Present only when there are some.
+     * Every record counted. A record whose stored time is not a date (old data) is counted here and is in no bucket,
+     * so the buckets can hold fewer than this.
      */
-    readonly unplaced_count?: number;
+    readonly count: number;
   };
   readonly granularity: ExploreRecordBucketGranularity;
   readonly object: "explore_record_buckets";
@@ -175,9 +173,10 @@ function denseBuckets(
   }
 
   // Every counted record is in exactly one place: rows with the same bucket add up (none overwrites another), and a
-  // row with no bucket is a record whose time cannot be read, so it is in the gap and is counted there. What the
-  // buckets hold plus the gap must add up to what the database counted for the whole extent: any other record that
-  // is missing is an error.
+  // row with no bucket is a record whose time cannot be read: it is counted in the extent and in no bucket. The
+  // response says nothing more about it (its shape is the published one); this check is what makes that safe: what
+  // the buckets hold plus those records must add up to what the database counted for the whole extent, so any other
+  // record that is missing is an error, here, before the answer leaves.
   const counts = new Map<string, number>();
   let unplaced = 0;
   for (const row of rows) {
@@ -302,14 +301,13 @@ export async function executeExploreRecordBuckets(
   const first = rows[0];
   const granularity = first?.granularity ?? (queryInput.granularity === "auto" ? "day" : queryInput.granularity);
 
-  const { buckets, unplaced } = denseBuckets(rows, granularity, timeZone);
+  const { buckets } = denseBuckets(rows, granularity, timeZone);
   return {
     buckets,
     extent: {
       count: Number(first?.extentCount ?? 0),
       end: first?.extentEnd ?? null,
       start: first?.extentStart ?? null,
-      ...(unplaced > 0 ? { unplaced_count: unplaced } : {}),
     },
     granularity,
     object: "explore_record_buckets",
