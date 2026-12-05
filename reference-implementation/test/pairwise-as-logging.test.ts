@@ -107,6 +107,30 @@ test("a failure to list the owners, and a failure to list one owner's instances,
 test("a storage error while attaching bindings logs a fixed reason and the class only", async () => {
   const log = capture();
   const context = new PairwiseAsIdentityContextSlot();
+  context.ensureClientSector = async () => {
+    throw driverErrorCarryingSubject(CODE_SHAPED_SENTINEL);
+  };
+  await createPairwiseBindingProducer(
+    sources({ context }),
+    pairwiseBindingLogHooks(log.logger)
+  ).attach({
+    active: true,
+    client_id: "client-a",
+    grant: { source: { id: "source-a" }, source_declaration: { version: "v1" }, streams: [{ instance_ids: ["cin_a"], name: "items" }] },
+    grant_id: "grant_1",
+    pdpp_token_kind: "client",
+    subject_id: SENTINEL,
+  });
+  assert.equal(log.records.length, 1);
+  assert.deepEqual(log.records[0]?.record, { errorClass: "other" }, "a grant id is not logged: nothing constrains it to a correlation id");
+  assert.equal(log.records[0]?.message, "pairwise bindings: could not build one binding; the answer went on without it");
+  assert.equal(log.everything().includes(SENTINEL), false, log.everything());
+  assert.equal(log.everything().includes(CODE_SHAPED_SENTINEL), false, log.everything());
+});
+
+test("a storage error on one grant instance is logged the same way, per instance, and leaks nothing", async () => {
+  const log = capture();
+  const context = new PairwiseAsIdentityContextSlot();
   context.ensureClientSector = async () => undefined;
   await createPairwiseBindingProducer(
     sources({
@@ -124,9 +148,9 @@ test("a storage error while attaching bindings logs a fixed reason and the class
     pdpp_token_kind: "client",
     subject_id: SENTINEL,
   });
-  assert.equal(log.records.length, 1);
-  assert.deepEqual(log.records[0]?.record, { errorClass: "other" }, "a grant id is not logged: nothing constrains it to a correlation id");
-  assert.equal(log.records[0]?.message, "pairwise bindings: could not build one binding; the answer went on without it");
+  // The failed instance is reported first, on its own; the rest of the fixture grant is too thin to be built, which is
+  // reported after it and is not what this test is about.
+  assert.deepEqual(log.records[0]?.record, { errorClass: "other" });
   assert.equal(log.everything().includes(SENTINEL), false, log.everything());
   assert.equal(log.everything().includes(CODE_SHAPED_SENTINEL), false, log.everything());
 });

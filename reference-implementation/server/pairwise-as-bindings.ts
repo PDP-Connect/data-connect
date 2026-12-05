@@ -231,11 +231,17 @@ export function createPairwiseBindingProducer(
     const subjectId = info.subject_id as string;
     const internalIds = new Set(grant.streams.flatMap((stream) => stream.instance_ids ?? []));
     for (const internalId of internalIds) {
-      const instance = await sources.getInstance(internalId);
-      if (instance?.ownerSubjectId !== subjectId) {
-        continue;
+      // One instance whose declaration or storage fails is reported and skipped. It must not take the repair of the
+      // grant's other instances, or the client bindings built after it, down with it (owner bindings isolate the same way).
+      try {
+        const instance = await sources.getInstance(internalId);
+        if (instance?.ownerSubjectId !== subjectId) {
+          continue;
+        }
+        await recordAuthority(instance, { sourceId: grant.source.id, version: grant.source_declaration.version });
+      } catch (error) {
+        reportAttachError(info, error);
       }
-      await recordAuthority(instance, { sourceId: grant.source.id, version: grant.source_declaration.version });
     }
   }
 

@@ -87,15 +87,51 @@ function infoFor(instanceId: string) {
 
 test("a storage error while building bindings returns the answer unchanged and is handed on", async () => {
   const failures: unknown[] = [];
-  const { sources: s } = sources({ getInstance: async () => { throw new Error("database is busy"); } });
+  const { sources: s } = sources({});
   const { PairwiseAsIdentityContextSlot } = await import("../server/pairwise-as-context.ts");
   const context = new PairwiseAsIdentityContextSlot();
-  context.ensureClientSector = async () => undefined;
+  context.ensureClientSector = async () => {
+    throw new Error("database is busy");
+  };
   const producer = createPairwiseBindingProducer({ ...s, context }, { onAttachError: (_info, error) => void failures.push(error) });
   const info = infoFor("cin_a");
   assert.equal(await producer.attach(info), info, "the very answer given, not a copy with a new member");
   assert.equal(failures.length, 1);
   assert.match((failures[0] as Error).message, /database is busy/);
+});
+
+test("one grant instance whose declaration is empty does not stop the repair of the grant's other instances, and is handed on", async () => {
+  const { PairwiseAsIdentityContextSlot } = await import("../server/pairwise-as-context.ts");
+  initDb(":memory:");
+  try {
+    const context = new PairwiseAsIdentityContextSlot();
+    await context.initializeFromStorage("https://as.example");
+    const errors: string[] = [];
+    const { sources: s } = sources({
+      context,
+      declaredSource: async (connectorId) =>
+        connectorId === "connector-a" ? { declarationVersion: "v1", sourceId: "" } : { declarationVersion: "v1", sourceId: "source-a" },
+      getInstance: async (id) => instance(id.slice("cin_".length)),
+    });
+    const info = infoFor("cin_a");
+    info.grant.streams[0]?.instance_ids.push("cin_b");
+    Object.assign(info.grant, { client: { client_id: "client-a" }, grant_id: "grt_core", subject: { id: "owner-a" } });
+    const attached = await createPairwiseBindingProducer(s, {
+      onAttachError: (_info, error) => void errors.push((error as Error).message),
+    }).attach(info);
+    assert.ok(
+      await readPairwiseAsInstanceAuthority("cin_b", "owner-a", "v1"),
+      "the instance listed after the failed one still has its authority recorded"
+    );
+    assert.equal(await readPairwiseAsInstanceAuthority("cin_a", "owner-a", "v1"), null);
+    assert.match(errors[0] ?? "", /declares an empty source id/, "the failed instance is reported first, by its own error");
+    // The grant is then refused as a whole, because one of its instances has no trusted authority; that is not a
+    // dropped binding the app could miss, it is no binding set at all, reported once more.
+    assert.equal("pdpp_instance_bindings" in attached, false);
+    assert.equal(errors.length, 2);
+  } finally {
+    closeDb();
+  }
 });
 
 async function withAuthorityDb(run: () => Promise<void>) {
