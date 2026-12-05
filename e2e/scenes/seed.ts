@@ -16,6 +16,7 @@ import { DatabaseSync } from "node:sqlite"
 import { setTimeout as delay } from "node:timers/promises"
 import type { APIRequestContext, BrowserContext } from "playwright"
 import type { Scene, SceneStep, Script } from "./scene-types.ts"
+import { isPeopleStep, runPeopleStep } from "./people-steps.ts"
 import { SceneError, type Stack } from "./stack.ts"
 import { DIAL_APPLIES, parseDial, readDials, withDials, writeDials } from "./world/dials.ts"
 import { mintOwnerToken, type OwnerApi, ownerApi } from "./world/owner-api.ts"
@@ -512,7 +513,8 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
   }
 
   for (const step of scene.steps) {
-    if ("connect" in step) await connect(step)
+    if (isPeopleStep(step)) await runPeopleStep(step, request, stack)
+    else if ("connect" in step) await connect(step)
     else if ("draft" in step) await draft(step)
     else if ("register" in step) for (const key of step.register) await register(key)
     else if ("uninstall" in step) {
