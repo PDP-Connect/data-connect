@@ -95,12 +95,23 @@ ENV NODE_ENV=production \
     PDPP_RS_URL=http://127.0.0.1:7663 \
     PDPP_EMBEDDING_DOWNLOAD_ALLOWED=0 \
     PDPP_REFERENCE_OPERATIONAL_DEFAULTS=1 \
+    PDPP_DATA_DIR=/var/lib/pdpp \
     PDPP_REFERENCE_REVISION=${PDPP_REFERENCE_REVISION}
+
+# The server's identity file (invitation links, the key a paired desktop trusts)
+# lives in PDPP_DATA_DIR. Without a volume here it sits in the container's own
+# layer and is new after every redeploy, and every invitation link made before it stops
+# working. Keep the folder on a volume.
+RUN mkdir -p /var/lib/pdpp
 
 # The source stage's node_modules already resolves collector-runtime and
 # connector-protocol to real, built dist/ output (via workspace symlinks) —
 # retain that full tree rather than a manifest-only overlay.
 COPY --from=source /app /app
+
+# Declares the folder; on its own this is an anonymous volume that does not survive the container being
+# recreated. Run with a named one: docker run -v pdpp-data:/var/lib/pdpp (deploy/docker/README.md).
+VOLUME ["/var/lib/pdpp"]
 
 EXPOSE 7662 7663
 
@@ -178,9 +189,20 @@ ENV NODE_ENV=production \
     AS_PORT=7662 \
     RS_PORT=7663 \
     PDPP_REFERENCE_OPERATIONAL_DEFAULTS=1 \
+    PDPP_DATA_DIR=/var/lib/pdpp \
     PDPP_REFERENCE_REVISION=${PDPP_REFERENCE_REVISION}
 
+# The server's identity file (invitation links, the key a paired desktop trusts)
+# lives in PDPP_DATA_DIR. Without a volume here it sits in the container's own
+# layer and is new after every redeploy, and every invitation link made before it stops
+# working. Keep the folder on a volume.
+RUN mkdir -p /var/lib/pdpp
+
 COPY --from=source /app /app
+
+# Declares the folder; on its own this is an anonymous volume that does not survive the container being
+# recreated. Run with a named one: docker run -v pdpp-data:/var/lib/pdpp (deploy/docker/README.md).
+VOLUME ["/var/lib/pdpp"]
 
 EXPOSE 7662 7663
 
@@ -190,7 +212,10 @@ FROM reference-browser AS core
 
 # One public service owns port 3000. The reference AS/RS stay on loopback and
 # are reached through the console's existing route handlers and proxy.
-ENV HOSTNAME=0.0.0.0 \
+# The supervisor chooses its own data folder (deploy/railway/core-first-boot.ts) only when PDPP_DATA_DIR is
+# empty, so this stage clears the one `reference-browser` sets.
+ENV PDPP_DATA_DIR= \
+    HOSTNAME=0.0.0.0 \
     PORT=3000 \
     PDPP_AS_URL=http://127.0.0.1:7662 \
     PDPP_RS_URL=http://127.0.0.1:7663

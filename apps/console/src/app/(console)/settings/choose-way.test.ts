@@ -3,11 +3,12 @@
 // The recommended way and the Other ways list: a projection of the catalog.
 import assert from "node:assert/strict";
 import test, { mock } from "node:test";
+import { readdirSync, statSync } from "node:fs";
 import { JSDOM } from "jsdom";
 import * as React from "react";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
-import { otherWays, recommendedWay } from "./choose-way.ts";
+import { WAY_IDS, recommendedWay, wayList, wayRow } from "./choose-way.ts";
 import { pickUsage } from "./prepare-remote-access.ts";
 import { tailscaleFacts } from "./real-gozar-shapes.fixture.ts";
 import type { requestReachability } from "./reachability-client.ts";
@@ -39,7 +40,8 @@ const prerequisite = (id: string, state: string) => ({ id, label: id, observedAt
 const way = (providerId: string, over: Record<string, unknown> = {}) => ({
   providerId,
   label: `Label ${providerId}`,
-  reach: providerId === "lan" ? "lan" : "internet",
+  // The reach each way declares in the dependency's own definition.
+  reach: ({ lan: "lan", "tailscale-private": "tailnet", "own-address": "unknown" } as Record<string, string>)[providerId] ?? "internet",
   transport: "https",
   availability: { session: available, durable: available },
   configuration: { revision: "r1", actions: [], inputRequirements: [], values: {}, credentials: {} },
@@ -77,6 +79,11 @@ const funnelBlocked = catalogWith({ setup: "present", extra: ["denied"] });
 const caps = {};
 type Inv = Parameters<typeof recommendedWay>[0];
 const inv = (value: unknown) => value as Inv;
+/** Every listed row, in the order the page shows them. */
+const allRows = (inventory: Inv, options: Parameters<typeof wayList>[2] = {}) => {
+  const { featured, more } = wayList(inventory, caps, options);
+  return [...featured, ...more];
+};
 
 test("the console skips a session lifetime the server cannot run", () => {
   const provider = inv({ providers: [way("localhost-run", {
@@ -91,13 +98,15 @@ test("without Tailscale the temporary address is recommended", () => {
 });
 
 test("the stable hosted address names its account requirement", () => {
-  const row = otherWays(inv(noTailscale), caps, "localhost-run").flatMap((group) => group.rows)
-    .find((item) => item.providerId === "tunnl-gg");
+  const row = allRows(inv(noTailscale)).find((item) => item.providerId === "tunnl-gg");
   assert.equal(row?.line, "Free. Needs a tunnl.gg account.");
 });
 
-test("Tailscale installed, signed in and not blocked is recommended", () => {
-  assert.equal(recommendedWay(inv(tailscaleReady), caps)?.providerId, "tailscale-funnel");
+test("Tailscale being ready never moves it or selects it: the temporary address stays first and selected", () => {
+  for (const catalog of [noTailscale, tailscaleReady, funnelBlocked]) {
+    assert.equal(recommendedWay(inv(catalog), caps)?.providerId, "localhost-run");
+    assert.deepEqual(wayList(inv(catalog), caps).featured.map((row) => row.providerId), ["localhost-run", "tailscale-funnel", "own-address"]);
+  }
 });
 
 // The real catalog cannot tell a signed-out daemon from a signed-in one, so only a way the owner already set up is recommended.
@@ -115,38 +124,34 @@ test("with real Tailscale facts, a way that needs a sign-in is not recommended o
   }
 });
 
-test("with real Tailscale facts, a Tailscale the owner already set up is recommended", () => {
+test("with real Tailscale facts, signed in, the temporary address is still the one selected", () => {
   const signedIn = withTailscaleFacts([...tailscaleFacts.signedIn]);
-  assert.equal(recommendedWay(signedIn, caps, {}, new Set(["tailscale-funnel"]))?.providerId, "tailscale-funnel");
-  assert.equal(recommendedWay(signedIn, caps, {}, new Set())?.providerId, "localhost-run");
+  assert.equal(recommendedWay(signedIn, caps)?.providerId, "localhost-run");
 });
 
 test("Tailscale with Funnel blocked is not recommended and its row shows the missing step", () => {
   assert.equal(recommendedWay(inv(funnelBlocked), caps)?.providerId, "localhost-run");
-  const lasting = otherWays(inv(funnelBlocked), caps, "localhost-run").find((group) => group.id === "lasting")!;
-  const row = lasting.rows.find((item) => item.providerId === "tailscale-funnel")!;
+  const rows = allRows(inv(funnelBlocked));
+  const row = rows.find((item) => item.providerId === "tailscale-funnel")!;
   assert.equal(row.usable, false);
   // RAISE rule 4: the account-specific step is described without the protocol name.
   assert.match(row.missing!.text, /Your account needs another step/);
   assert.doesNotMatch(row.missing!.text, /Funnel/);
-  assert.equal(lasting.rows.at(-1)!.providerId, "tailscale-funnel", "a way that cannot run comes last");
+  assert.deepEqual(rows.slice(0, 3).map((item) => item.providerId), ["localhost-run", "tailscale-funnel", "own-address"], "a blocked way keeps its place");
 });
 
 test("a missing Tailscale app shows Get Tailscale", () => {
-  const row = otherWays(inv(noTailscale), caps, "localhost-run")
-    .flatMap((group) => group.rows)
-    .find((item) => item.providerId === "tailscale-funnel")!;
+  const row = allRows(inv(noTailscale)).find((item) => item.providerId === "tailscale-funnel")!;
   assert.match(row.missing!.text, /Needs the Tailscale app/);
   assert.equal(row.missing!.link!.label, "Get Tailscale");
 });
 
-test("Other ways has three groups, no development row, and no code in any text", () => {
-  const groups = otherWays(inv(tailscaleReady), caps, "tailscale-funnel");
-  // RAISE rule 2: alternative ways are grouped by what the person wants to do.
-  assert.deepEqual(groups.map((group) => group.title), ["Addresses ChatGPT can open", "Your phone and computers", "Details"]);
-  const rows = groups.flatMap((group) => group.rows);
+test("three ways up front in a fixed order, the rest under More ways, no development row, and no code in any text", () => {
+  const { featured, more } = wayList(inv(tailscaleReady), caps);
+  assert.deepEqual(featured.map((row) => row.providerId), ["localhost-run", "tailscale-funnel", "own-address"]);
+  assert.deepEqual(more.map((row) => row.providerId), ["cloudflare-named", "ngrok-https-edge", "tunnl-gg", "tailscale-private", "lan", "ngrok-tls-passthrough"]);
+  const rows = [...featured, ...more];
   assert.ok(!rows.some((row) => row.providerId === "ngrok-tcp-passthrough"), "detect-only row hidden");
-  assert.ok(!rows.some((row) => row.providerId === "tailscale-funnel"), "the recommended way is not repeated");
   for (const row of rows) {
     const text = [row.title, row.line, row.missing?.text ?? ""].join(" ");
     assert.deepEqual(bannedIn(text), [], text);
@@ -154,13 +159,58 @@ test("Other ways has three groups, no development row, and no code in any text",
   }
 });
 
+test("the first three ways read as the design says", () => {
+  const [temporary, kept, own] = wayList(inv(tailscaleReady), caps, { assistant: "ChatGPT" }).featured;
+  assert.equal(temporary!.title, "Temporary address");
+  assert.equal(temporary!.line, "Free. No account. The address changes when DataConnect restarts, and you then add it to ChatGPT again.");
+  assert.equal(kept!.line, "Free account. Keeps the same address.");
+  assert.equal(own!.title, "Your own address");
+  assert.match(wayList(inv(tailscaleReady), caps).featured[0]!.line, /add it to your assistant again\./);
+});
+
+test("readiness never reorders the list", () => {
+  const order = (catalog: unknown) => allRows(inv(catalog)).map((row) => row.providerId);
+  assert.deepEqual(order(noTailscale), order(tailscaleReady));
+  assert.deepEqual(order(funnelBlocked), order(tailscaleReady));
+});
+
+test("an assistant that runs on the internet is offered only ways that declare a reach the internet can open", () => {
+  const rows = allRows(inv(tailscaleReady), { assistantReach: "internet" });
+  assert.ok(!rows.some((row) => row.providerId === "lan" || row.providerId === "tailscale-private"), rows.map((row) => row.providerId).join());
+  const own = way("own-address");
+  const withOwn = inv({ ...tailscaleReady, providers: [way("localhost-run"), own, way("lan")] });
+  assert.deepEqual(allRows(withOwn, { assistantReach: "internet" }).map((row) => row.providerId), ["localhost-run", "own-address"], "an own address declares no reach and stays");
+  assert.ok(allRows(withOwn).some((row) => row.providerId === "lan"), "with no assistant named, own-devices ways are listed");
+  const lanOnly = inv({ ...tailscaleReady, providers: [way("lan")] });
+  assert.equal(recommendedWay(lanOnly, caps, {}, { assistantReach: "internet" }), undefined, "never selected for an internet assistant");
+});
+
+test("a way this computer cannot run is not listed at all", () => {
+  const broken = way("ngrok-https-edge", { availability: { session: { reason: "usage-not-supported", state: "unsupported" } } });
+  const catalog = inv({ ...noTailscale, providers: [way("localhost-run"), broken] });
+  assert.deepEqual(allRows(catalog).map((row) => row.providerId), ["localhost-run"]);
+  assert.equal(wayRow(broken as never, caps).missing?.cannotRun, true);
+});
+
+test("every way the dependency declares has words of ours, and nothing else is printed for it", () => {
+  const dir = new URL("../../../../../../node_modules/@tnunamak/gozar/adapters/providers/", import.meta.url);
+  const declared = readdirSync(dir).filter((name) => !name.startsWith("_") && statSync(new URL(`${name}/`, dir)).isDirectory());
+  assert.ok(declared.length >= 10, `found ${declared.join()}`);
+  assert.deepEqual(declared.filter((id) => !WAY_IDS.includes(id)), [], "a way with no text of ours would be hidden");
+  for (const id of WAY_IDS) {
+    const row = wayRow(way(id) as never, caps);
+    assert.notEqual(row.title, "", id);
+    assert.doesNotMatch(`${row.title} ${row.line}`, /Label |gozar/i, id);
+  }
+  // The dependency's own label never reaches the page.
+  assert.equal(wayRow(way("localhost-run", { label: "Gozar tunnel (ssh)" }) as never, caps).title, "Temporary address");
+  const unknown = wayList(inv({ ...noTailscale, providers: [way("not-a-known-way", { label: "Gozar thing" })] }), caps);
+  assert.deepEqual([...unknown.featured, ...unknown.more], []);
+});
+
 test("the two ngrok passthrough ways have distinct plain names and facts", () => {
   // RAISE rule 4: the two alternatives use distinct plain words.
-  const rows = otherWays(
-    inv({ ...noTailscale, providers: [way("ngrok-tls-passthrough"), way("ngrok-tcp-passthrough")] }),
-    caps,
-    null
-  ).flatMap((group) => group.rows);
+  const rows = allRows(inv({ ...noTailscale, providers: [way("ngrok-tls-passthrough"), way("ngrok-tcp-passthrough")] }));
   const tls = rows.find((row) => row.providerId === "ngrok-tls-passthrough");
   const tcp = rows.find((row) => row.providerId === "ngrok-tcp-passthrough");
   assert.ok(tls);
@@ -183,7 +233,7 @@ test("a missing prerequisite the owner can supply during setup does not block th
     prerequisites: [prerequisite("connector-binary", "present"), { ...prerequisite("credential", "missing"), remedy }],
   });
   const noRemedy = way("ngrok-https-edge", { availability: attached, prerequisites: [prerequisite("binary", "missing")] });
-  const rows = otherWays(inv({ ...noTailscale, providers: [managed, noRemedy] }), caps, null).flatMap((group) => group.rows);
+  const rows = allRows(inv({ ...noTailscale, providers: [managed, noRemedy] }));
   const cloudflare = rows.find((row) => row.providerId === "cloudflare-named")!;
   assert.equal(cloudflare.usable, true);
   assert.equal(cloudflare.missing, null);
@@ -191,16 +241,16 @@ test("a missing prerequisite the owner can supply during setup does not block th
   assert.equal(blocked.usable, false, "a missing program with no remedy still blocks");
   const link = { ...remedy, kind: "open-url", href: "https://example.invalid/" };
   const viaLink = way("cloudflare-named", { availability: attached, prerequisites: [{ ...prerequisite("credential", "missing"), remedy: link }] });
-  const linkRow = otherWays(inv({ ...noTailscale, providers: [viaLink] }), caps, null).flatMap((group) => group.rows)[0]!;
+  const linkRow = allRows(inv({ ...noTailscale, providers: [viaLink] }))[0]!;
   assert.equal(linkRow.usable, false, "a remedy the owner cannot type here still blocks");
   assert.equal(
-    recommendedWay(inv({ ...noTailscale, providers: [managed] }), caps, {}, new Set())?.providerId,
+    recommendedWay(inv({ ...noTailscale, providers: [managed] }), caps)?.providerId,
     "cloudflare-named",
     "still the fallback when nothing else can run"
   );
 });
 
-test("a way that still needs setup is not recommended over one that needs none", () => {
+test("a way that still needs setup is not selected over one that needs none", () => {
   const attached = { attached: { reason: "provider-action-required", state: "action-required" } };
   const remedy = { id: "token", kind: "provide-secret", label: "Tunnel token" };
   const managed = way("cloudflare-named", { availability: attached, prerequisites: [{ ...prerequisite("credential", "missing"), remedy }] });
@@ -210,7 +260,7 @@ test("a way that still needs setup is not recommended over one that needs none",
 
 test("a way the host cannot run says so in plain words", () => {
   const broken = way("ngrok-https-edge", { availability: { session: { reason: "usage-not-supported", state: "unsupported" } } });
-  const row = otherWays(inv({ ...noTailscale, providers: [broken] }), caps, null)[0]!.rows[0]!;
+  const row = wayRow(broken as never, caps);
   assert.equal(row.usable, false);
   assert.equal(row.missing!.text, "Can't run on this computer.");
 });
@@ -218,7 +268,7 @@ test("a way the host cannot run says so in plain words", () => {
 test("the unavailable row names the server on a self-hosted install", () => {
   const broken = way("lan", { availability: { session: { reason: "usage-not-supported", state: "unsupported" } } });
   const inventory = inv({ ...noTailscale, providers: [broken] });
-  const row = otherWays(inventory, caps, null, {}, "server").flatMap(group => group.rows)[0]!;
+  const row = wayRow(inventory.providers[0]!, caps, {}, "server");
   assert.equal(row.missing?.text, "Can't run on this server.");
 });
 
@@ -234,7 +284,7 @@ test("ngrok explains which observed requirements are missing", () => {
       { ...prerequisite("credential", credential), remedy: { id: "auth", kind: "provide-secret" } },
       { ...prerequisite("domain", domain), remedy: { id: "reserved-domain", kind: "provide-value" } },
     ] });
-    const row = otherWays(inv({ ...noTailscale, providers: [ngrok] }), caps, null)[0]!.rows[0]!;
+    const row = allRows(inv({ ...noTailscale, providers: [ngrok] }))[0]!;
     assert.equal(row.usable, false);
     assert.equal(row.missing?.text, message);
   }
@@ -283,7 +333,7 @@ async function withScreen<T>(
     if (path === "/catalog") return ok(catalog);
     if (path === "/state") return ok({ routes: [], reasons: {}, starting: false, services: [] });
     if (path === "/host-settings") return ok({ known: false, reason: "unavailable" });
-    if (path === "/host-capabilities") return ok({});
+    if (path === "/host-capabilities") return ok({ "host.platform": { known: true, value: "linux" } });
     if (path === "/drafts") return ok(draftFor(String(body?.providerId)));
     if (path.endsWith("/commit")) return ok(draft("x").configuration);
     if (path.endsWith("/review")) {
@@ -327,19 +377,20 @@ test("one list retains every former alternative and marks the selected way", asy
     const list = container.querySelector("[aria-label='Choose a way']")!;
     assert.ok(list);
     const radios = [...list.querySelectorAll<HTMLInputElement>("input[type=radio]")];
-    const expected = otherWays(noTailscale as never, {}, null, {}).flatMap(group => group.rows).map(row => row.providerId).sort();
+    const expected = allRows(inv(noTailscale)).map(row => row.providerId).sort();
     assert.deepEqual(radios.map(radio => radio.value).sort(), expected);
     assert.equal(radios.filter(radio => radio.checked).length, 1);
     assert.match(list.textContent!, /Temporary address/);
     assert.match(text(), /Needs the Tailscale app, signed in/);
-    assert.equal(container.querySelector("details"), null);
+    assert.deepEqual([...list.querySelectorAll<HTMLInputElement>(":scope > label input")].map(radio => radio.value), ["localhost-run", "tailscale-funnel", "own-address"], "three up front");
+    assert.match(list.querySelector("details summary")!.textContent!, /^More ways$/);
     assert.deepEqual(bannedIn(list.textContent!), []);
   });
 });
 
 test("choosing another way prepares that way and never approves without the click", async () => {
   await withScreen(tailscaleReady, async ({ calls, container,  text, settle }) => {
-    assert.match(container.querySelector("[aria-label='Choose a way'] input:checked")!.closest("label")!.textContent!, /Tailscale · public address/);
+    assert.match(container.querySelector("[aria-label='Choose a way'] input:checked")!.closest("label")!.textContent!, /Temporary address/);
     assert.ok(container.querySelector("[aria-label='Choose a way']"));
     const radio = [...container.querySelectorAll("label")].find((node) => /^\s*Cloudflare/.test(node.textContent ?? ""))!.querySelector("input")!;
     const before = calls.filter((call) => call.url === "/drafts").length;
@@ -485,7 +536,9 @@ test("choosing managed Cloudflare reserves its sign-in step and shows an empty t
       await settle();
       const setups = calls.filter((call) => call.url === "/setups");
       assert.equal(setups.length, 1, "one setup reserved");
-      assert.deepEqual(setups[0]!.body, {
+      const { attemptId, ...asked } = setups[0]!.body as Record<string, unknown>;
+      assert.match(String(attemptId), /^[A-Za-z0-9_-]{1,64}$/, "the request carries the attempt's own id");
+      assert.deepEqual(asked, {
         providerId: "cloudflare-named",
         draftId: "d-cloudflare-named",
         actionId: "managed-api-token",
@@ -512,9 +565,7 @@ test("choosing managed Cloudflare reserves its sign-in step and shows an empty t
   );
 });
 
-for (const row of otherWays(inv(tailscaleReady), caps, null).flatMap(
-  group => group.rows
-)) {
+for (const row of allRows(inv(tailscaleReady))) {
   test(`single list preserves selection of ${row.providerId}`, async () => {
     await withScreen(tailscaleReady, async ({ container, calls, settle }) => {
       const radio = container.querySelector<HTMLInputElement>(
