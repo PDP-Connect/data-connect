@@ -51,9 +51,9 @@ const RED_BUDGET = { conflict: 0, known_red: 36, needs_decision: 0 };
  * with a reviewer's change to both numbers.
  */
 const SETTLED_BUDGET = {
-	cannot_drive: 134,
+	cannot_drive: 138,
 	green_guard: 70,
-	not_applicable: 190,
+	not_applicable: 186,
 	refused: 154,
 };
 
@@ -79,7 +79,7 @@ const CANNOT_DRIVE_BUDGET: Record<string, number> = {
  "needs_other_connector_kind": 7,
  "needs_read_audit_events": 2,
  "needs_unclaimed_install": 2,
- "protocol_credential": 11,
+ "protocol_credential": 15,
  "webhook_signature": 1
 };
 

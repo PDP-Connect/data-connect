@@ -171,6 +171,9 @@ export const COUNT_ORACLE = new Set([
 ]);
 
 const REFUSAL = new Set([401, 403, 404]);
+/** An answer that says what the route did or refused: a success, a redirect or a refusal. */
+const answered = (status: number | "error") =>
+	typeof status === "number" && (ok(status) || (status >= 300 && status < 400) || REFUSAL.has(status));
 const ok = (status: number | "error") =>
 	typeof status === "number" && status >= 200 && status < 300;
 
@@ -975,7 +978,7 @@ export async function driveRoutes(
 				ownSaw,
 				status: response.status,
 			});
-		} catch (error) {
+		} catch {
 			clearTimeout(guard);
 			out.set(key, {
 				ownSawB: [],
@@ -1000,14 +1003,20 @@ export function judge(cls: RouteClass, key: string, seen: Observation): Judgemen
 	const method = key.split(" ")[1];
 	if (seen.status === "error")
 		return { detail: "request error or timeout", kind: "undriven" };
-	// Content and state are checked before the status, for every class. A refusal
-	// status says what the server meant; A's name in the body, or a change to A's
-	// state, says what it did.
+	// Content and state are checked before the status, for every class, public
+	// included. A refusal status says what the server meant; A's name in the body,
+	// or a change to A's state, says what it did.
 	if (cls === "public") {
-		const leaks = seen.anonLeaked.length > 0 || seen.leaked.length > 0;
-		return leaks
-			? { detail: `public answer holds ${[...seen.anonLeaked, ...seen.leaked]}`, kind: "leak" }
-			: { kind: "public_clean" };
+		if (seen.anonLeaked.length > 0 || seen.leaked.length > 0)
+			return { detail: `public answer holds ${[...seen.anonLeaked, ...seen.leaked]}`, kind: "leak" };
+		if (seen.changedA)
+			return { detail: `B's call (${seen.status}) changed A's things`, kind: "leak" };
+		// A clean body only counts when the request got an answer: a 400 for a bad body or a 5xx
+		// is what a request that never reached the route gives too.
+		for (const [who, status] of [["B", seen.status], ["the caller with no credential", seen.anonStatus]] as const)
+			if (status !== undefined && !answered(status))
+				return { detail: `${who} got ${status}, which is not an answer about this route`, kind: "undriven" };
+		return { kind: "public_clean" };
 	}
 	if (seen.ownSawB.length > 0)
 		return {
@@ -1025,8 +1034,12 @@ export function judge(cls: RouteClass, key: string, seen: Observation): Judgemen
 			kind: "leak",
 		};
 	if (cls === "admin") {
-		if (seen.status === 401 || seen.status === 403 || seen.status === 404)
+		if (seen.status === 401 || seen.status === 403 || seen.status === 404) {
+			// A's own control failed: a refusal for B proves nothing when the admin gets no answer either.
+			if (method === "GET" && seen.ownStatus !== undefined && !ok(seen.ownStatus))
+				return { detail: `A's own control answers ${seen.ownStatus}`, kind: "undriven" };
 			return { existence: false, kind: "refused", status: seen.status };
+		}
 		return { detail: `member B not refused: ${seen.status}`, kind: "leak" };
 	}
 	if (

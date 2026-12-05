@@ -33,7 +33,7 @@ import { writeFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 
 import { loadManifest, type Entry } from "./helpers/people/access-manifest.ts";
-import { consoleReach, driveConsoleSeam, type SeamObservation } from "./helpers/people/console-reach.ts";
+import { consoleReach, driveConsoleSeam, judgeSeam, type SeamObservation } from "./helpers/people/console-reach.ts";
 import {
 	CANNOT_DRIVE_CODES,
 	CONTRACT_HEADERS,
@@ -144,11 +144,8 @@ test("a route the replay does not drive says why, with a code from the list", ()
 
 test("the console's owner bearer: whose data it reads decides every console entry that reaches it", () => {
 	const reach = consoleReach();
-	const seamLeaks = seam.bHoldsAsBearer && seam.bearerReadsA;
-	assert.ok(
-		seam.bearerReadsB || seamLeaks,
-		"the bearer B is handed reads neither person's records: the seam probe is not working",
-	);
+	const { leaks: seamLeaks, working } = judgeSeam(seam);
+	assert.ok(working, "the bearer B is handed reads neither person's records: the seam probe is not working");
 	const problems: string[] = [];
 	for (const [key, entry] of Object.entries(manifest.entries)) {
 		if (!key.startsWith("console ")) continue;
@@ -161,7 +158,7 @@ test("the console's owner bearer: whose data it reads decides every console entr
 			const want = seamLeaks ? "known_red" : null;
 			if (want ? entry.result !== want : entry.result === "known_red")
 				problems.push(
-					`${key}: reaches the owner bearer, and B ${seamLeaks ? "is handed A's bearer" : "gets its own bearer"}; the entry says ${entry.result}`,
+					`${key}: reaches the owner bearer, and B's session ${seamLeaks ? "reads A's records" : "reads only B's"}; the entry says ${entry.result}`,
 				);
 		} else if (found.proxy) {
 			// A forward to a path the server has no route for answers 404 to everyone: not_applicable, no upstream.
@@ -302,3 +299,51 @@ test("a replay with anything undriven or known to leak is not reported complete"
 	assert.equal(openWork(manifest.entries).complete, false);
 });
 
+
+test("a public route that changes A's things is a leak, whatever it answers", () => {
+	const key = "AS POST /example";
+	for (const status of [200, 204, 302, 401, 403, 404])
+		assert.equal(judge("public", key, observation({ changedA: true, status })).kind, "leak", `public ${status} changed A`);
+	assert.equal(judge("public", key, observation({ status: 200 })).kind, "public_clean");
+});
+
+test("a public answer that is no authorization answer proves nothing", () => {
+	const key = "AS GET /example";
+	for (const status of [400, 405, 409, 422, 429, 500, 502, 503])
+		assert.equal(judge("public", key, observation({ status })).kind, "undriven", `B ${status}`);
+	for (const anonStatus of [400, 500, 503])
+		assert.equal(judge("public", key, observation({ anonStatus })).kind, "undriven", `anon ${anonStatus}`);
+	// An answer, a redirect and a refusal each say what the server meant.
+	for (const status of [200, 204, 302, 401, 403, 404])
+		assert.equal(judge("public", key, observation({ anonStatus: status, status })).kind, "public_clean", `public ${status}`);
+	// What the body holds is still read first.
+	assert.equal(judge("public", key, observation({ leaked: ["a"], status: 500 })).kind, "leak");
+});
+
+test("an admin GET whose own control fails is undriven, not refused", () => {
+	const key = "AS GET /example";
+	for (const ownStatus of [400, 401, 404, 500])
+		assert.equal(judge("admin", key, observation({ ownStatus, status: 403 })).kind, "undriven", `control ${ownStatus}`);
+	assert.equal(judge("admin", key, observation({ ownStatus: 200, status: 403 })).kind, "refused");
+	// A member that is not refused is a leak whatever the control did: the handler ran for B.
+	for (const status of [200, 409, 500])
+		assert.equal(judge("admin", key, observation({ ownStatus: status === 200 ? 200 : 409, status })).kind, "leak", `member ${status}`);
+	// A write has no control GET: the refusal stands.
+	assert.equal(judge("admin", "AS POST /example", observation({ status: 403 })).kind, "refused");
+	// The same for a person route: a failed control is never a refusal or a green.
+	for (const status of [200, 403, 404])
+		assert.equal(judge("person", key, observation({ ownStatus: 404, status })).kind, "undriven", `person ${status}`);
+});
+
+test("the console seam leaks when B's session reads A's records, whatever the token text", () => {
+	// B was handed a different token that still reads A's records.
+	assert.deepEqual(judgeSeam({ bHoldsAsBearer: false, bearerReadsA: true, bearerReadsB: true }), { leaks: true, working: true });
+	// The same token, and it reads A's.
+	assert.deepEqual(judgeSeam({ bHoldsAsBearer: true, bearerReadsA: true, bearerReadsB: false }), { leaks: true, working: true });
+	// The same token text that reads none of A's records is no leak.
+	assert.deepEqual(judgeSeam({ bHoldsAsBearer: true, bearerReadsA: false, bearerReadsB: true }), { leaks: false, working: true });
+	// B's own bearer reading B's records.
+	assert.deepEqual(judgeSeam({ bHoldsAsBearer: false, bearerReadsA: false, bearerReadsB: true }), { leaks: false, working: true });
+	// A bearer that reads nobody's records means the probe itself is broken.
+	assert.deepEqual(judgeSeam({ bHoldsAsBearer: false, bearerReadsA: false, bearerReadsB: false }), { leaks: false, working: false });
+});

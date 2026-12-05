@@ -208,12 +208,22 @@ export function consoleReach(): Map<string, Reach> {
 }
 
 export interface SeamObservation {
-	/** B's console request was handed A's bearer. */
+	/** B's console request was handed a bearer with the same text as A's. A detail for messages; `judgeSeam` ignores it. */
 	readonly bHoldsAsBearer: boolean;
 	/** The bearer B was handed reads A's records. */
 	readonly bearerReadsA: boolean;
 	/** The bearer B was handed reads B's own records. */
 	readonly bearerReadsB: boolean;
+}
+
+/**
+ * What a seam observation means. B's console session leaks when what it was handed reads A's
+ * records, whatever the token text: the read is what a person can do, a token that differs in
+ * text can still be A's access. `working` is the sanity control: the bearer read someone's
+ * records at all, so a probe that read nothing is not mistaken for a clean seam.
+ */
+export function judgeSeam(seam: SeamObservation): { readonly leaks: boolean; readonly working: boolean } {
+	return { leaks: seam.bearerReadsA, working: seam.bearerReadsB || seam.bearerReadsA };
 }
 
 /**

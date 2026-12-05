@@ -1361,9 +1361,10 @@
 		},
 		"AS POST /consent/exchange": {
 			"class": "public",
-			"evidence": "replayed",
-			"result": "not_applicable",
-			"reason": "Exchanges a consent code the caller holds for a token: capability code, no session (as-consent.ts)."
+			"evidence": "read",
+			"result": "cannot_drive",
+			"code": "protocol_credential",
+			"reason": "the caller proves itself with a protocol code (authorization code, PAR, pairing code, token); no person's session or token is involved. It exchanges a consent code the caller holds; the world holds no issued code to send, so B's 400 says nothing about the route (as-consent.ts)."
 		},
 		"AS POST /consent/review": {
 			"class": "person",
@@ -1535,15 +1536,17 @@
 		},
 		"AS POST /owner/invite/accept": {
 			"class": "public",
-			"evidence": "replayed",
-			"result": "not_applicable",
-			"reason": "Public: replayed as B and with no credential; no answer holds any of A's or B's things."
+			"evidence": "read",
+			"result": "cannot_drive",
+			"code": "protocol_credential",
+			"reason": "the caller proves itself with a protocol code (authorization code, PAR, pairing code, token); no person's session or token is involved. It redeems an invite token; the replay sends none, so the route answers 409 before it reads anything (people-invites tests drive redemption)."
 		},
 		"AS POST /owner/invite/preview": {
 			"class": "public",
-			"evidence": "replayed",
-			"result": "not_applicable",
-			"reason": "Public: replayed as B and with no credential; no answer holds any of A's or B's things."
+			"evidence": "read",
+			"result": "cannot_drive",
+			"code": "protocol_credential",
+			"reason": "the caller proves itself with a protocol code (authorization code, PAR, pairing code, token); no person's session or token is involved. It previews an invite token; the replay sends none, so the route answers 409 before it reads anything (people-invites tests drive it)."
 		},
 		"AS POST /owner/login": {
 			"class": "public",
@@ -1610,9 +1613,10 @@
 		},
 		"AS POST /owner/recover": {
 			"class": "public",
-			"evidence": "replayed",
-			"result": "not_applicable",
-			"reason": "Public: the caller proves itself with a person's sign-in name and recovery code, and it changes only that person's password and sessions (people-sign-in.test.ts)."
+			"evidence": "read",
+			"result": "cannot_drive",
+			"code": "protocol_credential",
+			"reason": "the caller proves itself with a protocol code (authorization code, PAR, pairing code, token); no person's session or token is involved. It takes a person's sign-in name and recovery code; the replay sends none, so the route answers 400 before it reads anything (people-sign-in.test.ts drives it)."
 		},
 		"AS POST /owner/recovery-code": {
 			"class": "person",
