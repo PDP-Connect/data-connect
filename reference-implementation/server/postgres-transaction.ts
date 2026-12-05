@@ -23,11 +23,12 @@
  * writer) until the work has stopped. A cancel that arrives after COMMIT was sent cannot undo a commit the database
  * accepted, so what happened is reported as unknown, never as "not saved".
  *
- * Under `liveness` the phase bounds still apply to the database steps (acquire, BEGIN, set, prepare, COMMIT), but the
- * work step is never abandoned: a phase timeout on the work acts as a cancel (the connection is ended) and the work is
- * still waited for before this call returns or throws, so the writer's gate is never passed while its work runs. The
- * result is then mapped as a cancel is mapped: no COMMIT, and the work-phase error. A COMMIT that timed out is a
- * commit in doubt, the same as one cancelled after it was sent.
+ * Under `liveness` the phase bounds still apply to the database steps (acquire, BEGIN, set, COMMIT), but the
+ * prepare and work steps are never abandoned: a phase timeout on either acts as a cancel (the connection is ended) and
+ * the step is still waited for before this call returns or throws, so the writer's gate is never passed while its work
+ * runs. The result is then mapped as a cancel is mapped: no COMMIT, and the phase error. A COMMIT that timed out is a
+ * commit in doubt, the same as one cancelled after it was sent. The exception is an answer the database itself sent
+ * to the COMMIT (a SQLSTATE such as 40001 or 23505): that is a definite refusal, thrown as the plain failure.
  *
  * `SET LOCAL statement_timeout` is set once, to the smaller of the write's bound and the bounds' statement limit; the
  * idle-in-transaction limit stays at the write's bound.
@@ -90,6 +91,18 @@ async function acquireWithin<C extends TransactionClient>(
   }
 }
 
+/**
+ * An answer the database itself sent to a COMMIT (a SQLSTATE: a serialization failure, a deferred constraint) means
+ * nothing was committed, whatever happened to the connection since. Transport errors (no SQLSTATE), a timeout, and
+ * the answers that come with the server going away (class 08, 57P01 to 57P03) say nothing about the commit.
+ */
+function isDefiniteServerRefusal(error: unknown): boolean {
+  const code = error instanceof Error ? (error as { code?: unknown }).code : undefined;
+  return (
+    typeof code === "string" && /^[0-9A-Z]{5}$/.test(code) && !code.startsWith("08") && !/^57P0[123]$/.test(code)
+  );
+}
+
 export async function runPostgresTransaction<C extends TransactionClient, T>(
   pool: { connect(): Promise<C> },
   work: (client: C) => Promise<T>,
@@ -133,6 +146,37 @@ export async function runPostgresTransaction<C extends TransactionClient, T>(
       throw error;
     }
   };
+  // A step that runs caller code (the lock acquisition, the work) inside a write's liveness bound is never abandoned:
+  // its phase limit, like a cancel, ends the connection, and the call still waits for the step to settle before it
+  // returns or throws, so the writer's gate is never passed while the step runs. Results map as a cancel maps: a
+  // cancel throws its reason, a phase timeout throws the phase error, otherwise the step's own error or value.
+  const joined = async <R>(liveBy: PostgresTransactionLiveness, phase: string, call: () => Promise<R>): Promise<R> => {
+    const outcome = (async () => await call())().then(
+      (value) => ({ ok: true as const, value }),
+      (error: unknown) => ({ error, ok: false as const })
+    );
+    let timedOut: PhaseTimeoutError | undefined;
+    let timer: NodeJS.Timeout | undefined;
+    if (bounds) {
+      timer = setTimeout(() => {
+        timedOut = new PhaseTimeoutError(phase, bounds.phaseTimeoutMs);
+        endConnection(timedOut);
+      }, bounds.phaseTimeoutMs);
+    }
+    const settled = await outcome.finally(() => clearTimeout(timer));
+    if (liveBy.signal.aborted) {
+      throw liveBy.signal.reason;
+    }
+    if (timedOut) {
+      throw timedOut;
+    }
+    if (!settled.ok) {
+      throw settled.error;
+    }
+    return settled.value;
+  };
+  const caller = <R>(phase: string, call: () => Promise<R>): Promise<R> =>
+    liveness ? joined(liveness, phase, call) : step(phase, call);
   try {
     await step("begin", () => client.query("BEGIN"));
     const statementLimits = [liveness?.boundMs, bounds?.statementTimeoutMs].filter(
@@ -148,47 +192,16 @@ export async function runPostgresTransaction<C extends TransactionClient, T>(
     }
     if (options.prepare) {
       const prepare = options.prepare;
-      await step("prepare", () => prepare(client));
+      await caller("prepare", () => prepare(client));
     }
-    let value: T;
-    if (liveness) {
-      // The work is always waited for, also after the write is cancelled or the work's phase limit is reached: that
-      // ends this connection at once, so a query the work is waiting on fails, but work that waits on something else
-      // (a timer, another handle) is still running, and this call must not return, and so let the writer's gate go
-      // to the next writer, until it has stopped.
-      const outcome = work(client).then(
-        (done) => ({ ok: true as const, value: done }),
-        (error: unknown) => ({ error, ok: false as const })
-      );
-      let workTimedOut: PhaseTimeoutError | undefined;
-      let workTimer: NodeJS.Timeout | undefined;
-      if (bounds) {
-        workTimer = setTimeout(() => {
-          workTimedOut = new PhaseTimeoutError("work", bounds.phaseTimeoutMs);
-          endConnection(workTimedOut);
-        }, bounds.phaseTimeoutMs);
-      }
-      const settled = await outcome.finally(() => clearTimeout(workTimer));
-      // A write cancelled while its work was finishing never sends COMMIT: its connection is being ended, so the
-      // database rolls the transaction back, and the caller is told so (nothing was saved).
-      if (liveness.signal.aborted) {
-        throw liveness.signal.reason;
-      }
-      if (workTimedOut) {
-        throw workTimedOut;
-      }
-      if (!settled.ok) {
-        throw settled.error;
-      }
-      value = settled.value;
-    } else {
-      value = await step("work", () => work(client));
-    }
+    // A write cancelled while its work was finishing never sends COMMIT: its connection is being ended, so the
+    // database rolls the transaction back, and the caller is told so (nothing was saved).
+    const value = await caller("work", () => work(client));
     commitSent = true;
     await step("commit", () => client.query("COMMIT"));
     return value;
   } catch (err) {
-    if (liveness && commitSent && (endedByCancel || destroy)) {
+    if (liveness && commitSent && (endedByCancel || destroy) && !isDefiniteServerRefusal(err)) {
       throw liveness.commitInDoubt(err);
     }
     // A connection that already timed out, or was ended by the cancel, is not asked again.

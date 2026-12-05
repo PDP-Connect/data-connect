@@ -26,6 +26,7 @@ import {
   withConnectorInstanceWrite,
 } from "../server/connector-instance-write-coordinator.ts";
 import { __setPostgresPoolForTest, withPostgresTransaction } from "../server/postgres-storage.ts";
+import { runPostgresTransaction } from "../server/postgres-transaction.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
@@ -243,6 +244,93 @@ test("a COMMIT that does not answer within its phase limit inside a write is a c
   assert.ok(error instanceof ConnectorInstanceStalledError);
   assert.equal(error.outcome, "unknown", "never reported as not saved");
   assert.deepEqual(client.released, [true], "the connection in doubt is destroyed, once");
+});
+
+/** A pool that hands out one fake client whose statements the test decides, and the cancel signal for `liveness`. */
+function scriptedTransaction(answer: (sql: string, cancel: AbortController) => Promise<unknown>) {
+  const cancel = new AbortController();
+  const released: unknown[] = [];
+  const statements: string[] = [];
+  const pool = {
+    connect: () =>
+      Promise.resolve({
+        query: (sql: string) => {
+          statements.push(sql);
+          return answer(sql, cancel);
+        },
+        release: (reason?: unknown) => {
+          released.push(reason ?? "returned");
+        },
+      }),
+  };
+  const liveness = {
+    boundMs: 5000,
+    commitInDoubt: (cause: unknown) => new ConnectorInstanceStalledError({ cause, outcome: "unknown" }),
+    signal: cancel.signal,
+  };
+  return { liveness, pool, released, statements };
+}
+
+test("a COMMIT the database itself refuses is that refusal, whatever became of the connection; a lost COMMIT is a commit in doubt", async () => {
+  for (const [code, inDoubt] of [
+    ["40001", false], // serialization failure
+    ["23505", false], // a deferred constraint
+    ["57014", false], // the statement timeout
+    ["57P01", true], // the server going away says nothing about the commit
+    ["ECONNRESET", true], // a transport error carries no SQLSTATE
+  ] as const) {
+    const t = scriptedTransaction((sql, cancel) => {
+      if (sql !== "COMMIT") return Promise.resolve({ rowCount: 0, rows: [] });
+      cancel.abort(new Error("the write was cancelled")); // the cancel lands as COMMIT is answered
+      return Promise.reject(Object.assign(new Error(`refused ${code}`), { code }));
+    });
+    const error = await runPostgresTransaction(t.pool, async () => "done", { liveness: t.liveness }).then(
+      () => null,
+      (caught: unknown) => caught
+    );
+    if (inDoubt) {
+      assert.ok(error instanceof ConnectorInstanceStalledError, `${code} is in doubt`);
+      assert.equal(error.outcome, "unknown");
+    } else {
+      assert.ok(error instanceof Error && !(error instanceof ConnectorInstanceStalledError), `${code} is the plain failure`);
+      assert.equal((error as { code?: string }).code, code);
+    }
+    assert.equal(t.released.length, 1, "the connection is given up once");
+  }
+});
+
+test("a lock acquisition that outlives its phase limit ends the connection, but the call waits for it, never runs the work and never commits", async () => {
+  let finish = () => {};
+  const hanging = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const t = scriptedTransaction(() => Promise.resolve({ rowCount: 0, rows: [] }));
+  let workRan = false;
+  let settled = false;
+  const call = runPostgresTransaction(
+    t.pool,
+    async () => {
+      workRan = true;
+      return "done";
+    },
+    { bounds: { phaseTimeoutMs: 40 }, liveness: t.liveness, prepare: () => hanging }
+  ).then(
+    (value: unknown) => value,
+    (error: unknown) => error
+  ).then((outcome) => {
+    settled = true;
+    return outcome;
+  });
+  await delay(200);
+  assert.equal(t.released.length, 1, "the connection is ended at the phase limit, once");
+  assert.ok(t.released[0] instanceof Error, "it is destroyed, not returned to the pool");
+  assert.equal(settled, false, "the call has not returned: the lock acquisition is still running");
+  finish();
+  const outcome = await call;
+  assert.ok(outcome instanceof Error && /postgres prepare did not finish within 40 ms/.test(outcome.message), String(outcome));
+  assert.equal(workRan, false, "the work never starts on a connection that was ended");
+  assert.equal(t.statements.includes("COMMIT"), false);
+  assert.equal(t.released.length, 1, "the connection is not given up again");
 });
 
 /** What Postgres reports for the limits in effect inside a transaction run by `withPostgresTransaction`. */
