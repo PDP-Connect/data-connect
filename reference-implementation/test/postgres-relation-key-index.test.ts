@@ -20,6 +20,7 @@
  */
 
 import assert from "node:assert/strict";
+import net from "node:net";
 import test from "node:test";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 import pg from "pg";
@@ -30,6 +31,7 @@ import { systemScope } from "../server/person-scope.ts";
 import { __buildPostgresExpansionQueryForTest } from "../server/postgres-records.ts";
 import {
 	buildPostgresRelationKeyIndexes,
+	cancelBackend,
 	createPostgresRelationKeyIndexMaintainer,
 	type RelationKeyIndexBuildOptions,
 	type RelationKeyIndexReport,
@@ -43,6 +45,7 @@ import {
 	readRelationKeyIndexSpaceEstimates,
 	readRecordsSizes,
 	resetRelationKeyIndexMaintenanceReceipt,
+	runBounded,
 } from "../server/postgres-relation-key-indexes.ts";
 import {
 	closePostgresStorage,
@@ -2128,5 +2131,169 @@ if (POSTGRES_URL) {
 				"the body",
 			);
 		});
+	});
+}
+
+if (POSTGRES_URL) {
+	// The bounded statements (`CREATE`/`DROP INDEX CONCURRENTLY`) are cancelled from a second connection. These tests use a
+	// plain `pg_sleep` for the statement: what is under test is the cancel, not the index.
+	const within = async <T,>(label: string, work: Promise<T>, ms = 15_000): Promise<T> => {
+		let timer: NodeJS.Timeout | undefined;
+		try {
+			return await Promise.race([
+				work,
+				new Promise<never>((_, reject) => {
+					timer = setTimeout(() => reject(new Error(`${label}: still waiting after ${ms} ms`)), ms);
+				}),
+			]);
+		} finally {
+			clearTimeout(timer);
+		}
+	};
+	const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+	const withSession = async (
+		run: (session: { client: pg.Client; observer: pg.Client; pid: number }) => Promise<void>,
+	) => {
+		const client = new pg.Client({ connectionString: POSTGRES_URL });
+		const observer = new pg.Client({ connectionString: POSTGRES_URL });
+		await client.connect();
+		await observer.connect();
+		try {
+			const pid = Number((await client.query("SELECT pg_backend_pid() AS pid")).rows[0].pid);
+			await run({ client, observer, pid });
+		} finally {
+			await client.end().catch(() => undefined);
+			await observer.end().catch(() => undefined);
+		}
+	};
+	const isRunning = async (observer: pg.Client, pid: number, marker: string) =>
+		((
+			await observer.query(
+				"SELECT 1 FROM pg_stat_activity WHERE pid = $1 AND state = 'active' AND query LIKE $2",
+				[pid, `%${marker}%`],
+			)
+		).rowCount ?? 0) > 0;
+	const waitUntil = async (label: string, until: () => Promise<boolean>) => {
+		const stop = Date.now() + 10_000;
+		while (!(await until())) {
+			assert.ok(Date.now() < stop, `${label}: never happened`);
+			await pause(10);
+		}
+	};
+
+	test("a cancel that reaches the server after its statement ended does not cancel the next statement", async () => {
+		await withSession(async ({ client, observer, pid }) => {
+			let rpcs = 0;
+			const lateCancel = async (_url: string, backendPid: number) => {
+				rpcs += 1;
+				// The request is slow to arrive: it lands only once the first statement is over, and a moment later.
+				await waitUntil("the first statement ends", async () => !(await isRunning(observer, backendPid, "pg_sleep(0.3)")));
+				await pause(40);
+				await observer.query("SELECT pg_cancel_backend($1)", [backendPid]);
+			};
+			const stop = new AbortController();
+			const first = runBounded({
+				cancel: lateCancel,
+				client,
+				databaseUrl: POSTGRES_URL as string,
+				deadlineMs: null,
+				pid,
+				signal: stop.signal,
+				sql: "SELECT pg_sleep(0.3)",
+			});
+			await waitUntil("the first statement starts", () => isRunning(observer, pid, "pg_sleep(0.3)"));
+			stop.abort();
+			const firstResult = await within("the first statement", first);
+			assert.equal(firstResult, null, "the cancel was too late: the first statement finished");
+			// What the caller runs next on this connection: the build, or the cleanup drop after it.
+			const next = await within(
+				"the next statement",
+				client.query("SELECT pg_sleep(1.5)").then(
+					() => null,
+					(error: unknown) => error,
+				),
+			);
+			assert.equal(next, null, `the next statement was cancelled by the earlier statement's cancel: ${String(next)}`);
+			assert.equal(rpcs, 1);
+		});
+	});
+
+	test("one cancel request is in flight at a time for a statement, however many ticks pass", async () => {
+		await withSession(async ({ client, observer, pid }) => {
+			let rpcs = 0;
+			let release: () => void = () => undefined;
+			const gate = new Promise<void>((resolve) => {
+				release = resolve;
+			});
+			const slowCancel = async () => {
+				rpcs += 1;
+				await gate;
+			};
+			const stop = new AbortController();
+			const run = runBounded({
+				cancel: slowCancel,
+				cancelRetryMs: 20,
+				client,
+				databaseUrl: POSTGRES_URL as string,
+				deadlineMs: null,
+				pid,
+				signal: stop.signal,
+				sql: "SELECT pg_sleep(0.4)",
+			});
+			await waitUntil("the statement starts", () => isRunning(observer, pid, "pg_sleep(0.4)"));
+			stop.abort();
+			await waitUntil("the statement ends", async () => !(await isRunning(observer, pid, "pg_sleep(0.4)")));
+			assert.equal(rpcs, 1, "retry ticks started more cancel requests while one was still in flight");
+			release();
+			await within("the statement's result", run);
+		});
+	});
+
+	test("with cancel requests that never succeed, a statement still ends at its deadline", async () => {
+		await withSession(async ({ client, pid }) => {
+			const startedAt = Date.now();
+			const result = await within(
+				"the statement",
+				runBounded({
+					cancel: async () => {
+						throw new Error("cannot connect");
+					},
+					cancelRetryMs: 50,
+					client,
+					databaseUrl: POSTGRES_URL as string,
+					deadlineMs: 500,
+					pid,
+					signal: undefined,
+					sql: "SELECT pg_sleep(4)",
+				}),
+			);
+			assert.ok(result, "the statement ran its full 4 s instead of ending at the deadline");
+			assert.equal(result.deadlineHit, true);
+			assert.equal((result.error as { code?: string }).code, "57014");
+			assert.ok(Date.now() - startedAt < 3000, `ended after ${Date.now() - startedAt} ms`);
+			const shown = await client.query("SHOW statement_timeout");
+			assert.equal(shown.rows[0].statement_timeout, "0", "the connection's statement timeout is reset after the statement");
+		});
+	});
+
+	test("a cancel request to a server that never answers gives up", async () => {
+		const sockets: net.Socket[] = [];
+		const silent = net.createServer((socket) => {
+			sockets.push(socket);
+		});
+		await new Promise<void>((resolve) => silent.listen(0, "127.0.0.1", resolve));
+		try {
+			const { port } = silent.address() as net.AddressInfo;
+			await within(
+				"the cancel request",
+				cancelBackend(`postgres://nobody@127.0.0.1:${port}/none`, 1, 300),
+				5000,
+			);
+		} finally {
+			for (const socket of sockets) {
+				socket.destroy();
+			}
+			await new Promise<void>((resolve) => silent.close(() => resolve()));
+		}
 	});
 }

@@ -664,22 +664,52 @@ export interface RelationKeyIndexBuildResult {
 	skipped: RelationKeyIndexSkip[];
 }
 
-/** Cancel the backend running the build, from a second short connection; the build's own connection stays usable. */
-async function cancelBackend(databaseUrl: string, pid: number): Promise<void> {
+/**
+ * Cancel the backend running the build, from a second short connection; the build's own connection stays usable. The
+ * request is bounded: connecting, the query and the whole call each give up after `timeoutMs`, so a cancel that cannot
+ * get through ends instead of hanging, and the caller can wait for it.
+ */
+export async function cancelBackend(
+	databaseUrl: string,
+	pid: number,
+	timeoutMs = CANCEL_RPC_TIMEOUT_MS,
+): Promise<void> {
 	const canceller = new Client({
 		application_name: `${APPLICATION_NAME}_cancel`,
 		connectionString: databaseUrl,
+		connectionTimeoutMillis: timeoutMs,
+		query_timeout: timeoutMs,
+		statement_timeout: timeoutMs,
 	});
 	canceller.on("error", () => undefined);
+	let giveUp: NodeJS.Timeout | undefined;
 	try {
-		await canceller.connect();
-		await canceller.query("SELECT pg_cancel_backend($1)", [pid]);
+		await Promise.race([
+			(async () => {
+				await canceller.connect();
+				await canceller.query("SELECT pg_cancel_backend($1)", [pid]);
+			})(),
+			new Promise<never>((_, reject) => {
+				giveUp = setTimeout(
+					() => reject(new Error("cancel request timed out")),
+					timeoutMs * 2,
+				);
+			}),
+		]);
 	} catch {
-		// The next retry asks again.
+		// The next retry asks again. Closing the socket outright: a request that is still stuck must not reach the
+		// server later.
+		(
+			canceller as unknown as { connection?: { stream?: { destroy(): void } } }
+		).connection?.stream?.destroy();
 	} finally {
+		clearTimeout(giveUp);
 		await canceller.end().catch(() => undefined);
 	}
 }
+
+/** How long one cancel request may take (connect, and the query) before it gives up. */
+const CANCEL_RPC_TIMEOUT_MS = 5000;
 
 type BuildOutcome = "built" | "cancelled" | "deadline" | "lock_timeout";
 
@@ -687,12 +717,21 @@ type BuildOutcome = "built" | "cancelled" | "deadline" | "lock_timeout";
 const CLEANUP_GRACE_MS = 5000;
 
 /**
- * Run one statement that can wait on other sessions (`CREATE INDEX CONCURRENTLY`, `DROP INDEX CONCURRENTLY`), and cancel
- * its backend, from a second short connection, when the signal aborts or the deadline passes. Null when it succeeded;
- * otherwise the error and whether the deadline is what fired. An abort or a deadline that lands before the statement
- * reaches the server has nothing to cancel, so it asks again until the statement ends.
+ * Run one statement that can wait on other sessions (`CREATE INDEX CONCURRENTLY`, `DROP INDEX CONCURRENTLY`), and end it
+ * when the signal aborts or the deadline passes. Null when it succeeded; otherwise the error and whether the deadline is
+ * what fired.
+ *
+ * - The deadline is also set on the server as the statement's `statement_timeout` (the time left, reset afterwards), so
+ *   the statement ends at its deadline even when no cancel request can get through. An abort relies on the cancel request.
+ * - A cancel request goes to the backend, not to a statement, so one that arrives after the statement ended would cancel
+ *   whatever the connection runs next. So at most one request is in flight at a time, none is started once the statement
+ *   has settled, and this function returns only after the one in flight has finished: the caller's next statement
+ *   starts after it. A request to a statement that has not reached the server yet finds nothing to cancel; the timer asks
+ *   again until the statement ends.
  */
-async function runBounded({
+export async function runBounded({
+	cancel = cancelBackend,
+	cancelRetryMs = CANCEL_RETRY_MS,
 	client,
 	databaseUrl,
 	deadlineMs,
@@ -700,6 +739,9 @@ async function runBounded({
 	signal,
 	sql,
 }: {
+	/** Test seam: how the backend is cancelled. */
+	cancel?: (databaseUrl: string, pid: number) => Promise<void>;
+	cancelRetryMs?: number;
 	client: pg.Client;
 	databaseUrl: string;
 	deadlineMs: number | null;
@@ -707,13 +749,28 @@ async function runBounded({
 	signal: AbortSignal | undefined;
 	sql: string;
 }): Promise<{ deadlineHit: boolean; error: unknown } | null> {
+	const startedAt = performance.now();
 	let deadlineHit = false;
-	const cancelNow = () => void cancelBackend(databaseUrl, pid);
+	let settled = false;
+	let inFlight: Promise<void> | null = null;
+	const cancelNow = () => {
+		if (settled || inFlight) {
+			return;
+		}
+		const request: Promise<void> = cancel(databaseUrl, pid)
+			.catch(() => undefined)
+			.finally(() => {
+				if (inFlight === request) {
+					inFlight = null;
+				}
+			});
+		inFlight = request;
+	};
 	const retry = setInterval(() => {
 		if (signal?.aborted || deadlineHit) {
 			cancelNow();
 		}
-	}, CANCEL_RETRY_MS);
+	}, cancelRetryMs);
 	const deadlineTimer =
 		deadlineMs === null
 			? null
@@ -723,16 +780,39 @@ async function runBounded({
 				}, deadlineMs);
 	signal?.addEventListener("abort", cancelNow, { once: true });
 	try {
+		if (deadlineMs !== null) {
+			const left = Math.max(1, Math.ceil(deadlineMs - (performance.now() - startedAt)));
+			await client.query(`SET statement_timeout = ${left}`);
+		}
 		await client.query(sql);
 		return null;
 	} catch (error) {
+		// The server's own timeout can end the statement just ahead of the timer: still the deadline, not a cancel.
+		if (
+			!deadlineHit &&
+			deadlineMs !== null &&
+			(error as { code?: string }).code === "57014" &&
+			signal?.aborted !== true &&
+			performance.now() - startedAt >= deadlineMs - 5
+		) {
+			deadlineHit = true;
+		}
 		return { deadlineHit, error };
 	} finally {
+		settled = true;
 		clearInterval(retry);
 		if (deadlineTimer) {
 			clearTimeout(deadlineTimer);
 		}
 		signal?.removeEventListener("abort", cancelNow);
+		// Before the connection runs anything else, and before its timeout is reset: a request still on its way must land
+		// while the connection is idle.
+		if (inFlight) {
+			await inFlight;
+		}
+		if (deadlineMs !== null) {
+			await client.query("SET statement_timeout = 0").catch(() => undefined);
+		}
 	}
 }
 
