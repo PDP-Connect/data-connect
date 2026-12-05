@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { JSDOM } from "jsdom";
-import React, { act } from "react";
+import React, { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { InviteFlow } from "./invite-flow.tsx";
 
@@ -27,7 +27,8 @@ async function withInvite(
   provider:
     | { provider: { label: string }; csrfToken: string }
     | { provider: null }
-    | (() => Response | Promise<Response>) = { provider: null }
+    | (() => Response | Promise<Response>) = { provider: null },
+  strict = false
 ) {
   const dom = new JSDOM('<div id="root"></div>', {
     url: `https://console.test/invite${hash}`,
@@ -64,7 +65,7 @@ async function withInvite(
   assert.ok(container);
   const root = createRoot(container);
   try {
-    await act(async () => root.render(<InviteFlow />));
+    await act(async () => root.render(strict ? <StrictMode><InviteFlow /></StrictMode> : <InviteFlow />));
     await check(container, dom);
   } finally {
     await act(async () => root.unmount());
@@ -154,7 +155,7 @@ test("offers provider sign-in through a native same-origin form when configured"
       assert.deepEqual(body, { token });
       return Response.json(preview);
     },
-    async (container) => {
+    async (container, dom) => {
       assert.equal(providerReads, 0);
       await act(async () => button(container, "Continue").click());
       assert.match(container.querySelector("h1")?.textContent ?? "", /How do you want to sign in/);
@@ -164,6 +165,10 @@ test("offers provider sign-in through a native same-origin form when configured"
       assert.equal(form.method, "post");
       assert.equal(form.querySelector<HTMLInputElement>('[name="_csrf"]')?.value, "synthetic-csrf");
       assert.equal(form.querySelector<HTMLInputElement>('[name="token"]')?.value, token);
+      // What the browser posts when the form is submitted: the invite token, with the csrf token.
+      const posted = new dom.window.FormData(form);
+      assert.equal(posted.get("token"), token);
+      assert.equal(posted.get("_csrf"), "synthetic-csrf");
       assert.equal(form.querySelector('button[type="submit"]')?.textContent?.trim(), "Continue with Vana");
       assert.equal(button(container, "Set a password").getAttribute("data-tone"), "outlined");
     },
@@ -172,6 +177,26 @@ test("offers provider sign-in through a native same-origin form when configured"
       providerReads += 1;
       return Response.json({ provider: { label: "Vana" }, csrfToken: "synthetic-csrf" });
     }
+  );
+});
+
+test("the provider form still carries the invite token when the page runs its effects twice", async () => {
+  await withInvite(
+    (path, body) => {
+      assert.equal(path, previewPath);
+      assert.deepEqual(body, { token }, "every preview names the invite, not an empty token");
+      return Response.json(preview);
+    },
+    async (container, dom) => {
+      await act(async () => button(container, "Continue").click());
+      const form = container.querySelector<HTMLFormElement>('form[action="/owner/provider/invite"]');
+      assert.ok(form);
+      assert.equal(new dom.window.FormData(form).get("token"), token);
+      assert.equal(dom.window.location.hash, "");
+    },
+    `#token=${token}`,
+    { provider: { label: "Vana" }, csrfToken: "synthetic-csrf" },
+    true
   );
 });
 

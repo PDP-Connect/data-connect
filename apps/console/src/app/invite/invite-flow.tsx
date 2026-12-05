@@ -98,7 +98,10 @@ async function previewInvite(token: string, signal?: AbortSignal): Promise<Previ
 }
 
 export function InviteFlow() {
-  const token = useRef("");
+  // The invite token is state: the hidden field of the provider form renders from it. The ref only holds
+  // what the effect read from the address, because a development re-run of the effect finds it already cleared.
+  const [token, setToken] = useState("");
+  const tokenFromAddress = useRef("");
   const [screen, setScreen] = useState<Screen>({ kind: "loading" });
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
@@ -108,11 +111,12 @@ export function InviteFlow() {
   useEffect(() => {
     const { hash, pathname, search } = window.location;
     if (hash) {
-      token.current = new URLSearchParams(hash.slice(1)).get("token") ?? "";
+      tokenFromAddress.current = new URLSearchParams(hash.slice(1)).get("token") ?? "";
       window.history.replaceState(window.history.state, "", pathname + search);
     }
+    setToken(tokenFromAddress.current);
     const request = new AbortController();
-    previewInvite(token.current, request.signal).then(
+    previewInvite(tokenFromAddress.current, request.signal).then(
       (next) => {
         if (!request.signal.aborted) {
           setScreen(next);
@@ -153,7 +157,7 @@ export function InviteFlow() {
   async function retryPreview() {
     setScreen({ kind: "loading" });
     try {
-      setScreen(await previewInvite(token.current));
+      setScreen(await previewInvite(token));
     } catch {
       setScreen({ kind: "preview-failed" });
     }
@@ -188,7 +192,7 @@ export function InviteFlow() {
     const fields = new FormData(event.currentTarget);
     try {
       const response = await postOwner("/owner/invite/accept", {
-        token: token.current,
+        token,
         name: fields.get("name"),
         signInName: fields.get("signInName"),
         password: fields.get("password"),
@@ -201,7 +205,7 @@ export function InviteFlow() {
             return;
           case "invite_unavailable":
           case "owner_auth_disabled":
-            token.current = "";
+            setToken("");
             setScreen({ kind: "unavailable" });
             return;
           case "sign_in_name_taken":
@@ -222,7 +226,7 @@ export function InviteFlow() {
       if (typeof recoveryCode !== "string" || typeof signedIn !== "boolean") {
         throw new Error("Invalid invite acceptance");
       }
-      token.current = "";
+      setToken("");
       setScreen({ kind: "recovery", code: recoveryCode, signedIn });
     } catch {
       setProblem("Couldn’t confirm that you joined. Try again, or sign in if you already joined.");
@@ -288,7 +292,7 @@ export function InviteFlow() {
               <>
                 <form action="/owner/provider/invite" method="post">
                   <input name="_csrf" type="hidden" value={provider.csrfToken} />
-                  <input name="token" type="hidden" value={token.current} />
+                  <input name="token" type="hidden" value={token} />
                   <button className={buttonClass({ tone: "filled" })} type="submit">
                     Continue with {provider.label}
                   </button>
