@@ -25,11 +25,18 @@ const dependentPerson = /Jo Rivera signs in only with Pocket ID/;
 const dependencyRefusal = /needs to add a password or be removed/;
 const discoveryFailure = /address didn’t answer/;
 const inviteOnly = /Only people you invite can join/;
+/** A request that never answers: it ends only when the page gives up on it. */
+const stalled = Symbol("stalled");
+/** A request whose headers arrive (as a failure) but whose body never does, and which ignores being aborted. */
+const stalledBody = Symbol("stalled body");
+type Answer = Response | typeof stalled | typeof stalledBody;
+
 async function withSettings(
-  respond: (path: string, request: RequestInit) => Response,
+  respond: (path: string, request: RequestInit) => Answer,
   check: (root: HTMLElement, dom: JSDOM) => void | Promise<void>,
   query = "",
-  hasPassword = true
+  hasPassword = true,
+  deadlineMs?: number
 ) {
   const dom = new JSDOM('<div id="root"></div>', { url: `https://console.example.test${settingsPath}${query}` });
   const globals = {
@@ -41,7 +48,16 @@ async function withSettings(
     fetch: (path: string, init: RequestInit) => {
       assert.equal(init.credentials, "same-origin");
       assert.equal(init.cache, "no-store");
-      return Promise.resolve(respond(path, init));
+      const answer = respond(path, init);
+      if (answer === stalledBody) {
+        return Promise.resolve(new Response(new ReadableStream({ start() {} }), { status: 500 }));
+      }
+      if (answer === stalled) {
+        return new Promise((_, reject) =>
+          init.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")))
+        );
+      }
+      return Promise.resolve(answer);
     },
   };
   const previous = Object.getOwnPropertyDescriptors(globalThis);
@@ -51,7 +67,7 @@ async function withSettings(
   const root = createRoot(container);
   try {
     const testResult = new URL(dom.window.location.href).searchParams.get("test") ?? undefined;
-    await act(async () => root.render(<ProviderSettings hasPassword={hasPassword} testResult={testResult} />));
+    await act(async () => root.render(<ProviderSettings deadlineMs={deadlineMs} hasPassword={hasPassword} testResult={testResult} />));
     await check(container, dom);
   } finally {
     await act(async () => root.unmount());
@@ -64,6 +80,12 @@ async function withSettings(
     }
     dom.window.close();
   }
+}
+
+function password(container: HTMLElement) {
+  const input = container.querySelector<HTMLInputElement>("#provider-off-password");
+  assert.ok(input, "Expected the password field");
+  return input;
 }
 
 function button(container: HTMLElement, label: string) {
@@ -329,6 +351,7 @@ test("turning the provider off names anyone left with no way in and keeps the bu
       await act(async () => button(container, "Turn off Pocket ID").click());
       assert.match(container.textContent ?? "", dependentPerson);
       assert.match(container.textContent ?? "", /each of these people needs to add a password or be removed/);
+      assert.equal(container.querySelector("#provider-off-password"), null, "nothing to confirm while it cannot go ahead");
       assert.equal(button(container, "Turn off Pocket ID").disabled, true);
       await act(async () => button(container, "Turn off Pocket ID").click());
       assert.equal(posted, false);
@@ -343,13 +366,16 @@ test("turns the provider off once nobody is left with no way in", async () => {
       if (path === configPath) return Response.json({ active: off ? null : active, callback, csrfToken: "csrf", draft: null, providerOnlyPeople: [] });
       assert.equal(path, "/owner/provider/disable");
       assert.equal(init.method, "POST");
-      assert.deepEqual(JSON.parse(String(init.body)), { revision: active.revision });
+      assert.deepEqual(JSON.parse(String(init.body)), { revision: active.revision, currentPassword: "the admin password" });
       off = true;
       return new Response(null, { status: 204 });
     },
-    async (container) => {
+    async (container, dom) => {
       await act(async () => button(container, "Turn off Pocket ID").click());
       assert.match(container.textContent ?? "", /People who use it will sign in with their passwords/);
+      await act(async () => button(container, "Turn off Pocket ID").click());
+      assert.equal(off, false, "an empty password sends nothing");
+      password(container).value = "the admin password";
       await act(async () => button(container, "Turn off Pocket ID").click());
       assert.equal(off, true);
       assert.equal(container.querySelector('[aria-label="Who gets in"]'), null, "the page shows it as off");
@@ -367,12 +393,125 @@ test("a person who joined while the page was open still blocks turning it off", 
       }
       return Response.json({ error: { code: "provider_only_people" } }, { status: 409 });
     },
-    async (container) => {
+    async (container, dom) => {
       await act(async () => button(container, "Turn off Pocket ID").click());
+      password(container).value = "the admin password";
       await act(async () => button(container, "Turn off Pocket ID").click());
       assert.match(container.textContent ?? "", dependentPerson);
       assert.match(container.textContent ?? "", /Each of them needs to add a password or be removed first/);
       assert.equal(button(container, "Turn off Pocket ID").disabled, true);
     }
+  );
+});
+
+test("a wrong password leaves the provider on and says so", async () => {
+  await withSettings(
+    (path) =>
+      path === configPath
+        ? Response.json({ active, callback, csrfToken: "csrf", draft: null, providerOnlyPeople: [] })
+        : Response.json({ error: { code: "provider_link_password_required" } }, { status: 401 }),
+    async (container, dom) => {
+      await act(async () => button(container, "Turn off Pocket ID").click());
+      password(container).value = "a guess";
+      await act(async () => button(container, "Turn off Pocket ID").click());
+      assert.match(container.textContent ?? "", /That password didn’t match/);
+      assert.ok(container.querySelector('[aria-label="Who gets in"]'), "still on");
+    }
+  );
+});
+
+test("a first load that never answers ends in an error with Try again, and Try again works", async () => {
+  let loads = 0;
+  await withSettings(
+    () => {
+      loads += 1;
+      return loads === 1 ? stalled : Response.json({ active: null, callback, csrfToken: "csrf", draft: null });
+    },
+    async (container) => {
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 120)));
+      assert.match(container.querySelector('[role="alert"]')?.textContent ?? "", /Couldn’t load the sign-in settings/);
+      await act(async () => button(container, "Try again").click());
+      assert.equal(container.querySelector('[role="alert"]'), null);
+      assert.match(container.textContent ?? "", /Return address|Provider address|Set up/i);
+    },
+    "",
+    true,
+    40
+  );
+});
+
+test("a first load whose body never arrives also ends in an error with Try again", async () => {
+  await withSettings(
+    () => stalledBody,
+    async (container) => {
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 120)));
+      assert.match(container.querySelector('[role="alert"]')?.textContent ?? "", /Couldn’t load the sign-in settings/);
+      assert.ok(button(container, "Try again"));
+    },
+    "",
+    true,
+    40
+  );
+});
+
+test("turning the service on, with no answer, ends in a reload-first state instead of a stuck page", async () => {
+  await withSettings(
+    (path) =>
+      path === "/owner/provider/enable"
+        ? stalled
+        : Response.json({ active: null, callback, csrfToken: "csrf", draft: { ...active, tested: true } }),
+    async (container) => {
+      await act(async () => button(container, "Turn on Pocket ID").click());
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 120)));
+      assert.match(container.querySelector('[role="alert"]')?.textContent ?? "", /Reload the page before trying again/);
+      assert.ok(button(container, "Try again"), "reading the settings again is one press away");
+    },
+    "?test=success",
+    true,
+    40
+  );
+});
+
+test("turning the service off, with a body that never arrives, ends in a reload-first state", async () => {
+  await withSettings(
+    (path) =>
+      path === "/owner/provider/disable"
+        ? stalledBody
+        : Response.json({ active, callback, csrfToken: "csrf", draft: null, providerOnlyPeople: [] }),
+    async (container, dom) => {
+      await act(async () => button(container, "Turn off Pocket ID").click());
+      password(container).value = "the admin password";
+      await act(async () => button(container, "Turn off Pocket ID").click());
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 120)));
+      assert.match(container.querySelector('[role="alert"]')?.textContent ?? "", /Reload the page before trying again/);
+    },
+    "",
+    true,
+    40
+  );
+});
+
+test("an unreachable return address is not offered, whatever form it is written in", async () => {
+  for (const address of [
+    "http://0.0.0.0:4000/owner/provider/callback",
+    "http://[::ffff:127.0.0.1]:4000/owner/provider/callback",
+    "http://[::1]:4000/owner/provider/callback",
+    "http://[::]:4000/owner/provider/callback",
+    "http://dataconnect.localhost:4000/owner/provider/callback",
+    "http://localhost.:4000/owner/provider/callback",
+    "http://127.1.2.3:4000/owner/provider/callback",
+  ]) {
+    await withSettings(
+      () => Response.json({ active: null, callback: address, csrfToken: "csrf", draft: null }),
+      (container) => {
+        assert.match(container.textContent ?? "", /no address people can reach it at/, address);
+        assert.equal(container.querySelector("input[readonly]"), null, address);
+      }
+    );
+  }
+  // A real address is still offered.
+  await withSettings(
+    () => Response.json({ active: null, callback: "https://dc.example.test/owner/provider/callback", csrfToken: "csrf", draft: null }),
+    (container) => assert.doesNotMatch(container.textContent ?? "", /no address people can reach it at/)
   );
 });

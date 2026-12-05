@@ -9,8 +9,16 @@ import { CopyField } from "../../components/copy-field.tsx";
 import { Field } from "../../components/field.tsx";
 import { useProviderSettings } from "./use-provider-settings.ts";
 
-export function ProviderSettings({ hasPassword, testResult }: { hasPassword: boolean; testResult?: string }) {
-  const settings = useProviderSettings(testResult);
+export function ProviderSettings({
+  hasPassword,
+  testResult,
+  deadlineMs,
+}: {
+  hasPassword: boolean;
+  testResult?: string;
+  deadlineMs?: number;
+}) {
+  const settings = useProviderSettings(testResult, deadlineMs);
   const { load } = settings;
   if (!load) {
     return <p role="status">Loading sign-in settings…</p>;
@@ -171,12 +179,23 @@ const noConfirmation = "Set a password before testing these sign-in settings.";
 
 /** The address people reach the server at is never loopback: a provider elsewhere cannot send anyone back to it. */
 function loopback(address: string): boolean {
+  let host: string;
   try {
-    const { hostname } = new URL(address);
-    return hostname === "localhost" || hostname === "[::1]" || /^127\./u.test(hostname);
+    host = new URL(address).hostname.toLowerCase().replace(/\.$/u, "");
   } catch {
     return false;
   }
+  // `new URL` writes IPv6 in brackets and turns a mapped IPv4 address into hex groups (::ffff:7f00:1).
+  const bare = host.replace(/^\[|\]$/gu, "");
+  return (
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    /^127\./u.test(host) ||
+    host === "0.0.0.0" ||
+    bare === "::1" ||
+    bare === "::" ||
+    /^::ffff:(7f[0-9a-f]{2}|0):[0-9a-f]{1,4}$/u.test(bare)
+  );
 }
 
 function TurnOff({
@@ -188,7 +207,7 @@ function TurnOff({
   busy: boolean;
   label: string;
   people?: string[];
-  turnOff: () => Promise<void>;
+  turnOff: (currentPassword: string) => Promise<void>;
 }) {
   const [asking, setAsking] = useState(false);
   const left = [...new Set(people)];
@@ -200,7 +219,15 @@ function TurnOff({
     );
   }
   return (
-    <div className="rr-g-stack">
+    <form
+      className="rr-g-stack"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!busy && left.length === 0) {
+          turnOff(String(new FormData(event.currentTarget).get("currentPassword") ?? ""));
+        }
+      }}
+    >
       {left.length ? (
         <>
           <ul>
@@ -213,17 +240,22 @@ function TurnOff({
           <p>Before you turn it off, each of these people needs to add a password or be removed.</p>
         </>
       ) : (
-        <p>Turn off {label}? People who use it will sign in with their passwords.</p>
+        <>
+          <p>Turn off {label}? People who use it will sign in with their passwords.</p>
+          <Field id="provider-off-password" label="Your password">
+            <input autoComplete="current-password" id="provider-off-password" name="currentPassword" required type="password" />
+          </Field>
+        </>
       )}
       <div className="rr-g-form__submit">
-        <Button disabled={busy || left.length > 0} onClick={turnOff}>
+        <Button disabled={busy || left.length > 0} type="submit">
           Turn off {label}
         </Button>
         <Button onClick={() => setAsking(false)} tone="outlined">
           Cancel
         </Button>
       </div>
-    </div>
+    </form>
   );
 }
 

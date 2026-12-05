@@ -31,7 +31,7 @@ import { closePostgresStorage, initPostgresStorage, isPostgresStorageBackend, po
 import { createConsentChallengeStore } from "../server/stores/consent-challenge-store.ts";
 import { createOwnerPasswordVerifierStore } from "../server/stores/owner-password-verifier-store.ts";
 import { getOwnerSessionStore } from "../server/stores/owner-session-store.ts";
-import { isOidcIdentityLinked, linkOidcIdentity, readOidcConfig } from "../server/stores/people-oidc-store.ts";
+import { isOidcIdentityLinked, linkOidcIdentity, readOidcConfig, unlinkOidcIdentity } from "../server/stores/people-oidc-store.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
 import { peopleTest, registerCompletenessCheck } from "./helpers/people/known-red.ts";
@@ -487,20 +487,20 @@ peopleTest("turning-the-provider-off-names-anyone-left-with-no-way-in-and-refuse
 	assert.deepEqual(before.providerOnlyPeople, ["Maya"], "the page can name who would be left out");
 
 	// Refused while anyone would be left with no way in; the provider keeps working.
-	const refused = await world.post("/owner/provider/disable", { revision: before.active.revision }, admin);
+	const refused = await world.post("/owner/provider/disable", { revision: before.active.revision, currentPassword: OWNER_PASSWORD }, admin);
 	assert.equal(refused.status, 409);
 	assert.deepEqual(await refused.json(), { error: { code: "provider_only_people" } });
 	assert.match(await (await world.get("/owner/login")).text(), /Continue with Household/u);
 
 	// A stale page cannot turn it off either.
-	const stale = await world.post("/owner/provider/disable", { revision: "a-revision-nobody-has" }, admin);
+	const stale = await world.post("/owner/provider/disable", { revision: "a-revision-nobody-has", currentPassword: OWNER_PASSWORD }, admin);
 	assert.equal(stale.status, 409);
 	assert.deepEqual(await stale.json(), { error: { code: "stale" } });
 
 	// Maya gets a password: nobody is left out any more, and now it turns off.
 	await sql("UPDATE people SET verifier_json = ? WHERE person_id = ?", [JSON.stringify(await createOwnerPasswordVerifier("maya has a password now")), maya.personId]);
 	assert.deepEqual((await config()).providerOnlyPeople, []);
-	const off = await world.post("/owner/provider/disable", { revision: before.active.revision }, admin);
+	const off = await world.post("/owner/provider/disable", { revision: before.active.revision, currentPassword: OWNER_PASSWORD }, admin);
 	assert.equal(off.status, 204);
 	assert.equal((await config()).active, null);
 	assert.equal(((await (await world.get("/owner/provider")).json()) as { provider: unknown }).provider, null);
@@ -508,7 +508,34 @@ peopleTest("turning-the-provider-off-names-anyone-left-with-no-way-in-and-refuse
 	assert.ok(await signInAs(world.origin, "maya", "maya has a password now"), "Maya signs in with her password");
 	assert.ok(await signInAs(world.origin, "sam", OWNER_PASSWORD), "so does the admin");
 	// Turning it off twice is a stale request, not a crash.
-	assert.equal((await world.post("/owner/provider/disable", { revision: before.active.revision }, admin)).status, 409);
+	assert.equal((await world.post("/owner/provider/disable", { revision: before.active.revision, currentPassword: OWNER_PASSWORD }, admin)).status, 409);
+})));
+
+peopleTest("turning-the-provider-off-needs-the-admins-password-not-just-their-session", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+	const { people, admin } = world;
+	const active = ((await (await world.get("/owner/provider/config", admin)).json()) as { active: { revision: string } | null }).active;
+	assert.ok(active);
+	const turnOff = (body: Record<string, string>, cookie?: string) => world.post("/owner/provider/disable", { revision: active.revision, ...body }, cookie);
+	const stillOn = async () => ((await (await world.get("/owner/provider/config", admin)).json()) as { active: unknown }).active !== null;
+
+	// A stolen admin session by itself, or with a guess, changes nothing.
+	const bare = await turnOff({}, admin);
+	assert.equal(bare.status, 401);
+	assert.deepEqual(await bare.json(), { error: { code: "provider_link_password_required" } });
+	assert.equal((await turnOff({ currentPassword: "not the admin password" }, admin)).status, 401);
+	assert.equal(await stillOn(), true, "the provider is still on");
+	// Another person's password is not the admin's.
+	await people.createPerson({ isAdmin: false, name: "Lee", signInName: "lee", subjectId: "person_lee_off", verifier: await createOwnerPasswordVerifier("lee has a long password") });
+	assert.equal((await turnOff({ currentPassword: "lee has a long password" }, admin)).status, 401);
+	assert.equal(await stillOn(), true);
+	// Nobody signed in, and a signed-in person who is not an admin, are refused before any password is read.
+	assert.ok([401, 403, 404].includes((await turnOff({ currentPassword: OWNER_PASSWORD })).status));
+	const lee = await signInAs(world.origin, "lee", "lee has a long password");
+	assert.ok([401, 403, 404].includes((await turnOff({ currentPassword: "lee has a long password" }, lee)).status));
+	assert.equal(await stillOn(), true);
+	// The right password turns it off.
+	assert.equal((await turnOff({ currentPassword: OWNER_PASSWORD }, admin)).status, 204);
+	assert.equal(await stillOn(), false);
 })));
 
 peopleTest("a-person-can-unlink-the-provider-only-while-they-keep-a-password", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
@@ -531,20 +558,26 @@ peopleTest("a-person-can-unlink-the-provider-only-while-they-keep-a-password", (
 	const mayaSession = cookieOf(await world.providerSignIn("maya"), SESSION_COOKIE);
 	assert.ok(mayaSession);
 	assert.deepEqual({ linked: (await state(mayaSession)).linked, hasPassword: (await state(mayaSession)).hasPassword }, { linked: true, hasPassword: false });
-	const refused = await world.post("/owner/provider/unlink", {}, mayaSession);
-	assert.equal(refused.status, 409);
-	assert.deepEqual(await refused.json(), { error: { code: "provider_no_other_way_in" } });
+	// She has no password to type, so the server refuses her; the store would refuse too, with the reason.
+	assert.equal((await world.post("/owner/provider/unlink", { currentPassword: "" }, mayaSession)).status, 401);
 	assert.equal((await state(mayaSession)).linked, true, "nothing was removed");
+	const active = await readOidcConfig("active");
+	assert.ok(active);
+	assert.equal(await unlinkOidcIdentity(people, { revision: active.revision, subjectId: "person_maya_unlink", passwordBackedInstallOwner: null }), "no_other_way_in");
 
 	// Kit has a password too: unlinking works, leaves the password, and is Kit's alone.
 	const kitSession = await signInAs(world.origin, "kit", password);
 	assert.deepEqual({ linked: (await state(kitSession)).linked, hasPassword: (await state(kitSession)).hasPassword }, { linked: true, hasPassword: true });
-	assert.equal((await world.post("/owner/provider/unlink", {}, kitSession)).status, 204);
+	// A stolen session alone, or with a guess, cannot take it away; nor can someone else's password.
+	assert.equal((await world.post("/owner/provider/unlink", {}, kitSession)).status, 401);
+	assert.equal((await world.post("/owner/provider/unlink", { currentPassword: "not kit's password" }, kitSession)).status, 401);
+	assert.equal((await state(kitSession)).linked, true, "nothing was removed");
+	assert.equal((await world.post("/owner/provider/unlink", { currentPassword: password }, kitSession)).status, 204);
 	assert.equal((await state(kitSession)).linked, false);
 	assert.equal((await state(mayaSession)).linked, true, "Maya's link was not touched");
 	assert.ok(await signInAs(world.origin, "kit", password), "Kit still signs in with the password");
-	assert.equal((await world.post("/owner/provider/unlink", {}, kitSession)).status, 409, "a second unlink is a stale request");
-	assert.equal((await world.post("/owner/provider/unlink", {})).status, 401, "nobody signed in unlinks nothing");
+	assert.equal((await world.post("/owner/provider/unlink", { currentPassword: password }, kitSession)).status, 409, "a second unlink is a stale request");
+	assert.equal((await world.post("/owner/provider/unlink", { currentPassword: password })).status, 401, "nobody signed in unlinks nothing");
 })));
 
 peopleTest("not-you-on-an-approval-signs-out-and-returns-to-the-same-request-as-someone-else", () => onConfiguredStorage(() => withProviderWorld(async (world) => {

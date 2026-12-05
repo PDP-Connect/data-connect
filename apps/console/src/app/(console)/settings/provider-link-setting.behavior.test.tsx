@@ -89,7 +89,11 @@ test("a person who also has a password can unlink the service", async () => {
     assert.ok(form)
     assert.equal(form.getAttribute("action"), "/owner/provider/unlink")
     assert.equal(form.method, "post")
-    assert.deepEqual(Object.fromEntries(new dom.window.FormData(form)), { _csrf: "csrf-1" })
+    assert.deepEqual(Object.fromEntries(new dom.window.FormData(form)), { _csrf: "csrf-1", currentPassword: "" })
+    const field = form.querySelector<HTMLInputElement>('input[name="currentPassword"]')
+    assert.ok(field)
+    assert.equal(field.type, "password")
+    assert.equal(field.required, true, "the form cannot be sent without the password")
   })
 })
 

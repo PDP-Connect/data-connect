@@ -130,7 +130,10 @@ export function ProviderLinkSetting({
           unlinking ? (
             <form action="/owner/provider/unlink" aria-label={`Unlink ${load.label}`} className="rr-g-form" method="post">
               <input name="_csrf" type="hidden" value={load.csrfToken} />
-              <p>You will sign in with your password instead of {load.label}.</p>
+              <p>Type your password to unlink {load.label}. You will sign in with your password instead.</p>
+              <Field id="provider-unlink-password" label="Your password">
+                <input autoComplete="current-password" id="provider-unlink-password" name="currentPassword" required type="password" />
+              </Field>
               <div className="rr-g-form__submit">
                 <Button type="submit">Unlink {load.label}</Button>
                 <Button onClick={() => setUnlinking(false)} tone="outlined">

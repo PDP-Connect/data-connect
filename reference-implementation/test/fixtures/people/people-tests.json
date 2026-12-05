@@ -327,9 +327,15 @@
 			"slice": "S5",
 			"status": "green_guard"
 		},
+		"turning-the-provider-off-needs-the-admins-password-not-just-their-session": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "A stolen admin session cannot turn the provider off for everyone: the admin's own password is typed again, and a wrong, missing or someone else's password changes nothing.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
 		"a-person-can-unlink-the-provider-only-while-they-keep-a-password": {
 			"file": "people-provider-contract.test.ts",
-			"reason": "A person unlinks the provider from their own sign-in only while they keep a password; someone with only the provider is refused and keeps it, and nobody else's link is touched.",
+			"reason": "A person unlinks the provider from their own sign-in only while they keep a password and only by typing it again; a session alone, a wrong password or none changes nothing; someone with only the provider is refused and keeps it, and nobody else's link is touched.",
 			"slice": "S5",
 			"status": "green_guard"
 		},

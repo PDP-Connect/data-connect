@@ -414,6 +414,18 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 	app.post(`${BASE}/disable`, requireAdmin, async (req, res) => {
 		if (!onOrigin(req, res) || !deps.csrfAuthorized(req, res)) return;
 		if (req.readAuthority?.access !== "server_pages_only") return;
+		// Turning the service off changes how everyone signs in, so a stolen admin session is not enough: the admin
+		// types their password again, as for linking. (An admin with no password is refused by the store anyway.)
+		const session = await deps.readSession(req);
+		if (!session) return error(res, 401, "provider_admin_required");
+		const admin = await deps.people.findBySubject(session.sub);
+		if (!admin?.isAdmin) return error(res, 403, "provider_admin_required");
+		const password = await deps.verifyCurrentPassword(req, admin, field(req.body, "currentPassword"));
+		if (password.status === "rate_limited") {
+			res.setHeader("Retry-After", String(password.retryAfterSeconds));
+			return error(res, 429, "provider_password_rate_limited");
+		}
+		if (password.status !== "ok") return error(res, 401, "provider_link_password_required");
 		const result = await disableOidc(deps.people, {
 			revision: field(req.body, "revision"), passwordBackedInstallOwner: deps.passwordBackedInstallOwner(),
 		});
@@ -449,6 +461,17 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 		if (!session) return replyLinkFailure(req, res, 401, "provider_session_required");
 		const active = await readOidcConfig("active");
 		if (!active) return replyLinkFailure(req, res, 404, "provider_disabled");
+		// As for linking: a stolen session alone must not be able to take away someone's way in.
+		const person = await deps.people.findBySubject(session.sub);
+		if (!person || person.removedAt !== null || person.pausedAt !== null) {
+			return replyLinkFailure(req, res, 401, "provider_session_required");
+		}
+		const password = await deps.verifyCurrentPassword(req, person, field(req.body, "currentPassword"));
+		if (password.status === "rate_limited") {
+			res.setHeader("Retry-After", String(password.retryAfterSeconds));
+			return replyLinkFailure(req, res, 429, "provider_password_rate_limited");
+		}
+		if (password.status !== "ok") return replyLinkFailure(req, res, 401, "provider_link_password_required");
 		const result = await unlinkOidcIdentity(deps.people, {
 			revision: active.revision, subjectId: session.sub, passwordBackedInstallOwner: deps.passwordBackedInstallOwner(),
 		});

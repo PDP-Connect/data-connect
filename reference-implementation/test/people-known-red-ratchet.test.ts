@@ -149,6 +149,7 @@ const GREEN_GUARD_BASELINE = [
 	"people-signing-in-together-share-one-fetch-of-the-providers-keys",
 	"the-password-page-never-waits-on-the-providers-settings",
 	"turning-the-provider-off-names-anyone-left-with-no-way-in-and-refuses-until-resolved",
+	"turning-the-provider-off-needs-the-admins-password-not-just-their-session",
 	"a-person-can-unlink-the-provider-only-while-they-keep-a-password",
 	"not-you-on-an-approval-signs-out-and-returns-to-the-same-request-as-someone-else",
 	"someone-the-provider-knows-but-nobody-invited-is-told-so-plainly",
