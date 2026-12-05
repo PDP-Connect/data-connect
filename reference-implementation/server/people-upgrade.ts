@@ -143,6 +143,8 @@ export interface OwnershipCheck {
 	readonly summary: string;
 	/** Things that belong to nobody the install knows. `records` counts sources, not rows. */
 	readonly unowned: OwnershipCounts;
+	/** Rows with no owner at all (the part of `unowned` that "Make them mine" can assign). */
+	readonly claimable: number;
 }
 
 const SCHEDULE_ROOT = {
@@ -177,17 +179,24 @@ function subjectExpression(root: Root): string {
 	return isPostgresStorageBackend() ? root.subject.pg : root.subject.sqlite;
 }
 
-function rootCount(root: Root, owned: boolean): string {
+function ownerlessAllowed(root: Root): string | undefined {
+	return typeof root.ownerlessOk === "object"
+		? isPostgresStorageBackend()
+			? root.ownerlessOk.pg
+			: root.ownerlessOk.sqlite
+		: root.ownerlessOk;
+}
+
+/** `owned`: the admin's. `unowned`: no owner, or someone else. `unassigned`: no owner at all. */
+function rootCount(root: Root, mode: "owned" | "unowned" | "unassigned"): string {
 	const subject = subjectExpression(root);
-	const ownerlessOk =
-		typeof root.ownerlessOk === "object"
-			? isPostgresStorageBackend()
-				? root.ownerlessOk.pg
-				: root.ownerlessOk.sqlite
-			: root.ownerlessOk;
-	const who = owned
-		? `${subject} = ?`
-		: `((${subject} IS NULL AND NOT (${ownerlessOk ?? "1 = 0"})) OR ${subject} <> ?)`;
+	const ownerless = `${subject} IS NULL AND NOT (${ownerlessAllowed(root) ?? "1 = 0"})`;
+	const who =
+		mode === "owned"
+			? `${subject} = ?`
+			: mode === "unassigned"
+				? ownerless
+				: `((${ownerless}) OR ${subject} <> ?)`;
 	const what = root.distinct ? `COUNT(DISTINCT ${root.distinct})` : "COUNT(*)";
 	return `SELECT ${what} AS n FROM ${root.table} WHERE ${who}${root.live ? ` AND ${root.live}` : ""}`;
 }
@@ -211,8 +220,12 @@ export async function checkOwnership(
 	const counts: Record<string, number> = {};
 	const unowned: Record<string, number> = {};
 	for (const root of ROOTS) {
-		counts[root.noun] = (counts[root.noun] ?? 0) + (await countRow(tx, rootCount(root, true), [adminSubject]));
-		unowned[root.noun] = (unowned[root.noun] ?? 0) + (await countRow(tx, rootCount(root, false), [adminSubject]));
+		counts[root.noun] = (counts[root.noun] ?? 0) + (await countRow(tx, rootCount(root, "owned"), [adminSubject]));
+		unowned[root.noun] = (unowned[root.noun] ?? 0) + (await countRow(tx, rootCount(root, "unowned"), [adminSubject]));
+	}
+	let claimable = 0;
+	for (const root of ROOTS) {
+		claimable += await countRow(tx, rootCount(root, "unassigned"), []);
 	}
 	counts[SCHEDULE_ROOT.noun] = await countRow(tx, SCHEDULE_ROOT.owned, [adminSubject]);
 	unowned[SCHEDULE_ROOT.noun] = await countRow(tx, SCHEDULE_ROOT.unowned, [adminSubject]);
@@ -226,7 +239,7 @@ export async function checkOwnership(
 	);
 	const withRecords = await tx.query<{ id: string }>(DISTINCT_RECORD_SOURCES);
 	const strayRecordSources = withRecords.filter((row) => !ownedSources.has(row.id)).length;
-	return ownershipResult(counts, unowned, strayRecordSources);
+	return ownershipResult(counts, unowned, strayRecordSources, claimable);
 }
 
 function countRowSqlite(tx: SqliteFenceTransaction, sql: string, params: readonly unknown[]): number {
@@ -240,9 +253,11 @@ function checkOwnershipSqlite(
 	const counts: Record<string, number> = {};
 	const unowned: Record<string, number> = {};
 	for (const root of ROOTS) {
-		counts[root.noun] = (counts[root.noun] ?? 0) + (countRowSqlite(tx, rootCount(root, true), [adminSubject]));
-		unowned[root.noun] = (unowned[root.noun] ?? 0) + (countRowSqlite(tx, rootCount(root, false), [adminSubject]));
+		counts[root.noun] = (counts[root.noun] ?? 0) + (countRowSqlite(tx, rootCount(root, "owned"), [adminSubject]));
+		unowned[root.noun] = (unowned[root.noun] ?? 0) + (countRowSqlite(tx, rootCount(root, "unowned"), [adminSubject]));
 	}
+	let claimable = 0;
+	for (const root of ROOTS) claimable += countRowSqlite(tx, rootCount(root, "unassigned"), []);
 	counts[SCHEDULE_ROOT.noun] = countRowSqlite(tx, SCHEDULE_ROOT.owned, [adminSubject]);
 	unowned[SCHEDULE_ROOT.noun] = countRowSqlite(tx, SCHEDULE_ROOT.unowned, [adminSubject]);
 	const ownedSources = new Set(
@@ -255,10 +270,10 @@ function checkOwnershipSqlite(
 	);
 	const withRecords = tx.query<{ id: string }>(DISTINCT_RECORD_SOURCES);
 	const strayRecordSources = withRecords.filter((row) => !ownedSources.has(row.id)).length;
-	return ownershipResult(counts, unowned, strayRecordSources);
+	return ownershipResult(counts, unowned, strayRecordSources, claimable);
 }
 
-function ownershipResult(counts: Record<string, number>, unowned: Record<string, number>, strayRecordSources: number): OwnershipCheck {
+function ownershipResult(counts: Record<string, number>, unowned: Record<string, number>, strayRecordSources: number, claimable: number): OwnershipCheck {
 	const found = [
 		...Object.entries(unowned)
 			.filter(([, n]) => n > 0)
@@ -274,6 +289,7 @@ function ownershipResult(counts: Record<string, number>, unowned: Record<string,
 			passed: false,
 			summary: `Some things here have no owner: ${found.join(", ")}. Inviting stays off until they are sorted out.`,
 			unowned,
+			claimable,
 		};
 	}
 	const have = Object.entries(counts)
@@ -284,6 +300,7 @@ function ownershipResult(counts: Record<string, number>, unowned: Record<string,
 		passed: true,
 		summary: `Everything here is yours${have.length > 0 ? `: ${have.join(", ")}` : ""}.`,
 		unowned,
+		claimable,
 	};
 }
 
@@ -303,6 +320,8 @@ export type FirstInviteOutcome =
 export interface FirstInviteOptions {
 	/** Called after each step, inside the transaction. Throwing rolls everything back, as a crash would. */
 	readonly checkpoint?: (step: FirstInviteStep) => void | Promise<void>;
+	/** The name people see for the admin. Saved with the sign-in name, before the check passes. */
+	readonly displayName?: string;
 }
 
 const nowSeconds = () => Math.floor(Date.now() / 1000);
@@ -340,6 +359,7 @@ export async function runFirstInviteCheck(
 				if (tx.query("SELECT 1 AS n FROM people WHERE sign_in_name = ? AND subject_id <> ?", [signInName, admin.subjectId]).length) return { kind: "name_taken" };
 				tx.exec("UPDATE people SET sign_in_name = ? WHERE subject_id = ?", [signInName, admin.subjectId]);
 			}
+			if (options.displayName) tx.exec("UPDATE people SET name = ? WHERE subject_id = ?", [options.displayName, admin.subjectId]);
 			const ownership = checkOwnershipSqlite(tx, admin.subjectId);
 			if (ownership.passed) {
 				const now = nowSeconds();
@@ -377,6 +397,9 @@ export async function runFirstInviteCheck(
 				admin.subjectId,
 			]);
 		}
+		if (options.displayName) {
+			await tx.exec("UPDATE people SET name = ? WHERE subject_id = ?", [options.displayName, admin.subjectId]);
+		}
 		await checkpoint("name_saved");
 		const ownership = await checkOwnership(tx, admin.subjectId);
 		await checkpoint("checked");
@@ -393,5 +416,51 @@ export async function runFirstInviteCheck(
 			ownership,
 			signInName,
 		} as const;
+	});
+}
+
+export type ClaimOutcome =
+	| { readonly kind: "claimed"; readonly claimed: number }
+	| { readonly kind: "forbidden" }
+	| { readonly kind: "several_people" };
+
+/** Set `adminSubject` as the owner of the rows of `root` that have none. Never touches a row that has an owner. */
+function claimStatement(root: Root): string {
+	const subject = subjectExpression(root);
+	const where = `${subject} IS NULL AND NOT (${ownerlessAllowed(root) ?? "1 = 0"})${root.live ? ` AND ${root.live}` : ""}`;
+	if (typeof root.subject === "string") {
+		return `UPDATE ${root.table} SET ${root.subject} = ? WHERE ${where}`;
+	}
+	// The one root that keeps its owner inside a JSON document: an app registration's issuer.
+	const set = isPostgresStorageBackend()
+		? "metadata_json = jsonb_set(metadata_json, '{issuer_subject_id}', to_jsonb(?::text))"
+		: "metadata_json = json_set(metadata_json, '$.issuer_subject_id', ?)";
+	return `UPDATE ${root.table} SET ${set} WHERE ${where}`;
+}
+
+/**
+ * "Make them mine": on a server that has had one owner, rows with no owner can only be that owner's
+ * (they were copied in before the server had people). One transaction that excludes every other
+ * writer of the tables the check reads. It re-checks inside the transaction that the caller is an
+ * active admin and the install has exactly one person, sets the owner only where none is set, and
+ * deletes nothing. Running it again changes nothing.
+ *
+ * TODO(person-scope): annotate with `scope: SystemScope` and a purpose once server/person-scope.ts
+ * lands on this branch (people-scope/person-scope-1204). It is an install-wide write by design.
+ */
+export async function claimUnassigned(people: PeopleStore, adminSubject: string): Promise<ClaimOutcome> {
+	return await people.withPeopleWriteFence(OWNERSHIP_TABLES, async (tx): Promise<ClaimOutcome> => {
+		const actor = await tx.query(
+			"SELECT 1 AS n FROM people WHERE subject_id = ? AND is_admin = 1 AND removed_at IS NULL AND paused_at IS NULL AND purged_at IS NULL",
+			[adminSubject],
+		);
+		if (actor.length === 0) return { kind: "forbidden" };
+		const everyone = await countRow(tx, "SELECT COUNT(*) AS n FROM people WHERE purged_at IS NULL", []);
+		if (everyone !== 1) return { kind: "several_people" };
+		let claimed = 0;
+		for (const root of ROOTS) {
+			claimed += await tx.exec(claimStatement(root), [adminSubject]);
+		}
+		return { claimed, kind: "claimed" };
 	});
 }
