@@ -2978,8 +2978,12 @@ async function bootstrapPostgresSchemaOnce({
         token_hash TEXT NOT NULL UNIQUE,
         inviter_id TEXT NOT NULL REFERENCES people(person_id) ON DELETE CASCADE,
         name       TEXT NOT NULL,
-        expires_at BIGINT NOT NULL
+        expires_at BIGINT NOT NULL,
+        idempotency_key TEXT
       );
+      ALTER TABLE people_invites ADD COLUMN IF NOT EXISTS idempotency_key TEXT;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_people_invites_idempotency
+        ON people_invites(inviter_id, idempotency_key) WHERE idempotency_key IS NOT NULL;
 
       CREATE TABLE IF NOT EXISTS people_oidc_config (
         slot TEXT PRIMARY KEY CHECK (slot IN ('draft', 'active')),

@@ -89,15 +89,14 @@ test("the admin's check page reads the first-invite state", async () => {
 });
 
 test("every People action reports a member's 404 as a refusal and returns no link or count", async () => {
-  const { cancelInvite, changePerson, checkFirstInvite, claimUnassigned, createInvite, listInviteIds } = await import(
+  const { cancelInvite, changePerson, checkFirstInvite, claimUnassigned, createInvite } = await import(
     "./people-actions.ts"
   );
   answerEvery(404, { error: { code: "not_found" } });
   const refusal = { ok: false, message: "That item is no longer available." };
   assert.deepEqual(await checkFirstInvite("sam", "Sam Rivera"), refusal);
   assert.deepEqual(await claimUnassigned(), refusal);
-  assert.deepEqual(await listInviteIds(), refusal);
-  assert.deepEqual(await createInvite("Alex Rivera"), refusal);
+  assert.deepEqual(await createInvite("Alex Rivera", "attempt-0123456789abcdef"), refusal);
   assert.deepEqual(await cancelInvite(`inv_${"a".repeat(22)}`), refusal);
   assert.deepEqual(await changePerson("person_1", "pause"), refusal);
 });

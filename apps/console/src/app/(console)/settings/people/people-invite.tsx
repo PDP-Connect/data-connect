@@ -19,7 +19,7 @@ import {
 import { Button, buttonClass } from "../../components/button.tsx";
 import { CopyField } from "../../components/copy-field.tsx";
 import { Field } from "../../components/field.tsx";
-import { createInvite, listInviteIds } from "./people-actions.ts";
+import { createInvite } from "./people-actions.ts";
 import { BEFORE_INVITE_PATH, UNCONFIRMED_INVITE_WORDS } from "./people-model.ts";
 
 type InviteStep =
@@ -31,6 +31,11 @@ type InviteStep =
 const whitespace = /\s+/;
 
 const INVITE_PARAMETER = "invite";
+
+/** One key per attempt at making an invitation; the server returns the same invitation for the same key. */
+function newAttemptKey() {
+  return `attempt-${crypto.randomUUID()}`;
+}
 
 /** The address without `invite=1`, keeping every other parameter and the hash. */
 export function withoutInviteParameter(href: string): string {
@@ -55,25 +60,22 @@ export function PeopleInvite({
   canInvite,
   outside,
   startOpen,
-  knownInviteIds,
 }: {
   invitingAllowed: boolean;
   desktop: boolean;
   canInvite: boolean;
   outside: boolean;
   startOpen: boolean;
-  /** The invitations that existed when this page was drawn. */
-  knownInviteIds: readonly string[];
 }) {
   const router = useRouter();
   const sentInvitation = useRef(false);
   const opening: InviteStep = canInvite ? { kind: "name" } : { kind: "remote-access" };
   const [step, setStep] = useState<InviteStep>(startOpen && invitingAllowed ? opening : { kind: "closed" });
   const [message, setMessage] = useState("");
-  // Set when an attempt may have made an invitation we never saw. "Make invite link" stays off until
-  // Invitations has been read again; the server's create route takes no idempotency key.
+  // An attempt whose answer was lost may have made an invitation. It keeps its key, across closing and
+  // reopening this box, so trying again returns that invitation instead of making a second one.
+  const attempt = useRef<{ key: string; name: string } | null>(null);
   const [unconfirmed, setUnconfirmed] = useState(false);
-  const idsBeforeAttempt = useRef<readonly string[]>(knownInviteIds);
   const [pending, startTransition] = useTransition();
 
   useEffect(() => {
@@ -96,7 +98,6 @@ export function PeopleInvite({
     }
     setMessage("");
     if (!open) {
-      setUnconfirmed(false);
       setStep({ kind: "closed" });
       if (sentInvitation.current) {
         sentInvitation.current = false;
@@ -112,51 +113,31 @@ export function PeopleInvite({
     if (pending) {
       return;
     }
-    if (unconfirmed) {
-      return;
-    }
     const name = String(new FormData(event.currentTarget).get("invite-name") ?? "").trim();
     setMessage("");
     // Refresh only after closing. The solo header moves once the invitation exists.
     sentInvitation.current = true;
-    idsBeforeAttempt.current = knownInviteIds;
+    if (attempt.current?.name !== name) {
+      attempt.current = { key: newAttemptKey(), name };
+    }
+    const { key } = attempt.current;
     startTransition(async () => {
-      const result = await createInvite(name).catch(() => ({
+      const result = await createInvite(name, key).catch(() => ({
         ok: false as const,
         message: UNCONFIRMED_INVITE_WORDS,
         ambiguous: true as const,
       }));
       if (result.ok) {
+        attempt.current = null;
+        setUnconfirmed(false);
         setStep({ kind: "link", name, link: result.link });
         return;
       }
       setMessage(result.message);
-      if (result.ambiguous) {
-        setUnconfirmed(true);
+      setUnconfirmed(Boolean(result.ambiguous));
+      if (!result.ambiguous) {
+        attempt.current = null;
       }
-    });
-  }
-
-  /** Read Invitations again: make the button live only if the unconfirmed attempt made nothing. */
-  function checkInvitations() {
-    if (pending) {
-      return;
-    }
-    startTransition(async () => {
-      const result = await listInviteIds().catch(() => ({ ok: false as const, message: "Couldn’t read Invitations. Try again." }));
-      if (!result.ok) {
-        setMessage(result.message);
-        return;
-      }
-      const before = new Set(idsBeforeAttempt.current);
-      if (result.ids.some((id) => !before.has(id))) {
-        setUnconfirmed(false);
-        setStep({ kind: "closed" });
-        router.refresh();
-        return;
-      }
-      setUnconfirmed(false);
-      setMessage("No invitation was made. You can make the link again.");
     });
   }
 
@@ -168,7 +149,7 @@ export function PeopleInvite({
         <DialogPopup>
           <DialogTitle>{step.kind === "link" ? `Invite ${firstName(step.name)}` : "Invite someone"}</DialogTitle>
           <InvitePanel
-            checkInvitations={checkInvitations}
+            attemptName={attempt.current?.name ?? ""}
             desktop={desktop}
             hasOutsideAddress={outside}
             makeLink={makeLink}
@@ -176,7 +157,7 @@ export function PeopleInvite({
             step={step}
             unconfirmed={unconfirmed}
           />
-          {message ? <p role="alert">{message}</p> : null}
+          {message || unconfirmed ? <p role="alert">{message || UNCONFIRMED_INVITE_WORDS}</p> : null}
         </DialogPopup>
       </DialogPortal>
     </Dialog>
@@ -206,7 +187,7 @@ function ShareLink({ link, name }: { link: string; name: string }) {
 }
 
 interface InvitePanelProps {
-  checkInvitations: () => void;
+  attemptName: string;
   desktop: boolean;
   hasOutsideAddress: boolean;
   makeLink: (event: FormEvent<HTMLFormElement>) => void;
@@ -215,7 +196,7 @@ interface InvitePanelProps {
   unconfirmed: boolean;
 }
 
-function InvitePanel({ step, hasOutsideAddress, desktop, pending, makeLink, unconfirmed, checkInvitations }: InvitePanelProps) {
+function InvitePanel({ step, hasOutsideAddress, desktop, pending, makeLink, unconfirmed, attemptName }: InvitePanelProps) {
   switch (step.kind) {
     case "remote-access":
       return (
@@ -241,21 +222,21 @@ function InvitePanel({ step, hasOutsideAddress, desktop, pending, makeLink, unco
           )}
           <form className="rr-g-form" onSubmit={makeLink}>
             <Field id="invite-person-name" label="Name">
-              <input autoComplete="off" id="invite-person-name" maxLength={100} name="invite-name" required />
+              <input
+                autoComplete="off"
+                defaultValue={attemptName}
+                id="invite-person-name"
+                maxLength={100}
+                name="invite-name"
+                required
+              />
             </Field>
             <div className="rr-g-form__submit">
               <DialogClose disabled={pending} render={<Button tone="outlined" />}>
                 Cancel
               </DialogClose>{" "}
-              {unconfirmed ? (
-                <>
-                  <Button disabled={pending} onClick={checkInvitations} tone="outlined" type="button">
-                    {pending ? "Checking…" : "Check Invitations"}
-                  </Button>{" "}
-                </>
-              ) : null}
-              <Button disabled={pending || unconfirmed} type="submit">
-                {pending && !unconfirmed ? "Making link…" : "Make invite link"}
+              <Button disabled={pending} type="submit">
+                {pending ? "Making link…" : unconfirmed ? "Try again" : "Make invite link"}
               </Button>
             </div>
           </form>

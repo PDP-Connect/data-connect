@@ -3375,13 +3375,6 @@
 			"result": "refused",
 			"status": 404
 		},
-		"console action (console)/settings/people/people-actions.ts#listInviteIds": {
-			"class": "admin",
-			"evidence": "apps/console/src/app/(console)/settings/people/people-admin-only.test.ts",
-			"note": "Forwards the signed-in person's session to AS GET /owner/people/invites, which answers a member 404; the action then reports the item as unavailable and returns nothing.",
-			"result": "refused",
-			"status": 404
-		},
 		"console action (console)/settings/quit-desktop-actions.ts#readRunningSyncs": {
 			"result": "not_applicable",
 			"reason": "Makes no call to the server: no person's data to reach.",

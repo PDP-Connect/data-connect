@@ -18,7 +18,6 @@ async function render(invitingAllowed: boolean) {
         canInvite
         desktop={false}
         invitingAllowed={invitingAllowed}
-        knownInviteIds={[]}
         outside
         startOpen={false}
       />)
@@ -37,4 +36,14 @@ test("Invite someone opens the invitation dialog once the check has passed", asy
   const document = await render(true);
   assert.equal(document.querySelector("a"), null);
   assert.equal(document.querySelector("button")?.textContent, "Invite someone");
+});
+
+test("closing from the check drops only invite=1: other keys, repeated keys, their order, encoded values and the hash stay", async () => {
+  const { withoutInviteParameter } = await import("./people-invite.tsx");
+  assert.equal(withoutInviteParameter("https://home.example/settings/people?invite=1"), "/settings/people");
+  assert.equal(
+    withoutInviteParameter("https://home.example/settings/people?a=1&invite=1&b=x%20y&a=2#tab"),
+    "/settings/people?a=1&b=x+y&a=2#tab"
+  );
+  assert.equal(withoutInviteParameter("https://home.example/settings/people?keep=1#only-hash"), "/settings/people?keep=1#only-hash");
 });

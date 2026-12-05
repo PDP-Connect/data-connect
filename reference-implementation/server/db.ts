@@ -1236,7 +1236,8 @@ CREATE TABLE IF NOT EXISTS people_invites (
   token_hash TEXT NOT NULL UNIQUE,
   inviter_id TEXT NOT NULL REFERENCES people(person_id) ON DELETE CASCADE,
   name       TEXT NOT NULL,
-  expires_at INTEGER NOT NULL
+  expires_at INTEGER NOT NULL,
+  idempotency_key TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_owner_device_auth_status_expires
@@ -6982,6 +6983,10 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
   ensureRetainedSizeRejectionColumns(raw);
   addColumnIfMissing(raw, "people", "paused_at", "INTEGER");
   addColumnIfMissing(raw, "people", "purged_at", "INTEGER");
+  addColumnIfMissing(raw, "people_invites", "idempotency_key", "TEXT");
+  raw.exec(
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_people_invites_idempotency ON people_invites(inviter_id, idempotency_key) WHERE idempotency_key IS NOT NULL"
+  );
   ensureConnectorMaintenanceCursorColumns(raw);
   migrateManifestWriteViolations(raw);
   // Starvation-avoidance backoff columns for search_index_dirty (see the

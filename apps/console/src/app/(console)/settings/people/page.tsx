@@ -40,7 +40,6 @@ export default async function PeoplePage({ searchParams }: { searchParams: Promi
             desktop={isManagedDesktopHost(null)}
             outside={inviteTarget.kind === "desktop" ? inviteTarget.outside : data.firstInvite.hasOutsideAddress}
             invitingAllowed={data.firstInvite.invitingAllowed}
-            knownInviteIds={data.roster.invites.map((invite) => invite.id)}
             startOpen={invite === "1"}
           />
         }

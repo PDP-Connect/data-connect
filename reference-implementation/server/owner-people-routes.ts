@@ -44,6 +44,7 @@ import {
 	cancelPeopleInvite,
 	changePersonAccess,
 	createPeopleInvite,
+	INVITE_IDEMPOTENCY_KEY_PATTERN,
 	listPeopleInvites,
 	PERSON_REMOVAL_RETENTION_SECONDS,
 	type PeopleStore,
@@ -659,9 +660,18 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			error(res, 400, "invalid_name", "Enter a name of 1 to 100 characters.");
 			return;
 		}
+		const idempotencyKey = field(req, "idempotencyKey");
+		if (idempotencyKey && !INVITE_IDEMPOTENCY_KEY_PATTERN.test(idempotencyKey)) {
+			error(res, 400, "invalid_idempotency_key", "Use 16 to 64 letters, digits, dashes or underscores.");
+			return;
+		}
 		// S5 reads the fragment on the invite page and submits it in the request body.
 		const link = new URL("/invite", resolvePublicOrigin(req));
-		const invite = await createPeopleInvite(adminSubject(req), name);
+		const invite = await createPeopleInvite(adminSubject(req), name, idempotencyKey || undefined);
+		if (invite && "reused" in invite) {
+			error(res, 409, "idempotency_key_reused", "That key was used for a different invitation.");
+			return;
+		}
 		if (!invite) {
 			error(res, 409, "first_invite_check_required", "Complete the ownership check before inviting someone.");
 			return;

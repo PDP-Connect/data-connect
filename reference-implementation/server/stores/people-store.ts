@@ -517,19 +517,63 @@ function hashInviteToken(token: string): string {
 	return createHash("sha256").update(token).digest("hex");
 }
 
-export async function createPeopleInvite(adminSubject: string, name: string) {
+/** What an admin's client sends to make "try again" safe: a stable key per attempt. */
+export const INVITE_IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9_-]{16,64}$/u;
+
+export interface CreatedInvite {
+	readonly id: string;
+	readonly name: string;
+	readonly expiresAt: number;
+	readonly token: string;
+}
+
+/**
+ * Make an invitation. With an `idempotencyKey`, a second request from the same admin with the same
+ * key and name returns the same invitation (same id and expiry) with a new link: the first link
+ * never reached anyone, because the caller is retrying, so it stops working. The unique index on
+ * (inviter, key) makes racing requests agree on one row. The same key with another name is refused.
+ * Returns null when inviting is off or the caller is not an active admin.
+ */
+export async function createPeopleInvite(adminSubject: string, name: string): Promise<CreatedInvite | null>;
+export async function createPeopleInvite(
+	adminSubject: string,
+	name: string,
+	idempotencyKey: string | undefined,
+): Promise<CreatedInvite | { readonly reused: true } | null>;
+export async function createPeopleInvite(
+	adminSubject: string,
+	name: string,
+	idempotencyKey?: string,
+): Promise<CreatedInvite | { readonly reused: true } | null> {
 	const token = randomBytes(32).toString("base64url");
 	const inviteId = `inv_${randomBytes(16).toString("base64url")}`;
 	const expiresAt = nowSeconds() + INVITE_TTL_SECONDS;
 	// Check the ownership mark and the actor's role in the write itself.
 	const changed = await run(
-		`INSERT INTO people_invites(invite_id, token_hash, inviter_id, name, expires_at)
-		 SELECT ?, ?, person_id, ?, ? FROM people
+		`INSERT INTO people_invites(invite_id, token_hash, inviter_id, name, expires_at, idempotency_key)
+		 SELECT ?, ?, person_id, ?, ?, ? FROM people
 		 WHERE subject_id = ? AND ${ACTIVE_ADMIN}
-		 AND EXISTS (SELECT 1 FROM people_install_state WHERE inviting_allowed_at IS NOT NULL)`,
-		[inviteId, hashInviteToken(token), name, expiresAt, adminSubject],
+		 AND EXISTS (SELECT 1 FROM people_install_state WHERE inviting_allowed_at IS NOT NULL)
+		 ON CONFLICT (inviter_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING`,
+		[inviteId, hashInviteToken(token), name, expiresAt, idempotencyKey ?? null, adminSubject],
 	);
-	return changed === 1 ? { id: inviteId, name, expiresAt, token } : null;
+	if (changed === 1) return { id: inviteId, name, expiresAt, token };
+	if (!idempotencyKey) return null;
+	const replayed = await sqlAll<{ invite_id: string; expires_at: number | string }>(
+		`UPDATE people_invites SET token_hash = ?
+		 WHERE idempotency_key = ? AND name = ? AND expires_at > ?
+		 AND inviter_id = (SELECT person_id FROM people WHERE subject_id = ? AND ${ACTIVE_ADMIN})
+		 RETURNING invite_id, expires_at`,
+		[hashInviteToken(token), idempotencyKey, name, nowSeconds(), adminSubject],
+	);
+	const row = replayed[0];
+	if (row) return { id: row.invite_id, name, expiresAt: Number(row.expires_at), token };
+	const other = await first(
+		`SELECT 1 FROM people_invites WHERE idempotency_key = ?
+		 AND inviter_id = (SELECT person_id FROM people WHERE subject_id = ? AND ${ACTIVE_ADMIN})`,
+		[idempotencyKey, adminSubject],
+	);
+	return other ? { reused: true } : null;
 }
 
 export async function listPeopleInvites() {

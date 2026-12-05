@@ -10,7 +10,6 @@ import { toReferencePublicUrl } from "../../lib/owner-token.ts";
 import { peopleInviteTarget, requestPeople } from "./people-data.ts";
 import {
   type CheckFirstInviteResult,
-  type InviteIdsResult,
   type CreateInvitationResult,
   createdInvitation,
   firstInviteOutcome,
@@ -99,7 +98,7 @@ export async function checkFirstInvite(signInName: string, displayName: string):
   return { ok: true, ...outcome.data };
 }
 
-export async function createInvite(name: string): Promise<CreateInvitationResult> {
+export async function createInvite(name: string, idempotencyKey: string): Promise<CreateInvitationResult> {
   if (typeof name !== "string" || !name.trim() || name.trim().length > 100) {
     return { ok: false, message: "Enter a name between 1 and 100 characters." };
   }
@@ -111,7 +110,7 @@ export async function createInvite(name: string): Promise<CreateInvitationResult
       message: "Set up an address another device can open in Remote access before making an invitation.",
     };
   }
-  const response = await postPeople("/owner/people/invites", { name });
+  const response = await postPeople("/owner/people/invites", { idempotencyKey, name });
   if (response.status !== 201) {
     return failure(response, "Could not create an invitation. Try again.");
   }
@@ -146,21 +145,4 @@ export async function claimUnassigned(): Promise<CheckFirstInviteResult> {
     return { ok: false, message: "Could not check who owns the data. Try again." };
   }
   return { ok: true, ...outcome.data };
-}
-
-/** The ids of the invitations that exist now, to tell whether an unconfirmed attempt made one. */
-export async function listInviteIds(): Promise<InviteIdsResult> {
-  await requireDashboardAccess(PEOPLE_PATH);
-  const response = await requestPeople("/owner/people/invites");
-  if (response.status === 401) {
-    await redirectToOwnerLogin(PEOPLE_PATH);
-  }
-  if (!response.ok) {
-    return failure(response, "Could not read Invitations. Try again.");
-  }
-  const body = (await response.json().catch(() => null)) as { invites?: { id?: unknown }[] } | null;
-  if (!Array.isArray(body?.invites)) {
-    return { ok: false, message: "Could not read Invitations. Try again." };
-  }
-  return { ok: true, ids: body.invites.flatMap((invite) => (typeof invite.id === "string" ? [invite.id] : [])) };
 }

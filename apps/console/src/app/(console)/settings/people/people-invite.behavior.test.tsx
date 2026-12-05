@@ -9,16 +9,19 @@ import * as React from "react";
 mock.module("next/navigation", {
   exports: { usePathname: () => "/settings/people", useRouter: () => ({ refresh: () => undefined }) },
 });
-const creates: string[] = [];
+const creates: { key: string; name: string }[] = [];
 let createAnswer: unknown = { ok: false, message: "unused" };
-let invitesNow: string[] = [];
+let hold: Promise<void> | undefined;
 mock.module("./people-actions.ts", {
   exports: {
-    createInvite: async (name: string) => {
-      creates.push(name);
+    createInvite: async (name: string, key: string) => {
+      creates.push({ key, name });
+      await hold;
+      if (createAnswer instanceof Error) {
+        throw createAnswer;
+      }
       return createAnswer;
     },
-    listInviteIds: async () => ({ ok: true, ids: invitesNow }),
   },
 });
 
@@ -53,7 +56,7 @@ async function open(startOpen = false, insideShell = false) {
   const container = document.querySelector("#root")!;
   const root = createRoot(container);
   const invite = (
-    <PeopleInvite canInvite desktop={false} invitingAllowed knownInviteIds={["inv_known"]} outside startOpen={startOpen} />
+    <PeopleInvite canInvite desktop={false} invitingAllowed outside startOpen={startOpen} />
   );
   // The page shell is itself a dialog (its navigation drawer), so every dialog in a page is nested in one.
   const { Dialog } = await import("../../../../components/ui/dialog.tsx");
@@ -82,45 +85,93 @@ async function submit() {
   });
 }
 
-test("after an unconfirmed create, no second create goes out until Invitations has been read and shows nothing new", async () => {
+const unconfirmed = {
+  ambiguous: true,
+  message: "Couldn’t confirm that the link was made. Trying again with the same name will not make a second invitation.",
+  ok: false,
+};
+
+test("trying again after an unconfirmed create sends the same key, so the server can return the same invitation", async () => {
   creates.length = 0;
-  createAnswer = { ok: false, message: "Couldn’t confirm that the link was made. Check Invitations before trying again.", ambiguous: true };
-  invitesNow = ["inv_known"];
+  createAnswer = unconfirmed;
   const { dom, root } = await open(true);
   try {
     await typeName("Alex Rivera");
     await submit();
-    assert.deepEqual(creates, ["Alex Rivera"]);
-    assert.match(dialog().textContent ?? "", /Check Invitations before trying again/);
-    const make = buttonNamed("Make invite link")!;
-    assert.equal(make.disabled, true);
-
-    // A click, and a second submit, while the answer is unknown: nothing is sent.
-    await React.act(async () => make.click());
+    assert.match(dialog().textContent ?? "", /Trying again with the same name will not make a second invitation/);
+    assert.ok(buttonNamed("Try again"));
     await submit();
-    assert.deepEqual(creates, ["Alex Rivera"]);
-
-    // Invitations is read again and nothing new appeared: the button is live and the admin is told why.
-    await React.act(async () => buttonNamed("Check Invitations")!.click());
-    assert.match(dialog().textContent ?? "", /No invitation was made/);
-    assert.equal(buttonNamed("Make invite link")!.disabled, false);
+    assert.equal(creates.length, 2);
+    assert.equal(creates[1]?.key, creates[0]?.key);
+    assert.equal(creates[1]?.name, "Alex Rivera");
   } finally {
     await React.act(async () => root.unmount());
     dom.window.close();
   }
 });
 
-test("when Invitations shows a new invitation after an unconfirmed create, the button stays off and the dialog closes", async () => {
+test("closing and reopening the box keeps the unconfirmed attempt: same name filled in, same key sent", async () => {
   creates.length = 0;
-  createAnswer = { ok: false, message: "unused", ambiguous: true };
-  invitesNow = ["inv_known", "inv_new"];
+  createAnswer = unconfirmed;
   const { dom, root } = await open(true);
   try {
     await typeName("Alex Rivera");
     await submit();
-    await React.act(async () => buttonNamed("Check Invitations")!.click());
+    await React.act(async () => buttonNamed("Cancel")!.click());
+    await React.act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
     assert.equal(document.querySelector("[role='dialog']"), null);
-    assert.deepEqual(creates, ["Alex Rivera"]);
+    await React.act(async () => (document.querySelector("#root button") as HTMLButtonElement).click());
+    await React.act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    assert.equal((dialog().querySelector("input") as HTMLInputElement).value, "Alex Rivera");
+    assert.match(dialog().textContent ?? "", /will not make a second invitation/);
+    await submit();
+    assert.equal(creates.length, 2);
+    assert.equal(creates[1]?.key, creates[0]?.key);
+  } finally {
+    await React.act(async () => root.unmount());
+    dom.window.close();
+  }
+});
+
+test("a create that is still running when the admin presses again sends nothing more; when it fails late, the retry keeps the key", async () => {
+  creates.length = 0;
+  let release: () => void = () => undefined;
+  hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  createAnswer = new Error("network went away after the server may have committed");
+  const { dom, root } = await open(true);
+  try {
+    await typeName("Alex Rivera");
+    await submit();
+    await submit();
+    assert.equal(creates.length, 1, "a second press while the first is running sends nothing");
+    hold = undefined;
+    await React.act(async () => release());
+    await React.act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    assert.match(dialog().textContent ?? "", /will not make a second invitation/);
+    await submit();
+    assert.equal(creates.length, 2);
+    assert.equal(creates[1]?.key, creates[0]?.key);
+  } finally {
+    hold = undefined;
+    await React.act(async () => root.unmount());
+    dom.window.close();
+  }
+});
+
+test("a different name is a different invitation and gets its own key; a made link ends the attempt", async () => {
+  creates.length = 0;
+  createAnswer = unconfirmed;
+  const { dom, root } = await open(true);
+  try {
+    await typeName("Alex Rivera");
+    await submit();
+    await typeName("Bo Chen");
+    createAnswer = { ok: true, link: "https://home.example/invite#token=abc", hasOutsideAddress: true };
+    await submit();
+    assert.notEqual(creates[1]?.key, creates[0]?.key);
+    assert.match(dialog().textContent ?? "", /Send it only to Bo\./);
   } finally {
     await React.act(async () => root.unmount());
     dom.window.close();
