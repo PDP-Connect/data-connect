@@ -36,6 +36,9 @@ jobs:
           package-manager-cache: false
 
       - name: Install Personal Server dependencies
+        env:
+          # No step needs onnxruntime-node's CUDA download (scripts/ci-onnxruntime-install.test.ts).
+          ONNXRUNTIME_NODE_INSTALL: "skip"
         run: npm ci
 
       - name: Test Personal Server
