@@ -84,7 +84,6 @@ import {
   lockConnectorManifestPublication,
 } from "./connector-manifest-write-fence.ts";
 import { markConnectorSummaryEvidenceDirty } from "./connector-summary-read-model.ts";
-import { applyDatasetSummaryRecordDelta, markDatasetSummaryProjectionStale } from "./dataset-summary-read-model.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
 import { type PersonScope, requirePersonScope } from "./person-scope.ts";
 import { validateReadQueryKeys } from "./read-query-params.ts";
@@ -152,7 +151,6 @@ import {
 } from "./record-filters.ts";
 import {
   applyRetainedSizeRecordDelta,
-  markRetainedSizeConnectionDirty,
   markRetainedSizeStreamDirty,
 } from "./retained-size-read-model.ts";
 import { firstSemanticTimeValue, SEMANTIC_TIME_UNKNOWN } from "./semantic-time-coercion.ts";
@@ -2231,9 +2229,7 @@ interface HistoryPruneDeltas {
 interface IngestDeltaArgs {
   connectorId: string;
   connectorInstanceId: string;
-  consentTimeField: string | null;
   current: CurrentRecordRow | null;
-  effectiveEmittedAt: string;
   insertedChangeJsonBytes: number;
   op: "upsert" | "delete";
   prunedBytesForDelta: number;
@@ -2248,28 +2244,16 @@ function applyIngestRecordDeltas({
   stream,
   op,
   current,
-  effectiveEmittedAt,
   recordJson,
   insertedChangeJsonBytes,
   prunedBytesForDelta,
   prunedRowsForDelta,
-  consentTimeField,
 }: IngestDeltaArgs): void {
   const countDelta = recordCountDelta(op, current);
   const jsonBytesDelta =
     op === "delete"
       ? -byteLength(current?.record_json)
       : byteLength(recordJson) - (current && !current.deleted ? byteLength(current.record_json) : 0);
-  applyDatasetSummaryRecordDelta({
-    connectorId,
-    consentTimeField,
-    dirtyRecordTimeBounds: true,
-    emittedAt: effectiveEmittedAt,
-    recordChangesJsonBytesDelta: insertedChangeJsonBytes - prunedBytesForDelta,
-    recordCountDelta: countDelta,
-    recordJsonBytesDelta: jsonBytesDelta,
-    stream,
-  });
   applyRetainedSizeRecordDelta({
     connectorId,
     connectorInstanceId,
@@ -2482,11 +2466,7 @@ async function ingestSqliteRecord(
     applyIngestRecordDeltas({
       connectorId,
       connectorInstanceId,
-      consentTimeField: options.attemptContext
-        ? (attemptStreamFacts?.consentTimeField ?? null)
-        : getManifestConsentTimeField(connectorId, stream),
       current,
-      effectiveEmittedAt,
       insertedChangeJsonBytes,
       op,
       prunedBytesForDelta,
@@ -6274,16 +6254,6 @@ async function deleteRecordWithinCoordinator(storageTarget: RecordStorageTarget,
       nextVersion,
       changeHistoryLimit
     );
-    applyDatasetSummaryRecordDelta({
-      connectorId,
-      consentTimeField: getManifestConsentTimeField(connectorId, stream),
-      dirtyRecordTimeBounds: true,
-      emittedAt: now,
-      recordChangesJsonBytesDelta: byteLength(current.record_json) - prunedBytesForDelta,
-      recordCountDelta: -1,
-      recordJsonBytesDelta: -byteLength(current.record_json),
-      stream,
-    });
     applyRetainedSizeRecordDelta({
       connectorId,
       connectorInstanceId,
@@ -6426,7 +6396,6 @@ async function deleteAllRecordsWithinCoordinator(storageTarget: RecordStorageTar
     exec(referenceQueries.recordsDeleteDeleteVersionCounterByStream, [connectorInstanceId, stream]);
   });
   if (deletedRecordCount > 0) {
-    markDatasetSummaryProjectionStale("bulk stream record delete bypassed exact dataset summary projection deltas");
     await markRetainedSizeStreamDirty({ connectorInstanceId, stream });
     // Colocated with the retained-size delta: a bulk stream delete moved this
     // connection's count/stream evidence, so its maintained connector-summary
@@ -6546,11 +6515,6 @@ export async function deleteAllRecordsForConnector(connectorId: string, instance
     })
   );
   crashPoint("connector-teardown:after-instances");
-  if (deletedCount > 0) {
-    markDatasetSummaryProjectionStale("bulk connector record delete bypassed exact dataset summary projection deltas");
-    await markRetainedSizeConnectionDirty({ connectorInstanceId: null });
-  }
-
   return { deletedCount, streams };
 }
 
@@ -6687,14 +6651,6 @@ async function postgresDeleteAllRecordsForConnector(connectorId: string, instanc
     })
   );
   crashPoint("connector-teardown:after-instances");
-
-  if (deletedCount > 0) {
-    // Postgres dashboard summary reads from the retained-size projection
-    // (see `getRetainedSizeDatasetSummaryProjection` in server/index.js).
-    // The SQLite `dataset_summary_projection` is unused in Postgres mode,
-    // so only the retained-size projection is marked dirty here.
-    await markRetainedSizeConnectionDirty({ connectorInstanceId: null });
-  }
 
   return { deletedCount, streams };
 }
@@ -6986,18 +6942,11 @@ export async function teardownConnectionSearchProjection({
   connectorId,
   connectorInstanceId,
   streams,
-  deletedRecordCount,
 }: ConnectionTeardown) {
   await mapWithConcurrency([...streams], 1, async (stream) => {
     await lexicalIndexDeleteByConnectorStream({ connectorId, connectorInstanceId, stream });
     await semanticIndexDeleteByConnectorStream({ connectorId, connectorInstanceId, stream });
   });
-  if (deletedRecordCount > 0) {
-    if (!isPostgresStorageBackend()) {
-      markDatasetSummaryProjectionStale("connection delete erased a connection's records across all streams");
-    }
-    await markRetainedSizeConnectionDirty({ connectorInstanceId: null });
-  }
 }
 
 /**
@@ -9113,9 +9062,66 @@ export function listDatasetTopConnectorCandidates() {
   return candidates;
 }
 
-export function listDatasetSummaryStreamProjectionSeeds(subjectId?: string) {
+type DatasetStreamSeed = ReturnType<typeof seedDatasetSummaryStreamProjection>;
+
+/**
+ * One row per (connector, stream) the person holds records in: counts, bytes, when the rows were taken in and the
+ * time range of the stream's manifest `consent_time_field`. The person's dataset summary is built from these rows
+ * alone, on both databases, so no install-wide total is read.
+ */
+export async function listDatasetSummaryStreamProjectionSeeds(subjectId: string): Promise<DatasetStreamSeed[]> {
   if (isPostgresStorageBackend()) {
-    return [];
+    const { rows } = await postgresQuery<SqliteDatasetProjectionRow>(
+      `SELECT connector_id,
+              stream,
+              COUNT(*)::bigint AS record_count,
+              COALESCE(SUM(octet_length(record_json::text)), 0)::bigint AS record_json_bytes,
+              MIN(emitted_at) AS earliest_ingested_at,
+              MAX(emitted_at) AS latest_ingested_at,
+              0 AS dirty_record_time_bounds
+         FROM records
+        WHERE deleted = FALSE
+          AND connector_instance_id IN (
+            SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = $1
+          )
+        GROUP BY connector_id, stream`,
+      [subjectId]
+    );
+    const seeds: DatasetStreamSeed[] = [];
+    for (const row of rows) {
+      const consentTimeField = await getPostgresManifestConsentTimeField(row.connector_id, row.stream);
+      let earliest: string | null = null;
+      let latest: string | null = null;
+      if (consentTimeField) {
+        const result = await postgresQuery<DatasetTimeBoundsRow>(
+          `SELECT MIN(record_json ->> $3) AS min_time, MAX(record_json ->> $3) AS max_time
+             FROM records
+            WHERE connector_id = $1
+              AND stream = $2
+              AND deleted = FALSE
+              AND record_json ? $3
+              AND connector_instance_id IN (
+                SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = $4
+              )`,
+          [row.connector_id, row.stream, consentTimeField, subjectId]
+        );
+        earliest = typeof result.rows[0]?.min_time === "string" ? result.rows[0].min_time : null;
+        latest = typeof result.rows[0]?.max_time === "string" ? result.rows[0].max_time : null;
+      }
+      seeds.push({
+        connector_id: row.connector_id,
+        consent_time_field: consentTimeField,
+        dirty_record_time_bounds: 0,
+        earliest_ingested_at: row.earliest_ingested_at || null,
+        earliest_record_time: earliest,
+        latest_ingested_at: row.latest_ingested_at || null,
+        latest_record_time: latest,
+        record_count: Number(row.record_count || 0),
+        record_json_bytes: Number(row.record_json_bytes || 0),
+        stream: row.stream,
+      });
+    }
+    return seeds;
   }
 
   const streamRows = getDb()
@@ -9129,14 +9135,33 @@ export function listDatasetSummaryStreamProjectionSeeds(subjectId?: string) {
               0 AS dirty_record_time_bounds
          FROM records
         WHERE deleted = 0
-          AND (? IS NULL OR connector_instance_id IN (
+          AND connector_instance_id IN (
             SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?
-          ))
+          )
         GROUP BY connector_id, stream`
     )
-    .all<SqliteDatasetProjectionRow>(subjectId ?? null, subjectId ?? null)
+    .all<SqliteDatasetProjectionRow>(subjectId)
     .map((row) => seedDatasetSummaryStreamProjection(row, subjectId));
   return streamRows;
+}
+
+async function getPostgresManifestConsentTimeField(connectorId: string, streamName: string): Promise<string | null> {
+  const { rows } = await postgresQuery<{ manifest: unknown }>(`SELECT manifest FROM connectors WHERE connector_id = $1`, [connectorId]);
+  const raw = rows[0]?.manifest;
+  let manifest: StoredManifest | null = null;
+  if (typeof raw === "string") {
+    try {
+      manifest = JSON.parse(raw) as StoredManifest;
+    } catch {
+      return null;
+    }
+  } else {
+    manifest = (raw as StoredManifest | null | undefined) ?? null;
+  }
+  const field = Array.isArray(manifest?.streams)
+    ? manifest.streams.find((candidate) => candidate?.name === streamName)?.consent_time_field
+    : null;
+  return typeof field === "string" && field ? field : null;
 }
 
 export function getDatasetSummaryStreamRecordTimeBounds(connectorId: string, stream: string, consentTimeField: string, { subjectId }: { subjectId?: string | undefined; signal?: AbortSignal | undefined } = {}) {
@@ -9241,7 +9266,7 @@ function getRealWorldTimeBounds() {
   return { earliest, latest };
 }
 
-function seedDatasetSummaryStreamProjection(row: SqliteDatasetProjectionRow, subjectId?: string) {
+function seedDatasetSummaryStreamProjection(row: SqliteDatasetProjectionRow, subjectId: string) {
   const consentTimeField = getManifestConsentTimeField(row.connector_id, row.stream);
   const recordTimeBounds = consentTimeField
     ? getDatasetSummaryStreamRecordTimeBounds(row.connector_id, row.stream, consentTimeField, { subjectId })

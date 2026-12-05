@@ -1065,8 +1065,6 @@
     "server/retained-size-read-model.ts#rebuildPostgres.withPostgresTransaction(callback)": 4,
     "server/retained-size-read-model.ts#rebuildPostgres.withPostgresTransaction(callback).runSequentially(callback)": 2,
     "server/retained-size-read-model.ts#rebuildSqlite.db.transaction(callback)": 6,
-    "server/retained-size-read-model.ts#recomputeGlobalFromConnectionsPostgres": 1,
-    "server/retained-size-read-model.ts#recomputeGlobalFromConnectionsSqlite": 1,
     "server/retained-size-read-model.ts#reconcileDirtyConnectionPostgres": 2,
     "server/retained-size-read-model.ts#reconcileDirtyConnectionSqlite": 2,
     "server/retained-size-read-model.ts#reconcileDirtyPostgres": 2,

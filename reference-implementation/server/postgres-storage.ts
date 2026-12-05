@@ -1059,11 +1059,10 @@ async function migratePostgresRetainedSizeRejectionColumns(client: PoolClient): 
   const existingColumn = await client.query(
     `SELECT 1 FROM information_schema.columns
       WHERE table_schema = current_schema()
-        AND table_name = 'retained_size_global'
+        AND table_name = 'retained_size_connection'
         AND column_name = 'record_rejection_payload_bytes'`
   );
   for (const table of [
-    "retained_size_global",
     "retained_size_connection",
     "retained_size_stream",
     "retained_size_record_family",
@@ -1090,10 +1089,7 @@ async function migratePostgresRetainedSizeRejectionColumns(client: PoolClient): 
     SELECT connector_instance_id, MAX(connector_id), 1
       FROM record_rejections
      GROUP BY connector_instance_id
-    ON CONFLICT(connector_instance_id) DO UPDATE SET dirty = 1;
-    UPDATE retained_size_global
-       SET dirty = 1
-     WHERE EXISTS (SELECT 1 FROM record_rejections)
+    ON CONFLICT(connector_instance_id) DO UPDATE SET dirty = 1
   `);
 }
 

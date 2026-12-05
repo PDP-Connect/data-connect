@@ -131,7 +131,6 @@ type DeltaField =
   | "blob_count_delta"
   | "record_rejection_count_delta";
 
-const GLOBAL_KEY = "global";
 // Bound the top-N response. Bigger limits invite cardinality blow-ups and
 // turn an owner introspection read into a corpus scan. 25 covers the
 // useful "what's eating my dataset" question without becoming a query
@@ -277,24 +276,12 @@ function defaultMetadata(at: string): Metadata {
 // One named, per-domain store with two dialect adapters selected ONCE via
 // isPostgresStorageBackend(). Dialect SQL moves VERBATIM from the old inline
 // branches. Adapters return RAW rows / perform writes; row-shaping
-// (shapeGlobalRow, shapeConnectionRow, ...) and the best-effort try/catch
+// (shapeConnectionRow, ...) and the best-effort try/catch
 // wrappers on markers stay CALLER-SIDE.
 // ---------------------------------------------------------------------------
 
 function createRetainedSizePostgresStore() {
   return {
-    async getGlobalRow() {
-      const result = await postgresQuery(
-        `SELECT current_record_json_bytes, record_history_json_bytes, blob_bytes,
-                record_rejection_payload_bytes,
-                record_count, record_history_count, blob_count, record_rejection_count,
-                dirty, computed_at, metadata_json
-           FROM retained_size_global
-          WHERE projection_key = $1`,
-        [GLOBAL_KEY]
-      );
-      return result.rows[0];
-    },
     async listConnectionRows({ connectorInstanceId }: ConnectionFilter = {}) {
       const params: string[] = [];
       let where = "";
@@ -385,62 +372,11 @@ function createRetainedSizePostgresStore() {
         connectorInstanceId,
       ]);
     },
-    async updateGlobalFresh({ at, metadataJson }: { at: string; metadataJson: string }) {
-      await postgresQuery(
-        `UPDATE retained_size_global SET dirty = 0, computed_at = $1, metadata_json = $2::jsonb
-          WHERE projection_key = $3`,
-        [at, metadataJson, GLOBAL_KEY]
-      );
-    },
-    async upsertGlobalDirty({ at, metadataJson }: { at: string; metadataJson: string }) {
-      await postgresQuery(
-        `INSERT INTO retained_size_global(
-           projection_key, dirty, computed_at, metadata_json
-         )
-         VALUES($1, 1, $2, $3::jsonb)
-         ON CONFLICT (projection_key) DO UPDATE SET
-           dirty = 1,
-           computed_at = COALESCE(retained_size_global.computed_at, $2),
-           metadata_json = $3::jsonb`,
-        [GLOBAL_KEY, at, metadataJson]
-      );
-    },
-    async upsertGlobalFailed({ at, metadataJson }: { at: string; metadataJson: string }) {
-      await postgresQuery(
-        `INSERT INTO retained_size_global(projection_key, dirty, computed_at, metadata_json)
-         VALUES($1, 1, $2, $3::jsonb)
-         ON CONFLICT (projection_key) DO UPDATE SET
-           dirty = 1,
-           metadata_json = $3::jsonb`,
-        [GLOBAL_KEY, at, metadataJson]
-      );
-    },
-    async upsertGlobalRebuilding({ at, metadataJson }: { at: string; metadataJson: string }) {
-      await postgresQuery(
-        `INSERT INTO retained_size_global(projection_key, dirty, computed_at, metadata_json)
-         VALUES($1, 1, $2, $3::jsonb)
-         ON CONFLICT (projection_key) DO UPDATE SET
-           metadata_json = $3::jsonb`,
-        [GLOBAL_KEY, at, metadataJson]
-      );
-    },
   };
 }
 
 function createRetainedSizeSqliteStore() {
   return {
-    getGlobalRow() {
-      return getDb()
-        .prepare(
-          `SELECT current_record_json_bytes, record_history_json_bytes, blob_bytes,
-                record_rejection_payload_bytes,
-                  record_count, record_history_count, blob_count, record_rejection_count,
-                  dirty, computed_at, metadata_json
-             FROM retained_size_global
-            WHERE projection_key = ?`
-        )
-        .get(GLOBAL_KEY);
-    },
     listConnectionRows({ connectorInstanceId }: ConnectionFilter = {}) {
       const db = getDb();
       return connectorInstanceId
@@ -531,49 +467,6 @@ function createRetainedSizeSqliteStore() {
         .prepare("UPDATE retained_size_connection SET dirty = 1 WHERE connector_instance_id = ?")
         .run(connectorInstanceId);
     },
-    updateGlobalFresh({ at, metadataJson }: { at: string; metadataJson: string }) {
-      getDb()
-        .prepare(
-          `UPDATE retained_size_global SET dirty = 0, computed_at = ?, metadata_json = ?
-            WHERE projection_key = ?`
-        )
-        .run(at, metadataJson, GLOBAL_KEY);
-    },
-    upsertGlobalDirty({ at, metadataJson }: { at: string; metadataJson: string }) {
-      getDb()
-        .prepare(
-          `INSERT INTO retained_size_global(
-             projection_key, dirty, computed_at, metadata_json
-           )
-           VALUES(?, 1, ?, ?)
-           ON CONFLICT(projection_key) DO UPDATE SET
-             dirty = 1,
-             computed_at = COALESCE(computed_at, ?),
-             metadata_json = ?`
-        )
-        .run(GLOBAL_KEY, at, metadataJson, at, metadataJson);
-    },
-    upsertGlobalFailed({ at, metadataJson }: { at: string; metadataJson: string }) {
-      getDb()
-        .prepare(
-          `INSERT INTO retained_size_global(projection_key, dirty, computed_at, metadata_json)
-           VALUES(?, 1, ?, ?)
-           ON CONFLICT(projection_key) DO UPDATE SET
-             dirty = 1,
-             metadata_json = excluded.metadata_json`
-        )
-        .run(GLOBAL_KEY, at, metadataJson);
-    },
-    upsertGlobalRebuilding({ at, metadataJson }: { at: string; metadataJson: string }) {
-      getDb()
-        .prepare(
-          `INSERT INTO retained_size_global(projection_key, dirty, computed_at, metadata_json)
-           VALUES(?, 1, ?, ?)
-           ON CONFLICT(projection_key) DO UPDATE SET
-             metadata_json = excluded.metadata_json`
-        )
-        .run(GLOBAL_KEY, at, metadataJson);
-    },
   };
 }
 
@@ -622,7 +515,7 @@ export async function getPersonalRetainedSize(subjectId: string) {
     null
   );
   const dirty = rows.some(isDirtyRow);
-  return shapePresentGlobalRow({
+  return shapeTotalsRow({
     ...aggregateMeasureRows(rows.map(numericMeasures)),
     computed_at: computedAt,
     dirty: dirty ? 1 : 0,
@@ -639,19 +532,7 @@ export async function rebuildPersonalRetainedSize(subjectId: string) {
   return getPersonalRetainedSize(subjectId);
 }
 
-export async function getRetainedSizeGlobal() {
-  const row = await getRetainedSizeStore().getGlobalRow();
-  return shapeGlobalRow(row as RetainedSizeRow | undefined);
-}
-
-function shapeGlobalRow(row: RetainedSizeRow | undefined) {
-  if (!row) {
-    return shapeMissingGlobalRow();
-  }
-  return shapePresentGlobalRow(row);
-}
-
-function shapePresentGlobalRow(row: RetainedSizeRow) {
+function shapeTotalsRow(row: RetainedSizeRow) {
   const measures = numericMeasures(row);
   const metadata = parseMetadata(row.metadata_json) || defaultMetadata(row.computed_at || nowIso());
   return {
@@ -661,19 +542,6 @@ function shapePresentGlobalRow(row: RetainedSizeRow) {
     dirty: Number(row.dirty || 0) !== 0,
     metadata: { ...metadata, computed_at: row.computed_at || metadata.computed_at || null },
     total_retained_bytes: totalBytesFromMeasures(measures),
-  };
-}
-
-function shapeMissingGlobalRow() {
-  const at = nowIso();
-  const measures = emptyMeasures();
-  return {
-    grain: "global",
-    ...measures,
-    computed_at: null,
-    dirty: true,
-    metadata: { ...defaultMetadata(at), computed_at: null },
-    total_retained_bytes: 0,
   };
 }
 
@@ -1020,7 +888,7 @@ export async function applyRetainedSizeRecordDelta(delta: RetainedSizeDelta): Pr
     }
     applyRecordDeltaSqlite(delta);
   } catch (err) {
-    await markRetainedSizeDirty(`retained-size record delta failed: ${sanitizeProjectionError(err)}`);
+    await markDeltaRowsDirty(delta);
   }
 }
 
@@ -1037,7 +905,7 @@ export async function applyRetainedSizeBlobDelta(delta: RetainedSizeDelta): Prom
     }
     applyBlobDeltaSqlite(delta);
   } catch (err) {
-    await markRetainedSizeDirty(`retained-size blob delta failed: ${sanitizeProjectionError(err)}`);
+    await markDeltaRowsDirty(delta);
   }
 }
 
@@ -1049,7 +917,7 @@ export async function applyRetainedSizeRecordRejectionDelta(delta: RetainedSizeD
     }
     applyRecordRejectionDeltaSqlite(delta);
   } catch (err) {
-    await markRetainedSizeDirty(`retained-size rejection delta failed: ${sanitizeProjectionError(err)}`);
+    await markDeltaRowsDirty(delta);
   }
 }
 
@@ -1058,7 +926,6 @@ function applyRecordRejectionDeltaSqlite(delta: RetainedSizeDelta): void {
   getDb().transaction(() => {
     upsertStreamRowSqlite(delta, computedAt);
     upsertConnectionRowSqlite(delta, computedAt);
-    applyGlobalDeltaSqlite(delta, computedAt);
     markTopRowsDirtySqlite(getDb(), "record rejection delta changed retained-size ordering", computedAt);
   })();
 }
@@ -1068,7 +935,6 @@ async function applyRecordRejectionDeltaPostgres(delta: RetainedSizeDelta): Prom
   await withPostgresTransaction(async (client: PoolClient) => {
     await upsertStreamRowPostgres(client, delta, computedAt);
     await upsertConnectionRowPostgres(client, delta, computedAt);
-    await applyGlobalDeltaPostgres(client, delta, computedAt);
     await markTopRowsDirtyPostgres(client, "record rejection delta changed retained-size ordering", computedAt);
   });
 }
@@ -1079,7 +945,6 @@ function applyRecordDeltaSqlite(delta: RetainedSizeDelta): void {
   db.transaction(() => {
     upsertStreamRowSqlite(delta, computedAt);
     upsertConnectionRowSqlite(delta, computedAt);
-    applyGlobalDeltaSqlite(delta, computedAt);
     markTopRowsDirtySqlite(db, "record delta changed retained-size ordering", computedAt);
   })();
 }
@@ -1089,7 +954,6 @@ async function applyRecordDeltaPostgres(delta: RetainedSizeDelta): Promise<void>
   await withPostgresTransaction(async (client: PoolClient) => {
     await upsertStreamRowPostgres(client, delta, computedAt);
     await upsertConnectionRowPostgres(client, delta, computedAt);
-    await applyGlobalDeltaPostgres(client, delta, computedAt);
     await markTopRowsDirtyPostgres(client, "record delta changed retained-size ordering", computedAt);
   });
 }
@@ -1100,7 +964,6 @@ function applyBlobDeltaSqlite(delta: RetainedSizeDelta): void {
   db.transaction(() => {
     upsertStreamRowSqlite(delta, computedAt);
     upsertConnectionRowSqlite(delta, computedAt);
-    applyGlobalDeltaSqlite(delta, computedAt);
     markTopRowsDirtySqlite(db, "blob delta changed retained-size ordering", computedAt);
   })();
 }
@@ -1110,7 +973,6 @@ async function applyBlobDeltaPostgres(delta: RetainedSizeDelta): Promise<void> {
   await withPostgresTransaction(async (client: PoolClient) => {
     await upsertStreamRowPostgres(client, delta, computedAt);
     await upsertConnectionRowPostgres(client, delta, computedAt);
-    await applyGlobalDeltaPostgres(client, delta, computedAt);
     await markTopRowsDirtyPostgres(client, "blob delta changed retained-size ordering", computedAt);
   });
 }
@@ -1341,112 +1203,6 @@ async function upsertConnectionRowPostgres(
   );
 }
 
-function applyGlobalDeltaSqlite(rawDelta: RetainedSizeDelta, computedAt: string): void {
-  const delta = normalizedDelta(rawDelta);
-  getDb()
-    .prepare(
-      `INSERT INTO retained_size_global(
-         projection_key,
-         current_record_json_bytes, record_history_json_bytes, blob_bytes,
-                record_rejection_payload_bytes,
-         record_count, record_history_count, blob_count, record_rejection_count,
-         dirty, computed_at, metadata_json
-       )
-       VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
-       ON CONFLICT(projection_key) DO UPDATE SET
-         current_record_json_bytes = MAX(0, current_record_json_bytes + ?),
-         record_history_json_bytes = MAX(0, record_history_json_bytes + ?),
-         blob_bytes = MAX(0, blob_bytes + ?),
-         record_rejection_payload_bytes = MAX(0, record_rejection_payload_bytes + ?),
-         record_count = MAX(0, record_count + ?),
-         record_history_count = MAX(0, record_history_count + ?),
-         blob_count = MAX(0, blob_count + ?),
-         record_rejection_count = MAX(0, record_rejection_count + ?),
-         computed_at = ?`
-    )
-    .run(
-      GLOBAL_KEY,
-      Math.max(0, delta.current_record_json_bytes_delta),
-      Math.max(0, delta.record_history_json_bytes_delta),
-      Math.max(0, delta.blob_bytes_delta),
-      Math.max(0, delta.record_rejection_payload_bytes_delta),
-      Math.max(0, delta.record_count_delta),
-      Math.max(0, delta.record_history_count_delta),
-      Math.max(0, delta.blob_count_delta),
-      Math.max(0, delta.record_rejection_count_delta),
-      computedAt,
-      JSON.stringify({
-        last_error: null,
-        rebuild_status: "idle",
-        stale_since: null,
-        state: "fresh",
-      }),
-      delta.current_record_json_bytes_delta,
-      delta.record_history_json_bytes_delta,
-      delta.blob_bytes_delta,
-      delta.record_rejection_payload_bytes_delta,
-      delta.record_count_delta,
-      delta.record_history_count_delta,
-      delta.blob_count_delta,
-      delta.record_rejection_count_delta,
-      computedAt
-    );
-}
-
-async function applyGlobalDeltaPostgres(
-  client: PoolClient,
-  rawDelta: RetainedSizeDelta,
-  computedAt: string
-): Promise<void> {
-  const delta = normalizedDelta(rawDelta);
-  await client.query(
-    `INSERT INTO retained_size_global(
-       projection_key,
-       current_record_json_bytes, record_history_json_bytes, blob_bytes,
-                record_rejection_payload_bytes,
-       record_count, record_history_count, blob_count, record_rejection_count,
-       dirty, computed_at, metadata_json
-     )
-     VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9, 0, $10, $11::jsonb)
-     ON CONFLICT (projection_key) DO UPDATE SET
-       current_record_json_bytes = GREATEST(0, retained_size_global.current_record_json_bytes + $12),
-       record_history_json_bytes = GREATEST(0, retained_size_global.record_history_json_bytes + $13),
-       blob_bytes = GREATEST(0, retained_size_global.blob_bytes + $14),
-       record_rejection_payload_bytes = GREATEST(0, retained_size_global.record_rejection_payload_bytes + $15),
-       record_count = GREATEST(0, retained_size_global.record_count + $16),
-       record_history_count = GREATEST(0, retained_size_global.record_history_count + $17),
-       blob_count = GREATEST(0, retained_size_global.blob_count + $18),
-       record_rejection_count = GREATEST(0, retained_size_global.record_rejection_count + $19),
-       computed_at = $10`,
-    [
-      GLOBAL_KEY,
-      Math.max(0, delta.current_record_json_bytes_delta),
-      Math.max(0, delta.record_history_json_bytes_delta),
-      Math.max(0, delta.blob_bytes_delta),
-      Math.max(0, delta.record_rejection_payload_bytes_delta),
-      Math.max(0, delta.record_count_delta),
-      Math.max(0, delta.record_history_count_delta),
-      Math.max(0, delta.blob_count_delta),
-      Math.max(0, delta.record_rejection_count_delta),
-      computedAt,
-      JSON.stringify({
-        last_error: null,
-        rebuild_status: "idle",
-        stale_since: null,
-        state: "fresh",
-      }),
-      delta.current_record_json_bytes_delta,
-      delta.record_history_json_bytes_delta,
-      delta.blob_bytes_delta,
-      delta.record_rejection_payload_bytes_delta,
-      delta.record_count_delta,
-      delta.record_history_count_delta,
-      delta.blob_count_delta,
-      delta.record_rejection_count_delta,
-    ]
-  );
-}
-
 function staleTopMetadata(reason: string, at: string): string {
   return JSON.stringify({
     computed_at: at,
@@ -1480,19 +1236,10 @@ async function markTopRowsDirtyPostgres(client: PoolClient, reason: string, at =
 // Dirty markers
 // ---------------------------------------------------------------------------
 
-export async function markRetainedSizeDirty(reason: string): Promise<void> {
-  const at = nowIso();
-  const sanitized = sanitizeProjectionError(reason || "retained-size projection is stale");
-  const metadataJson = JSON.stringify({
-    last_error: sanitized,
-    rebuild_status: "idle",
-    stale_since: at,
-    state: "stale",
-  });
-  try {
-    await getRetainedSizeStore().upsertGlobalDirty({ at, metadataJson });
-  } catch {
-    // Dirty marker failure is non-fatal; canonical evidence is untouched.
+/** Best effort: a delta that failed to apply leaves its stream and connection rows for reconcile to repair. */
+async function markDeltaRowsDirty(delta: RetainedSizeDelta): Promise<void> {
+  if (delta.connectorInstanceId && delta.stream) {
+    await markRetainedSizeStreamDirty({ connectorInstanceId: delta.connectorInstanceId, stream: delta.stream });
   }
 }
 
@@ -1500,36 +1247,26 @@ export async function markRetainedSizeStreamDirty({
   connectorInstanceId,
   stream,
 }: {
-  connectorInstanceId: string | null;
-  stream: string | null;
+  connectorInstanceId: string;
+  stream: string;
 }): Promise<void> {
-  if (!(connectorInstanceId && stream)) {
-    await markRetainedSizeDirty(`bulk write on (${connectorInstanceId}, ${stream})`);
-    return;
-  }
   try {
     await getRetainedSizeStore().markStreamRowsDirty({ connectorInstanceId, stream });
   } catch {
     // Best-effort marker; rebuild will repair.
   }
-  await markRetainedSizeDirty(`bulk write on (${connectorInstanceId}, ${stream})`);
 }
 
 export async function markRetainedSizeConnectionDirty({
   connectorInstanceId,
 }: {
-  connectorInstanceId: string | null;
+  connectorInstanceId: string;
 }): Promise<void> {
-  if (!connectorInstanceId) {
-    await markRetainedSizeDirty("bulk write on unknown connection");
-    return;
-  }
   try {
     await getRetainedSizeStore().markConnectionRowsDirty({ connectorInstanceId });
   } catch {
     // Best-effort.
   }
-  await markRetainedSizeDirty(`bulk write on connection ${connectorInstanceId}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -1543,21 +1280,11 @@ export async function markRetainedSizeConnectionDirty({
  * durable state. On completion, all rows are marked dirty=0 and the
  * global metadata flips to 'fresh'.
  */
-export async function rebuildRetainedSize() {
-  const startedAt = nowIso();
-  await markRetainedSizeRebuilding(startedAt);
-  try {
-    if (isPostgresStorageBackend()) {
-      await rebuildPostgres();
-    } else {
-      rebuildSqlite();
-    }
-    const completedAt = nowIso();
-    await markRetainedSizeFresh(completedAt);
-    return await getRetainedSizeGlobal();
-  } catch (err) {
-    await markRetainedSizeFailed(err);
-    throw err;
+export async function rebuildRetainedSize(): Promise<void> {
+  if (isPostgresStorageBackend()) {
+    await rebuildPostgres();
+  } else {
+    rebuildSqlite();
   }
 }
 
@@ -1677,47 +1404,6 @@ function rebuildSqlite(subjectId?: string): void {
     }
 
     refreshRetainedSizeTopRowsSqlite(db, computedAt);
-
-    const globalRow = merged.global;
-    db.prepare(
-      `INSERT INTO retained_size_global(
-         projection_key,
-         current_record_json_bytes, record_history_json_bytes, blob_bytes,
-                record_rejection_payload_bytes,
-         record_count, record_history_count, blob_count, record_rejection_count,
-         dirty, computed_at, metadata_json
-       )
-       VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
-       ON CONFLICT(projection_key) DO UPDATE SET
-         current_record_json_bytes = excluded.current_record_json_bytes,
-         record_history_json_bytes = excluded.record_history_json_bytes,
-         blob_bytes = excluded.blob_bytes,
-         record_rejection_payload_bytes = excluded.record_rejection_payload_bytes,
-         record_count = excluded.record_count,
-         record_history_count = excluded.record_history_count,
-         blob_count = excluded.blob_count,
-         record_rejection_count = excluded.record_rejection_count,
-         dirty = 0,
-         computed_at = excluded.computed_at,
-         metadata_json = excluded.metadata_json`
-    ).run(
-      GLOBAL_KEY,
-      globalRow.current_record_json_bytes,
-      globalRow.record_history_json_bytes,
-      globalRow.blob_bytes,
-      globalRow.record_rejection_payload_bytes,
-      globalRow.record_count,
-      globalRow.record_history_count,
-      globalRow.blob_count,
-      globalRow.record_rejection_count,
-      computedAt,
-      JSON.stringify({
-        last_error: null,
-        rebuild_status: "idle",
-        stale_since: null,
-        state: "fresh",
-      })
-    );
   })();
 }
 
@@ -1826,48 +1512,7 @@ async function rebuildPostgres(subjectId?: string): Promise<void> {
       return;
     }
 
-    const g = merged.global;
     await refreshRetainedSizeTopRowsPostgres(client, computedAt);
-    await client.query(
-      `INSERT INTO retained_size_global(
-         projection_key,
-         current_record_json_bytes, record_history_json_bytes, blob_bytes,
-                record_rejection_payload_bytes,
-         record_count, record_history_count, blob_count, record_rejection_count,
-         dirty, computed_at, metadata_json
-       )
-       VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9, 0, $10, $11::jsonb)
-       ON CONFLICT (projection_key) DO UPDATE SET
-         current_record_json_bytes = EXCLUDED.current_record_json_bytes,
-         record_history_json_bytes = EXCLUDED.record_history_json_bytes,
-         blob_bytes = EXCLUDED.blob_bytes,
-         record_rejection_payload_bytes = EXCLUDED.record_rejection_payload_bytes,
-         record_count = EXCLUDED.record_count,
-         record_history_count = EXCLUDED.record_history_count,
-         blob_count = EXCLUDED.blob_count,
-         record_rejection_count = EXCLUDED.record_rejection_count,
-         dirty = 0,
-         computed_at = EXCLUDED.computed_at,
-         metadata_json = EXCLUDED.metadata_json`,
-      [
-        GLOBAL_KEY,
-        g.current_record_json_bytes,
-        g.record_history_json_bytes,
-        g.blob_bytes,
-        g.record_rejection_payload_bytes,
-        g.record_count,
-        g.record_history_count,
-        g.blob_count,
-        g.record_rejection_count,
-        computedAt,
-        JSON.stringify({
-          last_error: null,
-          rebuild_status: "idle",
-          stale_since: null,
-          state: "fresh",
-        }),
-      ]
-    );
   });
 }
 
@@ -1879,8 +1524,7 @@ function mergeAggregateRows(
 ) {
   const streams = mergeStreamAggregateRows(streamAgg, changesAgg, blobsAgg, rejectionAgg);
   const connections = aggregateConnectionRows(streams);
-  const global = aggregateMeasureRows(streams);
-  return { connections, global, streams };
+  return { connections, streams };
 }
 
 function mergeStreamAggregateRows(
@@ -2533,7 +2177,6 @@ function reconcileDirtySqlite(subjectId?: string, limit?: number): { streams: nu
     return reconciled;
   }
 
-  recomputeGlobalFromConnectionsSqlite();
   refreshRetainedSizeTopRowsSqlite(db, nowIso());
   return reconciled;
 }
@@ -2627,69 +2270,6 @@ function reconciledConnectionValues(measures: RetainedSizeRow, row: RetainedSize
   return [...Object.values(numericMeasures(measures)), nowIso(), row.connector_instance_id];
 }
 
-function recomputeGlobalFromConnectionsSqlite(): void {
-  const sums = getDb()
-    .prepare(
-      `SELECT
-         COALESCE(SUM(current_record_json_bytes), 0) AS current_record_json_bytes,
-         COALESCE(SUM(record_history_json_bytes), 0) AS record_history_json_bytes,
-         COALESCE(SUM(blob_bytes), 0) AS blob_bytes,
-         COALESCE(SUM(record_rejection_payload_bytes), 0) AS record_rejection_payload_bytes,
-         COALESCE(SUM(record_count), 0) AS record_count,
-         COALESCE(SUM(record_history_count), 0) AS record_history_count,
-         COALESCE(SUM(blob_count), 0) AS blob_count,
-         COALESCE(SUM(record_rejection_count), 0) AS record_rejection_count,
-         MAX(dirty) AS dirty
-       FROM retained_size_connection`
-    )
-    .get();
-  const stillDirty = sums ? isDirtyRow(sums as RetainedSizeRow) : false;
-  const at = nowIso();
-  getDb()
-    .prepare(
-      `INSERT INTO retained_size_global(
-         projection_key,
-         current_record_json_bytes, record_history_json_bytes, blob_bytes,
-                record_rejection_payload_bytes,
-         record_count, record_history_count, blob_count, record_rejection_count,
-         dirty, computed_at, metadata_json
-       )
-       VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(projection_key) DO UPDATE SET
-         current_record_json_bytes = excluded.current_record_json_bytes,
-         record_history_json_bytes = excluded.record_history_json_bytes,
-         blob_bytes = excluded.blob_bytes,
-         record_rejection_payload_bytes = excluded.record_rejection_payload_bytes,
-         record_count = excluded.record_count,
-         record_history_count = excluded.record_history_count,
-         blob_count = excluded.blob_count,
-         record_rejection_count = excluded.record_rejection_count,
-         dirty = excluded.dirty,
-         computed_at = excluded.computed_at,
-         metadata_json = excluded.metadata_json`
-    )
-    .run(...reconciledGlobalValues(sums as RetainedSizeRow, stillDirty, at));
-}
-
-function reconciledGlobalValues(sums: RetainedSizeRow, stillDirty: boolean, at: string) {
-  return [
-    GLOBAL_KEY,
-    ...Object.values(numericMeasures(sums)),
-    stillDirty ? 1 : 0,
-    at,
-    reconciledGlobalMetadata(stillDirty, at),
-  ];
-}
-
-function reconciledGlobalMetadata(stillDirty: boolean, at: string): string {
-  return JSON.stringify({
-    last_error: stillDirty ? "connection rows remain dirty after reconcile" : null,
-    rebuild_status: "idle",
-    stale_since: stillDirty ? at : null,
-    state: stillDirty ? "stale" : "fresh",
-  });
-}
-
 async function reconcileDirtyPostgres(subjectId?: string): Promise<{ streams: number; connections: number }> {
   const ownerFilter = subjectId === undefined ? "" : ` AND connector_instance_id IN (${ownerConnectionsSql("$1")})`;
   const parameters = subjectId === undefined ? [] : [subjectId];
@@ -2718,7 +2298,6 @@ async function reconcileDirtyPostgres(subjectId?: string): Promise<{ streams: nu
     return reconciled;
   }
 
-  await recomputeGlobalFromConnectionsPostgres();
   await withPostgresTransaction(async (client: PoolClient) => {
     await refreshRetainedSizeTopRowsPostgres(client, nowIso());
   });
@@ -2787,86 +2366,6 @@ async function reconcileDirtyConnectionPostgres(row: RetainedSizeRow): Promise<v
      WHERE connector_instance_id = $10`,
     reconciledConnectionValues(sums.rows[0] || {}, row)
   );
-}
-
-async function recomputeGlobalFromConnectionsPostgres(): Promise<void> {
-  const sums = await postgresQuery(
-    `SELECT
-       COALESCE(SUM(current_record_json_bytes), 0)::bigint AS current_record_json_bytes,
-       COALESCE(SUM(record_history_json_bytes), 0)::bigint AS record_history_json_bytes,
-       COALESCE(SUM(blob_bytes), 0)::bigint AS blob_bytes,
-       COALESCE(SUM(record_rejection_payload_bytes), 0)::bigint AS record_rejection_payload_bytes,
-       COALESCE(SUM(record_count), 0)::bigint AS record_count,
-       COALESCE(SUM(record_history_count), 0)::bigint AS record_history_count,
-       COALESCE(SUM(blob_count), 0)::bigint AS blob_count,
-       COALESCE(SUM(record_rejection_count), 0)::bigint AS record_rejection_count,
-       COALESCE(MAX(dirty), 0)::int AS dirty
-     FROM retained_size_connection`
-  );
-  const s = sums.rows[0] || {};
-  const stillDirty = isDirtyRow(s);
-  const at = nowIso();
-  await postgresQuery(
-    `INSERT INTO retained_size_global(
-       projection_key,
-       current_record_json_bytes, record_history_json_bytes, blob_bytes,
-                record_rejection_payload_bytes,
-       record_count, record_history_count, blob_count, record_rejection_count,
-       dirty, computed_at, metadata_json
-     )
-     VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb)
-     ON CONFLICT (projection_key) DO UPDATE SET
-       current_record_json_bytes = EXCLUDED.current_record_json_bytes,
-       record_history_json_bytes = EXCLUDED.record_history_json_bytes,
-       blob_bytes = EXCLUDED.blob_bytes,
-       record_rejection_payload_bytes = EXCLUDED.record_rejection_payload_bytes,
-       record_count = EXCLUDED.record_count,
-       record_history_count = EXCLUDED.record_history_count,
-       blob_count = EXCLUDED.blob_count,
-       record_rejection_count = EXCLUDED.record_rejection_count,
-       dirty = EXCLUDED.dirty,
-       computed_at = EXCLUDED.computed_at,
-       metadata_json = EXCLUDED.metadata_json`,
-    reconciledGlobalValues(s, stillDirty, at)
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Metadata transitions used by rebuild
-// ---------------------------------------------------------------------------
-
-async function markRetainedSizeRebuilding(at: string): Promise<void> {
-  const metadata = {
-    last_error: null,
-    rebuild_status: "running",
-    stale_since: at,
-    state: "rebuilding",
-  };
-  await getRetainedSizeStore().upsertGlobalRebuilding({ at, metadataJson: JSON.stringify(metadata) });
-}
-
-async function markRetainedSizeFresh(at: string): Promise<void> {
-  const metadata = {
-    last_error: null,
-    rebuild_status: "idle",
-    stale_since: null,
-    state: "fresh",
-  };
-  await getRetainedSizeStore().updateGlobalFresh({ at, metadataJson: JSON.stringify(metadata) });
-}
-
-async function markRetainedSizeFailed(err: unknown): Promise<void> {
-  const metadata = {
-    last_error: sanitizeProjectionError(err),
-    rebuild_status: "failed",
-    stale_since: nowIso(),
-    state: "failed",
-  };
-  try {
-    await getRetainedSizeStore().upsertGlobalFailed({ at: nowIso(), metadataJson: JSON.stringify(metadata) });
-  } catch {
-    // Best-effort.
-  }
 }
 
 // ---------------------------------------------------------------------------

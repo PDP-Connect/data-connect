@@ -48,7 +48,6 @@ import {
 	judge,
 	openWork,
 } from "./helpers/people/generic-replay.ts";
-import { isPostgresStorageBackend } from "../server/postgres-storage.ts";
 import { type PeopleWorld, type Person, startPeopleWorld } from "./helpers/people/world.ts";
 
 const manifest = loadManifest();
@@ -468,8 +467,8 @@ test("the dataset and explore routes are green only for the exact answer the see
 	const summary = EXACT_ANSWER["AS GET /_ref/dataset/summary"] as (typeof EXACT_ANSWER)[string];
 	const summaryA = (await summary.expected({ person: A, request: "", world })) as Record<string, unknown>;
 	const summaryB = (await summary.expected({ person: B, request: "", world })) as Record<string, unknown>;
-	// PostgreSQL's summary reports no times for anyone (null), so only the sizes tell the people apart there.
-	const pinned = [...(isPostgresStorageBackend() ? [] : ["earliest_record_time", "latest_record_time", "earliest_ingested_at", "latest_ingested_at"]), "blob_bytes", "total_retained_bytes"];
+	// Both databases report each person's real time bounds and sizes, so these name whose data an answer describes.
+	const pinned = ["earliest_record_time", "latest_record_time", "earliest_ingested_at", "latest_ingested_at", "blob_bytes", "total_retained_bytes"];
 	for (const field of pinned) assert.notEqual(summaryA[field], summaryB[field], `the seeds make ${field} differ`);
 	const summaryVerdict = (seenB: unknown) => exactVerdict(summary, { expectedA: summaryA, expectedB: summaryB, ownA: summaryA, seenB });
 	for (const field of pinned)

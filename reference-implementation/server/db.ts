@@ -3365,11 +3365,10 @@ function ensureConnectorSummaryEvidenceColumns(raw: SqliteDatabase): void {
 }
 
 function ensureRetainedSizeRejectionColumns(raw: SqliteDatabase): void {
-  const needsRepair = (raw.prepare("PRAGMA table_info(retained_size_global)").all() as { name: string }[]).every(
+  const needsRepair = (raw.prepare("PRAGMA table_info(retained_size_connection)").all() as { name: string }[]).every(
     (column) => column.name !== "record_rejection_payload_bytes"
   );
   for (const table of [
-    "retained_size_global",
     "retained_size_connection",
     "retained_size_stream",
     "retained_size_record_family",
@@ -3392,9 +3391,6 @@ function ensureRetainedSizeRejectionColumns(raw: SqliteDatabase): void {
       FROM record_rejections
      GROUP BY connector_instance_id
     ON CONFLICT(connector_instance_id) DO UPDATE SET dirty = 1;
-    UPDATE retained_size_global
-       SET dirty = 1
-     WHERE EXISTS (SELECT 1 FROM record_rejections);
   `);
 }
 
@@ -6967,11 +6963,6 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
   addColumnIfMissing(raw, "browser_surfaces", "browser_generation_hash", "TEXT");
   addColumnIfMissing(raw, "browser_surfaces", "allocator_metadata_json", "TEXT");
   addColumnIfMissing(raw, "browser_surfaces", "retained", "INTEGER CHECK (retained IS NULL OR retained IN (0, 1))");
-  // Dataset summary projection fencing: a `generation` column lets rebuild
-  // and reconcile writers guard their final summary write against
-  // concurrent record/blob delta writers. Pre-existing rows seed with 0;
-  // any subsequent write bumps the counter so old captures cannot win.
-  addColumnIfMissing(raw, "dataset_summary_projection", "generation", "INTEGER NOT NULL DEFAULT 0");
   migrateBrowserSurfaceLeaseEnumChecks(raw);
   ensureBrowserSurfaceLeaseIndexes(raw);
   ensureConnectorSummaryEvidenceColumns(raw);

@@ -15,9 +15,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { reconcileDirtyDatasetSummaryRecordTimeBounds } from "../server/dataset-summary-read-model.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { computeIngestSemanticTime, getManifestConsentTimeField } from "../server/record-ingest-semantic-time.ts";
+import { listDatasetSummaryStreamProjectionSeeds } from "../server/records.ts";
+import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { collectRecordsTimelineEntries } from "../server/ref-control.ts";
 
 const FIELD_NAMES = ["event-time", "occurred.at", 'said "when"', "時刻"] as const;
@@ -86,36 +87,54 @@ test("semantic ingest resolves arbitrary literal consent_time_field names", () =
     }
   }));
 
-test("dataset-summary reconciliation forwards arbitrary literal consent_time_field names", () =>
+test("dataset summary reads arbitrary literal consent_time_field names through bound JSON paths", () =>
   withTempDb(async () => {
+    const connectorId = "summary-fields";
+    storeManifest(
+      connectorId,
+      FIELD_NAMES.map((field, index) => streamManifest(`events-${index}`, field))
+    );
+    await createSqliteConnectorInstanceStore().upsert({
+      connectorId,
+      connectorInstanceId: connectorId,
+      createdAt: EMITTED_AT,
+      displayName: connectorId,
+      ownerSubjectId: "owner_a",
+      sourceBinding: { fixture: true },
+      sourceBindingKey: "fixture",
+      sourceKind: "manual",
+      updatedAt: EMITTED_AT,
+    });
     const insert = getDb().prepare(
-      `INSERT INTO dataset_summary_stream_projection(
+      `INSERT INTO records(
          connector_id,
+         connector_instance_id,
          stream,
-         record_count,
-         record_json_bytes,
-         consent_time_field,
-         dirty_record_time_bounds,
-         computed_at
-       ) VALUES (?, ?, 1, 1, ?, 1, ?)`
+         record_key,
+         record_json,
+         emitted_at,
+         semantic_time
+       ) VALUES (?, ?, ?, ?, ?, ?, ?)`
     );
     for (const [index, field] of FIELD_NAMES.entries()) {
-      insert.run("summary-fields", `events-${index}`, field, EMITTED_AT);
+      insert.run(
+        connectorId,
+        connectorId,
+        `events-${index}`,
+        `record-${index}`,
+        JSON.stringify({ [field]: AUTHORED_AT, id: String(index) }),
+        EMITTED_AT,
+        AUTHORED_AT
+      );
     }
 
-    const observed: string[] = [];
-    const result = await reconcileDirtyDatasetSummaryRecordTimeBounds({
-      getStreamRecordTimeBounds(_connectorId, _stream, field) {
-        observed.push(field);
-        return { earliest: AUTHORED_AT, latest: AUTHORED_AT };
-      },
-    });
-
-    assert.deepEqual(result, { deferred: 0, reconciled: FIELD_NAMES.length, residual: 0 });
-    assert.deepEqual(
-      observed.sort((left, right) => left.localeCompare(right)),
-      [...FIELD_NAMES].sort((left, right) => left.localeCompare(right))
-    );
+    const seeds = await listDatasetSummaryStreamProjectionSeeds("owner_a");
+    for (const [index, field] of FIELD_NAMES.entries()) {
+      const seed = seeds.find((row) => row.stream === `events-${index}`);
+      assert.equal(seed?.consent_time_field, field, field);
+      assert.equal(seed?.earliest_record_time, AUTHORED_AT, field);
+      assert.equal(seed?.latest_record_time, AUTHORED_AT, field);
+    }
   }));
 
 test("reference timeline reads arbitrary literal consent_time_field names through bound JSON paths", () =>
