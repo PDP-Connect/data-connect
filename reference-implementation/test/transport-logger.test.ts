@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { once } from "node:events";
 import test from "node:test";
 import type { Worker } from "node:worker_threads";
 import pino from "pino";
@@ -99,27 +98,98 @@ test("a log line written after the app closed is dropped without an uncaught err
   }
 });
 
-test("a log thread that never finishes is stopped after the wait instead of holding up the close", async () => {
+// A logger whose thread never gets the order to finish, with a stop order the test controls. The real thread
+// is kept aside and stopped at the end so the test process can exit.
+async function withStuckLogThread(
+  terminate: () => Promise<unknown>,
+  run: (logger: ReturnType<typeof buildLogger>) => Promise<void>
+): Promise<void> {
   const previousNodeEnv = process.env.NODE_ENV;
   process.env.NODE_ENV = "development";
+  const logger = buildLogger();
+  const stream = (logger as unknown as Record<symbol, { worker: Worker; end: () => void }>)[pino.symbols.streamSym];
+  assert.ok(stream?.worker, "the default development logger should print through a worker thread");
+  const realWorker = stream.worker;
+  stream.end = () => {};
+  // The stream still calls the other worker methods (unref, off), so only the stop order is replaced.
+  const controlled = new Proxy(realWorker, {
+    get(target, key) {
+      if (key === "terminate") return terminate;
+      const value = Reflect.get(target, key, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  Object.defineProperty(stream, "worker", { configurable: true, value: controlled });
   try {
-    const logger = buildLogger();
-    const stream = (logger as unknown as Record<symbol, { worker: Worker; end: () => void; closed: boolean }>)[
-      pino.symbols.streamSym
-    ];
-    assert.ok(stream?.worker, "the default development logger should print through a worker thread");
-    const exited = once(stream.worker, "exit");
-    stream.end = () => {}; // a thread that never gets the order to finish
-    const startedAt = Date.now();
-    await endLoggerTransport(logger, { timeoutMs: 50 });
-    assert.ok(Date.now() - startedAt < 2000, "the wait is bounded by the timeout");
-    await exited; // and the thread was stopped, not left running
+    await run(logger);
   } finally {
+    await realWorker.terminate();
     if (previousNodeEnv === undefined) {
       delete process.env.NODE_ENV;
     } else {
       process.env.NODE_ENV = previousNodeEnv;
     }
+  }
+}
+
+test("a log thread that never finishes is stopped after the wait, and the lost tail is reported", async () => {
+  let stops = 0;
+  await withStuckLogThread(
+    async () => {
+      stops += 1;
+    },
+    async (logger) => {
+      const warnings: string[] = [];
+      await endLoggerTransport(logger, { onWarning: (line) => warnings.push(line), terminateTimeoutMs: 500, timeoutMs: 50 });
+      assert.equal(stops, 1);
+      assert.equal(warnings.length, 1);
+      assert.match(warnings[0] ?? "", /did not finish in 50 ms and was stopped; log lines it had not yet written were lost/);
+    }
+  );
+});
+
+test("a stop order that never completes does not extend the close past its own wait", async () => {
+  await withStuckLogThread(
+    () => new Promise(() => {}),
+    async (logger) => {
+      const warnings: string[] = [];
+      const startedAt = Date.now();
+      await endLoggerTransport(logger, { onWarning: (line) => warnings.push(line), terminateTimeoutMs: 80, timeoutMs: 50 });
+      assert.ok(Date.now() - startedAt < 2000, "close waits for the stop order only briefly");
+      assert.match(warnings.join(""), /was not confirmed stopped/);
+    }
+  );
+});
+
+test("a stop order that is refused is reported and raises no unhandled rejection", async () => {
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => unhandled.push(reason);
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    let refuse: (error: Error) => void = () => {};
+    await withStuckLogThread(
+      () => new Promise((_resolve, reject) => { refuse = reject; }),
+      async (logger) => {
+        const warnings: string[] = [];
+        // The order is still pending when the wait for it ends, and is refused afterwards.
+        await endLoggerTransport(logger, { onWarning: (line) => warnings.push(line), terminateTimeoutMs: 40, timeoutMs: 50 });
+        refuse(new Error("terminate refused"));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        assert.match(warnings.join(""), /was not confirmed stopped/);
+      }
+    );
+    await withStuckLogThread(
+      () => Promise.reject(new Error("terminate refused at once")),
+      async (logger) => {
+        const warnings: string[] = [];
+        await endLoggerTransport(logger, { onWarning: (line) => warnings.push(line), terminateTimeoutMs: 500, timeoutMs: 50 });
+        assert.match(warnings.join(""), /was not confirmed stopped/);
+      }
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(unhandled, []);
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
   }
 });
 

@@ -269,26 +269,55 @@ export function buildLogger({
 
 /** How long closing an app waits for its log thread to finish before the thread is stopped. */
 const TRANSPORT_END_TIMEOUT_MS = 5000;
+/** How long closing an app then waits for the stop order itself to be confirmed. */
+const TRANSPORT_TERMINATE_TIMEOUT_MS = 1000;
 
 type TransportStream = NodeJS.WritableStream & {
   closed?: boolean;
   worker?: { terminate(): unknown };
 };
 
+/** True when the worker confirmed it was stopped within `timeoutMs`; a refusal, an error or silence is false. */
+function workerStopped(worker: TransportStream["worker"], timeoutMs: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(false), timeoutMs);
+    // The attempt may fail or finish after the wait is over; both outcomes are consumed here.
+    Promise.resolve()
+      .then(() => worker?.terminate())
+      .then(
+        () => {
+          clearTimeout(timer);
+          resolve(worker !== undefined);
+        },
+        () => {
+          clearTimeout(timer);
+          resolve(false);
+        }
+      );
+  });
+}
+
 /**
  * End the worker thread behind a logger built by `buildLogger`, and wait until
  * it is gone. A logger without a worker thread (quiet, production, or one the
  * caller supplied) is left alone, as is a logger that was already ended.
  *
- * The wait is bounded: a thread that has not finished by `timeoutMs` is
- * stopped, so a stuck thread cannot hold up closing the app. A line logged
+ * The wait is bounded twice: a thread that has not finished by `timeoutMs` is
+ * stopped, and that stop order gets `terminateTimeoutMs` to be confirmed, so a
+ * stuck thread cannot hold up closing the app. Lines still buffered in a
+ * thread that did not finish are lost, so one line to `onWarning` (stderr by
+ * default) says so, and says when the stop was not confirmed. A line logged
  * after this point is refused by the ended stream with an `error` event, which
  * would be an uncaught exception without a listener; a late log line is not
  * worth crashing for, so the listener drops it.
  */
 export async function endLoggerTransport(
   logger: FastifyBaseLogger,
-  { timeoutMs = TRANSPORT_END_TIMEOUT_MS }: { timeoutMs?: number } = {}
+  {
+    timeoutMs = TRANSPORT_END_TIMEOUT_MS,
+    terminateTimeoutMs = TRANSPORT_TERMINATE_TIMEOUT_MS,
+    onWarning = (line: string) => void process.stderr.write(line),
+  }: { timeoutMs?: number; terminateTimeoutMs?: number; onWarning?: (line: string) => void } = {}
 ): Promise<void> {
   if (!LOGGERS_WITH_TRANSPORT_THREAD.delete(logger)) {
     return;
@@ -298,17 +327,22 @@ export async function endLoggerTransport(
     return;
   }
   stream.on("error", () => {});
-  await new Promise<void>((resolve) => {
-    const timer = setTimeout(() => {
-      void stream.worker?.terminate();
-      resolve();
-    }, timeoutMs);
+  const timedOut = await new Promise<boolean>((resolve) => {
+    const timer = setTimeout(() => resolve(true), timeoutMs);
     stream.once("close", () => {
       clearTimeout(timer);
-      resolve();
+      resolve(false);
     });
     stream.end();
   });
+  if (!timedOut) {
+    return;
+  }
+  const stopped = await workerStopped(stream.worker, terminateTimeoutMs);
+  onWarning(
+    `The log worker did not finish in ${timeoutMs} ms and was ${stopped ? "stopped" : "not confirmed stopped"}; ` +
+      "log lines it had not yet written were lost.\n"
+  );
 }
 
 export const __test = { makeLoggerOptions };
