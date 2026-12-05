@@ -275,7 +275,9 @@ export function InviteFlow() {
           submit={<Button onClick={() => chooseSignIn(screen.invite)}>Continue</Button>}
           title={<>{screen.invite.invitedBy} invited you to DataConnect.</>}
         >
-          <HouseholdPrivacy />
+          <HouseholdPrivacy>
+            <p>Whoever controls the server could get at what it stores.</p>
+          </HouseholdPrivacy>
         </TaskPage>
       );
     case "method":
@@ -283,27 +285,33 @@ export function InviteFlow() {
         <TaskPage title="How do you want to sign in?">
           <div className="rr-g-stack">
             {provider.kind === "available" ? (
-              <form action="/owner/provider/invite" method="post">
-                <input name="_csrf" type="hidden" value={provider.csrfToken} />
-                <input name="token" type="hidden" value={token.current} />
-                <button className={buttonClass({ tone: "filled" })} type="submit">
-                  Continue with {provider.label}
-                </button>
-              </form>
-            ) : provider.kind === "failed" ? (
-              <div className="rr-g-stack">
-                <p role="status">Couldn’t check whether a sign-in service is set up.</p>
-                <Button onClick={() => void readProvider()}>Try again</Button>
-              </div>
-            ) : provider.kind === "loading" ? (
-              <p role="status">Checking for a sign-in service…</p>
-            ) : null}
-            <Button
-              onClick={() => makePassword(screen.invite)}
-              tone={provider.kind === "available" ? "outlined" : "filled"}
-            >
-              Set a password
-            </Button>
+              <>
+                <form action="/owner/provider/invite" method="post">
+                  <input name="_csrf" type="hidden" value={provider.csrfToken} />
+                  <input name="token" type="hidden" value={token.current} />
+                  <button className={buttonClass({ tone: "filled" })} type="submit">
+                    Continue with {provider.label}
+                  </button>
+                </form>
+                <Button onClick={() => makePassword(screen.invite)} tone="outlined">
+                  Set a password
+                </Button>
+              </>
+            ) : (
+              <>
+                {provider.kind === "failed" ? (
+                  <div className="rr-g-stack">
+                    <p role="status">Couldn’t check whether a sign-in service is set up.</p>
+                    <Button onClick={() => void readProvider()} tone="outlined">
+                      Try again
+                    </Button>
+                  </div>
+                ) : provider.kind === "loading" ? (
+                  <p role="status">Checking for a sign-in service…</p>
+                ) : null}
+                <Button onClick={() => makePassword(screen.invite)}>Set a password</Button>
+              </>
+            )}
           </div>
         </TaskPage>
       );

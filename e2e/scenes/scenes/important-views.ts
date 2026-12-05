@@ -136,7 +136,12 @@ export const importantViewScenes = [
     id: "home-server-unavailable",
     title: "Home cannot reach the server",
     steps: [],
-    pages: [{ path: "/", captureFault: "server-unavailable", expect: "Home couldn’t load because DataConnect couldn’t reach your server." }],
+    pages: [{
+      path: "/",
+      unavailableRead: "^/_ref/(?:approvals|connectors|dataset/summary)(?:\\?|$)",
+      captureFault: "server-unavailable",
+      expect: "Home couldn’t load because DataConnect couldn’t reach your server.",
+    }],
   }),
   defineScene({
     id: "source-remove-confirm",

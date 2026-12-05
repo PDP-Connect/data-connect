@@ -111,7 +111,8 @@ test("accepts a fragment invite and waits for recovery acknowledgement before co
       assert.match(container.textContent ?? "", expectedCopy1);
       assert.equal(container.querySelector("h2")?.textContent, "Who can see your data");
       assert.match(container.textContent ?? "", /your name, how you sign in and how much space you use/);
-      assert.equal(container.querySelector("details")?.open, false);
+      assert.equal(container.querySelector("details"), null);
+      assert.match(container.textContent ?? "", /Whoever controls the server could get at what it stores/);
 
       await act(async () => button(container, "Continue").click());
       assert.equal(container.querySelector("h1")?.textContent, "How do you want to sign in?");

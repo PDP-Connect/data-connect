@@ -19,7 +19,7 @@ function PreferenceScopeProbe() {
   return <output>{useOwnerPreferencesScope()}</output>;
 }
 
-function mount(fetcher: typeof fetch, onSessionChange?: () => void, scope: { kind: "open" | "signed"; preferencesScope: string } | null = { kind: "signed", preferencesScope: "scope-maya" }) {
+function mount(fetcher: typeof fetch, onSessionChange?: () => void, scope: { kind: "open" | "signed"; preferencesScope: string } | null = { kind: "signed", preferencesScope: "scope-maya" }, answer: unknown = null) {
   dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
   host = dom.window.document.createElement("div");
   dom.window.document.body.append(host);
@@ -41,7 +41,7 @@ function mount(fetcher: typeof fetch, onSessionChange?: () => void, scope: { kin
   globalThis.fetch = fetcher;
   root = createRoot(host);
   act(() => root?.render(
-    <OwnerAccountScopeBoundary scope={scope}>
+    <OwnerAccountScopeBoundary answer={answer} scope={scope}>
       <OwnerAccountProvider onSessionChange={onSessionChange}>
         <main>
           <OwnerAccountGate onRetry={() => undefined}>
@@ -93,6 +93,41 @@ test("an admitted open person gets a preference scope without sign-out controls"
   await flush();
   assert.equal(host?.querySelector("output")?.textContent, "open:scope-local");
   assert.equal(host?.querySelector("form"), null);
+});
+
+const mayaAnswer = { object: "owner_account", name: "Maya", csrfToken: "token-1", preferencesScope: "scope-maya" };
+
+test("a page the server drew from its own read of the session stays drawn while the browser confirms it", async () => {
+  const releases: Array<(response: Response) => void> = [];
+  let requests = 0;
+  const fetcher = () => {
+    requests += 1;
+    return new Promise<Response>(resolve => releases.push(resolve));
+  };
+  let changed = 0;
+  mount(fetcher as typeof fetch, () => { changed += 1; }, { kind: "signed", preferencesScope: "scope-maya" }, mayaAnswer);
+  assert.equal(requests, 1, "the browser still asks the server who is signed in");
+  assert.match(host?.textContent ?? "", /Home content/);
+  assert.doesNotMatch(host?.textContent ?? "", /Checking your session/);
+  await act(async () => releases[0]?.(Response.json(mayaAnswer)));
+  assert.match(host?.textContent ?? "", /Home content/);
+  assert.equal(changed, 0);
+});
+
+test("a confirming check that finds a different session replaces the page the server drew", async () => {
+  let changed = 0;
+  mount(async () => Response.json({ ...mayaAnswer, csrfToken: "token-2" }), () => { changed += 1; }, { kind: "signed", preferencesScope: "scope-maya" }, mayaAnswer);
+  await flush();
+  assert.equal(changed, 1);
+  assert.doesNotMatch(host?.textContent ?? "", /Home content/);
+});
+
+test("a confirming check that finds the session gone replaces the page the server drew", async () => {
+  let changed = 0;
+  mount(async () => new Response(null, { status: 401 }), () => { changed += 1; }, { kind: "signed", preferencesScope: "scope-maya" }, mayaAnswer);
+  await flush();
+  assert.equal(changed, 1);
+  assert.doesNotMatch(host?.textContent ?? "", /Home content/);
 });
 
 test("clears on hide, deduplicates history restore events, and refreshes on return", async () => {

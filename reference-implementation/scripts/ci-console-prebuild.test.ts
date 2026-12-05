@@ -414,26 +414,6 @@ test("the stacked People PRs run the PostgreSQL shards", async (t) => {
   }
 });
 
-test("the reference workflow keeps the existing shard-0 Console build for a People browser check", async () => {
-  const workflow = await readFile(WORKFLOW_PATH, "utf8");
-  const buildIndex = workflow.indexOf("npm --prefix apps/console run build");
-  const step = workflow.match(/      - name: Upload built People Console\n([\s\S]*?)(?=^      - name:)/m);
-  assert.ok(step && step.index !== undefined && buildIndex >= 0 && buildIndex < step.index);
-  const upload = step[1];
-  assert.ok(upload);
-  assert.match(upload, /matrix\.shard == 0/);
-  assert.match(upload, /github\.event_name == 'pull_request'/);
-  assert.match(upload, /github\.base_ref == 'feat\/people'/);
-  assert.match(upload, /startsWith\(github\.base_ref, 'people\/'\)/);
-  assert.match(upload, /actions\/upload-artifact@/);
-  assert.match(upload, /name: reference-console-next-\$\{\{ github\.run_id \}\}/);
-  assert.match(upload, /apps\/console\/\.next\/\*\*/);
-  assert.match(upload, /overwrite: true/);
-  assert.match(upload, /include-hidden-files: true/);
-  assert.match(upload, /if-no-files-found: error/);
-  assert.match(upload, /retention-days: 3/);
-});
-
 test("the mutation job builds the console before Stryker's dry run", async () => {
   // The mutation job runs this cohort's tests too, as Stryker's unmutated
   // baseline. It is not a sharded test lane, so its one build remains in the job.

@@ -165,6 +165,10 @@ export interface ScenePage {
   readonly absent?: readonly string[]
   /** Choose this fictional export before pressing the page button. */
   readonly file?: SceneFile
+  /** Delay only matching GET requests while photographing this page. */
+  readonly delayRead?: string
+  /** Drop only matching GET requests without a response while photographing this page. */
+  readonly unavailableRead?: string
   /** Fail this reference-server read with HTTP 503 while photographing the page. */
   readonly failRead?: string
   /** Check Home sections while only the owner summary read is deliberately pending. */

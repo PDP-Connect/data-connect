@@ -249,19 +249,6 @@ jobs:
           NEXT_PUBLIC_ASK_E2E: ""
         run: npm --prefix apps/console run build
 
-      - name: Upload built People Console
-        if: matrix.shard == 0 && github.event_name == 'pull_request' && (github.base_ref == 'feat/people' || startsWith(github.base_ref, 'people/'))
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: reference-console-next-${{ github.run_id }}
-          path: |
-            apps/console/.next/**
-            !apps/console/.next/cache/**
-          overwrite: true
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 3
-
       - name: Report runner CPU admission
         run: |
           node -e 'const os = require("node:os"); const fs = require("node:fs"); console.log(`runner CPUs: logical=${os.cpus().length} available=${os.availableParallelism()}`); for (const path of ["/sys/fs/cgroup/cpu.max", "/sys/fs/cgroup/cpuset.cpus.effective"]) { if (fs.existsSync(path)) console.log(`${path}: ${fs.readFileSync(path, "utf8").trim()}`); }'
@@ -278,6 +265,29 @@ jobs:
           # boundary here; test-sandbox runs the command directly.
           TEST_SANDBOX_DISABLE: "1"
         run: node scripts/ci-test-resource-sampler.mjs -- npm --prefix reference-implementation run test
+
+      # The household sign-in fixture starts only on a network with no interface but loopback
+      # (e2e/harness-safety.mjs), so the shards leave its test file out (PRIVATE_NETWORK_TEST_FILES in
+      # reference-implementation/scripts/run-tests-discovery.ts). It runs here, once, on SQLite. The hosted
+      # runner's AppArmor policy blocks the unprivileged namespace the vendored sandbox needs, so sudo creates
+      # an empty network namespace and raises loopback in it; setpriv then returns to the runner user with no
+      # capabilities before node starts. sudo is the only reason this step needs it, and the test code never
+      # runs as root. If the namespace has any other interface, this step and the fixture's own guard fail.
+      - name: Test the files that need a private network
+        if: matrix.shard == 4
+        env:
+          PDPP_OWNER_PASSWORD: reference-implementation-ci
+          PDPP_TEST_PROFILE: "memory-default"
+          PDPP_TEST_TIMING: "1"
+          TEST_SANDBOX_DISABLE: "1"
+        run: |
+          sudo -E env "PATH=$PATH" unshare --net -- bash -euo pipefail -c '
+            ip link set lo up
+            ip -brief link show
+            [ "$(ls /sys/class/net)" = "lo" ] || { echo "::error::the private network has an interface besides lo"; exit 1; }
+            exec setpriv --reuid="$SUDO_UID" --regid="$SUDO_GID" --init-groups --inh-caps=-all --bounding-set=-all --no-new-privs \
+              npm --prefix reference-implementation run test:private-network
+          '
 
       - name: Upload shard accounting receipt
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

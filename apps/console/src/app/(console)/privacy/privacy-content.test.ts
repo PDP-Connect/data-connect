@@ -15,14 +15,19 @@ function render(builtInDesktopServer = false) {
   return new JSDOM(renderToStaticMarkup(createElement(PrivacyContent, { builtInDesktopServer }))).window.document;
 }
 
-test("Privacy opens with the approved overview and closed keyboard disclosures", () => {
+test("Privacy opens with the approved overview and one closed keyboard disclosure", () => {
   const document = render();
   const overview = document.querySelector('[data-testid="privacy-overview"]')?.textContent ?? "";
   assert.ok(overview.includes("Where that copy is stored depends on your setup"));
   const details = [...document.querySelectorAll("details")];
+  // One fold: the technical part of "Who can see your data". The storage and network notes are plain sections.
   assert.deepEqual(
     details.map((detail) => detail.querySelector("summary")?.textContent),
-    ["What that means", "Storage and deletion details", "Other services DataConnect contacts"]
+    ["What that means"]
+  );
+  assert.deepEqual(
+    ["storage", "network"].map((id) => document.querySelector(`section#${id} > h2`)?.textContent),
+    ["Storage and deletion", "Other services DataConnect contacts"]
   );
   for (const detail of details) {
     assert.equal(detail.open, false);
