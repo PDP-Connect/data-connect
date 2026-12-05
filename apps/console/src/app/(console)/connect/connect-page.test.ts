@@ -55,6 +55,56 @@ test("an unknown server address leaves setup help with no address or local avail
   }
 });
 
+// A member of someone else's server cannot set up its address; that is the person who runs it.
+test("a member whose server has no usable address is told to ask the person who runs it, never to check or set it up", () => {
+  for (const serverAddress of [
+    { kind: "unknown" as const, member: true as const },
+    { kind: "this-computer" as const, address: "http://127.0.0.1:18700", mcpUrl: "http://127.0.0.1:18700/mcp", member: true as const },
+  ]) {
+    // The chooser has nothing to ask about an address that works on this computer; each assistant page does.
+    for (const appId of serverAddress.kind === "unknown" ? [undefined, "chatgpt"] : ["chatgpt"]) {
+      const html = render({ apps: [], appId, origin: "http://127.0.0.1:18700", serverAddress });
+      assert.match(html, /Ask the person who runs this server/);
+      assert.doesNotMatch(html, /Check the server address|Get an address|could not check how this server is reached|Server setup guide|give this server an address|Other ways/);
+    }
+  }
+  const admin = render({ apps: [], appId: "chatgpt", origin: "http://127.0.0.1:18700", serverAddress: { kind: "unknown" } });
+  assert.match(admin, /Check the server address/, "the person who runs the server still gets the admin's steps");
+});
+
+// The read that says whether this person runs the server failed: it is a member's page or an admin's, nobody knows.
+test("a page that could not tell who is asking gives owner setup advice to no one, and offers a retry", () => {
+  for (const serverAddress of [
+    { kind: "unknown" as const, unread: true as const },
+    { kind: "this-computer" as const, address: "http://127.0.0.1:18700", mcpUrl: "http://127.0.0.1:18700/mcp", unread: true as const },
+  ]) {
+    for (const appId of serverAddress.kind === "unknown" ? [undefined, "chatgpt"] : ["chatgpt"]) {
+      const html = render({ apps: [], appId, origin: "http://127.0.0.1:18700", serverAddress });
+      // The chooser has no heading, so its sentence says what failed; an assistant page's heading says it and a body would repeat it.
+      if (appId) {
+        assert.match(html, /Couldn’t check how this server is reached/);
+        assert.doesNotMatch(html, /could not check how this server is reached/);
+      } else {
+        assert.match(html, /DataConnect could not check how this server is reached\./);
+      }
+      assert.match(html, new RegExp(`href="/connect${appId ? `\\?app=${appId}` : ""}"[^>]*>Try again<`));
+      assert.doesNotMatch(html, /Check the server address|Get an address|Server setup guide|give this server an address|Other ways|If someone else runs this server/);
+    }
+  }
+});
+
+test("a member whose server has a public address connects exactly as an admin does", () => {
+  const html = render({
+    apps: [],
+    appId: "chatgpt",
+    origin: "https://data.example",
+    serverAddress: { kind: "public", address: "https://data.example", mcpUrl: "https://data.example/mcp", member: true },
+  });
+  assert.match(html, /Add DataConnect in ChatGPT/);
+  assert.match(html, /https:\/\/data\.example\/mcp/);
+  assert.doesNotMatch(html, /Ask the person who runs this server|Check the server address/);
+});
+
 const localOrigin = "http://127.0.0.1:17842";
 const loopbackServer = classifyServerAddress({ mcp_resource: mcpEndpoint(localOrigin) });
 const loopbackDesktop = classifyServerAddress({ mcp_resource: "http://127.0.0.1:7665/mcp" });
@@ -438,6 +488,26 @@ test("same-computer assistants copy the declared self-hosted address through eit
       assert.ok(html.includes("Waiting for"));
     }
   }
+});
+
+// "Another app" is the picker's label. Inside a sentence it would read as a name, so the sentences say "your app".
+test("with Another app chosen, every sentence that names the app says your app", () => {
+  const html = render({ origin: "http://localhost:17842", apps: [], appId: "other", serverAddress: loopbackServer });
+  for (const line of [
+    "Add DataConnect in your app",
+    "Choose what your app may read",
+    "Waiting for your app to ask to read your data.",
+    "This page updates when your app asks.",
+    "Give your app the address below.",
+  ]) {
+    assert.ok(html.includes(line), line);
+  }
+  assert.doesNotMatch(html, /in Another app|what Another app|for Another app|when Another app|the app /);
+  const member = render({ origin: "http://127.0.0.1:18700", apps: [], appId: "other", serverAddress: { kind: "unknown", member: true } });
+  assert.ok(!member.includes("Another app can"), "no sentence starts with the picker label");
+  const named = render({ origin: "http://localhost:17842", apps: [], appId: "chatgpt", serverAddress: loopbackServer });
+  assert.match(named, /Add DataConnect in ChatGPT/);
+  assert.match(named, /Choose what ChatGPT may read/);
 });
 
 test("an internet assistant keeps its address guidance and links to the local choices", () => {

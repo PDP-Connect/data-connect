@@ -2392,6 +2392,19 @@ export interface DeploymentDiagnostics {
   }>;
 }
 
+/** How long the optional server-address read may take, headers and body together, before the page stops waiting. */
+export const SERVER_ADDRESS_READ_MS = 5000;
+
+/**
+ * The address an assistant uses to reach this server. Any signed-in person may read it (the deployment
+ * report that also holds it is an admin's page), so the Connect page uses this one. The read is optional
+ * (the page shows a neutral retry when it fails), so a request or a body that never settles is cut off at
+ * `timeoutMs`: the abort signal covers the wait for the answer and the reading of its body.
+ */
+export async function getServerAddress(timeoutMs = SERVER_ADDRESS_READ_MS): Promise<Pick<DeploymentDiagnostics, "mcp_resource"> & { you_run_this_server?: boolean }> {
+  return (await refFetch("/_ref/server-address", undefined, { signal: AbortSignal.timeout(timeoutMs) })) as Pick<DeploymentDiagnostics, "mcp_resource"> & { you_run_this_server?: boolean };
+}
+
 export async function getDeploymentDiagnostics(): Promise<DeploymentDiagnostics> {
   return (await refFetch("/_ref/deployment")) as DeploymentDiagnostics;
 }
