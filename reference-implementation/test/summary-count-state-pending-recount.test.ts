@@ -33,7 +33,7 @@ const INSTANCE_ID = "cin_pending_recount";
 
 interface JsonRecord {
   // biome-ignore lint/suspicious/noExplicitAny: summary rows are untyped JSON at this test boundary.
-  [key: string]: any;
+  [key: string]: any; // eslint-disable-line @typescript-eslint/no-explicit-any
 }
 
 async function withTempDb(fn: () => Promise<void>): Promise<void> {

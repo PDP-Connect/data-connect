@@ -95,6 +95,7 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   // Source identity move: Postgres is a fixture for the connectors, grants and handles rows it rewrites.
   "test/connector-source-identity-move.test.ts",
   "test/connector-summary-dirty-hooks.test.ts",
+  "test/connector-summary-evidence-admitted-unit-postgres.test.ts",
   "test/connector-summary-evidence-canonical-count-cancel-isolation.test.ts",
   "test/connector-summary-evidence-direct-write-source-revision-detection.test.ts",
   "test/connector-summary-evidence-engine-n-slope-postgres.test.ts",
