@@ -404,6 +404,35 @@ test("a background recheck that cannot be answered replaces the page with the co
   assert.doesNotMatch(host?.textContent ?? "", /Home content/);
 });
 
+// Risk: after a first check that failed, focusing the window did nothing (a background check needs a confirmed
+// account), so the could-not-be-verified notice stayed until the person found the retry button.
+test("focusing the window after a first check that failed checks again and shows the page when it answers", async () => {
+  let calls = 0;
+  const browser = mount(async () => {
+    if (calls++ === 0) throw new TypeError("offline");
+    return Response.json(MAYA);
+  });
+  await flush();
+  assert.match(host?.textContent ?? "", /could not be verified/);
+  act(() => browser.dispatchEvent(new browser.Event("focus")));
+  await flush();
+  assert.equal(calls, 2);
+  assert.match(host?.textContent ?? "", /Home content/);
+  assert.doesNotMatch(host?.textContent ?? "", /could not be verified/);
+});
+
+// Risk: a background check compared only the token and scope, so the same session returning a new name kept the old
+// name on screen.
+test("a background recheck of the same session with a new name shows the new name", async () => {
+  const flow = mountWithRecheck(async () => Response.json({ ...MAYA, name: "Maya Renamed" }));
+  await flush();
+  assert.match(host?.textContent ?? "", /Maya/);
+  assert.doesNotMatch(host?.textContent ?? "", /Maya Renamed/);
+  act(() => flow.browser.dispatchEvent(new flow.browser.Event("focus")));
+  await flush();
+  assert.match(host?.textContent ?? "", /Maya Renamed/);
+});
+
 // Risk: a remembered Explore page whose account answer had no usable scope returned early, so the page stayed on
 // "Checking your session" or blank with no way to try again. Oracle: the notice and its button.
 for (const [label, account] of [

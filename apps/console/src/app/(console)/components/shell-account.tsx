@@ -41,6 +41,11 @@ function rememberedExploreScope(): string | null {
   return new URLSearchParams(window.location.search).get(SAVED_VIEW_SCOPE_PARAM);
 }
 
+function sameAccount(a: OwnerAccount, b: OwnerAccount): boolean {
+  return a.name === b.name && a.csrfToken === b.csrfToken && a.preferencesScope === b.preferencesScope
+    && ("sessionRef" in a ? a.sessionRef : null) === ("sessionRef" in b ? b.sessionRef : null);
+}
+
 function parseOwnerAccount(value: unknown): OwnerAccount | null {
   if (typeof value !== "object" || value === null) return null;
   const account = value as Record<string, unknown>;
@@ -175,7 +180,8 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
             }
             setRememberedViewSuspended(false);
           }
-          const unchanged = background && value && lastAccount?.csrfToken === value.csrfToken && lastAccount.preferencesScope === value.preferencesScope;
+          // The same session shown with a different name (or sign-in reference) still has to replace what is on screen.
+          const unchanged = background && value && lastAccount !== null && sameAccount(lastAccount, value);
           if (value) lastAccount = value;
           if (!unchanged) setAccount(value);
           setUnavailable(!value);
@@ -230,7 +236,8 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
       if (suspended) resumeIfVisible();
       else {
         recheckOnReturn = false;
-        refreshAccount(true);
+        // A first check that failed has no confirmed account to keep on screen: check again as a normal first check.
+        refreshAccount(lastAccount !== null);
       }
     }
 
