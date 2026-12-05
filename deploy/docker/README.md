@@ -201,7 +201,7 @@ Run the steps in order in one `bash` session you can afford to lose (start it wi
 at the first error. The steps assume nobody else changes these containers or volumes while you work:
 no other command, script or Compose project creating, removing or writing to the volume or the old
 container. The only thing they delete is a volume that step 2 itself created and then failed to fill.
-The old container and the `backup` folder stay until you remove them yourself, at the end of step 3.
+The old container and the `backup` and `backup-scan` folders stay until you remove them yourself, at the end of step 3.
 
 1. Find where the old container keeps its database, and whether that place is kept:
 
@@ -224,12 +224,24 @@ The old container and the `backup` folder stay until you remove them yourself, a
      DB=<the PDPP_DB_PATH value, for example /app/data/pdpp.sqlite>
      export NAME="$(basename "$DB")"
      docker stop "$OLD"
-     mkdir backup
-     docker cp "$OLD:$DB" "backup/$NAME"        # the database itself must copy, or this stops
-     for ext in -wal -shm; do
-       docker cp "$OLD:$DB$ext" "backup/$NAME$ext" 2>/dev/null || echo "no $NAME$ext (normal after a clean stop)"
+     mkdir backup backup-scan
+     # Copy the database's whole folder in one step. A file the container does not have is then simply
+     # missing from the copy, while a copy that fails stops this script. A single "docker cp" of a -wal
+     # file cannot tell those two apart, and a database copied without its -wal file loses its newest data.
+     docker cp "$OLD:$(dirname "$DB")/." backup-scan
+     [ -f "backup-scan/$NAME" ] || { echo "$NAME is not in the container's folder; nothing was backed up"; exit 1; }
+     for ext in "" -wal -shm; do
+       if [ -e "backup-scan/$NAME$ext" ]; then
+         cp -p "backup-scan/$NAME$ext" "backup/$NAME$ext"
+       else
+         echo "no $NAME$ext in the container (normal for -wal and -shm after a clean stop)"
+       fi
      done
      ```
+
+     The `backup-scan` folder is a scratch copy of the whole folder. Only the files you listed go on to
+     step 2. If the old container still has a `-wal` file, the backup now has it, and step 2 checks the
+     copy on the volume against it.
 
 2. Copy the identity file, and the database backup if you made one, onto the named volume, then open
    the copy and compare it with the backup:

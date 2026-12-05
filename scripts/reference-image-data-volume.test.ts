@@ -124,7 +124,7 @@ test("the Railway SQLite example puts the database on the volume that holds the 
 test("the Docker upgrade checks where the SQLite database lives before the old container is removed", () => {
   const docker = readFileSync(path.join(root, "deploy/docker/README.md"), "utf8");
   const check = docker.indexOf("printenv PDPP_DATABASE_URL PDPP_DB_PATH DB_PATH");
-  const backup = docker.indexOf('docker cp "$OLD:$DB" "backup/$NAME"');
+  const backup = docker.indexOf('docker cp "$OLD:$(dirname "$DB")/." backup-scan');
   const restore = docker.indexOf("cp -p /backup/* /var/lib/pdpp/");
   const verify = docker.indexOf("The copy on the volume matches the backup.");
   const remove = docker.indexOf("Only after step 2 printed");
@@ -135,7 +135,10 @@ test("the Docker upgrade keeps the database's own name and tells the new contain
   const docker = readFileSync(path.join(root, "deploy/docker/README.md"), "utf8");
   // The file is copied out and onto the volume under one name, taken from the old PDPP_DB_PATH.
   assert.match(docker, /export NAME="\$\(basename "\$DB"\)"/u);
-  assert.match(docker, /docker cp "\$OLD:\$DB\$ext" "backup\/\$NAME\$ext"/u);
+  assert.match(docker, /docker cp "\$OLD:\$\(dirname "\$DB"\)\/\." backup-scan/u);
+  assert.match(docker, /cp -p "backup-scan\/\$NAME\$ext" "backup\/\$NAME\$ext"/u);
+  // A failed copy of the -wal file stops the script; it is never read as "no -wal file".
+  assert.doesNotMatch(docker, /docker cp "\$OLD:\$DB\$ext"[^\n]*2>\/dev\/null/u);
   assert.match(docker, /-e PDPP_DB_PATH=\/var\/lib\/pdpp\/"\$NAME"/u);
   // No step tells the new server to look for a fixed name that the copy may not have.
   assert.doesNotMatch(docker, /needs `PDPP_DB_PATH=\/var\/lib\/pdpp\/pdpp\.sqlite`/u);

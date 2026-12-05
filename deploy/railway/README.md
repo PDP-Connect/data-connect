@@ -156,7 +156,9 @@ sent, take the file with you. It holds the server's private key: keep it private
 copy afterwards. Every path below is the configured data folder, `PDPP_DATA_DIR`.
 
 1. Before changing anything, read the file out of the running service:
-   `railway ssh -- sh -c 'base64 -w0 "${PDPP_DATA_DIR:-/app/data}/instance-identity.json"' > identity.b64`
+   `(umask 077; mkdir identity-backup && railway ssh -- sh -c 'base64 -w0 "${PDPP_DATA_DIR:-/app/data}/instance-identity.json"' > identity-backup/identity.b64)`
+   The file holds the server's private key: whoever can read it can act as the server. The command
+   makes a folder only you can open (mode 700) and writes the file inside it, readable only by you.
 2. If the service uses SQLite, check where the database is. A database file outside the volume
    you are about to attach is lost with the old container: copy it onto the volume too
    (`PDPP_DB_PATH` names it).
@@ -168,11 +170,11 @@ copy afterwards. Every path below is the configured data folder, `PDPP_DATA_DIR`
    nothing if the data folder is not a mounted volume:
 
    ```sh
-   railway ssh -- sh -c 'set -e; d="${PDPP_DATA_DIR:-/var/lib/pdpp}"; grep -q " $d " /proc/mounts || { echo "$d is not a mounted volume; nothing written"; exit 1; }; f="$d/instance-identity.json"; base64 -d > "$f.tmp"; chmod 600 "$f.tmp"; grep -q private_key "$f.tmp"; mv "$f.tmp" "$f"; echo "restored $f"' < identity.b64
+   railway ssh -- sh -c 'set -e; d="${PDPP_DATA_DIR:-/var/lib/pdpp}"; grep -q " $d " /proc/mounts || { echo "$d is not a mounted volume; nothing written"; exit 1; }; f="$d/instance-identity.json"; base64 -d > "$f.tmp"; chmod 600 "$f.tmp"; grep -q private_key "$f.tmp"; mv "$f.tmp" "$f"; echo "restored $f"' < identity-backup/identity.b64
    ```
 
 5. Remove the start command and redeploy. The server now starts with the old identity. Delete
-   `identity.b64`.
+   the `identity-backup` folder and the file in it.
 
 The `railway` commands are not run by any test.
 
