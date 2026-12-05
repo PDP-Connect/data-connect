@@ -181,7 +181,7 @@ function ActiveFilterChips({ params }: { params: Params }) {
       <ul aria-label="Active filters" className="mt-2 grid gap-1">
       {params.status ? (
         <li>
-          Status: <Tag>{enumText(params.status)}</Tag>
+          Status: {enumReading(params.status).text ? <Tag>{enumReading(params.status).text}</Tag> : null}<UnknownValueCode value={params.status} />
         </li>
       ) : null}
       {params.q ? (

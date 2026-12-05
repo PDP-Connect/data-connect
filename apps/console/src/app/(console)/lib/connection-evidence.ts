@@ -602,8 +602,9 @@ export function formatSourceHeartbeat(
     return {
       dimension: "Check-in",
       label: "Check-in · stale",
+      // A status with no name is not written into the sentence; the page keeps it as a labelled code.
       title: observed
-        ? `DataConnect there last said “${enumLabel(observed) ?? observed}”, but that was more than ${formatLeaseWindow(source.heartbeat_lease_ms)} ago, so it may be out of date.`
+        ? `DataConnect there last said ${enumLabel(observed) === null ? "something" : `“${enumLabel(observed)}”`}, but that was more than ${formatLeaseWindow(source.heartbeat_lease_ms)} ago, so it may be out of date.`
         : `No check-in within the last ${formatLeaseWindow(source.heartbeat_lease_ms)}.`,
       tone: "warning",
       value: "stale",
@@ -620,7 +621,7 @@ export function formatSourceHeartbeat(
   }
   return {
     dimension: "Check-in",
-    label: `Check-in · ${enumLabel(health) ?? health}`,
+    label: `Check-in · ${enumLabel(health) ?? "Reported"}`,
     title: `Checked in within the last ${formatLeaseWindow(source.heartbeat_lease_ms)}.`,
     tone: health === "blocked" ? "danger" : "neutral",
     value: health,
@@ -1132,8 +1133,10 @@ export function derivePrimaryRowAction(input: {
 }
 
 export interface CollectionRateReadout {
-  /** Plain sentence plus a labelled code, or null when the request rate was never lowered. */
+  /** Plain sentence, or null when the request rate was never lowered. */
   backoffLabel: string | null;
+  /** The source's own reason for the slowdown: shown as a labelled code beside the sentence, never inside it. */
+  backoffCode: string | null;
   /** "ceiling N/min" sub-line. */
   ceilingLabel: string;
   /** "current N/min" headline. */
@@ -1169,11 +1172,12 @@ export function formatCollectionRateReadout(
     Number.isFinite(backoff.at_interval_ms) &&
     typeof backoff.reason === "string"
       ? [
-          `DataConnect slowed down its requests to this source after it pushed back. Code: ${backoff.reason}.`,
+          "DataConnect slowed down its requests to this source after it pushed back.",
           `Interval at slowdown: ${backoff.at_interval_ms.toLocaleString()}ms.`,
         ].join(" ")
       : null;
   return {
+    backoffCode: backoffLabel === null ? null : (backoff?.reason ?? null),
     backoffLabel,
     ceilingLabel: `ceiling ${rate.ceiling_rate_per_min.toLocaleString()}/min · interval ${rate.ceiling_interval_ms.toLocaleString()}ms`,
     currentLabel: `${rate.effective_rate_per_min.toLocaleString()}/min · interval ${rate.current_interval_ms.toLocaleString()}ms`,

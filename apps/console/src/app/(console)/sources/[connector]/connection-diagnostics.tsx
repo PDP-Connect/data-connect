@@ -28,6 +28,7 @@ import {
   summarizeSchedule,
 } from "../../lib/connection-evidence.ts";
 import { dispositionForInstallState } from "../../lib/connector-implementation.ts";
+import { UnknownValueCode } from "../../activity/enum-value.tsx";
 import { enumReading } from "../../lib/enum-labels.ts";
 import type {
   DeviceSourceInstance,
@@ -717,6 +718,7 @@ function CollectionRateDiagnostics({ connectionHealth }: { connectionHealth: Ref
           data-testid="diagnostics-collection-rate-backoff"
         >
           {readout.backoffLabel}
+          {readout.backoffCode ? <> Code: <code className="font-mono">{readout.backoffCode}</code></> : null}
         </p>
       ) : null}
     </div>
@@ -1045,6 +1047,7 @@ function SourceHeartbeat({ source }: { source: DeviceSourceInstance }) {
       title={heartbeat.title}
     >
       {heartbeat.label}
+      {beyondLease ? null : <UnknownValueCode value={heartbeat.value} />}
       {source.last_heartbeat_at ? (
         <>
           {" · "}
