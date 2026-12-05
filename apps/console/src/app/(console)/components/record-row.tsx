@@ -50,7 +50,7 @@ export function RecordRow({ entry, now, underDayHeading = false, timeLabel, deta
  * Consecutive records that would all read "<Kind> from <date>", as one row. It opens in place to the
  * records themselves (`children`), so none of them becomes unreachable.
  */
-export function RecordRunRow({ at, connectorId, label, now, source, hideMark = false, children }: {
+export function RecordRunRow({ at, connectorId, label, now, open, source, hideMark = false, children }: {
   /** The newest record's time. */
   at: string;
   connectorId: string;
@@ -59,10 +59,12 @@ export function RecordRunRow({ at, connectorId, label, now, source, hideMark = f
   /** The source's plain name. */
   source: string;
   hideMark?: boolean;
+  /** Held open while one of its records is the selected one, so keyboard selection never lands on a hidden row. */
+  open?: boolean;
   children: ReactNode;
 }) {
   return (
-    <details className="rr-g-run">
+    <details className="rr-g-run" open={open}>
       <summary className="rr-g-run__summary">
         <Row
           name={<span className="rr-g-record-name">{label}</span>}

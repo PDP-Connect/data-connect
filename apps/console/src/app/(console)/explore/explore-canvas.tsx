@@ -1799,12 +1799,12 @@ function FeedRow({
 }
 
 /** A run of records that would all read the same date fallback, drawn as one row. */
-function FeedRunRow({ run, label, children }: { run: readonly ExplorerFeedEntry[]; label: string; children: ReactNode }) {
+function FeedRunRow({ run, label, selectedPeekParam, children }: { run: readonly ExplorerFeedEntry[]; label: string; selectedPeekParam: string | null; children: ReactNode }) {
   const { singleSource } = useContext(ExploreRowContext);
   const [first] = run;
   if (!first) return null;
   return (
-    <RecordRunRow at={recordTimeValue(first)} connectorId={first.connectorId} hideMark={singleSource} label={label} now={useExploreNow()} source={first.sourceName ?? first.connectionDisplayName ?? "Data source"}>
+    <RecordRunRow at={recordTimeValue(first)} connectorId={first.connectorId} hideMark={singleSource} label={label} now={useExploreNow()} open={selectedPeekParam !== null && run.some((member) => explorerPeekParam(member) === selectedPeekParam) ? true : undefined} source={first.sourceName ?? first.connectionDisplayName ?? "Data source"}>
       {children}
     </RecordRunRow>
   );
@@ -1871,7 +1871,7 @@ function BurstRow({
         {groupDateFallbackRuns(visibleEntries).map((item) => {
           if ("run" in item) {
             return (
-              <FeedRunRow key={`run:${item.run.map(explorerPeekParam).join("|")}`} label={item.label} run={item.run}>
+              <FeedRunRow key={`run:${item.run.map(explorerPeekParam).join("|")}`} label={item.label} run={item.run} selectedPeekParam={selectedPeekParam}>
                 {item.run.map(renderEntry)}
               </FeedRunRow>
             );
@@ -2196,7 +2196,7 @@ function FeedDays({
               if ("run" in dayItem.item) {
                 const { label, run } = dayItem.item;
                 return (
-                  <FeedRunRow key={`run:${run.map(explorerPeekParam).join("|")}`} label={label} run={run}>
+                  <FeedRunRow key={`run:${run.map(explorerPeekParam).join("|")}`} label={label} run={run} selectedPeekParam={selectedPeekParam}>
                     {run.map(renderEntry)}
                   </FeedRunRow>
                 );

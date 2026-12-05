@@ -832,11 +832,16 @@ function timelineRecordToEntry(
   const connectionDisplayName = summary
     ? connectorSummaryDisplayName(summary)
     : formatConnectionDisplayName(null, null, rec.connector_id);
+  const connectionKnown = filteredSummaries.some(
+    (s) => s.connection_id === rec.connector_instance_id || s.connector_instance_id === rec.connector_instance_id
+  );
   const sourceName = summary ? formatConnectionDisplayName(null, summary.connector_display_name, rec.connector_id) : undefined;
   return {
     accountLabel: summary && sourceName ? connectorAccountLabel(summary, sourceName, connectionDisplayName) : undefined,
     blobAffordance: buildBlobAffordance(data, fieldCapabilities) ?? undefined,
     sourceName,
+    connectionKnown,
+    presentFields: Object.entries(data).filter(([, value]) => hasValue(value)).map(([name]) => name),
     connectionDisplayName,
     connectionId,
     connectorId: rec.connector_id,
@@ -2333,8 +2338,13 @@ async function dispatchFeed(args: {
 }
 
 interface ManifestMetadata {
-  /** Streams that declare a parent stream they belong to (from relationships; see `streamBelongsTo`). */
-  belongsToParent: Map<string, boolean>;
+  /** The fields of a stream whose value names a parent record (from relationships; see `streamBelongsTo`). */
+  parentKeys: Map<string, readonly string[]>;
+  /**
+   * The fields whose value is the record's own content: a declared title, secondary text or amount, a blob
+   * field, or a declared attachment list. Empty when the stream declares none, which means "cannot tell".
+   */
+  contentFields: Map<string, readonly string[]>;
   /** Where a record of the stream with an empty title may borrow its name (see `streamTitleFromChild`). */
   childTitles: Map<string, ChildTitleSource>;
   feedRoles: Map<string, FeedRole>;
@@ -2602,7 +2612,8 @@ export function manifestConnectorKey(manifest: { connector_id: string; connector
 
 async function buildManifestMetadata(dataSource: Pick<DashboardDataSource, "listConnectorManifests">): Promise<ManifestMetadata> {
   const maps = {
-    belongsToParent: new Map<string, boolean>(),
+    parentKeys: new Map<string, readonly string[]>(),
+    contentFields: new Map<string, readonly string[]>(),
     childTitles: new Map<string, ChildTitleSource>(),
     feedRoles: new Map<string, FeedRole>(),
     recordLabels: new Map<string, string>(),
@@ -2624,7 +2635,8 @@ async function buildManifestMetadata(dataSource: Pick<DashboardDataSource, "list
       const streams = manifest.streams as ManifestStream[];
       const key = searchTimestampMetadataKey(connectorKey, stream.name);
       maps.feedRoles.set(key, streamFeedRole(stream, streams));
-      maps.belongsToParent.set(key, streamBelongsTo(stream, streams).length > 0);
+      maps.parentKeys.set(key, streamBelongsTo(stream, streams).map((parent) => parent.foreignKey));
+      maps.contentFields.set(key, streamContentFields(stream));
       const childTitle = streamTitleFromChild(stream, streams);
       if (childTitle) {
         maps.childTitles.set(key, childTitle);
@@ -2634,12 +2646,53 @@ async function buildManifestMetadata(dataSource: Pick<DashboardDataSource, "list
   return maps;
 }
 
-/** The manifest's facts about a stream, attached to each feed entry of that stream. */
+/** A value a person could read or open: text, a number, a true flag, a list or object with something in it. */
+function hasValue(value: unknown): boolean {
+  if (typeof value === "string") return value.trim().length > 0;
+  if (typeof value === "number") return Number.isFinite(value);
+  if (typeof value === "boolean") return value;
+  if (Array.isArray(value)) return value.length > 0;
+  return value !== null && typeof value === "object" && Object.keys(value).length > 0;
+}
+
+/**
+ * The fields of a stream that make up what the record itself says: declared title, secondary text and
+ * amount, any blob (a declared blob type or blob projection), and a list or flag named for one of the
+ * stream's own relationships (`attachments`, `attachment_ids`, `has_attachments`). Checked against the
+ * record's raw values, not against how a title would be worded.
+ */
+function streamContentFields(stream: ManifestStream): string[] {
+  const fields: string[] = [];
+  const related = (stream.relationships ?? []).map((relation) => relation.name.toLowerCase());
+  for (const [name, schema] of Object.entries(stream.schema?.properties ?? {})) {
+    const declared = (schema ?? {}) as Record<string, unknown>;
+    const role = declared.x_pdpp_role;
+    const lower = name.toLowerCase();
+    const singular = (relation: string) => relation.replace(/s$/u, "");
+    if (
+      role === "primary-title" || role === "secondary" || role === "amount" ||
+      String(declared.x_pdpp_type).toLowerCase() === "blob" ||
+      Object.keys(declared).some((key) => key.startsWith("x_pdpp_blob")) ||
+      related.some((relation) => lower === relation || lower === `${singular(relation)}_ids` || lower === `has_${relation}`)
+    ) {
+      fields.push(name);
+    }
+  }
+  return fields;
+}
+
+/** The manifest's facts about a stream and this record's own values, attached to each feed entry. */
 function withManifestFacts(entry: ExplorerFeedEntry, meta: ManifestMetadata): ExplorerFeedEntry {
   const key = searchTimestampMetadataKey(entry.connectorId, entry.stream);
+  const { presentFields, ...rest } = entry;
+  const present = new Set(presentFields ?? []);
+  const content = meta.contentFields.get(key) ?? [];
   return {
-    ...entry,
-    belongsToParent: meta.belongsToParent.get(key) ?? false,
+    ...rest,
+    // Contained only when this record's own parent key has a value: an optional parent left empty contains nothing.
+    belongsToParent: (meta.parentKeys.get(key) ?? []).some((field) => present.has(field)),
+    // Undefined when the stream declares nothing to judge by, so the record is never hidden on a guess.
+    hasOwnContent: content.length === 0 || presentFields === undefined ? undefined : content.some((field) => present.has(field)),
     feedRole: meta.feedRoles.get(key),
     recordLabel: meta.recordLabels.get(key),
   };
@@ -2656,7 +2709,9 @@ function titleText(value: unknown): string | undefined {
 /**
  * Name an untitled record from the first record of the child stream its manifest declares
  * (`streamTitleFromChild`). The lookup asks the source once per record, only for records whose
- * own title is empty, and a failed or empty answer leaves the record as it was.
+ * own title is empty and whose connection is known exactly (a record whose connection is missing or only
+ * matched by source type could read another account's parent), and a failed or empty answer leaves
+ * the record as it was.
  */
 async function nameEntriesFromFirstChild(
   entries: ExplorerFeedEntry[],
@@ -2670,7 +2725,7 @@ async function nameEntriesFromFirstChild(
   const wanted = entries
     .map((entry, index) => ({ entry, index, source: meta.childTitles.get(searchTimestampMetadataKey(entry.connectorId, entry.stream)) }))
     .filter((item): item is { entry: ExplorerFeedEntry; index: number; source: ChildTitleSource } =>
-      item.source !== undefined && !titleText(item.entry.preview?.title) && !item.entry.snippet)
+      item.source !== undefined && item.entry.connectionKnown === true && !titleText(item.entry.preview?.title) && !item.entry.snippet)
     .slice(0, CHILD_NAME_LOOKUPS_PER_PAGE);
   if (wanted.length === 0) {
     return entries;
@@ -2682,7 +2737,8 @@ async function nameEntriesFromFirstChild(
         count: "none",
         filter: { [source.foreignKey]: entry.recordId },
         limit: 1,
-        order: "asc",
+        // The child's own declared order, earliest first; a child declaring none keeps the source's default order.
+        ...(source.orderField ? { sort: source.orderField } : { order: "asc" as const }),
       });
       return titleText(page.data[0]?.data[source.titleField]);
     } catch {

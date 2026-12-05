@@ -218,6 +218,8 @@ export interface DashboardDataSource {
       filter?: Record<string, string>;
       limit?: number;
       order?: "asc" | "desc";
+      /** Sort by this field (the stream's declared cursor field), ascending. */
+      sort?: string;
       window?: "exact" | "none";
     }
   ) => Promise<RecordsPage>;

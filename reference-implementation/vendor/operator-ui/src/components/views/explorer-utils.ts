@@ -42,8 +42,17 @@ export interface ExplorerFeedEntry {
   blobAffordance?: ExplorerBlobAffordance | undefined;
   /** The account this record's connection is for, without the source's name in front; absent when there is none to show. */
   accountLabel?: string | undefined;
-  /** True when the record's stream declares a parent stream it belongs to (a message of a conversation). */
+  /** True when this record's own key for a declared parent stream has a value (a message of a conversation). */
   belongsToParent?: boolean | undefined;
+  /** True when the record's connection is one of the known connections, matched by its own instance id and not by source type. */
+  connectionKnown?: boolean | undefined;
+  /**
+   * Whether the record itself says anything: a value in a declared title, secondary text, amount, blob or
+   * attachment field. Undefined when the stream declares none of these, or the entry is a search hit.
+   */
+  hasOwnContent?: boolean | undefined;
+  /** The fields that hold a value; used while presenting, then dropped. */
+  presentFields?: readonly string[] | undefined;
   /** The source's own name ("ChatGPT"), never joined to an account. */
   sourceName?: string | undefined;
   connectionDisplayName: string | null;

@@ -48,22 +48,26 @@ export function homeRecordRows(entries: ExplorerFeedEntry[], offset: number | nu
   const eligible = eligibleHomeEntries(entries, hiddenKinds)
   const sample = eligible.slice(0, HOME_RECORD_SAMPLE)
     .sort((left, right) => Date.parse(recordTimeValue(right)) - Date.parse(recordTimeValue(left)));
-  const groups = new Map<string, { total: number; shown: number; lastShown: ExplorerFeedEntry | null }>();
+  const groups = new Map<string, { total: number; shownRecords: number; shownRows: number; lastShown: ExplorerFeedEntry | null }>();
   const visible: { day: string | null; entry: ExplorerFeedEntry; key: string; run?: { label: string; run: readonly ExplorerFeedEntry[] } }[] = [];
 
+  const dayOf = (entry: ExplorerFeedEntry) => (offset === null ? null : entryDay(entry, timeZone ?? offset));
   // A stretch of records that would all read "<Kind> from <date>" is one row, so a list never repeats it.
-  for (const item of groupDateFallbackRuns(sample)) {
+  // It never crosses a local day: each day is grouped on its own. Counts below are records, not rows.
+  for (const item of groupDateFallbackRuns(sample, (entry) => dayOf(entry) ?? "")) {
     const entry = "run" in item ? item.run[0] as ExplorerFeedEntry : item.entry;
-    const day = offset === null ? null : entryDay(entry, timeZone ?? offset);
+    const day = dayOf(entry);
     const key = sourceDayKey(entry, day);
     let group = groups.get(key);
     if (!group) {
-      group = { total: 0, shown: 0, lastShown: null };
+      group = { total: 0, shownRecords: 0, shownRows: 0, lastShown: null };
       groups.set(key, group);
     }
-    group.total += 1;
-    if (visible.length < HOME_RECORD_ROW_LIMIT && group.shown < SOURCE_DAY_ROW_LIMIT) {
-      group.shown += 1;
+    const records = "run" in item ? item.run.length : 1;
+    group.total += records;
+    if (visible.length < HOME_RECORD_ROW_LIMIT && group.shownRows < SOURCE_DAY_ROW_LIMIT) {
+      group.shownRows += 1;
+      group.shownRecords += records;
       group.lastShown = entry;
       visible.push({ day, entry, key, ...("run" in item ? { run: item } : {}) });
     }
@@ -78,7 +82,7 @@ export function homeRecordRows(entries: ExplorerFeedEntry[], offset: number | nu
   return visible.map(({ day, entry, key, run }) => {
     const group = groups.get(key);
     const lastForSourceDay = group?.lastShown === entry;
-    const unshown = lastForSourceDay ? group.total - group.shown : 0;
+    const unshown = lastForSourceDay ? group.total - group.shownRecords : 0;
     const knownExtra = lastForSourceDay && key === incompleteKey;
     return { day, entry, more: unshown || Number(knownExtra), partial: unshown > 0 && knownExtra, ...(run ? { run } : {}) };
   });

@@ -11,6 +11,7 @@ const manifestOf = (name: string) =>
   JSON.parse(readFileSync(new URL(`../../../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/${name}/manifest.json`, import.meta.url), "utf8"));
 const record = (connector_id: string, stream: string, record_key: string, data: Record<string, unknown>, emitted_at = "2026-12-05T10:00:00Z") =>
   ({ connector_id, connector_instance_id: `${connector_id}-1`, data, emitted_at, object: "timeline_record" as const, record_key, stream });
+const gmailSource = { connection_id: "gmail-1", connector_display_name: "Gmail", connector_id: "gmail", connector_instance_id: "gmail-1", display_name: "Gmail", membership_state: "complete" as const, streams: [] };
 const source = { connection_id: "chatgpt-1", connector_display_name: "ChatGPT", connector_id: "chatgpt", connector_instance_id: "chatgpt-1", display_name: "ChatGPT - me@example.com", membership_state: "complete" as const, streams: [] };
 
 // ChatGPT, as shipped: a conversation with a title and message children, one of them an empty system message.
@@ -30,15 +31,38 @@ test("a message with no text of its own is not a row on its own, and a message w
   assert.equal(isMixedFeedRow(entries[1]!, ["messages"]), true);
 });
 
-test("a record that belongs to a parent stays a row when it has a title or an amount; an unrelated empty record stays too", () => {
-  const entry = (extra: Partial<ExplorerFeedEntry>) => ({ connectorId: "x", stream: "s", feedRole: "row", belongsToParent: true, preview: { kind: "titled" }, ...extra }) as ExplorerFeedEntry;
+test("only a record whose own parent key has a value and that says nothing itself is kept out of mixed lists", () => {
+  const entry = (extra: Partial<ExplorerFeedEntry>) => ({ connectorId: "x", stream: "s", feedRole: "row", belongsToParent: true, hasOwnContent: false, ...extra }) as ExplorerFeedEntry;
   assert.equal(isMixedFeedRow(entry({})), false);
-  assert.equal(isMixedFeedRow(entry({ preview: { kind: "titled", author: "system" } })), false);
-  assert.equal(isMixedFeedRow(entry({ preview: { kind: "titled", title: "Lunch with Sam" } })), true, "a Slack message or a transaction with a title");
-  assert.equal(isMixedFeedRow(entry({ preview: { kind: "money", amount: "12.00" } })), true, "an amount is the record's own content");
-  assert.equal(isMixedFeedRow(entry({ belongsToParent: false })), true, "no declared parent");
-  assert.equal(isMixedFeedRow(entry({ preview: undefined, snippet: "matched words" })), true, "a search hit has no preview to judge");
-  assert.equal(isMixedFeedRow(entry({ feedRole: "part", preview: { kind: "titled", title: "A" } })), false, "declared parts still leave mixed lists");
+  assert.equal(isMixedFeedRow(entry({ hasOwnContent: true })), true, "a Slack message with text, a transaction with an amount");
+  assert.equal(isMixedFeedRow(entry({ hasOwnContent: undefined })), true, "nothing declared to judge by, or a search hit: never hidden on a guess");
+  assert.equal(isMixedFeedRow(entry({ belongsToParent: false })), true, "no parent key on this record");
+  assert.equal(isMixedFeedRow(entry({ feedRole: "part", hasOwnContent: true })), false, "declared parts still leave mixed lists");
+  assert.equal(isMixedFeedRow(entry({}), ["s"]), true, "a chosen kind lists every record");
+});
+
+test("a record is judged by its own values: parent key present, content declared and non-empty", async () => {
+  const message = (data: Record<string, unknown>) => record("chatgpt", "messages", "m", { id: "m", role: "system", ...data });
+  const rows = async (data: Record<string, unknown>) => {
+    const [entry] = await presentTimelineRecords([message(data)], [source], noChildLookup);
+    return { belongsToParent: entry!.belongsToParent, hasOwnContent: entry!.hasOwnContent, row: isMixedFeedRow(entry!), leaked: entry!.presentFields };
+  };
+  assert.deepEqual(await rows({ conversation_id: "c1", content: "" }), { belongsToParent: true, hasOwnContent: false, leaked: undefined, row: false });
+  // Optional parent left empty: nothing contains the record, so it is not hidden.
+  assert.equal((await rows({ conversation_id: null, content: "" })).row, true);
+  assert.equal((await rows({ content: "" })).row, true);
+  // Text after a blank first line, and a file with no text, are content.
+  assert.equal((await rows({ conversation_id: "c1", content: "\n\nSecond line has the words" })).row, true);
+  assert.equal((await rows({ conversation_id: "c1", content: "", blob_ref: { href: "/blobs/1", size_bytes: 10 } })).row, true);
+  // Not a title: whitespace is still nothing.
+  assert.equal((await rows({ conversation_id: "c1", content: "   " })).row, false);
+});
+
+test("an amount counts as content", async () => {
+  const manifest = { connector_id: "bank", streams: [{ name: "balances", relationships: [{ cardinality: "has_one", foreign_key: "account_id", name: "account", stream: "accounts" }], schema: { properties: { account_id: { type: "string" }, amount: { type: "number", x_pdpp_role: "amount" } } } }, { name: "accounts", schema: { properties: { id: { type: "string" } } } }] };
+  const present = (data: Record<string, unknown>) => presentTimelineRecords([record("bank", "balances", "b", { account_id: "a1", ...data })], [], { listConnectorManifests: async () => [manifest] } as never);
+  assert.equal(isMixedFeedRow((await present({ amount: 0 }))[0]!), true, "zero is still a figure");
+  assert.equal(isMixedFeedRow((await present({ amount: null }))[0]!), false);
 });
 
 test("a Gmail message's declared bodies are not read as a parent", async () => {
@@ -59,8 +83,8 @@ test("a thread with no subject is named from its first message through the decla
   const asked: unknown[] = [];
   const dataSource = {
     listConnectorManifests: async () => [gmailWithThreadRelation()],
-    queryRecords: async (connectorId: string, stream: string, opts: { filter?: Record<string, string>; limit?: number; order?: string }) => {
-      asked.push({ connectorId, filter: opts.filter, limit: opts.limit, order: opts.order, stream });
+    queryRecords: async (connectorId: string, stream: string, opts: { connectionId?: string; filter?: Record<string, string>; limit?: number; order?: string; sort?: string }) => {
+      asked.push({ connectionId: opts.connectionId, connectorId, filter: opts.filter, limit: opts.limit, order: opts.order, sort: opts.sort, stream });
       return { data: [{ data: { subject: "Dinner on Friday?" }, id: "g1" }], has_more: true, object: "list" };
     },
   } as never;
@@ -68,17 +92,35 @@ test("a thread with no subject is named from its first message through the decla
     record("gmail", "threads", "t1", { id: "t1", subject: null }),
     record("gmail", "threads", "t2", { id: "t2", subject: "Already named" }),
   ];
-  const entries = await presentTimelineRecords(records, [], dataSource);
+  const entries = await presentTimelineRecords(records, [gmailSource], dataSource);
   assert.deepEqual(entries.map(entry => exploreRecordRow(entry).title), ["Dinner on Friday?", "Already named"]);
-  assert.deepEqual(asked, [{ connectorId: "gmail", filter: { thread_id: "t1" }, limit: 1, order: "asc", stream: "messages" }]);
+  // Asked of the record's own connection, ordered by the child's declared cursor field, earliest first.
+  assert.deepEqual(asked, [{ connectionId: "gmail-1", connectorId: "gmail", filter: { thread_id: "t1" }, limit: 1, order: undefined, sort: "received_at", stream: "messages" }]);
 });
 
 test("without the declared relationship a thread stays unnamed, and a failed lookup never fails the list", async () => {
   const unnamed = [record("gmail", "threads", "t1", { id: "t1", subject: null }, "2026-12-05T10:00:00Z")];
   const shipped = await presentTimelineRecords(unnamed, [], { listConnectorManifests: async () => [manifestOf("gmail")], queryRecords: async () => { throw new Error("must not be asked"); } } as never);
   assert.equal(exploreRecordRow(shipped[0]!).title, "Thread from Dec 5, 2026");
-  const failing = await presentTimelineRecords(unnamed, [], { listConnectorManifests: async () => [gmailWithThreadRelation()], queryRecords: async () => { throw new Error("offline"); } } as never);
+  const failing = await presentTimelineRecords(unnamed, [gmailSource], { listConnectorManifests: async () => [gmailWithThreadRelation()], queryRecords: async () => { throw new Error("offline"); } } as never);
   assert.equal(exploreRecordRow(failing[0]!).title, "Thread from Dec 5, 2026");
+});
+
+test("a title is borrowed only from the record's own connection, never from another account of the same source", async () => {
+  const other = { ...gmailSource, connection_id: "gmail-2", connector_instance_id: "gmail-2", display_name: "Gmail - other@example.com" };
+  const asked: unknown[] = [];
+  const dataSource = { listConnectorManifests: async () => [gmailWithThreadRelation()], queryRecords: async (...args: unknown[]) => { asked.push(args); return { data: [{ data: { subject: "Someone else's mail" }, id: "x" }], has_more: false, object: "list" }; } } as never;
+  // The record names a connection the page does not know; the first summary of the same source is another account.
+  const unmatched = record("gmail", "threads", "t1", { id: "t1", subject: null });
+  const [entry] = await presentTimelineRecords([{ ...unmatched, connector_instance_id: "gmail-gone" }], [other], dataSource);
+  assert.equal(exploreRecordRow(entry!).title, "Thread from Dec 5, 2026");
+  assert.deepEqual(asked, []);
+  // Matched exactly, with two accounts present, the right one is asked.
+  const [known] = await presentTimelineRecords([{ ...unmatched, connector_instance_id: "gmail-2" }], [gmailSource, other], dataSource);
+  assert.equal(exploreRecordRow(known!).title, "Someone else's mail");
+  const [connectorId, , options] = asked[0] as unknown as [string, string, { connectionId: string }];
+  assert.equal(connectorId, "gmail");
+  assert.equal(options.connectionId, "gmail-2");
 });
 
 test("the date fallback never appears twice in a row: a run of them is one row", () => {
@@ -120,4 +162,41 @@ test("a run of date-fallback rows opens to every record in it, and a single sour
   // With two accounts of the source the caller says so, and the account sits beside the plain name.
   const two = renderToStaticMarkup(React.createElement(RecordRow, { account: "ChatGPT · me@example.com", entry: entry("c", "Whey isolate deals"), now: Date.parse("2026-12-05T12:00:00Z") }));
   assert.match(two, /ChatGPT · me@example\.com/);
+});
+
+test("a run never crosses a day: each local day groups on its own, and Home counts records, not rows", async () => {
+  const { homeRecordRows } = await import("../components/views/new-records.tsx");
+  const fallback = (id: string, displayAt: string) =>
+    ({ connectionDisplayName: "Gmail", connectionId: "mail", connectorId: "gmail", displayAt, emittedAt: displayAt, displayIsSemantic: true, feedRole: "row", recordId: id, sourceName: "Gmail", stream: "messages", preview: { kind: "titled" } }) as ExplorerFeedEntry;
+  // Offset +120 minutes: 22:30Z and 21:30Z are the 6th and 5th... 23:30Z is the 6th, 21:30Z the 5th at +2h.
+  const entries = [fallback("a", "2026-12-05T23:30:00Z"), fallback("b", "2026-12-05T23:00:00Z"), fallback("c", "2026-12-05T21:30:00Z"), fallback("d", "2026-12-05T21:00:00Z"), fallback("e", "2026-12-05T20:30:00Z")];
+  const byDay = groupDateFallbackRuns(entries, entry => (Date.parse(entry.displayAt) + 120 * 60_000 >= Date.parse("2026-12-06T00:00:00Z") ? "6" : "5"));
+  assert.deepEqual(byDay.map(item => ("run" in item ? `${item.label} (${item.run.map(e => e.recordId).join("")})` : item.entry.recordId)), ["2 messages from Gmail (ab)", "3 messages from Gmail (cde)"]);
+  assert.equal(groupDateFallbackRuns(entries).length, 1, "without a bucket the whole stretch is one run");
+  const rows = homeRecordRows(entries, 120, [], undefined);
+  assert.deepEqual(rows.map(row => ("run" in row && row.run ? row.run.run.length : 1)), [2, 3], "one row per local day");
+  const noRun = ["a", "b", "c", "d", "e"].map(id => ({ ...fallback(id, "2026-12-05T10:00:00Z"), stream: id }) as ExplorerFeedEntry);
+  // Three single rows of one source and day: two shown, and the line says 1 more (a record), not rows.
+  assert.deepEqual(homeRecordRows(noRun.slice(0, 3), 0, []).map(row => row.more), [0, 1]);
+  // A run of 4 followed by a titled record and a further record: the run is one row but 4 records.
+  const mixed = [fallback("r1", "2026-12-05T10:04:00Z"), fallback("r2", "2026-12-05T10:03:00Z"), fallback("r3", "2026-12-05T10:02:00Z"), fallback("r4", "2026-12-05T10:01:00Z"),
+    { ...fallback("n1", "2026-12-05T10:00:00Z"), preview: { kind: "titled", title: "Named one" } }, { ...fallback("n2", "2026-12-05T09:59:00Z"), preview: { kind: "titled", title: "Named two" } }] as ExplorerFeedEntry[];
+  const shown = homeRecordRows(mixed, 0, []);
+  assert.equal(shown.length, 2, "two rows are shown for the source and day");
+  assert.equal(shown.at(-1)!.more, 1, "one record (n2) is not shown; the four in the run are");
+});
+
+test("a closed run opens while the selected record is inside it, so keyboard selection stays on a visible row", async () => {
+  const React = await import("react");
+  Object.assign(globalThis, { React });
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { RecordRunRow } = await import("../components/record-row.tsx");
+  const run = (open?: boolean) => renderToStaticMarkup(React.createElement(RecordRunRow, { at: "2026-12-05T10:00:00Z", connectorId: "gmail", label: "2 messages from Gmail", now: Date.parse("2026-12-05T12:00:00Z"), open, source: "Gmail", children: "members" }));
+  assert.doesNotMatch(run(), /<details[^>]* open/);
+  assert.match(run(true), /<details[^>]* open=""/);
+  const { readFileSync } = await import("node:fs");
+  const canvas = readFileSync(new URL("./explore-canvas.tsx", import.meta.url), "utf8");
+  assert.match(canvas, /open=\{selectedPeekParam !== null && run\.some\(\(member\) => explorerPeekParam\(member\) === selectedPeekParam\) \? true : undefined\}/);
+  assert.equal((canvas.match(/<FeedRunRow /g) ?? []).length, 2);
+  assert.equal((canvas.match(/selectedPeekParam=\{selectedPeekParam\}>/g) ?? []).length >= 2, true, "both run rows are given the selection");
 });
