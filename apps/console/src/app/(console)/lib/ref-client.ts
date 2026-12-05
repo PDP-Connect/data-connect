@@ -2392,7 +2392,8 @@ export interface DeploymentDiagnostics {
       | "vector_index_fallback"
       | "browser_connectors_need_collector"
       | "collector_protocol_outdated"
-      | "low_disk_headroom";
+      | "low_disk_headroom"
+      | "relation_key_indexes_missing";
     message: string;
   }>;
 }
