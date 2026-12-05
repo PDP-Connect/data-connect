@@ -74,9 +74,11 @@ export interface PairwiseBindingProducer {
   attach(info: IntrospectionInfo): Promise<IntrospectionInfo>;
   /**
    * Record the instance authority every existing instance needs. Each owner and each instance is tried on its own, so
-   * one that fails does not stop the rest. Recording is idempotent, so a caller may run it again to retry.
+   * one that fails does not stop the rest. Recording is idempotent, so a caller may run it again to retry. When
+   * `signal` aborts, it stops before the next owner and the next instance, so nothing is read or written after the
+   * stop except the step already in progress, and it returns what it had.
    */
-  backfill(): Promise<PairwiseBackfillOutcome>;
+  backfill(signal?: AbortSignal): Promise<PairwiseBackfillOutcome>;
 }
 
 export interface PairwiseBackfillOutcome {
@@ -109,6 +111,23 @@ export function createPairwiseBindingProducer(
   options: PairwiseBindingProducerOptions = {}
 ): PairwiseBindingProducer {
   const { context } = sources;
+
+  // A diagnostic hook is told after the fact. One that throws must not stop the work it reports on, so a throw is
+  // dropped here: the failure it was told about is already counted or handled by the caller.
+  function reportBackfillError(scope: PairwiseBackfillScope, error: unknown): void {
+    try {
+      options.onBackfillError?.(scope, error);
+    } catch {
+      // see above
+    }
+  }
+  function reportAttachError(info: IntrospectionInfo, error: unknown): void {
+    try {
+      options.onAttachError?.(info, error);
+    } catch {
+      // see above
+    }
+  }
 
   /** The source a connector declares, or null when it declares none; a declaration with an empty id or version is refused. */
   async function declaredFor(connectorId: string): Promise<PairwiseDeclaredSource | null> {
@@ -259,7 +278,7 @@ export function createPairwiseBindingProducer(
       } catch (error) {
         // One instance whose source cannot be resolved is a missing binding for that instance alone, and it is
         // reported: it is not the same as an instance whose connector declares no source.
-        options.onAttachError?.(info, error);
+        reportAttachError(info, error);
       }
     }
     return bindings;
@@ -280,37 +299,46 @@ export function createPairwiseBindingProducer(
       } catch (error) {
         // An unprovable mapping, or a storage error while proving it, is a missing binding: the RS answers 403
         // grant_invalid, and the introspection itself is not made to fail.
-        options.onAttachError?.(info, error);
+        reportAttachError(info, error);
       }
       return info;
     },
-    async backfill() {
+    async backfill(signal) {
       let failures = 0;
       const undeclared: PairwiseBindingInstance[] = [];
+      if (signal?.aborted) {
+        return { failures, undeclared };
+      }
       let owners: readonly string[];
       try {
         owners = await sources.listInstanceOwners();
       } catch (error) {
-        options.onBackfillError?.({}, error);
+        reportBackfillError({}, error);
         return { failures: 1, undeclared };
       }
       for (const ownerSubjectId of owners) {
+        if (signal?.aborted) {
+          break;
+        }
         let instances: readonly PairwiseBindingInstance[];
         try {
           instances = await sources.listInstancesOfOwner(ownerSubjectId);
         } catch (error) {
           failures += 1;
-          options.onBackfillError?.({ ownerSubjectId }, error);
+          reportBackfillError({ ownerSubjectId }, error);
           continue;
         }
         for (const instance of instances) {
+          if (signal?.aborted) {
+            break;
+          }
           try {
             if ((await recordAuthority(instance)) === "undeclared") {
               undeclared.push(instance);
             }
           } catch (error) {
             failures += 1;
-            options.onBackfillError?.({ instance, ownerSubjectId }, error);
+            reportBackfillError({ instance, ownerSubjectId }, error);
           }
         }
       }
@@ -320,11 +348,13 @@ export function createPairwiseBindingProducer(
 }
 
 /**
- * Run `backfill` again after each delay until a pass has no failures, the delays run out, or `signal` aborts.
- * Returns the last outcome, or null when it was aborted before any retry ran.
+ * Run `backfill` again after each delay until a pass has no failures, the delays run out, or `signal` aborts. The
+ * signal is handed to the pass in progress, and the returned promise settles only once that pass has returned, so a
+ * caller that waits for it knows nothing is still touching storage. Returns the last outcome, or null when it was
+ * aborted before any retry ran.
  */
 export async function retryPairwiseBackfill(options: {
-  backfill: () => Promise<PairwiseBackfillOutcome>;
+  backfill: (signal?: AbortSignal) => Promise<PairwiseBackfillOutcome>;
   delaysMs: readonly number[];
   signal?: AbortSignal;
   wait?: (ms: number, signal?: AbortSignal) => Promise<void>;
@@ -336,7 +366,10 @@ export async function retryPairwiseBackfill(options: {
     if (options.signal?.aborted) {
       return last;
     }
-    last = await options.backfill();
+    last = await options.backfill(options.signal);
+    if (options.signal?.aborted) {
+      return last;
+    }
     if (last.failures === 0) {
       return last;
     }

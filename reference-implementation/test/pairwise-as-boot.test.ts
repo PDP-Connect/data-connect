@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { closeDb, initDb } from "../server/db.ts";
 import {
+	describePairwiseIssuerMismatch,
 	PairwiseAsIdentityContextSlot,
 	resolvePairwiseDeploymentIssuer,
 	startPairwiseAfterListen,
@@ -14,7 +15,11 @@ import { getPairwiseV1Handle } from "../server/pairwise-identity.ts";
 const EPHEMERAL = "http://localhost:41234";
 const CONFIGURED = "https://as.example";
 
-async function boot(sources: { configuredIssuer?: string; ephemeralIssuer: string }) {
+async function boot(sources: {
+	configuredIssuer?: string;
+	ephemeralIssuer: string;
+	onIssuerMismatch?: (mismatch: { configured: string; recorded: string }) => void;
+}) {
 	const slot = new PairwiseAsIdentityContextSlot();
 	const issuer = await startPairwiseAfterListen({
 		backfill: async () => undefined,
@@ -58,4 +63,45 @@ test("a first boot with a configured issuer records and uses it", async () => {
 	} finally {
 		closeDb();
 	}
+});
+
+const mismatches = (): { seen: Array<{ configured: string; recorded: string }>; onIssuerMismatch: (m: { configured: string; recorded: string }) => void } => {
+	const seen: Array<{ configured: string; recorded: string }> = [];
+	return { onIssuerMismatch: (m) => void seen.push(m), seen };
+};
+
+test("a configured issuer that differs from the recorded one is reported once, with both issuers", async () => {
+	initDb(":memory:");
+	try {
+		await boot({ ephemeralIssuer: EPHEMERAL });
+		const { onIssuerMismatch, seen } = mismatches();
+		const second = await boot({ configuredIssuer: CONFIGURED, ephemeralIssuer: "http://localhost:50999", onIssuerMismatch });
+		assert.equal(second.issuer, EPHEMERAL, "the recorded issuer still wins");
+		assert.deepEqual(seen, [{ configured: CONFIGURED, recorded: EPHEMERAL }]);
+	} finally {
+		closeDb();
+	}
+});
+
+test("no mismatch is reported when the configured issuer is the recorded one, when none is configured, or on a first boot", async () => {
+	initDb(":memory:");
+	try {
+		const first = mismatches();
+		await boot({ configuredIssuer: CONFIGURED, ephemeralIssuer: EPHEMERAL, onIssuerMismatch: first.onIssuerMismatch });
+		const same = mismatches();
+		await boot({ configuredIssuer: CONFIGURED, ephemeralIssuer: EPHEMERAL, onIssuerMismatch: same.onIssuerMismatch });
+		const none = mismatches();
+		await boot({ ephemeralIssuer: "http://localhost:50999", onIssuerMismatch: none.onIssuerMismatch });
+		assert.deepEqual([first.seen, same.seen, none.seen], [[], [], []]);
+	} finally {
+		closeDb();
+	}
+});
+
+test("the operator message names both issuers, the effect on ids, and says no migration command exists yet", () => {
+	const message = describePairwiseIssuerMismatch({ configured: CONFIGURED, recorded: EPHEMERAL });
+	assert.match(message, new RegExp(EPHEMERAL, "u"));
+	assert.match(message, new RegExp(CONFIGURED, "u"));
+	assert.match(message, /keeping the recorded issuer/iu);
+	assert.match(message, /no operator command/iu);
 });

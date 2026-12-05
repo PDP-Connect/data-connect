@@ -292,3 +292,125 @@ test("the backfill retry stops without running when it is aborted during a wait"
   assert.equal(ran, 0);
   assert.equal(last, null);
 });
+
+test("a backfill told to stop during its work stops before the next instance and the next owner", async () => {
+  const controller = new AbortController();
+  const touched: string[] = [];
+  const { sources: s } = sources({});
+  const producer = createPairwiseBindingProducer({
+    ...s,
+    declaredSource: async (connectorId) => {
+      touched.push(connectorId);
+      controller.abort();
+      return null;
+    },
+    listInstanceOwners: async () => ["owner-1", "owner-2"],
+    listInstancesOfOwner: async (owner) => [ownedBy(`${owner.slice(-1)}1`, owner), ownedBy(`${owner.slice(-1)}2`, owner)],
+  });
+  await producer.backfill(controller.signal);
+  assert.deepEqual(touched, ["connector-11"], "nothing is read or written after the stop, not the next row or owner");
+});
+
+test("a backfill told to stop before it starts touches nothing", async () => {
+  const controller = new AbortController();
+  controller.abort();
+  const listed: string[] = [];
+  const { sources: s } = sources({});
+  const producer = createPairwiseBindingProducer({
+    ...s,
+    listInstanceOwners: async () => {
+      listed.push("owners");
+      return ["owner-1"];
+    },
+  });
+  await producer.backfill(controller.signal);
+  assert.deepEqual(listed, []);
+});
+
+test("the retry hands its stop signal to the pass in progress and waits for that pass before returning", async () => {
+  const controller = new AbortController();
+  const events: string[] = [];
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let sawSignal: AbortSignal | undefined;
+  const retry = retryPairwiseBackfill({
+    backfill: async (signal) => {
+      sawSignal = signal;
+      events.push("pass started");
+      await gate;
+      events.push("pass finished");
+      return outcome(1);
+    },
+    delaysMs: [1, 2],
+    signal: controller.signal,
+    wait: async () => undefined,
+  }).then((last) => {
+    events.push("retry returned");
+    return last;
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  controller.abort();
+  assert.equal(sawSignal, controller.signal);
+  assert.deepEqual(events, ["pass started"], "the retry has not returned while a pass is still working");
+  release();
+  await retry;
+  assert.deepEqual(events, ["pass started", "pass finished", "retry returned"], "and it does not start another pass");
+});
+
+test("a failure hook that throws does not stop the owners and instances after it", async () => {
+  const touched: string[] = [];
+  const { sources: s } = sources({});
+  const producer = createPairwiseBindingProducer(
+    {
+      ...s,
+      declaredSource: async (connectorId) => {
+        touched.push(connectorId);
+        throw new Error("manifest unreadable");
+      },
+      listInstanceOwners: async () => ["owner-1", "owner-2", "owner-3"],
+      listInstancesOfOwner: async (owner) => {
+        if (owner === "owner-1") {
+          throw new Error("rows unreadable");
+        }
+        return [ownedBy(`${owner.slice(-1)}1`, owner), ownedBy(`${owner.slice(-1)}2`, owner)];
+      },
+    },
+    {
+      onBackfillError: () => {
+        throw new Error("the logger is broken");
+      },
+    }
+  );
+  const result = await producer.backfill();
+  assert.deepEqual(touched, ["connector-21", "connector-22", "connector-31", "connector-32"]);
+  assert.equal(result.failures, 5);
+});
+
+test("an attach hook that throws does not drop the bindings after the failed instance", async () => {
+  const { PairwiseAsIdentityContextSlot } = await import("../server/pairwise-as-context.ts");
+  initDb(":memory:");
+  try {
+    const context = new PairwiseAsIdentityContextSlot();
+    await context.initializeFromStorage("https://as.example");
+    const { sources: s } = sources({
+      context,
+      declaredSource: async (connectorId) => {
+        if (connectorId === "connector-a") {
+          throw new Error("manifest unreadable");
+        }
+        return { declarationVersion: "v1", sourceId: `source-${connectorId.slice(-1)}` };
+      },
+    });
+    const attached = await createPairwiseBindingProducer(s, {
+      onAttachError: () => {
+        throw new Error("the logger is broken");
+      },
+    }).attach({ active: true, pdpp_token_kind: "owner", subject_id: "owner-a" });
+    const bindings = attached.pdpp_instance_bindings as Array<{ rs_instance: string }>;
+    assert.deepEqual(bindings.map((binding) => binding.rs_instance), ["cin_b", "cin_c"]);
+  } finally {
+    closeDb();
+  }
+});

@@ -648,6 +648,7 @@ import {
 } from "./search-semantic.ts";
 import { createPairwiseBindingProducer, retryPairwiseBackfill } from "./pairwise-as-bindings.ts";
 import {
+  describePairwiseIssuerMismatch,
   PairwiseAsIdentityContextSlot,
   resolvePairwiseDeploymentIssuer,
   startPairwiseAfterListen,
@@ -9407,7 +9408,10 @@ export async function startServer(
     });
   }
   const asPort = (asServer.address() as import("net").AddressInfo).port;
+  // One abort for the pairwise backfill and its retry worker, and the one worker's promise, so shutdown can stop
+  // the backfill and wait for it before storage closes (see `awaitPairwiseBackfill`).
   const pairwiseBackfillRetry = new AbortController();
+  let pairwiseBackfillWork: Promise<unknown> = Promise.resolve();
   asServer.once("close", () => pairwiseBackfillRetry.abort());
   // The pairwise issuer namespaces every per-app handle, so it must not drift between boots. The issuer first
   // recorded wins over a configured one until an explicit migration moves it (see resolvePairwiseDeploymentIssuer).
@@ -9416,22 +9420,23 @@ export async function startServer(
   try {
     await startPairwiseAfterListen({
       backfill: async () => {
-        const outcome = await pairwiseBindingProducer.backfill();
+        const outcome = await pairwiseBindingProducer.backfill(pairwiseBackfillRetry.signal);
         if (outcome.undeclared.length > 0) {
           logger.info?.(
             { instances: outcome.undeclared.map((instance) => instance.connectorInstanceId) },
             "pairwise bindings: these instances' connectors declare no source, so nothing was recorded for them"
           );
         }
-        if (outcome.failures > 0) {
-          // biome-ignore lint/complexity/noVoid: The retry is intentionally fire-and-forget; it must not hold the AS back.
-          void retryPairwiseBackfill({
-            backfill: () => pairwiseBindingProducer.backfill(),
+        if (outcome.failures > 0 && !pairwiseBackfillRetry.signal.aborted) {
+          // Not awaited here, so it cannot hold the AS back; it is the one retry worker, tracked in
+          // pairwiseBackfillWork so shutdown can wait for it.
+          pairwiseBackfillWork = retryPairwiseBackfill({
+            backfill: (signal) => pairwiseBindingProducer.backfill(signal),
             delaysMs: PAIRWISE_BACKFILL_RETRY_DELAYS_MS,
             signal: pairwiseBackfillRetry.signal,
           })
             .then((last) => {
-              if (last && last.failures > 0) {
+              if (last && last.failures > 0 && !pairwiseBackfillRetry.signal.aborted) {
                 logger.error?.({ failures: last.failures }, "pairwise bindings: the backfill still has failures after every retry");
               }
             })
@@ -9444,6 +9449,7 @@ export async function startServer(
           configuredIssuer: configuredAsIssuer,
           configuredPublicUrl: configuredAsPublicUrl,
           ephemeralIssuer: `http://localhost:${asPort}`,
+          onIssuerMismatch: (mismatch) => logger.warn?.(mismatch, describePairwiseIssuerMismatch(mismatch)),
         }),
     });
   } catch (err) {
@@ -10003,8 +10009,13 @@ export async function startServer(
     }
   }
   return {
-    abortStartupBackfill: (reason: unknown) => startupBackfillAbortController.abort(reason),
+    abortStartupBackfill: (reason: unknown) => {
+      startupBackfillAbortController.abort(reason);
+      pairwiseBackfillRetry.abort(reason);
+    },
     asPort,
+    // Settles once the pairwise backfill retry worker, if one started, has returned; called after the abort.
+    awaitPairwiseBackfill: () => pairwiseBackfillWork,
     asServer,
     // Exposed for the CLI entrypoint and for callers that need to await
     // in-flight `runConnector` promises (`drainActiveRuns`, the watchdog,
@@ -11082,6 +11093,7 @@ if (isMainModule(import.meta.url, process.argv[1])) {
     asServer: StartServerResult["asServer"] | null;
     rsServer: StartServerResult["rsServer"] | null;
     abortStartupBackfill: StartServerResult["abortStartupBackfill"] | null;
+    awaitPairwiseBackfill: StartServerResult["awaitPairwiseBackfill"] | null;
     startupBackfillDone: StartServerResult["startupBackfillDone"] | null;
     startupRunHistoryBackfillDone: StartServerResult["startupRunHistoryBackfillDone"] | null;
     startupSummaryEvidenceSweepDone: StartServerResult["startupSummaryEvidenceSweepDone"] | null;
@@ -11095,6 +11107,7 @@ if (isMainModule(import.meta.url, process.argv[1])) {
   } = {
     abortStartupBackfill: null,
     asServer: null,
+    awaitPairwiseBackfill: null,
     controller: null,
     rsServer: null,
     schedulerManager: null,
@@ -11185,6 +11198,7 @@ if (isMainModule(import.meta.url, process.argv[1])) {
     } catch {}
     const backfillDeadline = new Promise((resolve) => setTimeout(resolve, 2000));
     const awaitStartupTasks = Promise.allSettled([
+      server.awaitPairwiseBackfill?.(),
       server.startupBackfillDone,
       server.startupRunHistoryBackfillDone,
       server.startupSummaryEvidenceSweepDone,
@@ -11257,6 +11271,7 @@ if (isMainModule(import.meta.url, process.argv[1])) {
       server.asServer = result.asServer;
       server.rsServer = result.rsServer;
       server.abortStartupBackfill = result.abortStartupBackfill;
+      server.awaitPairwiseBackfill = result.awaitPairwiseBackfill;
       server.startupBackfillDone = result.startupBackfillDone;
       server.startupRunHistoryBackfillDone = result.startupRunHistoryBackfillDone;
       server.startupSummaryEvidenceSweepDone = result.startupSummaryEvidenceSweepDone;
