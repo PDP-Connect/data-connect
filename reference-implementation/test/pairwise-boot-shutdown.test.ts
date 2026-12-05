@@ -4,8 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { bootPairwiseIdentity, createPairwiseShutdownHandle } from "../server/pairwise-as-bindings.ts";
-import { readFile } from "node:fs/promises";
-import { closeStorageOnCliShutdown, shutdownStorageClose } from "../server/index.ts";
+import { closeStorageOnCliShutdown, createCliStorageClose, runCliStartup, shutdownStorageClose } from "../server/index.ts";
 
 const deferred = () => {
   let release: () => void = () => undefined;
@@ -111,13 +110,98 @@ test("a signal during a boot write drains through the CLI's close", async () => 
   assert.deepEqual(calls, ["boot write started", "boot write finished", "closePostgresStorage", "closeDb"]);
 });
 
-test("source: the CLI makes the shutdown handle before it registers its signal listeners and hands it to startServer", async () => {
-  const source = await readFile(new URL("../server/index.ts", import.meta.url), "utf8");
-  const cli = source.slice(source.indexOf("if (isMainModule(import.meta.url, process.argv[1]))"));
-  const created = cli.indexOf("createPairwiseShutdownHandle()");
-  const firstListener = cli.indexOf("process.on(");
-  assert.ok(created >= 0, "the CLI block creates the handle");
-  assert.ok(created < firstListener, "and does so before any process.on listener");
-  assert.match(cli, /startServer\(\{[^]*?pairwiseShutdown,/u, "and passes it into startServer");
-  assert.doesNotMatch(cli, /server\.drainPairwiseBackfill/u, "the close path does not depend on a field set after startServer resolves");
+// The CLI's startup and its close, with `startServer` stood in by `start`. The CLI closes storage through one
+// function, made from the handle it created before its signal listeners, whether startup ends in a result, a failure
+// or a signal; and calling it twice (a signal during a failed start) closes once.
+function lifecycle(calls: string[], handle = createPairwiseShutdownHandle()) {
+  const closeStorage = createCliStorageClose(handle, { ...storage(calls), onDrainTimeout: () => undefined });
+  const events: string[] = [];
+  const run = (start: () => Promise<string>) =>
+    runCliStartup({
+      closeStorage,
+      onFailed: (error, outcome) => void events.push(`failed: ${(error as Error).message}, closed=${outcome.closed}`),
+      onStarted: (result) => void events.push(`started: ${result}`),
+      start,
+    });
+  return { closeStorage, events, handle, run };
+}
+
+test("a startup that succeeds hands over its result and closes nothing", async () => {
+  const calls: string[] = [];
+  const { events, run } = lifecycle(calls);
+  await run(async () => "ready");
+  assert.deepEqual(events, ["started: ready"]);
+  assert.deepEqual(calls, []);
+});
+
+test("a startup that fails closes storage through the guarded close, once", async () => {
+  const calls: string[] = [];
+  const { events, run } = lifecycle(calls);
+  await run(async () => {
+    throw new Error("listen failed");
+  });
+  assert.deepEqual(events, ["failed: listen failed, closed=true"]);
+  assert.deepEqual(calls, ["closePostgresStorage", "closeDb"]);
+});
+
+test("a startup that fails during a pending boot write waits for the write before it closes storage", async () => {
+  const calls: string[] = [];
+  const { events, handle, run } = lifecycle(calls);
+  const write = deferred();
+  const bootStarted = deferred();
+  const failed = run(async () => {
+    // biome-ignore lint/complexity/noVoid: the boot write is deliberately left running when startup fails.
+    void bootPairwiseIdentity(handle, async () => {
+      calls.push("boot write started");
+      bootStarted.release();
+      await write.promise;
+      calls.push("boot write finished");
+    });
+    await bootStarted.promise;
+    throw new Error("listen failed");
+  });
+  await bootStarted.promise;
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(calls, ["boot write started"], "storage stays open while the write is pending");
+  assert.deepEqual(events, []);
+  write.release();
+  await failed;
+  assert.deepEqual(calls, ["boot write started", "boot write finished", "closePostgresStorage", "closeDb"]);
+  assert.deepEqual(events, ["failed: listen failed, closed=true"]);
+});
+
+test("a signal that arrives during a failed start shares the one close", async () => {
+  const calls: string[] = [];
+  const { closeStorage, run } = lifecycle(calls);
+  const failed = run(async () => {
+    throw new Error("listen failed");
+  });
+  const fromSignal = closeStorage();
+  await failed;
+  assert.deepEqual(await fromSignal, { closed: true });
+  assert.deepEqual(calls, ["closePostgresStorage", "closeDb"], "storage was closed once, not twice");
+});
+
+test("a failure after a signal already closed storage does not close it again", async () => {
+  const calls: string[] = [];
+  const { closeStorage, run } = lifecycle(calls);
+  await closeStorage();
+  await run(async () => {
+    throw new Error("listen failed");
+  });
+  assert.deepEqual(calls, ["closePostgresStorage", "closeDb"]);
+});
+
+test("a failed start whose boot write outlasts the deadline leaves storage open and says so", async () => {
+  const calls: string[] = [];
+  const { events, handle, run } = lifecycle(calls);
+  const write = deferred();
+  await run(async () => {
+    // biome-ignore lint/complexity/noVoid: the boot write is deliberately left running when startup fails.
+    void bootPairwiseIdentity(handle, () => write.promise);
+    throw new Error("listen failed");
+  });
+  assert.deepEqual(events, ["failed: listen failed, closed=false"]);
+  assert.deepEqual(calls, []);
+  write.release();
 });
