@@ -105,6 +105,14 @@ export async function isPersonDisabled(subjectId: string): Promise<boolean> {
 	));
 }
 
+/**
+ * Whether the install has more than one person row (removed and paused people count: their data stays).
+ * Work that has to name a person falls back to the install owner only while this is false.
+ */
+export async function installHasSeveralPeople(): Promise<boolean> {
+	return Boolean(await first("SELECT 1 FROM people LIMIT 1 OFFSET 1"));
+}
+
 async function first<T extends QueryResultRow>(
 	sql: string,
 	params: readonly unknown[] = [],

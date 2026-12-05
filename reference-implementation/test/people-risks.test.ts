@@ -24,6 +24,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
+import { lexicalIndexBackfillForManifest } from "../server/search.ts";
 import { sqlAll } from "../server/stores/people-store.ts";
 import { configureSemanticBackend, getSemanticBackend, makeStubBackend } from "../server/search-semantic.ts";
 import { createWebPushSubscriptionStore, fanoutTestWebPush, type WebPushSender } from "../server/web-push-notifications.ts";
@@ -589,6 +590,27 @@ test("a pushed authorization request names a person's connection: only that pers
 	assert.equal(await seen(b, "par-marker-for-a"), false, "B does not see a request that names A's connection");
 	assert.equal(await seen(a, "par-marker-for-b"), false, "A does not see a request that names B's connection");
 	assert.equal(await seen(b, "par-marker-for-b"), true, "control: B sees the request that names B's connection");
+});
+
+test("rebuilding the search index covers each person's own connection and invents no other", async () => {
+	const manifest = gmailManifest() as unknown as Parameters<typeof lexicalIndexBackfillForManifest>[0] extends infer O
+		? O extends { manifest?: infer M } ? NonNullable<M> : never
+		: never;
+	await lexicalIndexBackfillForManifest({ manifest: { ...manifest, connector_id: A().connectorId } });
+	const indexed = await sqlAll<{ connector_instance_id: string; owner_subject_id: string | null }>(
+		`SELECT DISTINCT m.connector_instance_id AS connector_instance_id, c.owner_subject_id AS owner_subject_id
+		 FROM lexical_search_meta m LEFT JOIN connector_instances c ON c.connector_instance_id = m.connector_instance_id
+		 WHERE m.connector_id = ?`,
+		[A().connectorId],
+	);
+	const ids = indexed.map((row) => row.connector_instance_id);
+	assert.ok(ids.includes(A().connectionId), "control: A's connection is indexed");
+	assert.ok(ids.includes(B().connectionId), "B's connection is indexed too, under B's own connection id");
+	assert.deepEqual(
+		indexed.filter((row) => row.owner_subject_id === null).map((row) => row.connector_instance_id),
+		[],
+		"every indexed connection belongs to a person: none was made up under the install owner",
+	);
 });
 
 test("run status answers a person only for runs of their own connections", async () => {
