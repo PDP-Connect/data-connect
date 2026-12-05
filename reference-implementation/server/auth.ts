@@ -597,6 +597,7 @@ interface GrantIssuanceRow extends DbRow {
 }
 
 interface GrantRevocationRow extends DbRow {
+  status?: string;
   access_mode: string;
   client_id: string;
   expires_at: string | null;
@@ -804,13 +805,6 @@ interface GrantPackageStore {
     scenarioId: string | null;
     createdAt: string;
     approvedAt: string;
-  }) => MaybePromise<StoreWriteResult>;
-  insertPackageMember: (input: {
-    packageId: string;
-    grantId: string;
-    tokenId: string;
-    sourceJson: string;
-    addedAt: string;
   }) => MaybePromise<StoreWriteResult>;
   insertPackageToken: (input: {
     tokenId: string;
@@ -8314,6 +8308,7 @@ async function persistApprovedBatchRowsAtomically(input: {
           subjectId: input.subjectId,
         });
         child.token = tokenId;
+        // Members are written only here, in the transaction that inserts their package: no writer adds to an existing package, so no package lock is needed.
         await client.query(
           `INSERT INTO grant_package_members(
              package_id, grant_id, token_id, source_json, status, added_at, revoked_at
@@ -8452,6 +8447,7 @@ async function persistApprovedBatchRowsAtomically(input: {
         subjectId: input.subjectId,
       });
       child.token = tokenId;
+      // Members are written only here, in the transaction that inserts their package: no writer adds to an existing package, so no package lock is needed.
       exec(referenceQueries.authGrantPackageMembersInsert, [
         input.packageId,
         child.grant.grant_id,
@@ -9236,13 +9232,6 @@ const postgresGrantPackageStore: GrantPackageStore = {
        ) VALUES($1, $2, $3, 'active', $4::jsonb, $5, $6, $7, $8, $9, NULL)`,
       [packageId, subjectId, clientId, packageJson, parentPackageId, traceId, scenarioId, createdAt, approvedAt]
     ),
-  insertPackageMember: ({ packageId, grantId, tokenId, sourceJson, addedAt }) =>
-    pgExec(
-      `INSERT INTO grant_package_members(
-         package_id, grant_id, token_id, source_json, status, added_at, revoked_at
-       ) VALUES($1, $2, $3, $4::jsonb, 'active', $5, NULL)`,
-      [packageId, grantId, tokenId, sourceJson, addedAt]
-    ),
   insertPackageToken: ({ tokenId, packageId, subjectId, clientId, expiresAt }) =>
     pgExec(
       `INSERT INTO tokens(token_id, grant_id, package_id, subject_id, client_id, token_kind, expires_at)
@@ -9429,8 +9418,6 @@ const sqliteGrantPackageStore: GrantPackageStore = {
       createdAt,
       approvedAt,
     ]),
-  insertPackageMember: ({ packageId, grantId, tokenId, sourceJson, addedAt }) =>
-    exec(referenceQueries.authGrantPackageMembersInsert, [packageId, grantId, tokenId, sourceJson, addedAt]),
   insertPackageToken: ({ tokenId, packageId, subjectId, clientId, expiresAt }) =>
     exec(referenceQueries.authTokensInsertMcpPackage, [tokenId, packageId, subjectId, clientId, expiresAt]),
   listActiveMembers: (packageId) =>
@@ -10144,6 +10131,7 @@ async function persistHostedPackageAtomically(input: {
           childParams(child)
         );
         child.token = (await insertPostgresGrantToken(client, tokenInput(child))).tokenId;
+        // Members are written only here, in the transaction that inserts their package: no writer adds to an existing package, so no package lock is needed.
         await client.query(
           `INSERT INTO grant_package_members(
              package_id, grant_id, token_id, source_json, status, added_at, revoked_at
@@ -10174,6 +10162,7 @@ async function persistHostedPackageAtomically(input: {
     for (const child of input.children) {
       exec(referenceQueries.authGrantsInsert, childParams(child));
       child.token = insertSqliteGrantTokenInCurrentTransaction(tokenInput(child)).tokenId;
+      // Members are written only here, in the transaction that inserts their package: no writer adds to an existing package, so no package lock is needed.
       exec(referenceQueries.authGrantPackageMembersInsert, memberParams(child));
       for (const event of childEvents(child)) {
         emitRawSpineEvent(event as SpineEventInput, db);
@@ -13748,8 +13737,11 @@ async function emitGrantRevoked(
   });
 }
 
-async function readGrantRevocationRow(grantId: string): Promise<GrantRevocationRow | null> {
-  return isPostgresStorageBackend()
+export async function revokeGrant(
+  grantId: string,
+  context: GrantRevocationContext = {}
+): Promise<{ request_id: string | null; trace_id: string | null }> {
+  const row0 = isPostgresStorageBackend()
     ? await pgOne<GrantRevocationRow>(
         `SELECT client_id, subject_id, trace_id, scenario_id,
                 grant_id AS persisted_grant_id, subject_id AS grant_subject_id,
@@ -13763,13 +13755,6 @@ async function readGrantRevocationRow(grantId: string): Promise<GrantRevocationR
         [grantId]
       )
     : getOne<GrantRevocationRow>(referenceQueries.authGrantsGetForRevocation, [grantId]);
-}
-
-export async function revokeGrant(
-  grantId: string,
-  context: GrantRevocationContext = {}
-): Promise<{ request_id: string | null; trace_id: string | null }> {
-  const row0 = await readGrantRevocationRow(grantId);
 
   await revokeGrantStorage(grantId);
   if (row0) {
@@ -13782,99 +13767,190 @@ export async function revokeGrant(
   };
 }
 
+const APP_ACCESS_GRANT_COLUMNS_PG = `client_id, subject_id, status, trace_id, scenario_id,
+                grant_id AS persisted_grant_id, subject_id AS grant_subject_id,
+                client_id AS grant_client_id, access_mode AS grant_access_mode,
+                expires_at AS grant_expires_at,
+                grant_id, access_mode, expires_at,
+                grant_json::text AS grant_json,
+                storage_binding_json::text AS storage_binding_json`;
+
+function appAccessNotYoursError(what: string): AuthError {
+  return bindingError("access_denied", `${what} is not this owner's`);
+}
+
+interface EndedAppAccess {
+  memberGrantIds: Map<string, string[]>;
+  rows: GrantRevocationRow[];
+}
+
 /**
- * End every grant and package an app removal selected, in ONE transaction: the
- * owner's answer is either "all of it ended" or "none of it did". Spine events
- * are written after the commit; a failed event write is returned, never thrown,
- * because the access has already ended and the answer must say so.
- * Statement order matches `revokeGrantStorage` and `markPackageRevokedCascade`.
+ * Inside the transaction, in this order: lock and check the packages (the same row lock a membership change
+ * takes), read their active members, check every grant is the person's, then write. Every write names the
+ * person and the checked ids, so a grant that joined between the request and now is ended too, and one that
+ * is not the person's refuses the whole removal.
+ */
+async function endAppAccessPostgres(
+  scope: PersonScope,
+  requestedGrantIds: readonly string[],
+  packageIds: readonly string[],
+  revokedAt: string
+): Promise<EndedAppAccess> {
+  const subjectId = requirePersonScope(scope).personId;
+  return await withPostgresTransaction(async (client) => {
+    if (packageIds.length) {
+      const locked = await client.query(
+        "SELECT package_id FROM grant_packages WHERE package_id = ANY($1::text[]) AND subject_id = $2 FOR UPDATE",
+        [packageIds, subjectId]
+      );
+      if (locked.rowCount !== packageIds.length) {
+        throw appAccessNotYoursError("Package");
+      }
+    }
+    const members = await client.query<{ grant_id: string; package_id: string }>(
+      `SELECT package_id, grant_id FROM grant_package_members
+        WHERE package_id = ANY($1::text[]) AND status = 'active'`,
+      [packageIds]
+    );
+    const memberGrantIds = new Map<string, string[]>();
+    for (const row of members.rows) {
+      memberGrantIds.set(row.package_id, [...(memberGrantIds.get(row.package_id) ?? []), row.grant_id]);
+    }
+    const grantIds = [...new Set([...requestedGrantIds, ...members.rows.map((row) => row.grant_id)])];
+    const granted = await client.query<GrantRevocationRow>(
+      `SELECT ${APP_ACCESS_GRANT_COLUMNS_PG} FROM grants
+        WHERE grant_id = ANY($1::text[]) AND subject_id = $2 ORDER BY grant_id FOR UPDATE`,
+      [grantIds, subjectId]
+    );
+    if (granted.rowCount !== grantIds.length) {
+      throw appAccessNotYoursError("Grant");
+    }
+    await client.query(
+      "UPDATE oauth_refresh_tokens SET status = 'revoked', revoked_at = $1 WHERE grant_id = ANY($2::text[]) AND subject_id = $3 AND status = 'active'",
+      [revokedAt, grantIds, subjectId]
+    );
+    crashPoint("grant-revoke:in-cascade");
+    await client.query("UPDATE tokens SET revoked = TRUE WHERE grant_id = ANY($1::text[]) AND subject_id = $2", [
+      grantIds,
+      subjectId,
+    ]);
+    await client.query("UPDATE grants SET status = 'revoked' WHERE grant_id = ANY($1::text[]) AND subject_id = $2", [
+      grantIds,
+      subjectId,
+    ]);
+    crashPoint("app-removal:after-grants-revoked");
+    await client.query(
+      "UPDATE oauth_refresh_tokens SET status = 'revoked', revoked_at = $1 WHERE package_id = ANY($2::text[]) AND subject_id = $3 AND status = 'active'",
+      [revokedAt, packageIds, subjectId]
+    );
+    await client.query(
+      "UPDATE tokens SET revoked = TRUE WHERE package_id = ANY($1::text[]) AND subject_id = $2",
+      [packageIds, subjectId]
+    );
+    await client.query(
+      `UPDATE grant_package_members SET status = 'revoked', revoked_at = $1
+        WHERE package_id IN (SELECT package_id FROM grant_packages WHERE package_id = ANY($2::text[]) AND subject_id = $3)
+          AND status = 'active'`,
+      [revokedAt, packageIds, subjectId]
+    );
+    await client.query(
+      "UPDATE grant_packages SET status = 'revoked', revoked_at = $1 WHERE package_id = ANY($2::text[]) AND subject_id = $3 AND status = 'active'",
+      [revokedAt, packageIds, subjectId]
+    );
+    return { memberGrantIds, rows: granted.rows };
+  });
+}
+
+/** The same steps for SQLite: one synchronous write transaction, so nothing can join the package in between. */
+function endAppAccessSqlite(
+  scope: PersonScope,
+  requestedGrantIds: readonly string[],
+  packageIds: readonly string[],
+  revokedAt: string
+): EndedAppAccess {
+  const subjectId = requirePersonScope(scope).personId;
+  return transaction(() => {
+    const db = getDb();
+    for (const packageId of packageIds) {
+      if (!db.prepare("SELECT 1 FROM grant_packages WHERE package_id = ? AND subject_id = ?").get(packageId, subjectId)) {
+        throw appAccessNotYoursError("Package");
+      }
+    }
+    const memberGrantIds = new Map<string, string[]>();
+    for (const packageId of packageIds) {
+      const rows = db
+        .prepare("SELECT grant_id FROM grant_package_members WHERE package_id = ? AND status = 'active'")
+        .all(packageId) as { grant_id: string }[];
+      memberGrantIds.set(
+        packageId,
+        rows.map((row) => row.grant_id)
+      );
+    }
+    const grantIds = [...new Set([...requestedGrantIds, ...[...memberGrantIds.values()].flat()])];
+    const rows: GrantRevocationRow[] = [];
+    for (const grantId of grantIds) {
+      const row = getOne<GrantRevocationRow>(referenceQueries.authGrantsGetForRevocation, [grantId]);
+      if (!row || row.subject_id !== subjectId) {
+        throw appAccessNotYoursError("Grant");
+      }
+      rows.push(row);
+    }
+    for (const grantId of grantIds) {
+      db.prepare(
+        "UPDATE oauth_refresh_tokens SET status = 'revoked', revoked_at = ? WHERE grant_id = ? AND subject_id = ? AND status = 'active'"
+      ).run(revokedAt, grantId, subjectId);
+      crashPoint("grant-revoke:in-cascade");
+      db.prepare("UPDATE tokens SET revoked = 1 WHERE grant_id = ? AND subject_id = ?").run(grantId, subjectId);
+      db.prepare("UPDATE grants SET status = 'revoked' WHERE grant_id = ? AND subject_id = ?").run(grantId, subjectId);
+    }
+    crashPoint("app-removal:after-grants-revoked");
+    for (const packageId of packageIds) {
+      db.prepare(
+        "UPDATE oauth_refresh_tokens SET status = 'revoked', revoked_at = ? WHERE package_id = ? AND subject_id = ? AND status = 'active'"
+      ).run(revokedAt, packageId, subjectId);
+      db.prepare("UPDATE tokens SET revoked = 1 WHERE package_id = ? AND subject_id = ?").run(packageId, subjectId);
+      db.prepare(
+        `UPDATE grant_package_members SET status = 'revoked', revoked_at = ?
+          WHERE package_id IN (SELECT package_id FROM grant_packages WHERE package_id = ? AND subject_id = ?)
+            AND status = 'active'`
+      ).run(revokedAt, packageId, subjectId);
+      db.prepare(
+        "UPDATE grant_packages SET status = 'revoked', revoked_at = ? WHERE package_id = ? AND subject_id = ? AND status = 'active'"
+      ).run(revokedAt, packageId, subjectId);
+    }
+    return { memberGrantIds, rows };
+  });
+}
+
+/**
+ * End every grant and package an app removal selected, in ONE transaction: the owner's answer is either
+ * "all of it ended" or "none of it did". The package members are read and the ownership checked inside that
+ * transaction (see `endAppAccessPostgres`). Spine events are written after the commit; a failed event write is
+ * returned, never thrown, because the access has already ended and the answer must say so.
+ *
+ * Scope of "all of it": the packages named and every grant that is a member of one of them when the transaction
+ * runs (a grant that joined after the request was read is ended too), plus the individual grants named. The grant
+ * list works from the snapshot the caller read: a standalone grant issued to the same app after that read is not
+ * in it and is not ended; the app's next listing shows it and a second removal ends it.
  */
 export async function endAppAccess(
   scope: PersonScope,
   input: { grantIds: readonly string[]; packageIds: readonly string[] },
   context: GrantRevocationContext = {}
 ): Promise<{ ended_grant_ids: string[]; ended_package_ids: string[]; event_failures: unknown[] }> {
-  const subjectId = requirePersonScope(scope).personId;
   const packageIds = [...new Set(input.packageIds)];
-  for (const packageId of packageIds) {
-    if (!(await getGrantPackageStore().getPackageById(packageId, subjectId))) {
-      throw bindingError("access_denied", "Package is not this owner's");
-    }
-  }
-  const memberGrantIds = new Map<string, string[]>();
-  for (const packageId of packageIds) {
-    const members = await listActiveGrantPackageMembersForRevocation(packageId);
-    memberGrantIds.set(
-      packageId,
-      members.filter((member) => member.grant_status === "active" && isNonEmptyString(member.grant_id)).map((m) => m.grant_id)
-    );
-  }
-  const grantIds = [...new Set([...input.grantIds, ...[...memberGrantIds.values()].flat()])];
-  const rows = new Map<string, GrantRevocationRow | null>();
-  for (const grantId of grantIds) {
-    const row = await readGrantRevocationRow(grantId);
-    if (row && row.subject_id !== subjectId) {
-      throw bindingError("access_denied", "Grant is not this owner's");
-    }
-    rows.set(grantId, row);
-  }
+  const requestedGrantIds = [...new Set(input.grantIds)];
   const revokedAt = nowIso();
-  if (isPostgresStorageBackend()) {
-    await withPostgresTransaction(async (client) => {
-      for (const grantId of grantIds) {
-        await client.query(
-          "UPDATE oauth_refresh_tokens SET status = 'revoked', revoked_at = $1 WHERE grant_id = $2 AND subject_id = $3 AND status = 'active'",
-          [revokedAt, grantId, subjectId]
-        );
-        crashPoint("grant-revoke:in-cascade");
-        await client.query("UPDATE tokens SET revoked = TRUE WHERE grant_id = $1 AND subject_id = $2", [grantId, subjectId]);
-        await client.query("UPDATE grants SET status = 'revoked' WHERE grant_id = $1 AND subject_id = $2", [
-          grantId,
-          subjectId,
-        ]);
-        crashPoint("app-removal:after-grant-revoked");
-      }
-      for (const packageId of packageIds) {
-        await client.query(
-          "UPDATE oauth_refresh_tokens SET status = 'revoked', revoked_at = $1 WHERE package_id = $2 AND subject_id = $3 AND status = 'active'",
-          [revokedAt, packageId, subjectId]
-        );
-        await client.query("UPDATE tokens SET revoked = TRUE WHERE package_id = $1 AND subject_id = $2", [packageId, subjectId]);
-        await client.query(
-          "UPDATE grant_package_members SET status = 'revoked', revoked_at = $1 WHERE package_id = $2 AND status = 'active'",
-          [revokedAt, packageId]
-        );
-        await client.query(
-          "UPDATE grant_packages SET status = 'revoked', revoked_at = $1 WHERE package_id = $2 AND subject_id = $3 AND status = 'active'",
-          [revokedAt, packageId, subjectId]
-        );
-      }
-    });
-  } else {
-    transaction(() => {
-      for (const grantId of grantIds) {
-        exec(referenceQueries.authOauthRefreshTokensRevokeByGrant, [revokedAt, grantId]);
-        crashPoint("grant-revoke:in-cascade");
-        exec(referenceQueries.authTokensRevokeByGrant, [grantId]);
-        exec(referenceQueries.authGrantsMarkRevoked, [grantId]);
-        crashPoint("app-removal:after-grant-revoked");
-      }
-      for (const packageId of packageIds) {
-        exec(referenceQueries.authOauthRefreshTokensRevokeByPackage, [revokedAt, packageId]);
-        exec(referenceQueries.authTokensRevokeByPackage, [packageId]);
-        exec(referenceQueries.authGrantPackageMembersMarkRevokedByPackage, [revokedAt, packageId]);
-        exec(referenceQueries.authGrantPackagesMarkRevoked, [revokedAt, packageId]);
-      }
-    });
-  }
+  const ended = isPostgresStorageBackend()
+    ? await endAppAccessPostgres(scope, requestedGrantIds, packageIds, revokedAt)
+    : endAppAccessSqlite(scope, requestedGrantIds, packageIds, revokedAt);
   const event_failures: unknown[] = [];
-  for (const grantId of grantIds) {
-    const row = rows.get(grantId);
-    if (!row) {
-      continue;
+  for (const row of ended.rows) {
+    if (row.status !== "active") {
+      continue; // it had already ended; no second "revoked" event
     }
     try {
-      await emitGrantRevoked(row, describePersistedGrantSource(row), grantId, context);
+      await emitGrantRevoked(row, describePersistedGrantSource(row), row.grant_id, context);
     } catch (err) {
       event_failures.push(err);
     }
@@ -13884,7 +13960,7 @@ export async function endAppAccess(
       await emitSpineEvent({
         actor_id: "pdpp_as",
         actor_type: "authorization_server",
-        data: { revoked_child_grants: memberGrantIds.get(packageId) ?? [] },
+        data: { revoked_child_grants: ended.memberGrantIds.get(packageId) ?? [] },
         event_type: "grant_package.revoked",
         object_id: packageId,
         object_type: "grant_package",
@@ -13897,5 +13973,9 @@ export async function endAppAccess(
       event_failures.push(err);
     }
   }
-  return { ended_grant_ids: grantIds, ended_package_ids: packageIds, event_failures };
+  return {
+    ended_grant_ids: ended.rows.filter((row) => row.status === "active").map((row) => row.grant_id),
+    ended_package_ids: packageIds,
+    event_failures,
+  };
 }
