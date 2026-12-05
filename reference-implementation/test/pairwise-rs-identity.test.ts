@@ -502,3 +502,21 @@ test("a relation whose name holds the stored id is dropped, raw or encoded, and 
 	assert.deepEqual(Object.keys(projected.expanded as object), ["tags"]);
 });
 
+test("a display_name that holds the stored id, plain or encoded, is omitted; a clean one is kept", () => {
+	const readMap = pairwiseOwnerReadMap({ pdpp_instance_bindings: ownerBindings });
+	const data = { display_name: "cin_a stays in application data" };
+	for (const name of ["Work cin_a", "Work cin%5Fa", "Work cin%5fa", "Work cin%255Fa", { text: "cin_a" }]) {
+		const projected = projectPairwiseDetailRecord(
+			{ connection_id: "cin_a", data, display_name: name, id: "p-1", object: "record" },
+			readMap,
+		) as Record<string, unknown>;
+		assert.equal("display_name" in projected, false, `display_name ${JSON.stringify(name)} is omitted`);
+		assert.equal(JSON.stringify(projected.data), JSON.stringify(data), "data is untouched");
+	}
+	const clean = projectPairwiseDetailRecord(
+		{ connection_id: "cin_a", display_name: "Work account", id: "p-1", object: "record" },
+		readMap,
+	) as Record<string, unknown>;
+	assert.equal(clean.display_name, "Work account");
+});
+

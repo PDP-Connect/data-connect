@@ -440,6 +440,7 @@ const INTERNAL_SELECTOR_KEYS = [
  * classified never reaches the app. The table is keyed by the envelope type, so adding a member to the type fails
  * the compiler until someone decides which of the three it is:
  *   pass    the protocol's own member, carrying no identity; copied as it is (`data` is the application's, never inspected)
+ *   screen  a string the stored id could appear in: kept only when it is a string that does not hold the stored id
  *   rebuild links, meta, expanded and instance_id are rebuilt from validated parts and the public handle
  *   drop    the stored selectors; the app is given the handle instead
  */
@@ -449,7 +450,7 @@ const ENVELOPE_MEMBERS = {
 	data: "pass",
 	deleted: "pass",
 	deleted_at: "pass",
-	display_name: "pass",
+	display_name: "screen",
 	emitted_at: "pass",
 	expanded: "rebuild",
 	id: "pass",
@@ -460,9 +461,9 @@ const ENVELOPE_MEMBERS = {
 	record_json_bytes: "pass",
 	removal: "pass",
 	stream: "pass",
-} as const satisfies Record<keyof ResponseRecord | "links", "pass" | "rebuild" | "drop">;
+} as const satisfies Record<keyof ResponseRecord | "links", "pass" | "screen" | "rebuild" | "drop">;
 
-function envelopeMember(key: string): "pass" | "rebuild" | "drop" {
+function envelopeMember(key: string): "pass" | "screen" | "rebuild" | "drop" {
 	return Object.hasOwn(ENVELOPE_MEMBERS, key) ? ENVELOPE_MEMBERS[key as keyof typeof ENVELOPE_MEMBERS] : "drop";
 }
 
@@ -528,6 +529,8 @@ export function projectPairwiseDetailRecord(
 			if (meta !== undefined) entries.push([key, meta]);
 		} else if (key === "expanded") {
 			entries.push([key, projectExpandedRelations(item, readMap, internalId)]);
+		} else if (envelopeMember(key) === "screen") {
+			if (typeof item === "string" && !holdsStoredId(item, internalId)) entries.push([key, item]);
 		} else if (key !== "instance_id") {
 			entries.push([key, item]);
 		}
