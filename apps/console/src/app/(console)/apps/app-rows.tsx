@@ -4,7 +4,7 @@ import type { PersonClock } from "../history/day-cut.ts";
 import type { ListRowData } from "../components/row.tsx";
 import { StateMark } from "../components/state-mark.tsx";
 import { type AppAccess, formatAppLastRead } from "./app-access.ts";
-import { appAccessEndingSoon } from "./app-access-words.ts";
+import { APP_UNCONFIRMED, appAccessEndingSoon, appOriginLine } from "./app-access-words.ts";
 import { appSourceCount } from "./unused-apps.ts";
 
 /** Apps that read most recently first; ties and never-read apps by name, with numbers in order (4 before 39). */
@@ -24,14 +24,6 @@ export function appReadsPhrase(app: AppAccess): string {
   return count ? `${count.toLocaleString("en-US")} data source${count === 1 ? "" : "s"}` : "No data sources";
 }
 
-/**
- * "Not verified" is the normal case for apps that run on the owner's own computer. When most apps
- * share it, it is said once above the list; a mark on a row means that row differs from the rest.
- */
-export function unverifiedIsNormal(apps: readonly Pick<AppAccess, "verified">[]): boolean {
-  return apps.length > 0 && apps.filter((app) => !app.verified).length * 2 > apps.length;
-}
-
 /** When an app last read, in the words a row shows: a time, or "Never read". */
 export function appLastReadPhrase(app: Pick<AppAccess, "lastRead">, now: number): string {
   return app.lastRead ? `Read ${formatAppLastRead(app.lastRead, now)}` : "Never read";
@@ -40,14 +32,19 @@ export function appLastReadPhrase(app: Pick<AppAccess, "lastRead">, now: number)
 /** Every row of the list says when the app last read (or that it never did) and what it can read, and ends in a chevron. */
 export function appRowData(
   app: AppAccess,
-  options: { clock?: PersonClock | null; demo?: string | undefined; now: number; stopped?: boolean; markUnverified?: boolean }
+  options: { clock?: PersonClock | null; demo?: string | undefined; now: number; stopped?: boolean }
 ): ListRowData {
-  const { clock, demo, now, stopped = false, markUnverified = false } = options;
-  const detail = [appLastReadPhrase(app, now), appReadsPhrase(app), appAccessEndingSoon(app, clock, now)].filter(Boolean).join(" · ");
+  const { clock, demo, now, stopped = false } = options;
+  const detail = [
+    appOriginLine(app),
+    appLastReadPhrase(app, now),
+    appReadsPhrase(app),
+    appAccessEndingSoon(app, clock, now),
+  ].filter(Boolean).join(" · ");
   const second = stopped
     ? `${app.stoppedReason === "expired" ? "Ended" : "Removed"}${app.stoppedAt ? ` ${formatAppLastRead(app.stoppedAt, now)}` : ""}`
-    : markUnverified && !app.verified
-      ? <span><StateMark tone="attention">Not verified</StateMark>{` · ${detail}`}</span>
+    : app.state === "reading" && !app.verified
+      ? <span><StateMark tone="attention">{APP_UNCONFIRMED}</StateMark>{` ${detail}`}</span>
       : detail;
   const href = `/apps/${encodeURIComponent(app.hrefId)}${demo ? `?demo=${encodeURIComponent(demo)}` : ""}`;
   return { id: app.hrefId, title: app.name, second, href, label: "app" };

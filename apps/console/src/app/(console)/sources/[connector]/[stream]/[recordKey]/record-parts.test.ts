@@ -116,7 +116,7 @@ test("missing, failed or ungranted expansion falls back without disclosing text"
 	assert.equal(record, body);
 });
 
-test("the shared record row truncates names while the detail page orders text before context and fields", async () => {
+test("the shared record row truncates names while the detail page folds fields under its text", async () => {
 	const { readFileSync } = await import("node:fs");
 	const source = readFileSync(new URL("../../../../data-sources/[connector]/[stream]/[recordKey]/page.tsx", import.meta.url), "utf8");
 	const rows = readFileSync(
@@ -132,17 +132,12 @@ test("the shared record row truncates names while the detail page orders text be
 		css,
 		/\.rr-g-record-name\s*\{[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap;/,
 	);
+	// The order itself (title, source and date, text, other details) is pinned by record-page.test.ts.
 	const content = source.slice(
-		source.indexOf("<ThingPage", source.indexOf("<RecordInspector")),
-	);
-	assert.ok(
-		content.indexOf("part.texts.map") < content.indexOf("rr-g-page__intro"),
-	);
-	assert.ok(
-		content.indexOf("rr-g-page__intro") < content.indexOf("recordFieldEntries"),
+		source.indexOf("<RecordPage", source.indexOf("<RecordInspector")),
 	);
 	assert.match(content, /textPartCount > 1/);
-	assert.match(content, /intro=\{textPartCount/);
+	assert.match(content, /foldFields=\{textPartCount > 0\}/);
 });
 
 test("a long record name fits beside its time and actually paints an ellipsis", async () => {

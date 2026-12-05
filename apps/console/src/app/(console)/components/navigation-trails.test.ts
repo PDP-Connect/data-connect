@@ -68,6 +68,7 @@ function assertSharedTrail(file: string, value: ts.Expression | undefined) {
     "components/named-page-loading.tsx": "breadcrumbs ? [...breadcrumbs] : undefined",
     "components/titled-detail-loading.tsx": "[...breadcrumbs]",
     "components/row.tsx": "trail",
+    "components/record-page.tsx": "trail",
     "settings/remote-access-setting.tsx": "frame.trail",
   };
   const text = value?.getText() ?? "";
