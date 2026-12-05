@@ -245,7 +245,7 @@ function requestRow(limit = 5) {
   const row = { status: "pending", user_code: "WDJB-MJHT", wrong: 0 };
   return {
     row,
-    recordWrongCode: async (_approvalId: string) => {
+    recordWrongCode: async () => {
       await Promise.resolve();
       if (row.status !== "pending") return null;
       row.wrong += 1;
