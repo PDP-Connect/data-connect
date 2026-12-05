@@ -112,44 +112,81 @@ const DEFAULT_MAINTENANCE_WORK_MEM_BYTES = 64 * 1024 ** 2;
 
 /** What one index is expected to take on the data volume while it is built. */
 export interface RelationKeyIndexSpaceEstimate {
-	/** Rows of `records` that carry the field (the index is partial). */
+	readonly kind: "estimated";
+	/** Rows of `records` that carry the field (the index is partial), as estimated. */
 	readonly matchedRows: number;
 	/** The finished index. */
 	readonly indexBytes: number;
 	/** Sort files, about the size of the index again unless `maintenance_work_mem` holds the whole sort. */
 	readonly spillBytes: number;
-	/** Average bytes of the three key columns of one entry. */
+	/** Bytes of the three key columns of one entry that the estimate used (the average, or the largest seen when few rows matched). */
 	readonly keyBytes: number;
 	/** The free space the build needs: the larger of the reserve floor and (index + sort) with the margin. */
 	readonly requiredFreeBytes: number;
 }
 
+/** No estimate can be made, so the index is not built on a guess: why, and that it is tried again later. */
+export interface RelationKeyIndexSpaceUnknown {
+	readonly kind: "unknown";
+	readonly reason: string;
+}
+
+export type RelationKeyIndexSpace =
+	| RelationKeyIndexSpaceEstimate
+	| RelationKeyIndexSpaceUnknown;
+
+/**
+ * Below this many matching rows in the sample the average key width is noise (a mean of fewer than about thirty values
+ * is not reliable), and so is the share of rows that match. The estimate then takes the largest width seen and an upper
+ * bound for the count (`matched + 3 * sqrt(matched) + 3`, about three standard deviations of a count of that size), so
+ * a rare field is never sized by its luckiest sample.
+ */
+export const SPACE_ESTIMATE_MIN_MATCHES = 30;
+
 /**
  * The space one index build is expected to need, from what is measured about `records`: its size in rows (`reltuples`),
- * the share of a sample of rows that carry the field, and the average width of the three keys. TOAST is why this is not
- * a share of the heap: a table whose bodies live in TOAST has a small heap, and an index over a field read out of a
- * body holds the field's text, however many bytes it is.
+ * the share of a sample of rows that carry the field, and the width of the three keys. TOAST is why this is not a share
+ * of the heap: a table whose bodies live in TOAST has a small heap, and an index over a field read out of a body holds
+ * the field's text, however many bytes it is. A sample with no matching row is not an estimate of zero (the rows may sit
+ * in pages the sample missed): the caller must not call this with `matchedInSample` of 0 unless it has proved there is none.
  */
 export function estimateRelationKeyIndexSpace(input: {
 	keyBytes: number;
+	/** The largest width seen in the sample, used instead of `keyBytes` when few rows matched. */
+	keyBytesMax?: number;
 	maintenanceWorkMemBytes: number;
 	matchedInSample: number;
 	rows: number;
 	sampledRows: number;
 }): RelationKeyIndexSpaceEstimate {
+	const few =
+		input.matchedInSample > 0 &&
+		input.matchedInSample < SPACE_ESTIMATE_MIN_MATCHES;
+	const matchedCount = few
+		? Math.ceil(
+				input.matchedInSample + 3 * Math.sqrt(input.matchedInSample) + 3,
+			)
+		: input.matchedInSample;
+	const keyBytes = few
+		? Math.max(input.keyBytes, input.keyBytesMax ?? input.keyBytes)
+		: input.keyBytes;
 	const matchedRows =
 		input.sampledRows > 0
-			? Math.ceil((input.rows * input.matchedInSample) / input.sampledRows)
+			? Math.min(
+					input.rows,
+					Math.ceil((input.rows * matchedCount) / input.sampledRows),
+				)
 			: 0;
 	const indexBytes = Math.ceil(
-		(matchedRows * (input.keyBytes + INDEX_ENTRY_OVERHEAD_BYTES)) /
+		(matchedRows * (keyBytes + INDEX_ENTRY_OVERHEAD_BYTES)) /
 			INDEX_FILL_FACTOR,
 	);
 	const spillBytes =
 		indexBytes > input.maintenanceWorkMemBytes ? indexBytes : 0;
 	return {
 		indexBytes,
-		keyBytes: input.keyBytes,
+		keyBytes,
+		kind: "estimated",
 		matchedRows,
 		requiredFreeBytes: Math.max(
 			RESERVE_FLOOR_BYTES,
@@ -159,55 +196,97 @@ export function estimateRelationKeyIndexSpace(input: {
 	};
 }
 
-/** Estimates for the indexes about to be built, or why none can be made (a build never starts on a guess). */
-export type RelationKeyIndexSpaceEstimates =
-	| { byName: Map<string, RelationKeyIndexSpaceEstimate>; kind: "estimated" }
-	| { kind: "unusable"; reason: string };
+/** The test seam for the sample: a seed makes the pages it picks repeatable, and a page count sizes it. */
+export interface RelationKeyIndexSampleOptions {
+	pages?: number;
+	seed?: number;
+}
 
 /**
- * Estimate every index in `indexes` in one pass over a sample of `records`. `pg_stats` cannot be the source for the
- * field: it holds statistics for columns, and for an expression only once an index over it exists. A sample of pages
- * measures the three keys and the share of rows that carry the field; the row count is `reltuples`, which only
- * `ANALYZE` (autovacuum runs it) sets. Without that count, or without a sample, there is no usable statistic.
+ * One bounded check that no row carries the field: `SELECT 1 ... WHERE <expression> IS NOT NULL LIMIT 1`, in a
+ * transaction that is rolled back, under the sample's timeout. On a table that has no such row it reads the whole
+ * table, so on a large one it times out, which is not a proof.
+ */
+async function proveNoRowCarriesField(
+	session: RelationKeyIndexSession,
+	index: DeclaredRelationKeyIndex,
+	scope: SystemScope,
+): Promise<RelationKeyIndexSpace | null> {
+	if (scope.kind !== "system") {
+		throw new TypeError("looking for a field in every person's records needs an install-wide scope");
+	}
+	await session.query("BEGIN");
+	try {
+		await session.query(`SET LOCAL statement_timeout = '${SAMPLE_TIMEOUT}'`);
+		const found = await session.query(
+			`SELECT 1 FROM records WHERE ${postgresRecordJsonTextExpression(index.field)} IS NOT NULL LIMIT 1`,
+		);
+		if (found.rows.length === 0) {
+			return null;
+		}
+		return {
+			kind: "unknown",
+			reason: `a sample of records found no row that carries ${index.field}, but a check found one, so its size cannot be estimated from the sample; it is tried again later`,
+		};
+	} catch (error) {
+		return {
+			kind: "unknown",
+			reason: `a sample of records found no row that carries ${index.field}, and a check that there is none could not finish (${error instanceof Error ? error.message : String(error)}); it is tried again later`,
+		};
+	} finally {
+		await session.query("ROLLBACK").catch(() => undefined);
+	}
+}
+
+/**
+ * Estimate every index in `indexes`, one entry each. A sample of pages of `records` measures the three keys and the
+ * share of rows that carry the field; `pg_stats` cannot be the source for the field, since it holds statistics for
+ * columns, and for an expression only once an index over it exists. The row count is `reltuples`, which only `ANALYZE`
+ * (autovacuum runs it) sets. Without that count, or without a sample, no index has a usable estimate. A field with no
+ * matching row in the sample is unknown, not empty, since relationship rows cluster by source and a sample of whole
+ * pages can miss a compact one: a bounded existence check settles it, and only a proof that there is none makes the
+ * index empty.
  */
 export async function readRelationKeyIndexSpaceEstimates(
 	session: RelationKeyIndexSession,
 	indexes: readonly DeclaredRelationKeyIndex[],
 	heapBytes: number,
 	scope: SystemScope,
-): Promise<RelationKeyIndexSpaceEstimates> {
+	sample: RelationKeyIndexSampleOptions = {},
+): Promise<Map<string, RelationKeyIndexSpace>> {
 	// The sample reads every person's rows to size an index over all of them: install-wide work.
 	if (scope.kind !== "system") {
 		throw new TypeError("sizing an index over every person's records needs an install-wide scope");
 	}
-	const empty = (): RelationKeyIndexSpaceEstimates => ({
-		byName: new Map(
-			indexes.map((index) => [
-				index.name,
-				estimateRelationKeyIndexSpace({
-					keyBytes: 0,
-					maintenanceWorkMemBytes: 0,
-					matchedInSample: 0,
-					rows: 0,
-					sampledRows: 1,
-				}),
-			]),
-		),
-		kind: "estimated",
-	});
-	if (indexes.length === 0 || heapBytes === 0) {
-		return empty();
+	const all = (space: RelationKeyIndexSpace) =>
+		new Map<string, RelationKeyIndexSpace>(
+			indexes.map((index) => [index.name, space]),
+		);
+	if (indexes.length === 0) {
+		return new Map();
+	}
+	if (heapBytes === 0) {
+		// An empty table: nothing is indexed.
+		return all(
+			estimateRelationKeyIndexSpace({
+				keyBytes: 0,
+				maintenanceWorkMemBytes: 0,
+				matchedInSample: 0,
+				rows: 0,
+				sampledRows: 1,
+			}),
+		);
 	}
 	const stats = await session.query<{ tuples: number }>(
 		"SELECT reltuples::float8 AS tuples FROM pg_class WHERE oid = to_regclass('records')",
 	);
 	const tuples = Number(stats.rows[0]?.tuples ?? -1);
 	if (!(tuples > 0)) {
-		return {
-			kind: "unusable",
+		return all({
+			kind: "unknown",
 			reason:
 				"records has never been analyzed, so its size in rows is unknown and the size of the indexes cannot be estimated (autovacuum analyzes it, or run ANALYZE records); it is tried again later",
-		};
+		});
 	}
 	let maintenanceWorkMemBytes = DEFAULT_MAINTENANCE_WORK_MEM_BYTES;
 	try {
@@ -223,18 +302,19 @@ export async function readRelationKeyIndexSpaceEstimates(
 	}
 	const columns = indexes.map((index, position) => ({
 		expression: postgresRecordJsonTextExpression(index.field),
-		name: index.name,
+		index,
 		position,
 	}));
 	const pages = Math.max(1, Math.ceil(heapBytes / PAGE_BYTES));
-	const percent = Math.min(100, (SAMPLE_PAGES / pages) * 100);
+	const percent = Math.min(100, ((sample.pages ?? SAMPLE_PAGES) / pages) * 100);
+	const repeatable = sample.seed === undefined ? "" : ` REPEATABLE (${Math.trunc(sample.seed)})`;
 	const sql = `SELECT count(*)::int AS sampled,
        avg(pg_column_size(connector_instance_id))::float8 AS w_instance,
        avg(pg_column_size(stream))::float8 AS w_stream
-       ${columns.map(({ position }) => `, count(e${position})::int AS m${position}, avg(pg_column_size(e${position}))::float8 AS w${position}`).join("")}
+       ${columns.map(({ position }) => `, count(e${position})::int AS m${position}, avg(pg_column_size(e${position}))::float8 AS w${position}, max(pg_column_size(e${position}))::float8 AS x${position}`).join("")}
   FROM (SELECT connector_instance_id, stream
                ${columns.map(({ expression, position }) => `, ${expression} AS e${position}`).join("")}
-          FROM records TABLESAMPLE SYSTEM (${percent})
+          FROM records TABLESAMPLE SYSTEM (${percent})${repeatable}
          LIMIT ${SAMPLE_MAX_ROWS}) sample`;
 	let row: Record<string, number | null> | undefined;
 	await session.query("BEGIN");
@@ -242,32 +322,47 @@ export async function readRelationKeyIndexSpaceEstimates(
 		await session.query(`SET LOCAL statement_timeout = '${SAMPLE_TIMEOUT}'`);
 		row = (await session.query<Record<string, number | null>>(sql)).rows[0];
 	} catch (error) {
-		return {
-			kind: "unusable",
+		return all({
+			kind: "unknown",
 			reason: `a sample of records to measure the indexes could not be read (${error instanceof Error ? error.message : String(error)}); it is tried again later`,
-		};
+		});
 	} finally {
 		await session.query("ROLLBACK").catch(() => undefined);
 	}
 	const sampled = Number(row?.sampled ?? 0);
 	if (!row || sampled === 0) {
-		return {
-			kind: "unusable",
+		return all({
+			kind: "unknown",
 			reason:
 				"a sample of records returned no rows, so the size of the indexes cannot be estimated; it is tried again later",
-		};
+		});
 	}
-	const byName = new Map<string, RelationKeyIndexSpaceEstimate>();
-	for (const { name, position } of columns) {
+	const byName = new Map<string, RelationKeyIndexSpace>();
+	for (const { index, position } of columns) {
 		const matched = Number(row[`m${position}`] ?? 0);
-		const keyBytes =
-			Number(row.w_instance ?? 0) +
-			Number(row.w_stream ?? 0) +
-			Number(row[`w${position}`] ?? 0);
+		if (matched === 0) {
+			// Unknown, not zero: the rows may sit in pages the sample missed.
+			// biome-ignore lint/performance/noAwaitInLoops: a few bounded statements on one connection.
+			const proof = await proveNoRowCarriesField(session, index, scope);
+			byName.set(
+				index.name,
+				proof ??
+					estimateRelationKeyIndexSpace({
+						keyBytes: 0,
+						maintenanceWorkMemBytes,
+						matchedInSample: 0,
+						rows: tuples,
+						sampledRows: sampled,
+					}),
+			);
+			continue;
+		}
+		const fixed = Number(row.w_instance ?? 0) + Number(row.w_stream ?? 0);
 		byName.set(
-			name,
+			index.name,
 			estimateRelationKeyIndexSpace({
-				keyBytes,
+				keyBytes: fixed + Number(row[`w${position}`] ?? 0),
+				keyBytesMax: fixed + Number(row[`x${position}`] ?? 0),
 				maintenanceWorkMemBytes,
 				matchedInSample: matched,
 				rows: tuples,
@@ -275,7 +370,7 @@ export async function readRelationKeyIndexSpaceEstimates(
 			}),
 		);
 	}
-	return { byName, kind: "estimated" };
+	return byName;
 }
 
 function describeEstimate(estimate: RelationKeyIndexSpaceEstimate): string {
@@ -459,6 +554,8 @@ export interface RelationKeyIndexBuildOptions {
 	/** 0 waits as long as open transactions last (the operator's run); a number gives an attempt up after that long. */
 	lockTimeoutMs: number;
 	log: (line: string) => void;
+	/** Test seam: a seed and a page count make the space sample repeatable. */
+	sample?: RelationKeyIndexSampleOptions;
 	/** The build indexes, and samples, every person's rows: install-wide work. */
 	scope: SystemScope;
 	/** Aborting cancels the build in progress and drops its partial index. */
@@ -704,19 +801,18 @@ export async function buildPostgresRelationKeyIndexes(
 			todo.map((status) => status.index),
 			sizes.heapBytes,
 			options.scope,
+			options.sample,
 		);
 		if (!options.apply) {
 			const free = dataDir ? await measureFree(dataDir) : null;
-			if (estimates.kind === "unusable") {
-				log(`disk: no estimate: ${estimates.reason}`);
-			} else {
-				for (const status of todo) {
-					const estimate = estimates.byName.get(status.index.name);
-					if (estimate) {
-						log(
-							`disk: ${status.index.field} is estimated at ${describeEstimate(estimate)}, so at least ${formatBytes(estimate.requiredFreeBytes)} must be free on the data volume when it starts.`,
-						);
-					}
+			for (const status of todo) {
+				const estimate = estimates.get(status.index.name);
+				if (estimate?.kind === "estimated") {
+					log(
+						`disk: ${status.index.field} is estimated at ${describeEstimate(estimate)}, so at least ${formatBytes(estimate.requiredFreeBytes)} must be free on the data volume when it starts.`,
+					);
+				} else if (estimate) {
+					log(`disk: ${status.index.field}: no estimate: ${estimate.reason}`);
 				}
 			}
 			log(
@@ -748,11 +844,12 @@ export async function buildPostgresRelationKeyIndexes(
 				);
 				return { ...result, exitCode: 2 };
 			}
-			if (estimates.kind === "unusable") {
-				skip(status.index.field, `${estimates.reason}; nothing more was started`, true);
-				return { ...result, exitCode: 2 };
+			const estimate = estimates.get(status.index.name);
+			if (estimate?.kind === "unknown") {
+				// The others are sized separately, so one that cannot be sized does not hold them back.
+				skip(status.index.field, estimate.reason, true);
+				continue;
 			}
-			const estimate = estimates.byName.get(status.index.name);
 			if (estimate && free < estimate.requiredFreeBytes) {
 				skip(
 					status.index.field,
@@ -859,6 +956,9 @@ export async function buildPostgresRelationKeyIndexes(
 			log(
 				`built ${status.index.field} in ${Math.round((Date.now() - startedAt) / 1000)} s.`,
 			);
+		}
+		if (result.exitCode === 0 && result.skipped.length > 0) {
+			result.exitCode = 2;
 		}
 		return result;
 	} catch (error) {

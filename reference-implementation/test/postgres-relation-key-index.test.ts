@@ -38,6 +38,7 @@ import {
 	readRelationKeyIndexReport,
 	readRelationKeyIndexStatuses,
 	estimateRelationKeyIndexSpace,
+	SPACE_ESTIMATE_MIN_MATCHES,
 	readRelationKeyIndexSpaceEstimates,
 	readRecordsSizes,
 	resetRelationKeyIndexMaintenanceReceipt,
@@ -183,6 +184,109 @@ test("the space estimate follows the key widths and the row count, not the heap"
 		rows: 1_000_000,
 		sampledRows: 1000,
 	}).indexBytes, 0);
+});
+
+test("with few matching rows in the sample the estimate takes the widest key and an upper bound, not a lucky average", () => {
+	// 5 matches in a sample of 20,000, a 100-byte average but one 1,500-byte key, over 50 million rows.
+	const few = estimateRelationKeyIndexSpace({
+		keyBytes: 150,
+		keyBytesMax: 1550,
+		maintenanceWorkMemBytes: 64 * 1024 ** 2,
+		matchedInSample: 5,
+		rows: 50_000_000,
+		sampledRows: 20_000,
+	});
+	assert.equal(few.keyBytes, 1550, "the largest width seen, not the average");
+	assert.equal(few.matchedRows, 37_500, "5 + 3 * sqrt(5) + 3 rounded up, over 20,000, of 50 million");
+	// Thirty or more matches: the average and the measured share stand.
+	const enough = estimateRelationKeyIndexSpace({
+		keyBytes: 150,
+		keyBytesMax: 1550,
+		maintenanceWorkMemBytes: 64 * 1024 ** 2,
+		matchedInSample: SPACE_ESTIMATE_MIN_MATCHES,
+		rows: 50_000_000,
+		sampledRows: 20_000,
+	});
+	assert.equal(enough.keyBytes, 150);
+	assert.equal(enough.matchedRows, 75_000);
+});
+
+/** A session that answers the estimate's statements from a script, so each branch of the estimate is exercised without a database. */
+function scriptedEstimateSession(script: {
+	exists: "found" | "none" | "timeout";
+	matchedInSample: number;
+}) {
+	const statements: string[] = [];
+	return {
+		session: {
+			async query(text: string) {
+				statements.push(text);
+				if (/pg_class/.test(text)) {
+					return { rowCount: 1, rows: [{ tuples: 1_000_000 }] };
+				}
+				if (/pg_settings/.test(text)) {
+					return { rowCount: 1, rows: [{ bytes: String(64 * 1024 ** 2) }] };
+				}
+				if (/TABLESAMPLE/.test(text)) {
+					return {
+						rowCount: 1,
+						rows: [{ m0: script.matchedInSample, sampled: 20_000, w0: 100, w_instance: 40, w_stream: 10, x0: 1500 }],
+					};
+				}
+				if (/LIMIT 1$/.test(text.trim())) {
+					if (script.exists === "timeout") {
+						throw new Error("canceling statement due to statement timeout");
+					}
+					return script.exists === "found"
+						? { rowCount: 1, rows: [{ "?column?": 1 }] }
+						: { rowCount: 0, rows: [] };
+				}
+				return { rowCount: 0, rows: [] };
+			},
+		},
+		statements,
+	};
+}
+
+test("zero matching rows in the sample is unknown until one bounded check proves there is none", async () => {
+	const index = { field: "message_id", name: "idx_records_relkey_message_id_0123456789abcdef" };
+	const read = async (script: Parameters<typeof scriptedEstimateSession>[0]) => {
+		const { session, statements } = scriptedEstimateSession(script);
+		const space = await readRelationKeyIndexSpaceEstimates(
+			session as never,
+			[index],
+			500 * 1024 ** 2,
+			scope,
+		);
+		return { space: space.get(index.name), statements };
+	};
+
+	// A row exists that the sample missed (relationship rows cluster by source and import): no estimate.
+	const found = await read({ exists: "found", matchedInSample: 0 });
+	assert.equal(found.space?.kind, "unknown");
+	assert.match(
+		found.space?.kind === "unknown" ? found.space.reason : "",
+		/found no row that carries message_id, but a check found one/,
+	);
+	// The check could not finish (a large table): no estimate either.
+	const timedOut = await read({ exists: "timeout", matchedInSample: 0 });
+	assert.equal(timedOut.space?.kind, "unknown");
+	assert.match(
+		timedOut.space?.kind === "unknown" ? timedOut.space.reason : "",
+		/a check that there is none could not finish \(canceling statement due to statement timeout\)/,
+	);
+	// Proven none: the index is empty, and the floor is all it needs.
+	const none = await read({ exists: "none", matchedInSample: 0 });
+	assert.equal(none.space?.kind, "estimated");
+	assert.equal(none.space?.kind === "estimated" ? none.space.indexBytes : -1, 0);
+	assert.equal(none.space?.kind === "estimated" ? none.space.requiredFreeBytes : 0, GIB);
+	// The check runs under the sample's timeout, in a transaction that is rolled back.
+	const text = none.statements.join("\n");
+	assert.match(text, /BEGIN[\s\S]*SET LOCAL statement_timeout = '30s'[\s\S]*IS NOT NULL LIMIT 1[\s\S]*ROLLBACK/);
+	// A sample with matches asks for no check at all.
+	const matched = await read({ exists: "found", matchedInSample: 100 });
+	assert.equal(matched.space?.kind, "estimated");
+	assert.ok(!matched.statements.some((statement) => /IS NOT NULL LIMIT 1/.test(statement)));
 });
 
 function diagnosticsWith(report: RelationKeyIndexReport | null) {
@@ -965,10 +1069,13 @@ if (POSTGRES_URL) {
 			});
 
 		await t.test("a narrow-key store builds with only the 1 GiB floor free", async () => {
-			const estimate = await estimateOf();
-			assert.equal(estimate.kind, "estimated");
-			const needed = estimate.kind === "estimated" ? estimate.byName.get(indexName) : undefined;
-			assert.equal(needed?.requiredFreeBytes, GIB, "a small narrow index asks only for the floor");
+			const needed = (await estimateOf()).get(indexName);
+			assert.equal(needed?.kind, "estimated");
+			assert.equal(
+				needed?.kind === "estimated" ? needed.requiredFreeBytes : 0,
+				GIB,
+				"a small narrow index asks only for the floor",
+			);
 			output.length = 0;
 			const built = await build({ freeBytes: async () => GIB });
 			assert.equal(built.exitCode, 0, output.join("\n"));
@@ -994,11 +1101,10 @@ if (POSTGRES_URL) {
 					(await postgresQuery("SELECT pg_relation_size('records')::text AS n")).rows[0]?.n,
 				);
 				assert.ok(heap < 200 * 1024 ** 2, "the heap is small");
-				const estimate = await estimateOf();
-				assert.equal(estimate.kind, "estimated");
-				const needed = estimate.kind === "estimated" ? estimate.byName.get(indexName) : undefined;
+				const needed = (await estimateOf()).get(indexName);
+				assert.equal(needed?.kind, "estimated");
 				assert.ok(
-					(needed?.requiredFreeBytes ?? 0) > 20 * GIB,
+					(needed?.kind === "estimated" ? needed.requiredFreeBytes : 0) > 20 * GIB,
 					`the estimate needs far more than the heap's share: ${JSON.stringify(needed)}`,
 				);
 				// Twice the heap, and more than the 1 GiB floor, is free: the old rule built here.
@@ -1016,6 +1122,88 @@ if (POSTGRES_URL) {
 			}
 		});
 
+		await t.test("a compact source of wide keys that the sample's pages miss is unknown, not zero, and defers with only the floor free", async () => {
+			// A copy of `records` of its own, found first on the search path, so the shared fixture is untouched.
+			await postgresQuery("DROP SCHEMA IF EXISTS pdpp_cluster CASCADE");
+			await postgresQuery("CREATE SCHEMA pdpp_cluster");
+			const clusterUrl = `${POSTGRES_URL}${POSTGRES_URL.includes("?") ? "&" : "?"}options=-c%20search_path%3Dpdpp_cluster%2Cpublic`;
+			const clusterClient = new pg.Client({ connectionString: clusterUrl });
+			await clusterClient.connect();
+			try {
+				await postgresQuery("CREATE TABLE pdpp_cluster.records (LIKE public.records INCLUDING DEFAULTS)");
+				// Thousands of narrow rows with no foreign key, then 20 rows with 1,500-byte keys at the end: a handful of pages.
+				await postgresQuery(
+					`INSERT INTO pdpp_cluster.records (connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, primary_key_text)
+           SELECT $1, $2, $3, 'n_' || n, jsonb_build_object('id', 'n_' || n, 'body_text', repeat('x', 200)), '2026-01-01T00:00:00Z', 'n_' || n
+             FROM generate_series(1, 40000) AS n`,
+					[connectorId, connectorInstanceId, childStream],
+				);
+				await postgresQuery(
+					`INSERT INTO pdpp_cluster.records (connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, primary_key_text)
+           SELECT $1, $2, $3, 'w_' || n, jsonb_build_object('id', 'w_' || n, 'message_id', repeat(md5(n::text), 47), 'body_text', repeat('x', 200)), '2026-01-01T00:00:00Z', 'w_' || n
+             FROM generate_series(1, 20) AS n`,
+					[connectorId, connectorInstanceId, childStream],
+				);
+				await postgresQuery("ANALYZE pdpp_cluster.records");
+				const heap = Number(
+					(await postgresQuery("SELECT pg_relation_size('pdpp_cluster.records')::text AS n")).rows[0]?.n,
+				);
+				const declared = (await withPoolSession((session) => readDeclaredRelationKeyIndexes(session))).filter(
+					(index) => index.field === "message_id",
+				);
+				// A seed whose sample of pages misses every wide row, found by counting the matches of each candidate sample
+				// directly, so the test does not depend on luck and does not depend on the logic under test.
+				const SAMPLE_PAGES_FOR_TEST = 256;
+				const percent = Math.min(100, (SAMPLE_PAGES_FOR_TEST / Math.ceil(heap / 8192)) * 100);
+				let seed = 0;
+				for (let candidate = 1; candidate <= 400 && seed === 0; candidate += 1) {
+					const counted = await postgresQuery(
+						`SELECT count(*)::int AS n FROM pdpp_cluster.records TABLESAMPLE SYSTEM (${percent}) REPEATABLE (${candidate})
+              WHERE (record_json->>'message_id') IS NOT NULL`,
+					);
+					if (Number(counted.rows[0]?.n) === 0) {
+						seed = candidate;
+					}
+				}
+				assert.ok(seed > 0, "some sample of the table misses the wide rows' pages");
+				const sampleOptions = { pages: SAMPLE_PAGES_FOR_TEST, seed };
+				const space = (
+					await readRelationKeyIndexSpaceEstimates(clusterClient as never, declared, heap, scope, sampleOptions)
+				).get(indexName);
+				assert.equal(space?.kind, "unknown", "the sample found nothing, and a check found a row: no estimate");
+				// Only the floor is free: with zero read as zero-sized, the old logic built here.
+				output.length = 0;
+				const deferred = await build({
+					databaseUrl: clusterUrl,
+					freeBytes: async () => GIB,
+					sample: sampleOptions,
+				});
+				assert.equal(deferred.exitCode, 2, output.join("\n"));
+				assert.equal(deferred.skipped[0]?.retryable, true);
+				assert.match(deferred.skipped[0]?.reason ?? "", /found no row that carries message_id, but a check found one/);
+				const built = await postgresQuery(
+					"SELECT 1 FROM pg_indexes WHERE schemaname = 'pdpp_cluster' AND indexname = $1",
+					[indexName],
+				);
+				assert.equal(built.rows.length, 0, "nothing was built");
+
+				// With no wide rows at all, the check proves there is none and the empty index is built on the floor.
+				await postgresQuery("DELETE FROM pdpp_cluster.records WHERE record_key LIKE 'w\\_%'");
+				await postgresQuery("ANALYZE pdpp_cluster.records");
+				output.length = 0;
+				const empty = await build({
+					databaseUrl: clusterUrl,
+					freeBytes: async () => GIB,
+					sample: sampleOptions,
+				});
+				assert.equal(empty.exitCode, 0, output.join("\n"));
+				assert.deepEqual(empty.built, ["message_id"]);
+			} finally {
+				await clusterClient.end();
+				await postgresQuery("DROP SCHEMA IF EXISTS pdpp_cluster CASCADE");
+			}
+		});
+
 		await t.test("a store with no usable statistics defers, says why, and is retried; report-only says there is no estimate", async () => {
 			await postgresQuery(
 				"UPDATE pg_class SET reltuples = -1 WHERE oid = to_regclass('records')",
@@ -1029,7 +1217,7 @@ if (POSTGRES_URL) {
 				assert.equal(await indexExists(indexName), false, "nothing was built");
 				output.length = 0;
 				await build({ apply: false });
-				assert.match(output.join("\n"), /disk: no estimate: records has never been analyzed/);
+				assert.match(output.join("\n"), /disk: message_id: no estimate: records has never been analyzed/);
 			} finally {
 				await postgresQuery("ANALYZE records");
 			}

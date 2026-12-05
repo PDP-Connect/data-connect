@@ -244,7 +244,14 @@ The builder (`server/postgres-relation-key-indexes.ts`):
   plus sort files of about the same size again unless `maintenance_work_mem` holds the whole sort; times 1.25. At least
   1 GiB is always required. A heap-based rule cannot do this: a store whose bodies live in TOAST has a small heap and
   wide keys. A table that was never analyzed has no row count, so the build defers, says so, and is retried (an empty
-  table needs nothing). The report (no `--apply`) prints each estimate. The estimate trails the table by what changed
+  table needs nothing). A sample with no matching row does not mean an empty index: relationship rows cluster by source
+  and import, and a sample of whole pages can miss a compact one. One bounded check (`SELECT 1 ... WHERE <expression>
+  IS NOT NULL LIMIT 1`, same timeout, rolled back) settles it: none found means the index is empty and is built; a row
+  found, or a check that times out (a large table with no such row is read to the end), means no estimate, so that
+  index defers, says why, and is retried while the others go on. With fewer than 30 matching rows in the sample the
+  average width and the share are noise (thirty values is where a mean becomes reliable), so the estimate uses the
+  widest key seen and an upper bound for the count, matched + 3 sqrt(matched) + 3. The report (no `--apply`) prints
+  each estimate. The estimate trails the table by what changed
   since the last `ANALYZE`, which autovacuum keeps to about a tenth; the 1.25 covers that;
 - waits at most 30 s for open transactions to end, then gives that attempt up (the operator command waits without limit);
 - cancels a build that runs past its deadline, `heap size / 25 MB/s` with a floor of 10 minutes (about 70 minutes for a
