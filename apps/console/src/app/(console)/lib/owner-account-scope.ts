@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import "server-only";
+import { cookies } from "next/headers";
 import { getAsInternalUrl, withOwnerSessionCookie } from "./owner-token.ts";
 
 export interface DashboardOwnerAccountScope {
@@ -13,20 +14,30 @@ const PREFERENCES_SCOPE_PATTERN = /^[A-Za-z0-9_-]+$/u;
 /**
  * The owner-account answer for this request, exactly as the server sent it. The browser reads the same
  * endpoint and parses it with its own reader, so "who is signed in" has one definition.
+ *
+ * The answer carries the page's CSRF token, which is a cookie the server mints when none is sent. This read
+ * forwards the browser's own CSRF cookie so the token it gets back is the one the browser holds; the
+ * browser's later check compares tokens, and a freshly minted one here would read as a different session.
+ * Without the cookie, a signed-in answer still names the scope but is not handed to the browser as its
+ * starting state (`browserHoldsToken: false`): it holds a token the browser does not have.
  */
-async function readOwnerAccountPayload(): Promise<unknown> {
+async function readOwnerAccountPayload(): Promise<{ answer: unknown; browserHoldsToken: boolean }> {
   try {
-    const response = await fetch(
-      `${getAsInternalUrl()}/owner/sessions?view=account`,
-      await withOwnerSessionCookie({
-        cache: "no-store",
-        headers: { Accept: "application/json" },
-        method: "GET",
-      })
-    );
-    return response.ok ? ((await response.json()) as unknown) : null;
+    const csrf = (await cookies()).get("pdpp_owner_csrf")?.value;
+    const init = await withOwnerSessionCookie({
+      cache: "no-store",
+      headers: { Accept: "application/json" },
+      method: "GET",
+    });
+    const headers = new Headers(init.headers);
+    if (csrf) headers.set("cookie", `${headers.get("cookie") ?? ""}; pdpp_owner_csrf=${csrf}`.replace(/^; /u, ""));
+    const response = await fetch(`${getAsInternalUrl()}/owner/sessions?view=account`, { ...init, headers });
+    if (!response.ok) return { answer: null, browserHoldsToken: false };
+    const answer = (await response.json()) as unknown;
+    const token = (answer as { csrfToken?: unknown } | null)?.csrfToken;
+    return { answer, browserHoldsToken: typeof token !== "string" || token === csrf };
   } catch {
-    return null;
+    return { answer: null, browserHoldsToken: false };
   }
 }
 
@@ -58,7 +69,7 @@ function scopeFromPayload(account: unknown): DashboardOwnerAccountScope | null {
 
 /** Read the account scope for this request without making it an auth gate. */
 export async function readDashboardOwnerAccountScope(): Promise<DashboardOwnerAccountScope | null> {
-  return scopeFromPayload(await readOwnerAccountPayload());
+  return scopeFromPayload((await readOwnerAccountPayload()).answer);
 }
 
 /**
@@ -70,7 +81,7 @@ export async function readDashboardOwnerAccount(): Promise<{
   payload: unknown;
   scope: DashboardOwnerAccountScope | null;
 }> {
-  const payload = await readOwnerAccountPayload();
-  const scope = scopeFromPayload(payload);
-  return { payload: scope ? payload : null, scope };
+  const { answer, browserHoldsToken } = await readOwnerAccountPayload();
+  const scope = scopeFromPayload(answer);
+  return { payload: scope && browserHoldsToken ? answer : null, scope };
 }
