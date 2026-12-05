@@ -653,6 +653,7 @@ import {
   type PairwiseShutdownHandle,
   retryPairwiseBackfill,
 } from "./pairwise-as-bindings.ts";
+import { describeErrorForLog, pairwiseBindingLogHooks } from "./pairwise-as-logging.ts";
 import {
   describePairwiseIssuerMismatch,
   PairwiseAsIdentityContextSlot,
@@ -9322,17 +9323,7 @@ export async function startServer(
     },
     listOwnerInstances: async (token) =>
       await createRequestConnectorInstanceStore().listByOwner(token.subject_id as string),
-  }, {
-    onAttachError: (_info, err) => {
-      logger.error?.({ err }, "pairwise bindings: could not build one binding; the answer went on without it");
-    },
-    onBackfillError: ({ connectorId, connectorInstanceId, ownerOrdinal }, err) => {
-      logger.error?.(
-        { connectorId, connectorInstanceId, ownerOrdinal, err },
-        "pairwise bindings: could not record one owner's or instance's authority; the others went on"
-      );
-    },
-  });
+  }, pairwiseBindingLogHooks(logger));
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.serviceAndRegistrySetup);
   const asApp = buildAsApp({
     acceptedCollectorProtocolVersions: opts.acceptedCollectorProtocolVersions,
@@ -9451,7 +9442,7 @@ export async function startServer(
                 logger.error?.({ failures: last.failures }, "pairwise bindings: the backfill still has failures after every retry");
               }
             })
-            .catch((err) => logger.error?.({ err }, "pairwise bindings: the backfill retry failed")));
+            .catch((err) => logger.error?.(describeErrorForLog(err), "pairwise bindings: the backfill retry failed")));
         }
       },
       context: pairwiseIdentity,
@@ -9464,7 +9455,7 @@ export async function startServer(
         }),
     }));
   } catch (err) {
-    logger.error?.({ err }, "pairwise identity: preparation failed; token checks and reads are unaffected");
+    logger.error?.(describeErrorForLog(err), "pairwise identity: preparation failed; token checks and reads are unaffected");
   }
   const bindUrlHost = bindHost.includes(":") && !bindHost.startsWith("[") ? `[${bindHost}]` : bindHost;
   const selfCallUrlHost = selfCallUrlHostForBindHost(bindHost);
