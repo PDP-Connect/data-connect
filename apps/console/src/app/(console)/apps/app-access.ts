@@ -85,6 +85,22 @@ export function verifiedAppOrigin(
   return url && url.protocol === "https:" && !url.username && !url.password ? url.origin : null;
 }
 
+/**
+ * A host the way every comparison of hosts reads it: lower case, no trailing dot, and no port when it is
+ * the https default (443). Another port stays, so `example.test:8443` is not `example.test`. Two spellings
+ * of one host ("claude.ai." and "Claude.AI") are the same host; a longer name ("claude.ai.example") is not.
+ * What is not a plain host, such as a path or a login, is only trimmed and lower-cased.
+ */
+export function canonicalHost(host: string): string {
+  const trimmed = host.trim().toLowerCase();
+  const url = URL.parse(`https://${trimmed}`);
+  if (!url || url.username || url.password || url.pathname !== "/" || url.search || url.hash || !url.hostname) {
+    return trimmed;
+  }
+  const name = url.hostname.endsWith(".") ? url.hostname.slice(0, -1) : url.hostname;
+  return url.port ? `${name}:${url.port}` : name;
+}
+
 /** One approval inside an app: the data sources the person first allowed on one day. */
 export interface AppApproval {
   day: string;
@@ -214,7 +230,7 @@ function appRowKey(
   name: string
 ): string {
   if (!verified && name && !registration.returns_to_this_computer && registration.return_host) {
-    return JSON.stringify(["unverified", name, registration.return_host]);
+    return JSON.stringify(["unverified", name, canonicalHost(registration.return_host)]);
   }
   return JSON.stringify(["registration", registration.client_id]);
 }
@@ -248,9 +264,9 @@ export function groupGrantAccessByApp(
         ? "" : suppliedName;
     const place = registration.returns_to_this_computer
       ? "this computer"
-      : registration.return_host || "no address given";
+      : registration.return_host ? canonicalHost(registration.return_host) : "no address given";
     const origin = ownerKey ? null : verifiedAppOrigin(registration);
-    const verifiedHost = origin ? new URL(origin).host : null;
+    const verifiedHost = origin ? canonicalHost(new URL(origin).host) : null;
     const key = appRowKey(registration, origin !== null, name);
     let app = groups.get(key);
     if (!app) {
@@ -437,9 +453,9 @@ export function groupGrantAccessByApp(
       grantIds: [],
       hrefId: request.approval_id,
       name: pendingApprovalAppName(request.client ? request.client.display_name : known?.name),
-      place: (request.client ? request.client.return_host : known?.place) || "no address given",
+      place: (request.client?.return_host ? canonicalHost(request.client.return_host) : request.client ? null : known?.place) || "no address given",
       verified: request.client ? Boolean(request.client.verified_domain) : known?.verified || false,
-      verifiedHost: (request.client ? request.client.verified_domain : known?.verifiedHost) || null,
+      verifiedHost: (request.client ? request.client.verified_domain && canonicalHost(request.client.verified_domain) : known?.verifiedHost) || null,
       sources: request.grant_preview?.source ? [namePendingSource(request.grant_preview.source) || "your data"] : [],
       sourceAccess: [],
       since: request.created_at,

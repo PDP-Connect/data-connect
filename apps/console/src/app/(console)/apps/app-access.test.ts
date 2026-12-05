@@ -5,7 +5,7 @@ import test from "node:test";
 import { groupAppHistory } from "../history/history-apps.ts";
 import { appSourceCount } from "./unused-apps.ts";
 import type { AppAccess as Registration } from "../lib/ref-client.ts";
-import { type AppAccess, appActiveConnections, appApprovals, appSourceNamer, deriveAppReadingView, groupGrantAccessByApp, UNKNOWN_APP_NAME, verifiedAppOrigin } from "./app-access.ts";
+import { type AppAccess, appActiveConnections, canonicalHost, appApprovals, appSourceNamer, deriveAppReadingView, groupGrantAccessByApp, UNKNOWN_APP_NAME, verifiedAppOrigin } from "./app-access.ts";
 
 function registration(id = "one", patch: Partial<Registration> = {}): Registration {
   return {
@@ -545,4 +545,48 @@ test("a stopped record's accounts never widen what an active record of the same 
     assert.equal(app?.sourceAccess[0]?.all_accounts, false);
     assert.deepEqual(app?.sourceAccess[0]?.connection_ids ?? [], []);
   }
+});
+
+test("one host spelled two ways is one host: a trailing dot, capitals and the https port make no difference", () => {
+  assert.equal(canonicalHost("claude.ai."), "claude.ai");
+  assert.equal(canonicalHost("Claude.AI"), "claude.ai");
+  assert.equal(canonicalHost("claude.ai:443"), "claude.ai");
+  assert.equal(canonicalHost("claude.ai.:443"), "claude.ai");
+  // A port that is not the https default is a different host; a longer name is another host.
+  assert.equal(canonicalHost("claude.ai:8443"), "claude.ai:8443");
+  assert.notEqual(canonicalHost("claude.ai.example"), canonicalHost("claude.ai"));
+  assert.notEqual(canonicalHost("claude.ai:8443"), canonicalHost("claude.ai"));
+  assert.equal(canonicalHost("localhost:3000"), "localhost:3000");
+});
+
+test("registrations that return to one host spelled two ways are one row", () => {
+  const dotted = ofOneApp("cli_dotted", { client_name: "Claude", return_host: "claude.ai." });
+  const plain = ofOneApp("cli_plain", { client_name: "Claude", return_host: "claude.ai" });
+  const capitals = ofOneApp("cli_capitals", { client_name: "Claude", return_host: "Claude.AI:443" });
+  const rows = groupGrantAccessByApp([dotted, plain, capitals]);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]?.place, "claude.ai");
+  assert.equal(rows[0]?.clientIds.length, 3);
+});
+
+test("a longer host or another port is its own row, never merged with the app that returns to claude.ai", () => {
+  const plain = ofOneApp("cli_plain", { client_name: "Claude", return_host: "claude.ai" });
+  const longer = ofOneApp("cli_longer", { client_name: "Claude", return_host: "claude.ai.example" });
+  const port = ofOneApp("cli_port", { client_name: "Claude", return_host: "claude.ai:8443" });
+  assert.equal(groupGrantAccessByApp([plain, longer, port]).length, 3);
+});
+
+test("the name warning reads a return host the same way as the verified address", () => {
+  const verified = claudeDocument("mcp-oauth-client-metadata", "Claude");
+  const find = (apps: AppAccess[], id: string) => apps.find((app) => app.clientIds.includes(id));
+  // The verified address spelled with a dot and capitals is still the same address: no warning.
+  const dotted = ofOneApp("cli_dotted", { client_name: "Claude", return_host: "Claude.AI." });
+  const same = find(groupGrantAccessByApp([verified, dotted]), "cli_dotted");
+  assert.equal(same?.sharesName, false);
+  assert.equal(same?.returnsToVerifiedOrigin, true);
+  // A longer name and another port are other hosts: the warning stands.
+  const longer = ofOneApp("cli_longer", { client_name: "Claude", return_host: "claude.ai.example" });
+  const port = ofOneApp("cli_port", { client_name: "Claude", return_host: "claude.ai:8443" });
+  assert.equal(find(groupGrantAccessByApp([verified, longer]), "cli_longer")?.sharesName, true);
+  assert.equal(find(groupGrantAccessByApp([verified, port]), "cli_port")?.sharesName, true);
 });
