@@ -33,9 +33,17 @@ import { createPeopleStore } from "../../../server/stores/people-store.ts";
 import { getDefaultConnectorObservationStore } from "../../../server/stores/connector-observation-store.ts";
 import { createConsentChallengeStore } from "../../../server/stores/consent-challenge-store.ts";
 import { type ActorResponse, sendActorRequest } from "./actors.ts";
-import { type MarkReport, markPerson } from "./marking.ts";
+import { type MarkReport, markPerson, scannedColumns } from "./marking.ts";
 import { changedTables, hashPersonRows } from "./row-fingerprint.ts";
-import { collectIds, idsOnlyIn, openPersonalDb, readSchema } from "./personal-data.ts";
+import {
+	type ColumnRoles,
+	collectIds,
+	findColumnRoles,
+	holds,
+	idsOnlyIn,
+	openPersonalDb,
+	readSchema,
+} from "./personal-data.ts";
 import { sameRefusal, unknownTarget } from "./server-isolation.ts";
 import {
 	B_PASSWORD,
@@ -114,6 +122,8 @@ export interface Observation {
 	/** A's own names in A's own answer to the same GET. Empty: the control is vacuous. */
 	readonly ownSaw: readonly string[];
 	readonly ownStatus?: number;
+	/** False when the request failed in transport (a timeout, a reset): B's answer, and A's rows after it, were not observed. */
+	readonly observed?: false;
 	readonly status: number | "error";
 }
 
@@ -274,6 +284,16 @@ export interface Targets extends PersonTargets {
 	needlesB: string[];
 	readonly markA: MarkReport;
 	readonly markB: MarkReport;
+	/** The identity values both people's rows hold, which marking leaves in place. */
+	readonly knownIds: ReadonlySet<string>;
+	readonly roles: ColumnRoles;
+	/** Personal tables the proof cannot find a person's rows in, or finds none; and identity values too short to watch for. */
+	readonly scope: {
+		readonly noPath: readonly string[];
+		readonly noRowsA: readonly string[];
+		readonly noRowsB: readonly string[];
+		readonly tooShort: readonly string[];
+	};
 }
 
 /**
@@ -483,14 +503,25 @@ async function seedTargets(
 	await seedPerson(world, b, world.people.B);
 	const db = openPersonalDb(world.backend);
 	const schema = await readSchema(db);
-	const idsA = await collectIds(db, schema, world.people.A.subject);
-	const idsB = await collectIds(db, schema, world.people.B.subject);
-	const markedA = await markPerson(db, schema, world.people.A.subject, "A");
-	const markedB = await markPerson(db, schema, world.people.B.subject, "B");
+	const roles = await findColumnRoles(db, schema);
+	const scanned = scannedColumns(schema, roles);
+	const idsA = await collectIds(db, schema, roles, world.people.A.subject, scanned);
+	const idsB = await collectIds(db, schema, roles, world.people.B.subject, scanned);
+	const knownIds = new Set([...idsA.ids.keys(), ...idsB.ids.keys()]);
+	const markedA = await markPerson(db, schema, roles, knownIds, world.people.A.subject, "A");
+	const markedB = await markPerson(db, schema, roles, knownIds, world.people.B.subject, "B");
 	return {
 		...forA,
+		knownIds,
 		markA: markedA,
 		markB: markedB,
+		roles,
+		scope: {
+			noPath: idsA.noPath,
+			noRowsA: idsA.noRows,
+			noRowsB: idsB.noRows,
+			tooShort: [...new Set([...idsA.tooShort, ...idsB.tooShort])].sort(),
+		},
 		needlesA: [...idsOnlyIn(idsA.ids, idsB.ids).keys(), ...markedA.stems, "private to a"],
 		needlesB: [...idsOnlyIn(idsB.ids, idsA.ids).keys(), ...markedB.stems, "private to b"],
 	};
@@ -720,7 +751,7 @@ const VOLATILE = /(_at$|last|seen|expires|now|updated|elapsed|age_|next_|duratio
 function itemsOf(value: unknown, needles: readonly string[]): unknown[] {
 	const mentions = (item: unknown) => {
 		const text = JSON.stringify(item) ?? "";
-		return needles.some((needle) => text.includes(needle));
+		return needles.some((needle) => holds(text, needle));
 	};
 	if (Array.isArray(value)) return value.filter(mentions);
 	if (value && typeof value === "object") {
@@ -751,6 +782,8 @@ export interface DriveOptions {
 	readonly admin: ReadonlySet<string>;
 	/** Keys whose class is `public`: a caller with no credential is sent too. */
 	readonly public: ReadonlySet<string>;
+	/** Called once the world is seeded and marked, with what was watched for and what could not be. */
+	readonly onSeeded?: (targets: Targets) => void;
 }
 
 function callersOf(world: PeopleWorld): { callerA: Caller; callerB: Caller } {
@@ -779,6 +812,7 @@ export async function driveRoutes(
 ): Promise<Map<string, Observation>> {
 	const { callerA, callerB } = callersOf(world);
 	const targets = await seedTargets(world, callerA, callerB);
+	options.onSeeded?.(targets);
 
 	async function snapshotA(): Promise<string> {
 		const text: string[] = [];
@@ -885,10 +919,10 @@ export async function driveRoutes(
 				const stable = (text: string) =>
 					text.replace(/"(request_id|[a-z_]*(_at|expires|now|seen)[a-z_]*)":"[^"]*"/gi, "");
 				bodyDiffers = stable(own.text) !== stable(response.text);
-				ownSaw = targets.needlesA.filter((needle) => own.text.includes(needle));
+				ownSaw = targets.needlesA.filter((needle) => holds(own.text, needle));
 				adminStatus = own.status;
 				ownSawB = targets.needlesB.filter((needle) =>
-					own.text.includes(needle),
+					holds(own.text, needle),
 				);
 			}
 			let anonStatus: number | undefined;
@@ -907,7 +941,7 @@ export async function driveRoutes(
 				);
 				anonStatus = anon.status;
 				anonLeaked = [...targets.needlesA, ...targets.needlesB].filter(
-					(needle) => anon.text.includes(needle),
+					(needle) => holds(anon.text, needle),
 				);
 			}
 			out.set(key, {
@@ -928,7 +962,7 @@ export async function driveRoutes(
 					: { errorCode: errorCodeOf(response.body) as string }),
 				leaked: targets.needlesA.filter(
 					(needle) =>
-						response.text.includes(needle) &&
+						holds(response.text, needle) &&
 						// A needle B itself put in the request and the server echoed back is not A's answer:
 						// in the answer to a change, or in an error naming the id B asked for.
 						((!mutating && ok(response.status)) ||
@@ -945,6 +979,7 @@ export async function driveRoutes(
 				anonLeaked: [],
 				changedA: false,
 				leaked: [],
+				observed: false,
 				ownSaw: [],
 				status: "error",
 			});
@@ -961,8 +996,11 @@ export async function driveRoutes(
  */
 export function judge(cls: RouteClass, key: string, seen: Observation): Judgement {
 	const method = key.split(" ")[1];
-	if (seen.status === "error")
-		return { detail: "request error or timeout", kind: "undriven" };
+	if (seen.status === "error" || seen.observed === false)
+		return {
+			detail: "not observed: the request failed in transport, so B's answer and A's rows after it are unknown",
+			kind: "undriven",
+		};
 	// Content and state are checked before the status, for every class. A refusal
 	// status says what the server meant; A's name in the body, or a change to A's
 	// state, says what it did.

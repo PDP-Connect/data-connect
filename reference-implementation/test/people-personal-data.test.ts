@@ -21,10 +21,13 @@ import {
 	NEEDS_OWNER_PATH,
 } from "../server/person-scope-tables.ts";
 import { driveRoutes } from "./helpers/people/generic-replay.ts";
+import { scannedColumns } from "./helpers/people/marking.ts";
 import {
 	collectIds,
+	findColumnRoles,
+	holds,
 	idsOnlyIn,
-	MIN_ID_LENGTH,
+	MIN_SCANNED_LENGTH,
 	NO_MECHANICAL_OWNER_PATH,
 	openPersonalDb,
 	ownedRows,
@@ -120,8 +123,10 @@ test("a table reached by an owner column, by a connection and by another table's
 test("A's ids are collected from the schema, and values both people hold are left out", async () => {
 	const A = world.people.A;
 	const B = world.people.B;
-	const idsA = await collectIds(db, schema, A.subject);
-	const idsB = await collectIds(db, schema, B.subject);
+	const roles = await findColumnRoles(db, schema);
+	const scanned = scannedColumns(schema, roles);
+	const idsA = await collectIds(db, schema, roles, A.subject, scanned);
+	const idsB = await collectIds(db, schema, roles, B.subject, scanned);
 	const onlyA = idsOnlyIn(idsA.ids, idsB.ids);
 	for (const id of [
 		A.app.grantId,
@@ -138,7 +143,7 @@ test("A's ids are collected from the schema, and values both people hold are lef
 	])
 		assert.ok(onlyA.has(id), `${id} is collected as A's`);
 	for (const id of onlyA.keys()) {
-		assert.ok(id.length >= MIN_ID_LENGTH);
+		assert.ok(id.length >= MIN_SCANNED_LENGTH);
 		assert.ok(!idsB.ids.has(id), `${id} is also B's`);
 	}
 	// A client both people's apps use, and the connector both have a connection to, name no one person.
@@ -149,4 +154,64 @@ test("A's ids are collected from the schema, and values both people hold are lef
 		[...idsA.noPath].sort(),
 		Object.keys(NO_MECHANICAL_OWNER_PATH).filter((table) => schema.has(table)).sort(),
 	);
+});
+
+test("a column is an identity only when it is a key of its own table: composite parts and INCLUDE columns are told apart", async () => {
+	const ddl = [
+		"CREATE TABLE zz_single (a TEXT PRIMARY KEY, b TEXT)",
+		"CREATE TABLE zz_composite (a TEXT, b TEXT, c TEXT, PRIMARY KEY (a, b))",
+		"CREATE TABLE zz_partial (a TEXT, b TEXT, c TEXT, d TEXT)",
+		"CREATE UNIQUE INDEX zz_partial_a ON zz_partial (a) WHERE b = 'open'",
+		"CREATE UNIQUE INDEX zz_partial_c ON zz_partial (c, d) WHERE c IS NOT NULL",
+		"CREATE TABLE zz_unique (a TEXT, b TEXT)",
+		"CREATE UNIQUE INDEX zz_unique_a ON zz_unique (a)",
+		...(world.backend === "postgres"
+			? [
+					"CREATE TABLE zz_include (a TEXT, b TEXT)",
+					"CREATE UNIQUE INDEX zz_include_a ON zz_include (a) INCLUDE (b)",
+				]
+			: []),
+	];
+	try {
+		for (const statement of ddl) await db.run(statement);
+		const live = await readSchema(db);
+		const identity = (table: string, column: string) =>
+			live.get(table)?.columns.find((c) => c.name === column)?.identity;
+		assert.equal(identity("zz_single", "a"), "single");
+		assert.equal(identity("zz_single", "b"), null);
+		assert.equal(identity("zz_composite", "a"), "part", "one column of a composite key names no row alone");
+		assert.equal(identity("zz_composite", "b"), "part");
+		assert.equal(identity("zz_composite", "c"), null);
+		assert.equal(identity("zz_partial", "a"), null, "a partial unique index with a real condition does not make a column an identity");
+		assert.equal(identity("zz_partial", "c"), "part", "a partial index that only says not null still keys its columns");
+		assert.equal(identity("zz_partial", "d"), "part");
+		assert.equal(identity("zz_unique", "a"), "single");
+		if (world.backend === "postgres") {
+			assert.equal(identity("zz_include", "a"), "single");
+			assert.equal(identity("zz_include", "b"), null, "an INCLUDE column is stored in the index, not part of its key");
+		}
+	} finally {
+		for (const table of ["zz_single", "zz_composite", "zz_partial", "zz_unique", "zz_include"])
+			await db.run(`DROP TABLE IF EXISTS ${table}`);
+	}
+});
+
+test("a short value is matched as a whole word, a long one anywhere, and a value too short to scan is reported", () => {
+	assert.ok(holds("code AB12CD here", "AB12CD"), "a short value as a word");
+	assert.ok(!holds("labAB12CDef", "AB12CD"), "not inside another word");
+	assert.ok(holds("xxlongidentifier123xx", "longidentifier123"), "a long value anywhere");
+	assert.ok(MIN_SCANNED_LENGTH <= 6, "the six-character user codes are scanned");
+});
+
+test("a text column with the name of another table's key is a reference only when its values are that key's values", async () => {
+	const roles = await findColumnRoles(db, schema);
+	// A key of its own table.
+	assert.equal(roles.get("grants.grant_id")?.kind, "single");
+	// The owner column is never rewritten.
+	assert.equal(roles.get("grants.subject_id")?.kind, "owner");
+	// A reference: every value of oauth_authorization_codes.grant_id is a grants.grant_id.
+	const reference = roles.get("agent_connect_attempts.grant_id") ?? roles.get("oauth_authorization_codes.grant_id");
+	if (reference) assert.equal(reference.kind, "reference");
+	// Free text has no role.
+	assert.equal(roles.get("records.record_json"), undefined);
 });

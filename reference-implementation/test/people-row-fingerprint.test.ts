@@ -13,11 +13,13 @@
  */
 
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { after, before, test } from "node:test";
 
 import { seedAndMark } from "./helpers/people/generic-replay.ts";
 import { openPersonalDb, type PersonalDb, readSchema, type TableInfo } from "./helpers/people/personal-data.ts";
-import { changedTables, hashPersonRows, VOLATILE_COLUMNS } from "./helpers/people/row-fingerprint.ts";
+import { changedTables, hashPersonRows, hashScope, VOLATILE_COLUMNS } from "./helpers/people/row-fingerprint.ts";
 import { type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
 
 let world: PeopleWorld;
@@ -91,4 +93,48 @@ test("each column left out of the hash has a reason, and exists", () => {
 			`${entry.table}.${entry.column} is not a column`,
 		);
 	}
+});
+
+test("source_revision moves only through the database's own triggers, never by a write of the server's", async () => {
+	// 1. The database moves it: a write that touches none of A's rows (the
+	//    connector's manifest, shared by every connection to it) advances it.
+	const row = async () =>
+		((await db.all("SELECT source_revision FROM connector_instances WHERE owner_subject_id = ?", [
+			world.people.A.subject,
+		])) as { source_revision: unknown }[])[0]?.source_revision;
+	const before = await row();
+	const hashedBefore = await rowsOfA();
+	const withVolatileBefore = await hashPersonRows(db, schema, world.people.A.subject, true);
+	const touched = await db.run(
+		"UPDATE connectors SET manifest = manifest WHERE connector_id IN (SELECT connector_id FROM connector_instances WHERE owner_subject_id = ?)",
+		[world.people.A.subject],
+	);
+	assert.ok(touched > 0, "the connector row of A's connection was written");
+	assert.equal(Number(await row()), Number(before) + 1, "a write to the manifest advances source_revision by one");
+	assert.deepEqual(changedTables(hashedBefore, await rowsOfA()), [], "and the hash, which leaves it out, does not move");
+	assert.deepEqual(
+		changedTables(withVolatileBefore, await hashPersonRows(db, schema, world.people.A.subject, true)),
+		["connector_instances (source_revision)"],
+		"while a hash that keeps the column does",
+	);
+	// 2. The server does not: no file under server/ writes connector_instances.source_revision
+	//    except the two that define the triggers and the migration that backfills it.
+	const writers: string[] = [];
+	const walk = (dir: string): string[] =>
+		readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
+			entry.isDirectory() ? walk(join(dir, entry.name)) : /\.(ts|sql)$/.test(entry.name) ? [join(dir, entry.name)] : [],
+		);
+	for (const file of walk(join(import.meta.dirname, "..", "server")))
+		if (/UPDATE\s+connector_instances\s+SET\s+source_revision/i.test(readFileSync(file, "utf8")))
+			writers.push(file.slice(file.indexOf("server/")));
+	assert.deepEqual(writers.sort(), ["server/db.ts", "server/postgres-storage.ts"]);
+});
+
+test("the hash names what it covers and what it cannot see", async () => {
+	const scope = hashScope(schema, await rowsOfA());
+	assert.ok(scope.covered.length > 60);
+	assert.ok(scope.covered.includes("records") && scope.covered.includes("grants"));
+	assert.ok(scope.noOwnerPath.includes("rs_opaque_cursors"), "a table with no owner path is named as not covered");
+	assert.ok(scope.noOwnerPath.every((table) => !scope.covered.includes(table)));
+	assert.deepEqual(scope.leftOut, ["connector_instances.source_revision"]);
 });

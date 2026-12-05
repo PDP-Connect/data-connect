@@ -17,8 +17,8 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
 import { seedAndMark, type Targets } from "./helpers/people/generic-replay.ts";
-import { SKIP_RULES } from "./helpers/people/marking-rules.ts";
-import { markPerson } from "./helpers/people/marking.ts";
+import { hasShape, SKIP_RULES } from "./helpers/people/marking-rules.ts";
+import { markJson, markPerson, markValue, RuleBook } from "./helpers/people/marking.ts";
 import {
 	openPersonalDb,
 	ownedRows,
@@ -28,7 +28,7 @@ import {
 	type TableInfo,
 	WRITTEN_THROUGH,
 } from "./helpers/people/personal-data.ts";
-import { UNEXERCISED_COLUMNS, UNSEEDED_ON_SQLITE_ONLY, UNSEEDED_TABLES } from "./helpers/people/world-gaps.ts";
+import { STRUCTURAL_ONLY, UNEXERCISED_COLUMNS, UNSEEDED_ON_SQLITE_ONLY, UNSEEDED_TABLES } from "./helpers/people/world-gaps.ts";
 import { type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
 
 let world: PeopleWorld;
@@ -95,11 +95,18 @@ test("a string inside a JSON value is marked, and an id, a timestamp and a fixed
 test("every text column of a table A holds rows in is marked, kept as an id, skipped by a rule, or listed as not in the world", () => {
 	const problems: string[] = [];
 	const unexercised = new Set<string>();
+	const structural = new Set<string>();
 	for (const column of targets.markA.columns) {
 		const key = `${column.table}.${column.column}`;
-		if (!column.exercised) unexercised.add(key);
-		if (column.status === "skipped" && !column.rule?.reason)
-			problems.push(`${key}: skipped with no reason`);
+		// Only a column that takes a marker can hide a leak by being empty: an id, or a column a rule keeps, is watched or shaped as it is.
+		if (column.status !== "marked") {
+			if ((column.status === "skipped" || column.status === "scanned") && !column.rule?.reason)
+				problems.push(`${key}: skipped with no reason`);
+			continue;
+		}
+		if (column.present === 0) unexercised.add(key);
+		// A value is there but nothing in it could take a marker (an empty object, only numbers): untested, not clean.
+		else if (column.rewritten === 0 && column.kept === 0) structural.add(key);
 	}
 	// A column in a table the world gives A no row in is covered by the table's entry.
 	const unseeded = new Set([
@@ -118,7 +125,66 @@ test("every text column of a table A holds rows in is marked, kept as an id, ski
 		if (!unexercised.has(key))
 			problems.push(`${key}: in UNEXERCISED_COLUMNS, but the world fills it now: remove the entry`);
 	}
+	for (const key of structural)
+		if (!(key in STRUCTURAL_ONLY))
+			problems.push(
+				`${key}: A's value holds structure only (nothing in it took a marker), and it is not in STRUCTURAL_ONLY: put text in it through a real path, or list it with the reason`,
+			);
+	for (const key of Object.keys(STRUCTURAL_ONLY)) {
+		const [table, column] = key.split(".") as [string, string];
+		if (!schema.get(table)?.columns.some((c) => c.name === column)) continue;
+		if (!structural.has(key))
+			problems.push(`${key}: in STRUCTURAL_ONLY, but a marker went into it, or it is empty: fix the entry`);
+	}
 	assert.deepEqual(problems, []);
+});
+
+test("every value a rule left alone has the shape the rule says it has", () => {
+	const problems = new Set<string>();
+	for (const mark of [targets.markA, targets.markB])
+		for (const value of mark.skipped)
+			if (value.key === undefined && !hasShape(value.rule.expects, value.value))
+				problems.add(
+					`${value.table}.${value.column}${value.key ? `[${value.key}]` : ""}: rule "${value.rule.match}" expects ${value.rule.expects}, the value is ${JSON.stringify(value.value.slice(0, 60))}`,
+				);
+	assert.deepEqual([...problems].sort(), []);
+});
+
+test("a marker counts only for a value that was rewritten: structure alone, ids and skipped keys do not", () => {
+	const work = (knownIds: string[] = []) => ({
+		column: "c",
+		knownIds: new Set(knownIds),
+		kept: 0,
+		rewritten: 0,
+		rules: new RuleBook(SKIP_RULES),
+		skipped: [],
+		table: "t",
+	});
+	const run = (value: unknown, knownIds?: string[]) => {
+		const w = work(knownIds);
+		return { out: markJson(value, "MARK-A-t-c", [], w), rewritten: w.rewritten };
+	};
+	assert.equal(run({}).rewritten, 0, "an empty object has nothing to mark");
+	assert.equal(run({ count: 3, ok: true }).rewritten, 0, "numbers and booleans are not text");
+	assert.equal(run({ ref: "grant_abc12345" }, ["grant_abc12345"]).rewritten, 0, "a known id is kept");
+	assert.equal(run({ status: "active", created_at: "2026-01-01T00:00:00Z" }).rewritten, 0, "strings with the shape a rule names are kept");
+	assert.equal(run({ size_bytes: ["gt", "lt"] }).rewritten, 2, "a string under a key a rule names is text unless it has the rule's shape");
+	const text = run({ note: "hello", inner: { list: ["a", "b"] } });
+	assert.equal(text.rewritten, 3);
+	assert.deepEqual(text.out, {
+		inner: { list: ["MARK-A-t-c-inner.list", "MARK-A-t-c-inner.list"] },
+		note: "MARK-A-t-c-note",
+	});
+});
+
+test("a JSON value is counted the same whether the database hands it back as text (SQLite) or already parsed (PostgreSQL)", () => {
+	const work = { column: "c", knownIds: new Set(["t_1"]), rules: new RuleBook(SKIP_RULES), skipped: [], table: "t" };
+	const parsed = { id: "m_1", note: "hello", thread_id: "t_1", received_at: "2026-04-01T00:00:00Z" };
+	const fromObject = markValue(parsed, { declared: "jsonb", identity: null, kind: "json", name: "c" }, "MARK-A-t-c", work);
+	const fromText = markValue(JSON.stringify(parsed), { declared: "TEXT", identity: null, kind: "text", name: "c" }, "MARK-A-t-c", work);
+	assert.deepEqual(fromObject && { ...fromObject, text: JSON.parse(fromObject.text) }, fromText && { ...fromText, text: JSON.parse(fromText.text) });
+	assert.equal(fromObject?.rewritten, 2, "id and note are text; the time has the shape its rule names and is kept");
+	assert.equal(fromObject?.kept, 1, "a known id is kept");
 });
 
 test("a personal table A has no row in is listed as not in the world, with its reason, and no listed table has a row", async () => {
@@ -158,7 +224,7 @@ test("every skip rule has a reason and matches a column or a JSON key of the peo
 });
 
 test("marking twice puts the same markers in", async () => {
-	const again = await markPerson(db, schema, world.people.A.subject, "A");
+	const again = await markPerson(db, schema, targets.roles, targets.knownIds, world.people.A.subject, "A");
 	assert.deepEqual(again.stems, targets.markA.stems);
 });
 

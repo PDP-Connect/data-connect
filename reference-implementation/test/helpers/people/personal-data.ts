@@ -66,21 +66,49 @@ export function openPersonalDb(backend: "postgres" | "sqlite"): PersonalDb {
 	};
 }
 
+/**
+ * How a column identifies a row of its own table.
+ *
+ *   single  the one column of a primary key or of a table-wide unique index:
+ *           its value names one row by itself.
+ *   part    one of several key columns of a composite primary key or unique
+ *           index: only the tuple names a row, the part alone does not.
+ *   null    not part of any key. A partial unique index (one with a WHERE
+ *           clause), an expression index, and the INCLUDE columns of an index
+ *           (stored for reads, never part of the key) do not make a column an
+ *           identity.
+ */
+export type Identity = "part" | "single" | null;
+
 export interface ColumnInfo {
 	readonly name: string;
 	/** How the column holds text: `json` for a JSON column, `text` for a string column, `other` for the rest. */
 	readonly kind: "json" | "other" | "text";
 	/** The column's declared type, as the database reports it. */
 	readonly declared: string;
-	/** Part of the primary key. */
-	readonly primaryKey: boolean;
-	/** Part of any unique index or constraint (the primary key counts). */
-	readonly unique: boolean;
+	readonly identity: Identity;
 }
 
 export interface TableInfo {
 	readonly name: string;
 	readonly columns: readonly ColumnInfo[];
+}
+
+/**
+ * A partial unique index whose condition only says its columns are not null
+ * still names a row by those columns wherever they are set; any other
+ * condition (`WHERE status = 'open'`) leaves rows outside the index with the
+ * same values, so the columns name no row.
+ */
+function onlyNotNull(predicate: string): boolean {
+	const column = String.raw`\(?\s*"?\w+"?\s+IS\s+NOT\s+NULL\s*\)?`;
+	return new RegExp(`^\\(?\\s*${column}(\\s+AND\\s+${column})*\\s*\\)?$`, "i").test(predicate.trim());
+}
+
+/** `single` if some key is this column alone, else `part` if it is in any key, else null. */
+function identityOf(name: string, keys: readonly (readonly string[])[]): Identity {
+	if (keys.some((key) => key.length === 1 && key[0] === name)) return "single";
+	return keys.some((key) => key.includes(name)) ? "part" : null;
 }
 
 function kindOf(backend: "postgres" | "sqlite", declared: string): ColumnInfo["kind"] {
@@ -106,29 +134,41 @@ export async function readSchema(db: PersonalDb): Promise<Map<string, TableInfo>
 			"SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
 		);
 		for (const { name } of tables as { name: string }[]) {
-			const unique = new Set<string>();
+			// Key columns of every table-wide unique index; the primary key is one of them.
+			const keys: string[][] = [];
 			for (const index of (await db.all(`PRAGMA index_list("${name}")`)) as {
 				name: string;
+				partial: number;
 				unique: number;
 			}[]) {
 				if (!index.unique) continue;
-				for (const part of (await db.all(`PRAGMA index_info("${index.name}")`)) as {
+				if (index.partial) {
+					const [defined] = (await db.all("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?", [
+						index.name,
+					])) as { sql: string | null }[];
+					const where = /\bWHERE\b([\s\S]*)$/i.exec(defined?.sql ?? "")?.[1];
+					if (where === undefined || !onlyNotNull(where)) continue;
+				}
+				const parts = (await db.all(`PRAGMA index_info("${index.name}")`)) as {
 					name: string | null;
-				}[])
-					if (part.name) unique.add(part.name);
+				}[];
+				// An expression in the key (a null name) means the columns alone are not unique.
+				if (parts.some((part) => part.name === null)) continue;
+				keys.push(parts.map((part) => part.name as string));
 			}
 			const columns = (await db.all(`PRAGMA table_info("${name}")`)) as {
 				name: string;
 				pk: number;
 				type: string;
 			}[];
+			const primary = columns.filter((column) => column.pk > 0).map((column) => column.name);
+			if (primary.length > 0) keys.push(primary);
 			out.set(name, {
 				columns: columns.map((column) => ({
 					declared: column.type,
+					identity: identityOf(column.name, keys),
 					kind: kindOf("sqlite", column.type),
 					name: column.name,
-					primaryKey: column.pk > 0,
-					unique: column.pk > 0 || unique.has(column.name),
 				})),
 				name,
 			});
@@ -142,25 +182,35 @@ export async function readSchema(db: PersonalDb): Promise<Map<string, TableInfo>
 		  WHERE c.table_schema = current_schema() AND t.table_type = 'BASE TABLE'
 		  ORDER BY c.table_name, c.ordinal_position`,
 	)) as { column_name: string; data_type: string; table_name: string }[];
-	const keys = (await db.all(
-		`SELECT t.relname AS table_name, a.attname AS column_name, i.indisprimary AS is_primary
+	// The key columns of every table-wide unique index: not INCLUDE columns (those
+	// follow the first `indnkeyatts` entries of `indkey`), not a partial index
+	// unless its condition only says the columns are not null (`indpred`), not
+	// an expression (attnum 0).
+	const keyRows = (await db.all(
+		`SELECT t.relname AS table_name, i.indexrelid::text AS index_id, a.attname AS column_name
 		   FROM pg_index AS i
 		   JOIN pg_class AS t ON t.oid = i.indrelid
 		   JOIN pg_namespace AS n ON n.oid = t.relnamespace
-		   JOIN pg_attribute AS a ON a.attrelid = t.oid AND a.attnum = ANY (i.indkey)
-		  WHERE i.indisunique AND n.nspname = current_schema()`,
-	)) as { column_name: string; is_primary: boolean; table_name: string }[];
-	const primary = new Set(keys.filter((key) => key.is_primary).map((key) => `${key.table_name}.${key.column_name}`));
-	const unique = new Set(keys.map((key) => `${key.table_name}.${key.column_name}`));
+		   CROSS JOIN LATERAL unnest(i.indkey::int2[]) WITH ORDINALITY AS k(attnum, ord)
+		   JOIN pg_attribute AS a ON a.attrelid = t.oid AND a.attnum = k.attnum
+		  WHERE i.indisunique AND i.indexprs IS NULL
+		    AND (i.indpred IS NULL OR pg_get_expr(i.indpred, i.indrelid) ~* '^[(\\s]*[a-z0-9_"]+ IS NOT NULL[)\\s]*(AND [(\\s]*[a-z0-9_"]+ IS NOT NULL[)\\s]*)*$')
+		    AND k.ord <= i.indnkeyatts AND n.nspname = current_schema()`,
+	)) as { column_name: string; index_id: string; table_name: string }[];
+	const keysByTable = new Map<string, Map<string, string[]>>();
+	for (const row of keyRows) {
+		const indexes = keysByTable.get(row.table_name) ?? new Map<string, string[]>();
+		indexes.set(row.index_id, [...(indexes.get(row.index_id) ?? []), row.column_name]);
+		keysByTable.set(row.table_name, indexes);
+	}
 	const byTable = new Map<string, ColumnInfo[]>();
 	for (const column of columns) {
 		const list = byTable.get(column.table_name) ?? [];
 		list.push({
 			declared: column.data_type,
+			identity: identityOf(column.column_name, [...(keysByTable.get(column.table_name)?.values() ?? [])]),
 			kind: kindOf("postgres", column.data_type),
 			name: column.column_name,
-			primaryKey: primary.has(`${column.table_name}.${column.column_name}`),
-			unique: unique.has(`${column.table_name}.${column.column_name}`),
 		});
 		byTable.set(column.table_name, list);
 	}
@@ -261,27 +311,71 @@ export function ownerPredicate(table: string, subject: string): OwnerPredicate |
 }
 
 /**
- * Whether a column holds an id: a value some row of the table or of another
- * table is found by. Its values are watched for as ids, never rewritten.
- * It is a key or a unique column, a column named like another table's key (a
- * reference), or a column whose name ends in `_id`, `_ids` or `_key`.
+ * What a column's values are, as far as the schema and the data prove it.
+ *
+ *   single, part  the column is (all of, or one of the columns of) a key of its
+ *                 own table: see `Identity`.
+ *   owner         the column that says whose row it is (the person, or the
+ *                 connection the person owns): the owner path reads it, so it
+ *                 is never rewritten.
+ *   reference     a text column that has the same name as a one-column key of
+ *                 another table, and every value in it (and there is at least
+ *                 one) is a value of that key. The relationship is proved from
+ *                 the rows, not from the name alone.
+ *
+ * A column with no role holds values that are not identities: text, state,
+ * time. Those are marked, not scanned.
  */
-export function isIdColumn(column: ColumnInfo, keyNames: ReadonlySet<string>): boolean {
-	return column.unique || keyNames.has(column.name) || isIdName(column.name);
+export type ColumnRole =
+	| { readonly kind: "owner" }
+	| { readonly kind: "part" }
+	| { readonly kind: "reference"; readonly to: string }
+	| { readonly kind: "single" };
+
+/** `table.column` -> role, for every text column of every personal table that has one. */
+export type ColumnRoles = ReadonlyMap<string, ColumnRole>;
+
+/** Columns that name a person or a connection in the owner paths above. */
+function ownerColumn(table: string, column: string): boolean {
+	return BY_OWNER_COLUMN[table] === column || BY_CONNECTION[table] === column;
 }
 
-/** A name that says its value is an id: `id`, `*_id`, `*_ids`, `*_key`. */
-export function isIdName(name: string): boolean {
-	return name === "id" || /_(?:ids?|key)$/.test(name);
-}
-
-/** The names of every unique column in the schema. */
-export function uniqueColumnNames(schema: ReadonlyMap<string, TableInfo>): Set<string> {
-	return new Set(
-		[...schema.values()].flatMap((table) =>
-			table.columns.filter((column) => column.unique).map((column) => column.name),
-		),
-	);
+export async function findColumnRoles(
+	db: PersonalDb,
+	schema: ReadonlyMap<string, TableInfo>,
+): Promise<ColumnRoles> {
+	const roles = new Map<string, ColumnRole>();
+	// One-column keys, by column name: what a reference can point at.
+	const singles = new Map<string, string[]>();
+	for (const [table, info] of schema)
+		for (const column of info.columns)
+			if (column.identity === "single" && column.kind === "text")
+				singles.set(column.name, [...(singles.get(column.name) ?? []), table]);
+	for (const table of personalTableNames()) {
+		const info = schema.get(table);
+		if (!info) continue;
+		for (const column of info.columns) {
+			if (column.kind !== "text") continue;
+			const key = `${table}.${column.name}`;
+			if (ownerColumn(table, column.name)) roles.set(key, { kind: "owner" });
+			else if (column.identity) roles.set(key, { kind: column.identity });
+			else {
+				for (const target of singles.get(column.name) ?? []) {
+					if (target === table) continue;
+					const [counts] = await db.all(
+						`SELECT COUNT(*) AS present,
+						        COUNT(*) FILTER (WHERE "${column.name}" NOT IN (SELECT "${column.name}" FROM "${target}" WHERE "${column.name}" IS NOT NULL)) AS missing
+						   FROM "${table}" WHERE "${column.name}" IS NOT NULL`,
+					);
+					if (Number(counts?.present) > 0 && Number(counts?.missing) === 0) {
+						roles.set(key, { kind: "reference", to: `${target}.${column.name}` });
+						break;
+					}
+				}
+			}
+		}
+	}
+	return roles;
 }
 
 /** A's rows of one table, every column, each with the address `updateRow` finds it by. */
@@ -314,8 +408,10 @@ export async function ownedRows(
 	return db.all(`SELECT * FROM "${table}" WHERE ${predicate.sql}`, predicate.params);
 }
 
-/** What an id has to be to count: shorter strings match ordinary words. */
-export const MIN_ID_LENGTH = 8;
+/** A value shorter than this is matched as a whole word, never inside another word. */
+export const WHOLE_WORD_BELOW = 8;
+/** A value shorter than this is not scanned: it would match ordinary text. They are reported. */
+export const MIN_SCANNED_LENGTH = 4;
 
 export interface CollectedIds {
 	/** Value -> the `table.column` it was read from. */
@@ -323,24 +419,28 @@ export interface CollectedIds {
 	/** Personal tables the person has no row in, or has no owner path in. */
 	readonly noRows: readonly string[];
 	readonly noPath: readonly string[];
+	/** Identity values too short to scan, as `table.column`. */
+	readonly tooShort: readonly string[];
 }
 
 /**
- * Every id string of 8 characters or more in the rows that belong to
- * `subject`, across the personal tables of this database. An id is a value in
- * a column `isIdColumn` names: a primary-key or unique column, a column named
- * like one (a `client_id` in a token row names a client some other table keys
- * by `client_id`), or one named `*_id` or `*_key`.
+ * Every identity string in the rows that belong to `subject`, across the
+ * personal tables of this database: the values of the columns `findColumnRoles`
+ * gives a role (a key of the table, the owner, or a proven reference), plus
+ * the values of `scanned` columns, which the marking rules name as ids the
+ * server joins on (correlation ids) and so cannot rewrite.
  */
 export async function collectIds(
 	db: PersonalDb,
 	schema: ReadonlyMap<string, TableInfo>,
+	roles: ColumnRoles,
 	subject: string,
+	scanned: ReadonlySet<string> = new Set(),
 ): Promise<CollectedIds> {
 	const ids = new Map<string, string>();
 	const noRows: string[] = [];
 	const noPath: string[] = [];
-	const keyNames = uniqueColumnNames(schema);
+	const tooShort = new Set<string>();
 	for (const table of personalTableNames()) {
 		const info = schema.get(table);
 		if (!info) continue; // the other backend's table
@@ -350,15 +450,28 @@ export async function collectIds(
 			continue;
 		}
 		if (rows.length === 0) noRows.push(table);
-		const keyColumns = info.columns.filter((column) => isIdColumn(column, keyNames));
+		const keyColumns = info.columns.filter(
+			(column) => roles.has(`${table}.${column.name}`) || scanned.has(`${table}.${column.name}`),
+		);
 		for (const row of rows)
 			for (const column of keyColumns) {
 				const value = row[column.name];
-				if (typeof value === "string" && value.length >= MIN_ID_LENGTH)
-					if (!ids.has(value)) ids.set(value, `${table}.${column.name}`);
+				if (typeof value !== "string") continue;
+				if (value.length < MIN_SCANNED_LENGTH) tooShort.add(`${table}.${column.name}`);
+				else if (!ids.has(value)) ids.set(value, `${table}.${column.name}`);
 			}
 	}
-	return { ids, noPath, noRows };
+	return { ids, noPath, noRows, tooShort: [...tooShort].sort() };
+}
+
+/** Whether `text` holds `needle`: anywhere for a long value, as a whole word for a short one. */
+export function holds(text: string, needle: string): boolean {
+	if (needle.length >= WHOLE_WORD_BELOW) return text.includes(needle);
+	if (!text.includes(needle)) return false;
+	const word = /[A-Za-z0-9]/;
+	for (let at = text.indexOf(needle); at !== -1; at = text.indexOf(needle, at + 1))
+		if (!word.test(text[at - 1] ?? "") && !word.test(text[at + needle.length] ?? "")) return true;
+	return false;
 }
 
 /**

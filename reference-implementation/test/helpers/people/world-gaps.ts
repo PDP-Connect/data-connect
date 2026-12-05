@@ -70,6 +70,16 @@ export const UNSEEDED_TABLES: Readonly<Record<string, string>> = {
 
 /** Text columns, in tables A does have rows in, that no row of A's holds a value in. `table.column` -> why. */
 export const UNEXERCISED_COLUMNS: Readonly<Record<string, string>> = {
+	"connector_instances.collection_revision_run_id": "set when a collector run commits a collection revision; the world's collector runs nothing",
+	"connector_instances.run_order_run_id": "set when a run-order event is recorded for a run; the world starts no run through the scheduler",
+	"grant_packages.parent_package_id": "set when a package is derived from another package; the world's packages are not",
+	"manual_upload_artifacts.acquisition_batch_id": "set when a validated upload becomes an acquisition batch; the world's artifact is only staged",
+	"owner_device_auth.token_id": "set when a device authorization is approved and issues a token; the world's request is pending",
+	"record_rejections.accepted_record_key": "set when a rejected record is later accepted; the world's rejection stays rejected",
+	"record_rejections.accepted_run_id": "set when a rejected record is later accepted; the world's rejection stays rejected",
+	"spine_events.interaction_id": "set on a run's interaction events; A's spine events are grant and consent events",
+	"spine_events.run_id": "set on a run's events; A's spine events are grant and consent events",
+	"tokens.refresh_family_id": "set when a refresh token is issued (oauth_refresh_tokens is unseeded); the world's tokens have none",
 	"client_event_attempts.response_snippet": "set when a delivery's receiver answers with a body; step 4 adds a receiver",
 	"device_enrollment_codes.collection_scope_json": "set when the enrollment names a collection scope; the world's does not",
 	"device_enrollment_codes.display_name": "set when the enrollment names a display name; the world's does not",
@@ -88,6 +98,23 @@ export const UNEXERCISED_COLUMNS: Readonly<Record<string, string>> = {
 	"search_index_dirty.last_error": "set when an index build fails; the world's builds succeed",
 	"web_push_subscriptions.device_label": "set when a device names itself on subscribing; the world's does not",
 	"web_push_subscriptions.last_failure_reason": "set when a push to the endpoint fails and is recorded; the world's endpoint is not reached",
+};
+
+/**
+ * Text columns in which A has a value but nothing in it could take a marker: a
+ * JSON value that is an empty object or holds only numbers, flags and ids. The
+ * value is real and the server stores it, so a leak of it would hold no text of
+ * A's to find. These are untested, not clean. `table.column` -> why.
+ */
+export const STRUCTURAL_ONLY: Readonly<Record<string, string>> = {
+	"client_event_subscriptions.scope_json": "the world's subscriptions declare no scope, so the value is an empty object",
+	"connector_observation_runs.payload_json": "the world's observation run carries descriptors that are empty lists and flags, no text",
+	"consent_challenges.authorization_request_json": "the world's challenges are created with an empty request, so the value is an empty object",
+	"consent_challenges.client_json": "the world's challenges are created with an empty request, so the value is an empty object",
+	"consent_challenges.render_model_inputs_json": "the world's challenges are created with an empty request, so the value is an empty object",
+	"run_history.facts_json": "the world's runs record only counts (records emitted), no text",
+	"run_history.known_gaps_json": "the world's runs have no known gaps, so the value is an empty list",
+	"run_history.source_json": "the world's runs record only nulls and flags for their source, no text",
 };
 
 /**

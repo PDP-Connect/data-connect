@@ -37,12 +37,15 @@ import { consoleReach, driveConsoleSeam, type SeamObservation } from "./helpers/
 import {
 	CANNOT_DRIVE_CODES,
 	type Judgement,
+	type Targets,
 	type Observation,
 	type RouteClass,
 	driveRoutes,
 	judge,
 	openWork,
 } from "./helpers/people/generic-replay.ts";
+import { openPersonalDb, readSchema } from "./helpers/people/personal-data.ts";
+import { type HashScope, hashPersonRows, hashScope } from "./helpers/people/row-fingerprint.ts";
 import { type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
 
 const manifest = loadManifest();
@@ -51,6 +54,8 @@ const isServerKey = (key: string) => /^(AS|RS) /.test(key);
 let world: PeopleWorld;
 let observations: Map<string, Observation>;
 let seam: SeamObservation;
+let seeded: Targets | undefined;
+let rowScope: HashScope | undefined;
 
 before(async () => {
 	world = await startPeopleWorld();
@@ -62,8 +67,14 @@ before(async () => {
 	const classOf = (key: string): RouteClass => (manifest.entries[key] as Entry).class;
 	observations = await driveRoutes(world, driven, {
 		admin: new Set(driven.filter((key) => classOf(key) === "admin")),
+		onSeeded: (targets) => {
+			seeded = targets;
+		},
 		public: new Set(driven.filter((key) => classOf(key) === "public")),
 	});
+	const db = openPersonalDb(world.backend);
+	const schema = await readSchema(db);
+	rowScope = hashScope(schema, await hashPersonRows(db, schema, world.people.A.subject));
 });
 
 after(async () => {
@@ -118,10 +129,40 @@ test("every driven route behaves as its manifest entry says", (t) => {
 	}
 	const open = openWork(manifest.entries);
 	t.diagnostic(open.summary);
+	// Clean decisions, known failures and routes nobody could drive are three different things:
+	// the first is the only one that says "kept out".
+	const tally = { clean: 0, known_red: 0, not_driven: open.cannotDrive };
+	for (const entry of Object.values(manifest.entries)) {
+		if (entry.result === "known_red") tally.known_red += 1;
+		else if (entry.result !== "cannot_drive") tally.clean += 1;
+	}
 	if (process.env.PEOPLE_REPLAY_OUT)
 		writeFileSync(
 			process.env.PEOPLE_REPLAY_OUT,
-			`${JSON.stringify({ ...out, _open: open }, null, "\t")}\n`,
+			`${JSON.stringify(
+				{
+					...out,
+					_open: open,
+					_scope: {
+						ids: {
+							noOwnerPath: seeded?.scope.noPath,
+							noRowsA: seeded?.scope.noRowsA,
+							noRowsB: seeded?.scope.noRowsB,
+							tooShortToScan: seeded?.scope.tooShort,
+						},
+						marking: {
+							rowsMarkedA: seeded?.markA.rowsMarked,
+							rowsMarkedB: seeded?.markB.rowsMarked,
+							stemsA: seeded?.markA.stems.length,
+							stemsB: seeded?.markB.stems.length,
+						},
+						rows: rowScope,
+					},
+					_tally: tally,
+				},
+				null,
+				"\t",
+			)}\n`,
 		);
 	assert.deepEqual(problems, []);
 });
@@ -196,6 +237,9 @@ test("the judge: what counts as a leak, a refusal and a green", () => {
 	assert.equal(judge("person", key, observation({ changedA: true })).kind, "leak");
 	assert.equal(judge("person", key, observation({ ownSawB: ["b"] })).kind, "leak");
 	assert.equal(judge("person", key, observation({ status: 404 })).kind, "refused");
+	// A request that failed in transport was not observed: it is never green, and never a leak.
+	assert.equal(judge("person", key, observation({ observed: false, status: "error" })).kind, "undriven");
+	assert.equal(judge("person", key, observation({ observed: false, status: 200 })).kind, "undriven");
 	assert.equal(judge("person", key, observation({ status: 403 })).kind, "refused");
 	assert.equal(judge("person", key, observation({ bodyDiffers: true })).kind, "green");
 	// B holds nothing of A's, but A's own control holds nothing either: it proves nothing.

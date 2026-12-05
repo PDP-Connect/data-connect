@@ -13,11 +13,18 @@
  * every read refreshes) are left out of the hash. They are listed in
  * VOLATILE_COLUMNS below, each with its reason. Every other column of every
  * row is hashed.
+ *
+ * What the hash does not cover is part of its verdict, not a footnote:
+ * `hashScope` names the tables it covered and the ones it could not (no
+ * owner path, written through another table, absent from this database), and
+ * the columns it left out. "A's rows did not change" means "in these tables,
+ * in these columns".
  */
 
 import { createHash } from "node:crypto";
 
 import {
+	NO_MECHANICAL_OWNER_PATH,
 	ownedRows,
 	type PersonalDb,
 	personalTableNames,
@@ -64,11 +71,16 @@ function canonical(row: Row, left: ReadonlySet<string>): string {
 /** Each personal table's rows for one person, one canonical line per row, sorted, plus the hash of those lines. */
 export type RowHashes = ReadonlyMap<string, { readonly hash: string; readonly lines: readonly string[] }>;
 
-/** The hash of each personal table's rows for `subject`. Tables with no owner path are not in it. */
+/**
+ * The hash of each personal table's rows for `subject`. Tables with no owner
+ * path are not in it. `keepVolatile` hashes the columns the hash normally
+ * leaves out, to show that they move.
+ */
 export async function hashPersonRows(
 	db: PersonalDb,
 	schema: ReadonlyMap<string, TableInfo>,
 	subject: string,
+	keepVolatile = false,
 ): Promise<RowHashes> {
 	const out = new Map<string, { hash: string; lines: string[] }>();
 	for (const table of personalTableNames()) {
@@ -76,7 +88,9 @@ export async function hashPersonRows(
 		const rows = await ownedRows(db, table, subject);
 		if (rows === null) continue;
 		const left = new Set(
-			VOLATILE_COLUMNS.filter((entry) => entry.table === table).map((entry) => entry.column),
+			keepVolatile
+				? []
+				: VOLATILE_COLUMNS.filter((entry) => entry.table === table).map((entry) => entry.column),
 		);
 		const lines = rows.map((row) => canonical(row, left)).sort();
 		const hash = createHash("sha256");
@@ -114,4 +128,31 @@ export function changedTables(before: RowHashes, after: RowHashes): string[] {
 		} else out.push(`${table} (rows ${x?.lines.length ?? 0} -> ${y?.lines.length ?? 0})`);
 	}
 	return out;
+}
+
+/** What a row-hash verdict covers, and what it does not. */
+export interface HashScope {
+	/** Personal tables whose rows were hashed. */
+	readonly covered: readonly string[];
+	/** Columns left out of the hash, `table.column`: derived, moved by the database itself. */
+	readonly leftOut: readonly string[];
+	/** Personal tables with no owner path: A's rows in them cannot be found, so the hash says nothing of them. */
+	readonly noOwnerPath: readonly string[];
+	/** Tables the database fills from another table, so they are covered through it. */
+	readonly writtenThrough: readonly string[];
+	/** Personal tables that do not exist in this database (the other backend's). */
+	readonly absent: readonly string[];
+}
+
+export function hashScope(schema: ReadonlyMap<string, TableInfo>, hashes: RowHashes): HashScope {
+	const tables = personalTableNames();
+	return {
+		absent: tables.filter((table) => !schema.has(table)),
+		covered: [...hashes.keys()].sort(),
+		leftOut: VOLATILE_COLUMNS.map((entry) => `${entry.table}.${entry.column}`),
+		noOwnerPath: Object.keys(NO_MECHANICAL_OWNER_PATH)
+			.filter((table) => schema.has(table))
+			.sort(),
+		writtenThrough: Object.keys(WRITTEN_THROUGH).filter((table) => schema.has(table)).sort(),
+	};
 }
