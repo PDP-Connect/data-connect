@@ -4187,18 +4187,22 @@ export async function getPersonalPendingConsent(
   }) ?? null;
 }
 
+/** The columns of one pending-consent row that decide whether the request names a person. */
+export type PendingConsentNaming = Pick<
+  PendingConsentRow,
+  "approval_review_digest" | "approval_review_json" | "approval_review_revision" | "params_json" | "subject_id"
+>;
+
 /**
- * A pending request names a person once it has a saved review, an approver, or
- * a stream choice on a specific connection. The request URI alone is the key to
- * a request that names nobody. For one that names a person, only that person
- * may hold it: a caller with no proven person gets no answer from it.
+ * A pending request names a person once it has a saved review, an approver, a stream choice on a specific
+ * connection, or a parent package (an add-source batch linked to an active package names that package's owner). The
+ * request URI alone is the key to a request that names nobody. For one that names a person, only that person may
+ * hold it: a caller with no proven person gets no answer from it.
+ *
+ * Decided from one row, so a caller that also needs the row's state reads it once and asks this of the same row.
  */
-export async function pendingConsentNamesPerson(deviceCode: string): Promise<boolean> {
-  const row = await getPendingConsentRow(deviceCode);
-  if (!row) {
-    return false;
-  }
-  if (row.subject_id || hasPersistedApprovalReview(row)) {
+export function pendingRowNamesPerson(row: PendingConsentNaming): boolean {
+  if (row.subject_id || hasPersistedApprovalReview(row as PendingConsentRow)) {
     return true;
   }
   let params: unknown;
@@ -4208,6 +4212,9 @@ export async function pendingConsentNamesPerson(deviceCode: string): Promise<boo
     // A damaged request has no readable choices; the person check at approval still runs.
     return false;
   }
+  if (isRecord(params) && typeof params.parent_package_id === "string" && params.parent_package_id.length > 0) {
+    return true;
+  }
   const entries = isRecord(params) && Array.isArray(params.entries) ? params.entries : [params];
   return entries.some((entry) => {
     const streams = isRecord(entry) && isRecord(entry.selection) ? entry.selection.streams : null;
@@ -4216,6 +4223,29 @@ export async function pendingConsentNamesPerson(deviceCode: string): Promise<boo
       streams.some((stream) => isRecord(stream) && Array.isArray(stream.instance_ids) && stream.instance_ids.length > 0)
     );
   });
+}
+
+export async function pendingConsentNamesPerson(deviceCode: string): Promise<boolean> {
+  const row = await getPendingConsentRow(deviceCode);
+  return row ? pendingRowNamesPerson(row) : false;
+}
+
+/**
+ * What agent-connect registration may learn about a pending request, from ONE read of its row: the request must
+ * still be pending, unexpired and name nobody. The caller then asks again, under the row lock, at the moment it
+ * stores the registration (`createAgentConnectAttemptStore`), because the owner can approve in between.
+ */
+export async function readPendingConsentForRegistration(deviceCode: string): Promise<{ clientId: string | null } | null> {
+  const row = await getPendingConsentRow(deviceCode);
+  if (!row || row.status !== "pending" || isExpired(row) || pendingRowNamesPerson(row)) {
+    return null;
+  }
+  const request = readPendingConsentRequest(row.params_json);
+  if (!request) {
+    return null; // a damaged request is answered as unknown
+  }
+  const client = isRecord(request.client) ? request.client : null;
+  return { clientId: client && typeof client.client_id === "string" ? client.client_id : null };
 }
 
 export async function canReadPendingConsent(
@@ -9160,6 +9190,118 @@ function prepareInitialOAuthRefreshTokenForPackage({
 // orchestration (spine events, the child-grant loop, envelope building,
 // row normalization, partial-failure accounting) stays caller-side so the
 // adapters remain thin and dialect-only.
+/**
+ * LOCK ORDER for the grant, package and refresh-token tables (Postgres). Every transaction that touches more than
+ * one of them takes its row locks in this order, and within one table in ascending id order, so two transactions
+ * can never each hold a lock the other waits for:
+ *
+ *   0. the refresh family advisory locks   by key   (rotation takes its family's lock first, then its row)
+ *   1. oauth_refresh_tokens   by refresh_token_hash
+ *   2. tokens                 by token_id
+ *   3. grant_package_members  by (package_id, grant_id)
+ *   4. grant_packages         by package_id
+ *   5. grants                 by grant_id
+ *
+ * Refresh rotation takes its family lock, then its refresh row, then the one grant or package it spends (steps 0, 1,
+ * then 4 or 5), so it never holds a later lock while it waits for an earlier one.
+ *
+ * Step 0 is what makes step 1 complete. Under READ COMMITTED a statement that locks the active refresh rows sees
+ * the rows committed when it started. If it then waits for a rotation, the rotation's successor row (new, active)
+ * is not in its set, and a later rotation of that successor would hold the successor and wait for the grant the
+ * removal holds, while the removal's own UPDATE waits for the successor. Rotation holds its family lock until it
+ * commits, so a cascade that has the family lock reads a set no rotation of that family can change. The cascade
+ * locks every family bound to its grants and packages, in key order, before it reads any refresh row. A family
+ * that appears after that (a first refresh row for the grant) was not locked; the cascade then starts over. The three cascades that end access (`revokeGrantStorage`,
+ * `markPackageRevokedCascade`, `endAppAccessPostgres`) take their locks through `lockAccessRows`, which walks the
+ * list above and sorts each table's rows. A cascade cannot learn which grants a package holds before it locks the
+ * package (step 4), so it reads the candidates first, locks steps 1 to 4, re-reads under the package lock and, if a
+ * grant joined in between, starts again with the larger set; the locks from the first pass are released with its
+ * transaction. That repeat is a re-read of changed membership, not a retry after a deadlock.
+ * The model is `docs/formal/access-lock-order/AccessLockOrder.tla`; the two-transaction test is
+ * `test/access-lock-order.test.ts`.
+ */
+async function lockAccessRows(
+  client: PostgresTransactionClient,
+  rows: { grantIds?: readonly string[]; packageIds?: readonly string[]; subjectId?: string }
+): Promise<{ package_id: string; status: string }[]> {
+  const grantIds = [...(rows.grantIds ?? [])].sort();
+  const packageIds = [...(rows.packageIds ?? [])].sort();
+  const subject = rows.subjectId ?? null;
+  const boundFamilyKeys = async (): Promise<string[]> =>
+    (
+      await client.query<{ key: string }>(
+        `SELECT DISTINCT hashtextextended(family_id, 0) AS key FROM oauth_refresh_tokens
+          WHERE status <> 'revoked' AND (grant_id = ANY($1::text[]) OR package_id = ANY($2::text[]))
+            AND ($3::text IS NULL OR subject_id = $3)
+          ORDER BY key`,
+        [grantIds, packageIds, subject]
+      )
+    ).rows.map((row) => row.key);
+  // One statement per lock, in key order: `SELECT pg_advisory_xact_lock(..) FROM ..` does not promise an order.
+  const lockedFamilyKeys = await boundFamilyKeys();
+  for (const key of lockedFamilyKeys) {
+    await client.query("SELECT pg_advisory_xact_lock($1::bigint)", [key]);
+  }
+  await client.query(
+    `SELECT refresh_token_hash FROM oauth_refresh_tokens
+      WHERE status = 'active' AND (grant_id = ANY($1::text[]) OR package_id = ANY($2::text[]))
+        AND ($3::text IS NULL OR subject_id = $3)
+      ORDER BY refresh_token_hash FOR UPDATE`,
+    [grantIds, packageIds, subject]
+  );
+  if ((await boundFamilyKeys()).some((key) => !lockedFamilyKeys.includes(key))) {
+    throw new AccessMembershipMoved();
+  }
+  await client.query(
+    `SELECT token_id FROM tokens
+      WHERE (grant_id = ANY($1::text[]) OR package_id = ANY($2::text[]))
+        AND ($3::text IS NULL OR subject_id = $3)
+      ORDER BY token_id FOR UPDATE`,
+    [grantIds, packageIds, subject]
+  );
+  if (packageIds.length === 0) {
+    return [];
+  }
+  await client.query(
+    `SELECT package_id, grant_id FROM grant_package_members
+      WHERE status = 'active'
+        AND package_id IN (SELECT package_id FROM grant_packages
+                            WHERE package_id = ANY($1::text[]) AND ($2::text IS NULL OR subject_id = $2))
+      ORDER BY package_id, grant_id FOR UPDATE`,
+    [packageIds, subject]
+  );
+  const packages = await client.query<{ package_id: string; status: string }>(
+    `SELECT package_id, status FROM grant_packages
+      WHERE package_id = ANY($1::text[]) AND ($2::text IS NULL OR subject_id = $2)
+      ORDER BY package_id FOR UPDATE`,
+    [packageIds, subject]
+  );
+  return packages.rows;
+}
+
+/** What a cascade read before it had its locks changed (a grant joined a package, a refresh family appeared); the whole pass starts again. */
+class AccessMembershipMoved extends Error {}
+
+/**
+ * One transaction that ends access, started again from an empty lock set when `lockAccessRows` (or the caller)
+ * finds that what it read before locking has changed. That is a re-read of changed state, not a retry after a
+ * deadlock. `pass` is 0 on the first run.
+ */
+async function withAccessLocks<T>(run: (client: PostgresTransactionClient, pass: number) => Promise<T>): Promise<T> {
+  for (let pass = 0; ; pass++) {
+    try {
+      return await withPostgresTransaction((client) => run(client, pass));
+    } catch (err) {
+      if (!(err instanceof AccessMembershipMoved)) {
+        throw err;
+      }
+      if (pass >= 4) {
+        throw bindingError("server_error", "The app's permissions kept changing while they were being removed; nothing was removed, try again");
+      }
+    }
+  }
+}
+
 const postgresGrantPackageStore: GrantPackageStore = {
   getPackageById: (packageId, subjectId) =>
     pgOne(
@@ -9282,8 +9424,9 @@ const postgresGrantPackageStore: GrantPackageStore = {
       [revokedAt, packageId, grantId]
     ),
   markPackageRevokedCascade: ({ packageId, revokedAt }) =>
-    withPostgresTransaction(async (client) => {
-      // Lock refresh rows, tokens, members, then the parent to match refresh and consent redemption.
+    withAccessLocks(async (client) => {
+      // Locks in the order above (family locks, refresh rows, tokens, members, the package), each table by id.
+      await lockAccessRows(client, { packageIds: [packageId] });
       await client.query(
         "UPDATE oauth_refresh_tokens SET status = 'revoked', revoked_at = $1 WHERE package_id = $2 AND status = 'active'",
         [revokedAt, packageId]
@@ -11910,6 +12053,13 @@ function issueSqliteOAuthRefreshAccessToken(row: RefreshTokenRow, accessTokenExp
   throw refreshGrantUnavailable("Refresh token has no authorization binding");
 }
 
+let afterRefreshSuccessorForTest: (() => Promise<void>) | null = null;
+
+/** Test only: runs inside the Postgres rotation transaction, after the successor row is inserted and before commit. */
+export function __setAfterRefreshSuccessorForTest(hook: (() => Promise<void>) | null): void {
+  afterRefreshSuccessorForTest = hook;
+}
+
 async function rotatePostgresOAuthRefreshToken({
   clientId,
   refreshTokenHash,
@@ -12020,6 +12170,7 @@ async function rotatePostgresOAuthRefreshToken({
         row.expires_at,
       ]
     );
+    await afterRefreshSuccessorForTest?.();
     return { accessToken, accessTokenExpiresAt, kind: "rotated", row };
   });
 }
@@ -13690,9 +13841,10 @@ interface GrantRevocationContext {
 
 async function revokeGrantStorage(grantId: string): Promise<void> {
   // One transaction: a kill between statements rolls back the whole cascade.
-  // Lock refresh rows, tokens, then the parent to match refresh and consent redemption.
+  // Locks in the order above (refresh rows, tokens, then the grant), each table by id.
   if (isPostgresStorageBackend()) {
-    await withPostgresTransaction(async (client) => {
+    await withAccessLocks(async (client) => {
+      await lockAccessRows(client, { grantIds: [grantId] });
       await client.query(
         "UPDATE oauth_refresh_tokens SET status = 'revoked', revoked_at = $1 WHERE grant_id = $2 AND status = 'active'",
         [nowIso(), grantId]
@@ -13782,13 +13934,18 @@ function appAccessNotYoursError(what: string): AuthError {
 interface EndedAppAccess {
   memberGrantIds: Map<string, string[]>;
   rows: GrantRevocationRow[];
+  /** The packages that went from active to revoked inside this transaction, and no others. */
+  endedPackageIds: string[];
 }
 
+
 /**
- * Inside the transaction, in this order: lock and check the packages (the same row lock a membership change
- * takes), read their active members, check every grant is the person's, then write. Every write names the
- * person and the checked ids, so a grant that joined between the request and now is ended too, and one that
- * is not the person's refuses the whole removal.
+ * Inside the transaction, in the lock order written above `lockAccessRows`: read the candidate members without
+ * locks, lock the refresh rows, tokens, members and packages, read the members again under the package lock (a
+ * membership change takes that same lock, so the set is now fixed), and lock the grants last. If a grant joined
+ * between the two reads, the pass starts again with it in the candidate set. Then check every grant is the
+ * person's, and write. Every write names the person and the checked ids, so a grant that joined between the
+ * request and now is ended too, and one that is not the person's refuses the whole removal.
  */
 async function endAppAccessPostgres(
   scope: PersonScope,
@@ -13797,15 +13954,24 @@ async function endAppAccessPostgres(
   revokedAt: string
 ): Promise<EndedAppAccess> {
   const subjectId = requirePersonScope(scope).personId;
-  return await withPostgresTransaction(async (client) => {
-    if (packageIds.length) {
-      const locked = await client.query(
-        "SELECT package_id FROM grant_packages WHERE package_id = ANY($1::text[]) AND subject_id = $2 FOR UPDATE",
+  let candidateGrantIds: string[] = [];
+  return await withAccessLocks(async (client, pass) => {
+    if (packageIds.length && pass === 0) {
+      const owned = await client.query<{ grant_id: string }>(
+        `SELECT gm.grant_id FROM grant_package_members gm
+          WHERE gm.package_id = ANY($1::text[]) AND gm.status = 'active'
+            AND gm.package_id IN (SELECT package_id FROM grant_packages WHERE package_id = ANY($1::text[]) AND subject_id = $2)`,
         [packageIds, subjectId]
       );
-      if (locked.rowCount !== packageIds.length) {
-        throw appAccessNotYoursError("Package");
-      }
+      candidateGrantIds = owned.rows.map((row) => row.grant_id);
+    }
+    const packages = await lockAccessRows(client, {
+      grantIds: [...new Set([...requestedGrantIds, ...candidateGrantIds])],
+      packageIds,
+      subjectId,
+    });
+    if (packages.length !== packageIds.length) {
+      throw appAccessNotYoursError("Package");
     }
     const members = await client.query<{ grant_id: string; package_id: string }>(
       `SELECT package_id, grant_id FROM grant_package_members
@@ -13817,6 +13983,10 @@ async function endAppAccessPostgres(
       memberGrantIds.set(row.package_id, [...(memberGrantIds.get(row.package_id) ?? []), row.grant_id]);
     }
     const grantIds = [...new Set([...requestedGrantIds, ...members.rows.map((row) => row.grant_id)])];
+    if (members.rows.some((row) => !candidateGrantIds.includes(row.grant_id))) {
+      candidateGrantIds = [...new Set([...candidateGrantIds, ...members.rows.map((row) => row.grant_id)])];
+      throw new AccessMembershipMoved();
+    }
     const granted = await client.query<GrantRevocationRow>(
       `SELECT ${APP_ACCESS_GRANT_COLUMNS_PG} FROM grants
         WHERE grant_id = ANY($1::text[]) AND subject_id = $2 ORDER BY grant_id FOR UPDATE`,
@@ -13849,15 +14019,18 @@ async function endAppAccessPostgres(
     );
     await client.query(
       `UPDATE grant_package_members SET status = 'revoked', revoked_at = $1
-        WHERE package_id IN (SELECT package_id FROM grant_packages WHERE package_id = ANY($2::text[]) AND subject_id = $3)
-          AND status = 'active'`,
-      [revokedAt, packageIds, subjectId]
+        WHERE package_id = ANY($2::text[]) AND status = 'active'`,
+      [revokedAt, packageIds]
     );
     await client.query(
       "UPDATE grant_packages SET status = 'revoked', revoked_at = $1 WHERE package_id = ANY($2::text[]) AND subject_id = $3 AND status = 'active'",
       [revokedAt, packageIds, subjectId]
     );
-    return { memberGrantIds, rows: granted.rows };
+    return {
+      endedPackageIds: packages.filter((row) => row.status === "active").map((row) => row.package_id),
+      memberGrantIds,
+      rows: granted.rows,
+    };
   });
 }
 
@@ -13871,9 +14044,16 @@ function endAppAccessSqlite(
   const subjectId = requirePersonScope(scope).personId;
   return transaction(() => {
     const db = getDb();
+    const endedPackageIds: string[] = [];
     for (const packageId of packageIds) {
-      if (!db.prepare("SELECT 1 FROM grant_packages WHERE package_id = ? AND subject_id = ?").get(packageId, subjectId)) {
+      const row = db
+        .prepare("SELECT status FROM grant_packages WHERE package_id = ? AND subject_id = ?")
+        .get(packageId, subjectId) as { status: string } | undefined;
+      if (!row) {
         throw appAccessNotYoursError("Package");
+      }
+      if (row.status === "active") {
+        endedPackageIds.push(packageId);
       }
     }
     const memberGrantIds = new Map<string, string[]>();
@@ -13918,7 +14098,7 @@ function endAppAccessSqlite(
         "UPDATE grant_packages SET status = 'revoked', revoked_at = ? WHERE package_id = ? AND subject_id = ? AND status = 'active'"
       ).run(revokedAt, packageId, subjectId);
     }
-    return { memberGrantIds, rows };
+    return { endedPackageIds, memberGrantIds, rows };
   });
 }
 
@@ -13955,7 +14135,9 @@ export async function endAppAccess(
       event_failures.push(err);
     }
   }
-  for (const packageId of packageIds) {
+  // Only a package this call took from active to revoked, under the lock, is announced and counted: a second,
+  // concurrent removal finds it already revoked and changes nothing.
+  for (const packageId of ended.endedPackageIds) {
     try {
       await emitSpineEvent({
         actor_id: "pdpp_as",
@@ -13975,7 +14157,7 @@ export async function endAppAccess(
   }
   return {
     ended_grant_ids: ended.rows.filter((row) => row.status === "active").map((row) => row.grant_id),
-    ended_package_ids: packageIds,
+    ended_package_ids: ended.endedPackageIds,
     event_failures,
   };
 }
