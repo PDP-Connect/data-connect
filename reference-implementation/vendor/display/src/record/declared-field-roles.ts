@@ -95,6 +95,23 @@ const VALID_FIELD_ROLES: ReadonlySet<string> = new Set<FieldRole>([
 ]);
 
 /**
+ * Roles the console reads straight from the manifest, outside the card-slot vocabulary above, so
+ * `parseFieldRole` returns null for them and no card changes:
+ *
+ *   - `reading-path`: a boolean on a child record, true when the record is on the path a person reads.
+ *     Where a stream's children are read in order inside their parent (a conversation's messages),
+ *     children where it is false are alternatives (a regenerated reply) and are left out. Declared
+ *     on a field of the child stream, next to its `actor` and `primary-title` fields; a stream that
+ *     emits alternatives must declare it or they are read interleaved.
+ *   - `x_pdpp_actor_values` (on a field declaring `actor`): lists of the field's values by class, `self`
+ *     (the owner), `service` (the data source), `other` (anyone else) and `step` (system or tool rows
+ *     that are not shown by themselves). The console's reading view shows `self` as "You", `service` as
+ *     the source's name, `other` as written, and folds `step` rows into "N steps not shown". Lists are
+ *     non-empty arrays of non-empty strings and no value is in two lists; a malformed list is ignored.
+ *     With no declaration no author is named.
+ */
+
+/**
  * Validate a raw declared role string against the approved vocabulary. An UNKNOWN
  * role returns null (the field then falls to the generic fallback, NOT a guess —
  * review constraint #2: unknown/absent roles degrade to the honest generic fallback,

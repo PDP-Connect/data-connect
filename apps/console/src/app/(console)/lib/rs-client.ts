@@ -295,6 +295,8 @@ export async function queryRecords(
      * top-level scalar fields are exact-filterable by the resource server.
      */
     filter?: Record<string, string>;
+    /** Range filters on declared range fields, encoded as `filter[field][op]=value`. */
+    range?: Record<string, { gt?: string; gte?: string; lt?: string; lte?: string }>;
     limit?: number;
     order?: "asc" | "desc";
     /** Sort by this field (the stream's declared cursor field), ascending; sent as `sort=<field>`. */
@@ -303,6 +305,13 @@ export async function queryRecords(
   } = {}
 ): Promise<RecordsPage> {
   const filterParams: Record<string, string> = {};
+  for (const [field, ops] of Object.entries(opts.range ?? {})) {
+    for (const [op, value] of Object.entries(ops)) {
+      if (value !== undefined) {
+        filterParams[`filter[${field}][${op}]`] = value;
+      }
+    }
+  }
   if (opts.filter) {
     for (const [field, value] of Object.entries(opts.filter)) {
       filterParams[`filter[${field}]`] = value;
