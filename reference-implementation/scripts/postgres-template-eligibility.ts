@@ -51,6 +51,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   // Run-list pagination over seeded spine events; Postgres is a fixture, not the schema-bootstrap subject.
   "test/ref-spine-correlations-status-pagination.test.ts",
   "test/sync-history.test.ts",
+  // Run-outcome aggregates over seeded spine events; Postgres is a fixture, not the schema-bootstrap subject.
+  "test/run-record-outcomes-scoping.test.ts",
   "test/web-push-key-config-postgres.test.ts",
   "test/approval-review-seam.test.ts",
   "test/auth-consent-device-postgres-path.test.ts",
