@@ -45,7 +45,7 @@ test("formatConnectorHeaderCount: a stale carried-over number (prior-nonzero, no
     totalRecords: 42,
     totalRecordsState: "stale",
   });
-  assert.equal(label, "42 records (unverified) · 2 streams");
+  assert.equal(label, "42 records (being recounted) · 2 streams");
   assert.ok(!label.startsWith("42 records ·"), "must not render the bare confident phrasing for a stale count");
 });
 
@@ -58,7 +58,7 @@ test("formatConnectorHeaderCount: a stale carried-over ZERO (prior-zero, now fai
   });
   assert.equal(
     label,
-    "0 records (unverified) · 1 stream",
+    "0 records (being recounted) · 1 stream",
     "the exact failure mode Sol's verdict reproduced: a failed snapshot's carried-over zero must never read as an authoritative known_zero"
   );
 });
@@ -84,14 +84,14 @@ test("formatConnectorHeaderCount: an omitted state (reference predating this fie
   assert.equal(label, "42 records · 2 streams");
 });
 
-test("formatConnectorHeaderCount: pending-on-devices suffix still appends after the (unverified) qualifier", () => {
+test("formatConnectorHeaderCount: pending-on-devices suffix still appends after the (being recounted) qualifier", () => {
   const label = formatConnectorHeaderCount({
     pendingOnDevices: 5,
     streamCount: 1,
     totalRecords: 10,
     totalRecordsState: "stale",
   });
-  assert.equal(label, "10 records (unverified) · 1 stream · +5 pending on devices");
+  assert.equal(label, "10 records (being recounted) · 1 stream · +5 pending on devices");
 });
 
 test("reactivateRecordCopy: a genuine known-nonzero count names the number", () => {
