@@ -17,7 +17,14 @@ import { isAbsolute, resolve, sep } from "node:path";
 
 export type UnsafeReason = "writable-by-others" | "wrong-owner" | "not-directory" | "symlink-in-path";
 export type UnsafePath = { path: string; reason: UnsafeReason; fixable: boolean };
-export type StatePathReport = { paths: UnsafePath[]; command: string | null };
+/** `home` is the folder Gozar keeps its state in, so Technical details can say where it is. */
+export type StatePathReport = {
+  paths: UnsafePath[];
+  command: string | null;
+  home: string;
+  /** Two sets of remote-access files exist. `kept` is in use; `other` is not, and blocks the move. */
+  conflict?: { kept: string; other: string };
+};
 
 const OTHERS_WRITE = 0o022;
 const STICKY = 0o1000;
@@ -79,7 +86,7 @@ async function inspect(home: string, dataDir: string, uid: number, statPath: Sta
   // descendant into a terminal-command target behind its unsafe ancestor.
   const command = fixCommand(paths);
   if (blocked) for (const item of paths) item.fixable = false;
-  return { paths, command };
+  return { paths, command, home };
 }
 
 export function fixCommand(paths: readonly UnsafePath[]): string | null {

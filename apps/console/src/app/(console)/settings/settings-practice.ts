@@ -275,7 +275,7 @@ export function buildSettingsPractice(
 						: name === "ways"
 							? /Temporary address/
 							: name === "failed-path"
-								? /path is too long/
+								? /has a path that is too long/
 								: name === "windows"
 									? /isn't available on Windows yet/
 						: name.startsWith("failed-")

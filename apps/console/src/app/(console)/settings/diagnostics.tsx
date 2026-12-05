@@ -187,6 +187,40 @@ function StatePathsFix({ recover }: { recover: Recover }) {
   );
 }
 
+/**
+ * Where remote access keeps its files: a folder apart from the data folder, so removing or resetting
+ * DataConnect's data has to remove it too. Shown only when the host answers with it.
+ */
+export function RemoteAccessFiles({ request }: { request: typeof requestReachability }) {
+  const [files, setFiles] = useState<{ home: string; other: string | null } | null>(null);
+  useEffect(() => {
+    let active = true;
+    void request("/state-paths").then((result) => {
+      const data = result.ok ? (result.data as { home?: unknown; conflict?: { other?: unknown } | null }) : null;
+      if (active && typeof data?.home === "string" && data.home) {
+        setFiles({ home: data.home, other: typeof data.conflict?.other === "string" ? data.conflict.other : null });
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [request]);
+  if (!files) return null;
+  return (
+    <>
+      <p className="break-words">
+        Remote access files: <code>{files.home}</code>. Removing or resetting DataConnect&apos;s data removes this folder too.
+      </p>
+      {files.other ? (
+        <p className="break-words">
+          A second set of remote access files is at <code>{files.other}</code>. DataConnect kept using the first, which holds this
+          installation&apos;s identity, and did not move it. Remove or rename the second folder, then restart DataConnect.
+        </p>
+      ) : null}
+    </>
+  );
+}
+
 const handlerFor = (kind: ButtonKind, recover: Recover): (() => void) | null =>
   kind === "try-again" ? recover.onTryAgain : kind === "try-another-way" ? recover.onTryAnotherWay ?? null : kind === "review" ? recover.onRefresh : kind === "restart" ? recover.onRestart ?? null : null;
 

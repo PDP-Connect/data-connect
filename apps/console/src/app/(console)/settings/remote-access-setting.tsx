@@ -27,6 +27,7 @@ import {
   Diagnostics,
   DiagnosticsContext,
   ErrorNotice,
+  RemoteAccessFiles,
   type Recover,
   RecoveryContext,
   ReachabilityFailure,
@@ -1765,6 +1766,7 @@ export function RemoteAccessSetting({
       </>}
       {technical && error ? <RecoveryContext.Provider value={recover}><ErrorNotice error={error} /></RecoveryContext.Provider> : null}
       {technical ? <Diagnostics label="Remote access details">
+        <RemoteAccessFiles request={request} />
         {Object.entries(capabilities).map(([id, observation]) => (
           <p key={id}>
             {technicalCapabilityLabel(id) ?? id}:{" "}

@@ -1,0 +1,54 @@
+name: Remote access socket path
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/reachability-socket-home.yml"
+      - "reference-implementation/server/reachability/socket-home.ts"
+      - "reference-implementation/server/reachability/desktop-host.ts"
+      - "reference-implementation/test/reachability-socket-home.test.ts"
+      - "reference-implementation/test/reachability-fresh-start.test.ts"
+      - "reference-implementation/test/fixtures/reachability-move-child.ts"
+      - "reference-implementation/test/fixtures/reachability-lock-holder.ts"
+      - "scripts/fresh-start.sh"
+      - "scripts/fresh-start-wipe.mjs"
+  push:
+    branches:
+      - main
+      - integration
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  bind:
+    # Remote access binds Unix sockets under a per-account folder. macOS allows only 103 bytes of
+    # path, and the default macOS data folder is already 59 bytes plus the account name, so only a
+    # real macOS runner shows whether a default install can turn remote access on.
+    name: bind sockets on ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macOS arm64, runner: macos-15 }
+          - { name: macOS x64, runner: macos-15-intel }
+          - { name: Linux x64, runner: ubuntu-24.04 }
+          - { name: Windows x64, runner: windows-latest }
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.22.1"
+          package-manager-cache: false
+
+      - name: Test socket placement
+        working-directory: reference-implementation
+        run: node --test test/reachability-socket-home.test.ts test/reachability-fresh-start.test.ts

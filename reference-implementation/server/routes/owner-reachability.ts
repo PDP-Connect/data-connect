@@ -36,6 +36,8 @@ interface App {
 }
 export type OwnerReachabilityContext = {
   service: ReachabilityService | null;
+  /** Why there is no service when the host chose not to build one (its remote access files cannot be used): every owner route answers with this. */
+  unavailable?: ReachabilityError;
   operations: ReachabilityOperations;
   setups: ReachabilitySetups;
   requireToken: MiddlewareHandler;
@@ -101,6 +103,7 @@ const safeCodes = new Set([
   "embedding_contract_unavailable",
   "owner_password_required",
   "host_path_too_long",
+  "host_home_unusable",
   "remote_disconnect_acknowledgment_required",
   "unsupported",
   "cleanup_debt",
@@ -113,6 +116,24 @@ const unsupportedReasonText: Record<UnsupportedReason, string> = {
     "Where this route can be reached from is not known yet. Set its address, commit the setup, then review it again.",
 };
 const migrationReasons = new Set(["ambiguous", "incompatible", "taken", "conflict", "absent", "inflight", "in_use", "retired"]);
+/**
+ * The one sentence that names a folder: the owner's own folder, shown to the owner only, with the
+ * longest length allowed and the setting that moves it.
+ */
+function pathTooLongMessage(error: unknown): string | null {
+  const detail = error instanceof ReachabilityError ? error.socketPath : undefined;
+  if (!detail || typeof detail.folder !== "string" || !Number.isSafeInteger(detail.bytes) ||
+      !Number.isSafeInteger(detail.limit) || typeof detail.change !== "string") return null;
+  return `Remote access keeps its files in ${detail.folder}. That path is ${detail.bytes} characters, and the most it can be is ${detail.limit}. ` +
+    `Set ${detail.change} to a shorter folder, then restart DataConnect.`;
+}
+
+/** The sentence for an owner whose remote access files cannot be used (see `socket-home.ts`): the folder and what to do. */
+function homeProblemMessage(error: unknown): string | null {
+  const problem = error instanceof ReachabilityError ? error.homeProblem : undefined;
+  return typeof problem === "string" && problem !== "" ? problem : null;
+}
+
 export function publicReachabilityError(error: unknown): { code: string; message: string; reason?: string } {
   const candidate = unsafeStatePathCause(error) ? "unsafe_state_path" : error && typeof error === "object" && "code" in error ? error.code : null;
   const code = typeof candidate === "string" && safeCodes.has(candidate) ? candidate : "reachability_unavailable";
@@ -127,7 +148,11 @@ export function publicReachabilityError(error: unknown): { code: string; message
         ? "This route cannot safely refresh its proof. It remains unpublished. Stop it before starting a new route."
         : reason
           ? unsupportedReasonText[reason]
-          : "The reachability operation could not complete. Review its current state before retrying.",
+          : code === "host_path_too_long" && pathTooLongMessage(error)
+            ? pathTooLongMessage(error)!
+            : code === "host_home_unusable" && homeProblemMessage(error)
+              ? homeProblemMessage(error)!
+              : "The reachability operation could not complete. Review its current state before retrying.",
   };
 }
 function body(request: Request): Record<string, unknown> {
@@ -157,7 +182,7 @@ function generation(input: unknown): number {
 export function mountOwnerReachability(app: App, ctx: OwnerReachabilityContext): void {
   function service(): ReachabilityService {
     if (!ctx.service) {
-      throw new ReachabilityError("host_runtime_unavailable");
+      throw ctx.unavailable ?? new ReachabilityError("host_runtime_unavailable");
     }
     return ctx.service;
   }
@@ -474,11 +499,11 @@ export function mountOwnerReachability(app: App, ctx: OwnerReachabilityContext):
   });
   get("/host-capabilities", async () => service().capabilities());
   get("/state-paths", async () => {
-    if (!ctx.statePaths) throw new ReachabilityError("host_runtime_unavailable");
+    if (!ctx.statePaths) throw ctx.unavailable ?? new ReachabilityError("host_runtime_unavailable");
     return ctx.statePaths.inspect();
   });
   post("/state-paths/fix", async () => {
-    if (!ctx.statePaths) throw new ReachabilityError("host_runtime_unavailable");
+    if (!ctx.statePaths) throw ctx.unavailable ?? new ReachabilityError("host_runtime_unavailable");
     return ctx.statePaths.fix();
   });
   get("/host-settings", async () => {
