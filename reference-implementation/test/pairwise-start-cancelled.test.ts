@@ -12,6 +12,7 @@ import { closeDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { createPairwiseShutdownHandle, type PairwiseShutdownHandle } from "../server/pairwise-as-bindings.ts";
 import { closePostgresStorage } from "../server/postgres-storage.ts";
+import { getDefaultSchedulerStore } from "../server/stores/scheduler-store.ts";
 import { buildLogger } from "../server/transport.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
@@ -208,6 +209,24 @@ test("a shutdown during the resource server bind stops the start before the next
 // check would fail this test rather than pass it for another reason.
 test("a shutdown during the last start-up await rejects the start and leaves nothing listening", async () => {
 	const handle = createPairwiseShutdownHandle();
+	// The scheduler's first read of its schedules is the start of the last early step; once it has returned the start
+	// has only microtasks left before its last early check and the wait on the reconciliation. The reconciliation
+	// waits for that read and one more turn of the event loop, so the abort lands after the check has passed, with no
+	// timer.
+	let schedulesRead: () => void = () => undefined;
+	const schedulesReadLogged = new Promise<void>((resolve) => {
+		schedulesRead = resolve;
+	});
+	const store = getDefaultSchedulerStore();
+	const originalListSchedules = store.listSchedules;
+	const listSchedules = originalListSchedules.bind(store);
+	store.listSchedules = ((...args: Parameters<typeof listSchedules>) => {
+		try {
+			return listSchedules(...args);
+		} finally {
+			schedulesRead();
+		}
+	}) as typeof store.listSchedules;
 	const log = recordingLogger();
 	const { error, listeners } = await startCancelled({
 		logger: log.logger,
@@ -215,13 +234,14 @@ test("a shutdown during the last start-up await rejects the start and leaves not
 		serverOpts: {
 			awaitStartupBackfill: true,
 			reconcilePolyfillManifestsImpl: async () => {
-				// Long enough for the start to pass its last early check and reach the await on this work.
-				await new Promise((resolve) => setTimeout(resolve, 400));
+				await schedulesReadLogged;
+				await new Promise((resolve) => setImmediate(resolve));
 				handle.abort("shutdown");
 				return { scanned: 0 };
 			},
 		},
 	});
+	store.listSchedules = originalListSchedules;
 	assert.match(String((error as Error | undefined)?.message), /pairwise identity: start cancelled by shutdown \(start complete\)/u);
 	const { as, rs } = closedPorts(log.cancelled());
 	assert.equal(typeof as, "number");

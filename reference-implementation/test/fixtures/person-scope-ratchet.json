@@ -104,7 +104,7 @@
     "server/index.ts#createReferenceSchedulerManager.restart.refreshOwnerToken": 1,
     "server/index.ts#resetOwnerConnectionAndStartFullSync": 1,
     "server/index.ts#resolveOwnerConnectorNamespace": 1,
-    "server/index.ts#startServer.admitRunConnection": 1,
+    "server/index.ts#startServerOwned.admitRunConnection": 1,
     "server/owner-auth.ts#buildSessionHelpers.listOwnerBearers": 1,
     "server/owner-auth.ts#buildSessionHelpers.listSessions": 1,
     "server/owner-auth.ts#buildSessionHelpers.revokeAllSessions": 1,
