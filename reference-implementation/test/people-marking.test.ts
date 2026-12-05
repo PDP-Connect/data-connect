@@ -166,7 +166,7 @@ test("the replay's needles match a body that holds any of A's text or ids, and n
 	const holds = (needles: readonly string[], body: string) => needles.some((needle) => body.includes(needle));
 	for (const body of [
 		`{"subject":"MARK-A-records-record_json-subject"}`,
-		`{"name":"MARK-A-lexical_search_index-text"}`,
+		`{"name":"MARK-A-grants-grant_json-purpose_description"}`,
 		`{"link":"/connections/${world.people.A.connectionId}"}`,
 		`{"grant":"${world.people.A.app.grantId}"}`,
 	])
