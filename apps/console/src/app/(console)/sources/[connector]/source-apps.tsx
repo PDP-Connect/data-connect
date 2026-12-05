@@ -8,10 +8,37 @@ import { EmptyRows, Row, RowGroup } from "../../components/row.tsx";
 import type { AppAccess } from "../../apps/app-access.ts";
 import { groupGrantAccessByApp } from "../../apps/app-access.ts";
 import { listAppAccess } from "../../lib/ref-client.ts";
+import { loadSourceNames } from "../../apps/load-source-names.ts";
+import { appSecondLine } from "../../apps/app-rows.tsx";
+import { appOriginLine } from "../../apps/app-access-words.ts";
+const COULD_NOT_CHECK = (
+  <RowGroup label="Apps that can read this">
+    <p role="alert">
+      <StateMark tone="attention">Could not check which apps can read this data source. Reload this page to try again.</StateMark>
+    </p>
+  </RowGroup>
+);
+
+/**
+ * The apps reading one data source, by the same grouping, inputs and rule as the Apps page. The source-name inventory
+ * filters the grouping, so an inventory that does not hold this data source (partial, or still loading elsewhere) cannot
+ * say which apps read it: that is "could not check", never "no access".
+ */
+export function appsReadingSource(
+  registrations: Parameters<typeof groupGrantAccessByApp>[0],
+  inventory: ReadonlyMap<string, string>,
+  connectionId: string,
+  now = Date.now()
+): AppAccess[] | null {
+  if (!inventory.has(connectionId)) return null;
+  return groupGrantAccessByApp(registrations, now, [], inventory).filter((app) => app.state === "reading");
+}
+
 export async function SourceApps({ connectionId }: { connectionId: string }) {
-  const read = await readServerData(listAppAccess());
-  if (!read.available) return <RowGroup label="Apps that can read this"><p role="alert"><StateMark tone="attention">Could not check which apps can read this data source. Reload this page to try again.</StateMark></p></RowGroup>;
-  const apps = groupGrantAccessByApp(read.data.data);
+  const [read, inventory] = await Promise.all([readServerData(listAppAccess()), readServerData(loadSourceNames())]);
+  if (!(read.available && inventory.available)) return COULD_NOT_CHECK;
+  const apps = appsReadingSource(read.data.data, inventory.data, connectionId);
+  if (!apps) return COULD_NOT_CHECK;
   return <SourceAppsList apps={apps} connectionId={connectionId} offset={await readPersonOffset()} />;
 }
 export function SourceAppsList({ apps, connectionId,offset=0 }: { apps: AppAccess[]; connectionId: string;offset?:number }) {
@@ -30,10 +57,7 @@ export function SourceAppsList({ apps, connectionId,offset=0 }: { apps: AppAcces
             key={app.hrefId}
             label="app"
             name={app.name}
-            second={[
-              app.place && app.place !== "no address given" && app.place !== app.name ? app.place : "",
-              since ? `since ${personDate(since,offset)}` : "",
-            ].filter(Boolean).join(" · ") || undefined}
+            second={appSecondLine(app, [appOriginLine(app), since ? `since ${personDate(since, offset)}` : ""].filter(Boolean).join(" · "))}
           />
         ))
       ) : (

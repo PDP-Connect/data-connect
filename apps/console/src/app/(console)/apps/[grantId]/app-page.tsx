@@ -1,6 +1,6 @@
 "use client";
 import { navTrail } from "../../components/navigation-trail.ts";
-import { APP_UNCONFIRMED, appAccessEndLine, appAccessKindLine, appOriginLine } from "../app-access-words.ts";
+import { APP_UNCONFIRMED, appAccessEndLine, appAccessKindLine, appNameSharedLine, appOriginLine, appOriginUnconfirmedLine } from "../app-access-words.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import Link from "next/link";
@@ -10,7 +10,7 @@ import { ConnectorMark } from "../../components/connector-mark.tsx";
 import { ThingPage } from "../../components/page-kinds.tsx";
 import { Row, RowGroup } from "../../components/row.tsx";
 import { StateMark } from "../../components/state-mark.tsx";
-import { type AppAccess, appApprovals, appSourceName, deriveAppReadingView, formatAppLastRead } from "../app-access.ts";
+import { type AppAccess, appActiveConnections, appApprovals, appSourceName, deriveAppReadingView, formatAppLastRead } from "../app-access.ts";
 import { approvalEnd } from "@pdpp/display";
 import { personDate, personDay } from "../../history/day-cut.ts";
 import { RecentReading, recentReadingEmptyLine } from "./recent-reading.tsx";
@@ -18,6 +18,9 @@ import { useAppRemoval } from "./use-app-removal.ts";
 import { Button, buttonClass } from "../../components/button.tsx";
 // The source rows' "…" menu is drawn by the sources stylesheet; a page opened directly (not from Data sources) must load it too.
 import "../../sources/sources-view.css";
+
+/** A row that joins many connections lists this many before "Show all". */
+export const CONNECTIONS_SHOWN = 3;
 
 export const LAST_SOURCE_REMOVED = "The data sources this app could read were removed.";
 
@@ -33,6 +36,7 @@ export function AppPage({
   recent?: Parameters<typeof RecentReading>[0] & { timeZone?: string };
 }) {
   const [approvalsOpen, setApprovalsOpen] = useState(false);
+  const [connectionsOpen, setConnectionsOpen] = useState(false);
   const hasRecentReading = Boolean(recent?.rows.length || recent?.records?.length || recent?.recordsFailed);
   const offset = recent?.offset ?? app.offset ?? -new Date().getTimezoneOffset();
   const date = (value: string) => personDate(value, offset);
@@ -106,6 +110,10 @@ export function AppPage({
             : ""}
       </span>
     );
+  const connections = reading ? appActiveConnections(app).filter((connection) => !removal.removed.includes(`connection:${connection.clientId}`)) : [];
+  // A row that joins several registrations lists them, and removes them one by one or all at once.
+  const joined = connections.length > 1;
+  const removeAllLabel = joined ? "Remove all" : "Remove access";
   // The remove-access question and its failure are one pair, shown by whichever "Remove access" the page draws.
   const removeAllQuestion = (
     <>
@@ -114,13 +122,15 @@ export function AppPage({
         `Remove ${app.name}'s access?`,
         `${app.name} will no longer be able to read your data. It keeps anything it already read.`,
         () => void removal.remove("all"),
-        "Remove access"
+        removeAllLabel
       )}
       {failure("all", () => void removal.remove("all"))}
     </>
   );
   // An app DataConnect could not confirm says "remove its access" first, so the action sits right under that sentence.
-  const unrecognized = reading && !app.verified;
+  // An app that returns to a verified address is not doubted: it says where it returns, and "Remove" keeps its place lower.
+  const unrecognized = reading && !app.verified && !app.returnsToVerifiedOrigin;
+  const unconfirmedLine = reading && app.returnsToVerifiedOrigin ? `${appOriginUnconfirmedLine(app)}.` : "";
   // A verified app says what DataConnect checked, and its removal action keeps its place lower on the page.
   const origin = reading && app.verified ? appOriginLine(app) : "";
   const approvals = appApprovals(app, offset);
@@ -130,11 +140,11 @@ export function AppPage({
     `Allowed ${personDate(day, offset, day.slice(0, 4) !== thisYear)}, ${count.toLocaleString("en-US")} data source${count === 1 ? "" : "s"}`;
   return (
     <ThingPage
-      state={<>{state}{origin ? <span className="rr-g-second">{origin}.</span> : null}{unrecognized ? (
+      state={<>{state}{origin ? <span className="rr-g-second">{origin}.</span> : null}{unconfirmedLine ? <span className="rr-g-second">{unconfirmedLine}</span> : null}{reading && app.sharesName ? <span className="rr-g-second">{appNameSharedLine(app.name)}</span> : null}{unrecognized ? (
         <>
           <span className="rr-g-second">{APP_UNCONFIRMED} If you don’t recognize it, remove its access.</span>
           <Button tone="danger" aria-expanded={removal.question === "all"} onClick={() => removal.setQuestion("all")}>
-            Remove access
+            {removeAllLabel}
           </Button>
           {removeAllQuestion}
         </>
@@ -187,6 +197,46 @@ export function AppPage({
           {recent && !hasRecentReading ? <p className="rr-g-second">{recentReadingEmptyLine(app)}</p> : null}
         </RowGroup>
       )}
+      {joined ? (
+        <RowGroup label={`${connections.length.toLocaleString("en-US")} connections`}>
+          {(connectionsOpen ? connections : connections.slice(0, CONNECTIONS_SHOWN)).map((connection) => {
+            const key = `connection:${connection.clientId}`;
+            const name = connection.since ? `Connected ${date(connection.since)}` : "Connection";
+            return (
+              <Row
+                action={
+                  <Menu.Root>
+                    <Menu.Trigger aria-label={`More actions for ${name}`} className="rr-s-menu-trigger" type="button">…</Menu.Trigger>
+                    <Menu.Portal><Menu.Positioner className="rr-s-menu-positioner" sideOffset={6}><Menu.Popup className="rr-s-menu">
+                      <Menu.Item aria-label={`Remove ${name}`} className="rr-s-menu__item" onClick={() => removal.setQuestion(key)}>Remove this connection</Menu.Item>
+                    </Menu.Popup></Menu.Positioner></Menu.Portal>
+                  </Menu.Root>
+                }
+                key={key}
+                label="connection"
+                name={name}
+                second={[connection.sources.join(", "), connection.lastRead ? `Read ${formatAppLastRead(connection.lastRead)}` : "Never read"].filter(Boolean).join(" · ")}
+              >
+                {question(
+                  key,
+                  `Remove ${app.name}'s ${name.toLowerCase()}?`,
+                  "That connection will no longer be able to read your data. It keeps anything it already read.",
+                  () => void removal.remove(key, undefined, [connection.clientId]),
+                  "Remove connection"
+                )}
+                {failure(key, () => void removal.remove(key, undefined, [connection.clientId]))}
+              </Row>
+            );
+          })}
+          {connections.length > CONNECTIONS_SHOWN ? (
+            <Row
+              expanded={connectionsOpen}
+              name={connectionsOpen ? "Show fewer" : `Show all ${connections.length.toLocaleString("en-US")}`}
+              onClick={() => setConnectionsOpen(!connectionsOpen)}
+            />
+          ) : null}
+        </RowGroup>
+      ) : null}
       {approvals.length > 1 ? (
         <RowGroup label="Approvals">
           {(approvalsOpen ? approvals : approvals.slice(0, 1)).map((approval) => (
@@ -205,7 +255,7 @@ export function AppPage({
       {recent && hasRecentReading ? <RecentReading {...recent} app={app} demo={demo} /> : null}
       {showRemoveAll && !unrecognized ? (
         <RowGroup label="Remove">
-          <Row expanded={removal.question === "all"} label="action" name="Remove access" onClick={() => removal.setQuestion("all")} tone="danger">
+          <Row expanded={removal.question === "all"} label="action" name={removeAllLabel} onClick={() => removal.setQuestion("all")} tone="danger">
             {removeAllQuestion}
           </Row>
         </RowGroup>
