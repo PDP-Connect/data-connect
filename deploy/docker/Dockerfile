@@ -95,12 +95,21 @@ ENV NODE_ENV=production \
     PDPP_RS_URL=http://127.0.0.1:7663 \
     PDPP_EMBEDDING_DOWNLOAD_ALLOWED=0 \
     PDPP_REFERENCE_OPERATIONAL_DEFAULTS=1 \
+    PDPP_DATA_DIR=/var/lib/pdpp \
     PDPP_REFERENCE_REVISION=${PDPP_REFERENCE_REVISION}
+
+# The server's identity file (invitation links, the key a paired desktop trusts)
+# lives in PDPP_DATA_DIR. Without a volume here it sits in the container's own
+# layer and is new after every redeploy, and the server refuses to start on a
+# database that remembers another identity. Keep the folder on a volume.
+RUN mkdir -p /var/lib/pdpp
 
 # The source stage's node_modules already resolves collector-runtime and
 # connector-protocol to real, built dist/ output (via workspace symlinks) —
 # retain that full tree rather than a manifest-only overlay.
 COPY --from=source /app /app
+
+VOLUME ["/var/lib/pdpp"]
 
 EXPOSE 7662 7663
 

@@ -133,6 +133,14 @@ SQLite on a mounted Railway volume is a manual fallback. If used, set
 `PDPP_STORAGE_BACKEND=sqlite` and point `PDPP_DB_PATH` onto the mounted volume;
 the unmounted default path is not durable across redeploys.
 
+The separate `reference` image (`reference.Dockerfile`) keeps the server's
+identity file in `/var/lib/pdpp` (`PDPP_DATA_DIR`). Attach a Railway volume at
+that path, whichever database you use. The identity file is what invitation
+links and attached desktops depend on, and the database remembers it: a
+redeploy that loses the file stops the server with a message that names
+`PDPP_DATA_DIR`, rather than quietly breaking those links. The Core image
+already keeps it on its own volume.
+
 ## Security posture
 
 - With no `PDPP_OWNER_PASSWORD`, the public instance boots locked and prints a
