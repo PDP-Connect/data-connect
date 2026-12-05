@@ -55,6 +55,8 @@ export function ProviderLinkSetting({
   // it was follows from whether the provider is linked.
   const passwordRefused = outcome !== undefined && PASSWORD_OUTCOMES.has(outcome)
   const [asking, setAsking] = useState(passwordRefused)
+  const startAsking = () => setAsking(true)
+  const stopAsking = () => setAsking(false)
 
   if (load === null || load === "none") return null
   if (load === "unreadable") {
@@ -87,14 +89,14 @@ export function ProviderLinkSetting({
               {underField ? <p role="alert">{underField}</p> : null}
               <div className="rr-g-form__submit">
                 <Button type="submit">Unlink {load.label}</Button>
-                <Button onClick={() => setAsking(false)} tone="outlined">
+                <Button onClick={stopAsking} tone="outlined">
                   Cancel
                 </Button>
               </div>
             </form>
           ) : (
             <div className="rr-g-form__submit">
-              <Button onClick={() => setAsking(true)} tone="outlined">
+              <Button onClick={startAsking} tone="outlined">
                 Unlink
               </Button>
             </div>
@@ -110,14 +112,14 @@ export function ProviderLinkSetting({
           {underField ? <p role="alert">{underField}</p> : null}
           <div className="rr-g-form__submit">
             <Button type="submit">Continue with {load.label}</Button>
-            <Button onClick={() => setAsking(false)} tone="outlined">
+            <Button onClick={stopAsking} tone="outlined">
               Cancel
             </Button>
           </div>
         </form>
       ) : (
         <div className="rr-g-form__submit">
-          <Button onClick={() => setAsking(true)} tone="outlined">
+          <Button onClick={startAsking} tone="outlined">
             Link {load.label}
           </Button>
         </div>

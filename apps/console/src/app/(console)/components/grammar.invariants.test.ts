@@ -321,10 +321,13 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   "(console)/page.tsx": [9, 0, 0, 0, 3],
   "(console)/schedules/page.tsx": [34, 12, 0, 1, 1],
   "(console)/search/page.tsx": [10, 11, 1, 0, 0],
+  // Two folds: "Where to find it" on the setup form and "Change <service> settings" once it is on. Filled buttons are the one action of each state: Turn on or Save, Continue (the password check) and the turn-off confirmation.
+  "(console)/settings/how-people-sign-in/page.tsx": [0, 0, 0, 2, 3],
   "(console)/settings/packages/page.tsx": [3, 0, 0, 0, 0],
   "(console)/settings/page.tsx": [18, 13, 0, 0, 2],
   "(console)/settings/remote-access/page.tsx": [113, 25, 0, 0, 23],
-  "(console)/settings/sign-in/page.tsx": [15, 6, 0, 0, 5],
+  // Filled buttons here are each form's one submit (change password, add a password, link, unlink, sign out, and the diagnostics pair); the page draws one form at a time.
+  "(console)/settings/sign-in/page.tsx": [15, 6, 0, 0, 8],
   "(console)/settings/technical/page.tsx": [113, 25, 0, 0, 23],
   "(console)/sources/[connector]/[stream]/[recordKey]/page.tsx": [0, 0, 0, 2, 0],
   "(console)/sources/[connector]/[stream]/health/page.tsx": [5, 2, 0, 0, 0],

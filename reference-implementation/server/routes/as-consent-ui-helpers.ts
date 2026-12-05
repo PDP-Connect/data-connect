@@ -775,6 +775,8 @@ export async function resolveHostedMcpPickerSnapshotDigest(
 export interface HostedMcpConsentChallengeModel {
   /** Server default (`continuous`), and the vocabulary the accept route validates against. */
   readonly accessMode: { readonly supported: readonly string[]; readonly value: string };
+  /** Whose approval this is. The route adds it only where several people share the install. */
+  readonly approver?: { readonly name: string };
   readonly challenge: string;
   readonly client: {
     /**

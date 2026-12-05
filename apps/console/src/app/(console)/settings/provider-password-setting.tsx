@@ -60,6 +60,8 @@ export function ProviderPasswordSetting({
 }) {
   const { load, retry } = useProviderRead(readDeadlineMs)
   const [asking, setAsking] = useState(outcome !== undefined && outcome !== "added")
+  const startAsking = () => setAsking(true)
+  const stopAsking = () => setAsking(false)
 
   const lead = <p className="rr-g-second">You sign in through your household’s sign-in service. You haven’t set a password of your own.</p>
   if (load === null || load === "none") return lead
@@ -111,14 +113,14 @@ export function ProviderPasswordSetting({
           {message ? <p role="alert">{message}</p> : null}
           <div className="rr-g-form__submit">
             <Button type="submit">Continue with {load.label}</Button>
-            <Button onClick={() => setAsking(false)} tone="outlined">
+            <Button onClick={stopAsking} tone="outlined">
               Cancel
             </Button>
           </div>
         </form>
       ) : (
         <div className="rr-g-form__submit">
-          <Button onClick={() => setAsking(true)} tone="outlined">
+          <Button onClick={startAsking} tone="outlined">
             Add a password
           </Button>
         </div>

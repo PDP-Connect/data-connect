@@ -235,10 +235,12 @@ function TurnOff({
   turnOff: (currentPassword: string) => Promise<void>;
 }) {
   const [asking, setAsking] = useState(false);
+  const startAsking = () => setAsking(true);
+  const stopAsking = () => setAsking(false);
   const left = [...new Set(people)];
   if (!asking) {
     return (
-      <Button onClick={() => setAsking(true)} tone="outlined">
+      <Button onClick={startAsking} tone="outlined">
         Turn off {label}
       </Button>
     );
@@ -277,7 +279,7 @@ function TurnOff({
         <Button disabled={busy || left.length > 0} type="submit">
           Turn off {label}
         </Button>
-        <Button onClick={() => setAsking(false)} tone="outlined">
+        <Button onClick={stopAsking} tone="outlined">
           Cancel
         </Button>
       </div>
