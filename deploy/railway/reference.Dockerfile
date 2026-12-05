@@ -96,8 +96,8 @@ ENV NODE_ENV=production \
 
 # The server's identity file (invitation links, the key a paired desktop trusts)
 # lives in PDPP_DATA_DIR. Without a volume here it sits in the container's own
-# layer and is new after every redeploy, and the server refuses to start on a
-# database that remembers another identity. Keep the folder on a volume.
+# layer and is new after every redeploy, and every invitation link made before it stops
+# working. Keep the folder on a volume.
 RUN mkdir -p /var/lib/pdpp
 
 # The source stage's node_modules already resolves collector-runtime and

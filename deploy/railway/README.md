@@ -136,10 +136,9 @@ the unmounted default path is not durable across redeploys.
 ### The separate reference image keeps the server's identity on a volume
 
 The `reference` image (`reference.Dockerfile`) keeps the server's identity file,
-`instance-identity.json`, in `PDPP_DATA_DIR` (`/var/lib/pdpp`). Invitation links and
-attached desktops depend on that file, and the database remembers it: a redeploy that
-loses the file stops the server with a message that names `PDPP_DATA_DIR`, rather than
-quietly breaking those links. The Core image already keeps it on its own volume.
+`instance-identity.json`, in `PDPP_DATA_DIR` (`/var/lib/pdpp` unless you set it). Invitation
+links and attached desktops depend on that file, so it must sit on a volume: in the container's
+own folder it is new after every redeploy. The Core image already keeps it on its own volume.
 
 A Railway service takes one volume, so that one volume holds the identity file and, with
 SQLite, the database:
@@ -151,23 +150,24 @@ SQLite, the database:
   same path (`PDPP_DATA_DIR=/data`).
 
 **Upgrading a reference service that already exists.** Before this image the identity file was
-in the container's own folder, `/app/data/instance-identity.json`, and a redeploy made a new
-one. To keep the invitation links you have already sent, take the file with you. It holds the
-server's private key: keep it private, and delete your copy afterwards.
+in the container's own folder, `/app/data/instance-identity.json` (or under your `PDPP_DATA_DIR`,
+if you had set one), and a redeploy made a new one. To keep the invitation links you have already
+sent, take the file with you. It holds the server's private key: keep it private, and delete your
+copy afterwards. Every path below is the configured data folder, `PDPP_DATA_DIR`.
 
-1. Before changing anything, read it out of the running service:
-   `railway ssh -- base64 -w0 /app/data/instance-identity.json > identity.b64`
-2. Attach the volume and deploy the new image. The first start makes a new identity and the
-   database records it.
-3. Put the old file on the volume, then restart. The server refuses to start, and its message
-   names the one setting to use:
-   `railway ssh -- sh -c 'base64 -d > /var/lib/pdpp/instance-identity.json && chmod 600 /var/lib/pdpp/instance-identity.json' < identity.b64`
-   Set `PDPP_ACCEPT_NEW_INSTANCE_IDENTITY=<the fingerprint in the message>`, redeploy once, and
-   remove the setting. The server then runs under the old identity and keeps starting without it.
+1. Before changing anything, read the file out of the running service:
+   `railway ssh -- sh -c 'base64 -w0 "${PDPP_DATA_DIR:-/app/data}/instance-identity.json"' > identity.b64`
+2. If the service uses SQLite, check where the database is. A database file outside the volume
+   you are about to attach is lost with the old container: copy it onto the volume too
+   (`PDPP_DB_PATH` names it).
+3. Attach the volume, set `PDPP_DATA_DIR` if the volume is not at `/var/lib/pdpp`, and deploy the
+   new image.
+4. Check that the data folder is the volume, then put the identity file there:
+   `railway ssh -- sh -c 'grep -q " ${PDPP_DATA_DIR:-/var/lib/pdpp} " /proc/mounts && echo mounted'`
+   `railway ssh -- sh -c 'f="${PDPP_DATA_DIR:-/var/lib/pdpp}/instance-identity.json"; base64 -d > "$f" && chmod 600 "$f"' < identity.b64`
+   then restart the service.
 
-The server-side order (new image first, old file put back by naming the fingerprint) is covered
-by `reference-implementation/test/instance-identity-pin.test.ts`. The `railway` commands are
-not run by any test.
+The `railway` commands are not run by any test.
 
 ## Security posture
 

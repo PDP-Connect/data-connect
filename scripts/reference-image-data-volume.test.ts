@@ -18,8 +18,8 @@ function referenceStage(file: string): string[] {
   return end === -1 ? rest : rest.slice(0, end);
 }
 
-// The server's identity file lives in PDPP_DATA_DIR and the database remembers it, so a reference image
-// whose data folder is not on a volume cannot keep the identity across a redeploy.
+// The server's identity file lives in PDPP_DATA_DIR, so a reference image whose data folder is not on a
+// volume cannot keep the identity across a redeploy.
 const images = [
   { file: "Dockerfile", declaresVolume: true },
   { file: "deploy/docker/Dockerfile", declaresVolume: true },
@@ -49,8 +49,9 @@ test("the upgrade steps copy the old identity file from where the old image kept
   const docker = readFileSync(path.join(root, "deploy/docker/README.md"), "utf8");
   assert.match(railway, /\/app\/data\/instance-identity\.json/u);
   assert.match(docker, /docker cp <old-container>:\/app\/data\/instance-identity\.json/u);
-  assert.match(railway, /PDPP_ACCEPT_NEW_INSTANCE_IDENTITY/u);
-  assert.match(docker, /PDPP_ACCEPT_NEW_INSTANCE_IDENTITY/u);
+  // The restore writes to the configured data folder, so a service on another volume path gets the file there.
+  assert.match(railway, /\$\{PDPP_DATA_DIR:-\/var\/lib\/pdpp\}\/instance-identity\.json/u);
+  assert.doesNotMatch(railway, /> \/var\/lib\/pdpp\/instance-identity\.json/u);
 });
 
 test("the Docker docs show a named mount, not only the image's anonymous VOLUME", () => {
@@ -62,4 +63,13 @@ test("the Railway SQLite example puts the database on the volume that holds the 
   const example = readFileSync(path.join(root, "deploy/railway/reference.env.example"), "utf8");
   assert.match(example, /^# PDPP_DB_PATH=\/var\/lib\/pdpp\/pdpp\.sqlite$/mu);
   assert.doesNotMatch(example, /PDPP_DB_PATH=\/data\//u);
+});
+
+test("the Docker upgrade checks where the SQLite database lives before the old container is removed", () => {
+  const docker = readFileSync(path.join(root, "deploy/docker/README.md"), "utf8");
+  const check = docker.indexOf("printenv PDPP_DATABASE_URL PDPP_DB_PATH");
+  const backup = docker.indexOf("docker cp <old-container>:\"<PDPP_DB_PATH>\"");
+  const restore = docker.indexOf("cp /in/backup/*");
+  const remove = docker.indexOf("Only now remove the old container");
+  assert.ok(check !== -1 && backup > check && restore > backup && remove > restore, "check, then backup, then restore, then removal");
 });
