@@ -170,6 +170,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/postgres-record-prune-anchor.test.ts",
   "test/postgres-records-ingest-noop.test.ts",
   "test/postgres-records-version-floor.test.ts",
+  // Plans the relationship reads over seeded child rows and builds one index with the operator command; compares the bootstrap fingerprint only with itself, observes no bootstrap or migration.
+  "test/postgres-relation-key-index.test.ts",
   "test/postgres-runtime-storage.test.ts",
   // Requires the runner's untouched clone to observe the startServer skip and its mismatch fallbacks.
   "test/postgres-template-startup-bootstrap.postgres.test.ts",

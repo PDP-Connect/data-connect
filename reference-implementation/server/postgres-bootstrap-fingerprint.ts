@@ -76,6 +76,11 @@ SELECT
       AND tablename <> 'pdpp_test_template_clone_state'
       AND NOT (indexname = ANY($1::text[]))
       AND NOT (indexname LIKE ANY($2::text[]))
+      AND NOT EXISTS (
+        SELECT 1
+          FROM jsonb_to_recordset($3::jsonb) AS ignored(table_name text, name_pattern text)
+         WHERE ignored.table_name = tablename AND indexname ~ ignored.name_pattern
+      )
   ), '[]'::jsonb) AS indexes,
   COALESCE((
     SELECT jsonb_agg(jsonb_build_object(
@@ -293,6 +298,14 @@ export interface PostgresTemplateCloneState {
 	migration_ledger_function_unchanged: boolean;
 }
 
+export interface PostgresBootstrapFingerprintOptions {
+	ignoredIndexNames?: readonly string[];
+	/** SQL LIKE patterns: `_` and `%` are wildcards, so a prefix that contains `_` matches more than itself. */
+	ignoredIndexLikePatterns?: readonly string[];
+	/** Indexes on one named table whose names match a POSIX regular expression, anchored by the pattern itself. */
+	ignoredTableIndexPatterns?: readonly { readonly namePattern: string; readonly table: string }[];
+}
+
 export interface PostgresBootstrapSchemaState {
 	schemaVersion: string;
 	templateCloneState: PostgresTemplateCloneState | null;
@@ -311,14 +324,18 @@ export async function readPostgresBootstrapSchemaState(
 	{
 		ignoredIndexNames = [],
 		ignoredIndexLikePatterns = [],
-	}: {
-		ignoredIndexNames?: readonly string[];
-		ignoredIndexLikePatterns?: readonly string[];
-	} = {},
+		ignoredTableIndexPatterns = [],
+	}: PostgresBootstrapFingerprintOptions = {},
 ): Promise<PostgresBootstrapSchemaState> {
 	const { rows } = await queryable.query(BOOTSTRAP_CATALOG_QUERY, [
 		ignoredIndexNames,
 		ignoredIndexLikePatterns,
+		JSON.stringify(
+			ignoredTableIndexPatterns.map(({ table, namePattern }) => ({
+				name_pattern: namePattern,
+				table_name: table,
+			})),
+		),
 	]);
 	if (rows.length !== 1) {
 		throw new Error(
@@ -371,10 +388,7 @@ export async function readPostgresTemplateCloneState(
 
 export async function computePostgresBootstrapSchemaFingerprint(
 	queryable: PostgresCatalogQueryable,
-	options: {
-		ignoredIndexNames?: readonly string[];
-		ignoredIndexLikePatterns?: readonly string[];
-	} = {},
+	options: PostgresBootstrapFingerprintOptions = {},
 ): Promise<string> {
 	return (await readPostgresBootstrapSchemaState(queryable, options))
 		.schemaVersion;
