@@ -101,6 +101,7 @@ const safeCodes = new Set([
   "embedding_contract_unavailable",
   "owner_password_required",
   "host_path_too_long",
+  "host_home_unusable",
   "remote_disconnect_acknowledgment_required",
   "unsupported",
   "cleanup_debt",
@@ -125,6 +126,12 @@ function pathTooLongMessage(error: unknown): string | null {
     `Set ${detail.change} to a shorter folder, then restart DataConnect.`;
 }
 
+/** The sentence for an owner whose remote access files cannot be used (see `socket-home.ts`): the folder and what to do. */
+function homeProblemMessage(error: unknown): string | null {
+  const problem = error instanceof ReachabilityError ? error.homeProblem : undefined;
+  return typeof problem === "string" && problem !== "" ? problem : null;
+}
+
 export function publicReachabilityError(error: unknown): { code: string; message: string; reason?: string } {
   const candidate = unsafeStatePathCause(error) ? "unsafe_state_path" : error && typeof error === "object" && "code" in error ? error.code : null;
   const code = typeof candidate === "string" && safeCodes.has(candidate) ? candidate : "reachability_unavailable";
@@ -141,7 +148,9 @@ export function publicReachabilityError(error: unknown): { code: string; message
           ? unsupportedReasonText[reason]
           : code === "host_path_too_long" && pathTooLongMessage(error)
             ? pathTooLongMessage(error)!
-            : "The reachability operation could not complete. Review its current state before retrying.",
+            : code === "host_home_unusable" && homeProblemMessage(error)
+              ? homeProblemMessage(error)!
+              : "The reachability operation could not complete. Review its current state before retrying.",
   };
 }
 function body(request: Request): Record<string, unknown> {

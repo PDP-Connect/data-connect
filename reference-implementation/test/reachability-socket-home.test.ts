@@ -9,7 +9,7 @@
 // file operation runs on them; real file work happens in a scratch folder the test makes and removes.
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { basename, join, win32 } from "node:path";
@@ -21,6 +21,7 @@ import {
   REACHABILITY_HOME_ENV,
   remoteHome,
   remoteAccessPlan,
+  wipeUnderMoveLocks,
   settleDesktopGozarHome as settleWithConflict,
   socketHomeFit,
   socketHomeLimit,
@@ -67,13 +68,13 @@ test("the home fits on every default install and does not depend on the data fol
   for (const { platform, home } of accounts) {
     const dataDir = defaultDataDir[platform](home);
     const where = { env: {}, files: noRemoval, platform, userHome: home } as const;
-    const chosen = await settleDesktopGozarHome(dataDir, where);
+    const chosen = await remoteHome(dataDir, where); // what a start settles on, with nothing saved: nothing here is on disk
     assert.equal(socketHomeFit(chosen, platform).fits, true, `${platform} ${home}: ${chosen}`);
     assert.equal(chosen.startsWith(dataDir), false, "the home is outside the data folder");
-    const deeper = await settleDesktopGozarHome(`${dataDir}/${"x".repeat(80)}`, where);
+    const deeper = await remoteHome(`${dataDir}/${"x".repeat(80)}`, where);
     assert.equal(socketHomeFit(deeper, platform).fits, true);
     assert.notEqual(deeper, chosen, "two data folders of one account keep separate homes");
-    assert.equal(await settleDesktopGozarHome(dataDir, where), chosen, "the same data folder gets the same home");
+    assert.equal(await remoteHome(dataDir, where), chosen, "the same data folder gets the same home");
     assert.match(chosen, /remote-[0-9a-f]{8}$/);
   }
 });
@@ -130,7 +131,7 @@ async function tree(folder: string, prefix = ""): Promise<Record<string, string>
   const found: Record<string, string> = {};
   for (const entry of await readdir(folder, { withFileTypes: true })) {
     const path = join(folder, entry.name);
-    if (entry.name === ".moved-from.json" || entry.isSocket()) continue;
+    if (entry.name === ".moved-from.json" || entry.name === ".dataconnect-owner.json" || entry.isSocket()) continue; // the mark is the install's, not the identity
     if (entry.isDirectory()) Object.assign(found, await tree(path, `${prefix}${entry.name}/`));
     else found[`${prefix}${entry.name}`] = await readFile(path, "utf8");
   }
@@ -446,6 +447,7 @@ test("an empty folder at the new home does not block the move", async (t) => {
       await writeFile(join(where.legacy, name), text);
     }
     await rm(target, { recursive: true });
+    await rm(join(dataDir, "reachability-home.json")); // a new start: the first move was recorded
     await mkdir(target);
   }
 });
@@ -544,6 +546,7 @@ test("the kernel binds both Gozar sockets at the chosen home and refuses them at
     }
   };
   const dataDir = defaultDataDir[platform](account);
+  await mkdir(dataDir, { recursive: true }); // the record of the home is kept in it
   const home = await settleDesktopGozarHome(dataDir, { env: {}, userHome: account });
   assert.equal(socketHomeFit(home).fits, true, home);
   await assert.doesNotReject(bind(home)());
@@ -826,4 +829,112 @@ test("a reset removes the recorded home too, even when it is outside both of tod
   await settleWithConflict(dataDir, where);
   const moved = { ...where, env: { XDG_STATE_HOME: join(root, "s2") } };
   assert.equal((await remoteAccessPlan(dataDir, moved)).remove.includes(first), true);
+});
+
+// --- A reset removes only what this install made --------------------------------------------------
+//
+// The record is a file in the data folder: it can be wrong or edited, and a reset removes the home it
+// names with everything in it. So the home is removed only when its mark holds the id the record holds.
+
+const MARK = ".dataconnect-owner.json";
+const asRoot = process.getuid?.() === 0;
+
+/** An install whose home is outside both of today's places, settled and recorded. */
+async function recordedInstall(t: test.TestContext) {
+  const { dataDir, root, where } = await bare(t);
+  const home = await stateAt(dataDir, where, join(root, "s"));
+  await mkdir(home, { recursive: true });
+  await writeFile(join(home, "embedding-state.json"), '{"instanceId":"install-one"}');
+  await settleWithConflict(dataDir, where);
+  const moved = { ...where, env: { XDG_STATE_HOME: join(root, "s2") } };
+  const record = JSON.parse(await readFile(join(dataDir, RECORD), "utf8")) as { home: string; id: string };
+  const point = (home: string, id = record.id) => writeFile(join(dataDir, RECORD), JSON.stringify({ version: 1, home, id }));
+  return { dataDir, home, moved, point, record, root, where };
+}
+
+test("a home is marked with the id its record holds when it is recorded", async (t) => {
+  const { home, record } = await recordedInstall(t);
+  assert.equal(JSON.parse(await readFile(join(home, MARK), "utf8")).id, record.id);
+});
+
+test("a reset removes the recorded home when its mark matches, and not otherwise", async (t) => {
+  const { dataDir, home, moved } = await recordedInstall(t);
+  const skipped: string[] = [];
+  assert.deepEqual(await wipeUnderMoveLocks(dataDir, [], { ...moved, skipped }), [home]);
+  assert.deepEqual(skipped, []);
+});
+
+for (const [name, setup] of [
+  ["no mark", async (victim: string) => { await writeFile(join(victim, "notes.txt"), "mine"); }],
+  ["a mark with another id", async (victim: string) => { await writeFile(join(victim, "notes.txt"), "mine"); await writeFile(join(victim, MARK), JSON.stringify({ id: "someone-else" })); }],
+  ["a mark that is not JSON", async (victim: string) => { await writeFile(join(victim, "notes.txt"), "mine"); await writeFile(join(victim, MARK), "{not json"); }],
+] as const) {
+  test(`a record that names a folder with ${name} is not followed: the folder is kept, named, and the reset is not finished`, async (t) => {
+    const { dataDir, moved, point, root } = await recordedInstall(t);
+    const victim = join(root, "documents");
+    await mkdir(victim);
+    await setup(victim);
+    await point(victim);
+    const plan = await remoteAccessPlan(dataDir, moved);
+    assert.equal(plan.remove.includes(victim), false);
+    assert.equal(plan.notes.some((note) => note.includes(victim)), true, "the preview names it");
+    const skipped: string[] = [];
+    const removed = await wipeUnderMoveLocks(dataDir, [], { ...moved, skipped });
+    assert.equal(removed.includes(victim), false);
+    assert.equal(skipped.some((line) => line.includes(victim)), true, "the reset reports it as left in place");
+    assert.equal(await readFile(join(victim, "notes.txt"), "utf8"), "mine");
+  });
+}
+
+test("a record that names a root, the account's home, or a folder that holds the data folder is refused at start and kept by a reset, even with a matching mark", async (t) => {
+  const { dataDir, moved, point, record, root, where } = await recordedInstall(t);
+  for (const reckless of [where.userHome, join(root, "data"), root, "/"]) {
+    if (reckless !== "/") await writeFile(join(reckless, MARK), JSON.stringify({ id: record.id })); // a forged mark
+    await point(reckless);
+    await assert.rejects(settleWithConflict(dataDir, moved), refused(new RegExp(RECORD)));
+    const skipped: string[] = [];
+    const removed = await wipeUnderMoveLocks(dataDir, [], { ...moved, skipped });
+    assert.equal(removed.includes(reckless), false, `${reckless} is not removed`);
+    assert.equal(skipped.some((line) => line.includes(reckless)), true, `${reckless} is reported`);
+    assert.equal(await exists(dataDir), true, "nothing else was asked to go");
+  }
+});
+
+test("a recorded home that cannot be inspected stops the reset: nothing is removed and the record stays", { skip: asRoot }, async (t) => {
+  const { dataDir, moved, point, root } = await recordedInstall(t);
+  const sealed = join(root, "sealed");
+  await mkdir(join(sealed, "home"), { recursive: true });
+  await point(join(sealed, "home"));
+  await chmod(sealed, 0o000);
+  try {
+    const plan = await remoteAccessPlan(dataDir, moved);
+    assert.equal(plan.blocked, true);
+    const skipped: string[] = [];
+    assert.deepEqual(await wipeUnderMoveLocks(dataDir, [dataDir], { ...moved, skipped }), []);
+    assert.equal(skipped.length > 0, true);
+    assert.equal(await exists(join(dataDir, RECORD)), true, "the record that names the home is kept");
+  } finally { await chmod(sealed, 0o755); }
+});
+
+test("a folder the reset must look at that cannot be inspected is not 'absent': nothing is removed", { skip: asRoot }, async (t) => {
+  const { dataDir, moved, root } = await recordedInstall(t);
+  const sealed = join(root, "s2", "dataconnect");
+  await mkdir(sealed, { recursive: true });
+  await chmod(sealed, 0o300); // written to but not read: the lock can be made, the folder cannot be listed
+  try {
+    assert.equal((await remoteAccessPlan(dataDir, moved)).blocked, true);
+    const skipped: string[] = [];
+    assert.deepEqual(await wipeUnderMoveLocks(dataDir, [dataDir], { ...moved, skipped }), []);
+    assert.equal(await exists(join(dataDir, RECORD)), true);
+    assert.equal(skipped.length > 0, true);
+  } finally { await chmod(sealed, 0o755); }
+});
+
+test("when the record cannot be saved the start is refused with a message, and no second identity can follow", { skip: asRoot }, async (t) => {
+  const { dataDir, where } = await bare(t);
+  await chmod(dataDir, 0o500); // the data folder cannot be written to
+  try {
+    await assert.rejects(settleWithConflict(dataDir, where), refused(new RegExp(`could not save where remote access keeps its files[\\s\\S]*${RECORD}[\\s\\S]*the rest of DataConnect works`)));
+    assert.equal(await exists(join(dataDir, RECORD)), false);
+  } finally { await chmod(dataDir, 0o755); }
 });

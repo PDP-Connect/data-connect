@@ -75,6 +75,16 @@ export function requireUsableSocketHome(home: string, change: string = REACHABIL
   throw error;
 }
 
+/**
+ * What `prepare` throws when the home cannot be settled: remote access is refused, with the sentence for
+ * the owner, while the rest of the server keeps running (the start does not fail; see `startDesktopReachability`).
+ */
+export function homeRefusal(problem: Error): ReachabilityError {
+  const error = new ReachabilityError("host_home_unusable");
+  Object.assign(error, { homeProblem: problem.message });
+  return error;
+}
+
 export async function startDesktopReachability(input: {
   dataDir: string;
   bindHost: string;
@@ -148,7 +158,7 @@ export async function startDesktopReachability(input: {
     },
     ...(input.recoveryRetry !== undefined ? { recoveryRetry: input.recoveryRetry } : {}),
     prepare: async () => {
-      if (refusal !== null) throw refusal;
+      if (refusal !== null) throw homeRefusal(refusal);
       requireUsableSocketHome(home);
       if (!await passwordReady()) throw new ReachabilityError("owner_password_required");
       if ((await config.load()).posture !== "off") throw new ReachabilityError("host_policy_denied");
