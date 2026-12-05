@@ -31,6 +31,7 @@ import {
   type AppAccessInstanceRow,
   type AppAccessMemberRow,
   attachGrantLastReads,
+  CLIENT_DOMAIN_VERIFICATIONS_SQL,
   projectAppAccess,
 } from "./app-access.ts";
 import { readAppReadingProjection } from "./app-history.ts";
@@ -90,7 +91,7 @@ export async function postgresListAppAccess(
   const queryEvents = suppliedQuery ? suppliedQuery<AppAccessEventRow> : postgresQueryWithoutJit<AppAccessEventRow>;
   // With the combination index (and the two small ones) valid, the event counts need not visit every served event.
   const recentOnly = (await Promise.all([SERVED_COMBINATION_INDEX_NAME, SERVED_TIME_INDEX_NAME, REVOKED_GRANT_INDEX_NAME].map(isPostgresReadIndexValid))).every(Boolean);
-  const [grants, events, members, instances, connections, reading] = await Promise.all([
+  const [grants, events, members, instances, connections, recorded, reading] = await Promise.all([
     query<AppAccessGrantRow>(
       `SELECT g.grant_id, g.client_id, g.status, g.issued_at, g.expires_at,
       g.grant_json, g.storage_binding_json, g.trust_signal_json, c.metadata_json
@@ -114,6 +115,7 @@ export async function postgresListAppAccess(
       "SELECT connector_id, connector_instance_id FROM connector_instances WHERE owner_subject_id = $1",
       [subjectId]
     ),
+    query<{ client_id: string }>(CLIENT_DOMAIN_VERIFICATIONS_SQL),
     readAppReadingProjection(
       subjectId,
       { first: "0001-01-01", last: "9999-12-30", offset: 0 },
@@ -127,7 +129,8 @@ export async function postgresListAppAccess(
     members.rows,
     instances.rows,
     now,
-    connections.rows
+    connections.rows,
+    new Set(recorded.rows.map((row) => row.client_id))
   );
 }
 
