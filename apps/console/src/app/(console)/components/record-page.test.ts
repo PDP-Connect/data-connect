@@ -46,3 +46,22 @@ test("a record read as a conversation names its other fields Details, under a fo
   assert.ok(!html.includes("Other details"));
   assert.ok(at(html, "<details") < at(html, "UNNAMED-FIELD") && at(html, "NAMED-FIELD") < at(html, "<details"));
 });
+
+test("a record with a fold has one fold, and the technical details link sits inside it, not beside it", () => {
+  for (const foldLabel of [undefined, "Details"]) {
+    const html = renderToStaticMarkup(React.createElement(RecordPage, {
+      title: "Whey isolate deals", origin: "ChatGPT · Dec 4, 2026", trail: navTrail("/data-sources", { label: "Whey isolate deals" }), technical: "/t", foldFields: true, ...(foldLabel ? { foldLabel } : {}),
+      text: React.createElement("p", null, "THE-TEXT"),
+      fields: React.createElement("p", null, "UNNAMED-FIELD"),
+    }));
+    assert.equal(html.split("<details").length - 1, 1);
+    const link = at(html, 'href="/t"');
+    assert.ok(at(html, "<details") < link && link < at(html, "</details>"));
+    assert.equal(html.split('href="/t"').length - 1, 1);
+  }
+});
+
+test("a record with no fold keeps the technical details link at the foot", () => {
+  const html = render(false, false);
+  assert.equal(html.split('href="/t"').length - 1, 1);
+});

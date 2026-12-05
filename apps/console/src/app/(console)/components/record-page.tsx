@@ -3,11 +3,13 @@
 import type { ReactNode } from "react";
 import { type Crumb, TechnicalDisclosure, ThingPage } from "./page-kinds.tsx";
 import { RowGroup } from "./row.tsx";
+import { TechnicalDetailsLink } from "./technical-details-link.tsx";
 
 /**
  * A record read as a record: its title, then where and when it is from, then its main text.
  * The other fields sit under a fold when the page has main text, and in the open when they are
- * the content. What the record is related to comes last.
+ * the content. What the record is related to comes last. A page has one fold: the link to its
+ * technical details sits at the end of it, and at the foot only when there is no fold.
  */
 export function RecordPage({ title, origin, trail, technical, text, named, fields, related, foldFields, foldLabel = "Other details" }: {
   title: string;
@@ -26,11 +28,12 @@ export function RecordPage({ title, origin, trail, technical, text, named, field
   /** What the fold over the other fields is called. */
   foldLabel?: string;
 }) {
+  const folded = Boolean(fields && foldFields);
   return (
-    <ThingPage title={title} intro={origin} trail={trail} technical={technical}>
+    <ThingPage title={title} intro={origin} trail={trail} technical={folded ? undefined : technical}>
       {text}
       {named ? <RowGroup>{named}</RowGroup> : null}
-      {fields ? foldFields ? <TechnicalDisclosure label={foldLabel}><RowGroup>{fields}</RowGroup></TechnicalDisclosure> : <RowGroup>{fields}</RowGroup> : null}
+      {fields ? folded ? <TechnicalDisclosure label={foldLabel}><RowGroup>{fields}</RowGroup><TechnicalDetailsLink href={technical} /></TechnicalDisclosure> : <RowGroup>{fields}</RowGroup> : null}
       {related}
     </ThingPage>
   );
