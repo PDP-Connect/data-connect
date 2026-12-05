@@ -1,14 +1,13 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import { homedir } from "node:os";
-import { join } from "node:path";
+import { rm } from "node:fs/promises";
 import test from "node:test";
 import { requireUsableSocketHome } from "../server/reachability/desktop-host.ts";
 import { socketHomeLimit } from "../server/reachability/socket-home.ts";
 import { ReachabilityOperations } from "../server/reachability/operations.ts";
 import { publicReachabilityError } from "../server/routes/owner-reachability.ts";
+import { privateTempRoot } from "./helpers/private-temp-root.ts";
 
 test("a Gozar home must leave room for its longest socket, and the error names folder, length and limit", () => {
   const limit = socketHomeLimit();
@@ -25,9 +24,7 @@ test("a Gozar home must leave room for its longest socket, and the error names f
 });
 
 test("a masked apply failure is logged with its original class and message", async (t) => {
-  const parent = process.env.TEST_TMPDIR ?? join(homedir(), ".tmp");
-  await mkdir(parent, { recursive: true, mode: 0o700 });
-  const root = await mkdtemp(join(parent, "rso-"));
+  const root = await privateTempRoot("rso-");
   t.after(() => rm(root, { recursive: true, force: true }));
   const lines: string[] = [];
   const original = console.error;
@@ -53,9 +50,7 @@ async function waitSettled(operations: ReachabilityOperations, operationId: stri
 }
 
 test("a failed settlement write keeps the handle the effect returned", async (t) => {
-  const parent = process.env.TEST_TMPDIR ?? join(homedir(), ".tmp");
-  await mkdir(parent, { recursive: true, mode: 0o700 });
-  const root = await mkdtemp(join(parent, "rso-"));
+  const root = await privateTempRoot("rso-");
   t.after(() => rm(root, { recursive: true, force: true }));
   const original = console.error;
   console.error = () => {};
@@ -77,9 +72,7 @@ test("a failed settlement write keeps the handle the effect returned", async (t)
 });
 
 test("a thrown partial route handle is journaled", async (t) => {
-  const parent = process.env.TEST_TMPDIR ?? join(homedir(), ".tmp");
-  await mkdir(parent, { recursive: true, mode: 0o700 });
-  const root = await mkdtemp(join(parent, "rso-"));
+  const root = await privateTempRoot("rso-");
   t.after(() => rm(root, { recursive: true, force: true }));
   const original = console.error;
   console.error = () => {};
@@ -96,9 +89,7 @@ test("a thrown partial route handle is journaled", async (t) => {
 });
 
 test("a nullish thrown value still journals an uncertain failure", async (t) => {
-  const parent = process.env.TEST_TMPDIR ?? join(homedir(), ".tmp");
-  await mkdir(parent, { recursive: true, mode: 0o700 });
-  const root = await mkdtemp(join(parent, "rso-"));
+  const root = await privateTempRoot("rso-");
   t.after(() => rm(root, { recursive: true, force: true }));
   const original = console.error;
   console.error = () => {};
