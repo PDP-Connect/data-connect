@@ -477,6 +477,32 @@ export async function listExploreRecordBuckets(opts: {
 }
 
 /**
+ * The per-app instance handle the owner listing gives a stored connection id, or undefined when it has none or the
+ * listing cannot be read for a reason that says nothing about the owner's access (a server error, an unreachable
+ * server, an unexpected body): the caller then sends the stored id as `connection_id`, as it did before handles.
+ * An auth error (401, 403) or a failed session check is not a lookup failure and is thrown, so opening a record
+ * never falls back to the stored id on behalf of a caller the server refused.
+ */
+async function lookupOwnerInstanceHandle(connectorId: string, connectionId: string): Promise<string | undefined> {
+  try {
+    const listing = (await authedFetch("/v1/owner/connections", { connector_id: connectorId })) as {
+      data?: Array<{ connection_id: string; instance_id?: string }>;
+    } | null;
+    return listing?.data?.find((connection) => connection.connection_id === connectionId)?.instance_id;
+  } catch (err) {
+    const refused = err instanceof ResourceServerHttpError && (err.status === 401 || err.status === 403);
+    const lookupFailed =
+      (err instanceof ResourceServerHttpError && !refused) ||
+      err instanceof ReferenceServerUnreachableError ||
+      err instanceof SyntaxError;
+    if (lookupFailed) {
+      return undefined;
+    }
+    throw err;
+  }
+}
+
+/**
  * Fetch a single record by its envelope key.
  *
  * Uses the spec endpoint `GET /v1/streams/:stream/records/:id`. The :id in the
@@ -492,12 +518,7 @@ export async function getRecord(
   opts: ConnectionReadOptions & { expand?: string[] } = {}
 ): Promise<StreamRecord> {
   const connectionId = opts.connectionId ?? opts.connectorInstanceId;
-  const connections = connectionId
-    ? (await authedFetch("/v1/owner/connections", { connector_id: connectorId })) as {
-        data: Array<{ connection_id: string; instance_id?: string }>;
-      }
-    : null;
-  const handle = connections?.data.find((connection) => connection.connection_id === connectionId)?.instance_id;
+  const handle = connectionId ? await lookupOwnerInstanceHandle(connectorId, connectionId) : undefined;
   const body = (await authedFetch(`/v1/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(recordId)}`, {
     "expand[]": opts.expand,
     connector_id: connectorId,
