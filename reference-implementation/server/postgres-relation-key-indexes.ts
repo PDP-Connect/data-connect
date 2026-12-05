@@ -710,7 +710,12 @@ export async function cancelBackend(
 		]);
 		return "delivered";
 	} catch {
-		// The next retry asks again.
+		// Close the socket outright so that closing the sender cannot wait for a far side that is silent: `end()` writes a
+		// goodbye and waits for the server to close. This bounds the close only. It does not take the request back: if the
+		// question was sent, the server may still act on it, so the outcome stays `unknown`.
+		(
+			canceller as unknown as { connection?: { stream?: { destroy(): void } } }
+		).connection?.stream?.destroy();
 		return asked ? "unknown" : "not_sent";
 	} finally {
 		clearTimeout(giveUp);

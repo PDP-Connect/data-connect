@@ -2492,4 +2492,46 @@ if (POSTGRES_URL) {
 			}
 		});
 	});
+
+	test("a cancel request to a connection that goes silent after the query returns unknown within its timeout", async () => {
+		// A black-holed path: the query reaches the server, no answer comes back, and the far side never closes, not even
+		// when the client says it is done. Closing the sender must not wait for it.
+		const target = new URL(POSTGRES_URL as string);
+		const sockets: net.Socket[] = [];
+		const proxy = net.createServer({ allowHalfOpen: true }, (socket) => {
+			const upstream = net.connect(Number(target.port || 5432), target.hostname);
+			sockets.push(socket, upstream);
+			let blackhole = false;
+			socket.on("data", (chunk) => {
+				if (chunk[0] === 0x50) {
+					blackhole = true;
+				}
+				if (!blackhole || chunk[0] === 0x50) {
+					upstream.write(chunk);
+				}
+			});
+			upstream.on("data", (chunk) => {
+				if (!blackhole) {
+					socket.write(chunk);
+				}
+			});
+			socket.on("error", () => undefined);
+			upstream.on("error", () => undefined);
+		});
+		await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+		try {
+			const through = new URL(POSTGRES_URL as string);
+			through.hostname = "127.0.0.1";
+			through.port = String((proxy.address() as net.AddressInfo).port);
+			const startedAt = Date.now();
+			const outcome = await within("the cancel request", cancelBackend(through.toString(), 1, 400), 4000);
+			assert.equal(outcome, "unknown");
+			assert.ok(Date.now() - startedAt < 3000, `took ${Date.now() - startedAt} ms for a 400 ms bound`);
+		} finally {
+			for (const socket of sockets) {
+				socket.destroy();
+			}
+			await new Promise<void>((resolve) => proxy.close(() => resolve()));
+		}
+	});
 }
