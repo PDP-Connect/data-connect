@@ -1464,13 +1464,11 @@ export function RemoteAccessSetting({
             <div className="grid gap-4" data-way-action="">
               {recoveryBlock ? recoveryNotice : null}
               {abandonUnresolved ? (
-                <section aria-label="Setup not confirmed cancelled" className="grid gap-3 border-y border-border/70 py-3">
+                <section aria-label="Setup not confirmed cancelled" className="rr-g-stack">
                   <p className="rr-g-text-body" role="alert">DataConnect could not confirm the setup was cancelled.</p>
-                  <div className="flex flex-wrap gap-3">
-                    <Button tone="filled" onClick={() => void settlePending()} type="button">
-                      Try again
-                    </Button>
-                  </div>
+                  <Button tone="outlined" onClick={() => void settlePending()} type="button">
+                    Try again
+                  </Button>
                 </section>
               ) : null}
               {(readyToPrepare || !capabilitiesRead) && !done && !prepError ? <p className="rr-g-text-body text-muted-foreground" role="status">Checking this computer…</p> : null}

@@ -316,51 +316,69 @@ test("a setup request that waits too long for the provider's label is refused an
   const dir = await mkdtemp(join(tmpdir(), "svc-journal-"));
   try {
     const { call, hooks, setups } = await harness(dir, undefined, undefined, 30);
-    hooks.label = () => new Promise((resolve) => setTimeout(() => resolve("Slow"), 200));
+    let answerLabel!: (label: string) => void;
+    hooks.label = () => new Promise<string>((resolve) => (answerLabel = resolve));
     const late = await call("POST", "/setups", { ...start, attemptId: "attempt-a" });
     assert.equal(late.payload.error?.code, "operation_in_progress");
-    await new Promise((resolve) => setTimeout(resolve, 250));
+    // The label arrives after the refusal: nothing continues from it.
+    answerLabel("Slow");
+    for (let turn = 0; turn < 10; turn += 1) await new Promise((resolve) => setImmediate(resolve));
     assert.deepEqual(await setups.list(), []);
   } finally {
     await rm(dir, { recursive: true });
   }
 });
 
+// The clock is the test's own: the deadline passes at a chosen step, not after a real wait.
+function withClock(at: number) {
+  const clock = { now: at };
+  const restore = mock.method(Date, "now", () => clock.now);
+  return { clock, restore: () => restore.mock.restore() };
+}
+
 test("a reservation that waits in the journal queue past its deadline commits nothing", async () => {
   const dir = await mkdtemp(join(tmpdir(), "svc-journal-"));
+  const { clock, restore } = withClock(1_000_000);
   try {
     const setups = new ReachabilitySetups(dir);
-    const queue = setups as unknown as { enqueue: <T>(work: () => Promise<T>) => Promise<T> };
+    const queue = setups as unknown as { enqueue: <T>(work: () => Promise<T>) => Promise<T>; load: () => Promise<unknown[]> };
+    const reads = mock.method(queue, "load");
     let release!: () => void;
     const blocker = queue.enqueue(() => new Promise<void>((resolve) => (release = resolve)));
-    const late = setups.reserveSetup({ ...reserveInput, attemptId: "attempt-a", notAfter: Date.now() + 30 });
+    const late = setups.reserveSetup({ ...reserveInput, attemptId: "attempt-a", notAfter: clock.now + 30 });
     const outcome = late.then(() => "reserved", (error: { code?: string }) => error.code);
-    await new Promise((resolve) => setTimeout(resolve, 80));
+    await new Promise((resolve) => setImmediate(resolve));
+    clock.now += 100;
     release();
     await blocker;
     assert.equal(await outcome, "operation_in_progress");
+    assert.equal(reads.mock.callCount(), 0, "a request already late when its turn comes reads nothing");
     assert.deepEqual(await setups.list(), []);
     // Not late: reserves as before.
-    assert.equal((await setups.reserveSetup({ ...reserveInput, attemptId: "attempt-b", notAfter: Date.now() + 60_000 })).created, true);
+    assert.equal((await setups.reserveSetup({ ...reserveInput, attemptId: "attempt-b", notAfter: clock.now + 60_000 })).created, true);
   } finally {
+    restore();
     await rm(dir, { recursive: true });
   }
 });
 
 test("a reservation whose journal reads take it past the deadline commits nothing", async () => {
   const dir = await mkdtemp(join(tmpdir(), "svc-journal-"));
+  const { clock, restore } = withClock(1_000_000);
   try {
     const setups = new ReachabilitySetups(dir);
     const slow = setups as unknown as { load: () => Promise<unknown[]> };
     const load = slow.load.bind(setups);
+    // The deadline is still ahead when the section starts, and behind when the read returns.
     slow.load = async () => {
-      await new Promise((resolve) => setTimeout(resolve, 80));
+      clock.now += 100;
       return load();
     };
-    await assert.rejects(setups.reserveSetup({ ...reserveInput, attemptId: "attempt-a", notAfter: Date.now() + 30 }), { code: "operation_in_progress" });
+    await assert.rejects(setups.reserveSetup({ ...reserveInput, attemptId: "attempt-a", notAfter: clock.now + 30 }), { code: "operation_in_progress" });
     slow.load = load;
     assert.deepEqual(await setups.list(), []);
   } finally {
+    restore();
     await rm(dir, { recursive: true });
   }
 });
