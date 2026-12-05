@@ -347,7 +347,7 @@ const REDDITISH_MANIFEST_B = withCoreSourceDeclaration({
   version: "1.0.0",
 });
 
-async function issueOwnerToken(asUrl: string, subjectId = "owner_local"): Promise<string> {
+async function issueOwnerToken(asUrl: string): Promise<string> {
   const clientId = "cli_longview";
   const { body: device } = await fetchJson<DeviceAuthorizationResponse>(`${asUrl}/oauth/device_authorization`, {
     body: new URLSearchParams({ client_id: clientId }).toString(),
@@ -356,7 +356,7 @@ async function issueOwnerToken(asUrl: string, subjectId = "owner_local"): Promis
   });
   assert.ok(device, "device authorization response body");
   await fetch(`${asUrl}/device/approve`, {
-    body: new URLSearchParams({ subject_id: subjectId, user_code: device.user_code }).toString(),
+    body: new URLSearchParams({ user_code: device.user_code }).toString(),
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     method: "POST",
   });
@@ -736,7 +736,7 @@ if (POSTGRES_URL) {
         method: "POST",
       });
       assert.equal(reg.status, 201, `register ${connectorId}`);
-      const ownerToken = await issueOwnerToken(asUrl, `owner_pg_lexical_${suffix}`);
+      const ownerToken = await issueOwnerToken(asUrl);
       const records: IngestRecord[] = [];
       for (let i = 0; i < 120; i += 1) {
         records.push({
