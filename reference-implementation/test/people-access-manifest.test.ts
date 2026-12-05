@@ -752,6 +752,23 @@ test("a proof counts only a request its test sends and asserts on", () => {
 	assert.equal(sends(wrap(`const r = await send("/oauth/token"); assert.equal(r.status, 200);`, send), post), false);
 	assert.equal(sends(wrap(`for (const p of ["/a", "/oauth/token"]) { const r = await send2(p); assert.equal(r.status, 1); }`, `const send2 = (p) => fetch(p, { method: "POST" });`), post), true);
 	assert.equal(sends(wrap(`const b = new URL("/oauth/token", base); const r = await fetch(b.pathname + b.search, { method: "POST" }); assert.equal(r.status, 1);`), post), true);
+	// A request in a branch that cannot run, or in a callback nothing calls, is not sent.
+	assert.equal(sends(wrap(`if (false) { const r = await fetch("/oauth/token", { method: "POST" }); assert.equal(r.status, 1); }`), post), false);
+	assert.equal(sends(wrap(`const on = false; if (on) { const r = await fetch("/oauth/token", { method: "POST" }); assert.equal(r.status, 1); }`), post), false);
+	assert.equal(sends(wrap(`const r = true ? 1 : await fetch("/oauth/token", { method: "POST" }); assert.equal(r, 1);`), post), false);
+	assert.equal(sends(wrap(`const r = false && fetch("/oauth/token", { method: "POST" }); assert.equal(r, 1);`), post), false);
+	assert.equal(sends(wrap(`register(async () => { const r = await fetch("/oauth/token", { method: "POST" }); assert.equal(r.status, 1); });`), post), false);
+	assert.equal(sends(wrap(`const unused = async () => { const r = await fetch("/oauth/token", { method: "POST" }); assert.equal(r.status, 1); };`), post), false);
+	// A callback its caller is known to run, an immediately invoked function and a branch that may run do count.
+	assert.equal(sends(wrap(`await Promise.all([1].map(async () => { const r = await fetch("/oauth/token", { method: "POST" }); assert.equal(r.status, 1); }));`), post), true);
+	assert.equal(sends(wrap(`await (async () => { const r = await fetch("/oauth/token", { method: "POST" }); assert.equal(r.status, 1); })();`), post), true);
+	assert.equal(sends(wrap(`if (flag()) { const r = await fetch("/oauth/token", { method: "POST" }); assert.equal(r.status, 1); }`), post), true);
+	assert.equal(sends(wrap(`await assert.rejects(() => fetch("/oauth/token", { method: "POST" }));`), post), true);
+	// A name that is assigned again is read at its new value; a conditional assignment leaves both.
+	assert.equal(sends(wrap(`let p = "/oauth/token"; p = "/oauth/other"; const r = await fetch(p, { method: "POST" }); assert.equal(r.status, 1);`), post), false);
+	assert.equal(sends(wrap(`let p = "/oauth/other"; p = "/oauth/token"; const r = await fetch(p, { method: "POST" }); assert.equal(r.status, 1);`), post), true);
+	assert.equal(sends(wrap(`let p = "/oauth/other"; if (flag()) { p = "/oauth/token"; } const r = await fetch(p, { method: "POST" }); assert.equal(r.status, 1);`), post), true);
+	assert.equal(sends(wrap(`let p = "/oauth/token"; p += "/x"; const r = await fetch(p, { method: "POST" }); assert.equal(r.status, 1);`), post), false);
 	// The title may be a constant; another title is another test.
 	assert.equal(sends(`const T = "a proof"; test(T, async () => { const r = await fetch("/x"); assert.equal(r.status, 1); });`, "AS GET /x"), true);
 	assert.equal(sends(`test("other", async () => { const r = await fetch("/x"); assert.equal(r.status, 1); });`, "AS GET /x"), false);
