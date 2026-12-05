@@ -120,11 +120,12 @@ test("a storage error while attaching bindings logs a fixed reason and the class
     active: true,
     client_id: "client-a",
     grant: { source: { id: "source-a" }, source_declaration: { version: "v1" }, streams: [{ instance_ids: ["cin_a"], name: "items" }] },
+    grant_id: "grant_1",
     pdpp_token_kind: "client",
     subject_id: SENTINEL,
   });
   assert.equal(log.records.length, 1);
-  assert.deepEqual(log.records[0]?.record, { errorClass: "other" });
+  assert.deepEqual(log.records[0]?.record, { errorClass: "other", grantId: "grant_1" });
   assert.equal(log.records[0]?.message, "pairwise bindings: could not build one binding; the answer went on without it");
   assert.equal(log.everything().includes(SENTINEL), false, log.everything());
   assert.equal(log.everything().includes(CODE_SHAPED_SENTINEL), false, log.everything());

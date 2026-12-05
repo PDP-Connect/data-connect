@@ -79,9 +79,9 @@ export function pairwiseBindingLogHooks(
   logger: ErrorLogger
 ): Pick<PairwiseBindingProducerOptions, "onAttachError" | "onBackfillError"> {
   return {
-    onAttachError: (_info, err) => {
+    onAttachError: (info, err) => {
       logger.error?.(
-        { ...describeErrorForLog(err) },
+        { ...(typeof info.grant_id === "string" ? { grantId: info.grant_id } : {}), ...describeErrorForLog(err) },
         "pairwise bindings: could not build one binding; the answer went on without it"
       );
     },
