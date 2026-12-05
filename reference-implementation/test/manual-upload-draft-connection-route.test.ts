@@ -887,7 +887,15 @@ test("teardown waits for validation cleanup after the artifact reaches failed st
     assert.equal(staged.status, 202, staged.text);
     const artifactId = asBody(staged.body).artifact_id;
     assert.ok(artifactId);
-    await waitForArtifact(asUrl, cookie, artifactId, ["failed"]);
+    // Validation persists the failed status before it removes the staged file.
+    // This test holds that removal open to prove teardown waits for the task,
+    // so wait for the removal hook and read the already-persisted status.
+    await withDeadline(cleanupEntered, 30_000, "validation staging cleanup did not start after failed status was persisted");
+    const failed = await getArtifact(asUrl, cookie, artifactId);
+    const failedBody = asBody(failed.body);
+    if (failed.status !== 200 || failedBody.status !== "failed") {
+      throw new Error(`artifact ${artifactId} reached HTTP ${failed.status} / ${String(failedBody.status)}; expected failed`);
+    }
     bodyFinished();
   });
   const observed = run.finally(() => {

@@ -302,6 +302,9 @@ import { createInterface } from 'node:readline';
 
 const attemptsPath = ${JSON.stringify(attemptsPath)};
 const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.once('close', () => {
+  process.exitCode = 1;
+});
 
 rl.on('line', (line) => {
   const msg = JSON.parse(line);
@@ -4028,9 +4031,20 @@ rl.on('line', (line) => {
 });
 
 test("scheduler stop prevents retryable failures from launching another attempt after backoff", async () => {
-  const spotifyManifest = JSON.parse(
-    readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/spotify.json"), "utf8")
-  );
+  const manifest = {
+    connector_id: "scheduler-stop-retry-after-runtime-failure",
+    display_name: "Scheduler Stop Retry Connector",
+    protocol_version: "0.1.0",
+    streams: [
+      {
+        name: "items",
+        primary_key: ["id"],
+        schema: { properties: { id: { type: "string" } }, required: ["id"], type: "object" },
+        semantics: "append_only",
+      },
+    ],
+    version: "1.0.0",
+  };
   const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-scheduler-stop-retry-"));
   const attemptsPath = join(tmpDir, "attempts.log");
   const connectorPath = join(tmpDir, "retryable-connector.mjs");
@@ -4043,70 +4057,82 @@ import { createInterface } from 'node:readline';
 const attemptsPath = ${JSON.stringify(attemptsPath)};
 const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
 
+rl.once('close', () => {
+  process.exitCode = 0;
+});
+
 rl.on('line', (line) => {
   const msg = JSON.parse(line);
   if (msg.type !== 'START') return;
   appendFileSync(attemptsPath, 'attempt\\n', 'utf8');
   process.stdout.write(JSON.stringify({
-    type: 'DONE',
-    status: 'failed',
-    records_emitted: 0,
-    error: { message: 'Temporary upstream outage', retryable: true },
-  }) + '\\n', () => {
-    process.exitCode = 1;
-    rl.close();
-    process.stdin.destroy();
-  });
+    type: 'RECORD',
+    stream: 'items',
+    key: 'retry-attempt',
+    data: { id: 'retry-attempt' },
+    emitted_at: new Date().toISOString(),
+  }) + '\\n');
+  process.stdout.write(JSON.stringify({ type: 'DONE', status: 'succeeded', records_emitted: 1 }) + '\\n');
 });
 `,
     "utf8"
   );
 
+  const rsServer = http.createServer((req, res) => {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    if (req.method === "POST" && url.pathname === "/v1/ingest/items") {
+      res.writeHead(500, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "temporary_upstream_failure" }));
+      return;
+    }
+    res.writeHead(404, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: "not_found" }));
+  });
   const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
-  const rsUrl = `http://localhost:${server.rsPort}`;
   const completedRuns = new SignaledArray<RunRecord>();
   const retryBackoffStarted = createSignal();
   const releaseRetryBackoff = createSignal();
   let scheduler: ReturnType<typeof createScheduler> | undefined;
 
   try {
+    await new Promise<void>((resolve) => rsServer.listen(0, () => resolve()));
     const registerResp = await fetchJson(`${asUrl}/connectors`, {
-      body: JSON.stringify(spotifyManifest),
+      body: JSON.stringify(manifest),
       headers: { "Content-Type": "application/json" },
       method: "POST",
     });
     assert.equal(registerResp.status, 201);
-
     const ownerToken = await issueOwnerToken(asUrl, "scheduler_stop_retry_user");
     scheduler = createScheduler({
       admitRunConnection: fakeAdmitRunConnection(),
       connectors: [
         {
-          connectorId: spotifyManifest.connector_id,
-          connectorInstanceId: spotifyManifest.connector_id,
+          connectorId: manifest.connector_id,
+          connectorInstanceId: manifest.connector_id,
           connectorPath,
           intervalMs: 60_000,
-          manifest: spotifyManifest,
+          manifest,
           maxRetries: 2,
           ownerSubjectId: "scheduler_stop_retry_user",
           ownerToken,
         },
       ],
       getState: async () => null,
+      ingestRetrySleepForTest: () => Promise.resolve(),
       onInteraction: async (interaction: unknown) => cancelledInteractionResponse(interaction),
       onRunComplete: (record) => completedRuns.push(record),
       retryBackoffForTest: async () => {
         retryBackoffStarted.resolve();
         await releaseRetryBackoff.promise;
       },
-      rsUrl,
+      rsUrl: `http://localhost:${addressPort(rsServer)}`,
       // biome-ignore lint/suspicious/noEmptyBlockStatements: skipped test callback is intentionally empty
       setState: async () => {},
     });
 
     scheduler.start();
-    await waitForSignal(retryBackoffStarted.promise, "first retry backoff after child-reported failure");
+    await waitForSignal(retryBackoffStarted.promise, "first retry backoff after runtime-reported failure");
     scheduler.stop();
     releaseRetryBackoff.resolve();
     await completedRuns.waitForState(() => completedRuns.length === 1, "stopped retry completion");
@@ -4122,15 +4148,13 @@ rl.on('line', (line) => {
     assert.ok(stopRetryRecord, "expected a completed run record");
     assert.equal(stopRetryRecord.status, "failed");
     assert.equal(stopRetryRecord.attempt, 1);
-    assert.equal(stopRetryRecord.terminalReason, "connector_reported_failed");
-    assert.deepEqual(stopRetryRecord.connectorError, {
-      message: "Temporary upstream outage",
-      retryable: true,
-    });
+    assert.equal(stopRetryRecord.terminalReason, "ingest_http_error");
+    assert.equal(stopRetryRecord.connectorError, null);
   } finally {
     releaseRetryBackoff.resolve();
     scheduler?.stop();
     rmSync(tmpDir, { force: true, recursive: true });
+    await closeHttpServer(rsServer);
     await closeServer(server);
   }
 });
