@@ -163,16 +163,6 @@ function isFilledButtonClass(node: Node): boolean {
   return options.properties.some((property) => isPropertyAssignment(property) && property.name.getText() === "tone" && /"filled"/.test(property.initializer.getText()));
 }
 
-/** Whether a `switch` clause's statements always leave the switch or the function (return, break, throw, continue). */
-function endsStep(statements: readonly Statement[]): boolean {
-  const last = statements.at(-1);
-  if (!last) return false;
-  if (isReturnStatement(last) || isBreakStatement(last) || isThrowStatement(last) || isContinueStatement(last)) return true;
-  if (isBlock(last)) return endsStep(last.statements);
-  if (isIfStatement(last)) return last.elseStatement !== undefined && endsStep([last.thenStatement]) && endsStep([last.elseStatement]);
-  return false;
-}
-
 /**
  * The filled buttons one file draws, as what a person sees at once. Alternatives are not added up:
  * the branches of a ternary or an `if`, and the cases of a `switch` (one step each), count as the
@@ -191,6 +181,40 @@ export function filledButtonScreens(source: string): Screens {
     const uses = new Map<string, { inPlace: number; elsewhere: number }>();
     const drawing = new Set<string>();
 
+    /**
+     * What a run of statements shows on the paths that leave it (return, throw, break, continue) and on the
+     * paths that run on past its end (`null`: none do).
+     */
+    function flow(statements: readonly Statement[], inPlace: boolean): { leaving: number; continuing: number | null } {
+      let leaving = 0;
+      let continuing: number | null = 0;
+      for (const statement of statements) {
+        if (continuing === null) break;
+        const step = statementFlow(statement, inPlace);
+        leaving = Math.max(leaving, continuing + step.leaving);
+        continuing = step.continuing === null ? null : continuing + step.continuing;
+      }
+      return { continuing, leaving };
+    }
+
+    function statementFlow(statement: Statement, inPlace: boolean): { leaving: number; continuing: number | null } {
+      if (isReturnStatement(statement) || isThrowStatement(statement) || isBreakStatement(statement) || isContinueStatement(statement)) {
+        return { continuing: null, leaving: count(statement, inPlace) };
+      }
+      if (isBlock(statement)) return flow(statement.statements, inPlace);
+      if (isIfStatement(statement)) {
+        const test = count(statement.expression, inPlace);
+        const then = statementFlow(statement.thenStatement, true);
+        const otherwise = statement.elseStatement ? statementFlow(statement.elseStatement, true) : { continuing: 0, leaving: 0 };
+        const continuings = [then.continuing, otherwise.continuing].filter((value): value is number => value !== null);
+        return {
+          continuing: continuings.length === 0 ? null : test + Math.max(...continuings),
+          leaving: test + Math.max(then.leaving, otherwise.leaving),
+        };
+      }
+      return { continuing: count(statement, inPlace), leaving: 0 };
+    }
+
     function count(node: Node, inPlace: boolean): number {
       if (isJsxElement(node) && OVERLAY_TAGS.has(tagName(node.openingElement))) {
         overlays.push(node.children.reduce((sum, child) => sum + count(child, true), 0));
@@ -203,19 +227,18 @@ export function filledButtonScreens(source: string): Screens {
         return count(node.expression, inPlace) + Math.max(count(node.thenStatement, true), node.elseStatement ? count(node.elseStatement, true) : 0);
       }
       if (isSwitchStatement(node)) {
-        // A clause that does not end in return, break, throw or continue runs on into the next one, so the
-        // two show together: a run of clauses is one step, and its buttons add up.
-        const steps: number[] = [];
-        let run = 0;
+        // A clause that can finish without return, break or throw runs on into the next one, so what it
+        // shows there adds to what the next clause shows. Paths that leave the switch (return, throw,
+        // break, continue) end the step. Each clause therefore has two maxima: the paths that leave,
+        // and the paths that run on; only the second is carried into the next clause.
+        let leaving = 0;
+        let carried = 0;
         for (const clause of node.caseBlock.clauses) {
-          run += clause.statements.reduce((sum, statement) => sum + count(statement, true), 0);
-          if (endsStep(clause.statements)) {
-            steps.push(run);
-            run = 0;
-          }
+          const path = flow(clause.statements, true);
+          leaving = Math.max(leaving, carried + path.leaving);
+          carried = path.continuing === null ? 0 : carried + path.continuing;
         }
-        steps.push(run);
-        return count(node.expression, inPlace) + Math.max(0, ...steps);
+        return count(node.expression, inPlace) + Math.max(leaving, carried);
       }
       let own = isFilledButtonClass(node) ? 1 : 0;
       if (isJsxSelfClosingElement(node) || isJsxOpeningElement(node)) {
