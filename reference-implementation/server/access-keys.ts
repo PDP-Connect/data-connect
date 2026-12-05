@@ -11,6 +11,11 @@
  *   2. package keys, in key order
  *   3. grant keys, in key order
  *
+ * A writer that creates a grant or package takes only the person's key (shared): nobody can name what it creates before
+ * it commits, so it needs no grant or package key. The person's key is what a person-wide ending waits on, so such an
+ * ending either runs after the creation commits and ends what was created, or runs first and the creator, which checks
+ * under the key that the person may still approve, creates nothing.
+ *
  * A transaction that holds a grant's key is the only one that can add or change that grant's refresh rows and tokens,
  * so a cascade that holds it reads a set nothing can add to: the first refresh family of a code exchange, or the
  * successor of a rotation, cannot appear after the cascade has looked. The row-lock order that follows is written in
@@ -42,13 +47,18 @@ async function lockInKeyOrder(
   }
 }
 
-/** Take the person's key (shared; `personKey` names the lock and decides no one's access) and the keys of the packages named, in the fixed order. */
+/** Take the person's key shared (`personKey` names the lock and decides no one's access): the whole of a creator's lock set. */
+export async function lockPersonAccessShared(query: AccessKeyQuery, personKey: string): Promise<void> {
+  await lockInKeyOrder(query, "access:subject:", [personKey], "shared");
+}
+
+/** Take the person's key (shared) and the keys of the packages named, in the fixed order. */
 export async function lockPackageKeys(
   query: AccessKeyQuery,
   personKey: string,
   packageIds: readonly string[]
 ): Promise<void> {
-  await lockInKeyOrder(query, "access:subject:", [personKey], "shared");
+  await lockPersonAccessShared(query, personKey);
   await lockInKeyOrder(query, "access:package:", packageIds);
 }
 
