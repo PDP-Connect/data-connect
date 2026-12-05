@@ -50,9 +50,10 @@ export function appHistorySql(input: AppHistoryInput, backend: HistoryBackend, s
   const shape = field("query_shape", backend);
   const reason = backend === "postgres" ? "e.data_json->'error'->>'code'" : "json_extract(e.data_json, '$.error.code')";
   const records = appReadCountSql(backend);
-  const values: unknown[] = [first, end, subjectId, subjectId, CONSOLE_OWNER_CLIENT_ID];
+  // The person's own reads (the console, and the owner key) are not an app's: Activity never lists them.
+  const values: unknown[] = [first, end, subjectId, subjectId, CONSOLE_OWNER_CLIENT_ID, LEGACY_POLYFILL_OWNER_CLIENT_ID];
   let where = `e.occurred_at >= ? AND e.occurred_at < ? AND
-    (e.subject_id = ? OR g.subject_id = ?) AND ${client} IS NOT NULL AND ${client} <> ?`;
+    (e.subject_id = ? OR g.subject_id = ?) AND ${client} IS NOT NULL AND ${client} NOT IN (?, ?)`;
   if (input.client_ids?.length) {
     where += ` AND ${client} IN (${input.client_ids.map(() => "?").join(",")})`; values.push(...input.client_ids);
   }

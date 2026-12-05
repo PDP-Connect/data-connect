@@ -148,6 +148,8 @@ async function check(backend: "sqlite" | "postgres") {
   await write("UPDATE spine_events SET occurred_at='2026-11-28T12:00:00.000Z' WHERE event_id='grant_read'",[]);
   const allReads = await readAppHistory("owner",range,backend);
   if (allReads.mode !== "days") throw Error("mode");
+  // Activity is about apps: the person's own reads (the console, and the owner key) are never a row.
+  assert.deepEqual(allReads.data.filter(row=>["pdpp-polyfill-owner-bootstrap","dataconnect-console"].includes(row.client_id)),[]);
   const expectedReads = new Map<string,{client_id:string;last_at:string|null;sources:Map<string,{source_id:string;source_kind:string|null;connection_id:string|null;last_at:string|null}>}>();
   for (const row of allReads.data) {
     if (row.client_id === "pdpp-polyfill-owner-bootstrap") continue;

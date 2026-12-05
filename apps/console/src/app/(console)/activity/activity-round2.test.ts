@@ -7,7 +7,6 @@ import React from "react";
 import {renderToStaticMarkup} from "react-dom/server";
 import {ActivityView,activityDayGroups,appFilterOptions,changeSentence, accessChangeHref, readSourcesPhrase} from "./activity-view.tsx";
 import {activityPageDays} from "./activity-page-days.ts";
-import { LEGACY_POLYFILL_OWNER_CLIENT_ID } from "pdpp-reference-implementation/reference-local-defaults";
 import { readSourceName } from "../history/source-names.ts";
 Object.assign(globalThis,{React});
 test("an event-only identity never links to a missing app page",()=>{
@@ -104,7 +103,7 @@ test("empty Activity offers to connect an app only when no external app can read
   const props = { rows: [], changes: [], sources: [], offset: 0 };
   const note = "No app has read your data yet. When an app reads, it shows here.";
   const link = 'href="/connect-an-app"';
-  for (const apps of [[], [ownSync], [{ ...base, lastRead: null, clientIds: [LEGACY_POLYFILL_OWNER_CLIENT_ID] }], [{ ...base, lastRead: null, state: "stopped" as const }], [{ ...base, lastRead: null, state: "waiting" as const }]]) {
+  for (const apps of [[], [ownSync], [{ ...base, lastRead: null, state: "stopped" as const }], [{ ...base, lastRead: null, state: "waiting" as const }]]) {
     const html = renderToStaticMarkup(React.createElement(ActivityView, { ...props, apps }));
     assert.ok(html.includes(note));
     assert.ok(html.includes(link));
@@ -169,14 +168,14 @@ test("a long account name stays whole in the label; the entry wraps", () => {
   assert.equal(readSourceName(sources as never, "c2", "gmail"), "Gmail - two@example.com");
 });
 
-test("owner reads say You and an empty earlier group leaves pagination available", () => {
+test("an empty earlier group leaves pagination available", () => {
   const [base] = buildAppPractice("one").apps;
   assert.ok(base);
-  const owner = { ...base, name: "You (owner key)", clientIds: ["pdpp-polyfill-owner-bootstrap"] };
-  const row = { app: owner, client_id: "pdpp-polyfill-owner-bootstrap", day: "2026-11-25", reads: 105, across_sources: 0, last_at: "2026-11-25T12:00:00Z", permission_refusals: 0, sources: [] } as never;
+  const owner = { ...base, name: "Example app", clientIds: ["example-app"] };
+  const row = { app: owner, client_id: "example-app", day: "2026-11-25", reads: 105, across_sources: 0, last_at: "2026-11-25T12:00:00Z", permission_refusals: 0, sources: [] } as never;
   const html = renderToStaticMarkup(React.createElement(ActivityView, { apps: [owner], rows: [row], changes: [], sources: [], offset: 0, beforeDay: "2026-11-24", loadMore: async () => ({content: null, next: null}) }));
-  assert.match(html, /You searched across your data sources · 105 times/);
-  assert.doesNotMatch(html, /owner key/);
+  assert.match(html, /Example app searched across your data sources · 105 times/);
+  assert.doesNotMatch(html, /\bYou\b/);
   assert.doesNotMatch(html, /<h[1-6][^>]*>Earlier<\/h[1-6]>/);
   assert.match(html, />Earlier<\/button>/);
 });
