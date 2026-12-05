@@ -27,8 +27,9 @@
  * prepare and work steps are never abandoned: a phase timeout on either acts as a cancel (the connection is ended) and
  * the step is still waited for before this call returns or throws, so the writer's gate is never passed while its work
  * runs. The result is then mapped as a cancel is mapped: no COMMIT, and the phase error. A COMMIT that timed out is a
- * commit in doubt, the same as one cancelled after it was sent. The exception is an answer the database itself sent
- * to the COMMIT (a SQLSTATE such as 40001 or 23505): that is a definite refusal, thrown as the plain failure.
+ * commit in doubt, the same as one cancelled after it was sent. In fact every failed COMMIT under `liveness` is a
+ * commit in doubt unless its error is on the allowlist of `commitCertainlyRolledBack`, whatever the cancel and timer
+ * state; then it is thrown as the plain failure. A write cancelled before COMMIT is dispatched never sends it.
  *
  * `SET LOCAL statement_timeout` is set once, to the smaller of the write's bound and the bounds' statement limit; the
  * idle-in-transaction limit stays at the write's bound.
@@ -92,15 +93,18 @@ async function acquireWithin<C extends TransactionClient>(
 }
 
 /**
- * An answer the database itself sent to a COMMIT (a SQLSTATE: a serialization failure, a deferred constraint) means
- * nothing was committed, whatever happened to the connection since. Transport errors (no SQLSTATE), a timeout, and
- * the answers that come with the server going away (class 08, 57P01 to 57P03) say nothing about the commit.
+ * Whether a failed COMMIT certainly committed nothing. Only an explicit allowlist says so, from the SQLSTATE codes of
+ * PostgreSQL's "Error Codes" appendix (https://www.postgresql.org/docs/current/errcodes-appendix.html) where the server
+ * guarantees the transaction was rolled back: class 23, integrity constraint violation (a deferred constraint that
+ * fails at COMMIT); 40001 serialization_failure; 40002 transaction_integrity_constraint_violation; 40P01
+ * deadlock_detected. Every other failure leaves the outcome unknown: 40003 statement_completion_unknown; 57014
+ * query_canceled (a cancel that lands while COMMIT waits on synchronous replication leaves the commit done locally);
+ * class 08 and 57P01 to 57P03 (the connection or server going away); 53xxx and 58xxx; codes not known here; and errors
+ * with no SQLSTATE at all (a transport error, a driver or proxy error, our own phase timeout).
  */
-function isDefiniteServerRefusal(error: unknown): boolean {
+function commitCertainlyRolledBack(error: unknown): boolean {
   const code = error instanceof Error ? (error as { code?: unknown }).code : undefined;
-  return (
-    typeof code === "string" && /^[0-9A-Z]{5}$/.test(code) && !code.startsWith("08") && !/^57P0[123]$/.test(code)
-  );
+  return typeof code === "string" && (/^23[0-9A-Z]{3}$/.test(code) || code === "40001" || code === "40002" || code === "40P01");
 }
 
 export async function runPostgresTransaction<C extends TransactionClient, T>(
@@ -117,13 +121,11 @@ export async function runPostgresTransaction<C extends TransactionClient, T>(
   let destroy = false;
   // `released` is set when the connection has been handed back or ended; it is released exactly once.
   let released = false;
-  // Set once COMMIT has been sent, and when the cancel (not the database) ended the connection.
+  // Set once COMMIT has been sent.
   let commitSent = false;
-  let endedByCancel = false;
   const endConnection = (reason: unknown) => {
     if (!released) {
       released = true;
-      endedByCancel = true;
       client.release(reason instanceof Error ? reason : new Error("connector-instance write aborted"));
     }
   };
@@ -151,6 +153,10 @@ export async function runPostgresTransaction<C extends TransactionClient, T>(
   // returns or throws, so the writer's gate is never passed while the step runs. Results map as a cancel maps: a
   // cancel throws its reason, a phase timeout throws the phase error, otherwise the step's own error or value.
   const joined = async <R>(liveBy: PostgresTransactionLiveness, phase: string, call: () => Promise<R>): Promise<R> => {
+    // Checked with no await between it and the start of the step: a cancel that has landed means the connection is ended.
+    if (liveBy.signal.aborted) {
+      throw liveBy.signal.reason;
+    }
     const outcome = (async () => await call())().then(
       (value) => ({ ok: true as const, value }),
       (error: unknown) => ({ error, ok: false as const })
@@ -197,11 +203,19 @@ export async function runPostgresTransaction<C extends TransactionClient, T>(
     // A write cancelled while its work was finishing never sends COMMIT: its connection is being ended, so the
     // database rolls the transaction back, and the caller is told so (nothing was saved).
     const value = await caller("work", () => work(client));
+    // A cancel can land in the gap since the work settled. Checked with no await between it and the dispatch of
+    // COMMIT: a cancelled write never sends COMMIT, on an ended connection or any other.
+    if (liveness?.signal.aborted) {
+      throw liveness.signal.reason;
+    }
     commitSent = true;
     await step("commit", () => client.query("COMMIT"));
     return value;
   } catch (err) {
-    if (liveness && commitSent && (endedByCancel || destroy) && !isDefiniteServerRefusal(err)) {
+    if (liveness && commitSent && !commitCertainlyRolledBack(err)) {
+      // Whatever our own flags say: the failure of a COMMIT is classified by the evidence in the error alone. The
+      // connection is destroyed, never returned to the pool, and the caller is told the outcome is not known.
+      destroy = true;
       throw liveness.commitInDoubt(err);
     }
     // A connection that already timed out, or was ended by the cancel, is not asked again.

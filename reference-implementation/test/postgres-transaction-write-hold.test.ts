@@ -268,35 +268,76 @@ function scriptedTransaction(answer: (sql: string, cancel: AbortController) => P
     commitInDoubt: (cause: unknown) => new ConnectorInstanceStalledError({ cause, outcome: "unknown" }),
     signal: cancel.signal,
   };
-  return { liveness, pool, released, statements };
+  return { cancel, liveness, pool, released, statements };
 }
 
-test("a COMMIT the database itself refuses is that refusal, whatever became of the connection; a lost COMMIT is a commit in doubt", async () => {
-  for (const [code, inDoubt] of [
-    ["40001", false], // serialization failure
-    ["23505", false], // a deferred constraint
-    ["57014", false], // the statement timeout
-    ["57P01", true], // the server going away says nothing about the commit
-    ["ECONNRESET", true], // a transport error carries no SQLSTATE
-  ] as const) {
+test("a failed COMMIT is classified by its error alone: only an explicit rollback guarantee is definite, everything else is a commit in doubt on a destroyed connection", async () => {
+  for (const abort of [false, true]) {
+    for (const [code, inDoubt] of [
+      ["40001", false], // serialization_failure: PostgreSQL guarantees a rollback
+      ["23505", false], // class 23, a deferred constraint failing at COMMIT
+      ["40P01", false], // deadlock_detected
+      ["57014", true], // query_canceled: a cancel while COMMIT waits on synchronous replication leaves it committed locally
+      ["40003", true], // statement_completion_unknown
+      ["57P01", true], // admin_shutdown
+      ["08006", true], // connection_failure
+      ["53300", true], // too_many_connections
+      ["XX999", true], // a code we do not know
+      ["ECONNRESET", true], // a transport error carries no SQLSTATE
+    ] as const) {
+      const t = scriptedTransaction((sql, cancel) => {
+        if (sql !== "COMMIT") return Promise.resolve({ rowCount: 0, rows: [] });
+        if (abort) cancel.abort(new Error("the write was cancelled")); // the cancel lands as COMMIT is answered
+        return Promise.reject(Object.assign(new Error(`refused ${code}`), { code }));
+      });
+      const error = await runPostgresTransaction(t.pool, async () => "done", { liveness: t.liveness }).then(
+        () => null,
+        (caught: unknown) => caught
+      );
+      const label = `${code}${abort ? " with a cancel" : " alone"}`;
+      assert.equal(t.released.length, 1, `${label}: the connection is given up once`);
+      if (inDoubt) {
+        assert.ok(error instanceof ConnectorInstanceStalledError, `${label} is in doubt`);
+        assert.equal(error.outcome, "unknown");
+        assert.notEqual(t.released[0], "returned", `${label}: the connection is destroyed, not returned to the pool`);
+      } else {
+        assert.ok(error instanceof Error && !(error instanceof ConnectorInstanceStalledError), `${label} is the plain failure`);
+        assert.equal((error as { code?: string }).code, code);
+      }
+    }
+  }
+});
+
+test("a cancel that lands before COMMIT is dispatched never sends COMMIT, wherever in the gap after the work it lands", async () => {
+  const reason = new Error("the write was cancelled");
+  let neverSent = 0;
+  // The cancel lands `hops` microtasks after the work returns: every depth from inside the gap to after COMMIT.
+  for (let hops = 0; hops <= 12; hops += 1) {
+    let cancelledAtCommit: boolean | undefined;
     const t = scriptedTransaction((sql, cancel) => {
-      if (sql !== "COMMIT") return Promise.resolve({ rowCount: 0, rows: [] });
-      cancel.abort(new Error("the write was cancelled")); // the cancel lands as COMMIT is answered
-      return Promise.reject(Object.assign(new Error(`refused ${code}`), { code }));
+      if (sql === "COMMIT") cancelledAtCommit = cancel.signal.aborted;
+      return Promise.resolve({ rowCount: 0, rows: [] });
     });
-    const error = await runPostgresTransaction(t.pool, async () => "done", { liveness: t.liveness }).then(
+    const error = await runPostgresTransaction(
+      t.pool,
+      async () => {
+        let left = hops;
+        const hop = () => (left-- > 0 ? queueMicrotask(hop) : t.cancel.abort(reason));
+        queueMicrotask(hop);
+        return "done";
+      },
+      { liveness: t.liveness }
+    ).then(
       () => null,
       (caught: unknown) => caught
     );
-    if (inDoubt) {
-      assert.ok(error instanceof ConnectorInstanceStalledError, `${code} is in doubt`);
-      assert.equal(error.outcome, "unknown");
-    } else {
-      assert.ok(error instanceof Error && !(error instanceof ConnectorInstanceStalledError), `${code} is the plain failure`);
-      assert.equal((error as { code?: string }).code, code);
+    assert.notEqual(cancelledAtCommit, true, `COMMIT was sent after the cancel (${hops} microtasks after the work)`);
+    if (cancelledAtCommit === undefined) {
+      neverSent += 1;
+      assert.equal(error, reason, `the call throws the cancel's reason (${hops})`);
     }
-    assert.equal(t.released.length, 1, "the connection is given up once");
   }
+  assert.ok(neverSent > 0, "some depths land before COMMIT is dispatched");
 });
 
 test("a lock acquisition that outlives its phase limit ends the connection, but the call waits for it, never runs the work and never commits", async () => {
