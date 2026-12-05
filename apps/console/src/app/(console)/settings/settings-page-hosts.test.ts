@@ -17,7 +17,7 @@ type RemoteAccessPage = typeof import("./remote-access/page.tsx")
 let loaded: Promise<Page> | null = null
 let loadedRemoteAccess: Promise<RemoteAccessPage> | null = null
 // Whether the request carries the desktop window's reveal proof cookie.
-let revealProof = false
+let desktopWindowProof = false
 
 // The real settings page and real Section chrome, rendered per host. Replaced:
 // the shell (needs the command-palette context), the data loaders (need a
@@ -50,7 +50,7 @@ function loadPage(): Promise<Page> {
     )
     mock.module(new URL("../lib/owner-credential-client.ts", import.meta.url).href, {
       namedExports: {
-        hasValidLocalOwnerCredentialRevealProofCookie: async () => revealProof,
+        hasValidDesktopWindowProofCookie: async () => desktopWindowProof,
       },
     })
     mock.module(new URL("./owner-sessions-data.ts", import.meta.url).href, {
@@ -85,11 +85,11 @@ async function render(managedDesktopHost: boolean, inDesktopWindow = managedDesk
   const { default: SettingsPage } = await loadPage()
   const previous = process.env.PDPP_MANAGED_DESKTOP_HOST
   process.env.PDPP_MANAGED_DESKTOP_HOST = managedDesktopHost ? "1" : "0"
-  revealProof = inDesktopWindow
+  desktopWindowProof = inDesktopWindow
   try {
     return renderToStaticMarkup(await SettingsPage({}))
   } finally {
-    revealProof = false
+    desktopWindowProof = false
     if (previous === undefined) delete process.env.PDPP_MANAGED_DESKTOP_HOST
     else process.env.PDPP_MANAGED_DESKTOP_HOST = previous
   }

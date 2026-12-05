@@ -7,7 +7,7 @@ set -uo pipefail
 exec 2>/dev/null
 umask 077
 bin=$1
-name=unified::tests::the_console_webview_sends_the_session_and_reveal_cookies
+name=unified::tests::the_console_webview_sends_the_session_and_desktop_window_cookies
 scratch=$(mktemp -d) || { echo 'probe: scratch setup failed'; exit 125; }
 log=$scratch/raw
 status=$scratch/status

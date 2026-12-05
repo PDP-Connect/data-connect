@@ -9,7 +9,6 @@ import test from "node:test"
 import {
   OWNER_PASSWORD_OWNER_SET_MARKER_FILE,
   OWNER_OS_REAUTH_REQUEST_FILE,
-  OWNER_PASSWORD_STACK_RESTART_REQUEST_FILE,
   OWNER_PASSWORD_WINDOW_REQUEST_FILE,
   ownerOsReauthIndexPath,
   ownerOsReauthRequestPath,
@@ -20,7 +19,6 @@ import {
   ownerOsReauthSucceeded,
   ownerPasswordOwnerSet,
   requestOwnerOsReauth,
-  requestOwnerPasswordStackRestart,
   requestOwnerPasswordWindow,
 } from "../server/owner-password-owner-set.ts"
 
@@ -89,21 +87,13 @@ test("environment-managed passwords remain owner-set when no desktop-generated s
   )
 })
 
-test("window and restart requests advance durable request IDs", async () => {
+test("window requests advance durable request IDs", async () => {
   await withTempDir(async dataDir => {
     assert.deepEqual(await requestOwnerPasswordWindow(dataDir), {
       requestId: 1,
     })
     assert.deepEqual(await requestOwnerPasswordWindow(dataDir), {
       requestId: 2,
-    })
-    assert.deepEqual(await requestOwnerPasswordStackRestart(dataDir), {
-      requestId: 1,
-      revokeSessions: false,
-    })
-    assert.deepEqual(await requestOwnerPasswordStackRestart(dataDir), {
-      requestId: 2,
-      revokeSessions: false,
     })
     assert.deepEqual(
       JSON.parse(
@@ -122,15 +112,6 @@ test("window and restart requests advance durable request IDs", async () => {
         purpose: "initial_setup",
         requestId: 1,
       }
-    )
-    assert.deepEqual(
-      JSON.parse(
-        await readFile(
-          join(dataDir, OWNER_PASSWORD_STACK_RESTART_REQUEST_FILE),
-          "utf8"
-        )
-      ),
-      { requestId: 2 }
     )
   })
 })
@@ -390,46 +371,13 @@ test("window allocation rejects a corrupt index without overwriting retained req
   })
 })
 
-// The console asks for this restart after the owner's first chosen password.
-// With remote access off no remote device can be signed in; with it already
-// on (an install from before the password gate), a phone may be signed in
-// with the generated password and must be signed out.
-test("first-password restart revokes sessions only when remote access is not off", async () => {
-  for (const [posture, revoke] of [
-    [null, false],
-    ["off", false],
-    ["my_devices_only", true],
-    ["public_url", true],
-    ["{", true],
-  ] as const) {
-    await withTempDir(async dataDir => {
-      if (posture === "{") await writeFile(join(dataDir, "remote-access.json"), "{")
-      else if (posture)
-        await writeFile(join(dataDir, "remote-access.json"), JSON.stringify({ posture }))
-      assert.deepEqual(await requestOwnerPasswordStackRestart(dataDir), {
-        requestId: 1,
-        revokeSessions: revoke,
-      })
-      assert.deepEqual(
-        JSON.parse(
-          await readFile(join(dataDir, OWNER_PASSWORD_STACK_RESTART_REQUEST_FILE), "utf8")
-        ),
-        revoke
-          ? { requestId: 1, revokeReason: "password_change", revokeSessions: true }
-          : { requestId: 1 },
-        String(posture)
-      )
-    })
-  }
-})
-
-test("restart allocation rejects a corrupt index instead of resetting", async () => {
+test("window allocation rejects a corrupt index instead of resetting", async () => {
   await withTempDir(async dataDir => {
     await writeFile(
-      join(dataDir, OWNER_PASSWORD_STACK_RESTART_REQUEST_FILE),
+      join(dataDir, OWNER_PASSWORD_WINDOW_REQUEST_FILE),
       "{"
     )
 
-    await assert.rejects(requestOwnerPasswordStackRestart(dataDir), SyntaxError)
+    await assert.rejects(requestOwnerPasswordWindow(dataDir), SyntaxError)
   })
 })

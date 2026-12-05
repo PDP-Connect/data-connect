@@ -12,7 +12,7 @@ import {
   requestOwnerPasswordWindow,
 } from "pdpp-reference-implementation/owner-password-owner-set"
 import { requireDashboardAccess } from "../lib/dashboard-access.ts"
-import { hasValidLocalOwnerCredentialRevealProofCookie } from "../lib/owner-credential-client.ts"
+import { hasValidDesktopWindowProofCookie } from "../lib/owner-credential-client.ts"
 import { redirectToOwnerLogin } from "../lib/login-redirect.ts"
 import { getAsInternalUrl, withOwnerSessionCookie } from "../lib/owner-token.ts"
 
@@ -60,7 +60,7 @@ async function requireOwnerOsReauthGrant(): Promise<OwnerOsReauthResult> {
       message: "Open the DataConnect desktop app to confirm this action.",
     }
   }
-  if (!(await hasValidLocalOwnerCredentialRevealProofCookie())) {
+  if (!(await hasValidDesktopWindowProofCookie())) {
     return {
       ok: false,
       message:

@@ -720,7 +720,7 @@ fn complete_owner_os_reauth_request_at(
             state.error = None;
             // Linux has no verified OS prompt yet; the console lets a Linux
             // change start only from the desktop's own webview (its local
-            // proof cookie), the same gate as reveal.
+            // proof cookie), the same desktop-window gate as the password window.
             if status == "authenticated" || status == "skipped_linux_polkit_unverified" {
                 let expires_unix_ms = unix_time_ms_now()?.saturating_add(
                     OWNER_OS_REAUTH_GRANT_TTL
@@ -2354,7 +2354,7 @@ mod tests {
             &data_dir,
             "owner-password-test",
             crate::unified::OwnerPasswordSource::DesktopGenerated,
-            "reveal-proof-test",
+            "window-proof-test",
             "credential-key-test",
             "database-key-test",
             reset,
@@ -2420,7 +2420,7 @@ mod tests {
     }
 
     /// An install from before the password gate may have remote access on,
-    /// with a phone signed in with the revealed generated password. The first
+    /// with a phone signed in with the password the app generated. The first
     /// chosen password must sign that phone out.
     #[cfg(desktop)]
     #[test]

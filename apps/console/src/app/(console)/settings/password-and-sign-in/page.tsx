@@ -4,7 +4,7 @@ import type { Metadata } from "next"
 import { ThingPage } from "../../components/page-kinds.tsx"
 import { RowGroup } from "../../components/row.tsx"
 import { RecordroomShellWithPalette } from "../../components/recordroom-shell-with-palette.tsx"
-import { hasValidLocalOwnerCredentialRevealProofCookie } from "../../lib/owner-credential-client.ts"
+import { hasValidDesktopWindowProofCookie } from "../../lib/owner-credential-client.ts"
 import { loadOwnerPasswordSet, loadOwnerPasswordSource } from "../owner-password-data.ts"
 import { OwnerPasswordSetting } from "../owner-password-setting.tsx"
 import { loadOwnerSessionInventory } from "../owner-sessions-data.ts"
@@ -19,7 +19,7 @@ export default async function SignInPage({ searchParams }: { searchParams?: Prom
   const managedDesktop = isManagedDesktopHost(practice)
   const [inDesktopApp, ownerSessions, ownerPasswordSource, ownerPasswordSet] =
     practice ? [practice.inDesktopApp, practice.inventory, practice.passwordSource, practice.passwordSet] as const : await Promise.all([
-      hasValidLocalOwnerCredentialRevealProofCookie(),
+      hasValidDesktopWindowProofCookie(),
       loadOwnerSessionInventory(),
       loadOwnerPasswordSource(),
       loadOwnerPasswordSet(),

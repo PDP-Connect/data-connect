@@ -1117,7 +1117,7 @@ fn redact_labeled_values(value: &str) -> String {
     const SENSITIVE_LABELS: [&str; 18] = [
         "credentialEncryptionKey",
         "databaseEncryptionKey",
-        "ownerCredentialRevealProof",
+        "desktopWindowProof",
         "setupToken",
         "access_token",
         "accessToken",
@@ -1240,7 +1240,7 @@ fn is_secret_environment_key(key: &OsStr) -> bool {
         "secret",
         "credential",
         "encryption_key",
-        "reveal_proof",
+        "window_proof",
     ]
     .iter()
     .any(|sensitive| key.contains(sensitive))

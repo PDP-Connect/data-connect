@@ -79,7 +79,7 @@ export async function startDesktopReachability(input: {
   owner: string;
   passwordConfigured: boolean;
 }): Promise<Pick<OwnerReachabilityContext, "passwordSet" | "service" | "statePaths" | "usage"> | undefined> {
-  const proofKey = process.env.PDPP_OWNER_CREDENTIAL_REVEAL_PROOF;
+  const proofKey = process.env.PDPP_DESKTOP_WINDOW_PROOF;
   if (process.env.PDPP_MANAGED_DESKTOP_HOST !== "1" || input.bindHost !== "127.0.0.1" || !proofKey) return;
   const dataDir = await realpath(input.dataDir);
   const reference = await desktopLease(dataDir, "reference-implementation").catch(() => null);

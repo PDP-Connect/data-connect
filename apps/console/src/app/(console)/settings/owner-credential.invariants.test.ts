@@ -42,7 +42,7 @@ test("the desktop's own window is told apart by the proof cookie, not by request
   const page = await readFile(PAGE_FILE, "utf8")
   const client = await readFile(`${HERE}../lib/owner-credential-client.ts`, "utf8")
   assert.match(page, /inDesktopApp=\{ownerPasswordSource === "desktop" && inDesktopApp\}/)
-  assert.match(page, /hasValidLocalOwnerCredentialRevealProofCookie\(\)/)
+  assert.match(page, /hasValidDesktopWindowProofCookie\(\)/)
   assert.doesNotMatch(page, /PDPP_OWNER_PASSWORD_SOURCE/)
   assert.match(client, /timingSafeEqual\(expectedBytes, presentedBytes\)/)
   assert.match(client, /"pdpp_desktop_window"/)
@@ -65,7 +65,7 @@ test("the verified local proof gates a change before any request is written", as
   const actions = await readFile(`${HERE}owner-password-actions.ts`, "utf8")
   assert.match(actions, /const reauth = await requireOwnerOsReauthGrant\(\)/)
   assert.ok(
-    actions.indexOf("hasValidLocalOwnerCredentialRevealProofCookie())") <
+    actions.indexOf("hasValidDesktopWindowProofCookie())") <
       actions.indexOf("requestOwnerOsReauth(dataDir())"),
     "the local proof check must run before an OS reauth request is queued"
   )

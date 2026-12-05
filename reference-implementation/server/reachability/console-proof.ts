@@ -21,7 +21,7 @@ export function launcherPid(env: NodeJS.ProcessEnv = process.env): number {
 }
 
 export function respondToConsoleProof(request: Request): Response {
-  const key = process.env.PDPP_OWNER_CREDENTIAL_REVEAL_PROOF;
+  const key = process.env.PDPP_DESKTOP_WINDOW_PROOF;
   const challenge = request.headers.get(consoleChallengeHeader);
   const port = Number(process.env.PORT);
   if (process.env.PDPP_MANAGED_DESKTOP_HOST !== "1" || process.env.HOSTNAME !== "127.0.0.1" ||

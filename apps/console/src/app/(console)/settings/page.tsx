@@ -8,7 +8,7 @@ import { ListPage } from "../components/page-kinds.tsx"
 import { Row, RowGroup } from "../components/row.tsx"
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx"
 import { getProductIdentity } from "@/app/(console)/lib/product-identity.ts"
-import { hasValidLocalOwnerCredentialRevealProofCookie } from "../lib/owner-credential-client.ts"
+import { hasValidDesktopWindowProofCookie } from "../lib/owner-credential-client.ts"
 import { RemoteAccessRow } from "./remote-access-row.tsx"
 import { isManagedDesktopHost, settingsPracticeFor } from "./settings-host.ts"
 import { NotificationsRow } from "./notifications-row.tsx"
@@ -34,7 +34,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
   const managedDesktopHost = isManagedDesktopHost(practice)
   const [inDesktopApp, ownerSessions, ownerPasswordSource, ownerPasswordSet] =
     practice ? [practice.inDesktopApp, practice.inventory, practice.passwordSource, practice.passwordSet] as const : await Promise.all([
-      hasValidLocalOwnerCredentialRevealProofCookie(),
+      hasValidDesktopWindowProofCookie(),
       loadOwnerSessionInventory(),
       loadOwnerPasswordSource(),
       loadOwnerPasswordSet(),
