@@ -250,6 +250,11 @@ export interface ReadingWindow<T> {
   earlierId: string | null;
   /** False when a record to read around was asked for and is not among the children read; then nothing else is read. */
   found: boolean;
+  /**
+   * The order value the next cursor was issued under (a window's lower bound), to carry beside the cursor. A cursor
+   * belongs to the query that issued it, and the record the window was opened at may be gone or changed by then.
+   */
+  bound: string | null;
   /** With `found` false: true when the scan stopped at its limit with records left, which proves the record is further in. */
   far: boolean;
 }
@@ -274,6 +279,8 @@ export async function loadReadingWindow<T extends { id: string; data: Record<str
   query: (options: Parameters<ReadingQuery>[0]) => Promise<{ data: T[]; has_more?: boolean; next_cursor?: string }>;
   size?: number;
   cursor?: string;
+  /** With `cursor`: the bound the cursor was issued under (the `bound` of the window before it). */
+  bound?: string;
   around?: { id: string; orderValue: string | null };
 }): Promise<ReadingWindow<T>> {
   const { edge, parentKey, query } = args;
@@ -299,7 +306,7 @@ export async function loadReadingWindow<T extends { id: string; data: Record<str
     // Past the scan: nothing is read for the child, and no cursor is offered, since a cursor belongs to the
     // query that issued it. The caller shows the child it already holds and a link to a plain first page.
     if (at < 0) {
-      return { earlierId: null, far: Boolean(last.has_more && last.next_cursor), found: false, nextCursor: null, records: [] };
+      return { bound: null, earlierId: null, far: Boolean(last.has_more && last.next_cursor), found: false, nextCursor: null, records: [] };
     }
     // Records before it that share its order value are already read; fewer earlier ones are needed.
     const start = Math.max(0, at - lead);
@@ -307,8 +314,10 @@ export async function loadReadingWindow<T extends { id: string; data: Record<str
     const before = wanted ? await query({ filter, limit: wanted, order: "desc", range: { [edge.orderField]: { lt: orderValue } } }) : null;
     const earlier = before ? [...before.data].reverse() : [];
     const end = start + (size - earlier.length);
-    // The window ends at `end`, and its next cursor must continue from exactly there: read on to it, or read
-    // again from the last page boundary before it, so the cursor is issued for the end the page shows.
+    // The window ends at `end`, and its next cursor must continue from exactly there. Both come from one read: read
+    // on to it, or read the page that holds the end again from the boundary before it, and take the records past
+    // that boundary and the cursor from that read, so records that came or went since cannot shift the one from
+    // the other.
     let nextCursor: string | null;
     if (from.length < end) {
       const more = last.has_more && last.next_cursor ? last.next_cursor : null;
@@ -327,12 +336,15 @@ export async function loadReadingWindow<T extends { id: string; data: Record<str
         nextCursor = boundary.cursor;
       } else {
         const cut = await query({ ...(boundary ? { cursor: boundary.cursor } : {}), filter, limit: end - (boundary?.at ?? 0), order: "asc", range: bound });
+        from.length = boundary?.at ?? 0;
+        from.push(...cut.data);
         nextCursor = cut.has_more ? (cut.next_cursor ?? null) : null;
       }
     }
     const records = [...earlier, ...from.slice(start, end)];
     const earlierExists = before ? before.has_more === true || (before.has_more === undefined && earlier.length === wanted) : true;
     return {
+      bound: orderValue,
       earlierId: earlierExists ? (records[0]?.id ?? null) : null,
       far: false,
       found: true,
@@ -341,10 +353,12 @@ export async function loadReadingWindow<T extends { id: string; data: Record<str
     };
   }
 
-  // A cursor belongs to the query that issued it: after a window around one child, the same bound applies.
-  const range = args.cursor && orderValue ? { [edge.orderField]: { gte: orderValue } } : undefined;
+  // A cursor belongs to the query that issued it: after a window around one child, the same bound applies,
+  // the one the window carried, not one worked out again from a record that may have changed since.
+  const range = args.cursor && args.bound ? { [edge.orderField]: { gte: args.bound } } : undefined;
   const page = await query({ cursor: args.cursor, filter, limit: size, order: "asc", ...(range ? { range } : {}) });
   return {
+    bound: range ? (args.bound ?? null) : null,
     earlierId: args.cursor ? (page.data[0]?.id ?? null) : null,
     far: false,
     found: true,

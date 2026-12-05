@@ -172,7 +172,7 @@ test("text in the declared safe-escape encoding is decoded; other text is left a
 
 // An in-memory resource server: one conversation of 5,000 messages and some from other conversations.
 // It implements the same filter / range / order / limit / cursor contract the records API documents.
-function store(total: number, extra: { id: string; data: Record<string, unknown> }[] = []) {
+function store(total: number, extra: { id: string; data: Record<string, unknown> }[] = [], hooks: { afterRead?: (reads: number, rows: { id: string; data: Record<string, unknown> }[]) => void } = {}) {
   const rows = [
     ...Array.from({ length: total }, (_, n) =>
       record(`conv-big:node-${String(n).padStart(5, "0")}`, {
@@ -212,12 +212,22 @@ function store(total: number, extra: { id: string; data: Record<string, unknown>
         );
       });
     }
-    matching = [...matching].sort((a, b) => String(a.data.create_time).localeCompare(String(b.data.create_time)) || a.id.localeCompare(b.id));
+    const order = (a: { id: string; data: Record<string, unknown> }, b: { id: string; data: Record<string, unknown> }) => String(a.data.create_time).localeCompare(String(b.data.create_time)) || a.id.localeCompare(b.id);
+    matching = [...matching].sort(order);
     if (opts.order === "desc") matching.reverse();
-    const start = opts.cursor ? Number(opts.cursor) : 0;
+    // A keyset cursor, as the server issues: the last record's order value and id; the next page is what follows it.
+    let start = 0;
+    if (opts.cursor) {
+      const [time, id] = JSON.parse(Buffer.from(opts.cursor, "base64url").toString()) as [string, string];
+      const after = matching.findIndex((row) => order(row, { data: { create_time: time }, id }) > 0);
+      start = after < 0 ? matching.length : after;
+    }
     const data = matching.slice(start, start + opts.limit);
     const more = start + opts.limit < matching.length;
-    return { data, has_more: more, next_cursor: more ? String(start + opts.limit) : undefined };
+    const lastRow = data.at(-1);
+    const result = { data, has_more: more, next_cursor: more && lastRow ? Buffer.from(JSON.stringify([lastRow.data.create_time, lastRow.id])).toString("base64url") : undefined };
+    hooks.afterRead?.(calls.length, rows);
+    return result;
   };
   return { calls, query, rows };
 }
@@ -229,7 +239,7 @@ test("the first page is the start of the conversation, in order, and never more 
   assert.equal(window.records[0]?.id, "conv-big:node-00000");
   assert.equal(window.records[39]?.id, "conv-big:node-00039");
   assert.equal(window.earlierId, null);
-  assert.equal(window.nextCursor, "40");
+  assert.ok(window.nextCursor);
   assert.equal(calls.length, 1);
   assert.deepEqual(calls[0]?.filter, { conversation_id: "conv-big", on_current_branch: "true" });
   assert.equal(calls[0]?.order, "asc");
@@ -306,7 +316,7 @@ test("the page after a window around a message in a shared timestamp carries on 
   const around = { id: tieId(49), orderValue: TIE_TIME };
   const first = await loadReadingWindow({ around, edge: pathEdge, parentKey: "conv-big", query, size: 40 });
   assert.ok(first.nextCursor);
-  const next = await loadReadingWindow({ around, cursor: first.nextCursor, edge: pathEdge, parentKey: "conv-big", query, size: 40 });
+  const next = await loadReadingWindow({ bound: TIE_TIME, cursor: first.nextCursor, edge: pathEdge, parentKey: "conv-big", query, size: 40 });
   // The next page starts at the message right after the last one shown, with no gap and no repeat.
   const order = [...tied].sort((a, b) => String(a.data.create_time).localeCompare(String(b.data.create_time)) || a.id.localeCompare(b.id)).map((r) => r.id);
   assert.equal(next.records[0]?.id, order[order.indexOf(first.records.at(-1)?.id ?? "") + 1]);
@@ -322,7 +332,7 @@ for (const n of [0, 12, 26, 27, 28, 39, 40, 49]) {
     assert.ok(window.records.length <= 40, `${window.records.length} records`);
     assert.ok(window.records.some((r) => r.id === tieId(n)));
     assert.ok(window.nextCursor);
-    const next = await loadReadingWindow({ around, cursor: window.nextCursor ?? "", edge: pathEdge, parentKey: "conv-big", query, size: 40 });
+    const next = await loadReadingWindow({ bound: TIE_TIME, cursor: window.nextCursor ?? "", edge: pathEdge, parentKey: "conv-big", query, size: 40 });
     const order = [...tied].sort((a, b) => String(a.data.create_time).localeCompare(String(b.data.create_time)) || a.id.localeCompare(b.id)).map((r) => r.id);
     assert.equal(next.records[0]?.id, order[order.indexOf(window.records.at(-1)?.id ?? "") + 1], "no gap and no repeat");
   });
@@ -352,10 +362,12 @@ test("a message with no order value opens at the start of its conversation", asy
 
 test("a later page continues from the server's cursor and offers the earlier page", async () => {
   const { query } = store(300);
-  const window = await loadReadingWindow({ cursor: "40", edge: pathEdge, parentKey: "conv-big", query, size: 40 });
+  const first = await loadReadingWindow({ edge: pathEdge, parentKey: "conv-big", query, size: 40 });
+  const window = await loadReadingWindow({ cursor: first.nextCursor ?? "", edge: pathEdge, parentKey: "conv-big", query, size: 40 });
   assert.equal(window.records[0]?.id, "conv-big:node-00040");
   assert.equal(window.earlierId, "conv-big:node-00040");
-  assert.equal(window.nextCursor, "80");
+  assert.equal(window.records.at(-1)?.id, "conv-big:node-00079");
+  assert.equal(window.bound, null);
 });
 
 test("messages off the path read are never loaded when the manifest declares the path", async () => {
@@ -383,7 +395,8 @@ test("a page after a window around a message keeps that window's bound, so the s
   const around = { id: "conv-big:node-00100", orderValue };
   const first = await loadReadingWindow({ around, edge: pathEdge, parentKey: "conv-big", query, size: 40 });
   assert.ok(first.nextCursor);
-  const next = await loadReadingWindow({ around, cursor: first.nextCursor, edge: pathEdge, parentKey: "conv-big", query, size: 40 });
+  const next = await loadReadingWindow({ bound: first.bound ?? undefined, cursor: first.nextCursor, edge: pathEdge, parentKey: "conv-big", query, size: 40 });
+  assert.equal(first.bound, orderValue);
   const last = calls.at(-1);
   assert.deepEqual(last?.range, { create_time: { gte: orderValue } });
   assert.equal(last?.cursor, first.nextCursor);
@@ -412,4 +425,48 @@ test("a message past the scan reads no more, and offers no cursor and no earlier
   assert.equal(missed.nextCursor, null);
   assert.equal(missed.earlierId, null);
   assert.ok(calls.length <= 8, `${calls.length} reads`);
+});
+
+// Records that arrive or leave while a person reads: the window's records and its next cursor must come from
+// the same read, so Next starts right after the last message shown, whatever changed between the reads.
+for (const [label, change] of [
+  ["a tied record inserted inside the cut", (rows: { id: string; data: Record<string, unknown> }[]) => rows.push(record("conv-big:b-tie-040a", { conversation_id: "conv-big", create_time: TIE_TIME, on_current_branch: true }))],
+  ["a record deleted inside the cut", (rows: { id: string; data: Record<string, unknown> }[]) => rows.splice(rows.findIndex((r) => r.id === tieId(40)), 1)],
+] as const) {
+  test(`${label} between the reads of a window does not make Next repeat or skip a message`, async () => {
+    let changed = false;
+    const copy = [...tied];
+    const { query } = store(0, copy, {
+      afterRead: (reads, rows) => {
+        // After the scan's second read, before the read that ends the window.
+        if (reads === 2 && !changed) {
+          changed = true;
+          change(rows);
+        }
+      },
+    });
+    const around = { id: tieId(30), orderValue: TIE_TIME };
+    const window = await loadReadingWindow({ around, edge: pathEdge, parentKey: "conv-big", query, size: 40 });
+    assert.ok(changed, "the store changed between the reads");
+    assert.ok(window.nextCursor);
+    const next = await loadReadingWindow({ bound: TIE_TIME, cursor: window.nextCursor ?? "", edge: pathEdge, parentKey: "conv-big", query, size: 40 });
+    const shown = window.records.map((r) => r.id);
+    assert.ok(next.records.every((r) => !shown.includes(r.id)), "no repeat");
+    // Nothing between the last shown and the first of the next page: the page ends where the next begins.
+    const all = store(0, [...tied.filter((r) => label.includes("deleted") ? r.id !== tieId(40) : true), ...(label.includes("inserted") ? [record("conv-big:b-tie-040a", { conversation_id: "conv-big", create_time: TIE_TIME, on_current_branch: true })] : [])]);
+    const whole = (await all.query({ filter: { conversation_id: "conv-big", on_current_branch: "true" }, limit: 1000, order: "asc" })).data.map((r) => r.id);
+    assert.equal(next.records[0]?.id, whole[whole.indexOf(shown.at(-1) ?? "") + 1], "no skip");
+  });
+}
+
+test("a window carries the bound it was issued under, and a later page uses it without the opened message", async () => {
+  const { calls, query } = store(0, tied);
+  const first = await loadReadingWindow({ around: { id: tieId(25), orderValue: TIE_TIME }, edge: pathEdge, parentKey: "conv-big", query, size: 40 });
+  assert.equal(first.bound, TIE_TIME);
+  // The opened message is gone and nothing else says what the bound was: the carried value is enough.
+  const next = await loadReadingWindow({ bound: first.bound ?? undefined, cursor: first.nextCursor ?? "", edge: pathEdge, parentKey: "conv-big", query, size: 40 });
+  assert.deepEqual(calls.at(-1)?.range, { create_time: { gte: TIE_TIME } });
+  assert.equal(next.bound, TIE_TIME);
+  const plain = await loadReadingWindow({ edge: pathEdge, parentKey: "conv-big", query, size: 40 });
+  assert.equal(plain.bound, null);
 });

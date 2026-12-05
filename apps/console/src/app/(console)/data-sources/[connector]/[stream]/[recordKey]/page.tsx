@@ -71,7 +71,7 @@ export default async function RecordDetailPage({
   searchParams,
 }: {
   params: Promise<{ connector: string; stream: string; recordKey: string }>;
-  searchParams?: Promise<{ technical?: string; around?: string; cursor?: string; own?: string }>;
+  searchParams?: Promise<{ technical?: string; around?: string; cursor?: string; from?: string; own?: string }>;
 }) {
   const { connector, stream, recordKey } = await params;
   const query = await searchParams;
@@ -192,7 +192,7 @@ export default async function RecordDetailPage({
   }
   const readingEdge = technical ? null : readingViewEdge(readingStreams, streamName);
   const reading = readingEdge
-    ? await readReadingPage({ around: query?.around, connectionId, connectorId, connectorInstanceId: readInstanceId, cursor: query?.cursor, edge: readingEdge, parentKey: record.id })
+    ? await readReadingPage({ around: query?.around, connectionId, connectorId, connectorInstanceId: readInstanceId, cursor: query?.cursor, edge: readingEdge, from: query?.from, parentKey: record.id })
     : null;
   if (reading?.unplaced && readingEdge && query?.around) {
     redirect(`/data-sources/${encodeURIComponent(connectionId)}/${encodeURIComponent(readingEdge.childStream)}/${encodeURIComponent(query.around)}?own=1`);
@@ -352,7 +352,7 @@ export default async function RecordDetailPage({
       kind={readingKind.charAt(0).toLowerCase() + readingKind.slice(1)}
       fromStartHref={reading.farIn ? recordPath : undefined}
       parentKind={singularKind(sourceRecordLabel(streamName, connectorStreams as never))}
-      laterHref={reading.nextCursor ? `${recordPath}?${query?.around ? `around=${encodeURIComponent(query.around)}&` : ""}cursor=${encodeURIComponent(reading.nextCursor)}` : undefined}
+      laterHref={reading.nextCursor ? `${recordPath}?${reading.bound ? `from=${encodeURIComponent(reading.bound)}&` : ""}cursor=${encodeURIComponent(reading.nextCursor)}` : undefined}
     />
   ) : null;
 

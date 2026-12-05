@@ -11,6 +11,8 @@ export interface ReadingPage {
   focusId?: string;
   earlierId: string | null;
   nextCursor: string | null;
+  /** The window's lower bound, to carry in the link to the next page. */
+  bound: string | null;
   /** The opened message is proven to be past what the page could scan to: it is shown alone, with a way to the start. */
   farIn: boolean;
   /** The opened message could be drawn but was not found in the order: the person is sent to its own page. */
@@ -29,11 +31,14 @@ export async function readReadingPage(args: {
   parentKey: string;
   around?: string | undefined;
   cursor?: string | undefined;
+  /** With `cursor`: the bound the cursor was issued under. */
+  from?: string | undefined;
 }): Promise<ReadingPage | null> {
   const { connectorId, connectionId, connectorInstanceId, edge, parentKey } = args;
   const scope = { connectionId, connectorInstanceId };
   try {
-    const opened = args.around
+    // After the first page, the window is carried by its cursor and bound, not found again from the opened message.
+    const opened = args.around && !args.cursor
       ? await optionalServerData(getRecord(connectorId, edge.childStream, args.around, scope))
       : null;
     // Only a child of this record that the reading view can draw can be opened inside it.
@@ -41,6 +46,7 @@ export async function readReadingPage(args: {
     const orderValue = focus?.data[edge.orderField];
     const window = await loadReadingWindow<StreamRecord>({
       ...(args.cursor ? { cursor: args.cursor } : {}),
+      ...(args.cursor && args.from ? { bound: args.from } : {}),
       ...(focus ? { around: { id: focus.id, orderValue: typeof orderValue === "string" ? orderValue : null } } : {}),
       edge,
       parentKey,
@@ -53,6 +59,7 @@ export async function readReadingPage(args: {
       return null;
     }
     return {
+      bound: window.bound,
       earlierId: window.earlierId,
       farIn,
       unplaced: Boolean(focus && !window.found && !window.far),

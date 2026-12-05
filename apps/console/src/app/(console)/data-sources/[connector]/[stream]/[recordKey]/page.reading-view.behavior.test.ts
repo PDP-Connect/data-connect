@@ -97,10 +97,22 @@ mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, {
       if (options.filter?.on_current_branch) rows = rows.filter((m) => String(m.data.on_current_branch) === options.filter?.on_current_branch);
       const bounds = options.range?.create_time;
       if (bounds) rows = rows.filter((m) => (bounds.gte === undefined || (m.data.create_time as string) >= bounds.gte) && (bounds.lt === undefined || (m.data.create_time as string) < bounds.lt));
+      const order = (a: { id: string; data: Record<string, unknown> }, b: { id: string; data: Record<string, unknown> }) => String(a.data.create_time).localeCompare(String(b.data.create_time)) || a.id.localeCompare(b.id);
+      rows = [...rows].sort(order);
       if (options.order === "desc") rows = [...rows].reverse();
-      const start = options.cursor ? Number(options.cursor) : 0;
-      const more = start + (options.limit ?? 50) < rows.length;
-      return { data: rows.slice(start, start + (options.limit ?? 50)), has_more: more, next_cursor: more ? String(start + (options.limit ?? 50)) : undefined, object: "list", warnings: [] };
+      // A keyset cursor, as the server issues: the last record's order value and id, and the query it belongs to.
+      const query = JSON.stringify([options.filter, options.range ?? null]);
+      let start = 0;
+      if (options.cursor) {
+        const [time, id, issuedFor] = JSON.parse(Buffer.from(options.cursor, "base64url").toString()) as [string, string, string];
+        if (issuedFor !== query) throw Object.assign(new Error("cursor does not match this query"), { name: "ResourceServerHttpError", status: 400 });
+        const after = rows.findIndex((m) => order(m, { data: { create_time: time }, id }) > 0);
+        start = after < 0 ? rows.length : after;
+      }
+      const limit = options.limit ?? 50;
+      const more = start + limit < rows.length;
+      const lastRow = rows.slice(start, start + limit).at(-1);
+      return { data: rows.slice(start, start + limit), has_more: more, next_cursor: more && lastRow ? Buffer.from(JSON.stringify([lastRow.data.create_time, lastRow.id, query])).toString("base64url") : undefined, object: "list", warnings: [] };
     },
   },
 });
@@ -244,12 +256,13 @@ test("the link to read from the start is a plain first page, and its next page c
   assert.equal(texts(second).length, 40);
 });
 
-test("a message inside the scan is marked, with no notice, and its next page keeps the time bound", async () => {
+test("a message inside the scan is marked, with no notice, and its next link carries the time bound it was issued under", async () => {
   const html = await render("conversations", "conv-tie", { around: "conv-tie:b-010" });
   assert.ok(html.includes("text-conv-tie:b-010<"));
   assert.equal((html.match(/data-focus/g) ?? []).length, 1);
   assert.ok(!html.includes("is further in"));
-  assert.equal(laterParams(html).around, "conv-tie:b-010");
+  assert.equal(laterParams(html).from, tieTime);
+  assert.equal(laterParams(html).around, undefined);
 });
 
 test("a message with no text to read stays on its own page, not in a conversation that would drop it", async () => {
@@ -300,4 +313,20 @@ test("a page reached by a redirect from a child is not sent on again", async () 
   // A message page carrying `around` came from a parent redirect: it renders, it does not redirect back or on.
   const html = await render("messages", "conv-big:node-4322", { around: "conv-big:node-4322" });
   assert.ok(html.includes("message-number-4321") || html.includes("Open the conversation"));
+});
+
+test("the next page of a window still reads when the message it was opened at is gone, because the bound travels in the link", async () => {
+  const first = await render("conversations", "conv-tie", { around: "conv-tie:b-010" });
+  const shown = texts(first);
+  const params = laterParams(first);
+  const at = messages.findIndex((m) => m.id === "conv-tie:b-010");
+  const [anchor] = messages.splice(at, 1);
+  try {
+    const second = await render("conversations", "conv-tie", params);
+    assert.ok(texts(second).length > 0, "the next page is still drawn");
+    const order = messages.filter((m) => m.data.conversation_id === "conv-tie" && typeof m.data.create_time === "string").sort((a, b) => String(a.data.create_time).localeCompare(String(b.data.create_time)) || a.id.localeCompare(b.id)).map((m) => m.id);
+    assert.equal(`conv-tie:${texts(second)[0]?.split(":")[1]}`, order[order.indexOf(shown.at(-1) ? `conv-tie:${shown.at(-1)?.split(":")[1]}` : "") + 1]);
+  } finally {
+    messages.splice(at, 0, anchor as never);
+  }
 });
