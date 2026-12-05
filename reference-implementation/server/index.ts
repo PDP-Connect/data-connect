@@ -343,6 +343,7 @@ import {
   resolveStorageBackend,
   schedulePostgresRunHistoryIndexMaintenance,
   schedulePostgresSemanticHnswMaintenance,
+  withPostgresTransaction,
 } from "./postgres-storage.ts";
 import { createGenericProviderAuthDispatch } from "./provider-auth/generic-dispatch.ts";
 import {
@@ -353,7 +354,8 @@ import {
 import {
   createPostgresRelationKeyIndexMaintainer,
   readDeclaredRelationKeyIndexes,
-  readRecordsRowEstimateBounded,
+  readRecordsRowEstimate,
+  RECORDS_ROW_ESTIMATE_BOUNDS,
   readRelationKeyIndexReport,
 } from "./postgres-relation-key-indexes.ts";
 import { createPreparingRecordsMarker, preparingRecordsMarkerPath } from "./preparing-records-marker.ts";
@@ -9301,7 +9303,8 @@ export async function startServer(
           databaseUrl: storageBackend.databaseUrl,
           listDeclared: () => withPostgresRelationKeyIndexSession((session) => readDeclaredRelationKeyIndexes(session)),
           log: relationKeyIndexLog,
-          readRowEstimate: () => withPostgresRelationKeyIndexSession((session) => readRecordsRowEstimateBounded(session)),
+          readRowEstimate: () =>
+            withPostgresTransaction((client) => readRecordsRowEstimate(client), { bounds: RECORDS_ROW_ESTIMATE_BOUNDS }),
           scope: relationKeyIndexScope,
         })
       : null;

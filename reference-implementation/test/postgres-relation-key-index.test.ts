@@ -23,6 +23,7 @@ import assert from "node:assert/strict";
 import net from "node:net";
 import test from "node:test";
 import * as relationKeyIndexes from "../server/postgres-relation-key-indexes.ts";
+import { runPostgresTransaction } from "../server/postgres-transaction.ts";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 import pg from "pg";
 import { registerConnector } from "../server/auth.ts";
@@ -494,6 +495,8 @@ function fakeClockMaintainer(
 		/** The row-estimate reader never settles (until `releaseRows` is called). */
 		rowsHang: false,
 		rowReads: 0,
+		/** Replaces the fake reader (a reader that goes through a real transaction on a fake pool). */
+		readRowEstimate: null as null | (() => Promise<number | null>),
 		releaseRows: () => undefined as void,
 	};
 	const indexes = (fields: string[]) =>
@@ -601,6 +604,9 @@ function fakeClockMaintainer(
 		},
 		log: () => undefined,
 		readRowEstimate: async () => {
+			if (state.readRowEstimate) {
+				return state.readRowEstimate();
+			}
 			state.rowReads += 1;
 			if (state.rowsFail) {
 				throw new Error("row estimate unavailable");
@@ -1133,19 +1139,158 @@ test("a stop does not leave a manifest check waiting on a reader that never sett
 	}
 });
 
-test("the row-estimate read the server makes runs under its own statement timeout and leaves the session clean", async () => {
-	const sent: string[] = [];
-	const session = {
+/** A pool whose connection records what is done to it; `hang` names a step that never settles, `fail` one that rejects. */
+function fakeTransactionPool(options: { hang?: string; fail?: string } = {}) {
+	const events: string[] = [];
+	const pending: (() => void)[] = [];
+	const classify = (text: string) =>
+		/^BEGIN/u.test(text)
+			? "begin"
+			: /^SET LOCAL/u.test(text)
+				? "set"
+				: /^COMMIT/u.test(text)
+					? "commit"
+					: /^ROLLBACK/u.test(text)
+						? "rollback"
+						: "other";
+	const client = {
 		async query(text: string) {
-			sent.push(text);
-			return { rowCount: 1, rows: [{ tuples: 123456 }] };
+			const step = classify(text);
+			events.push(step);
+			if (options.hang === step) {
+				await new Promise<void>((resolve) => pending.push(resolve));
+			}
+			if (options.fail === step) {
+				throw new Error(`${step} rejected`);
+			}
+			return { rowCount: 1, rows: [{ tuples: 42 }] };
+		},
+		release(destroy?: boolean | Error) {
+			events.push(destroy ? "release:destroyed" : "release");
 		},
 	};
-	const rows = await relationKeyIndexes.readRecordsRowEstimateBounded(session as never);
-	assert.equal(rows, 123456);
-	assert.match(sent[0] ?? "", /^BEGIN/);
-	assert.match(sent.join("\n"), /SET LOCAL statement_timeout/);
-	assert.equal(sent.at(-1), "ROLLBACK");
+	const pool = {
+		connect() {
+			events.push("connect");
+			if (options.hang !== "acquire") {
+				return Promise.resolve(client);
+			}
+			return new Promise<typeof client>((resolve) => {
+				pending.push(() => resolve(client));
+			});
+		},
+	};
+	return { events, pool, finishHungWork: () => pending.splice(0).forEach((resolve) => resolve()) };
+}
+
+/** Yields to the event loop until `condition` holds. */
+async function waitUntil(condition: () => boolean): Promise<void> {
+	while (!condition()) {
+		await new Promise<void>((resolve) => setImmediate(resolve));
+	}
+}
+
+const TRANSACTION_BOUNDS = { phaseTimeoutMs: 40, statementTimeoutMs: 1000 };
+const workThatFails = async () => {
+	throw new Error("the work failed");
+};
+
+test("a transaction without bounds behaves as it always did: commit and release, or roll back and release", async () => {
+	const ok = fakeTransactionPool();
+	assert.equal(await runPostgresTransaction(ok.pool, async () => "value"), "value");
+	assert.deepEqual(ok.events, ["connect", "begin", "commit", "release"]);
+	const failing = fakeTransactionPool({ fail: "rollback" });
+	await assert.rejects(runPostgresTransaction(failing.pool, workThatFails), /the work failed/u);
+	assert.deepEqual(failing.events, ["connect", "begin", "rollback", "release"]);
+});
+
+test("a bounded transaction that works sets its statement timeout and commits", async () => {
+	const { events, pool } = fakeTransactionPool();
+	assert.equal(await runPostgresTransaction(pool, async () => "value", { bounds: TRANSACTION_BOUNDS }), "value");
+	assert.deepEqual(events, ["connect", "begin", "set", "commit", "release"]);
+});
+
+test("a rejected ROLLBACK destroys the connection and keeps the original error", async () => {
+	const { events, pool } = fakeTransactionPool({ fail: "rollback" });
+	await assert.rejects(
+		runPostgresTransaction(pool, workThatFails, { bounds: TRANSACTION_BOUNDS }),
+		/the work failed/u,
+	);
+	assert.deepEqual(events.slice(-2), ["rollback", "release:destroyed"]);
+	assert.ok(!events.includes("release"), "a connection in an unknown state went back to the pool");
+});
+
+test("a ROLLBACK that never settles ends within its bound, destroys the connection and keeps the original error", async () => {
+	const { events, finishHungWork, pool } = fakeTransactionPool({ hang: "rollback" });
+	await settlesWithin(
+		"the bounded transaction",
+		assert.rejects(runPostgresTransaction(pool, workThatFails, { bounds: TRANSACTION_BOUNDS }), /the work failed/u),
+		2000,
+	);
+	finishHungWork();
+	assert.ok(events.includes("release:destroyed"));
+	assert.ok(!events.includes("release"));
+});
+
+for (const phase of ["acquire", "begin", "set", "commit"] as const) {
+	test(`a ${phase} that never settles ends the transaction within its bound`, async () => {
+		const { events, finishHungWork, pool } = fakeTransactionPool({ hang: phase });
+		await settlesWithin(
+			"the bounded transaction",
+			assert.rejects(runPostgresTransaction(pool, async () => "value", { bounds: TRANSACTION_BOUNDS }), /did not finish within/u),
+			2000,
+		);
+		finishHungWork();
+		await new Promise<void>((resolve) => setImmediate(resolve));
+		if (phase === "acquire") {
+			assert.ok(!events.includes("begin"), "a connection that arrived late was used");
+			assert.deepEqual(events.slice(-1), ["release"], "a late connection is given straight back");
+		} else {
+			assert.ok(events.includes("release:destroyed"));
+			assert.ok(!events.includes("release"));
+		}
+	});
+}
+
+test("work that never settles ends the transaction within its bound and destroys the connection", async () => {
+	const { events, pool } = fakeTransactionPool();
+	await settlesWithin(
+		"the bounded transaction",
+		assert.rejects(
+			runPostgresTransaction(pool, () => new Promise<string>(() => undefined), { bounds: TRANSACTION_BOUNDS }),
+			/did not finish within/u,
+		),
+		2000,
+	);
+	assert.ok(events.includes("release:destroyed"));
+	assert.ok(!events.includes("release"));
+});
+
+test("the row-estimate read a ROLLBACK that never settles cannot hold the single-flight slot for ever", async (t) => {
+	const { maintainer, state } = fakeClockMaintainer(t);
+	const { events, pool } = fakeTransactionPool({ hang: "rollback" });
+	state.readRowEstimate = () =>
+		runPostgresTransaction(pool, workThatFails, { bounds: TRANSACTION_BOUNDS }).then(() => 1);
+	try {
+		state.mode = "unproven";
+		state.unprovenFields = ["a"];
+		await maintainer.runAfterStart();
+		for (let check = 0; check < 3; check += 1) {
+			await settlesWithin("the manifest check", maintainer.checkManifests(), 2000);
+			// The check may give up before the bounded read ends: wait for the read to be over.
+			await settlesWithin(
+				"the bounded read",
+				waitUntil(() => events.filter((event) => event === "release:destroyed").length === check + 1),
+				2000,
+			);
+		}
+		assert.equal(events.filter((event) => event === "connect").length, 3, "the slot was never freed");
+		assert.equal(events.filter((event) => event === "release:destroyed").length, 3);
+		assert.ok(!events.includes("release"));
+	} finally {
+		await maintainer.stop();
+		resetRelationKeyIndexMaintenanceReceipt();
+	}
 });
 
 test("a pass that could not read the declared list keeps the unproven fields and their schedules", async (t) => {

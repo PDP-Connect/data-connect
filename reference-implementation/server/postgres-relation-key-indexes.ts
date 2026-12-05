@@ -72,8 +72,13 @@ const UNPROVEN_RECHECK_BASE_MS = 60 * 60_000;
 const UNPROVEN_RECHECK_MAX_MS = 24 * 60 * 60_000;
 /** The manifest check waits this long for the row estimate; a reader that has not answered by then is taken as unknown. */
 const ROW_ESTIMATE_READ_TIMEOUT_MS = 10_000;
-/** The server-side limit on the row-estimate query itself (it reads one catalog row; this is a backstop, not a budget). */
-const ROW_ESTIMATE_STATEMENT_TIMEOUT = "5s";
+/**
+ * The bounds on the transaction the server reads the row estimate in (`withPostgresTransaction` with `bounds`): the
+ * query reads one catalog row, so these are backstops. A phase that does not answer within `phaseTimeoutMs` (a pool
+ * with no free connection, a call that never returns, a ROLLBACK that never settles) ends the read with an error and
+ * destroys the connection; the server cancels the statement itself after `statementTimeoutMs`.
+ */
+export const RECORDS_ROW_ESTIMATE_BOUNDS = { phaseTimeoutMs: 8000, statementTimeoutMs: 5000 } as const;
 
 /** The background build's deadline for a table of these sizes: see `DEADLINE_ASSUMED_BYTES_PER_SECOND`; one day at most. */
 export function defaultRelationKeyIndexDeadlineMs(sizes: {
@@ -314,26 +319,6 @@ export async function readRecordsRowEstimate(
 	);
 	const tuples = Number(stats.rows[0]?.tuples ?? -1);
 	return tuples > 0 ? tuples : null;
-}
-
-/**
- * The same read under its own server-side `statement_timeout`, inside a transaction that is rolled back (`SET LOCAL`
- * ends with it, so the pooled connection goes back with the pool's settings). The pool in `postgres-storage.ts` sets no
- * statement or connect timeout of its own, so this is the reader's bound: a query that stalls is cancelled by the
- * server and the connection is released, and the maintainer's single-flight guard allows only one such read at a time.
- */
-export async function readRecordsRowEstimateBounded(
-	session: RelationKeyIndexSession,
-): Promise<number | null> {
-	await session.query("BEGIN");
-	try {
-		await session.query(
-			`SET LOCAL statement_timeout = '${ROW_ESTIMATE_STATEMENT_TIMEOUT}'`,
-		);
-		return await readRecordsRowEstimate(session);
-	} finally {
-		await session.query("ROLLBACK").catch(() => undefined);
-	}
 }
 
 /**
