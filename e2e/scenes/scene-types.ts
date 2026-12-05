@@ -189,10 +189,11 @@ export interface ScenePage {
   readonly signedOut?: true
   /**
    * From the invite intro the page opens on, press Continue, choose a password, fill the form and
-   * press Continue, ending on the recovery code. Acceptance spends the invite, so each size and
-   * theme starts with a fresh world.
+   * press Continue, ending on the recovery code. With `landOnHome`, then say the code is saved and
+   * press Continue, ending on where the person lands. Acceptance spends the invite, so each size
+   * and theme starts with a fresh world.
    */
-  readonly acceptInvite?: { readonly signInName: string; readonly password: string }
+  readonly acceptInvite?: { readonly signInName: string; readonly password: string; readonly landOnHome?: true }
   /** Press this button before the shot. Each size and theme starts with a fresh world. */
   readonly press?: string
   /** Fail a Next server action made by the press, to photograph the page's submit error. */

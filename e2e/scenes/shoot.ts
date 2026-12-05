@@ -403,6 +403,8 @@ async function capture(
       let signedOutContext: BrowserContext | null = null
       for (const [index, scenePage] of pages.entries()) {
         let path = fillPath(scenePage.path, seeded)
+        // The browser this page is met in: signed out for a page declared so, in every comparison below too.
+        const browserFor = scenePage.signedOut ? (signedOutContext ??= await openContext(false)) : context
         if (scenePage.pickerForm) {
           const authorize = new URL(path, stack.baseUrl)
           authorize.pathname = "/oauth/authorize"
@@ -420,8 +422,7 @@ async function capture(
         const backendProxies = stack.proxies.slice(0, 2)
         for (const proxy of backendProxies) proxy.unavailable = serverUnavailable
         for (const loading of options.loading && !scenePage.captureFault && !scenePage.holdHomeSummary ? [true, false] : [prolongedLoading]) {
-          if (scenePage.signedOut) signedOutContext ??= await openContext(false)
-          const page = await (scenePage.signedOut ? signedOutContext as BrowserContext : context).newPage()
+          const page = await browserFor.newPage()
           // Sample forbidden text during rendering as well as checking the settled page.
           if (scenePage.absent?.length) await page.addInitScript(watchForbiddenText, scenePage.absent)
           const errors: string[] = []
@@ -512,12 +513,18 @@ async function capture(
               await page.locator('input[type="file"]').setInputFiles({ buffer: Buffer.from(text), mimeType, name })
             }
             if (scenePage.acceptInvite) {
-              const { password, signInName } = scenePage.acceptInvite
+              const { landOnHome, password, signInName } = scenePage.acceptInvite
               await page.getByRole("button", { exact: true, name: "Continue" }).click()
               await page.getByRole("button", { exact: true, name: "Set a password" }).click()
               await page.getByLabel("Sign-in name").fill(signInName)
               await page.getByLabel("Password", { exact: true }).fill(password)
               await page.getByRole("button", { exact: true, name: "Continue" }).click()
+              if (landOnHome) {
+                await page.getByRole("heading", { name: "Save your recovery code" }).waitFor()
+                await page.getByLabel("I saved it").check()
+                await page.getByRole("link", { exact: true, name: "Continue" }).click()
+                await page.waitForURL(url => url.pathname === "/", { timeout: 30_000 })
+              }
             }
             if (scenePage.press) {
               if (asProxy && scenePage.failReadBeforePress)
@@ -606,13 +613,14 @@ async function capture(
           if (!loading && !scenePage.captureFault) try {
             Object.assign(record, await describeState(page, viewport, join(shotsDir, `${base}.see.txt`), join(shotsDir, `${base}.png`), stack.baseUrl))
             record.see = `shots/${base}.see.txt`
-            if (options.reveal !== undefined) {
+            // Accepting an invite spends it, so a page that does is photographed once and not opened again.
+            if (options.reveal !== undefined && !scenePage.acceptInvite) {
               await page.evaluate(NAME_SHIM)
               const chosen = chooseReveals(await page.evaluate(findReveals), { firstPage: index === 0, max: options.reveal })
               const opened: string[] = []
               let stale = 0
               for (const [k, candidate] of chosen.opened.entries()) {
-                const child = await context.newPage()
+                const child = await browserFor.newPage()
                 // A control that navigates away while it is read (a link that also declares a popup)
                 // destroys the page under the reader: that state is counted as stale, not a failed scene.
                 try {
@@ -678,12 +686,12 @@ async function capture(
         }
         // Compare each loading shot with the page that followed it.
         const pair = records.slice(-2)
-        if (pair.length === 2 && options.loading && !scenePage.captureFault && !scenePage.holdHomeSummary && pair[0].loading && !pair[1].loading) {
+        if (pair.length === 2 && options.loading && !scenePage.captureFault && !scenePage.holdHomeSummary && !scenePage.acceptInvite && pair[0].loading && !pair[1].loading) {
           const loadingFacts = (pair[0] as ShotRecord & { outline?: PageFacts }).outline
           const loadedFacts = await (async () => {
             // The fresh navigation compares the same state as the loading shot.
             if (asProxy) asProxy.failRead = initialReadFault
-            const page = await context.newPage()
+            const page = await browserFor.newPage()
             await page.goto(`${stack.baseUrl}${path}`, { waitUntil: "networkidle" }).catch(() => null)
             const result = await checksOf(page, sizeName === "phone")
             await page.close()
