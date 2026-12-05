@@ -6,7 +6,7 @@
 // the returned surface id opaque.
 
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 #[cfg(test)]
@@ -141,37 +141,49 @@ pub(crate) fn sandbox_unavailable_message() -> String {
 }
 
 /// Run ids the host released, each refused for `RELEASED_RUN_FENCE` after its
-/// latest release. The caller passes the time, so the fence is testable
-/// without waiting.
+/// latest release. There is one entry per run id: releasing a run again moves
+/// its entry, so memory follows the distinct runs released in the last window
+/// (the RI gives each run its own id and releases it once or twice), not the
+/// number of release calls. Entries expire on every call and on the idle tick
+/// of the server loop (`HostState::expire_released_runs`). The caller passes
+/// the time, so the fence is testable without waiting. A run id names one run:
+/// a released id that is used again for new work is refused for the window.
 #[derive(Default)]
 struct ReleasedRuns {
-    /// Oldest first. A run released again appears again; only its newest
-    /// entry counts.
-    order: VecDeque<(Instant, String)>,
-    released_at: HashMap<String, Instant>,
+    released: HashMap<String, (Instant, u64)>,
+    /// The same entries in expiry order. The sequence number keeps two
+    /// releases at one instant apart.
+    by_time: BTreeMap<(Instant, u64), String>,
+    next_sequence: u64,
 }
 
 impl ReleasedRuns {
     fn insert(&mut self, run_id: String, now: Instant) {
         self.expire(now);
-        self.released_at.insert(run_id.clone(), now);
-        self.order.push_back((now, run_id));
+        if let Some(previous) = self.released.remove(&run_id) {
+            self.by_time.remove(&previous);
+        }
+        let key = (now, self.next_sequence);
+        self.next_sequence += 1;
+        self.by_time.insert(key, run_id.clone());
+        self.released.insert(run_id, key);
     }
 
     fn contains(&mut self, run_id: &str, now: Instant) -> bool {
         self.expire(now);
-        self.released_at.contains_key(run_id)
+        self.released.contains_key(run_id)
     }
 
     fn expire(&mut self, now: Instant) {
-        while let Some((released, _)) = self.order.front() {
-            if now.saturating_duration_since(*released) < RELEASED_RUN_FENCE {
+        loop {
+            let Some(&(released, sequence)) = self.by_time.keys().next() else {
+                break;
+            };
+            if now.saturating_duration_since(released) < RELEASED_RUN_FENCE {
                 break;
             }
-            if let Some((released, run_id)) = self.order.pop_front() {
-                if self.released_at.get(&run_id) == Some(&released) {
-                    self.released_at.remove(&run_id);
-                }
+            if let Some(run_id) = self.by_time.remove(&(released, sequence)) {
+                self.released.remove(&run_id);
             }
         }
     }
@@ -245,6 +257,14 @@ impl HostState {
         #[cfg(not(test))]
         {
             Instant::now()
+        }
+    }
+
+    /// Forget the released runs whose window ended, so an idle host does not
+    /// keep them until the next request.
+    fn expire_released_runs(&self) {
+        if let Ok(mut released) = self.cancelled_runs.lock() {
+            released.expire(self.now());
         }
     }
 
@@ -1125,6 +1145,7 @@ fn run_server(listener: TcpListener, state: Arc<HostState>, token: String, stop:
                 });
             }
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                state.expire_released_runs();
                 thread::sleep(Duration::from_millis(25));
             }
             Err(error) => {
@@ -2123,7 +2144,7 @@ wait "$server_pid"
             "a later release keeps its own window"
         );
         assert!(!released.contains("run-0", start + RELEASED_RUN_FENCE + Duration::from_secs(1)));
-        assert!(released.order.is_empty() && released.released_at.is_empty(), "nothing is kept after every window ended");
+        assert!(released.by_time.is_empty() && released.released.is_empty(), "nothing is kept after every window ended");
     }
 
     #[test]
@@ -2132,9 +2153,31 @@ wait "$server_pid"
         let mut released = ReleasedRuns::default();
         released.insert("run-x".into(), start);
         released.insert("run-x".into(), start + RELEASED_RUN_FENCE - Duration::from_secs(1));
+        for _ in 0..1000 {
+            released.insert("run-x".into(), start + RELEASED_RUN_FENCE - Duration::from_secs(1));
+        }
 
+        assert_eq!(released.by_time.len(), 1, "one expiry entry per run id");
+        assert_eq!(released.released.len(), 1);
         assert!(released.contains("run-x", start + RELEASED_RUN_FENCE + Duration::from_secs(60)));
         assert!(!released.contains("run-x", start + RELEASED_RUN_FENCE * 2));
+    }
+
+    #[test]
+    fn an_idle_host_forgets_released_runs_when_their_window_ends() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let host = start_test_host(&temp);
+        host.state.release_run("run-idle");
+        host.state.advance_clock(RELEASED_RUN_FENCE - Duration::from_secs(1));
+        host.state.expire_released_runs();
+        let kept = host.state.cancelled_runs.lock().expect("released runs").released.len();
+        host.state.advance_clock(Duration::from_secs(2));
+        host.state.expire_released_runs();
+        let left = host.state.cancelled_runs.lock().expect("released runs").released.len();
+        host.shutdown();
+
+        assert_eq!(kept, 1, "the run is still fenced inside its window");
+        assert_eq!(left, 0, "no request was needed to forget it");
     }
 
     #[test]
