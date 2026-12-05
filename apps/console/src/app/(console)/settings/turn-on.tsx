@@ -171,12 +171,15 @@ export function AllowCard({
   busy,
   onAllow,
   onOther,
+  onRetry,
 }: {
   action: Action;
   draft: Draft;
   busy: boolean;
   /** May return a promise; the card ignores a second click until it settles. */
   onAllow: (action: Action, input: { value?: string; secret?: string }) => void;
+  /** Reads the step's details again. Shown only when they did not load. */
+  onRetry: () => void;
   /** Absent when no other way can be chosen: the button is then not shown. */
   onOther?: () => void;
 }) {
@@ -234,6 +237,11 @@ export function AllowCard({
         >
           Allow
         </Button>
+        {complete ? null : (
+          <Button tone="outlined" disabled={busy} onClick={onRetry} type="button">
+            Try again
+          </Button>
+        )}
         {onOther ? (
           <Button tone="outlined" disabled={busy} onClick={onOther} type="button">
             Choose another way

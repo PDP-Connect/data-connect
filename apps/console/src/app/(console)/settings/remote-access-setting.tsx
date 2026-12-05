@@ -1443,6 +1443,7 @@ export function RemoteAccessSetting({
                   busy={mutationBlocked}
                   draft={done.draft}
                   onAllow={(action, input) => allow(done.draft, action, input, true)}
+                  onRetry={refresh}
                 />
               ) : done?.kind === "allow" ? (
                 <AllowCard
@@ -1450,6 +1451,7 @@ export function RemoteAccessSetting({
                   busy={mutationBlocked}
                   draft={done.draft}
                   onAllow={(action, input) => allow(done.draft, action, input)}
+                  onRetry={refresh}
                   {...(anotherWay ? { onOther: chooseAnotherWay } : {})}
                 />
               ) : null}
