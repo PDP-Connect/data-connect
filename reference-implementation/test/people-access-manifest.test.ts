@@ -142,8 +142,8 @@ const RED_BUDGET = { conflict: 0, known_red: 17, needs_decision: 0 };
 const SETTLED_BUDGET = {
 	claimed_not_tested: 14,
 
-	green_guard: 249,
-	not_applicable: 132,
+	green_guard: 256,
+	not_applicable: 133,
 	refused: 184,
 };
 
@@ -153,7 +153,7 @@ const SETTLED_BUDGET = {
  * this number; a new route cannot start as pending without a reviewer raising it.
  */
 
-const READ_AUTHORITY_BUDGET = { function: 157, "pending:S2": 86, "pending:S3": 4 };
+const READ_AUTHORITY_BUDGET = { function: 158, "pending:S2": 86, "pending:S3": 4 };
 
 
 let world: PeopleWorld;
@@ -524,6 +524,7 @@ test("a server route that reads a person's data goes through the read authority 
 		"AS GET /_ref/grants/:grantId/timeline",
 		"AS GET /_ref/inbox/:runId",
 		"AS GET /_ref/inbox/:runId.json",
+		"AS GET /_ref/owner-live/:token/events",
 		"AS GET /_ref/provider-app-config",
 		"AS GET /_ref/records/timeline",
 		"AS GET /_ref/records/version-stats",
