@@ -324,7 +324,11 @@ export default async function RecordDetailPage({
   // left to the technical details page. Read as a conversation, so is a field with no plain label; the fields the
   // manifest names show in the open, and dates and yes/no values sit under one fold.
   const identifiers = declaredIdentifiers(childManifestStream as Parameters<typeof declaredIdentifiers>[0]);
-  const shown = fieldEntries.filter(([name, value]) => fieldPlacement({ identifiers, label: fieldLabels[name], leftoverIsTechnical: Boolean(reading), name, role: fieldCapabilities.find(field => field.name === name)?.role, schema: recordMetadata?.field_capabilities?.[name]?.schema ?? fieldProperties?.[name], value }) !== "technical");
+  // The author the manifest declares, of a record that has a body, is read above the body and not again below it.
+  const authorField = textPartCount > 0 ? fieldCapabilities.find(field => field.role === "actor")?.name : undefined;
+  const authorValue = authorField ? record.data[authorField] : undefined;
+  const author = typeof authorValue === "string" && authorValue.trim() ? authorValue.trim() : undefined;
+  const shown = fieldEntries.filter(([name]) => !(author && name === authorField)).filter(([name, value]) => fieldPlacement({ identifiers, label: fieldLabels[name], leftoverIsTechnical: Boolean(reading), name, role: fieldCapabilities.find(field => field.name === name)?.role, schema: recordMetadata?.field_capabilities?.[name]?.schema ?? fieldProperties?.[name], value }) !== "technical");
   const namedRows = reading ? shown.filter(([name]) => fieldLabels[name]).map(renderField) : [];
   const fieldRows = (reading ? shown.filter(([name]) => !fieldLabels[name]) : shown).map(renderField);
   const recordPath = `${streamHref}/${encodeURIComponent(recordId)}`;
@@ -365,7 +369,7 @@ export default async function RecordDetailPage({
         trail={navTrail("/data-sources", { href: connectorHref, label: sourceLabel }, { href: streamHref, label: sourceRecordLabel(streamName, connectorStreams as never) })}
         technical={`${streamHref}/${encodeURIComponent(recordId)}?technical=1`}
         foldFields={textPartCount > 0 || Boolean(reading)}
-        foldLabel={reading ? "Details" : undefined}
+        author={author}
         named={namedRows.length ? namedRows : undefined}
         text={<>{readingNode}{parts.filter(part => part.texts.length).map(part => <RowGroup key={part.relation ?? part.stream} label={textPartCount > 1 ? humanizeFieldLabel(part.stream) : undefined}>{part.texts.map(text => <p key={text} className="rr-g-record-text">{text}</p>)}</RowGroup>)}</>}
         fields={fieldRows.length ? fieldRows : null}

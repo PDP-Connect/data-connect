@@ -22,7 +22,7 @@ const at = (html: string, needle: string) => {
 
 test("a record page reads title, source and date, main text, other details, then what it is related to", () => {
   const html = render(true, true);
-  const order = ["Lease renewal", "Gmail · Dec 4, 2026", "MAIN-TEXT", "Other details", "OTHER-FIELD", "RELATED-ROW"].map(needle => at(html, needle));
+  const order = ["Lease renewal", "Gmail · Dec 4, 2026", "MAIN-TEXT", ">Details<", "OTHER-FIELD", "RELATED-ROW"].map(needle => at(html, needle));
   assert.deepEqual(order, [...order].sort((a, b) => a - b));
   // The other fields are inside the fold.
   assert.ok(at(html, "<details") < at(html, "OTHER-FIELD") && at(html, "OTHER-FIELD") < at(html, "</details>"));
@@ -34,9 +34,9 @@ test("a record with no main text shows its fields in the open", () => {
   assert.ok(at(html, "Gmail · Dec 4, 2026") < at(html, "OTHER-FIELD"));
 });
 
-test("a record read as a conversation names its other fields Details, under a fold, after the text and the named fields", () => {
+test("a record names its other fields Details, under a fold, after the text and the named fields", () => {
   const html = renderToStaticMarkup(React.createElement(RecordPage, {
-    title: "Whey isolate deals", origin: "ChatGPT · Dec 4, 2026", trail: navTrail("/data-sources", { label: "Whey isolate deals" }), technical: "/t", foldFields: true, foldLabel: "Details",
+    title: "Whey isolate deals", origin: "ChatGPT · Dec 4, 2026", trail: navTrail("/data-sources", { label: "Whey isolate deals" }), technical: "/t", foldFields: true,
     text: React.createElement("p", null, "THE-CONVERSATION"),
     named: React.createElement("p", null, "NAMED-FIELD"),
     fields: React.createElement("p", null, "UNNAMED-FIELD"),
@@ -48,9 +48,9 @@ test("a record read as a conversation names its other fields Details, under a fo
 });
 
 test("a record with a fold has one fold, and the technical details link sits inside it, not beside it", () => {
-  for (const foldLabel of [undefined, "Details"]) {
+  {
     const html = renderToStaticMarkup(React.createElement(RecordPage, {
-      title: "Whey isolate deals", origin: "ChatGPT · Dec 4, 2026", trail: navTrail("/data-sources", { label: "Whey isolate deals" }), technical: "/t", foldFields: true, ...(foldLabel ? { foldLabel } : {}),
+      title: "Whey isolate deals", origin: "ChatGPT · Dec 4, 2026", trail: navTrail("/data-sources", { label: "Whey isolate deals" }), technical: "/t", foldFields: true,
       text: React.createElement("p", null, "THE-TEXT"),
       fields: React.createElement("p", null, "UNNAMED-FIELD"),
     }));
@@ -64,4 +64,14 @@ test("a record with a fold has one fold, and the technical details link sits ins
 test("a record with no fold keeps the technical details link at the foot", () => {
   const html = render(false, false);
   assert.equal(html.split('href="/t"').length - 1, 1);
+});
+
+test("the author of a record with a body is read above the body, and nowhere else", () => {
+  const html = renderToStaticMarkup(React.createElement(RecordPage, {
+    title: "Lease renewal", origin: "Gmail · Dec 4, 2026", trail: navTrail("/data-sources", { label: "Lease renewal" }), technical: "/t", foldFields: true, author: "Alex Rivera",
+    text: React.createElement("p", null, "MAIN-TEXT"),
+    fields: React.createElement("p", null, "OTHER-FIELD"),
+  }));
+  assert.ok(at(html, "Gmail · Dec 4, 2026") < at(html, "Alex Rivera") && at(html, "Alex Rivera") < at(html, "MAIN-TEXT"));
+  assert.equal(html.split("Alex Rivera").length - 1, 1);
 });

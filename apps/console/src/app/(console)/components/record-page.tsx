@@ -11,7 +11,7 @@ import { TechnicalDetailsLink } from "./technical-details-link.tsx";
  * the content. What the record is related to comes last. A page has one fold: the link to its
  * technical details sits at the end of it, and at the foot only when there is no fold.
  */
-export function RecordPage({ title, origin, trail, technical, text, named, fields, related, foldFields, foldLabel = "Other details" }: {
+export function RecordPage({ title, origin, trail, technical, text, named, fields, related, foldFields, author }: {
   title: string;
   /** Source and date, directly under the title. */
   origin: ReactNode;
@@ -25,15 +25,16 @@ export function RecordPage({ title, origin, trail, technical, text, named, field
   fields?: ReactNode;
   related?: ReactNode;
   foldFields: boolean;
-  /** What the fold over the other fields is called. */
-  foldLabel?: string;
+  /** Who wrote the record, as the manifest declares it, read above the main text. */
+  author?: string | undefined;
 }) {
   const folded = Boolean(fields && foldFields);
   return (
     <ThingPage title={title} intro={origin} trail={trail} technical={folded ? undefined : technical}>
+      {author ? <p className="rr-g-record-author">{author}</p> : null}
       {text}
       {named ? <RowGroup>{named}</RowGroup> : null}
-      {fields ? folded ? <TechnicalDisclosure label={foldLabel}><RowGroup>{fields}</RowGroup><TechnicalDetailsLink href={technical} /></TechnicalDisclosure> : <RowGroup>{fields}</RowGroup> : null}
+      {fields ? folded ? <TechnicalDisclosure label="Details"><RowGroup>{fields}</RowGroup><TechnicalDetailsLink href={technical} /></TechnicalDisclosure> : <RowGroup>{fields}</RowGroup> : null}
       {related}
     </ThingPage>
   );

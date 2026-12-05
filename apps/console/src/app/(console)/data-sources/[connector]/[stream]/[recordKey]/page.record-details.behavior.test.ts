@@ -17,7 +17,7 @@ mock.module(new URL("../../../../history/server-day.ts", import.meta.url).href, 
 
 const streams = [
   {
-    name: "mail",
+    name: "messages",
     primary_key: ["id"],
     query: { expand: [{ name: "body" }] },
     schema: {
@@ -36,7 +36,7 @@ const streams = [
       },
     },
   },
-  { display: { feed_role: "part" }, name: "mail_bodies", primary_key: ["id"], relationships: [{ cardinality: "has_one", foreign_key: "mail_id", stream: "mail" }], schema: { properties: { id: { type: "string" }, mail_id: { type: "string" }, text: { type: "string", x_pdpp_role: "primary-title" } } } },
+  { display: { feed_role: "part" }, name: "mail_bodies", primary_key: ["id"], relationships: [{ cardinality: "has_one", foreign_key: "mail_id", stream: "messages" }], schema: { properties: { id: { type: "string" }, mail_id: { type: "string" }, text: { type: "string", x_pdpp_role: "primary-title" } } } },
 ];
 const data = {
   folder: "Inbox",
@@ -64,11 +64,11 @@ mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, {
   namedExports: {
     getRecord: async (_c: string, stream: string) => {
       if (stream === "mail_bodies") return body;
-      return { data, emitted_at: data.received_at, expanded: withBody ? { body } : {}, id: "m-1", object: "record", stream: "mail", warnings: [] };
+      return { data, emitted_at: data.received_at, expanded: withBody ? { body } : {}, id: "m-1", object: "record", stream: "messages", warnings: [] };
     },
     getStreamMetadata: async (_c: string, stream: string) =>
-      stream === "mail"
-        ? { expand_capabilities: [{ cardinality: "has_one", child_parent_key_field: "mail_id", granted: true, name: "body", stream: "mail_bodies", target_stream: "mail_bodies", usable: true }], field_capabilities: { subject: { role: "primary-title" } } }
+      stream === "messages"
+        ? { expand_capabilities: [{ cardinality: "has_one", child_parent_key_field: "mail_id", granted: true, name: "body", stream: "mail_bodies", target_stream: "mail_bodies", usable: true }], field_capabilities: { from_name: { granted: true, role: "actor" }, subject: { role: "primary-title" } } }
         : { expand_capabilities: [], field_capabilities: { text: { granted: true, role: "primary-title" } } },
     listConnectorManifests: async () => [{ connector_id: "c", streams }],
     queryRecords: async () => ({ data: [], has_more: false, object: "list", warnings: [] }),
@@ -77,18 +77,22 @@ mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, {
 
 async function render() {
   const { default: Page } = await import("./page.tsx");
-  const element = await Page({ params: Promise.resolve({ connector: "cin_1", recordKey: "m-1", stream: "mail" }), searchParams: Promise.resolve({}) });
+  const element = await Page({ params: Promise.resolve({ connector: "cin_1", recordKey: "m-1", stream: "messages" }), searchParams: Promise.resolve({}) });
   return renderToStaticMarkup(element as React.ReactElement);
 }
 
-test("a record with a body keeps plain values and dates under Other details, reads yes/no as Yes or No, and leaves ids and objects off the page", async () => {
+test("a record with a body keeps plain values and dates under Details, reads yes/no as Yes or No, and leaves ids and objects off the page", async () => {
   withBody = true;
   const html = await render();
   assert.ok(html.includes("Hello, the renewal is attached."));
   const fold = html.indexOf("<details");
   assert.ok(fold > html.indexOf("Hello, the renewal"), "the details sit after the text");
   const details = html.slice(fold);
-  assert.ok(details.includes("Alex Rivera") && details.includes("Inbox") && details.includes("1842"), "plain values stay");
+  assert.ok(details.includes("Inbox") && details.includes("1842"), "plain values stay");
+  // One name for the fold, and the declared author is read above the body, not inside it.
+  assert.ok(html.includes(">Details<") && !html.includes("Other details"));
+  assert.ok(html.indexOf("Alex Rivera") > -1 && html.indexOf("Alex Rivera") < html.indexOf("Hello, the renewal"), "the author is above the body");
+  assert.ok(!details.includes("Alex Rivera") && !details.includes("From name"), "and not in the fold");
   assert.match(details, /Read<[\s\S]*?>No</);
   assert.match(details, /Starred<[\s\S]*?>Yes</);
   assert.ok(!html.includes("Is read") && !html.includes("Is starred") && !html.includes(">true<") && !html.includes(">false<"));
