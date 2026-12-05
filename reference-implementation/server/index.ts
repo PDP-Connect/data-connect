@@ -8475,7 +8475,7 @@ function buildRsApp(opts: ServerOpts = {}) {
   // `person_data` carries no admin flag, so an install asks the people store about the person who signed in.
   const callerIsInstallAdmin = async (req: unknown): Promise<boolean> => {
     const subject = (req as { readAuthority?: ReadAuthority }).readAuthority?.reader.subjectId;
-    return subject ? (await createPeopleStore().findBySubject(subject))?.isAdmin === true : false;
+    return subject ? isLiveAdmin(await createPeopleStore().findBySubject(subject)) : false;
   };
 
   mountOwnerConnectorInstall(app, {
