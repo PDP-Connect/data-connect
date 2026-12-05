@@ -298,7 +298,7 @@ import { createOwnerAuthPlaceholder, OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./own
 import { personalDatasetReads } from "./personal-dataset.ts";
 import { READS_THROUGH_READ_AUTHORITY, type ReadAuthority, type ReadAuthorityDeps, type ReadAuthorityRequest, installAdminRefusalMessage, openInstanceSession, ownDataOwner, readAuthorityMiddleware, resolveReadAuthority } from "./read-authority.ts";
 import { purgeExpiredPeople } from "./people-purge.ts";
-import { createPeopleStore, isPersonDisabled } from "./stores/people-store.ts";
+import { createPeopleStore, isLiveAdmin, isPersonDisabled } from "./stores/people-store.ts";
 import { readOidcConfig } from "./stores/people-oidc-store.ts";
 import { resolvePushRecipients } from "./push-recipients.ts";
 import { mountOwnerSetupRoutes } from "./owner-setup.ts";
@@ -5687,7 +5687,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
       return base ? trustedMcpResource(base) : null;
     },
     getOwnerSubjectId,
-    isServerAdmin: async (subjectId: string) => (await readAuthorityPeople.findBySubject(subjectId))?.isAdmin === true,
+    isServerAdmin: async (subjectId: string) => isLiveAdmin(await readAuthorityPeople.findBySubject(subjectId)),
     getPendingApprovalDetail: (approvalId: string, subjectId: string) =>
       getPendingApprovalDetail(approvalId, subjectId, "single-person"),
     getConsentRequestOutcome: (approvalId: string, subjectId: string) =>
@@ -6081,8 +6081,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
       ...(opts.localPlaygroundBrowserHelpers ? { browserHelpers: opts.localPlaygroundBrowserHelpers } : {}),
       emitTimelineEvent: emitSpineEvent,
       isLiveLocalAdmin: async (subjectId: string) => {
-        const person = await readAuthorityPeople.findBySubject(subjectId);
-        return Boolean(person?.isAdmin && person.removedAt === null && person.pausedAt === null);
+        return isLiveAdmin(await readAuthorityPeople.findBySubject(subjectId));
       },
       logger: opts.streamingLogger,
       onSessionTerminal: async ({

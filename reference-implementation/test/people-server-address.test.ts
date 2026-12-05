@@ -11,6 +11,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { actAs, personActor } from "./helpers/people/actors.ts";
+import { createPeopleStore, isLiveAdmin, type PersonRecord } from "../server/stores/people-store.ts";
 import { type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
 
 let world: PeopleWorld;
@@ -50,4 +51,18 @@ test("a member can read the server address; the deployment report still refuses 
 test("someone not signed in is not told the address", async () => {
   const response = await fetch(new URL("/_ref/server-address", world.asUrl), { headers: { Accept: "application/json" } });
   assert.equal(response.status, 401);
+});
+
+test("a paused or removed admin is not told she runs the server", async () => {
+  // A paused or removed person's session is refused before the route runs, so the rule is checked on the
+  // record the route reads: the real admin, and the same record paused and removed.
+  const admin = await createPeopleStore().findBySubject(world.people.A.subject);
+  assert.ok(admin?.isAdmin, "control: A is an admin");
+  assert.equal(isLiveAdmin(admin), true, "a live admin runs the server");
+  const paused: PersonRecord = { ...admin, pausedAt: Date.now() };
+  const removed: PersonRecord = { ...admin, removedAt: Date.now() };
+  assert.equal(isLiveAdmin(paused), false, "a paused admin does not");
+  assert.equal(isLiveAdmin(removed), false, "a removed admin does not");
+  assert.equal(isLiveAdmin({ ...admin, isAdmin: false }), false, "a live member does not");
+  assert.equal(isLiveAdmin(undefined), false, "someone with no record does not");
 });

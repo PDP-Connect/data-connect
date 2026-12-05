@@ -105,6 +105,11 @@ export async function isPersonDisabled(subjectId: string): Promise<boolean> {
 	));
 }
 
+/** An admin who can act now: neither paused nor removed. A paused or removed admin keeps the role but not the standing. */
+export function isLiveAdmin(person: PersonRecord | null | undefined): boolean {
+	return person?.isAdmin === true && person.removedAt === null && person.pausedAt === null;
+}
+
 async function first<T extends QueryResultRow>(
 	sql: string,
 	params: readonly unknown[] = [],
