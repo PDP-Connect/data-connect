@@ -788,7 +788,7 @@
 			"class": "person",
 			"evidence": "replayed",
 			"result": "green_guard",
-			"reason": "Replayed: B's answer differs from A's although the two hold different amounts.",
+			"reason": "Replayed: A's settings are the environment password of an admin and B's are B's own app password of a member, each exactly.",
 			"readAuthority": "pending:S2"
 		},
 		"AS GET /owner/people": {
@@ -1901,7 +1901,7 @@
 			"class": "person",
 			"evidence": "replayed",
 			"result": "green_guard",
-			"reason": "Replayed: B's answer differs from A's although the two hold different amounts.",
+			"reason": "Replayed: A's inventory holds A's two messages and B's holds B's one (an install-wide sum is three), each exactly, with one attachment each.",
 			"readAuthority": "pending:S2"
 		},
 		"RS GET /v1/event-subscriptions": {
@@ -2032,7 +2032,7 @@
 			"class": "person",
 			"evidence": "replayed",
 			"result": "green_guard",
-			"reason": "Replayed: B's answer differs from A's although the two hold different amounts.",
+			"reason": "Replayed: A's answer holds A's own app-reads revision, and B's holds only B's own app-reads revision and none of A's or the install-wide topics.",
 			"readAuthority": "pending:S2"
 		},
 		"RS GET /v1/owner/reachability/catalog": {

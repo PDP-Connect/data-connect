@@ -130,6 +130,8 @@ export interface Observation {
 	readonly leaked: readonly string[];
 	/** B's and A's answers to the same GET, without fields that move, are not equal. */
 	readonly bodyDiffers?: boolean;
+	/** For a route in `EXACT_ANSWER`: what is wrong with the two answers, or null when each person sees exactly their own. */
+	readonly exactWrong?: string | null;
 	/** B's answer has no body at all. */
 	readonly bodyEmpty?: boolean;
 	/** A's own names in A's own answer to the same GET. Empty: the control is vacuous. */
@@ -171,10 +173,85 @@ export const COUNT_ORACLE = new Set([
 	"AS GET /_ref/dataset/size",
 	"AS GET /_ref/grant-packages/count",
 	"AS GET /_ref/explore/records/buckets",
-	"AS GET /owner/password",
-	"RS GET /v1/connectors",
-	"RS GET /v1/owner/live/revisions",
 ]);
+
+/**
+ * Routes whose answer names the caller's own settings, inventory or revision. Two different bodies prove little:
+ * an install-wide count or revision attributed to the wrong person differs from A's answer too. Each entry says
+ * exactly what each person must see, and the replay is green only when B's answer is exactly B's and holds none of A's.
+ * It returns what is wrong, or null when the answer is exactly what that person's seed gives.
+ */
+interface ExactAnswers {
+	readonly a: Person;
+	readonly b: Person;
+	/** Each person's `app-reads` revision as seeded. */
+	readonly revisionA: string;
+	readonly revisionB: string;
+	/** A's own answer to the same request, and B's answer to it. */
+	readonly ownA: unknown;
+	readonly seenB: unknown;
+}
+
+const asRecord = (value: unknown): Record<string, unknown> =>
+	typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
+
+const sorted = (value: unknown): unknown =>
+	Array.isArray(value)
+		? value.map(sorted)
+		: typeof value === "object" && value !== null
+			? Object.fromEntries(
+					Object.entries(value)
+						.sort(([left], [right]) => left.localeCompare(right))
+						.map(([name, inner]) => [name, sorted(inner)]),
+				)
+			: value;
+
+const same = (left: unknown, right: unknown) => JSON.stringify(sorted(left)) === JSON.stringify(sorted(right));
+
+function gmailCounts(body: unknown): unknown {
+	const data = asRecord(body).data;
+	const connector = (Array.isArray(data) ? data : [])
+		.map(asRecord)
+		.find((entry) => asRecord(entry.source).id === "gmail");
+	const streams = Array.isArray(connector?.streams) ? connector.streams.map(asRecord) : [];
+	return Object.fromEntries(
+		streams
+			.filter((stream) => Number(stream.record_count) > 0)
+			.map((stream) => [stream.name, stream.record_count]),
+	);
+}
+
+export const EXACT_ANSWER: Record<string, (c: ExactAnswers) => string | null> = {
+	"AS GET /owner/password": ({ ownA, seenB }) => {
+		const expected = (source: string, isAdmin: boolean) => ({ is_admin: isAdmin, source });
+		const pick = (body: unknown) => {
+			const record = asRecord(body);
+			return { is_admin: record.is_admin, source: record.source };
+		};
+		if (!same(pick(ownA), expected("env", true))) return `A's own settings are ${JSON.stringify(pick(ownA))}`;
+		return same(pick(seenB), expected("app", false))
+			? null
+			: `B's settings are ${JSON.stringify(pick(seenB))}, not B's own (app password, not admin)`;
+	},
+	"RS GET /v1/connectors": ({ a, b, ownA, seenB }) => {
+		// Each person is seeded one message and one attachment; the replay then gives A a second message (see `seedTargets`
+		// where A ingests `msg_a_2`), so an install-wide sum (3) and a swap of the two people's counts both differ.
+		const want = (p: Person) => ({ attachments: 1, messages: p.id === "A" ? 2 : 1 });
+		if (!same(gmailCounts(ownA), want(a))) return `A's own inventory holds ${JSON.stringify(gmailCounts(ownA))}`;
+		return same(gmailCounts(seenB), want(b))
+			? null
+			: `B's inventory holds ${JSON.stringify(gmailCounts(seenB))}; B's own is ${JSON.stringify(want(b))}`;
+	},
+	"RS GET /v1/owner/live/revisions": ({ ownA, revisionA, revisionB, seenB }) => {
+		const revisions = (body: unknown) => asRecord(asRecord(asRecord(body).data).revisions);
+		if (revisionA === revisionB) return "the two people's seeded revisions are equal, so the route cannot tell them apart";
+		if (revisions(ownA)["app-reads"] !== revisionA) return "A's own app-reads revision is not the one A's reads set";
+		const seen = revisions(seenB);
+		if (!same(Object.keys(seen), ["app-reads"])) return `B sees install-wide topics: ${Object.keys(seen)}`;
+		if (JSON.stringify(seenB).includes(revisionA)) return "B's answer holds A's app-reads revision";
+		return seen["app-reads"] === revisionB ? null : "B's app-reads revision is not the one B's reads set";
+	},
+};
 
 const REFUSAL = new Set([401, 403, 404]);
 const ok = (status: number | "error") =>
@@ -322,6 +399,9 @@ interface PersonTargets {
 interface Targets extends PersonTargets {
 	needlesA: string[];
 	needlesB: string[];
+	/** Each person's `app-reads` live revision once both are seeded: the value only that person's reads set. */
+	revisionA: string;
+	revisionB: string;
 }
 
 /**
@@ -552,7 +632,17 @@ async function seedTargets(
 ): Promise<Targets> {
 	const forA = await seedPerson(world, a, world.people.A);
 	const forB = await seedPerson(world, b, world.people.B);
-	return { ...forA, needlesA: forA.needles, needlesB: forB.needles };
+	const appReads = async (who: Caller) => {
+		const reply = await who.send("RS", "/v1/owner/live/revisions", { method: "GET" });
+		return String(asRecord(asRecord(asRecord(reply.body).data).revisions)["app-reads"]);
+	};
+	return {
+		...forA,
+		needlesA: forA.needles,
+		needlesB: forB.needles,
+		revisionA: await appReads(a),
+		revisionB: await appReads(b),
+	};
 }
 
 interface BuiltRequest {
@@ -931,6 +1021,7 @@ export async function driveRoutes(
 			let ownSaw: string[] = [];
 			let ownStatus: number | undefined;
 			let bodyDiffers: boolean | undefined;
+			let exactWrong: string | null | undefined;
 			let ownSawB: string[] = [];
 			let adminStatus: number | undefined;
 			if (request.method === "GET") {
@@ -944,6 +1035,14 @@ export async function driveRoutes(
 				const stable = (text: string) =>
 					text.replace(/"(request_id|[a-z_]*(_at|expires|now|seen)[a-z_]*)":"[^"]*"/gi, "");
 				bodyDiffers = stable(own.text) !== stable(response.text);
+				exactWrong = EXACT_ANSWER[key]?.({
+					a: world.people.A,
+					b: world.people.B,
+					ownA: own.body,
+					revisionA: targets.revisionA,
+					revisionB: targets.revisionB,
+					seenB: response.body,
+				});
 				ownSaw = targets.needlesA.filter((needle) => answerText(own).includes(needle));
 				adminStatus = own.status;
 				ownSawB = targets.needlesB.filter((needle) =>
@@ -976,6 +1075,7 @@ export async function driveRoutes(
 				...(anonStatus === undefined ? {} : { anonStatus }),
 				changedA: mutating ? (await snapshotA()) !== before : false,
 				...(bodyDiffers === undefined ? {} : { bodyDiffers }),
+				...(exactWrong === undefined ? {} : { exactWrong }),
 				...(response.text === "" ? { bodyEmpty: true } : {}),
 				...(differsFromUnknown === undefined ? {} : { differsFromUnknown }),
 				...(unknownStatus === undefined ? {} : { unknownStatus }),
@@ -1096,6 +1196,10 @@ export function judge(cls: RouteClass, key: string, seen: Observation): Judgemen
 		// an empty or different answer is what a request that reads nothing gives too.
 		// Only the count routes, where the two people hold different amounts, prove it
 		// from the answers alone.
+		if (method === "GET" && seen.exactWrong !== undefined)
+			return seen.exactWrong === null
+				? { detail: "B's answer is exactly B's own and holds none of A's", kind: "green" }
+				: { detail: seen.exactWrong, kind: "leak" };
 		if (method === "GET" && seen.ownSaw.length === 0) {
 			if (COUNT_ORACLE.has(key))
 				return seen.bodyDiffers === true

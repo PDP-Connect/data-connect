@@ -37,6 +37,7 @@ import { consoleReach, driveConsoleSeam, type SeamObservation } from "./helpers/
 import {
 	CANNOT_DRIVE_CODES,
 	CONTRACT_HEADERS,
+	EXACT_ANSWER,
 	type Judgement,
 	type Observation,
 	type RouteClass,
@@ -45,7 +46,7 @@ import {
 	judge,
 	openWork,
 } from "./helpers/people/generic-replay.ts";
-import { type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
+import { type PeopleWorld, type Person, startPeopleWorld } from "./helpers/people/world.ts";
 
 const manifest = loadManifest();
 const isServerKey = (key: string) => /^(AS|RS) /.test(key);
@@ -288,6 +289,55 @@ test("the judge never calls an answer green when A's own control saw none of A's
 	const count = "AS GET /_ref/dataset/summary";
 	assert.equal(judge("person", count, observation({ bodyDiffers: true, ownSaw: [] })).kind, "green");
 	assert.equal(judge("person", count, observation({ bodyDiffers: false, ownSaw: [] })).kind, "leak");
+});
+
+test("the routes that answer with the caller's own inventory, settings or revision are green only for exactly B's own answer", () => {
+	// Two people with different seeds. A's answers hold A's, B's hold B's.
+	const a = { id: "A" } as Person;
+	const b = { id: "B" } as Person;
+	const revisionA = "aaaaaaaa-0000-4000-8000-000000000001";
+	const revisionB = "bbbbbbbb-0000-4000-8000-000000000002";
+	const inventory = (messages: number) => ({
+		data: [{ source: { id: "gmail" }, streams: [
+			{ name: "messages", record_count: messages },
+			{ name: "attachments", record_count: 1 },
+			{ name: "labels", record_count: 0 },
+		] }],
+	});
+	const revisions = (revs: Record<string, string>) => ({ data: { revisions: revs } });
+	const settings = (source: string, isAdmin: boolean) => ({ is_admin: isAdmin, source });
+	const ask = (key: string, ownA: unknown, seenB: unknown) => EXACT_ANSWER[key]?.({ a, b, ownA, revisionA, revisionB, seenB });
+
+	// Different from A's, and still wrong: the checks the old "bodies differ" proof passed.
+	assert.notEqual(ask("RS GET /v1/connectors", inventory(2), inventory(3)), null, "an install-wide sum differs from A's and is not B's");
+	assert.notEqual(ask("RS GET /v1/connectors", inventory(2), inventory(2)), null, "A's amounts given to B");
+	assert.notEqual(
+		ask("RS GET /v1/owner/live/revisions", revisions({ "app-reads": revisionA }), revisions({ "app-reads": "cccccccc-0000-4000-8000-000000000003" })),
+		null,
+		"a revision that is neither person's",
+	);
+	assert.notEqual(
+		ask("RS GET /v1/owner/live/revisions", revisions({ "app-reads": revisionA }), revisions({ "app-reads": revisionB, "remote-access": "absent" })),
+		null,
+		"install-wide topics shown to a member",
+	);
+	assert.notEqual(
+		ask("AS GET /owner/password", settings("env", true), settings("app", true)),
+		null,
+		"an admin flag B does not hold",
+	);
+	// What each person's seed gives is exactly right.
+	assert.equal(ask("RS GET /v1/connectors", inventory(2), inventory(1)), null);
+	assert.equal(
+		ask("RS GET /v1/owner/live/revisions", revisions({ "app-reads": revisionA, "desktop.autostart": "absent" }), revisions({ "app-reads": revisionB })),
+		null,
+	);
+	assert.equal(ask("AS GET /owner/password", settings("env", true), settings("app", false)), null);
+
+	// The judge calls the route green only for that, whatever the bodies' difference and A's own control.
+	const key = "RS GET /v1/connectors";
+	assert.equal(judge("person", key, observation({ bodyDiffers: true, exactWrong: "B's inventory holds 3", ownSaw: [] })).kind, "leak");
+	assert.equal(judge("person", key, observation({ bodyDiffers: true, exactWrong: null, ownSaw: [] })).kind, "green");
 });
 
 test("a replay with anything undriven or known to leak is not reported complete", () => {
