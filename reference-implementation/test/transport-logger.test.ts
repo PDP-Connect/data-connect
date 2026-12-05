@@ -156,7 +156,7 @@ test("a stop order that never completes does not extend the close past its own w
       const startedAt = Date.now();
       await endLoggerTransport(logger, { onWarning: (line) => warnings.push(line), terminateTimeoutMs: 80, timeoutMs: 50 });
       assert.ok(Date.now() - startedAt < 2000, "close waits for the stop order only briefly");
-      assert.match(warnings.join(""), /was not confirmed stopped/);
+      assert.match(warnings.join(""), /was not confirmed stopped; log lines it had not yet written may be lost/);
     }
   );
 });
@@ -175,7 +175,7 @@ test("a stop order that is refused is reported and raises no unhandled rejection
         await endLoggerTransport(logger, { onWarning: (line) => warnings.push(line), terminateTimeoutMs: 40, timeoutMs: 50 });
         refuse(new Error("terminate refused"));
         await new Promise((resolve) => setTimeout(resolve, 20));
-        assert.match(warnings.join(""), /was not confirmed stopped/);
+        assert.match(warnings.join(""), /was not confirmed stopped; log lines it had not yet written may be lost/);
       }
     );
     await withStuckLogThread(
@@ -183,7 +183,7 @@ test("a stop order that is refused is reported and raises no unhandled rejection
       async (logger) => {
         const warnings: string[] = [];
         await endLoggerTransport(logger, { onWarning: (line) => warnings.push(line), terminateTimeoutMs: 500, timeoutMs: 50 });
-        assert.match(warnings.join(""), /was not confirmed stopped/);
+        assert.match(warnings.join(""), /was not confirmed stopped; log lines it had not yet written may be lost/);
       }
     );
     await new Promise((resolve) => setImmediate(resolve));

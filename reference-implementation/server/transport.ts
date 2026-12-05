@@ -341,7 +341,7 @@ export async function endLoggerTransport(
   const stopped = await workerStopped(stream.worker, terminateTimeoutMs);
   onWarning(
     `The log worker did not finish in ${timeoutMs} ms and was ${stopped ? "stopped" : "not confirmed stopped"}; ` +
-      "log lines it had not yet written were lost.\n"
+      `log lines it had not yet written ${stopped ? "were lost" : "may be lost"}.\n`
   );
 }
 
