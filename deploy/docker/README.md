@@ -318,17 +318,20 @@ The old container and the `backup` folder stay until you remove them yourself, a
    ```
 
    Leave out `-e PDPP_DB_PATH=...` when you had no SQLite file to move (`NAME` is then unset). Then
-   check the trial container. Each read must succeed and return a file, or the check stops:
+   check the trial container. Each read must succeed and return a private key, or the check stops;
+   only digests are kept in shell variables. Do not run these steps with xtrace (`set -x`, `bash -x`):
+   it prints the commands and variables of steps that handle a private key.
 
    ```bash
    docker inspect -f '{{range .Mounts}}{{.Name}} -> {{.Destination}}{{"\n"}}{{end}}' "$NEW"   # shows "$VOLUME -> /var/lib/pdpp"
    docker ps --filter name="$NEW" --format '{{.Status}}'                                       # it is running, not restarting
    set -o pipefail
-   OLD_ID="$(docker cp "$OLD:/app/data/instance-identity.json" - | tar -xO)" || { echo "Could not read the old container's identity file."; exit 1; }
-   NEW_ID="$(docker exec "$NEW" cat /var/lib/pdpp/instance-identity.json)" || { echo "Could not read the identity file in $NEW."; exit 1; }
-   case "$OLD_ID$NEW_ID" in *'"private_key"'*) ;; *) echo "A read returned no identity file."; exit 1;; esac
-   [ -n "$OLD_ID" ] && [ -n "$NEW_ID" ] || { echo "One of the two identity files was empty."; exit 1; }
-   [ "$OLD_ID" = "$NEW_ID" ] || { echo "The identity in $NEW is not the old container's."; exit 1; }
+   KEY='"private_key":"[^"]*"'     # the identity file's private key member; only its digest is kept
+   EMPTY=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855   # the digest of no input at all
+   OLD_SUM="$(docker cp "$OLD:/app/data/instance-identity.json" - | tar -xO | grep -o "$KEY" | sha256sum | cut -d' ' -f1)" || { echo "Could not read a private key from the old container's identity file."; exit 1; }
+   NEW_SUM="$(docker exec "$NEW" cat /var/lib/pdpp/instance-identity.json | grep -o "$KEY" | sha256sum | cut -d' ' -f1)" || { echo "Could not read a private key from the identity file in $NEW."; exit 1; }
+   [ -n "$OLD_SUM" ] && [ -n "$NEW_SUM" ] && [ "$OLD_SUM" != "$EMPTY" ] && [ "$NEW_SUM" != "$EMPTY" ] || { echo "A digest was empty, so a read returned no private key."; exit 1; }
+   [ "$OLD_SUM" = "$NEW_SUM" ] || { echo "The identity in $NEW is not the old container's."; exit 1; }
    echo "same identity"
    ```
 

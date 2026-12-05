@@ -232,16 +232,20 @@ test("the Docker upgrade tries the new container with a plain docker run and che
 	assert.equal([...step.matchAll(/docker rm "\$OLD"/gu)].length, 1);
 });
 
-test("the Docker upgrade's identity comparison fails loudly when either read fails or returns nothing", () => {
+test("the Docker upgrade's identity comparison fails loudly when either read fails or returns nothing, and keeps no key in a variable", () => {
 	const docker = readFileSync(path.join(root, "deploy/docker/README.md"), "utf8");
 	const step = docker.slice(docker.indexOf("3. Only after step 2 printed"), docker.indexOf("The image installs Chromium"));
-	// Each read is its own command with a failure branch, in a pipefail shell, so a failed read cannot hash as empty input.
+	// Each read is its own pipeline with a failure branch, in a pipefail shell: a read that fails, or finds no private key, fails the step.
 	assert.match(step, /set -o pipefail/u);
-	assert.match(step, /OLD_ID="\$\(docker cp "\$OLD:\/app\/data\/instance-identity\.json" - \| tar -xO\)" \|\| \{[^}]*exit 1;/u);
-	assert.match(step, /NEW_ID="\$\(docker exec "\$NEW" cat \/var\/lib\/pdpp\/instance-identity\.json\)" \|\| \{[^}]*exit 1;/u);
-	// Both must be non-empty and look like an identity file; only then are they compared, and a difference stops the step.
-	assert.match(step, /\[ -n "\$OLD_ID" \] && \[ -n "\$NEW_ID" \] \|\| \{[^}]*exit 1;/u);
-	assert.match(step, /\[ "\$OLD_ID" = "\$NEW_ID" \] \|\| \{[^}]*exit 1;/u);
-	assert.ok(step.indexOf('echo "same identity"') > step.indexOf('[ "$OLD_ID" = "$NEW_ID" ]'), "success is printed only after every check");
-	assert.doesNotMatch(step, /sha256sum/u, "no hash of a possibly empty read");
+	assert.match(step, /OLD_SUM="\$\(docker cp "\$OLD:\/app\/data\/instance-identity\.json" - \| tar -xO \| grep -o "\$KEY" \| sha256sum \| cut -d' ' -f1\)" \|\| \{[^}]*exit 1;/u);
+	assert.match(step, /NEW_SUM="\$\(docker exec "\$NEW" cat \/var\/lib\/pdpp\/instance-identity\.json \| grep -o "\$KEY" \| sha256sum \| cut -d' ' -f1\)" \|\| \{[^}]*exit 1;/u);
+	assert.match(step, /KEY='"private_key":"\[\^"\]\*"'/u);
+	// Both digests must be non-empty and not the digest of no input; only then are they compared.
+	assert.match(step, /EMPTY=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855/u);
+	assert.match(step, /\[ -n "\$OLD_SUM" \] && \[ -n "\$NEW_SUM" \] && \[ "\$OLD_SUM" != "\$EMPTY" \] && \[ "\$NEW_SUM" != "\$EMPTY" \] \|\| \{[^}]*exit 1;/u);
+	assert.match(step, /\[ "\$OLD_SUM" = "\$NEW_SUM" \] \|\| \{[^}]*exit 1;/u);
+	assert.ok(step.indexOf('echo "same identity"') > step.indexOf('[ "$OLD_SUM" = "$NEW_SUM" ]'), "success is printed only after every check");
+	// No variable holds the identity file itself, and operators are told not to trace.
+	assert.doesNotMatch(step, /(OLD|NEW)_ID=/u);
+	assert.match(step, /Do not run these steps with xtrace/u);
 });
