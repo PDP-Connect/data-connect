@@ -161,3 +161,20 @@ test("marking twice puts the same markers in", async () => {
 	const again = await markPerson(db, schema, world.people.A.subject, "A");
 	assert.deepEqual(again.stems, targets.markA.stems);
 });
+
+test("the replay's needles match a body that holds any of A's text or ids, and never B's own", () => {
+	const holds = (needles: readonly string[], body: string) => needles.some((needle) => body.includes(needle));
+	for (const body of [
+		`{"subject":"MARK-A-records-record_json-subject"}`,
+		`{"name":"MARK-A-lexical_search_index-text"}`,
+		`{"link":"/connections/${world.people.A.connectionId}"}`,
+		`{"grant":"${world.people.A.app.grantId}"}`,
+	])
+		assert.ok(holds(targets.needlesA, body), `A's needles miss: ${body}`);
+	for (const body of [
+		`{"subject":"MARK-B-records-record_json-subject"}`,
+		`{"link":"/connections/${world.people.B.connectionId}"}`,
+		`{"stream":"messages","connector":"gmail"}`,
+	])
+		assert.ok(!holds(targets.needlesA, body), `A's needles match B's own: ${body}`);
+});
